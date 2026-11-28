@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   pipeline:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     name: Real pipeline contracts and costs (${{ matrix.arch }})
     strategy:
       fail-fast: false

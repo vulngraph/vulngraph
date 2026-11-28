@@ -281,6 +281,9 @@ jobs:
       - name: Install liblbug
         run: sudo cp -P /tmp/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
 
+      - name: Verify CI event policy and aggregate gate
+        run: python3 -m unittest discover -s scripts -p ci_policy_test.py
+
       # frontend/src/generated/graph-schema.json is a committed derivation of the
       # graphschema registry, the single source of truth. Nothing regenerated
       # or diffed it, so a registry edit that forgot `go run ./cmd/graphschema-gen`
@@ -1113,8 +1116,10 @@ jobs:
           docker run --rm graph:ci-smoke version
           echo "OK: binary loads its shared libraries (graph version exited 0)"
 
+  # Performance is a pre-merge gate; do not repeat it on main or releases.
   pipeline-throughput:
-    uses: $/.github/workflows/pipeline-throughput.yaml
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/pipeline-throughput.yaml
 
   required:
     name: CI required
@@ -1130,8 +1135,8 @@ jobs:
           python3 - <<'PYCODE'
           import json, os, sys
           results = json.loads(os.environ["RESULTS"])
-          required = {"fetch-ladybug", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "pipeline-throughput"}
-          pr_only = {"migration-order", "docker-build"}
+          required = {"fetch-ladybug", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm"}
+          pr_only = {"migration-order", "docker-build", "pipeline-throughput"}
           expected = required | pr_only
           if set(results) != expected:
               sys.exit("Required job inventory does not match workflow dependencies")

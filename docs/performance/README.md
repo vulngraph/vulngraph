@@ -33,6 +33,12 @@ presence. Dynamic unsupported registrations fail closed. Existing-file changes,
 configuration, schema/dependency changes and runtime/browser journeys still need
 human applicability review; static enumeration is not a proof of execution.
 
+**Current correlation path:** PR #36 replaced the general 600,000-relevant-asset
+refusal with the production [bounded correlator](../specs/bounded-correlation.md).
+Older reports below describe the materialized reader at the time of measurement;
+that historical row cap is not the current production limit. The current path uses
+explicit byte and temporary-storage budgets.
+
 ## Profiles and acceptance
 
 `profiles.json` revision `2026-11-27.1` records **engineering targets before new
@@ -82,7 +88,7 @@ that every existing FINAL is slow.
 architectures in the required pipeline check. It applies real migrations to
 isolated stores, checks exact results and independent inventory IDs/metadata and
 dashboard totals, retains EXPLAIN and query-log costs, and verifies that a real
-wide `groupArray` regression exceeds the memory guard. No timing gate is used. The weekly/manual native trend workflow adds three fresh
+wide `groupArray` regression exceeds the memory guard. No timing gate is used. The manually dispatched native trend workflow adds three fresh
 100k query datasets with three retained inventory versions and the explicitly opt-in
 `buffers` experiment, retaining known production-baseline budget violations. These seeded versions
 do not substitute for a 24-hour mixed soak.

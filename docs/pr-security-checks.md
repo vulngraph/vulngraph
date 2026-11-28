@@ -6,6 +6,13 @@ failed, cancelled or unexpectedly skipped jobs. The release workflow calls the
 same CI workflow before publishing an image. The CI concurrency group includes
 the calling workflow and event so release verification does not cancel normal CI.
 
+Performance pipeline checks are required on pull requests to `main`. They are
+intentionally skipped on pushes to `main`, merge-group runs and release verification;
+the aggregate gate accepts that skip only outside pull requests. Regular correctness,
+security and release checks still run. The pipeline and repeated performance-trend
+workflows can also be dispatched manually; performance trends have no automatic schedule.
+The weekly CSPM benchmark-source watch checks upstream control definitions, not performance.
+
 Repository settings are separate from these files. After this workflow has run
 on a pull request, configure the public `vulngraph/vulngraph` repository's main
 branch rule to:

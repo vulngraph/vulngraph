@@ -5,7 +5,7 @@
   <img alt="Vulngraph" src="docs/images/logo-light.svg" width="420">
 </picture>
 
-**Self-hosted security graph and CSPM for people and AI agents.**
+**An open-source security graph for product security, cloud security, and detection and response.**
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/vulngraph/vulngraph/badge)](https://scorecard.dev/viewer/?uri=github.com/vulngraph/vulngraph)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -17,8 +17,9 @@
 Vulngraph is an **open-source security graph and cloud security posture management (CSPM) platform**
 that you host yourself. It connects resources, identities, repositories and software with their
 security findings and change history to maintain a living map of your cloud architecture.
-Use it to understand what changed, what an exposed resource could reach, who owns it, and why an
-alert matters in your environment.
+Product security teams can trace software and repositories to exposed workloads. Cloud security teams
+can investigate posture, identities and access paths. Detection and response teams can run scheduled
+graph detections, investigate changes, and review proposed actions with evidence.
 
 The goal is fast updates after a change and predictable self-hosting cost. Today, the map updates
 through scheduled collection and supported event triggers. It models observed

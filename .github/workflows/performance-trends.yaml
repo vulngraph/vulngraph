@@ -1,8 +1,6 @@
 name: Performance trends
 
 on:
-  schedule:
-    - cron: "41 4 * * 6"
   workflow_dispatch:
 
 permissions:

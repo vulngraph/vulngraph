@@ -217,7 +217,7 @@ measurements; correctness, recovery and complete enrichment are required.
 
 ## Repeatable trends
 
-The weekly/manual `Performance trends` workflow runs three fresh complete
+The manually dispatched `Performance trends` workflow runs three fresh complete
 benchmarks on each of native Linux AMD64 and ARM64, each with a five-minute minimum
 soak, and keeps the samples and summary for 90 days. Artifacts are separated as
 `performance-trends-amd64` and `performance-trends-arm64`. Its shared-runner timing

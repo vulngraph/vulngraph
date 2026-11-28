@@ -30,7 +30,7 @@ accounting failure is retained separately, and the corrected smoke passed.
 
 Both variants sustained approximately 20 reads/s and 500 ingested rows/s. Write
 p99 ranged 29.46–32.82 ms for baseline and 30.68–34.49 ms for candidate. Harness
-admission p99 remained 1.08–1.17 ms. Query CPU totals were 28.63–29.24 seconds for
+admission p99 remained 1.07–1.19 ms. Query CPU totals were 28.63–29.24 seconds for
 baseline and 28.23–30.01 seconds for candidate. These results do not establish a
 capacity improvement or justify changing the default.
 

@@ -84,7 +84,8 @@ which are the only types eligible for the annotation metadata overlay.
 Matched local runs used ClickHouse 26.8.47.5, two CPUs, a 3 GiB container, 16 KiB
 metadata values and three retained observation versions. Populated fixtures also
 contain two complete risk generations, one newer unpublished generation and an
-annotation row per asset. Each filter/page has three measured repetitions.
+annotation row per asset. Each filter/page has three measured repetitions. The raw reports behind these
+figures are not in the repository, so they are unverified here.
 
 | Assets | Joined first page, median / peak query memory | Version-key page, median / peak query memory |
 | --- | --- | --- |
@@ -133,7 +134,8 @@ cgroup totals include caches and the benchmark observer, not just resident heaps
 | Same-table publication, early broad-work start | 6 waves, 712 reads, no errors | 309 / 615 ms | 3.585 GB, graph active |
 | Broad work after a quarter of scopes, with active enrichment | 6 waves, 740 reads, no errors | 299 / 480 ms | 4.127 GB, graph active |
 
-These 100,000-asset envelope runs precede the inventory-page rewrite above.
+The raw reports for this table and the publication counts below are likewise not in
+the repository (unverified). These 100,000-asset envelope runs precede the inventory-page rewrite above.
 A fresh 5,000-asset six-wave replay passes with the revised reader; the older
 whole-system peaks are not measurements of that rewrite.
 

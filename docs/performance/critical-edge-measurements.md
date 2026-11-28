@@ -5,8 +5,8 @@ state incrementally, with a 4 MiB aggregation block target and 4,096-row input
 blocks. The input-block comparison below extends the original measurements.
 A query-local 4 MiB aggregation block bound was necessary:
 enabling ordered aggregation with its default 50 MB block target increased the
-100,000-edge fixture peak from 93.8 MB to 162.8 MB. That failed candidate is
-retained. The bulk-edge query, all five grouping columns, latest property
+100,000-edge fixture peak from 93.8 MB to 162.8 MB (unverified: not in the
+compact results). That failed candidate is retained outside the repository. The bulk-edge query, all five grouping columns, latest property
 selection, freshness predicate, security-group membership filter and uncapped
 critical result remain unchanged.
 
@@ -41,6 +41,9 @@ fixed critical-query ceilings are 64 MiB at 5,000/100,000 edges and 512 MiB at
 one million. Timing on shared CI is informational, not a wall-clock gate.
 
 ## Concurrent source replay
+
+**Unverified:** the figures in this section have no compact results file in the
+repository; they come from retained local artifacts that were not re-checked.
 
 Three additional production-reader replays on a retained million-asset fixture
 return byte-identical sorted asset and edge fields to the historical control.

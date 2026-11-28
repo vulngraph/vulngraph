@@ -1,0 +1,334 @@
+{
+  "scope": [
+    "Two matched fresh-process/store comparisons; second order reversed. One initial and three unchanged observations per process.",
+    "One synthetic AWS-shaped collector Result:100000 assets,99999 edges,1000 provider findings,1%16KiB payloads. No SDK/API calls.",
+    "Real SyncWorker, CIEM, checks, ClickHouse and Postgres. Downstream jobs enqueued; no correlation/native graph/enrichment consumers.",
+    "Exact observations/edges/fingerprints/current clocks/earliest dates checked after every operation outside timing. Natural merge catch-up.",
+    "Go allocations are cumulative, not peak memory. Query read_bytes is logical work, including external ID input.",
+    "Native ID payload bounded to10000 rows/1MiB raw bytes. Framing and Go memory are additional; failed large lookup can add latency before500-ID retries."
+  ],
+  "runs": [
+    {
+      "name": "sync-baseline-v1",
+      "passed": true,
+      "samples": [
+        {
+          "name": "initial",
+          "seconds": 6.287778494,
+          "allocated_bytes": 2519614008,
+          "verified": true,
+          "queries": 559,
+          "history_queries": 200,
+          "history_seconds": 0.24680369700000004,
+          "history_read_rows": 0,
+          "history_read_bytes": 0,
+          "history_query_peak_bytes": 2794651,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-0",
+          "seconds": 1.482176662,
+          "allocated_bytes": 1504463736,
+          "verified": true,
+          "queries": 359,
+          "history_queries": 200,
+          "history_seconds": 0.333307887,
+          "history_read_rows": 2176815,
+          "history_read_bytes": 63782384,
+          "history_query_peak_bytes": 3506657,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-1",
+          "seconds": 1.596112652,
+          "allocated_bytes": 1504521336,
+          "verified": true,
+          "queries": 359,
+          "history_queries": 200,
+          "history_seconds": 0.38132779900000024,
+          "history_read_rows": 3483735,
+          "history_read_bytes": 104510544,
+          "history_query_peak_bytes": 4050295,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-2",
+          "seconds": 1.4648336579999999,
+          "allocated_bytes": 1504384872,
+          "verified": true,
+          "queries": 359,
+          "history_queries": 200,
+          "history_seconds": 0.314382086,
+          "history_read_rows": 2747711,
+          "history_read_bytes": 78830832,
+          "history_query_peak_bytes": 3971587,
+          "query_errors": 0
+        }
+      ],
+      "artifacts_sha256": {
+        "source.patch": "cc029047964f3bfa260ecde4505f09d1c21973063f1f1847c3eefe483f9e4e0f",
+        "source-files.sha256": "310bd30e02ee4e216bd9465cbacfc370a1c609562c992320b201d419a3e29d68",
+        "sync-costs.json": "ffd4562917e545676e8a46bbc4052309a2b1d450d6bc990e8990eda5bef91d8b",
+        "runtime-bootstrap.json": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e",
+        "resource-profile.json": "b73be733fd64cec0d4065b75e77081f4bb3521838dd1bd6c7f6063b78a3f0f3a",
+        "worker-container-limits.json": "0a0ea470d8826dfc4830937437c1486132c8271e7d21b8f9f27ee9ce903be522",
+        "application-query-costs.jsonl": "2f0732e6ec9f476020b864b6563cd24a4d41e90a43664ffb2a04184f6a69d3c7"
+      }
+    },
+    {
+      "name": "sync-candidate-v1",
+      "passed": true,
+      "samples": [
+        {
+          "name": "initial",
+          "seconds": 5.80724792,
+          "allocated_bytes": 2512143056,
+          "verified": true,
+          "queries": 369,
+          "history_queries": 10,
+          "history_seconds": 0.04757253100000001,
+          "history_read_rows": 100000,
+          "history_read_bytes": 3000000,
+          "history_query_peak_bytes": 2452277,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-0",
+          "seconds": 1.241340334,
+          "allocated_bytes": 1495549464,
+          "verified": true,
+          "queries": 169,
+          "history_queries": 10,
+          "history_seconds": 0.057256828999999995,
+          "history_read_rows": 289737,
+          "history_read_bytes": 9175114,
+          "history_query_peak_bytes": 5913986,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-1",
+          "seconds": 1.485218604,
+          "allocated_bytes": 1495643120,
+          "verified": true,
+          "queries": 169,
+          "history_queries": 10,
+          "history_seconds": 0.075769755,
+          "history_read_rows": 441087,
+          "history_read_bytes": 14242144,
+          "history_query_peak_bytes": 8961702,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-2",
+          "seconds": 1.24885933,
+          "allocated_bytes": 1495505864,
+          "verified": true,
+          "queries": 169,
+          "history_queries": 10,
+          "history_seconds": 0.046854486,
+          "history_read_rows": 335292,
+          "history_read_bytes": 10725477,
+          "history_query_peak_bytes": 7850959,
+          "query_errors": 0
+        }
+      ],
+      "artifacts_sha256": {
+        "source.patch": "3e12e9c688a322a7151f8f35f7161cf08cbca6d93d33726d2c0a3f8a04daa588",
+        "source-files.sha256": "f33f48783b094303cf92c5c1b54f8903ad7e20ce152afaead03cd127e9c597af",
+        "sync-costs.json": "87931235aa4b9147c0211a6f976fac0d247ba693dbec3842858e3483f3e41aa3",
+        "runtime-bootstrap.json": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e",
+        "resource-profile.json": "5dcb0af5c32685f62ceb8dd7bbd756bb9d147708f6f4b4e3ea31eef1d1c34a91",
+        "worker-container-limits.json": "0a0ea470d8826dfc4830937437c1486132c8271e7d21b8f9f27ee9ce903be522",
+        "application-query-costs.jsonl": "1b8c799e02c7e1de4c79f7189529334c4a41c65f521c1ae4dd4a722617d69181"
+      }
+    },
+    {
+      "name": "sync-candidate-v2",
+      "passed": true,
+      "samples": [
+        {
+          "name": "initial",
+          "seconds": 5.817514959,
+          "allocated_bytes": 2512230824,
+          "verified": true,
+          "queries": 369,
+          "history_queries": 10,
+          "history_seconds": 0.034865466,
+          "history_read_rows": 100000,
+          "history_read_bytes": 3000000,
+          "history_query_peak_bytes": 2452277,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-0",
+          "seconds": 1.240174453,
+          "allocated_bytes": 1495525816,
+          "verified": true,
+          "queries": 169,
+          "history_queries": 10,
+          "history_seconds": 0.04933587200000001,
+          "history_read_rows": 289737,
+          "history_read_bytes": 9175114,
+          "history_query_peak_bytes": 5913458,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-1",
+          "seconds": 1.2014580910000001,
+          "allocated_bytes": 1495605880,
+          "verified": true,
+          "queries": 169,
+          "history_queries": 10,
+          "history_seconds": 0.052433097,
+          "history_read_rows": 441087,
+          "history_read_bytes": 14242144,
+          "history_query_peak_bytes": 8918791,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-2",
+          "seconds": 1.267358631,
+          "allocated_bytes": 1495569600,
+          "verified": true,
+          "queries": 169,
+          "history_queries": 10,
+          "history_seconds": 0.05070600599999999,
+          "history_read_rows": 335292,
+          "history_read_bytes": 10725477,
+          "history_query_peak_bytes": 8813652,
+          "query_errors": 0
+        }
+      ],
+      "artifacts_sha256": {
+        "source.patch": "3e12e9c688a322a7151f8f35f7161cf08cbca6d93d33726d2c0a3f8a04daa588",
+        "source-files.sha256": "f33f48783b094303cf92c5c1b54f8903ad7e20ce152afaead03cd127e9c597af",
+        "sync-costs.json": "5ceaa346b688503918ca3073149d088e2393b1e8b09430e57b33266229ea94c2",
+        "runtime-bootstrap.json": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e",
+        "resource-profile.json": "173c6ec3ab7b31133e2e6fbd372c513be881289eb7642be71485e2072ff401fa",
+        "worker-container-limits.json": "0a0ea470d8826dfc4830937437c1486132c8271e7d21b8f9f27ee9ce903be522",
+        "application-query-costs.jsonl": "174b87a6fb3642d8db4a2b9f33fe490b24d45d42f4883ea73356bfab923314f0"
+      }
+    },
+    {
+      "name": "sync-baseline-v2",
+      "passed": true,
+      "samples": [
+        {
+          "name": "initial",
+          "seconds": 6.059387469,
+          "allocated_bytes": 2519536064,
+          "verified": true,
+          "queries": 559,
+          "history_queries": 200,
+          "history_seconds": 0.20713878400000016,
+          "history_read_rows": 0,
+          "history_read_bytes": 0,
+          "history_query_peak_bytes": 2794651,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-0",
+          "seconds": 1.5920527629999999,
+          "allocated_bytes": 1504538696,
+          "verified": true,
+          "queries": 359,
+          "history_queries": 200,
+          "history_seconds": 0.3438126440000001,
+          "history_read_rows": 2176815,
+          "history_read_bytes": 63782384,
+          "history_query_peak_bytes": 3506541,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-1",
+          "seconds": 1.613844831,
+          "allocated_bytes": 1504540440,
+          "verified": true,
+          "queries": 359,
+          "history_queries": 200,
+          "history_seconds": 0.3681371350000002,
+          "history_read_rows": 3483735,
+          "history_read_bytes": 104510544,
+          "history_query_peak_bytes": 4050343,
+          "query_errors": 0
+        },
+        {
+          "name": "unchanged-2",
+          "seconds": 1.5158374220000002,
+          "allocated_bytes": 1504419128,
+          "verified": true,
+          "queries": 359,
+          "history_queries": 200,
+          "history_seconds": 0.34320952300000007,
+          "history_read_rows": 2747711,
+          "history_read_bytes": 78830832,
+          "history_query_peak_bytes": 4036883,
+          "query_errors": 0
+        }
+      ],
+      "artifacts_sha256": {
+        "source.patch": "14f8021eace8141c635d14c6948424fb9ec59a4bb835fde6a7021d1e0da2b6fb",
+        "source-files.sha256": "6b94a5c807af27102db2bffd324b6d109a0be90009204d523a0eb55f773d5b72",
+        "sync-costs.json": "b3bea860fb6b2c736762186e81243f3d2182b04f28035e2fc10a4ecc4f2eb7b5",
+        "runtime-bootstrap.json": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e",
+        "resource-profile.json": "ebe7bb28768d568873b149d3727610d04d4ccc75e376d9b2effb884da62e782d",
+        "worker-container-limits.json": "0a0ea470d8826dfc4830937437c1486132c8271e7d21b8f9f27ee9ce903be522",
+        "application-query-costs.jsonl": "d75ccc01584c55d1026eadbf80ba204717f022a9b9dc7f5e5fb6756caffc63da"
+      }
+    }
+  ],
+  "schema_version": 1,
+  "workload": "ingest.sync",
+  "baseline_commit": "52ca5f37932bd5676d9f42e5096f77dbbbd89cf4",
+  "full_profile_accepted": false,
+  "environment": {
+    "platform": "linux/arm64",
+    "go_version": "go1.26.11",
+    "worker_cpus": 1,
+    "worker_ram_bytes": 4294967296,
+    "worker_swap_bytes": 0,
+    "gogc": 60,
+    "go_memory_limit_bytes": 1879048192,
+    "clickhouse_version": "26.8.34.13",
+    "clickhouse_cpus": 2,
+    "clickhouse_container_ram_bytes": 4294967296,
+    "clickhouse_server_memory_bytes": 3221225472,
+    "clickhouse_query_threads": 2,
+    "postgres_cpus": 1,
+    "postgres_ram_bytes": 1073741824
+  },
+  "summary": {
+    "baseline": {
+      "initial": {
+        "samples": 2,
+        "median_seconds": 6.1735829815,
+        "max_allocated_bytes": 2519614008,
+        "median_history_seconds": 0.22697124050000012,
+        "max_history_query_memory_bytes": 2794651
+      },
+      "unchanged": {
+        "samples": 6,
+        "median_seconds": 1.5539450925,
+        "max_allocated_bytes": 1504540440,
+        "median_history_seconds": 0.3435110835000001,
+        "max_history_query_memory_bytes": 4050343
+      }
+    },
+    "candidate": {
+      "initial": {
+        "samples": 2,
+        "median_seconds": 5.8123814395,
+        "max_allocated_bytes": 2512230824,
+        "median_history_seconds": 0.041218998500000006,
+        "max_history_query_memory_bytes": 2452277
+      },
+      "unchanged": {
+        "samples": 6,
+        "median_seconds": 1.245099832,
+        "max_allocated_bytes": 1495643120,
+        "median_history_seconds": 0.05156955149999999,
+        "max_history_query_memory_bytes": 8961702
+      }
+    }
+  }
+}

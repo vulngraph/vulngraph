@@ -63,9 +63,17 @@ var (
 	sqlSpace    = regexp.MustCompile(`\s+`)
 )
 
-// chExternalTablePkg is clickhouse-go's external-table package: a query that
-// sends one needs CREATE TEMPORARY TABLE.
+// chExternalTablePkg carries native client data with SELECT. Keep new uses
+// review-gated; audited query-local inputs are distinct from SQL CREATE TABLE.
 const chExternalTablePkg = "github.com/ClickHouse/clickhouse-go/v2/ext"
+
+// Native client input does not issue SQL DDL or grant access to other tables.
+// The pinned-server least-privilege test proves SELECT-only history reads work
+// while explicit CREATE TEMPORARY TABLE is denied. This exception is for this
+// use kind only: all SQL in the same file still goes through the normal scan.
+var nativeQueryInputs = map[sqlUse]string{
+	{file: "internal/app/asset/repo_observation.go", kind: "external table"}: "bounded String IDs for timestamp history; TestObservationTransportLeastPrivilege",
+}
 
 // notClickHouse are the files whose matches are not ClickHouse statements,
 // with why. Matches in a file that imports pgx (and not clickhouse-go), or in
@@ -248,8 +256,9 @@ func migrationTables(t *testing.T, dir string) map[string]bool {
 // the graph database, and for every other statement kind the code runs, the
 // privilege it needs on the tables it names. A kind with no grant to map to
 // (DDL, TRUNCATE, SYSTEM, BACKUP or RESTORE, a table function such as
-// dictionary(), a dictGet, an external table) fails here
-// unless its file is in notClickHouse, and a statement whose table is built at
+// dictionary(), a dictGet) fails unless its file is in notClickHouse. Native
+// external input must be listed in nativeQueryInputs; other SQL in that file
+// is still checked. A statement whose table is built at
 // run time fails unless dynamicTables says which tables it can be. A grant
 // beyond them (DDL, ALL, any ALTER on audit_events) fails too.
 func TestClickHouseAppGrantsMatchTheCode(t *testing.T) {
@@ -297,6 +306,11 @@ func TestClickHouseAppGrantsMatchTheCode(t *testing.T) {
 			}
 		case "SELECT":
 			tables = []string{use.table}
+		case "external table":
+			if _, ok := nativeQueryInputs[use.key()]; !ok {
+				unmapped = append(unmapped, use.file+": unaudited native input")
+			}
+			continue
 		default:
 			unmapped = append(unmapped, use.file+": "+use.kind+": "+use.text)
 			continue
@@ -327,6 +341,10 @@ func TestClickHouseAppGrantsMatchTheCode(t *testing.T) {
 	}
 	for use := range maps.Keys(dynamicTables) {
 		require.Contains(t, keys, use, "stale dynamicTables entry")
+	}
+	for use, reason := range nativeQueryInputs {
+		require.NotEmpty(t, reason)
+		require.Contains(t, keys, use, "stale nativeQueryInputs entry")
 	}
 }
 

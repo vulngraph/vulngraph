@@ -4101,6 +4101,13 @@ var mutations = []Mutation{
 		Why:  "a lightweight UPDATE needs ALTER UPDATE, which graph does not hold, so the connector purge fails on every install the first time someone runs it",
 	},
 	{
+		Guard: "TestClickHouseAppGrantsMatchTheCode", Pkg: "./cmd/graph",
+		File: "internal/app/asset/repo_observation.go",
+		Old:  "const firstObservationsByIDs = `SELECT id,min(discovered_at), ` + firstDiscoveredAtAgg + ` FROM assets WHERE id IN (%s) GROUP BY id`",
+		New:  "const firstObservationsByIDs = `CREATE TEMPORARY TABLE %s (id String)`",
+		Why:  "an audited native-ID input must not exempt SQL DDL in the same file or require additional app privileges",
+	},
+	{
 		Guard: "TestClickHouseUsersHaveNoAdmin", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/files/clickhouse-users.xml",
 		Old:  "        <default remove=\"remove\"/>\n",

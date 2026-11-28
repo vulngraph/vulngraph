@@ -128,10 +128,9 @@ func (s *Service) IngestAssets(ctx context.Context, assets []Asset) error {
 	return nil
 }
 
-// pinFirstDiscoveredAtChunkSize bounds each history lookup pinFirstDiscoveredAt
-// issues. ClickHouse's IN clause is query-string-interpolated by the driver,
-// so a full connector-sync Ingest call must chunk its ids rather than pass an
-// unbounded batch into one IN list and risk max_query_size.
+// pinFirstDiscoveredAtChunkSize bounds full-row fallback lookups and retries.
+// The narrow timestamp reader accepts larger bounded chunks using native ID
+// data; interpolated SQL and full payload hydration retain the smaller limit.
 const pinFirstDiscoveredAtChunkSize = 500
 
 // pinFirstDiscoveredAt carries an asset's FirstDiscoveredAt forward across
@@ -147,14 +146,22 @@ const pinFirstDiscoveredAtChunkSize = 500
 // "last collected, not first discovered" bug this column exists to fix,
 // invisibly, on every affected asset for the rest of its history.
 func (s *Service) pinFirstDiscoveredAt(ctx context.Context, assets []Asset) {
+	chunkSize := pinFirstDiscoveredAtChunkSize
+	if _, ok := s.repo.(observationHistoryReader); ok {
+		chunkSize = observationHistoryBatchRows
+	}
+	s.pinFirstDiscoveredAtChunks(ctx, assets, chunkSize)
+}
+
+func (s *Service) pinFirstDiscoveredAtChunks(ctx context.Context, assets []Asset, chunkSize int) {
 	if len(assets) == 0 {
 		return
 	}
-	for start := 0; start < len(assets); start += pinFirstDiscoveredAtChunkSize {
+	for start := 0; start < len(assets); start += chunkSize {
 		if ctx.Err() != nil {
 			return // callers reject interrupted observations before durable writes
 		}
-		end := min(start+pinFirstDiscoveredAtChunkSize, len(assets))
+		end := min(start+chunkSize, len(assets))
 		chunk := assets[start:end]
 
 		ids := make([]string, len(chunk))
@@ -163,6 +170,15 @@ func (s *Service) pinFirstDiscoveredAt(ctx context.Context, assets []Asset) {
 		}
 		byID, err := s.firstObservationTimes(ctx, ids)
 		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if len(chunk) > pinFirstDiscoveredAtChunkSize {
+				log.FromContext(ctx).Warn().Err(err).Int("chunk_size", len(chunk)).
+					Msg("asset: large observation lookup failed; retrying bounded small chunks")
+				s.pinFirstDiscoveredAtChunks(ctx, chunk, pinFirstDiscoveredAtChunkSize)
+				continue
+			}
 			log.FromContext(ctx).Warn().Err(err).Int("chunk_size", len(chunk)).
 				Msg("asset: FirstDiscoveredAt carry-forward lookup failed — assets fall back to DiscoveredAt")
 			continue

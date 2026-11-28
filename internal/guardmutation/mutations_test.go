@@ -2147,8 +2147,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestLoadFromSnapshot_WarmStartSkipsRebuild", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/service_snapshot.go",
-		Old:  "\tif snap.TopoDigest != 0 && scoresApplied {\n",
-		New:  "\tif snap.TopoDigest != 0 && scoresApplied && false {\n",
+		Old:  "\tif snap.TopoDigest != 0 {\n",
+		New:  "\tif snap.TopoDigest != 0 && false {\n",
 		Why: "a baseline that does not survive a restart is half the load-digest gate: every restart forces a full " +
 			"rebuild because lastDigest resets to nil, so a worker that restarts often never benefits from the gate",
 	},
@@ -2269,18 +2269,33 @@ var mutations = []Mutation{
 			"label-promotion drops",
 	},
 	{
-		Guard: "TestDigestLatchIsGatedOnScoresApplied", Pkg: "./internal/app/graphstore",
-		File: "internal/app/graphstore/service_sync.go",
-		// Anchored on the preceding comment: the bare condition also occurs one
-		// indent deeper at the snapshot-write site, and the harness requires a
-		// unique match.
-		Old: "\t// Latching nothing is what actually forces the rebuild.\n\tif digErr == nil && scoresApplied {\n",
-		New: "\t// Latching nothing is what actually forces the rebuild.\n\tif digErr == nil {\n",
-		Why: "latching the digest over a graph whose BFS scores failed to write is permanent, not transient: the " +
-			"Scores half is computed from what ClickHouse returned rather than what the graph holds, so an " +
-			"unchanged corpus matches next sweep, the cheap path skips the refresh, and the un-boosted scores " +
-			"serve until an unrelated topology change. Withholding only the lastScores stash does not help — " +
-			"refreshScores is never called",
+		Guard: "TestCopyLoadsFinalRiskWithoutChangingInputs", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/node_rows.go",
+		Old:  "\t\t\t\tvals[column] = int32(score)\n",
+		New:  "\t\t\t\tvals[column] = int32(score - score + a.RiskScore)\n",
+		Why:  "COPY must load final risk scores: a base-only row followed by a latched digest would serve stale scores indefinitely",
+	},
+	{
+		Guard: "TestScoredCopySentinelLabelRouting", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/copy_load.go",
+		Old:  "seedSentinels(conn, internetScore, secretScore)",
+		New:  "seedSentinels(conn, internetScore-internetScore, secretScore-secretScore)",
+		Why:  "sentinel seeding follows COPY and must not erase a supplied reserved node's boosted score before the digest is latched",
+	},
+	{
+		Guard: "TestRiskPropagationAllocationBudget", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/bfs.go",
+		Old:  "boost := scratch.boost(a.ID, scoreByID, adj)",
+		New:  "_ = scratch; boost := newBFSScratch().boost(a.ID, scoreByID, adj)",
+		Why:  "allocating traversal scratch per node reintroduces allocation growth instead of reusing one bounded workspace per worker",
+	},
+
+	{
+		Guard: "TestScoredCopyLateCancellationKeepsPublishedGraph", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/copy_load.go",
+		Old:  "\tif err := ctx.Err(); err != nil {\n\t\treturn copyStats{}, fmt.Errorf(\"bulkSyncCopy: canceled before publication: %w\", err)\n\t}\n",
+		New:  "",
+		Why:  "moving BFS before COPY must not publish a replacement canceled during native loading; both source and snapshot callers rely on the shared COPY error contract",
 	},
 
 	// ── pruned nodes must stay distinguishable from genuine negatives ────
@@ -5307,6 +5322,9 @@ var mutations = []Mutation{
 // Keep it truthful. A harness claiming full coverage while actually testing
 // half is the same class of lie as the guards it audits.
 var exempt = map[string]string{
+	"TestNativeRiskPropagationCosts": "reads process/cgroup telemetry through a shared native performance helper, not repository source; exact native readback has behavioral tests",
+	"TestNativeRiskRefreshCosts":     "reads process/cgroup telemetry through a shared native performance helper, not repository source; exact score refresh readback is behavioral",
+
 	"TestBoundedCorrelationCosts":                                     "reads process/cgroup telemetry for a real-database performance fixture, not repository source",
 	"TestEnvelopeTempUsageIncludesUnlinkedFilesWithoutDoubleCounting": "enumerates its own temporary files and process descriptors to verify disk accounting, not repository source",
 	"TestGitHubVisibilityFixtureReplay":                               "reads measured collector fixture JSON to exercise correlation and native graph loading, not repository source; behavioral performance replay",

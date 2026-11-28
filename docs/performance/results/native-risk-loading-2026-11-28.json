@@ -1,0 +1,478 @@
+{
+  "schema_version": 1,
+  "workload_ids": [
+    "graph.refresh"
+  ],
+  "base_commit": "61cd4e834d85818bc58c615fddebba3d0d6d685e",
+  "full_profile_accepted": false,
+  "shape": "synthetic iam_role cycle with can_assume edges; equal node and edge counts",
+  "repetitions": "three in one process per variant; fresh database per full build, one untimed build then three score-only refreshes per refresh variant",
+  "runtime": {
+    "production_memory_policy": {
+      "CgroupLimit": 4294967296,
+      "LadybugBuffer": 1342177280,
+      "Reserve": 1073741824,
+      "GoLimit": 1879048192,
+      "Applied": true,
+      "GCPercent": 60,
+      "Reason": "derived from the cgroup limit minus the cgo buffer pool and reserve"
+    },
+    "go_version": "go1.26.11",
+    "platform": "linux/arm64",
+    "gomaxprocs": 1,
+    "actual_gogc_percent": 60,
+    "actual_go_memory_limit_bytes": 1879048192,
+    "cgroup_limits": {
+      "cpu.max": "100000 100000",
+      "memory.max": "4294967296",
+      "memory.swap.max": "0"
+    },
+    "clickhouse_version": "26.8.34.13",
+    "clickhouse_session_settings": {
+      "enable_shared_storage_snapshot_in_query": "1",
+      "max_block_size": "65409",
+      "max_execution_time": "14",
+      "max_memory_usage": "2147483648",
+      "max_threads": "2"
+    },
+    "clickhouse_server_settings": {
+      "max_concurrent_queries": "24",
+      "max_server_memory_usage": "3221225472"
+    }
+  },
+  "resources": {
+    "worker_cpu": 1,
+    "worker_container_ram_bytes": 4294967296,
+    "swap_bytes": 0,
+    "native_copy_threads": 2
+  },
+  "qualifications": [
+    "Real native graph COPY, score computation, score writes and publication; typed source stubs exclude ClickHouse inventory queries and correlation.",
+    "The timed service has an empty snapshot output path; snapshot serialization is excluded. Snapshot restoration semantics are covered by separate native tests.",
+    "Local ARM64 Docker VM with enforced worker quotas; three repetitions per variant do not establish dedicated production-host sizing or tail-latency guarantees.",
+    "No concurrent ingestion, native reader contention, aged graph, x86_64 benchmark or whole-estate capacity claim.",
+    "Go TotalAlloc delta counts all allocations during the operation; it is not live heap, process RSS or whole-system memory.",
+    "Baseline bfs phase includes computation and native score writes; scored-COPY bfs phase measures computation only. Compare whole-operation elapsed time.",
+    "Refresh controls share the final-score COPY warmup outside timing; only BFS computation implementation changes, at most1000 base scores change per measured operation.",
+    "Scored-COPY full-build samples precede the focused sentinel-order correction; their fixtures contain no supplied sentinel IDs. Final sentinel behavior is separately checked against the prior native writer, including duplicate label order, no-op and refresh.",
+    "Larger adjacency capacity did not restore compute time and was rejected; scratch-only full-build latency regression is retained.",
+    "Raw artifact hashes identify retained measurements; compact public results do not imply complete raw logs are published.",
+    "Final correctness follow-ups add a shared cancellation check at COPY completion and leading panic-recovery defers. Uncanceled benchmark source hashes are retained; deterministic native regressions and required gates validate these follow-ups without claiming instant native interruption."
+  ],
+  "runs": {
+    "full_100k_before": {
+      "assets": 100000,
+      "edges": 100000,
+      "passed_correctness": true,
+      "samples": [
+        {
+          "seconds": 1.034092255,
+          "allocated_bytes": 399423048,
+          "phases": {
+            "bfs": 0.644233513,
+            "copy": 0.210451136,
+            "digest": 0.052866639,
+            "filter": 0.012135936,
+            "load": 0.00010225,
+            "reach": 0.01602133,
+            "swap": 0.098269866
+          },
+          "verified": true
+        },
+        {
+          "seconds": 1.029674024,
+          "allocated_bytes": 399376952,
+          "phases": {
+            "bfs": 0.608887253,
+            "copy": 0.228654226,
+            "digest": 0.066425499,
+            "filter": 0.012383145,
+            "load": 2.6542e-05,
+            "reach": 0.0132214,
+            "swap": 0.100065459
+          },
+          "verified": true
+        },
+        {
+          "seconds": 1.035882388,
+          "allocated_bytes": 399440976,
+          "phases": {
+            "bfs": 0.654527439,
+            "copy": 0.215791413,
+            "digest": 0.056181197,
+            "filter": 0.012473604,
+            "load": 5.7083e-05,
+            "reach": 0.019701849,
+            "swap": 0.077135803
+          },
+          "verified": true
+        }
+      ],
+      "median_seconds": 1.034092255,
+      "maximum_allocated_bytes_per_operation": 399440976,
+      "raw_report_sha256": "183ed0fadd6f2fa425a43066a55ae8179fb5ff00b96d34034554011d760e6a14",
+      "source_patch_sha256": "a79e9116e48a28530a7663554642bdafb30ccd03278f8be7b216aac36f337f53",
+      "bootstrap_sha256": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e"
+    },
+    "full_100k_after": {
+      "assets": 100000,
+      "edges": 100000,
+      "passed_correctness": true,
+      "samples": [
+        {
+          "seconds": 0.567484421,
+          "allocated_bytes": 182141928,
+          "phases": {
+            "bfs": 0.144373805,
+            "copy": 0.244435347,
+            "digest": 0.066607667,
+            "filter": 0.012335687,
+            "load": 7.7501e-05,
+            "reach": 0.010322884,
+            "swap": 0.089312405
+          },
+          "verified": true
+        },
+        {
+          "seconds": 0.608796878,
+          "allocated_bytes": 182137920,
+          "phases": {
+            "bfs": 0.171601525,
+            "copy": 0.231080156,
+            "digest": 0.056639699,
+            "filter": 0.012750147,
+            "load": 2.8792e-05,
+            "reach": 0.008546418,
+            "swap": 0.12813539
+          },
+          "verified": true
+        },
+        {
+          "seconds": 0.560184593,
+          "allocated_bytes": 182127032,
+          "phases": {
+            "bfs": 0.141576667,
+            "copy": 0.225521044,
+            "digest": 0.074008037,
+            "filter": 0.012269936,
+            "load": 2.6333e-05,
+            "reach": 0.010088467,
+            "swap": 0.096679567
+          },
+          "verified": true
+        }
+      ],
+      "median_seconds": 0.567484421,
+      "maximum_allocated_bytes_per_operation": 182141928,
+      "raw_report_sha256": "1e65203650eca92967dc4ceae1a45ab3d95cef6189c6bf65b78105154aac96be",
+      "source_patch_sha256": "1f7a2093a3e40ca330267ec3d409b8e22b30c35969324ad441b3bed1218fb7bc",
+      "bootstrap_sha256": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e"
+    },
+    "full_1m_before": {
+      "assets": 1000000,
+      "edges": 1000000,
+      "passed_correctness": true,
+      "samples": [
+        {
+          "seconds": 13.066455414,
+          "allocated_bytes": 4565660224,
+          "phases": {
+            "bfs": 7.376273362,
+            "copy": 2.656659458,
+            "digest": 0.726838137,
+            "filter": 0.356949453,
+            "load": 0.000104084,
+            "reach": 0.332495038,
+            "swap": 1.617108257
+          },
+          "verified": true
+        },
+        {
+          "seconds": 13.626822926,
+          "allocated_bytes": 4566687168,
+          "phases": {
+            "bfs": 7.5007926099999995,
+            "copy": 2.847624581,
+            "digest": 0.891551294,
+            "filter": 0.432123829,
+            "load": 2.9875e-05,
+            "reach": 0.294702557,
+            "swap": 1.659977847
+          },
+          "verified": true
+        },
+        {
+          "seconds": 13.417747297,
+          "allocated_bytes": 4567133264,
+          "phases": {
+            "bfs": 7.524722897,
+            "copy": 2.688225991,
+            "digest": 0.788856863,
+            "filter": 0.455952157,
+            "load": 3.0625e-05,
+            "reach": 0.330592612,
+            "swap": 1.629353069
+          },
+          "verified": true
+        }
+      ],
+      "median_seconds": 13.417747297,
+      "maximum_allocated_bytes_per_operation": 4567133264,
+      "raw_report_sha256": "ddbbe47d69e1c5339f85d08eda789a4bfec5147a69ae6043b316526876a7fa77",
+      "source_patch_sha256": "a79e9116e48a28530a7663554642bdafb30ccd03278f8be7b216aac36f337f53",
+      "bootstrap_sha256": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e"
+    },
+    "full_1m_after": {
+      "assets": 1000000,
+      "edges": 1000000,
+      "passed_correctness": true,
+      "samples": [
+        {
+          "seconds": 10.075221173,
+          "allocated_bytes": 2336175408,
+          "phases": {
+            "bfs": 3.805813056,
+            "copy": 2.7715061309999998,
+            "digest": 0.779464369,
+            "filter": 0.360318747,
+            "load": 0.000143334,
+            "reach": 0.335485623,
+            "swap": 2.022472954
+          },
+          "verified": true
+        },
+        {
+          "seconds": 10.5139061,
+          "allocated_bytes": 2336726824,
+          "phases": {
+            "bfs": 3.85028961,
+            "copy": 2.774629063,
+            "digest": 0.815499131,
+            "filter": 0.961229396,
+            "load": 3.3416e-05,
+            "reach": 0.314536728,
+            "swap": 1.7976768810000001
+          },
+          "verified": true
+        },
+        {
+          "seconds": 10.574898445,
+          "allocated_bytes": 2337453696,
+          "phases": {
+            "bfs": 3.824693692,
+            "copy": 2.804184335,
+            "digest": 0.794733527,
+            "filter": 0.72839349,
+            "load": 3.4417e-05,
+            "reach": 0.388122385,
+            "swap": 2.034716473
+          },
+          "verified": true
+        }
+      ],
+      "median_seconds": 10.5139061,
+      "maximum_allocated_bytes_per_operation": 2337453696,
+      "raw_report_sha256": "3b4864a6f837dbe65b11c5ff6466959748c8a06dc610cd1f00258af986ce06c1",
+      "source_patch_sha256": "a1399c5ebb609d1ec5f96684671eb44b6c8fd6ac7060d93a7016acbc2b1f845c",
+      "bootstrap_sha256": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e"
+    },
+    "score_refresh_1m_before": {
+      "assets": 1000000,
+      "edges": 1000000,
+      "passed_correctness": true,
+      "samples": [
+        {
+          "seconds": 10.042618051,
+          "allocated_bytes": 2994986144,
+          "phases": {
+            "digest": 0.722107191,
+            "filter": 0.664373989,
+            "load": 4.4834e-05,
+            "reach": 0.530977164
+          },
+          "verified": true
+        },
+        {
+          "seconds": 10.687182109,
+          "allocated_bytes": 2995423336,
+          "phases": {
+            "digest": 0.888674805,
+            "filter": 0.844035543,
+            "load": 4.2542e-05,
+            "reach": 0.217522491
+          },
+          "verified": true
+        },
+        {
+          "seconds": 11.616892659,
+          "allocated_bytes": 2994515864,
+          "phases": {
+            "digest": 0.726430504,
+            "filter": 1.000120398,
+            "load": 5.1958e-05,
+            "reach": 0.765954157
+          },
+          "verified": true
+        }
+      ],
+      "median_seconds": 10.687182109,
+      "maximum_allocated_bytes_per_operation": 2995423336,
+      "raw_report_sha256": "d28e0a183bbe5b584904dc8c60fdc5f18bd3b1750ea8f6cc7d5554ef5417e90d",
+      "source_patch_sha256": "d6c677e849a7cf16b55b6a6c31d3a2e43b932efee9c089657beaa0b31b65a2f5",
+      "bootstrap_sha256": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e"
+    },
+    "score_refresh_1m_after": {
+      "assets": 1000000,
+      "edges": 1000000,
+      "passed_correctness": true,
+      "samples": [
+        {
+          "seconds": 7.380052051,
+          "allocated_bytes": 1357934448,
+          "phases": {
+            "digest": 0.701607671,
+            "filter": 0.631509117,
+            "load": 4.8417e-05,
+            "reach": 0.518763686
+          },
+          "verified": true
+        },
+        {
+          "seconds": 7.399121436,
+          "allocated_bytes": 1358737064,
+          "phases": {
+            "digest": 0.70299722,
+            "filter": 0.647090735,
+            "load": 3.8126e-05,
+            "reach": 0.781229356
+          },
+          "verified": true
+        },
+        {
+          "seconds": 7.489766842,
+          "allocated_bytes": 1357841064,
+          "phases": {
+            "digest": 0.71445211,
+            "filter": 0.368644861,
+            "load": 3.375e-05,
+            "reach": 0.736176342
+          },
+          "verified": true
+        }
+      ],
+      "median_seconds": 7.399121436,
+      "maximum_allocated_bytes_per_operation": 1358737064,
+      "raw_report_sha256": "48342d6ae68266d23ed93d848d7fc889e01c17613fc7c14be0a8e5004ef31c27",
+      "source_patch_sha256": "6e2472496f963bea3b1435d19c530d27bc51da82e810aac7622df734a357298f",
+      "bootstrap_sha256": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e"
+    },
+    "rejected_scratch_only_1m": {
+      "assets": 1000000,
+      "edges": 1000000,
+      "passed_correctness": true,
+      "samples": [
+        {
+          "seconds": 14.117885618,
+          "allocated_bytes": 2929652800,
+          "phases": {
+            "bfs": 8.375371251,
+            "copy": 2.651149509,
+            "digest": 0.789902249,
+            "filter": 0.365444304,
+            "load": 9.9126e-05,
+            "reach": 0.338574185,
+            "swap": 1.5973092439999999
+          },
+          "verified": true
+        },
+        {
+          "seconds": 14.683695321,
+          "allocated_bytes": 2928992432,
+          "phases": {
+            "bfs": 8.445467482,
+            "copy": 2.754399888,
+            "digest": 0.931214216,
+            "filter": 0.445013494,
+            "load": 3.1834e-05,
+            "reach": 0.274190188,
+            "swap": 1.833365052
+          },
+          "verified": true
+        },
+        {
+          "seconds": 14.343776005,
+          "allocated_bytes": 2929361224,
+          "phases": {
+            "bfs": 8.388284226,
+            "copy": 2.603756922,
+            "digest": 0.921485547,
+            "filter": 0.482062952,
+            "load": 2.7959e-05,
+            "reach": 0.27284664,
+            "swap": 1.675296509
+          },
+          "verified": true
+        }
+      ],
+      "median_seconds": 14.343776005,
+      "maximum_allocated_bytes_per_operation": 2929652800,
+      "raw_report_sha256": "838a357036ea0c574f2aaf7ed0d840ea2a85ab8b8055bc1d3c410f60c4a1fb7e",
+      "source_patch_sha256": "fd14b0fca0092d032c737ed3b6039ca8b4aeadea9e8f7179aa321e8e88fefb23",
+      "bootstrap_sha256": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e"
+    },
+    "rejected_larger_adjacency_capacity_1m": {
+      "assets": 1000000,
+      "edges": 1000000,
+      "passed_correctness": true,
+      "samples": [
+        {
+          "seconds": 10.076234861,
+          "allocated_bytes": 2438200808,
+          "phases": {
+            "bfs": 3.941662556,
+            "copy": 2.90220492,
+            "digest": 0.688580902,
+            "filter": 0.355961675,
+            "load": 0.000127375,
+            "reach": 0.438554458,
+            "swap": 1.7491138080000002
+          },
+          "verified": true
+        },
+        {
+          "seconds": 10.552934632,
+          "allocated_bytes": 2438285024,
+          "phases": {
+            "bfs": 3.9641775,
+            "copy": 2.915352527,
+            "digest": 0.865094732,
+            "filter": 0.460234274,
+            "load": 3.0916e-05,
+            "reach": 0.308445024,
+            "swap": 2.039584076
+          },
+          "verified": true
+        },
+        {
+          "seconds": 10.272956541,
+          "allocated_bytes": 2437584384,
+          "phases": {
+            "bfs": 3.820764375,
+            "copy": 2.839579236,
+            "digest": 0.778623846,
+            "filter": 0.451003353,
+            "load": 2.5917e-05,
+            "reach": 0.330600592,
+            "swap": 2.052344722
+          },
+          "verified": true
+        }
+      ],
+      "median_seconds": 10.272956541,
+      "maximum_allocated_bytes_per_operation": 2438285024,
+      "raw_report_sha256": "6bb05bab69d2e4114b3b208ef213ee7efc8e1109774521846ec845dabed0e111",
+      "source_patch_sha256": "7403b4eb01835b43fc4bd80b1dd292db6b90bde07ae0e109ee52f5dc8a6afd10",
+      "bootstrap_sha256": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e"
+    }
+  }
+}

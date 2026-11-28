@@ -3,10 +3,9 @@ package graphstore
 // bfs.go — weighted BFS risk propagation over the graph.
 //
 // Runs entirely in memory using the edge slice already loaded by SyncFromSources —
-// no Ladybug reads during propagation. The adjacency index is built once from allEdges
-// and shared across all goroutines read-only. Score updates are collected into a
-// channel (parallel read phase) then applied in a single write connection
-// (sequential write phase) to respect Ladybug's single-writer constraint.
+// no Ladybug reads during propagation. The adjacency index is built once and
+// shared read-only. Fresh builds write final scores during COPY; the in-place
+// refresh path applies only changed scores through a single write connection.
 
 import (
 	"context"
@@ -30,8 +29,8 @@ const (
 )
 
 // bfsScoreLabels are the Ladybug node labels whose `score` column holds
-// asset.Asset.RiskScore — the same quantity propagateRisk boosts — and which must
-// therefore receive the post-BFS write.
+// asset.Asset.RiskScore and which therefore receive risk-score refreshes.
+// Fresh COPY uses riskScoreColIdx to identify the same columns.
 //
 // The membership rule is not "has a score column". It is "the score column is the
 // asset risk score", and appendNodeValues (node_rows.go) is the authority:
@@ -75,7 +74,10 @@ type adjIndex map[string][]adjEntry
 // unrecognised edge type still gets both directions (DirBoth), so a new producer
 // over-propagates instead of silently losing a direction.
 func buildAdjIndex(edges []asset.Edge, scoreByID map[string]uint8) adjIndex {
-	idx := make(adjIndex, len(edges)*2)
+	// Edge count can exceed the number of keys by orders of magnitude on hubs
+	// and dense graphs. This is only a capacity hint: unseen endpoints still
+	// enter the map and participate in traversal.
+	idx := make(adjIndex, min(len(edges)*2, len(scoreByID)))
 	for _, e := range edges {
 		if e.SrcID == e.DstID {
 			continue // self-loops don't contribute to neighbour traversal
@@ -115,84 +117,10 @@ type scoreUpdate struct {
 	score  uint8
 }
 
-// propagateRisk runs BFS risk propagation over db in two phases and returns the
-// boosted scores keyed by node id (so the caller can stash them for the score
-// digest — the post-BFS value lives only in Ladybug, which serves it):
-//
-//  1. Read phase (parallel, 8 goroutines, zero Ladybug I/O): compute BFS boosts
-//     using a pure in-memory adjacency index built from the edges already loaded
-//     by SyncFromSources.
-//  2. Write phase (single connection): apply all score updates with one batched
-//     UNWIND per label in bfsScoreLabels. Ladybug only allows one writer at a time.
-//
-// db is the not-yet-published rebuild target, so no swap lock is needed.
-//
-// The second return reports whether every score reached the graph. This must not
-// be treated as best-effort: the caller stashes these boosts in lastScores and
-// seeds lastDigest from them, so recording a boost the graph never received
-// would make every later sweep believe the live value already matches and skip
-// repairing it. The caller must treat !ok as "stash nothing, seed nothing" and
-// fall open into a full rebuild.
-//
-// An error means the read phase did not finish (computeBoostedScores), so the
-// rebuild target holds base scores for nodes the BFS never reached. The caller
-// must not publish it: the previous graph and its scores keep serving.
-func propagateRisk(ctx context.Context, db *ladybugDB, assets []asset.Asset, edges []asset.Edge) (map[string]uint8, bool, error) {
-	if db == nil || len(assets) == 0 {
-		return map[string]uint8{}, true, nil
-	}
-	logger := log.FromContext(ctx)
-
-	boosted, err := computeBoostedScores(ctx, assets, edges)
-	if err != nil {
-		return nil, false, fmt.Errorf("propagateRisk: %w", err)
-	}
-	if len(boosted) == 0 {
-		// Nothing to write, so nothing can fail to write.
-		return boosted, true, nil
-	}
-
-	// Write phase: single write connection, one batched UNWIND SET per label — each
-	// row routed to its own label via NodeLabelFor (the same rule finalRiskScores
-	// and refreshScores partition by) rather than sent to every statement and
-	// filtered by MATCH, which would be four full passes over the boost set.
-	rowsByLabel, _, rowErr := scoreRowsByLabel(assets, func(id string) (int32, bool) {
-		s, ok := boosted[id]
-		return int32(s), ok
-	}, 0)
-	if rowErr != nil {
-		// Unreachable with an uncapped call, and reported as "not applied" rather
-		// than ignored so a future cap here cannot silently drop every score.
-		logger.Warn().Err(rowErr).Msg("graphstore: bfs score rows not built")
-		return boosted, false, nil
-	}
-
-	wc, err := db.newWriteConn()
-	if err != nil {
-		logger.Warn().Err(err).Msg("graphstore: bfs write conn failed")
-		return boosted, false, nil
-	}
-	defer wc.Close()
-
-	applied := true
-	for _, label := range bfsScoreLabels {
-		rows := rowsByLabel[label]
-		if len(rows) == 0 {
-			continue
-		}
-		if _, err := unwindInsert(wc, scoreSetQuery(label), rows); err != nil {
-			logger.Warn().Err(err).Str("label", label).Msg("graphstore: bfs score update failed")
-			applied = false
-		}
-	}
-	return boosted, applied, nil
-}
-
-// computeBoostedScores is the pure read phase of risk propagation: parallel BFS
+// computeBoostedScores is the pure computation phase of risk propagation: parallel BFS
 // over an in-memory adjacency index, returning only the nodes whose score the
-// boost RAISED (id → boosted score). No Ladybug I/O — shared by propagateRisk
-// (which writes into a not-yet-published rebuild) and refreshScores (which
-// rewrites the live graph in place on the cheap sync path).
+// boost RAISED (id → boosted score). No Ladybug I/O. Fresh and snapshot builds
+// run it before COPY; refreshScores uses it on the in-place sync path.
 //
 // A context cancelled before every node's walk was started is an error, not a
 // smaller map: a node never walked would keep its base score, which reads as
@@ -213,47 +141,47 @@ func computeBoostedScores(ctx context.Context, assets []asset.Asset, edges []ass
 	adj := buildAdjIndex(edges, scoreByID)
 
 	updates := make(chan scoreUpdate, len(assets))
-	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
-
-	var panicked atomic.Int64
-	started := 0
-	for _, a := range assets {
-		if ctx.Err() != nil {
-			break
-		}
-		started++
-		a := a
+	var panicked, started atomic.Int64
+	workers := min(8, len(assets))
+	for worker := range workers {
 		wg.Add(1)
-		sem <- struct{}{}
+		var nodeID string // private to this worker, including its panic report
 		go func() {
 			defer wg.Done()
-			defer func() { <-sem }()
-			// A panic in one node's BFS must never crash the worker
-			// mid-rebuild, but it fails the whole map, like a cancellation.
+			// An incomplete worker invalidates the entire result, just as an
+			// interrupted walk does. No partial score map may be published.
 			defer func() {
 				if rec := recover(); rec != nil {
 					panicked.Add(1)
 					log.FromContext(ctx).Error().Interface("panic", rec).
-						Str("node_id", a.ID).Msg("BFS boost panicked")
+						Str("node_id", nodeID).Msg("BFS boost panicked")
 				}
 			}()
-
-			boost := computeBFSBoost(a.ID, scoreByID, adj)
-			if boost <= 0 {
-				return
-			}
-			newScore := uint8(math.Min(100, float64(a.RiskScore)+boost))
-			if newScore > a.RiskScore {
-				updates <- scoreUpdate{nodeID: a.ID, score: newScore}
+			scratch := newBFSScratch()
+			for i := worker; i < len(assets); i += workers {
+				if ctx.Err() != nil {
+					return
+				}
+				a := assets[i]
+				nodeID = a.ID
+				started.Add(1)
+				boost := scratch.boost(a.ID, scoreByID, adj)
+				if boost <= 0 {
+					continue
+				}
+				newScore := uint8(math.Min(100, float64(a.RiskScore)+boost))
+				if newScore > a.RiskScore {
+					updates <- scoreUpdate{nodeID: a.ID, score: newScore}
+				}
 			}
 		}()
 	}
 
 	wg.Wait()
 	close(updates)
-	if started < len(assets) {
-		return nil, fmt.Errorf("computeBoostedScores: walked %d of %d nodes: %w", started, len(assets), ctx.Err())
+	if started.Load() < int64(len(assets)) && ctx.Err() != nil {
+		return nil, fmt.Errorf("computeBoostedScores: walked %d of %d nodes: %w", started.Load(), len(assets), ctx.Err())
 	}
 	if n := panicked.Load(); n > 0 {
 		return nil, fmt.Errorf("computeBoostedScores: %d of %d node walks panicked", n, len(assets))
@@ -269,47 +197,62 @@ func computeBoostedScores(ctx context.Context, assets []asset.Asset, edges []ass
 // concurrent goroutines. Traverses adj up to bfsMaxDepth hops from nodeID,
 // accumulating propagated risk weighted by edge type and hop decay.
 func computeBFSBoost(nodeID string, scoreByID map[string]uint8, adj adjIndex) float64 {
+	return newBFSScratch().boost(nodeID, scoreByID, adj)
+}
+
+type bfsFrontier struct {
+	id          string
+	attenuation float64
+}
+
+// Each worker owns its scratch space. Reusing it changes neither adjacency
+// ordering nor the node/depth budgets that define which scores contribute.
+type bfsScratch struct {
+	visited map[string]struct{}
+	first   [bfsMaxNodes]bfsFrontier
+	second  [bfsMaxNodes]bfsFrontier
+}
+
+func newBFSScratch() *bfsScratch {
+	return &bfsScratch{visited: make(map[string]struct{}, bfsMaxNodes)}
+}
+
+func (s *bfsScratch) boost(nodeID string, scoreByID map[string]uint8, adj adjIndex) float64 {
 	if nodeID == "" {
 		return 0
 	}
 
-	type frontier struct {
-		id          string
-		attenuation float64
-	}
-
 	var totalPropagated float64
-	visited := make(map[string]struct{}, bfsMaxNodes)
-	visited[nodeID] = struct{}{}
-	current := []frontier{{id: nodeID, attenuation: 1.0}}
+	clear(s.visited)
+	s.visited[nodeID] = struct{}{}
+	current, next := s.first[:0], s.second[:0]
+	current = append(current, bfsFrontier{id: nodeID, attenuation: 1.0})
 
-	for depth := 0; depth < bfsMaxDepth && len(current) > 0 && len(visited) < bfsMaxNodes; depth++ {
-		var next []frontier
+	for depth := 0; depth < bfsMaxDepth && len(current) > 0 && len(s.visited) < bfsMaxNodes; depth++ {
+		next = next[:0]
 		for _, f := range current {
-			if len(visited) >= bfsMaxNodes {
+			if len(s.visited) >= bfsMaxNodes {
 				break
 			}
 			for _, neighbor := range adj[f.id] {
-				if len(visited) >= bfsMaxNodes {
+				if len(s.visited) >= bfsMaxNodes {
 					break
 				}
-				if _, seen := visited[neighbor.neighborID]; seen {
+				if _, seen := s.visited[neighbor.neighborID]; seen {
 					continue
 				}
-				visited[neighbor.neighborID] = struct{}{}
+				s.visited[neighbor.neighborID] = struct{}{}
 
-				// A zero-score node contributes nothing itself but is still expanded:
-				// roles, SGs and subnets are usually unscored, and stopping at them cut
-				// risk off from everything beyond the first intermediate hop.
+				// Unscored intermediate identities still carry paths to scored nodes.
 				hopAttenuation := f.attenuation * edgeWeight(neighbor.edgeType) * bfsHopDecay
 				totalPropagated += float64(scoreByID[neighbor.neighborID]) * hopAttenuation
 
-				if len(visited) < bfsMaxNodes {
-					next = append(next, frontier{id: neighbor.neighborID, attenuation: hopAttenuation})
+				if len(s.visited) < bfsMaxNodes {
+					next = append(next, bfsFrontier{id: neighbor.neighborID, attenuation: hopAttenuation})
 				}
 			}
 		}
-		current = next
+		current, next = next, current
 	}
 
 	return normaliseBFSBoost(totalPropagated)

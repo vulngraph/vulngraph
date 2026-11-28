@@ -20,7 +20,7 @@ import (
 // with the asset slice it is built from.
 func buildNodeRows(assets []asset.Asset, edges []asset.Edge, sigByResource map[string]NodeSignals, reachComplete bool) map[string][]map[string]any {
 	byLabel := map[string][]map[string]any{}
-	_ = streamNodeRows(assets, newReachOverlay(edges), sigByResource, reachComplete, map[string]string{},
+	_ = streamNodeRows(assets, newReachOverlay(edges), sigByResource, reachComplete, nil, map[string]string{},
 		func(label, _ string, vals []any) error {
 			cols := nodeCSVCols[label]
 			row := make(map[string]any, len(cols))
@@ -73,6 +73,9 @@ func exposedSeedSet(edges []asset.Edge) map[string]bool {
 // prewarm — deriving it inside meant three full passes over a million-plus edges and three
 // copies of both maps. See reachOverlay.
 //
+// boosted supplies final risk scores for COPY only. A nil map retains base
+// observations, as required by the load digest and reference UNWIND loader.
+//
 // nodeLabel is filled with id→label for every emitted node AND doubles as the
 // dedup set: the same logical asset can surface under two type variants (e.g. a
 // serviceaccount under both an old and a canonical type) that map to one Ladybug
@@ -85,7 +88,7 @@ func exposedSeedSet(edges []asset.Edge) map[string]bool {
 // not-reached node then gets ReachUnknown (fail-open, no must-fix signal)
 // instead of ReachNone — asserting "definitively unreachable" over a partial
 // edge set silently demoted real must-fix findings to "contained".
-func streamNodeRows(assets []asset.Asset, ov reachOverlay, sigByResource map[string]NodeSignals, reachComplete bool, nodeLabel map[string]string, emit func(label, id string, vals []any) error) error {
+func streamNodeRows(assets []asset.Asset, ov reachOverlay, sigByResource map[string]NodeSignals, reachComplete bool, boosted map[string]uint8, nodeLabel map[string]string, emit func(label, id string, vals []any) error) error {
 	// ov.exposed is the CONFIRMED-tier exposure set. INV-1: an identity (IAM
 	// user/role, service account) is a principal, never itself a node on the
 	// internet, so identity sources are excluded from it (the same invariant
@@ -117,7 +120,16 @@ func streamNodeRows(assets []asset.Asset, ov reachOverlay, sigByResource map[str
 			continue
 		}
 		nodeLabel[a.ID] = label
-		if err := emit(label, a.ID, appendNodeValues(vals[:0], label, a, nodeSignals(a.ID))); err != nil {
+		vals = appendNodeValues(vals[:0], label, a, nodeSignals(a.ID))
+		// Override only risk-score columns. Package.score holds finding severity,
+		// and the source assets must retain their base scores for the digest and
+		// snapshot. No second asset slice or per-node write is needed.
+		if column, carriesRisk := riskScoreColIdx[label]; carriesRisk {
+			if score, ok := boosted[a.ID]; ok {
+				vals[column] = int32(score)
+			}
+		}
+		if err := emit(label, a.ID, vals); err != nil {
 			return err
 		}
 	}
@@ -206,4 +218,34 @@ func appendCertValues(vals []any, meta map[string]string) []any {
 		expiringSoon = 1
 	}
 	return append(vals, meta["expires_at"], days, expiringSoon)
+}
+
+// Sentinel rows are seeded after COPY. Mirror scoreRowsByLabel's first
+// risk-bearing occurrence, which can differ from the first loaded label when
+// a reserved ID also appears under a non-risk label. Most builds have neither
+// reserved ID in the boost map and need no additional walk.
+func sentinelRiskScores(assets []asset.Asset, boosted map[string]uint8) (internetScore, secretScore uint8) {
+	internetPending, secretPending := boosted[InternetNodeID] > 0, boosted[secretWildcardID] > 0
+	for i := 0; i < len(assets) && (internetPending || secretPending); i++ {
+		a := &assets[i]
+		if (a.ID != InternetNodeID || !internetPending) && (a.ID != secretWildcardID || !secretPending) {
+			continue
+		}
+		label := NodeLabelFor(a.Type)
+		if _, ok := riskScoreColIdx[label]; !ok {
+			continue
+		}
+		if a.ID == InternetNodeID {
+			internetPending = false
+			if label == NodeAsset {
+				internetScore = boosted[a.ID]
+			}
+		} else {
+			secretPending = false
+			if label == NodeAsset {
+				secretScore = boosted[a.ID]
+			}
+		}
+	}
+	return internetScore, secretScore
 }

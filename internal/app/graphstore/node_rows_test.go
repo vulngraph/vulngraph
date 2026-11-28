@@ -198,7 +198,7 @@ func TestNodeCSVSetMatchesRowMaps(t *testing.T) {
 	dir := t.TempDir()
 	csvs := newNodeCSVSet(dir)
 	nodeLabel := map[string]string{}
-	require.NoError(t, streamNodeRows(assets, newReachOverlay(edges), sigs, true, nodeLabel, csvs.write))
+	require.NoError(t, streamNodeRows(assets, newReachOverlay(edges), sigs, true, nil, nodeLabel, csvs.write))
 	require.NoError(t, csvs.close())
 
 	byLabel := buildNodeRows(assets, edges, sigs, true)
@@ -268,7 +268,7 @@ func TestStreamNodeRowsRetainsNoRowSet(t *testing.T) {
 	streamed, streamedAllocs := retainedHeap(func() any {
 		nodeLabel := make(map[string]string, len(assets))
 		rows := 0
-		err := streamNodeRows(assets, reachOverlay{}, nil, true, nodeLabel, func(string, string, []any) error {
+		err := streamNodeRows(assets, reachOverlay{}, nil, true, nil, nodeLabel, func(string, string, []any) error {
 			rows++
 			return nil
 		})

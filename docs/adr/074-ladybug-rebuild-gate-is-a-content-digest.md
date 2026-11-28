@@ -9,9 +9,20 @@ rebuild.
 **Current implementation (2026-11-28):** the digest gate is shipped. The source-query
 bottleneck identified in the August amendment has since been addressed by narrow
 version-key selection, projected asset hydration and bounded critical-edge reads.
-The proposed removal of the post-COPY BFS score write is still unimplemented.
+Fresh and snapshot builds also load final risk scores directly during COPY, as
+described below.
 See the [November amendment](#2026-11-28-source-reader-fixes-and-current-boundaries)
 for current code and evidence; the dated investigations below describe their original source.
+
+## Current scoring path (2026-11-28)
+
+Fresh and snapshot builds now compute boosts before COPY and load final risk
+scores directly. Base observations and their digest remain unchanged; Package
+severity remains separate. A failed BFS or COPY returns before publication and
+before score/digest state is stored. In-place score refreshes retain their bounded
+native writes. See [measurements and correctness tests](../performance/native-risk-loading.md).
+The post-COPY writer and `scoresApplied` discussion below records the earlier
+implementation and its failures, not the current load sequence.
 
 ## Context
 
@@ -308,18 +319,14 @@ reach overlay and the in-memory BFS (`computeBoostedScores`) are each small by
 comparison. This strengthens the rejection above: even a small closure would have
 saved almost nothing.
 
-**Not implemented:** remove the write. Because
-`computeBoostedScores` is pure, it can run before `bulkSyncCopy`, with
-`appendNodeValues` emitting the boosted score into the node CSV so COPY loads the
-final value. There is no fixed point: a node's boost depends on its neighbours' base
-scores. It is left for its own change because:
-
-- The Scores half would fingerprint the boosted score rather than the base (strictly
-  more sensitive, but a change in meaning).
-- The `scoresApplied` mechanism collapses, since a failed COPY aborts the build;
-  its three latch sites and their tests go with it.
-- `bfsScoreLabels` merges into `riskScoreColIdx` — the seam that previously served
-  stale K8sWorkload scores.
+**Implemented in the later native-scoring change:** remove the second write.
+`computeBoostedScores` now runs before `bulkSyncCopy`, and node-row construction
+overrides only risk-score columns. Contrary to the earlier proposal, the digest
+still fingerprints base observations: the score override is confined to COPY's
+row buffer. Snapshot observations also keep their base scores. COPY failure
+aborts the build before publication, so a separate `scoresApplied` flag is no
+longer necessary. Native tests preserve package severity, sentinel routing,
+failed-build recovery and warm-start behavior.
 
 `refreshScores` keeps its `UNWIND SET` (the cheap path has no COPY). At the per-row
 write cost the benchmark shows, the 25,000-row cap holds the swap lock far longer
@@ -354,9 +361,11 @@ records the measured reduction and regression guards. These source costs are no
 longer unimplemented proposals.
 
 The rebuild still holds source slices and constructs an off-side native graph.
-`SyncFromSources` still calls `propagateRisk` after COPY, and score-only refreshes
-still write scores in place. Removing that write requires a new matched experiment;
-the August phase split does not establish today's dominant cost for every estate.
+`SyncFromSources` now computes risk before COPY and loads final scores directly;
+score-only refreshes still write scores in place. The later
+[native-load measurements](../performance/native-risk-loading.md) establish the
+scoped build/refresh benefit. Neither those component fixtures nor the August
+phase split establish today's dominant cost for every estate.
 An unchanged digest skips rebuilding, but does not avoid the source read. An atomic
 graph swap also does not establish a single committed generation across independent
 ClickHouse source tables.

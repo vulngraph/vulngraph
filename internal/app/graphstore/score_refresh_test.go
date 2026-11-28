@@ -39,7 +39,7 @@ func TestPropagateRiskReportsWriteFailure(t *testing.T) {
 		edges := []asset.Edge{{SrcID: "lb-1", SrcType: "load_balancer", DstID: "role-1",
 			DstType: "iam_role", EdgeType: "has_role", Properties: map[string]string{}}}
 
-		boosted, applied, err := propagateRisk(ctx, db, assets, edges)
+		boosted, applied, err := legacyPropagateRisk(ctx, db, assets, edges)
 		require.NoError(t, err)
 		require.NotEmpty(t, boosted, "fixture must produce at least one boost to be meaningful")
 		require.False(t, applied,
@@ -52,7 +52,7 @@ func TestPropagateRiskReportsWriteFailure(t *testing.T) {
 		require.NoError(t, err)
 		defer db.close()
 		// No edges means no boosts, so there is nothing that could fail to land.
-		_, applied, err := propagateRisk(ctx, db, nil, nil)
+		_, applied, err := legacyPropagateRisk(ctx, db, nil, nil)
 		require.NoError(t, err)
 		require.True(t, applied)
 	})

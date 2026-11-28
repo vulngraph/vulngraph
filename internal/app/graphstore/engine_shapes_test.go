@@ -21,7 +21,7 @@ func loadShapesFixture(t *testing.T) *ladybug.Connection {
 	t.Helper()
 	assets, edges, sigs := copyFixture()
 	_, wc := openTestDB(t)
-	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), sigs, true, 4, nil)
+	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), sigs, true, 4, nil, nil)
 	require.NoError(t, err)
 	return wc
 }
@@ -92,7 +92,7 @@ func queryRows(t *testing.T, conn *ladybug.Connection, q string) [][]any {
 func TestEngineShapes_VariableLengthPathOnDenseGraph(t *testing.T) {
 	assets, edges := denseFixture(20000, 8)
 	_, wc := openTestDB(t)
-	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 4, nil)
+	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 4, nil, nil)
 	require.NoError(t, err)
 
 	for _, depth := range []int{2, 4} {
@@ -104,7 +104,7 @@ func TestEngineShapes_VariableLengthPathOnDenseGraph(t *testing.T) {
 func TestEngineShapes_CypherPoolCapsPathDepth(t *testing.T) {
 	assets, edges := denseFixture(2000, 4)
 	db, wc := openTestDB(t)
-	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 4, nil)
+	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 4, nil, nil)
 	require.NoError(t, err)
 
 	cypher := func(q string) ([][]any, error) {
@@ -158,7 +158,7 @@ func TestEngineShapes_UntypedRelationshipAcrossLabels(t *testing.T) {
 	assets, edges, sigs := copyFixture()
 	edges = append(edges, asset.Edge{SrcID: "lb-1", SrcType: "load_balancer", DstID: "repo-1", DstType: "github_repo", EdgeType: "defined_in"})
 	_, wc := openTestDB(t)
-	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), sigs, true, 4, nil)
+	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), sigs, true, 4, nil, nil)
 	require.NoError(t, err)
 	// lb-1 has one loaded edge into each of three labels: Asset (internet),
 	// IamRole and Repo. The fork could silently drop the cross-label rows.

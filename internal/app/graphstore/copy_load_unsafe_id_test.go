@@ -28,7 +28,7 @@ func TestBulkSyncCopy_UnsafeIDsDropNotAbort(t *testing.T) {
 		edges = append(edges, asset.Edge{SrcID: id, SrcType: "load_balancer", DstID: "role-1", DstType: "iam_role", EdgeType: "has_role"})
 	}
 
-	stats, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 1, nil)
+	stats, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 1, nil, nil)
 	require.NoError(t, err, "one bad id must not abort the whole rebuild")
 	require.Equal(t, len(unsafe), stats.droppedUnsafeID)
 	require.Equal(t, 1, stats.edgesLoaded)

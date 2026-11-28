@@ -46,7 +46,7 @@ func TestPropagateRisk_CancelledContextIsAnError(t *testing.T) {
 	defer db.close()
 	assets, edges := boostFixture(10)
 
-	boosted, applied, err := propagateRisk(cancelledContext(), db, assets, edges)
+	boosted, applied, err := legacyPropagateRisk(cancelledContext(), db, assets, edges)
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, applied)
 	require.Nil(t, boosted)

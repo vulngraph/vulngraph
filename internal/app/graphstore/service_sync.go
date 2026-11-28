@@ -264,6 +264,15 @@ func (s *Service) SyncFromSources(ctx context.Context, topoVersion uint64, asset
 		}
 	}
 
+	// Compute against base observations before allocating the replacement graph.
+	// COPY writes final risk scores directly; a canceled/incomplete walk cannot
+	// publish base scores or latch a digest for an incomplete graph.
+	boosted, bfsErr := computeBoostedScores(ctx, allAssets, allEdges)
+	if bfsErr != nil {
+		return fmt.Errorf("SyncFromSources: %w", bfsErr)
+	}
+	phases.mark(phaseBFS)
+
 	// Build the replacement graph in a fresh in-memory database.
 	newDB, err := openAndInit(s.bufferMB, s.poolSize, s.queryThreads)
 	if err != nil {
@@ -274,40 +283,21 @@ func (s *Service) SyncFromSources(ctx context.Context, topoVersion uint64, asset
 		newDB.close()
 		return fmt.Errorf("SyncFromSources: write conn: %w", err)
 	}
-	loadStats, err := bulkSyncCopy(ctx, wc, allAssets, allEdges, ov, sigByResource, reachComplete, s.resolveLoadThreads(), edges.VerifyDepartedAssets)
+	loadStats, err := bulkSyncCopy(ctx, wc, allAssets, allEdges, ov, sigByResource, reachComplete, s.resolveLoadThreads(), edges.VerifyDepartedAssets, boosted)
 	if err != nil {
 		wc.Close()
 		newDB.close()
 		return fmt.Errorf("SyncFromSources: %w", err)
 	}
 	s.storeLoadStats(ctx, loadStats)
-	// Close the write connection before propagation. Ladybug is single-writer: if it
-	// stays open, every BFS score update fails to acquire a write connection.
+	// COPY has stored final scores. Release its write connection before publication.
 	wc.Close()
 	phases.mark(phaseCopy)
 
-	// Propagate risk scores via BFS using the edges already in memory — no extra
-	// Ladybug reads. Returns which nodes the BFS boosted, purely as an observability
-	// signal on the rebuild log line: the post-BFS score itself lives in Ladybug,
-	// which is what serves it. The second return says whether every score reached
-	// the graph — see propagateRisk.
-	boosted, scoresApplied, bfsErr := propagateRisk(ctx, newDB, allAssets, allEdges)
-	if bfsErr != nil {
-		// Publishing would serve base scores for every node the BFS never
-		// reached. Abandon the candidate; the live graph keeps its scores.
-		newDB.close()
-		return fmt.Errorf("SyncFromSources: %w", bfsErr)
-	}
-	// Stash what the graph now holds per score-bearing node, so a later Scores-half
-	// change can diff-and-write in place instead of rebuilding — but ONLY when every
-	// score actually landed. See propagateRisk's second return.
-	if scoresApplied {
-		finals := finalRiskScores(allAssets, boosted)
-		s.lastScores.Store(&finals)
-	} else {
-		logger.Warn().Msg("graphstore: bfs scores not fully applied — score stash withheld, next sync rebuilds")
-	}
-	phases.mark(phaseBFS)
+	// Successful COPY already stored every final risk score. Only now may the
+	// score stash describe this replacement graph.
+	finals := finalRiskScores(allAssets, boosted)
+	s.lastScores.Store(&finals)
 
 	// Swap the new graph in. The write lock waits for in-flight reads to drain, so
 	// the old database has no readers by the time we close it.
@@ -347,7 +337,7 @@ func (s *Service) SyncFromSources(ctx context.Context, topoVersion uint64, asset
 		// pod's first sync can skip its rebuild. Zero (digest failed) seeds nothing
 		// — the first sync then rebuilds, which is the fail-open default.
 		var topoDigest uint64
-		if digErr == nil && scoresApplied {
+		if digErr == nil {
 			topoDigest = dig.Topo
 		}
 		snap := GraphSnapshot{
@@ -384,12 +374,9 @@ func (s *Service) SyncFromSources(ctx context.Context, topoVersion uint64, asset
 	// could not be computed, so the next sweep rebuilds rather than comparing against
 	// a stale value.
 	//
-	// Also skipped when the BFS scores did not all land. Withholding the score stash
-	// is NOT sufficient on its own: the Scores half is computed from the assets
-	// ClickHouse returned, not from the stash, so an unchanged corpus would match it
-	// next sweep and the cheap path would skip the refresh that repairs the graph.
-	// Latching nothing is what actually forces the rebuild.
-	if digErr == nil && scoresApplied {
+	// Any BFS or COPY failure returned before publication. The source digest
+	// still fingerprints base observations, so unchanged input can skip safely.
+	if digErr == nil {
 		s.lastDigest.Store(&dig)
 	}
 	s.recordSyncPath(syncPathFull, time.Since(start))

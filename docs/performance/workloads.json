@@ -4101,7 +4101,7 @@
         "module:internal/app/graphstore/traversal_liveness.go",
         "module:internal/jobs/ladybug_rebuild.go"
       ],
-      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+      "next_action": "Native build and score-refresh component costs are recorded in native-risk-loading.md; measure current-source SQL plus concurrent ingestion/readers, freshness and recovery on the declared profiles and native architectures before full-profile acceptance."
     },
     {
       "id": "graph.scheduled",

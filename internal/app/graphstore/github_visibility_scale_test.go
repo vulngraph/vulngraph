@@ -49,7 +49,7 @@ func TestGitHubVisibilityFixtureReplay(t *testing.T) {
 			conn, err := db.newWriteConn()
 			require.NoError(t, err)
 			defer conn.Close()
-			_, err = bulkSyncCopy(t.Context(), conn, assets, fixture.Edges, newReachOverlay(fixture.Edges), nil, true, 4, nil)
+			_, err = bulkSyncCopy(t.Context(), conn, assets, fixture.Edges, newReachOverlay(fixture.Edges), nil, true, 4, nil, nil)
 			require.NoError(t, err)
 			seconds := time.Since(start).Seconds()
 			runtime.ReadMemStats(&after)

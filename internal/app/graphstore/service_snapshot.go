@@ -82,6 +82,11 @@ func (s *Service) LoadFromSnapshot(ctx context.Context, signals SignalSource) er
 	snap.Assets = filterLadybugAssets(snap.Assets, snap.Edges)
 	ov := newReachOverlay(snap.Edges)
 
+	boosted, bfsErr := computeBoostedScores(ctx, snap.Assets, snap.Edges)
+	if bfsErr != nil {
+		return fmt.Errorf("LoadFromSnapshot: %w", bfsErr)
+	}
+
 	newDB, err := openAndInit(s.bufferMB, s.poolSize, s.queryThreads)
 	if err != nil {
 		return fmt.Errorf("LoadFromSnapshot: %w", err)
@@ -96,7 +101,7 @@ func (s *Service) LoadFromSnapshot(ctx context.Context, signals SignalSource) er
 	// deliberately avoids a ClickHouse round trip, and any endpoint misclassified
 	// as endpoint_absent instead of endpoint_expired for this one load is corrected
 	// within seconds by the background refresh that runs after warm start.
-	loadStats, err := bulkSyncCopy(ctx, wc, snap.Assets, snap.Edges, ov, sigByResource, snap.ReachComplete, s.resolveLoadThreads(), nil)
+	loadStats, err := bulkSyncCopy(ctx, wc, snap.Assets, snap.Edges, ov, sigByResource, snap.ReachComplete, s.resolveLoadThreads(), nil, boosted)
 	if err != nil {
 		wc.Close()
 		newDB.close()
@@ -105,21 +110,10 @@ func (s *Service) LoadFromSnapshot(ctx context.Context, signals SignalSource) er
 	s.storeLoadStats(ctx, loadStats)
 	wc.Close()
 
-	boosted, scoresApplied, bfsErr := propagateRisk(ctx, newDB, snap.Assets, snap.Edges)
-	if bfsErr != nil {
-		newDB.close()
-		return fmt.Errorf("LoadFromSnapshot: %w", bfsErr)
-	}
-	// Stash ONLY what the graph actually holds. A failed BFS write means the live
-	// scores are un-boosted, so recording the boosts would make every later sweep
-	// no-op against a wrong value that refreshScores' diff then refuses to correct.
-	// Leaving the stash and the digest unset falls open into a full rebuild.
-	if scoresApplied {
-		finals := finalRiskScores(snap.Assets, boosted)
-		s.lastScores.Store(&finals)
-	} else {
-		logger.Warn().Msg("graphstore: bfs scores not fully applied — score stash withheld, next sync rebuilds")
-	}
+	// COPY has stored the final scores; the snapshot's base observations remain
+	// unchanged for digest verification and the next source comparison.
+	finals := finalRiskScores(snap.Assets, boosted)
+	s.lastScores.Store(&finals)
 
 	s.mu.Lock()
 	old := s.db
@@ -137,9 +131,8 @@ func (s *Service) LoadFromSnapshot(ctx context.Context, signals SignalSource) er
 	// rebuild it owes — so seed nothing and let the first sync rebuild (fail open).
 	// Scores/Signals come from the recompute: signals are re-queried fresh above,
 	// not stored in the snapshot.
-	// scoresApplied gates this for the same reason it gates the stash: a seeded digest
-	// with un-boosted scores in the graph lets the follow-up sync skip the repair.
-	if snap.TopoDigest != 0 && scoresApplied {
+	// BFS/COPY errors returned before publication, so every stored score landed.
+	if snap.TopoDigest != 0 {
 		if dig, digErr := computeLoadDigest(snap.Assets, snap.Edges, ov, sigByResource, snap.ReachComplete); digErr == nil && dig.Topo == snap.TopoDigest {
 			s.lastDigest.Store(&dig)
 		} else {

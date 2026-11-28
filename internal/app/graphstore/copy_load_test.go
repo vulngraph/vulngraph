@@ -154,7 +154,7 @@ func TestBulkSyncCopyEquivalence(t *testing.T) {
 	require.NoError(t, bulkSync(ctx, wcUnwind, assets, edges, sigs))
 
 	_, wcCopy := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, 4, nil)
+	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, 4, nil, nil)
 	require.NoError(t, copyErr)
 
 	checks := []string{
@@ -242,7 +242,7 @@ func TestFederatedAccessRoundTripsProvenance(t *testing.T) {
 	assertProvenance(t, wcUnwind)
 
 	_, wcCopy := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, 4, nil)
+	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, 4, nil, nil)
 	require.NoError(t, copyErr)
 	assertProvenance(t, wcCopy)
 }
@@ -294,7 +294,7 @@ func TestDefinedInIamRoleRoundTripsProvenance(t *testing.T) {
 	assertProvenance(t, wcUnwind)
 
 	_, wcCopy := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, 4, nil)
+	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, 4, nil, nil)
 	require.NoError(t, copyErr)
 	assertProvenance(t, wcCopy)
 }
@@ -386,7 +386,7 @@ func TestBulkSyncCopyEscaping(t *testing.T) {
 	ctx := context.Background()
 	assets, edges, sigs := copyFixture()
 	_, wc := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wc, assets, edges, newReachOverlay(edges), sigs, true, 2, nil)
+	_, copyErr := bulkSyncCopy(ctx, wc, assets, edges, newReachOverlay(edges), sigs, true, 2, nil, nil)
 	require.NoError(t, copyErr)
 
 	res, err := wc.Query(`MATCH (a:Asset {id:'lb-1'}) RETURN a.name`)
@@ -432,7 +432,7 @@ func TestBulkSyncCopyControlChars(t *testing.T) {
 			Region: "eu-west-1", AccountID: "999988887777"},
 	}
 	_, wc := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wc, assets, nil, reachOverlay{}, nil, true, 2, nil)
+	_, copyErr := bulkSyncCopy(ctx, wc, assets, nil, reachOverlay{}, nil, true, 2, nil, nil)
 	require.NoError(t, copyErr,
 		"COPY must survive embedded newlines, commas, tabs, and duplicate IDs")
 

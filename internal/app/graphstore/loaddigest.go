@@ -111,7 +111,7 @@ func computeLoadDigest(
 	// sorting well over a million strings per sweep. NOT xor, which cancels
 	// duplicate rows. The row count is mixed in at the end so additive
 	// collisions (and any cancellation) cannot hide a changed row count.
-	err := streamNodeRows(assets, ov, nil, reachComplete, map[string]string{},
+	err := streamNodeRows(assets, ov, nil, reachComplete, nil, map[string]string{},
 		func(label, id string, vals []any) error {
 			riskIdx, hasRisk := riskScoreColIdx[label]
 			h := fnv.New64a()

@@ -41,7 +41,7 @@ func bulkSync(ctx context.Context, conn *ladybug.Connection, assets []asset.Asse
 		inserted += n
 	}
 
-	if err := seedSentinels(conn); err != nil {
+	if err := seedSentinels(conn, 0, 0); err != nil {
 		logger.Warn().Err(err).Msg("graphstore: sentinel seed")
 	}
 
@@ -79,7 +79,7 @@ func (r *relRows) add(e asset.Edge, row map[string]any) {
 // buildEdgeRows groups edges by Ladybug rel table and constructs per-row maps
 // (keyed "src","dst", plus prop keys). Rel tables not loaded into Ladybug (
 // high-volume/topology context edges with no named-query usage) are skipped here
-// — they remain in the Go edge slice for BFS (propagateRisk) and the snapshot.
+// — they remain in the Go edge slice for risk computation and the snapshot.
 func buildEdgeRows(edges []asset.Edge) map[string]relRows {
 	byRel := map[string]relRows{}
 	for _, e := range edges {
@@ -237,21 +237,23 @@ func edgeRowValue(e asset.Edge, rowKey string) any {
 
 // seedSentinels creates the synthetic nodes that edges MATCH against: the
 // internet exposure target, the wildcard-secret target, and the DSPM DataClass
-// classification targets. Idempotent (MERGE / fresh-DB CREATE).
-func seedSentinels(conn *ladybug.Connection) error {
-	if res, err := conn.Query(
-		`MERGE (n:Asset {id: 'internet'}) ` +
-			`SET n.name = 'internet', n.type = 'internet', n.provider = '', ` +
-			`n.region = '', n.account_id = '', n.score = 0`); err != nil {
+// classification targets. The two scores preserve post-BFS values when those
+// Asset IDs were supplied by the source. Absent/unboosted sentinels stay zero.
+// Idempotent (MERGE / fresh-DB CREATE).
+func seedSentinels(conn *ladybug.Connection, internetScore, secretScore uint8) error {
+	if res, err := conn.Query(fmt.Sprintf(
+		`MERGE (n:Asset {id: 'internet'}) `+
+			`SET n.name = 'internet', n.type = 'internet', n.provider = '', `+
+			`n.region = '', n.account_id = '', n.score = %d`, internetScore)); err != nil {
 		return fmt.Errorf("internet sentinel: %w", err)
 	} else {
 		res.Close()
 	}
 
-	if res, err := conn.Query(
-		`MERGE (n:Asset {id: 'secret:*'}) ` +
-			`SET n.name = 'all secrets (wildcard)', n.type = 'secret_wildcard', n.provider = '', ` +
-			`n.region = '', n.account_id = '', n.score = 0`); err != nil {
+	if res, err := conn.Query(fmt.Sprintf(
+		`MERGE (n:Asset {id: 'secret:*'}) `+
+			`SET n.name = 'all secrets (wildcard)', n.type = 'secret_wildcard', n.provider = '', `+
+			`n.region = '', n.account_id = '', n.score = %d`, secretScore)); err != nil {
 		return fmt.Errorf("secret-wildcard sentinel: %w", err)
 	} else {
 		res.Close()

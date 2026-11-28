@@ -138,7 +138,7 @@ var ladybugRelProps = map[string][]relProp{
 // rel tables loaded into Ladybug — derived from the graphschema registry's Loaded
 // flag (each unloaded rel carries a DropReason there). Edges mapping
 // to any rel table absent here are skipped at insert time; they remain in the
-// Go edge slice for BFS (propagateRisk) and the snapshot.
+// Go edge slice for risk computation and the snapshot.
 var ladybugRelSpec = buildLadybugRelSpec()
 
 func buildLadybugRelSpec() map[string]relEndpoints {
@@ -173,8 +173,9 @@ type expiredEphemeralVerifier func(ctx context.Context, ids []string) (map[strin
 // bulkSyncCopy loads nodes then rels into the (empty) write connection's database
 // via COPY. threads<=0 uses defaultLoadThreads(). reachComplete=false degrades
 // not-reached nodes to ReachUnknown (see buildNodeRows). verifyExpired may be nil
-// (see expiredEphemeralVerifier).
-func bulkSyncCopy(ctx context.Context, conn *ladybug.Connection, assets []asset.Asset, edges []asset.Edge, ov reachOverlay, sigByResource map[string]NodeSignals, reachComplete bool, threads int, verifyExpired expiredEphemeralVerifier) (copyStats, error) {
+// (see expiredEphemeralVerifier). boosted overrides only asset-risk columns;
+// nil loads base scores for reference tests. Source assets remain unchanged.
+func bulkSyncCopy(ctx context.Context, conn *ladybug.Connection, assets []asset.Asset, edges []asset.Edge, ov reachOverlay, sigByResource map[string]NodeSignals, reachComplete bool, threads int, verifyExpired expiredEphemeralVerifier, boosted map[string]uint8) (copyStats, error) {
 	logger := log.FromContext(ctx)
 	if threads <= 0 {
 		threads = defaultLoadThreads()
@@ -191,7 +192,7 @@ func bulkSyncCopy(ctx context.Context, conn *ladybug.Connection, assets []asset.
 	//
 	// Rows stream straight from the asset slice into the per-label CSVs. Nothing
 	// materialises a second copy of the node set: the source assets slice is
-	// still needed afterwards by propagateRisk, internetHops and WriteSnapshot,
+	// still needed afterwards by the score stash, cache prewarm and WriteSnapshot,
 	// so holding a second full-size copy alongside it is memory the rebuild
 	// cannot afford at scale.
 	//
@@ -203,7 +204,7 @@ func bulkSyncCopy(ctx context.Context, conn *ladybug.Connection, assets []asset.
 	// different label than the rel declares" (always a bug).
 	nodeLabel := make(map[string]string, len(assets))
 	csvs := newNodeCSVSet(dir)
-	err = streamNodeRows(assets, ov, sigByResource, reachComplete, nodeLabel, csvs.write)
+	err = streamNodeRows(assets, ov, sigByResource, reachComplete, boosted, nodeLabel, csvs.write)
 	if cerr := csvs.close(); err == nil {
 		err = cerr
 	}
@@ -219,7 +220,10 @@ func bulkSyncCopy(ctx context.Context, conn *ladybug.Connection, assets []asset.
 	}
 
 	// ── Sentinels (created after node COPY, before rel COPY) ─────────────────
-	if err := seedSentinels(conn); err != nil {
+	// Preserve the old writer's first risk-bearing label for each reserved ID.
+	// A Package occurrence is skipped by that writer even if it won COPY dedup.
+	internetScore, secretScore := sentinelRiskScores(assets, boosted)
+	if err := seedSentinels(conn, internetScore, secretScore); err != nil {
 		logger.Warn().Err(err).Msg("graphstore: sentinel seed")
 	}
 	// Sentinels are :Asset/:DataClass unconditionally — they are MERGE'd under those
@@ -368,6 +372,11 @@ func bulkSyncCopy(ctx context.Context, conn *ladybug.Connection, assets []asset.
 			Msg("graphstore: security-critical edges dropped at load because their endpoint carries a different node label than the rel declares — blast radius and attack-path queries are understated; fix the producer/rel label agreement")
 	}
 	logEvent.Msg("graphstore: bulk sync complete (COPY)")
+	// These COPY calls complete synchronously. Observe cancellation on return
+	// so both source and snapshot callers discard the replacement before publication.
+	if err := ctx.Err(); err != nil {
+		return copyStats{}, fmt.Errorf("bulkSyncCopy: canceled before publication: %w", err)
+	}
 	return stats, nil
 }
 

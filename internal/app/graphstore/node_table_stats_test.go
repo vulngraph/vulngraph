@@ -30,7 +30,7 @@ func TestBulkSyncCopy_CountsNodeTablesFromTheEngine(t *testing.T) {
 	for i := range assets {
 		assets[i] = asset.Asset{ID: fmt.Sprintf("lb-%06d", i), Name: "lb", Type: "load_balancer", Provider: "aws"}
 	}
-	stats, err := bulkSyncCopy(ctx, wc, assets, nil, newReachOverlay(nil), nil, true, 2, nil)
+	stats, err := bulkSyncCopy(ctx, wc, assets, nil, newReachOverlay(nil), nil, true, 2, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(n+2), stats.nodeTableRows[NodeAsset], "assets plus the internet and secret-wildcard sentinels")
 	require.Greater(t, stats.nodeTableRows[NodeAsset], int64(LadybugNodeGroupRows))

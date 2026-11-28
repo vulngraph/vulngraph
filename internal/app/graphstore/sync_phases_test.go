@@ -192,7 +192,7 @@ func phaseConstName(t *testing.T, phase string) string {
 // InternetNodeID, exposedSeedSet does neither — so N independent derivations is N
 // chances for the pair to drift, and drift here moves must-fix classification.
 //
-// Source-level for the same reason as TestDigestLatchIsGatedOnScoresApplied: the
+// Source-level for the same reason as the graph-source phase guards: the
 // drift is invisible (no error, just a differently-scored graph), and the natural way
 // to add a fourth consumer is to call the two derivations again.
 func TestReachOverlayIsDerivedInOnePlace(t *testing.T) {

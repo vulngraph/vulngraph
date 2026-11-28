@@ -11,8 +11,8 @@ For images in a **private Amazon ECR registry**
 credentials of the enabled AWS connector **for the registry's account**
 (`ecr:GetAuthorizationToken`, `internal/collect/aws/ecrauth.go`) and then pulls
 the image. These permissions are **not** included in `ViewOnlyAccess` or
-`SecurityAudit`. Together they are the AWS managed
-`AmazonEC2ContainerRegistryReadOnly` policy minus its describe/list actions.
+`SecurityAudit`. Together they are a subset of the AWS managed
+`AmazonEC2ContainerRegistryReadOnly` policy.
 
 > Vulngraph never grants this itself: no code path grants IAM permissions to Vulngraph or
 > anyone else. Its only IAM writes are human-approved key actions through the executor

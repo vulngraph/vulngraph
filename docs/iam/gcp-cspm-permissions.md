@@ -1,4 +1,4 @@
-# GCP permissions for the CIS GCP / GKE posture reads
+# GCP posture check permissions
 
 Vulngraph's GCP collector (`internal/collect/gcp`) evaluates CIS Google Cloud
 Platform Foundation 5.0 and CIS GKE 2.0 from read-only API calls. The
@@ -151,12 +151,12 @@ could read every log entry in the organization) and not organization-wide
 Viewer:
 
 ```sh
-gcloud iam roles create graphCspmOrgReader --organization=<ORG_ID> \
-  --title="Vulngraph CSPM organization reader" --stage=GA \
+gcloud iam roles create graphPostureOrgReader --organization=<ORG_ID> \
+  --title="Vulngraph posture check organization reader" --stage=GA \
   --permissions=resourcemanager.organizations.get,logging.sinks.list,essentialcontacts.contacts.list,accessapproval.settings.get,accesscontextmanager.policies.list,accesscontextmanager.servicePerimeters.list,orgpolicy.policies.get
 gcloud organizations add-iam-policy-binding <ORG_ID> \
   --member="serviceAccount:graph-collector@<PROJECT>.iam.gserviceaccount.com" \
-  --role=organizations/<ORG_ID>/roles/graphCspmOrgReader
+  --role=organizations/<ORG_ID>/roles/graphPostureOrgReader
 ```
 
 Bind the same role on folders too, if some projects should count an

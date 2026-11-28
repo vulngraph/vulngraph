@@ -7,7 +7,8 @@ rather than the repository, so this is what tells `aws-ecr-scanning-disabled`
 whether a repository whose own `scanOnPush` flag is off is in fact scanned by
 a registry rule (AWS FSBP ECR.1).
 
-The AWS-managed `SecurityAudit` and `ReadOnlyAccess` policies already grant it.
+The `GraphReadOnly` role needs no extra statement for it: it is not among the extra reads in
+`deploy/aws/graph-readonly-role.yaml`, so the attached `SecurityAudit` or `ViewOnlyAccess` policy covers it.
 A hand-written least-privilege policy for `GraphReadOnly` needs:
 
 ```json

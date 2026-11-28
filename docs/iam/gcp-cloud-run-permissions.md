@@ -27,7 +27,7 @@ that role to the collector's identity on each project (or on the folder/org):
 | Permission | Used for |
 |---|---|
 | `run.services.list` | listing services (ingress, URL, traffic, service account) |
-| `run.revisions.list` | resolving the image digest each serving revision runs |
+| `run.revisions.get` | resolving the image digest each serving revision runs (one read per serving revision) |
 | `run.services.getIamPolicy` | the `allUsers` invoker check, called only for `ingress=all` services |
 
 All three are read-only and change nothing.
@@ -38,7 +38,7 @@ The collector never fails silently. Each gap below logs a warning, and the
 first two also mark the sweep partial:
 
 - **No `run.services.list`**: no Cloud Run services are collected at all.
-- **No `run.revisions.list`**: services are still collected, but none gets a
+- **No `run.revisions.get`**: services are still collected, but none gets a
   `runs_image` edge. Their images are not scanned, and image CVEs cannot reach
   must-fix through Cloud Run.
 - **No `run.services.getIamPolicy`**: an `ingress=all` service keeps

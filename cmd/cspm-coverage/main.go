@@ -1,5 +1,5 @@
-// Command cspm-coverage regenerates docs/cspm-coverage.md — Vulngraph's CSPM
-// coverage of each public benchmark and compliance framework — from the
+// Command cspm-coverage regenerates docs/cspm-coverage.md — Vulngraph's posture
+// check coverage of each public benchmark and compliance framework — from the
 // matrices in internal/checks/benchmarks, their upstream snapshots and the
 // framework mappings in internal/checks/frameworks.
 //

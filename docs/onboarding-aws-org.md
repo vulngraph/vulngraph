@@ -156,6 +156,7 @@ policies' versions current on 2026-10-09):
 | `glue:GetMLTransforms`, `s3express:GetLifecycleConfiguration` | Glue ML transform encryption and S3 directory bucket lifecycle posture ([aws-data-store-permissions.md](iam/aws-data-store-permissions.md)) |
 | `waf:GetRule`, `waf-regional:GetRule`, `wafv2:GetRuleGroup` | WAF rule contents for the WAF Classic empty-rule and v2 rule-metric checks ([aws-cloudfront-waf-permissions.md](iam/aws-cloudfront-waf-permissions.md)) |
 | `macie2:GetMacieSession`, `macie2:GetAutomatedDiscoveryConfiguration` | Macie status per region ([aws-logging-detection-permissions.md](iam/aws-logging-detection-permissions.md)) |
+| `ebs:GetSnapshotBlock`, `ebs:ListSnapshotBlocks`, `ebs:ListChangedBlocks`, `ec2:DescribeSnapshots` | Disk scan of existing snapshots ([disk-scan-aws.md](iam/disk-scan-aws.md)). Only with `GrantDiskScanRead=true` on `graph-readonly-role.yaml`, which the org StackSet does not pass; off by default. `ec2:DescribeSnapshots` is already in `SecurityAudit`. A snapshot holds a whole disk, secrets included |
 | `s3:GetObject` on `*tfstate*` / `*terraform-state*` buckets the account owns (`s3:ResourceAccount`) | Terraform ownership ([iam/README.md](iam/README.md)). Only with `GrantTerraformStateRead=true`; off by default |
 
 Two of these extras can expose secrets to the role Vulngraph assumes (the

@@ -37,6 +37,10 @@ for another installation.
 
 See [GitHub investigations](../queries.md#github-apps-and-workflows) for App grants,
 workflow token scopes and the conditions required to emit potential-path findings.
+||||||| parent of 804887e (Docs accuracy pass: IAM, onboarding and coverage)
+No organization or account permissions are needed. `GET /orgs/{org}/installation`
+(`resolve.go`) and the token exchange authenticate as the App itself and need
+no permission. Install the App only on the repositories you want inventoried.
 
 ## Okta
 

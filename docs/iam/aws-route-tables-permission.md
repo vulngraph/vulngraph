@@ -13,7 +13,7 @@ That single fact drives three things:
   route to an egress-only internet gateway carries no inbound traffic);
 - the `aws-rds-public-subnet-igw` check.
 
-The AWS-managed `SecurityAudit` and `ReadOnlyAccess` policies already grant it
+The AWS-managed `SecurityAudit` policy that `GraphReadOnly` attaches already grants it
 (`ec2:Describe*`). A hand-written least-privilege policy for `GraphReadOnly`
 needs this statement added:
 

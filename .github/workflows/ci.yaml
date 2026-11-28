@@ -24,6 +24,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Documentation-only pull requests skip the jobs that cannot see a documentation
+  # change: race, govulncheck, frontend, integration, release stack, helm and the
+  # Docker and performance runs. Everything that reads documentation (lint, unit,
+  # generated files, structural guards, secret scan, docs build) still runs. Any
+  # file outside the list below, including Go, frontend, deploy, migrations,
+  # workflows and JSON under docs/, runs the full gate. A failure to list the
+  # changed files fails the job, so classification never defaults to skipping.
+  changes:
+    name: classify changed files
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          docs_only=false
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            files="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(.+\.md|docs/images/.+|llms\.txt|mkdocs\.yml|requirements-docs\.txt)$'; then
+              docs_only=true
+            fi
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only"
+
   # ── Fetch liblbug.so once, share via artifact ───────────────────────────
   # All jobs that need CGO against LadybugDB download this artifact: the pinned
   # prebuilt release, sha256-verified by scripts/fetch-ladybug.sh.
@@ -197,7 +231,8 @@ jobs:
   # the slowest after the guards; as separate jobs they overlap with it.
   race:
     name: go test (race detector)
-    needs: fetch-ladybug
+    needs: [fetch-ladybug, changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -317,7 +352,8 @@ jobs:
 
   govulncheck:
     name: govulncheck
-    needs: fetch-ladybug
+    needs: [fetch-ladybug, changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -504,6 +540,8 @@ jobs:
   # ── Frontend ────────────────────────────────────────────────────────────
   frontend:
     name: frontend (typecheck, test, spec drift)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -535,7 +573,8 @@ jobs:
   # ── Integration + OpenAPI contract ─────────────────────────────────────
   integration:
     name: integration + spec contract
-    needs: fetch-ladybug
+    needs: [fetch-ladybug, changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -617,6 +656,8 @@ jobs:
   # graph_scanner, and the datastores must refuse each what it was not given.
   release-stack:
     name: release stack (least-privilege datastore users)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -785,6 +826,8 @@ jobs:
   # A template error otherwise surfaces only at a user's `helm install`.
   helm:
     name: helm lint + template
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1076,6 +1119,7 @@ jobs:
   # Actions cache.
   docker-build:
     name: docker image smoke test (${{ matrix.arch }})
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
@@ -1087,7 +1131,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1138,34 +1182,40 @@ jobs:
 
   # Performance is a pre-merge gate; do not repeat it on main or releases.
   pipeline-throughput:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true'
     uses: $/.github/workflows/pipeline-throughput.yaml
 
   required:
     name: CI required
     if: always()
-    needs: [fetch-ladybug, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs]
+    needs: [changes, fetch-ladybug, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every applicable check to pass
         env:
           RESULTS: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
         run: |
           python3 - <<'PYCODE'
           import json, os, sys
           results = json.loads(os.environ["RESULTS"])
-          required = {"fetch-ladybug", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
+          required = {"changes", "fetch-ladybug", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
           pr_only = {"migration-order", "docker-build", "pipeline-throughput"}
+          docs_skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
+          docs_only = os.environ.get("DOCS_ONLY") == "true"
           expected = required | pr_only
           if set(results) != expected:
               sys.exit("Required job inventory does not match workflow dependencies")
           errors = []
           for job in sorted(expected):
               result = results[job]["result"]
-              want = "success" if job in required or os.environ["EVENT_NAME"] == "pull_request" else "skipped"
-              if result != want:
-                  errors.append(f"{job}: {result} (expected {want})")
+              want = {"success"} if job in required or os.environ["EVENT_NAME"] == "pull_request" else {"skipped"}
+              if docs_only and job in docs_skippable:
+                  want = {"success", "skipped"}
+              if result not in want:
+                  errors.append(f"{job}: {result} (expected {' or '.join(sorted(want))})")
           if errors:
               sys.exit("\n".join(errors))
           print("Every applicable check passed")

@@ -16,7 +16,7 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 def performance_policy_errors(ci, pipeline, trends):
     errors = []
     caller = re.search(r"^  pipeline-throughput:\n(.*?)(?=^  \w)", ci, re.M | re.S)
-    if not caller or "    if: github.event_name == 'pull_request'\n" not in caller[1]:
+    if not caller or not re.search(r"^    if: github\.event_name == 'pull_request'( && .*)?\n", caller[1], re.M):
         errors.append("performance caller must be PR-only")
     expected = "    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'\n"
     if expected not in pipeline:
@@ -39,13 +39,22 @@ class CIPolicyTest(unittest.TestCase):
         cls.program = textwrap.dedent(aggregate.split("<<'PYCODE'\n", 1)[1].split("          PYCODE", 1)[0])
         cls.pr_only = {"migration-order", "docker-build", "pipeline-throughput"}
 
-    def gate(self, event, change=None, program=None):
+    docs_skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
+
+    def gate(self, event, change=None, program=None, docs_only=False):
         results = {job: {"result": "skipped" if event != "pull_request" and job in self.pr_only else "success"} for job in self.jobs}
+        if docs_only:
+            for job in self.docs_skippable:
+                results[job]["result"] = "skipped"
         if change:
             change(results)
+        env = {**os.environ, "RESULTS": json.dumps(results), "EVENT_NAME": event}
+        env.pop("DOCS_ONLY", None)
+        if docs_only:
+            env["DOCS_ONLY"] = "true"
         return subprocess.run(
             [sys.executable, "-c", program or self.program],
-            env={**os.environ, "RESULTS": json.dumps(results), "EVENT_NAME": event},
+            env=env,
             capture_output=True, text=True, check=False,
         )
 
@@ -54,7 +63,7 @@ class CIPolicyTest(unittest.TestCase):
 
     def test_policy_rejects_automatic_performance_regressions(self):
         mutations = [
-            (self.ci.replace("  pipeline-throughput:\n    if: github.event_name == 'pull_request'\n", "  pipeline-throughput:\n"), self.pipeline, self.trends),
+            (re.sub(r"(?m)^(  pipeline-throughput:\n(?:    needs: .*\n)?)    if: .*\n", r"\1", self.ci), self.pipeline, self.trends),
             (self.ci, self.pipeline.replace("    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'\n", ""), self.trends),
             (self.ci, self.pipeline, self.trends.replace("on:\n", "on:\n  schedule:\n    - cron: '0 0 * * *'\n")),
         ]
@@ -76,6 +85,39 @@ class CIPolicyTest(unittest.TestCase):
                 for state in ("failure", "cancelled", "skipped"):
                     with self.subTest(event=event, job=job, state=state):
                         self.assertNotEqual(0, self.gate(event, lambda results: results[job].update(result=state)).returncode)
+
+    def test_docs_only_pull_request_may_skip_heavy_jobs(self):
+        result = self.gate("pull_request", docs_only=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_docs_only_still_requires_every_other_job(self):
+        for job in self.jobs:
+            if job in self.docs_skippable:
+                continue
+            for state in ("failure", "cancelled", "skipped"):
+                with self.subTest(job=job, state=state):
+                    result = self.gate("pull_request", lambda results: results[job].update(result=state), docs_only=True)
+                    self.assertNotEqual(0, result.returncode)
+
+    def test_docs_only_still_fails_a_skippable_job_that_failed(self):
+        for job in self.docs_skippable:
+            for state in ("failure", "cancelled"):
+                with self.subTest(job=job, state=state):
+                    result = self.gate("pull_request", lambda results: results[job].update(result=state), docs_only=True)
+                    self.assertNotEqual(0, result.returncode)
+
+    def test_code_pull_request_cannot_skip_heavy_jobs(self):
+        for job in self.docs_skippable:
+            with self.subTest(job=job):
+                result = self.gate("pull_request", lambda results: results[job].update(result="skipped"))
+                self.assertNotEqual(0, result.returncode)
+
+    def test_every_docs_skippable_job_depends_on_the_classifier(self):
+        for job in self.docs_skippable:
+            block = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [a-z0-9-]+:\n)", self.ci, re.M | re.S)
+            self.assertIsNotNone(block, job)
+            self.assertIn("changes", re.search(r"^    needs: (.*)\n", block[1], re.M)[1], job)
+            self.assertIn("needs.changes.outputs.docs_only != 'true'", block[1], job)
 
     def test_missing_job_and_unexpected_main_performance_fail(self):
         self.assertNotEqual(0, self.gate("pull_request", lambda results: results.pop("pipeline-throughput")).returncode)

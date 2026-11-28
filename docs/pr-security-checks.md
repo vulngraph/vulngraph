@@ -6,6 +6,16 @@ failed, cancelled or unexpectedly skipped jobs. The release workflow calls the
 same CI workflow before publishing an image. The CI concurrency group includes
 the calling workflow and event so release verification does not cancel normal CI.
 
+A `changes` job lists the files in a pull request. When every changed file is
+Markdown, `docs/images/`, `llms.txt`, `mkdocs.yml` or `requirements-docs.txt`, the
+jobs that cannot see such a change are skipped: race, govulncheck, frontend,
+integration, release stack, Helm, and the Docker and performance runs. Lint, unit
+tests (several read documentation), generated-file checks, structural guards, the
+secret scan and the documentation build still run. Any other file, or a failure to
+list the files, runs the full gate. `CI required` accepts a skip for those jobs
+only when `changes` reported documentation-only, and still fails any of them that
+failed or was cancelled. `scripts/ci_policy_test.py` exercises this.
+
 Performance pipeline checks are required on pull requests to `main`. They are
 intentionally skipped on pushes to `main`, merge-group runs and release verification;
 the aggregate gate accepts that skip only outside pull requests. Regular correctness,

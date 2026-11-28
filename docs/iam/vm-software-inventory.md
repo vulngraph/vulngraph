@@ -1,8 +1,9 @@
 # VM software inventory (SSM Inventory / GCP OS Config)
 
 Vulngraph knows what is installed on a VM only through the cloud's own OS inventory
-service. There is no agent of Vulngraph's own and no disk snapshotting
-([ADR 034](../adr/034-agentless-scanning-scope.md)). The AWS and GCP collectors read the
+service. There is no agent of Vulngraph's own
+([ADR 034](../adr/034-agentless-scanning-scope.md)). Reading a VM's disk from a snapshot is a
+separate opt-in, off by default ([AWS](disk-scan-aws.md), [Azure](disk-scan-azure.md), [ADR 096](../adr/096-opt-in-vm-disk-scanning.md)). The AWS and GCP collectors read the
 package list the SSM agent / OS Config agent already reports, link each instance to its
 packages (`runs_package`), and match those packages against the distribution's advisory
 source (see [Advisory sources](#advisory-sources)). That is what lets "internet-exposed VM
@@ -29,7 +30,8 @@ Vulngraph: [bring your own agent](byoa-inventory.md) (`package_inventory` value 
 }
 ```
 
-AWS's `ReadOnlyAccess` managed policy already includes both. Coverage also needs, on the
+The `SecurityAudit` and `ViewOnlyAccess` policies that `GraphReadOnly` attaches already include both
+([onboarding-aws-org.md](../onboarding-aws-org.md#permissions)). Coverage also needs, on the
 instance side:
 
 - the SSM agent running, and the instance managed by Systems Manager (an instance profile
@@ -93,7 +95,7 @@ and builds its `PackageId` from them (`libssl3_3.0.2-0ubuntu1.15_amd64.deb`), an
 findings proves nothing, and the OSV refresh never resolves a finding on such a package by
 absence. Container image scans read the dpkg database directly (its `Source` field,
 distroless `status.d/` included) and Alpine's `origin`, so image packages are matched by
-source package. VM disks are not scanned (ADR 034).
+source package. VM disks are read only where disk scanning is switched on for the connector.
 
 **Red Hat and SUSE in OSV.** OSV keys Red Hat by CPE product stream
 (`Red Hat:enterprise_linux:9::baseos`, `…:9::appstream`, minor-scoped `…:10.1` from RHEL 10)

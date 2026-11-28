@@ -24,11 +24,14 @@ requirements:
   - {id: "A.2", title: "Written incident plan", controls: []}
 ```
 
+`framework`, `name`, `version` and at least one `sources` entry are required, and so is at least one
+requirement. Keys not shown here are refused. Only `*.yaml` files are read, not `.yml`.
+
 - **`id`** is the requirement's ID in the standard. It must be unique within the file.
 - **`title`** is a short paraphrase, 1 to 12 words. Do not paste copyrighted standard text.
 - **`controls`** lists benchmark controls as `benchmark/control`, for example `cis-aws-foundations/2.3` or
   `aws-fsbp/IAM.6`. The benchmarks are in [`internal/checks/benchmarks`](../../internal/checks/benchmarks)
-  and their coverage is in [CSPM coverage](../cspm-coverage.md). Controls name benchmark rows, never checks:
+  and their coverage is in [posture check coverage](../cspm-coverage.md). Controls name benchmark rows, never checks:
   a check added to a row reaches every requirement that maps it.
 - A requirement with no controls is shown as needing human evidence. It never passes by itself.
 - `unjoined` is optional. It counts evidence in your source that maps to no control, and a requirement

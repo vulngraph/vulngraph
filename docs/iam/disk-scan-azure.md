@@ -2,12 +2,17 @@
 
 Vulngraph can inventory the packages installed on an Azure VM by reading a snapshot
 of its managed disk, for VMs that have no software inventory from another source. It
-is **off by default**. A connector that does not enable it reports its VMs as
+is **off by default**, and opt-in at two levels: the `DISK_SCAN_ENABLED` switch on the worker and
+scanner pods ([configuration](../configuration.md)), and a mode an admin sets on each connector. A connector that does not enable it reports its VMs as
 "disk scan not enabled", which is a distinct state: never "clean", and never an error.
 
 Nothing is installed in the VM and nothing runs inside the guest. Vulngraph reads the
 package databases (dpkg, apk, rpm) from the disk image and matches them against the
 same advisory sources as every other package inventory.
+
+> **Not yet run against real Azure.** The snapshotter and the SAS grant and revoke are covered by unit
+> tests with fakes. They have not been run end to end against a real Azure subscription, and the role
+> definitions below have not been checked against one. Try one VM first.
 
 ## Two modes
 

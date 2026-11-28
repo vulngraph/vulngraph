@@ -5,7 +5,15 @@ inventory ([vm-software-inventory.md](vm-software-inventory.md)). Disk scanning 
 instances where that is missing: Vulngraph reads the instance's EBS snapshot, finds the
 OS package database on the disk, and uses the package list the same way it uses SSM's.
 
-It is **off by default and strictly opt-in per connector**. A connector without the
+It is **off by default and opt-in at three levels**: the `DISK_SCAN_ENABLED` switch on the worker and
+scanner pods ([configuration](../configuration.md)), the IAM grant below, and a mode an admin sets on each
+connector. With any one missing, nothing is read.
+
+> **Not yet run against real AWS.** The unit tests cover the snapshot reads, the snapshotter and the STS
+> session policies with fakes. The flow has not been run end to end against a real AWS account, so
+> check the first scans (the `permission_denied` and `encrypted_no_key` gaps) before relying on it.
+
+It is strictly opt-in per connector. A connector without the
 permissions below shows disk scanning as **not enabled**. That is its own state: it is
 never reported as "clean" and never raised as an error.
 
@@ -27,8 +35,10 @@ Vulngraph never treats either as "no vulnerable packages".
 
 ### Mode 1: existing snapshots (read-only)
 
-Deploy `graph-readonly-role.yaml` (or the org StackSet that wraps it) with
-`GrantDiskScanRead=true`. The default is `false`. That adds, to `GraphReadOnly`:
+Deploy `graph-readonly-role.yaml` with `GrantDiskScanRead=true`. The default is `false`.
+`graph-org-stackset.yaml` and the Terraform modules do not pass this parameter, so an
+organization rollout needs its own deployment of the member template with it set (or the statement
+below added to the role by whatever provisions it). That adds, to `GraphReadOnly`:
 
 ```json
 {
@@ -53,7 +63,8 @@ the account.
 Everything in mode 1, plus a separate role that is allowed to write only this:
 
 - `ec2:CreateSnapshot`, and only when the request tags the new snapshot
-  `vulngraph-disk-scan` (and no other tag);
+  `vulngraph-disk-scan` (and no other tag). The statement on the volume side has no tag condition,
+  so the role can snapshot any volume in the account;
 - `ec2:CreateTags`, and only while a snapshot is being created, so the role cannot tag or
   re-tag a snapshot that already exists;
 - `ec2:DeleteSnapshot`, and only for snapshots that already carry the

@@ -21,7 +21,10 @@ the ceiling. Create a dedicated App with only these, all **read-only**:
 | Code scanning alerts: read | `GET /orgs/{org}/code-scanning/alerts`, `GET /repos/{repo}/code-scanning/alerts` (`ghas.go`, `ghas_closed.go`) | code-scanning findings |
 | Secret scanning alerts: read | `GET /orgs/{org}/secret-scanning/alerts`, `GET /repos/{repo}/secret-scanning/alerts` (`ghas.go`, `ghas_closed.go`) | leaked-secret findings and GitHub's validity verdict |
 
-No organization or account permissions are needed. `GET /orgs/{org}/installation`
+The installed-App inventory also calls `GET /orgs/{org}/installations` with the installation token
+(`app_inventory.go`). If GitHub refuses it for the App's permissions, that inventory is recorded as
+incomplete (unknown), not empty; nothing else depends on it. `GET /app` and `GET /app/installations`
+use the App's own JWT and need no permission. `GET /orgs/{org}/installation`
 (`resolve.go`) and the token exchange authenticate as the App itself and need
 no permission. Install the App only on the repositories you want inventoried.
 

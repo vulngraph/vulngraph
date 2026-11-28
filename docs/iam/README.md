@@ -78,7 +78,9 @@ the read-only role Vulngraph assumes in each account is **provisioned**, and let
 mechanism re-apply it everywhere.
 
 The policy grants only reads: `s3:GetObject` on state objects plus
-`s3:ListBucket`/`s3:GetBucketLocation` on the buckets. Reading a state object
+`s3:ListBucket`/`s3:GetBucketLocation` on the buckets (without `s3:ListBucket`, S3 answers 403
+instead of 404 for a missing key, which reads as an unreadable state). The
+`GrantTerraformStateRead` template option grants only the `s3:GetObject` statement. Reading a state object
 reads every secret in it (see the warning above). Its wildcards match every
 bucket whose name contains `terraform-state` or `tfstate`, and the
 `s3:ResourceAccount` condition holds them to buckets the role's own account owns

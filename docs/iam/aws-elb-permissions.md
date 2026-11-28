@@ -14,8 +14,8 @@ These reads feed the AWS FSBP ELB checks (internal/checks/aws_elb.go). They live
 | `elasticloadbalancing:DescribeTargetGroups` | target group protocol and health-check protocol (`lb_target_group` assets) | `aws-elb-target-group-unencrypted`, `aws-elb-target-group-health-check-unencrypted` |
 | `elasticloadbalancing:DescribeLoadBalancerPolicies` | Classic SSL negotiation policies (`Reference-Security-Policy`), only for balancers with an HTTPS/SSL listener | `aws-elb-weak-tls-policy` |
 
-Access-log attributes are returned by the same attribute call but are not
-stored here: access logging is graded by the logging checks.
+The access-log attributes come from the same attribute call (third row). They are graded by the
+logging checks, not the ELB ones.
 
 The AWS-managed `SecurityAudit` policy (`elasticloadbalancing:Describe*`) that
 the `GraphReadOnly` role attaches grants all of them, so a deployed

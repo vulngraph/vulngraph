@@ -55,7 +55,7 @@ function ComplianceLegend() {
     <div className="space-y-3 rounded-lg border border-border-subtle bg-surface-2 p-3">
       <p className="text-[11px] leading-snug text-text-3">
         A control passes when none of the checks mapped to it have an open finding. This is
-        baseline coverage computed from the current CSPM and scan checks — a snapshot, not a
+        baseline coverage computed from the current posture and scan checks — a snapshot, not a
         certified audit or a substitute for one.
       </p>
       <div className="grid gap-2 sm:grid-cols-2">

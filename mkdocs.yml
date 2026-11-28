@@ -80,7 +80,7 @@ nav:
       - Queries and detections: queries.md
       - Agent access and optional AI: agent-access.md
       - Model providers and costs: llm-providers.md
-      - CSPM coverage: cspm-coverage.md
+      - Posture check coverage: cspm-coverage.md
   - Operate:
       - Security hardening: security-hardening.md
       - Threat model: threat-model.md

@@ -15,18 +15,18 @@ theme:
   logo: images/mark.svg
   favicon: images/mark.svg
   palette:
-    - scheme: slate
-      primary: custom
-      accent: teal
-      toggle:
-        icon: material/white-balance-sunny
-        name: Switch to light mode
     - scheme: default
       primary: custom
       accent: teal
       toggle:
         icon: material/weather-night
         name: Switch to dark mode
+    - scheme: slate
+      primary: custom
+      accent: teal
+      toggle:
+        icon: material/white-balance-sunny
+        name: Switch to light mode
   features:
     - navigation.tabs
     - navigation.sections
@@ -60,7 +60,7 @@ validation:
     anchors: info
 nav:
   - Overview:
-      - Welcome: README.md
+      - Documentation: README.md
       - Product security: use-cases/product-security.md
       - Cloud security: use-cases/cloud-security.md
       - Detection and response: use-cases/detection-response.md

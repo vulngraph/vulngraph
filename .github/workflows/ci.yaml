@@ -1119,7 +1119,7 @@ jobs:
   # Performance is a pre-merge gate; do not repeat it on main or releases.
   pipeline-throughput:
     if: github.event_name == 'pull_request'
-    uses: ./.github/workflows/pipeline-throughput.yaml
+    uses: $/.github/workflows/pipeline-throughput.yaml
 
   required:
     name: CI required

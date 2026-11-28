@@ -68,7 +68,7 @@ not a cold-disk measurement. Snapshots are disabled. Seeding time is separate.
   records image identities, container limits and working-tree changes.
 
 The ClickHouse container defaults to 8 GiB and four CPUs; override with
-`PERF_CH_MEMORY` and `PERF_CH_CPUS`. The Go process defaults to `GOMAXPROCS=4` and
+`PERF_CH_MEMORY` and `PERF_CH_CPUS`. The CI workflows set 3 GiB and two CPUs. The Go process defaults to `GOMAXPROCS=4` and
 uses a 256 MiB Ladybug buffer pool for small profiles and 1,280 MiB (the worker
 default) for the three large profiles. Override with `PERF_LADYBUG_MB` to test memory
 pressure. Both configurations use two query threads and two loader threads.
@@ -178,7 +178,7 @@ PERF_CONNECTOR_MAX=1000 PERF_SOAK_SECONDS=300 \
 The optional soak adds actual River consumers at the production queue concurrency
 for sync, enrichment, correlation and graph rebuilds. It replays the collected
 fixtures through the production workers, four local enrichment sources and 24
-correlation rules. Every wave changes 1% of asset and edge properties. It waits
+correlation rules (the 25 production rules less CI access). Every wave changes 1% of asset and edge properties. It waits
 for those queues to drain, then requires the database backlog of findings still
 awaiting enrichment to be empty.
 The production admission path creates one durable backfill job when work is
@@ -250,8 +250,8 @@ these workflows. Keep baseline JSON outside the source tree and retain the raw
 samples so changes can be reviewed.
 
 CI gates cardinality, safety, API request budgets, query counts, result bounds and
-signal write counts rather than wall-clock thresholds. Manual workflow runs use
-10,000-resource connector fixtures. These representative scenarios cover every
+signal write counts rather than wall-clock thresholds. Manual `Pipeline throughput`
+runs use 10,000-resource connector fixtures; `Performance trends` uses 1,000. These representative scenarios cover every
 connector type, but not every service family, API quota, throttling pattern or
 production payload. Full-suite connector correctness tests remain separate from
 performance measurements.

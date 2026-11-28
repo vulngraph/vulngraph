@@ -12,7 +12,7 @@ The target is evidence-backed coverage of every critical workload and at least
 an engineering coverage target, not a statistical claim that there is a 90%
 probability of having no remaining performance problems.
 
-Current accepted coverage under inventory `2026-11-27.1`: **0 / 1,090 (0%)**
+Current accepted coverage under inventory (`workloads.json`) revision `2026-11-28.1`: **0 / 1,090 (0%)**
 for each small/target/stress native Linux AMD64/ARM64 combination; **0 / 113**
 critical families accepted. The [versioned inventory and budgets](performance/README.md)
 now establish the initial denominator and reconciliation guard. No prior result
@@ -102,7 +102,7 @@ their applicability. Passing CI does not establish a project-wide denominator.
 | PERF-03/04 | Narrow finding-page reads and selected service reads have measured results. | General asset inventory and dashboard summary/cluster/facet/identity/posture/drift costs remain open. Establish baseline query plans, exact outputs and concurrent-ingest costs next. |
 | PERF-05 | Repeated graph builds include a fixture with 20 million stored package memberships, 810,000 graph nodes and 1.95 million core edges; unchanged and topology-change cases were measured. | Complete dense/hub, fallback, snapshot and concurrent-read scenarios with phase and whole-process budgets. Stored package memberships are not resident graph edges. |
 | PERF-06 | Eight representative connector fixtures exercise 40 sync scenarios. | Reconcile all service families and extend latency, pagination, quota, partial-access and overlap scenarios. Mock SDK results do not measure live-provider capacity. |
-| PERF-07 | Four local enrichment sources, 24 rules and automatic backfill have persisted-output checks. | Cover remaining rule/source families, shared inputs, high fan-out and complete deferred work under load. |
+| PERF-07 | Four local enrichment sources, 24 of the 25 registered correlation rules (the soak omits CI access) and automatic backfill have persisted-output checks. | Cover remaining rule/source families, shared inputs, high fan-out and complete deferred work under load. |
 | PERF-08/09 | Existing sustained tests exercise selected service calls. External feeds, scans and LLM work are not consumed by those tests. | Measure external processing separately and add actual HTTP/MCP/browser traffic; service-call latency does not close these items. |
 | PERF-10/11 | Fresh synthetic datasets and repeated runs with at least five minutes of sustained work exist. | Add aged datastore profiles, maintenance interference, saturation/recovery and the 24-hour mixed target-load soak. Seeded history and short runs do not establish elapsed-soak evidence. |
 | PERF-12 | Worker restart, retry and graph rebuild checks pass for existing fixtures. | Complete datastore-outage, cold-start, large backlog drain and aged upgrade/migration scenarios with independent final-state readback. |
@@ -267,7 +267,8 @@ mixed/native/aged/24-hour evidence and weighted coverage remain open.
 
 PERF-03 also tracks [derived-state inventory page costs](specs/asset-derived-state.md#inventory-page-costs).
 Version-key hydration passes the measured 100,000-asset query budgets, but an
-empty selective page still reads 5,002 rows versus its 2,002-row joined baseline.
+empty selective page (measured at 1,000 assets) still reads 5,002 rows versus its
+2,002-row joined baseline.
 Retain that scan tradeoff and the empty-derived-state latency overhead in further
 mixed-load work; the focused fix earns no full-profile coverage credit.
 
@@ -283,7 +284,8 @@ raw retained relationship rows disappear.
 The three-node, three-repeat replay measures the cost of that correctness check:
 explore median 8.47 → 19.99 ms and blast median 14.99 → 26.74 ms, each adding
 three bounded Postgres proof lookups and two ClickHouse observation reads.
-These are small-fixture costs, not tail-latency or scaling guarantees. The
+These are small-fixture costs, not tail-latency or scaling guarantees; they are
+unverified here because no results file for this replay is in the repository. The
 mixed-provider synthetic harness now includes cross-scope relationships,
 round-robin provider admission, and complete/partial/deletion/reappearance waves.
 Its 5,000-asset replay passes all six waves. The million-asset diagnostic still

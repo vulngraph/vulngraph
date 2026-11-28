@@ -54,7 +54,8 @@ scheduling cohorts; they do not establish production cadence or a batching speed
 
 The fixed query budget remains 512 MiB. Required native CI additionally uses a
 224 MiB regression ceiling at 100,000 assets, with exact output checks and no
-shared-runner wall-clock gate. A deliberate old-query regression measured 264.8 MB
+shared-runner wall-clock gate. A deliberate old-query regression measured 264.8 MB (unverified: only the
+restored-reader figure is in the compact results)
 and failed that guard; the restored reader passed all three attempts at 190.1 MB
 maximum. Larger source, mixed-load, swap-disabled and aged
 runs remain manual/scheduled work. All full-profile coverage credit remains zero.
@@ -64,7 +65,8 @@ See the [compact measurements](results/correlation-source-2026-11-27.json).
 
 A native AMD64 replay of the unchanged projected reader reached 235,079,131 bytes,
 exceeding its existing 224 MiB guard by 198,107 bytes. Prior passing replays of the
-same source, deployment settings and part counts varied from 170.8 to 220.8 MB.
+same source, deployment settings and part counts varied from 170.8 to 220.8 MB
+(unverified: not in the compact results).
 The failed run is retained; the guard and resource limits are unchanged.
 
 Type-scoped reads now omit the annotation join only when the requested types

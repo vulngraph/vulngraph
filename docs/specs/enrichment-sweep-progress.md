@@ -59,7 +59,9 @@ and supports rollback. Native CI replays all three small scenarios and retains
 the query-cost and correctness artifacts on success or failure.
 
 The 5,001-finding continuation regression passed three fresh local replays
-(42.94, 42.93 and 42.92 seconds for the complete test, including fixture setup).
+(42.94, 42.93 and 42.92 seconds for the complete test, including fixture setup;
+these timings, query counts and queue depths are unverified because no results file
+is in the repository).
 Each pass made 27 bounded candidate-page queries and five initial backfill
 queries; a saturated continuation made no finding queries. Peak observed queue
 depths were 2,708, 2,750 and 2,733. The changed tail reached the expected static

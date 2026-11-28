@@ -51,7 +51,7 @@ arrivals; meeting it here cannot accept that profile.
 ## Isolated queries
 
 Three alternating pairs per operation use frozen physical rows and identical
-limits. All 27 outputs match in the final preset experiment. MB is decimal.
+limits (the deployed two-CPU / 3 GiB-server cohort). All 27 outputs match in the final preset experiment. MB is decimal.
 
 | Broad query | Production / preset median | Production / preset peak query memory |
 | --- | ---: | ---: |

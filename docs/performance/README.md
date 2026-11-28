@@ -3,7 +3,7 @@
 Tracking: [#19](https://github.com/vulngraph/vulngraph/issues/19),
 [spec](../specs/performance-assurance.md), [15-item worklist](../performance-assurance.md).
 
-`workloads.json` revision `2026-11-27.1` fixes the initial denominator: **290
+`workloads.json` revision `2026-11-28.1` fixes the initial denominator: **290
 families, weight 1,090, including 113 critical families**. Every family has exact
 entry memberships, an accountable task owner, risk rationale, scenario classes,
 budget class, status and next action. Helpers share a family; materially different

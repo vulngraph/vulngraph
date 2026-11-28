@@ -64,8 +64,8 @@ verify it under the intended retention/maintenance schedule.
 
 1. Run the [smoke and connector fixtures](../pipeline-benchmarks.md) on the intended
    architecture. They use synthetic local responses, not live API quota evidence.
-2. Select the closest query fixture: `smoke` (1k findings), `target` (100k),
-   `large` (1m) or `stress-cardinality` (5m). These runner names are not assurance
+2. Select the closest fixture of `scripts/benchmark-large-joins.sh`: `smoke`
+   (1k findings), `target` (100k), `large` (1m) or `stress-cardinality` (5m). These runner names are not assurance
    profile acceptance. Run [catch-up and settled controls](catchup-capacity.md#configuration-and-replay)
    at identical arrivals, output semantics and resource limits. Retain at least
    three fresh runs per size, including failures and post-arrival merge debt.

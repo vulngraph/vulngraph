@@ -7,23 +7,28 @@ implements it; if this doc and the code disagree, the code wins and this doc is 
 
 ## Overview
 
-Vulngraph builds one security graph of an estate, enriches findings with context from that
-graph, asks an LLM for a proposed action on the findings that matter, and routes every
-state-changing proposal to a person. It never remediates on its own (ADR 087).
+Vulngraph maintains a security map of an estate: observed resources, relationships,
+findings and change history. People and external agents investigate it through the UI,
+REST and MCP. Inventory, correlation, checks and deterministic scoring work without an LLM.
+Optional model features explain evidence and propose actions; cloud remediation requires
+a person's approval (ADR 087).
 
 ```
 AWS + GCP + Azure + GitHub + Kubernetes (+ Okta / Google Workspace identity)
   → asset inventory → ClickHouse + LadybugDB graph (Cypher)
     → CSPM checks + CIEM techniques + CISA-KEV/EPSS/OSV intel
-      → LLM reasoning (graph-enriched) → human approval queue → audit trail
+      → UI / REST / read-only Cypher / MCP investigation tools
+        → optional LLM explanation and proposals → human approval → audit trail
 ```
 
 Check counts change as the registry grows; the authoritative count is
 `checks.Default().Len()` (`internal/checks/`), and per-benchmark coverage is in
 [`cspm-coverage.md`](cspm-coverage.md).
 
-The pipeline has four stages: **collect → correlate → decide → learn**. They run over three
-stores.
+The pipeline has four stages: **collect → correlate → decide → learn**. Decide uses the
+optional model features; learn records actual action outcomes and human verdicts, not a
+general agent notebook. A general continuous agent runtime is still [proposed](adr/085-agent-runtime.md).
+The stages run over three stores.
 
 ---
 

@@ -9,6 +9,12 @@ admin for destructive ones.
 plain-English query box, chat and fix proposals, and it only proposes
 ([providers and what is sent](llm-providers.md)).
 
+**Can I use a cheaper model or an external agent?** Yes, through the documented provider or MCP
+interfaces. `LLM_FAST_MODEL` currently selects only CT phishing triage; it does not automatically
+reroute every feature. An external agent can call deterministic tools without a second Vulngraph model
+call. Its own inference cost is separate. Cheaper hosted and local models still need task-specific
+quality checks; see [cost controls](llm-providers.md#controlling-inference-cost).
+
 **What leaves my network?** Only what [the egress list](configuration.md#network-egress) shows, each
 with a switch. By default that is package names and versions to OSV and monitored domains to
 certificate-transparency search. `OFFLINE_MODE=true` turns off the ones that can be.
@@ -16,13 +22,16 @@ certificate-transparency search. `OFFLINE_MODE=true` turns off the ones that can
 **Why Postgres and ClickHouse?** Postgres holds transactional state: users, connectors, jobs and approvals.
 ClickHouse holds assets, edges, findings and the audit log at scale, and the graph engine is rebuilt from it.
 
-**What happens when it cannot read something?** It says so. A missing permission or an incomplete listing
-is recorded as unknown and is never reported as clean or fixed.
+**What happens when it cannot read something?** Collection records partial/unknown coverage and refuses
+deletion based on incomplete enumeration. This does not make every negative graph answer conclusive:
+for example, relationship expiry after a long producer outage is still a freshness gap. Check
+[known limitations](known-limitations.md) and the source's last successful observation.
 
 **How fresh is the data?** Every connector fully re-syncs every 2 hours by default, as often as every 15
-minutes if you set `SYNC_INTERVAL`, and the graph is re-correlated after every sync. GitHub changes sync
-immediately through a signed webhook, and any other event, such as an EventBridge rule on a security-group
-change, can trigger a sync with one API call. Native AWS and GCP event sources are not built, so cloud
+minutes if you set `SYNC_INTERVAL`. Syncs enqueue/coalesce correlation and graph work. Supported GitHub
+webhooks enqueue earlier syncs, and another event, such as an EventBridge rule on a security-group
+change, can trigger a sync with one API call. Queueing, collection, correlation and publication add
+latency; a trigger is not an instant fresh graph. Native AWS and GCP event sources are not built, so cloud
 connectors otherwise run on the schedule. Inventory changes can receive advisory drift analysis, and
 **Verify live** checks a finding against the cloud right now. [Set it up](getting-started.md#5-keep-the-data-fresh).
 

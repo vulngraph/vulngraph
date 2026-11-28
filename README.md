@@ -5,7 +5,7 @@
   <img alt="Vulngraph" src="docs/images/logo-light.svg" width="420">
 </picture>
 
-**Cloud security investigations for people and AI agents.**
+**Self-hosted security graph and CSPM for people and AI agents.**
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/vulngraph/vulngraph/badge)](https://scorecard.dev/viewer/?uri=github.com/vulngraph/vulngraph)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -14,13 +14,27 @@
 
 </div>
 
-Vulngraph is an **open-source, self-hosted cloud security graph**. It connects cloud resources,
-identities, vulnerable packages and repositories so you can follow a finding from its entry point to
-its possible impact, investigate the evidence, and review a proposed fix in one application.
+Vulngraph is an **open-source security graph and cloud security posture management (CSPM) platform**
+that you host yourself. It connects resources, identities, repositories and software with their
+security findings and change history to maintain a living map of your cloud architecture.
+Use it to understand what changed, what an exposed resource could reach, who owns it, and why an
+alert matters in your environment.
 
-Use the web UI, ask questions in plain English, write Cypher, or connect your own agents over MCP.
-AI can investigate and propose; a person approves every state-changing action. Bring a hosted or local
-model, or run without one: inventory, graph queries, checks and scoring work without an LLM.
+The goal is fast updates after a change and predictable self-hosting cost. Today, the map updates
+through scheduled collection and supported event triggers. It models observed
+configuration and relationships; it is not a real-time record of every cloud event. Inspect it in the
+web UI, query it with Cypher, or give your own agents read access through MCP. Optional AI features
+help explain the evidence and propose fixes. A person approves every cloud remediation.
+
+**The map works without an LLM.** Inventory, graph queries, checks and deterministic scoring do not
+incur inference charges. Hosted or local models are optional; external agents can use deterministic
+tools without invoking a second model inside Vulngraph. See [inference cost controls](docs/llm-providers.md#controlling-inference-cost)
+and [measured deployment sizes](docs/performance/sizing.md).
+
+Evaluating an infrastructure graph such as Cartography or a commercial CNAPP? Start with
+[what Vulngraph covers](docs/capabilities.md), its [limits](docs/known-limitations.md), and
+the [roadmap](ROADMAP.md). Native AWS/GCP event ingestion and consistently low event-to-graph
+latency remain work to do; this is not a claim of instant sync or feature parity with another product.
 
 ![A Cypher query over a synthetic two-million-node estate returns 75 nodes: internet-exposed workloads, their services, roles, secrets and the repos that deploy them. The attack path from the internet through a web server and its role to an administrator role is highlighted, and opening the server shows its findings](docs/images/hero-scale-dark.gif)
 
@@ -29,12 +43,14 @@ model, or run without one: inventory, graph queries, checks and scoring work wit
 - **Investigate across systems.** Which exposed workload can reach an administrator role? Where is a
   vulnerable package running, and which repository ships it? Follow those relationships in one graph.
 - **Put AI to work on the evidence.** Investigation chat, natural-language graph queries and MCP are
-  built in. Scoped keys let external agents query inventory without holding your cloud credentials.
+  built in. Read-scoped API keys let external agents query inventory without holding your cloud credentials;
+  these are application roles, not per-account or per-project data restrictions.
   Admins can verify uncertain evidence with audited, read-only cloud calls.
 - **Keep control of changes.** Connectors start read-only. Proposed fixes require human approval;
   an API key cannot approve its own action. Credentials are isolated and actions are audited.
-- **Understand the gaps.** Missing or partial collection is surfaced alongside the findings.
-  [Coverage and limitations](docs/capabilities.md) explain what each result can establish.
+- **Inspect the evidence and its limits.** Coverage, observation times and unavailable results help
+  explain what a finding can establish. Some freshness and completeness gaps remain; read the
+  [known limitations](docs/known-limitations.md) before treating an absent path as proof of safety.
 - **Choose where it runs.** Apache-2.0, self-hosted, with an embedded web UI and optional hosted or
   local models. [Outbound connections](docs/configuration.md#network-egress) are documented.
 
@@ -70,7 +86,7 @@ with no database, see [quick scan](docs/quick-scan.md).
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |
 | **Operations** | Scheduled Cypher detections, Slack and webhook alerts, an MCP endpoint, and an audit trail. |
-| **Freshness** | Re-sync every 2 hours by default, GitHub changes immediately, any event through one API call ([how](docs/getting-started.md#5-keep-the-data-fresh)). |
+| **Freshness** | Re-sync every 2 hours by default; supported GitHub webhooks and API calls enqueue earlier syncs. Collection, correlation and graph publication take additional time ([how](docs/getting-started.md#5-keep-the-data-fresh)). |
 
 Each, with its limits, is in [`docs/capabilities.md`](docs/capabilities.md).
 
@@ -107,9 +123,11 @@ Vulngraph holds read access to your cloud, so it is built to be a safe thing to 
 ## Project status
 
 Early and pre-1.0: APIs, the graph schema and config keys may change ([`CHANGELOG.md`](CHANGELOG.md)).
-It was used internally, including in production, for a while before being open sourced, so this is its first
-public release and the first time outside users run it. It has one maintainer and is built with AI coding
-assistance.
+It has one maintainer and is built with AI coding assistance. The graph, checks, MCP tools and optional
+model features ship today. Standard OAuth for MCP, agent-specific data scopes and the general continuous
+agent runtime remain planned work; the [roadmap](ROADMAP.md) distinguishes them from implemented features.
+Synthetic real-database benchmarks establish specific workload results, not cheaper hosting or faster
+sync than other products, and not full-estate capacity for every deployment.
 The quality of the LLM's proposals is measured only by two small golden sets (10 and 8 cases),
 run by hand ([details](docs/capabilities.md#reasoning-and-governance)). Support is best effort
 ([`SUPPORT.md`](SUPPORT.md)). Known limitations that affect results are in

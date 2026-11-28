@@ -7,14 +7,39 @@ claim in the code.
 
 | | |
 |---|---|
-| What it is | A self-hosted security graph for cloud accounts: inventory, attack paths, posture checks, vulnerability scanning and risk ranking by what an attacker can reach. |
+| What it is | A self-hosted security graph and CSPM platform: inventory, modeled attack paths, posture checks, vulnerability scanning, change history and contextual risk ranking. |
 | License | Apache-2.0 |
 | Stack | One Go binary (`serve`, `worker`, `scanner`), Postgres, ClickHouse, an embedded React UI, LadybugDB as an in-memory Cypher engine. |
 | Sources | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. |
 | Coverage | About 850 posture checks mapped to CIS Benchmarks, 66 privilege-escalation techniques across AWS, GCP and Azure. |
 | Access it needs | Read-only. Connectors start in `read_only` mode, and the executor rejects every action on one before it makes any cloud call. |
-| LLM | Optional. It proposes; a person approves. |
-| Status | Pre-1.0, one maintainer, built with AI coding assistance, used internally before this first public release. |
+| LLM | Optional. The core map and deterministic checks do not need inference. Hosted/local models and external agents are supported through their documented interfaces. |
+| Freshness | Scheduled reconciliation, supported GitHub webhooks and API-triggered syncs. Native AWS/GCP event ingestion and a general event-to-graph latency guarantee are not implemented. |
+| Status | Pre-1.0, one maintainer, built with AI coding assistance. General continuous agents and standard OAuth for MCP remain planned. |
+
+## Choosing it for a security team
+
+Vulngraph is an alternative to evaluate when you want a self-hosted infrastructure graph with
+CSPM and investigation workflows. Its goal is fast change-to-graph updates and low operating cost;
+the [sizing evidence](performance/sizing.md) reports measured workloads and limits. There is no matched
+benchmark establishing cheaper hosting or faster sync than Cartography or a commercial CNAPP.
+
+Cloud security teams can maintain collection and posture checks. Product security teams can use the
+same evidence to investigate architectural changes, trace affected software to workloads and owners,
+and prepare threat models. These uses depend on the relationships actually collected:
+
+| Question | Useful evidence today | What it does not establish alone |
+|---|---|---|
+| What changed in a service's exposure or identity? | Inventory diffs, modeled paths and declared/live relationships | An instantaneous view of every event, or a complete simulation of a proposed architecture |
+| Where does this vulnerable package matter? | Package/workload relationships, exposure, findings and repository lineage | Exploitation, loaded-code execution or complete package coverage when inventory is partial |
+| How should an external alert be investigated? | Identifier resolution and bounded exposure, findings and blast-radius context | A SIEM timeline or runtime detection/response |
+| Which product boundaries need review? | Collected identities, dependencies, tags and ownership | Application authorization, tenant isolation or customer-data access without additional product evidence |
+
+Start with representative questions that have independently known answers. Check missing permissions,
+stale sources, cross-account paths and deletion/reappearance as well as successful queries. For AI,
+measure correct, evidence-backed investigations and their cost; a model's confident answer is not a
+security validation. [Inference cost controls](llm-providers.md#controlling-inference-cost) separate
+implemented options from cheaper-model candidates that still need evaluation.
 
 ## Try it with no credentials
 
@@ -62,10 +87,11 @@ Use a sandbox or a read-only role first. Do not hand a new tool broader access t
 
 ## How much is behind it
 
-The repository has about 5,000 Go test functions across roughly 900 test files, 64 of them integration tests
-that run against real Postgres and ClickHouse in CI, and 308 frontend tests. The AWS collector alone is 130
-source files with about 100 test files. A separate harness mutates each structural guard and fails the build if
-the guard does not fail with it. CI runs lint, tests, secret scanning and CodeQL on every change.
+The repository has Go unit and real Postgres/ClickHouse integration suites, native graph tests and
+frontend tests. A separate harness mutates catalogued structural guards and fails if the guard does not
+reject its regression. CI runs lint, tests, secret scanning and CodeQL. Test counts and passing checks
+do not establish complete estate coverage; the [performance worklist](performance-assurance.md) keeps
+required scenarios and unmeasured gaps explicit.
 
 ## Missed paths and false negatives
 

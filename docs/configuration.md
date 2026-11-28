@@ -159,7 +159,7 @@ serve-to-worker graph RPC, ignore them and never go through the proxy.
 | `LLM_API_KEY` | serve, worker | none | string | Yes | API key for the selected provider. |
 | `LLM_BASE_URL` | serve, worker | provider default | URL | No | Endpoint override. Required for non-OpenAI OpenAI-compatible servers (Ollama, vLLM, LM Studio). A base URL with no provider set implies `openai`. |
 | `LLM_MODEL` | serve, worker | provider default | model name | No | Capable model for reasoning, chat and translation. |
-| `LLM_FAST_MODEL` | serve, worker | provider default; on `openai`, `LLM_MODEL` | model name | No | Cheap model for high-volume triage. |
+| `LLM_FAST_MODEL` | serve, worker | provider default; on `openai`, `LLM_MODEL` | model name | No | CT-log phishing triage model, currently the only fast-tier caller; does not reroute chat, translation or reasoning. |
 | `LLM_REASONING_EFFORT` | serve, worker | unset | `low` \| `medium` \| `high` | No | Passed as `reasoning_effort` on the `openai` backend only. |
 | `ANTHROPIC_API_KEY` | serve, worker | none | string | Yes | Back-compat: alone, selects the Anthropic backend; also the fallback key when `LLM_API_KEY` is empty. |
 | `OPENAI_API_KEY` | serve, worker | none | string | Yes | Back-compat: alone, selects the OpenAI backend; also the fallback key when `LLM_API_KEY` is empty. |

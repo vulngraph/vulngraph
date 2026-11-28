@@ -8,8 +8,8 @@ families, weight 1,090, including 113 critical families**. Every family has exac
 entry memberships, an accountable task owner, risk rationale, scenario classes,
 budget class, status and next action. Helpers share a family; materially different
 filters, graph fallback, snapshots and mixed-load recovery are separate families.
-The GitHub App family includes the parallel feature's proposed scope; its new
-registrations must be reconciled when integrated. It has no measured credit.
+GitHub App/workflow and async SBOM modules are included in the reconciled inventory.
+Their synthetic fixture results are supporting evidence, not accepted full-profile credit.
 
 ```sh
 GOTOOLCHAIN=go1.26.11 go run ./cmd/perf-inventory -check
@@ -101,7 +101,8 @@ only the query dataset, not every dimension in the full deployment profile.
 `PERF_QUERY_VERSIONS=3` seeds retained versions with merges paused; this is seeded
 history, not elapsed aging. `PERF_QUERY_EXPERIMENT=keys` replays the rejected
 key-selection/argMax experiment; `buffers` replays the rejected default-cap
-experiment. Production SQL/settings are unchanged. Failed runs remain in their output directories.
+experiment. Those initial experiments did not change production settings; later query/source
+improvements are recorded in the linked reports. Failed runs remain in their output directories.
 See [initial query evidence and decisions](query-measurements.md) and
 [large current-state join measurements](large-join-measurements.md).
 
@@ -120,33 +121,35 @@ source/schema/dependency identities, independent readback and retained artifact
 locations before coverage can change. A material change invalidates affected
 acceptance until reviewed. Raw results stay outside the source tree; compact sanitized summaries may be tracked.
 
-Remaining work includes matched query baselines/candidates, HTTP/MCP/browser
+Remaining work includes completing scenario coverage beyond the measured query comparisons, HTTP/MCP/browser
 traffic, all provider service paths and external processors, aged storage,
 complete backlogs/outages, controlled native repeats and the complete 24-hour
 mixed target soak. Unit checks and short local measurements do not close those
 families. PERF-15 requires a fresh independent replay of every critical family.
 
 
-## Parallel GitHub App evidence handoff
+## GitHub collector evidence
 
-The peer's populated 100/1k/10k synthetic collector runs retain exact 6N+5 assets,
-7N+2 collected edges and initially 813/8,049/80,409 API requests within <12N+200. The peer reports
-313/3,049/30,409 after per-repository read reuse, with a tightened <4N+200
-ceiling; final native/integration verification remains with that feature. Native graph replay is a separate stage. These are
-supporting synthetic results, not live-provider or full-profile acceptance;
-source patches/hashes and per-run artifacts remain with the peer's final report.
+Populated 100/1k/10k synthetic App/workflow fixtures retain exact 6N+5 assets and
+7N+2 collected edges. Per-repository read reuse reduced requests from
+813/8,049/80,409 to 313/3,049/30,409 under the historical synchronous SBOM protocol.
+The supported async SBOM protocol has separate request costs: at 10k repositories,
+ready reports require 40,409 API requests plus 10,000 downloads; one pending poll
+per report raises the total from 50,409 to 60,409. Native graph replay and integration
+checks passed for these changes. These are synthetic results, not live-provider
+throughput, quota or full-profile acceptance. See the measured records in
+[App/workflow visibility](../specs/github-app-workflow-visibility.md) and
+[async SBOM reports](../specs/github-async-sbom-reports.md).
 
-When integrating that feature, explicitly reconcile its new `app_inventory.go`,
-`workflow_visibility.go`, `iac/workflow_supply_chain.go` and
-`workflow_lifecycle.go`, `repository_sources.go` and `repository_read_cache.go`
-modules/functions, removal of `workflow_ingest.go`, and
-expanded CIAccess scenarios. The exact-entry guard intentionally fails until this
-mapping is reviewed. Keep `collect.github.apps` and workflow/cloud-declaration
-families separate where their pagination, grant membership and fan-out differ.
+The exact-entry guard continues to reconcile these modules and their workload ownership.
+Keep App grants, workflow declarations and SBOM protocol scenarios distinct when their
+pagination, request costs, membership or fan-out differ.
 
 [Correlation and graph source measurements](source-read-measurements.md) record
-query-memory improvements, the selective latency tradeoff, unchanged correlation
-refusal, bounded invalidation admission and remaining mixed-capacity gaps.
+query-memory improvements, selective latency tradeoffs and bounded invalidation admission.
+Its legacy materialized-reader refusal is historical; the current production path is
+[bounded correlation](../specs/bounded-correlation.md), with explicit context/index/output
+budgets and scoped million-asset evidence. Neither report establishes full-profile coverage.
 
 [Critical-edge source measurements](critical-edge-measurements.md) record bounded
 ordered aggregation, exact version/property checks and the smaller-input tradeoff.

@@ -6,6 +6,11 @@ install with demo data, then your own cloud, then production. [`examples.md`](ex
 whether to trust it with access to your cloud. [`threat-model.md`](threat-model.md) sets out the
 trust boundaries and what is and is not defended.
 
+The product direction is a self-hosted security graph and CSPM with fast updates after a change and
+low operating cost. The [roadmap](../ROADMAP.md) separates today's interfaces from planned event
+sources, connectors and auditable agent access. [Inference cost controls](llm-providers.md#controlling-inference-cost)
+explain what works without a model and which cheaper-model choices still need evaluation.
+
 To understand the code, start here, in this order:
 
 1. [`architecture.md`](architecture.md) — the architecture overview: the

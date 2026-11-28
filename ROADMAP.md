@@ -7,10 +7,18 @@ and what it gets wrong is in [`docs/known-limitations.md`](docs/known-limitation
 
 ## Where it is aiming
 
-The goal is the useful core of a cloud-native application protection platform (CNAPP) that you can run
-yourself and inspect: one graph joining inventory, identity, vulnerabilities, exposure and code, with risk
-ranked by what an attacker can reach. It has no goal of being a copy of any vendor's product, and it will say
-plainly where it falls short.
+The goal is a self-hosted security graph and CSPM alternative for teams evaluating infrastructure
+graphs and commercial CNAPPs: inventory, identity, vulnerabilities, exposure, code and change history
+connected in one living map. Fast updates after a change and low operating cost are priorities.
+People and agents should be able to investigate through read-only access, with evidence for each
+answer and an explicit account of what is stale, missing or only modeled. Human-approved remediation
+is an optional layer.
+
+Efficiency means low work per observed change and per useful investigation, measured together with
+correctness and time to a usable graph. It does not mean making an LLM inspect every asset. The current
+Go, ClickHouse, Postgres and native graph stack remains the implementation; a language rewrite is not
+an established performance improvement. See [sizing evidence](docs/performance/sizing.md) and
+[inference cost controls](docs/llm-providers.md#controlling-inference-cost).
 
 | Area | Today | Gap to close |
 |---|---|---|
@@ -21,18 +29,34 @@ plainly where it falls short.
 | Data (DSPM) | Sensitive-store ranking by exposure | Deeper classification |
 | Code to cloud | Repository to service to image to package | More deployment sources |
 | Freshness | Scheduled, GitHub webhook, API-triggered sync, drift analysis of what changed | Native AWS and GCP event sources |
-| Agents | MCP endpoint, scoped keys, live verification, advisory drift analysis | OAuth for MCP clients, agents proposing fixes into the approval queue |
-| AI | Plain-English queries, chat, drafted Nuclei templates, fix proposals a person approves | Measure quality beyond small golden sets |
+| Agents | MCP endpoint, application-role API keys, live verification, advisory drift analysis | Current MCP interoperability, OAuth, agent/tool/estate permissions and durable investigation runs; general runtime remains [proposed](docs/adr/085-agent-runtime.md) |
+| AI | Optional providers, plain-English queries, chat, fix proposals, reasoning cache and usage budgets | Validate cheaper models by task, measure quality beyond small golden sets, and keep agent memory separate from current observations |
+| Performance | Measured query/source improvements and a bounded production correlator, with scoped million-asset evidence | Lower unchanged-sync write cost, bound retained collector/graph inputs and validate sustained mixed workloads |
 
 ## Next
 
+- **Event-driven updates with reconciliation.** Add native AWS and GCP event sources, then refresh the
+  affected inventory and derived relationships instead of requiring a complete estate scan per event.
+  Retain periodic full reconciliation for missed events, permission changes and deletions. Existing
+  GitHub webhooks/API triggers enqueue syncs; they do not guarantee immediate graph publication.
+  Measure source event → admitted job → persisted observation → usable graph, including p95/p99,
+  duplicate/out-of-order delivery, bursts, throttling and recovery.
+- **Reliable answers from the living map.** Distinguish stale relationships from absent ones when
+  collection fails; expose coverage and source-generation information. Independent source queries and
+  an atomic graph swap do not alone establish a coherent cross-table observation generation.
+- **Cost proportional to change.** Evaluate separate liveness observations and content updates before
+  replacing today's full restamps. Bound collector results and rule-specific context while preserving
+  deletion proofs and cross-account relationships. Validate with successful throughput, freshness,
+  whole-process memory, database work and recovery, not only isolated query latency.
+- **A dependable agent interface.** Modernize MCP transport/lifecycle and add OAuth through an
+  authorization server. Enforce agent tool and estate scope in every read, including Cypher. Agents
+  should receive compact evidence and coverage, with query and inference budgets.
+- **Measured inference choices.** Reuse unchanged reasoning, start investigations from relevant changes,
+  and compare cheaper models on the same tasks. Report cost per correct answer, retries and missed risks;
+  a low token price or a structurally valid response is not quality proof.
 - **Network reachability.** Apply network ACLs, Azure NSGs and GCP firewall policies so "exposed" is confirmed
   at more layers than security groups.
 - **EKS Pod Identity.** Collect associations so attack paths continue from a pod to its role.
-- **LadybugDB upgrade.** Move to the first upstream release that fixes the multi-hop gap, then drop the
-  warning.
-- **Native event sources.** An EventBridge and Pub/Sub path so cloud changes sync without a schedule or a
-  hand-built trigger.
 - **Disk scanning, second pass.** GCP existing snapshots, an image-baseline scan shared by instances from one
   image, LVM, and data volumes. The first pass is documented in [`docs/capabilities.md`](docs/capabilities.md).
 
@@ -40,14 +64,51 @@ plainly where it falls short.
 
 - **Runtime context from sensors you already run.** Accept events from Falco, Tetragon or Tracee through a
   signed webhook and use "this package is actually loaded" as a reachability signal in scoring.
-- **OAuth for MCP.** Let an MCP client that requires the standard OAuth flow connect, validating tokens from
-  your identity provider, as an opt-in beside scoped API keys.
 - **Agents that propose.** An MCP tool that lets an agent submit a proposed fix into the approval queue, so a
   person still decides.
 - **More identity sources** beyond Okta and Google Workspace.
 - **Contextual scan template selection** from an asset's type, ports and technology. Today scans use fixed
   tag lists.
 - **Quality measurement** for the model's proposals: larger evaluation sets, run in CI.
+
+## Connector roadmap: identities, access and change evidence
+
+Connector work should extend a common model of principals, resources and access, rather than create
+isolated inventories. Existing source coverage is in [capabilities](docs/capabilities.md) and the
+[connector guide](docs/connector-sdk.md). The following are directions, not promises that every
+relationship or event source already exists:
+
+| Priority area | Security question | Evidence a connector needs to contribute |
+|---|---|---|
+| Cloud identity and workload access | Which workload or person can reach which resources, under what conditions? | Stable principal/resource IDs, policy provenance, trust/federation conditions, permission-change and revocation evidence |
+| Workforce identity | Which people and groups own or can access a service? | Membership and role assignments, identity mappings, ownership, observed time and complete-enumeration boundaries |
+| Code and delivery identity | Which repository, workflow or installation can change a deployed service? | Repository/workload lineage, token and installation scope, declarations distinguished from observed execution, revocation and partial-read handling |
+| Kubernetes and runtime context | Which service account, workload and image participate in the path? | Workload identity, RBAC, cloud mappings and optional evidence from existing sensors; configured access remains distinct from observed use |
+| Data and additional SaaS | Which identities can access a sensitive resource? | Resource ownership, access policy and classification provenance; explicit limits on customer/tenant/application semantics |
+
+For each addition, register its workload and budgets, then verify pagination, throttling, denied reads,
+duplicates, deletion/reappearance and cross-source identity matching. Measure initial collection and
+incremental change cost. An event feed needs replay and reconciliation; a missing event cannot prove
+that an identity or permission was removed. Prioritize connectors that answer a concrete security
+question or close a documented blind spot.
+
+## Agent access: observed permissions and granted authority
+
+The graph centralizes visibility into access. It is not an authorization server that grants an agent
+the cloud permissions drawn in the graph. Cloud credentials stay with their configured service;
+agents use Vulngraph's API/MCP surface under separately granted authority.
+
+Today, keys have application-level read/write/admin roles (or the restricted package-inventory role),
+and the key owner's current role caps their authority. Live cloud tools are role-gated and audited.
+Cloud changes through MCP require a human approval grant for the specific action. OAuth discovery,
+agent-specific estate/tool scopes and a general agent-run ledger remain planned work.
+
+The target access contract is a named, revocable agent/client identity, an accountable owner, explicit
+tool and estate permissions, bounded queries and spend, and an audit trail of scope decisions, tool
+calls, evidence/source versions and outcomes. Apply the same data restrictions to direct Cypher and
+ordinary tools; an allowlist shown to a model is not server-side enforcement. Credentials and raw
+secrets must not be copied into audit records. Model-generated memories remain attributed assertions
+linked to observations, not permission grants or authoritative current-state facts.
 
 ## Not planned
 

@@ -108,4 +108,6 @@ no query samples. Neither failure is omitted from the evidence history.
 These fresh source fixtures do not cover SDK collection, native graph builds,
 River queues, aged mixed workloads, sustained overload, multi-worker admission
 or a 24-hour soak. Full-profile workload coverage remains zero. The production
-600,000 relevant-asset correlation refusal is unchanged.
+600,000 relevant-asset correlation refusal was unchanged in this measured source cohort.
+The later [bounded production correlator](../specs/bounded-correlation.md) replaces that
+default path; its own byte budgets, tradeoffs and scope limits apply.

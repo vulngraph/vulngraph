@@ -170,12 +170,19 @@ per the rule that any Ladybug DDL or loading-set change forces a rebuild from Cl
 
 ### Later sub-slices
 
+This list records the scope left after the original ownership slice. It is not
+the current implementation checklist: `K8sManifestOwnership` now emits
+`declared_not_live` drift annotations and clears them when a matching live
+workload appears. Those annotations use [producer-owned derived state](../specs/asset-derived-state.md).
+This is presence/absence drift, not a general field-by-field manifest diff.
+
 - Templated manifests (Helm charts, Kustomize overlays) are not rendered; only plain
   manifests join.
 - **SA-annotation → cloud-identity correlation** is not wired into
   `FederatedAccess`/`ExecutesAsK8sWorkload` by this slice; the manifest join covers
   workload *ownership* only, not the identity a workload runs as.
-- Live-vs-declared drift diffing is not implemented; this slice only adds the join.
+- General live-vs-declared field diffing was outside this slice; the later
+  presence/absence annotation behavior is described above.
 
 ## Amendment (2026-07-18): SchemaVersion bookkeeping
 

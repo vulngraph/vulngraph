@@ -2,11 +2,18 @@
 
 Date: 2026-11-27. Tracking: [#19](https://github.com/vulngraph/vulngraph/issues/19).
 
-**Decision: keep production inventory SQL and query settings unchanged.** The
+**Historical decision for the 2026-11-27 baseline: keep inventory SQL and query settings unchanged.** The
 key-selection/hydration rewrite increased work. Limiting List to two query threads
 and 512-row blocks reduced individual-query memory but worsened concurrent read
 tails without a consistent whole-server memory reduction. Both experiments remain
 opt-in test fixtures. No deployment-profile coverage is awarded.
+
+The later [derived-state inventory reader](../specs/asset-derived-state.md#inventory-page-costs)
+uses version-key selection and hydration for the new overlay query shape. It passes
+the measured 100k-asset page budgets while retaining the selective-read amplification
+tradeoff. The rejected experiment below predates that reader; it is not a statement
+that today's production inventory SQL is unchanged or that the old failure remains
+unfixed. The query-thread/block preset below remains rejected.
 
 ## Matched concurrent reads and ingestion
 

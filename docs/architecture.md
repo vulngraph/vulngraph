@@ -234,12 +234,12 @@ per-source score breakdown. It backs both the finding-detail UI and the MCP
 | Capability | State |
 |---|---|
 | Collection, drift, change log | Live |
-| Correlation, computed exposure, BFS risk | Live |
+| Correlation, computed exposure, BFS risk | Live; production correlation uses [bounded source replay and streamed output](specs/bounded-correlation.md), replacing the former 600,000-relevant-asset refusal |
 | Enrich → reason → govern → audit | Live |
 | Confidence from human verdicts | Live |
 | MCP with scoped keys | Live |
 | Cloud execution (AWS security-group, instance, access-key and S3 changes; GCP service-account key disable and firewall-rule removal; Azure NSG rule removal) | Human-initiated only (executor HTTP/MCP), never automatic |
 | Deployed-vs-installed verdict | Live (`findingctx`, MCP `get_finding_context`) |
 | Agentless disk scanning | Off by default, opt-in at three levels: the `DISK_SCAN_ENABLED` switch, a per-connector mode an admin sets, and the cloud permissions you grant. VM packages otherwise come from SSM / OS Config inventory. The AWS and Azure snapshot calls are covered by unit tests with fakes and have not been run against a real AWS or Azure account ([capabilities](capabilities.md#vm-disk-scanning)) |
-| Bulk edge coverage | Known gap: bulk (non-critical) edge types share one combined load cap that a large estate can exceed (`asset/repo.go`); attack-path edges are in the uncapped critical tier |
+| Graph load bounds | The asset source detects its 5,000,000-row ceiling; bulk (non-critical) edges have a 500,000-row per-type cap and a 750,000-row combined cap, with truncation reported (`asset/repo.go`). Critical attack-path edges are read without a result cap. These are graph-loader boundaries, separate from the correlator's byte budgets. |
 | Edges that cannot be loaded | Counted per edge type as `endpoint_expired` (the endpoint no longer exists) or `endpoint_absent` (a dangling reference), the latter against a budget each edge type declares in `internal/graphschema` |

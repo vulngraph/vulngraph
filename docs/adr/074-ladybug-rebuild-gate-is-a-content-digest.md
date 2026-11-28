@@ -6,6 +6,13 @@ deliver: the gate is correct, but on a corpus that changes between every sweep i
 will always choose a full rebuild, and the real lever for rebuild cost is a cheaper
 rebuild.
 
+**Current implementation (2026-11-28):** the digest gate is shipped. The source-query
+bottleneck identified in the August amendment has since been addressed by narrow
+version-key selection, projected asset hydration and bounded critical-edge reads.
+The proposed removal of the post-COPY BFS score write is still unimplemented.
+See the [November amendment](#2026-11-28-source-reader-fixes-and-current-boundaries)
+for current code and evidence; the dated investigations below describe their original source.
+
 ## Context
 
 `SyncFromSources` rebuilds the whole Ladybug graph from ClickHouse: read every asset and
@@ -292,7 +299,7 @@ Shipped with this amendment:
   metric and narrows the actionable case to "node count is flat and the gate still
   says full".
 
-**The dominant phase is the BFS score write.** A one-off phase-breakdown harness
+**The dominant phase in the August harness was the BFS score write.** A one-off phase-breakdown harness
 replayed a large synthetic corpus through the real loader. The
 `propagateRisk` `UNWIND SET` — one `MATCH (n:Label {id}) SET n.score` per boosted
 node, in `unwindBatchSize` (5,000-row) batches — accounts for nearly all of the time
@@ -318,13 +325,45 @@ scores. It is left for its own change because:
 write cost the benchmark shows, the 25,000-row cap holds the swap lock far longer
 than the code comment's "~100ms" estimate, so the cap must be revisited.
 
-**Identified, not addressed here:** the node load `listAllForSyncQ` is a filtered
+**Historical source-query finding, addressed by the November changes below:** the node load `listAllForSyncQ` was a filtered
 `SELECT … FROM assets FINAL WHERE …`, a pattern the project's ClickHouse guidelines
-prohibit because skip indexes are disabled under FINAL (`use_skip_indexes_if_final`
-is off). Both `graph_edges` reads also scan most of the table, so `EdgeFreshnessCond`
-is not pruning on `synced_at`. Rewriting the node load to the `argMax … GROUP BY`
-form in `internal/app/asset/repo.go` is the largest identified win. For graph-shape
+prohibited because skip indexes were disabled under FINAL (`use_skip_indexes_if_final`
+was off). Both `graph_edges` reads also scanned most of the table, so `EdgeFreshnessCond`
+was not pruning on `synced_at`. An `argMax … GROUP BY` rewrite was the proposed
+next experiment; the measured November implementation below supersedes that proposal. For graph-shape
 analysis: dedup `graph_edges` on `(src_id, src_type, dst_id, dst_type, edge_type)`
 (ADR 049 re-stamps unconditionally, so raw rows overcount), and scope to edge types
 with `graph_ladybug_edge_type_rows{outcome="loaded"} > 0`, reproducing the loader's
 `connected_via_sg` dst guard.
+
+### 2026-11-28 — source-reader fixes and current boundaries
+
+The graph asset reader now selects narrow current `(type, id, synced_at)` keys,
+then hydrates those versions. With the graph registry's projection, metadata and
+tags are narrowed before latest-row aggregation and transport
+([production query](../../internal/app/asset/repo_sync_projection.go)). It does not
+globally sort the old wide overlay rows. `FINAL` remains in the narrow key selection;
+the measured fix was a query-shape change, not a blanket replacement of `FINAL`.
+[Projection measurements](../performance/graph-projection-measurements.md) retain
+correctness, memory, allocation, latency and ClickHouse CPU tradeoffs.
+
+The critical-edge query uses ordered aggregation with a 4 MiB aggregation block
+target and 4,096-row input blocks; all grouping keys, latest properties and
+uncapped critical output remain intact. The [critical-edge report](../performance/critical-edge-measurements.md)
+records the measured reduction and regression guards. These source costs are no
+longer unimplemented proposals.
+
+The rebuild still holds source slices and constructs an off-side native graph.
+`SyncFromSources` still calls `propagateRisk` after COPY, and score-only refreshes
+still write scores in place. Removing that write requires a new matched experiment;
+the August phase split does not establish today's dominant cost for every estate.
+An unchanged digest skips rebuilding, but does not avoid the source read. An atomic
+graph swap also does not establish a single committed generation across independent
+ClickHouse source tables.
+
+The [bounded production correlator](../specs/bounded-correlation.md) replaces the
+separate 600,000-row correlation refusal, and its recorded million-asset cohort
+includes concurrent ingestion, native COPY/BFS and periodic enrichment. Its success
+does not remove graph-loader bulk caps or establish RAM-only, all-rule, aged,
+multi-replica or 24-hour capacity. The [sizing guide](../performance/sizing.md)
+separates this evidence from the remaining deployment-profile work.

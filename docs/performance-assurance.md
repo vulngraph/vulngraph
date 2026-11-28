@@ -5,6 +5,10 @@ Use [pipeline-benchmarks.md](pipeline-benchmarks.md) for the existing harness an
 measurement commands. This document tracks the work still needed to establish
 broader coverage; its checkboxes do not represent completed benchmarks.
 
+Start with [shipped improvements and remaining acceptance](performance/README.md#shipped-improvements-and-remaining-acceptance)
+for current status. Dated failures below remain evidence for their original
+source and configuration, not a list of defects still present in production.
+
 ## Target and current position
 
 The target is evidence-backed coverage of every critical workload and at least
@@ -14,7 +18,8 @@ probability of having no remaining performance problems.
 
 Current accepted coverage under inventory (`workloads.json`) revision `2026-11-28.1`: **0 / 1,090 (0%)**
 for each small/target/stress native Linux AMD64/ARM64 combination; **0 / 113**
-critical families accepted. The [versioned inventory and budgets](performance/README.md)
+critical families accepted. This is full-profile acceptance accounting, not a claim
+that no workloads have been tested or no improvements have shipped. The [versioned inventory and budgets](performance/README.md)
 now establish the initial denominator and reconciliation guard. No prior result
 yet satisfies every required scenario under those profiles. Existing synthetic coverage
 includes representative connector collection, sync, storage, enrichment,
@@ -30,8 +35,12 @@ Tracked implementation: [issue #19](https://github.com/vulngraph/vulngraph/issue
 and [implementation spec](specs/performance-assurance.md). PERF-01/02 now have an
 executable inventory, mutation guards and fixed profiles. Acceptance/evidence
 review remains open. [Initial PERF-03/04 query evidence](performance/query-measurements.md)
-rejects a key-hydration rewrite on measured cost and retains the existing query;
-larger/versioned/concurrent scenarios remain open. All 15 items remain visible.
+rejected a rewrite of the original inventory query. The later
+[derived-state reader](specs/asset-derived-state.md#inventory-page-costs) uses
+version-key hydration for a different query shape and passes its measured page
+budgets. Graph, correlation, enrichment and large-join improvements are linked in
+the current-status table above. All 15 areas remain visible without treating
+their completed implementation work as missing.
 
 ## Coverage accounting
 
@@ -59,14 +68,16 @@ larger/versioned/concurrent scenarios remain open. All 15 items remain visible.
 
 ## Work to complete
 
-All items below are open. The code references identify investigation candidates,
-not newly demonstrated production regressions. Each item needs an owner, recorded
-budgets and evidence before it can be checked off.
+The initial inventory and budget definitions (PERF-01/02) are implemented.
+PERF-03–14 contain shipped improvements, partial evidence and remaining scenario
+work; PERF-15 is the unfulfilled full-profile acceptance gate. The table retains
+each area's scope. Code references are investigation candidates, not newly
+demonstrated production regressions.
 
 | ID | Priority | Work | Completion evidence |
 | --- | --- | --- | --- |
-| PERF-01 | First | Build the coverage inventory and reconcile it with all registered routes, tools, collectors and workers. | Every workload family has an owner, risk weight, scenarios and status; missing registrations are reported. |
-| PERF-02 | First | Define small, target and stress deployment profiles and budgets before comparing implementations. | Profiles specify resource counts, payload distributions, change rates, request/job arrival rates, storage age, CPU/memory/storage limits and acceptable latency, freshness and recovery time. |
+| PERF-01 | Implemented; maintain | Keep the executable coverage inventory reconciled with all registered routes, tools, collectors and workers. | Families have owners, risk weights, scenarios and status; required CI rejects missing registrations. Acceptance of their scenarios remains separate. |
+| PERF-02 | Defined; validate | Keep versioned small, target and stress profiles and budgets explicit before comparisons. | Profiles specify dataset shape, arrivals, age, resource limits and latency/freshness/recovery budgets. These definitions are not validated deployment sizes. |
 | PERF-03 | High | Measure general inventory listing: filtered `assets FINAL`, exposed filters, search, risk sorting, pagination and wide metadata. Evaluate selecting page IDs before hydrating full rows where warranted. | Exact result/cursor parity; rows and bytes read, query memory and p95/p99 response time across sizes and concurrent ingest. Start at [`asset/repo.go`](../internal/app/asset/repo.go). |
 | PERF-04 | High | Measure findings summaries, clusters and facets, plus identity, posture and drift views. Inspect broad aggregation, enrichment joins, repeated scans and expensive total counts. | Query plans and cumulative database cost under concurrent page visits; correct aggregates and measured improvement for any rewrite. Start at [`finding/summary.go`](../internal/app/finding/summary.go) and [`finding/clusters.go`](../internal/app/finding/clusters.go). |
 | PERF-05 | High | Measure graph source reads, digest computation, rebuilds, signals, snapshots and traversal. Include small topology changes in large estates, dense graphs and high-degree nodes; measure ClickHouse fallback paths separately. | Phase timings, query/read budgets, graph correctness, peak native/process memory and read latency during rebuilds. Document remaining whole-estate work before considering incremental loading. Start at [`graphstore/service_sync.go`](../internal/app/graphstore/service_sync.go). |
@@ -78,17 +89,21 @@ budgets and evidence before it can be checked off.
 | PERF-11 | High | Run mixed sustained workloads: simultaneous connector syncs, enrichment, correlation, scans, maintenance and user traffic. Ramp arrival rates through saturation and recovery; include a 24-hour target-load soak. | Queue age and freshness stay within declared budgets; throughput is sustainable, no queue starves, memory/disk growth is explained and the system recovers after overload. Capture total database memory, not just per-query peaks. |
 | PERF-12 | High | Measure cold starts, snapshot restore/rebuild, worker loss, datastore outages and catch-up. Drain a complete large deletion/enrichment backlog while normal work continues. Exercise upgrade/migration cost on aged data. | Full expected backlog drained and independently read back within the recovery budget; no lost work or stale published state. Worker cancellation, two bounded deletion batches and warm-cache starts cannot substitute for these scenarios. |
 | PERF-13 | High | Establish native AMD64 and ARM64 baselines on declared hardware and resource limits. Use controlled instances for cloud cost comparisons. | At least three comparable runs with source, CPU, database images, limits and raw samples retained. Measure cost per completed workload including databases, storage and relevant network/API charges. |
-| PERF-14 | Ongoing | Add regression protection for each measured cost problem and keep the coverage inventory current as PRs add or change work. | PR checks enforce cheap correctness, cardinality, query/request and allocation budgets; sustained/large runs have retained scheduled results. Strict timing gates run only on controlled hardware with explicit budgets. |
+| PERF-14 | Ongoing | Maintain shipped cost guards and add protection for newly measured problems; keep the inventory current. | PR checks enforce correctness, cardinality, query/request and allocation budgets. Large or sustained work is explicitly dispatched; performance runs do not run on main pushes or an automatic schedule. Strict timing gates require controlled hardware. |
 | PERF-15 | Final gate | Independently replay the critical workloads and review the evidence against the declared coverage target. | Fresh datasets or a separate replay confirm persisted outputs, query costs and recovery; every critical family passes, weighted coverage reaches 90%, and residual gaps are explicitly recorded. |
 
-Start implementation with PERF-01/02 and the inventory/dashboard queries in
-PERF-03/04. Prioritise subsequent fixes by measured total cost and user impact.
+PERF-01/02 and the initial query milestones are already implemented. Prioritise
+remaining fixes by measured total cost and user impact.
 Do not rewrite every occurrence of `FINAL`, a join or a full scan solely because
 it appears in source: some scans are necessary and some filters prune effectively.
 
 ## Baseline evidence review — 2026-11-27
 
-The continuation starts from public `origin/main` at
+**Historical baseline:** the gaps and next actions in this section describe the
+starting point, before the subsequent implementation sections. This is not the
+current-status checklist; some gaps remain, as listed in the current summary.
+
+The continuation started from public `origin/main` at
 `f9e5fa7fd8c3b2873e1ca181731fb36bc0269793`. Reviewed evidence comes from
 [pipeline performance work (PR #15)](https://github.com/vulngraph/vulngraph/pull/15),
 [native architecture validation (PR #17)](https://github.com/vulngraph/vulngraph/pull/17)
@@ -110,10 +125,9 @@ their applicability. Passing CI does not establish a project-wide denominator.
 | PERF-14 | CI checks correctness, selected query/request/cardinality bounds and native pipeline behavior; scheduled trends retain separate architecture results. | Reconcile protections with the full workload inventory and add a guard for each newly measured cost problem. |
 | PERF-15 | Existing profiles have artifact checks and independent persisted-output readback. | Replay the complete critical workload set after PERF-01/02 establishes scope, then calculate weighted coverage with residual gaps. |
 
-All 15 items remain open. This review supplies starting evidence and next actions;
-it gives no workload coverage credit by itself. The performance-assurance task
-owns this continuation and must assign family-level owners in PERF-01. The
-separate GitHub App/workflow feature must enter that inventory when introduced.
+At this baseline, all 15 items were open. This review supplied starting evidence
+without workload coverage credit. Family ownership, reconciliation and GitHub
+App/workflow memberships have since been added to the executable inventory.
 
 Do not calculate speedup ratios across different machines, datastore limits or
 fixture versions. In particular, earlier manual enrichment sweeps and the newer
@@ -212,7 +226,16 @@ per-scope completion/version boundary is missing, retain that as a gap rather
 than labeling the rebuilt graph a consistent snapshot. This acceptance context
 does not request an architectural rewrite in the current query milestone.
 
-## Current-state join comparison candidate
+## Current-state join investigation and remaining comparison scope
+
+The findings/latest-enrichment and package-risk ClickHouse investigation has been
+executed; the production rewrite and later capacity cohorts are linked below.
+A separate local findings-only Postgres/ClickHouse control also ran at 100k and
+5m findings. Its raw engine-comparison reports are retained outside this repository,
+so this document makes no independently reproducible engine-ranking claim from
+them. Package, graph and complete-pipeline engine parity remain outside that control.
+The smaller control predates a correction to representative selection; it is not
+equivalent evidence to the final larger control.
 
 PERF-04/07/11 should identify the highest cumulative current-state join costs,
 starting with findings plus latest enrichment and package-to-resource rollups.
@@ -225,9 +248,9 @@ Retain total datastore memory/CPU, ingest and drain rates, p95/p99 read latency,
 maintenance and write amplification, and independent persisted-output readback.
 A fast graph-source load is not a comparison of full sync/correlation, and one
 fast join is not a whole-system result. No storage migration is selected by this
-plan. Owner: performance-assurance; next action is a matched local fixture for a
-measured costly join, using the existing isolated stores. This follows the first
-query milestone and authorizes no paid infrastructure.
+plan. Owner: performance-assurance; remaining comparison work is publication and
+independent replay of the bounded reference, followed by any explicitly scoped
+missing workloads. It is not a request to repeat the completed query investigation.
 
 Separate staging/batching benefits from database-engine benefits. Replay identical
 allowlisted observations from an immutable local spool into ClickHouse batches
@@ -255,7 +278,8 @@ is rejected for production. One settled control returns every read correctly
 with the current query; merge catch-up remains a distinct failure scenario.
 The fixed 512 MiB comparison guard is not a universal capacity limit. These
 repository measurements do not close the full-corpus concurrent pipeline or add
-weighted coverage; the indexed-Postgres control and remaining profiles stay open.
+weighted coverage; publication/replay of the local Postgres reference and remaining
+profiles stay open.
 
 [Catch-up sizing evidence](performance/catchup-capacity.md) adds one matched
 8/16-CPU pair and two 16-CPU confirmations at unchanged SQL and arrivals. All
@@ -288,23 +312,25 @@ These are small-fixture costs, not tail-latency or scaling guarantees; they are
 unverified here because no results file for this replay is in the repository. The
 mixed-provider synthetic harness now includes cross-scope relationships,
 round-robin provider admission, and complete/partial/deletion/reappearance waves.
-Its 5,000-asset replay passes all six waves. The million-asset diagnostic still
-fails the unchanged 600,000-relevant-asset correlation breaker before completing
-a wave. Two graph-source asset reads also failed ClickHouse memory limits; HTTP
-read success does not establish that a graph rebuild succeeded. Bounded graph
-source reads, correlation inputs and a completed larger replay remain required;
-neither an aborted run nor synthetic Collect results earn live connector or
-whole-profile capacity coverage.
+Its 5,000-asset replay passed all six waves. The million-asset diagnostic at that
+source revision failed the then-current 600,000-relevant-asset breaker before
+completing a wave. Two graph-source reads also failed ClickHouse memory limits.
+Those failed runs are retained. Later source-reader and bounded-correlation
+changes below complete a million-asset mixed/native cohort; the old breaker is
+not the current production path. Neither the failed diagnostic nor the later
+synthetic Collect results establish live-provider capacity.
 
 
-PERF-05/11/12 now track the [production source-reader measurements](performance/source-read-measurements.md):
-the projected correlation reader reduces million-input query peak memory to
-202.1 MB while retaining the 600,000-row refusal; the graph reader passes three
-isolated million-asset retained-result checks. Partial invalidations use bounded
+**Historical source-reader stage, before bounded correlation:** the
+[source-reader measurements](performance/source-read-measurements.md) reduced
+million-input query peak memory to 202.1 MB while retaining the old row refusal;
+the graph reader passed three isolated million-asset retained-result checks.
+Partial invalidations use bounded
 analysis batches, narrow SQL seed pages and explicit busy-lane admission.
-The 100,000-row query has a measured latency cost. Whole-system million-asset
-acceptance, transient rule-output bounds and swap-disabled capacity remain open;
-these focused improvements earn no full-profile coverage credit.
+The 100,000-row query has a measured latency cost. At that revision, transient
+rule output and a completed larger mixed replay remained gaps. The later bounded
+correlator streams rule output and completes one million-asset cohort.
+Swap-disabled and full-profile capacity remain unaccepted.
 
 PERF-05 also tracks [critical-edge source measurements](performance/critical-edge-measurements.md).
 Ordered aggregation with bounded blocks passes the isolated 5,000/100,000/million-edge
@@ -324,7 +350,7 @@ part of the mixed-load measurements, with no full-profile coverage credit.
 
 PERF-05/PERF-11 now retain [production graph-source projection measurements](performance/graph-projection-measurements.md): exact 5k/100k/1m asset reads, all projection modes and lifecycle replay, and three matched concurrent source/read/ingestion pairs. Query memory and worker allocations fall; isolated reads slow down and ClickHouse CPU rises. The fixed-rate mixed workload improves memory and read tails. Native construction, aged integration, saturation and full-profile acceptance remain open; this adds no workload coverage credit.
 
-PERF-07 also retains the [typed correlation source comparison](performance/source-read-measurements.md#typed-reads-without-declaration-annotations): omitting an unused annotation join restores headroom at the 100k native guard, while the million-input memory regression and unchanged 600k refusal remain explicit. Full and mixed declaration views retain their annotation semantics and cost; no full-profile credit is added.
+PERF-07 also retains the [typed correlation source comparison](performance/source-read-measurements.md#typed-reads-without-declaration-annotations): omitting an unused annotation join restores headroom at the 100k native guard. The million-input memory regression and 600k refusal describe that historical materialized-reader comparison. The bounded production path now replaces the refusal; full and mixed declaration views retain their annotation semantics and cost. No full-profile credit is added.
 
 PERF-07/11/12 now retain the million-asset diagnostic's explicit enrichment
 freshness failure: 8,207 of 10,392 expected static factors remained stale with no

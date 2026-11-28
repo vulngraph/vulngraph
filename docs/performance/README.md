@@ -39,6 +39,26 @@ Older reports below describe the materialized reader at the time of measurement;
 that historical row cap is not the current production limit. The current path uses
 explicit byte and temporary-storage budgets.
 
+## Shipped improvements and remaining acceptance
+
+The dated reports retain the queries, failures and limits that existed when each
+run was recorded. Use this table for current implementation status.
+
+| Area | Shipped and measured | Still to establish |
+| --- | --- | --- |
+| Inventory pages | [Version-key hydration](../specs/asset-derived-state.md#inventory-page-costs) preserves effective risk/drift and passes the measured 100k page budgets. | Selective-read amplification and sustained full-profile HTTP/browser costs. |
+| Findings and large joins | [Latest-row query rewrite](large-join-measurements.md); [5m-finding/100m-membership catch-up](catchup-capacity.md) passes the recorded larger database configuration. | Sustained mixed-pipeline capacity at that corpus size; the short database runs are not a whole-estate guarantee. |
+| Graph source reads | [Projected asset fields](graph-projection-measurements.md) and [bounded critical-edge aggregation/input blocks](critical-edge-measurements.md) reduce measured memory and allocation costs. | Dense/high-fanout native builds, retained old/new graphs, aged recovery and complete resource budgets. |
+| Correlation | [Bounded source/context/output replay](../specs/bounded-correlation.md) is the production default; the former 600k row refusal is a historical control. | All populated rule families, per-rule context exhaustion, RAM-only and multi-replica capacity. |
+| Enrichment | [Durable sweep progress and continuation](../specs/enrichment-sweep-progress.md) fix cached-prefix starvation and idle gaps. The later million-asset cohort verifies every expected static severity factor. | Every graph-dependent scoring input, sustained backlog and failure recovery. |
+| Observation and lifecycle correctness | [Derived state](../specs/asset-derived-state.md) prevents stale whole-asset rewrites; proof-aware traversal excludes confirmed-deleted endpoints. | Coherent generations across source tables and broader partial-source/recovery scenarios. |
+| Mixed execution | One [million-asset cohort](../specs/bounded-correlation.md#integrated-validation-and-limits) completes six waves with native COPY/BFS, real queues and periodic enrichment. | No-swap sizing, temporary-volume enforcement, aged/multi-replica recovery, a 24-hour soak and the combined huge-corpus workload. |
+
+The separate [Ladybug path-loss regression](../known-limitations.md#resolved-engine-limitation)
+is also fixed in the pinned engine and tested in normal CI. It is not a remaining
+million-asset correctness defect. See [sizing](sizing.md) for the actual measured
+resource configurations and tradeoffs.
+
 ## Profiles and acceptance
 
 `profiles.json` revision `2026-11-27.1` records **engineering targets before new

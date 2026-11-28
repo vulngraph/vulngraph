@@ -5,15 +5,18 @@ Affected families: `read.findings.summary`, `read.findings.clusters`, and their
 `http.findings` / `browser.findings` consumers. This measures repository calls;
 it does not establish HTTP or browser performance.
 
-The proposed change reads full-table latest replacements directly for summary
+The shipped change reads full-table latest replacements directly for summary
 and cluster queries, avoiding a per-ID `argMax` state for every projected column.
 Source-filtered queries retain their existing aggregation and index pruning.
 There is no schema, global setting, count approximation, or enrichment-freshness
 change. Historical SQL remains in the benchmark for matched comparisons.
 
 **The focused rewrite improves the baseline; the complete target profile still
-fails.** Catch-up latency, five-million-finding capacity, native large repetitions,
-and the remaining assurance scenarios stay open. No weighted coverage is awarded.
+fails in this recorded configuration.** Later [five-million-finding comparisons](large-corpus-query-costs.md)
+and [catch-up sizing runs](catchup-capacity.md) extend this evidence: the larger
+database configuration completes the recorded workload. Native large repetitions,
+sustained whole-pipeline capacity and the remaining assurance scenarios stay open.
+No weighted coverage is awarded.
 
 ## Query comparison
 

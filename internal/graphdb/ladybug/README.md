@@ -65,6 +65,19 @@ prepared statements. `TestMultiHopAfterMissingRelationshipNodeGroup` loads 131,1
 and checks the original upstream #1341 path-loss case against the actual linked library.
 It runs in normal CI and lefthook, without a build tag or external services.
 
+`TestBoundedConversionPreservesGraphValues` directly exercises result iteration and
+conversion of nodes, relationships, paths, lists, nested structs and numeric values.
+It compares bounded conversion with ordinary conversion and rejects a missing result
+budget. The multi-hop regression also iterates every returned row and checks exact
+values. Conversion and iteration therefore have binding-level coverage as well as
+the application's graphstore tests.
+
+The production schema, COPY loading, metadata projection and lifecycle paths have
+separate tests in `internal/app/graphstore` and `internal/app/asset`. Current measured
+capacity and the remaining sustained-load scenarios are documented in
+[sizing](../../../docs/performance/sizing.md); test presence alone is not an estate-size
+guarantee.
+
 ## Configuration
 
 | Env var              | Default | Description                                   |

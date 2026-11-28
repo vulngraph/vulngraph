@@ -28,11 +28,13 @@ limits are in [capabilities](capabilities.md).
   to that role, so attack paths and blast radius stop at the pod, and CIS EKS 5.2.1 is listed
   as missing. This is about the clusters Vulngraph scans; running Vulngraph itself with Pod
   Identity (the default in [AWS org onboarding](onboarding-aws-org.md)) is unaffected.
-- **The LadybugDB binding has few tests of its own.** Its tests cover opening and closing a
-  database, memory safety, error surfacing, the `database/sql` driver and read-only statements
-  ([details](../internal/graphdb/ladybug/README.md#tests)). Value conversion and result iteration
-  are exercised through the graphstore tests that run Vulngraph's schema and loader on the
-  engine, not by binding-level tests.
+- **Graph capacity depends on the workload.** The production correlator uses bounded
+  source replay and output rather than the former 600,000-asset refusal. A million-asset
+  mixed/native run passes its recorded checks, but uses swap and does not establish every
+  estate size. Ladybug still rebuilds when the topology digest changes, and non-critical
+  bulk relationships have per-type and combined load caps. See the
+  [current sizing evidence](performance/sizing.md) and
+  [graph loading boundaries](architecture.md#current-state).
 - **Disk scanning reads only part of a VM, and reports what it could not read as unknown.** It reads
   the boot volume of a Linux VM, on ext2/3/4 or XFS under an MBR or GPT table, and nothing else: no
   LVM, RAID, btrfs, ZFS or Windows disks, no encrypted volume without its key, no ext4 or XFS feature
@@ -67,3 +69,10 @@ variable-length paths, path counts and two-hop matches. It reproduces missing pa
 passes with v0.22.3. Crossing a storage node group no longer triggers the incomplete-result warning.
 This resolves that specific correctness defect; it does not establish a supported estate size or
 sync throughput. The upgrade invalidates the old graph snapshot and rebuilds it from ClickHouse.
+
+The binding also directly tests result iteration and conversion of nodes, relationships,
+paths, lists, structs and scalar values, including bounded conversion. These are additional
+to the open/close, NULL, error, native-allocation and driver tests; see the
+[binding test summary](../internal/graphdb/ladybug/README.md#tests).
+Production graphstore tests exercise the schema, COPY loader, projections and traversals.
+This test coverage is implemented; it is separate from the remaining sustained-capacity work.

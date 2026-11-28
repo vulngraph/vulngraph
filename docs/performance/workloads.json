@@ -5395,7 +5395,7 @@
       "entries": [
         "module:internal/app/finding/clusters.go"
       ],
-      "next_action": "Retain local query/mixed evidence in query-measurements.md; complete native full-profile scenarios. Large inventory memory failure remains open; no coverage credit."
+      "next_action": "Retain the shipped latest-row rewrite and large-join/catch-up capacity evidence; complete sustained full-profile HTTP/browser, aged and recovery scenarios. Historical 512 MiB comparison failures are not a universal capacity limit; no full-profile coverage credit."
     },
     {
       "id": "read.findings.summary",
@@ -5411,7 +5411,7 @@
       "entries": [
         "module:internal/app/finding/summary.go"
       ],
-      "next_action": "Retain local query/mixed evidence in query-measurements.md; complete native full-profile scenarios. Large inventory memory failure remains open; no coverage credit."
+      "next_action": "Retain the shipped latest-row rewrite and large-join/catch-up capacity evidence; complete sustained full-profile HTTP/browser, aged and recovery scenarios. Historical 512 MiB comparison failures are not a universal capacity limit; no full-profile coverage credit."
     },
     {
       "id": "read.govern",
@@ -5531,7 +5531,7 @@
         "module:internal/app/asset/service_retirement.go",
         "module:internal/app/asset/staleness.go"
       ],
-      "next_action": "Retain local query/mixed evidence in query-measurements.md; complete native full-profile scenarios. Large inventory memory failure remains open; no coverage credit."
+      "next_action": "Retain historical query-measurements.md failures and the subsequent derived-state version-key page fix with populated 100k cost/parity guards. Measure remaining selective-read amplification and full-profile HTTP/browser, aged and concurrent-ingest scenarios; no full-profile coverage credit."
     },
     {
       "id": "read.inventory.exposure",
@@ -5548,7 +5548,7 @@
         "http:GET /api/assets",
         "module:internal/app/asset/repo.go"
       ],
-      "next_action": "Retain local query/mixed evidence in query-measurements.md; complete native full-profile scenarios. Large inventory memory failure remains open; no coverage credit."
+      "next_action": "Retain historical query-measurements.md failures and the subsequent derived-state version-key page fix with populated 100k cost/parity guards. Measure remaining selective-read amplification and full-profile HTTP/browser, aged and concurrent-ingest scenarios; no full-profile coverage credit."
     },
     {
       "id": "read.inventory.risk",
@@ -5565,7 +5565,7 @@
         "http:GET /api/assets",
         "module:internal/app/asset/service.go"
       ],
-      "next_action": "Retain local query/mixed evidence in query-measurements.md; complete native full-profile scenarios. Large inventory memory failure remains open; no coverage credit."
+      "next_action": "Retain historical query-measurements.md failures and the subsequent derived-state version-key page fix with populated 100k cost/parity guards. Measure remaining selective-read amplification and full-profile HTTP/browser, aged and concurrent-ingest scenarios; no full-profile coverage credit."
     },
     {
       "id": "read.inventory.search",
@@ -5582,7 +5582,7 @@
         "http:GET /api/assets",
         "module:internal/app/asset/repo.go"
       ],
-      "next_action": "Retain local query/mixed evidence in query-measurements.md; complete native full-profile scenarios. Large inventory memory failure remains open; no coverage credit."
+      "next_action": "Retain historical query-measurements.md failures and the subsequent derived-state version-key page fix with populated 100k cost/parity guards. Measure remaining selective-read amplification and full-profile HTTP/browser, aged and concurrent-ingest scenarios; no full-profile coverage credit."
     },
     {
       "id": "read.kevwatch",

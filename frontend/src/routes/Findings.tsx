@@ -47,7 +47,7 @@ function isFilterBand(band: string): band is FilterBand {
 
 const SOURCES = [
   { value: "", label: "All sources" },
-  { value: "cspm", label: "CSPM" },
+  { value: "cspm", label: "Posture checks" },
   { value: "supply_chain", label: "Supply chain" },
   { value: "nuclei", label: "Nuclei (historical)" },
 ];
@@ -77,7 +77,7 @@ const CATEGORIES = [
 // sourceLabel returns a short display label for a source value.
 function sourceLabel(source?: string): string {
   if (!source) return "";
-  if (source === "cspm") return "CSPM";
+  if (source === "cspm") return "Posture checks";
   if (source === "supply_chain") return "Supply chain";
   if (source === "nuclei") return "Nuclei (historical)";
   return source;

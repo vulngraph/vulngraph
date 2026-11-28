@@ -36,7 +36,7 @@ kubectl -n graph get deployments,statefulsets
 
 ## 2. Generate the secrets once and keep them in a secret manager
 
-Generate `secret.secretKey` (`openssl rand -base64 32`) and the four datastore
+Generate `secret.secretKey` (`openssl rand -base64 32`) and the six datastore
 passwords (`openssl rand -hex 24` each, all different) once, and keep them
 outside git. Regenerating them on a later upgrade locks the app out of its own
 data volumes. Store `GRAPH_SECRET_KEY` apart from the database backups (step
@@ -331,7 +331,7 @@ $CH "DROP DATABASE graph_restore SYNC"
   revision but the deployed one, while no `helm` command runs against the
   release:
   `kubectl -n graph delete secret -l 'owner=helm,name=graph,status!=deployed'`.
-- Datastore passwords. ClickHouse reads its two passwords from the Secret on
+- Datastore passwords. ClickHouse reads its three passwords from the Secret on
   every start. Change them with `helm upgrade`, then run
   `kubectl -n graph rollout restart statefulset/graph-clickhouse deploy/graph-serve deploy/graph-worker deploy/graph-scanner`.
   Postgres sets its users' passwords only when the volume is first created, so
@@ -412,7 +412,7 @@ kubectl -n graph exec graph-clickhouse-0 -c clickhouse -- clickhouse-client -q \
 
 ## 14. Review the outbound destinations
 
-With no configuration, the worker and the scanner contact OSV (package names
+With no configuration, the worker contacts OSV (package names
 and versions), the threat-intel feeds, crt.sh, the registries of your images,
 takeover-candidate hosts. The
 [README table](../README.md) lists them, and

@@ -110,9 +110,9 @@ and no app container holds an admin password:
 |---|---|---|---|
 | Postgres | `graph` | `migrate`, `serve`, `worker` | owns the `graph` database, so it applies the schema and River's job tables; not a superuser, so no `COPY ... TO PROGRAM`, no server files, no new roles or databases ([`postgres-init.sql`](../helm-chart/graph/files/postgres-init.sql)) |
 | Postgres | `postgres` | the `postgres` container only | the image's bootstrap superuser |
-| ClickHouse | `graph` | `serve`, `worker` | `SELECT` and `INSERT` on the `graph` database, `ALTER DELETE` on `assets` and `graph_edges` (connector purge), `OPTIMIZE` on five tables, and reads of `system.parts` and `system.projection_parts` for its size guard; no DDL, no `DROP` or `TRUNCATE`, nothing that rewrites `audit_events` ([`clickhouse-users.xml`](../helm-chart/graph/files/clickhouse-users.xml)) |
+| ClickHouse | `graph` | `serve`, `worker` | `SELECT` and `INSERT` on the `graph` database, `ALTER DELETE` on `assets`, `graph_edges`, `asset_finding_risk` and `asset_risk_publications` (connector purge), `OPTIMIZE` on five tables, and reads of `system.parts` and `system.projection_parts` for its size guard; no DDL, no `DROP` or `TRUNCATE`, nothing that rewrites `audit_events` ([`clickhouse-users.xml`](../helm-chart/graph/files/clickhouse-users.xml)) |
 | ClickHouse | `graph_migrate` | `migrate`, and the image's creation of the `graph` database | every right on the `graph` database, none outside it |
-| both | `graph_scanner` | nothing in this stack | the Helm chart's scanner users: River's job tables and the scan tables on Postgres, reads of assets and findings and inserts of findings on ClickHouse |
+| both | `graph_scanner` | nothing in this stack | the Helm chart's scanner users: River's job tables and the disk-scan tables on Postgres, and `SELECT` on the migration ledger only on ClickHouse |
 
 ClickHouse has no other user: the image's passwordless `default` admin is
 removed. To open a client as `graph_migrate`:

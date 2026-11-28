@@ -11,7 +11,7 @@ intentionally skipped on pushes to `main`, merge-group runs and release verifica
 the aggregate gate accepts that skip only outside pull requests. Regular correctness,
 security and release checks still run. The pipeline and repeated performance-trend
 workflows can also be dispatched manually; performance trends have no automatic schedule.
-The weekly CSPM benchmark-source watch checks upstream control definitions, not performance.
+The weekly benchmark-source watch for posture checks checks upstream control definitions, not performance.
 
 Repository settings are separate from these files. After this workflow has run
 on a pull request, configure the public `vulngraph/vulngraph` repository's main

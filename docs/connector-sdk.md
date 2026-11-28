@@ -27,8 +27,8 @@ SCC); the sync worker records all three and runs the check registry over the ass
 
 - **Completeness is explicit.** Set `Result.Partial` when collection was incomplete, and
   call `Result.MarkComplete(scope, types, n)` only for scopes whose enumeration you can prove
-  was complete (every page read, no error swallowed). Absence of an asset is treated as
-  deletion only under a proven-complete scope, so a transient API error must never look
+  was complete (every page read, no error swallowed). Absence of an asset counts as
+  evidence of deletion only under a proven-complete scope, so a transient API error must never look
   like an empty account.
 - Wrap errors that retrying cannot fix (bad credentials, missing permissions) with
   `collect.ErrPermanent` so one unreachable connector does not starve the worker pool.
@@ -43,11 +43,14 @@ Existing collectors under `internal/collect/` (`aws`, `gcp`, `azure`, `github`,
 `kubernetes`, `okta`, `google`) are the reference implementations. Keep the provider SDK
 behind an unexported interface so the mapping logic is unit-tested without network calls.
 
-Deletion also requires the family to appear in the audited allowlist in
-`internal/app/forget/domain.go`. The current families are EC2 instances, security
-groups, VPCs, addresses and subnets; GCP Compute instances; Azure VMs; GitHub
-installation repositories; and Kubernetes pods. Other families retain inventory
-until their own enumeration and scope contracts are covered.
+Nothing is deleted on that evidence today. The forget service
+(`internal/app/forget/domain.go`) only records what it would forget (`FORGET_MODE=shadow`,
+the default) or, under `enforce`, writes a tombstone for `security_group` and `vpc`
+alone; it removes no rows. A family is evaluated only if it is in that package's audited
+allowlist: EC2 instances, security groups, VPCs, addresses and subnets; GCP Compute
+instances; Azure VMs; GitHub repositories, workflows, tokens and installations; and
+Kubernetes pods. Other families retain inventory until their own enumeration and
+scope contracts are covered.
 
 An enforceable scope must select the same population as stored asset metadata.
 Kubernetes pod regions are cluster names: a namespace completion cannot stand in

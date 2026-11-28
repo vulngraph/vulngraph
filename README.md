@@ -10,7 +10,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/vulngraph/vulngraph/badge)](https://scorecard.dev/viewer/?uri=github.com/vulngraph/vulngraph)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-[Documentation](docs/README.md) · [Getting started](docs/getting-started.md) · [Examples](docs/examples.md) · [Evaluating it](docs/evaluating.md) · [FAQ](docs/faq.md) · [Security policy](SECURITY.md)
+[Website](https://vulngraph.ai/) · [Documentation](https://docs.vulngraph.ai/) · [Getting started](https://docs.vulngraph.ai/getting-started/) · [Examples](https://docs.vulngraph.ai/examples/) · [Evaluating it](https://docs.vulngraph.ai/evaluating/) · [FAQ](https://docs.vulngraph.ai/faq/) · [Security policy](SECURITY.md)
 
 </div>
 
@@ -29,11 +29,11 @@ help explain the evidence and propose fixes. A person approves every cloud remed
 
 **The map works without an LLM.** Inventory, graph queries, checks and deterministic scoring do not
 incur inference charges. Hosted or local models are optional; external agents can use deterministic
-tools without invoking a second model inside Vulngraph. See [inference cost controls](docs/llm-providers.md#controlling-inference-cost)
-and [measured deployment sizes](docs/performance/sizing.md).
+tools without invoking a second model inside Vulngraph. See [inference cost controls](https://docs.vulngraph.ai/llm-providers/#controlling-inference-cost)
+and [measured deployment sizes](https://docs.vulngraph.ai/performance/sizing/).
 
 Evaluating an infrastructure graph such as Cartography or a commercial CNAPP? Start with
-[what Vulngraph covers](docs/capabilities.md), its [limits](docs/known-limitations.md), and
+[what Vulngraph covers](https://docs.vulngraph.ai/capabilities/), its [limits](https://docs.vulngraph.ai/known-limitations/), and
 the [roadmap](ROADMAP.md). Native AWS/GCP event ingestion and consistently low event-to-graph
 latency remain work to do; this is not a claim of instant sync or feature parity with another product.
 
@@ -51,20 +51,20 @@ latency remain work to do; this is not a claim of instant sync or feature parity
   an API key cannot approve its own action. Credentials are isolated and actions are audited.
 - **Inspect the evidence and its limits.** Coverage, observation times and unavailable results help
   explain what a finding can establish. Some freshness and completeness gaps remain; read the
-  [known limitations](docs/known-limitations.md) before treating an absent path as proof of safety.
+  [known limitations](https://docs.vulngraph.ai/known-limitations/) before treating an absent path as proof of safety.
 - **Choose where it runs.** Apache-2.0, self-hosted, with an embedded web UI and optional hosted or
-  local models. [Outbound connections](docs/configuration.md#network-egress) are documented.
+  local models. [Outbound connections](https://docs.vulngraph.ai/configuration/#network-egress) are documented.
 
 Connects to AWS, GCP, Azure, Kubernetes, GitHub, Okta and Google Workspace.
-[See it in action](docs/examples.md).
+[See it in action](https://docs.vulngraph.ai/examples/).
 
 ## Quickstart
 
 You need Docker with Compose v2.24 or newer and about 6 GB of memory. AMD64 and
 ARM64 use the same release image tag, and Compose builds natively on either. See
 [CPU architectures](deploy/README.md#cpu-architectures) for image selection and
-[sizing and measured limits](docs/performance/sizing.md) before choosing production resources,
-and [pipeline benchmarks](docs/pipeline-benchmarks.md) for validation.
+[sizing and measured limits](https://docs.vulngraph.ai/performance/sizing/) before choosing production resources,
+and [pipeline benchmarks](https://docs.vulngraph.ai/pipeline-benchmarks/) for validation.
 
 ```sh
 git clone https://github.com/vulngraph/vulngraph
@@ -74,22 +74,22 @@ docker compose exec serve /graph user create --email you@example.com --role admi
 ```
 
 Open http://localhost:8080, sign in with the password it prints, and add the bundled **demo** connector to
-explore a fictional AWS account in a few minutes. The [getting started guide](docs/getting-started.md) has
+explore a fictional AWS account in a few minutes. The [getting started guide](https://docs.vulngraph.ai/getting-started/) has
 every step, and covers your own cloud, an LLM and production. To check one account from the command line
-with no database, see [quick scan](docs/quick-scan.md).
+with no database, see [quick scan](https://docs.vulngraph.ai/quick-scan/).
 
 ## What it covers
 
 | | |
 |---|---|
 | **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. |
-| **Posture and identity** | About 850 checks across AWS, GCP, Azure and Kubernetes, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](docs/cspm-coverage.md)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
+| **Posture and identity** | About 850 checks across AWS, GCP, Azure and Kubernetes, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](https://docs.vulngraph.ai/cspm-coverage/)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |
 | **Operations** | Scheduled Cypher detections, Slack and webhook alerts, an MCP endpoint, and an audit trail. |
-| **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); supported GitHub webhooks and API calls enqueue earlier syncs. Collection, correlation and graph publication take additional time ([how](docs/getting-started.md#5-keep-the-data-fresh)). |
+| **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); supported GitHub webhooks and API calls enqueue earlier syncs. Collection, correlation and graph publication take additional time ([how](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh)). |
 
-Each, with its limits, is in [`docs/capabilities.md`](docs/capabilities.md).
+Each, with its limits, is in [`docs/capabilities.md`](https://docs.vulngraph.ai/capabilities/).
 
 ## What it is not
 
@@ -98,7 +98,7 @@ Each, with its limits, is in [`docs/capabilities.md`](docs/capabilities.md).
 - **Not a SIEM or an event pipeline.** It tracks inventory, configuration and exposure.
 - **Not an auto-remediator.** It proposes fixes. A person approves every state-changing action.
 - **Not a replacement for your other controls.** Treat a clean result as clean within what it reads
-  ([known limitations](docs/known-limitations.md)).
+  ([known limitations](https://docs.vulngraph.ai/known-limitations/)).
 
 ## Security
 
@@ -107,18 +107,18 @@ Vulngraph holds read access to your cloud, so it is built to be a safe thing to 
 - **Read-only by default.** Collectors use the read-only grants in [`docs/iam/`](docs/iam). Live cloud
   reads and any state-changing action are admin-gated, and only a person's approval runs a fix.
 - **Credential isolation.** Connector secrets are encrypted at rest, and the Helm chart isolates opt-in disk reads in a pod with no
-  application encryption key, LLM key or ambient cloud identity ([details](docs/security-hardening.md#credential-isolation)).
+  application encryption key, LLM key or ambient cloud identity ([details](https://docs.vulngraph.ai/security-hardening/#credential-isolation)).
 - **Transparent egress.** Every outbound connection is listed in
-  [Network egress](docs/configuration.md#network-egress). By default the worker sends **the ecosystem,
+  [Network egress](https://docs.vulngraph.ai/configuration/#network-egress). By default the worker sends **the ecosystem,
   name and version of each inventoried package to `api.osv.dev`** and **each monitored domain to
   `crt.sh`**. No usage telemetry is sent.
-- **A written threat model.** [`docs/threat-model.md`](docs/threat-model.md) sets out what it defends,
+- **A written threat model.** [`docs/threat-model.md`](https://docs.vulngraph.ai/threat-model/) sets out what it defends,
   the trust boundaries, and which controls are weak or off by default.
 - **A supply chain you can check.** Pinned dependencies and actions, CodeQL, gitleaks, govulncheck on every change, a
   public OpenSSF Scorecard on `main`, and signed release images with provenance and an SBOM
   ([verify one](deploy/README.md#verifying-a-release-image)).
 - **Report privately** through [GitHub security advisories](https://github.com/vulngraph/vulngraph/security/advisories/new)
-  or [`SECURITY.md`](SECURITY.md). Weighing it up? [Evaluating Vulngraph](docs/evaluating.md) has a
+  or [`SECURITY.md`](SECURITY.md). Weighing it up? [Evaluating Vulngraph](https://docs.vulngraph.ai/evaluating/) has a
   five-minute audit.
 
 ## Project status
@@ -130,9 +130,9 @@ agent runtime remain planned work; the [roadmap](ROADMAP.md) distinguishes them 
 Synthetic real-database benchmarks establish specific workload results, not cheaper hosting or faster
 sync than other products, and not full-estate capacity for every deployment.
 The quality of the LLM's proposals is measured only by two small golden sets (10 and 8 cases),
-run by hand ([details](docs/capabilities.md#reasoning-and-governance)). Support is best effort
+run by hand ([details](https://docs.vulngraph.ai/capabilities/#reasoning-and-governance)). Support is best effort
 ([`SUPPORT.md`](SUPPORT.md)). Known limitations that affect results are in
-[`docs/known-limitations.md`](docs/known-limitations.md).
+[`docs/known-limitations.md`](https://docs.vulngraph.ai/known-limitations/).
 
 ## Community and contributing
 
@@ -141,7 +141,7 @@ the project's conventions. See also [`ROADMAP.md`](ROADMAP.md), [`GOVERNANCE.md`
 [code of conduct](CODE_OF_CONDUCT.md). Questions and ideas go to
 [GitHub Discussions](https://github.com/vulngraph/vulngraph/discussions), and bugs to
 [issues](https://github.com/vulngraph/vulngraph/issues). The architecture is in
-[`docs/architecture.md`](docs/architecture.md).
+[`docs/architecture.md`](https://docs.vulngraph.ai/architecture/).
 
 ## Acknowledgements
 

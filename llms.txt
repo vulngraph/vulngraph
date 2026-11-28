@@ -22,7 +22,7 @@ Pre-1.0, one maintainer, built with AI coding assistance, used internally before
 - [Known limitations](https://github.com/vulngraph/vulngraph/blob/main/docs/known-limitations.md)
 - [Threat model](https://github.com/vulngraph/vulngraph/blob/main/docs/threat-model.md): assets, trust boundaries, threats by boundary and what is not defended
 - [Security hardening](https://github.com/vulngraph/vulngraph/blob/main/docs/security-hardening.md): credential isolation, audit trail, approvals
-- [Query cookbook](https://github.com/vulngraph/vulngraph/blob/main/docs/queries.md): 38 Cypher queries for the graph
+- [Query cookbook](https://github.com/vulngraph/vulngraph/blob/main/docs/queries.md): 38 of the Graph page's 46 Cypher queries
 - [Configuration](https://github.com/vulngraph/vulngraph/blob/main/docs/configuration.md): every setting and every outbound connection
 - [Architecture](https://github.com/vulngraph/vulngraph/blob/main/docs/architecture.md)
 

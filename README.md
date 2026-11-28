@@ -14,7 +14,7 @@
 
 </div>
 
-Vulngraph is an **open-source security graph and cloud security posture management (CSPM) platform**
+Vulngraph is an **self-hosted security graph for your cloud**
 that you host yourself. It connects resources, identities, repositories and software with their
 security findings and change history to maintain a living map of your cloud architecture.
 Product security teams can trace software and repositories to exposed workloads. Cloud security teams
@@ -83,11 +83,11 @@ with no database, see [quick scan](docs/quick-scan.md).
 | | |
 |---|---|
 | **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. |
-| **Posture and identity** | About 850 checks across AWS, GCP, Azure and Kubernetes, mapped to the CIS Benchmarks for each ([coverage](docs/cspm-coverage.md)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
+| **Posture and identity** | About 850 checks across AWS, GCP, Azure and Kubernetes, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](docs/cspm-coverage.md)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |
 | **Operations** | Scheduled Cypher detections, Slack and webhook alerts, an MCP endpoint, and an audit trail. |
-| **Freshness** | Re-sync every 2 hours by default; supported GitHub webhooks and API calls enqueue earlier syncs. Collection, correlation and graph publication take additional time ([how](docs/getting-started.md#5-keep-the-data-fresh)). |
+| **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); supported GitHub webhooks and API calls enqueue earlier syncs. Collection, correlation and graph publication take additional time ([how](docs/getting-started.md#5-keep-the-data-fresh)). |
 
 Each, with its limits, is in [`docs/capabilities.md`](docs/capabilities.md).
 
@@ -114,8 +114,8 @@ Vulngraph holds read access to your cloud, so it is built to be a safe thing to 
   `crt.sh`**. No usage telemetry is sent.
 - **A written threat model.** [`docs/threat-model.md`](docs/threat-model.md) sets out what it defends,
   the trust boundaries, and which controls are weak or off by default.
-- **A supply chain you can check.** Pinned dependencies and actions, CodeQL, gitleaks, govulncheck and a
-  public OpenSSF Scorecard on every change, and signed release images with provenance and an SBOM
+- **A supply chain you can check.** Pinned dependencies and actions, CodeQL, gitleaks, govulncheck on every change, a
+  public OpenSSF Scorecard on `main`, and signed release images with provenance and an SBOM
   ([verify one](deploy/README.md#verifying-a-release-image)).
 - **Report privately** through [GitHub security advisories](https://github.com/vulngraph/vulngraph/security/advisories/new)
   or [`SECURITY.md`](SECURITY.md). Weighing it up? [Evaluating Vulngraph](docs/evaluating.md) has a

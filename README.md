@@ -30,7 +30,7 @@ help explain the evidence and propose fixes. A person approves every cloud remed
 **The map works without an LLM.** Inventory, graph queries, checks and deterministic scoring do not
 incur inference charges. Hosted or local models are optional; external agents can use deterministic
 tools without invoking a second model inside Vulngraph. See [inference cost controls](https://docs.vulngraph.ai/llm-providers/#controlling-inference-cost)
-and [measured deployment sizes](https://docs.vulngraph.ai/performance/sizing/).
+and [sizing evidence](https://docs.vulngraph.ai/performance/sizing/), which does not yet include a whole-estate size guarantee.
 
 Evaluating an infrastructure graph such as Cartography or a commercial CNAPP? Start with
 [what Vulngraph covers](https://docs.vulngraph.ai/capabilities/), its [limits](https://docs.vulngraph.ai/known-limitations/), and

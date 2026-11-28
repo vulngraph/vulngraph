@@ -17,10 +17,11 @@ Protocol compatibility does not establish model quality; verify the capabilities
 | `LLM_MODEL` | Capable model (reasoning, chat, translation). Required on `openai`; defaults to `claude-opus-5-5` on `anthropic`. |
 | `LLM_FAST_MODEL` | Model for CT-log phishing triage, currently the only `TierFast` caller. Defaults to `claude-haiku-4-5` / `LLM_MODEL`; does not reroute chat, query translation or security reasoning. |
 | `LLM_REASONING_EFFORT` | `openai` only: `reasoning_effort` (`low`/`medium`/`high`) for reasoning models. |
-| `REASON_MODEL`, `ADJUDICATOR_MODEL`, `TEMPLATE_GEN_MODEL`, `DRIFT_ANALYSIS_MODEL` | Per-feature model overrides on the same configured backend. |
+| `REASON_MODEL`, `ADJUDICATOR_MODEL`, `DRIFT_ANALYSIS_MODEL` | Per-feature model overrides on the same configured backend. |
 
 Inference when `LLM_PROVIDER` is empty: `ANTHROPIC_API_KEY` set → anthropic;
-`OPENAI_API_KEY` set → openai; only `LLM_BASE_URL` set → openai (local server).
+`OPENAI_API_KEY` set → openai; only `LLM_BASE_URL` set → openai (local server);
+only `LLM_API_KEY` set → anthropic.
 
 ## Examples
 
@@ -81,7 +82,7 @@ LLM_BASE_URL=http://localhost:11434/v1 LLM_MODEL=qwen3:32b \
 ## Usage and budgets
 
 Every model call is recorded in the `llm_usage` ledger with its purpose (`chat`,
-`nl_query`, `refine`, `template_gen`, `reason`, `adjudicate`, `ct_triage`, `drift_analysis`), model, token
+`nl_query`, `refine`, `reason`, `adjudicate`, `ct_triage`, `drift_analysis`), model, token
 counts and an estimated cost from `LLM_PRICES`. Admins see the month in Settings > LLM
 Usage (`GET /api/llm/usage`).
 
@@ -121,7 +122,7 @@ charges, database resources or a local inference server's CPU/GPU and operations
 | External agent with a read key | Tools such as `get_asset_context`, `get_finding_context`, `get_alert_context`, `search_assets` and read-only `run_cypher` | The agent pays for its own inference; these tools do not invoke a second model in Vulngraph |
 | `graph_query`, chat and translation | Server-side model calls using the configured capable model | An external agent calling `graph_query` can pay for both its own reasoning and Vulngraph's translation; prefer deterministic tools when they answer the question |
 | CT-log phishing triage | `LLM_FAST_MODEL` | This is the current automatic fast-tier route; it is not a system-wide cheap-model switch |
-| Reasoning, adjudication, drift and template generation | Explicit per-feature model overrides | Choose a cheaper model only after validating that feature; there is no automatic cheap-to-capable escalation router |
+| Reasoning, adjudication and drift analysis | Explicit per-feature model overrides | Choose a cheaper model only after validating that feature; there is no automatic cheap-to-capable escalation router |
 | Repeated decisions | Context-fingerprint reasoning cache, with an age limit; policy and verification still run | An unchanged valid cached plan avoids a new reasoning call |
 | Provider prompt caching | Cacheable system blocks and usage accounting | Savings depend on provider support, minimum prefix length and actual cache hits; measure reported cache tokens |
 

@@ -16,14 +16,14 @@ a person's approval (ADR 087).
 ```
 AWS + GCP + Azure + GitHub + Kubernetes (+ Okta / Google Workspace identity)
   → asset inventory → ClickHouse + LadybugDB graph (Cypher)
-    → CSPM checks + CIEM techniques + CISA-KEV/EPSS/OSV intel
+    → posture checks + CIEM techniques + CISA-KEV/EPSS/OSV intel
       → UI / REST / read-only Cypher / MCP investigation tools
         → optional LLM explanation and proposals → human approval → audit trail
 ```
 
 Check counts change as the registry grows; the authoritative count is
 `checks.Default().Len()` (`internal/checks/`), and per-benchmark coverage is in
-[`cspm-coverage.md`](cspm-coverage.md).
+[Posture check coverage](cspm-coverage.md).
 
 The pipeline has four stages: **collect → correlate → decide → learn**. Decide uses the
 optional model features; learn records actual action outcomes and human verdicts, not a
@@ -45,7 +45,7 @@ The stages run over three stores.
 [ADR-074](adr/074-ladybug-rebuild-gate-is-a-content-digest.md)). It is rebuilt from
 ClickHouse on correlate sweeps, gated by a content digest of the load set.
 `graph_ladybug_rebuild_phase_seconds{phase}` exposes the read/build/risk-BFS/snapshot split.
-A pod restart warm-loads its PVC snapshot in seconds, and deleting the PVC is safe because
+A pod restart warm-loads its PVC snapshot instead of rebuilding, and deleting the PVC is safe because
 ClickHouse can reproduce it (`internal/app/graphstore`).
 
 **Rebuilds do not interrupt reads.** The new graph is built in a fresh in-memory database.
@@ -240,6 +240,6 @@ per-source score breakdown. It backs both the finding-detail UI and the MCP
 | MCP with scoped keys | Live |
 | Cloud execution (AWS security-group, instance, access-key and S3 changes; GCP service-account key disable and firewall-rule removal; Azure NSG rule removal) | Human-initiated only (executor HTTP/MCP), never automatic |
 | Deployed-vs-installed verdict | Live (`findingctx`, MCP `get_finding_context`) |
-| Agentless disk scanning | Opt-in per connector, off by default: VM packages come from SSM / OS Config inventory, or from a disk snapshot (AWS, Azure) where an admin enabled it ([capabilities](capabilities.md#vm-disk-scanning)) |
+| Agentless disk scanning | Off by default, opt-in at three levels: the `DISK_SCAN_ENABLED` switch, a per-connector mode an admin sets, and the cloud permissions you grant. VM packages otherwise come from SSM / OS Config inventory. The AWS and Azure snapshot calls are covered by unit tests with fakes and have not been run against a real AWS or Azure account ([capabilities](capabilities.md#vm-disk-scanning)) |
 | Bulk edge coverage | Known gap: bulk (non-critical) edge types share one combined load cap that a large estate can exceed (`asset/repo.go`); attack-path edges are in the uncapped critical tier |
 | Edges that cannot be loaded | Counted per edge type as `endpoint_expired` (the endpoint no longer exists) or `endpoint_absent` (a dangling reference), the latter against a budget each edge type declares in `internal/graphschema` |

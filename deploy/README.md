@@ -289,7 +289,7 @@ chart), and the bundled ClickHouse loads its users from
 | Postgres | `graph` (`secret.postgresPassword`) | migrate, serve, worker | owns the `graph` database, so it applies the schema and River's job tables (River's reindexing needs the owner); not a superuser and none of the `pg_*_server_*` roles, so no `COPY ... TO PROGRAM`, no server files, no new roles or databases |
 | Postgres | `graph_scanner` (`secret.postgresScannerPassword`) | scanner | owns nothing; after every run migrate grants it River's job tables, the schema version, disk result tables and the connector-mode view (`internal/migrate/scanner.go`); nothing on users, sessions, API keys or connectors |
 | Postgres | `postgres` (`secret.postgresSuperuserPassword`) | only the Postgres StatefulSet | the image's bootstrap superuser |
-| ClickHouse | `graph` (`secret.clickhousePassword`) | serve, worker | `SELECT` and `INSERT` on `graph.*`, `ALTER DELETE` on `assets` and `graph_edges` (connector purge), `OPTIMIZE` on five tables and `SELECT` on `system.parts` and `system.projection_parts` (part compaction); no DDL, no `DROP` or `TRUNCATE`, nothing that rewrites `audit_events` |
+| ClickHouse | `graph` (`secret.clickhousePassword`) | serve, worker | `SELECT` and `INSERT` on `graph.*`, `ALTER DELETE` on `assets`, `graph_edges`, `asset_finding_risk` and `asset_risk_publications` (connector purge), `OPTIMIZE` on five tables and `SELECT` on `system.parts` and `system.projection_parts` (part compaction); no DDL, no `DROP` or `TRUNCATE`, nothing that rewrites `audit_events` |
 | ClickHouse | `graph_scanner` (`secret.clickhouseScannerPassword`) | scanner | `SELECT` on `goose_db_version`; nothing else |
 | ClickHouse | `graph_migrate` (`secret.clickhouseMigratePassword`) | the migrate init container, and the image's bootstrap of the `graph` database | `ALL` on `graph.*`; `SELECT` on `system.detached_tables` and `system.mutations` for resumable migration checks |
 
@@ -406,6 +406,8 @@ CREATE USER graph IDENTIFIED WITH sha256_password BY '<pw>' DEFAULT DATABASE gra
 GRANT SELECT, INSERT ON graph.* TO graph;
 GRANT ALTER DELETE ON graph.assets TO graph;
 GRANT ALTER DELETE ON graph.graph_edges TO graph;
+GRANT ALTER DELETE ON graph.asset_finding_risk TO graph;
+GRANT ALTER DELETE ON graph.asset_risk_publications TO graph;
 GRANT OPTIMIZE ON graph.graph_edges TO graph;
 GRANT OPTIMIZE ON graph.signals TO graph;
 GRANT OPTIMIZE ON graph.beliefs TO graph;
@@ -471,7 +473,7 @@ because the collectors call cloud APIs.
 |---|---|
 | Postgres | 5432 from serve (with its migrate init container), the worker and the scanner |
 | ClickHouse | 9000 (and 9440 with `clickhouse.tlsSecret`) from the same three; not 8123, its HTTP SQL interface |
-| worker | the graph RPC (8090) from serve |
+| worker | the graph RPC (8090) from serve only |
 | scanner | nothing |
 | serve | its API port (`service.port`) from every source, until you set `networkPolicy.ingressNamespace` |
 

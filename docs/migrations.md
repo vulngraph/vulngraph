@@ -58,8 +58,8 @@ better than applying it.
 
 ## External-scanning retirement and authority upgrade
 
-The public schema is upgraded by PostgreSQL migrations 7 and 8. Existing
-migrations 1–6 and ClickHouse migration 1 remain unchanged. Migration 7 disables
+The first public-schema upgrade was PostgreSQL migrations 7 and 8; migrations 1–6 and
+ClickHouse migration 1 were left unchanged. Migration 7 disables
 external-scan schedules and cancels unfinished external-scan jobs. Stop old
 workers before applying it so they cannot enqueue retired work afterward.
 Migration 8 adds `authority_version`, invalidates old approval grants and

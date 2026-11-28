@@ -1,7 +1,7 @@
 # Security hardening
 
 Every flag in the [table below](#dangerous-flags) weakens authentication,
-transport or scan-target checks, and each is off by default. Several deployment
+or transport checks, and each is off by default. Several deployment
 defaults are not hardened and are yours to change:
 
 - The Helm chart's NetworkPolicy is on, but serve's API port accepts every
@@ -47,7 +47,7 @@ internet-reachable deployment unless the "safe only when" column holds.
 |---|---|---|
 | `BYPASS_AUTH=true` + `BYPASS_AUTH_I_UNDERSTAND=yes` | Every request runs as one synthetic admin (`admin@internal`, user id `00000000-0000-0000-0000-000000000000`). No session check. Everyone the gate lets through is that admin, so audit attribution collapses: every audit row names `admin@internal`, never the person. Cloud changes are refused (403) because no person is identified: executor runs over REST, Approve & run and stalled-run release. MCP `execute_action` is refused too: a call with an `approval_token` gets the same refusal, and one without fails asking for a second-admin grant, which cannot be minted under this flag. Second-admin grants cannot be minted either (the synthetic admin has no account age). Every other admin write (connectors and their mode, suppressions, policy, alert channels) still runs, unattributed. `serve` refuses to start when `BYPASS_AUTH=true` is set without `BYPASS_AUTH_I_UNDERSTAND=yes`, and logs a `SECURITY:` warning at startup. | A network-level auth gate (ZTNA, oauth2-proxy) fronts every path to the pod, or it is local dev on loopback. |
 | `LADYBUG_RPC_INSECURE=true` | The worker serves its internal graph RPC without `LADYBUG_RPC_SECRET`, so any pod that can reach it can query the graph. Without this flag and without the secret, only the RPC listener refuses to start: the worker keeps running its jobs, logs `ladybug: internal RPC server exited`, and fails its readiness probe, since nothing serves `/internal/graph/ready`. | Local dev only. |
-| `SCAN_ALLOW_INTERNAL_TARGETS=true` | The scanners may connect to private and loopback addresses (10/8, 172.16/12, 192.168/16, 127/8, fc00::/7, and similar). Link-local space and the cloud metadata endpoints (169.254.169.254, fd00:ec2::254, 100.100.100.200, metadata.google.internal) stay blocked. | You deliberately scan internal ranges and accept that a template-test user (admin) can reach in-cluster services. |
+| `SCAN_ALLOW_INTERNAL_TARGETS=true` | No effect: it belonged to the retired external scanner and no code reads it. The chart still refuses to render with it set under `hardened: true`. | Never needed. |
 | `COOKIE_INSECURE=true` | Drops the `Secure` attribute from the session and OAuth state cookies. | Plain-http local dev (Safari rejects `Secure` cookies on `http://localhost`). Never behind a real hostname. |
 | `OAUTH2_PROXY_ALLOW_ANY_DOMAIN=true` | With `OAUTH2_PROXY=true`, accept any email the verified proxy sends. Without this flag and without `OAUTH2_PROXY_ALLOWED_DOMAINS`, the header path is denied. | The proxy's own allowlist is the only gate you want. |
 | `OAUTH2_PROXY_TRUST_GROUPS=true` | In shared-secret-only oauth2-proxy mode, map `X-Auth-Request-Groups` to roles (`OIDC_*_GROUPS`). | nginx lists `X-Auth-Request-Groups` in `auth-response-headers`, so a client-sent copy is overwritten. |
@@ -613,8 +613,8 @@ No graph pod connects as a datastore admin, in the Helm chart and in
   databases. The superuser `postgres` exists for the image's bootstrap, and
   only the Postgres container gets its password.
 - ClickHouse: `graph` for serve and the worker, with `SELECT` and `INSERT` on
-  the `graph` database, `ALTER DELETE` on `assets` and `graph_edges`
-  (connector purge) and `OPTIMIZE` on five tables; no DDL, no `DROP` or
+  the `graph` database, `ALTER DELETE` on `assets`, `graph_edges`,
+  `asset_finding_risk` and `asset_risk_publications` (connector purge) and `OPTIMIZE` on five tables; no DDL, no `DROP` or
   `TRUNCATE`, and nothing that rewrites `audit_events`. migrate runs as
   `graph_migrate`, with every right on the `graph` database and none outside
   it, and only the migrate container gets its password. The image's
@@ -851,8 +851,7 @@ secret did not verify) and a password sign-in answered 429 by the rate limit,
 which serve logs at warn; a session that expires, or ends because its user
 was disabled, deleted or had their sessions revoked (those admin actions have
 their own rows); connector sync and connection tests;
-saved-query runs; scheduled profile runs (no person starts them), scan cancels,
-scan imports, template tests and LLM template generation; intel domains and
+saved-query runs; intel domains and
 phishing triage; alert-channel tests; reads, raw Cypher and MCP queries, per
 call. The serve log has some of these; it is not a durable record.
 
@@ -878,7 +877,7 @@ If you need tamper-evidence:
   [deploy/README.md](../deploy/README.md#network-policy) has the table).
   Postgres and ClickHouse accept their client ports only from serve (with its
   migrate init container), the worker and the scanner, the pods that hold
-  their credentials; the worker's graph RPC accepts serve and the scanner; the
+  their credentials; the worker's graph RPC accepts serve only; the
   scanner accepts nothing. serve's API port accepts every source until you set
   `networkPolicy.ingressNamespace` (the ingress controller's namespace) and
   `networkPolicy.nodeCIDRs` (kubelet probes; the render fails without them):

@@ -1,0 +1,97 @@
+site_name: Vulngraph
+site_url: https://docs.vulngraph.ai/
+site_description: An open-source security graph for product security, cloud security, and detection and response.
+repo_url: https://github.com/vulngraph/vulngraph
+repo_name: vulngraph/vulngraph
+edit_uri: edit/main/docs/
+copyright: Vulngraph · Apache-2.0
+docs_dir: docs
+site_dir: .site
+exclude_docs: |
+  COVERAGE.md
+theme:
+  name: material
+  font: false
+  logo: images/mark.svg
+  favicon: images/mark.svg
+  palette:
+    - scheme: slate
+      primary: custom
+      accent: teal
+      toggle:
+        icon: material/white-balance-sunny
+        name: Switch to light mode
+    - scheme: default
+      primary: custom
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - content.code.copy
+    - content.action.edit
+    - search.highlight
+plugins:
+  - search
+hooks:
+  - scripts/docs_links.py
+extra_css:
+  - stylesheets/vulngraph.css
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+validation:
+  nav:
+    omitted_files: info
+  links:
+    not_found: warn
+    unrecognized_links: warn
+    anchors: info
+nav:
+  - Overview:
+      - Welcome: README.md
+      - Product security: use-cases/product-security.md
+      - Cloud security: use-cases/cloud-security.md
+      - Detection and response: use-cases/detection-response.md
+      - Product examples: examples.md
+      - Evaluate Vulngraph: evaluating.md
+      - Capabilities: capabilities.md
+      - Known limitations: known-limitations.md
+      - FAQ: faq.md
+  - Get started:
+      - Install and run: getting-started.md
+      - Demo environment: demo.md
+      - Connect your environment: connecting.md
+      - AWS organization onboarding: onboarding-aws-org.md
+      - Quick scan: quick-scan.md
+      - Configuration: configuration.md
+  - Investigate:
+      - Queries and detections: queries.md
+      - Agent access and optional AI: agent-access.md
+      - Model providers and costs: llm-providers.md
+      - CSPM coverage: cspm-coverage.md
+  - Operate:
+      - Security hardening: security-hardening.md
+      - Threat model: threat-model.md
+      - Sizing and benchmark evidence: performance/sizing.md
+      - Run the benchmarks: pipeline-benchmarks.md
+      - Performance evidence: performance/README.md
+      - Migrations: migrations.md
+  - Develop:
+      - Architecture: architecture.md
+      - Connector SDK: connector-sdk.md
+      - Architecture decisions: adr/README.md
+      - Feature specifications: specs/README.md
+      - Documentation publishing: documentation-site.md
+      - Full documentation index: reference.md

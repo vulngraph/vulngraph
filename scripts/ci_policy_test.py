@@ -82,8 +82,10 @@ class CIPolicyTest(unittest.TestCase):
         self.assertNotEqual(0, self.gate("push", lambda results: results["pipeline-throughput"].update(result="success")).returncode)
 
     def test_old_aggregate_rejects_intentional_skip(self):
-        old = self.program.replace('"helm"}', '"helm", "pipeline-throughput"}').replace('"docker-build", "pipeline-throughput"}', '"docker-build"}')
-        self.assertNotEqual(0, self.gate("push", program=old).returncode)
+        old = self.program.replace("required = {", 'required = {"pipeline-throughput", ').replace('"docker-build", "pipeline-throughput"}', '"docker-build"}')
+        result = self.gate("push", program=old)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("pipeline-throughput: skipped (expected success)", result.stderr)
 
 
 if __name__ == "__main__":

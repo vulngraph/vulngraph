@@ -207,6 +207,8 @@ Route tables and SSM inventory (`ec2:DescribeRouteTables`,
 the managed policies. The template has no write permission, and
 `deploy/aws/templates_test.go` fails if one is added.
 
+<a id="approve--run-optional"></a>
+
 ## Approve & run (optional)
 
 Vulngraph never changes your accounts on its own ([ADR 087](adr/087-no-autonomous-remediation.md)).

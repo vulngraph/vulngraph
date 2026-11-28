@@ -24,3 +24,8 @@ docs/COVERAGE.md
 /internal/graphdb/ladybug/lib/
 # Ladybug snapshot of a source checkout (LADYBUG_SNAPSHOT_PATH in .env.example)
 /.ladybug/
+
+# Generated documentation site and local Python tooling
+/.site/
+/.venv-docs/
+__pycache__/

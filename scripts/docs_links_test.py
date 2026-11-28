@@ -1,0 +1,38 @@
+import unittest
+from types import SimpleNamespace
+
+from docs_links import DOCS, on_page_markdown, published_link
+
+
+class DocumentationLinksTest(unittest.TestCase):
+    def test_local_document_and_fragment_stay_local(self):
+        self.assertEqual("getting-started.md#5-keep-the-data-fresh", published_link("getting-started.md#5-keep-the-data-fresh", DOCS / "index.md"))
+
+    def test_repository_file_and_directory_links_resolve(self):
+        self.assertEqual("https://github.com/vulngraph/vulngraph/blob/main/README.md#quickstart", published_link("../README.md#quickstart", DOCS / "index.md"))
+        self.assertEqual("https://github.com/vulngraph/vulngraph/tree/main/internal", published_link("../internal", DOCS / "index.md"))
+
+    def test_external_and_missing_links_are_not_disguised(self):
+        for url in ("missing.md", "https://example.com/x", "#heading", "../../../../outside.md"):
+            self.assertEqual(url, published_link(url, DOCS / "index.md"))
+
+    def test_fenced_examples_are_not_rewritten(self):
+        page = SimpleNamespace(file=SimpleNamespace(abs_src_path=str(DOCS / "index.md")))
+        code = "```markdown\n[source](../README.md)\n```\n"
+        result = on_page_markdown(code + "[source](../README.md)\n", page)
+        self.assertTrue(result.startswith(code))
+        self.assertIn("https://github.com/vulngraph/vulngraph/blob/main/README.md", result)
+
+    def test_reference_style_links_keep_the_anchor(self):
+        page = SimpleNamespace(file=SimpleNamespace(abs_src_path=str(DOCS / "README.md")))
+        result = on_page_markdown("[deployment]: ../deploy/README.md#external-datastores\n", page)
+        self.assertEqual("[deployment]: https://github.com/vulngraph/vulngraph/blob/main/deploy/README.md#external-datastores\n", result)
+
+    def test_multiline_label(self):
+        page = SimpleNamespace(file=SimpleNamespace(abs_src_path=str(DOCS / "README.md")))
+        result = on_page_markdown("[External\ndatastores](../deploy/README.md#external-datastores)", page)
+        self.assertEqual("[External\ndatastores](https://github.com/vulngraph/vulngraph/blob/main/deploy/README.md#external-datastores)", result)
+
+
+if __name__ == "__main__":
+    unittest.main()

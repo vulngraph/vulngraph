@@ -45,7 +45,7 @@ lets restarts warm-start. ClickHouse stays
 the source of truth. Graph traversals (explore neighbours and seed matching) fall back to a ClickHouse BFS
 if the engine is unavailable; raw Cypher, saved queries and NL-to-Cypher do not.
 
-## CSPM and CIEM
+## Posture checks and CIEM
 
 About 850 posture checks, mostly AWS (roughly AWS 470, GCP 130, Kubernetes 130, Azure 120,
 GitHub and Google Workspace a handful, at time of writing). They cover CIS Benchmark controls and other common misconfigurations. Per-benchmark coverage is in
@@ -266,7 +266,7 @@ Postgres, and the schema readiness ledger on ClickHouse, and nothing on
 users, API keys or connectors, so code running in the scanner cannot make itself a Vulngraph
 admin through the database. It can still enqueue or delete River jobs and write scan results
 and findings. Docker Compose has no scanner pod; there scans run inside the worker, which holds
-everything (template tests run in serve), so treat the Compose stack as an evaluation setup. Sign-in is local
+everything, so treat the Compose stack as an evaluation setup. Sign-in is local
 email/password accounts (`graph user create`; turned off behind IAP or oauth2-proxy unless
 `PASSWORD_LOGIN_BREAK_GLASS=true`), Google OAuth, Okta OIDC, GCP IAP, or a cluster
 oauth2-proxy. `BYPASS_AUTH` turns authentication off; see

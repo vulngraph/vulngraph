@@ -7,7 +7,7 @@ and what it gets wrong is in [`docs/known-limitations.md`](docs/known-limitation
 
 ## Where it is aiming
 
-The goal is a self-hosted security graph and CSPM alternative for teams evaluating infrastructure
+The goal is a self-hosted security graph alternative for teams evaluating infrastructure
 graphs and commercial CNAPPs: inventory, identity, vulnerabilities, exposure, code and change history
 connected in one living map. Fast updates after a change and low operating cost are priorities.
 People and agents should be able to investigate through read-only access, with evidence for each
@@ -22,7 +22,7 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 
 | Area | Today | Gap to close |
 |---|---|---|
-| Posture (CSPM) | About 850 checks across AWS, GCP, Azure and Kubernetes, mapped to CIS and AWS FSBP | Broader Azure and GCP service coverage |
+| Posture checks | About 850 checks across AWS, GCP, Azure and Kubernetes, mapped to CIS and AWS FSBP | Broader Azure and GCP service coverage |
 | Identity (CIEM) | 66 escalation techniques, Okta and Google Workspace | Fewer over-counted paths ([limitation](docs/known-limitations.md)) |
 | Vulnerabilities | Packages from VM inventories, SBOMs and container images, matched to OSV, KEV and EPSS. Opt-in disk scanning of Linux VMs on AWS and Azure (ext4 and XFS), or packages sent by your own agent | Disk scanning on GCP, more filesystems and layouts, data volumes |
 | Attack paths | Internet exposure, identity, supply chain | Network reachability beyond security groups: ACLs, Azure NSGs, GCP firewall policies |
@@ -67,8 +67,6 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 - **Agents that propose.** An MCP tool that lets an agent submit a proposed fix into the approval queue, so a
   person still decides.
 - **More identity sources** beyond Okta and Google Workspace.
-- **Contextual scan template selection** from an asset's type, ports and technology. Today scans use fixed
-  tag lists.
 - **Quality measurement** for the model's proposals: larger evaluation sets, run in CI.
 
 ## Connector roadmap: identities, access and change evidence

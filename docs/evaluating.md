@@ -7,11 +7,11 @@ claim in the code.
 
 | | |
 |---|---|
-| What it is | A self-hosted security graph and CSPM platform: inventory, modeled attack paths, posture checks, vulnerability scanning, change history and contextual risk ranking. |
+| What it is | A self-hosted security graph: inventory, modeled attack paths, posture checks, vulnerability scanning, change history and contextual risk ranking. |
 | License | Apache-2.0 |
 | Stack | One Go binary (`serve`, `worker`, `scanner`), Postgres, ClickHouse, an embedded React UI, LadybugDB as an in-memory Cypher engine. |
 | Sources | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. |
-| Coverage | About 850 posture checks mapped to CIS Benchmarks, 66 privilege-escalation techniques across AWS, GCP and Azure. |
+| Coverage | About 850 posture checks with CIS Benchmark and AWS FSBP mapping, 66 privilege-escalation techniques across AWS, GCP and Azure. |
 | Access it needs | Read-only. Connectors start in `read_only` mode, and the executor rejects every action on one before it makes any cloud call. |
 | LLM | Optional. The core map and deterministic checks do not need inference. Hosted/local models and external agents are supported through their documented interfaces. |
 | Freshness | Scheduled reconciliation, supported GitHub webhooks and API-triggered syncs. Native AWS/GCP event ingestion and a general event-to-graph latency guarantee are not implemented. |
@@ -20,7 +20,7 @@ claim in the code.
 ## Choosing it for a security team
 
 Vulngraph is an alternative to evaluate when you want a self-hosted infrastructure graph with
-CSPM and investigation workflows. Its goal is fast change-to-graph updates and low operating cost;
+posture checks and investigation workflows. Its goal is fast change-to-graph updates and low operating cost;
 the [sizing evidence](performance/sizing.md) reports measured workloads and limits. There is no matched
 benchmark establishing cheaper hosting or faster sync than Cartography or a commercial CNAPP.
 
@@ -137,7 +137,7 @@ git clone https://github.com/vulngraph/vulngraph && cd vulngraph
 
 gitleaks dir .                       # secrets; CI runs this on every change, with no allowlist file
 grep -n '^FROM\|^USER' Dockerfile    # every base image is pinned by digest; the runtime user is nonroot
-ls scripts third_party               # six helper scripts, and two inert stand-in modules (see NOTICE)
+ls scripts third_party               # helper scripts, and two inert stand-in modules (see NOTICE)
 go list -m all | wc -l               # inspect the current module count
 grep -rn 'http.Client{' --include='*.go' . | grep -v _test    # HTTP clients are built only in pkg/safenet
 grep -n 'permissions' -A1 .github/workflows/*.yaml            # workflows default to read-only

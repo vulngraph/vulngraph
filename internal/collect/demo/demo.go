@@ -1,5 +1,5 @@
 // Package demo is a collector that returns a fictional company, Acme, with no
-// cloud calls: a small AWS account, one GitHub repository and the container
+// cloud calls: a small AWS account, GitHub repositories and the container
 // images its services run. It exists so a fresh install, the README and the
 // docs can show the graph, the checks and the attack paths without a real
 // account. Every asset is shaped like the real collectors' output, so the same
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
@@ -35,14 +36,16 @@ func (c *Collector) Collect(_ context.Context, _ map[string]string) (collect.Res
 	b.compute()
 	b.data()
 	b.services()
+	b.github()
 	b.dns()
-	return collect.Result{Assets: b.assets, Edges: b.edges}, nil
+	return collect.Result{Assets: b.assets, Edges: b.edges, Findings: b.findings}, nil
 }
 
 type builder struct {
-	now    time.Time
-	assets []asset.Asset
-	edges  []asset.Edge
+	now      time.Time
+	assets   []asset.Asset
+	edges    []asset.Edge
+	findings []finding.Finding
 }
 
 func (b *builder) add(a asset.Asset) {

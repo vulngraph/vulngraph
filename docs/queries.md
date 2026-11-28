@@ -1,12 +1,13 @@
 # Query cookbook
 
-The Graph page lists 46 ready-made queries: 38 Cypher queries, shown below, and 8 point-and-click
-presets. Pick one from **Browse all queries**, or paste it into any MCP client's `run_cypher` tool.
+The Graph page offers Cypher investigations and point-and-click presets.
+Pick one from **Browse all queries**, or paste a Cypher example into an MCP client's `run_cypher` tool.
 They are read-only and run against the graph Vulngraph builds from your connectors. Node labels are
 `Asset`, `IamRole`, `Repo` and `K8sWorkload`; [`architecture.md`](architecture.md) describes the graph.
 Score thresholds are the current bands (page 81, high 61, pipeline 50).
 
-The queries are extracted from `frontend/src/lib/queryLibrary.ts`; change them there.
+The UI catalogue is in `frontend/src/lib/queryLibrary.ts`. The examples below cover
+common investigations; the GitHub examples are also tested against the native graph.
 
 Package inventory is queried on demand. Use the structured graph query/expand
 API with `depends_on` and `runs_package`. Internal graph API clients can use the
@@ -20,6 +21,158 @@ inventory risk score as a floor before graph propagation.
 Package named queries start with at most 100 seeds and return at most 2,000 nodes
 and 5,000 edges. A `truncated` response is a partial view; use a specific package
 name or ID to narrow the investigation.
+
+## GitHub Apps and workflows
+
+These investigations follow existing App, installation, token and workflow
+relationships. They do not identify vulnerable Action versions or prove that
+credentials were used. The graph-shaped result currently exposes topology;
+use **Token scope evidence and unresolved targets** for coverage, conditions,
+permissions and execution evidence. Inspect the asset's inventory metadata for
+repository visibility, workflow path and secret-reference names. The resident
+`Repo` label does not carry a public/private field.
+
+App and installation assets are available in Inventory and Graph. The Identity
+page's current census excludes `github_app` and `github_app_installation`;
+its totals are not an inventory of every GitHub principal.
+
+**Where the findings are.** In Findings, choose **Supply chain**. The GitHub
+collector already emits these checks when the required evidence is available:
+
+| Check ID | Evidence required |
+|---|---|
+| `github-app-key-untrusted-job` | Known repository visibility, complete workflow read, a public-input trigger, potential untrusted execution and an App private-key input in the job |
+| `github-app-public-input-private-access` | Known visibility, complete workflow read, public input, potential untrusted execution, another observed private repository in the token scope and effective repository-content permission |
+| `github-workflow-public-input-cloud-aws` (also `-gcp`, `-azure`) | Known visibility, complete workflow read, public input, potential untrusted execution and a resolved literal cloud target |
+
+Disabled jobs do not produce these findings. Conditions, credentials, trust and
+successful execution are not proven by static declarations. Missing permissions,
+unresolved App IDs, unknown selected-repository memberships, and incomplete file
+reads can prevent a finding; their absence is not a clean security assessment.
+The parser recognizes `actions/create-github-app-token`, not arbitrary scripts
+that mint tokens. [Connector permissions](iam/identity-and-code-connectors.md#github-app)
+and the [visibility spec](specs/github-app-workflow-visibility.md) explain coverage.
+
+**Vulnerable Actions are a separate gap.** There is currently no general
+third-party Action version/advisory matcher or unpinned-Action detector. Imported
+GitHub code-scanning alerts can include workflow issues if another tool reports
+them, but Vulngraph's own CI use of zizmor does not scan customer workflows.
+A mutable tag, unsafe trigger, and advisory-confirmed vulnerable Action are
+different findings; these examples do not relabel one as another.
+
+`LIMIT` bounds returned paths, not the amount of graph traversal. Add a specific
+repository ID to the first `MATCH` for a large installation.
+
+### Token scope evidence and unresolved targets
+
+Coverage, permissions and runtime conditions for declared App tokens. Unresolved targets remain unknown; a graph connection is not proof of successful credential use.
+
+```cypher
+MATCH (repo:Repo)-[:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[declaration:GitHubWorkflowToken]->(token:Asset)
+OPTIONAL MATCH (token)-[scope:GitHubTokenGrant|GitHubTokenRepository]->(target)
+RETURN repo.name AS repository, workflow.name AS workflow, token.name AS token,
+declaration.condition AS condition, declaration.scope AS requested_scope,
+coalesce(target.name, 'unresolved') AS target,
+coalesce(scope.coverage, 'unknown') AS coverage,
+coalesce(scope.evidence, 'declaration') AS evidence,
+coalesce(scope.execution, 'unverified') AS execution,
+coalesce(scope.permissions, 'unknown') AS permissions
+LIMIT 50
+```
+
+### App → installation → repository grants
+
+Observed GitHub App installations and repository memberships. Inspect edge coverage; membership does not prove write access or successful token use.
+
+```cypher
+MATCH (app:Asset)-[a:GitHubAppInstallation]->(installation:Asset)
+MATCH (installation)-[i:GitHubInstallationGrant]->(grant:Asset)
+MATCH (grant)-[g:GitHubGrantRepository]->(repo:Repo)
+RETURN app, a, installation, i, grant, g, repo
+LIMIT 50
+```
+
+### Workflow token → another repository
+
+Installation-wide token declarations linked to another observed repository. Potential scope only: source visibility, permissions and execution require review.
+
+```cypher
+MATCH (source:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[t:GitHubWorkflowToken]->(token:Asset)
+MATCH (token)-[a:GitHubTokenGrant]->(grant:Asset)
+MATCH (grant)-[g:GitHubGrantRepository]->(target:Repo)
+WHERE source.id <> target.id
+RETURN source, w, workflow, t, token, a, grant, g, target
+LIMIT 50
+```
+
+### Workflow token → explicit repository scope
+
+Current-repository or selected-repository token targets. Narrowing a token does not narrow the App private key supplied to its job.
+
+```cypher
+MATCH (repo:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[t:GitHubWorkflowToken]->(token:Asset)
+MATCH (token)-[r:GitHubTokenRepository]->(target:Repo)
+RETURN repo, w, workflow, t, token, r, target
+LIMIT 50
+```
+
+### Workflow → cloud role → escalation
+
+Declared workflow identity joined to an observed cloud role and an escalation or assumption edge. Runtime federation and execution are unverified.
+
+```cypher
+MATCH (repo:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[f:FederatedAccessAsset]->(role:IamRole)
+MATCH (role)-[e:CanEscalateTo|CanAssume]->(target:IamRole)
+WHERE workflow.type = 'github_workflow'
+RETURN repo, w, workflow, f, role, e, target
+ORDER BY target.score DESC
+LIMIT 25
+```
+
+### Workflow → cloud role → secret
+
+Declared workflow identity joined to a cloud role with modeled secret access. Review trust, runtime conditions and edge evidence before treating it as usable access.
+
+```cypher
+MATCH (repo:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[f:FederatedAccessAsset]->(role:IamRole)
+MATCH (role)-[s:AccessesSecret]->(secret:Asset)
+WHERE workflow.type = 'github_workflow'
+RETURN repo, w, workflow, f, role, s, secret
+LIMIT 25
+```
+
+### Workflow token → repository → deployed service
+
+Potential cross-repository App-token scope joined to a deployed service and its runtime identity. Repository membership alone does not prove code write or deployment permission.
+
+```cypher
+MATCH (source:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[t:GitHubWorkflowToken]->(token:Asset)
+MATCH (token)-[a:GitHubTokenGrant]->(grant:Asset)
+MATCH (grant)-[g:GitHubGrantRepository]->(target:Repo)
+MATCH (target)-[d:DeploysToService]->(service:Asset)
+MATCH (service)-[r:ExecutesAs|HasRole]->(role:IamRole)
+WHERE source.id <> target.id
+RETURN source, w, workflow, t, token, a, grant, g, target, d, service, r, role
+LIMIT 25
+```
+
+### Reusable workflow references
+
+Workflow call declarations, including unresolved external references. A reference does not prove that the callee ran or that inherited secrets were used.
+
+```cypher
+MATCH (repo:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[c:GitHubWorkflowCall]->(reference:Asset)
+RETURN repo, w, workflow, c, reference
+LIMIT 50
+```
+
 
 ## Internet exposure
 

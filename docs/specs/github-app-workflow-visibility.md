@@ -74,6 +74,14 @@ Regenerate the graph contract and bump the snapshot schema when changing DDL.
 
 ## Implemented boundaries
 
+The Graph query library and named query API include App-grant, token-scope,
+workflow/cloud and deployment investigations. A separate Cypher evidence table
+shows unknown coverage and unresolved targets without presenting them as clean.
+The [query cookbook](../queries.md#github-apps-and-workflows) lists the finding IDs
+and prerequisites. The [Acme demo](../demo.md) supplies explicitly synthetic
+sample findings and graph observations; it does not run workflow detection
+against a real repository or invent Action CVEs.
+
 The connector reads default-branch workflow files (50 per repository, 1 MiB per
 file), recognizes the official `actions/create-github-app-token` action, and
 records other credential references and reusable-workflow call sites. It does

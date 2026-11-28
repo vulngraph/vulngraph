@@ -43,6 +43,13 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestGitHubInvestigationsReturnExactPaths", Pkg: "./internal/app/graphstore",
+		File: "frontend/src/lib/queryLibrary.ts",
+		Old:  "coalesce(scope.coverage, 'unknown') AS coverage",
+		New:  "coalesce(scope.coverage, 'complete') AS coverage",
+		Why:  "presents an unresolved GitHub App token target as completely observed in the evidence table",
+	},
+	{
 		Guard: "TestCompactFrameKeepsOriginalContextAdmissionCharge", Pkg: "./internal/app/correlate",
 		File: "internal/app/correlate/service_staged.go",
 		Old:  "PageRows: 2000", New: "PageRows: 2048",

@@ -1944,6 +1944,7 @@
         "module:internal/collect/demo/data.go",
         "module:internal/collect/demo/demo.go",
         "module:internal/collect/demo/dns.go",
+        "module:internal/collect/demo/github.go",
         "module:internal/collect/demo/identity.go",
         "module:internal/collect/demo/services.go"
       ],
@@ -4079,6 +4080,7 @@
         "module:internal/app/graphstore/loaddigest.go",
         "module:internal/app/graphstore/metadata_keys.go",
         "module:internal/app/graphstore/named_queries.go",
+        "module:internal/app/graphstore/named_queries_github.go",
         "module:internal/app/graphstore/node_rows.go",
         "module:internal/app/graphstore/node_table_stats.go",
         "module:internal/app/graphstore/reach.go",

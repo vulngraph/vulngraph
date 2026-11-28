@@ -40,7 +40,7 @@ type NamedQuery struct {
 //     ConnectedViaSG is membership; the allow is (permitting)-[:AllowsFrom]->(admitted),
 //     a self-loop when an SG admits its own members. An attacker moves AGAINST
 //     AllowsFrom, so an outbound AllowsFrom hop is never attacker movement.
-var NamedQueries = []NamedQuery{
+var NamedQueries = append([]NamedQuery{
 	{
 		Name:        "internet_exposed_high_risk",
 		Description: "Internet-exposed assets with a risk score in the high band or above (>= 61)",
@@ -806,4 +806,4 @@ RETURN role, a, store, c, dc, e, target
 ORDER BY target.score DESC
 LIMIT 50`,
 	},
-}
+}, githubInvestigationQueries...)

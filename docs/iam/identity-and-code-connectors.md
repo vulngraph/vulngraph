@@ -16,14 +16,27 @@ the ceiling. Create a dedicated App with only these, all **read-only**:
 | Permission (repository) | Calls (`internal/collect/github`) | Backs |
 |---|---|---|
 | Metadata: read (always granted) | `GET /installation/repositories` (`github.go`) | the repository inventory |
-| Contents: read | `GET /repos/{repo}/git/trees/{branch}`, `GET /repos/{repo}/contents/{path}` (`iac.go`, `k8s_ingest.go`, `workflow_ingest.go`, `identity_harvest.go`, whose fetched files `image_harvest.go` also scans, `tfstate_ingest.go`); GraphQL `repository { object(expression: "HEAD:<path>") }` (`codeowners.go`); `GET /repos/{owner}/{repo}/dependency-graph/sbom/generate-report` and `fetch-report/{sbom_uuid}` (`sbom_report.go`; temporary downloads omit credentials) | IaC checks, k8s manifest and workflow federation joins, CODEOWNERS ownership, declared identities and images, Terraform backends, SBOM packages |
+| Contents: read | `GET /repos/{repo}/git/trees/{branch}`, `GET /repos/{repo}/contents/{path}` (`iac.go`, `k8s_ingest.go`, `repository_sources.go`, `workflow_visibility.go`, `identity_harvest.go`, whose fetched files `image_harvest.go` also scans, `tfstate_ingest.go`); GraphQL `repository { object(expression: "HEAD:<path>") }` (`codeowners.go`); `GET /repos/{owner}/{repo}/dependency-graph/sbom/generate-report` and `fetch-report/{sbom_uuid}` (`sbom_report.go`; temporary downloads omit credentials) | IaC checks, k8s manifest and workflow federation joins, CODEOWNERS ownership, declared identities and images, Terraform backends, SBOM packages |
 | Administration: read | GraphQL `repository { defaultBranchRef { branchProtectionRule { id } } }` (`branchprotection.go`) | default-branch protection. Without it every repo reads as unknown, never as unprotected |
 | Code scanning alerts: read | `GET /orgs/{org}/code-scanning/alerts`, `GET /repos/{repo}/code-scanning/alerts` (`ghas.go`, `ghas_closed.go`) | code-scanning findings |
 | Secret scanning alerts: read | `GET /orgs/{org}/secret-scanning/alerts`, `GET /repos/{repo}/secret-scanning/alerts` (`ghas.go`, `ghas_closed.go`) | leaked-secret findings and GitHub's validity verdict |
 
-No organization or account permissions are needed. `GET /orgs/{org}/installation`
-(`resolve.go`) and the token exchange authenticate as the App itself and need
-no permission. Install the App only on the repositories you want inventoried.
+No organization or account permissions are needed for the repository inventory
+above. `GET /orgs/{org}/installation` (`resolve.go`) and the token exchange
+authenticate as the App itself. Install the App only on the repositories you want
+inventoried.
+
+For **other App installations in the organization**, also grant **organization
+Administration: read**. This is distinct from repository Administration:
+`app_inventory.go` calls `GET /orgs/{org}/installations`, whose
+[installation-token permission requirement is documented by GitHub](https://docs.github.com/en/rest/orgs/orgs#list-app-installations-for-an-organization).
+Without it, that enumeration remains unknown. Reading installation metadata does
+not grant access to another App's selected repository list; those memberships can
+remain unknown even with this permission. The connector never exchanges a token
+for another installation.
+
+See [GitHub investigations](../queries.md#github-apps-and-workflows) for App grants,
+workflow token scopes and the conditions required to emit potential-path findings.
 
 ## Okta
 

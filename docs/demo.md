@@ -10,7 +10,8 @@ graph scan demo -format json     # full records
 ```
 
 Acme is one AWS account with a public web server, a private batch worker, two container
-services, a database, a bucket of customer exports and one GitHub repository.
+services, a database, a bucket of customer exports and GitHub repositories with a
+fictional release App and workflow.
 
 ## The story it tells
 
@@ -37,6 +38,29 @@ services, a database, a bucket of customer exports and one GitHub repository.
 what the rules compute.
 
 ## In the UI
+
+The GitHub scenario includes an App installation spanning the public
+`acme-corp/community-tools` and private `acme-corp/ai-gateway` repositories.
+A review workflow requests both an installation-wide token and a
+current-repository token, references a reusable workflow, and declares an AWS role.
+The ordinary correlation rules join that declaration to the role's secret access
+and the repositories to their deployed services.
+
+Three explicitly labeled **Demo** findings illustrate the existing production
+check IDs: `github-app-public-input-private-access`,
+`github-app-key-untrusted-job`, and `github-workflow-public-input-cloud-aws`.
+They are synthetic sample records, not findings detected by fetching or executing
+a real workflow. No private key or token value is included. Narrowed-token
+topology stays confined to the current repository; its separate key finding
+explains why narrowing a token does not constrain the key that minted it.
+These collector-supplied samples appear after a connector sync; the current
+`graph scan demo` command runs the CSPM check registry only.
+
+After syncing the demo, choose **GitHub Apps & workflows** in **Browse all
+queries**. Try the cross-repository service path, workflow-to-secret path, and
+token evidence table in the [query cookbook](queries.md#github-apps-and-workflows).
+In Findings, select **Supply chain** and search for `Demo:`.
+Workflow execution and credential validity remain unverified.
 
 Add the **demo** connector under Settings → Connectors and click **Sync now**. After the first
 correlation sweep (about five minutes after the worker starts), the Graph page answers questions

@@ -148,6 +148,108 @@ export const ALL_PRESETS: PresetQuery[] = PRESET_CATEGORIES.flatMap((c) => c.pre
 //
 // Each RETURNs node + rel objects so execCypher maps them to the graph view.
 export const CYPHER_EXAMPLES: CypherExample[] = [
+  {
+    id: "github-token-evidence",
+    label: "Token scope evidence and unresolved targets",
+    desc: "Coverage, permissions and runtime conditions for declared App tokens. Unresolved targets remain unknown; a graph connection is not proof of successful credential use.",
+    category: "GitHub Apps & workflows",
+    cypher: `MATCH (repo:Repo)-[:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[declaration:GitHubWorkflowToken]->(token:Asset)
+OPTIONAL MATCH (token)-[scope:GitHubTokenGrant|GitHubTokenRepository]->(target)
+RETURN repo.name AS repository, workflow.name AS workflow, token.name AS token,
+declaration.condition AS condition, declaration.scope AS requested_scope,
+coalesce(target.name, 'unresolved') AS target,
+coalesce(scope.coverage, 'unknown') AS coverage,
+coalesce(scope.evidence, 'declaration') AS evidence,
+coalesce(scope.execution, 'unverified') AS execution,
+coalesce(scope.permissions, 'unknown') AS permissions
+LIMIT 50`,
+  },
+  {
+    id: "github-app-repositories",
+    label: "App → installation → repository grants",
+    desc: "Observed GitHub App installations and repository memberships. Inspect edge coverage; membership does not prove write access or successful token use.",
+    category: "GitHub Apps & workflows",
+    cypher: `MATCH (app:Asset)-[a:GitHubAppInstallation]->(installation:Asset)
+MATCH (installation)-[i:GitHubInstallationGrant]->(grant:Asset)
+MATCH (grant)-[g:GitHubGrantRepository]->(repo:Repo)
+RETURN app, a, installation, i, grant, g, repo
+LIMIT 50`,
+  },
+  {
+    id: "github-token-cross-repository",
+    label: "Workflow token → another repository",
+    desc: "Installation-wide token declarations linked to another observed repository. Potential scope only: source visibility, permissions and execution require review.",
+    category: "GitHub Apps & workflows",
+    cypher: `MATCH (source:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[t:GitHubWorkflowToken]->(token:Asset)
+MATCH (token)-[a:GitHubTokenGrant]->(grant:Asset)
+MATCH (grant)-[g:GitHubGrantRepository]->(target:Repo)
+WHERE source.id <> target.id
+RETURN source, w, workflow, t, token, a, grant, g, target
+LIMIT 50`,
+  },
+  {
+    id: "github-token-selected-repositories",
+    label: "Workflow token → explicit repository scope",
+    desc: "Current-repository or selected-repository token targets. Narrowing a token does not narrow the App private key supplied to its job.",
+    category: "GitHub Apps & workflows",
+    cypher: `MATCH (repo:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[t:GitHubWorkflowToken]->(token:Asset)
+MATCH (token)-[r:GitHubTokenRepository]->(target:Repo)
+RETURN repo, w, workflow, t, token, r, target
+LIMIT 50`,
+  },
+  {
+    id: "github-workflow-cloud-escalation",
+    label: "Workflow → cloud role → escalation",
+    desc: "Declared workflow identity joined to an observed cloud role and an escalation or assumption edge. Runtime federation and execution are unverified.",
+    category: "GitHub Apps & workflows",
+    cypher: `MATCH (repo:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[f:FederatedAccessAsset]->(role:IamRole)
+MATCH (role)-[e:CanEscalateTo|CanAssume]->(target:IamRole)
+WHERE workflow.type = 'github_workflow'
+RETURN repo, w, workflow, f, role, e, target
+ORDER BY target.score DESC
+LIMIT 25`,
+  },
+  {
+    id: "github-workflow-cloud-secrets",
+    label: "Workflow → cloud role → secret",
+    desc: "Declared workflow identity joined to a cloud role with modeled secret access. Review trust, runtime conditions and edge evidence before treating it as usable access.",
+    category: "GitHub Apps & workflows",
+    cypher: `MATCH (repo:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[f:FederatedAccessAsset]->(role:IamRole)
+MATCH (role)-[s:AccessesSecret]->(secret:Asset)
+WHERE workflow.type = 'github_workflow'
+RETURN repo, w, workflow, f, role, s, secret
+LIMIT 25`,
+  },
+  {
+    id: "github-token-deployed-service",
+    label: "Workflow token → repository → deployed service",
+    desc: "Potential cross-repository App-token scope joined to a deployed service and its runtime identity. Repository membership alone does not prove code write or deployment permission.",
+    category: "GitHub Apps & workflows",
+    cypher: `MATCH (source:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[t:GitHubWorkflowToken]->(token:Asset)
+MATCH (token)-[a:GitHubTokenGrant]->(grant:Asset)
+MATCH (grant)-[g:GitHubGrantRepository]->(target:Repo)
+MATCH (target)-[d:DeploysToService]->(service:Asset)
+MATCH (service)-[r:ExecutesAs|HasRole]->(role:IamRole)
+WHERE source.id <> target.id
+RETURN source, w, workflow, t, token, a, grant, g, target, d, service, r, role
+LIMIT 25`,
+  },
+  {
+    id: "github-reusable-workflows",
+    label: "Reusable workflow references",
+    desc: "Workflow call declarations, including unresolved external references. A reference does not prove that the callee ran or that inherited secrets were used.",
+    category: "GitHub Apps & workflows",
+    cypher: `MATCH (repo:Repo)-[w:GitHubWorkflow]->(workflow:Asset)
+MATCH (workflow)-[c:GitHubWorkflowCall]->(reference:Asset)
+RETURN repo, w, workflow, c, reference
+LIMIT 50`,
+  },
   // ── Internet exposure ─────────────────────────────────────────────────────
   {
     id: "exposed-high-risk",

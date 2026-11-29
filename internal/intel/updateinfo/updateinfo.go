@@ -75,26 +75,67 @@ type xmlUpdate struct {
 func Parse(r io.Reader) ([]Advisory, error) {
 	dec := xml.NewDecoder(r)
 	var out []Advisory
+	var rootSeen, rootClosed bool
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
+			if !rootSeen || !rootClosed {
+				return nil, fmt.Errorf("Parse: missing updates document")
+			}
 			return out, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("Parse: %w", err)
 		}
+		if text, ok := tok.(xml.CharData); ok && strings.TrimSpace(string(text)) != "" {
+			return nil, fmt.Errorf("Parse: unexpected text outside an update")
+		}
+		if end, ok := tok.(xml.EndElement); ok && end.Name.Local == "updates" {
+			rootClosed = true
+		}
 		start, ok := tok.(xml.StartElement)
-		if !ok || start.Name.Local != "update" {
+		if !ok {
 			continue
+		}
+		if !rootSeen {
+			if start.Name.Local != "updates" {
+				return nil, fmt.Errorf("Parse: expected updates root, got %s", start.Name.Local)
+			}
+			rootSeen = true
+			continue
+		}
+		if rootClosed || start.Name.Local != "update" {
+			return nil, fmt.Errorf("Parse: unexpected element %s", start.Name.Local)
 		}
 		var u xmlUpdate
 		if err := dec.DecodeElement(&u, &start); err != nil {
+			return nil, fmt.Errorf("Parse: update: %w", err)
+		}
+		if err := u.validate(); err != nil {
 			return nil, fmt.Errorf("Parse: update: %w", err)
 		}
 		if a, ok := u.advisory(); ok {
 			out = append(out, a)
 		}
 	}
+}
+
+func (u xmlUpdate) validate() error {
+	if u.Type == "" {
+		return fmt.Errorf("missing update type")
+	}
+	if u.Type != "security" {
+		return nil
+	}
+	if strings.TrimSpace(u.ID) == "" || len(u.Packages) == 0 {
+		return fmt.Errorf("security update %q missing identity or package list", u.ID)
+	}
+	for _, p := range u.Packages {
+		if p.Arch != "src" && (strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.Version) == "") {
+			return fmt.Errorf("security update %s has a package without name or version", u.ID)
+		}
+	}
+	return nil
 }
 
 func (u xmlUpdate) advisory() (Advisory, bool) {

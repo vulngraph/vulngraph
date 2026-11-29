@@ -43,6 +43,30 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestExposureQueryFailureCannotMeanNotExposed", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/repo_cypher.go",
+		Old:  "return false, fmt.Errorf(\"internetReachable: prepare: %w\", err)", New: "return false, nil",
+		Why: "an unread exposure relation must not become measured non-exposure in fix-safety assessment",
+	},
+	{
+		Guard: "TestIncompleteEPSSCannotReplaceScores", Pkg: "./internal/intel/epss",
+		File: "internal/intel/epss/epss.go",
+		Old:  "return nil, fmt.Errorf(\"parseCSV: invalid probability %q for %s\", rec[1], id)", New: "continue",
+		Why: "dropping malformed score rows must not replace a known catalog with partial low-risk evidence",
+	},
+	{
+		Guard: "TestMalformedDistroFeedCannotResolveFindings", Pkg: "./internal/jobs",
+		File: "internal/intel/updateinfo/updateinfo.go",
+		Old:  "if err := u.validate(); err != nil {", New: "if err := u.validate(); false && err != nil {",
+		Why: "a malformed security advisory must not license fixed resolutions for a release",
+	},
+	{
+		Guard: "TestNestedManifestFailuresReachScanCoverage", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/pkginventory/langpackages.go",
+		Old:  "return nil, fmt.Errorf(\"parse %s: installed package identity could not be read\", p)", New: "return nil, nil",
+		Why: "malformed installed manifests must not clear language-inventory coverage findings",
+	},
+	{
 		Guard: "TestResponseContractMalFeedTransientFailureMustRemainRetryable", Pkg: "./internal/intel/osv",
 		File: "internal/intel/osv/malfeed.go",
 		Old:  "if fetchErr != nil {", New: "if false && fetchErr != nil {",

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -147,11 +148,20 @@ func parseCSV(r io.Reader) (*Catalog, error) {
 			r = io.MultiReader(strings.NewReader(first), br)
 			br = bufio.NewReader(r)
 		}
+	} else {
+		return nil, fmt.Errorf("parseCSV: metadata: %w", err)
 	}
 
 	cr := csv.NewReader(br)
 	cr.Comment = '#'        // drops any remaining "#..." metadata line
 	cr.FieldsPerRecord = -1 // tolerate trailing columns / blank lines
+	header, err := cr.Read()
+	if err != nil {
+		return nil, fmt.Errorf("parseCSV: header: %w", err)
+	}
+	if len(header) < 2 || header[0] != "cve" || header[1] != "epss" {
+		return nil, fmt.Errorf("parseCSV: missing cve,epss header")
+	}
 	scores := map[string]float64{}
 	for {
 		rec, err := cr.Read()
@@ -161,14 +171,24 @@ func parseCSV(r io.Reader) (*Catalog, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parseCSV: %w", err)
 		}
-		if len(rec) < 2 || rec[0] == "cve" {
-			continue // header row or short line
+		if len(rec) < 2 {
+			return nil, fmt.Errorf("parseCSV: incomplete score row")
+		}
+		id := strings.ToUpper(strings.TrimSpace(rec[0]))
+		if !strings.HasPrefix(id, "CVE-") {
+			return nil, fmt.Errorf("parseCSV: invalid CVE identity %q", id)
 		}
 		s, err := strconv.ParseFloat(rec[1], 64)
-		if err != nil {
-			continue // skip malformed score rows rather than fail the whole feed
+		if err != nil || math.IsNaN(s) || s < 0 || s > 1 {
+			return nil, fmt.Errorf("parseCSV: invalid probability %q for %s", rec[1], id)
 		}
-		scores[strings.ToUpper(rec[0])] = s
+		if _, exists := scores[id]; exists {
+			return nil, fmt.Errorf("parseCSV: repeated CVE %s", id)
+		}
+		scores[id] = s
+	}
+	if len(scores) == 0 {
+		return nil, fmt.Errorf("parseCSV: catalog contains no scores")
 	}
 	cat := NewCatalog(scores)
 	cat.scoreDate = scoreDate

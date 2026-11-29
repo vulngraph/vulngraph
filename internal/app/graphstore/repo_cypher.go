@@ -436,24 +436,36 @@ func internetReachable(conn *ladybug.Connection, id string) (bool, error) {
 	prepared, err := conn.Prepare(
 		`MATCH (a:Asset {id: $id})-[:ExposedToInternet]->(:Asset {id: 'internet'}) RETURN count(*) AS n LIMIT 1`)
 	if err != nil {
-		return false, nil
+		if prepared != nil {
+			prepared.Close()
+		}
+		return false, fmt.Errorf("internetReachable: prepare: %w", err)
 	}
 	defer prepared.Close()
 	res, err := conn.Execute(prepared, map[string]any{"id": id})
 	if err != nil {
-		return false, nil
+		if res != nil {
+			res.Close()
+		}
+		return false, fmt.Errorf("internetReachable: execute: %w", err)
 	}
 	defer res.Close()
 	if !res.HasNext() {
-		return false, nil
+		return false, fmt.Errorf("internetReachable: missing count row")
 	}
 	row, err := res.Next()
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("internetReachable: next row: %w", err)
 	}
 	defer row.Close()
-	m, _ := row.GetAsMap()
-	n, _ := m["n"].(int64)
+	m, err := row.GetAsMap()
+	if err != nil {
+		return false, fmt.Errorf("internetReachable: read row: %w", err)
+	}
+	n, ok := m["n"].(int64)
+	if !ok {
+		return false, fmt.Errorf("internetReachable: invalid count value")
+	}
 	return n > 0, nil
 }
 

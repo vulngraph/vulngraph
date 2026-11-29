@@ -61,7 +61,8 @@ func TestClassifyManifestCoversEveryParser(t *testing.T) {
 		require.Equal(t, tc.kind, got, "path %q", tc.path)
 		require.True(t, got.IsLanguage(), "%q must be parseable from bytes alone", tc.path)
 
-		pkgs := ParseManifest(got, tc.path, []byte(tc.data))
+		pkgs, err := ParseManifest(got, tc.path, []byte(tc.data))
+		require.NoError(t, err)
 		require.Len(t, pkgs, 1, "path %q must yield exactly one package", tc.path)
 		tc.want.Source = tc.path
 		require.Equal(t, tc.want, pkgs[0])

@@ -6,6 +6,7 @@ import (
 	"context"
 	"debug/buildinfo"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -179,21 +180,27 @@ func isGoBinaryCandidate(base string, mode fs.FileMode, size int64) bool {
 // call it while streaming a layer and keep only the result, rather than
 // retaining every manifest to parse later.
 //
-// A kind this cannot parse (an OS database, KindNone) yields nil rather than
-// an error: discovery is best-effort by design, and a manifest that fails to
-// parse is degraded coverage, never a failed scan.
-func ParseManifest(kind ManifestKind, p string, data []byte) []InstalledPackage {
+// A malformed installed manifest reports an error for the caller's language
+// coverage. Unsupported kinds and executable probes that are not Go return no
+// packages without an error.
+func ParseManifest(kind ManifestKind, p string, data []byte) ([]InstalledPackage, error) {
+	var packages []InstalledPackage
 	switch kind {
 	case KindNpmInstalled:
-		return npmInstalledPackages(p, data)
+		packages = npmInstalledPackages(p, data)
 	case KindPyDistInfo:
-		return pyDistInfoPackages(p, data)
+		packages = pyDistInfoPackages(p, data)
 	case KindGemSpec:
-		return gemSpecPackages(p)
+		packages = gemSpecPackages(p)
 	case KindGoBinary:
-		return goBinaryPackages(p, data)
+		return goBinaryPackages(p, data), nil
+	default:
+		return nil, nil
 	}
-	return nil
+	if len(packages) == 0 {
+		return nil, fmt.Errorf("parse %s: installed package identity could not be read", p)
+	}
+	return packages, nil
 }
 
 // languagePackages walks root and parses every language manifest it finds.
@@ -206,13 +213,22 @@ func ParseManifest(kind ManifestKind, p string, data []byte) []InstalledPackage 
 // uninventoried, not package-free.
 func languagePackages(ctx context.Context, root fs.FS, goBudget int64) (pkgs []InstalledPackage, gap string) {
 	var (
-		out       []InstalledPackage
-		budget    = goBudget
-		exhausted bool
+		out          []InstalledPackage
+		budget       = goBudget
+		exhausted    bool
+		failures     int
+		firstFailure string
 	)
+	recordFailure := func(p string, err error) {
+		if failures == 0 {
+			firstFailure = fmt.Sprintf("%s: %v", p, err)
+		}
+		failures++
+	}
 	_ = fs.WalkDir(root, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil // unreadable entries are skipped, never fatal
+			recordFailure(p, err)
+			return nil
 		}
 		if d.IsDir() {
 			if skipPackageDirs[p] || skipPackageDirs[d.Name()] {
@@ -222,6 +238,7 @@ func languagePackages(ctx context.Context, root fs.FS, goBudget int64) (pkgs []I
 		}
 		info, infoErr := d.Info()
 		if infoErr != nil {
+			recordFailure(p, infoErr)
 			return nil
 		}
 		kind := ClassifyManifest(p, info.Mode(), info.Size())
@@ -234,6 +251,9 @@ func languagePackages(ctx context.Context, root fs.FS, goBudget int64) (pkgs []I
 		}
 		data, readErr := readCapped(root, p, kind)
 		if readErr != nil {
+			if kind != KindGoBinary || !errors.Is(readErr, fs.ErrInvalid) {
+				recordFailure(p, readErr)
+			}
 			return nil
 		}
 		if kind == KindGoBinary {
@@ -242,13 +262,20 @@ func languagePackages(ctx context.Context, root fs.FS, goBudget int64) (pkgs []I
 			// data files would run out before the one binary that matters.
 			budget -= int64(len(data))
 		}
-		out = append(out, ParseManifest(kind, p, data)...)
+		packages, parseErr := ParseManifest(kind, p, data)
+		if parseErr != nil {
+			recordFailure(p, parseErr)
+		}
+		out = append(out, packages...)
 		return nil
 	})
 	if exhausted {
 		gap = fmt.Sprintf("the %d MiB Go build-info probe budget was spent; later Go binaries were not inventoried", goBudget>>20)
 		log.FromContext(ctx).Warn().Int64("budget_bytes", goBudget).
 			Msg("pkginventory: Go build-info probe budget exhausted; some binaries were not inventoried")
+	}
+	if failures > 0 {
+		gap = strings.TrimSpace(gap + fmt.Sprintf(" %d inventory entries could not be read; first: %s", failures, firstFailure))
 	}
 	return out, gap
 }
@@ -274,7 +301,10 @@ func readCapped(root fs.FS, p string, kind ManifestKind) ([]byte, error) {
 		return io.ReadAll(io.LimitReader(f, maxLangManifestBytes))
 	}
 	head := make([]byte, ELFPrefixLen)
-	if _, err := io.ReadFull(f, head); err != nil || !IsELF(head) {
+	if _, err := io.ReadFull(f, head); err != nil {
+		return nil, fmt.Errorf("read executable header: %w", err)
+	}
+	if !IsELF(head) {
 		return nil, fs.ErrInvalid
 	}
 	rest, err := io.ReadAll(io.LimitReader(f, maxGoBinaryBytes))

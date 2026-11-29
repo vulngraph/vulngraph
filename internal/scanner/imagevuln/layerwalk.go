@@ -356,7 +356,11 @@ func (w *manifestWalk) parseLanguage(kind pkginventory.ManifestKind, clean strin
 	if err != nil {
 		return fmt.Errorf("read %s: %w", clean, err)
 	}
-	w.packages = append(w.packages, pkginventory.ParseManifest(kind, clean, data)...)
+	packages, err := pkginventory.ParseManifest(kind, clean, data)
+	if err != nil {
+		w.markLanguageGap(err.Error())
+	}
+	w.packages = append(w.packages, packages...)
 	w.read[clean] = struct{}{}
 	return nil
 }
@@ -385,8 +389,11 @@ func (w *manifestWalk) parseGoBinary(clean string, size int64, r io.Reader) erro
 	}
 	w.goBudget -= size
 	w.read[clean] = struct{}{}
-	w.packages = append(w.packages, pkginventory.ParseManifest(
-		pkginventory.KindGoBinary, clean, append(head, rest...))...)
+	packages, err := pkginventory.ParseManifest(pkginventory.KindGoBinary, clean, append(head, rest...))
+	if err != nil {
+		w.markLanguageGap(err.Error())
+	}
+	w.packages = append(w.packages, packages...)
 	return nil
 }
 

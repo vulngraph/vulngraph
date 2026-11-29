@@ -35,11 +35,10 @@ func TestParseCSV(t *testing.T) {
 	csv := "#model_version:v2025.03.14,score_date:2026-06-15T00:00:00Z\n" +
 		"cve,epss,percentile\n" +
 		"CVE-2021-44228,0.97500,0.99999\n" +
-		"CVE-2020-0001,0.00042,0.10000\n" +
-		"malformed,notanumber,0.5\n"
+		"CVE-2020-0001,0.00042,0.10000\n"
 	cat, err := parseCSV(strings.NewReader(csv))
 	require.NoError(t, err)
-	require.Equal(t, 2, cat.Len(), "malformed score row skipped, header/comment ignored")
+	require.Equal(t, 2, cat.Len(), "header/comment ignored")
 	s, ok := cat.Score("CVE-2021-44228")
 	require.True(t, ok)
 	require.InDelta(t, 0.975, s, 1e-9)

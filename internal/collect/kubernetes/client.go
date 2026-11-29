@@ -13,6 +13,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -210,6 +211,14 @@ func (r *realK8s) ServiceAccountIssuer(ctx context.Context) (string, error) {
 	return doc.Issuer, nil
 }
 
+func newTypedClient(cfg *rest.Config) (*kubernetes.Clientset, error) {
+	// Protobuf omits empty repeated fields. Use JSON so the paginator can
+	// distinguish a valid empty items array from a missing or null one.
+	cfg = rest.CopyConfig(cfg)
+	cfg.AcceptContentTypes = runtime.ContentTypeJSON
+	return kubernetes.NewForConfig(cfg)
+}
+
 func defaultClient(_ context.Context, cfg map[string]string) (k8sAPI, string, error) {
 	clusterName := cfg["cluster_name"]
 	if clusterName == "" {
@@ -225,7 +234,7 @@ func defaultClient(_ context.Context, cfg map[string]string) (k8sAPI, string, er
 	// These are read-only lists, so raise the ceiling well above the default.
 	rc.QPS = 100
 	rc.Burst = 200
-	cs, err := kubernetes.NewForConfig(rc)
+	cs, err := newTypedClient(rc)
 	if err != nil {
 		return nil, "", fmt.Errorf("defaultClient: build client: %w", err)
 	}

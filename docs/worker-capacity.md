@@ -1,0 +1,177 @@
+# Worker capacity and backpressure
+
+The worker shares admission across sync, enrichment, correlation, bulk feed
+refreshes and native graph work. Queue worker counts are ceilings, not independent
+permission for every queue to allocate a large working set simultaneously.
+This extends the queue ownership model in
+[ADR 002](adr/002-river-not-temporal.md#amendment-2026-11-29-shared-worker-admission);
+River remains the durable queue.
+
+Admission happens before a sync calls its collector. Light jobs wait up to five
+seconds for a free slot, without allocating a collector Result. Heavy phases
+keep a live place in the drain order within their caller's context, without
+loading their inputs. Resource changes and cancellation wake those waiters.
+Longer light-job waits and memory/telemetry refusals use River snoozes in
+Postgres, without consuming failed attempts. Restarting the
+worker does not acknowledge or discard those jobs. Real provider, database and
+program errors still follow their normal failure policy.
+
+## What the controller does
+
+| Condition | Behavior |
+| --- | --- |
+| A graph, correlation or bulk phase is waiting | Stop admitting new light jobs, let admitted work finish, then run one heavy phase. Heavy classes wait in arrival order. |
+| Container memory reaches 80% of its limit | Stop new managed work. Resume below 70% to avoid oscillation. |
+| Container memory reaches 90% | Also request cancellation of admitted work. Keep its admission slot until the actual operation returns. |
+| Sustained CPU utilization reaches 90% of quota | Reduce light-job concurrency, down to one per class. Recover gradually when utilization falls below 70%. |
+| Native graph replacement lacks estimated headroom | Postpone replacement, retain the last published graph, and report `capacity_blocked`. Let other work progress between graph retry probes. |
+| Memory telemetry is missing or stale | Report `unknown` and defer new work; missing data is not free memory. |
+| There is no finite container memory limit | Report `unmanaged`. Heavy-phase coordination still applies, but memory protection cannot be established. |
+
+The initial light-job ceilings are up to four syncs and two enrichment-class jobs
+per measured CPU, capped at the existing 20/10 worker limits. CPU tuning uses a
+five-second observation window. The queues retain their configured maxima; the
+controller admits fewer executions when needed. Missing CPU readings retain
+conservative limits and report unavailable telemetry, not measured CPU pressure.
+Jobs deferred to the queue for admission retry
+after 15 seconds. A refused native replacement waits at least one minute before
+another probe. A canceled or snoozed heavy job does not reserve an empty slot
+while waiting for River to dispatch it again.
+
+River starts ordinary worker execution timeouts after global admission
+middleware. Those heavy waits remain cancelable by the outer job/shutdown
+context. Graph admission is inside its worker and therefore shares the graph
+job's ten-minute deadline. A deadline that expires before admission becomes a
+snooze without spending an attempt; a timeout after work starts follows the
+normal failure policy. Shutdown cancellation retains River's cancellation/retry
+behavior. Live admission waits can occupy queue worker slots without loading
+collector or graph inputs.
+
+These are conservative policies, not benchmark-derived minimum hardware sizes.
+They trade freshness and throughput for less overlapping memory. Larger CPU
+quotas allow higher light concurrency; larger memory limits provide more
+headroom. Increasing resources does not enable concurrent heavy phases in this
+first implementation.
+
+## What operators see
+
+Home and Graph display the graph-owning worker's current constraint and guidance
+from `GET /api/graph/status`. A serving graph can be capacity-blocked: its last
+build time still matters. A ready graph is not a statement that all queued
+observations, correlations or scores are current.
+
+Worker metrics expose:
+
+- `graph_worker_capacity_state{state}`: ready, throttled, capacity_blocked,
+  unknown or unmanaged.
+- `graph_worker_capacity_bytes{measurement}`: total container limit, current
+  charged usage and additional native headroom requested.
+- `graph_worker_admission_concurrency{class}`: current sync/enrichment limits.
+- `graph_worker_admission_deferred_total`: refused admission checks, including
+  checks during a brief slot wait; not unique jobs, snoozes or completed work.
+
+Capacity changes also produce structured worker logs. Optional chart alerts warn
+about sustained throttling, blocked replacement or unavailable telemetry. Use the
+reason with queue age, completed work and data freshness: CPU saturation calls
+for different action from insufficient RAM. Autoscaling infrastructure and
+resource-limit changes remain operator decisions.
+
+The chart uses a separate authenticated status service that reaches workers
+before graph readiness. Graph queries retain their ready-only service. A ready
+local replica still reports the graph-owning worker's capacity; an unreachable
+worker reports unknown capacity. An older worker can omit the field, which does
+not mean spare capacity. Outside Helm, `LADYBUG_HEALTH_URL` can select a status
+address separately from `LADYBUG_RPC_URL`; unset, both use the same address.
+Without a native graph, worker metrics/logs still report admission; the
+graph-status UI is not a general status endpoint for every worker topology.
+
+## Boundaries
+
+This is admission and cooperative cancellation, **not a hard allocator limit or
+a guarantee that every workload fits any container**. A single collector still
+returns a complete Result; decoding, rule context and native calls may allocate
+between samples. Synchronous native calls cannot always stop immediately.
+Replacement preflight reserves the configured additional buffer pool and a
+container margin, not a proven upper bound on native memory.
+
+Linux memory readings cover the whole cgroup, including Go, native allocations
+and charged file cache. No cache bytes are subtracted as guaranteed headroom.
+This can conservatively postpone work even when some cache is reclaimable.
+CPU adaptation currently requires cgroup v2 quota/usage readings; cgroup v1
+memory limits are supported. A non-container development process is explicitly
+unmanaged.
+
+The controller is process-local. It does not reserve ClickHouse/Postgres server
+memory, throttle user-facing queries in another process, control a separate disk
+scanner, or provide cluster-wide admission. Existing single graph-owner deployment
+constraints still apply. It does not silently shrink inventory coverage, truncate
+relationships, accelerate periodic schedules or convert partial work into success.
+
+The earlier no-swap integrated cohort on a 4 GiB worker was OOM-killed before its
+first verified wave. That failure remains a capacity result for its exact source
+and configuration. Unit/native/queue tests of admission do not supersede it or
+establish capacity for a million assets and tens of millions of findings.
+See [sizing and measured cohorts](performance/sizing.md) for the evidence boundary.
+
+## Measured behavior
+
+The [recorded results](performance/results/worker-capacity.json) use Go 1.26.11
+on Linux ARM64, ClickHouse 26.8.34.13, one 1-CPU/4-GiB worker, a 2-CPU/4-GiB
+ClickHouse container with a 3-GiB server cap, and 1-CPU/1-GiB Postgres. Swap is
+disabled for all three. The fixtures use synthetic collector Results, real
+storage and queue workers, and the native graph engine. Each is one run, not a
+statistical throughput comparison.
+
+| Cohort | Outcome | Reads | Worker sampled peak |
+| --- | --- | --- | --- |
+| 5,000 assets, 25 scopes, admission enabled | Six lifecycle waves pass in 41.89 seconds; each wave drains in 5.35–8.88 seconds. All expected static severity factors match, including deletion and reappearance. | 164 successful; no errors | 347.4 MiB total cgroup usage |
+| One-million-asset target, 512 scopes, prior ungated source | OOM-killed before the first verified wave | 864 successful before death | No successful capacity claim |
+| Same large target and resource limits, admission enabled | Manually stopped after 647.79 seconds of the initial wave because repeated native headroom refusals left the graph behind progressing inventory. No OOM observed; no completed wave. | 2,588 successful; no errors | 2.22 GiB total cgroup usage |
+
+The large diagnostic completed 352 of 512 sync jobs, 5,437 enrichment jobs,
+63 correlation jobs and 10 graph jobs. It retained 1,123 pending jobs and no
+recorded failed attempts. The last successful graph held 450,854 source nodes
+and was 307.77 seconds old at the stop. Fourteen graph deferrals did not consume
+failed attempts. The 31,578 recorded application-user SQL terminal events (including bootstrap
+and settings reads) contained
+no exceptions; abrupt test interruption can omit in-flight terminal events.
+
+Inventory-page p95/p99 latency during that partial run was 191/237 ms; findings
+pages were 184/237 ms and summaries 129/155 ms. Stable-node graph reads were
+1.35/3.28 ms, which proves availability of that node, not current graph coverage.
+Completed sync jobs had created-to-completed p95 of 503 seconds, with 160 syncs
+still unfinished. This includes queueing, deferral and execution; it is not pure
+queue wait or an upper bound for pending jobs.
+
+The coincident worker/database cgroup peak was 4.60 GiB, aligned within 230 ms,
+including charged cache. The lower partial-run peak is **not** an equal-work
+memory improvement: the old process died and the candidate stopped without
+completing the dataset. The native reservation is conservative and does not
+measure the minimum RAM needed. This diagnostic establishes neither a million-
+asset capacity pass nor a freshness-deadline failure: the changed-data wave and
+its 30-minute static-factor window never began. Its target is about 10,392
+findings, not 20 million.
+
+Two earlier controller diagnostics are retained: an initial small run exposed
+idle gaps from durable admission delays; a later large run exposed a heavy
+waiter's reservation surviving its snooze. The current controller keeps heavy
+priority only while a live waiter exists. Focused queue tests also cover pressure
+cancellation after committed sync writes, restart/retry, and an admission
+deadline with `MaxAttempts=1`. They do not turn the incomplete large run into a
+capacity pass.
+
+For an isolated smoke replay, use a fresh output directory and a dedicated Go
+cache:
+
+```sh
+mkdir -p /tmp/vulngraph-capacity-go-cache
+GOTOOLCHAIN=go1.26.11 PERF_ENVELOPE_SWAP=disabled \
+  PERF_LINUX_GO_CACHE=/tmp/vulngraph-capacity-go-cache \
+  bash scripts/benchmark-connector-envelope.sh smoke /tmp/vulngraph-capacity-smoke
+```
+
+The runner records exact source/configuration, SQL costs, job states/timings,
+resource samples and exit status. Failed runs retain their isolated containers;
+`retained-stores.txt` identifies them for inspection and later explicit cleanup.
+The `million` profile is a separate, expensive diagnostic, not a required PR or
+main-branch test. Preserve failures and queued work when assessing a deployment.

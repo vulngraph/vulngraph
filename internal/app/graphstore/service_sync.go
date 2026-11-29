@@ -25,6 +25,10 @@ import (
 // decided to do a full rebuild; stored so the next sync call can skip a full rebuild
 // if the version hasn't changed. Pass 0 to disable version tracking.
 func (s *Service) SyncFromSources(ctx context.Context, topoVersion uint64, assets AssetSource, edges EdgeSource, signals SignalSource) error {
+	return s.runGraphWork(ctx, func(ctx context.Context) error { return s.syncFromSources(ctx, topoVersion, assets, edges, signals) })
+}
+
+func (s *Service) syncFromSources(ctx context.Context, topoVersion uint64, assets AssetSource, edges EdgeSource, signals SignalSource) error {
 	s.writerMu.Lock()
 	defer s.writerMu.Unlock()
 	logger := log.FromContext(ctx)
@@ -274,6 +278,9 @@ func (s *Service) SyncFromSources(ctx context.Context, topoVersion uint64, asset
 	phases.mark(phaseBFS)
 
 	// Build the replacement graph in a fresh in-memory database.
+	if err := s.replacementHeadroom(ctx); err != nil {
+		return err
+	}
 	newDB, err := openAndInit(s.bufferMB, s.poolSize, s.queryThreads)
 	if err != nil {
 		return fmt.Errorf("SyncFromSources: %w", err)

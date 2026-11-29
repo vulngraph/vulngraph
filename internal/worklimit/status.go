@@ -1,0 +1,51 @@
+// Package worklimit controls admission to memory-intensive worker operations.
+// Reservations and pressure checks reduce overload; they are not allocator limits.
+package worklimit
+
+import (
+	"errors"
+	"time"
+)
+
+// ErrDeferred means work has not completed and must remain durably pending.
+var ErrDeferred = errors.New("worker capacity: work deferred")
+
+type Class string
+
+const (
+	Sync      Class = "sync"
+	Enrich    Class = "enrich"
+	Correlate Class = "correlate"
+	Graph     Class = "graph"
+	Bulk      Class = "bulk"
+)
+
+// Status is a point-in-time capacity observation, not a freshness measurement.
+// Unknown telemetry must never be presented as an idle, unconstrained worker.
+type Status struct {
+	State             string    `json:"state"`
+	Reason            string    `json:"reason"`
+	ObservedAt        time.Time `json:"observed_at"`
+	LimitedSince      time.Time `json:"limited_since,omitempty"`
+	MemoryLimitBytes  int64     `json:"memory_limit_bytes"`
+	MemoryUsedBytes   int64     `json:"memory_used_bytes"`
+	RequiredFreeBytes int64     `json:"required_free_bytes"`
+	CPUQuota          float64   `json:"cpu_quota"`
+	CPUKnown          bool      `json:"cpu_known"`
+	CPUUtilization    float64   `json:"cpu_utilization"`
+	SyncConcurrency   int       `json:"sync_concurrency"`
+	EnrichConcurrency int       `json:"enrich_concurrency"`
+	Deferred          uint64    `json:"deferred"`
+}
+
+// Sample includes the whole container, including native allocations and file
+// cache. CPUTime is cumulative container CPU usage, not elapsed wall time.
+type Sample struct {
+	At          time.Time
+	MemoryLimit int64
+	MemoryUsed  int64
+	CPUQuota    float64
+	CPUTime     time.Duration
+	MemoryKnown bool
+	CPUKnown    bool
+}

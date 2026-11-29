@@ -82,6 +82,7 @@ nav:
       - Model providers and costs: llm-providers.md
       - Posture check coverage: cspm-coverage.md
   - Operate:
+      - Worker capacity and backpressure: worker-capacity.md
       - Security hardening: security-hardening.md
       - Threat model: threat-model.md
       - Sizing and benchmark evidence: performance/sizing.md

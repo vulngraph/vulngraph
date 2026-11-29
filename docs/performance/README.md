@@ -41,6 +41,10 @@ explicit byte and temporary-storage budgets.
 
 ## Shipped improvements and remaining acceptance
 
+Resource admission and its limits are described in
+[worker capacity](../worker-capacity.md). Correct durable deferral is separate
+from proving that a particular corpus completes within its freshness budget.
+
 The dated reports retain the queries, failures and limits that existed when each
 run was recorded. Use this table for current implementation status.
 
@@ -53,6 +57,7 @@ run was recorded. Use this table for current implementation status.
 | Sync history reads | [Bounded native ID batches](sync-history.md) reduce timestamp-history queries and measured 100k unchanged-sync time. | Observation/edge write amplification, provider transport, concurrent connectors and downstream freshness remain separate costs. |
 | Correlation | [Bounded source/context/output replay](../specs/bounded-correlation.md) is the production default; the former 600k row refusal is a historical control. | All populated rule families, per-rule context exhaustion, RAM-only and multi-replica capacity. |
 | Enrichment | [Durable sweep progress and continuation](../specs/enrichment-sweep-progress.md) fix cached-prefix starvation and idle gaps. The later million-asset cohort verifies every expected static severity factor. | Every graph-dependent scoring input, sustained backlog and failure recovery. |
+| Worker admission | [Shared capacity control](../worker-capacity.md) admits collection before Result allocation, coordinates heavy phases and durably defers pressure. The 5k lifecycle replay passes; the 4-GiB million-target diagnostic stays alive but cannot complete graph replacement. | Single-operation allocation bounds, completed no-swap capacity, sustained freshness and cluster-wide admission. Survival does not establish a capacity pass. |
 | Observation and lifecycle correctness | [Derived state](../specs/asset-derived-state.md) prevents stale whole-asset rewrites; proof-aware traversal excludes confirmed-deleted endpoints. | Coherent generations across source tables and broader partial-source/recovery scenarios. |
 | Mixed execution | One [million-asset cohort](../specs/bounded-correlation.md#integrated-validation-and-limits) completes six waves with native COPY/BFS, real queues and periodic enrichment. | No-swap sizing, temporary-volume enforcement, aged/multi-replica recovery, a 24-hour soak and the combined huge-corpus workload. |
 

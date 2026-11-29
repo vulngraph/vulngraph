@@ -3291,6 +3291,44 @@ export interface components {
             /** @description The Cypher query Claude generated and executed. */
             generated_cypher: string;
         };
+        WorkerCapacity: {
+            /**
+             * @description Process admission status, not a guarantee of freshness or a hard allocator limit.
+             * @enum {string}
+             */
+            state: "ready" | "throttled" | "capacity_blocked" | "unknown" | "unmanaged";
+            /** @description Current constraint and operator guidance; capacity estimates are not minimum sizing promises. */
+            reason: string;
+            /** Format: date-time */
+            observed_at: string;
+            /** Format: date-time */
+            limited_since?: string;
+            /**
+             * Format: int64
+             * @description Actual cgroup RAM limit; zero when explicitly unlimited.
+             */
+            memory_limit_bytes: number;
+            /**
+             * Format: int64
+             * @description Whole cgroup memory, including native memory and charged file cache.
+             */
+            memory_used_bytes: number;
+            /**
+             * Format: int64
+             * @description Additional native headroom requested by a blocked replacement build.
+             */
+            required_free_bytes: number;
+            /** @description Measured cgroup CPU quota; zero if unavailable. */
+            cpu_quota: number;
+            /** @description Whether comparable CPU samples are available; false is not an idle measurement. */
+            cpu_known: boolean;
+            /** @description Fraction of measured quota; meaningful only when cpu_known is true. */
+            cpu_utilization: number;
+            sync_concurrency: number;
+            enrich_concurrency: number;
+            /** Format: int64 */
+            deferred: number;
+        };
         OversizedNodeTable: {
             /** @description Graph node table, e.g. Package. */
             label: string;
@@ -3305,6 +3343,8 @@ export interface components {
              * @enum {string}
              */
             state: "not_configured" | "unknown" | "not_ready" | "ready";
+            /** @description Capacity of the graph-owning worker. Absent for old/unreachable workers or a serving replica without worker capacity instrumentation; absence is not evidence of spare capacity. */
+            worker_capacity?: components["schemas"]["WorkerCapacity"];
             /** @description Asset nodes in the loaded graph. Absent when the state is not_configured or unknown. */
             node_count?: number;
             /**

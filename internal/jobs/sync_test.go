@@ -12,6 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 // fakeSyncRecorder implements syncRecorder to check what context recordSync
@@ -21,6 +22,19 @@ type fakeSyncRecorder struct {
 	runErr        error
 	cleanNoOp     bool
 	partial       bool
+}
+
+func TestRecordSyncDoesNotStampSuccessAfterPressureCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(worklimit.ErrDeferred)
+	rec := &fakeSyncRecorder{}
+	require.NoError(t, recordSync(ctx, rec, "conn", nil, true, false))
+	require.ErrorIs(t, rec.runErr, worklimit.ErrDeferred)
+	require.False(t, rec.cleanNoOp)
+	require.False(t, rec.sawExpiredCtx)
+	providerErr := errors.New("provider failed")
+	require.NoError(t, recordSync(ctx, rec, "conn", providerErr, false, false))
+	require.ErrorIs(t, rec.runErr, providerErr)
 }
 
 func (f *fakeSyncRecorder) RecordSync(ctx context.Context, _ string, runErr error, _ time.Time, cleanNoOp, partial bool) error {

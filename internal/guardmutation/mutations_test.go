@@ -43,6 +43,45 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestRecordSyncDoesNotStampSuccessAfterPressureCancellation", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_record.go",
+		Old:  "runErr = syncOutcome(ctx, runErr)", New: "_ = syncOutcome(ctx, runErr)",
+		Why: "a detached outcome write must not stamp success after pressure interrupted the sync tail",
+	},
+	{
+		Guard: "TestPressureWakesHeavyWaiterWithoutReleasingUncooperativeWork", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\tdefer c.notifyLocked()\n", New: "",
+		Why: "waiting heavy jobs must observe pressure without waiting for an uncooperative active job to release",
+	},
+	{
+		Guard: "TestPressureDeferredHeavyDoesNotReserveAnEmptySlot", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/wait.go",
+		Old:  "\t\tdelete(c.waiting, class)\n", New: "",
+		Why: "a snoozed job cannot leave a drain reservation that blocks useful work while no live heavy waiter exists",
+	},
+	{
+		Guard: "TestCapacityMiddlewareDefersBeforeCollectorAndPreservesRealErrors", Pkg: "./internal/jobs",
+		File: "internal/jobs/capacity.go",
+		Old:  "\t\terr = m.controller.Run(ctx, class, inner)\n",
+		New:  "\t\t_ = class\n\t\terr = inner(ctx)\n",
+		Why:  "bypassing admission lets a collector allocate its complete Result while resource pressure says to wait",
+	},
+	{
+		Guard: "TestNativeHeadroomRefusalPreservesServingGraphAndRetry", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_sync.go",
+		Old:  "\tif err := s.replacementHeadroom(ctx); err != nil {\n\t\treturn err\n\t}\n",
+		New:  "",
+		Why:  "starting an unadmitted native replacement can kill the worker and replace the serving graph despite a refused allocation",
+	},
+	{
+		Guard: "TestPressureCancellationCannotBecomeSuccessAndPanicReleasesAdmission", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\tif errors.Is(context.Cause(workCtx), ErrDeferred) {\n\t\treturn context.Cause(workCtx)\n\t}\n",
+		New:  "\t_ = errors.Is(context.Cause(workCtx), ErrDeferred)\n",
+		Why:  "a dependency that returns nil after pressure cancellation must not acknowledge incomplete work as completed",
+	},
+	{
 		Guard: "TestGitHubInvestigationsReturnExactPaths", Pkg: "./internal/app/graphstore",
 		File: "frontend/src/lib/queryLibrary.ts",
 		Old:  "coalesce(scope.coverage, 'unknown') AS coverage",

@@ -36,9 +36,20 @@ type syncRecorder interface {
 // automated health signal (LastSuccessAt) never sees that a phase kept
 // getting skipped.
 func recordSync(ctx context.Context, connectors syncRecorder, id string, runErr error, cleanNoOp, partial bool) error {
+	runErr = syncOutcome(ctx, runErr)
+	cleanNoOp = cleanNoOp && runErr == nil
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordSyncTimeout)
 	defer cancel()
 	return connectors.RecordSync(writeCtx, id, runErr, time.Now(), cleanNoOp, partial)
+}
+
+// Best-effort tail work can observe cancellation after mandatory writes have
+// succeeded. That is a retryable incomplete run, not a successful observation.
+func syncOutcome(ctx context.Context, runErr error) error {
+	if runErr != nil {
+		return runErr
+	}
+	return context.Cause(ctx)
 }
 
 // cleanNoOp reports whether a sync qualifies to advance the connector's

@@ -89,6 +89,7 @@ type SignalSource interface {
 // write lock, so it waits for in-flight reads to drain before the old database is
 // closed — readers never observe a half-built or freed graph.
 type Service struct {
+	capacity WorkCapacity
 	// Serializes graph mutations while allowing readers during source loads and
 	// delta calculation. Baselines belong to the graph published by this writer.
 	writerMu         sync.Mutex
@@ -266,6 +267,10 @@ func (s *Service) GraphHealth(_ context.Context) (explore.GraphHealth, error) {
 	// v0.22.3 fixes the node-group bug; table size alone no longer flags paths.
 	_, h.NodeTablesMeasured = s.NodeTableRows()
 	h.OversizedNodeTables = map[string]int64{}
+	if s.capacity != nil {
+		status := s.capacity.Status()
+		h.WorkerCapacity = &status
+	}
 	return h, nil
 }
 

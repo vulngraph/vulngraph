@@ -1,0 +1,304 @@
+package worklimit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sync"
+	"time"
+
+	"github.com/vulngraph/vulngraph/pkg/log"
+)
+
+const (
+	// Leave room for allocations already in flight. The lower recovery mark
+	// prevents admission from oscillating at the pause threshold.
+	pausePercent   = 80
+	resumePercent  = 70
+	cancelPercent  = 90
+	RetryAfter     = 15 * time.Second
+	sampleInterval = 250 * time.Millisecond
+)
+
+type pending struct {
+	order uint64
+	live  int
+}
+
+// Controller is process-local: one instance must be shared by queues and graph
+// startup/recovery paths. Heavy phases drain other admitted work before starting.
+// This is deliberately conservative; larger containers do not silently permit
+// overlapping full graph replacements and correlation indexes.
+type Controller struct {
+	mu           sync.Mutex
+	read         func() (Sample, error)
+	now          func() time.Time
+	status       Status
+	paused       bool
+	active       map[uint64]context.CancelCauseFunc
+	classes      map[Class]int
+	waiting      map[Class]pending
+	next         uint64
+	heavy        Class
+	blockedAt    time.Time
+	lastTune     time.Time
+	tuneSample   Sample
+	waitOrder    uint64
+	lastDeferred time.Time
+	changed      chan struct{}
+	maxWait      time.Duration
+}
+
+func New(read func() (Sample, error)) *Controller {
+	return &Controller{read: read, now: time.Now, active: map[uint64]context.CancelCauseFunc{},
+		classes: map[Class]int{}, waiting: map[Class]pending{},
+		changed: make(chan struct{}), maxWait: 5 * time.Second,
+		status: Status{State: "unknown", Reason: "resource telemetry has not been read"}}
+}
+
+func isHeavy(class Class) bool { return class == Graph || class == Correlate || class == Bulk }
+
+// Monitor must be run under the caller's shutdown context and panic guard.
+// Pressure cancels cooperative work only; native calls may finish before they
+// observe cancellation. CheckHeadroom protects replacement allocation separately.
+func (c *Controller) Monitor(ctx context.Context) {
+	c.Refresh()
+	previous := ""
+	ticker := time.NewTicker(sampleInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			c.Refresh()
+			s := c.Status()
+			key := s.State + ":" + s.Reason
+			if key != previous {
+				log.FromContext(ctx).Info().Str("state", s.State).Str("reason", s.Reason).
+					Int64("memory_limit_bytes", s.MemoryLimitBytes).Int64("memory_used_bytes", s.MemoryUsedBytes).
+					Int64("required_free_bytes", s.RequiredFreeBytes).Int("sync_concurrency", s.SyncConcurrency).
+					Int("enrich_concurrency", s.EnrichConcurrency).Msg("worker capacity changed")
+				previous = key
+			}
+		}
+	}
+}
+
+func (c *Controller) Refresh() {
+	sample, err := c.read()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer c.notifyLocked()
+	now := c.now()
+	if err != nil || !sample.MemoryKnown {
+		c.paused = true
+		c.setLimited("unknown", "resource telemetry unavailable; work is waiting", now)
+		return
+	}
+	c.status.ObservedAt = sample.At
+	c.status.MemoryLimitBytes, c.status.MemoryUsedBytes = sample.MemoryLimit, sample.MemoryUsed
+	c.status.CPUQuota = sample.CPUQuota
+	c.status.CPUKnown = false
+	c.status.CPUUtilization = 0
+	if sample.MemoryLimit <= 0 {
+		c.paused = false
+		c.status.State, c.status.Reason = "unmanaged", "no finite container memory limit; memory protection cannot be established"
+	} else {
+		if sample.MemoryUsed >= sample.MemoryLimit*pausePercent/100 {
+			c.paused = true
+			c.setLimited("throttled", "memory pressure; increase worker memory for more headroom", now)
+		} else if sample.MemoryUsed <= sample.MemoryLimit*resumePercent/100 {
+			c.paused = false
+		}
+		if sample.MemoryUsed >= sample.MemoryLimit*cancelPercent/100 {
+			for _, cancel := range c.active {
+				cancel(fmt.Errorf("%w: memory pressure", ErrDeferred))
+			}
+		}
+	}
+	maxSync, maxEnrich := 20, 10
+	if sample.CPUKnown && sample.CPUQuota > 0 {
+		maxSync = max(1, int(math.Ceil(min(20, sample.CPUQuota*4))))
+		maxEnrich = max(1, int(math.Ceil(min(10, sample.CPUQuota*2))))
+		if c.tuneSample.CPUKnown && sample.At.After(c.tuneSample.At) && sample.CPUTime >= c.tuneSample.CPUTime && sample.CPUQuota == c.tuneSample.CPUQuota {
+			c.status.CPUUtilization = (sample.CPUTime - c.tuneSample.CPUTime).Seconds() / sample.At.Sub(c.tuneSample.At).Seconds() / sample.CPUQuota
+			c.status.CPUKnown = true
+		}
+	}
+	if c.status.SyncConcurrency == 0 {
+		c.status.SyncConcurrency, c.status.EnrichConcurrency = maxSync, maxEnrich
+	}
+	if now.Sub(c.lastTune) >= 5*time.Second {
+		if c.status.CPUKnown && c.status.CPUUtilization >= .9 {
+			c.status.SyncConcurrency = max(1, c.status.SyncConcurrency/2)
+			c.status.EnrichConcurrency = max(1, c.status.EnrichConcurrency/2)
+		} else if sample.CPUKnown && c.status.CPUUtilization < .7 && !c.paused {
+			c.status.SyncConcurrency = min(maxSync, c.status.SyncConcurrency+1)
+			c.status.EnrichConcurrency = min(maxEnrich, c.status.EnrichConcurrency+1)
+		}
+		c.lastTune = now
+		c.tuneSample = sample
+	}
+	c.status.SyncConcurrency = min(c.status.SyncConcurrency, maxSync)
+	c.status.EnrichConcurrency = min(c.status.EnrichConcurrency, maxEnrich)
+	// A failed headroom check remains visible until a new build actually passes
+	// that check; low idle memory alone is not evidence that the build can fit.
+	if !c.paused && c.status.RequiredFreeBytes > 0 {
+		c.setLimited("capacity_blocked", "graph replacement needs more memory headroom; increase worker memory to retry with more capacity", now)
+	}
+	if !c.paused && c.status.RequiredFreeBytes == 0 && sample.MemoryLimit > 0 && now.Sub(c.lastDeferred) > RetryAfter {
+		if !sample.CPUKnown && (c.status.SyncConcurrency < maxSync || c.status.EnrichConcurrency < maxEnrich) {
+			c.setLimited("throttled", "CPU telemetry unavailable; retaining conservative concurrency limits", now)
+		} else if c.status.SyncConcurrency < maxSync || c.status.EnrichConcurrency < maxEnrich {
+			c.setLimited("throttled", "CPU pressure; increase worker CPU for more concurrency", now)
+		} else {
+			c.status.State, c.status.Reason = "ready", "work admitted within configured capacity"
+			c.status.LimitedSince = time.Time{}
+		}
+	}
+}
+
+func (c *Controller) setLimited(state, reason string, now time.Time) {
+	if c.status.LimitedSince.IsZero() {
+		c.status.LimitedSince = now
+	}
+	c.status.State, c.status.Reason = state, reason
+}
+
+func (c *Controller) Status() Status {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.status
+	if s.ObservedAt.IsZero() || c.now().Sub(s.ObservedAt) > 2*time.Second {
+		s.State, s.Reason = "unknown", "worker resource telemetry is stale"
+	}
+	return s
+}
+
+func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTicket) (context.Context, func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	deferWork := func(reason string, shortWait bool) (context.Context, func(), error) {
+		c.status.Deferred++
+		c.lastDeferred = now
+		if c.status.RequiredFreeBytes == 0 && !c.paused {
+			c.setLimited("throttled", reason, now)
+		}
+		return nil, nil, &deferral{reason: reason, shortWait: shortWait}
+	}
+	// An indivisible blocked graph must not keep the drain preference: sync and
+	// correlation can still make progress between bounded graph retry probes.
+	if c.status.RequiredFreeBytes > 0 && class == Graph && now.Sub(c.blockedAt) < time.Minute {
+		delete(c.waiting, Graph)
+		return deferWork("previous graph allocation could not fit; waiting before retry", false)
+	}
+	if isHeavy(class) {
+		wait := c.waiting[class]
+		if wait.order == 0 {
+			c.waitOrder++
+			wait.order = c.waitOrder
+		}
+		if ticket.order != wait.order {
+			wait.live++
+			ticket.order = wait.order
+		}
+		c.waiting[class] = wait
+	}
+	if c.paused || c.status.ObservedAt.IsZero() || now.Sub(c.status.ObservedAt) > 2*time.Second {
+		return deferWork("resource pressure or unknown telemetry", false)
+	}
+	if c.heavy != "" {
+		return deferWork("a heavy phase is active", true)
+	}
+	if isHeavy(class) {
+		if len(c.active) != 0 {
+			return deferWork("draining active work before heavy phase", true)
+		}
+		for other, wait := range c.waiting {
+			if other != class && wait.order < c.waiting[class].order {
+				return deferWork("an earlier heavy phase is waiting", true)
+			}
+		}
+		c.heavy = class
+		delete(c.waiting, class)
+	} else {
+		if len(c.waiting) > 0 {
+			return deferWork("draining for a queued heavy phase", true)
+		}
+		limit := c.status.EnrichConcurrency
+		if class == Sync {
+			limit = c.status.SyncConcurrency
+		}
+		if c.classes[class] >= limit {
+			return deferWork("adaptive concurrency limit", true)
+		}
+	}
+	c.next++
+	id := c.next
+	workCtx, cancel := context.WithCancelCause(ctx)
+	c.active[id] = cancel
+	c.classes[class]++
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			delete(c.active, id)
+			c.classes[class]--
+			if isHeavy(class) {
+				c.heavy = ""
+			}
+			cancel(nil)
+			c.notifyLocked()
+		})
+	}
+	return workCtx, release, nil
+}
+
+func (c *Controller) Run(ctx context.Context, class Class, work func(context.Context) error) error {
+	workCtx, release, err := c.awaitAdmission(ctx, class)
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = work(workCtx)
+	if errors.Is(context.Cause(workCtx), ErrDeferred) {
+		return context.Cause(workCtx)
+	}
+	if err == nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+// CheckHeadroom checks additional native allocations before entering calls that
+// cannot be interrupted promptly. It does not claim to predict every allocation.
+func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.Refresh()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	limit, used := c.status.MemoryLimitBytes, c.status.MemoryUsedBytes
+	if c.status.State == "unknown" {
+		return fmt.Errorf("%w: native allocation headroom is unknown", ErrDeferred)
+	}
+	if limit <= 0 {
+		return nil // Explicitly unlimited: status remains unmanaged, never protected.
+	}
+	if additional < 0 || additional > limit*pausePercent/100-used {
+		c.blockedAt = c.now()
+		c.status.RequiredFreeBytes = max(additional, 0)
+		c.setLimited("capacity_blocked", "graph replacement needs more memory headroom; increase worker memory to retry with more capacity", c.now())
+		return fmt.Errorf("%w: native replacement requires %d additional bytes", ErrDeferred, additional)
+	}
+	c.status.RequiredFreeBytes = 0
+	return nil
+}

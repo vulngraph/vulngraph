@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/worklimit"
+
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
@@ -36,10 +38,18 @@ const (
 // worker pod. It is wired into explore.Service in cmd/graph/serve.go when
 // LADYBUG_RPC_URL is set; otherwise the ClickHouse BFS repo is used as fallback.
 type LadybugRPCRepo struct {
-	baseURL string
-	secret  string       // LADYBUG_RPC_SECRET; sent as LadybugRPCAuthHeader when non-empty
-	client  *http.Client // LadybugRPCTimeout
-	cypher  *http.Client // LadybugRPCCypherTimeout
+	baseURL   string
+	healthURL string
+	secret    string       // LADYBUG_RPC_SECRET; sent as LadybugRPCAuthHeader when non-empty
+	client    *http.Client // LadybugRPCTimeout
+	cypher    *http.Client // LadybugRPCCypherTimeout
+}
+
+// WithHealthURL routes only health reads to a status service that can reach
+// unready workers. Queries retain the ready-endpoint service and the same auth.
+func (r *LadybugRPCRepo) WithHealthURL(url string) *LadybugRPCRepo {
+	r.healthURL = strings.TrimSuffix(url, "/")
+	return r
 }
 
 // NewLadybugRPCRepo builds the RPC client. secret is the shared secret for the
@@ -148,11 +158,12 @@ type rpcStatsResp struct {
 // rpcHealthResp mirrors graphstore.internalHealthResponse. LastBuilt is absent
 // when the worker's graph was never built.
 type rpcHealthResp struct {
-	Ready               bool             `json:"ready"`
-	NodeCount           int64            `json:"node_count"`
-	LastBuilt           *time.Time       `json:"last_built"`
-	NodeTablesMeasured  bool             `json:"node_tables_measured"`
-	OversizedNodeTables map[string]int64 `json:"oversized_node_tables"`
+	WorkerCapacity      *worklimit.Status `json:"worker_capacity,omitempty"`
+	Ready               bool              `json:"ready"`
+	NodeCount           int64             `json:"node_count"`
+	LastBuilt           *time.Time        `json:"last_built"`
+	NodeTablesMeasured  bool              `json:"node_tables_measured"`
+	OversizedNodeTables map[string]int64  `json:"oversized_node_tables"`
 }
 
 // NodeCounts implements explore.NodeStatsProvider via the worker's internal stats endpoint.
@@ -169,10 +180,11 @@ func (r *LadybugRPCRepo) NodeCounts(ctx context.Context) (assets, roles, repos i
 func (r *LadybugRPCRepo) GraphHealth(ctx context.Context) (GraphHealth, error) {
 	var s rpcHealthResp
 	if err := r.get(ctx, "/internal/graph/health", &s); err != nil {
-		return GraphHealth{}, fmt.Errorf("LadybugRPCRepo.GraphHealth: %w", err)
+		return GraphHealth{WorkerCapacity: unknownWorkerCapacity()}, fmt.Errorf("LadybugRPCRepo.GraphHealth: %w", err)
 	}
 	h := GraphHealth{
-		Ready: s.Ready, NodeCount: s.NodeCount,
+		WorkerCapacity: s.WorkerCapacity,
+		Ready:          s.Ready, NodeCount: s.NodeCount,
 		NodeTablesMeasured: s.NodeTablesMeasured, OversizedNodeTables: s.OversizedNodeTables,
 	}
 	if s.LastBuilt != nil {
@@ -182,7 +194,11 @@ func (r *LadybugRPCRepo) GraphHealth(ctx context.Context) (GraphHealth, error) {
 }
 
 func (r *LadybugRPCRepo) get(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+path, nil)
+	baseURL := r.baseURL
+	if path == "/internal/graph/health" && r.healthURL != "" {
+		baseURL = r.healthURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("GET %s: %w", path, err)
 	}

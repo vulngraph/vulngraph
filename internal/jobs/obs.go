@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -9,6 +10,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/vulngraph/vulngraph/internal/obs"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -27,14 +29,16 @@ func (mw *obsMiddleware) Work(ctx context.Context, job *rivertype.JobRow, doInne
 	start := time.Now()
 	err := doInner(ctx)
 	status := "ok"
-	if err != nil {
+	if errors.Is(err, worklimit.ErrDeferred) || errors.Is(context.Cause(ctx), worklimit.ErrDeferred) {
+		status = "deferred"
+	} else if err != nil {
 		status = "error"
 	}
 	mw.m.ObserveJob(job.Queue, job.Kind, status, time.Since(start).Seconds())
 	// On a successful intel-feed refresh, stamp the feed's last-success gauge so
 	// "is this feed still updating?" is a direct dashboard/alert signal. Derived
 	// from the job kind here, so no per-feed worker needs to know about metrics.
-	if err == nil {
+	if status == "ok" {
 		if feed := feedForJobKind(job.Kind); feed != "" {
 			mw.m.ObserveFeedRefresh(feed, float64(time.Now().Unix()))
 		}

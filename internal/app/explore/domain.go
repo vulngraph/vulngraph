@@ -10,6 +10,8 @@ package explore
 import (
 	"errors"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 // Direction is the edge direction a traversal step follows.
@@ -156,9 +158,10 @@ func (r Result) NonNil() Result {
 // least one node. A zero LastBuiltAt means the graph was never built, never that
 // it was built just now.
 type GraphHealth struct {
-	Ready       bool
-	NodeCount   int64
-	LastBuiltAt time.Time
+	WorkerCapacity *worklimit.Status
+	Ready          bool
+	NodeCount      int64
+	LastBuiltAt    time.Time
 	// NodeTablesMeasured is true once a loaded build recorded its per-table
 	// row counts. OversizedNodeTables is a legacy warning from workers using
 	// engines before v0.22.0; upgraded workers return an empty map.

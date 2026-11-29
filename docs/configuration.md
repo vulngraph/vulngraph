@@ -248,6 +248,7 @@ to ClickHouse traversal when no engine is reachable.
 |---|---|---|---|---|---|
 | `LADYBUG_INTERNAL_PORT` | worker | unset (engine disabled) | port number | No | Enables Ladybug on the worker and sets the internal RPC port (e.g. `8090`). The engine is only opened when this is set; there is no effective default. If it is set and the engine fails to open, the worker stops at startup instead of running without a graph. Unset, the worker logs a startup warning naming what is off. |
 | `LADYBUG_RPC_URL` | serve | unset | URL of the worker RPC | No | Where `serve` and the scanner reach the worker's Ladybug. With it unset and `SERVE_LADYBUG_ENABLED` off, `serve` has no Cypher and logs a startup warning saying so. |
+| `LADYBUG_HEALTH_URL` | serve | same as `LADYBUG_RPC_URL` | URL of the worker status service | No | Health reads only; uses the same RPC secret. Helm sets a separate internal service that includes unready workers so capacity warnings remain visible before a graph is loaded. Queries keep their ready-only service. |
 | `LADYBUG_RPC_SECRET` | worker, serve | none | string | Yes | Shared secret on the internal RPC. The worker refuses to serve the RPC without it unless `LADYBUG_RPC_INSECURE=true`. Use the same value on both. |
 | `LADYBUG_RPC_INSECURE` | worker | off | exact `true` | Yes | **Dangerous.** Serves the RPC unauthenticated. See [Dev-only and dangerous](#dev-only-and-dangerous). |
 | `LADYBUG_BUFFER_MB` | worker | `1280` | int (MiB) | No | Ladybug buffer pool size. Counted out of the container's memory budget. |

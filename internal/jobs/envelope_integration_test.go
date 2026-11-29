@@ -36,6 +36,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/httpsrv"
 	"github.com/vulngraph/vulngraph/internal/memlimit"
 	"github.com/vulngraph/vulngraph/internal/perfassurance"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
 
@@ -141,6 +142,19 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	require.NoError(t, err)
 	defer ch.Close()
 	r.Memory = envelopeBootstrapRuntime(t, ctx, ch).Policy
+	capacity := worklimit.NewContainer()
+	capacity.Refresh()
+	r.Scope = append(r.Scope, "shared production worker admission before collection and graph startup; deferred jobs remain pending")
+	samples.Go(func() (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				err = fmt.Errorf("capacity monitor panic: %v", p)
+			}
+		}()
+		capacity.Monitor(sampleCtx)
+		return nil
+	})
+	defer func() { trace.write(map[string]any{"event": "worker_capacity_final", "capacity": capacity.Status()}) }()
 	lastWave := -1
 	defer func() {
 		if lastWave < 0 {
@@ -168,6 +182,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	defer graph.Close()
 	graph.SetLoadThreads(2)
 	graph.WithSyncMetrics(trace)
+	graph.WithWorkCapacity(capacity)
 	signals := soakSignals{findings}
 	syncGraph := LadybugSyncFn(func(ctx context.Context) error {
 		finish := trace.begin("graph", "")
@@ -225,7 +240,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 		queues[name] = queueConfig(name)
 		r.Queues[name] = queues[name].MaxWorkers
 	}
-	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Queues: queues, Workers: workers, PeriodicJobs: []*river.PeriodicJob{newEnrichSweepPeriodic(0)}})
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Queues: queues, Workers: workers, Middleware: WorkerMiddleware(capacity, nil), PeriodicJobs: []*river.PeriodicJob{newEnrichSweepPeriodic(0)}})
 	require.NoError(t, err)
 	riverCtx, stopRiver := soakRiverContext(ctx)
 	defer stopRiver()

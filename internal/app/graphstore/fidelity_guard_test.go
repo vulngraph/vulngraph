@@ -36,7 +36,10 @@ func TestFidelityGateAbandonsBeforeAnySideEffect(t *testing.T) {
 		"exactly one call site: the gate must be the single decision point, not a check "+
 			"repeated per path where one copy can drift or be skipped")
 
-	sync := funcBody(t, body, "func (s *Service) SyncFromSources(")
+	entry := funcBody(t, body, "func (s *Service) SyncFromSources(")
+	require.Contains(t, entry, "s.runGraphWork(ctx,")
+	require.Contains(t, entry, "s.syncFromSources(ctx,")
+	sync := funcBody(t, body, "func (s *Service) syncFromSources(")
 	gate := strings.Index(sync, "checkFidelity(")
 	require.Positive(t, gate, "SyncFromSources must call checkFidelity")
 

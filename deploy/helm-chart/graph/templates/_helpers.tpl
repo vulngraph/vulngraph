@@ -325,6 +325,8 @@ metadata:
 {{- if and .Values.ladybug.enabled (not (.scanner | default false)) }}
 - name: LADYBUG_RPC_URL
   value: http://graph-ladybug-internal:8090
+- name: LADYBUG_HEALTH_URL
+  value: http://graph-ladybug-status:8090
 - name: LADYBUG_RPC_SECRET
   valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: ladybug-rpc-secret } }
 {{- end }}

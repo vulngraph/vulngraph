@@ -12,6 +12,8 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
+
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 // CypherRunner executes a raw Cypher query (read-only). *graphstore.Service
@@ -255,11 +257,12 @@ const (
 // omitted when the build state is unknown, and the build time when the graph was
 // never built: an absent value is unknown, never a fresh build.
 type statusResponse struct {
-	Ready        bool       `json:"ready"`
-	State        string     `json:"state"`
-	NodeCount    *int64     `json:"node_count,omitempty"`
-	LastBuiltAt  *time.Time `json:"last_built_at,omitempty"`
-	StaleSeconds *int       `json:"stale_seconds,omitempty"`
+	WorkerCapacity *worklimit.Status `json:"worker_capacity,omitempty"`
+	Ready          bool              `json:"ready"`
+	State          string            `json:"state"`
+	NodeCount      *int64            `json:"node_count,omitempty"`
+	LastBuiltAt    *time.Time        `json:"last_built_at,omitempty"`
+	StaleSeconds   *int              `json:"stale_seconds,omitempty"`
 	// MultiHopMayBeIncomplete is absent until a loaded build recorded its
 	// node-table sizes; false is a measurement, never a default.
 	MultiHopMayBeIncomplete *bool                   `json:"multi_hop_may_be_incomplete,omitempty"`
@@ -306,10 +309,10 @@ func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 	hl, err := h.nodeStats.GraphHealth(r.Context())
 	if err != nil {
 		log.FromContext(r.Context()).Warn().Err(err).Msg("graph status: graph health unavailable")
-		writeJSON(r.Context(), w, http.StatusOK, statusResponse{State: graphStateUnknown})
+		writeJSON(r.Context(), w, http.StatusOK, statusResponse{State: graphStateUnknown, WorkerCapacity: hl.WorkerCapacity})
 		return
 	}
-	resp := statusResponse{Ready: hl.Ready, State: graphStateNotReady, NodeCount: &hl.NodeCount}
+	resp := statusResponse{WorkerCapacity: hl.WorkerCapacity, Ready: hl.Ready, State: graphStateNotReady, NodeCount: &hl.NodeCount}
 	if hl.Ready {
 		resp.State = graphStateReady
 	}

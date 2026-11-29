@@ -1,3 +1,4 @@
+import { WorkerCapacityNotice } from "../components/WorkerCapacityNotice";
 import { useState, type ElementType } from "react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -137,6 +138,7 @@ export function Home() {
 
   return (
     <div className="space-y-7">
+      <WorkerCapacityNotice status={graphStatus.data} />
       {/* Header — identity and freshness only; the action cards below are the verdict */}
       <div className="flex items-baseline justify-between gap-4">
         <h1 className="font-display text-2xl font-semibold tracking-tight text-text">Security posture</h1>

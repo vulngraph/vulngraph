@@ -15,6 +15,8 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
+
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 // rulesPath is the alert-rule file the chart renders into the VMRule CR.
@@ -47,6 +49,7 @@ func emittableMetricNames(t *testing.T) map[string]bool {
 	t.Helper()
 
 	m := New()
+	m.RegisterWorkerCapacity(func() worklimit.Status { return worklimit.Status{State: "ready"} })
 	m.RegisterSources(Sources{
 		QueueDepth: func(context.Context) []QueueStat { return []QueueStat{{Queue: "q", State: "available", N: 1}} },
 		Connectors: func(context.Context) []ConnectorStat { return []ConnectorStat{{Name: "c"}} },
@@ -423,6 +426,10 @@ func TestCheckJunkRateAlertExcludesEveryNoFixedPathSource(t *testing.T) {
 func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 	// Metrics that exist to be read next to an alert, not to fire one.
 	contextOnly := map[string]bool{
+		// Admission state is alerted; these explain its resource/queue tradeoff.
+		"graph_worker_capacity_bytes":           true,
+		"graph_worker_admission_concurrency":    true,
+		"graph_worker_admission_deferred_total": true,
 		// Latency detail with no agreed SLO; the outcome, not the shape, is alerted.
 		"graph_job_duration_seconds":                    true,
 		"graph_job_duration_seconds_bucket":             true,
@@ -577,6 +584,10 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 //     is already max_over_time-wrapped regardless, so this has no effect on
 //     it either way).
 var workerOnlyMetricNames = map[string]bool{
+	"graph_worker_capacity_state":           true,
+	"graph_worker_capacity_bytes":           true,
+	"graph_worker_admission_concurrency":    true,
+	"graph_worker_admission_deferred_total": true,
 	// registerMetricsSources (cmd/graph/worker_metrics.go) — wired only from
 	// cmd/graph/worker.go.
 	"graph_asset_total":                                 true,

@@ -1,0 +1,332 @@
+{
+  "version": 1,
+  "source_base": "cade526f5255823f7853ee0b4b5489502cc98a63",
+  "source_patch_sha256": "e0f1a1df33ad0ca72e019731c7eea054a941ddb46a964ff44ec31a825c844335",
+  "platform": "linux/arm64",
+  "go_version": "go1.26.11",
+  "clickhouse_version": "26.8.34.13",
+  "repetitions": "one run per recorded cohort; no statistical throughput claim",
+  "resources": {
+    "worker": {
+      "cpus": 1,
+      "ram_bytes": 4294967296,
+      "swap_bytes": 0
+    },
+    "clickhouse": {
+      "cpus": 2,
+      "container_ram_bytes": 4294967296,
+      "server_ram_bytes": 3221225472,
+      "swap_bytes": 0
+    },
+    "postgres": {
+      "cpus": 1,
+      "ram_bytes": 1073741824,
+      "swap_bytes": 0
+    }
+  },
+  "smoke": {
+    "assets": 5000,
+    "configured_scopes": 25,
+    "diagnostic_passed": true,
+    "waves": [
+      {
+        "name": "initial",
+        "seconds_to_drained_publication": 7.136030202,
+        "failed_jobs": 0
+      },
+      {
+        "name": "unchanged",
+        "seconds_to_drained_publication": 5.349163703,
+        "failed_jobs": 0
+      },
+      {
+        "name": "changed_one_percent",
+        "seconds_to_drained_publication": 8.877746494,
+        "failed_jobs": 0
+      },
+      {
+        "name": "partial_omission",
+        "seconds_to_drained_publication": 5.661881576,
+        "failed_jobs": 0
+      },
+      {
+        "name": "confirmed_deletion",
+        "seconds_to_drained_publication": 6.4038023,
+        "failed_jobs": 0
+      },
+      {
+        "name": "reappearance",
+        "seconds_to_drained_publication": 7.634192432,
+        "failed_jobs": 0
+      }
+    ],
+    "reads": {
+      "/api/assets?limit=25": {
+        "count": 41,
+        "errors": 0,
+        "p50_seconds": 0.016126869,
+        "p95_seconds": 0.033586329,
+        "p99_seconds": 0.037188605,
+        "max_seconds": 0.037188605
+      },
+      "/api/findings/summary": {
+        "count": 41,
+        "errors": 0,
+        "p50_seconds": 0.006683799,
+        "p95_seconds": 0.017174084,
+        "p99_seconds": 0.023560839,
+        "max_seconds": 0.023560839
+      },
+      "/api/findings?limit=25": {
+        "count": 41,
+        "errors": 0,
+        "p50_seconds": 0.012843303,
+        "p95_seconds": 0.031761899,
+        "p99_seconds": 0.035303633,
+        "max_seconds": 0.035303633
+      },
+      "graph": {
+        "count": 41,
+        "errors": 0,
+        "p50_seconds": 0.00103055,
+        "p95_seconds": 0.002761396,
+        "p99_seconds": 0.003382525,
+        "max_seconds": 0.003382525
+      }
+    },
+    "worker_peak_cgroup_bytes": 364232704,
+    "sql_terminals": 2120,
+    "sql_exception_count": 0,
+    "pending_or_error_jobs": 0,
+    "artifacts": {
+      "envelope.json": "192dea8e4fc13505510731045d6b3017c1605df49de16b5912446cfbfc046d25",
+      "source.patch": "e0f1a1df33ad0ca72e019731c7eea054a941ddb46a964ff44ec31a825c844335",
+      "source-files.sha256": "6a38c3fab58089f43262d74751a6332a66f8706b1630042be348e10796356ca4",
+      "worker-timeline.jsonl": "746efb20e8c1d84adcbeda6192678ffdd40eb30cddb541e2bca9ac7be6240a82",
+      "clickhouse-resources.jsonl": "149137018f73fecf00c4e431c71ef9ee0cd0401b93af4bafc9d2ddd185768060",
+      "postgres-resources.jsonl": "69f746bbac89c3659225537b845618b7e20e00f8d244c11eade46d3397ff0ea1",
+      "application-query-costs.jsonl": "320c8df7307bec8904386196a9a7ef7c8324934b55836e3f9ba435bf38fb852c",
+      "jobs-with-errors-or-pending.csv": "4de202762e1fa3275ff8eb8f0e1a064bb4c1d938639777d25cca1643f59f6d19",
+      "worker-exit.json": "7b1adb09c37d66ef22a480ef9904380327612ff4d95d7a27013e8a90c48674d8",
+      "runtime-bootstrap.json": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e"
+    }
+  },
+  "prior_ungated_large_run": {
+    "outcome": "worker OOM before first verified wave",
+    "source_base": "cade526f5255823f7853ee0b4b5489502cc98a63",
+    "exit_code": 137,
+    "oom_killed": true,
+    "verified_waves": 0,
+    "completed_reads": 864,
+    "read_errors": 0,
+    "acceptance_summary_sha256": "43e17ea42e1fa59d8c8443734ab2c0641a48a5dc4a525196545a1d799e8f4c26"
+  },
+  "large_diagnostic": {
+    "target_assets": 1000000,
+    "configured_scopes": 512,
+    "target_findings_approximate": 10392,
+    "outcome": "manual diagnostic stop after repeated estimated native headroom refusal",
+    "diagnostic_passed": false,
+    "full_profile_accepted": false,
+    "elapsed_seconds": 647.793902,
+    "verified_waves": 0,
+    "oom_killed": false,
+    "operator_stopped": true,
+    "freshness_deadline_expired": false,
+    "job_states": [
+      {
+        "kind": "correlate",
+        "queue": "correlate",
+        "state": "completed",
+        "count": "63"
+      },
+      {
+        "kind": "enrich",
+        "queue": "enrich",
+        "state": "available",
+        "count": "911"
+      },
+      {
+        "kind": "enrich",
+        "queue": "enrich",
+        "state": "completed",
+        "count": "5437"
+      },
+      {
+        "kind": "enrich",
+        "queue": "enrich",
+        "state": "running",
+        "count": "22"
+      },
+      {
+        "kind": "enrich",
+        "queue": "enrich",
+        "state": "scheduled",
+        "count": "27"
+      },
+      {
+        "kind": "enrich_sweep",
+        "queue": "enrich",
+        "state": "available",
+        "count": "2"
+      },
+      {
+        "kind": "ladybug_rebuild",
+        "queue": "graph",
+        "state": "available",
+        "count": "1"
+      },
+      {
+        "kind": "ladybug_rebuild",
+        "queue": "graph",
+        "state": "completed",
+        "count": "10"
+      },
+      {
+        "kind": "sync_connector",
+        "queue": "sync",
+        "state": "available",
+        "count": "91"
+      },
+      {
+        "kind": "sync_connector",
+        "queue": "sync",
+        "state": "completed",
+        "count": "352"
+      },
+      {
+        "kind": "sync_connector",
+        "queue": "sync",
+        "state": "running",
+        "count": "21"
+      },
+      {
+        "kind": "sync_connector",
+        "queue": "sync",
+        "state": "scheduled",
+        "count": "48"
+      }
+    ],
+    "pending_job_rows": 1123,
+    "job_error_count": 0,
+    "reads": {
+      "graph": {
+        "count": 647,
+        "p50_seconds": 0.000727795,
+        "p95_seconds": 0.001346006,
+        "p99_seconds": 0.003284306,
+        "max_seconds": 0.021786907
+      },
+      "/api/findings?limit=25": {
+        "count": 647,
+        "p50_seconds": 0.115459491,
+        "p95_seconds": 0.184362575,
+        "p99_seconds": 0.237070779,
+        "max_seconds": 0.355656232
+      },
+      "/api/findings/summary": {
+        "count": 647,
+        "p50_seconds": 0.078596702,
+        "p95_seconds": 0.128604979,
+        "p99_seconds": 0.155264314,
+        "max_seconds": 0.287559232
+      },
+      "/api/assets?limit=25": {
+        "count": 647,
+        "p50_seconds": 0.120514183,
+        "p95_seconds": 0.191112303,
+        "p99_seconds": 0.237292322,
+        "max_seconds": 0.347858074
+      }
+    },
+    "read_error_count": 0,
+    "sql_terminals": 31578,
+    "sql_exception_count": 0,
+    "worker_peak_cgroup_bytes": 2379735040,
+    "aligned_total_cgroup_peak_bytes": 4935254016,
+    "peak_alignment_seconds": 0.22914886474609375,
+    "serving_graph_source_nodes": 450854,
+    "serving_graph_edges": 450555,
+    "graph_age_at_stop_seconds": 307.767141,
+    "persisted_snoozes_by_kind": {
+      "sync_connector": 2367,
+      "enrich_sweep": 11,
+      "enrich": 1010,
+      "correlate": 0,
+      "ladybug_rebuild": 14
+    },
+    "completed_jobs_created_to_completed": {
+      "sync_connector": {
+        "count": 352,
+        "p50_seconds": 107.63906979560852,
+        "p95_seconds": 503.01696610450745,
+        "p99_seconds": 597.7888450622559,
+        "max_seconds": 632.6572568416595
+      },
+      "enrich": {
+        "count": 5437,
+        "p50_seconds": 51.965638875961304,
+        "p95_seconds": 125.88257312774658,
+        "p99_seconds": 200.6178879737854,
+        "max_seconds": 318.20273089408875
+      },
+      "correlate": {
+        "count": 63,
+        "p50_seconds": 9.236981868743896,
+        "p95_seconds": 23.605332136154175,
+        "p99_seconds": 29.387356996536255,
+        "max_seconds": 29.387356996536255
+      },
+      "ladybug_rebuild": {
+        "count": 10,
+        "p50_seconds": 5.6779420375823975,
+        "p95_seconds": 17.825613975524902,
+        "p99_seconds": 17.825613975524902,
+        "max_seconds": 17.825613975524902
+      }
+    },
+    "swap": {
+      "worker": {
+        "max_current_bytes": 0,
+        "limits": [
+          0
+        ]
+      },
+      "clickhouse": {
+        "max_current_bytes": 0,
+        "limits": [
+          0
+        ]
+      },
+      "postgres": {
+        "max_current_bytes": 0,
+        "limits": [
+          0
+        ]
+      }
+    },
+    "artifacts": {
+      "worker-timeline.jsonl": "612384d24c2b5a18d7b3f1463dcf97eb91f3a0686289c77bc6ecb6da4d7a4ad5",
+      "application-query-costs.jsonl": "acb16b8d92b315e4d5c5d510cb6ef65ff9633807ff98940f28980f9c8885cbc0",
+      "source.patch": "e0f1a1df33ad0ca72e019731c7eea054a941ddb46a964ff44ec31a825c844335",
+      "source-files.sha256": "6a38c3fab58089f43262d74751a6332a66f8706b1630042be348e10796356ca4",
+      "worker-exit.json": "9df0f1b552d930e4c05f9fe318eaecceab8b2318b69e792d172d171eefd0659f",
+      "all-job-timings.csv": "2ba847af04de7060b4fdb82d44838e33fe9aa46849563ab49c35e9572005a6f5",
+      "jobs-with-errors-or-pending.csv": "b29da54dfd80a5aeab2b65d428f379c09fecc4396e7302fa019b43bf742676d9",
+      "job-states.csv": "521f57b6d041a934d88a62ec03698f40c7c1d8cac6758a68ed5eac0fa7b5eb50",
+      "runtime-bootstrap.json": "c7de643c63e61f3dc023fdbd4630f048095d4f02be675a9821f9c1f91b43337e",
+      "clickhouse-resources.jsonl": "ef72e21b93d02a8a887fea6a06f7fccb81eabf817c0fc75e3d3615dc5f98ef40",
+      "postgres-resources.jsonl": "3f3f0aba9ced13dd87d7c6fad0ef5427205a3000f920bfafc4315b37d920e6fd"
+    }
+  },
+  "qualifications": [
+    "Synthetic observations in real databases, real queue workers and native graph; no live provider API throughput",
+    "Prior OOM and partial candidate are unequal completed work; no equal-work memory or throughput improvement ratio",
+    "Large diagnostic completed no wave; no graph-output or all-finding-factor acceptance",
+    "Completed-job latency excludes pending jobs and includes queueing, retries, work and finalization",
+    "Graph reads verify a stable sentinel, not freshness of every node",
+    "Cgroup memory includes charged file cache; not RSS or native allocator attribution",
+    "A heuristic native headroom refusal is not an allocation OOM or a minimum RAM measurement",
+    "No million-assets/20m-findings, sustained-arrival, multi-replica or full-profile capacity proof"
+  ]
+}

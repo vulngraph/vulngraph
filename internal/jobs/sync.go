@@ -500,6 +500,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		}
 	}
 
+	runErr = syncOutcome(ctx, runErr)
 	// Observe-only (nothing is deleted or resolved off the back of this): publish
 	// which collector scopes proved a complete enumeration this sweep, and how
 	// much stored inventory the sweep would have judged deleted. Only on a
@@ -510,6 +511,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		evaluateForget(ctx, w.forget, w.metrics, c.ID, res, start)
 	}
 
+	runErr = syncOutcome(ctx, runErr)
 	if recErr := recordSync(ctx, w.connectors, c.ID, runErr, cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")
 	}

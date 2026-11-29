@@ -441,7 +441,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	var cypherRunner explore.CypherRunner
 	var ladybugRepo *explore.LadybugRPCRepo // hoisted so serve.go can use it for NodeStats
 	if url := getenv("LADYBUG_RPC_URL"); url != "" {
-		ladybugRepo = explore.NewLadybugRPCRepo(url, getenv("LADYBUG_RPC_SECRET"))
+		ladybugRepo = explore.NewLadybugRPCRepo(url, getenv("LADYBUG_RPC_SECRET")).WithHealthURL(getenv("LADYBUG_HEALTH_URL"))
 		if serveLadybug != nil {
 			// Serve Ladybug is PRIMARY for all Cypher queries — in-process, zero network hop.
 			// Worker Ladybug RPC is SECONDARY — used during the serve Ladybug's initial sync

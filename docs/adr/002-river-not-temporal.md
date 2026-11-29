@@ -1,6 +1,6 @@
 # ADR 002 — River job queue replaces Temporal
 
-**Status:** accepted · amended 2026-08-04 (a queue is a pod-affinity lane, not a concern), 2026-08-24 (graceful soft stop on shutdown) · superseded in part by ADR 087 (no execute-class jobs)
+**Status:** accepted · amended 2026-08-04 (a queue is a pod-affinity lane, not a concern), 2026-08-24 (graceful soft stop on shutdown), 2026-11-29 (shared worker admission) · superseded in part by ADR 087 (no execute-class jobs)
 
 ## Context
 
@@ -125,3 +125,32 @@ margin — those are still cancelled, and are recorded as `"cancelled"` rather t
 `"error"` in `graph_correlate_sweeps_total` (`correlateSweepStatus`,
 `internal/jobs/correlate.go`) so routine redeploys do not inflate an error ratio. Pinned
 by `TestEveryElectableClientConfiguresSoftStopTimeout` (`internal/jobs/client_test.go`).
+
+## Amendment (2026-11-29) — shared worker admission
+
+Independent queue counts bound executions, not their combined working set. An
+integrated no-swap run exhausted a 4-GiB worker while those queue limits were
+respected. Replacing River would not itself bound collector Results, correlation
+indexes or overlapping native graph allocations.
+
+The worker now shares a process-local admission controller across managed jobs
+and graph startup/recovery. Admission precedes collection; heavy phases drain
+admitted work and run one at a time. Cgroup memory pressure pauses admission and
+can request cooperative cancellation. CPU pressure lowers light-job concurrency.
+A native replacement checks estimated additional headroom before opening the new
+engine. The serving graph is retained when replacement is refused.
+
+Temporary pressure uses River snoozes without spending failure attempts. Live
+heavy waiters retain priority; a snoozed job cannot reserve an empty slot. Real
+execution errors retain their existing retry policy. A pressure-interrupted sync
+cannot stamp connector success merely because a detached write completed.
+Queue routing, durable job ownership and cloud-mutation approval rules do not
+change. Graph admission lives at the service boundary, avoiding nested permits
+and covering boot paths outside River.
+
+[Worker capacity](../worker-capacity.md) records thresholds, timeout placement,
+status routing, tests and measured tradeoffs. This is cooperative admission, not
+an allocator bound or automatic infrastructure resizing. A single operation can
+still exceed available memory. The measured small lifecycle replay passes; the
+large 4-GiB diagnostic remains incomplete because graph headroom was refused.
+No full-estate capacity guarantee follows from avoiding an observed OOM.

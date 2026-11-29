@@ -4099,7 +4099,8 @@
         "module:internal/app/graphstore/snapshot.go",
         "module:internal/app/graphstore/sync_phases.go",
         "module:internal/app/graphstore/traversal_liveness.go",
-        "module:internal/jobs/ladybug_rebuild.go"
+        "module:internal/jobs/ladybug_rebuild.go",
+        "module:internal/app/graphstore/service_capacity.go"
       ],
       "next_action": "Native build and score-refresh component costs are recorded in native-risk-loading.md; measure current-source SQL plus concurrent ingestion/readers, freshness and recovery on the declared profiles and native architectures before full-profile acceptance."
     },
@@ -5918,7 +5919,8 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/jobs/client.go",
-        "module:internal/jobs/rescue.go"
+        "module:internal/jobs/rescue.go",
+        "module:internal/jobs/capacity.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

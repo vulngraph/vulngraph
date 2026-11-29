@@ -21,6 +21,10 @@ import (
 // hold is unmeasured and grows with the loaded node count; a hold over 200ms is
 // logged with lock_held.
 func (s *Service) RefreshSignals(ctx context.Context, signals SignalSource) error {
+	return s.runGraphWork(ctx, func(ctx context.Context) error { return s.refreshSignals(ctx, signals) })
+}
+
+func (s *Service) refreshSignals(ctx context.Context, signals SignalSource) error {
 	s.writerMu.Lock()
 	defer s.writerMu.Unlock()
 	if signals == nil || !s.synced.Load() {

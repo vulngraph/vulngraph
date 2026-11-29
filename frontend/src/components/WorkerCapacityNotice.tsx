@@ -1,0 +1,22 @@
+import type { GraphStatus } from "../lib/api";
+
+export function WorkerCapacityNotice({ status }: { status: GraphStatus | undefined }) {
+  const capacity = status?.worker_capacity;
+  if (!capacity || capacity.state === "ready") return null;
+  const heading = capacity.state === "capacity_blocked"
+    ? "Graph refresh is waiting for memory"
+    : capacity.state === "unknown"
+      ? "Worker capacity cannot be measured"
+      : capacity.state === "unmanaged"
+        ? "Worker memory protection is not configured"
+        : "Background updates are being throttled";
+  return (
+    <aside role="status" className="my-3 rounded-lg border border-border-subtle bg-surface-2 p-3 text-sm text-text-2">
+      <p className="font-medium text-text">{heading}</p>
+      <p>{capacity.reason}.</p>
+      <p className="mt-1 text-xs text-text-3">
+        Queued work remains pending. A serving graph can lag the latest observations; check its last build time.
+      </p>
+    </aside>
+  );
+}

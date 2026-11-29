@@ -20,6 +20,10 @@ import (
 // ClickHouse still holds what the snapshot holds — without this, every restart
 // forced a full rebuild regardless of whether anything had actually changed.
 func (s *Service) LoadFromSnapshot(ctx context.Context, signals SignalSource) error {
+	return s.runGraphWork(ctx, func(ctx context.Context) error { return s.loadFromSnapshot(ctx, signals) })
+}
+
+func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) error {
 	s.writerMu.Lock()
 	defer s.writerMu.Unlock()
 	if s.snapshotPath == "" {
@@ -87,6 +91,9 @@ func (s *Service) LoadFromSnapshot(ctx context.Context, signals SignalSource) er
 		return fmt.Errorf("LoadFromSnapshot: %w", bfsErr)
 	}
 
+	if err := s.replacementHeadroom(ctx); err != nil {
+		return err
+	}
 	newDB, err := openAndInit(s.bufferMB, s.poolSize, s.queryThreads)
 	if err != nil {
 		return fmt.Errorf("LoadFromSnapshot: %w", err)

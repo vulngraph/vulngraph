@@ -296,6 +296,26 @@ components:
         asserted: { type: integer }
         inferred: { type: integer }
         sensitive: { type: boolean }
+    WorkerCapacity:
+      type: object
+      required: [state, reason, observed_at, memory_limit_bytes, memory_used_bytes, required_free_bytes, cpu_quota, cpu_known, cpu_utilization, sync_concurrency, enrich_concurrency, deferred]
+      properties:
+        state:
+          type: string
+          enum: [ready, throttled, capacity_blocked, unknown, unmanaged]
+          description: 'Process admission status, not a guarantee of freshness or a hard allocator limit.'
+        reason: { type: string, description: 'Current constraint and operator guidance; capacity estimates are not minimum sizing promises.' }
+        observed_at: { type: string, format: date-time }
+        limited_since: { type: string, format: date-time }
+        memory_limit_bytes: { type: integer, format: int64, description: 'Actual cgroup RAM limit; zero when explicitly unlimited.' }
+        memory_used_bytes: { type: integer, format: int64, description: 'Whole cgroup memory, including native memory and charged file cache.' }
+        required_free_bytes: { type: integer, format: int64, description: 'Additional native headroom requested by a blocked replacement build.' }
+        cpu_quota: { type: number, description: 'Measured cgroup CPU quota; zero if unavailable.' }
+        cpu_known: { type: boolean, description: 'Whether comparable CPU samples are available; false is not an idle measurement.' }
+        cpu_utilization: { type: number, description: 'Fraction of measured quota; meaningful only when cpu_known is true.' }
+        sync_concurrency: { type: integer }
+        enrich_concurrency: { type: integer }
+        deferred: { type: integer, format: int64 }
     GraphStatus:
       type: object
       required: [ready, state]
@@ -309,6 +329,9 @@ components:
             unknown: the engine's build state could not be read (the worker is unreachable, or predates its /internal/graph/health route). Cypher may still answer.
             not_ready: the engine answered but has no non-empty build loaded (restoring, rebuilding, or the last build loaded no nodes).
             ready: a built graph is serving.
+        worker_capacity:
+          allOf: [{ $ref: '#/components/schemas/WorkerCapacity' }]
+          description: 'Capacity of the graph-owning worker. Absent for old/unreachable workers or a serving replica without worker capacity instrumentation; absence is not evidence of spare capacity.'
         node_count: { type: integer, description: 'Asset nodes in the loaded graph. Absent when the state is not_configured or unknown.' }
         last_built_at: { type: string, format: date-time, description: 'When the loaded graph was built. Absent when the graph was never built or its state is unknown, never a substitute "now".' }
         stale_seconds: { type: integer, description: Seconds since last_built_at; absent with it. }

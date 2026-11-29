@@ -53,6 +53,9 @@ cleanup() {
  case "$resources_status" in 0|143) ;; *) result=1;; esac
  case "$stats_status" in 0|143) ;; *) result=1;; esac
  if [[ "$measurements_started" = 1 ]]; then
+  bounded 20 docker exec "$pg" psql -U bench -d vg_query_perf -c "COPY (SELECT id,kind,queue,state,attempt,created_at,attempted_at,finalized_at,scheduled_at,array_to_json(errors) AS errors FROM river_job WHERE cardinality(errors)>0 OR state IN ('cancelled','discarded','retryable','running','available') OR (state='scheduled' AND COALESCE((metadata->>'snoozes')::int,0)>0) ORDER BY id) TO STDOUT WITH CSV HEADER" > "$output/jobs-with-errors-or-pending.csv" 2> "$output/jobs-export-errors.log" || result=1
+  bounded 20 docker exec "$pg" psql -U bench -d vg_query_perf -c "COPY (SELECT kind,queue,state,count(*) AS count FROM river_job GROUP BY kind,queue,state ORDER BY kind,queue,state) TO STDOUT WITH CSV HEADER" > "$output/job-states.csv" 2> "$output/job-states-export-errors.log" || result=1
+  bounded 20 docker exec "$pg" psql -U bench -d vg_query_perf -c "COPY (SELECT id,kind,queue,state,attempt,created_at,attempted_at,finalized_at,scheduled_at,COALESCE((metadata->>'snoozes')::int,0) AS snoozes,cardinality(errors) AS error_count FROM river_job ORDER BY id) TO STDOUT WITH CSV HEADER" > "$output/all-job-timings.csv" 2> "$output/all-job-timings-export-errors.log" || result=1
   bounded 20 docker exec "$ch" clickhouse-client --user bench --password "$password" --query 'SYSTEM FLUSH LOGS' > "$output/query-log-flush.log" 2>&1 || result=1
   bounded 60 docker exec "$ch" clickhouse-client --user bench --password "$password" --query "SELECT event_time_microseconds, query_id, type, log_comment, normalizeQuery(query) AS normalized_query, query_duration_ms, read_rows, read_bytes, written_rows, written_bytes, memory_usage, ProfileEvents, exception_code FROM system.query_log WHERE initial_user='graph' AND type!='QueryStart' SETTINGS max_threads=1,max_block_size=256,max_memory_usage=536870912,max_execution_time=50 FORMAT JSONEachRow" > "$output/application-query-costs.jsonl" 2> "$output/query-cost-errors.log" || result=1
  fi
@@ -60,8 +63,14 @@ cleanup() {
  bounded 10 docker logs "$pg" > "$output/postgres.log" 2>&1 || true
  bounded 10 docker inspect --format '{"memory_bytes":{{.HostConfig.Memory}},"ram_plus_swap_bytes":{{.HostConfig.MemorySwap}},"nanocpus":{{.HostConfig.NanoCpus}}}'  "$worker" > "$output/worker-container-limits.json" 2>/dev/null || true
  bounded 10 docker inspect --format '{{json .State}}' "$worker" > "$output/worker-exit.json" 2>/dev/null || true
- bounded 15 docker rm -fv "$worker" "$builder" "$ch" "$pg" >/dev/null 2>&1 || true
- bounded 10 docker network rm "$suffix" >/dev/null 2>&1 || true
+ if [[ "$result" = 0 ]]; then
+  bounded 15 docker rm -fv "$worker" "$builder" "$ch" "$pg" >/dev/null 2>&1 || true
+  bounded 10 docker network rm "$suffix" >/dev/null 2>&1 || true
+ else
+  bounded 20 docker stop "$worker" "$ch" "$pg" >/dev/null 2>&1 || true
+  bounded 10 docker inspect --format '{{.Name}} {{json .Mounts}} {{json .State}}' "$ch" "$pg" "$worker" > "$output/retained-stores.txt" 2>/dev/null || true
+  bounded 10 docker rm -fv "$builder" >/dev/null 2>&1 || true
+ fi
  rm -rf "$tmp"
  exit "$result"
 }

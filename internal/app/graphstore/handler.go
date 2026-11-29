@@ -15,6 +15,8 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
+
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 func badRequest(w http.ResponseWriter, msg string) {
@@ -102,9 +104,10 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 // when the graph was never built, so the serve pod cannot read a zero time as
 // a build.
 type internalHealthResponse struct {
-	Ready     bool       `json:"ready"`
-	NodeCount int64      `json:"node_count"`
-	LastBuilt *time.Time `json:"last_built,omitempty"`
+	WorkerCapacity *worklimit.Status `json:"worker_capacity,omitempty"`
+	Ready          bool              `json:"ready"`
+	NodeCount      int64             `json:"node_count"`
+	LastBuilt      *time.Time        `json:"last_built,omitempty"`
 	// NodeTablesMeasured is false until a build is published; the serve pod
 	// then reports the multi-hop guard as unknown, never as clean.
 	NodeTablesMeasured  bool             `json:"node_tables_measured"`
@@ -115,7 +118,8 @@ type internalHealthResponse struct {
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 	hl, _ := h.svc.GraphHealth(r.Context())
 	resp := internalHealthResponse{
-		Ready: hl.Ready, NodeCount: hl.NodeCount,
+		WorkerCapacity: hl.WorkerCapacity,
+		Ready:          hl.Ready, NodeCount: hl.NodeCount,
 		NodeTablesMeasured: hl.NodeTablesMeasured, OversizedNodeTables: hl.OversizedNodeTables,
 	}
 	if t := hl.LastBuiltAt; !t.IsZero() {

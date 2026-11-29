@@ -25,6 +25,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/intel/updateinfo"
 	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/internal/scanner/imagevuln"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 const (
@@ -215,6 +216,8 @@ var reindexerSchedule = river.NeverSchedule()
 
 // Deps are the services the workers need.
 type Deps struct {
+	// Capacity is shared with graph startup/recovery; nil leaves legacy admission.
+	Capacity    *worklimit.Controller
 	Connectors  *connector.Service
 	Registry    *collect.Registry
 	Assets      *asset.Service
@@ -359,10 +362,7 @@ func NewClient(pool *pgxpool.Pool, deps Deps) (*river.Client[pgx.Tx], error) {
 	// restart. Only the leader enqueues.
 	periodic := buildPeriodicJobs(deps.periodicConfig())
 
-	var middleware []rivertype.Middleware
-	if deps.Metrics != nil {
-		middleware = append(middleware, &obsMiddleware{m: deps.Metrics})
-	}
+	middleware := WorkerMiddleware(deps.Capacity, deps.Metrics)
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues:            consumedQueues(rescueOnly),
 		Workers:           workers,

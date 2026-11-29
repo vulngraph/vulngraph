@@ -37,6 +37,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/policy"
 	"github.com/vulngraph/vulngraph/internal/reason"
 	"github.com/vulngraph/vulngraph/internal/scanner/imagevuln"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -91,6 +92,12 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	}
 	defer func() { _ = shutdownTracing(context.Background()) }()
 	metrics := obs.New()
+	capacity := worklimit.NewContainer()
+	capacity.Refresh()
+	metrics.RegisterWorkerCapacity(capacity.Status)
+	capacityCtx, stopCapacity := context.WithCancel(ctx)
+	defer stopCapacity()
+	safego(capacityCtx, "worker-capacity", func() { capacity.Monitor(capacityCtx) })
 	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newAWSOrgDiscoverer())
 
 	// liveAWS makes real-time AWS API calls (IAM GetRole, …) using a connector's
@@ -481,7 +488,11 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		return fmt.Errorf("worker: %w", err)
 	}
 
+	if graphDB != nil {
+		graphDB.WithWorkCapacity(capacity)
+	}
 	client, err := jobs.NewClient(pool, jobs.Deps{
+		Capacity:           capacity,
 		Metrics:            metrics,
 		ImageVuln:          imageVulnScanner,
 		BaseImageCatalogue: baseCatalogue,

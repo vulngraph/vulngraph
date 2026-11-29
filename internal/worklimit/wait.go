@@ -1,0 +1,93 @@
+package worklimit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Slot contention can clear without another trip through the durable queue.
+// Memory/telemetry refusals always return immediately for a snooze.
+type deferral struct {
+	reason    string
+	shortWait bool
+}
+
+func (d *deferral) Error() string { return ErrDeferred.Error() + ": " + d.reason }
+func (*deferral) Unwrap() error   { return ErrDeferred }
+
+type waitTicket struct{ order uint64 }
+
+func (c *Controller) notifyLocked() {
+	close(c.changed)
+	c.changed = make(chan struct{})
+}
+
+func (c *Controller) finishWait(class Class, ticket *waitTicket) {
+	if ticket.order == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	wait, ok := c.waiting[class]
+	if !ok || wait.order != ticket.order {
+		return
+	}
+	wait.live--
+	if wait.live == 0 {
+		delete(c.waiting, class)
+		c.notifyLocked()
+	} else {
+		c.waiting[class] = wait
+	}
+}
+
+func (c *Controller) awaitAdmission(ctx context.Context, class Class) (context.Context, func(), error) {
+	ticket := &waitTicket{}
+	defer c.finishWait(class, ticket)
+	timer := time.NewTimer(c.maxWait)
+	defer timer.Stop()
+	var timeout <-chan time.Time
+	if !isHeavy(class) {
+		timeout = timer.C
+	}
+	// A heavy phase keeps a live, allocation-free place in the drain order
+	// until its caller cancels, resources refuse it, or admission succeeds.
+	// A snoozed job never reserves an otherwise empty execution slot.
+	for {
+		// Subscribe before checking: a release between the failed check and wait
+		// must wake us instead of leaving a free worker idle until the timeout.
+		c.mu.Lock()
+		changed := c.changed
+		c.mu.Unlock()
+		workCtx, release, err := c.tryAcquire(ctx, class, ticket)
+		if err == nil {
+			return workCtx, release, nil
+		}
+		var refusal *deferral
+		if !errors.As(err, &refusal) {
+			return nil, nil, admissionError(err)
+		}
+		if !refusal.shortWait {
+			return nil, nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, admissionError(ctx.Err())
+		case <-timeout:
+			return nil, nil, err
+		case <-changed:
+		}
+	}
+}
+
+// A deadline spent waiting did not execute the job. Preserve deadline identity
+// for direct callers, but let queue middleware defer without spending an attempt.
+// Shutdown cancellation and errors after admission retain their normal policy.
+func admissionError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: admission deadline: %w", ErrDeferred, err)
+	}
+	return err
+}

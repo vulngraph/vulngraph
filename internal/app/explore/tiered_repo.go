@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -200,8 +201,23 @@ func (t *TieredStats) serving(ctx context.Context) (NodeStatsProvider, GraphHeal
 }
 
 func (t *TieredStats) GraphHealth(ctx context.Context) (GraphHealth, error) {
-	_, hl, err := t.serving(ctx)
-	return hl, err
+	local, localErr := t.primary.GraphHealth(ctx)
+	worker, workerErr := t.secondary.GraphHealth(ctx)
+	if localErr == nil && local.Ready {
+		local.WorkerCapacity = worker.WorkerCapacity
+		if workerErr != nil {
+			local.WorkerCapacity = unknownWorkerCapacity()
+		}
+		return local, nil
+	}
+	if workerErr != nil {
+		return GraphHealth{WorkerCapacity: unknownWorkerCapacity()}, fmt.Errorf("TieredStats: %w", workerErr)
+	}
+	return worker, nil
+}
+
+func unknownWorkerCapacity() *worklimit.Status {
+	return &worklimit.Status{State: "unknown", Reason: "worker capacity status is unavailable"}
 }
 
 func (t *TieredStats) NodeCounts(ctx context.Context) (assets, roles, repos int64, err error) {

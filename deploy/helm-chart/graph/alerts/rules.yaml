@@ -31,6 +31,45 @@
 # that wider audience. The critical rules are allowlisted in
 # internal/obs/alerts_test.go.
 groups:
+  - name: graph-worker-capacity
+    rules:
+      - alert: GraphWorkerCapacityBlocked
+        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component="worker", state="capacity_blocked"}) == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "graph: replacement build cannot obtain memory headroom"
+          description: >-
+            The worker has postponed graph replacement for at least 15 minutes.
+            The last published graph may remain available but is not proof of fresh
+            topology. Inspect graph_worker_capacity_bytes and worker capacity logs;
+            increase the worker memory limit if this persists after active work drains.
+            The requested headroom is an admission estimate, not a minimum sizing guarantee.
+      - alert: GraphWorkerCapacityThrottled
+        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component="worker", state="throttled"}) == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "graph: worker background updates have been throttled for 15m"
+          description: >-
+            Work remains queued while the worker limits concurrent allocations or
+            drains work for a heavy phase. Inspect capacity logs for memory versus
+            CPU pressure, graph_worker_admission_concurrency and queue age. More
+            worker CPU or memory may improve throughput; check which resource is
+            constrained before resizing. Throttling is not completed processing.
+      - alert: GraphWorkerCapacityUnknown
+        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component="worker", state="unknown"}) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "graph: worker resource telemetry is unavailable"
+          description: >-
+            Resource-aware admission is waiting for a usable cgroup memory reading.
+            Check the worker cgroup mount and capacity logs. Unknown usage is not
+            spare capacity; do not treat an idle queue consumer as successful processing.
   - name: graph-availability
     rules:
       # Total-outage backstop. If graph-serve cannot become ready (an

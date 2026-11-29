@@ -46,6 +46,11 @@ permissions:
 jobs:
   verified:
     name: Verify release source
+    # Reusable CI's change classifier requests this read permission even when
+    # the caller event is a push and no pull-request lookup runs.
+    permissions:
+      contents: read
+      pull-requests: read
     uses: $/.github/workflows/ci.yaml
 
   prepare:

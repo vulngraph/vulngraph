@@ -60,12 +60,10 @@ type ResourceSignals struct {
 // It is used to populate the Package node's cve_id column in the Ladybug graph.
 //
 // score/known_exploited come from finding_enrichment via a LEFT JOIN in all
-// three branches, unscoped (no id restriction) like coverage.qOpenFindingBands
-// — this whole query is already a WHERE-less full scan of findings by design
-// (it feeds one graph rebuild sweep, not a request path), so an unconditional
-// finding_enrichment aggregation matches the existing cost shape rather than
-// adding a new one, and stays comfortably inside SignalsByResource's context
-// timeout for a sweep that runs once per rebuild.
+// three branches. This is a full-corpus read for a graph rebuild. Ordered
+// aggregation releases completed latest-finding groups as the sorted input
+// advances; external aggregation spills remaining state before the query cap.
+// The spill threshold is not a bound on the whole query, including its joins.
 //
 // This is not merely a performance choice: findings.score can be WRONG. Rows
 // written while producer re-observations still raced enrich writes can hold
@@ -183,8 +181,17 @@ GROUP BY resource_id`
 // must be returned, never an empty map.
 func (r *CHRepo) SignalsByResource(ctx context.Context) (map[string]ResourceSignals, error) {
 	out := map[string]ResourceSignals{}
-	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	qCtx, cancel := context.WithTimeout(ctx, batchReadTimeout)
 	defer cancel()
+	qCtx = r.ch.WithQuerySettings(qCtx, map[string]any{
+		"max_execution_time":                   int(batchReadTimeout / time.Second),
+		"optimize_aggregation_in_order":        1,
+		"aggregation_in_order_max_block_bytes": 4 * 1024 * 1024,
+		"max_bytes_before_external_group_by":   512 * 1024 * 1024,
+		"join_algorithm":                       "grace_hash",
+		"max_bytes_in_join":                    128 * 1024 * 1024,
+		"grace_hash_join_initial_buckets":      1,
+	})
 
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {

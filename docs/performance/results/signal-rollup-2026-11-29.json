@@ -1,0 +1,374 @@
+{
+  "passed": true,
+  "scope": "isolated production signal rollup;20m uniform direct findings/all enriched/1m exact resource summaries; no integrated capacity credit",
+  "completed": 3,
+  "median_elapsed_seconds": 20.416904249,
+  "peak_query_memory_bytes": 906146560,
+  "max_client_total_allocated_bytes": 520889424,
+  "query_deadline_seconds": 60,
+  "original_deadline_seconds": 10,
+  "unchanged_query_memory_limit": 2147483648,
+  "samples": [
+    {
+      "query_id": "dense-production-e94f42a6-b633-487c-876b-bcd3bc08d2c6",
+      "elapsed_ns": 20568307570,
+      "resources": 1000000,
+      "allocated_bytes": 520787352,
+      "exact": true
+    },
+    {
+      "query_id": "dense-production-91db3122-36f6-44fd-8d12-eb0db060c78d",
+      "elapsed_ns": 20416904249,
+      "resources": 1000000,
+      "allocated_bytes": 520889424,
+      "exact": true
+    },
+    {
+      "query_id": "dense-production-51c3f85f-632b-46f3-8416-bb78b211cfe1",
+      "elapsed_ns": 20366160779,
+      "resources": 1000000,
+      "allocated_bytes": 520484656,
+      "exact": true
+    }
+  ],
+  "query_costs": [
+    {
+      "query_id": "dense-production-e94f42a6-b633-487c-876b-bcd3bc08d2c6",
+      "query_duration_ms": 20567,
+      "read_rows": 40000000,
+      "read_bytes": 1960000000,
+      "memory_usage": 906146560,
+      "external_compressed_bytes": 778652542,
+      "external_uncompressed_bytes": 4079578705,
+      "external_file_count": 867,
+      "cpu_seconds": 31.723459
+    },
+    {
+      "query_id": "dense-production-91db3122-36f6-44fd-8d12-eb0db060c78d",
+      "query_duration_ms": 20416,
+      "read_rows": 40000000,
+      "read_bytes": 1960000000,
+      "memory_usage": 859104062,
+      "external_compressed_bytes": 774851898,
+      "external_uncompressed_bytes": 4044338906,
+      "external_file_count": 831,
+      "cpu_seconds": 31.444218
+    },
+    {
+      "query_id": "dense-production-51c3f85f-632b-46f3-8416-bb78b211cfe1",
+      "query_duration_ms": 20365,
+      "read_rows": 40000000,
+      "read_bytes": 1960000000,
+      "memory_usage": 857837507,
+      "external_compressed_bytes": 779376227,
+      "external_uncompressed_bytes": 4068025809,
+      "external_file_count": 831,
+      "cpu_seconds": 31.418229
+    }
+  ],
+  "artifacts": {
+    "exit.json": "df4d721d233a2334088d2d2e0110346ae9e509ff46bf0b379fbcfa85c715af4d",
+    "source.patch": "d536a058fe0159dfc35677aeb12057258ad6a5e8d18490ffb9fdec1d954cf2b2",
+    "run.log": "cfa50701314d38894d783e62c379080b0a8cbf74ccd8201ea09948ad07ce8bcc",
+    "production-samples.json": "cfe213033198b126d5c7b1a42a3d0a41015dbf137924b95f976b66dcf4a1202b",
+    "clickhouse-resources.jsonl": "5a7ae506a46b73502b04dd67a3a75a943cf8ab891066610107f08a09d72627c2",
+    "source-sha256.json": "dadee8c89e158ca7b139726e8fcd311d4367480b64be9845af0378fc193904e4",
+    "query-costs.jsonl": "c676db7a64eaecf3e3587f826fcf648813f61de4e9b326131b79fd131a40c826",
+    "contract.json": "f2dfae4e87df8f0f41f4685413821f6b911273234e66869d90da9121a9447336"
+  },
+  "schema_version": 1,
+  "measured_date": "2026-11-29",
+  "baseline_commit": "5d68f4e650509933ee96c75c29f04f5e51006dc7",
+  "runtime_sha256": "44d3619ab29c76d23f686d64e6c04e761496edb34b71c9a42a00f6c2192a7986",
+  "full_profile_accepted": false,
+  "resources": {
+    "architecture": "local Linux ARM64 Docker VM",
+    "clickhouse_version": "26.8.34.13",
+    "clickhouse_container_bytes": 8589934592,
+    "clickhouse_server_bytes": 6442450944,
+    "clickhouse_cpus": 4,
+    "query_threads": 2,
+    "client_container_bytes": 2147483648,
+    "client_cpus": 2,
+    "client_go_memory_limit_bytes": 1073741824,
+    "client_gogc": 60,
+    "go_version": "1.26.11",
+    "swap_bytes": 0
+  },
+  "qualifications": [
+    "Uniform compact direct findings; all enrichment rows are seeded, not scored by jobs.",
+    "Merges paused; same store/process for three production reader repetitions.",
+    "No ingestion, native graph, queue, end-to-end freshness or whole-estate capacity credit.",
+    "Client allocated bytes are cumulative, not peak memory. Query read bytes are logical, not physical IO.",
+    "The background deadline changes from 10 to 60 seconds; query memory cap and threads remain unchanged.",
+    "Spill thresholds bound operator state heuristically, not total query or process memory."
+  ],
+  "original_control": {
+    "findings": 20000000,
+    "enrichment_rows": 20000000,
+    "deadline_seconds": 10,
+    "error_code": 241,
+    "successes": 0,
+    "attempts": 1,
+    "raw_summary_sha256": "2fb53175062097d8a582d12fd7b479d62d9b3d4296567a45c83ec6a358dde4c4"
+  },
+  "rejected_variants": [
+    "Ordered aggregation alone: dense hash-join state remains near the 2GiB cap.",
+    "128MiB aggregation spill plus grace hash: 10s deadline, then 2GiB spill-merge failure at a 30s diagnostic deadline.",
+    "Full sorting merge with the final aggregation bounds: 2GiB failure."
+  ],
+  "small_corpus": {
+    "scope": "20k uniform findings/20k enriched/1000resources; three alternating pairs, same declared query resources; benchmark admin with same default settings profile",
+    "variants": {
+      "baseline": {
+        "successes": 3,
+        "median_query_ms": 19,
+        "peak_query_memory_bytes": 17869770,
+        "query_costs": [
+          {
+            "query_id": "rollup-small-one-baseline-0",
+            "query_duration_ms": 19,
+            "read_rows": 40000,
+            "read_bytes": 1960062,
+            "memory_usage": 16995602
+          },
+          {
+            "query_id": "rollup-small-one-baseline-1",
+            "query_duration_ms": 25,
+            "read_rows": 40000,
+            "read_bytes": 1960062,
+            "memory_usage": 17869770
+          },
+          {
+            "query_id": "rollup-small-one-baseline-2",
+            "query_duration_ms": 12,
+            "read_rows": 40000,
+            "read_bytes": 1960062,
+            "memory_usage": 16961050
+          }
+        ]
+      },
+      "candidate": {
+        "successes": 3,
+        "median_query_ms": 18,
+        "peak_query_memory_bytes": 25166361,
+        "query_costs": [
+          {
+            "query_id": "rollup-small-one-candidate-0",
+            "query_duration_ms": 33,
+            "read_rows": 40000,
+            "read_bytes": 1960062,
+            "memory_usage": 25166361
+          },
+          {
+            "query_id": "rollup-small-one-candidate-1",
+            "query_duration_ms": 17,
+            "read_rows": 40000,
+            "read_bytes": 1960062,
+            "memory_usage": 24281841
+          },
+          {
+            "query_id": "rollup-small-one-candidate-2",
+            "query_duration_ms": 18,
+            "read_rows": 40000,
+            "read_bytes": 1960062,
+            "memory_usage": 24282497
+          }
+        ]
+      }
+    },
+    "artifacts": {
+      "ready.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "candidate-1.sql": "84bad65cfd12dc81ed7140c06d69e1e9d14d642110f4dccdf58b32d9499c46f6",
+      "candidate-0.sql": "84bad65cfd12dc81ed7140c06d69e1e9d14d642110f4dccdf58b32d9499c46f6",
+      "flush.sql": "066df34fd4fd54f1aa861219200adbab6e002a16d2908bccda607d2080b3f818",
+      "candidate-2.sql": "84bad65cfd12dc81ed7140c06d69e1e9d14d642110f4dccdf58b32d9499c46f6",
+      "samples.json": "21518709f78d70406bfc58e2beb0e5d8383c2f13e44bde563600f5ce4a598ac2",
+      "query-costs.sql": "fff981ccaf8a2bfe9867bbd80c3c0ff12b3b1af80de86ec9fd6913949a165f82",
+      "baseline-0.sql": "d66aaddce33dbca161b71eeae49092099b26b13dbe4470ea8dc2b671f50e8fa2",
+      "baseline-1.sql": "d66aaddce33dbca161b71eeae49092099b26b13dbe4470ea8dc2b671f50e8fa2",
+      "ready.out": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "baseline-2.sql": "d66aaddce33dbca161b71eeae49092099b26b13dbe4470ea8dc2b671f50e8fa2",
+      "candidate-2.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "candidate-1.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "flush.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "candidate-0.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "baseline-0.out": "d2becdf634568e558000862b9523a6afe2b7d6d706640632d357569891fd6af6",
+      "query-costs.out": "3d2efc128123623d097a3b56e3a854340ad18519572f75026f2bfd7f076cb766",
+      "baseline-1.out": "d2becdf634568e558000862b9523a6afe2b7d6d706640632d357569891fd6af6",
+      "ready.sql": "e004ebd5b5532a4b85984a62f8ad48a81aa3460c1ca07701f386135d72cdecf5",
+      "baseline-2.out": "d2becdf634568e558000862b9523a6afe2b7d6d706640632d357569891fd6af6",
+      "baseline-2.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "query-costs.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "baseline-0.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "baseline-1.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "candidate-1.out": "e27892e35e7cf4689a99221e08449f59382293c572c569f61f5a817264353cd7",
+      "candidate-0.out": "e27892e35e7cf4689a99221e08449f59382293c572c569f61f5a817264353cd7",
+      "flush.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "candidate-2.out": "e27892e35e7cf4689a99221e08449f59382293c572c569f61f5a817264353cd7"
+    }
+  },
+  "superseded_16_bucket_candidate": {
+    "samples": [
+      {
+        "query_id": "dense-production-7fb98967-e5ea-43b5-90f0-448c2bd57ddd",
+        "elapsed_ns": 23580817242,
+        "resources": 1000000,
+        "allocated_bytes": 521280352,
+        "exact": true
+      },
+      {
+        "query_id": "dense-production-de30f9bc-0550-4f86-96c3-21b753ff2025",
+        "elapsed_ns": 23639250246,
+        "resources": 1000000,
+        "allocated_bytes": 521507424,
+        "exact": true
+      },
+      {
+        "query_id": "dense-production-342b5066-b33d-4e1f-8695-b668f0c4aa36",
+        "elapsed_ns": 22661300995,
+        "resources": 1000000,
+        "allocated_bytes": 521333616,
+        "exact": true
+      }
+    ],
+    "query_costs": [
+      {
+        "query_id": "dense-production-7fb98967-e5ea-43b5-90f0-448c2bd57ddd",
+        "query_duration_ms": 23580,
+        "read_rows": 40000000,
+        "read_bytes": 1960000000,
+        "memory_usage": 1788922755,
+        "external_compressed_bytes": 752332545,
+        "external_file_count": 1771,
+        "cpu_seconds": 37.139651
+      },
+      {
+        "query_id": "dense-production-de30f9bc-0550-4f86-96c3-21b753ff2025",
+        "query_duration_ms": 23638,
+        "read_rows": 40000000,
+        "read_bytes": 1960000000,
+        "memory_usage": 1751377935,
+        "external_compressed_bytes": 753796145,
+        "external_file_count": 1738,
+        "cpu_seconds": 37.175162
+      },
+      {
+        "query_id": "dense-production-342b5066-b33d-4e1f-8695-b668f0c4aa36",
+        "query_duration_ms": 22660,
+        "read_rows": 40000000,
+        "read_bytes": 1960000000,
+        "memory_usage": 1729027450,
+        "external_compressed_bytes": 752349464,
+        "external_file_count": 1709,
+        "cpu_seconds": 35.478984
+      }
+    ],
+    "artifacts": {
+      "exit.json": "df4d721d233a2334088d2d2e0110346ae9e509ff46bf0b379fbcfa85c715af4d",
+      "source.patch": "211b1f85d7bcfc603d61a14e678c57fabf97f2eed354bf62ac50b3db6bdc48c6",
+      "run.log": "f8453ba65215cfc9a7a5fe5df53c37d709c9d643a741b0d2c89b40d909e8a481",
+      "production-samples.json": "6c4fb89077616e41f90ab096fd89be162fa738588662cc3b4c84ca6dd65d32a0",
+      "clickhouse-resources.jsonl": "e2770cbb7e42b69fb73f2e4dc5ea6924e12fb62003ad9b3b7a35029626f9f2c2",
+      "source-sha256.json": "7050b8bd7eaf8cf74cbce9660c3e2f6752ea94f042ca1dc6de3ae03b230e5d7e",
+      "query-costs.jsonl": "52ecb0c949a5da45dc9eac2c2280abe6919156c98fa50be9d73eac77678f0b59",
+      "contract.json": "0a608cdfb73368c16b60df453ae2263cd1640239d07844af3585e41098719ae3"
+    },
+    "small_corpus": {
+      "scope": "20k uniform findings,20k seeded enrichment,1000resources; three alternating pairs, query-only",
+      "resources": "same8GiB CH/6GiBserver/4CPU/2threads/2GiBquery/noswap",
+      "account": "benchmark admin using same default profile; per-query limits explicit",
+      "query_log_qualification": "Export also includes exactly one prior setup exception497 for reused baseline-0 ID from small-v1. Retained raw; six successful distinct terminals reconcile to small-v3 samples. No execution failure excluded.",
+      "variants": {
+        "baseline": {
+          "successes": 3,
+          "median_query_ms": 15,
+          "peak_query_memory_bytes": 19977172,
+          "query_costs": [
+            {
+              "query_id": "rollup-small-baseline-0",
+              "query_duration_ms": 15,
+              "read_rows": 40000,
+              "read_bytes": 1960062,
+              "memory_usage": 19061336
+            },
+            {
+              "query_id": "rollup-small-baseline-1",
+              "query_duration_ms": 25,
+              "read_rows": 40000,
+              "read_bytes": 1960062,
+              "memory_usage": 19977172
+            },
+            {
+              "query_id": "rollup-small-baseline-2",
+              "query_duration_ms": 12,
+              "read_rows": 40000,
+              "read_bytes": 1960062,
+              "memory_usage": 19027616
+            }
+          ]
+        },
+        "candidate": {
+          "successes": 3,
+          "median_query_ms": 30,
+          "peak_query_memory_bytes": 272681304,
+          "query_costs": [
+            {
+              "query_id": "rollup-small-candidate-0",
+              "query_duration_ms": 43,
+              "read_rows": 40000,
+              "read_bytes": 1960062,
+              "memory_usage": 272681304
+            },
+            {
+              "query_id": "rollup-small-candidate-1",
+              "query_duration_ms": 30,
+              "read_rows": 40000,
+              "read_bytes": 1960062,
+              "memory_usage": 271725904
+            },
+            {
+              "query_id": "rollup-small-candidate-2",
+              "query_duration_ms": 30,
+              "read_rows": 40000,
+              "read_bytes": 1960062,
+              "memory_usage": 271726416
+            }
+          ]
+        }
+      },
+      "artifacts": {
+        "ready.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "candidate-1.sql": "ea8fc0b81452c4fe021cb76a00a2d43fbeb57412fefe8adbdcec1091b63df52a",
+        "candidate-0.sql": "ea8fc0b81452c4fe021cb76a00a2d43fbeb57412fefe8adbdcec1091b63df52a",
+        "flush.sql": "066df34fd4fd54f1aa861219200adbab6e002a16d2908bccda607d2080b3f818",
+        "candidate-2.sql": "ea8fc0b81452c4fe021cb76a00a2d43fbeb57412fefe8adbdcec1091b63df52a",
+        "samples.json": "0fb0e6c218d32ec8be372dbe96698d64b8346282bddfca6736b8760d1c5669e7",
+        "query-costs.sql": "c26823c4fce499704f9398c60435811492bc5d51829bcb21458dbad6f3c14145",
+        "baseline-0.sql": "d66aaddce33dbca161b71eeae49092099b26b13dbe4470ea8dc2b671f50e8fa2",
+        "baseline-1.sql": "d66aaddce33dbca161b71eeae49092099b26b13dbe4470ea8dc2b671f50e8fa2",
+        "ready.out": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+        "baseline-2.sql": "d66aaddce33dbca161b71eeae49092099b26b13dbe4470ea8dc2b671f50e8fa2",
+        "candidate-2.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "candidate-1.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "flush.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "candidate-0.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "baseline-0.out": "d2becdf634568e558000862b9523a6afe2b7d6d706640632d357569891fd6af6",
+        "query-costs.out": "99fdf6d92712d5c454edba25947c6b1d0747b44fbaed22dcccaf4f46623b20f2",
+        "baseline-1.out": "d2becdf634568e558000862b9523a6afe2b7d6d706640632d357569891fd6af6",
+        "ready.sql": "e004ebd5b5532a4b85984a62f8ad48a81aa3460c1ca07701f386135d72cdecf5",
+        "baseline-2.out": "d2becdf634568e558000862b9523a6afe2b7d6d706640632d357569891fd6af6",
+        "baseline-2.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "query-costs.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "baseline-0.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "baseline-1.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "candidate-1.out": "e27892e35e7cf4689a99221e08449f59382293c572c569f61f5a817264353cd7",
+        "candidate-0.out": "2f450a1c1eee1f0b5f038bfc9cb75eb0472a7b08b7ca4d9fc20fa17ed3d50d5f",
+        "flush.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "candidate-2.out": "2f450a1c1eee1f0b5f038bfc9cb75eb0472a7b08b7ca4d9fc20fa17ed3d50d5f"
+      }
+    }
+  },
+  "initial_join_buckets": 1,
+  "query_log_scope": "Raw export includes the three prior16-bucket successes; current costs match exactly the three unique query IDs in production-samples.json. All six exported terminal records succeed."
+}

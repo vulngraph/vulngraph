@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -22,6 +21,10 @@ func TestPodPagesExhaustOrFailClosed(t *testing.T) {
 			var calls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				call := calls.Add(1)
+				// JSON preserves [] versus null for the page completeness check.
+				if accept := r.Header.Get("Accept"); accept != "application/json" {
+					t.Errorf("Accept = %q, want application/json", accept)
+				}
 				if r.URL.Query().Get("limit") != "500" {
 					w.WriteHeader(http.StatusBadRequest)
 					return
@@ -74,7 +77,7 @@ func TestPodPagesExhaustOrFailClosed(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(page)
 			}))
 			defer srv.Close()
-			cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL, QPS: 1000, Burst: 1000})
+			cs, err := newTypedClient(&rest.Config{Host: srv.URL, QPS: 1000, Burst: 1000})
 			require.NoError(t, err)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()

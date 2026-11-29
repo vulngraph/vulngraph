@@ -166,6 +166,10 @@ class CIPolicyTest(unittest.TestCase):
         result = self.gate("pull_request", docs_only=True)
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_docs_only_merge_group_may_skip_heavy_jobs(self):
+        result = self.gate("merge_group", docs_only=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_docs_only_still_requires_every_other_job(self):
         for job in self.jobs:
             if job in self.docs_skippable:

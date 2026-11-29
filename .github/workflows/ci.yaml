@@ -46,14 +46,19 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           docs_only=false
+          files=""
           if [ "$EVENT_NAME" = "pull_request" ]; then
             files="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"
-            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(.+\.md|docs/images/.+|llms\.txt|mkdocs\.yml|requirements-docs\.txt)$'; then
-              docs_only=true
-            fi
+          elif [ "$EVENT_NAME" = "merge_group" ]; then
+            files="$(gh api --paginate "repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" --jq '.files[] | .filename, (.previous_filename // empty)')"
+          fi
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(.+\.md|docs/images/.+|llms\.txt|mkdocs\.yml|requirements-docs\.txt)$'; then
+            docs_only=true
           fi
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "docs_only=$docs_only"

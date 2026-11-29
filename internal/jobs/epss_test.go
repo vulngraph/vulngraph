@@ -35,10 +35,16 @@ func TestEPSSWorker_RefreshesCache(t *testing.T) {
 
 func TestEPSSWorker_FetchErrorLeavesCacheIntact(t *testing.T) {
 	cache := epss.NewCache()
+	cache.Set(epss.NewCatalog(map[string]float64{"CVE-2021-44228": 0.97}))
 	w := &EPSSWorker{fetcher: fakeEPSSFetcher{err: errors.New("boom")}, cache: cache}
 	require.Error(t, w.Work(context.Background(), &river.Job[RefreshEPSSArgs]{}))
-	_, ok := cache.Score("CVE-2021-44228")
-	require.False(t, ok)
+	score, ok := cache.Score("CVE-2021-44228")
+	require.True(t, ok)
+	require.InDelta(t, 0.97, score, 1e-9)
+	factor, applied, err := (enrich.EPSS{Scores: cache}).Evaluate(t.Context(), finding.Finding{CheckID: "CVE-2021-44228"})
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, 15, factor.Points, "a failed refresh must retain the previous risk evidence")
 }
 
 // TestEPSSWorker_PopulatesCacheReadByEnrichSource proves the production wiring

@@ -180,9 +180,10 @@ func isGoBinaryCandidate(base string, mode fs.FileMode, size int64) bool {
 // call it while streaming a layer and keep only the result, rather than
 // retaining every manifest to parse later.
 //
-// A malformed installed manifest reports an error for the caller's language
-// coverage. Unsupported kinds and executable probes that are not Go return no
-// packages without an error.
+// Unreadable package identities report an error for the caller's language
+// coverage, including valid unpublished npm packages without a version.
+// Unsupported kinds and executable probes that are not Go return no packages
+// without an error.
 func ParseManifest(kind ManifestKind, p string, data []byte) ([]InstalledPackage, error) {
 	var packages []InstalledPackage
 	switch kind {
@@ -413,14 +414,14 @@ func goModulePackages(p string, deps []*debug.Module) []InstalledPackage {
 	return out
 }
 
-// PreInventoried is implemented by a filesystem view that already resolved
-// some packages while it was being assembled.
+// PreInventoried is implemented by a filesystem view whose language inventory
+// was completed while it was being assembled. LanguageGap reports anything
+// that pass could not read; an empty package list alone cannot establish coverage.
 //
-// It exists for the image scanner: that source streams layer tars and never
-// materialises a rootfs, so packages read out of a Go binary at stream time
-// can't be re-derived later without retaining the whole binary. Handing the
-// RESULT to InventoryPackages keeps one inventory entry point, so the two
-// scanners cannot drift, without that memory cost.
+// The image scanner parses language manifests while streaming layers and keeps
+// only OS manifests in its filesystem view. Walking that view again cannot
+// recover the discarded language manifests or measure the stream's coverage.
 type PreInventoried interface {
 	InventoriedPackages() []InstalledPackage
+	LanguageGap() string
 }

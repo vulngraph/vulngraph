@@ -408,7 +408,7 @@ func joinNotes(a, b string) string {
 	switch {
 	case a == "":
 		return b
-	case b == "":
+	case b == "" || a == b:
 		return a
 	}
 	return a + "; " + b

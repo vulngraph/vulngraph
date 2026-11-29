@@ -43,10 +43,23 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestFetch_IntegrityAndSemanticValidationAreSeparate", Pkg: "./internal/intel/updateinfo",
+		File: "internal/intel/updateinfo/updateinfo.go",
+		Old:  "if err := u.validate(); err != nil {", New: "if err := u.validate(); false && err != nil {",
+		Why: "a matching transport checksum must not make an unread security record authoritative",
+	},
+	{
+		Guard: "TestRegistryScan_UnreadPackageIdentityEmitsCoverageFinding", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/pkginventory/packages.go",
+		Old:  "lang, gap = pre.InventoriedPackages(), pre.LanguageGap()",
+		New:  "lang, gap = languagePackages(ctx, root, maxGoProbeBytes)\n\t\tlang = append(lang, pre.InventoriedPackages()...)",
+		Why:  "walking an already-inventoried virtual filesystem must not report healthy registry images as incomplete",
+	},
+	{
 		Guard: "TestExposureQueryFailureCannotMeanNotExposed", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/repo_cypher.go",
 		Old:  "return false, fmt.Errorf(\"internetReachable: prepare: %w\", err)", New: "return false, nil",
-		Why: "an unread exposure relation must not become measured non-exposure in fix-safety assessment",
+		Why: "the exposure-query helper must distinguish a failed query from measured non-exposure",
 	},
 	{
 		Guard: "TestIncompleteEPSSCannotReplaceScores", Pkg: "./internal/intel/epss",

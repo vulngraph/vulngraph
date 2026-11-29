@@ -135,13 +135,14 @@ func InventoryPackages(ctx context.Context, root fs.FS) Inventory {
 	for _, packages := range [][]InstalledPackage{dpkg, apk, chisel, rpm, node, python} {
 		out = append(out, packages...)
 	}
-	lang, gap := languagePackages(ctx, root, maxGoProbeBytes)
-	out = append(out, lang...) // npm/PyPI/RubyGems/Go, at any depth
+	var lang []InstalledPackage
+	var gap string
 	if pre, ok := root.(PreInventoried); ok {
-		// A streaming source resolved these while assembling the view; see
-		// PreInventoried.
-		out = append(out, pre.InventoriedPackages()...)
+		lang, gap = pre.InventoriedPackages(), pre.LanguageGap()
+	} else {
+		lang, gap = languagePackages(ctx, root, maxGoProbeBytes)
 	}
+	out = append(out, lang...) // npm/PyPI/RubyGems/Go, at any depth
 	inventory := Inventory{Packages: out, LanguageGap: gap}
 	if err := errors.Join(dpkgErr, apkErr, chiselErr, rpmErr); err != nil {
 		inventory.OSGap = err.Error()

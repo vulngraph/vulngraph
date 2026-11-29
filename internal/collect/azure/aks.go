@@ -33,9 +33,12 @@ func collectAKS(ctx context.Context, cred azcore.TokenCredential, subscriptionID
 		if err != nil {
 			return nil, fmt.Errorf("collectAKS: list: %w", err)
 		}
+		if page.Value == nil {
+			return nil, fmt.Errorf("collectAKS: list omitted value array")
+		}
 		for _, mc := range page.Value {
-			if mc == nil || mc.ID == nil {
-				continue
+			if mc == nil || strVal(mc.ID) == "" {
+				return nil, fmt.Errorf("collectAKS: resource missing identity")
 			}
 			fqdn := ""
 			if mc.Properties != nil {

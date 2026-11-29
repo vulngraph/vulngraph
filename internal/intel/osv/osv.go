@@ -59,7 +59,8 @@ type Vuln struct {
 	Details  string
 	Severity finding.Severity
 
-	affected []affectedPkg
+	affected  []affectedPkg
+	withdrawn bool
 }
 
 // CVE returns the advisory's first CVE identifier (see CVEs), or "" if it has
@@ -190,6 +191,13 @@ func (c *Client) Query(ctx context.Context, pkgs []Package) (result map[Package]
 	for pkg, ids := range idsByPkg {
 		for _, id := range ids {
 			if v, ok := vulns[id]; ok {
+				if v.withdrawn {
+					continue
+				}
+				if targetFor(pkg.Ecosystem).recheck && len(v.affected) == 0 {
+					incomplete[pkg] = true
+					continue
+				}
 				if v.affectsPackage(pkg) {
 					out[pkg] = append(out[pkg], v)
 				}
@@ -338,12 +346,24 @@ func (c *Client) queryBatch(ctx context.Context, queries []batchQuery) ([]batchR
 	}
 
 	var body struct {
-		Results []batchResult `json:"results"`
+		Results []*batchResult `json:"results"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		return nil, fmt.Errorf("queryBatch: decode: %w", err)
 	}
-	return body.Results, nil
+	results := make([]batchResult, 0, len(body.Results))
+	for i, result := range body.Results {
+		if result == nil {
+			return nil, fmt.Errorf("queryBatch: null result at index %d", i)
+		}
+		for _, vuln := range result.Vulns {
+			if vuln.ID == "" {
+				return nil, fmt.Errorf("queryBatch: missing advisory ID at index %d", i)
+			}
+		}
+		results = append(results, *result)
+	}
+	return results, nil
 }
 
 // hydrate fetches each advisory once via /v1/vulns/{id} with bounded fan-out.
@@ -410,13 +430,14 @@ func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 	}
 
 	var body struct {
-		ID       string        `json:"id"`
-		Aliases  []string      `json:"aliases"`
-		Upstream []string      `json:"upstream"`
-		Summary  string        `json:"summary"`
-		Details  string        `json:"details"`
-		Affected []affectedPkg `json:"affected"`
-		Severity []severity    `json:"severity"`
+		ID        string        `json:"id"`
+		Withdrawn *time.Time    `json:"withdrawn"`
+		Aliases   []string      `json:"aliases"`
+		Upstream  []string      `json:"upstream"`
+		Summary   string        `json:"summary"`
+		Details   string        `json:"details"`
+		Affected  []affectedPkg `json:"affected"`
+		Severity  []severity    `json:"severity"`
 		// DatabaseSpecific.Severity is GHSA's qualitative label. It is null on
 		// every non-GHSA record, which is why it cannot be the only severity input.
 		DatabaseSpecific struct {
@@ -426,14 +447,18 @@ func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		return Vuln{}, fmt.Errorf("getVuln: decode: %w", err)
 	}
+	if body.ID != id {
+		return Vuln{}, fmt.Errorf("getVuln: requested %q, received advisory %q", id, body.ID)
+	}
 	return Vuln{
-		ID:       body.ID,
-		Aliases:  body.Aliases,
-		Upstream: body.Upstream,
-		Summary:  body.Summary,
-		Details:  body.Details,
-		Severity: resolveSeverity(body.ID, body.DatabaseSpecific.Severity, body.Severity),
-		affected: body.Affected,
+		ID:        body.ID,
+		Aliases:   body.Aliases,
+		Upstream:  body.Upstream,
+		Summary:   body.Summary,
+		Details:   body.Details,
+		Severity:  resolveSeverity(body.ID, body.DatabaseSpecific.Severity, body.Severity),
+		affected:  body.Affected,
+		withdrawn: body.Withdrawn != nil,
 	}, nil
 }
 

@@ -58,21 +58,26 @@ func collectWAFv2CloudFront(ctx context.Context, cfg map[string]string, accountI
 type wafv2Summary struct{ arn, id, name string }
 
 // listWAFv2 pages a wafv2 listing to the end. WAF returns a NextMarker only
-// while more items remain; an empty page also ends the listing.
+// while more items remain, including after an empty page.
 func listWAFv2(ctx context.Context, page func(*string) ([]wafv2Summary, *string, error)) ([]wafv2Summary, error) {
 	var (
 		out    []wafv2Summary
 		marker *string
 	)
+	seen := map[string]bool{}
 	for {
 		items, next, err := page(marker)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, items...)
-		if awssdk.ToString(next) == "" || len(items) == 0 {
+		if awssdk.ToString(next) == "" {
 			return out, nil
 		}
+		if seen[*next] {
+			return nil, fmt.Errorf("listWAFv2: repeated continuation token")
+		}
+		seen[*next] = true
 		marker = next
 	}
 }

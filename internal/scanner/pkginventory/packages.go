@@ -15,6 +15,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"path"
@@ -86,9 +88,10 @@ func PackageManifestPaths() []string {
 // Inventory is a root's installed packages and what the walk could not see.
 type Inventory struct {
 	Packages []InstalledPackage
-	// LanguageGap says which language packages a walk limit kept out (the Go
-	// build-info probe budget), "" when none were. It is never an OS gap: the
-	// OS databases are fixed paths no limit skips.
+	// OSGap records an incomplete package database read, including a useful prefix.
+	OSGap string
+	// LanguageGap records unread language manifests and walk limits, including
+	// the Go build-info probe budget. It is empty when coverage is complete.
 	LanguageGap string
 }
 
@@ -103,7 +106,7 @@ func InventoryPackages(ctx context.Context, root fs.FS) Inventory {
 	rel := detectRelease(root)
 
 	alpineEco := apkEcosystem(rel)
-	apk := apkPackages(root, alpineEco)
+	apk, apkErr := apkPackages(root, alpineEco)
 	if len(apk) > 0 && alpineEco == alpineUnqualified {
 		// Unlike Debian's, this fallback does NOT keep coverage: OSV has no
 		// unqualified "Alpine" ecosystem, so every one of these packages matches
@@ -116,22 +119,22 @@ func InventoryPackages(ctx context.Context, root fs.FS) Inventory {
 			Msg("apk packages could not be assigned an Alpine release ecosystem — OSV has no unqualified \"Alpine\" ecosystem, so these packages will match zero advisories")
 	}
 
-	rpm, err := rpmPackages(root, rpmEcosystem(rel))
-	if err != nil {
-		// OSCVEGap reports the root's OS packages unread, with this reason.
-		log.FromContext(ctx).Warn().Err(err).
+	rpm, rpmErr := rpmPackages(root, rpmEcosystem(rel))
+	if rpmErr != nil {
+		log.FromContext(ctx).Warn().Err(rpmErr).
 			Str("os_release_id", rel.id).
 			Str("version_id", rel.versionID).
 			Msg("rpm database could not be read in full — no OS packages inventoried from it")
 	}
 
+	dpkg, dpkgErr := dpkgPackages(root, debianEcosystem(rel))
+	chisel, chiselErr := chiselPackages(root, debianEcosystem(rel))
+	node, nodeErr := nodePackages(root)
+	python, pythonErr := pythonPackages(root)
 	var out []InstalledPackage
-	out = append(out, dpkgPackages(root, debianEcosystem(rel))...)   // Debian/Ubuntu
-	out = append(out, apk...)                                        // Alpine
-	out = append(out, chiselPackages(root, debianEcosystem(rel))...) // Ubuntu Chiseled
-	out = append(out, rpm...)                                        // RHEL family, Amazon Linux, SUSE
-	out = append(out, nodePackages(root)...)                         // npm (package-lock.json)
-	out = append(out, pythonPackages(root)...)                       // PyPI (requirements.txt)
+	for _, packages := range [][]InstalledPackage{dpkg, apk, chisel, rpm, node, python} {
+		out = append(out, packages...)
+	}
 	lang, gap := languagePackages(ctx, root, maxGoProbeBytes)
 	out = append(out, lang...) // npm/PyPI/RubyGems/Go, at any depth
 	if pre, ok := root.(PreInventoried); ok {
@@ -139,7 +142,14 @@ func InventoryPackages(ctx context.Context, root fs.FS) Inventory {
 		// PreInventoried.
 		out = append(out, pre.InventoriedPackages()...)
 	}
-	return Inventory{Packages: out, LanguageGap: gap}
+	inventory := Inventory{Packages: out, LanguageGap: gap}
+	if err := errors.Join(dpkgErr, apkErr, chiselErr, rpmErr); err != nil {
+		inventory.OSGap = err.Error()
+	}
+	if err := errors.Join(nodeErr, pythonErr); err != nil {
+		inventory.LanguageGap = strings.TrimSpace(gap + " " + err.Error())
+	}
+	return inventory
 }
 
 // osRelease is the distro identity read off the scanned filesystem.
@@ -322,29 +332,40 @@ func family(rel osRelease) string {
 // dpkgPackages reads the dpkg database: /var/lib/dpkg/status on a full Debian or
 // Ubuntu install, plus one control paragraph per package under
 // /var/lib/dpkg/status.d/ on distroless images, which ship no status file.
-func dpkgPackages(root fs.FS, ecosystem string) []InstalledPackage {
+func dpkgPackages(root fs.FS, ecosystem string) ([]InstalledPackage, error) {
 	var out []InstalledPackage
+	var readErrors []error
 	if f, err := root.Open(dpkgStatusPath); err == nil {
-		out = parseDpkgStatus(f, ecosystem, dpkgStatusPath)
+		packages, err := parseDpkgStatus(f, ecosystem, dpkgStatusPath)
+		out = append(out, packages...)
+		readErrors = append(readErrors, err)
 		_ = f.Close()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		readErrors = append(readErrors, fmt.Errorf("read %s: %w", dpkgStatusPath, err))
 	}
 	entries, err := fs.ReadDir(root, dpkgStatusDir)
 	if err != nil {
-		return out
+		if !errors.Is(err, fs.ErrNotExist) {
+			readErrors = append(readErrors, fmt.Errorf("read %s: %w", dpkgStatusDir, err))
+		}
+		return out, errors.Join(readErrors...)
 	}
-	for _, e := range entries {
-		p := path.Join(dpkgStatusDir, e.Name())
-		if e.IsDir() || ClassifyManifest(p, e.Type(), 0) != KindDpkgStatusD {
+	for _, entry := range entries {
+		name := path.Join(dpkgStatusDir, entry.Name())
+		if entry.IsDir() || ClassifyManifest(name, entry.Type(), 0) != KindDpkgStatusD {
 			continue
 		}
-		f, err := root.Open(p)
+		f, err := root.Open(name)
 		if err != nil {
+			readErrors = append(readErrors, fmt.Errorf("read %s: %w", name, err))
 			continue
 		}
-		out = append(out, parseDpkgStatus(f, ecosystem, p)...)
+		packages, err := parseDpkgStatus(f, ecosystem, name)
+		out = append(out, packages...)
+		readErrors = append(readErrors, err)
 		_ = f.Close()
 	}
-	return out
+	return out, errors.Join(readErrors...)
 }
 
 // parseDpkgStatus reads dpkg control paragraphs. Package and Version identify the
@@ -357,7 +378,7 @@ func dpkgPackages(root fs.FS, ecosystem string) []InstalledPackage {
 // A paragraph whose Status is not "installed" (removed with its config files
 // left behind, half-configured) is not installed software and is skipped.
 // Distroless status.d paragraphs carry no Status and are all installed.
-func parseDpkgStatus(r io.Reader, ecosystem, source string) []InstalledPackage {
+func parseDpkgStatus(r io.Reader, ecosystem, source string) ([]InstalledPackage, error) {
 	var out []InstalledPackage
 	var name, version, src, status string
 	flush := func() {
@@ -390,8 +411,10 @@ func parseDpkgStatus(r io.Reader, ecosystem, source string) []InstalledPackage {
 		}
 	}
 	flush()
-	_ = sc.Err()
-	return out
+	if err := sc.Err(); err != nil {
+		return out, fmt.Errorf("read %s: %w", source, err)
+	}
+	return out, nil
 }
 
 // dpkgInstalled reads a Status field ("install ok installed"): its last word is
@@ -428,14 +451,18 @@ func dpkgSource(name, version, field string) (srcName, srcVersion string) {
 // Wolfi and Chainguard images are usrmerged: lib is a symlink to usr/lib, so
 // the database is only a regular file at usr/lib/apk/db/installed — and the
 // image scanner never follows symlinks.
-func apkPackages(root fs.FS, ecosystem string) []InstalledPackage {
+func apkPackages(root fs.FS, ecosystem string) ([]InstalledPackage, error) {
 	dbPath := apkInstalledPath
 	f, err := root.Open(dbPath)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		dbPath = usrApkInstalledPath
-		if f, err = root.Open(dbPath); err != nil {
-			return nil
-		}
+		f, err = root.Open(dbPath)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", dbPath, err)
 	}
 	defer func() { _ = f.Close() }()
 
@@ -468,24 +495,32 @@ func apkPackages(root fs.FS, ecosystem string) []InstalledPackage {
 		}
 	}
 	flush()
-	_ = sc.Err()
-	return out
+	if err := sc.Err(); err != nil {
+		return out, fmt.Errorf("read %s: %w", dbPath, err)
+	}
+	return out, nil
 }
 
 // nodePackages parses a package-lock.json for npm dependencies (v2/v3 lockfile
-// "packages" map). Best-effort — malformed JSON yields no packages.
-func nodePackages(root fs.FS) []InstalledPackage {
+// "packages" map). Malformed JSON is an unread language inventory.
+func nodePackages(root fs.FS) ([]InstalledPackage, error) {
 	data, err := fs.ReadFile(root, nodeLockPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read %s: %w", nodeLockPath, err)
 	}
 	var lock struct {
 		Packages map[string]struct {
 			Version string `json:"version"`
 		} `json:"packages"`
 	}
-	if json.Unmarshal(data, &lock) != nil {
-		return nil
+	if err := json.Unmarshal(data, &lock); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", nodeLockPath, err)
+	}
+	if lock.Packages == nil {
+		return nil, fmt.Errorf("parse %s: missing packages", nodeLockPath)
 	}
 	var out []InstalledPackage
 	for path, p := range lock.Packages {
@@ -500,14 +535,17 @@ func nodePackages(root fs.FS) []InstalledPackage {
 			Ecosystem: "npm", Name: name, Version: p.Version, Source: nodeLockPath,
 		})
 	}
-	return out
+	return out, nil
 }
 
 // pythonPackages parses requirements.txt pinned dependencies (name==version).
-func pythonPackages(root fs.FS) []InstalledPackage {
+func pythonPackages(root fs.FS) ([]InstalledPackage, error) {
 	f, err := root.Open(pyRequirementsPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read %s: %w", pyRequirementsPath, err)
 	}
 	defer func() { _ = f.Close() }()
 
@@ -527,6 +565,8 @@ func pythonPackages(root fs.FS) []InstalledPackage {
 			Version: strings.TrimSpace(version), Source: pyRequirementsPath,
 		})
 	}
-	_ = sc.Err()
-	return out
+	if err := sc.Err(); err != nil {
+		return out, fmt.Errorf("read %s: %w", pyRequirementsPath, err)
+	}
+	return out, nil
 }

@@ -174,10 +174,14 @@ func lambdaPublicAccess(ctx context.Context, client lambdaAPI, functionName stri
 	// disclosure, not unauthenticated execution. A Function URL with auth type
 	// NONE carries exactly the condition lambda:FunctionUrlAuthType = NONE,
 	// which pins no caller, so it grades public.
-	if publicResourceAccess(awssdk.ToString(out.Policy), lambdaInvokeActions) == asset.PublicAccessConfirmed {
+	switch publicResourceAccess(awssdk.ToString(out.Policy), lambdaInvokeActions) {
+	case asset.PublicAccessConfirmed:
 		return lambdaPolicyPublic
+	case asset.PublicAccessNone:
+		return lambdaPolicyNotPublic
+	default:
+		return lambdaPolicyUnreadable
 	}
-	return lambdaPolicyNotPublic
 }
 
 // lambdaInvokeActions are the actions that make a function callable. Enumerated

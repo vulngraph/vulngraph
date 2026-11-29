@@ -2,6 +2,7 @@ package azure
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -129,6 +130,11 @@ func collectEntra(ctx context.Context, g *restClient, tenant *settingsAsset) ent
 	} else {
 		facts.disabledUsers = make(map[string]string, len(users))
 		for _, u := range users {
+			if u.ID == "" {
+				facts.disabledUsers = nil
+				logGraphSkip(ctx, "disabled users", fmt.Errorf("user missing identity"))
+				break
+			}
 			facts.disabledUsers[u.ID] = u.UserPrincipalName
 		}
 	}
@@ -137,6 +143,11 @@ func collectEntra(ctx context.Context, g *restClient, tenant *settingsAsset) ent
 	} else {
 		facts.mfa = make(map[string]mfaRecord, len(rows))
 		for _, r := range rows {
+			if r.ID == "" || r.UserType == "" {
+				facts.mfa = nil
+				logGraphSkip(ctx, "user MFA registration", fmt.Errorf("registration missing identity or user type"))
+				break
+			}
 			facts.mfa[r.ID] = r
 		}
 	}

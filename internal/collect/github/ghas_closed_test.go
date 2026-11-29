@@ -66,7 +66,7 @@ func TestCollectGHAS_ClosedAlertsBecomeClosures(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := newTestCollector(srv)
-	fs, closed := c.collectGHAS(context.Background(), srv.URL, "tok-closed", ghasTestRepos())
+	fs, closed, _ := c.collectGHAS(context.Background(), srv.URL, "tok-closed", ghasTestRepos())
 
 	require.Empty(t, fs)
 	require.ElementsMatch(t, []collect.FindingClosure{
@@ -190,7 +190,7 @@ func TestCollectGHAS_PerRepoClosedOnlyWhereOpenAnswered(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := newTestCollector(srv)
-	_, closed := c.collectGHAS(context.Background(), srv.URL, "tok-closed-fallback", ghasTestRepos())
+	_, closed, _ := c.collectGHAS(context.Background(), srv.URL, "tok-closed-fallback", ghasTestRepos())
 
 	require.ElementsMatch(t, []string{"ghas_code_scanning:org/repo0:7", "ghas_secrets:org/repo0:3"}, closureIDs(closed))
 }
@@ -227,7 +227,7 @@ func TestCollectGHAS_OrgClosedOnlyWhereOpenAnswered(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := newTestCollector(srv)
-	_, closed := c.collectGHAS(context.Background(), srv.URL, "tok-closed-org-failed", ghasTestRepos())
+	_, closed, _ := c.collectGHAS(context.Background(), srv.URL, "tok-closed-org-failed", ghasTestRepos())
 
 	require.Zero(t, closedCodeReads.Load(), "closed code-scanning alerts read although the open listing failed")
 	require.Equal(t, []string{"ghas_secrets:org/repo0:3"}, closureIDs(closed))

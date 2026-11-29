@@ -2747,6 +2747,7 @@
         "collection:internal/collect/kubernetes:Collect",
         "collector:TypeKubernetes",
         "module:internal/collect/kubernetes/client.go",
+        "module:internal/collect/kubernetes/dynamic_client.go",
         "module:internal/collect/kubernetes/kubernetes.go",
         "module:internal/collect/kubernetes/pagination.go"
       ],

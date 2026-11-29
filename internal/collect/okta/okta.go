@@ -279,6 +279,14 @@ func (c *Collector) listUsers(ctx context.Context, domain, token string) ([]okta
 		if err != nil {
 			return nil, fmt.Errorf("listUsers page %d: %w", page, err)
 		}
+		if batch == nil {
+			return nil, fmt.Errorf("listUsers: null list")
+		}
+		for _, item := range batch {
+			if item.ID == "" {
+				return nil, fmt.Errorf("listUsers: entry missing identity")
+			}
+		}
 		all = append(all, batch...)
 		if next == "" {
 			return all, nil
@@ -304,6 +312,14 @@ func (c *Collector) listGroups(ctx context.Context, domain, token string) ([]okt
 		if err != nil {
 			return nil, fmt.Errorf("listGroups page %d: %w", page, err)
 		}
+		if batch == nil {
+			return nil, fmt.Errorf("listGroups: null list")
+		}
+		for _, item := range batch {
+			if item.ID == "" {
+				return nil, fmt.Errorf("listGroups: entry missing identity")
+			}
+		}
 		all = append(all, batch...)
 		if next == "" {
 			return all, nil
@@ -324,6 +340,14 @@ func (c *Collector) groupMembers(ctx context.Context, domain, token, gid string)
 		next, err := c.doJSON(ctx, pageURL, token, &batch)
 		if err != nil {
 			return nil, err
+		}
+		if batch == nil {
+			return nil, fmt.Errorf("groupMembers: null list")
+		}
+		for _, item := range batch {
+			if item.ID == "" {
+				return nil, fmt.Errorf("groupMembers: entry missing identity")
+			}
 		}
 		for _, u := range batch {
 			ids = append(ids, u.ID)

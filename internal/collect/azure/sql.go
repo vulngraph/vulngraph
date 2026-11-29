@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/sql/armsql"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -13,12 +14,12 @@ import (
 
 // collectSQL pulls Azure SQL Servers and their databases. SQL servers with a
 // public network access policy of "Enabled" are flagged public=true.
-func collectSQL(ctx context.Context, cred azcore.TokenCredential, subscriptionID string, now time.Time) ([]asset.Asset, []asset.Edge, error) {
-	serverClient, err := armsql.NewServersClient(subscriptionID, cred, readOnlyARM())
+func collectSQL(ctx context.Context, cred azcore.TokenCredential, subscriptionID string, now time.Time, opts *arm.ClientOptions) ([]asset.Asset, []asset.Edge, error) {
+	serverClient, err := armsql.NewServersClient(subscriptionID, cred, opts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("collectSQL: server client: %w", err)
 	}
-	dbClient, err := armsql.NewDatabasesClient(subscriptionID, cred, readOnlyARM())
+	dbClient, err := armsql.NewDatabasesClient(subscriptionID, cred, opts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("collectSQL: db client: %w", err)
 	}
@@ -32,9 +33,12 @@ func collectSQL(ctx context.Context, cred azcore.TokenCredential, subscriptionID
 		if err != nil {
 			return nil, nil, fmt.Errorf("collectSQL: list servers: %w", err)
 		}
+		if page.Value == nil {
+			return nil, nil, fmt.Errorf("collectSQL: server list omitted value array")
+		}
 		for _, srv := range page.Value {
-			if srv.ID == nil {
-				continue
+			if srv == nil || strVal(srv.ID) == "" {
+				return nil, nil, fmt.Errorf("collectSQL: server missing identity")
 			}
 			fqdn := ""
 			if srv.Properties != nil {
@@ -56,21 +60,19 @@ func collectSQL(ctx context.Context, cred azcore.TokenCredential, subscriptionID
 			}
 			assets = append(assets, srvAsset)
 
-			// Databases (best-effort — a permission error on one server skips its DBs).
-			// This break swallows the page error instead of propagating it, so a nil
-			// error from collectSQL as a whole does NOT prove every server's database
-			// list was read completely. azure.go's collectAll therefore claims
-			// completeness for azure_sql_server only, never azure_sql_database.
 			rg := resourceGroup(*srv.ID)
 			dbPager := dbClient.NewListByServerPager(rg, strVal(srv.Name), nil)
 			for dbPager.More() {
 				dbPage, err := dbPager.NextPage(ctx)
 				if err != nil {
-					break
+					return nil, nil, fmt.Errorf("collectSQL: list databases for %s: %w", *srv.ID, err)
+				}
+				if dbPage.Value == nil {
+					return nil, nil, fmt.Errorf("collectSQL: database list omitted value array")
 				}
 				for _, db := range dbPage.Value {
-					if db.ID == nil {
-						continue
+					if db == nil || strVal(db.ID) == "" {
+						return nil, nil, fmt.Errorf("collectSQL: database missing identity")
 					}
 					assets = append(assets, asset.Asset{
 						ID:        *db.ID,

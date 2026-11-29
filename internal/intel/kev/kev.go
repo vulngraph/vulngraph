@@ -118,6 +118,7 @@ func (f *Fetcher) Fetch(ctx context.Context) (*Catalog, error) {
 	}
 
 	var body struct {
+		Count           *int   `json:"count"`
 		DateReleased    string `json:"dateReleased"`
 		Vulnerabilities []struct {
 			CVEID             string `json:"cveID"`
@@ -128,11 +129,20 @@ func (f *Fetcher) Fetch(ctx context.Context) (*Catalog, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		return nil, fmt.Errorf("Fetch: decode: %w", err)
 	}
+	if body.Vulnerabilities == nil {
+		return nil, fmt.Errorf("Fetch: missing vulnerabilities array")
+	}
+	if body.Count != nil && *body.Count != len(body.Vulnerabilities) {
+		return nil, fmt.Errorf("Fetch: catalog count %d does not match %d entries", *body.Count, len(body.Vulnerabilities))
+	}
 	entries := make([]Entry, 0, len(body.Vulnerabilities))
+	seen := map[string]bool{}
 	for _, v := range body.Vulnerabilities {
-		if v.CVEID == "" {
-			continue
+		id := strings.ToUpper(strings.TrimSpace(v.CVEID))
+		if id == "" || seen[id] {
+			return nil, fmt.Errorf("Fetch: missing or repeated CVE identity %q", id)
 		}
+		seen[id] = true
 		// dateAdded is a calendar date, e.g. "2021-12-10".
 		added, _ := time.Parse("2006-01-02", v.DateAdded)
 		entries = append(entries, Entry{CVEID: v.CVEID, DateAdded: added, Name: v.VulnerabilityName})

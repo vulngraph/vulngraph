@@ -3,6 +3,8 @@ package pkginventory
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 
@@ -26,18 +28,20 @@ const maxChiselManifestBytes = 64 << 20
 // packages it yields have none, and OSCVEGap reports the Ubuntu advisories —
 // which are keyed by source package — as not fully matchable.
 //
-// A manifest that cannot be decoded yields nothing; with os-release naming
-// Ubuntu, OSCVEGap then reports the OS packages unread rather than absent.
-func chiselPackages(root fs.FS, ecosystem string) []InstalledPackage {
+// A failed read preserves observed packages and reports an OS coverage gap.
+func chiselPackages(root fs.FS, ecosystem string) ([]InstalledPackage, error) {
 	f, err := root.Open(chiselManifestPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read chisel manifest: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 
 	dec, err := zstd.NewReader(f, zstd.WithDecoderMaxMemory(maxChiselManifestBytes), zstd.WithDecoderConcurrency(1))
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("decode chisel manifest: %w", err)
 	}
 	defer dec.Close()
 
@@ -51,15 +55,22 @@ func chiselPackages(root fs.FS, ecosystem string) []InstalledPackage {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		}
-		if json.Unmarshal(sc.Bytes(), &e) != nil || e.Kind != "package" || e.Name == "" || e.Version == "" {
+		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+			return out, fmt.Errorf("parse chisel manifest: %w", err)
+		}
+		if e.Kind != "package" {
 			continue
+		}
+		if e.Name == "" || e.Version == "" {
+			return out, fmt.Errorf("parse chisel manifest: package missing identity")
 		}
 		out = append(out, InstalledPackage{Ecosystem: ecosystem, Name: e.Name, Version: e.Version, Source: chiselManifestPath})
 	}
-	if sc.Err() != nil || limited.N == 0 {
-		// A truncated, corrupt or oversized stream is part of a list, which reads like a
-		// smaller image: report none, so the root reads as unread instead.
-		return nil
+	if err := sc.Err(); err != nil {
+		return out, fmt.Errorf("read chisel manifest: %w", err)
 	}
-	return out
+	if limited.N == 0 {
+		return out, fmt.Errorf("chisel manifest exceeds %d bytes", maxChiselManifestBytes)
+	}
+	return out, nil
 }

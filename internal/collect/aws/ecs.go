@@ -108,6 +108,10 @@ func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGrou
 		if err != nil {
 			return nil, nil, false, fmt.Errorf("collectECSResources: describe clusters: %w", err)
 		}
+		if len(desc.Failures) > 0 {
+			log.FromContext(ctx).Warn().Int("failures", len(desc.Failures)).Msg("ecs: some clusters could not be described")
+			sw.partial = true
+		}
 		clusters = append(clusters, desc.Clusters...)
 	}
 
@@ -247,6 +251,11 @@ func collectECSServices(ctx context.Context, client ecsAPI, sw *ecsSweep, cluste
 		desc, err := client.DescribeServices(ctx, &ecs.DescribeServicesInput{Cluster: &clusterARN, Services: batch})
 		if err != nil {
 			return fmt.Errorf("collectECSServices: describe: %w", err)
+		}
+		if len(desc.Failures) > 0 {
+			log.FromContext(ctx).Warn().Int("failures", len(desc.Failures)).Str("cluster", clusterARN).
+				Msg("ecs: some services could not be described")
+			sw.partial = true
 		}
 		for _, s := range desc.Services {
 			sw.addService(s, clusterARN, taskDefFor(awssdk.ToString(s.TaskDefinition)), tasks)

@@ -28,6 +28,14 @@ func newCertDynClient(listErr error) *dynamicfake.FakeDynamicClient {
 		dyn.PrependReactor("list", "certificates", func(k8stesting.Action) (bool, runtime.Object, error) {
 			return true, nil, listErr
 		})
+	} else {
+		dyn.PrependReactor("list", "certificates", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			obj, err := dyn.Tracker().List(certGVR, certGVR.GroupVersion().WithKind("Certificate"), action.GetNamespace())
+			if err == nil {
+				obj.(*unstructured.UnstructuredList).SetResourceVersion("1")
+			}
+			return true, obj, err
+		})
 	}
 	return dyn
 }

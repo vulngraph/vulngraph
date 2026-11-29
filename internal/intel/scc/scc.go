@@ -51,15 +51,20 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]finding.Finding, error) {
 		return nil, fmt.Errorf("scc Fetch: %w", err)
 	}
 
+	return f.fetch(ctx, svc)
+}
+
+func (f *Fetcher) fetch(ctx context.Context, svc *securitycenter.Service) ([]finding.Finding, error) {
 	now := f.now()
 	parent := "organizations/" + f.orgID + "/sources/-"
 	var out []finding.Finding
-	err = svc.Organizations.Sources.Findings.List(parent).Filter(threatFilter).
+	err := svc.Organizations.Sources.Findings.List(parent).Filter(threatFilter).
 		Pages(ctx, func(page *securitycenter.ListFindingsResponse) error {
 			for _, r := range page.ListFindingsResults {
-				if r.Finding != nil {
-					out = append(out, mapSCCFinding(r.Finding, now))
+				if r == nil || r.Finding == nil || r.Finding.Name == "" || r.Finding.Category == "" {
+					return fmt.Errorf("SCC listing contains a finding without identity or category")
 				}
+				out = append(out, mapSCCFinding(r.Finding, now))
 			}
 			return nil
 		})

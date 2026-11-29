@@ -38,21 +38,26 @@ type wafClassic interface {
 }
 
 // pageClassic pages a Classic listing to the end: NextMarker is set only
-// while more items remain, and an empty page ends it too.
+// while more items remain, including after an empty page.
 func pageClassic(page func(*string) ([]classicItem, *string, error)) ([]classicItem, error) {
 	var (
 		out    []classicItem
 		marker *string
 	)
+	seen := map[string]bool{}
 	for {
 		items, next, err := page(marker)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, items...)
-		if awssdk.ToString(next) == "" || len(items) == 0 {
+		if awssdk.ToString(next) == "" {
 			return out, nil
 		}
+		if seen[*next] {
+			return nil, fmt.Errorf("pageClassic: repeated continuation token")
+		}
+		seen[*next] = true
 		marker = next
 	}
 }

@@ -78,7 +78,7 @@ func TestCollectGHAS_OrgLevel(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := newTestCollector(srv)
-	fs, _ := c.collectGHAS(context.Background(), srv.URL, "tok-org-level", ghasTestRepos())
+	fs, _, _ := c.collectGHAS(context.Background(), srv.URL, "tok-org-level", ghasTestRepos())
 
 	require.ElementsMatch(t,
 		[]string{"ghas_code_scanning:org/repo1:7", "ghas_secrets:org/repo0:3", "ghas_secrets:org/old:4"},
@@ -129,7 +129,7 @@ func TestCollectGHAS_OrgLevelPagination(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := newTestCollector(srv)
-	fs, _ := c.collectGHAS(context.Background(), srv.URL, "tok-org-pages", ghasTestRepos())
+	fs, _, _ := c.collectGHAS(context.Background(), srv.URL, "tok-org-pages", ghasTestRepos())
 	require.Len(t, fs, 130)
 }
 
@@ -162,7 +162,7 @@ func TestCollectGHAS_Org404FallsBackPerRepo(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := newTestCollector(srv)
-	fs, _ := c.collectGHAS(context.Background(), srv.URL, "tok-fallback", ghasTestRepos())
+	fs, _, _ := c.collectGHAS(context.Background(), srv.URL, "tok-fallback", ghasTestRepos())
 
 	require.ElementsMatch(t,
 		[]string{"ghas_code_scanning:org/repo0:7", "ghas_secrets:org/repo0:3", "ghas_secrets:org/old:4"},
@@ -185,7 +185,7 @@ func TestCollectGHAS_ArchivedRepoKeepsSecretsDropsCodeScanning(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := newTestCollector(srv)
-	fs, _ := c.collectGHAS(context.Background(), srv.URL, "tok-archived-split",
+	fs, _, _ := c.collectGHAS(context.Background(), srv.URL, "tok-archived-split",
 		[]repo{{Name: "old", FullName: "org/old", Archived: true}})
 
 	require.Equal(t, []string{"ghas_secrets:org/old:9"}, findingIDs(fs))
@@ -209,7 +209,7 @@ func TestCollectGHAS_Org403FallsBackPerRepo(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := newTestCollector(srv)
-	fs, _ := c.collectGHAS(context.Background(), srv.URL, "tok-403-scope", ghasTestRepos())
+	fs, _, _ := c.collectGHAS(context.Background(), srv.URL, "tok-403-scope", ghasTestRepos())
 
 	require.Equal(t, []string{"ghas_secrets:org/repo0:3"}, findingIDs(fs),
 		"an org-scope 403 must fall back to per-repo, not write off the org")
@@ -254,7 +254,7 @@ func TestCollectGHAS_403RateLimited_NoFallback(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := newTestCollector(srv)
-	fs, _ := c.collectGHAS(context.Background(), srv.URL, "tok-403-ratelimited", ghasTestRepos())
+	fs, _, _ := c.collectGHAS(context.Background(), srv.URL, "tok-403-ratelimited", ghasTestRepos())
 	require.Empty(t, fs)
 }
 

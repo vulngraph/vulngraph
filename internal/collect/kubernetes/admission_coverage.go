@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -239,9 +238,9 @@ func (r *realK8s) ListCustomResources(ctx context.Context, gvr schema.GroupVersi
 	if r.dyn == nil {
 		return nil, fmt.Errorf("ListCustomResources: no dynamic client")
 	}
-	list, err := r.dyn.Resource(gvr).Namespace("").List(ctx, metav1.ListOptions{})
+	items, err := listDynamicResources(ctx, r.dyn, gvr)
 	if err != nil {
 		return nil, fmt.Errorf("ListCustomResources: %w", err)
 	}
-	return list.Items, nil
+	return items, nil
 }

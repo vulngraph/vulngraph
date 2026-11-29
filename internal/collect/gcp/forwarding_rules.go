@@ -19,8 +19,17 @@ import (
 func collectForwardingRules(ctx context.Context, svc *compute.Service, projectID string, now time.Time) ([]asset.Asset, error) {
 	var assets []asset.Asset
 	err := svc.ForwardingRules.AggregatedList(projectID).Pages(ctx, func(page *compute.ForwardingRuleAggregatedList) error {
-		for _, scoped := range page.Items {
+		if err := errUnreachable("forwarding rules", page.Unreachables); err != nil {
+			return err
+		}
+		for scope, scoped := range page.Items {
+			if scoped.Warning != nil && scoped.Warning.Code != "NO_RESULTS_ON_PAGE" {
+				return fmt.Errorf("forwarding rules: scope %s: %s", scope, scoped.Warning.Code)
+			}
 			for _, fr := range scoped.ForwardingRules {
+				if fr == nil || fr.Name == "" {
+					return fmt.Errorf("forwarding rules: resource missing identity in %s", scope)
+				}
 				if fr.LoadBalancingScheme != "EXTERNAL" && fr.LoadBalancingScheme != "EXTERNAL_MANAGED" {
 					continue
 				}

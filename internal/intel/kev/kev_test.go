@@ -23,14 +23,14 @@ func TestCatalog_IsKnownExploited_CaseInsensitive(t *testing.T) {
 
 func TestFetch_ParsesCatalog(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"dateReleased":"2026-07-19T14:00:00.000Z","vulnerabilities":[{"cveID":"CVE-2021-44228"},{"cveID":"CVE-2014-0160"},{"cveID":""}]}`))
+		_, _ = w.Write([]byte(`{"dateReleased":"2026-07-19T14:00:00.000Z","vulnerabilities":[{"cveID":"CVE-2021-44228"},{"cveID":"CVE-2014-0160"}]}`))
 	}))
 	t.Cleanup(srv.Close)
 
 	f := &Fetcher{client: srv.Client(), url: srv.URL}
 	cat, err := f.Fetch(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, 2, cat.Len(), "blank CVE IDs are skipped")
+	require.Equal(t, 2, cat.Len())
 	require.True(t, cat.IsKnownExploited("CVE-2021-44228"))
 	require.False(t, cat.Released().IsZero(), "dateReleased is parsed")
 	require.Equal(t, 2026, cat.Released().Year())

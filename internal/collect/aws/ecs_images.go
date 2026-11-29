@@ -72,6 +72,9 @@ func runningServiceImages(ctx context.Context, client ecsAPI, clusterARN string)
 		if err != nil {
 			return nil, fmt.Errorf("runningServiceImages: describe tasks: %w", err)
 		}
+		if len(out.Failures) > 0 {
+			return nil, fmt.Errorf("runningServiceImages: %d tasks could not be described", len(out.Failures))
+		}
 		for _, task := range out.Tasks {
 			group := awssdk.ToString(task.Group)
 			if !strings.HasPrefix(group, ecsServiceGroupPrefix) {

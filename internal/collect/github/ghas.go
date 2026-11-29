@@ -76,16 +76,16 @@ func isGHASSkippable(err error) bool {
 }
 
 // worseSkip merges two skip reasons: rate-limit starvation dominates (it is
-// actionable), then unlicensed, then other.
+// actionable), then a failed read, then unlicensed.
 func worseSkip(a, b ghasSkip) ghasSkip {
 	if a == skipRateLimit || b == skipRateLimit {
 		return skipRateLimit
 	}
-	if a == skipUnlicensed || b == skipUnlicensed {
-		return skipUnlicensed
-	}
 	if a == skipOther || b == skipOther {
 		return skipOther
+	}
+	if a == skipUnlicensed || b == skipUnlicensed {
+		return skipUnlicensed
 	}
 	return skipNone
 }
@@ -96,6 +96,7 @@ type ghasStats struct {
 	mu          sync.Mutex
 	rateLimited int
 	unlicensed  int
+	failed      int
 }
 
 func (s *ghasStats) add(skip ghasSkip, repos int) {
@@ -106,6 +107,8 @@ func (s *ghasStats) add(skip ghasSkip, repos int) {
 		s.rateLimited += repos
 	case skipUnlicensed:
 		s.unlicensed += repos
+	case skipOther:
+		s.failed += repos
 	}
 }
 
@@ -118,7 +121,7 @@ func (s *ghasStats) add(skip ghasSkip, repos int) {
 // an org endpoint is unreadable for this token (see errOrgAlertsUnsupported).
 // Best-effort throughout: skipped repos are counted and summarised in a single
 // warn line.
-func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, []collect.FindingClosure) {
+func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, []collect.FindingClosure, bool) {
 	logger := log.FromContext(ctx)
 	// Two repo sets, because archival means different things to the two alert
 	// kinds. Archiving freezes commits, so a code-scanning alert on an archived
@@ -163,7 +166,6 @@ func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repo
 			s := classifyGHASErr(err)
 			if s == skipOther {
 				logger.Warn().Err(err).Str("org", org).Msg("ghas: org alert fetch failed")
-				continue
 			}
 			skip = worseSkip(skip, s)
 		}
@@ -180,13 +182,14 @@ func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repo
 		}
 	}
 
-	if st.rateLimited > 0 || st.unlicensed > 0 {
+	if st.rateLimited > 0 || st.unlicensed > 0 || st.failed > 0 {
 		logger.Warn().
 			Int("repos_skipped_rate_limit", st.rateLimited).
 			Int("repos_ghas_unlicensed", st.unlicensed).
+			Int("repos_failed", st.failed).
 			Msg("ghas: repos skipped this sweep")
 	}
-	return all, closed
+	return all, closed, st.rateLimited > 0 || st.failed > 0
 }
 
 // collectGHASPerRepo is the fallback path for orgs whose GHES doesn't serve
@@ -210,6 +213,7 @@ func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token strin
 			// worker pod mid-sync — degrade that repo, keep the rest.
 			defer func() {
 				if rec := recover(); rec != nil {
+					st.add(skipOther, 1)
 					log.FromContext(ctx).Error().Interface("panic", rec).Str("repo", r.FullName).Msg("ghas alert fetch panicked; skipped")
 				}
 			}()
@@ -238,7 +242,7 @@ func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token strin
 					cl = append(cl, c.repoClosedSecretScanning(ctx, baseURL, token, r, cutoff)...)
 				}
 			}
-			if skip == skipRateLimit || skip == skipUnlicensed {
+			if skip != skipNone {
 				st.add(skip, 1)
 			}
 			if len(fs) > 0 || len(cl) > 0 {
@@ -347,16 +351,19 @@ func (c *Collector) orgCodeScanningFindings(ctx context.Context, baseURL, token,
 			}
 			return out, fmt.Errorf("orgCodeScanningFindings: %s page %d: %w", org, page, err)
 		}
+		if batch == nil {
+			return out, fmt.Errorf("orgCodeScanningFindings: null alert list")
+		}
 		for _, a := range batch {
 			if r, ok := active[a.Repository.FullName]; ok {
 				out = append(out, codeScanFinding(r, a.codeScanAlert, now))
 			}
 		}
 		if len(batch) < perPage {
-			break
+			return out, nil
 		}
 	}
-	return out, nil
+	return out, fmt.Errorf("orgCodeScanningFindings: page limit %d reached", maxPages)
 }
 
 func (c *Collector) repoCodeScanningAlerts(ctx context.Context, baseURL, token string, r repo) ([]finding.Finding, ghasSkip) {
@@ -367,6 +374,7 @@ func (c *Collector) repoCodeScanningAlerts(ctx context.Context, baseURL, token s
 			baseURL, r.FullName, perPage, page)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
+			skip = skipOther
 			break
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -380,9 +388,16 @@ func (c *Collector) repoCodeScanningAlerts(ctx context.Context, baseURL, token s
 			}
 			break
 		}
+		if batch == nil {
+			skip = skipOther
+			break
+		}
 		alerts = append(alerts, batch...)
 		if len(batch) < perPage {
 			break
+		}
+		if page == maxPages {
+			skip = skipOther
 		}
 	}
 
@@ -463,16 +478,19 @@ func (c *Collector) orgSecretScanningFindings(ctx context.Context, baseURL, toke
 			}
 			return out, fmt.Errorf("orgSecretScanningFindings: %s page %d: %w", org, page, err)
 		}
+		if batch == nil {
+			return out, fmt.Errorf("orgSecretScanningFindings: null alert list")
+		}
 		for _, a := range batch {
 			if r, ok := active[a.Repository.FullName]; ok {
 				out = append(out, secretFinding(r, a.secretAlert, now))
 			}
 		}
 		if len(batch) < perPage {
-			break
+			return out, nil
 		}
 	}
-	return out, nil
+	return out, fmt.Errorf("orgSecretScanningFindings: page limit %d reached", maxPages)
 }
 
 func (c *Collector) repoSecretScanningAlerts(ctx context.Context, baseURL, token string, r repo) ([]finding.Finding, ghasSkip) {
@@ -483,6 +501,7 @@ func (c *Collector) repoSecretScanningAlerts(ctx context.Context, baseURL, token
 			baseURL, r.FullName, perPage, page)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
+			skip = skipOther
 			break
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -496,9 +515,16 @@ func (c *Collector) repoSecretScanningAlerts(ctx context.Context, baseURL, token
 			}
 			break
 		}
+		if batch == nil {
+			skip = skipOther
+			break
+		}
 		alerts = append(alerts, batch...)
 		if len(batch) < perPage {
 			break
+		}
+		if page == maxPages {
+			skip = skipOther
 		}
 	}
 

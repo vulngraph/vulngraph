@@ -191,7 +191,10 @@ func (b bucketACL) nonOwnerGrants() string {
 // the policy is something the split cannot name, and the bucket stays with
 // aws-s3-public-bucket.
 func policyPublicGrants(doc string) (read, write, known bool) {
-	stmts := resourcePolicyStatements(doc)
+	stmts, err := resourcePolicyStatements(doc)
+	if err != nil {
+		return false, false, false
+	}
 	grants := func(include func(resourcePolicyStatement) bool) (r, w bool) {
 		for _, s := range stmts {
 			if !strings.EqualFold(s.Effect, "Allow") || !s.reachesAnyone() || !include(s) {

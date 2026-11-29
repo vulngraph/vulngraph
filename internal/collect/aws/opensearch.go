@@ -143,11 +143,16 @@ func openSearchDomainMetadata(d ostypes.DomainStatus) map[string]string {
 	}
 
 	policyPublic, policies := resourcePolicyMetadata(awssdk.ToString(d.AccessPolicies), awssdk.ToString(d.DomainName)+"-resource", openSearchDataActions)
-	meta["access_policy_public"] = strconv.FormatBool(policyPublic == asset.PublicAccessConfirmed)
+	if policyPublic != publicAccessUnknown {
+		meta["access_policy_public"] = strconv.FormatBool(policyPublic == asset.PublicAccessConfirmed)
+	}
 	if policies != "" {
 		meta["policies"] = policies
 	}
 	meta["public_access"] = openSearchExposure(meta["in_vpc"] == "true", policyPublic == asset.PublicAccessConfirmed, fgacGates)
+	if policyPublic == publicAccessUnknown && meta["in_vpc"] != "true" && !fgacGates {
+		meta["public_access"] = publicAccessUnknown
+	}
 	return meta
 }
 

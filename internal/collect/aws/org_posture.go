@@ -232,7 +232,11 @@ func policyManagementDelegated(ctx context.Context, c orgPostureAPI) (string, er
 		return "", errors.New("organizations:DescribeResourcePolicy: empty response")
 	}
 	doc := awssdk.ToString(out.ResourcePolicy.Content)
-	for _, s := range resourcePolicyStatements(doc) {
+	statements, err := resourcePolicyStatements(doc)
+	if err != nil {
+		return "", fmt.Errorf("policyManagementDelegated: %w", err)
+	}
+	for _, s := range statements {
 		if !strings.EqualFold(s.Effect, "Allow") || len(s.Principal) == 0 {
 			continue
 		}

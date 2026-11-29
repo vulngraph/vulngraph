@@ -7,7 +7,6 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
@@ -39,7 +38,7 @@ type certInfo struct {
 // all namespaces and maps them to assets. Errors from CRD-not-found (cert-manager
 // not installed) are silently skipped; other errors are returned.
 func collectCertManagerCerts(ctx context.Context, dyn dynamic.Interface, cluster string, now time.Time) ([]asset.Asset, []asset.Edge, error) {
-	list, err := dyn.Resource(certGVR).Namespace("").List(ctx, metav1.ListOptions{})
+	items, err := listDynamicResources(ctx, dyn, certGVR)
 	if err != nil {
 		// CRD absent — cert-manager not installed on this cluster. Not an error.
 		// apierrors.IsNotFound covers this dynamic-client case: dyn.Resource
@@ -57,7 +56,10 @@ func collectCertManagerCerts(ctx context.Context, dyn dynamic.Interface, cluster
 
 	var assets []asset.Asset
 	var edges []asset.Edge
-	for _, item := range list.Items {
+	for _, item := range items {
+		if item.GetNamespace() == "" {
+			return nil, nil, fmt.Errorf("collectCertManagerCerts: certificate missing namespace")
+		}
 		c := certInfo{
 			Name:      item.GetName(),
 			Namespace: item.GetNamespace(),

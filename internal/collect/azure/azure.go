@@ -114,12 +114,8 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		result.MarkComplete(subscriptionID+"/storage:accounts", []string{"azure_storage_account"}, len(assets))
 	}
 	if ok, assets := appendOrLog(ctx, &result, "sql", func() ([]asset.Asset, []asset.Edge, error) {
-		return collectSQL(ctx, cred, subscriptionID, now)
+		return collectSQL(ctx, cred, subscriptionID, now, readOnlyARM())
 	}); ok {
-		// Only azure_sql_server is claimed: the per-server database pager
-		// (sql.go) is itself best-effort and silently `break`s on a page
-		// error instead of propagating it, so a nil error from collectSQL
-		// does NOT prove every server's database list was fully read.
 		result.MarkComplete(subscriptionID+"/sql:servers", []string{"azure_sql_server"},
 			countTypes(assets, "azure_sql_server"))
 	}

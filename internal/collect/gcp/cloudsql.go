@@ -145,7 +145,15 @@ func (r *realCloudSQL) ListInstances(ctx context.Context, projectID string) ([]c
 		if err != nil {
 			return nil, fmt.Errorf("ListInstances: %w", err)
 		}
+		for _, warning := range resp.Warnings {
+			if warning != nil {
+				return nil, fmt.Errorf("ListInstances: provider warning %s in region %s: %s", warning.Code, warning.Region, warning.Message)
+			}
+		}
 		for _, in := range resp.Items {
+			if in == nil || in.Name == "" {
+				return nil, fmt.Errorf("ListInstances: SQL instance missing identity")
+			}
 			out = append(out, toNeutralCloudSQL(in))
 		}
 		// Paginate: an instance past page 1 would otherwise never become an

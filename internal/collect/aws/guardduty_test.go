@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -45,7 +46,17 @@ type pagingGuardDuty struct {
 func (p *pagingGuardDuty) ListFindings(_ context.Context, in *guardduty.ListFindingsInput, _ ...func(*guardduty.Options)) (*guardduty.ListFindingsOutput, error) {
 	p.last = in
 	p.pages++
-	return &guardduty.ListFindingsOutput{FindingIds: []string{"f"}, NextToken: awssdk.String("more")}, nil
+	return &guardduty.ListFindingsOutput{FindingIds: []string{fmt.Sprintf("f%d", p.pages)}, NextToken: awssdk.String("more")}, nil
+}
+
+func (p *pagingGuardDuty) GetFindings(_ context.Context, in *guardduty.GetFindingsInput, _ ...func(*guardduty.Options)) (*guardduty.GetFindingsOutput, error) {
+	out := &guardduty.GetFindingsOutput{}
+	for _, id := range in.FindingIds {
+		f := p.findings[0]
+		f.Id = awssdk.String(id)
+		out.Findings = append(out.Findings, f)
+	}
+	return out, nil
 }
 
 // Archived findings are not live threats: the listing must filter them out,

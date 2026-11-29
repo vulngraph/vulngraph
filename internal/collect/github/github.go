@@ -185,7 +185,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// GHAS: code-scanning + secret-scanning alerts become findings that flow
 	// through the enrichment → reasoning pipeline. Org-level list endpoints
 	// with a per-repo fallback; skipped repos are counted and summarised.
-	ghasFindings, ghasClosed := c.collectGHAS(ctx, baseURL, instToken, repos)
+	ghasFindings, ghasClosed, ghasPartial := c.collectGHAS(ctx, baseURL, instToken, repos)
 
 	// Branch protection: check whether each repo's default branch is protected.
 	branchProtection := c.collectBranchProtection(ctx, baseURL, instToken, repos)
@@ -271,7 +271,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// reposPartial: the repo list paged out early (rate-limit/5xx), so repos on
 	// the un-fetched pages are missing from Assets — mark the result partial so
 	// the sync worker does not mistake them for deleted.
-	result := collect.Result{Assets: assets, Edges: edges, Findings: findings, Partial: reposPartial || sbomPartial, ClosedFindings: ghasClosed}
+	result := collect.Result{Assets: assets, Edges: edges, Findings: findings, Partial: reposPartial || sbomPartial || ghasPartial, ClosedFindings: ghasClosed}
 	result.ClosedFindings = append(result.ClosedFindings, workflowClosures(baseURL, repos, prior, workflows, appInventory)...)
 
 	// Only authoritative complete listings license retirement. Workflow and

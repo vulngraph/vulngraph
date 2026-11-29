@@ -79,7 +79,7 @@ func (f *fakeGitHub) server(t *testing.T) *httptest.Server {
 		}
 		pageSlice := matched[start:end]
 
-		var body []map[string]string
+		body := []map[string]string{}
 		for _, sd := range pageSlice {
 			body = append(body, map[string]string{"sha": sd.sha})
 		}
@@ -293,11 +293,7 @@ func TestMalFeedClient_FetchSince_FetchesNewRecordsOnly(t *testing.T) {
 	}, cacheable.Affected)
 }
 
-// TestMalFeedClient_FetchSince_SkipsMalformedEntry mirrors hydrate's
-// partial-failure test: one corrupt advisory file among valid ones must not
-// fail the whole run — the valid ones still come back, the corrupt one is
-// logged and skipped.
-func TestMalFeedClient_FetchSince_SkipsMalformedEntry(t *testing.T) {
+func TestMalFeedClient_FetchSince_MalformedEntryPreservesWatermark(t *testing.T) {
 	gh := &fakeGitHub{
 		commits: map[string]commitFixture{
 			"old": {Date: t0},
@@ -314,10 +310,9 @@ func TestMalFeedClient_FetchSince_SkipsMalformedEntry(t *testing.T) {
 	c := newTestMalFeedClient(t, gh.server(t))
 
 	records, head, err := c.FetchSince(context.Background(), "old")
-	require.NoError(t, err)
-	require.Equal(t, "head3", head)
-	require.Len(t, records, 1)
-	require.Equal(t, "MAL-2026-11524", records[0].Vuln.ID)
+	require.Error(t, err)
+	require.Equal(t, "old", head)
+	require.Empty(t, records)
 }
 
 func TestMalFeedClient_FetchSince_CommitDateErrorPropagates(t *testing.T) {

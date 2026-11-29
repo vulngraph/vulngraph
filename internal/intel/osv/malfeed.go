@@ -57,19 +57,8 @@ const (
 	// files paginate past page 1. Set GITHUB_MALFEED_TOKEN (raises the limit
 	// to 5000/hour) for faster catch-up after a large backlog.
 	malFeedMaxCommitsPerRun = 25
-	// malFeedMaxListingPages bounds how many pages of the commits-list
-	// endpoint one run will walk while enumerating what's new since the
-	// watermark (100 commits/page). The endpoint returns newest-first, so
-	// this window is anchored at HEAD, not at the watermark: a backlog
-	// bigger than malFeedMaxListingPages*malFeedListingPerPage commits means
-	// the oldest ones in that backlog fall OUTSIDE this run's enumeration
-	// entirely, and the oldest malFeedMaxCommitsPerRun of what WAS enumerated
-	// (near the window's far edge, not the true oldest pending commit) get
-	// processed and the watermark jumps forward past everything this run
-	// never saw — a real, if rare, gap; it does NOT narrow toward the true
-	// oldest every run. Reaching it needs a very large backlog at this public
-	// repo's typical commit rate; accepted as a bounded, rare limitation
-	// rather than fixed with a forward-walking (until=) redesign.
+	// The listing is newest-first. Exhausting this budget leaves older commits
+	// unread, so the run must fail without moving its watermark.
 	malFeedMaxListingPages = 20
 	malFeedListingPerPage  = 100
 	// malFeedMaxCommitFilePages bounds one commit's own file-list pagination
@@ -145,10 +134,8 @@ func NewMalFeedClient(token string) *MalFeedClient {
 // this job is catching NEW advisories quickly, not backfilling history the
 // slower daily sweep already covers.
 //
-// A single malformed advisory file, or one commit whose own file list
-// couldn't be fetched, is logged and skipped, mirroring hydrate's
-// partial-failure posture in osv.go — the run degrades rather than losing
-// every record in it.
+// Every selected commit and advisory must be read before advancing the
+// watermark. A failed run retries from lastSHA, including malformed records.
 func (c *MalFeedClient) FetchSince(ctx context.Context, lastSHA string) (records []MalRecord, watermark string, err error) {
 	if lastSHA == "" {
 		head, err := c.headSHA(ctx)
@@ -184,8 +171,7 @@ func (c *MalFeedClient) FetchSince(ctx context.Context, lastSHA string) (records
 	for _, sha := range commits {
 		fs, err := c.commitFiles(ctx, sha)
 		if err != nil {
-			logger.Warn().Err(err).Str("commit", sha).Msg("osv malfeed: could not list a commit's files, skipped")
-			continue
+			return nil, lastSHA, fmt.Errorf("FetchSince: commit %s: %w", sha, err)
 		}
 		for _, f := range fs {
 			if !seen[f] {
@@ -205,9 +191,10 @@ func (c *MalFeedClient) FetchSince(ctx context.Context, lastSHA string) (records
 	// already fan out their own independent per-item calls.
 	out := make([]MalRecord, 0, len(files))
 	var (
-		mu  sync.Mutex
-		wg  sync.WaitGroup
-		sem = make(chan struct{}, malFeedFetchConcurrency)
+		mu       sync.Mutex
+		wg       sync.WaitGroup
+		sem      = make(chan struct{}, malFeedFetchConcurrency)
+		fetchErr error
 	)
 	for _, f := range files {
 		wg.Add(1)
@@ -217,21 +204,27 @@ func (c *MalFeedClient) FetchSince(ctx context.Context, lastSHA string) (records
 			defer func() { <-sem }()
 			defer func() {
 				if rec := recover(); rec != nil {
+					mu.Lock()
+					fetchErr = fmt.Errorf("FetchSince: %s: panic: %v", path, rec)
+					mu.Unlock()
 					logger.Error().Any("panic", rec).Str("mal_feed_entry", path).
 						Msg("osv malfeed: fetch panicked; entry skipped")
 				}
 			}()
 			rec, err := c.fetchRecord(ctx, path, newWatermark)
+			mu.Lock()
+			defer mu.Unlock()
 			if err != nil {
-				logger.Warn().Err(err).Str("mal_feed_entry", path).Msg("osv malfeed: entry skipped, malformed or unfetchable")
+				fetchErr = fmt.Errorf("FetchSince: advisory %s: %w", path, err)
 				return
 			}
-			mu.Lock()
 			out = append(out, rec)
-			mu.Unlock()
 		}(f)
 	}
 	wg.Wait()
+	if fetchErr != nil {
+		return nil, lastSHA, fetchErr
+	}
 	return out, newWatermark, nil
 }
 
@@ -342,7 +335,13 @@ func (c *MalFeedClient) listCommitsSince(ctx context.Context, since time.Time, e
 		if decodeErr != nil {
 			return nil, fmt.Errorf("listCommitsSince: decode (page %d): %w", page, decodeErr)
 		}
+		if pageCommits == nil {
+			return nil, fmt.Errorf("listCommitsSince: null commit list (page %d)", page)
+		}
 		for _, cm := range pageCommits {
+			if cm.SHA == "" {
+				return nil, fmt.Errorf("listCommitsSince: missing commit identity (page %d)", page)
+			}
 			if cm.SHA != excludeSHA {
 				newestFirst = append(newestFirst, cm.SHA)
 			}
@@ -351,8 +350,7 @@ func (c *MalFeedClient) listCommitsSince(ctx context.Context, since time.Time, e
 			break // short page: this was the last one
 		}
 		if page == malFeedMaxListingPages {
-			log.FromContext(ctx).Warn().Int("pages", page).
-				Msg("osv malfeed: commit backlog exceeds the listing-page ceiling — processing what this run could enumerate, remainder narrows on later runs")
+			return nil, fmt.Errorf("listCommitsSince: backlog exceeds %d pages; watermark retained", malFeedMaxListingPages)
 		}
 	}
 
@@ -373,16 +371,14 @@ func (c *MalFeedClient) listCommitsSince(ctx context.Context, since time.Time, e
 // silently drop advisory files. GitHub
 // documents per-commit file-list pagination
 // continuing up to 3000 files; malFeedMaxCommitFilePages bounds this at that
-// same ceiling (10 pages × 300) with a loud warning if even that is
-// exceeded — no commit in this repo's history comes anywhere near it.
+// same ceiling (10 pages × 300). Exhausting it fails the read so the
+// watermark cannot skip files that were never enumerated.
 func (c *MalFeedClient) commitFiles(ctx context.Context, sha string) ([]string, error) {
 	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/commits/%s", malFeedOwner, malFeedRepo, sha)
 	var out []string
 	for page := 1; url != ""; page++ {
 		if page > malFeedMaxCommitFilePages {
-			log.FromContext(ctx).Warn().Str("commit", sha).Int("pages", page-1).
-				Msg("osv malfeed: a single commit's file list exceeds this client's pagination ceiling — remainder skipped")
-			break
+			return nil, fmt.Errorf("commitFiles %s: pagination exceeds %d pages", sha, malFeedMaxCommitFilePages)
 		}
 		req, err := c.authedRequest(ctx, url)
 		if err != nil {
@@ -408,7 +404,13 @@ func (c *MalFeedClient) commitFiles(ctx context.Context, sha string) ([]string, 
 		if decodeErr != nil {
 			return nil, fmt.Errorf("commitFiles %s: decode (page %d): %w", sha, page, decodeErr)
 		}
+		if body.Files == nil {
+			return nil, fmt.Errorf("commitFiles %s: missing files (page %d)", sha, page)
+		}
 		for _, f := range body.Files {
+			if f.Filename == "" || f.Status == "" {
+				return nil, fmt.Errorf("commitFiles %s: file missing identity or status (page %d)", sha, page)
+			}
 			if f.Status == "removed" {
 				continue // a withdrawn/renamed record — resolution is refresh_osv's job, not this one's
 			}

@@ -97,6 +97,20 @@ func collectGuardDutyFindings(ctx context.Context, client guardDutyAPI, region s
 			if err != nil {
 				return nil, false, fmt.Errorf("collectGuardDutyFindings: get findings: %w", err)
 			}
+			pending := make(map[string]bool, end-start)
+			for _, id := range ids[start:end] {
+				pending[id] = true
+			}
+			for _, f := range got.Findings {
+				id := awssdk.ToString(f.Id)
+				if !pending[id] {
+					return nil, false, fmt.Errorf("collectGuardDutyFindings: unexpected or duplicate finding %q", id)
+				}
+				delete(pending, id)
+			}
+			if len(pending) > 0 {
+				return nil, false, fmt.Errorf("collectGuardDutyFindings: %d listed findings were not returned", len(pending))
+			}
 			for i := range got.Findings {
 				f := mapGuardDutyFinding(got.Findings[i], region, now)
 				key := f.ResourceID + "\x00" + f.CheckID

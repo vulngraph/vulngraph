@@ -34,15 +34,22 @@ var awsAccountInPrincipal = regexp.MustCompile(`^(?:arn:[^:]+:iam::)?(\d{12})(?:
 // NoSuchBucketPolicy is an observed empty one — no policy enforces nothing
 // and grants nothing — and an unread policy leaves both keys absent.
 func bucketPolicyFacts(doc, bucket, accountID string) map[string]string {
-	tls, cross := s3PolicyGrades(doc, bucket, accountID)
+	tls, cross, err := s3PolicyGrades(doc, bucket, accountID)
+	if err != nil {
+		return nil
+	}
 	return map[string]string{
 		"policy_tls_enforced":        strconv.FormatBool(tls),
 		"policy_cross_account_write": strconv.FormatBool(cross),
 	}
 }
 
-func s3PolicyGrades(doc, bucket, accountID string) (tlsEnforced, crossAccountWrite bool) {
-	for _, s := range resourcePolicyStatements(doc) {
+func s3PolicyGrades(doc, bucket, accountID string) (tlsEnforced, crossAccountWrite bool, err error) {
+	statements, err := resourcePolicyStatements(doc)
+	if err != nil {
+		return false, false, err
+	}
+	for _, s := range statements {
 		switch {
 		case strings.EqualFold(s.Effect, "Deny"):
 			if len(s.Action) > 0 && resourcePolicyIsWildcardPrincipal(s.Principal) && coversAllS3Actions(s.Action) &&
@@ -59,7 +66,7 @@ func s3PolicyGrades(doc, bucket, accountID string) (tlsEnforced, crossAccountWri
 			}
 		}
 	}
-	return tlsEnforced, crossAccountWrite
+	return tlsEnforced, crossAccountWrite, nil
 }
 
 // coversAllS3Actions reports whether an Action field names every S3 action.

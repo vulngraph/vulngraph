@@ -106,6 +106,9 @@ func listAll[T any](ctx context.Context, c *restClient, path string, header map[
 		if err := c.getJSON(ctx, next, header, &page); err != nil {
 			return nil, fmt.Errorf("listAll %s: %w", path, err)
 		}
+		if page.Value == nil {
+			return nil, fmt.Errorf("listAll %s: missing value array", path)
+		}
 		out = append(out, page.Value...)
 		next = page.ODataNext
 		if next == "" {

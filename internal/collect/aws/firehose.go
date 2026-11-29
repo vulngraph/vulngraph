@@ -34,16 +34,25 @@ func collectFirehoseStreams(ctx context.Context, client firehoseAPI, region, acc
 		names []string
 		start *string
 	)
+	seen := map[string]bool{}
 	for {
 		out, err := client.ListDeliveryStreams(ctx, &firehose.ListDeliveryStreamsInput{ExclusiveStartDeliveryStreamName: start})
 		if err != nil {
 			return nil, fmt.Errorf("collectFirehoseStreams: %w", err)
 		}
 		names = append(names, out.DeliveryStreamNames...)
-		if !awssdk.ToBool(out.HasMoreDeliveryStreams) || len(out.DeliveryStreamNames) == 0 {
+		if !awssdk.ToBool(out.HasMoreDeliveryStreams) {
 			break
 		}
-		start = awssdk.String(out.DeliveryStreamNames[len(out.DeliveryStreamNames)-1])
+		if len(out.DeliveryStreamNames) == 0 {
+			return nil, fmt.Errorf("collectFirehoseStreams: more streams without a continuation name")
+		}
+		next := out.DeliveryStreamNames[len(out.DeliveryStreamNames)-1]
+		if next == "" || seen[next] {
+			return nil, fmt.Errorf("collectFirehoseStreams: continuation did not advance")
+		}
+		seen[next] = true
+		start = &next
 	}
 
 	descs := make([]*firehosetypes.DeliveryStreamDescription, len(names))

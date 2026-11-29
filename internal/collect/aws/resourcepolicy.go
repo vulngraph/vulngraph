@@ -2,6 +2,7 @@ package aws
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -70,25 +71,39 @@ func (s resourcePolicyStatement) grantedActions(candidates []string) []string {
 // as an array alone would fail the whole unmarshal on a single-object policy
 // (the common shape for a Lambda function with one AddPermission grant) and
 // silently clear a genuinely public resource.
-func resourcePolicyStatements(doc string) []resourcePolicyStatement {
+func resourcePolicyStatements(doc string) ([]resourcePolicyStatement, error) {
 	if doc == "" {
-		return nil
+		return nil, nil
 	}
-	var p struct {
+	var policy struct {
 		Statement json.RawMessage `json:"Statement"`
 	}
-	if json.Unmarshal([]byte(doc), &p) != nil || len(p.Statement) == 0 {
-		return nil
+	if err := json.Unmarshal([]byte(doc), &policy); err != nil {
+		return nil, fmt.Errorf("resource policy: decode: %w", err)
 	}
-	var arr []resourcePolicyStatement
-	if json.Unmarshal(p.Statement, &arr) == nil {
-		return arr
+	if len(policy.Statement) == 0 || string(policy.Statement) == "null" {
+		return nil, fmt.Errorf("resource policy: missing Statement")
 	}
-	var one resourcePolicyStatement
-	if json.Unmarshal(p.Statement, &one) == nil {
-		return []resourcePolicyStatement{one}
+	var statements []resourcePolicyStatement
+	if err := json.Unmarshal(policy.Statement, &statements); err != nil {
+		var statement resourcePolicyStatement
+		if err := json.Unmarshal(policy.Statement, &statement); err != nil {
+			return nil, fmt.Errorf("resource policy: decode Statement: %w", err)
+		}
+		statements = []resourcePolicyStatement{statement}
 	}
-	return nil
+	for _, statement := range statements {
+		if !strings.EqualFold(statement.Effect, "Allow") && !strings.EqualFold(statement.Effect, "Deny") {
+			return nil, fmt.Errorf("resource policy: invalid Effect")
+		}
+		if len(statement.Condition) > 0 {
+			var condition map[string]map[string]json.RawMessage
+			if err := json.Unmarshal(statement.Condition, &condition); err != nil || condition == nil {
+				return nil, fmt.Errorf("resource policy: invalid Condition")
+			}
+		}
+	}
+	return statements, nil
 }
 
 // resourcePolicyActionPatterns returns a statement's Action patterns,
@@ -183,6 +198,7 @@ func resourceActionDenied(statements []resourcePolicyStatement, action string) b
 // (reachesAnyone) is granted one of those actions under no condition that
 // pins the caller (awspolicy.RestrictsCaller) and no sibling Deny covers
 // it, or
+// publicAccessUnknown if the document cannot be decoded, or
 // asset.PublicAccessNone if the document exists but grants nothing sensitive
 // to the public, or the document is empty/absent — an OBSERVATION that the
 // policy was read and confers no public access, distinct from never having
@@ -193,7 +209,10 @@ func resourceActionDenied(statements []resourcePolicyStatement, action string) b
 // A condition only on transport or client shape (aws:SecureTransport,
 // aws:UserAgent) still admits anyone on the internet, so it does not shield.
 func publicResourceAccess(doc string, sensitiveActions []string) string {
-	statements := resourcePolicyStatements(doc)
+	statements, err := resourcePolicyStatements(doc)
+	if err != nil {
+		return publicAccessUnknown
+	}
 	if len(statements) == 0 {
 		return asset.PublicAccessNone
 	}
@@ -214,14 +233,14 @@ func publicResourceAccess(doc string, sensitiveActions []string) string {
 	return asset.PublicAccessNone
 }
 
-// resourcePolicyMetadata returns the "public_access" grading (possibly "")
+// resourcePolicyMetadata returns the "public_access" grading
 // and the encoded policyDoc-array JSON (ciem.PolicyResource-typed, matching
 // the {name,type,document} shape encodePolicies/iam.go uses for
 // identity/trust/boundary policies) for one resource-based policy document.
 // docName is stored as the policyDoc.Name (e.g. the key ID or ARN) so a
 // later reader can tell which resource's policy this is.
 //
-// An empty doc yields "", "". Every call site gates this on its API call
+// An empty doc yields asset.PublicAccessNone, "". Every call site gates this on its API call
 // having SUCCEEDED, so doc=="" only means "asked, nothing to grant" — except
 // ECR's GetRepositoryPolicy, which answers a missing policy with a typed
 // error instead of an empty success, so ECR needs its own handling at the
@@ -230,7 +249,11 @@ func resourcePolicyMetadata(doc, docName string, sensitiveActions []string) (pub
 	if doc == "" {
 		return asset.PublicAccessNone, ""
 	}
-	return publicResourceAccess(doc, sensitiveActions), encodePolicies([]policyDoc{{
+	access := publicResourceAccess(doc, sensitiveActions)
+	if access == publicAccessUnknown {
+		return access, ""
+	}
+	return access, encodePolicies([]policyDoc{{
 		Name:     docName,
 		Type:     ciem.PolicyResource,
 		Document: doc,

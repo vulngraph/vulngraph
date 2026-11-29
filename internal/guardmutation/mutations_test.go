@@ -43,6 +43,36 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestResponseContractMalFeedTransientFailureMustRemainRetryable", Pkg: "./internal/intel/osv",
+		File: "internal/intel/osv/malfeed.go",
+		Old:  "if fetchErr != nil {", New: "if false && fetchErr != nil {",
+		Why: "a failed advisory download must not advance the feed checkpoint past unread data",
+	},
+	{
+		Guard: "TestResponseContractGuardDutyHydrationMustCoverListedIDs", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/guardduty.go",
+		Old:  "if len(pending) > 0 {", New: "if false && len(pending) > 0 {",
+		Why: "incomplete batch details must not license provider closure of listed threats",
+	},
+	{
+		Guard: "TestResponseContractManifestReadFailureMustDegradeScan", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/imagevuln/imagevuln.go",
+		Old:  "incomplete = joinNotes(incomplete, inv.OSGap)", New: "_ = inv.OSGap",
+		Why: "a package parser error after a useful prefix must reach the scan coverage result",
+	},
+	{
+		Guard: "TestResponseContractMalformedResourcePolicyCannotProveNotPublic", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/resourcepolicy.go",
+		Old:  "return publicAccessUnknown", New: "return asset.PublicAccessNone",
+		Why: "unread resource policies must not publish a clean public-access or posture verdict",
+	},
+	{
+		Guard: "TestResponseContractGHASPageCapAndNullMustReportIncomplete", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "return all, closed, st.rateLimited > 0 || st.failed > 0", New: "return all, closed, false",
+		Why: "incomplete alert reads must propagate through the collector's aggregate coverage",
+	},
+	{
 		Guard: "TestRecordSyncDoesNotStampSuccessAfterPressureCancellation", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_record.go",
 		Old:  "runErr = syncOutcome(ctx, runErr)", New: "_ = syncOutcome(ctx, runErr)",
@@ -3132,8 +3162,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestInventoryPackages_ReadsRPMDatabases", Pkg: "./internal/scanner/pkginventory",
 		File: "internal/scanner/pkginventory/packages.go",
-		Old:  "	out = append(out, rpm...)",
-		New:  "	out = append(out, rpm[:0]...)",
+		Old:  "[][]InstalledPackage{dpkg, apk, chisel, rpm, node, python}",
+		New:  "[][]InstalledPackage{dpkg, apk, chisel, rpm[:0], node, python}",
 		Why:  "the rpm packages are read and dropped, so a RHEL, Amazon Linux or SUSE root inventories no OS packages",
 	},
 	{

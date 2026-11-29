@@ -127,6 +127,11 @@ func (sw *ecsSweep) collectCapacityProviders(ctx context.Context, client ecsAPI)
 			sw.partial = true
 			return
 		}
+		if len(page.Failures) > 0 {
+			log.FromContext(ctx).Warn().Int("failures", len(page.Failures)).Str("region", sw.region).
+				Msg("ecs: some capacity providers could not be described")
+			sw.partial = true
+		}
 		for _, cp := range page.CapacityProviders {
 			asg := cp.AutoScalingGroupProvider
 			arn := awssdk.ToString(cp.CapacityProviderArn)

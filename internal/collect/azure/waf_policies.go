@@ -34,9 +34,12 @@ func collectWAFPolicies(ctx context.Context, cred azcore.TokenCredential, subscr
 		if err != nil {
 			return nil, fmt.Errorf("collectWAFPolicies: list: %w", err)
 		}
+		if page.Value == nil {
+			return nil, fmt.Errorf("collectWAFPolicies: list omitted value array")
+		}
 		for _, p := range page.Value {
-			if p == nil || p.ID == nil {
-				continue
+			if p == nil || strVal(p.ID) == "" {
+				return nil, fmt.Errorf("collectWAFPolicies: resource missing identity")
 			}
 			assets = append(assets, asset.Asset{
 				ID:           *p.ID,

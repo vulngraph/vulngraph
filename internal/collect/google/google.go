@@ -171,12 +171,20 @@ func (c *Collector) listUsers(ctx context.Context, bearerToken string) ([]wsUser
 			return nil, fmt.Errorf("listUsers: unexpected status %d: %s", resp.StatusCode, string(body))
 		}
 
-		var page struct {
+		var page *struct {
 			Users         []wsUser `json:"users"`
 			NextPageToken string   `json:"nextPageToken"`
 		}
 		if err := json.Unmarshal(body, &page); err != nil {
 			return nil, fmt.Errorf("listUsers: decode: %w", err)
+		}
+		if page == nil {
+			return nil, fmt.Errorf("listUsers: null response")
+		}
+		for _, user := range page.Users {
+			if strings.TrimSpace(user.PrimaryEmail) == "" {
+				return nil, fmt.Errorf("listUsers: user missing primary email")
+			}
 		}
 		all = append(all, page.Users...)
 		if page.NextPageToken == "" {

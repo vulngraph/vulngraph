@@ -32,9 +32,12 @@ func collectDatabricks(ctx context.Context, cred azcore.TokenCredential, subscri
 		if err != nil {
 			return nil, fmt.Errorf("collectDatabricks: list: %w", err)
 		}
+		if page.Value == nil {
+			return nil, fmt.Errorf("collectDatabricks: list omitted value array")
+		}
 		for _, w := range page.Value {
-			if w == nil || w.ID == nil {
-				continue
+			if w == nil || strVal(w.ID) == "" {
+				return nil, fmt.Errorf("collectDatabricks: resource missing identity")
 			}
 			assets = append(assets, asset.Asset{
 				ID:           *w.ID,

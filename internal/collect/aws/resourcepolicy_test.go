@@ -131,10 +131,9 @@ func TestPublicResourceAccess_EmptyConditionDoesNotShield(t *testing.T) {
 		`"Condition":{"StringEquals":{"aws:SourceAccount":"111122223333"}}}]}`
 	require.Equal(t, asset.PublicAccessNone, publicResourceAccess(scoped, []string{"sqs:receivemessage"}))
 
-	// Unparseable Condition is treated as restricting: a malformed document must
-	// not manufacture a critical finding.
+	// Unparseable evidence is unknown, not a public or private verdict.
 	broken := `{"Statement":[{"Effect":"Allow","Principal":"*","Action":"sqs:ReceiveMessage","Condition":"nonsense"}]}`
-	require.Equal(t, asset.PublicAccessNone, publicResourceAccess(broken, []string{"sqs:receivemessage"}))
+	require.Equal(t, publicAccessUnknown, publicResourceAccess(broken, []string{"sqs:receivemessage"}))
 }
 
 // Every service grades through publicResourceAccess, so one principal and

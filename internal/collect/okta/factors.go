@@ -118,6 +118,9 @@ func (c *Collector) factorsForUser(ctx context.Context, domain, token, userID st
 		return factorState{}, fmt.Errorf("factorsForUser %s: %w", userID, err)
 	}
 
+	if factors == nil {
+		return factorState{}, fmt.Errorf("factorsForUser %s: null factors list", userID)
+	}
 	seen := map[string]bool{}
 	for _, f := range factors {
 		if !strings.EqualFold(f.Status, "ACTIVE") {

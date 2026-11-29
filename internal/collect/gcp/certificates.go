@@ -21,8 +21,17 @@ func collectGCPSSLCerts(ctx context.Context, svc *compute.Service, projectID str
 	// AggregatedList covers both global and regional SSL certificates.
 	err := svc.SslCertificates.AggregatedList(projectID).Context(ctx).Pages(ctx,
 		func(page *compute.SslCertificateAggregatedList) error {
+			if err := errUnreachable("SSL certificates", page.Unreachables); err != nil {
+				return err
+			}
 			for scopeKey, scoped := range page.Items {
+				if scoped.Warning != nil && scoped.Warning.Code != "NO_RESULTS_ON_PAGE" {
+					return fmt.Errorf("SSL certificates: scope %s: %s", scopeKey, scoped.Warning.Code)
+				}
 				for _, cert := range scoped.SslCertificates {
+					if cert == nil || cert.Name == "" {
+						return fmt.Errorf("SSL certificates: resource missing identity in %s", scopeKey)
+					}
 					region := lastSegment(scopeKey)
 					if region == "" || region == scopeKey {
 						region = "global"

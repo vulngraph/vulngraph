@@ -207,6 +207,11 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 	imgID := imageAssetID(digest)
 	eco, gap, detail := pkginventory.OSCVEGap(root, installed, s.enabledSources(), now)
 	incomplete, langGap := partialNotes(root)
+	if gap == asset.CVEGapPackageDBUnread && incomplete == "" && inv.OSGap != "" {
+		detail = inv.OSGap
+	} else {
+		incomplete = joinNotes(incomplete, inv.OSGap)
+	}
 	langGap = joinNotes(langGap, inv.LanguageGap) // a mounted rootfs's walk has the same probe budget
 	if incomplete != "" {
 		// Overrides whatever OSCVEGap concluded from the layers that were read:

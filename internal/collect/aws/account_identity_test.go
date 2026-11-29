@@ -388,7 +388,8 @@ func TestS3PolicyGrades(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tls, cross := s3PolicyGrades(tt.doc, "b", "111111111111")
+			tls, cross, err := s3PolicyGrades(tt.doc, "b", "111111111111")
+			require.NoError(t, err)
 			require.Equal(t, tt.tls, tls, "tls")
 			require.Equal(t, tt.cross, cross, "cross")
 		})

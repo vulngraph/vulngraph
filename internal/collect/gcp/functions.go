@@ -95,7 +95,13 @@ func (r *realFunctions) ListFunctions(ctx context.Context, projectID string) ([]
 	var out []cloudFunction
 	parent := "projects/" + projectID + "/locations/-"
 	err := r.svc.Projects.Locations.Functions.List(parent).Pages(ctx, func(page *cloudfunctions.ListFunctionsResponse) error {
+		if err := errUnreachable("ListFunctions", page.Unreachable); err != nil {
+			return err
+		}
 		for _, fn := range page.Functions {
+			if fn == nil || fn.Name == "" {
+				return fmt.Errorf("ListFunctions: function missing identity")
+			}
 			c := cloudFunction{
 				Name:    path.Base(fn.Name),
 				Region:  regionFromFunctionName(fn.Name),

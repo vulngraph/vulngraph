@@ -12,6 +12,11 @@ labels from [changed paths](labeler.yml), and a change type from the title or
 branch prefix. It handles fork PRs without checking out or executing their code.
 PR text is read as data, never interpolated into a script.
 
+The workflow checks open PRs targeting `main` on a 15-minute schedule. GitHub
+can delay scheduled runs. For immediate classification, run **Actions → PR
+labels → Run workflow** on `main`, entering a PR number (or 0 for all open PRs).
+Only the trusted main-branch workflow runs; PR events do not receive a write token.
+
 | Title or branch prefix | Change type | Meaning |
 | ---------------------- | ----------- | ------- |
 | `fix`, `fixes`, `bugfix`, `hotfix` | `bug` | Corrects broken behavior |
@@ -50,8 +55,9 @@ to the Kubernetes collector.
 
 ## Maintainer triage
 
-New PRs receive `needs-triage` once, when opened. Check the change type, component,
-and provider labels, then remove `needs-triage`. Later pushes do not re-add it.
+Open PRs receive `needs-triage` on the first sweep that has not seen that label in
+their history. Check the change type, component, and provider labels, then remove
+`needs-triage`. Later sweeps inspect label history and do not re-add it.
 These labels are not a review approval and never bypass CI or branch protection.
 GitHub's contributor badges identify authors; the label taxonomy describes work.
 

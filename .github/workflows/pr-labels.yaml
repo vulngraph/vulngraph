@@ -1,38 +1,63 @@
 name: PR labels
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Open PR targeting main (0 checks all open PRs)'
+        type: number
+        default: 0
 
 permissions: {}
 
 concurrency:
-  group: pr-labels-${{ github.event.pull_request.number }}
+  group: pr-labels
   cancel-in-progress: false
 
 jobs:
   label:
-    if: github.repository == 'vulngraph/vulngraph'
+    if: github.repository == 'vulngraph/vulngraph' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
     steps:
-      # This runs for forks with a write token. Never check out or run PR code.
+      # Run trusted main-branch automation; PR code is never checked out or run.
+      - name: Select open pull requests
+        id: pulls
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          result-encoding: string
+          script: |
+            const number = Number(context.payload.inputs?.pr_number ?? 0);
+            if (!Number.isSafeInteger(number) || number < 0) {
+              throw new Error('pr_number must be zero or a positive integer');
+            }
+            const prs = number
+              ? [(await github.rest.pulls.get({ ...context.repo, pull_number: number })).data]
+              : await github.paginate(github.rest.pulls.list, {
+                  ...context.repo, state: 'open', base: 'main', per_page: 100,
+                });
+            return prs.filter(pr => pr.state === 'open' && pr.base.ref === 'main')
+              .map(pr => pr.number).join('\n');
+
       - name: Label affected components
+        if: steps.pulls.outputs.result != ''
         uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
+          pr-number: ${{ steps.pulls.outputs.result }}
           sync-labels: false
 
       - name: Label change type and new contributions
+        if: steps.pulls.outputs.result != ''
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBERS: ${{ steps.pulls.outputs.result }}
         with:
           script: |
-            const request = { ...context.repo, pull_number: context.issue.number };
-            const { data: pr } = await github.rest.pulls.get(request);
-            const existing = new Set(pr.labels.map(label => label.name));
             const types = [
               ['bug', /^(fix|fixes|bugfix|hotfix)\b/i],
               ['enhancement', /^(feat|feature)\b/i],
@@ -41,21 +66,26 @@ jobs:
               ['dependencies', /^(deps|dependabot)\b|^build\(deps(?:-dev)?\)/i],
               ['maintenance', /^(chore|refactor|test|ci|build)\b/i],
             ];
-            const labels = [];
-            if (!types.some(([label]) => existing.has(label))) {
-              for (const subject of [pr.title, pr.head.ref]) {
-                const match = types.find(([, pattern]) => pattern.test(subject));
-                if (match) {
-                  labels.push(match[0]);
-                  break;
+            for (const number of process.env.PR_NUMBERS.split('\n').map(Number)) {
+              const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+              if (pr.state !== 'open' || pr.base.ref !== 'main') continue;
+              const existing = new Set(pr.labels.map(label => label.name));
+              const labels = [];
+              if (!types.some(([label]) => existing.has(label))) {
+                for (const subject of [pr.title, pr.head.ref]) {
+                  const match = types.find(([, pattern]) => pattern.test(subject));
+                  if (match) {
+                    labels.push(match[0]);
+                    break;
+                  }
                 }
               }
-            }
-            if (context.payload.action === 'opened' && !existing.has('needs-triage')) {
-              labels.push('needs-triage');
-            }
-            if (labels.length) {
-              await github.rest.issues.addLabels({
-                ...context.repo, issue_number: pr.number, labels,
-              });
+              const issue = { ...context.repo, issue_number: number };
+              if (!existing.has('needs-triage')) {
+                const events = await github.paginate(github.rest.issues.listEvents, { ...issue, per_page: 100 });
+                const triaged = events.some(event =>
+                  ['labeled', 'unlabeled'].includes(event.event) && event.label?.name === 'needs-triage');
+                if (!triaged) labels.push('needs-triage');
+              }
+              if (labels.length) await github.rest.issues.addLabels({ ...issue, labels });
             }

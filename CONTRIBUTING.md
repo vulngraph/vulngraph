@@ -151,8 +151,9 @@ covers pointing the proxy at another backend.
 Start the PR title with `fix:`, `feat:`, `docs:`, `perf:`, `deps:`, or `chore:`
 to identify the change type. The label workflow reads the title (falling back
 to the branch prefix) and changed paths to add type, component, and provider
-labels, including on fork PRs. New PRs get `needs-triage`; a maintainer checks
-the classification and removes that label after triage. Labels describe scope,
+labels, including on fork PRs, on a 15-minute schedule (or a maintainer's manual
+run). PRs get `needs-triage` once; a maintainer checks the classification and
+removes that label after triage. Labels describe scope,
 not approval or passing checks. See the [label guide](.github/LABELS.md).
 
 ```sh

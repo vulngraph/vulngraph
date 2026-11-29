@@ -1,0 +1,61 @@
+name: PR labels
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: pr-labels-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  label:
+    if: github.repository == 'vulngraph/vulngraph'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # This runs for forks with a write token. Never check out or run PR code.
+      - name: Label affected components
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          sync-labels: false
+
+      - name: Label change type and new contributions
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const request = { ...context.repo, pull_number: context.issue.number };
+            const { data: pr } = await github.rest.pulls.get(request);
+            const existing = new Set(pr.labels.map(label => label.name));
+            const types = [
+              ['bug', /^(fix|fixes|bugfix|hotfix)\b/i],
+              ['enhancement', /^(feat|feature)\b/i],
+              ['documentation', /^(docs|documentation)\b/i],
+              ['performance', /^(perf|performance)\b/i],
+              ['dependencies', /^(deps|dependabot)\b|^build\(deps(?:-dev)?\)/i],
+              ['maintenance', /^(chore|refactor|test|ci|build)\b/i],
+            ];
+            const labels = [];
+            if (!types.some(([label]) => existing.has(label))) {
+              for (const subject of [pr.title, pr.head.ref]) {
+                const match = types.find(([, pattern]) => pattern.test(subject));
+                if (match) {
+                  labels.push(match[0]);
+                  break;
+                }
+              }
+            }
+            if (context.payload.action === 'opened' && !existing.has('needs-triage')) {
+              labels.push('needs-triage');
+            }
+            if (labels.length) {
+              await github.rest.issues.addLabels({
+                ...context.repo, issue_number: pr.number, labels,
+              });
+            }

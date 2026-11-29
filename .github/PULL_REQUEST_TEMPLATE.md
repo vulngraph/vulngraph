@@ -1,5 +1,9 @@
 ## What and why
 
+<!-- Start the title with fix:, feat:, docs:, perf:, deps:, or chore: for automatic
+     change-type labeling. Components/providers are labeled from changed paths.
+     See .github/LABELS.md. Maintainers can correct labels during triage. -->
+
 ## Testing
 
 - [ ] `go vet ./... && golangci-lint run`

@@ -1,0 +1,97 @@
+area/api:
+  - changed-files:
+      - any-glob-to-any-file:
+          - openapi/**
+          - internal/httpsrv/**
+          - internal/app/**/handler*.go
+          - pkg/errs/**
+area/frontend:
+  - changed-files:
+      - any-glob-to-any-file: frontend/**
+area/connectors:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/collect/**
+          - internal/app/connector/**
+          - internal/jobs/sync*.go
+area/graph-engine:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/graphdb/**
+          - internal/graphschema/**
+          - internal/graphquery/**
+          - internal/app/graphstore/**
+          - internal/app/explore/**
+          - internal/app/correlate/**
+area/storage:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/db/**
+          - internal/app/**/repo*.go
+          - internal/app/**/*_repo.go
+          - migrations/**
+          - sqlc*
+area/scanning:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/scanner/**
+          - internal/checks/**
+area/deploy:
+  - changed-files:
+      - any-glob-to-any-file:
+          - deploy/**
+          - Dockerfile*
+          - docker-compose*
+          - compose.y*ml
+          - .dockerignore
+area/ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/**
+          - scripts/**
+          - lefthook.yml
+          - .golangci.yml
+          - .goreleaser.y*ml
+area/docs:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/*.md'
+          - docs/**
+          - mkdocs.y*ml
+provider/aws:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/collect/aws/**
+          - internal/checks/aws*.go
+          - deploy/aws/**
+provider/azure:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/collect/azure/**
+          - internal/checks/azure*.go
+provider/gcp:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/collect/gcp/**
+          - internal/checks/gcp*.go
+provider/kubernetes:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/collect/kubernetes/**
+          - internal/checks/kubernetes*.go
+          - internal/checks/k8s*.go
+provider/github:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/collect/github/**
+          - internal/checks/github*.go
+provider/google-workspace:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/collect/google/**
+          - internal/checks/google*.go
+provider/okta:
+  - changed-files:
+      - any-glob-to-any-file:
+          - internal/collect/okta/**
+          - internal/checks/okta*.go

@@ -1,21 +1,73 @@
 # Labels
 
-The issue labels Vulngraph uses and what each one means. The bug and feature
-forms apply `bug` and `enhancement`; maintainers apply the others.
+Labels describe a contribution's purpose and scope. A PR should have a change
+type and the relevant component labels; connector changes also get a provider.
+For example, a Kubernetes empty-list fix gets `bug`, `area/connectors`, and
+`provider/kubernetes`.
+
+## Automatic PR labels
+
+The [PR labels workflow](workflows/pr-labels.yaml) adds component and provider
+labels from [changed paths](labeler.yml), and a change type from the title or
+branch prefix. It handles fork PRs without checking out or executing their code.
+PR text is read as data, never interpolated into a script.
+
+| Title or branch prefix | Change type | Meaning |
+| ---------------------- | ----------- | ------- |
+| `fix`, `fixes`, `bugfix`, `hotfix` | `bug` | Corrects broken behavior |
+| `feat`, `feature` | `enhancement` | Adds a capability |
+| `docs`, `documentation` | `documentation` | Documentation change |
+| `perf`, `performance` | `performance` | Improves runtime or resource use |
+| `deps`, `dependabot`, `build(deps)` | `dependencies` | Dependency update |
+| `chore`, `refactor`, `test`, `ci`, `build` | `maintenance` | Maintenance or engineering tooling |
+
+Use a title such as `fix(kubernetes): accept empty inventory lists`. The existing
+title `Fix Kubernetes inventory sync for empty lists` also matches. An
+unrecognized title/branch is left for triage; the workflow does not guess.
+
+Automation only adds labels. It preserves existing change types and never
+removes a maintainer's labels. After changing the purpose or scope of a PR,
+correct any outdated labels during triage. A documentation file in a code fix
+adds `area/docs`, not a second change type.
+
+| Component | Meaning |
+| --------- | ------- |
+| `area/api` | HTTP API / OpenAPI contract |
+| `area/frontend` | React UI |
+| `area/connectors` | Inventory collectors, connector configuration, sync jobs |
+| `area/graph-engine` | Ladybug, graph schema, traversal, correlation |
+| `area/storage` | Postgres / ClickHouse adapters and migrations |
+| `area/scanning` | Scanners and posture checks |
+| `area/deploy` | Helm chart, Dockerfile, docker compose, deployment policies |
+| `area/ci` | GitHub Actions, release pipeline, engineering scripts |
+| `area/docs` | Documentation |
+
+Provider labels are `provider/aws`, `provider/azure`, `provider/gcp`,
+`provider/kubernetes`, `provider/github`, `provider/google-workspace`, and
+`provider/okta`. They describe the integration being changed, not where
+Vulngraph itself runs. Changes to the Helm chart alone do not imply a change
+to the Kubernetes collector.
+
+## Maintainer triage
+
+New PRs receive `needs-triage` once, when opened. Check the change type, component,
+and provider labels, then remove `needs-triage`. Later pushes do not re-add it.
+These labels are not a review approval and never bypass CI or branch protection.
+GitHub's contributor badges identify authors; the label taxonomy describes work.
+
+The bug and feature issue forms apply `bug` and `enhancement`. Other issue
+classification is manual.
 
 | Label | Meaning |
 | ----- | ------- |
-| `bug` | Something is broken; applied by the bug form |
-| `enhancement` | A feature request; applied by the feature form |
-| `good first issue` | Small, well-scoped, mentor-friendly; linked from `CONTRIBUTING.md` |
-| `help wanted` | Maintainers would welcome an outside contribution |
+| `needs-triage` | Not yet triaged by a maintainer |
 | `needs-spec` | Requires a spec (`docs/specs/`) before implementation |
-| `needs-triage` | New, not yet reviewed by a maintainer |
-| `area/api` | HTTP API / OpenAPI contract |
-| `area/frontend` | React UI |
-| `area/connectors` | Cloud / IAM / CI connectors |
-| `area/graph-engine` | Ladybug / graph engine (`internal/graphdb/`) |
-| `area/storage` | Postgres / ClickHouse / migrations |
-| `area/deploy` | Helm chart, Dockerfile, docker compose |
-| `area/ci` | GitHub Actions, release pipeline |
-| `area/docs` | Documentation |
+| `good first issue` | Small, well-scoped, mentor-friendly task |
+| `help wanted` | Maintainers would welcome a contribution |
+| `question` | More information is needed |
+| `duplicate` | Already tracked elsewhere |
+| `invalid` | Does not describe a valid issue |
+| `wontfix` | No change is planned |
+
+Create a label in the repository settings before adding it to the workflow or
+path rules. Existing labels, including Dependabot's `javascript`, remain usable.

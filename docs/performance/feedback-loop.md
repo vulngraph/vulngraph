@@ -74,3 +74,50 @@ of the new failure. Do not repeat the full run merely because a component got
 faster. Existing evidence can be reused only when its source and execution
 assumptions still match; an explicit change in settings or scheduling starts a
 different comparison.
+
+## Deployment-to-answer baseline
+
+Start with 5,000 assets and 100,000 active findings. Use actual ClickHouse,
+Postgres, River, and Ladybug, an isolated image source, and a local HTTP OSV
+server with fixed answers. Record the deployed source, enabled feeds, scan
+cursor state, and actual timer eligibility. Run a sync wave and a full
+correlate during deployment and retain their observed overlap. The existing
+dense misconfiguration fixture omits image/advisory matching and cannot
+measure this product path by itself.
+
+Deploy three identities with independent expected answers: a vulnerable
+exposed workload, the same vulnerable software in a private workload, and a
+clean exposed workload. Join the evidence on the deployed workload and digest.
+Check all three through the public read path on each observation. Keep both
+negative controls active throughout the observation window. Then remove
+exposure while retaining the vulnerable digest and both edge endpoints.
+Measure deployment-to-first-correct-answer and remediation-to-first-clear
+separately. Record detection at ingest, scan start/completion, advisory
+match, edge persistence, graph publication, score update, and API read.
+If an answer never appears in the declared window, report the elapsed lower
+bound and last completed stage. An explicitly triggered scan or rebuild
+belongs to a separate diagnostic run.
+
+| Stage | Controlled evidence |
+| --- | --- |
+| Inventory | Initial, identical, changed, partial, confirmed deletion and reappearance listings. Check first detection, last observation, departure proof and final inventory. |
+| Matching | Introduce a digest with a known vulnerable package. Count actual OSV HTTP requests. Repeat the digest across scopes inside the 20-hour scan window; distinguish scan deduplication from retained per-workload exposure. Publish a new advisory for a previously clean, already-scanned tuple and observe eligibility separately from finding creation. |
+| Correlation and publication | Add and remove an exposure-granting input with both endpoints live. Check ClickHouse and the served native graph separately. Exercise the 48-hour edge visibility boundary with fixture timestamps on both sides and a controlled publication. Record wall-clock time separately when measuring a real deployment. |
+| Enrichment | Change severity on an otherwise unchanged asset. Independently change the graph-derived exposure bit. For an uncovered input, grow blast radius across a scoring threshold while holding exposure, reach bucket, and finding fields fixed. Record cache outcome, selected factors and score at each ordinary pass and at the age backstop. |
+| Queue liveness | Queue a graph build behind a light backlog. Introduce an urgent job while all execution slots are occupied by waiters. For a near-rescue-age attempt check remaining execution budget, snooze/attempt count, successful retry and any overlapping execution. Record per-kind admission and completion times; test each mechanism independently. |
+| Recovery | Interrupt between a durable write and acknowledgement. Verify exact recovered outputs, attempts and externally visible side effects. |
+
+Use the 100k-asset / 2M-active-finding tier for the complete lifecycle with
+live reads after validating the smaller product path. Reserve 1M / 20M for a
+declared capacity claim. For a pilot, replace synthetic sizing assumptions
+with read-only aggregate counts: active assets and findings by scope, the
+largest scope's open findings, peak hourly changed assets/findings, and
+observed read concurrency. Give the measurement window and distinguish
+semantic changes from repeated observations. Use aggregate exports only.
+
+The earlier 5k / 100k lifecycle verified its wave outputs but recorded one
+ClickHouse network exception (210) on the Findings List key-selection query,
+ID `fd7e1e1f-0fa1-4c77-8084-34c6da7411db`, at 17:42:16.471687 UTC on
+2026-11-29. The retained terminal export lacks the exception message.
+Its timing is consistent with reader shutdown; the cause remains unconfirmed.
+Keep that run outside the clean reference set.

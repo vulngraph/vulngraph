@@ -195,6 +195,7 @@ func NewGraph(assets []asset.Asset) Graph {
 		containerImagesByPath: map[string][]asset.Asset{},
 		assetsByID:            map[string]asset.Asset{},
 	}
+	nsgMembers := map[string][]asset.Asset{}
 	for _, a := range assets {
 		g.assetsByID[a.ID] = a
 		// Any asset that declares the IAM identity it runs as is a candidate for an
@@ -440,15 +441,18 @@ func NewGraph(assets []asset.Asset) Graph {
 				g.byDomain[key] = append(g.byDomain[key], a)
 			}
 		}
-		// Index assets by every SG ID in their security_groups or nsg_ids metadata
-		// so SharedSecurityGroup emits membership edges in O(assets) not O(assets²).
+		// Index assets by every SG ID in their security_groups metadata so
+		// SharedSecurityGroup emits membership edges in O(assets) not O(assets²).
+		for _, sgID := range splitValues(a.Metadata["security_groups"]) {
+			g.assetsBySG[sgID] = append(g.assetsBySG[sgID], a)
+		}
 		// Azure VMs carry their NSGs in nsg_ids (Azure NSGs are collected as
-		// security_group assets), so folding both keys in records Azure NSG
-		// membership the same way as AWS SG membership.
-		for _, sgID := range append(splitValues(a.Metadata["security_groups"]), splitValues(a.Metadata["nsg_ids"])...) {
-			if sgID != "" {
-				g.assetsBySG[sgID] = append(g.assetsBySG[sgID], a)
-			}
+		// security_group assets). Azure resource IDs are case-insensitive and the
+		// VM's reference need not match the NSG's own casing, so these are
+		// grouped on the folded ID; AWS sg- IDs above stay exact.
+		for _, nsgID := range splitValues(a.Metadata["nsg_ids"]) {
+			key := strings.ToLower(nsgID)
+			nsgMembers[key] = append(nsgMembers[key], a)
 		}
 	}
 	// Keep only groupings whose key is a real security_group asset. The
@@ -461,6 +465,12 @@ func NewGraph(assets []asset.Asset) Graph {
 	for sgID := range g.assetsBySG {
 		if _, ok := g.securityGroups[sgID]; !ok {
 			delete(g.assetsBySG, sgID)
+		}
+	}
+	// NSG members go under the NSG asset's own ID, the node the edge points at.
+	for sgID := range g.securityGroups {
+		if members := nsgMembers[strings.ToLower(sgID)]; len(members) > 0 {
+			g.assetsBySG[sgID] = append(g.assetsBySG[sgID], members...)
 		}
 	}
 	return g

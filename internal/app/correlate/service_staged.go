@@ -185,6 +185,13 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 		}
 		return nil
 	}
+	var firewallAccounts map[string]bool
+	if changed != nil {
+		firewallAccounts = make(map[string]bool)
+		for _, account := range changedFirewallAccounts(changed) {
+			firewallAccounts[account] = true
+		}
+	}
 	// Pending live verification is a result of the entire successful pass. Keep
 	// stateful rules private until output publication succeeds, including when a
 	// later rule or annotation hits its budget. Correlation jobs remain serialized.
@@ -195,7 +202,7 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 			pending[original] = staged
 			rule = staged
 		}
-		if err := s.runStagedRule(ctx, snapshot, rule, run); err != nil {
+		if err := s.runStagedRule(ctx, snapshot, rule, firewallAccounts, run); err != nil {
 			return 0, fmt.Errorf("staged rule %s: %w", rule.Name(), err)
 		}
 	}
@@ -278,6 +285,9 @@ const (
 	// refDeclaredTarget: the context row names the page row's ID instead, in
 	// target_arn or else target_id.
 	refDeclaredTarget
+	// refAccount: the page row reads the context rows of its own non-empty
+	// account, so the IDs to look for are accounts.
+	refAccount
 )
 
 // stagedContextRef says which page rows read one context type of a rule.
@@ -313,8 +323,8 @@ func stagedContextRefs(rule Rule) map[string][]stagedContextRef {
 			// An Azure VM names its NSGs inside the nic_nsgs JSON and matches
 			// them case-insensitively, which no exact condition here mirrors.
 			"security_group": {{pages: []string{"ec2_instance"}, kind: refList, keys: []string{"security_groups"}}, {pages: []string{"azure_vm"}}},
-			// A firewall governs instances by project, network and tags.
-			"gcp_firewall": {{pages: []string{"gce_instance"}}},
+			// A firewall governs instances of its own project only.
+			"gcp_firewall": {{pages: []string{"gce_instance"}, kind: refAccount}},
 			// A public IP is its own entry point; no page row reads it.
 			"azure_public_ip": {},
 		}
@@ -326,7 +336,9 @@ func stagedContextRefs(rule Rule) map[string][]stagedContextRef {
 	return nil
 }
 
-func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule Rule, run func(Rule, []asset.Asset) error) error {
+// firewallAccounts are the projects a partial run evaluates the firewall rules
+// for, the only ones whose instances it loads completely. Nil is every project.
+func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule Rule, firewallAccounts map[string]bool, run func(Rule, []asset.Asset) error) error {
 	types, contextTypes, anchor := stagedRuleInput(rule)
 	// Absence is usable only after StageView has successfully consumed the whole
 	// source. Still call the rule once: stateful empty-sweep resets are required.
@@ -338,6 +350,9 @@ func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule R
 		return s.runStagedDNS(ctx, snapshot)
 	case GCPFirewallApplies, GCPFirewallReachability:
 		for _, account := range snapshot.Accounts([]string{"gcp_firewall"}) {
+			if firewallAccounts != nil && !firewallAccounts[account] {
+				continue
+			}
 			input, err := s.readStagedContext(ctx, snapshot, types, &account)
 			if err != nil {
 				return err

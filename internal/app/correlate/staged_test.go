@@ -93,6 +93,8 @@ func fakeReferences(a asset.Asset, ref stagedReference) bool {
 	case refPodServiceAccount:
 		id, ok := serviceAccountIDFor(a)
 		return ok && slices.Contains(ref.ids, id)
+	case refAccount:
+		return slices.Contains(ref.ids, a.AccountID)
 	}
 	return false
 }
@@ -272,6 +274,7 @@ func TestStagedPartialAgreesWithFullSweep(t *testing.T) {
 			{narrowRole}, {narrowRole, "vm-01"}, {"sg-shared"}, {"sg-narrow"}, {"sg-narrow", "vm-narrow"},
 			{narrowSA}, {"prod/namespace/payments/serviceaccount/api"}, {defaultSA, "prod/pod/payments/api-1"},
 			{"declared-tf-narrow"}, {"declared-tf-gce", "fn-narrow"}, {"azure-ip-1"}, {"prod/service/payments/api"},
+			{"fw-web-p1"}, {"gce-public-p2"}, {"gce-public-p1", "gce-04"},
 		} {
 			t.Run(fmt.Sprintf("%T/%v", rule, changed), func(t *testing.T) {
 				partial := &fakeWriter{}
@@ -339,7 +342,7 @@ func TestPartialScope(t *testing.T) {
 		{name: "DNS targets load in full only when records exist", rules: []Rule{DNSPointsTo{}}, changed: changed("ec2_instance"),
 			full: []string{"dns_record"}, changedOnly: []string{"azure_public_ip", "azure_vm", "ec2_instance", "elastic_ip", "gce_instance", "gcp_forwarding_rule", "load_balancer"},
 			anchored: map[string][]string{"dns_record": {"azure_public_ip", "azure_vm", "ec2_instance", "elastic_ip", "gce_instance", "gcp_forwarding_rule", "load_balancer"}}},
-		{name: "GCP instances load in full only when firewalls exist", rules: []Rule{GCPFirewallApplies{}}, changed: changed("gce_instance"),
+		{name: "GCP instances load for the changed projects only when firewalls exist", rules: []Rule{GCPFirewallApplies{}}, changed: changed("gce_instance"),
 			full: []string{"gcp_firewall"}, changedOnly: []string{"gce_instance", "vpc_network"},
 			anchored: map[string][]string{"gcp_firewall": {"gce_instance", "vpc_network"}}},
 	}

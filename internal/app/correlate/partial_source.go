@@ -23,11 +23,12 @@ type partialScope struct {
 	full []string
 	// changedOnly types are loaded for the changed IDs alone.
 	changedOnly []string
-	// anchored maps an anchor type to changedOnly types that are loaded
-	// completely instead once the snapshot holds a row of the anchor. DNS
+	// anchored maps an anchor type to changedOnly types that need more than
+	// the changed rows once the snapshot holds a row of the anchor. DNS
 	// resolution caps the targets sharing a value by rank among all of them,
-	// and a GCP firewall rule links instances of a project to each other, so
-	// neither can be evaluated on the changed assets alone. Both produce
+	// so its types are then loaded completely. A GCP firewall rule links
+	// instances of one project to each other, so its types are loaded for the
+	// projects of the changed rows (changedFirewallAccounts). Both produce
 	// nothing without their anchor, which is what makes deferring safe.
 	anchored map[string][]string
 	// referenced adds, to changedOnly types, the rows that read a changed
@@ -42,6 +43,30 @@ type partialReference struct {
 	types   []string
 	kind    stagedRefKind
 	keys    []string
+}
+
+const firewallAnchor = "gcp_firewall"
+
+// changedFirewallAccounts are the projects whose firewall edges a partial run
+// can alter. GCPFirewallApplies and GCPFirewallReachability link a firewall
+// only to instances of its own non-empty account, so every edge is derived
+// from the rows of one project and changes only when one of those rows does.
+// A row keeps its project: the collector derives both ID and account from it.
+func changedFirewallAccounts(changed []asset.Asset) []string {
+	return changedAccounts(changed, GCPFirewallApplies{}.InterestedIn())
+}
+
+// changedAccounts returns the distinct non-empty accounts of the changed rows
+// of the given types.
+func changedAccounts(changed []asset.Asset, types []string) []string {
+	var accounts []string
+	for _, a := range changed {
+		if a.AccountID != "" && slices.Contains(types, a.Type) && !slices.Contains(accounts, a.AccountID) {
+			accounts = append(accounts, a.AccountID)
+		}
+	}
+	slices.Sort(accounts)
+	return accounts
 }
 
 func partialScopeFor(rules []Rule, changedTypes map[string]bool) partialScope {
@@ -133,6 +158,10 @@ func partialScopeFor(rules []Rule, changedTypes map[string]bool) partialScope {
 
 // stagePartialRows completes a partial snapshot after its full types are in.
 func stagePartialRows(ctx context.Context, loader stagedViewLoader, snapshot stagedView, scope partialScope, changed []asset.Asset, limits StagedViewLimits) error {
+	changedIDs := make(map[string][]string)
+	for _, a := range changed {
+		changedIDs[a.Type] = append(changedIDs[a.Type], a.ID)
+	}
 	var promoted []string
 	promote := func(types []string) {
 		for _, kind := range types {
@@ -141,21 +170,32 @@ func stagePartialRows(ctx context.Context, loader stagedViewLoader, snapshot sta
 			}
 		}
 	}
+	type narrowedLoad struct {
+		types []string
+		ref   stagedReference
+	}
+	var loads []narrowedLoad
 	for anchor, types := range scope.anchored {
-		if snapshot.Count([]string{anchor}) != 0 {
+		switch {
+		case snapshot.Count([]string{anchor}) == 0:
+		case anchor == firewallAnchor:
+			loads = append(loads, narrowedLoad{types, stagedReference{kind: refAccount, ids: changedFirewallAccounts(changed)}})
+		default:
 			promote(types)
 		}
 	}
-	changedIDs := make(map[string][]string)
-	for _, a := range changed {
-		changedIDs[a.Type] = append(changedIDs[a.Type], a.ID)
-	}
-	// A reference query aggregates every row of its types on the server. More
-	// changed context rows than one query holds cost more that way than the
-	// complete load does.
 	for _, ref := range scope.referenced {
-		if ref.kind != refDeclaredTarget && len(changedIDs[ref.context]) > stagedRowIDsPerQuery {
-			promote(ref.types)
+		ids := changedIDs[ref.context]
+		if ref.kind == refAccount {
+			ids = changedAccounts(changed, []string{ref.context})
+		}
+		loads = append(loads, narrowedLoad{ref.types, stagedReference{kind: ref.kind, keys: ref.keys, ids: ids}})
+	}
+	// A narrowed query aggregates every row of its types on the server. More
+	// IDs than one query holds cost more that way than the complete load does.
+	for _, load := range loads {
+		if load.ref.kind != refDeclaredTarget && len(load.ref.ids) > stagedRowIDsPerQuery {
+			promote(load.types)
 		}
 	}
 	slices.Sort(promoted)
@@ -181,18 +221,18 @@ func stagePartialRows(ctx context.Context, loader stagedViewLoader, snapshot sta
 			return err
 		}
 	}
-	for _, ref := range scope.referenced {
-		types, ids := remaining(ref.types), changedIDs[ref.context]
-		if len(types) == 0 {
+	for _, load := range loads {
+		types := remaining(load.types)
+		if len(types) == 0 || len(load.ref.ids) == 0 {
 			continue
 		}
-		if ref.kind != refDeclaredTarget {
-			if err := loader.StageReferencing(ctx, snapshot, types, stagedReference{kind: ref.kind, keys: ref.keys, ids: ids}); err != nil {
+		if load.ref.kind != refDeclaredTarget {
+			if err := loader.StageReferencing(ctx, snapshot, types, load.ref); err != nil {
 				return err
 			}
 			continue
 		}
-		targets, err := declaredTargets(ctx, snapshot, ref.context, ids, limits)
+		targets, err := declaredTargets(ctx, snapshot, load.ref.ids, limits)
 		if err != nil {
 			return err
 		}
@@ -209,13 +249,13 @@ func stagePartialRows(ctx context.Context, loader stagedViewLoader, snapshot sta
 
 // declaredTargets returns the live IDs the given declarations name, read the
 // way TFOwnership reads them.
-func declaredTargets(ctx context.Context, snapshot stagedView, declaredType string, ids []string, limits StagedViewLimits) ([]string, error) {
+func declaredTargets(ctx context.Context, snapshot stagedView, ids []string, limits StagedViewLimits) ([]string, error) {
 	changed := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		changed[id] = true
 	}
 	var targets []string
-	err := snapshot.Read(ctx, []string{declaredType}, nil, limits.PageRows, limits.PageBytes, func(page []asset.Asset) error {
+	err := snapshot.Read(ctx, []string{"declared_tf_resource"}, nil, limits.PageRows, limits.PageBytes, func(page []asset.Asset) error {
 		for _, d := range page {
 			if !changed[d.ID] {
 				continue

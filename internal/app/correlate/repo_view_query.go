@@ -99,6 +99,10 @@ const stagedRefValueCond = `(JSONExtractString(row.8, ?) IN (%s)` + stagedRefUnp
 // commas and trimmed. A whole element must equal the ID, never a substring.
 const stagedRefListCond = `(hasAny(arrayMap(v -> trimBoth(v), splitByChar(',', JSONExtractString(row.8, ?))), [%s])` + stagedRefUnprovableKey + `)`
 
+// stagedRefAccountCond compares the account of the latest row, which is the
+// account the snapshot groups the row under.
+const stagedRefAccountCond = `row.3 IN (%s)`
+
 // stagedRefPodServiceAccountCond rebuilds serviceAccountIDFor: the pod ID up
 // to its first "/pod/", then the trimmed namespace and service account name,
 // each "default" when empty.

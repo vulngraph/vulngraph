@@ -43,7 +43,27 @@ func partialReferenceFixture() []asset.Asset {
 		asset.Asset{ID: defaultSA, Type: "k8s_service_account"},
 		asset.Asset{ID: "prod/pod/default/bare", Type: "k8s_pod"},
 		asset.Asset{ID: "declared-tf-narrow", Type: "declared_tf_resource", Metadata: map[string]string{"repo": "org/repo", "target_arn": "fn-narrow"}},
+		// One project's world-open firewall and a public instance in each
+		// project on the same network name and tag.
+		asset.Asset{ID: "fw-web-p1", Type: "gcp_firewall", AccountID: "p1", Metadata: map[string]string{
+			"network": "default", "target_tags": "web", "source_ranges": "0.0.0.0/0", "direction": "INGRESS", "allowed": "tcp:443"}},
+		webGCE("gce-public-p1", "p1"), webGCE("gce-public-p2", "p2"),
 	)
+}
+
+func webGCE(id, project string) asset.Asset {
+	return asset.Asset{ID: id, Type: "gce_instance", AccountID: project, PublicIP: "198.51.100.20", PrivateIP: "10.0.0.5",
+		Metadata: map[string]string{"network": "default", "network_tags": "web", "firewall_rules_complete": "true"}}
+}
+
+func countAccount(rows []asset.Asset, kind, account string) int {
+	n := 0
+	for _, a := range rows {
+		if a.Type == kind && a.AccountID == account {
+			n++
+		}
+	}
+	return n
 }
 
 func countTypes(rows []asset.Asset, types ...string) int {
@@ -91,8 +111,8 @@ func TestStagedPartialLoadsOnlyRowsReadingAChangedContextRow(t *testing.T) {
 		// No exact reference: label and tag matching keep the complete load.
 		{name: "service selector", rule: K8sServiceTargets{}, changed: "prod/service/payments/api", context: []string{"k8s_service"},
 			pages: countTypes(rows, "k8s_pod", "k8s_deployment"), edges: []string{"prod/service/payments/api|targets|prod/pod/payments/api-1"}},
-		{name: "firewall exposure", rule: InternetReachability{}, changed: "fw-p1", context: reachabilityContext,
-			pages: countTypes(rows, "gce_instance")},
+		{name: "firewall exposure", rule: InternetReachability{}, changed: "fw-web-p1", context: reachabilityContext,
+			pages: countAccount(rows, "gce_instance", "p1"), edges: []string{"gce-public-p1|exposed_to_internet|internet"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -140,6 +160,63 @@ func TestStagedPartialStagesARowSelectedTwiceOnce(t *testing.T) {
 	require.Equal(t, 1, loader.snapshot.Count([]string{"ec2_instance"}), "vm-narrow is changed, names the role and names the group")
 }
 
+// Both firewall rules link a firewall to instances of its own project only, so
+// a partial run loads and evaluates the projects of the changed rows and
+// reproduces exactly the full sweep's edges of those projects.
+func TestStagedPartialEvaluatesFirewallRulesForChangedProjectsOnly(t *testing.T) {
+	rows := partialReferenceFixture()
+	project := make(map[string]string, len(rows))
+	for _, a := range rows {
+		project[a.ID] = a.AccountID
+	}
+	limits := DefaultStagedViewLimits()
+	limits.PageRows = 3
+	for _, rule := range []Rule{GCPFirewallApplies{}, GCPFirewallReachability{}} {
+		full := &fakeWriter{}
+		_, err := NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, full, []Rule{rule}).WithStagedViews(limits).Correlate(context.Background())
+		require.NoError(t, err)
+		for _, tt := range []struct {
+			name     string
+			with     []Rule
+			changed  []string
+			projects []string
+			rows     int
+		}{
+			{name: "instance", changed: []string{"gce-03"}, projects: []string{"p2"},
+				rows: countTypes(rows, "gcp_firewall") + countAccount(rows, "gce_instance", "p2")},
+			{name: "firewall", changed: []string{"fw-p1"}, projects: []string{"p1"},
+				rows: countTypes(rows, "gcp_firewall") + countAccount(rows, "gce_instance", "p1")},
+			{name: "both projects", changed: []string{"fw-p1", "gce-03"}, projects: []string{"p1", "p2"},
+				rows: countTypes(rows, "gcp_firewall", "gce_instance")},
+			// DNS records exist, so DNSPointsTo loads every instance. The other
+			// project is then complete in the snapshot and still not evaluated.
+			{name: "instance with every instance loaded", with: []Rule{DNSPointsTo{}}, changed: []string{"gce-03"}, projects: []string{"p2"},
+				rows: countTypes(rows, append([]string{"gcp_firewall"}, DNSPointsTo{}.InterestedIn()...)...)},
+		} {
+			t.Run(fmt.Sprintf("%T/%s", rule, tt.name), func(t *testing.T) {
+				loader := &stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}
+				partial := &fakeWriter{}
+				_, err := NewService(loader, partial, append([]Rule{rule}, tt.with...)).WithStagedViews(limits).PartialCorrelate(context.Background(), tt.changed)
+				require.NoError(t, err)
+				require.Equal(t, tt.rows, loader.snapshot.Stats().SourceRows)
+				var want, got []asset.Edge
+				for _, e := range full.got {
+					if slices.Contains(tt.projects, project[e.SrcID]) {
+						want = append(want, e)
+					}
+				}
+				for _, e := range partial.got {
+					if e.EdgeType != EdgeDNSPointsTo {
+						got = append(got, e)
+					}
+				}
+				require.NotEmpty(t, want)
+				require.ElementsMatch(t, want, got)
+			})
+		}
+	}
+}
+
 // contextMutation is one change to a context row: the store before it, the
 // store after it, and the changed IDs a partial run is told about.
 type contextMutation struct {
@@ -175,6 +252,12 @@ func contextMutations() []contextMutation {
 		{name: "default k8s service account appears", before: without(defaultSA), after: after, changed: []string{defaultSA}},
 		{name: "terraform declaration appears", before: without("declared-tf-narrow"), after: after, changed: []string{"declared-tf-narrow"}},
 		{name: "terraform declaration retargets", before: with("declared-tf-narrow", map[string]string{"repo": "org/repo", "target_id": "gce-01"}), after: after, changed: []string{"declared-tf-narrow"}},
+		{name: "world firewall appears", before: without("fw-web-p1"), after: after, changed: []string{"fw-web-p1"}},
+		{name: "world firewall closes", before: after, after: with("fw-web-p1", map[string]string{
+			"network": "default", "target_tags": "web", "source_ranges": "10.0.0.0/8", "direction": "INGRESS", "allowed": "tcp:443"}), changed: []string{"fw-web-p1"}},
+		{name: "firewall appears", before: without("fw-p2"), after: after, changed: []string{"fw-p2"}},
+		{name: "instance joins a firewall's tag", before: with("gce-00", map[string]string{"network": "default", "network_tags": "idle"}), after: after, changed: []string{"gce-00"}},
+		{name: "instances of two projects change", before: without("gce-00", "gce-01"), after: after, changed: []string{"gce-00", "gce-01"}},
 		{name: "role and its instance change together", before: without(narrowRole, "vm-narrow"), after: after, changed: []string{narrowRole, "vm-narrow"}},
 		{name: "role and group change together", before: without(narrowRole, "sg-narrow"), after: after, changed: []string{narrowRole, "sg-narrow"}},
 	}
@@ -241,6 +324,7 @@ func TestStagedReferenceConditionsBindEveryPlaceholder(t *testing.T) {
 		{kind: refValue, keys: []string{"exec_role"}, args: 3 + len(ids)},
 		{kind: refList, keys: []string{"security_groups", "nsg_ids"}, args: 2 * (3 + len(ids))},
 		{kind: refPodServiceAccount, args: len(ids)},
+		{kind: refAccount, args: len(ids)},
 	} {
 		cond, args, err := stagedReferenceCond(tt.kind, tt.keys, ids)
 		require.NoError(t, err)

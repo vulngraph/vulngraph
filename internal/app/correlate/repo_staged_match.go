@@ -49,6 +49,8 @@ func stagedReferenceCond(kind stagedRefKind, keys, ids []string) (string, []any,
 	switch kind {
 	case refPodServiceAccount:
 		return fmt.Sprintf(stagedRefPodServiceAccountCond, placeholders), idArgs, nil
+	case refAccount:
+		return fmt.Sprintf(stagedRefAccountCond, placeholders), idArgs, nil
 	case refValue:
 		template = stagedRefValueCond
 	case refList:

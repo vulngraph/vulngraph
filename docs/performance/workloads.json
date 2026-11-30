@@ -2429,6 +2429,7 @@
         "module:internal/app/repocache/domain.go",
         "module:internal/app/repocache/repo.go",
         "module:internal/collect/github/github.go",
+        "module:internal/collect/github/image_evidence.go",
         "module:internal/collect/github/ratelimit.go",
         "module:internal/collect/github/repository_derivation.go",
         "module:internal/collect/github/repository_read_cache.go",

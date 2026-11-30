@@ -2,7 +2,9 @@ package github
 
 import (
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,11 +68,14 @@ func HarvestImageRefs(content []byte) []string {
 // container_image happens in the ImageOwnership correlate rule, the same
 // collector-supplies / correlate-joins split every other IaC slice uses.
 //
-// Deduped by image, not by (image, path): one repo often writes the same image
-// ref in several per-environment values files, and one evidence row per file
-// would multiply the asset count for a "which file" answer that carries no
-// extra signal here. The first path in sorted order is kept as the evidence.
-func projectDeclaredImageBuilds(byImage map[string]string, repo string, now time.Time) []asset.Asset {
+// One row per image, carrying the strongest evidence the repository holds for
+// it: build_evidence says whether a workflow pushes it, a compose file builds
+// it, or a file merely mentions it; dockerfile is the recipe that build site
+// names, when it is one of the repository's own dockerfiles; repo_dockerfiles
+// is how many recipes the repository holds at all.
+//
+// Past the per-repo bound build sites are kept ahead of references.
+func projectDeclaredImageBuilds(byImage map[string]imageEvidence, dockerfiles []string, repo string, now time.Time) []asset.Asset {
 	if len(byImage) == 0 {
 		return nil
 	}
@@ -80,11 +85,19 @@ func projectDeclaredImageBuilds(byImage map[string]string, repo string, now time
 	}
 	sort.Strings(images)
 	if len(images) > harvestMaxImagesPerRepo {
+		sort.SliceStable(images, func(i, j int) bool {
+			return evidenceRank(byImage[images[i]].Kind) > evidenceRank(byImage[images[j]].Kind)
+		})
 		images = images[:harvestMaxImagesPerRepo]
+		sort.Strings(images)
 	}
 
 	assets := make([]asset.Asset, 0, len(images))
 	for _, img := range images {
+		ev := byImage[img]
+		if !slices.Contains(dockerfiles, ev.Dockerfile) {
+			ev.Dockerfile = ""
+		}
 		assets = append(assets, asset.Asset{
 			ID:           "declared_image_build:" + repo + ":" + img,
 			Name:         img,
@@ -93,9 +106,12 @@ func projectDeclaredImageBuilds(byImage map[string]string, repo string, now time
 			DiscoveredAt: now,
 			LastSeen:     now,
 			Metadata: map[string]string{
-				"repo":  repo,
-				"path":  byImage[img],
-				"image": img,
+				"repo":             repo,
+				"path":             ev.Path,
+				"image":            img,
+				"build_evidence":   ev.Kind,
+				"dockerfile":       ev.Dockerfile,
+				"repo_dockerfiles": strconv.Itoa(len(dockerfiles)),
 			},
 		})
 	}

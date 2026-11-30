@@ -57,10 +57,10 @@ func TestHarvestImageRefs_GHCRAndECR(t *testing.T) {
 
 func TestProjectDeclaredImageBuilds_ShapeAndCap(t *testing.T) {
 	now := time.Now()
-	assets := projectDeclaredImageBuilds(map[string]string{
-		"eu.gcr.io/p/a": "helm/values.yaml",
-		"eu.gcr.io/p/b": "deploy/production.yaml",
-	}, "org/repo", now)
+	assets := projectDeclaredImageBuilds(map[string]imageEvidence{
+		"eu.gcr.io/p/a": {Kind: evidenceReference, Path: "helm/values.yaml"},
+		"eu.gcr.io/p/b": {Kind: evidenceReference, Path: "deploy/production.yaml"},
+	}, nil, "org/repo", now)
 
 	require.Len(t, assets, 2)
 	require.Equal(t, "declared_image_build:org/repo:eu.gcr.io/p/a", assets[0].ID)
@@ -68,24 +68,30 @@ func TestProjectDeclaredImageBuilds_ShapeAndCap(t *testing.T) {
 	require.Equal(t, "org/repo", assets[0].Metadata["repo"])
 	require.Equal(t, "eu.gcr.io/p/a", assets[0].Metadata["image"])
 	require.Equal(t, "helm/values.yaml", assets[0].Metadata["path"])
+	require.Equal(t, evidenceReference, assets[0].Metadata["build_evidence"])
 
-	require.Empty(t, projectDeclaredImageBuilds(nil, "org/repo", now))
+	require.Empty(t, projectDeclaredImageBuilds(nil, nil, "org/repo", now))
 }
 
 // The per-repo cap must truncate deterministically: a registry-mirror manifest
 // that lists thousands of images must drop the SAME tail every sync, not a
 // map-iteration-order sample that churns the asset set on every run.
 func TestProjectDeclaredImageBuilds_CapTruncatesDeterministically(t *testing.T) {
-	byImage := map[string]string{}
+	byImage := map[string]imageEvidence{}
 	for i := 0; i < harvestMaxImagesPerRepo+50; i++ {
-		byImage[imageKey(i)] = "values.yaml"
+		byImage[imageKey(i)] = imageEvidence{Kind: evidenceReference, Path: "values.yaml"}
 	}
-	first := projectDeclaredImageBuilds(byImage, "org/repo", time.Now())
-	second := projectDeclaredImageBuilds(byImage, "org/repo", time.Now())
+	// The one image the repository builds sorts last; a mention must not
+	// crowd it out of the bound.
+	built := "eu.gcr.io/p/zzz-built"
+	byImage[built] = imageEvidence{Kind: evidenceBuildPush, Path: ".github/workflows/release.yml"}
+	first := projectDeclaredImageBuilds(byImage, nil, "org/repo", time.Now())
+	second := projectDeclaredImageBuilds(byImage, nil, "org/repo", time.Now())
 	require.Len(t, first, harvestMaxImagesPerRepo)
 	for i := range first {
 		require.Equal(t, first[i].ID, second[i].ID)
 	}
+	require.Equal(t, "declared_image_build:org/repo:"+built, first[len(first)-1].ID)
 }
 
 func imageKey(i int) string {

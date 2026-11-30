@@ -621,7 +621,7 @@ func TestTreeThatMovesMidReadIsIncomplete(t *testing.T) {
 // is derived from the same repository content. When this test fails, decide
 // whether derivationVersion must be bumped (see its comment), then set the pin
 // to the digest the failure prints.
-const derivationInputsPin = "09bb20c90e5acbf5"
+const derivationInputsPin = "5a6d6152a6d74c13"
 
 func TestDerivationInputsPinned(t *testing.T) {
 	var files []string
@@ -631,7 +631,7 @@ func TestDerivationInputsPinned(t *testing.T) {
 		require.NotEmpty(t, matches, pattern)
 		files = append(files, matches...)
 	}
-	files = append(files, "iac.go", "k8s_ingest.go", "identity_harvest.go", "image_harvest.go", "workflow_ingest.go",
+	files = append(files, "iac.go", "k8s_ingest.go", "identity_harvest.go", "image_harvest.go", "image_evidence.go", "workflow_ingest.go",
 		"tfstate_ingest.go", "sbom.go", "sbom_report.go", "repository_sources.go", "repository_derivation.go", "repository_read_cache.go",
 		"source_coverage.go")
 	sort.Strings(files)

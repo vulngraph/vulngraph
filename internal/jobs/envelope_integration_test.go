@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,7 +151,12 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 		"freshness_diagnostic_seconds": 1800,
 		"qualification":                "private batch prototype; durable raw-key progress is enumeration only, not scoring completion; ordinary new-pass recurrence unchanged"}
 
+	var freshnessState atomic.Uint32 // 0 awaiting witness, 1 timely witness, 2 deadline missed
 	t.Cleanup(func() {
+		if freshnessState.Load() == 2 {
+			r.Failures = append(r.Failures, "no complete full-corpus changed-factor witness within 1800s")
+			r.Passed = false
+		}
 		r.Passed = r.Passed && !t.Failed()
 		if t.Failed() && len(r.Failures) == 0 {
 			r.Failures = append(r.Failures, "integration assertion failed; retained run.log has the exact assertion")
@@ -310,6 +316,12 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	stopReads := envelopeReads(t, ctx, inv, findings, graph, trace, r)
 	defer stopReads()
 	previousFailedJobs := 0
+	var changedDeadline time.Time
+	recordWitness := func(audit envelopeFreshnessAudit, completed time.Time) {
+		if envelopeTimelyWitness(audit, completed, changedDeadline, expectedFindings) && freshnessState.CompareAndSwap(0, 1) {
+			trace.write(map[string]any{"event": "changed_factor_witness", "completed_at": completed, "deadline": changedDeadline, "audit": audit})
+		}
+	}
 	for wave, name := range []string{"initial", "unchanged", "changed_one_percent", "partial_omission", "confirmed_deletion", "reappearance"} {
 		if wave == 2 {
 			producer.revision.Store(1)
@@ -325,6 +337,23 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 		}
 		lastWave = wave
 		start := time.Now()
+		if wave == 2 {
+			changedDeadline = start.Add(30 * time.Minute)
+			timerDone := make(chan struct{})
+			timer := time.AfterFunc(time.Until(changedDeadline), func() {
+				defer close(timerDone)
+				if freshnessState.CompareAndSwap(0, 2) {
+					trace.write(map[string]any{"event": "changed_factor_deadline", "deadline": changedDeadline, "reason": "no complete full-corpus changed-factor witness"})
+					cancel()
+				}
+			})
+			// Join an already-running callback before trace/database cleanup.
+			defer func() {
+				if !timer.Stop() {
+					<-timerDone
+				}
+			}()
+		}
 		trace.write(map[string]any{"event": "wave_start", "wave": name})
 		for _, i := range envelopeSchedule(scopes) {
 			_, err = client.Insert(ctx, SyncConnectorArgs{ConnectorID: ids[i]}, nil)
@@ -380,8 +409,10 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 				envelopeVerifyFindings(t, verifyCtx, findings, r.Sizes, scopes, wave)
 			}
 			audit, auditErr := envelopeAuditFreshness(verifyCtx, ch, r.Sizes, scopes, wave, name)
+			completed := time.Now().UTC()
 			r.Freshness = append(r.Freshness, audit)
 			require.NoError(t, auditErr)
+			recordWitness(audit, completed)
 			if wave >= 2 {
 				feasibility, feasibilityErr := envelopeFreshnessFeasibility(verifyCtx, pool, audit, r.Waves[2]["started_at"].(time.Time).Add(30*time.Minute))
 				r.Waves[len(r.Waves)-1]["enrichment_schedule_feasibility"] = feasibility
@@ -405,12 +436,13 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	}
 	// Do not enqueue a forced scoring sweep. Observe the real periodic/cache
 	// path, with a declared bounded diagnostic wait, while reads remain active.
-	if len(r.Waves) > 1 {
-		freshnessDeadline := r.Waves[2]["started_at"].(time.Time).Add(30 * time.Minute)
-		if err := envelopeWaitFreshness(ctx, ch, r.Sizes, scopes, lastWave, freshnessDeadline, r, trace); err != nil {
+	if len(r.Waves) > 2 && freshnessState.Load() != 1 {
+		if err := envelopeWaitFreshness(ctx, ch, r.Sizes, scopes, lastWave, changedDeadline, r, trace); err != nil {
 			r.Failures = append(r.Failures, err.Error())
 			require.NoError(t, err)
 		}
+		recordWitness(r.Freshness[len(r.Freshness)-1], time.Now().UTC())
+		require.Equal(t, uint32(1), freshnessState.Load(), "freshness proof must finish inside its deadline")
 	}
 	trace.write(map[string]any{"event": "final_drain_start"})
 	require.Zero(t, envelopeDrain(t, ctx, pool, ch, trace, r), "fresh factors alone do not prove background work completed")
@@ -599,4 +631,44 @@ func envelopeBootstrapRuntime(t *testing.T, ctx context.Context, app *db.CH) per
 	require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("PERF_ENVELOPE_DIR"), "runtime-bootstrap.json"), data, 0600))
 	require.NoError(t, bootstrapErr)
 	return manifest
+}
+
+// An audit's At is its start, never its proof completion. A deletion-reduced
+// corpus, partial scan or later successful audit cannot establish this witness.
+func envelopeTimelyWitness(a envelopeFreshnessAudit, completed, deadline time.Time, expected int) bool {
+	return expected > 0 && !deadline.IsZero() && a.Wave >= 2 && a.Wave != 4 &&
+		a.Complete && a.Error == "" && a.Expected == expected && a.Matched == expected &&
+		a.Missing == 0 && a.Stale == 0 && !a.At.Before(deadline.Add(-30*time.Minute)) && !completed.Before(a.At) && !completed.After(deadline)
+}
+
+func TestEnvelopeTimelyWitness(t *testing.T) {
+	deadline := time.Date(2026, 11, 29, 23, 0, 0, 0, time.UTC)
+	base := envelopeFreshnessAudit{Wave: 2, At: deadline.Add(-time.Minute), Expected: 20000000, Matched: 20000000, Complete: true}
+	for _, tc := range []struct {
+		name      string
+		change    func(*envelopeFreshnessAudit)
+		completed time.Time
+		want      bool
+	}{
+		{"timely", func(*envelopeFreshnessAudit) {}, deadline.Add(-time.Second), true},
+		{"at deadline", func(*envelopeFreshnessAudit) {}, deadline, true},
+		{"audit predates change", func(a *envelopeFreshnessAudit) { a.At = deadline.Add(-31 * time.Minute) }, deadline, false},
+		{"completion predates audit", func(*envelopeFreshnessAudit) {}, deadline.Add(-2 * time.Minute), false},
+		{"late despite early start", func(*envelopeFreshnessAudit) {}, deadline.Add(time.Nanosecond), false},
+		{"partial", func(a *envelopeFreshnessAudit) { a.Complete = false }, deadline, false},
+		{"deletion reduced", func(a *envelopeFreshnessAudit) { a.Wave = 4; a.Expected--; a.Matched-- }, deadline, false},
+		{"deletion full", func(a *envelopeFreshnessAudit) { a.Wave = 4 }, deadline, false},
+		{"wrong expected", func(a *envelopeFreshnessAudit) { a.Expected-- }, deadline, false},
+		{"missing", func(a *envelopeFreshnessAudit) { a.Missing = 1; a.Matched-- }, deadline, false},
+		{"stale", func(a *envelopeFreshnessAudit) { a.Stale = 1; a.Matched-- }, deadline, false},
+		{"error", func(a *envelopeFreshnessAudit) { a.Error = "cancelled" }, deadline, false},
+		{"unchanged", func(a *envelopeFreshnessAudit) { a.Wave = 1 }, deadline, false},
+		{"reappearance", func(a *envelopeFreshnessAudit) { a.Wave = 5 }, deadline, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := base
+			tc.change(&a)
+			require.Equal(t, tc.want, envelopeTimelyWitness(a, tc.completed, deadline, 20000000))
+		})
+	}
 }

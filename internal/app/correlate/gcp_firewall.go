@@ -101,10 +101,11 @@ func (GCPFirewallApplies) Edges(g Graph) iter.Seq[asset.Edge] {
 // the cap are dropped without a log line or a marker on the edges kept.
 const maxFirewallReachEdgesPerRule = 2000
 
-// GCPFirewallReachability projects tag-based intra-VPC ingress into asset→asset
-// sg_allows_from edges — the GCP counterpart to SecurityGroupAllows. A firewall
-// rule that admits ingress from source-tagged instances means each governed
-// instance "permits ingress from" each source instance; that lateral adjacency
+// GCPFirewallReachability projects tag- and service-account-based intra-VPC
+// ingress into asset→asset sg_allows_from edges — the GCP counterpart to
+// SecurityGroupAllows. A firewall rule that admits ingress from instances it
+// names by source tag or source service account means each governed instance
+// "permits ingress from" each source instance; that lateral adjacency
 // is invisible today because gcp_firewall is never loaded into Ladybug as a node.
 // World-open ingress (0.0.0.0/0) is deliberately NOT emitted here — that is
 // internet exposure, owned by InternetReachability, not lateral movement.
@@ -136,12 +137,14 @@ func (GCPFirewallReachability) Edges(g Graph) iter.Seq[asset.Edge] {
 				continue
 			}
 			sourceTags := splitValues(fw.Metadata["source_tags"])
-			if len(sourceTags) == 0 {
-				continue // no source tags → nothing to link laterally (world-open is InternetReachability's job)
+			sourceSAs := splitValues(fw.Metadata["source_sas"])
+			if len(sourceTags) == 0 && len(sourceSAs) == 0 {
+				continue // no instance sources → nothing to link laterally (world-open is InternetReachability's job)
 			}
 			network := fw.Metadata["network"]
 
-			// Source instances: SAME PROJECT, same network, network_tags ∩ source_tags.
+			// Source instances: SAME PROJECT, same network, and either
+			// network_tags ∩ source_tags or running as one of source_sas.
 			//
 			// firewallApplies guards the GOVERNED side below, but this loop builds the
 			// SOURCE side with its own comparison, so it needs the same project guard
@@ -152,7 +155,7 @@ func (GCPFirewallReachability) Edges(g Graph) iter.Seq[asset.Edge] {
 				if fw.AccountID == "" || fw.AccountID != inst.AccountID {
 					continue
 				}
-				if intersects(sourceTags, splitValues(inst.Metadata["network_tags"])) && gceOnNetwork(inst, network) {
+				if firewallSources(sourceTags, sourceSAs, inst) && gceOnNetwork(inst, network) {
 					sources = append(sources, inst)
 				}
 			}
@@ -257,6 +260,16 @@ func firewallTargets(fw, inst asset.Asset) bool {
 		return true // applies to the whole network
 	}
 	return intersects(targets, splitValues(inst.Metadata["network_tags"]))
+}
+
+// firewallSources reports whether an instance is a source a rule names: it
+// carries one of the rule's source tags or runs as one of its source service
+// accounts, matched the way firewallTargets matches target_sas.
+func firewallSources(sourceTags, sourceSAs []string, inst asset.Asset) bool {
+	if sa := instanceServiceAccount(inst); sa != "" && slices.Contains(sourceSAs, sa) {
+		return true
+	}
+	return intersects(sourceTags, splitValues(inst.Metadata["network_tags"]))
 }
 
 func intersects(a, b []string) bool {

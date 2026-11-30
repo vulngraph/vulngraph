@@ -323,7 +323,7 @@ func (m *Metrics) ObserveNotifyDelivery(channelID, channelType, eventType, statu
 
 // RegisterSources wires the live-state gauge collector. Call once, after New.
 func (m *Metrics) RegisterSources(s Sources) {
-	m.reg.MustRegister(&liveCollector{s: s, ttl: sourceTTL})
+	m.reg.MustRegister(&liveCollector{s: s, ttl: sourceTTL, ttls: sourceTTLs})
 }
 
 // Registry exposes the underlying registry (for promhttp.HandlerFor).
@@ -438,6 +438,35 @@ const scrapeBudget = 8 * time.Second
 // series stays continuous and rate()/for() semantics are unaffected.
 const sourceTTL = 60 * time.Second
 
+// corpusSourceTTL is the refresh interval of the sources that aggregate a whole
+// ClickHouse table (findings, finding_enrichment, assets). At sourceTTL the
+// worker issued each of those scans every minute, competing with the sweeps it
+// is meant to observe; what they measure moves on the sync and sweep cadence
+// (tens of minutes), not per minute.
+//
+// 5m, because every alert on these gauges reads them through a 10m
+// max/min_over_time window with a `for:` of 30m or more: at half that window
+// each evaluation still sees a refreshed reading, so no alert can miss or
+// flap (TestCorpusSourceAlertsOutlastTheRefreshInterval pins it against
+// rules.yaml). The series stay continuous — the cached reading is re-emitted on
+// every scrape — and a FAILED refresh is still retried on the next scrape, not
+// after 5m.
+const corpusSourceTTL = 5 * time.Minute
+
+// sourceTTLs overrides sourceTTL per source name (the name passed to
+// readSource). Sources not listed — queue depth, connectors, image-scan
+// coverage, migrations: small indexed Postgres reads — stay at sourceTTL.
+var sourceTTLs = map[string]time.Duration{
+	"asset_staleness":    corpusSourceTTL,
+	"connector_coverage": corpusSourceTTL,
+	"unenriched":         corpusSourceTTL,
+	"unclassified":       corpusSourceTTL,
+	"check_quality":      corpusSourceTTL,
+	"source_activity":    corpusSourceTTL,
+	"osv_scan_staleness": corpusSourceTTL,
+	"finding_age":        corpusSourceTTL,
+}
+
 // sourceState is one source's last reading and its health.
 type sourceState struct {
 	val       any
@@ -448,18 +477,28 @@ type sourceState struct {
 
 // liveCollector emits the pull-on-scrape gauges from the Sources callbacks. It
 // uses the const-metric API so values are always fresh (no staleness between a
-// background tick and a scrape), behind a per-source TTL cache (sourceTTL).
+// background tick and a scrape), behind a per-source TTL cache (sourceTTL, or
+// the source's own entry in ttls).
 //
 // The zero value is usable and does no caching (ttl 0 = refresh every scrape),
-// which is what the unit tests want; RegisterSources sets the production ttl.
+// which is what the unit tests want; RegisterSources sets the production ttls.
 type liveCollector struct {
 	s      Sources
 	ttl    time.Duration
-	budget time.Duration    // 0 = scrapeBudget; overridden only by tests
-	now    func() time.Time // nil = time.Now; injectable for tests
+	ttls   map[string]time.Duration // per-source overrides of ttl, by source name
+	budget time.Duration            // 0 = scrapeBudget; overridden only by tests
+	now    func() time.Time         // nil = time.Now; injectable for tests
 
 	mu    sync.Mutex
 	cache map[string]*sourceState
+}
+
+// ttlFor is how long the named source's reading is served before a refresh.
+func (c *liveCollector) ttlFor(name string) time.Duration {
+	if ttl, ok := c.ttls[name]; ok {
+		return ttl
+	}
+	return c.ttl
 }
 
 func (c *liveCollector) clock() time.Time {
@@ -508,7 +547,7 @@ func readSource[T any](ctx context.Context, c *liveCollector, name string, minLe
 	// with one T, so a mismatch is impossible — and a metrics scrape must never be
 	// the thing that panics the process.
 	cachedVal, typeOK := st.val.([]T)
-	if st.haveVal && typeOK && c.ttl > 0 && now.Sub(st.fetchedAt) < c.ttl {
+	if ttl := c.ttlFor(name); st.haveVal && typeOK && ttl > 0 && now.Sub(st.fetchedAt) < ttl {
 		return cachedVal
 	}
 
@@ -574,7 +613,7 @@ var (
 	descUnclassified      = prometheus.NewDesc(namespace+"_findings_must_fix_class", "Open findings per source split by state=\"blank\"|\"classified\": whether the must-fix classifier reached an opinion at all. Read as the ratio blank/(blank+classified) PER SOURCE — a source pinned near 1.0 can never reach must_fix however severe its findings are, which is invisible to every other metric because the findings still carry a score, a band and a UI page. The classifier's fall-through returns must_fix_class=routine (enrich.MustFixRoutine) rather than \"\", so a blank here means enriched-but-unclassified: the classifier failed open on missing evidence. Some sources are mostly blank by design (a ghas_code_scanning alert with no deployment lineage has nothing to classify on), so compare a source against its own baseline; never-enriched findings are excluded from this query (see mustFixCoverageBySource). Alert on a sustained per-source ratio near 1.0 rather than any nonzero count, since a new source can still arrive unclassified.", []string{"source", "state"}, nil)
 	descSrcActivity       = prometheus.NewDesc(namespace+"_source_last_activity_timestamp_seconds", "Unix time of the newest last_seen across a finding source's findings — the direct \"did this source run?\" signal, and 0 for a source that is expected but has never produced a finding. A healthy check source re-stamps last_seen on its existing findings every sweep, so this advances even when the source finds nothing new; a frozen value means the source did not run, which is what no other metric could say. Alert on time() minus this exceeding several of the source's collection cycles, per source.", []string{"source"}, nil)
 	descSourceUp          = prometheus.NewDesc(namespace+"_metrics_source_up", "1 when this /metrics source's last refresh produced a reading, 0 when it failed — the query errored, was cancelled by the scrape budget, or returned nothing after previously returning data. Without it a failed source would simply vanish from /metrics, which reads as healthy-and-quiet on every dashboard. When this is 0 the gauges for that source are the last good reading, not current — see _metrics_source_age_seconds. Alert on 0 sustained across scrapes.", []string{"source"}, nil)
-	descSourceAge         = prometheus.NewDesc(namespace+"_metrics_source_age_seconds", "Age of the reading currently being served for this /metrics source. Normally bounded by the source TTL (60s); a value climbing past it means refreshes are failing and the gauges are frozen at their last good values.", []string{"source"}, nil)
+	descSourceAge         = prometheus.NewDesc(namespace+"_metrics_source_age_seconds", "Age of the reading currently being served for this /metrics source. Normally bounded by the source's refresh interval (60s; 5m for the whole-table ClickHouse aggregates); a value climbing past it means refreshes are failing and the gauges are frozen at their last good values.", []string{"source"}, nil)
 
 	descUnenriched = prometheus.NewDesc(namespace+"_findings_unenriched", "Open findings the enrichment pipeline has never reached (enriched_at unset), by severity. These carry no score and no score_band, so they are excluded from every band view and sit at the bottom of every score-sorted list — invisible to every other metric. Alert on a nonzero critical/high count that is not trending down: it means the enrich sweep is not keeping up with, or not reaching, its backlog.", []string{"severity"}, nil)
 	// descOSVScan* live in metrics_osv.go and descImgScan* in metrics_imagevuln.go,

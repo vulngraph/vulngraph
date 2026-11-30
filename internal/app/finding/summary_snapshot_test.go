@@ -198,7 +198,7 @@ func TestSummarySnapshotCallerCancellationDoesNotFailTheSharedScan(t *testing.T)
 	close(release)
 	var calls atomic.Int32
 	require.Eventually(t, func() bool {
-		sum, _, _ := c.lookup("")
+		sum, _ := c.lookup("")
 		return sum.Total == 4
 	}, time.Second, time.Millisecond, "the shared scan must finish and be retained")
 	assert.Nil(t, loadErr.Load())
@@ -249,4 +249,33 @@ func TestServiceSummaryStampsAndScopesBySourceOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, again.Total, "a second request inside the fresh window reuses the snapshot")
 	assert.Equal(t, sum.ComputedAt, again.ComputedAt)
+}
+
+func TestSummarySnapshotExpiresDuringRefreshFailure(t *testing.T) {
+	c, clock := newSnapshots()
+	var calls atomic.Int32
+	_, err := c.get(t.Context(), "", countingLoad(&calls, 1))
+	require.NoError(t, err)
+	clock.advance(summaryMaxStale - time.Second)
+	fail := errors.New("refresh failed")
+	_, err = c.get(t.Context(), "", func(context.Context) (Summary, error) { clock.advance(time.Second); return Summary{}, fail })
+	require.ErrorIs(t, err, fail)
+}
+
+func TestSummarySnapshotConcurrentNewKeysRespectCapacity(t *testing.T) {
+	c, _ := newSnapshots()
+	for i := range summarySnapshotSources - 1 {
+		c.store(fmt.Sprint(i), Summary{})
+	}
+	var group sync.WaitGroup
+	var entered sync.WaitGroup
+	entered.Add(2)
+	for _, key := range []string{"first", "second"} {
+		group.Go(func() {
+			_, err := c.get(t.Context(), key, func(context.Context) (Summary, error) { entered.Done(); entered.Wait(); return Summary{Total: 1}, nil })
+			assert.NoError(t, err)
+		})
+	}
+	group.Wait()
+	require.Len(t, c.entries, summarySnapshotSources)
 }

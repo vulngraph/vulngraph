@@ -5413,7 +5413,8 @@
       ],
       "status": "partial",
       "entries": [
-        "module:internal/app/finding/summary.go"
+        "module:internal/app/finding/summary.go",
+        "module:internal/app/finding/summary_snapshot.go"
       ],
       "next_action": "Retain the shipped latest-row rewrite and large-join/catch-up capacity evidence; complete sustained full-profile HTTP/browser, aged and recovery scenarios. Historical 512 MiB comparison failures are not a universal capacity limit; no full-profile coverage credit."
     },

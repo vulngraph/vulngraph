@@ -60,4 +60,24 @@ func TestCHRepo_Summary(t *testing.T) {
 	require.Equal(t, 2, sum.ByBand["page"], "both s1 and s2 must report the finding_enrichment band, not findings.score_band")
 	require.NotContains(t, sum.ByBand, "legacy-stale-band", "Summary must not read the legacy score_band column")
 	require.NotContains(t, sum.ByBand, "", "unenriched findings (empty band) are excluded from the band breakdown")
+
+	// Exercise the service cache against the same real store. A new write stays
+	// behind the first snapshot until its refresh window has elapsed.
+	svc := NewService(repo)
+	clock := &snapshotClock{at: now}
+	svc.summaries.now = clock.now
+	first, err := svc.Summary(ctx, Filter{Source: src})
+	require.NoError(t, err)
+	require.Equal(t, 3, first.Total)
+	s4 := s3
+	s4.ID = "s4-" + suffix
+	require.NoError(t, svc.Record(ctx, []Finding{s4}))
+	cached, err := svc.Summary(ctx, Filter{Source: src})
+	require.NoError(t, err)
+	require.Equal(t, first, cached)
+	clock.advance(summaryFreshFor)
+	refreshed, err := svc.Summary(ctx, Filter{Source: src})
+	require.NoError(t, err)
+	require.Equal(t, 4, refreshed.Total)
+	require.Equal(t, clock.now(), refreshed.ComputedAt)
 }

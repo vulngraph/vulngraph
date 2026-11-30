@@ -363,3 +363,64 @@ func TestIRSATrust_SubOperators(t *testing.T) {
 		})
 	}
 }
+
+// A role names every provider it trusts in its trust statements; the
+// collector's federated_provider holds only the first recognised one.
+func TestIRSATrust_EveryFederatedProviderIsEvaluated(t *testing.T) {
+	const (
+		greenProvider = "arn:aws:iam::111122223333:oidc-provider/oidc.eks.eu-west-1.amazonaws.com/id/GREEN"
+		githubOIDC    = "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"
+		roleARN       = "arn:aws:iam::111122223333:role/payments-api"
+	)
+	green := asset.Asset{ID: "arn:aws:eks:eu-west-1:111122223333:cluster/green", Name: "green", Type: "eks_cluster",
+		Metadata: map[string]string{"oidc_provider_arn": greenProvider}}
+	statement := func(principal, subKey, sub string) string {
+		return `{"Effect":"Allow","Action":"sts:AssumeRoleWithWebIdentity","Principal":{"Federated":` + principal +
+			`},"Condition":{"StringEquals":{"` + subKey + `":"` + sub + `"}}}`
+	}
+	const (
+		blueSub  = "oidc.eks.eu-west-1.amazonaws.com/id/ABC123:sub"
+		greenSub = "oidc.eks.eu-west-1.amazonaws.com/id/GREEN:sub"
+		saSub    = "system:serviceaccount:payments:api"
+	)
+	tests := []struct {
+		name          string
+		firstProvider string
+		statements    []string
+		want          []string
+	}{
+		{"two clusters in separate statements", testOIDCProvider,
+			[]string{
+				statement(`"`+testOIDCProvider+`"`, blueSub, saSub),
+				statement(`"`+greenProvider+`"`, greenSub, saSub),
+			},
+			[]string{"blue/namespace/payments/serviceaccount/api", "green/namespace/payments/serviceaccount/api"}},
+		{"two clusters in one statement's principal list", testOIDCProvider,
+			[]string{statement(`["`+testOIDCProvider+`","`+greenProvider+`"]`, blueSub, saSub)},
+			[]string{"blue/namespace/payments/serviceaccount/api", "green/namespace/payments/serviceaccount/api"}},
+		{"a GitHub provider listed first does not hide the cluster", githubOIDC,
+			[]string{
+				statement(`"`+githubOIDC+`"`, "token.actions.githubusercontent.com:sub", "repo:acme/api:ref:refs/heads/main"),
+				statement(`"`+greenProvider+`"`, greenSub, saSub),
+			},
+			[]string{"green/namespace/payments/serviceaccount/api"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			role := asset.Asset{ID: roleARN, Type: "iam_role", Metadata: map[string]string{
+				"federated_provider": tt.firstProvider,
+				"trust_policy":       `{"Statement":[` + strings.Join(tt.statements, ",") + `]}`,
+			}}
+			g := NewGraph([]asset.Asset{
+				eksCluster("blue"), green, role,
+				k8sSA("blue", "payments", "api"), k8sSA("green", "payments", "api"),
+			})
+			var got []string
+			for _, e := range (IRSATrust{}).Correlate(g) {
+				require.Equal(t, roleARN, e.DstID)
+				got = append(got, e.SrcID)
+			}
+			require.ElementsMatch(t, tt.want, got)
+		})
+	}
+}

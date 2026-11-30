@@ -23,11 +23,11 @@ const saIDInfix = "/namespace/"
 // through EKS IAM Roles for Service Accounts, closing the K8s→AWS half of the
 // federated-identity graph. It is the mirror of GCPWorkloadIdentity (GKE
 // Workload Identity, driven from the SA's annotation); IRSA has no annotation on
-// the AWS side of the trust, so this rule is driven from the ROLE:
-// iam_role.metadata.federated_provider holds the OIDC provider ARN
-// (collect/aws/iam.go trustFederation), matched against eks_cluster.metadata
-// .oidc_provider_arn for the cluster that issues it, and the trust policy's
-// sub condition holds "system:serviceaccount:<namespace>:<serviceaccount>".
+// the AWS side of the trust, so this rule is driven from the ROLE: each
+// Federated principal of its trust statements is an OIDC provider ARN, matched
+// against eks_cluster.metadata.oidc_provider_arn for the cluster that issues
+// it, and that statement's sub condition holds
+// "system:serviceaccount:<namespace>:<serviceaccount>".
 //
 // # Why this emits nothing for a cluster whose ServiceAccounts are not collected
 //
@@ -75,16 +75,19 @@ func (IRSATrust) Edges(g Graph) iter.Seq[asset.Edge] {
 		clusterByProvider := eksClusterNamesByProvider(g.EKSClusters())
 
 		for _, role := range g.IAMRoles() {
-			provider := role.Metadata["federated_provider"]
-			if provider == "" {
-				continue
-			}
-			cluster, isEKS := clusterByProvider[provider]
-			if !isEKS {
+			// federated_provider is only a hint that the role federates at all:
+			// it holds the FIRST recognised provider, and a role trusted by two
+			// clusters (blue/green), or by GitHub Actions and a cluster, names
+			// the others only in its trust statements.
+			if role.Metadata["federated_provider"] == "" {
 				continue
 			}
 			linked := map[string]bool{}
-			for _, grant := range irsaGrants(role, provider) {
+			for _, grant := range irsaGrants(role) {
+				cluster, isEKS := clusterByProvider[grant.provider]
+				if !isEKS {
+					continue
+				}
 				for _, m := range grant.serviceAccounts(g.K8sServiceAccounts(), saBySuffix, cluster) {
 					if linked[m.sa.ID] {
 						continue
@@ -210,6 +213,7 @@ func resolveServiceAccount(saBySuffix map[string][]asset.Asset, cluster, ns, nam
 // an aud check alone does not narrow that. Its negated sub conditions still
 // keep their service accounts out.
 type irsaGrant struct {
+	provider string // the Federated principal the statement trusts
 	required []subCondition
 	excluded []subCondition
 }
@@ -278,21 +282,25 @@ func (g irsaGrant) serviceAccounts(sas []asset.Asset, saBySuffix map[string][]as
 	return out
 }
 
-// irsaGrants returns one irsaGrant per trust statement granted to the given
-// OIDC provider. The provider match is per-STATEMENT: a role may federate
-// several providers, and attributing one statement's subjects to another
-// statement's provider would invent a trust that does not exist.
-func irsaGrants(role asset.Asset, provider string) []irsaGrant {
+// irsaGrants returns one irsaGrant per Allow statement and federated provider
+// of the role's trust policy. A grant's conditions belong to its own
+// statement: attributing one statement's subjects to another statement's
+// provider would invent a trust that does not exist.
+func irsaGrants(role asset.Asset) []irsaGrant {
 	var out []irsaGrant
 	for _, pol := range trustPolicies(role) {
 		if pol.Type != "trust" && pol.Type != "" {
 			continue
 		}
 		for _, stmt := range trustStatements(pol.Document) {
-			if !strings.EqualFold(stmt.Effect, "Allow") || !grantsProvider(stmt, provider) {
+			if !strings.EqualFold(stmt.Effect, "Allow") {
 				continue
 			}
-			out = append(out, statementIRSAGrant(stmt))
+			for _, provider := range federatedPrincipals(stmt.Principal) {
+				grant := statementIRSAGrant(stmt)
+				grant.provider = provider
+				out = append(out, grant)
+			}
 		}
 	}
 	return out
@@ -312,17 +320,6 @@ func serviceAccountSubject(sa asset.Asset) (string, bool) {
 	}
 	ns, name, ok := strings.Cut(sa.ID[i+len(saIDInfix):], "/serviceaccount/")
 	return ns + ":" + name, ok
-}
-
-// grantsProvider reports whether a trust statement federates the given OIDC
-// provider ARN.
-func grantsProvider(stmt trustStatement, provider string) bool {
-	for _, f := range federatedPrincipals(stmt.Principal) {
-		if f == provider {
-			return true
-		}
-	}
-	return false
 }
 
 // irsaVerdict is what a role's trust policy says about one ServiceAccount

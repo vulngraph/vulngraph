@@ -241,6 +241,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		for k, v := range workflows.Metadata[r.FullName] {
 			meta[k] = v
 		}
+		for k, v := range sourceCoverageMetadata(sources.Coverage[r.FullName]) {
+			meta[k] = v
+		}
 		meta["app_inventory_coverage"] = appInventory.Snapshot.Coverage
 		// Absent = we never observed the branch's protection state. Writing
 		// "disabled" there would turn a missing App permission into a flood of false findings.

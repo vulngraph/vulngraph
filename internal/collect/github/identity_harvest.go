@@ -71,6 +71,7 @@ func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token strin
 			defer func() {
 				if rec := recover(); rec != nil {
 					repositoryCache(ctx).markIncomplete()
+					repositoryCache(ctx).degrade(coverageUnknown, kindImageBuild, kindCloudIdentity)
 					logger.Error().Interface("panic", rec).Str("repo", r.FullName).Msg("repo harvest panicked; skipped")
 				}
 			}()
@@ -97,6 +98,9 @@ func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token strin
 						imageFirstPath[img] = p
 					}
 				}
+			}
+			if len(imageFirstPath) > harvestMaxImagesPerRepo {
+				repositoryCache(ctx).degrade(coveragePartial, kindImageBuild)
 			}
 			imgs := projectDeclaredImageBuilds(imageFirstPath, r.FullName, now)
 			repoAssets = append(repoAssets, imgs...)
@@ -125,12 +129,15 @@ func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token strin
 // fetchHarvestFiles lists a repo's tree once and returns the contents of as
 // many candidate files as the cap allows.
 func (c *Collector) fetchHarvestFiles(ctx context.Context, baseURL, token string, r repo) map[string]string {
+	cache := repositoryCache(ctx)
 	tree, ok := c.repoTree(ctx, baseURL, token, r)
-	if !ok {
+	if !ok || tree.Tree == nil {
+		cache.degrade(coverageUnknown, kindImageBuild, kindCloudIdentity)
 		return nil
 	}
 	logger := log.FromContext(ctx)
 	if tree.Truncated {
+		cache.degrade(coveragePartial, kindImageBuild, kindCloudIdentity)
 		logger.Warn().Str("repo", r.FullName).Msg("repo harvest: repo tree truncated by GitHub — some files not swept")
 	}
 
@@ -144,12 +151,16 @@ func (c *Collector) fetchHarvestFiles(ctx context.Context, baseURL, token string
 			capped++
 			continue
 		}
-		if content, ok := c.fetchFileContent(ctx, baseURL, token, r, e.Path); ok {
-			files[e.Path] = content
+		content, ok := c.fetchFileContent(ctx, baseURL, token, r, e.Path)
+		if !ok {
+			cache.degrade(coveragePartial, kindImageBuild, kindCloudIdentity)
+			continue
 		}
+		files[e.Path] = content
 	}
 	if capped > 0 {
-		repositoryCache(ctx).markIncomplete()
+		cache.markIncomplete()
+		cache.degrade(coveragePartial, kindImageBuild, kindCloudIdentity)
 		logger.Warn().Str("repo", r.FullName).Int("cap", harvestMaxFiles).Int("skipped", capped).
 			Msg("repo harvest: content-fetch cap hit — those files' identifiers not read")
 	}

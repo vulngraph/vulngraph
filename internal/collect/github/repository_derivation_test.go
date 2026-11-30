@@ -44,10 +44,15 @@ type derivationRepo struct {
 	defaultBranch string
 	pushedAt      string
 	truncated     bool
-	files         map[string]string
-	deniedFiles   map[string]bool
-	purls         []string
-	sbomDenied    bool
+	// treeStatus, when set, is the status the tree listing fails with.
+	treeStatus  int
+	files       map[string]string
+	deniedFiles map[string]bool
+	// oversized files are answered the way GitHub answers a file too large
+	// to inline.
+	oversized  map[string]bool
+	purls      []string
+	sbomDenied bool
 }
 
 func newDerivationRepo(treeSHA string) *derivationRepo {
@@ -63,6 +68,7 @@ func newDerivationRepo(treeSHA string) *derivationRepo {
 			".github/workflows/ci.yml": scaleWorkflow,
 		},
 		deniedFiles: map[string]bool{},
+		oversized:   map[string]bool{},
 		purls:       []string{"pkg:npm/left-pad@1.3.0"},
 	}
 }
@@ -110,6 +116,10 @@ func newDerivationEstate(t *testing.T, repos map[string]*derivationRepo) *deriva
 		defer e.mu.Unlock()
 		e.trees[name]++
 		r := e.repos[name]
+		if r.treeStatus != 0 {
+			w.WriteHeader(r.treeStatus)
+			return
+		}
 		paths := make([]string, 0, len(r.files))
 		for p := range r.files {
 			paths = append(paths, p)
@@ -130,6 +140,10 @@ func newDerivationEstate(t *testing.T, repos map[string]*derivationRepo) *deriva
 		content, ok := r.files[req.PathValue("path")]
 		if !ok || r.deniedFiles[req.PathValue("path")] {
 			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.oversized[req.PathValue("path")] {
+			_ = json.NewEncoder(w).Encode(contentResponse{Encoding: "none", Size: 2 * iacMaxFileBytes})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(contentResponse{Encoding: "base64", Size: len(content), Content: base64.StdEncoding.EncodeToString([]byte(content))})
@@ -586,7 +600,7 @@ func TestTreeThatMovesMidReadIsIncomplete(t *testing.T) {
 // is derived from the same repository content. When this test fails, decide
 // whether derivationVersion must be bumped (see its comment), then set the pin
 // to the digest the failure prints.
-const derivationInputsPin = "dbeccb41923cb2b7"
+const derivationInputsPin = "30e7f190e518a437"
 
 func TestDerivationInputsPinned(t *testing.T) {
 	var files []string
@@ -597,7 +611,8 @@ func TestDerivationInputsPinned(t *testing.T) {
 		files = append(files, matches...)
 	}
 	files = append(files, "iac.go", "k8s_ingest.go", "identity_harvest.go", "image_harvest.go", "workflow_ingest.go",
-		"tfstate_ingest.go", "sbom.go", "sbom_report.go", "repository_sources.go", "repository_derivation.go", "repository_read_cache.go")
+		"tfstate_ingest.go", "sbom.go", "sbom_report.go", "repository_sources.go", "repository_derivation.go", "repository_read_cache.go",
+		"source_coverage.go")
 	sort.Strings(files)
 	sum := sha256.New()
 	for _, file := range files {

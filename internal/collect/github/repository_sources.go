@@ -18,13 +18,16 @@ type repositorySources struct {
 	// TreeSHAs is the default-branch tree SHA each repository's reads saw this
 	// sync. A repository is absent when no tree was read or two reads disagreed.
 	TreeSHAs map[string]string
+	// Coverage is each repository's coverage per declared kind. A repository
+	// is absent when its sources were never reached.
+	Coverage map[string]map[string]string
 }
 
 // Finish the source readers for each repository before releasing its raw read
 // cache. Eight admitted repositories bound retained data independently of the
 // total repository count. Existing readers keep their parsing/error semantics.
 func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token string, repos []repo, prior map[string]map[string]string, apps appInventory, stateAccountID string, cache derivationCache) repositorySources {
-	out := repositorySources{Workflows: workflowInventory{Metadata: map[string]map[string]string{}, Complete: true}, TreeSHAs: map[string]string{}}
+	out := repositorySources{Workflows: workflowInventory{Metadata: map[string]map[string]string{}, Complete: true}, TreeSHAs: map[string]string{}, Coverage: map[string]map[string]string{}}
 	index := newAppScopeIndex(apps.Snapshot, repos)
 	sem := make(chan struct{}, workflowConcurrency)
 	var mu sync.Mutex
@@ -51,10 +54,11 @@ func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token
 			}()
 			repoCtx, reads := withRepositoryReadCache(ctx)
 			defer reads.close()
-			assets, findings, workflows := c.repositorySourcesFor(repoCtx, baseURL, token, r, prior, index, stateAccountID, cache)
+			assets, findings, workflows, coverage := c.repositorySourcesFor(repoCtx, baseURL, token, r, prior, index, stateAccountID, cache)
 			treeSHA, _ := reads.observed()
 			mu.Lock()
 			defer mu.Unlock()
+			out.Coverage[r.FullName] = coverage
 			out.Assets = append(out.Assets, assets...)
 			out.Findings = append(out.Findings, findings...)
 			out.Workflows.Assets = append(out.Workflows.Assets, workflows.Assets...)
@@ -77,13 +81,18 @@ func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token
 // store holds the derivation of the tree the default branch points at now, the
 // rows come from it and no file is fetched; otherwise every reader runs and,
 // only if all of them completed, the result is stored for the next sync.
-func (c *Collector) repositorySourcesFor(ctx context.Context, baseURL, token string, r repo, prior map[string]map[string]string, index appScopeIndex, stateAccountID string, cache derivationCache) ([]asset.Asset, []finding.Finding, workflowInventory) {
+//
+// The map is the repository's coverage per declared kind. A stored derivation
+// carries the coverage of the read that produced it, so re-emitted rows prove
+// exactly what that read proved about the same tree.
+func (c *Collector) repositorySourcesFor(ctx context.Context, baseURL, token string, r repo, prior map[string]map[string]string, index appScopeIndex, stateAccountID string, cache derivationCache) ([]asset.Asset, []finding.Finding, workflowInventory, map[string]string) {
 	tfState := tfStateEnabled(c.tfStateObj, c.tfStateBucketAcct, c.tfStateConn, stateAccountID)
 	if cache.enabled() && !r.Archived && r.DefaultBranch != "" {
 		if tree, ok := c.repoTree(ctx, baseURL, token, r); ok && !tree.Truncated {
 			var stored sourceDerivation
 			if cache.load(ctx, r, derivationSources, tree.SHA, 0, &stored) && (stored.TFStateKnown || !tfState) {
-				return c.storedRepositorySources(ctx, baseURL, r, stored, index, stateAccountID)
+				assets, findings, workflows, stateCoverage := c.storedRepositorySources(ctx, baseURL, r, stored, index, stateAccountID)
+				return assets, findings, workflows, declaredCoverage(r, stored.Coverage, stateCoverage)
 			}
 		}
 	}
@@ -93,22 +102,33 @@ func (c *Collector) repositorySourcesFor(ctx context.Context, baseURL, token str
 	derived.Assets = c.collectK8sManifests(ctx, baseURL, token, one)
 	workflows := c.collectWorkflowVisibilityIndexed(ctx, baseURL, token, one, prior, index)
 	derived.Assets = append(derived.Assets, c.collectRepoHarvest(ctx, baseURL, token, one)...)
-	stateAssets, stateFindings := tfStateFromInputs(ctx, one, func(r repo) tfStateInputs {
+	stateAssets, stateFindings, stateCoverage := tfStateFromInputs(ctx, one, func(r repo) tfStateInputs {
 		derived.TFState = parseTFStateInputs(c.tfStateFiles(ctx, baseURL, token, r))
 		derived.TFStateKnown = true
 		return derived.TFState
 	}, c.tfStateObj, c.tfStateBucketAcct, c.tfStateConn, stateAccountID)
 
+	derived.Coverage = repositoryCache(ctx).coverage()
 	if treeSHA, complete := repositoryCache(ctx).observed(); complete && workflows.Complete && ctx.Err() == nil {
 		derived.Workflows = workflows.Snapshots[r.FullName].Workflows
 		storeDerivation(ctx, cache, r, derivationSources, treeSHA, withoutObservationTimes(derived))
 	}
-	return append(derived.Assets, stateAssets...), append(derived.Findings, stateFindings...), workflows
+	coverage := declaredCoverage(r, derived.Coverage, stateCoverageFor(stateCoverage, r))
+	return append(derived.Assets, stateAssets...), append(derived.Findings, stateFindings...), workflows, coverage
+}
+
+// stateCoverageFor is one repository's Terraform state coverage. No entry
+// means its state was not read at all.
+func stateCoverageFor(coverage map[string]string, r repo) string {
+	if v, ok := coverage[r.FullName]; ok {
+		return v
+	}
+	return coverageUnknown
 }
 
 // storedRepositorySources re-emits the rows of an unchanged tree, stamped as
 // observed now the way a fresh read stamps them.
-func (c *Collector) storedRepositorySources(ctx context.Context, baseURL string, r repo, stored sourceDerivation, index appScopeIndex, stateAccountID string) ([]asset.Asset, []finding.Finding, workflowInventory) {
+func (c *Collector) storedRepositorySources(ctx context.Context, baseURL string, r repo, stored sourceDerivation, index appScopeIndex, stateAccountID string) ([]asset.Asset, []finding.Finding, workflowInventory, string) {
 	now := time.Now()
 	for i := range stored.Assets {
 		stored.Assets[i].DiscoveredAt, stored.Assets[i].LastSeen = now, now
@@ -117,7 +137,7 @@ func (c *Collector) storedRepositorySources(ctx context.Context, baseURL string,
 		stored.Findings[i].DetectedAt = now
 	}
 	workflows := repoWorkflowInventory(baseURL, r, workflowSnapshot{Workflows: stored.Workflows, Coverage: "complete"}, index)
-	stateAssets, stateFindings := tfStateFromInputs(ctx, []repo{r}, func(repo) tfStateInputs { return stored.TFState },
+	stateAssets, stateFindings, stateCoverage := tfStateFromInputs(ctx, []repo{r}, func(repo) tfStateInputs { return stored.TFState },
 		c.tfStateObj, c.tfStateBucketAcct, c.tfStateConn, stateAccountID)
-	return append(stored.Assets, stateAssets...), append(stored.Findings, stateFindings...), workflows
+	return append(stored.Assets, stateAssets...), append(stored.Findings, stateFindings...), workflows, stateCoverageFor(stateCoverage, r)
 }

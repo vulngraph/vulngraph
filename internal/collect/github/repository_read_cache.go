@@ -27,6 +27,9 @@ type repositoryReadCache struct {
 	// them failed or stopped early.
 	treeSHA    string
 	incomplete bool
+	// degraded holds, per declared kind, the worst coverage any read left it
+	// with. A kind that is absent was read in full.
+	degraded map[string]string
 }
 
 func withRepositoryReadCache(ctx context.Context) (context.Context, *repositoryReadCache) {
@@ -115,6 +118,45 @@ func (c *repositoryReadCache) markIncomplete() {
 	c.incomplete = true
 }
 
+// degrade records that the read behind kinds was no better than level. Unlike
+// markIncomplete it does not stop the derivation being stored: a file skipped
+// for its size is skipped on every read of the same tree, and still leaves
+// what the repository declares unread.
+func (c *repositoryReadCache) degrade(level string, kinds ...string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.degradeLocked(level, kinds)
+}
+
+func (c *repositoryReadCache) degradeLocked(level string, kinds []string) {
+	if c.degraded == nil {
+		c.degraded = map[string]string{}
+	}
+	for _, kind := range kinds {
+		if prev, ok := c.degraded[kind]; !ok || coverageRank(level) > coverageRank(prev) {
+			c.degraded[kind] = level
+		}
+	}
+}
+
+// coverage returns every declared kind's coverage as the file reads left it.
+// With no cache nothing was recorded, which is unknown rather than complete.
+func (c *repositoryReadCache) coverage() map[string]string {
+	if c == nil {
+		return uniformCoverage(coverageUnknown)
+	}
+	out := uniformCoverage(coverageComplete)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for kind, level := range c.degraded {
+		out[kind] = level
+	}
+	return out
+}
+
 // observeTree records the SHA of a tree listing. Two listings of one
 // repository in one sync that disagree mean the branch moved mid-read, so the
 // derived rows belong to neither tree.
@@ -126,6 +168,7 @@ func (c *repositoryReadCache) observeTree(sha string) {
 	defer c.mu.Unlock()
 	if c.treeSHA != "" && c.treeSHA != sha {
 		c.incomplete = true
+		c.degradeLocked(coveragePartial, declaredKinds)
 		return
 	}
 	c.treeSHA = sha

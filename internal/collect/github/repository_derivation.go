@@ -29,7 +29,7 @@ import (
 //
 // TestDerivationInputsPinned fails when one of the files that hold these
 // changes without the pin beside this version being reviewed.
-const derivationVersion = 1
+const derivationVersion = 2
 
 const (
 	derivationSources = "sources"
@@ -76,6 +76,11 @@ type sourceDerivation struct {
 	// so TFState was never parsed and must not be read as "declares nothing".
 	TFStateKnown bool
 	TFState      tfStateInputs
+	// Coverage is each declared kind's coverage as the file reads left it. A
+	// derivation is stored only when no read failed or stopped at a cap, so
+	// the one thing it can record short of complete is a file skipped for its
+	// size, which every read of the same tree skips.
+	Coverage map[string]string
 }
 
 // UnmarshalJSON restores what the workflow encoding drops: the parser always

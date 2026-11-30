@@ -51,6 +51,7 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 			defer func() {
 				if rec := recover(); rec != nil {
 					repositoryCache(ctx).markIncomplete()
+					repositoryCache(ctx).degrade(coverageUnknown, kindTFResource)
 					log.FromContext(ctx).Error().Interface("panic", rec).Str("repo", r.FullName).Msg("iac scan panicked; skipped")
 				}
 			}()
@@ -156,10 +157,12 @@ func (c *Collector) readRepoTree(ctx context.Context, baseURL, token string, r r
 // content of every *.tf file (capped). Returns filename → content.
 func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token string, r repo) map[string]string {
 	tree, ok := c.repoTree(ctx, baseURL, token, r)
-	if !ok {
+	if !ok || tree.Tree == nil {
+		repositoryCache(ctx).degrade(coverageUnknown, kindTFResource)
 		return nil
 	}
 	if tree.Truncated {
+		repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
 		log.FromContext(ctx).Warn().Str("repo", r.FullName).Msg("iac: repo tree truncated by GitHub — some .tf files not scanned")
 	}
 
@@ -167,6 +170,7 @@ func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token stri
 	for _, e := range tree.Tree {
 		if len(files) >= iacMaxFiles {
 			repositoryCache(ctx).markIncomplete()
+			repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
 			log.FromContext(ctx).Warn().Str("repo", r.FullName).Int("cap", iacMaxFiles).Msg("iac: .tf file cap hit — remaining files not scanned")
 			break
 		}
@@ -176,9 +180,12 @@ func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token stri
 		if isTestFixturePath(e.Path) {
 			continue
 		}
-		if content, ok := c.fetchFileContent(ctx, baseURL, token, r, e.Path); ok {
-			files[e.Path] = content
+		content, ok := c.fetchFileContent(ctx, baseURL, token, r, e.Path)
+		if !ok {
+			repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
+			continue
 		}
+		files[e.Path] = content
 	}
 	return files
 }

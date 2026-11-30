@@ -262,12 +262,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 		_, e = pool.Exec(ctx, "INSERT INTO connectors(id,type,name,config_enc) VALUES($1,$2,$3,$4)", ids[i], scopes[i].Kind, fmt.Sprintf("envelope-%d", i), enc)
 		require.NoError(t, e)
 	}
-	correlation := &envelopeCorrelator{Service: correlate.NewService(correlate.NewCHRepo(ch), inv, []correlate.Rule{
-		correlate.DNSPointsTo{}, correlate.IAMCanAssume{}, correlate.GCPImpersonation{}, correlate.EC2InstanceProfile{}, correlate.ExecutesAs{}, correlate.DeploysTo{},
-		correlate.K8sManifestOwnership{}, correlate.TFOwnership{}, correlate.DeclaredIdentityOwnership{}, correlate.ImageOwnership{}, correlate.SecurityGroupAllows{},
-		correlate.SharedSecurityGroup{}, correlate.GCPFirewallApplies{}, correlate.GCPFirewallReachability{}, correlate.K8sServiceTargets{}, correlate.InternetReachability{},
-		correlate.FederationTrust{}, correlate.GCPWorkloadIdentity{}, correlate.IRSATrust{}, correlate.K8sPodServiceAccount{}, &correlate.CIAccess{}, correlate.IAMEffectivePermissions{},
-		correlate.SecretAccess{}, correlate.DataClassification{}, correlate.HumanIdentityFederation{}}).WithViewMetrics(trace), trace: trace}
+	correlation := &envelopeCorrelator{Service: correlate.NewService(correlate.NewCHRepo(ch), inv, envelopeRules()).WithViewMetrics(trace), trace: trace}
 	limits, err := correlate.StagedViewLimitsFromEnv(os.Getenv)
 	require.NoError(t, err)
 	correlation.WithStagedViews(limits)
@@ -672,4 +667,13 @@ func TestEnvelopeTimelyWitness(t *testing.T) {
 			require.Equal(t, tc.want, envelopeTimelyWitness(a, tc.completed, deadline, 20000000))
 		})
 	}
+}
+
+func envelopeRules() []correlate.Rule {
+	return []correlate.Rule{
+		correlate.DNSPointsTo{}, correlate.IAMCanAssume{}, correlate.GCPImpersonation{}, correlate.EC2InstanceProfile{}, correlate.ExecutesAs{}, correlate.DeploysTo{},
+		correlate.K8sManifestOwnership{}, correlate.TFOwnership{}, correlate.DeclaredIdentityOwnership{}, correlate.ImageOwnership{}, correlate.SecurityGroupAllows{},
+		correlate.SharedSecurityGroup{}, correlate.GCPFirewallApplies{}, correlate.GCPFirewallReachability{}, correlate.K8sServiceTargets{}, correlate.InternetReachability{},
+		correlate.FederationTrust{}, correlate.GCPWorkloadIdentity{}, correlate.IRSATrust{}, correlate.K8sPodServiceAccount{}, &correlate.CIAccess{}, correlate.IAMEffectivePermissions{},
+		correlate.SecretAccess{}, correlate.DataClassification{}, correlate.HumanIdentityFederation{}}
 }

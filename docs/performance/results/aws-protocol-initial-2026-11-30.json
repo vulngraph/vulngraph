@@ -1,0 +1,36 @@
+{
+  "scope": "Initial inventory, EC2 DescribeInstances and regional GuardDuty list/get over signed loopback HTTP, static test credentials; production SDK and collection routines, River, ClickHouse and native graph. No real latency, IAM, STS discovery or image scan.",
+  "accounts": 100,
+  "ec2_assets": 5000,
+  "active_guardduty_findings": 100000,
+  "threat_types_per_instance": 20,
+  "http_calls": 4300,
+  "sync_completion_observed_seconds": 4.10612782,
+  "output_verified_seconds": 13.38529116,
+  "findings_handler_reads_during_sync": 5,
+  "query_finish": 5133,
+  "query_exceptions": 0,
+  "job_attempt_errors": 0,
+  "scored_output": "All GuardDuty IDs have positive scores; BaseSeverity is the configured scorer.",
+  "graph": "5000 native Asset IDs with instance prefix; explicit full correlation requested after sync.",
+  "end_state": "One available enrichment sweep; output verification precedes a full queue drain.",
+  "resources": {
+    "worker": "4 CPU / 16 GiB",
+    "clickhouse": "4 CPU / 8 GiB",
+    "postgres": "1 CPU / 1 GiB",
+    "swap": "disabled"
+  },
+  "failed_control": "First integrated run stopped after a GuardDuty body read on a closed loopback connection. The rerun used a separate HTTP transport per account. One observation does not establish causality.",
+  "sha256": {
+    "run.log": "a16e3517281c95c45d1e6f87884d5327b16846586f27fe5086fb85997eec5f1f",
+    "all-job-timings.csv": "640527b66fd26ae62de8e979e47f51a16ce6ef4d7136d99a25c5a441e5db7e98",
+    "job-states.csv": "9bfa488057341f0e3bcb8a7c185c8381d096c3f588acc0f52f8f5917ba8a2199",
+    "worker-exit.json": "4ed4ea2819d714165ee7f59b09314f0eb37343c7d5f9713aa039f525b11702dc",
+    "application-query-costs.jsonl": "7ea17289a8038b785d2683add13d4dceb7a31e5e2d48ca2fedb21bbf3b6159d1",
+    "resource-profile.json": "04c5a26be66bf35a5e1e15b914e40a8791affe85f55a526121afa77362488217",
+    "runtime-bootstrap.json": "35c20c5fe2359e2c8ca7d747caf26a934e937eaa38669a2ac5a0b8b41e6be1d1",
+    "source.patch": "ad0226b97f827ca0a4c48e7840989276aa3e697ececbda95324bcb88652b483a",
+    "cleanup-status.json": "7eba0699289a37c3d0c07a97e16891fe104c33c95734924ede783dc8f3494ca6",
+    "failed-run.log": "2f92c34fa0d0392acdfd7164f878bae52b01156bd7ca2715000b9cafce35739c"
+  }
+}

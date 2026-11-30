@@ -1,0 +1,55 @@
+//go:build integration
+
+package aws
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"time"
+
+	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/service/guardduty"
+	"github.com/vulngraph/vulngraph/internal/collect"
+)
+
+// FixtureEC2GuardDuty runs the ordinary regional collectors against a local AWS
+// protocol fixture. Account discovery and other AWS surfaces are outside it.
+type FixtureEC2GuardDuty struct{ Server *httptest.Server }
+
+func (f FixtureEC2GuardDuty) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
+	account := cfg["account_id"]
+	if !validFixtureAccount(account) {
+		return collect.Result{}, fmt.Errorf("invalid fixture account")
+	}
+	const region = "us-east-1"
+	// A scope owns its SDK transport. Independent collectors must not borrow
+	// active connections from another account's HTTP pool.
+	transport := f.Server.Client().Transport.(*http.Transport).Clone()
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport}
+	c := awssdk.Config{Region: region, Credentials: credentials.NewStaticCredentialsProvider("fixture", "fixture", ""),
+		BaseEndpoint: awssdk.String(f.Server.URL + "/" + account), HTTPClient: client, RetryMaxAttempts: 1}
+	now := time.Now().UTC()
+	assets, edges, err := collectInstances(ctx, ec2.NewFromConfig(c), region, account, now, nil)
+	if err != nil {
+		return collect.Result{}, err
+	}
+	findings, complete, err := collectGuardDutyFindings(ctx, guardduty.NewFromConfig(c), region, now)
+	return collect.Result{Assets: assets, Edges: edges, Findings: findings, Partial: !complete}, err
+}
+
+func validFixtureAccount(id string) bool {
+	if len(id) != 12 {
+		return false
+	}
+	for _, c := range id {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}

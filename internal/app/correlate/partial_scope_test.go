@@ -177,11 +177,10 @@ func TestPartialCorrelate_SecretAccess_SCPChangeRecomputesWholeAccount(t *testin
 }
 
 // humanOIDCTrustPolicy builds a role's "policies" metadata blob with a single
-// (array-form) trust statement whose OIDC sub condition value is email —
-// extractOIDCSubs only understands the array Statement shape.
+// Allow trust statement whose OIDC sub condition value is email.
 func humanOIDCTrustPolicy(email string) string {
 	return `[{"name":"human-oidc","type":"trust","managed":false,` +
-		`"document":"{\"Statement\":[{\"Condition\":{\"StringEquals\":` +
+		`"document":"{\"Statement\":[{\"Effect\":\"Allow\",\"Condition\":{\"StringEquals\":` +
 		`{\"accounts.google.com:sub\":\"` + email + `\"}}}]}"}]`
 }
 

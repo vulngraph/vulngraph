@@ -67,25 +67,31 @@ func (ExecutesAs) Edges(g Graph) iter.Seq[asset.Edge] {
 			if target == "" || target == w.ID || !g.IsPrincipal(target) {
 				continue
 			}
+			principal, ok := g.AssetByID(target)
+			if !ok {
+				continue
+			}
 			props := map[string]string{
 				"origin": edgeOrigin,
 				"rule":   "executes_as",
 			}
 			if claimedByAnnotation(w.Type) {
 				verdict := irsaUnverified
-				if role, ok := g.AssetByID(target); ok && role.Type == "iam_role" {
+				if principal.Type == "iam_role" {
 					if !irsaBuilt {
 						irsa, irsaBuilt = newIRSAVerifier(g), true
 					}
 					if saID, ok := annotatedServiceAccountID(w); ok {
-						verdict = irsa.verdict(saID, role)
+						verdict = irsa.verdict(saID, principal)
 					}
 				}
 				props["confidence"], props["basis"] = annotationBacking(verdict)
 			}
 			if !yield(asset.Edge{
 				SrcID: w.ID, SrcType: w.Type,
-				DstID: target, DstType: principalDstType(target),
+				// The principal's own type: an Azure managed identity or service
+				// principal is not an iam_role.
+				DstID: target, DstType: principal.Type,
 				EdgeType:   EdgeExecutesAs,
 				Properties: props,
 			}) {
@@ -127,13 +133,4 @@ func annotationBacking(v irsaVerdict) (confidence, basis string) {
 		return confidenceLow, basisAnnotationNotTrusted
 	}
 	return confidenceMedium, basisAnnotationUnverified
-}
-
-// principalDstType labels the edge's destination. GCP service-account node IDs
-// are prefixed "serviceAccount:"; everything else is an IAM role ARN.
-func principalDstType(id string) string {
-	if len(id) >= 15 && id[:15] == "serviceAccount:" {
-		return "gcp_service_account"
-	}
-	return "iam_role"
 }

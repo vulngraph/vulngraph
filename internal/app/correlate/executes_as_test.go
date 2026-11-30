@@ -126,3 +126,28 @@ func TestExecutesAs_GKEAnnotationIsUnverified(t *testing.T) {
 	require.Equal(t, confidenceMedium, edges[0].Properties["confidence"])
 	require.Equal(t, basisAnnotationUnverified, edges[0].Properties["basis"])
 }
+
+// The edge's destination type is the principal's own type, not a guess from
+// the shape of its ID.
+func TestExecutesAs_DestinationTypeIsThePrincipalsType(t *testing.T) {
+	tests := []struct {
+		principalID   string
+		principalType string
+	}{
+		{"arn:aws:iam::1:role/fn", "iam_role"},
+		{"serviceAccount:sa@proj.iam.gserviceaccount.com", "gcp_service_account"},
+		{"azure_managed_identity:0000-1111", "azure_managed_identity"},
+		{"azure_managed_identity:2222-3333", "azure_service_principal"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.principalType, func(t *testing.T) {
+			g := NewGraph([]asset.Asset{
+				{ID: "workload", Type: "azure_vm", Metadata: map[string]string{"exec_role": tt.principalID}},
+				{ID: tt.principalID, Type: tt.principalType},
+			})
+			edges := ExecutesAs{}.Correlate(g)
+			require.Len(t, edges, 1)
+			require.Equal(t, tt.principalType, edges[0].DstType)
+		})
+	}
+}

@@ -2,6 +2,7 @@ package correlate
 
 import (
 	"encoding/json"
+	"net/url"
 	"sort"
 	"strconv"
 	"testing"
@@ -189,4 +190,41 @@ func TestExtractOIDCSubs_IfExistsSubIsASubject(t *testing.T) {
 
 	require.Equal(t, []string{"carol@example.com"},
 		extractOIDCSubs(asset.Asset{Type: "iam_role", Metadata: map[string]string{"policies": string(policies)}}))
+}
+
+// A Deny's sub names who is refused, and a role with one trust statement
+// stores it as a single object rather than an array.
+func TestExtractOIDCSubs_EffectAndStatementShape(t *testing.T) {
+	const allow = `{"Effect":"Allow","Principal":{"Federated":"accounts.google.com"},` +
+		`"Condition":{"StringEquals":{"accounts.google.com:sub":"dana@example.com"}}}`
+	const deny = `{"Effect":"Deny","Principal":{"Federated":"accounts.google.com"},` +
+		`"Condition":{"StringEquals":{"accounts.google.com:sub":"erin@example.com"}}}`
+	tests := []struct {
+		name string
+		doc  string
+		want []string
+	}{
+		{"a Deny's sub is not a subject", `{"Statement":[` + allow + `,` + deny + `]}`, []string{"dana@example.com"}},
+		{"a Deny alone admits nobody", `{"Statement":[` + deny + `]}`, nil},
+		{"single-object Statement", `{"Statement":` + allow + `}`, []string{"dana@example.com"}},
+		{"percent-encoded document", url.PathEscape(`{"Statement":` + allow + `}`), []string{"dana@example.com"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			role := asset.Asset{Type: "iam_role", Metadata: map[string]string{"trust_policy": tt.doc}}
+			require.Equal(t, tt.want, extractOIDCSubs(role))
+		})
+	}
+}
+
+// Two identities can share an email (one per IdP); which one a role's sub
+// links to must not depend on the order the view returns them in.
+func TestHumanByEmail_IsIndependentOfViewOrder(t *testing.T) {
+	okta := asset.Asset{ID: "okta:user/1", Type: "human_identity", Domain: "Dana@example.com"}
+	google := asset.Asset{ID: "google:user/9", Type: "human_identity", Domain: "dana@example.com"}
+	for _, view := range [][]asset.Asset{{okta, google}, {google, okta}} {
+		got, ok := NewGraph(view).HumanByEmail("dana@example.com")
+		require.True(t, ok)
+		require.Equal(t, "google:user/9", got.ID)
+	}
 }

@@ -1,13 +1,11 @@
 package correlate
 
 import (
-	"encoding/json"
 	"iter"
 	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
-	"github.com/vulngraph/vulngraph/internal/awspolicy"
 )
 
 // HumanIdentityFederation links human identities (from Okta, Google, AWS
@@ -77,47 +75,22 @@ func (HumanIdentityFederation) Edges(g Graph) iter.Seq[asset.Edge] {
 	}
 }
 
-// extractOIDCSubs returns OIDC subject values from an IAM role's trust policies.
-// Parses the JSON document string and extracts any Condition :sub values.
+// extractOIDCSubs returns the OIDC subject values a role's trust policy admits:
+// the sub conditions of its Allow statements under a matching operator. A sub
+// in a Deny, or under a negated operator, names who is kept out.
 func extractOIDCSubs(role asset.Asset) []string {
-	policies := trustPolicies(role)
 	var subs []string
-	for _, pol := range policies {
+	for _, pol := range trustPolicies(role) {
 		if pol.Type != "trust" && pol.Type != "" {
 			continue
 		}
-		if pol.Document == "" {
-			continue
-		}
-		var doc struct {
-			Statement []struct {
-				Condition map[string]map[string]any `json:"Condition"`
-			} `json:"Statement"`
-		}
-		if err := json.Unmarshal([]byte(pol.Document), &doc); err != nil {
-			continue
-		}
-		for _, stmt := range doc.Statement {
-			for op, condMap := range stmt.Condition {
-				// A sub under a negated operator names who is kept out.
-				if matching, _ := awspolicy.PresentKeyOperator(op); !matching {
-					continue
-				}
-				for k, v := range condMap {
-					if !strings.HasSuffix(strings.ToLower(k), ":sub") {
-						continue
-					}
-					switch sv := v.(type) {
-					case string:
-						subs = append(subs, sv)
-					case []any:
-						for _, sv2 := range sv {
-							if s2, ok := sv2.(string); ok {
-								subs = append(subs, s2)
-							}
-						}
-					}
-				}
+		for _, stmt := range trustStatements(pol.Document) {
+			if !strings.EqualFold(stmt.Effect, "Allow") {
+				continue
+			}
+			required, _ := subConditions(stmt, func(string) bool { return true })
+			for _, c := range required {
+				subs = append(subs, c.values...)
 			}
 		}
 	}

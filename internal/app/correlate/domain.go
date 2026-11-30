@@ -415,8 +415,12 @@ func NewGraph(assets []asset.Asset) Graph {
 			}
 		case "human_identity":
 			g.humanIdentities = append(g.humanIdentities, a)
+			// Several identities can share an email (one per IdP). The lowest ID
+			// wins so the choice does not depend on view order.
 			if email := strings.ToLower(a.Domain); email != "" {
-				g.humanByEmail[email] = a
+				if cur, ok := g.humanByEmail[email]; !ok || a.ID < cur.ID {
+					g.humanByEmail[email] = a
+				}
 			}
 		case "gcp_service_account":
 			g.gcpServiceAccounts = append(g.gcpServiceAccounts, a)

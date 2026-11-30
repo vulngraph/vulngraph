@@ -156,3 +156,38 @@ func TestDeploysTo_NoMatch(t *testing.T) {
 	})
 	require.Empty(t, DeploysTo{}.Correlate(g))
 }
+
+// A short name shared by repos in two orgs identifies neither: each edge is
+// demoted and carries the candidate count, whichever repo the view lists first.
+func TestDeploysTo_SharedShortNameIsAmbiguous(t *testing.T) {
+	repoA := asset.Asset{ID: "orga/api", Type: "github_repo"}
+	repoB := asset.Asset{ID: "orgb/api", Type: "github_repo"}
+	targets := []asset.Asset{
+		{ID: "prod/pod/api-1", Type: "k8s_pod", Metadata: map[string]string{"images": "eu.gcr.io/proj/api:1"}},
+		{ID: "prod/deployment/api", Type: "k8s_deployment", Tags: map[string]string{"app.kubernetes.io/name": "api"}},
+		{ID: "fn-api", Type: "lambda_function", Name: "api"},
+	}
+	type link struct{ src, dst, confidence, ambiguous string }
+	links := func(repos ...asset.Asset) []link {
+		var out []link
+		for _, e := range (DeploysTo{}).Correlate(NewGraph(append(repos, targets...))) {
+			out = append(out, link{e.SrcID, e.DstID, e.Properties["confidence"], e.Properties["ambiguous_repos"]})
+		}
+		return out
+	}
+	want := []link{
+		{"orga/api", "prod/pod/api-1", "low", "2"}, {"orgb/api", "prod/pod/api-1", "low", "2"},
+		{"orga/api", "prod/deployment/api", "low", "2"}, {"orgb/api", "prod/deployment/api", "low", "2"},
+		{"orga/api", "fn-api", "low", "2"}, {"orgb/api", "fn-api", "low", "2"},
+	}
+	require.ElementsMatch(t, want, links(repoA, repoB))
+	require.ElementsMatch(t, want, links(repoB, repoA))
+
+	// A namespace naming one org is evidence for that repo alone.
+	one := DeploysTo{}.Correlate(NewGraph([]asset.Asset{repoA, repoB,
+		{ID: "prod/pod/api-2", Type: "k8s_pod", Metadata: map[string]string{"images": "docker.io/orga/api:1"}}}))
+	require.Len(t, one, 1)
+	require.Equal(t, "orga/api", one[0].SrcID)
+	require.Equal(t, "medium", one[0].Properties["confidence"])
+	require.Empty(t, one[0].Properties["ambiguous_repos"])
+}

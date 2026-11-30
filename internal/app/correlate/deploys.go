@@ -3,6 +3,7 @@ package correlate
 import (
 	"iter"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -18,7 +19,8 @@ import (
 //     reference shows the repo's org publishes it (see imageNameEvidence).
 //   - low    — the name is the only evidence (evidence=name_only): a workload
 //     label, a compute service's name, or an image on a registry that says
-//     nothing about who owns it.
+//     nothing about who owns it. Also any name more than one repo shares
+//     (ambiguous_repos=<n>): orgA/api and orgB/api cannot both ship "api".
 //
 // An image in a public registry namespace the repo's org does not own is never
 // matched by name: docker.io/bitnami/redis is not built from acme/redis.
@@ -58,17 +60,21 @@ func (DeploysTo) Edges(g Graph) iter.Seq[asset.Edge] {
 				if !ok {
 					continue
 				}
+				var matched []asset.Edge
 				for _, repo := range g.ReposByName(name) {
-					evidence := imageNameEvidence(host, namespace, repo)
-					if evidence == imageForeign || seen[repo.ID] {
+					switch imageNameEvidence(host, namespace, repo) {
+					case imageOwned:
+						matched = append(matched, deploysEdge(repo, w, imageMatchVia(repo, name), confidenceMedium))
+					case imageUnproven:
+						matched = append(matched, nameOnlyEdge(repo, w, imageMatchVia(repo, name)))
+					}
+				}
+				for _, e := range matched {
+					if seen[e.SrcID] {
 						continue
 					}
-					seen[repo.ID] = true
-					e := deploysEdge(repo, w, imageMatchVia(repo, name), confidenceMedium)
-					if evidence == imageUnproven {
-						e = nameOnlyEdge(repo, w, imageMatchVia(repo, name))
-					}
-					if !yield(e) {
+					seen[e.SrcID] = true
+					if !yield(demoteAmbiguous(e, len(matched))) {
 						return
 					}
 				}
@@ -85,12 +91,13 @@ func (DeploysTo) Edges(g Graph) iter.Seq[asset.Edge] {
 				if name == "" {
 					continue
 				}
-				for _, repo := range g.ReposByName(name) {
+				repos := g.ReposByName(name)
+				for _, repo := range repos {
 					if seen[repo.ID] {
 						continue
 					}
 					seen[repo.ID] = true
-					if !yield(nameOnlyEdge(repo, w, "label")) {
+					if !yield(demoteAmbiguous(nameOnlyEdge(repo, w, "label"), len(repos))) {
 						return
 					}
 				}
@@ -101,12 +108,13 @@ func (DeploysTo) Edges(g Graph) iter.Seq[asset.Edge] {
 		// available for most; name is the only reliable signal.
 		for _, svc := range g.ComputeServices() {
 			seen := map[string]bool{}
-			for _, repo := range g.ReposByName(svc.Name) {
+			repos := g.ReposByName(svc.Name)
+			for _, repo := range repos {
 				if seen[repo.ID] {
 					continue
 				}
 				seen[repo.ID] = true
-				if !yield(nameOnlyEdge(repo, svc, "service_name")) {
+				if !yield(demoteAmbiguous(nameOnlyEdge(repo, svc, "service_name"), len(repos))) {
 					return
 				}
 			}
@@ -148,6 +156,18 @@ func deploysEdge(repo, workload asset.Asset, via, confidence string) asset.Edge 
 func nameOnlyEdge(repo, workload asset.Asset, via string) asset.Edge {
 	e := deploysEdge(repo, workload, via, confidenceLow)
 	e.Properties["evidence"] = "name_only"
+	return e
+}
+
+// demoteAmbiguous lowers a name match that more than one repo shares: the name
+// then identifies none of them, whatever else the reference shows. Every
+// candidate still gets its edge, with the count, so no winner is picked.
+func demoteAmbiguous(e asset.Edge, repos int) asset.Edge {
+	if repos < 2 {
+		return e
+	}
+	e.Properties["confidence"] = confidenceLow
+	e.Properties["ambiguous_repos"] = strconv.Itoa(repos)
 	return e
 }
 

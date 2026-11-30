@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -169,36 +168,11 @@ func ResolveOwnership(a Asset, ev OwnershipEvidence, tagKeys []string) Ownership
 // it), so a high-confidence declaration beats a referencing one. Ties break on
 // the repo id so the answer does not depend on ClickHouse read order.
 func BestDefiningEdge(edges []Edge) (Edge, bool) {
-	cands := make([]Edge, 0, len(edges))
-	for _, e := range edges {
-		if e.DstID != "" {
-			cands = append(cands, e)
-		}
-	}
-	if len(cands) == 0 {
-		return Edge{}, false
-	}
-	sort.SliceStable(cands, func(i, j int) bool {
-		ri, rj := confidenceRank(cands[i]), confidenceRank(cands[j])
-		if ri != rj {
-			return ri > rj
-		}
-		return cands[i].DstID < cands[j].DstID
-	})
-	return cands[0], true
+	e, repos := StrongestEdge(edges, definingRepo)
+	return e, repos > 0
 }
 
-func confidenceRank(e Edge) int {
-	switch e.Properties["confidence"] {
-	case OwnerConfidenceHigh:
-		return 3
-	case OwnerConfidenceMedium:
-		return 2
-	case OwnerConfidenceLow:
-		return 1
-	}
-	return 0
-}
+func definingRepo(e Edge) string { return e.DstID }
 
 // edgeConfidence reads the claim's confidence; an edge that does not say is
 // treated as low — it carries no evidence of being the declaring repo.

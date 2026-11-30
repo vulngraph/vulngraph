@@ -253,15 +253,8 @@ func fixTargetOf(ctx context.Context, p FixSafetyProvider, f finding.Finding, se
 			return "repo:" + e.DstID
 		}
 	}
-	if edges, err := p.EdgesIntoTypes(ctx, f.ResourceID, []string{"deploys_to"}); err == nil && len(edges) > 0 {
-		best := edges[0]
-		for _, e := range edges {
-			if e.Properties["confidence"] == "high" {
-				best = e
-				break
-			}
-		}
-		if best.SrcID != "" {
+	if edges, err := p.EdgesIntoTypes(ctx, f.ResourceID, []string{"deploys_to"}); err == nil {
+		if best, repos := asset.StrongestEdge(edges, func(e asset.Edge) string { return e.SrcID }); repos > 0 {
 			return "repo:" + best.SrcID
 		}
 	}

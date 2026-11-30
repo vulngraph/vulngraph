@@ -481,3 +481,27 @@ func TestFixTargetOf_DefinedInErrorFallsThrough(t *testing.T) {
 		t.Fatalf("FixTarget = %q, want the console fallback", got.FixTarget)
 	}
 }
+
+// The deploying repo is chosen by confidence, never by storage order.
+func TestFixTargetOf_DeploysToByConfidenceRank(t *testing.T) {
+	edge := func(repo, conf string) asset.Edge {
+		return asset.Edge{SrcID: repo, Properties: map[string]string{"confidence": conf}}
+	}
+	tests := []struct {
+		name  string
+		edges []asset.Edge
+		want  string
+	}{
+		{"medium beats a low stored first", []asset.Edge{edge("org/aaa-name-only", "low"), edge("org/ghcr", "medium")}, "repo:org/ghcr"},
+		{"low beats an edge with no confidence", []asset.Edge{{SrcID: "org/legacy"}, edge("org/named", "low")}, "repo:org/named"},
+		{"high beats medium", []asset.Edge{edge("org/a", "medium"), edge("org/z", "high")}, "repo:org/z"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := fakeSafetyProvider{into: map[string][]asset.Edge{"deploys_to": tt.edges}}
+			if got := fixTargetOf(context.Background(), p, finding.Finding{ResourceID: "r"}, asset.Asset{}); got != tt.want {
+				t.Fatalf("fixTargetOf = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

@@ -120,6 +120,77 @@ func TestBuildContextPack_SurfacesSourceRepo_PrefersHighConfidence(t *testing.T)
 	require.Equal(t, "high", pack.Provenance.SourceConfidence)
 }
 
+func deployedBy(repo, conf string, extra ...string) asset.Edge {
+	p := map[string]string{}
+	if conf != "" {
+		p["confidence"] = conf
+	}
+	for i := 0; i+1 < len(extra); i += 2 {
+		p[extra[i]] = extra[i+1]
+	}
+	return asset.Edge{SrcID: repo, EdgeType: "deploys_to", Properties: p}
+}
+
+// The deploying repo is chosen by confidence, never by storage order.
+func TestBuildContextPack_SourceRepoByConfidenceRank(t *testing.T) {
+	tests := []struct {
+		name     string
+		edges    []asset.Edge
+		wantRepo string
+		wantConf string
+	}{
+		{name: "no edges"},
+		{name: "high", edges: []asset.Edge{deployedBy("org/a", "high")}, wantRepo: "org/a", wantConf: "high"},
+		{
+			name:     "medium beats a low stored first",
+			edges:    []asset.Edge{deployedBy("org/name-only", "low", "evidence", "name_only"), deployedBy("org/ghcr", "medium")},
+			wantRepo: "org/ghcr", wantConf: "medium",
+		},
+		{
+			name:     "low beats an edge with no confidence stored first",
+			edges:    []asset.Edge{deployedBy("org/legacy", ""), deployedBy("org/named", "low", "evidence", "name_only")},
+			wantRepo: "org/named", wantConf: "low",
+		},
+		{name: "absent confidence alone", edges: []asset.Edge{deployedBy("org/legacy", "")}, wantRepo: "org/legacy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := packSvc()
+			svc.lineage = fakeLineage{edges: tt.edges}
+			br := asset.BlastRadius{Assets: []asset.Asset{{ID: "prod/pod/x", Type: "k8s_pod"}}}
+			p := svc.buildContextPack(context.Background(), finding.Finding{ID: "f1", ResourceID: "prod/pod/x"}, br, true, nil, false).Provenance
+			require.Equal(t, tt.wantRepo, p.SourceRepo)
+			require.Equal(t, tt.wantConf, p.SourceConfidence)
+		})
+	}
+}
+
+// A pod annotated with a role the cloud side refuses, and also running as a
+// trust-policy-backed one: the identity chain names the backed role whatever
+// order the blast walk returned them in.
+func TestBuildIdentityLinks_ExecutesAsByConfidenceRank(t *testing.T) {
+	executesAs := func(role, conf string) asset.Edge {
+		return asset.Edge{SrcID: "pod", DstID: role, EdgeType: "executes_as", Properties: map[string]string{"confidence": conf}}
+	}
+	tests := []struct {
+		name  string
+		edges []asset.Edge
+		want  string
+	}{
+		{"high after low", []asset.Edge{executesAs("role/refused", "low"), executesAs("role/trusted", "high")}, "role/trusted"},
+		{"medium after low", []asset.Edge{executesAs("role/refused", "low"), executesAs("role/unverified", "medium")}, "role/unverified"},
+		{"equal rank is deterministic", []asset.Edge{executesAs("role/z", "medium"), executesAs("role/a", "medium")}, "role/a"},
+		{"a cloud-configured role with no confidence", []asset.Edge{{SrcID: "pod", DstID: "role/lambda", EdgeType: "executes_as"}}, "role/lambda"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			links := packSvc().buildIdentityLinks(context.Background(), "pod", asset.BlastRadius{Edges: tt.edges})
+			require.NotNil(t, links)
+			require.Equal(t, tt.want, links.ExecutesAsID)
+		})
+	}
+}
+
 func TestBuildContextPack_NoLineage_NoSourceRepo(t *testing.T) {
 	br := asset.BlastRadius{Assets: []asset.Asset{{ID: "prod/pod/x", Type: "k8s_pod"}}}
 	pack := packSvc().buildContextPack(context.Background(), finding.Finding{ID: "f1", ResourceID: "prod/pod/x"}, br, true, nil, false)

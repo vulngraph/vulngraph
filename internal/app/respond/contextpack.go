@@ -411,21 +411,24 @@ func (s *Service) buildIdentityLinks(ctx context.Context, assetID string, br ass
 
 	// executes_as and has_role are first-hop outgoing edges from the seed asset —
 	// already in br.Edges, so zero extra CH queries needed here.
+	var executesAs []asset.Edge
 	for _, e := range br.Edges {
 		if e.SrcID != assetID {
 			continue
 		}
 		switch e.EdgeType {
 		case "executes_as":
-			if links.ExecutesAsID == "" {
-				links.ExecutesAsID = e.DstID
-			}
+			executesAs = append(executesAs, e)
 		case "has_role":
 			if len(links.AttachedRoleIDs) < maxRoles {
 				links.AttachedRoleIDs = append(links.AttachedRoleIDs, e.DstID)
 			}
 		}
 	}
+	// A pod can carry both a trust-policy-backed identity and an annotation the
+	// cloud side refuses: the best-backed one is the identity it runs as.
+	best, _ := asset.StrongestEdge(executesAs, func(e asset.Edge) string { return e.DstID })
+	links.ExecutesAsID = best.DstID
 
 	// Federated repos: inbound to the execution role, not in the outgoing blast.
 	if links.ExecutesAsID != "" && s.lineage != nil {
@@ -520,26 +523,25 @@ func isWorkload(assetType string) bool {
 }
 
 // addSourceRepo fills in the supply-chain source (the repo that deploys to this
-// resource) from the deploys_to lineage edges, preferring a high-confidence
-// match. Best-effort: a nil seam or read error leaves the source empty.
+// resource) from the deploys_to lineage edges: the strongest link by
+// confidence. Best-effort: a nil seam or read error leaves the source empty.
 func (s *Service) addSourceRepo(ctx context.Context, f finding.Finding, p *Provenance) {
 	if s.lineage == nil || f.ResourceID == "" {
 		return
 	}
 	edges, err := s.lineage.EdgesInto(ctx, f.ResourceID, "deploys_to")
-	if err != nil || len(edges) == 0 {
+	if err != nil {
 		return
 	}
-	best := edges[0]
-	for _, e := range edges {
-		if e.Properties["confidence"] == "high" {
-			best = e
-			break
-		}
+	best, candidates := asset.StrongestEdge(edges, deployingRepo)
+	if candidates == 0 {
+		return
 	}
 	p.SourceRepo = best.SrcID
 	p.SourceConfidence = best.Properties["confidence"]
 }
+
+func deployingRepo(e asset.Edge) string { return e.SrcID }
 
 // addPackageRepo fills in the source repo for a package finding by following
 // depends_on edges inbound to the package — the GitHub SBOM collector writes

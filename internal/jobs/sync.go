@@ -309,7 +309,13 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		recordCheckEvaluability(w.metrics, c.ID, w.checks, res.Assets)
 		now := time.Now()
 		found := w.checks.Run(checkTargets, now)
-		found = append(found, res.Findings...) // provider-native: GuardDuty, GHAS, etc.
+		if len(found) == 0 {
+			// RecordObserved may stamp the collected rows in place, just as on a
+			// skipped sync. Provider closure reconciliation later reads their IDs.
+			found = res.Findings[:len(res.Findings):len(res.Findings)]
+		} else {
+			found = append(found, res.Findings...)
+		}
 		// CIEM privesc findings come from the unified engine, not the
 		// check registry — scoped to the same changed-asset target set as CSPM.
 		var ciemTargets map[string]bool

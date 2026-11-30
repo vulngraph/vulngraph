@@ -7,6 +7,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
+// rankedPageCandidates is the smallest raw prefix the shortcut samples.
 const rankedPageCandidates = 128
 
 // Every current positive score is also a stored (score,id) pair. The highest
@@ -32,12 +33,29 @@ WHERE (SELECT countIf(rank_score!=low_score) FROM latest_scores)=0
  AND (s.id,s.rank_score) IN (SELECT id,score FROM raw_prefix)
 ORDER BY s.rank_score DESC,s.id DESC LIMIT ?`
 
+// rankedPagePlan reports whether f can use the ranked shortcut, and if so the
+// page size it must fill and how many raw (score,id) rows to sample for it.
+// The page size is the effective one, so a request without ?limit= (what the
+// web UI sends) is eligible like an explicit small limit. Any sample at least
+// as large as the page is correct; the slack only decides how often stale
+// versions, duplicates and resolved rows exhaust it and force the full query.
+// The sample is at most 2*DefaultLimit ids, which the two id-keyed lookups
+// prune on like ByIDs does for a page.
+func rankedPagePlan(f Filter) (limit, candidates int, ok bool) {
+	if !unfilteredScorePage(f) {
+		return 0, 0, false
+	}
+	limit = effectiveLimit(f.Limit)
+	return limit, max(rankedPageCandidates, 2*limit), true
+}
+
 // rankedListKeys proves a full positive-score prefix or declines the shortcut.
 // Removing orphan/resolved candidates cannot displace a valid candidate with a
 // lower-ranked unseen row. Fewer than limit valid rows proves nothing about the
 // next candidates or the zero-score tail: the caller must use the full query.
 func (r *CHRepo) rankedListKeys(ctx context.Context, f Filter) ([]string, bool, error) {
-	if !unfilteredScorePage(f) || f.Limit < 1 || f.Limit > rankedPageCandidates {
+	limit, candidates, ok := rankedPagePlan(f)
+	if !ok {
 		return nil, false, nil
 	}
 	var args []any
@@ -53,7 +71,7 @@ func (r *CHRepo) rankedListKeys(ctx context.Context, f Filter) ([]string, bool, 
 		cursor = "AND (score,id)<(?,?)"
 		args = append(args, c.score, c.id)
 	}
-	args = append(args, rankedPageCandidates, f.Limit)
+	args = append(args, candidates, limit)
 	qCtx := r.ch.WithQuerySettings(ctx, map[string]any{
 		"enable_shared_storage_snapshot_in_query": 1,
 		"enable_materialized_cte":                 1,
@@ -78,7 +96,7 @@ func (r *CHRepo) rankedListKeys(ctx context.Context, f Filter) ([]string, bool, 
 	if err != nil {
 		return nil, false, fmt.Errorf("rankedListKeys: %w", err)
 	}
-	if len(ids) != f.Limit {
+	if len(ids) != limit {
 		return nil, false, nil
 	}
 	return ids, true, nil

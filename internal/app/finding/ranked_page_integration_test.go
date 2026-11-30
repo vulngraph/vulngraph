@@ -110,7 +110,7 @@ func TestRankedPageLatestPrefixAndFallback(t *testing.T) {
 	// A seek beyond the first 128 tied rows must constrain ranking itself.
 	var extra []Finding
 	var extraScores []Enrichment
-	for i := range 160 {
+	for i := range 240 {
 		id := fmt.Sprintf("ranked-test-extra-%03d", i)
 		extra = append(extra, Finding{ID: id, Source: "a", Severity: SeverityHigh, DetectedAt: base})
 		extraScores = append(extraScores, Enrichment{ID: id, Score: 50, EnrichedAt: base})
@@ -118,6 +118,20 @@ func TestRankedPageLatestPrefixAndFallback(t *testing.T) {
 	require.NoError(t, r.Upsert(ctx, extra))
 	require.NoError(t, r.UpsertEnrichment(ctx, extraScores))
 	assertPage(Filter{SortByScore: true, Limit: 2, Cursor: EncodeCursor(Finding{ID: "ranked-test-extra-032", Score: 50}, true)}, []string{"extra-031", "extra-030"}, true)
+	// No limit is the default page, and takes the shortcut once enough valid
+	// positive rows exist to fill it.
+	defaultPage := []string{"reopen", "tie-z", "tie-a", "cross"}
+	for i := 239; len(defaultPage) < DefaultLimit; i-- {
+		defaultPage = append(defaultPage, fmt.Sprintf("extra-%03d", i))
+	}
+	firstDefault := assertPage(Filter{SortByScore: true}, defaultPage, true)
+	// The short remainder proves nothing, so the last page is the full query's.
+	var rest []string
+	for i := 43; i >= 0; i-- {
+		rest = append(rest, fmt.Sprintf("extra-%03d", i))
+	}
+	assertPage(Filter{SortByScore: true, Cursor: EncodeCursor(firstDefault[DefaultLimit-1], true)},
+		append(rest, "missing", "cleared"), false)
 	// Two different scores at the same latest millisecond make the winner
 	// ambiguous. An older conflict ceases to matter after a newer clear.
 	write("ambiguous", "a", 1, false)

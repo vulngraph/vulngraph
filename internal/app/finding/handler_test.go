@@ -130,6 +130,36 @@ func TestListHandler_NextCursorOnFullPage(t *testing.T) {
 	require.Empty(t, next2, "a short page has no cursor")
 }
 
+// The cursor decision uses the page size the repo selected with: an explicit
+// limit is full at that limit, and one above the cap is full at DefaultLimit.
+func TestListHandler_NextCursorUsesEffectiveLimit(t *testing.T) {
+	rows := make([]Finding, DefaultLimit)
+	for i := range rows {
+		rows[i] = Finding{ID: strconv.Itoa(i), Source: "cspm", Severity: SeverityHigh, Score: 50, DetectedAt: time.Now()}
+	}
+	cases := map[string]struct {
+		url    string
+		stored []Finding
+		more   bool
+	}{
+		"explicit limit, full page":  {"/api/findings?limit=2", rows[:2], true},
+		"explicit limit, short page": {"/api/findings?limit=3", rows[:2], false},
+		"limit above the cap, full":  {"/api/findings?limit=500", rows, true},
+		"limit above the cap, short": {"/api/findings?limit=500", rows[:199], false},
+		"no limit, short page":       {"/api/findings", rows[:128], false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newTestHandler(tc.stored)
+			rec := httptest.NewRecorder()
+			h.List(rec, httptest.NewRequest(http.MethodGet, tc.url, nil))
+			items, next := decodePage(t, rec.Body.Bytes())
+			require.Len(t, items, len(tc.stored))
+			require.Equal(t, tc.more, next != "")
+		})
+	}
+}
+
 func TestResolveHandler_ResolvesAndStashesReason(t *testing.T) {
 	h, repo := newTestHandler([]Finding{
 		{ID: "f1", Source: "aws_guardduty", Severity: SeverityHigh, Title: "x", DetectedAt: time.Now()},

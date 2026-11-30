@@ -252,3 +252,49 @@ func TestListMergeJoinIsLimitedToUnfilteredScorePages(t *testing.T) {
 		})
 	}
 }
+
+// The web UI's list sends no ?limit=, so the shortcut must plan for the
+// effective page size rather than decline a zero limit.
+func TestRankedPagePlan(t *testing.T) {
+	cursor := EncodeCursor(Finding{ID: "id", Score: 40}, true)
+	cases := map[string]struct {
+		f          Filter
+		limit      int
+		candidates int
+		ok         bool
+	}{
+		"no limit uses the default page":  {Filter{SortByScore: true}, DefaultLimit, 2 * DefaultLimit, true},
+		"small limit keeps the base size": {Filter{SortByScore: true, Limit: 25}, 25, rankedPageCandidates, true},
+		"later page without a limit":      {Filter{SortByScore: true, Cursor: cursor}, DefaultLimit, 2 * DefaultLimit, true},
+		"mid limit doubles its sample":    {Filter{SortByScore: true, Limit: 129}, 129, 258, true},
+		"limit above the cap is clamped":  {Filter{SortByScore: true, Limit: DefaultLimit + 1}, DefaultLimit, 2 * DefaultLimit, true},
+		"must-fix filter declines":        {Filter{SortByScore: true, MustFixOnly: true}, 0, 0, false},
+		"owner filter declines":           {Filter{SortByScore: true, Owner: "payments", Limit: 25}, 0, 0, false},
+		"min score declines":              {Filter{SortByScore: true, MinScore: 60}, 0, 0, false},
+		"newest-first declines":           {Filter{Limit: 25}, 0, 0, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			limit, candidates, ok := rankedPagePlan(tc.f)
+			require.Equal(t, tc.ok, ok)
+			require.Equal(t, tc.limit, limit)
+			require.Equal(t, tc.candidates, candidates)
+			if ok {
+				require.GreaterOrEqual(t, candidates, limit, "a sample smaller than the page can never fill it")
+				// The full query must select the same page size.
+				_, args, err := listKeysQuery(tc.f)
+				require.NoError(t, err)
+				require.Equal(t, limit, args[len(args)-1])
+			}
+		})
+	}
+}
+
+func TestEffectiveLimit(t *testing.T) {
+	for requested, want := range map[int]int{
+		0: DefaultLimit, -1: DefaultLimit, 1: 1, 25: 25,
+		DefaultLimit: DefaultLimit, DefaultLimit + 1: DefaultLimit,
+	} {
+		require.Equal(t, want, effectiveLimit(requested), "requested %d", requested)
+	}
+}

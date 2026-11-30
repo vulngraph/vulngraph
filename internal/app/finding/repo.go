@@ -117,6 +117,16 @@ var listWideColumns = []string{"title", "description", "remediation", "tags", "m
 // DefaultLimit) as "there may be more" and emits a next cursor.
 const DefaultLimit = 200
 
+// effectiveLimit is the page size a request actually gets: no limit, or one
+// above the cap, means DefaultLimit. Page selection, the ranked shortcut and
+// the handler's "full page" test must all agree on it.
+func effectiveLimit(requested int) int {
+	if requested <= 0 || requested > DefaultLimit {
+		return DefaultLimit
+	}
+	return requested
+}
+
 // CHRepo implements Repo on ClickHouse.
 type CHRepo struct {
 	ch  *db.CH
@@ -471,11 +481,7 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		orderDir = "ASC"
 	}
 
-	limit := f.Limit
-	if limit <= 0 || limit > DefaultLimit {
-		limit = DefaultLimit
-	}
-	args = append(args, limit)
+	args = append(args, effectiveLimit(f.Limit))
 
 	// The ORDER BY / LIMIT sit OUTSIDE the aggregation so the sort runs over the
 	// rows the latest-state filters kept. List

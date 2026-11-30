@@ -199,11 +199,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	// A full page may have more behind it — hand back a cursor to seek past the
 	// last row. A short page is the end, so no cursor.
 	page := findingPage{Items: out}
-	effLimit := f.Limit
-	if effLimit <= 0 || effLimit > DefaultLimit {
-		effLimit = DefaultLimit
-	}
-	if len(findings) == effLimit {
+	if len(findings) == effectiveLimit(f.Limit) {
 		page.NextCursor = EncodeCursor(findings[len(findings)-1], f.SortByScore)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, page)

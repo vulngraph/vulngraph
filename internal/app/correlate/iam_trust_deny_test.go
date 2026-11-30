@@ -1,6 +1,7 @@
 package correlate
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -88,4 +89,47 @@ func TestIAMCanAssume_DenyNotPrincipalKeepsTheListedPrincipal(t *testing.T) {
 	edges := IAMCanAssume{}.Correlate(g)
 	require.Len(t, edges, 1, "only the principal the Deny exempts keeps its edge")
 	require.Equal(t, "arn:aws:iam::1:role/ci", edges[0].SrcID)
+}
+
+// "Allow *" pinned by "Deny NotPrincipal X" leaves X able to assume: X gets
+// its edge, on the legacy path, on the staged path whatever the paging, and
+// when a partial run touches only the role.
+func TestIAMCanAssume_WildcardPinnedByDenyNotPrincipal(t *testing.T) {
+	const pinned = "arn:aws:iam::1:role/pinned"
+	rows := []asset.Asset{
+		roleWithTrustStatements(pinned,
+			map[string]any{"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": "*"},
+			map[string]any{"Effect": "Deny", "Action": "sts:AssumeRole",
+				"NotPrincipal": map[string]any{"AWS": []any{"arn:aws:iam::1:role/ci", "arn:aws:iam::2:user/ops"}}}),
+		roleWithTrustStatements("arn:aws:iam::1:role/public",
+			map[string]any{"Effect": "Allow", "Action": "sts:AssumeRole", "NotPrincipal": map[string]any{"AWS": "arn:aws:iam::1:role/ci"}}),
+		{ID: "arn:aws:iam::1:role/ci", Type: "iam_role", AccountID: "1"},
+		{ID: "arn:aws:iam::2:user/ops", Type: "iam_user", AccountID: "2"},
+	}
+	want := []asset.Edge{
+		{SrcID: "arn:aws:iam::1:role/ci", SrcType: "iam_role", DstID: pinned, DstType: "iam_role", EdgeType: EdgeCanAssume,
+			Properties: map[string]string{"origin": edgeOrigin, "rule": "can_assume"}},
+		{SrcID: "arn:aws:iam::2:user/ops", SrcType: "iam_user", DstID: pinned, DstType: "iam_role", EdgeType: EdgeCanAssume,
+			Properties: map[string]string{"origin": edgeOrigin, "rule": "can_assume"}},
+	}
+	rules := []Rule{IAMCanAssume{}}
+	ctx := context.Background()
+
+	legacy := &fakeWriter{}
+	_, err := NewService(fakeLoader{assets: rows}, legacy, rules).Correlate(ctx)
+	require.NoError(t, err)
+	require.ElementsMatch(t, want, legacy.got)
+
+	limits := DefaultStagedViewLimits()
+	limits.PageRows = 1
+	staged := &fakeWriter{}
+	_, err = NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, staged, rules).WithStagedViews(limits).Correlate(ctx)
+	require.NoError(t, err)
+	require.ElementsMatch(t, legacy.got, staged.got)
+
+	partial := &fakeWriter{}
+	_, err = NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, partial, rules).WithStagedViews(limits).
+		PartialCorrelate(ctx, []string{pinned})
+	require.NoError(t, err)
+	require.ElementsMatch(t, want, partial.got)
 }

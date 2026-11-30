@@ -144,6 +144,7 @@ func EvaluateTrustPolicy(doc string) TrustEvaluation {
 	if len(allows) == 0 {
 		return TrustEvaluation{}
 	}
+	allows = append(allows, exemptedPaths(allows, denies)...)
 
 	var eval TrustEvaluation
 
@@ -254,8 +255,13 @@ type trustStatement struct {
 	Action    json.RawMessage `json:"Action"`
 	Principal json.RawMessage `json:"Principal"`
 	// NotPrincipal applies the statement to everyone EXCEPT the listed
-	// principals. Read for Deny only: "Deny NotPrincipal role/ci" is how a trust
-	// is pinned to role/ci, so it must not be credited with blocking role/ci.
+	// principals. "Deny NotPrincipal role/ci" is how a trust is pinned to
+	// role/ci, so it must not be credited with blocking role/ci. An Allow with
+	// NotPrincipal admits everyone it does not list (see assumptionPaths).
+	//
+	// IAM documents NotPrincipal as unsupported in role trust policies, and with
+	// Allow anywhere. It is still read, because a document that carries it must
+	// not be graded as trusting nobody.
 	NotPrincipal json.RawMessage `json:"NotPrincipal"`
 	Condition    json.RawMessage `json:"Condition"`
 }

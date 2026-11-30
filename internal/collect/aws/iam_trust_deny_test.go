@@ -62,3 +62,36 @@ func TestTrustSignals_DeniedPrincipalExcludedFromEntryList(t *testing.T) {
 	require.Equal(t, trustEntrySameAcct, class)
 	require.Equal(t, []string{"arn:aws:iam::111122223333:role/allowed"}, principals)
 }
+
+// "Allow *" pinned by "Deny NotPrincipal X" trusts X and nobody else: X must
+// be the entry, and the role must not read as trusting nobody or as public.
+func TestTrustSignals_WildcardPinnedByDenyNotPrincipal(t *testing.T) {
+	const ci = "arn:aws:iam::111122223333:role/ci"
+	doc := `{"Statement":[
+		{"Effect":"Allow","Principal":"*","Action":"sts:AssumeRole"},
+		{"Effect":"Deny","NotPrincipal":{"AWS":"` + ci + `"},"Action":"sts:AssumeRole"}]}`
+	require.False(t, trustHasWildcardPrincipal(doc))
+	class, principals := trustEntryClass(doc, "111122223333")
+	require.Equal(t, trustEntrySameAcct, class)
+	require.Equal(t, []string{ci}, principals)
+}
+
+// The public verdict survives every NotPrincipal shape that leaves the public
+// in: a conditional Deny, a Deny that exempts everyone, and an Allow that
+// admits everyone it does not list.
+func TestTrustSignals_NotPrincipalDoesNotHideAPublicTrust(t *testing.T) {
+	const ci = `{"AWS":"arn:aws:iam::111122223333:role/ci"}`
+	const allowAll = `{"Effect":"Allow","Principal":"*","Action":"sts:AssumeRole"}`
+	for name, statements := range map[string]string{
+		"conditional deny":        allowAll + `,{"Effect":"Deny","NotPrincipal":` + ci + `,"Action":"sts:AssumeRole","Condition":{"StringNotEquals":{"aws:PrincipalTag/team":"sec"}}}`,
+		"deny exempts everyone":   allowAll + `,{"Effect":"Deny","NotPrincipal":"*","Action":"sts:AssumeRole"}`,
+		"allow with NotPrincipal": `{"Effect":"Allow","NotPrincipal":` + ci + `,"Action":"sts:AssumeRole"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := `{"Statement":[` + statements + `]}`
+			require.True(t, trustHasWildcardPrincipal(doc))
+			class, _ := trustEntryClass(doc, "111122223333")
+			require.Equal(t, trustEntryPublic, class)
+		})
+	}
+}

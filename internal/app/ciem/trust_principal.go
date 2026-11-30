@@ -19,6 +19,13 @@ func (s trustStatement) assumptionPaths() []trustStatement {
 		}
 		path := s
 		path.Action = json.RawMessage(strconv.Quote(action))
+		if len(s.Principal) == 0 && excludesSomePrincipals(s.NotPrincipal) {
+			// Everyone except the listed: a wildcard, which the listed principals
+			// do not narrow to anything short of public.
+			path.Principal = json.RawMessage(`"*"`)
+			paths = append(paths, path)
+			continue
+		}
 		principals := s.principalMap()
 		if len(principals) == 0 {
 			// Retain the raw wildcard, and legacy fixtures with no Principal.
@@ -67,10 +74,16 @@ func principalSupportsMethod(kind, principal, action string) bool {
 // The exemption is by exact value, as for a named Principal: an account root
 // in NotPrincipal is not read as exempting the roles and users of that
 // account, so such a Deny still removes them.
+//
+// A NotPrincipal that lists a wildcard exempts everyone, so the statement
+// covers no one.
 func (s trustStatement) coversPrincipalOf(other trustStatement) bool {
 	if len(s.Principal) == 0 {
 		// Older inventory fixtures omit Principal.
-		return len(s.NotPrincipal) == 0 || !principalListed(principalBlockMap(s.NotPrincipal), other)
+		if len(s.NotPrincipal) == 0 {
+			return true
+		}
+		return excludesSomePrincipals(s.NotPrincipal) && !principalListed(principalBlockMap(s.NotPrincipal), other)
 	}
 	var raw string
 	if json.Unmarshal(s.Principal, &raw) == nil && raw == "*" {
@@ -102,4 +115,61 @@ func principalListed(listed map[string][]string, other trustStatement) bool {
 		}
 	}
 	return false
+}
+
+// excludesSomePrincipals reports whether a NotPrincipal block is present and
+// leaves someone outside it: a block that lists a wildcard exempts everyone.
+func excludesSomePrincipals(notPrincipal json.RawMessage) bool {
+	if len(notPrincipal) == 0 || string(notPrincipal) == "null" {
+		return false
+	}
+	var raw string
+	if json.Unmarshal(notPrincipal, &raw) == nil {
+		return raw != "*"
+	}
+	for _, values := range principalBlockMap(notPrincipal) {
+		if slices.Contains(values, "*") {
+			return false
+		}
+	}
+	return true
+}
+
+// exemptedPaths returns a path for every principal that a Deny reaching a
+// wildcard Allow exempts through NotPrincipal. "Allow *" with "Deny
+// NotPrincipal X" pins the trust to X: the wildcard path is denied and X's is
+// not, so without its own path X would be reported as unable to assume.
+func exemptedPaths(allows, denies []trustStatement) []trustStatement {
+	var out []trustStatement
+	for _, a := range allows {
+		if !a.principalHasWildcard() {
+			continue
+		}
+		action := ""
+		if actions := rawJSONStrings(a.Action); len(actions) == 1 {
+			action = actions[0]
+		}
+		// The string form admits every kind of principal, {"AWS":"*"} only AWS ones.
+		anyKind := len(a.principalMap()) == 0
+		notAllowed := principalBlockMap(a.NotPrincipal)
+		for _, d := range denies {
+			if len(d.Principal) != 0 || !d.coversActionsOf(a) || !excludesSomePrincipals(d.NotPrincipal) {
+				continue
+			}
+			for kind, values := range principalBlockMap(d.NotPrincipal) {
+				if !anyKind && !strings.EqualFold(kind, "AWS") {
+					continue
+				}
+				for _, principal := range values {
+					path := a
+					path.NotPrincipal = nil
+					path.Principal = json.RawMessage("{" + strconv.Quote(kind) + ":" + strconv.Quote(principal) + "}")
+					if principalSupportsMethod(kind, principal, action) && !principalListed(notAllowed, path) {
+						out = append(out, path)
+					}
+				}
+			}
+		}
+	}
+	return out
 }

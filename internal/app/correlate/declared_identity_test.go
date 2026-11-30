@@ -31,8 +31,9 @@ func TestDeclaredIdentityKindsMatchCollector(t *testing.T) {
 	require.Equal(t, iac.IdentityGitHubOIDC, kindGitHubOIDC)
 }
 
-// Ownership: whichever repo's text names a live identity declares it. One rule,
-// no per-tool parser and no pinned repo — the identifier is the join.
+// Whichever repo's text names a live identity gets an edge. One rule, no
+// per-tool parser and no pinned repo — the identifier is the join. The harvest
+// cannot tell a definition from a mention, so the edge says mention.
 func TestDeclaredIdentityOwnership_JoinsAnyRepoAnyTool(t *testing.T) {
 	const roleARN = "arn:aws:iam::123456789012:role/messaging-api"
 	const saID = "serviceAccount:app-publisher@example-project.iam.gserviceaccount.com"
@@ -54,7 +55,9 @@ func TestDeclaredIdentityOwnership_JoinsAnyRepoAnyTool(t *testing.T) {
 	byDst := map[string]asset.Edge{}
 	for _, e := range edges {
 		require.Equal(t, EdgeDefinedIn, e.EdgeType)
-		require.Equal(t, "high", e.Properties["confidence"], "exact identifier equality — nothing reconstructed")
+		require.Equal(t, "low", e.Properties["confidence"], "an exact identifier, but only a mention of it")
+		require.Equal(t, "identifier_mention", e.Properties["match"])
+		require.Equal(t, "1", e.Properties["referencing_repos"])
 		require.Equal(t, "identifier_harvest", e.Properties["provenance"])
 		byDst[e.DstID] = e
 	}
@@ -98,6 +101,9 @@ func TestDeclaredIdentityOwnership_TrustPolicyGrantsSubjectRepo(t *testing.T) {
 	require.Equal(t, "example-corp/orders-api", fed[0].SrcID, "the app repo whose CI may assume the role")
 	require.Equal(t, roleARN, fed[0].DstID)
 	require.Equal(t, "iac_trust_policy", fed[0].Properties["provenance"])
+	require.Equal(t, "medium", fed[0].Properties["confidence"],
+		"the harvest records the file a subject sits in, not the role block")
+	require.Equal(t, "inferred_same_file", fed[0].Properties["pairing"])
 	require.Equal(t, "example-corp/iam-config", fed[0].Properties["declared_in"], "which repo defines the grant")
 }
 
@@ -134,4 +140,43 @@ func TestDeclaredIdentityOwnership_DedupesEdges(t *testing.T) {
 		declaredIdentity("org/repo", "b.tf", kindIamRole, roleARN),
 	})
 	require.Len(t, DeclaredIdentityOwnership{}.Correlate(g), 1)
+}
+
+// Thirty repos that reference role/deploy do not each define it. Every mention
+// is low confidence and carries how many repos share it; two files in one repo
+// count once.
+func TestDeclaredIdentityOwnership_MentionsAreNotDefinitions(t *testing.T) {
+	const roleARN = "arn:aws:iam::123456789012:role/deploy"
+	assets := []asset.Asset{{ID: roleARN, Type: "iam_role"}}
+	for _, repo := range []string{"org/app-a", "org/app-b", "org/infra"} {
+		assets = append(assets,
+			asset.Asset{ID: repo, Type: "github_repo"},
+			declaredIdentity(repo, ".github/workflows/deploy.yml", kindIamRole, roleARN))
+	}
+	assets = append(assets, declaredIdentity("org/infra", "iam/deploy.tf", kindIamRole, roleARN))
+
+	edges := DeclaredIdentityOwnership{}.Correlate(NewGraph(assets))
+	require.Len(t, edges, 3)
+	for _, e := range edges {
+		require.Equal(t, EdgeDefinedIn, e.EdgeType)
+		require.Equal(t, "low", e.Properties["confidence"], e.DstID)
+		require.Equal(t, "3", e.Properties["referencing_repos"], e.DstID)
+	}
+}
+
+// A definition Terraform state proves outranks a text mention of the same
+// identity in the same repo: dedupe keeps the TFOwnership edge.
+func TestDeclaredIdentityOwnership_TerraformStateDefinitionWins(t *testing.T) {
+	const roleARN = "arn:aws:iam::123456789012:role/deploy"
+	g := NewGraph([]asset.Asset{
+		{ID: roleARN, Type: "iam_role"},
+		{ID: "org/infra", Type: "github_repo"},
+		declaredIdentity("org/infra", "iam/deploy.tf", kindIamRole, roleARN),
+		{ID: "declared_tf_resource:org/infra:aws_iam_role.deploy", Type: "declared_tf_resource",
+			Metadata: map[string]string{"repo": "org/infra", "target_arn": roleARN, "address": "aws_iam_role.deploy"}},
+	})
+	edges := dedupe(append(DeclaredIdentityOwnership{}.Correlate(g), TFOwnership{}.Correlate(g)...))
+	require.Len(t, edges, 1)
+	require.Equal(t, "tf_ownership", edges[0].Properties["rule"])
+	require.Equal(t, "high", edges[0].Properties["confidence"])
 }

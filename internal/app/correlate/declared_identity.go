@@ -3,6 +3,7 @@ package correlate
 import (
 	"iter"
 	"slices"
+	"strconv"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -30,17 +31,23 @@ const (
 // It needs no configuration and knows nothing about Terraform, CDK, Helm,
 // CloudFormation or raw policy JSON: the identifier a repo writes down (a role
 // ARN, a service-account email, a GitHub OIDC subject) is byte-identical to the
-// live asset's ID, so the join is exact string equality. That is why it can be
-// trusted at high confidence — there is no name reconstruction and nothing
-// inferred.
+// live asset's ID, so the join is exact string equality.
 //
-// Two edge shapes, both reusing existing rels so this adds no Ladybug schema:
+// The join is exact; what it proves is not. The harvest records that a file
+// MENTIONS an identity (repo, path, kind, value) and nothing about how: a
+// Terraform resource block, a workflow's role-to-assume and a policy's
+// Principal all harvest alike. So neither edge is asserted at high confidence:
 //
-//   - defined_in (live identity → repo): this repo's text declares this identity.
-//     Ownership — "who defines this role".
+//   - defined_in (live identity → repo): this repo's text names this identity.
+//     Low confidence, match=identifier_mention, with referencing_repos=<n> —
+//     the number of repos naming it. A definition proven by Terraform state
+//     comes from TFOwnership at high confidence and wins the dedupe.
 //   - federated_access (repo → live identity): a GitHub OIDC subject naming a
-//     repo, found in a trust policy, means that repo's CI can assume the role the
-//     policy belongs to.
+//     repo, in a file that names exactly one role. That the subject sits in
+//     that role's trust policy is inferred from sharing a file, so it is
+//     medium confidence, pairing=inferred_same_file.
+//
+// Both reuse existing rels so this adds no Ladybug schema.
 //
 // A harvested identity with no live match is skipped, not guessed at: it usually
 // means the account is not collected, or the reference is stale. The count is
@@ -87,12 +94,26 @@ func (DeclaredIdentityOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 		// role block, so pairing it with every role the file mentions would grant
 		// one role's trust to every other role there (a principal ARN in another
 		// statement, a second aws_iam_role resource). Only a file naming exactly
-		// one role is unambiguous; anything else is skipped.
+		// one role is paired at all, and even then the role may be one a policy
+		// merely mentions — hence the inferred marking on the edge.
 		trustTarget := func(file string) (string, bool) {
 			if ids := rolesByFile[file]; len(ids) == 1 {
 				return ids[0], true
 			}
 			return "", false
+		}
+
+		// referencers[identity] = the repos whose text names it.
+		referencers := map[string]map[string]bool{}
+		for _, d := range g.DeclaredIdentities() {
+			repoID, value := d.Metadata["repo"], d.Metadata["value"]
+			if repoID == "" || value == "" || d.Metadata["kind"] == kindGitHubOIDC {
+				continue
+			}
+			if referencers[value] == nil {
+				referencers[value] = map[string]bool{}
+			}
+			referencers[value][repoID] = true
 		}
 
 		for _, d := range g.DeclaredIdentities() {
@@ -104,7 +125,7 @@ func (DeclaredIdentityOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 
 			switch d.Metadata["kind"] {
 			case kindIamRole, kindIamUser, kindGCPSA:
-				// Ownership: the repo whose file names this identity declares it.
+				// A mention, not a definition: see the type comment.
 				if !g.IsPrincipal(value) {
 					continue
 				}
@@ -113,12 +134,13 @@ func (DeclaredIdentityOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 					DstID: repoID, DstType: "github_repo",
 					EdgeType: EdgeDefinedIn,
 					Properties: map[string]string{
-						"origin":     edgeOrigin,
-						"rule":       "declared_identity_ownership",
-						"provenance": "identifier_harvest",
-						"confidence": "high", // exact identifier equality, nothing reconstructed
-						"match":      "identifier",
-						"path":       path,
+						"origin":            edgeOrigin,
+						"rule":              "declared_identity_ownership",
+						"provenance":        "identifier_harvest",
+						"confidence":        confidenceLow,
+						"match":             "identifier_mention",
+						"path":              path,
+						"referencing_repos": strconv.Itoa(len(referencers[value])),
 					},
 				}) {
 					return
@@ -143,7 +165,8 @@ func (DeclaredIdentityOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 						"origin":      edgeOrigin,
 						"rule":        "declared_identity_ownership",
 						"provenance":  "iac_trust_policy",
-						"confidence":  "high",
+						"confidence":  confidenceMedium,
+						"pairing":     "inferred_same_file",
 						"path":        path,
 						"declared_in": repoID,
 					},

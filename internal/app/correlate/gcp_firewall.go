@@ -3,6 +3,7 @@ package correlate
 import (
 	"iter"
 	"slices"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -97,8 +98,10 @@ func (GCPFirewallApplies) Edges(g Graph) iter.Seq[asset.Edge] {
 // maxFirewallReachEdgesPerRule caps the instance→instance fan-out one firewall
 // rule may produce (governed × source instances). A permissive tag-based rule in
 // a large project is O(N²); the cap keeps a single rule from flooding the graph,
-// mirroring the applies_to O(N²) OOM lesson. Deterministic (instances iterate in
-// stable index order); truncation is logged by the caller via the edge count.
+// mirroring the applies_to O(N²) OOM lesson. Governed and source instances are
+// each sorted by ID before the cap applies, so the same inventory keeps the same
+// edges whatever order the view returns it in. Truncation is silent: pairs past
+// the cap are dropped without a log line or a marker on the edges kept.
 const maxFirewallReachEdgesPerRule = 2000
 
 // GCPFirewallReachability projects tag-based intra-VPC ingress into asset→asset
@@ -132,6 +135,9 @@ func (GCPFirewallReachability) Edges(g Graph) iter.Seq[asset.Edge] {
 			if dir := fw.Metadata["direction"]; dir != "" && dir != "INGRESS" {
 				continue
 			}
+			if firewallDenies(fw) {
+				continue
+			}
 			sourceTags := splitValues(fw.Metadata["source_tags"])
 			if len(sourceTags) == 0 {
 				continue // no source tags → nothing to link laterally (world-open is InternetReachability's job)
@@ -158,13 +164,19 @@ func (GCPFirewallReachability) Edges(g Graph) iter.Seq[asset.Edge] {
 				continue
 			}
 
+			var governed []asset.Asset
+			for _, inst := range g.GCEInstances() {
+				if firewallApplies(fw, inst) {
+					governed = append(governed, inst)
+				}
+			}
+			slices.SortFunc(sources, compareAssetID)
+			slices.SortFunc(governed, compareAssetID)
+
 			ports := fw.Metadata["allowed"]
 			count := 0
 		governedLoop:
-			for _, gov := range g.GCEInstances() {
-				if !firewallApplies(fw, gov) {
-					continue
-				}
+			for _, gov := range governed {
 				for _, src := range sources {
 					if src.ID == gov.ID {
 						continue
@@ -190,6 +202,15 @@ func (GCPFirewallReachability) Edges(g Graph) iter.Seq[asset.Edge] {
 			}
 		}
 	}
+}
+
+func compareAssetID(a, b asset.Asset) int { return strings.Compare(a.ID, b.ID) }
+
+// firewallDenies reports whether a rule is a DENY, read the way
+// toWorldFirewallRule reads it: a denied port summary, or the legacy
+// deny_world flag on rows that predate it.
+func firewallDenies(fw asset.Asset) bool {
+	return fw.Metadata["denied"] != "" || fw.Metadata["deny_world"] == "true"
 }
 
 // firewallApplies reports whether an INGRESS firewall rule governs an instance:

@@ -98,3 +98,60 @@ func TestLogDemotions_OneLinePerReasonWithBoundedSample(t *testing.T) {
 	logDemotions(&logger, "internet_reachability", nil)
 	require.Empty(t, buf.String())
 }
+
+// A managed prefix list's entries are not read, so a rule sourced from one may
+// admit the internet: it is neither proof of exposure nor proof of none.
+func TestInternetReachability_AWSPrefixListSourceIsPossible(t *testing.T) {
+	const (
+		prefixOnly  = `[{"protocol":"tcp","from_port":22,"to_port":22,"prefix_lists":["pl-123"]}]`
+		privateOnly = `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["10.0.0.0/8"]}]`
+		icmpPrefix  = `[{"protocol":"icmp","from_port":-1,"to_port":-1,"prefix_lists":["pl-123"]}]`
+		worldAndPL  = `[{"protocol":"tcp","from_port":22,"to_port":22,"prefix_lists":["pl-123"]},{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`
+	)
+	tests := []struct {
+		name, ingress, route string
+		tier, via, ports     string
+	}{
+		{"prefix list only", prefixOnly, "true", asset.PublicAccessPossible, "aws_sg_prefix_list_unread", "tcp:22"},
+		{"prefix list only, unread route", prefixOnly, "", asset.PublicAccessPossible, "aws_sg_prefix_list_unread", "tcp:22"},
+		{"prefix list only, private subnet", prefixOnly, "false", "", "", ""},
+		{"private CIDRs only", privateOnly, "true", "", "", ""},
+		{"icmp from a prefix list opens no port", icmpPrefix, "true", "", "", ""},
+		{"world-open rule in the same group stays confirmed", worldAndPL, "true", asset.PublicAccessConfirmed, "aws_sg_world_open", "tcp:443"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			edges := InternetReachability{}.Correlate(NewGraph([]asset.Asset{publicEC2("i-1", tt.route), sg("sg-open", tt.ingress)}))
+			if tt.tier == "" {
+				require.Empty(t, edges)
+				return
+			}
+			require.Len(t, edges, 1)
+			props := edges[0].Properties
+			require.Equal(t, tt.tier, props[asset.EdgePropPublicAccess])
+			require.Equal(t, tt.via, props["via"])
+			require.Equal(t, tt.ports, props["ports"])
+			if tt.via == "aws_sg_prefix_list_unread" {
+				require.Equal(t, "pl-123", props["prefix_lists"])
+				require.Equal(t, "sg-open", props["security_group"])
+			}
+		})
+	}
+}
+
+// A confirmed world-open group wins over a prefix-list group wherever it sits
+// in the instance's group list.
+func TestInternetReachability_AWSPrefixListDoesNotMaskConfirmed(t *testing.T) {
+	for _, order := range []string{"sg-pl,sg-world", "sg-world,sg-pl"} {
+		inst := publicEC2("i-1", "true")
+		inst.Metadata["security_groups"] = order
+		edges := InternetReachability{}.Correlate(NewGraph([]asset.Asset{
+			inst,
+			sg("sg-pl", `[{"protocol":"tcp","from_port":22,"to_port":22,"prefix_lists":["pl-123"]}]`),
+			sg("sg-world", `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`),
+		}))
+		require.Len(t, edges, 1, order)
+		require.Equal(t, asset.PublicAccessConfirmed, edges[0].Properties[asset.EdgePropPublicAccess], order)
+		require.Equal(t, "aws_sg_world_open", edges[0].Properties["via"], order)
+	}
+}

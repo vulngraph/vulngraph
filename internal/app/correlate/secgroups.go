@@ -16,13 +16,15 @@ import (
 // ingressRule mirrors the JSON the AWS collector serializes into a
 // security_group's metadata["ingress"] (see internal/collect/aws sgIngressRule).
 // Azure NSGs share the shape and add Access/Priority (internal/collect/azure
-// nsgRule); AWS rules leave them empty, which reads as an allow.
+// nsgRule); AWS rules leave them empty, which reads as an allow. PrefixLists
+// is AWS-only: Azure sources are all in CIDRs.
 // Kept local so correlate does not import the collector package.
 type ingressRule struct {
 	Protocol    string   `json:"protocol"`
 	FromPort    int32    `json:"from_port"`
 	ToPort      int32    `json:"to_port"`
 	CIDRs       []string `json:"cidrs"`
+	PrefixLists []string `json:"prefix_lists"`
 	SourcePorts []string `json:"source_ports"`
 	SGRefs      []string `json:"sg_refs"`
 	Access      string   `json:"access"`
@@ -59,6 +61,23 @@ func worldOpenPorts(sg asset.Asset, world netip.Prefix) string {
 		parts = append(parts, portLabel(r))
 	}
 	return strings.Join(parts, ",")
+}
+
+// prefixListPorts summarises the ports an AWS SG admits from managed prefix
+// lists, and the lists it names. The collector records only a list's ID, not
+// its entries, and a customer-managed list may hold 0.0.0.0/0 or ::/0, so
+// such a rule neither proves nor rules out a world-open path in either family.
+func prefixListPorts(sg asset.Asset) (ports, lists string) {
+	var parts, ids []string
+	for _, r := range parseIngress(sg.Metadata["ingress"]) {
+		if len(r.PrefixLists) == 0 || !checks.PortAddressed(r.Protocol) {
+			continue
+		}
+		parts = append(parts, portLabel(r))
+		ids = append(ids, r.PrefixLists...)
+	}
+	slices.Sort(ids)
+	return strings.Join(parts, ","), strings.Join(slices.Compact(ids), ",")
 }
 
 // hasGlobalIPv6 reports whether an EC2 instance carries an IPv6 address that

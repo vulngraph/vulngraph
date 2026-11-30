@@ -18,7 +18,8 @@ import (
 //
 //   - AWS EC2: per address family, a public IPv4 address + an SG rule spanning
 //     0.0.0.0/0, or a global IPv6 address + one spanning ::/0, in a subnet not
-//     observed private for that family (routeBasis). An unread route/SG is
+//     observed private for that family (routeBasis). An unread route/SG, or a
+//     rule sourced from a managed prefix list (its entries are not read), is
 //     possible, and only an observed public route supports confirmation.
 //   - GCP GCE: the same interface has an external address and an applicable
 //     INGRESS allow in that family, with no preceding matching deny. Missing
@@ -216,6 +217,13 @@ func ec2Exposure(g Graph, inst asset.Asset) (edge asset.Edge, demoted, ok bool) 
 			}
 			ports := worldOpenPorts(sg, f.world)
 			if ports == "" {
+				plPorts, lists := prefixListPorts(sg)
+				if basis, private := routeBasis(inst, f.viaV6); plPorts != "" && !private && possible.SrcID == "" {
+					possible = exposureEdge(inst, "aws_sg_prefix_list_unread", asset.PublicAccessPossible, map[string]string{
+						"security_group": sgID, "ports": plPorts, "prefix_lists": lists,
+						"exposure_basis": basis, "address_family": f.name,
+					})
+				}
 				continue
 			}
 			basis, private := routeBasis(inst, f.viaV6)

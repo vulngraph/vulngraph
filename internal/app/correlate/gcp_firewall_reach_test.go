@@ -1,6 +1,8 @@
 package correlate
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -117,4 +119,49 @@ func TestAzureNSGFoldedIntoSharedSG(t *testing.T) {
 		require.Equal(t, EdgeConnectedViaSG, e.EdgeType)
 		require.Equal(t, "nsg-1", e.DstID)
 	}
+}
+
+func TestGCPFirewallReachability_DenyRuleEmitsNoAllowEdge(t *testing.T) {
+	instances := []asset.Asset{gceInstance("web-1", "vpc1", "web"), gceInstance("app-1", "vpc1", "app")}
+	tests := []struct {
+		name  string
+		meta  map[string]string
+		edges int
+	}{
+		{"allow", map[string]string{"allowed": "tcp:22"}, 1},
+		{"deny", map[string]string{"allowed": "", "denied": "tcp:22"}, 0},
+		{"legacy deny flag", map[string]string{"allowed": "", "deny_world": "true"}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fw := gcpFirewallRule("fw", "vpc1", "web", "app")
+			for k, v := range tt.meta {
+				fw.Metadata[k] = v
+			}
+			edges := GCPFirewallReachability{}.Correlate(NewGraph(append([]asset.Asset{fw}, instances...)))
+			require.Len(t, edges, tt.edges)
+		})
+	}
+}
+
+// The view has no ORDER BY, so the cap must pick the same edges whatever
+// order the instances arrive in.
+func TestGCPFirewallReachability_CapIsOrderIndependent(t *testing.T) {
+	assets := []asset.Asset{gcpFirewallRule("fw", "vpc1", "web", "")}
+	for i := range 60 {
+		assets = append(assets, gceInstance(fmt.Sprintf("web-%02d", i), "vpc1", "web"))
+	}
+	reversed := slices.Clone(assets)
+	slices.Reverse(reversed)
+
+	edgeSet := func(in []asset.Asset) []string {
+		var out []string
+		for _, e := range (GCPFirewallReachability{}).Correlate(NewGraph(in)) {
+			out = append(out, e.SrcID+">"+e.DstID)
+		}
+		return out
+	}
+	forward := edgeSet(assets)
+	require.Len(t, forward, maxFirewallReachEdgesPerRule, "60 instances offer 3540 pairs, more than the cap")
+	require.ElementsMatch(t, forward, edgeSet(reversed))
 }

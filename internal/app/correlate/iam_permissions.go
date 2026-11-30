@@ -184,22 +184,10 @@ func iamPermissionEdges(role asset.Asset, scps []collectedPolicy) []asset.Edge {
 }
 func iamPermissionStream(role asset.Asset, scps []collectedPolicy) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
-		policiesJSON := role.Metadata["policies"]
-		if policiesJSON == "" {
+		policies, ok := principalPolicySet(role, scps)
+		if !ok {
 			return
 		}
-
-		var policies []collectedPolicy
-		if err := json.Unmarshal([]byte(policiesJSON), &policies); err != nil {
-			return
-		}
-		if (role.Type == "iam_role" || role.Type == "iam_user") && collectedBoundaryReadUnknown(role.Metadata["permission_boundary_complete"], policies) {
-			policies = append(policies, collectedPolicy{Type: "boundary", Incomplete: true})
-		}
-		// SCPs cap what the account's principals may do at all; fold them in
-		// alongside the principal's own policies so this rule's edges reflect the
-		// same cap CIEM privesc detection already applies.
-		policies = append(policies, applicableOrganizationPolicies(role, scps)...)
 
 		// Effective permissions — Allow ∩ boundary ∩ SCP, explicit Deny retained per
 		// AWS deny-wins semantics — computed by the same evaluator privesc detection
@@ -266,6 +254,25 @@ func iamPermissionStream(role asset.Asset, scps []collectedPolicy) iter.Seq[asse
 		}
 
 	}
+}
+
+// principalPolicySet decodes the policies collected for a principal and adds
+// what caps them: an unread-boundary marker, and the account's organization
+// policies (SCPs live on a separate aws_scp_set asset). ok is false when the
+// principal's policies were not read or cannot be decoded.
+func principalPolicySet(principal asset.Asset, scps []collectedPolicy) ([]collectedPolicy, bool) {
+	raw := principal.Metadata["policies"]
+	if raw == "" {
+		return nil, false
+	}
+	var policies []collectedPolicy
+	if err := json.Unmarshal([]byte(raw), &policies); err != nil {
+		return nil, false
+	}
+	if (principal.Type == "iam_role" || principal.Type == "iam_user") && collectedBoundaryReadUnknown(principal.Metadata["permission_boundary_complete"], policies) {
+		policies = append(policies, collectedPolicy{Type: "boundary", Incomplete: true})
+	}
+	return append(policies, applicableOrganizationPolicies(principal, scps)...), true
 }
 
 // effectivePermissionsForCollectedPolicies converts the collector's raw policy

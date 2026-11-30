@@ -26,17 +26,39 @@ import (
 //     aws-iam-public-trust-policy finding.
 //   - An account root ("arn:aws:iam::111122223333:root") gets an edge whose
 //     source type is aws_account. No collector creates that node, so the edge
-//     stays in graph_edges and is not loaded into the graph; the trust shows as
-//     the role's trust_entry / trust_principals metadata. It is not expanded to
-//     the principals of that account that hold sts:AssumeRole on the role:
-//     that needs every principal's effective permissions (making this rule
-//     two-sided on partial runs) and a bound on admin × role fan-out.
+//     stays in graph_edges and is not loaded into the graph; it is kept as the
+//     edge-level record of the delegation, which is all there is when the
+//     account is not in inventory.
+//
+// An account root delegates to the account's own identity policies, so the
+// traversable edges for it come from the principals of that account whose
+// effective permissions (identity ∩ boundary ∩ SCP, explicit Deny retained)
+// allow sts:AssumeRole on the role. Those carry basis=account_root_trust and:
+//
+//	confidence=high    the grant, its boundary and the account's SCPs were read
+//	                   and nothing about it was approximated
+//	confidence=medium  permissions_approximate=true (a Condition on the grant,
+//	                   or an unread boundary or SCP) and/or
+//	                   trust_condition=unevaluated (a Condition on the trust
+//	                   statement, not evaluated per principal)
+//
+// A principal whose identity policies were not read gets no edge, and that is
+// NOT evidence it cannot assume the role: an edge from every unread principal
+// to every account-trusting role would be invented reach. The role's other
+// edges of this kind then carry principals_complete=false. The list is capped
+// per role (maxAccountTrustPrincipalsPerRole, principals_capped=true).
+//
+// Cost: each account's principals are evaluated once per Graph, O(principals
+// × policy size); each account-trusting role then costs O(principals of that
+// account holding any sts:AssumeRole grant).
 type IAMCanAssume struct{}
 
 func (IAMCanAssume) Name() string { return "can_assume" }
 
 func (IAMCanAssume) InterestedIn() []string {
-	return []string{"iam_role", "iam_user"}
+	// aws_scp_set is read through Graph.SCPPoliciesForAccount: an SCP caps the
+	// sts:AssumeRole grant of every principal in its account.
+	return []string{"iam_role", "iam_user", "aws_scp_set"}
 }
 
 func (r IAMCanAssume) Correlate(g Graph) []asset.Edge { return slices.Collect(r.Edges(g)) }
@@ -44,29 +66,33 @@ func (r IAMCanAssume) Correlate(g Graph) []asset.Edge { return slices.Collect(r.
 func (IAMCanAssume) Edges(g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
 
+		accounts := newAccountTrustIndex(g)
 		for _, role := range g.IAMRoles() {
-			// Single-sided: every emitted edge derives entirely from role's OWN
-			// trust document (principalARN is a raw string extracted from it, never
-			// looked up elsewhere in g), so an unchanged role produces the same
-			// edges it already has. Safe to skip on a partial run regardless of
-			// which OTHER iam_role/iam_user triggered this rule to activate — see
-			// IAMEffectivePermissions for the cost this avoids.
-			if !g.NeedsRecompute(role.ID) {
-				continue
-			}
-			for _, principalARN := range trustPrincipals(role) {
-				if principalARN == role.ID {
-					continue
+			// A named principal's edge derives entirely from the role's OWN trust
+			// document, so an unchanged role keeps the ones it has. An account
+			// delegation also reads the principals of that account, which change
+			// independently, so the index decides that half itself.
+			roleChanged := g.NeedsRecompute(role.ID)
+			if roleChanged {
+				for _, principalARN := range trustPrincipals(role) {
+					if principalARN == role.ID {
+						continue
+					}
+					if !yield(asset.Edge{
+						SrcID: principalARN, SrcType: principalType(principalARN),
+						DstID: role.ID, DstType: "iam_role",
+						EdgeType: EdgeCanAssume,
+						Properties: map[string]string{
+							"origin": edgeOrigin,
+							"rule":   "can_assume",
+						},
+					}) {
+						return
+					}
 				}
-				if !yield(asset.Edge{
-					SrcID: principalARN, SrcType: principalType(principalARN),
-					DstID: role.ID, DstType: "iam_role",
-					EdgeType: EdgeCanAssume,
-					Properties: map[string]string{
-						"origin": edgeOrigin,
-						"rule":   "can_assume",
-					},
-				}) {
+			}
+			for _, edge := range accounts.edges(role, roleChanged) {
+				if !yield(edge) {
 					return
 				}
 			}

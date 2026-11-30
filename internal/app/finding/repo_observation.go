@@ -55,10 +55,11 @@ func (r *CHRepo) FirstObservationsByIDs(ctx context.Context, ids []string) (map[
 
 // StoredObservationsByIDs adds the stored change-gate inputs to the same
 // bounded history read, so a producer can tell a re-observation from a change
-// without hydrating full rows. Only the named metadata keys are returned.
+// without hydrating full rows. Only the named metadata keys are returned; at
+// least one is required, so the key filter is never an untyped empty array.
 func (r *CHRepo) StoredObservationsByIDs(ctx context.Context, ids, metadataKeys []string) (map[string]StoredObservation, error) {
-	if len(metadataKeys) > 16 {
-		return nil, fmt.Errorf("StoredObservationsByIDs: at most 16 metadata keys")
+	if len(metadataKeys) < 1 || len(metadataKeys) > 16 {
+		return nil, fmt.Errorf("StoredObservationsByIDs: 1..16 metadata keys required")
 	}
 	ctx, cancel := context.WithTimeout(ctx, batchReadTimeout)
 	defer cancel()

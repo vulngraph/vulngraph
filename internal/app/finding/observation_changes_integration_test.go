@@ -102,6 +102,8 @@ func TestFindingObservationChangesAgainstClickHouse(t *testing.T) {
 		after = page[len(page)-1].ID
 	}
 	require.Equal(t, first.New, got)
+	_, err = repo.StoredObservationsByIDs(ctx, []string{changed.Changed[0].ID}, nil)
+	require.Error(t, err)
 	_, err = svc.ChangedFindingsPage(ctx, "", "", 10)
 	require.Error(t, err)
 	_, err = svc.ChangedFindingsPage(ctx, batch, "", 1025)

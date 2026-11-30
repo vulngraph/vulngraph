@@ -1,6 +1,8 @@
 package correlate
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -150,4 +152,44 @@ func TestExecutesAs_DestinationTypeIsThePrincipalsType(t *testing.T) {
 			require.Equal(t, tt.principalType, edges[0].DstType)
 		})
 	}
+}
+
+// The staged sweep feeds a rule its context plus one page of the other rows.
+// The trust check needs the role, the ServiceAccount and its cluster together,
+// so they must all be context: otherwise the verdict would depend on which
+// rows happened to share a page with the workload.
+func TestExecutesAs_StagedVerdictDoesNotDependOnPaging(t *testing.T) {
+	const role = "arn:aws:iam::111122223333:role/prod-admin"
+	sa := k8sSA("prod", "prod", "admin")
+	sa.Metadata = map[string]string{"namespace": "prod", "exec_role": role}
+	rows := []asset.Asset{eksCluster("prod"), irsaRole(role, testOIDCProvider, "system:serviceaccount:prod:admin"), sa}
+	for i := range 7 {
+		rows = append(rows, asset.Asset{ID: fmt.Sprintf("prod/pod/prod/p%d", i), Type: "k8s_pod",
+			Metadata: map[string]string{"namespace": "prod", "service_account": "admin", "exec_role": role}})
+	}
+	legacy := &fakeWriter{}
+	_, err := NewService(fakeLoader{assets: rows}, legacy, []Rule{ExecutesAs{}}).Correlate(context.Background())
+	require.NoError(t, err)
+	require.Len(t, legacy.got, 8)
+	for _, e := range legacy.got {
+		require.Equal(t, confidenceHigh, e.Properties["confidence"], "%s -> %s", e.SrcID, e.DstID)
+	}
+	limits := DefaultStagedViewLimits()
+	limits.PageRows = 1
+	staged := &fakeWriter{}
+	_, err = NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, staged, []Rule{ExecutesAs{}}).WithStagedViews(limits).Correlate(context.Background())
+	require.NoError(t, err)
+	require.ElementsMatch(t, legacy.got, staged.got)
+
+	partial := &fakeWriter{}
+	_, err = NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, partial, []Rule{ExecutesAs{}}).WithStagedViews(limits).PartialCorrelate(context.Background(), []string{"prod/pod/prod/p3"})
+	require.NoError(t, err)
+	var changed []asset.Edge
+	for _, e := range partial.got {
+		if e.SrcID == "prod/pod/prod/p3" {
+			changed = append(changed, e)
+		}
+	}
+	require.Len(t, changed, 1)
+	require.Equal(t, confidenceHigh, changed[0].Properties["confidence"])
 }

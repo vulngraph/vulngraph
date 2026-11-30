@@ -225,7 +225,11 @@ func stagedRuleInput(rule Rule) (types, contextTypes []string, anchor string) {
 		// This index is metadata-driven for every type in the captured view.
 		// InterestedIn controls partial activation, not the full-sweep index.
 		types = correlationTypes
-		contextTypes = []string{"iam_role", "gcp_service_account", "azure_service_principal", "azure_managed_identity"}
+		// The ServiceAccount and its cluster are context too: the trust check
+		// behind an annotation-derived edge reads them with the role, and a
+		// verdict must not depend on which rows share a page.
+		contextTypes = []string{"iam_role", "gcp_service_account", "azure_service_principal", "azure_managed_identity",
+			"k8s_service_account", "eks_cluster"}
 	case EC2InstanceProfile:
 		contextTypes = []string{"iam_role"}
 	case InternetReachability:

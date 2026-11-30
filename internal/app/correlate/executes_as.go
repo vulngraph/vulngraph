@@ -52,6 +52,9 @@ func (ExecutesAs) InterestedIn() []string {
 		// (collect/kubernetes/rbac.go), so an annotation change must recompute.
 		"k8s_pod", "k8s_deployment", "k8s_service_account", "azure_webapp", "azure_function", "azure_vm",
 		"iam_role", "gcp_service_account", "azure_service_principal", "azure_managed_identity",
+		// The cluster's OIDC issuer ties a ServiceAccount to the role's trust
+		// policy; without it the trust check cannot confirm an annotation.
+		"eks_cluster",
 	}
 }
 

@@ -26,20 +26,11 @@ func nsgPacketPorts(sets [][]ingressRule, nic azureNIC) networkPorts {
 		}
 	}
 	var dstValues []string
-	protoSet := map[string]bool{"tcp": true, "udp": true}
 	cuts, sourceCuts := []int32{0, 65536}, []int32{0, 65536}
 	for i := range sets {
 		sets[i] = slices.Clone(sets[i])
 		sort.SliceStable(sets[i], func(a, b int) bool { return sets[i][a].Priority < sets[i][b].Priority })
 		for _, r := range sets[i] {
-			proto := normalizedIPProtocol(r.Protocol)
-			switch proto {
-			case "*", "any", "-1":
-				protoSet["other"] = true
-			case "":
-			default:
-				protoSet[proto] = true
-			}
 			cuts = append(cuts, r.FromPort, r.ToPort+1)
 			dstValues = append(dstValues, r.Prefixes...)
 			for _, v := range r.SourcePorts {
@@ -75,12 +66,7 @@ func nsgPacketPorts(sets [][]ingressRule, nic azureNIC) networkPorts {
 	// Charge tuples as well as individual rule visits. The bound still holds
 	// when an empty or nonmatching rule set short-circuits a tuple.
 	budget := 100_000
-	protos := make([]string, 0, len(protoSet))
-	for proto := range protoSet {
-		protos = append(protos, proto)
-	}
-	slices.Sort(protos)
-	ports := evaluateNetworkPorts(protos, cuts, func(proto string, port int32) networkMatch {
+	ports := evaluateNetworkPorts(entryPointProtocols, cuts, func(proto string, port int32) networkMatch {
 		best := networkNo
 		for _, ip := range ips {
 			for _, sourcePort := range sourceCuts {
@@ -104,7 +90,7 @@ func nsgPacketPorts(sets [][]ingressRule, nic azureNIC) networkPorts {
 						break
 					}
 				}
-				if match == networkYes && (!endpointKnown || (proto != "tcp" && proto != "udp")) {
+				if match == networkYes && !endpointKnown {
 					match = networkUnknown
 				}
 				if match > best {

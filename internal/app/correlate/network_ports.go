@@ -2,6 +2,12 @@ package correlate
 
 import "github.com/vulngraph/vulngraph/internal/app/asset"
 
+// entryPointProtocols are the protocols an internet exposure is evaluated on,
+// on every cloud: the port-addressed ones (checks.PortAddressed). A rule that
+// admits only ICMP, ESP or another port-less protocol opens no entry point,
+// so GCP and Azure read it as AWS's worldOpenPorts does.
+var entryPointProtocols = []string{"tcp", "udp"}
+
 // A confirmed path on one port does not prove any other candidate port. Keep
 // the sets separate so the edge's grade agrees with every port in its summary.
 type networkPorts struct {

@@ -38,7 +38,7 @@ func TestNSGOpenPorts(t *testing.T) {
 		{"higher-priority deny closes the port", [][]ingressRule{
 			{{Protocol: "*", FromPort: 0, ToPort: 65535, CIDRs: []string{"*"}, Access: "allow", Priority: 200},
 				{Protocol: "tcp", FromPort: 22, ToPort: 22, CIDRs: []string{"*"}, Access: "deny", Priority: 100, NSGDestination: anyDst}},
-		}, "other,tcp:0-21,tcp:23-65535,udp:0-65535"},
+		}, "tcp:0-21,tcp:23-65535,udp:0-65535"},
 		// A Deny closes only the destinations it names: one subnet denied
 		// above an Allow to everything leaves every other destination open.
 		{"deny on one subnet does not close an allow to everything", [][]ingressRule{

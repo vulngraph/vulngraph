@@ -1,7 +1,7 @@
 package correlate
 
 import (
-	"strings"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -52,7 +52,69 @@ func TestNetworkUncertaintyGCPUnknownEndpointKeepsCandidate(t *testing.T) {
 	}
 }
 
-func TestNetworkUncertaintyNonPortProtocolsStayCandidates(t *testing.T) {
+// An exposure is an entry point on a port-addressed protocol, read the same
+// way on every cloud: a world rule that admits only ICMP opens none, and ICMP
+// beside a TCP rule adds nothing to the ports the edge reports.
+func TestInternetReachability_NonPortProtocolsOpenNoEntryPointOnAnyCloud(t *testing.T) {
+	const azureNIC = `[{"public":true,"public_ip":"20.0.0.1","private_ip":"10.0.0.1","endpoint_known":true,"nsg_ids":["nsg"]}]`
+	azureRule := func(proto string, from, to, priority int) string {
+		return fmt.Sprintf(`{"protocol":%q,"from_port":%d,"to_port":%d,"source_ports":["*"],"cidrs":["Internet"],"destinations":["*"],"access":"allow","priority":%d}`,
+			proto, from, to, priority)
+	}
+	awsRule := func(proto string, from, to int) string {
+		return fmt.Sprintf(`{"protocol":%q,"from_port":%d,"to_port":%d,"cidrs":["0.0.0.0/0"]}`, proto, from, to)
+	}
+	tests := []struct {
+		name                        string
+		aws, gcp, azure             string
+		wantAWS, wantGCP, wantAzure string
+	}{
+		{"icmp only",
+			awsRule("icmp", -1, -1), "icmp", azureRule("icmp", 0, 65535, 100),
+			"", "", ""},
+		{"esp only",
+			awsRule("50", -1, -1), "esp", azureRule("esp", 0, 65535, 100),
+			"", "", ""},
+		{"icmp beside tcp 22",
+			awsRule("icmp", -1, -1) + "," + awsRule("tcp", 22, 22), "icmp;tcp:22",
+			azureRule("icmp", 0, 65535, 100) + "," + azureRule("tcp", 22, 22, 110),
+			"tcp:22", "tcp:22", "tcp:22"},
+		{"every protocol",
+			awsRule("-1", 0, 0), "all", azureRule("*", 0, 65535, 100),
+			"all", "tcp:0-65535,udp:0-65535", "tcp:0-65535,udp:0-65535"},
+	}
+	for _, tt := range tests {
+		clouds := []struct {
+			name   string
+			assets []asset.Asset
+			want   string
+		}{
+			{"aws", []asset.Asset{
+				{ID: "i-1", Type: "ec2_instance", PublicIP: "1.2.3.4", Metadata: map[string]string{"security_groups": "sg-1"}},
+				sg("sg-1", "["+tt.aws+"]"),
+			}, tt.wantAWS},
+			{"gcp", []asset.Asset{publicGCE(), worldFW("allow", "200", "0.0.0.0/0", tt.gcp, "")}, tt.wantGCP},
+			{"azure", []asset.Asset{azureVM("vm", azureNIC), sg("nsg", "["+tt.azure+"]")}, tt.wantAzure},
+		}
+		for _, cloud := range clouds {
+			t.Run(tt.name+"/"+cloud.name, func(t *testing.T) {
+				es := InternetReachability{}.Correlate(NewGraph(cloud.assets))
+				if cloud.want == "" {
+					require.Empty(t, es)
+					return
+				}
+				require.Len(t, es, 1)
+				require.Equal(t, cloud.want, es[0].Properties["ports"])
+				require.Empty(t, es[0].Properties["possible_ports"])
+			})
+		}
+	}
+}
+
+// What a deny of every TCP and UDP port leaves of an all-protocol allow is
+// port-less traffic only, so it is no entry point either. AWS security groups
+// have no deny, so this shape exists only on GCP and Azure.
+func TestInternetReachability_AllProtocolAllowMinusTCPAndUDPIsNoEntryPoint(t *testing.T) {
 	for _, provider := range []string{"gcp", "azure"} {
 		for _, proto := range []string{"all", "icmp"} {
 			t.Run(provider+"/"+proto, func(t *testing.T) {
@@ -69,10 +131,7 @@ func TestNetworkUncertaintyNonPortProtocolsStayCandidates(t *testing.T) {
       {"protocol":"udp","from_port":0,"to_port":65535,"source_ports":["*"],"cidrs":["Internet"],"destinations":["*"],"access":"deny","priority":110},
       {"protocol":"`+azureProto+`","from_port":0,"to_port":65535,"source_ports":["*"],"cidrs":["Internet"],"destinations":["*"],"access":"allow","priority":200}]`)}
 				}
-				es := InternetReachability{}.Correlate(NewGraph(assets))
-				require.Len(t, es, 1)
-				require.Equal(t, asset.PublicAccessPossible, es[0].Properties[asset.EdgePropPublicAccess])
-				require.False(t, strings.Contains(es[0].Properties["ports"], "tcp"))
+				require.Empty(t, InternetReachability{}.Correlate(NewGraph(assets)))
 			})
 		}
 	}

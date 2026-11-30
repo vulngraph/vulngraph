@@ -108,9 +108,8 @@ func toWorldFirewallRule(fw asset.Asset) (worldFirewallRule, bool) {
 // Prepare ordering and port boundaries once per interface, then reuse them
 // across destination samples. Deny wins a priority tie.
 type gceFirewallSet struct {
-	rules  []worldFirewallRule
-	protos []string
-	cuts   []int32
+	rules []worldFirewallRule
+	cuts  []int32
 }
 
 func prepareGCEFirewallRules(rules []worldFirewallRule) gceFirewallSet {
@@ -120,35 +119,20 @@ func prepareGCEFirewallRules(rules []worldFirewallRule) gceFirewallSet {
 		}
 		return rules[i].deny && !rules[j].deny
 	})
-	protoSet := map[string]bool{"tcp": true, "udp": true}
 	var cuts []int32
 	for _, r := range rules {
 		for _, pr := range r.ranges {
-			if pr.proto == "all" {
-				protoSet["other"] = true
-			} else {
-				protoSet[pr.proto] = true
-			}
 			cuts = append(cuts, pr.from, pr.to+1)
 		}
 	}
-	protos := make([]string, 0, len(protoSet))
-	for p := range protoSet {
-		protos = append(protos, p)
-	}
-	sort.Strings(protos)
-
-	return gceFirewallSet{rules: rules, protos: protos, cuts: cuts}
+	return gceFirewallSet{rules: rules, cuts: cuts}
 }
 
 func gceInstanceExposure(set gceFirewallSet, destination netip.Addr, v6 bool, budget *int) (networkPorts, []string) {
 	var firewalls []string
 	openers := map[string]bool{}
-	ports := evaluateNetworkPorts(set.protos, set.cuts, func(proto string, port int32) networkMatch {
+	ports := evaluateNetworkPorts(entryPointProtocols, set.cuts, func(proto string, port int32) networkMatch {
 		id, match := decidingFirewallRule(set.rules, v6, proto, port, destination, budget)
-		if proto != "tcp" && proto != "udp" && match == networkYes {
-			match = networkUnknown
-		}
 		if match != networkNo {
 			openers[id] = true
 		}

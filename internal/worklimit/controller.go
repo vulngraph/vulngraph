@@ -267,11 +267,29 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 }
 
 func (c *Controller) Run(ctx context.Context, class Class, work func(context.Context) error) error {
-	workCtx, release, err := c.awaitAdmission(ctx, class)
+	return c.RunBefore(ctx, class, time.Time{}, work)
+}
+
+// RunBefore bounds admission separately from execution. A lease acquired at
+// or after latestStart is returned without entering the callback.
+func (c *Controller) RunBefore(ctx context.Context, class Class, latestStart time.Time, work func(context.Context) error) error {
+	waitCtx := ctx
+	if !latestStart.IsZero() {
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithDeadline(ctx, latestStart)
+		defer cancel()
+	}
+	workCtx, release, err := c.awaitAdmission(waitCtx, ctx, class)
 	if err != nil {
 		return err
 	}
 	defer release()
+	if err := waitCtx.Err(); err != nil {
+		return admissionError(err)
+	}
+	if !latestStart.IsZero() && !time.Now().Before(latestStart) {
+		return admissionError(context.DeadlineExceeded)
+	}
 	err = work(workCtx)
 	if errors.Is(context.Cause(workCtx), ErrDeferred) {
 		return context.Cause(workCtx)

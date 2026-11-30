@@ -5,6 +5,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -13,9 +14,13 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
+
 	"github.com/vulngraph/vulngraph/internal/app/correlate"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 type envelopeTrace struct {
@@ -172,4 +177,73 @@ func (e *envelopeEnricher) EnrichBatch(ctx context.Context, rows []finding.Findi
 	finish(err)
 	e.trace.write(map[string]any{"event": "enrich_batch_result", "findings": len(rows), "success": err == nil})
 	return scores, err
+}
+
+// Instrument both sides of the real admission middleware. River owns fetch,
+// so this duration uses one worker monotonic clock and excludes dispatch.
+func envelopeAdmissionMiddleware(trace *envelopeTrace, controller *worklimit.Controller, pending *enrichwork.Repo) []rivertype.Middleware {
+	middleware := []rivertype.Middleware{&envelopeWaitMiddleware{trace: trace}, newCapacityMiddleware(controller), &envelopeWaitMiddleware{inside: true}}
+	return append(middleware, WorkerMiddleware(nil, nil, pending)...)
+}
+
+type envelopeWaitKey struct{}
+type envelopeWaitAttempt struct {
+	id       int64
+	kind     string
+	start    time.Time
+	wait     time.Duration
+	admitted bool
+}
+
+type envelopeWaitMiddleware struct {
+	river.MiddlewareDefaults
+	trace  *envelopeTrace
+	inside bool
+}
+
+func (m envelopeWaitMiddleware) Work(ctx context.Context, job *rivertype.JobRow, inner func(context.Context) error) error {
+	if m.inside {
+		if sample, ok := ctx.Value(envelopeWaitKey{}).(*envelopeWaitAttempt); ok {
+			sample.wait = time.Since(sample.start)
+			sample.admitted = true
+		}
+		return inner(ctx)
+	}
+	sample := &envelopeWaitAttempt{id: job.ID, kind: job.Kind, start: time.Now()}
+	err := inner(context.WithValue(ctx, envelopeWaitKey{}, sample))
+	if _, managed := capacityClass(job.Kind); managed {
+		if !sample.admitted {
+			sample.wait = time.Since(sample.start)
+		}
+		m.trace.write(map[string]any{"event": "admission_wait", "job_id": job.ID, "kind": job.Kind,
+			"wait_seconds": sample.wait.Seconds(), "entered": sample.admitted, "deadline_error": errors.Is(err, context.DeadlineExceeded)})
+	}
+	return err
+}
+
+// Graph admission occurs inside the graph service, including direct builds
+// outside River. Keep those builds separate from queued rebuild attempts.
+type envelopeGraphCapacity struct {
+	*worklimit.Controller
+	trace *envelopeTrace
+}
+
+func (c envelopeGraphCapacity) Run(ctx context.Context, class worklimit.Class, work func(context.Context) error) error {
+	start := time.Now()
+	var waited time.Duration
+	entered := false
+	err := c.Controller.Run(ctx, class, func(ctx context.Context) error {
+		waited, entered = time.Since(start), true
+		return work(ctx)
+	})
+	if !entered {
+		waited = time.Since(start)
+	}
+	kind, id := "direct_graph", int64(0)
+	if attempt, ok := ctx.Value(envelopeWaitKey{}).(*envelopeWaitAttempt); ok {
+		kind, id = attempt.kind, attempt.id
+	}
+	c.trace.write(map[string]any{"event": "admission_wait", "kind": kind, "job_id": id, "wait_seconds": waited.Seconds(),
+		"entered": entered, "deadline_error": errors.Is(err, context.DeadlineExceeded)})
+	return err
 }

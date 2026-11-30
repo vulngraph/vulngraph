@@ -13,11 +13,10 @@ import (
 	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
-// River considers running attempts for rescue after one hour and exempts a
-// kind while its own timeout has not elapsed since fetch. The worker timeout
-// itself starts after middleware, so admission and execution need a shared
-// outer deadline. Leave a minute for cooperative shutdown and acknowledgment.
+// River's global rescue age is measured from the database fetch. Long-running
+// kinds report their own larger rescue window and enforce execution time in Work.
 const capacityRescueAfter = time.Hour
+const longJobAdmissionSlack = 5 * time.Minute
 
 var capacityJobKinds = rescueRegistrations()
 
@@ -28,6 +27,11 @@ type capacityMiddleware struct {
 	river.MiddlewareDefaults
 	controller  *worklimit.Controller
 	rescueAfter time.Duration
+	kinds       map[string]rescueRegistration
+}
+
+func newCapacityMiddleware(controller *worklimit.Controller) *capacityMiddleware {
+	return &capacityMiddleware{controller: controller, rescueAfter: capacityRescueAfter, kinds: capacityJobKinds}
 }
 
 // WorkerMiddleware is shared by the production client and integrated replays.
@@ -35,7 +39,7 @@ type capacityMiddleware struct {
 func WorkerMiddleware(controller *worklimit.Controller, metrics *obs.Metrics, pending ...*enrichwork.Repo) []rivertype.Middleware {
 	var middleware []rivertype.Middleware
 	if controller != nil {
-		middleware = append(middleware, &capacityMiddleware{controller: controller, rescueAfter: capacityRescueAfter})
+		middleware = append(middleware, newCapacityMiddleware(controller))
 	}
 	if metrics != nil {
 		middleware = append(middleware, &obsMiddleware{m: metrics})
@@ -50,13 +54,21 @@ func (m *capacityMiddleware) Work(ctx context.Context, job *rivertype.JobRow, in
 	class, managed := capacityClass(job.Kind)
 	var err error
 	if managed {
+		var latestStart time.Time
 		if job.AttemptedAt != nil {
-			horizon := max(m.rescueAfter, capacityJobKinds[job.Kind].timeout)
+			registration := m.kinds[job.Kind]
+			execution := registration.executionTimeout
+			if execution == 0 {
+				execution = river.JobTimeoutDefault
+			}
+			horizon := max(m.rescueAfter, registration.timeout)
+			rescueDeadline := job.AttemptedAt.Add(horizon - min(time.Minute, horizon/10))
+			latestStart = rescueDeadline.Add(-execution)
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithDeadline(ctx, job.AttemptedAt.Add(horizon-min(time.Minute, horizon/10)))
+			ctx, cancel = context.WithDeadline(ctx, rescueDeadline)
 			defer cancel()
 		}
-		err = m.controller.Run(ctx, class, inner)
+		err = m.controller.RunBefore(ctx, class, latestStart, inner)
 	} else {
 		err = inner(ctx)
 	}

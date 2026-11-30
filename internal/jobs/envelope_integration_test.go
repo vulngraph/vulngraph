@@ -232,7 +232,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	defer graph.Close()
 	graph.SetLoadThreads(2)
 	graph.WithSyncMetrics(trace)
-	graph.WithWorkCapacity(capacity)
+	graph.WithWorkCapacity(envelopeGraphCapacity{capacity, trace})
 	signals := soakSignals{findings}
 	syncGraph := LadybugSyncFn(func(ctx context.Context) error {
 		finish := trace.begin("graph", "")
@@ -290,7 +290,8 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 		queues[name] = queueConfig(name)
 		r.Queues[name] = queues[name].MaxWorkers
 	}
-	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Queues: queues, Workers: workers, Middleware: WorkerMiddleware(capacity, nil, enrichwork.NewRepo(pool)), PeriodicJobs: []*river.PeriodicJob{newEnrichSweepPeriodic(0)}})
+	middleware := envelopeAdmissionMiddleware(trace, capacity, enrichwork.NewRepo(pool))
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{RescueStuckJobsAfter: capacityRescueAfter, Queues: queues, Workers: workers, Middleware: middleware, PeriodicJobs: []*river.PeriodicJob{newEnrichSweepPeriodic(0)}})
 	require.NoError(t, err)
 	riverCtx, stopRiver := soakRiverContext(ctx)
 	defer stopRiver()

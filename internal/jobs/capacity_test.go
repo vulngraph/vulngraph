@@ -20,7 +20,7 @@ func TestCapacityMiddlewareDefersBeforeCollectorAndPreservesRealErrors(t *testin
 		return worklimit.Sample{At: time.Now(), MemoryKnown: true, MemoryLimit: 1000, MemoryUsed: used}, nil
 	})
 	controller.Refresh()
-	mw := &capacityMiddleware{controller: controller, rescueAfter: capacityRescueAfter}
+	mw := newCapacityMiddleware(controller)
 	calls := 0
 	work := func(context.Context) error { calls++; return nil }
 	err := mw.Work(context.Background(), &rivertype.JobRow{Kind: SyncConnectorArgs{}.Kind()}, work)
@@ -41,7 +41,7 @@ func TestCapacityGraphOwnsItsLeaseAndPressureIsNotFeedSuccess(t *testing.T) {
 		return worklimit.Sample{At: time.Now(), MemoryKnown: true, MemoryLimit: 1000}, nil
 	})
 	controller.Refresh()
-	mw := &capacityMiddleware{controller: controller, rescueAfter: capacityRescueAfter}
+	mw := newCapacityMiddleware(controller)
 	require.NoError(t, mw.Work(context.Background(), &rivertype.JobRow{Kind: LadybugRebuildArgs{}.Kind()}, func(ctx context.Context) error {
 		return controller.Run(ctx, worklimit.Graph, func(context.Context) error { return nil })
 	}), "graph service must not be nested inside another capacity lease")
@@ -60,16 +60,46 @@ func TestCapacityAttemptAgeIncludesAdmissionAndWork(t *testing.T) {
 		return worklimit.Sample{At: time.Now(), MemoryKnown: true, MemoryLimit: 1000}, nil
 	})
 	controller.Refresh()
-	mw := &capacityMiddleware{controller: controller, rescueAfter: capacityRescueAfter}
-	attempted := time.Now().Add(-time.Hour)
+	mw := newCapacityMiddleware(controller)
+	attempted := time.Now().Add(-capacityRescueAfter)
 	job := &rivertype.JobRow{Kind: SyncConnectorArgs{}.Kind(), AttemptedAt: &attempted}
 	var snooze *river.JobSnoozeError
 	require.ErrorAs(t, mw.Work(context.Background(), job, func(context.Context) error { t.Fatal("expired attempt started work"); return nil }), &snooze)
-	attempted = time.Now().Add(-58 * time.Minute)
+	attempted = time.Now().Add(-45 * time.Minute)
+	require.ErrorAs(t, mw.Work(context.Background(), job, func(context.Context) error { t.Fatal("sync started with a shortened budget"); return nil }), &snooze)
+	attempted = time.Now().Add(-2 * time.Minute)
+	job.Kind = RefreshImageVulnArgs{}.Kind()
 	require.NoError(t, mw.Work(context.Background(), job, func(ctx context.Context) error {
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok)
-		require.True(t, deadline.Equal(attempted.Add(59*time.Minute)))
+		require.True(t, deadline.Equal(attempted.Add(64*time.Minute)))
 		return nil
 	}))
+}
+
+func TestManagedKindsHaveExecutionAndAdmissionTime(t *testing.T) {
+	for kind, reg := range capacityJobKinds {
+		if _, managed := capacityClass(kind); managed {
+			execution := reg.executionTimeout
+			if execution == 0 {
+				execution = river.JobTimeoutDefault
+			}
+			require.Positive(t, execution, kind)
+			require.Less(t, execution, max(capacityRescueAfter, reg.timeout)-time.Minute, kind)
+		}
+	}
+}
+
+func TestLongJobRescueWindowsRetainOriginalExecutionTimeouts(t *testing.T) {
+	for _, tc := range []struct {
+		kind      string
+		execution time.Duration
+	}{
+		{RefreshImageVulnArgs{}.Kind(), time.Hour},
+		{DiskScanVolumeArgs{}.Kind(), 90 * time.Minute},
+	} {
+		reg := capacityJobKinds[tc.kind]
+		require.Equal(t, tc.execution, reg.executionTimeout, tc.kind)
+		require.Equal(t, tc.execution+5*time.Minute, reg.timeout, tc.kind)
+	}
 }

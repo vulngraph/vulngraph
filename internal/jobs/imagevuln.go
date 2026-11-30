@@ -407,11 +407,11 @@ type ImageBaseRecorder interface {
 	RecordImageBases(ctx context.Context, bases []asset.ImageBase) error
 }
 
-// Timeout overrides River's 1-minute default: pulling and scanning hundreds of
-// images takes far longer. The sweep stops itself at sweepDeadlineMargin before
-// this, so the deadline is a backstop rather than the normal exit.
-func (ImageVulnWorker) Timeout(_ *river.Job[RefreshImageVulnArgs]) time.Duration {
-	return 60 * time.Minute
+// The sweep stops at sweepDeadlineMargin before its one-hour execution deadline.
+func (ImageVulnWorker) executionBudget() time.Duration { return time.Hour }
+
+func (w ImageVulnWorker) Timeout(_ *river.Job[RefreshImageVulnArgs]) time.Duration {
+	return w.executionBudget() + longJobAdmissionSlack
 }
 
 // scanTarget is one image the sweep may scan, with the cursor state that ordered it.
@@ -430,6 +430,8 @@ type sweepPlan struct {
 }
 
 func (w *ImageVulnWorker) Work(ctx context.Context, job *river.Job[RefreshImageVulnArgs]) error {
+	ctx, cancel := context.WithTimeout(ctx, w.executionBudget())
+	defer cancel()
 	logger := log.FromContext(ctx)
 	images, err := w.images.ListByType(ctx, "container_image", listImageLimit)
 	if err != nil {

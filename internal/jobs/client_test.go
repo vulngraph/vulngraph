@@ -60,7 +60,7 @@ func TestEveryQueueConsumingClientDisablesTheReindexer(t *testing.T) {
 			continue // insert-only client: never elected, runs no maintenance
 		}
 		electable++
-		require.Contains(t, cfg, "ReindexerSchedule: reindexerSchedule",
+		require.Contains(t, strings.Join(strings.Fields(cfg), " "), "ReindexerSchedule: reindexerSchedule,",
 			"a queue-consuming client is electable and must disable River's reindexer")
 	}
 	require.Equal(t, 2, electable, "expected the worker and scanner clients")

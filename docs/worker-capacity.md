@@ -200,3 +200,10 @@ resource samples and exit status. Failed runs retain their isolated containers;
 `retained-stores.txt` identifies them for inspection and later explicit cleanup.
 The `million` profile is a separate, expensive diagnostic, not a required PR or
 main-branch test. Preserve failures and queued work when assessing a deployment.
+
+
+### River admission and rescue
+
+River measures a running attempt's age from the PostgreSQL fetch timestamp. Before a capacity-managed job starts, the worker reserves its configured execution timeout and a one-minute margin before rescue. If too little time remains, the job snoozes without consuming an attempt. A 30-minute sync can spend up to about 29 minutes waiting under the ordinary one-hour rescue threshold.
+
+Image sweeps and disk-volume scans keep their 60- and 90-minute execution limits. They advertise rescue ages of 65 and 95 minutes, respectively, leaving four minutes for admission and one minute for clock differences and cooperative shutdown. Recovery after a crash can therefore take five minutes longer for those two kinds. All leader-eligible clients need the updated registrations for those rescue ages to apply throughout the deployment. Worker, database and leader clocks must agree within the margin. A callback that continues running after cancellation can still overlap a rescued attempt.

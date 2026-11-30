@@ -21,8 +21,8 @@ import (
 // It embeds the kind's REAL worker (a zero value — only its Timeout and
 // NextRetry are ever called) so the rescuer applies that worker's Timeout. The
 // rescuer leaves a running job alone while it is younger than its kind's
-// Timeout, and a zero Timeout (WorkerDefaults) means "stuck at
-// RescueStuckJobsAfter", 1h. Reporting each real timeout prevents a leader
+// Timeout. With a zero Timeout (WorkerDefaults), only the client-wide rescue
+// age applies. Reporting each real timeout prevents a leader
 // from retrying or discarding work that is still within its allowed runtime.
 type rescueOnlyWorker[T river.JobArgs] struct {
 	river.Worker[T]
@@ -35,8 +35,9 @@ func (rescueOnlyWorker[T]) Work(_ context.Context, job *river.Job[T]) error {
 // rescueRegistration is one kind's rescue-only fill-in. timeout is what the
 // registered worker reports to the rescuer, kept so a test can pin it.
 type rescueRegistration struct {
-	register func(*river.Workers) error
-	timeout  time.Duration
+	register         func(*river.Workers) error
+	timeout          time.Duration // River-visible rescue timeout
+	executionTimeout time.Duration // time reserved for the real callback
 }
 
 // rescueEntry derives the kind string from the args type itself so a key can
@@ -46,9 +47,14 @@ func rescueEntry[T river.JobArgs](real river.Worker[T]) func() (string, rescueRe
 	return func() (string, rescueRegistration) {
 		var args T
 		w := &rescueOnlyWorker[T]{Worker: real}
+		timeout := w.Timeout(&river.Job[T]{JobRow: &rivertype.JobRow{}})
+		execution := timeout
+		if long, ok := real.(interface{ executionBudget() time.Duration }); ok {
+			execution = long.executionBudget()
+		}
 		return args.Kind(), rescueRegistration{
 			register: func(workers *river.Workers) error { return river.AddWorkerSafely(workers, w) },
-			timeout:  w.Timeout(&river.Job[T]{JobRow: &rivertype.JobRow{}}),
+			timeout:  timeout, executionTimeout: execution,
 		}
 	}
 }

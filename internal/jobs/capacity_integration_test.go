@@ -86,7 +86,7 @@ func TestCapacityCancellationAfterSyncWritesDoesNotAdvanceSuccess(t *testing.T) 
 		used.Store(950)
 		controller.Refresh()
 	}}
-	mw := &capacityMiddleware{controller: controller}
+	mw := newCapacityMiddleware(controller)
 	err = mw.Work(ctx, &rivertype.JobRow{Kind: job.Args.Kind()}, func(workCtx context.Context) error { return worker.Work(workCtx, job) })
 	var snooze *river.JobSnoozeError
 	require.ErrorAs(t, err, &snooze)

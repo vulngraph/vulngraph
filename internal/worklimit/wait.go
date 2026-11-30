@@ -36,7 +36,7 @@ func (c *Controller) finishWait(class Class, ticket *waitTicket) {
 	c.notifyLocked()
 }
 
-func (c *Controller) awaitAdmission(ctx context.Context, class Class) (context.Context, func(), error) {
+func (c *Controller) awaitAdmission(waitCtx, ctx context.Context, class Class) (context.Context, func(), error) {
 	ticket := &waitTicket{}
 	defer c.finishWait(class, ticket)
 	// Keep each execution's place until its caller cancels, resources refuse
@@ -50,6 +50,9 @@ func (c *Controller) awaitAdmission(ctx context.Context, class Class) (context.C
 		c.mu.Lock()
 		changed := c.changed
 		c.mu.Unlock()
+		if err := waitCtx.Err(); err != nil {
+			return nil, nil, admissionError(err)
+		}
 		workCtx, release, err := c.tryAcquire(ctx, class, ticket)
 		if err == nil {
 			return workCtx, release, nil
@@ -62,8 +65,8 @@ func (c *Controller) awaitAdmission(ctx context.Context, class Class) (context.C
 			return nil, nil, err
 		}
 		select {
-		case <-ctx.Done():
-			return nil, nil, admissionError(ctx.Err())
+		case <-waitCtx.Done():
+			return nil, nil, admissionError(waitCtx.Err())
 		case <-changed:
 		}
 	}

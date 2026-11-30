@@ -45,8 +45,10 @@ type DiskScanVolumeWorker struct {
 	scanDisk func(context.Context, engine.BlockSource, engine.Limits) (engine.DiskResult, error)
 }
 
+func (*DiskScanVolumeWorker) executionBudget() time.Duration { return diskScanVolumeTimeout }
+
 func (w *DiskScanVolumeWorker) Timeout(*river.Job[DiskScanVolumeArgs]) time.Duration {
-	return diskScanVolumeTimeout
+	return w.executionBudget() + longJobAdmissionSlack
 }
 
 func (w *DiskScanVolumeWorker) clock() time.Time {
@@ -57,6 +59,8 @@ func (w *DiskScanVolumeWorker) clock() time.Time {
 }
 
 func (w *DiskScanVolumeWorker) Work(ctx context.Context, job *river.Job[DiskScanVolumeArgs]) error {
+	ctx, cancel := context.WithTimeout(ctx, w.executionBudget())
+	defer cancel()
 	v := &volumeRun{w: w, a: job.Args}
 	v.target = diskscan.DiskScanTarget{
 		ConnectorID: v.a.ConnectorID, AssetID: v.a.AssetID, VolumeRef: v.a.VolumeRef, Boot: true, ImageID: v.a.ImageID,

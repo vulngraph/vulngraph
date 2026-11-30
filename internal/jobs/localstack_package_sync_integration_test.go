@@ -32,6 +32,8 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
+	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -208,6 +210,56 @@ func verifyMixedGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch 
 		require.EqualValues(t, 1000, envelopeNativeCount(t, ctx, graph, "MATCH (a)-[:"+rel+"]->(b) WHERE a.type='ec2_instance' RETURN count(*) AS n"))
 	}
 	t.Logf("published graph: %d nodes, %s path, %.3fs from dispatch to verified Cypher reads, %.3fs from first sync (includes replay, remediation and test reads)", graph.NodeCount(), graph.LastSyncPath(), time.Since(dispatched).Seconds(), time.Since(started).Seconds())
+	verifyMixedScoring(t, ctx, pool, ch, inv, findings)
+	require.NoError(t, syncGraph.Sync(ctx))
+	require.EqualValues(t, 1000, envelopeNativeCount(t, ctx, graph, "MATCH (a:Asset)-[:ConnectedViaSG]->(:Asset) WHERE a.type='ec2_instance' RETURN count(*) AS n"))
+	t.Logf("scoring drained and final graph verified %.3fs from first sync", time.Since(started).Seconds())
+}
+
+// Drain the local scoring inputs after first graph publication. The offline
+// workload has no external threat feed, model, or notification delivery.
+func verifyMixedScoring(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch *db.CH, inv *asset.Service, findings *finding.Service) {
+	t.Helper()
+	started := time.Now()
+	cache := enrichcache.NewService(enrichcache.NewPGRepo(pool))
+	workers := river.NewWorkers()
+	scorer := enrich.NewService(findings, enrich.NewSignalCHRepo(ch), []enrich.Source{enrich.BaseSeverity{}, enrich.KEV{}, enrich.ExposureType{}})
+	river.AddWorker(workers, &EnrichWorker{findings: newEnrichFindingFetcher(findings), enrich: scorer, cache: cache})
+	river.AddWorker(workers, newEnrichSweepWorker(findings, cache))
+	river.AddWorker(workers, &VMVulnWorker{assets: inv, findings: findings})
+	river.AddWorker(workers, &BaseImageWorker{assets: inv, findings: findings})
+	river.AddWorker(workers, &KEVWorker{})
+	addRescueOnlyWorkers(workers)
+	queues := map[string]river.QueueConfig{queueEnrich: queueConfig(queueEnrich), queueFeeds: queueConfig(queueFeeds)}
+	queue, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: queues})
+	require.NoError(t, err)
+	require.NoError(t, queue.Start(ctx))
+	defer func() {
+		stop, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		require.NoError(t, queue.StopAndCancel(stop))
+	}()
+	deadline := time.Now().Add(10 * time.Minute)
+	for {
+		var pending, failed int
+		err := pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE state <> 'completed'), count(*) FILTER (WHERE cardinality(errors)>0) FROM river_job WHERE queue=ANY($1)", []string{queueEnrich, queueFeeds}).Scan(&pending, &failed)
+		require.NoError(t, err)
+		require.Zero(t, failed)
+		if pending == 0 {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "pending scoring jobs: %d", pending)
+		time.Sleep(250 * time.Millisecond)
+	}
+	summary, err := findings.Summary(ctx, finding.Filter{})
+	require.NoError(t, err)
+	require.Positive(t, summary.Total)
+	scored := 0
+	for _, n := range summary.ByBand {
+		scored += n
+	}
+	require.Equal(t, summary.Total, scored)
+	t.Logf("scoring drained: %d of %d open findings have score bands, %.3fs", scored, summary.Total, time.Since(started).Seconds())
 }
 
 // Verify API-assigned IDs from provisioning, independently of collector output.

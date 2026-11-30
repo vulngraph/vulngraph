@@ -220,16 +220,21 @@ through the GitHub sync worker, verifies both repository dependency edges,
 and dispatches the OSV worker against a synthetic advisory server. It checks
 the affected package, its clean counterpart, and that an immediate second
 dispatch makes zero additional advisory batch requests. After SSH remediation, the test submits a full correlation job to River. Its
-completion enqueues the Ladybug rebuild. The timer stops after Cypher reads
+completion enqueues the Ladybug rebuild. The first graph timer stops after Cypher reads
 verify the 1,000 collected instance-to-security-group links and the 1,000
 independently derived group memberships. The logs report each sync, correlation,
 rebuild, and first-sync-to-verified-graph elapsed time.
 
-Sync and OSV workers are invoked directly. Only the correlation and graph
-queues are served. The timer includes the unchanged syncs, local advisory
+After first graph publication the test starts the River enrichment and feed
+queues. It drains the queued finding jobs and backfill, verifies every open
+finding has a persisted score band, refreshes the graph and repeats the
+membership query. The second timer includes this work. Scoring uses base
+severity, KEV and exposure type. External feeds, model calls and notifications
+are disabled.
+
+Sync and OSV workers are invoked directly. The first timer includes the unchanged syncs, local advisory
 lookup, remediation sync and test reads. Setup, migrations and compilation are
 timed separately by the runner. Moto does not implement an unfiltered
 DescribeCapacityProviders request in this image. The AWS collector flags the
 listing as partial and skips absence-based retirement. This fixture exercises
-update and finding resolution. It does not measure deletion, a full enrichment
-queue drain, live provider quotas or the wait for a scheduled full sweep.
+update and finding resolution. It does not measure deletion, live provider quotas or the wait for a scheduled full sweep.

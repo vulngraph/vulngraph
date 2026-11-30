@@ -34,6 +34,7 @@ type stagedEdgeRef struct {
 type stagedFile struct {
 	input, output *os.File
 	groups        map[string]map[string][]stagedInputRef
+	narrowed      map[string]bool
 	edges         []stagedEdgeRef
 	annotations   []stagedRef
 	edgeIndex     map[string]int
@@ -76,7 +77,7 @@ func (r *CHRepo) StageView(ctx context.Context, types []string, limits StagedVie
 	placeholders, typeArgs := dbutil.CHIn(types)
 	args := append(append([]any{}, metadataKeyArgs...), typeArgs...)
 	query := fmt.Sprintf(loadStagedForTypesQuery(types), metadataKeyPlaceholders, placeholders)
-	if err := r.stageSource(ctx, snapshot, query, args); err != nil {
+	if err := r.stageSource(ctx, snapshot, query, args, snapshot.appendInput); err != nil {
 		return snapshot, err
 	}
 	snapshot.stats.SourceComplete = true
@@ -106,27 +107,19 @@ func (r *CHRepo) StageRows(ctx context.Context, view stagedView, types, ids []st
 	if ids == nil {
 		args := append(append([]any{}, metadataKeyArgs...), typeArgs...)
 		query := fmt.Sprintf(loadStagedForTypesQuery(types), metadataKeyPlaceholders, placeholders)
-		if err := r.stageSource(ctx, snapshot, query, args); err != nil {
+		if err := r.stageSource(ctx, snapshot, query, args, snapshot.appendInput); err != nil {
 			return err
 		}
 	}
 	for len(ids) > 0 {
-		n, bytes := 0, 0
-		for n < len(ids) && n < stagedRowIDsPerQuery {
-			cost := 6*len(ids[n]) + 3
-			if cost > stagedRowIDBytesPerQuery {
-				return fmt.Errorf("StageRows: ID exceeds source query byte limit")
-			}
-			if bytes+cost > stagedRowIDBytesPerQuery {
-				break
-			}
-			bytes += cost
-			n++
+		n, err := stagedIDBatch(ids)
+		if err != nil {
+			return fmt.Errorf("StageRows: %w", err)
 		}
 		idPlaceholders, idArgs := dbutil.CHIn(ids[:n])
 		args := append(append(append([]any{}, metadataKeyArgs...), typeArgs...), idArgs...)
 		query := fmt.Sprintf(loadStagedForIDsQuery(types), metadataKeyPlaceholders, placeholders, idPlaceholders)
-		if err := r.stageSource(ctx, snapshot, query, args); err != nil {
+		if err := r.stageSource(ctx, snapshot, query, args, snapshot.appendDistinct); err != nil {
 			return err
 		}
 		ids = ids[n:]
@@ -135,7 +128,24 @@ func (r *CHRepo) StageRows(ctx context.Context, view stagedView, types, ids []st
 	return nil
 }
 
-func (r *CHRepo) stageSource(ctx context.Context, snapshot *stagedFile, query string, args []any) error {
+// stagedIDBatch returns how many leading IDs fit one source query.
+func stagedIDBatch(ids []string) (int, error) {
+	n, bytes := 0, 0
+	for n < len(ids) && n < stagedRowIDsPerQuery {
+		cost := 6*len(ids[n]) + 3
+		if cost > stagedRowIDBytesPerQuery {
+			return 0, fmt.Errorf("ID exceeds source query byte limit")
+		}
+		if bytes+cost > stagedRowIDBytesPerQuery {
+			break
+		}
+		bytes += cost
+		n++
+	}
+	return n, nil
+}
+
+func (r *CHRepo) stageSource(ctx context.Context, snapshot *stagedFile, query string, args []any, add func(io.Writer, asset.Asset) error) error {
 	qctx, cancel := context.WithTimeout(ctx, loadViewTimeout)
 	defer cancel()
 	qctx = r.ch.WithQuerySettings(qctx, map[string]any{"max_bytes_before_external_group_by": snapshot.limits.AggregationSpillBytes, "max_block_size": 4096})
@@ -147,7 +157,7 @@ func (r *CHRepo) stageSource(ctx context.Context, snapshot *stagedFile, query st
 			if scanErr != nil {
 				return scanErr
 			}
-			if err := snapshot.appendInput(buffer, a); err != nil {
+			if err := add(buffer, a); err != nil {
 				return err
 			}
 		}
@@ -194,6 +204,23 @@ func (s *stagedFile) appendInput(writer io.Writer, a asset.Asset) error {
 	s.stats.SpoolBytes += size
 	s.stats.SourceChargeBytes += logicalBytes
 	return nil
+}
+
+// appendDistinct is appendInput for loads narrower than a type. Two of them
+// can select the same row, and a rule must not see an asset twice: the DNS and
+// firewall caps count rows.
+func (s *stagedFile) appendDistinct(writer io.Writer, a asset.Asset) error {
+	if s.narrowed[a.ID] {
+		return nil
+	}
+	if err := s.chargeIndex(int64(len(a.ID) + 64)); err != nil {
+		return err
+	}
+	if s.narrowed == nil {
+		s.narrowed = make(map[string]bool)
+	}
+	s.narrowed[a.ID] = true
+	return s.appendInput(writer, a)
 }
 
 func (s *stagedFile) Count(types []string) int {

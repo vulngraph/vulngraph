@@ -1,0 +1,259 @@
+package correlate
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+)
+
+const (
+	narrowRole    = "arn:aws:iam::222222222222:role/narrow"
+	narrowSA      = "prod/namespace/payments/serviceaccount/batch"
+	defaultSA     = "prod/namespace/default/serviceaccount/default"
+	worldOpenHTTP = `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`
+)
+
+// partialReferenceFixture is ruleParityFixture plus context rows that only a
+// few page rows read, so a load narrowed to those rows is visibly smaller than
+// the page population.
+func partialReferenceFixture() []asset.Asset {
+	return append(ruleParityFixture(),
+		asset.Asset{ID: narrowRole, Type: "iam_role", AccountID: "222222222222"},
+		asset.Asset{ID: "sg-narrow", Type: "security_group", Metadata: map[string]string{"ingress": worldOpenHTTP}},
+		// The list is padded the way splitValues tolerates, and names a group
+		// that is not in inventory.
+		asset.Asset{ID: "vm-narrow", Type: "ec2_instance", AccountID: "111111111111", PublicIP: "203.0.113.9",
+			Metadata: map[string]string{"iam_role_arn": narrowRole, "security_groups": "sg-absent, sg-narrow"}},
+		// A longer ID that contains the group's: an element match must not select it.
+		asset.Asset{ID: "vm-near", Type: "ec2_instance", AccountID: "111111111111", PublicIP: "203.0.113.10",
+			Metadata: map[string]string{"iam_role_arn": narrowRole + "-2", "security_groups": "sg-narrow-2"}},
+		asset.Asset{ID: "fn-narrow", Type: "lambda_function", Name: "fn-narrow", Metadata: map[string]string{"exec_role": narrowRole}},
+		asset.Asset{ID: "azure-vm-1", Type: "azure_vm", PublicIP: "198.51.100.7", Metadata: map[string]string{"nsg_ids": "sg-narrow"}},
+		asset.Asset{ID: "azure-ip-1", Type: "azure_public_ip", PublicIP: "198.51.100.8"},
+		asset.Asset{ID: narrowSA, Type: "k8s_service_account", Metadata: map[string]string{"namespace": "payments"}},
+		asset.Asset{ID: "prod/pod/payments/batch-1", Type: "k8s_pod", Metadata: map[string]string{"namespace": "payments", "service_account": "batch"}},
+		// No namespace or service account: both default.
+		asset.Asset{ID: defaultSA, Type: "k8s_service_account"},
+		asset.Asset{ID: "prod/pod/default/bare", Type: "k8s_pod"},
+		asset.Asset{ID: "declared-tf-narrow", Type: "declared_tf_resource", Metadata: map[string]string{"repo": "org/repo", "target_arn": "fn-narrow"}},
+	)
+}
+
+func countTypes(rows []asset.Asset, types ...string) int {
+	n := 0
+	for _, a := range rows {
+		if slices.Contains(types, a.Type) {
+			n++
+		}
+	}
+	return n
+}
+
+func edgeKey(e asset.Edge) string { return e.SrcID + "|" + e.EdgeType + "|" + e.DstID }
+
+// A changed context row loads the page rows that read it and no others.
+func TestStagedPartialLoadsOnlyRowsReadingAChangedContextRow(t *testing.T) {
+	rows := partialReferenceFixture()
+	principals := []string{"iam_role", "gcp_service_account", "azure_service_principal", "azure_managed_identity"}
+	reachabilityContext := []string{"security_group", "gcp_firewall", "azure_public_ip"}
+	tests := []struct {
+		name    string
+		rule    Rule
+		changed string
+		context []string
+		pages   int
+		edges   []string
+	}{
+		{name: "instance profile role", rule: EC2InstanceProfile{}, changed: narrowRole, context: []string{"iam_role"}, pages: 1,
+			edges: []string{"vm-narrow|has_role|" + narrowRole}},
+		{name: "execution role", rule: ExecutesAs{}, changed: narrowRole, context: principals, pages: 1,
+			edges: []string{"fn-narrow|executes_as|" + narrowRole}},
+		{name: "security group membership", rule: SharedSecurityGroup{}, changed: "sg-narrow", context: []string{"security_group"}, pages: 2,
+			edges: []string{"vm-narrow|connected_via_sg|sg-narrow", "azure-vm-1|connected_via_sg|sg-narrow"}},
+		// Azure VMs have no exact reference and load in full.
+		{name: "security group exposure", rule: InternetReachability{}, changed: "sg-narrow", context: reachabilityContext, pages: 1 + countTypes(rows, "azure_vm"),
+			edges: []string{"vm-narrow|exposed_to_internet|internet", "azure-vm-1|exposed_to_internet|internet", "azure-ip-1|exposed_to_internet|internet"}},
+		{name: "public IP is read by no page row", rule: InternetReachability{}, changed: "azure-ip-1", context: reachabilityContext, pages: 0,
+			edges: []string{"azure-ip-1|exposed_to_internet|internet"}},
+		{name: "pod service account", rule: K8sPodServiceAccount{}, changed: narrowSA, context: []string{"k8s_service_account"}, pages: 1,
+			edges: []string{"prod/pod/payments/batch-1|executes_as|" + narrowSA}},
+		{name: "defaulted pod service account", rule: K8sPodServiceAccount{}, changed: defaultSA, context: []string{"k8s_service_account"}, pages: 1,
+			edges: []string{"prod/pod/default/bare|executes_as|" + defaultSA}},
+		{name: "terraform declaration", rule: TFOwnership{}, changed: "declared-tf-narrow", context: []string{"declared_tf_resource"}, pages: 1,
+			edges: []string{"fn-narrow|defined_in|org/repo"}},
+		// No exact reference: label and tag matching keep the complete load.
+		{name: "service selector", rule: K8sServiceTargets{}, changed: "prod/service/payments/api", context: []string{"k8s_service"},
+			pages: countTypes(rows, "k8s_pod", "k8s_deployment"), edges: []string{"prod/service/payments/api|targets|prod/pod/payments/api-1"}},
+		{name: "firewall exposure", rule: InternetReachability{}, changed: "fw-p1", context: reachabilityContext,
+			pages: countTypes(rows, "gce_instance")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			loader := &stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}
+			writer := &fakeWriter{}
+			limits := DefaultStagedViewLimits()
+			limits.PageRows = 3
+			_, err := NewService(loader, writer, []Rule{tt.rule}).WithStagedViews(limits).PartialCorrelate(context.Background(), []string{tt.changed})
+			require.NoError(t, err)
+			require.Equal(t, countTypes(rows, tt.context...)+tt.pages, loader.snapshot.Stats().SourceRows, "the complete context plus the rows that read the changed one")
+			got := make([]string, 0, len(writer.got))
+			for _, e := range writer.got {
+				got = append(got, edgeKey(e))
+			}
+			for _, want := range tt.edges {
+				require.Contains(t, got, want)
+			}
+		})
+	}
+}
+
+// Past one query's worth of changed context rows the reference query would
+// repeat its server-side aggregation, so the page types load once in full.
+func TestStagedPartialLoadsPagesInFullForManyChangedContextRows(t *testing.T) {
+	rows := partialReferenceFixture()
+	var changed []string
+	for i := range stagedRowIDsPerQuery + 1 {
+		id := fmt.Sprintf("arn:aws:iam::222222222222:role/bulk-%03d", i)
+		rows = append(rows, asset.Asset{ID: id, Type: "iam_role"})
+		changed = append(changed, id)
+	}
+	loader := &stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}
+	_, err := NewService(loader, &fakeWriter{}, []Rule{EC2InstanceProfile{}}).WithStagedViews(DefaultStagedViewLimits()).PartialCorrelate(context.Background(), changed)
+	require.NoError(t, err)
+	require.Equal(t, countTypes(rows, "iam_role", "ec2_instance"), loader.snapshot.Stats().SourceRows)
+}
+
+// A row selected by more than one narrowed load reaches the rules once.
+func TestStagedPartialStagesARowSelectedTwiceOnce(t *testing.T) {
+	rows := partialReferenceFixture()
+	loader := &stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}
+	_, err := NewService(loader, &fakeWriter{}, []Rule{EC2InstanceProfile{}, SharedSecurityGroup{}}).WithStagedViews(DefaultStagedViewLimits()).
+		PartialCorrelate(context.Background(), []string{narrowRole, "sg-narrow", "vm-narrow"})
+	require.NoError(t, err)
+	require.Equal(t, 1, loader.snapshot.Count([]string{"ec2_instance"}), "vm-narrow is changed, names the role and names the group")
+}
+
+// contextMutation is one change to a context row: the store before it, the
+// store after it, and the changed IDs a partial run is told about.
+type contextMutation struct {
+	name          string
+	before, after []asset.Asset
+	changed       []string
+}
+
+func contextMutations() []contextMutation {
+	after := partialReferenceFixture()
+	without := func(ids ...string) []asset.Asset {
+		return slices.DeleteFunc(slices.Clone(after), func(a asset.Asset) bool { return slices.Contains(ids, a.ID) })
+	}
+	with := func(id string, metadata map[string]string) []asset.Asset {
+		rows := slices.Clone(after)
+		for i := range rows {
+			if rows[i].ID == id {
+				rows[i].Metadata = metadata
+			}
+		}
+		return rows
+	}
+	const sharedSA = "serviceAccount:shared@p2.iam.gserviceaccount.com"
+	return []contextMutation{
+		{name: "role appears", before: without(narrowRole), after: after, changed: []string{narrowRole}},
+		{name: "shared role appears", before: without("arn:aws:iam::222222222222:role/shared"), after: after, changed: []string{"arn:aws:iam::222222222222:role/shared"}},
+		{name: "gcp service account appears", before: without(sharedSA), after: after, changed: []string{sharedSA}},
+		{name: "security group appears", before: without("sg-narrow"), after: after, changed: []string{"sg-narrow"}},
+		{name: "security group opens", before: with("sg-narrow", map[string]string{"ingress_rules": "0"}), after: after, changed: []string{"sg-narrow"}},
+		{name: "security group closes", before: after, after: with("sg-narrow", map[string]string{"ingress_rules": "0"}), changed: []string{"sg-narrow"}},
+		{name: "shared security group closes", before: after, after: with("sg-shared", map[string]string{"ingress_rules": "0"}), changed: []string{"sg-shared"}},
+		{name: "k8s service account appears", before: without(narrowSA), after: after, changed: []string{narrowSA}},
+		{name: "default k8s service account appears", before: without(defaultSA), after: after, changed: []string{defaultSA}},
+		{name: "terraform declaration appears", before: without("declared-tf-narrow"), after: after, changed: []string{"declared-tf-narrow"}},
+		{name: "terraform declaration retargets", before: with("declared-tf-narrow", map[string]string{"repo": "org/repo", "target_id": "gce-01"}), after: after, changed: []string{"declared-tf-narrow"}},
+		{name: "role and its instance change together", before: without(narrowRole, "vm-narrow"), after: after, changed: []string{narrowRole, "vm-narrow"}},
+		{name: "role and group change together", before: without(narrowRole, "sg-narrow"), after: after, changed: []string{narrowRole, "sg-narrow"}},
+	}
+}
+
+// Agreement on the edges touching a changed asset says nothing about a context
+// row, whose change alters edges between other assets (an instance's exposure
+// when its security group opens). So compare two stores: every edge the full
+// sweep emits after the change that it did not emit identically before must
+// come out of the partial run, and the partial run invents nothing.
+func TestStagedPartialEmitsEveryEdgeAContextChangeAlters(t *testing.T) {
+	limits := DefaultStagedViewLimits()
+	limits.PageRows = 3
+	sweep := func(t *testing.T, rules []Rule, rows []asset.Asset, changed []string) map[string]asset.Edge {
+		writer := &fakeWriter{}
+		service := NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, writer, rules).WithStagedViews(limits)
+		var err error
+		if changed == nil {
+			_, err = service.Correlate(context.Background())
+		} else {
+			_, err = service.PartialCorrelate(context.Background(), changed)
+		}
+		require.NoError(t, err)
+		edges := make(map[string]asset.Edge, len(writer.got))
+		for _, e := range writer.got {
+			edges[edgeKey(e)] = e
+		}
+		return edges
+	}
+	ruleSets := map[string][]Rule{"every rule together": allRules}
+	for _, rule := range allRules {
+		ruleSets[fmt.Sprintf("%T", rule)] = []Rule{rule}
+	}
+	for _, mutation := range contextMutations() {
+		for name, rules := range ruleSets {
+			t.Run(mutation.name+"/"+name, func(t *testing.T) {
+				before := sweep(t, rules, mutation.before, nil)
+				after := sweep(t, rules, mutation.after, nil)
+				partial := sweep(t, rules, mutation.after, mutation.changed)
+				for key := range partial {
+					require.Contains(t, after, key, "partial run produced an edge the full sweep does not")
+				}
+				for key, edge := range after {
+					if previous, existed := before[key]; existed && assert.ObjectsAreEqual(previous, edge) {
+						continue
+					}
+					require.Contains(t, partial, key, "partial run missed an edge the change altered")
+					if len(rules) == 1 {
+						require.Equal(t, edge, partial[key])
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestStagedReferenceConditionsBindEveryPlaceholder(t *testing.T) {
+	ids := []string{"a", "b", "c"}
+	for _, tt := range []struct {
+		kind stagedRefKind
+		keys []string
+		args int
+	}{
+		{kind: refValue, keys: []string{"exec_role"}, args: 3 + len(ids)},
+		{kind: refList, keys: []string{"security_groups", "nsg_ids"}, args: 2 * (3 + len(ids))},
+		{kind: refPodServiceAccount, args: len(ids)},
+	} {
+		cond, args, err := stagedReferenceCond(tt.kind, tt.keys, ids)
+		require.NoError(t, err)
+		require.Len(t, args, tt.args)
+		require.Equal(t, len(args), strings.Count(cond, "?"))
+		query := fmt.Sprintf(loadStagedReferencingQuery([]string{"ec2_instance"}), metadataKeyPlaceholders, "?", cond)
+		require.NotContains(t, query, "%!", "every format verb is filled")
+		require.Equal(t, len(metadataKeyArgs)+1+len(args), strings.Count(query, "?"))
+	}
+	_, _, err := stagedReferenceCond(refFull, nil, ids)
+	require.Error(t, err)
+	_, _, err = stagedReferenceCond(refDeclaredTarget, nil, ids)
+	require.Error(t, err)
+	_, _, err = stagedReferenceCond(refList, nil, ids)
+	require.Error(t, err)
+}

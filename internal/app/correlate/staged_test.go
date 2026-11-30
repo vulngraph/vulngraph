@@ -42,16 +42,59 @@ func (f *stagedFakeLoader) StageView(_ context.Context, types []string, limits S
 
 func (f *stagedFakeLoader) StageRows(_ context.Context, view stagedView, types, ids []string) error {
 	s := view.(*stagedFile)
+	add := s.appendInput
+	if ids != nil {
+		add = s.appendDistinct
+	}
 	for _, a := range f.assets {
 		if !slices.Contains(types, a.Type) || (ids != nil && !slices.Contains(ids, a.ID)) {
 			continue
 		}
-		if err := s.appendInput(s.input, a); err != nil {
+		if err := add(s.input, a); err != nil {
 			return err
 		}
 	}
 	s.stats.SourceQueries++
 	return nil
+}
+
+// StageReferencing selects rows by the rules' own parsing, so it is exact
+// where the repository's source conditions may select more.
+func (f *stagedFakeLoader) StageReferencing(_ context.Context, view stagedView, types []string, ref stagedReference) error {
+	s := view.(*stagedFile)
+	for _, a := range f.assets {
+		if !slices.Contains(types, a.Type) || !fakeReferences(a, ref) {
+			continue
+		}
+		if err := s.appendDistinct(s.input, a); err != nil {
+			return err
+		}
+	}
+	s.stats.SourceQueries++
+	return nil
+}
+
+func fakeReferences(a asset.Asset, ref stagedReference) bool {
+	switch ref.kind {
+	case refValue:
+		for _, key := range ref.keys {
+			if slices.Contains(ref.ids, a.Metadata[key]) {
+				return true
+			}
+		}
+	case refList:
+		for _, key := range ref.keys {
+			for _, id := range splitValues(a.Metadata[key]) {
+				if slices.Contains(ref.ids, id) {
+					return true
+				}
+			}
+		}
+	case refPodServiceAccount:
+		id, ok := serviceAccountIDFor(a)
+		return ok && slices.Contains(ref.ids, id)
+	}
+	return false
 }
 
 // LoadByIDs returns only the requested seeds, as the real repository does.
@@ -210,7 +253,7 @@ func TestStagedPartialLoadsChangedRowsAndPreservesCrossScope(t *testing.T) {
 // invents no edge, and it produces every edge of the full sweep that touches a
 // changed asset.
 func TestStagedPartialAgreesWithFullSweep(t *testing.T) {
-	rows := stagedFixture()
+	rows := partialReferenceFixture()
 	limits := DefaultStagedViewLimits()
 	limits.PageRows = 3
 	key := func(e asset.Edge) string { return e.SrcID + "|" + e.EdgeType + "|" + e.DstID }
@@ -226,6 +269,9 @@ func TestStagedPartialAgreesWithFullSweep(t *testing.T) {
 			{"vm-01"}, {"vm-39"}, {"gce-03", "gce-04"}, {"vm-07", "gce-10"},
 			{"arn:aws:iam::222222222222:role/shared"}, {"serviceAccount:shared@p2.iam.gserviceaccount.com"},
 			{"dns-cross-account"}, {"fw-p1"}, {"org/repo"}, {"declared-tf"}, {"vm-02", "fw-p2"},
+			{narrowRole}, {narrowRole, "vm-01"}, {"sg-shared"}, {"sg-narrow"}, {"sg-narrow", "vm-narrow"},
+			{narrowSA}, {"prod/namespace/payments/serviceaccount/api"}, {defaultSA, "prod/pod/payments/api-1"},
+			{"declared-tf-narrow"}, {"declared-tf-gce", "fn-narrow"}, {"azure-ip-1"}, {"prod/service/payments/api"},
 		} {
 			t.Run(fmt.Sprintf("%T/%v", rule, changed), func(t *testing.T) {
 				partial := &fakeWriter{}
@@ -269,13 +315,25 @@ func TestPartialScope(t *testing.T) {
 		full        []string
 		changedOnly []string
 		anchored    map[string][]string
+		referenced  []partialReference
 	}{
 		{name: "changed page row keeps the page type narrow", rules: []Rule{EC2InstanceProfile{}}, changed: changed("ec2_instance"),
 			full: []string{"iam_role"}, changedOnly: []string{"ec2_instance"}},
-		{name: "changed context row loads the page type in full", rules: []Rule{EC2InstanceProfile{}}, changed: changed("iam_role"),
-			full: []string{"ec2_instance", "iam_role"}},
-		{name: "one rule needing a type in full wins over another", rules: []Rule{EC2InstanceProfile{}, K8sPodServiceAccount{}}, changed: changed("iam_role", "k8s_pod"),
-			full: []string{"ec2_instance", "iam_role", "k8s_service_account"}, changedOnly: []string{"k8s_pod"}},
+		{name: "changed context row loads the page rows that name it", rules: []Rule{EC2InstanceProfile{}}, changed: changed("iam_role"),
+			full: []string{"iam_role"}, changedOnly: []string{"ec2_instance"},
+			referenced: []partialReference{{context: "iam_role", types: []string{"ec2_instance"}, kind: refValue, keys: []string{"iam_role_arn"}}}},
+		{name: "changed context row without an exact reference loads the page types in full", rules: []Rule{K8sServiceTargets{}}, changed: changed("k8s_service"),
+			full: []string{"k8s_deployment", "k8s_pod", "k8s_service"}},
+		{name: "one rule needing a type in full wins over another", rules: []Rule{K8sPodServiceAccount{}, K8sServiceTargets{}}, changed: changed("k8s_service_account", "k8s_service"),
+			full: []string{"k8s_deployment", "k8s_pod", "k8s_service", "k8s_service_account"}},
+		{name: "a reference covers only the page types that read the context", rules: []Rule{InternetReachability{}}, changed: changed("security_group"),
+			full: []string{"azure_public_ip", "azure_vm", "gcp_firewall", "security_group"}, changedOnly: reachabilityPagesExcept("azure_vm"),
+			referenced: []partialReference{{context: "security_group", types: []string{"ec2_instance"}, kind: refList, keys: []string{"security_groups"}}}},
+		{name: "a context type no page row reads loads nothing more", rules: []Rule{InternetReachability{}}, changed: changed("azure_public_ip"),
+			full: []string{"azure_public_ip", "gcp_firewall", "security_group"}, changedOnly: reachabilityPagesExcept()},
+		{name: "a declaration names the rows to load", rules: []Rule{TFOwnership{}}, changed: changed("declared_tf_resource"),
+			full: []string{"declared_tf_resource"}, changedOnly: tfOwnershipPages(),
+			referenced: []partialReference{{context: "declared_tf_resource", types: tfOwnershipPages(), kind: refDeclaredTarget}}},
 		{name: "a rule without context loads all its types", rules: []Rule{SecurityGroupAllows{}}, changed: changed("security_group"),
 			full: []string{"security_group"}},
 		{name: "DNS targets load in full only when records exist", rules: []Rule{DNSPointsTo{}}, changed: changed("ec2_instance"),
@@ -294,8 +352,29 @@ func TestPartialScope(t *testing.T) {
 				tt.anchored = map[string][]string{}
 			}
 			require.Equal(t, tt.anchored, scope.anchored)
+			require.Equal(t, tt.referenced, scope.referenced)
 		})
 	}
+}
+
+func reachabilityPagesExcept(excluded ...string) []string {
+	var pages []string
+	for _, kind := range (InternetReachability{}).InterestedIn() {
+		if !slices.Contains([]string{"security_group", "gcp_firewall", "azure_public_ip"}, kind) && !slices.Contains(excluded, kind) {
+			pages = append(pages, kind)
+		}
+	}
+	slices.Sort(pages)
+	return pages
+}
+
+func tfOwnershipPages() []string {
+	var pages []string
+	for kind := range tfOwnershipSafeLiveTypes {
+		pages = append(pages, kind)
+	}
+	slices.Sort(pages)
+	return pages
 }
 
 type stagedCostObserver struct{ costs []StagedViewStats }

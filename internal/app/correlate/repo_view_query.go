@@ -72,3 +72,38 @@ func loadStagedForIDsQuery(types []string) string {
 	}
 	return loadViewSelect + source + loadViewIDFilter + loadViewSettings
 }
+
+// loadStagedReferencingQuery is loadStagedForTypesQuery narrowed to the rows a
+// reference condition selects. The condition applies to each asset's latest
+// row: applied to observations it would return an older one that still names
+// the context row as if it were current.
+func loadStagedReferencingQuery(types []string) string {
+	source := `assets`
+	if slices.Contains(types, "declared_k8s_workload") {
+		source = `(` + correlationObservations + `)`
+	}
+	return loadViewSelect + source + loadViewFilter + ` WHERE %s` + loadViewSettings
+}
+
+// Reference conditions read the projected metadata (row.8) the rule itself
+// decodes. Only where a value is valid UTF-8 of printable ASCII do trimBoth
+// and JSONExtractString provably agree with strings.TrimSpace and
+// encoding/json, so any other value selects its row. A row selected without
+// need costs its replay; a row missed would lose its edges.
+const stagedRefUnprovableKey = ` OR match(JSONExtractString(row.8, ?), '[^ -~]') OR NOT isValidUTF8(JSONExtractString(row.8, ?))`
+
+// stagedRefValueCond: the key holds one ID, compared whole as the rule does.
+const stagedRefValueCond = `(JSONExtractString(row.8, ?) IN (%s)` + stagedRefUnprovableKey + `)`
+
+// stagedRefListCond: the key holds IDs as splitValues reads them, split on
+// commas and trimmed. A whole element must equal the ID, never a substring.
+const stagedRefListCond = `(hasAny(arrayMap(v -> trimBoth(v), splitByChar(',', JSONExtractString(row.8, ?))), [%s])` + stagedRefUnprovableKey + `)`
+
+// stagedRefPodServiceAccountCond rebuilds serviceAccountIDFor: the pod ID up
+// to its first "/pod/", then the trimmed namespace and service account name,
+// each "default" when empty.
+const stagedRefPodServiceAccountCond = `(position(id, '/pod/') > 1 AND concat(substring(id, 1, position(id, '/pod/') - 1),
+ '/namespace/', if(trimBoth(JSONExtractString(row.8, 'namespace')) = '', 'default', trimBoth(JSONExtractString(row.8, 'namespace'))),
+ '/serviceaccount/', if(trimBoth(JSONExtractString(row.8, 'service_account')) = '', 'default', trimBoth(JSONExtractString(row.8, 'service_account')))) IN (%s)
+ OR match(concat(JSONExtractString(row.8, 'namespace'), JSONExtractString(row.8, 'service_account')), '[^ -~]')
+ OR NOT isValidUTF8(concat(JSONExtractString(row.8, 'namespace'), JSONExtractString(row.8, 'service_account'))))`

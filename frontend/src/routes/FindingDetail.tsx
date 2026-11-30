@@ -196,7 +196,7 @@ export function FindingDetail() {
             {f.provenance.source_repo && (
               <Row
                 label="Repo"
-                value={`${f.provenance.source_repo}${f.provenance.source_confidence ? ` (${f.provenance.source_confidence})` : ""}`}
+                value={`${f.provenance.source_repo} (${f.provenance.source_confidence ? `${f.provenance.source_confidence} confidence` : "confidence not recorded"})`}
               />
             )}
             {/* Blast summary — what can this reach? */}

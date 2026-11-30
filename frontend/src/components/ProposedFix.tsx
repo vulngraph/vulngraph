@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Copy, Check, Undo2, AlertTriangle } from "lucide-react";
 import type { Decision } from "../lib/api";
 import { copyText } from "../lib/clipboard";
-import { SafetyBadge, FixLocationLine, type FixLocation } from "./SafetyBadge";
+import { SafetyBadge, FixLocationLine, repoCaveat, type FixLocation } from "./SafetyBadge";
 
 // The fields of the decision's audit details this panel reads (respond's
 // auditFor).
@@ -24,6 +24,7 @@ export function ProposedFix({ decision, detail }: { decision: Decision; detail: 
   const rem = decision.remediation;
   const concerns = detail.cove_concerns ?? [];
   const iacOwned = detail.fix_location?.kind === "source_repo" && !!detail.fix_location.repo;
+  const repoUnconfirmed = repoCaveat(detail.fix_location?.confidence) !== null;
 
   return (
     <section aria-label="Proposed fix">
@@ -99,8 +100,9 @@ export function ProposedFix({ decision, detail }: { decision: Decision; detail: 
             {rem && <CopyCommand command={rem.cli} />}
             {rem && iacOwned && (
               <span className="mt-1 block text-[11px] text-amber">
-                This resource is deployed from {detail.fix_location?.repo}; change it there, or the next apply reverts
-                a CLI change.
+                {repoUnconfirmed
+                  ? `This resource may be deployed from ${detail.fix_location?.repo} — the link is not confirmed. If it is, change it there, or the next apply reverts a CLI change.`
+                  : `This resource is deployed from ${detail.fix_location?.repo}; change it there, or the next apply reverts a CLI change.`}
               </span>
             )}
             {rem?.cli.includes("<") && (

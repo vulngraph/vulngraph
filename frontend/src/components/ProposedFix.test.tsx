@@ -73,7 +73,34 @@ test("an irreversible, destructive fix says so, and an IaC-owned resource points
   );
   expect(screen.getByText("Not reversible")).toBeInTheDocument();
   expect(screen.getByText(/needs a second admin's approval grant/)).toBeInTheDocument();
-  expect(screen.getByText(/deployed from org\/infra/)).toBeInTheDocument();
+  expect(screen.getByText(/may be deployed from org\/infra — the link is not confirmed/)).toBeInTheDocument();
+});
+
+test("only a high-confidence repo link is stated as fact", () => {
+  const decision: Decision = {
+    ...base,
+    remediation: {
+      action: "s3_block_public",
+      change: "block all public access",
+      destructive: false,
+      reversible: true,
+      rollback: "Remove the block",
+      cli: "aws s3api put-public-access-block --bucket data-lake",
+    },
+  };
+  const { rerender } = render(
+    <ProposedFix decision={decision} detail={{ fix_location: { kind: "source_repo", repo: "org/infra", confidence: "high" } }} />,
+  );
+  expect(screen.getByText(/This resource is deployed from org\/infra;/)).toBeInTheDocument();
+  expect(screen.queryByText(/verify repo/)).not.toBeInTheDocument();
+
+  for (const confidence of ["medium", "low", undefined]) {
+    rerender(
+      <ProposedFix decision={decision} detail={{ fix_location: { kind: "source_repo", repo: "org/infra", confidence } }} />,
+    );
+    expect(screen.getByText(/may be deployed from org\/infra — the link is not confirmed/)).toBeInTheDocument();
+    expect(screen.getByText(/verify repo/)).toBeInTheDocument();
+  }
 });
 
 test("with no fitting executor action the plan summary is the change, applied by hand", () => {

@@ -39,17 +39,34 @@ export function SafetyBadge({ band, className = "" }: { band?: string; className
   );
 }
 
+// repoCaveat is the caveat shown beside a deploying repo. The link is a
+// correlation and only "high" is confirmed: every other grade, and a link that
+// states none, is a match to verify — the weaker the evidence, the louder.
+export function repoCaveat(confidence?: string): string | null {
+  switch (confidence) {
+    case "high":
+      return null;
+    case "medium":
+      return "verify repo";
+    case "low":
+      return "weak match — verify repo";
+    default:
+      return "unverified — verify repo";
+  }
+}
+
 // FixLocationLine renders "where to apply the fix" — the deploying repo (change +
 // redeploy) or the cloud console when there is no IaC owner. Renders nothing when
 // there is no location to point at.
 export function FixLocationLine({ fix, className = "" }: { fix?: FixLocation | null; className?: string }) {
   if (!fix || !fix.kind) return null;
   if (fix.kind === "source_repo" && fix.repo) {
+    const caveat = repoCaveat(fix.confidence);
     return (
       <span className={`inline-flex items-center gap-1 text-[11px] text-text-3 ${className}`} title={fix.hint}>
         <GitBranch className="h-3 w-3 text-teal" />
         Fix in <span className="font-mono text-text-2">{fix.repo}</span> → redeploy
-        {fix.confidence === "medium" && <span className="text-amber">(verify repo)</span>}
+        {caveat && <span className="text-amber">({caveat})</span>}
       </span>
     );
   }

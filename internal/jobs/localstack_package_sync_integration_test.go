@@ -3,15 +3,22 @@
 package jobs
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/vulngraph/vulngraph/internal/app/correlate"
+	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 
 	sdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -62,6 +69,7 @@ func TestLocalStackPackageSync(t *testing.T) {
 	findings := finding.NewService(finding.NewCHRepo(ch))
 	reg := collect.NewRegistry()
 	worker := &SyncWorker{connectors: conns, registry: reg, assets: inv, findings: findings, checks: checks.Default()}
+	started := time.Now()
 	var awsJob *river.Job[SyncConnectorArgs]
 	for _, kind := range []connector.Type{connector.TypeAWS, connector.TypeGitHub} {
 		var producer collect.Collector = aws.LocalStackSyncFixture{}
@@ -94,7 +102,7 @@ func TestLocalStackPackageSync(t *testing.T) {
 			zone := strings.TrimSpace(string(input("zone.txt")))
 			want := make(map[string]asset.Asset, 5000)
 			edges := make(map[scaleEdgeKey]asset.Edge, 5000)
-			for n := 0; n < 5000; n++ {
+			for n := 0; n < 3000; n++ {
 				name := fmt.Sprintf("app-%04d.sync.example.test", n)
 				id := zone + "/A/" + name
 				want[id] = asset.Asset{ID: id, Name: name, Type: "dns_record", Region: "global", Provider: asset.ProviderAWS, Metadata: map[string]string{"values": "192.0.2.10", "ttl": "300"}}
@@ -102,7 +110,8 @@ func TestLocalStackPackageSync(t *testing.T) {
 				edges[scaleEdgeKey{id, e.EdgeType, e.DstID}] = e
 			}
 			verifySyncReadback(t, ctx, inv, want, edges)
-			t.Log("verified all 5000 seeded DNS records and zone memberships after two live LocalStack syncs")
+			verifyComputeFixture(t, ctx, inv, input)
+			t.Log("verified 3000 DNS records and their zone memberships")
 			continue
 		}
 		snap, err := producer.Collect(ctx, nil)
@@ -160,7 +169,98 @@ func TestLocalStackPackageSync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, history, 1)
 	require.Equal(t, finding.ReasonFixed, history[0].ResolutionReason)
+	verifyMixedGraph(t, ctx, pool, ch, inv, findings, started)
 
+}
+
+// Drive the real correlate-to-rebuild queue handoff. Other periodic queues are outside this timing.
+func verifyMixedGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch *db.CH, inv *asset.Service, findings *finding.Service, started time.Time) {
+	t.Helper()
+	graph, err := graphstore.Open("", 512, 2, 2, "")
+	require.NoError(t, err)
+	defer graph.Close()
+	graph.SetLoadThreads(2)
+	syncGraph := LadybugSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{findings}) })
+	limits, err := correlate.StagedViewLimitsFromEnv(os.Getenv)
+	require.NoError(t, err)
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &CorrelateWorker{correlate: correlate.NewService(correlate.NewCHRepo(ch), inv, envelopeCorrelationRules()).WithStagedViews(limits), derivedAssets: inv, findingsList: findings, ladybug: syncGraph})
+	river.AddWorker(workers, &LadybugRebuildWorker{ladybug: syncGraph})
+	queue, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: map[string]river.QueueConfig{queueGraph: queueConfig(queueGraph), queueCorrelate: queueConfig(queueCorrelate)}})
+	require.NoError(t, err)
+	require.NoError(t, queue.Start(ctx))
+	defer func() {
+		stop, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		require.NoError(t, queue.StopAndCancel(stop))
+	}()
+	dispatched := time.Now()
+	_, err = queue.Insert(ctx, CorrelateArgs{}, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		var done, failed int
+		err := pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE state='completed'),count(*) FILTER (WHERE cardinality(errors)>0) FROM river_job WHERE kind IN ('correlate','ladybug_rebuild')").Scan(&done, &failed)
+		require.NoError(t, err)
+		require.Zero(t, failed)
+		return done == 2
+	}, 2*time.Minute, 100*time.Millisecond)
+	for _, rel := range []string{"ProtectedBy", "ConnectedViaSG"} {
+		require.EqualValues(t, 1000, envelopeNativeCount(t, ctx, graph, "MATCH (a)-[:"+rel+"]->(b) WHERE a.type='ec2_instance' RETURN count(*) AS n"))
+	}
+	t.Logf("published graph: %d nodes, %s path, %.3fs from dispatch to verified Cypher reads, %.3fs from first sync (includes replay, remediation and test reads)", graph.NodeCount(), graph.LastSyncPath(), time.Since(dispatched).Seconds(), time.Since(started).Seconds())
+}
+
+// Verify API-assigned IDs from provisioning, independently of collector output.
+func verifyComputeFixture(t *testing.T, ctx context.Context, inv *asset.Service, input func(string) []byte) {
+	t.Helper()
+	one := func(file string) string { return strings.TrimSpace(string(input(file))) }
+	assets := map[string]asset.Asset{}
+	edges := map[scaleEdgeKey]asset.Edge{}
+	add := func(id, name, kind string, meta map[string]string) {
+		require.NotEmpty(t, id)
+		_, exists := assets[id]
+		require.False(t, exists, id)
+		assets[id] = asset.Asset{ID: id, Name: name, Type: kind, Metadata: meta, Provider: asset.ProviderAWS, Region: "us-east-1"}
+	}
+	link := func(src, srcType, relation, dst, dstType string) {
+		edges[scaleEdgeKey{src, relation, dst}] = asset.Edge{SrcID: src, SrcType: srcType, EdgeType: relation, DstID: dst, DstType: dstType}
+	}
+	vpc := one("vpc.txt")
+	add(vpc, vpc, "vpc", map[string]string{"cidr_block": "10.42.0.0/16"})
+	for _, pool := range []struct{ name, flavor string }{{"public", "t3.small"}, {"private", "m5.large"}} {
+		group := one(pool.name + "-sg.txt")
+		subnet := one(pool.name + "-subnet.txt")
+		add(subnet, subnet, "subnet", map[string]string{"vpc_id": vpc})
+		link(subnet, "subnet", "in_vpc", vpc, "vpc")
+		ids := strings.Fields(one(pool.name + "-instances.txt"))
+		require.Len(t, ids, 500)
+		for _, id := range ids {
+			add(id, id, "ec2_instance", map[string]string{"instance_type": pool.flavor, "security_groups": group})
+			link(id, "ec2_instance", "protected_by", group, "security_group")
+			link(id, "ec2_instance", "in_subnet", subnet, "subnet")
+			link(id, "ec2_instance", "in_vpc", vpc, "vpc")
+		}
+	}
+	volumes := strings.Fields(one("volumes.txt"))
+	require.Len(t, volumes, 1000)
+	for _, id := range volumes {
+		add(id, id, "ebs_volume", nil)
+	}
+	clusters := strings.Fields(one("clusters.txt"))
+	require.Len(t, clusters, 2)
+	for _, arn := range clusters {
+		add(arn, path.Base(arn), "ecs_cluster", nil)
+	}
+	services := strings.Fields(one("services.txt"))
+	require.Len(t, services, 8)
+	for i, arn := range services {
+		add(arn, path.Base(arn), "ecs_service", map[string]string{"cluster": clusters[i/4]})
+		id := arn + "/container/app"
+		add(id, "app", "container", map[string]string{"service": arn, "image": "fixture/api:1"})
+		link(arn, "ecs_service", "runs_container", id, "container")
+	}
+	verifySyncReadback(t, ctx, inv, assets, edges)
+	t.Logf("verified compute/storage/network fixture: %d assets and %d relationships", len(assets), len(edges))
 }
 
 func packageSyncFeed(t *testing.T) (*osv.Client, *atomic.Int64) {

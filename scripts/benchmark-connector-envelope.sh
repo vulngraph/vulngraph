@@ -67,7 +67,7 @@ cleanup() {
  bounded 10 docker logs "$pg" > "$output/postgres.log" 2>&1 || true
  bounded 10 docker inspect --format '{"memory_bytes":{{.HostConfig.Memory}},"ram_plus_swap_bytes":{{.HostConfig.MemorySwap}},"nanocpus":{{.HostConfig.NanoCpus}}}'  "$worker" > "$output/worker-container-limits.json" 2>/dev/null || true
  bounded 10 docker inspect --format '{{json .State}}' "$worker" > "$output/worker-exit.json" 2>/dev/null || true
- if [[ "$localstack_sync" = 1 ]]; then bounded 15 docker rm -fv "$suffix-localstack" >/dev/null 2>&1 || true; fi
+ if [[ "$localstack_sync" = 1 ]]; then bounded 15 docker rm -fv "$suffix-localstack" "$suffix-ecs" >/dev/null 2>&1 || true; fi
  if [[ "$result" = 0 ]]; then
   bounded 15 docker rm -fv "$worker" "$builder" "$ch" "$pg" >/dev/null 2>&1 || true
   bounded 10 docker network rm "$suffix" >/dev/null 2>&1 || true
@@ -112,11 +112,14 @@ XML
 printf "stage=database-start time=%s\n" "$(date -u +%FT%TZ)"
 password="$(openssl rand -hex 16)"
 app_password="$(openssl rand -hex 16)"
-bounded 10 docker network create "$suffix" >/dev/null
+network_args=()
+if [[ -n "${PERF_ENVELOPE_DOCKER_SUBNET:-}" ]]; then network_args+=(--subnet "$PERF_ENVELOPE_DOCKER_SUBNET"); fi
+bounded 10 docker network create "${network_args[@]+"${network_args[@]}"}" "$suffix" >/dev/null
 if [[ "$localstack_sync" = 1 ]]; then
  bounded 180 docker run -d --name "$suffix-localstack" --network "$suffix" --network-alias vg-sync-localstack \
-  --cpus 1 --memory 1g -e SERVICES=route53,ec2 -p 127.0.0.1::4566 localstack/localstack:4.8 >/dev/null
- bounded 300 bash "$root/scripts/prepare-localstack-sync.sh" "$output" "$suffix-localstack" > "$output/prepare-localstack.log" 2>&1
+  --cpus 2 --memory 2g -e SERVICES=route53,ec2 -p 127.0.0.1::4566 localstack/localstack:4.8 >/dev/null
+ bounded 60 docker run -d --name "$suffix-ecs" --network "$suffix" --network-alias vg-sync-ecs --cpus 1 --memory 512m -e MOTO_ACCOUNT_ID=000000000000 -p 127.0.0.1::5000 motoserver/moto@sha256:344e076f31ad1f5ff1ec4492f741e7d42911d1c7a1ef9b1590f56c340b968513 >/dev/null
+ bounded 300 bash "$root/scripts/prepare-localstack-sync.sh" "$output" "$suffix-localstack" "$suffix-ecs" > "$output/prepare-localstack.log" 2>&1
 fi
 bounded 180 docker run -d --network "$suffix" --name "$pg" --cpus 1 --memory 1g --memory-swap "$pg_memory_swap" \
  -e POSTGRES_USER=bench -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=vg_query_perf \

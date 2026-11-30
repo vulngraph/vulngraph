@@ -2458,9 +2458,14 @@ export interface components {
             items: components["schemas"]["Finding"][];
             next_cursor?: string;
         };
-        /** @description Aggregate counts of current findings (total, by severity, by score band, by owner, by environment). */
+        /** @description Aggregate counts of current findings (total, by severity, by score band, by owner, by environment). The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and is never served once it is more than five minutes old. */
         FindingSummary: {
             total: number;
+            /**
+             * Format: date-time
+             * @description When these counts were read from storage.
+             */
+            computed_at: string;
             by_severity: {
                 [key: string]: number;
             };

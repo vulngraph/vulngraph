@@ -2,6 +2,7 @@ package finding
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -15,6 +16,8 @@ type summaryResponse struct {
 	// the resolved-to-nobody one (see finding.Summary).
 	ByOwner       map[string]int `json:"by_owner"`
 	ByEnvironment map[string]int `json:"by_environment"`
+	// ComputedAt is when the counts were read; they can be a few seconds old.
+	ComputedAt time.Time `json:"computed_at"`
 }
 
 // Summary returns aggregate finding counts for the overview dashboard, optionally
@@ -30,6 +33,7 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 	resp := summaryResponse{
 		Total: sum.Total, BySeverity: map[string]int{}, ByBand: sum.ByBand,
 		ByOwner: countsOrEmpty(sum.ByOwner), ByEnvironment: countsOrEmpty(sum.ByEnvironment),
+		ComputedAt: sum.ComputedAt.UTC(),
 	}
 	for sev, n := range sum.BySeverity {
 		resp.BySeverity[string(sev)] = n

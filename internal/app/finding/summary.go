@@ -22,6 +22,9 @@ type Summary struct {
 	// ByEnvironment is keyed by prod|staging|dev|unknown, "" likewise unstamped.
 	ByOwner       map[string]int
 	ByEnvironment map[string]int
+	// ComputedAt is when the counts were read from storage. The service sets
+	// it; a snapshot may be served for a short time after (summary_snapshot.go).
+	ComputedAt time.Time
 }
 
 // summaryOpenFindings counts current open findings grouped by severity, score
@@ -115,7 +118,15 @@ func (s *Summary) add(sev Severity, band, owner, env string, n int) {
 	s.ByEnvironment[env] += n
 }
 
-// Summary reports aggregate counts of current findings for the overview.
+// Summary reports aggregate counts of current findings for the overview. The
+// result is a shared snapshot stamped with ComputedAt; callers must not mutate
+// its maps.
 func (s *Service) Summary(ctx context.Context, f Filter) (Summary, error) {
-	return s.repo.Summary(ctx, f)
+	sum, err := s.summaries.get(ctx, f.Source, func(ctx context.Context) (Summary, error) {
+		return s.repo.Summary(ctx, Filter{Source: f.Source})
+	})
+	if err != nil {
+		return Summary{}, fmt.Errorf("Summary: %w", err)
+	}
+	return sum, nil
 }

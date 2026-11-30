@@ -246,10 +246,17 @@ components:
         next_cursor: { type: string }
     FindingSummary:
       type: object
-      description: Aggregate counts of current findings (total, by severity, by score band, by owner, by environment).
-      required: [total, by_severity, by_band, by_owner, by_environment]
+      description: >-
+        Aggregate counts of current findings (total, by severity, by score band, by owner, by environment).
+        The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and
+        is never served once it is more than five minutes old.
+      required: [total, by_severity, by_band, by_owner, by_environment, computed_at]
       properties:
         total: { type: integer }
+        computed_at:
+          type: string
+          format: date-time
+          description: When these counts were read from storage.
         by_severity:
           type: object
           additionalProperties: { type: integer }

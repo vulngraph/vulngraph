@@ -41,6 +41,8 @@ type Service struct {
 	resolved ResolveObserver
 	audit    AuditRecorder        // nil: no audit rows (tests)
 	agent    func(Finding) string // AgentRefusal; nil refuses every API-key resolve
+	// summaries shares one overview scan per source between requests.
+	summaries summarySnapshots
 }
 
 func NewService(repo Repo) *Service { return &Service{repo: repo} }

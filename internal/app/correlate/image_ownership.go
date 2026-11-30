@@ -2,8 +2,10 @@ package correlate
 
 import (
 	"iter"
+	"maps"
 	"slices"
 	"sort"
+	"strconv"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -29,9 +31,12 @@ import (
 // already fetched by the repo harvest, so this edge costs no additional GitHub
 // API call.
 //
-// Confidence records the ambiguity honestly: "high" when exactly one repo in the
-// whole graph declares that image path, "medium" when several do (a shared
-// deploy-config repo also naming it).
+// The harvest records that a repo's file MENTIONS the image path (repo, path,
+// image) and nothing about whether that file builds it: a gitops repo's values
+// file and the service repo's CI config harvest alike. So the edge is never
+// high: "medium" when exactly one repo in the whole graph names that image
+// path, "low" with declaring_repos=<n> when several do (a shared deploy-config
+// repo alongside the service repo).
 type ImageOwnership struct{}
 
 func (ImageOwnership) Name() string { return "image_ownership" }
@@ -87,23 +92,24 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 			if !ok {
 				continue
 			}
-			confidence := "high"
-			if len(declarers[img]) > 1 {
-				confidence = "medium"
+			props := map[string]string{
+				"origin":     edgeOrigin,
+				"rule":       "image_ownership",
+				"confidence": confidenceMedium,
+				"provenance": "image_ref",
+				"path":       d.Metadata["path"],
+				"image":      img,
+			}
+			if n := len(declarers[img]); n > 1 {
+				props["confidence"] = confidenceLow
+				props["declaring_repos"] = strconv.Itoa(n)
 			}
 			for _, live := range images {
 				if !yield(asset.Edge{
 					SrcID: live.ID, SrcType: "container_image",
 					DstID: repo.ID, DstType: "github_repo",
-					EdgeType: EdgeDefinedIn,
-					Properties: map[string]string{
-						"origin":     edgeOrigin,
-						"rule":       "image_ownership",
-						"confidence": confidence,
-						"provenance": "image_ref",
-						"path":       d.Metadata["path"],
-						"image":      img,
-					},
+					EdgeType:   EdgeDefinedIn,
+					Properties: maps.Clone(props),
 				}) {
 					return
 				}

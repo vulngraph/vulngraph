@@ -24,7 +24,10 @@ func repoAsset(full string) asset.Asset {
 	return asset.Asset{ID: full, Type: "github_repo"}
 }
 
-func TestImageOwnership_TagFreeJoinIsHighConfidence(t *testing.T) {
+// A lone declarer is the best candidate, not a proven builder: the harvest
+// records any file naming the image (a gitops values file as readily as the
+// service repo's CI config), so the join is medium.
+func TestImageOwnership_TagFreeJoinLoneDeclarerIsMedium(t *testing.T) {
 	g := NewGraph([]asset.Asset{
 		liveImage("image/sha256:aaa", "eu.gcr.io/example-project-a/svc-alpha:0123456789abcdef0123456789abcdef01234567"),
 		declaredImage("example-corp/data_svc-alpha", "eu.gcr.io/example-project-a/svc-alpha", "helm/values.yaml"),
@@ -38,7 +41,8 @@ func TestImageOwnership_TagFreeJoinIsHighConfidence(t *testing.T) {
 	require.Equal(t, "container_image", e.SrcType)
 	require.Equal(t, "example-corp/data_svc-alpha", e.DstID)
 	require.Equal(t, "github_repo", e.DstType)
-	require.Equal(t, "high", e.Properties["confidence"])
+	require.Equal(t, "medium", e.Properties["confidence"])
+	require.Empty(t, e.Properties["declaring_repos"])
 	require.Equal(t, "image_ref", e.Properties["provenance"])
 	require.Equal(t, "helm/values.yaml", e.Properties["path"])
 	require.Equal(t, "correlate", e.Properties["origin"])
@@ -64,8 +68,9 @@ func TestImageOwnership_OneDeclarationCoversEveryDeployedTag(t *testing.T) {
 
 // Two repos naming the same image is real ambiguity (a shared deploy-config
 // repo alongside the service repo). Both edges are emitted so neither answer is
-// silently dropped, but the confidence says the join is no longer exact.
-func TestImageOwnership_TwoDeclaringReposDemoteToMedium(t *testing.T) {
+// silently dropped, but the confidence sits below a lone declarer's and the
+// edge carries how many repos share the claim.
+func TestImageOwnership_TwoDeclaringReposDemoteToLow(t *testing.T) {
 	g := NewGraph([]asset.Asset{
 		liveImage("image/sha256:aaa", "eu.gcr.io/example-project-a/web-frontend:fedcba9876543210fedcba9876543210fedcba98"),
 		declaredImage("example-corp/notifier", "eu.gcr.io/example-project-a/web-frontend", "a.yaml"),
@@ -76,7 +81,8 @@ func TestImageOwnership_TwoDeclaringReposDemoteToMedium(t *testing.T) {
 	edges := ImageOwnership{}.Correlate(g)
 	require.Len(t, edges, 2)
 	for _, e := range edges {
-		require.Equal(t, "medium", e.Properties["confidence"])
+		require.Equal(t, "low", e.Properties["confidence"])
+		require.Equal(t, "2", e.Properties["declaring_repos"])
 	}
 }
 

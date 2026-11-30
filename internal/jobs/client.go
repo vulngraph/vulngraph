@@ -23,6 +23,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/distro"
 	"github.com/vulngraph/vulngraph/internal/intel/updateinfo"
+	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/internal/scanner/imagevuln"
 	"github.com/vulngraph/vulngraph/internal/worklimit"
@@ -106,11 +107,9 @@ const (
 	// CorrelateArgs.InsertOpts bounds retries so a failing sweep can't overlap
 	// the next one.
 	defaultCorrelateInterval = 30 * time.Minute
-	// defaultEnrichInterval is the backstop sweep cadence. 15m (with
-	// enrichSweepMax per tick) provides fallback recovery and
-	// propagates KEV/EPSS drift within 15m; once the backlog clears, Phase 1
-	// no-ops and the change-gate makes most drift-pass findings cache-skips, so
-	// the frequent ticks are cheap.
+	// defaultEnrichInterval triggers the backstop sweep every 15m. Startup
+	// staggering, an existing singleton, finite-pass work and resource pressure
+	// can delay completion; this interval is not a scoring freshness guarantee.
 	defaultEnrichInterval = 15 * time.Minute
 	// adjudicateInterval: the severity adjudication sweep. Every 30
 	// min picks up newly-drifted high-band findings; the per-sweep cap and the
@@ -362,7 +361,7 @@ func NewClient(pool *pgxpool.Pool, deps Deps) (*river.Client[pgx.Tx], error) {
 	// restart. Only the leader enqueues.
 	periodic := buildPeriodicJobs(deps.periodicConfig())
 
-	middleware := WorkerMiddleware(deps.Capacity, deps.Metrics)
+	middleware := WorkerMiddleware(deps.Capacity, deps.Metrics, enrichwork.NewRepo(pool))
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues:            consumedQueues(rescueOnly),
 		Workers:           workers,
@@ -411,13 +410,12 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	}
 	river.AddWorker(workers, &EnqueueWorker{connectors: deps.Connectors, baseSyncInterval: baseSyncInterval})
 	river.AddWorker(workers, &DiscoverAWSOrgsWorker{orgs: deps.Connectors})
-	river.AddWorker(workers, &EnrichWorker{
+	registerEnrichmentWorkers(workers, pool, &EnrichWorker{
 		enrich: deps.Enrich, findings: newEnrichFindingFetcher(deps.Findings), suppress: deps.Suppress,
 		cache: deps.EnrichCache, maxAge: deps.EnrichMaxAge,
 		graph: deps.GraphContext, now: time.Now, notify: noticeDeliverer(deps.Notify),
 		carriers: deps.AlertCarriers,
-	})
-	river.AddWorker(workers, newEnrichSweepWorker(deps.Findings, deps.EnrichCache))
+	}, deps.Findings)
 	// metrics is not optional in practice: without it recordSweepPhase silently
 	// no-ops and the sweep-effectiveness signal — the whole point of which is that
 	// a sustained high scanned count with zero resolutions must be alertable

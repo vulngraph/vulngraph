@@ -48,11 +48,15 @@ func envelopeVerifyNative(t *testing.T, ctx context.Context, graph *graphstore.S
 	if wave >= 2 {
 		score = 80
 	}
-	wrongScores := envelopeNativeCount(t, ctx, graph, fmt.Sprintf(`MATCH (a:Asset)
+	if plan := envelopeDense(ctx); plan != nil {
+		envelopeVerifyDenseNative(t, ctx, graph, sizes, scopes, plan, wave)
+	} else {
+		wrongScores := envelopeNativeCount(t, ctx, graph, fmt.Sprintf(`MATCH (a:Asset)
  WHERE a.id STARTS WITH 'envelope-' AND a.id <> 'envelope-stable'
  AND ((a.id ENDS WITH '01' AND a.score <> %d) OR (NOT (a.id ENDS WITH '01') AND a.score <> 0))
  RETURN count(a) AS n`, score))
-	require.Zero(t, wrongScores, "native workload scores must reflect the current derived generation")
+		require.Zero(t, wrongScores, "native workload scores must reflect the current derived generation")
+	}
 	counts, err := graph.RunCypher(ctx, "MATCH (a)-[e]->(r) RETURN r.id AS id, count(e) AS edges, count(DISTINCT a.id) AS sources", len(sizes)+10, len(sizes)+10)
 	require.NoError(t, err)
 	type totals struct{ edges, sources int64 }

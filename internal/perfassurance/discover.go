@@ -227,6 +227,20 @@ func literal(e ast.Expr) string {
 }
 func workerName(e ast.Expr) string {
 	switch v := e.(type) {
+	case *ast.Ident:
+		// Shared registration helpers may receive an explicitly typed worker.
+		// Do not treat an arbitrary variable name as a discovered worker type.
+		if v.Obj != nil {
+			if field, ok := v.Obj.Decl.(*ast.Field); ok {
+				typ := field.Type
+				if pointer, ok := typ.(*ast.StarExpr); ok {
+					typ = pointer.X
+				}
+				if name, ok := typ.(*ast.Ident); ok {
+					return name.Name
+				}
+			}
+		}
 	case *ast.UnaryExpr:
 		return workerName(v.X)
 	case *ast.CompositeLit:
@@ -236,6 +250,11 @@ func workerName(e ast.Expr) string {
 	case *ast.CallExpr:
 		if id, ok := v.Fun.(*ast.Ident); ok {
 			return id.Name
+		}
+		if selected, ok := v.Fun.(*ast.SelectorExpr); ok {
+			if pkg, ok := selected.X.(*ast.Ident); ok {
+				return pkg.Name + "." + selected.Sel.Name
+			}
 		}
 	}
 	return ""

@@ -1,6 +1,22 @@
-# Bounded enrichment sweep progress
+# Enrichment sweep progress
 
-**Status:** implemented; checkpointed enumeration and continuation run in production.
+The dense-work implementation uses [bounded durable enrichment work](bounded-enrichment-work.md):
+raw source/ID checkpoints, compact pending revisions and smaller hydrated scoring
+units. Its logical limits and completion boundaries replace the per-finding job
+and 2,500-item design described below. The recurrence remains fifteen minutes;
+the eight-minute eligibility delay now applies only to the first local
+constructor invocation. Existing singleton scheduling is preserved. Changes
+behind a captured cursor still need a later pass.
+
+The following history records the original starvation fix and its measured
+continuation behavior. Those fixes remain relevant; their earlier limits and
+small-cohort results do not describe the new execution path or prove dense-estate
+freshness. Remaining full-profile, graph-input and sustained-capacity gaps stay
+open unless supported by a later, explicitly scoped result.
+
+## Historical singleton sweep design
+
+**Historical implementation:** checkpointed singleton enumeration and continuation. The measurements below retain their original scope; they are not current dense-workload capacity claims.
 
 Before this change, an ordinary sweep could repeatedly enqueue the oldest 2,500 findings when their
 inputs matched the enrichment cache. Those jobs correctly skipped rescoring, but did

@@ -11,6 +11,21 @@ import (
 // Severity is the raw severity assigned by whatever produced the finding.
 type Severity string
 
+// EnrichmentCheckLimit bounds the cache/fingerprint working slice within a
+// projected drift page. Scoring and conditional cache writes remain smaller.
+const EnrichmentCheckLimit = 500
+
+// EnrichmentCheck contains only the latest change-gate inputs. It deliberately
+// cannot be passed to finding writers or scorers, which require a full Finding.
+type EnrichmentCheck struct {
+	ID, Source, Type, ResourceID, CheckID string
+	Severity                              Severity
+	ResolvedAt                            time.Time
+	Score                                 uint8
+	KnownExploited                        bool
+	Metadata                              map[string]string
+}
+
 const (
 	SeverityCritical Severity = "critical"
 	SeverityHigh     Severity = "high"
@@ -146,6 +161,17 @@ type OpenKey struct {
 	ID     string
 	Region string
 	Type   string
+}
+
+// ResolutionCandidate contains the fields used to decide whether a current
+// check finding can be resolved. It is not a replacement observation.
+type ResolutionCandidate struct {
+	ID         string
+	Source     string
+	Type       string
+	ResourceID string
+	CheckID    string
+	ResolvedAt time.Time
 }
 
 // Resolved reports whether the finding has been auto-resolved (no longer

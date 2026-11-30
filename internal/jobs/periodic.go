@@ -3,6 +3,7 @@ package jobs
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -426,13 +427,18 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 	return periodic
 }
 
-// newEnrichSweepPeriodic is shared with the isolated pipeline fixture. Each
-// admitted tick has the production offset; the recurrence is a separate limit.
+// newEnrichSweepPeriodic staggers the first local constructor invocation past
+// startup. Later ticks use the ordinary interval without adding another boot
+// delay. Existing queued/running sweeps retain their singleton protection.
 func newEnrichSweepPeriodic(interval time.Duration) *river.PeriodicJob {
 	if interval <= 0 {
 		interval = defaultEnrichInterval
 	}
+	var started atomic.Bool
 	return river.NewPeriodicJob(river.PeriodicInterval(interval), func() (river.JobArgs, *river.InsertOpts) {
-		return EnrichSweepArgs{}, scheduledOn(EnrichSweepArgs{}, 8*time.Minute)
+		if !started.Swap(true) {
+			return EnrichSweepArgs{}, scheduledOn(EnrichSweepArgs{}, 8*time.Minute)
+		}
+		return EnrichSweepArgs{}, nil
 	}, &river.PeriodicJobOpts{RunOnStart: true})
 }

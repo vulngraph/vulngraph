@@ -283,6 +283,26 @@ type EnrichLogicVersion struct {
 	AppliedAt time.Time
 }
 
+type EnrichmentPending struct {
+	FindingID string
+	Source    string
+	Shard     int16
+	Priority  int16
+	Revision  int64
+}
+
+type EnrichmentPendingShard struct {
+	Shard        int16
+	RowsPending  int32
+	BytesPending int32
+}
+
+type EnrichmentScanProgress struct {
+	Mode        string
+	CursorValue string
+	Revision    int64
+}
+
 type EnrichmentSweepProgress struct {
 	ID          bool
 	CursorValue string

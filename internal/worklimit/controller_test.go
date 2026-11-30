@@ -15,7 +15,6 @@ func testController(t *testing.T) (*Controller, *Sample) {
 		MemoryLimit: 4 << 30, MemoryUsed: 256 << 20, CPUQuota: 1, CPUKnown: true}
 	c := New(func() (Sample, error) { return *sample, nil })
 	c.now = func() time.Time { return sample.At }
-	c.maxWait = 0
 	c.Refresh()
 	return c, sample
 }

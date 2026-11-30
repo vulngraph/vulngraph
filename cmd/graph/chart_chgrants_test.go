@@ -72,7 +72,8 @@ const chExternalTablePkg = "github.com/ClickHouse/clickhouse-go/v2/ext"
 // while explicit CREATE TEMPORARY TABLE is denied. This exception is for this
 // use kind only: all SQL in the same file still goes through the normal scan.
 var nativeQueryInputs = map[sqlUse]string{
-	{file: "internal/app/asset/repo_observation.go", kind: "external table"}: "bounded String IDs for timestamp history; TestObservationTransportLeastPrivilege",
+	{file: "internal/app/asset/repo_observation.go", kind: "external table"}:   "bounded String IDs for timestamp history; TestObservationTransportLeastPrivilege",
+	{file: "internal/app/finding/repo_observation.go", kind: "external table"}: "bounded String IDs for timestamp history; TestFindingObservationTransportLeastPrivilege",
 }
 
 // notClickHouse are the files whose matches are not ClickHouse statements,

@@ -56,6 +56,7 @@ func TestDiscoveryFindsNewOptionalRegistrations(t *testing.T) {
 	write("internal/httpsrv/server.go", `package httpsrv; func setup(){if enabled {mux.HandleFunc(optionalPath,h.Optional)}}`)
 	write("internal/app/mcp/tools.go", `package mcp; const toolName="optional_tool";func setup(){h.register(tool{Name:toolName})}`)
 	write("internal/jobs/extra.go", `package jobs;func (OptionalArgs) Kind() string{return "optional_job"};func setup(){river.AddWorker(workers,&OptionalWorker{})}`)
+	write("internal/jobs/shared.go", `package jobs;func register(worker *SharedWorker){river.AddWorker(workers,worker);river.AddWorker(workers,batch.NewWorker(repo,processor))}`)
 	write("internal/jobs/periodic.go", `package jobs;func schedule(){return OptionalArgs{},nil}`)
 	write("cmd/graph/collect_registry.go", `package main;func setup(){registry.Register(connector.TypeNew,newCollector())}`)
 	write("internal/collect/aws/new_service.go", `package aws;func collectNewService(){}`)
@@ -73,6 +74,12 @@ func TestDiscoveryFindsNewOptionalRegistrations(t *testing.T) {
 	for _, id := range []string{"http:POST /api/optional", "mcp:optional_tool", "job:optional_job", "worker:OptionalWorker", "schedule:OptionalArgs", "collector:TypeNew", "module:internal/collect/aws/new_service.go", "enrichment:new_source", "migration:migrations/clickhouse/00005_new.go", "browser:Optional", "browser-route:route:/optional", "collection:internal/collect/aws:collectNewService", "openapi:/api/optional"} {
 		require.True(t, ids[id], id)
 	}
+	require.True(t, ids["worker:SharedWorker"])
+	require.True(t, ids["worker:batch.NewWorker"])
+	write("internal/jobs/shared.go", `package jobs;func register(){river.AddWorker(workers,unknown)}`)
+	_, err = Discover(root)
+	require.ErrorContains(t, err, "unsupported worker registration")
+	write("internal/jobs/shared.go", `package jobs`)
 	// An unsupported registration must fail, rather than disappear from scope.
 	write("internal/httpsrv/server.go", `package httpsrv;func setup(){mux.HandleFunc(config.Path,h.Optional)}`)
 	_, err = Discover(root)

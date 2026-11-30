@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -18,11 +19,16 @@ import (
 )
 
 type envelopeTrace struct {
-	mu     sync.Mutex
-	file   *os.File
-	active map[string]int
-	peak   map[string]int
-	err    error
+	mu                  sync.Mutex
+	file                *os.File
+	active              map[string]int
+	peak                map[string]int
+	err                 error
+	aggregateEnrichment bool
+	enrichCompleted     uint64
+	enrichErrors        uint64
+	enrichSeconds       float64
+	readFailures        atomic.Int64
 }
 
 func (r *envelopeTrace) write(v map[string]any) {
@@ -40,11 +46,24 @@ func (r *envelopeTrace) begin(kind, id string) func(error) {
 	r.active[kind]++
 	r.peak[kind] = max(r.peak[kind], r.active[kind])
 	r.mu.Unlock()
-	r.write(map[string]any{"event": "start", "kind": kind, "id": id})
+	aggregate := r.aggregateEnrichment && kind == "enrich"
+	if !aggregate {
+		r.write(map[string]any{"event": "start", "kind": kind, "id": id})
+	}
 	return func(err error) {
 		r.mu.Lock()
 		r.active[kind]--
+		if aggregate {
+			r.enrichCompleted++
+			r.enrichSeconds += time.Since(start).Seconds()
+			if err != nil {
+				r.enrichErrors++
+			}
+		}
 		r.mu.Unlock()
+		if aggregate && err == nil {
+			return
+		}
 		message := ""
 		if err != nil {
 			message = err.Error()
@@ -81,9 +100,11 @@ func (r *envelopeTrace) sample(ctx context.Context) error {
 		for k, v := range r.active {
 			active[k] = v
 		}
+		enrichment := map[string]any{"completed": r.enrichCompleted, "errors": r.enrichErrors, "callback_seconds_sum": r.enrichSeconds}
 		r.mu.Unlock()
 		r.write(map[string]any{"event": "sample", "active": active, "go_heap_alloc_bytes": m.HeapAlloc,
-			"go_heap_inuse_bytes": m.HeapInuse, "go_sys_bytes": m.Sys, "go_gc_count": m.NumGC, "go_total_alloc_bytes": m.TotalAlloc, "files": files,
+			"aggregate_enrichment_callbacks": enrichment,
+			"go_heap_inuse_bytes":            m.HeapInuse, "go_sys_bytes": m.Sys, "go_gc_count": m.NumGC, "go_total_alloc_bytes": m.TotalAlloc, "files": files,
 			"temporary_files": temp})
 	}
 }
@@ -143,4 +164,12 @@ func (e *envelopeEnricher) Enrich(ctx context.Context, f finding.Finding) (enric
 	score, err := e.soakEnricher.Enrich(ctx, f)
 	finish(err)
 	return score, err
+}
+
+func (e *envelopeEnricher) EnrichBatch(ctx context.Context, rows []finding.Finding) ([]enrich.Score, error) {
+	finish := e.trace.begin("enrich", "batch")
+	scores, err := e.soakEnricher.EnrichBatch(ctx, rows)
+	finish(err)
+	e.trace.write(map[string]any{"event": "enrich_batch_result", "findings": len(rows), "success": err == nil})
+	return scores, err
 }

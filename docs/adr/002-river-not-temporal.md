@@ -141,7 +141,9 @@ A native replacement checks estimated additional headroom before opening the new
 engine. The serving graph is retained when replacement is refused.
 
 Temporary pressure uses River snoozes without spending failure attempts. Live
-heavy waiters retain priority; a snoozed job cannot reserve an empty slot. Real
+waiters preserve ordering across heavy phases: earlier light work can finish
+before a later heavy ticket, and later light arrivals cannot starve that heavy
+ticket. A snoozed job cannot reserve an empty slot. Real
 execution errors retain their existing retry policy. A pressure-interrupted sync
 cannot stamp connector success merely because a detached write completed.
 Queue routing, durable job ownership and cloud-mutation approval rules do not

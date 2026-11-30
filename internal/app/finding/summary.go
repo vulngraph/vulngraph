@@ -32,8 +32,10 @@ type Summary struct {
 // dashboard counts. %s is the optional pre-aggregation source filter (source is
 // baked into the deterministic finding ID, so it cannot differ across versions).
 //
-// band/owner/env come from finding_enrichment via a LEFT JOIN, not from
-// `findings`. The LEFT JOIN's unmatched side reads back "" under
+// band/owner/env come from a full-table latest-row finding_enrichment read
+// (its replacement key is id), avoiding a second per-ID aggregation. Finding
+// rows still collapse by (source, id) before resolution filtering. The LEFT
+// JOIN's unmatched side reads back "" under
 // join_use_nulls=0 (the ClickHouse default) — the never-enriched sentinel each bucket keeps.
 // The owner key folds owner_source into the team: "none" becomes OwnerUnowned
 // so "unowned" and "not yet resolved" never share a bucket. The outer GROUP BY
@@ -52,13 +54,10 @@ const summaryOpenFindings = `SELECT sev, band, owner, env, count()
 			HAVING resolved_at < toDateTime('2000-01-01 00:00:00')
 		) legacy
 		LEFT JOIN (
-			SELECT id,
-				argMax(score_band, enriched_at) AS band,
-				if(argMax(owner_source, enriched_at) = 'none', '` + OwnerUnowned + `',
-				   argMax(owner_team, enriched_at)) AS owner,
-				argMax(environment, enriched_at) AS env
-			FROM finding_enrichment
-			GROUP BY id
+			SELECT id, score_band AS band,
+				if(owner_source = 'none', '` + OwnerUnowned + `', owner_team) AS owner,
+				environment AS env
+			FROM finding_enrichment FINAL
 		) fe ON legacy.id = fe.id
 	)
 	GROUP BY sev, band, owner, env`
@@ -69,6 +68,14 @@ const summaryOpenFindings = `SELECT sev, band, owner, env, count()
 func (r *CHRepo) Summary(ctx context.Context, f Filter) (Summary, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	qCtx = r.withOverviewBudget(qCtx, 512<<20)
+	if f.Source == "" {
+		qCtx = r.ch.WithQuerySettings(qCtx, map[string]any{
+			"join_algorithm":                       "full_sorting_merge",
+			"max_bytes_before_external_sort":       128 << 20,
+			"max_bytes_ratio_before_external_sort": 0,
+		})
+	}
 
 	query := summaryLatestRows
 	var args []any

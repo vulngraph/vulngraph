@@ -124,7 +124,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPressureDeferredHeavyDoesNotReserveAnEmptySlot", Pkg: "./internal/worklimit",
 		File: "internal/worklimit/wait.go",
-		Old:  "\t\tdelete(c.waiting, class)\n", New: "",
+		Old:  "\tdelete(c.waiting, ticket)\n", New: "",
 		Why: "a snoozed job cannot leave a drain reservation that blocks useful work while no live heavy waiter exists",
 	},
 	{
@@ -196,9 +196,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEnrichCancellationCannotPublishDegradedOutput", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/service.go",
-		Old:  "if err := ctx.Err(); err != nil {\n\t\treturn Score{}, fmt.Errorf(\"Enrich: evaluation interrupted: %w\", err)",
-		New:  "if err := ctx.Err(); false {\n\t\treturn Score{}, fmt.Errorf(\"Enrich: evaluation interrupted: %w\", err)",
-		Why:  "allows write budgets to publish a degraded score after cancellation interrupted its evaluation",
+		Old:  "if err := ctx.Err(); err != nil {\n\t\treturn preparedEnrichment{}, fmt.Errorf(\"Enrich: evaluation interrupted: %w\", err)",
+		New:  "if err := ctx.Err(); false {\n\t\treturn preparedEnrichment{}, fmt.Errorf(\"Enrich: evaluation interrupted: %w\", err)",
+		Why:  "allows a canceled evaluation to appear successful to batch preparation",
 	},
 
 	{

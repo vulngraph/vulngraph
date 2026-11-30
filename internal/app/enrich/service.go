@@ -181,6 +181,19 @@ func NewService(findings FindingWriter, signals SignalRepo, sources []Source, op
 // records the per-source breakdown, and returns the score so the caller can gate
 // the decision pipeline on it.
 func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) {
+	prepared, err := s.prepare(ctx, f)
+	if err != nil {
+		return Score{}, err
+	}
+	if err := s.persist(ctx, []preparedEnrichment{prepared}); err != nil {
+		return Score{}, err
+	}
+	return prepared.score, nil
+}
+
+// prepare is shared by individual and bounded batch execution. It makes no
+// durable writes, so a failed or interrupted evaluation cannot publish a score.
+func (s *Service) prepare(ctx context.Context, f finding.Finding) (preparedEnrichment, error) {
 	factors, unmeasured := s.gather(ctx, f)
 	score := Aggregate(factors)
 
@@ -305,85 +318,24 @@ func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) 
 	// not just the stored bit.
 	flagged, err := s.knownExploitedSince(ctx, f)
 	if err != nil {
-		return Score{}, fmt.Errorf("Enrich: %w", err)
+		return preparedEnrichment{}, fmt.Errorf("Enrich: %w", err)
 	}
 	if flagged {
 		f.KnownExploited = true
-		return s.Enrich(ctx, f)
+		return s.prepare(ctx, f)
 	}
 
 	// Writers extend their budget to finish valid computed rows. A cancelled
 	// source/assessment is not a valid partial measurement to publish under that
 	// fresh budget; leave the previous result intact so the job can retry.
 	if err := ctx.Err(); err != nil {
-		return Score{}, fmt.Errorf("Enrich: evaluation interrupted: %w", err)
+		return preparedEnrichment{}, fmt.Errorf("Enrich: evaluation interrupted: %w", err)
 	}
 
-	// The three writes below touch three independent tables (finding_enrichment,
-	// signals, beliefs) and none reads back what another just wrote, so they run
-	// concurrently. RecordEnrichment/WriteFactors errors abort Enrich; a belief
-	// error stays fail-open (logged, not propagated).
-	var recordErr, factorsErr error
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		// Critical path: a panic here must fail this enrichment (so the job
-		// retries), not crash the pod — and never report success with no row written.
-		defer func() {
-			if r := recover(); r != nil {
-				logger.Error().Any("panic", r).Str("finding_id", f.ID).Msg("enrich: record panicked")
-				recordErr = fmt.Errorf("panic recording finding: %v", r)
-			}
-		}()
-		recordErr = s.findings.RecordEnrichment(ctx, []finding.Enrichment{finding.EnrichmentOf(f)})
-	}()
-	go func() {
-		defer wg.Done()
-		// Critical path, same contract as RecordEnrichment above.
-		defer func() {
-			if r := recover(); r != nil {
-				logger.Error().Any("panic", r).Str("finding_id", f.ID).Msg("enrich: write factors panicked")
-				factorsErr = fmt.Errorf("panic writing factors: %v", r)
-			}
-		}()
-		factorsErr = s.signals.WriteFactors(ctx, f.ID, f.ResourceID, score)
-	}()
-	go func() {
-		defer wg.Done()
-		// Grounded true-severity belief, from the score + must-fix
-		// outputs. Fail-open: a belief error or panic must not fail enrichment.
-		defer func() {
-			if r := recover(); r != nil {
-				logger.Error().Any("panic", r).Str("finding_id", f.ID).
-					Msg("enrich: form belief panicked; skipped")
-			}
-		}()
-		if s.beliefs == nil || f.ResourceID == "" {
-			return
-		}
-		in := BeliefInput{
-			FindingID: f.ID, ResourceID: f.ResourceID,
-			Score: f.Score, Band: f.ScoreBand,
-			MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReason,
-			TrustEntry: seed.Metadata["trust_entry"],
-			PageFloor:  hasPageFloor(score.Factors),
-			HighFloor:  hasReachIndependentHighFloor(score.Factors),
-		}
-		if err := s.beliefs.FormBelief(ctx, in); err != nil {
-			log.FromContext(ctx).Warn().Err(err).Str("finding_id", f.ID).Msg("enrich: form belief failed")
-		}
-	}()
-	wg.Wait()
-	if recordErr != nil {
-		return Score{}, fmt.Errorf("Enrich: record finding: %w", recordErr)
-	}
-	if factorsErr != nil {
-		return Score{}, fmt.Errorf("Enrich: write factors: %w", factorsErr)
-	}
 	score.Unmeasured = unmeasured
 	score.Owner, score.Environment = owner, env
 	score.MustFixClass = f.MustFixClass
-	return score, nil
+	return preparedEnrichment{finding: f, score: score, trustEntry: seed.Metadata["trust_entry"]}, nil
 }
 
 // knownExploitedSince reports whether the stored finding carries a

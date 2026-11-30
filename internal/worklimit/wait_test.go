@@ -31,13 +31,18 @@ func requireLiveWaiters(t *testing.T, c *Controller, class Class, count int) {
 	require.Eventually(t, func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.waiting[class].live == count
+		n := 0
+		for _, waitingClass := range c.waiting {
+			if waitingClass == class {
+				n++
+			}
+		}
+		return n == count
 	}, time.Second, time.Millisecond)
 }
 
 func TestSlotReleaseWakesWorkWithoutDurableRetry(t *testing.T) {
 	c, _ := testController(t)
-	c.maxWait = time.Second
 	_, release, err := c.acquire(t.Context(), Graph)
 	require.NoError(t, err)
 	started := make(chan Class, 2)
@@ -59,7 +64,6 @@ func TestSlotReleaseWakesWorkWithoutDurableRetry(t *testing.T) {
 
 func TestCancelOneHeavyWaiterPreservesOtherAndClassOrder(t *testing.T) {
 	c, _ := testController(t)
-	c.maxWait = time.Second
 	_, release, err := c.acquire(t.Context(), Sync)
 	require.NoError(t, err)
 	defer release()
@@ -84,7 +88,6 @@ func TestCancelOneHeavyWaiterPreservesOtherAndClassOrder(t *testing.T) {
 
 func TestCancelOnlyWaiterRemovesDrainPreference(t *testing.T) {
 	c, _ := testController(t)
-	c.maxWait = time.Second
 	_, release, err := c.acquire(t.Context(), Sync)
 	require.NoError(t, err)
 	defer release()
@@ -98,13 +101,16 @@ func TestCancelOnlyWaiterRemovesDrainPreference(t *testing.T) {
 	require.Empty(t, c.waiting)
 }
 
-func TestLightSlotTimeoutDefersWithoutReservingIdleCapacity(t *testing.T) {
+func TestLightAdmissionDeadlineDefersWithoutReservingIdleCapacity(t *testing.T) {
 	c, _ := testController(t)
-	c.maxWait = 10 * time.Millisecond
 	_, release, err := c.acquire(t.Context(), Graph)
 	require.NoError(t, err)
 	called := false
-	require.ErrorIs(t, c.Run(t.Context(), Sync, func(context.Context) error { called = true; return nil }), ErrDeferred)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	err = c.Run(ctx, Sync, func(context.Context) error { called = true; return nil })
+	require.ErrorIs(t, err, ErrDeferred)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.False(t, called)
 	require.Empty(t, c.waiting)
 	release()
@@ -115,7 +121,6 @@ func TestLightSlotTimeoutDefersWithoutReservingIdleCapacity(t *testing.T) {
 
 func TestPressureDoesNotWaitForSlots(t *testing.T) {
 	c, sample := testController(t)
-	c.maxWait = time.Hour
 	sample.MemoryUsed = sample.MemoryLimit
 	c.Refresh()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -123,9 +128,8 @@ func TestPressureDoesNotWaitForSlots(t *testing.T) {
 	require.ErrorIs(t, c.Run(ctx, Sync, func(context.Context) error { t.Fatal("pressure admitted work"); return nil }), ErrDeferred)
 }
 
-func TestHeavyWaitOutlivesLightRetryWindowWithoutStarvation(t *testing.T) {
+func TestLiveWaitKeepsEarlierHeavyPreferenceUntilRelease(t *testing.T) {
 	c, _ := testController(t)
-	c.maxWait = time.Millisecond
 	_, release, err := c.acquire(t.Context(), Sync)
 	require.NoError(t, err)
 	defer release()

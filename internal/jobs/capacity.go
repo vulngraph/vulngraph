@@ -7,6 +7,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
@@ -21,13 +22,16 @@ type capacityMiddleware struct {
 
 // WorkerMiddleware is shared by the production client and integrated replays.
 // Admission is outermost so waiting jobs do not enter collectors or stamp success.
-func WorkerMiddleware(controller *worklimit.Controller, metrics *obs.Metrics) []rivertype.Middleware {
+func WorkerMiddleware(controller *worklimit.Controller, metrics *obs.Metrics, pending ...*enrichwork.Repo) []rivertype.Middleware {
 	var middleware []rivertype.Middleware
 	if controller != nil {
 		middleware = append(middleware, &capacityMiddleware{controller: controller})
 	}
 	if metrics != nil {
 		middleware = append(middleware, &obsMiddleware{m: metrics})
+	}
+	if len(pending) > 0 && pending[0] != nil {
+		middleware = append(middleware, &enrichwork.Middleware{Repo: pending[0]})
 	}
 	return middleware
 }

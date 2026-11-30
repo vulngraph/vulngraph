@@ -162,3 +162,22 @@ func TestFindingPagesPreserveResultsWithoutUnusedJoin(t *testing.T) {
 	require.GreaterOrEqual(t, oldRows, uint64(noise))
 	require.Less(t, newRows, oldRows-uint64(noise/2), "page selection must not scan unrelated enrichments")
 }
+
+// Frozen joined-aggregation control for the earlier ordinary-page cost guard.
+const (
+	selectFindingKeysArgMax = `SELECT f.id,
+		argMax(f.severity, f.synced_at) AS severity,
+		fe.score AS score,
+		fe.safety_class AS safety_class,
+		fe.must_fix_class AS must_fix_class,
+		fe.enr_at AS enriched_at,
+		argMax(f.detected_at, f.synced_at) AS detected_at,
+		argMax(f.resolved_at, f.synced_at) AS resolved_at
+		FROM findings f
+		%s JOIN (
+			SELECT id,` + findingKeysEnrichmentCols + `
+			FROM finding_enrichment WHERE %s
+			GROUP BY id%s
+		) fe ON fe.id = f.id`
+)
+const findingKeysGroupBy = "f.id, fe.score, fe.safety_class, fe.must_fix_class, fe.enr_at"

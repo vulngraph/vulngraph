@@ -1,0 +1,95 @@
+{
+  "scope": "Separate fresh-process deletion/reappearance replay on stopped failedV9 retained stores; one million assets/twenty million active findings before deletion. No uninterrupted lifecycle/cold/witness transfer.",
+  "accepted": false,
+  "runtime_delta": "Bounded ranked CTE materialized once; prior fullV9 code otherwise unchanged.",
+  "limits": {
+    "overall_seconds": 1800,
+    "overlap_seconds": 300,
+    "http_seconds": 10
+  },
+  "completed_output_phase": "confirmed_deletion",
+  "incomplete_phase": "reappearance first drain",
+  "completed_reads": 4688,
+  "read_errors": 0,
+  "new_recovered_sync_error_attempts": 14,
+  "history_error": "finding.FirstObservationsByIDs exhausted its existing60s whole-method budget under concurrent workload; not a single60s query.",
+  "unfinished_jobs": 1,
+  "sql_terminal_types": {
+    "QueryFinish": 158594,
+    "ExceptionWhileProcessing": 4,
+    "ExceptionBeforeStart": 1
+  },
+  "resource_peaks": {
+    "worker": {
+      "sample_peak_bytes": 14668926976,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 2301.823891
+    },
+    "clickhouse": {
+      "sample_peak_bytes": 7815176192,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 13582.998717
+    },
+    "postgres": {
+      "sample_peak_bytes": 2147483648,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 27973,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 694.331227
+    }
+  },
+  "aligned_peak": {
+    "at": "2026-11-30T11:11:51.825665935Z",
+    "span_ms": 100.7699966430664,
+    "bytes": 22357549056,
+    "active": {
+      "collect": 0,
+      "graph": 0,
+      "retained_result": 0,
+      "sync": 16
+    }
+  },
+  "first_observation_queries": {
+    "count": 88497,
+    "summed_query_seconds": 1051.649,
+    "cpu_seconds": 612.88536,
+    "logical_read_bytes": 127748328104,
+    "median_query_ms": 10,
+    "p99_query_ms": 39,
+    "max_query_ms": 497
+  },
+  "qualifications": [
+    "Both stop-time and earlier SQL errors retained.",
+    "The post-stop complete20m diagnostic is not a post-drain witness.",
+    "No claim that transport is sole cause; overview reads consume more CPU.",
+    "Two-phase1800s cohort is separate from full90min lifecycle."
+  ],
+  "artifacts_sha256": {
+    "envelope.json": "253966b0395585fd816ad8a7620cd22a7c1f88261d3e4108b5ccb4f575e99edc",
+    "completion.json": "147bf5f6e3341e37ab58641ed919fd220541e0eb0c4ee3f51ca6f95a8e02974b",
+    "deletion-acceptance-summary.json": "2338151f26acdf7ac10b712210a80eeab8f92ff3f5a0450f1aae48d1a5517d93",
+    "query-attribution.json": "eb912bd894cf30a116912e7016e8142df03292494df71e1cdfe7c57da64b4c86"
+  }
+}

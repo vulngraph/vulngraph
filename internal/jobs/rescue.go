@@ -7,6 +7,7 @@ import (
 
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 )
 
 // rescueOnlyWorker teaches a client about a job kind whose queue it never
@@ -61,6 +62,7 @@ func rescueRegistrations() map[string]rescueRegistration {
 		rescueEntry[SyncConnectorArgs](&SyncWorker{}),
 		rescueEntry[EnqueueSyncsArgs](&EnqueueWorker{}),
 		rescueEntry[EnrichArgs](&EnrichWorker{}),
+		rescueEntry[enrichwork.EnrichBatchArgs](&enrichwork.Worker{}),
 		rescueEntry[EnrichSweepArgs](&EnrichSweepWorker{}),
 		rescueEntry[DanglingSweepArgs](&DanglingSweepWorker{}),
 		rescueEntry[InventoryRetirementArgs](&InventoryRetirementWorker{}),

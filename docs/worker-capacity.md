@@ -7,24 +7,28 @@ This extends the queue ownership model in
 [ADR 002](adr/002-river-not-temporal.md#amendment-2026-11-29-shared-worker-admission);
 River remains the durable queue.
 
-Admission happens before a sync calls its collector. Light jobs wait up to five
-seconds for a free slot, without allocating a collector Result. Heavy phases
-keep a live place in the drain order within their caller's context, without
-loading their inputs. Resource changes and cancellation wake those waiters.
-Longer light-job waits and memory/telemetry refusals use River snoozes in
-Postgres, without consuming failed attempts. Restarting the
-worker does not acknowledge or discard those jobs. Real provider, database and
-program errors still follow their normal failure policy.
+Admission happens before a sync calls its collector. Each execution keeps a live
+place while waiting for a slot within its caller's context, without allocating a
+collector Result. Earlier light waiters may run within the existing class limits
+before a later heavy job. Once that heavy job is waiting, later light arrivals
+cannot extend the earlier cohort. This orders work across heavy barriers; light
+jobs within a cohort can run concurrently.
+
+Resource changes and cancellation wake waiters. Memory/telemetry refusals use
+River snoozes in Postgres without consuming failed attempts. Restarting the worker
+does not acknowledge or discard those jobs. Real provider, database and program
+errors still follow their normal failure policy.
 
 ## What the controller does
 
 | Condition | Behavior |
 | --- | --- |
-| A graph, correlation or bulk phase is waiting | Stop admitting new light jobs, let admitted work finish, then run one heavy phase. Heavy classes wait in arrival order. |
+| A graph, correlation or bulk phase is waiting | Admit only its finite cohort of earlier light waiters within the class limits, drain admitted work, then run the heavy phase alone. Later work cannot bypass an earlier heavy ticket. |
 | Container memory reaches 80% of its limit | Stop new managed work. Resume below 70% to avoid oscillation. |
 | Container memory reaches 90% | Also request cancellation of admitted work. Keep its admission slot until the actual operation returns. |
 | Sustained CPU utilization reaches 90% of quota | Reduce light-job concurrency, down to one per class. Recover gradually when utilization falls below 70%. |
 | Native graph replacement lacks estimated headroom | Postpone replacement, retain the last published graph, and report `capacity_blocked`. Let other work progress between graph retry probes. |
+| Memory pressure remains after every admitted operation returns | Attempt to collect unused Go heap and return idle Go pages to the OS, at most once per pressure episode and no more than once per minute. Keep admission closed until that attempt returns. |
 | Memory telemetry is missing or stale | Report `unknown` and defer new work; missing data is not free memory. |
 | There is no finite container memory limit | Report `unmanaged`. Heavy-phase coordination still applies, but memory protection cannot be established. |
 
@@ -39,19 +43,39 @@ another probe. A canceled or snoozed heavy job does not reserve an empty slot
 while waiting for River to dispatch it again.
 
 River starts ordinary worker execution timeouts after global admission
-middleware. Those heavy waits remain cancelable by the outer job/shutdown
+middleware. Admission waits remain cancelable by the outer job/shutdown
 context. Graph admission is inside its worker and therefore shares the graph
 job's ten-minute deadline. A deadline that expires before admission becomes a
 snooze without spending an attempt; a timeout after work starts follows the
 normal failure policy. Shutdown cancellation retains River's cancellation/retry
 behavior. Live admission waits can occupy queue worker slots without loading
-collector or graph inputs.
+collector or graph inputs. An active callback that does not return can still
+delay admission indefinitely; ticket order is not a maximum-latency guarantee.
 
 These are conservative policies, not benchmark-derived minimum hardware sizes.
 They trade freshness and throughput for less overlapping memory. Larger CPU
 quotas allow higher light concurrency; larger memory limits provide more
 headroom. Increasing resources does not enable concurrent heavy phases in this
 first implementation.
+
+## Idle memory recovery
+
+Pausing new allocations can leave unreachable Go objects and idle heap pages
+resident until the runtime's next collection and scavenging cycles. When fresh,
+finite memory telemetry still reports pressure and all admitted callbacks have
+returned, the monitor requests synchronous Go memory reclamation. Cancellation
+alone does not release a callback or make this condition true.
+
+This leaves the configured Go memory limit, GC percentage and admission
+thresholds unchanged. An unsuccessful attempt does not clear pressure or erase
+a graph headroom refusal. Attempts are limited in frequency; their duration is
+not bounded. The monitor and shutdown can wait for the synchronous call, and
+unmanaged reads can overlap it. Stale resource observations still report unknown.
+Live objects, native allocations and file cache are not promised to be released.
+
+A structured completion log records duration and observed container usage before
+and after the attempt. Those readings include concurrent process activity; their
+difference is not a measurement of bytes freed solely by Go.
 
 ## What operators see
 
@@ -68,7 +92,7 @@ Worker metrics expose:
   charged usage and additional native headroom requested.
 - `graph_worker_admission_concurrency{class}`: current sync/enrichment limits.
 - `graph_worker_admission_deferred_total`: refused admission checks, including
-  checks during a brief slot wait; not unique jobs, snoozes or completed work.
+  checks during a live slot wait; not unique jobs, snoozes or completed work.
 
 Capacity changes also produce structured worker logs. Optional chart alerts warn
 about sustained throttling, blocked replacement or unavailable telemetry. Use the
@@ -154,8 +178,9 @@ findings, not 20 million.
 
 Two earlier controller diagnostics are retained: an initial small run exposed
 idle gaps from durable admission delays; a later large run exposed a heavy
-waiter's reservation surviving its snooze. The current controller keeps heavy
-priority only while a live waiter exists. Focused queue tests also cover pressure
+waiter's reservation surviving its snooze. The current controller retains ordering only while a live waiter exists. A later
+ordering regression showed that newly queued heavy jobs could bypass an earlier
+light waiter; the checkpoint uses individual admission tickets to prevent that. Focused queue tests also cover pressure
 cancellation after committed sync writes, restart/retry, and an admission
 deadline with `MaxAttempts=1`. They do not turn the incomplete large run into a
 capacity pass.

@@ -49,8 +49,8 @@ func TestListKeysQuery_RoutingFiltersPruneInsideEnrichment(t *testing.T) {
 	require.NotContains(t, q[feEnd:], "owner_team", "owner must not reach the outer aggregation")
 	require.NotContains(t, q[feEnd:], "environment", "environment must not reach the outer aggregation")
 
-	// Bind order follows text order: fe scope (check_id), fe HAVING, outer WHERE, LIMIT.
-	require.Equal(t, []any{"c1", "payments", "prod", "cspm", "c1", DefaultLimit}, args)
+	// Bind order follows text order: base WHERE, fe scope, fe HAVING, LIMIT.
+	require.Equal(t, []any{"cspm", "c1", "c1", "payments", "prod", DefaultLimit}, args)
 
 	plain, _, err := listKeysQuery(Filter{})
 	require.NoError(t, err)

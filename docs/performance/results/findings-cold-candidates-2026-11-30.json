@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "scope": "Cold backfill candidate enumeration components only; full-profile acceptance false",
+  "full_profile_accepted": false,
+  "change": "Raw physical severity predicates for cold candidate key discovery only; latest source/lifecycle/enrichment validation and drift SQL unchanged.",
+  "one_million": {
+    "repetitions": "three alternating pairs, one store/process",
+    "resources": "CH4CPU8GiBcontainer6GiBserver2threads2GiBquery;client2CPU2GiB;no swap",
+    "logical_keys": 1000000,
+    "current_critical_fraction": 0.01,
+    "historical_high_for_all_keys": true,
+    "metrics": {
+      "critical": {
+        "control": {
+          "median_seconds": 2.713001915,
+          "query_cpu_seconds_total": 7.793683,
+          "logical_read_bytes_total": 919403449,
+          "peak_query_bytes": 10664180,
+          "queries": 372,
+          "raw_keys_per_pass": 1000000
+        },
+        "candidate": {
+          "median_seconds": 0.072491683,
+          "query_cpu_seconds_total": 0.288405,
+          "logical_read_bytes_total": 282095892,
+          "peak_query_bytes": 11019969,
+          "queries": 9,
+          "raw_keys_per_pass": 10002
+        }
+      },
+      "high": {
+        "control": {
+          "median_seconds": 2.75584988,
+          "query_cpu_seconds_total": 7.846401,
+          "logical_read_bytes_total": 919263837,
+          "peak_query_bytes": 7383406,
+          "queries": 372,
+          "raw_keys_per_pass": 1000000
+        },
+        "candidate": {
+          "median_seconds": 2.802449116,
+          "query_cpu_seconds_total": 8.173847,
+          "logical_read_bytes_total": 952268428,
+          "peak_query_bytes": 10682580,
+          "queries": 372,
+          "raw_keys_per_pass": 1000000
+        }
+      }
+    },
+    "terminal_queries": 1125,
+    "exceptions": 0,
+    "qualifications": "Historical high versions are retained for all critical IDs. Benefit depends on physical severity selectivity; old matching versions can erase it. Late-behind-cursor checks run after timing and are not included in tagged cost export. Three alternating component pairs in one process/store; no River/PG scheduling, ingestion, or full20m acceptance."
+  },
+  "aged_twenty_million": {
+    "repetitions": "one candidate-first comparison",
+    "resources": "CH10CPU8GiBcontainer6GiBserver4threads2GiBquery;client2CPU2GiB;no swap",
+    "logical_keys": 20000000,
+    "metrics": [
+      {
+        "done": true,
+        "eligible": 0,
+        "error": "",
+        "pages": 17,
+        "raw_keys": 138290,
+        "seconds": 2.371342449,
+        "severity": "critical",
+        "variant": "candidate",
+        "queries": 18,
+        "query_cpu_seconds_total": 5.724867,
+        "logical_read_bytes_total": 6148084098,
+        "peak_query_bytes": 20014556
+      },
+      {
+        "done": true,
+        "eligible": 0,
+        "error": "",
+        "pages": 2442,
+        "raw_keys": 20000000,
+        "seconds": 92.1774272,
+        "severity": "critical",
+        "variant": "control",
+        "queries": 2443,
+        "query_cpu_seconds_total": 149.102502,
+        "logical_read_bytes_total": 25544817562,
+        "peak_query_bytes": 20098660
+      },
+      {
+        "done": false,
+        "eligible": 0,
+        "error": "",
+        "pages": 4,
+        "raw_keys": 32768,
+        "seconds": 0.190229511,
+        "severity": "high",
+        "variant": "candidate",
+        "queries": 5,
+        "query_cpu_seconds_total": 0.327361,
+        "logical_read_bytes_total": 48882412,
+        "peak_query_bytes": 20002724
+      },
+      {
+        "done": false,
+        "eligible": 0,
+        "error": "",
+        "pages": 4,
+        "raw_keys": 32768,
+        "seconds": 0.168511006,
+        "severity": "high",
+        "variant": "control",
+        "queries": 5,
+        "query_cpu_seconds_total": 0.271136,
+        "logical_read_bytes_total": 47529694,
+        "peak_query_bytes": 18204581
+      }
+    ],
+    "terminal_queries": 2471,
+    "exceptions": 0,
+    "qualifications": "Single candidate-first comparison on same paused-merge aged store. High prefix is not whole high pass. Exact zero eligibility follows retained complete enrichment audit; raw critical cardinality is independently derived from typed512-scope fixture."
+  },
+  "source_sha256": {
+    "control": "effbaf3771c637a62c3f0924ebc96809c1bf3e8bfe3c1ccad21d9e5bd9340c7c",
+    "candidate": "130ef5ff6eb60f8aa85d67f7504888f0f7804d1c7794fe17fb3dff7c8ffe2c8f"
+  },
+  "artifact_sha256": {
+    "one_million": {
+      "exit.json": "1e3f6691f455051e8adb15d961e4bf3c7a17e83dd88b2afdd13315cc288250bb",
+      "run.log": "6033f72bb268e128e923e3f95801ff2912ac15f30eb4c7a5e990f809784a88c6",
+      "samples.json": "1cecace48d04876dde0822f6b2a48a739be1b55b7b0209be24276c3ffea02d81",
+      "query-costs.jsonl": "ee4c66c2c06ae1e0ddaf719b231b471ea387dbe71c02e9491491800b2dbd6d43",
+      "completion.json": "eb9e5607aa532a7b81f42f665f7ac06acfa8b53321c8c09b0f71c716dbe6c17d",
+      "contract.json": "874c37acba03aa324e60d89cf7a495ca24e3109710029f6aca6636be5ec78ed1"
+    },
+    "aged_twenty_million": {
+      "contract.json": "78b016e1af5c4db6b4a4164e5183d08caf1026ef14c2ed579482940edff865ab",
+      "completion.json": "eb9e5607aa532a7b81f42f665f7ac06acfa8b53321c8c09b0f71c716dbe6c17d",
+      "exit.json": "1e3f6691f455051e8adb15d961e4bf3c7a17e83dd88b2afdd13315cc288250bb",
+      "run.log": "594bd4af66bef4ca6e4784d445f65c28922164309ef2f538e3b0fe94129470c2",
+      "samples.json": "2c46daecd6475e7966a41dc918b8171f8a2ac3ba15e9e4369784fadbef78852d",
+      "query-costs.jsonl": "98fc6644dd7652c9094843fa5c42a7ff573f55c4795771a83fd97f6c5808b870",
+      "initial-parts.jsonl": "9287f5d8f69b3d38ffabb1a19f79647bcf1d21ddc8a16a72a9f5a86a73089363",
+      "final-parts.jsonl": "9287f5d8f69b3d38ffabb1a19f79647bcf1d21ddc8a16a72a9f5a86a73089363",
+      "compile.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "compile.json": "1e3f6691f455051e8adb15d961e4bf3c7a17e83dd88b2afdd13315cc288250bb"
+    }
+  },
+  "correctness": [
+    "Exact literal latest-state, cross-source, resolution, measured-zero, upper-bound, full-page EOF and late-behind-cursor cases.",
+    "Corrected wide-key test uses current matching rows, independent of merge retention; resolved rows still consume cursor/byte budget.",
+    "Old-reader negative fails sparse-page first-key assertion; source/runtime tests remain distinct from performance evidence."
+  ]
+}

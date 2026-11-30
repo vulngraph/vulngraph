@@ -121,9 +121,10 @@ type soakEnrichmentValue struct {
 // Observe production outputs so storage verification compares values, not just
 // nonzero scores. No output is substituted or recomputed by this adapter.
 type soakEnricher struct {
-	service *enrich.Service
-	mu      sync.Mutex
-	values  map[string]soakEnrichmentValue
+	service         *enrich.Service
+	mu              sync.Mutex
+	values          map[string]soakEnrichmentValue
+	skipObservation bool // dense fixture uses a streamed all-ID oracle instead
 }
 
 func (s *soakEnricher) Enrich(ctx context.Context, f finding.Finding) (enrich.Score, error) {
@@ -131,14 +132,37 @@ func (s *soakEnricher) Enrich(ctx context.Context, f finding.Finding) (enrich.Sc
 	if err != nil {
 		return score, err
 	}
+	if err := s.recordEnrichment(f, score); err != nil {
+		return score, err
+	}
+	return score, nil
+}
+
+func (s *soakEnricher) EnrichBatch(ctx context.Context, rows []finding.Finding) ([]enrich.Score, error) {
+	scores, err := s.service.EnrichBatch(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	for i, f := range rows {
+		if err := s.recordEnrichment(f, scores[i]); err != nil {
+			return nil, err
+		}
+	}
+	return scores, nil
+}
+
+func (s *soakEnricher) recordEnrichment(f finding.Finding, score enrich.Score) error {
+	if s.skipObservation {
+		return nil
+	}
 	factors, err := json.Marshal(score.Factors)
 	if err != nil {
-		return score, err
+		return err
 	}
 	s.mu.Lock()
 	s.values[f.ID] = soakEnrichmentValue{score.Value, string(score.Band), sha256.Sum256(factors), len(score.Unmeasured)}
 	s.mu.Unlock()
-	return score, nil
+	return nil
 }
 
 func (s soakSignals) SignalsByResource(ctx context.Context) (map[string]graphstore.NodeSignals, error) {

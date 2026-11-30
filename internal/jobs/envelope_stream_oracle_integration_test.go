@@ -95,6 +95,9 @@ func envelopeVerifyStream(t *testing.T, ctx context.Context, ch *db.CH, sizes []
 				wantName += fmt.Sprintf("-revision-%d", revision)
 			}
 			require.Equal(t, wantName, name)
+			if plan := envelopeDense(ctx); plan != nil {
+				wantRisk = plan.risk(c, i, wave)
+			}
 			require.Equal(t, wantRisk, risk, id)
 			var payload struct {
 				Value string `json:"payload"`

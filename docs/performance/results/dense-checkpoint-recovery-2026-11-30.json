@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "cohort": "retained checkpoint recovery; no new collection",
+  "assets": 1000000,
+  "active_findings": 20000000,
+  "accepted_for_declared_recovery_cohort": true,
+  "source_equal_failed_partial_replay": true,
+  "elapsed_to_final_current_audit_seconds": 398.258151,
+  "resources": {
+    "worker_cpu_limit": 4,
+    "worker_memory_gib": 16,
+    "clickhouse_cpu_limit": 10,
+    "clickhouse_container_memory_gib": 8,
+    "clickhouse_server_memory_gib": 6,
+    "query_threads": 4,
+    "query_memory_gib": 2,
+    "postgres_cpu_limit": 2,
+    "postgres_memory_gib": 2,
+    "swap": "disabled"
+  },
+  "reads": {
+    "/api/assets?limit=25": {
+      "count": 370,
+      "errors": 0,
+      "p50_seconds": 0.271537716,
+      "p95_seconds": 0.360732416,
+      "p99_seconds": 0.457925698,
+      "max_seconds": 0.592030993
+    },
+    "/api/findings/summary": {
+      "count": 108,
+      "errors": 0,
+      "p50_seconds": 3.43053189,
+      "p95_seconds": 3.9398932970000002,
+      "p99_seconds": 4.260281428,
+      "max_seconds": 4.387404023
+    },
+    "/api/findings?limit=25": {
+      "count": 100,
+      "errors": 0,
+      "p50_seconds": 3.681073983,
+      "p95_seconds": 4.517925445,
+      "p99_seconds": 4.923329399,
+      "max_seconds": 5.08746177
+    },
+    "graph": {
+      "count": 370,
+      "errors": 0,
+      "p50_seconds": 0.001213382,
+      "p95_seconds": 0.019591788,
+      "p99_seconds": 0.027100683,
+      "max_seconds": 0.362230221
+    }
+  },
+  "checks": {
+    "no_new_collection": true,
+    "raw_test_passed": true,
+    "exact_declared_wave_names": true,
+    "no_new_changed_wave_or_witness_claim": true,
+    "final_complete_current_factors": true,
+    "final_audit_within_overall_limit": true,
+    "all_four_reader_lanes_successful": true,
+    "original_inherited_state_exact": true,
+    "inherited_active_work_accounted": true,
+    "inherited_error_history_preserved_and_recovered": true,
+    "zero_new_or_rewritten_error_attempts": true,
+    "no_unexplained_terminal_or_pending_jobs": true,
+    "complete_error_free_sql_export": true,
+    "no_swap_or_oom": true,
+    "worker_exit_clean": true,
+    "controller_completed_successfully": true,
+    "frozen_source_unchanged": true,
+    "aligned_resource_telemetry_present": true
+  },
+  "inherited_error_histories_preserved_and_recovered": 15,
+  "new_error_attempts": 0,
+  "unfinished_jobs": 0,
+  "sql_terminal_types": {
+    "QueryFinish": 8261
+  },
+  "resource_peaks": {
+    "worker": {
+      "sample_peak_bytes": 5033574400,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 532.078956
+    },
+    "clickhouse": {
+      "sample_peak_bytes": 5020078080,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 2692.774489
+    },
+    "postgres": {
+      "sample_peak_bytes": 2147483648,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 11298,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 45.518605
+    }
+  },
+  "aligned_peak": {
+    "at": "2026-11-30T09:30:42.421594438Z",
+    "span_ms": 119.04311180114746,
+    "bytes": 10108399616,
+    "active": {
+      "correlation_full": 0,
+      "graph": 1
+    }
+  },
+  "qualifications": [
+    "Checkpoint-only recovery on failed partial-v3 cloned state; original900s partial replay remains failed. No new collection or overlap acceptance.",
+    "All query terminals include graph-user bootstrap/settings and independent oracle work.",
+    "Static severity-factor freshness only; not every graph-dependent score input.",
+    "Memory includes file cache; samples cannot exclude unsampled peaks; max events are retained.",
+    "No new changed event or freshness deadline credit, cold start, uninterrupted six phases, minimum hardware, all-family or full-profile acceptance. Fresh process lacks accumulated V8 heap."
+  ],
+  "raw_artifact_sha256": {
+    "contract.json": "dd2e5779625a152930abfe4e6803ba47617c69bd7a03fb885c4448fd2039611d",
+    "completion.json": "2afc4e36d6f2488a977a24ee336f93721bc3a5852fdbe950bb06773ad96a0224",
+    "state.json": "3a8dbbb7e9c2d62851957c86e7dabbda0ea217f1fb513df21d6ca4b12310584a",
+    "inherited-state-proof.json": "e187820e219f843ad5fd69221e83addb13f93c5b3859d2db6be8c91b7af6535b",
+    "envelope.json": "e9a493d02c908d678b141a9cad1377495e7aab66d9e6dabddbc6bcd92ee96b31",
+    "worker-timeline.jsonl": "315bb56d25c0505d90235299197bd0a3233a28efcca69404059e5bf9b076d206",
+    "initial-all-job-timings.csv": "1883bafc97389ce18f934713b3967afd89d9e7ced4038fa134b74bd2662ed8e9",
+    "initial-jobs-with-errors-or-pending.csv": "1ba902d3794b7b931e6ea428ce2426d6b19c6244283220168e25073af3ed0c31",
+    "all-job-timings.csv": "41adc0c749b74b4686e99fe91e1748733e41a40aaaadc8e300b8f8c0ad555a1d",
+    "jobs-with-errors-or-pending.csv": "fef7604cc2cac7b74f6d044f6587073df8098334859e1d8776b3c8f0bdfb8839",
+    "application-query-costs.jsonl": "7726fcab04ebf0106333357ba4c43d453745eca8b1d5a6f1a5c106534c92747e",
+    "worker-exit.json": "3d7b1a90e8187219522d819a7d1107b4bc708fddef9146581af9357acd7985af",
+    "clickhouse-resources.jsonl": "538fa5165e410f57bb8d8a80fe70d91e9fe411c926c91ee3aed0bc4fa9bc02ad",
+    "postgres-resources.jsonl": "c709df0d38318b064a855d2177e10297718d6d1e1627c6b8d790c75aa376278b",
+    "runtime-bootstrap.json": "18f36f90a93adf9d6f0a5cf99c139db0b9292b5e6ecaa13d1e45626ed0fdfb0c",
+    "run.log": "66632e71558bdd7052432208a29bd6b319b3a8f57929f49ed696a5b45d78ff85"
+  }
+}

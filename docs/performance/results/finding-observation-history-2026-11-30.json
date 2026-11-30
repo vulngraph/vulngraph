@@ -1,0 +1,180 @@
+{
+  "scope": "single scope three alternating pairs, then20 distinct concurrent scopes two alternating pairs; shared8-slot CH client; read-only paused parts; no ingestion/River/graph/whole-sync credit",
+  "passed": true,
+  "terminal_queries": 17220,
+  "arms": {
+    "literal500-p1": {
+      "samples": [
+        {
+          "name": "finding-history-literal500-p1-r0",
+          "seconds": 2.104838825,
+          "queries": 704,
+          "allocated_bytes": 230458448,
+          "query_cpu_seconds": 2.138288,
+          "read_rows": 23429778,
+          "read_bytes": 852167524,
+          "peak_query_memory_bytes": 5825511
+        },
+        {
+          "name": "finding-history-literal500-p1-r1",
+          "seconds": 2.012777943,
+          "queries": 704,
+          "allocated_bytes": 230580888,
+          "query_cpu_seconds": 2.03655,
+          "read_rows": 23429778,
+          "read_bytes": 852167524,
+          "peak_query_memory_bytes": 6255094
+        },
+        {
+          "name": "finding-history-literal500-p1-r2",
+          "seconds": 2.075589345,
+          "queries": 704,
+          "allocated_bytes": 230560920,
+          "query_cpu_seconds": 2.131674,
+          "read_rows": 23429778,
+          "read_bytes": 852167524,
+          "peak_query_memory_bytes": 5764801
+        }
+      ],
+      "medians": {
+        "seconds": 2.075589345,
+        "queries": 704,
+        "allocated_bytes": 230560920,
+        "query_cpu_seconds": 2.131674,
+        "read_rows": 23429778,
+        "read_bytes": 852167524,
+        "peak_query_memory_bytes": 5825511
+      },
+      "maximum_query_memory_bytes": 6255094
+    },
+    "native10000-p1": {
+      "samples": [
+        {
+          "name": "finding-history-native10000-p1-r0",
+          "seconds": 0.37642933,
+          "queries": 36,
+          "allocated_bytes": 215433464,
+          "query_cpu_seconds": 0.287911,
+          "read_rows": 2889230,
+          "read_bytes": 116220200,
+          "peak_query_memory_bytes": 21277784
+        },
+        {
+          "name": "finding-history-native10000-p1-r1",
+          "seconds": 0.360432561,
+          "queries": 36,
+          "allocated_bytes": 214158904,
+          "query_cpu_seconds": 0.27778,
+          "read_rows": 2889230,
+          "read_bytes": 116220200,
+          "peak_query_memory_bytes": 21297034
+        },
+        {
+          "name": "finding-history-native10000-p1-r2",
+          "seconds": 0.391072964,
+          "queries": 36,
+          "allocated_bytes": 214158296,
+          "query_cpu_seconds": 0.277178,
+          "read_rows": 2889230,
+          "read_bytes": 116220200,
+          "peak_query_memory_bytes": 20174038
+        }
+      ],
+      "medians": {
+        "seconds": 0.37642933,
+        "queries": 36,
+        "allocated_bytes": 214158904,
+        "query_cpu_seconds": 0.27778,
+        "read_rows": 2889230,
+        "read_bytes": 116220200,
+        "peak_query_memory_bytes": 21277784
+      },
+      "maximum_query_memory_bytes": 21297034
+    },
+    "literal500-p20": {
+      "samples": [
+        {
+          "name": "finding-history-literal500-p20-r0",
+          "seconds": 5.594899151,
+          "queries": 7130,
+          "allocated_bytes": 2336301480,
+          "query_cpu_seconds": 29.231997,
+          "read_rows": 370798467,
+          "read_bytes": 12206143945,
+          "peak_query_memory_bytes": 6671874
+        },
+        {
+          "name": "finding-history-literal500-p20-r1",
+          "seconds": 5.476134139,
+          "queries": 7130,
+          "allocated_bytes": 2336425392,
+          "query_cpu_seconds": 28.09169,
+          "read_rows": 370798467,
+          "read_bytes": 12206143945,
+          "peak_query_memory_bytes": 6559102
+        }
+      ],
+      "medians": {
+        "seconds": 5.5355166449999995,
+        "queries": 7130.0,
+        "allocated_bytes": 2336363436.0,
+        "query_cpu_seconds": 28.6618435,
+        "read_rows": 370798467.0,
+        "read_bytes": 12206143945.0,
+        "peak_query_memory_bytes": 6615488.0
+      },
+      "maximum_query_memory_bytes": 6671874
+    },
+    "native10000-p20": {
+      "samples": [
+        {
+          "name": "finding-history-native10000-p20-r0",
+          "seconds": 1.325063076,
+          "queries": 370,
+          "allocated_bytes": 2177858080,
+          "query_cpu_seconds": 4.396854,
+          "read_rows": 36298054,
+          "read_bytes": 1364260812,
+          "peak_query_memory_bytes": 21285628
+        },
+        {
+          "name": "finding-history-native10000-p20-r1",
+          "seconds": 1.275679218,
+          "queries": 370,
+          "allocated_bytes": 2170260384,
+          "query_cpu_seconds": 4.007546,
+          "read_rows": 36298054,
+          "read_bytes": 1364260812,
+          "peak_query_memory_bytes": 22669443
+        }
+      ],
+      "medians": {
+        "seconds": 1.300371147,
+        "queries": 370.0,
+        "allocated_bytes": 2174059232.0,
+        "query_cpu_seconds": 4.2021999999999995,
+        "read_rows": 36298054.0,
+        "read_bytes": 1364260812.0,
+        "peak_query_memory_bytes": 21977535.5
+      },
+      "maximum_query_memory_bytes": 22669443
+    }
+  },
+  "qualifications": [
+    "First10 scopes have~351600 findings each; next10~4400. Real declared skew, not uniform1m/512.",
+    "Private v1 stopped on a wrong scope-size premise before any timing; retained separately.",
+    "Fixed paused parts and read-only queries; no integrated ingestion/native-pressure/River/HTTP acceptance.",
+    "Maximum2GiB client container/4CPU; actual previous worker16GiB. Per-query native payload bound1MiB is not Go heap/wire bound.",
+    "Full method60s deadline unchanged; both controls pass here."
+  ],
+  "source_sha256": {
+    "candidate.test": "b84beacc9f694058783e41c5ae7ac954e15f76fec5fd5e4095631ca8d37a2652",
+    "probe_test.go": "96583bb33e33194f45dd0099605cd81c2099d7ad2b00983ab2f98117e2074db6",
+    "control_test.go": "8df82d9728c96076c066104c0ff9e86c90529cb47f26fd99a2b91f26d0a7404d",
+    "repo_observation.go": "110f34b13197a842289c1d963103402cf68b3875fddf931b32bd03200f6f41d7",
+    "overlay.json": "9ad1a83c466262e61977d7340d4955583ab6dbc07567362d175ba9fd7452318d",
+    "compile-result.json": "d7dfed3551a3596be406ce2a87b2a9c33c8f3b1671ffdea0022160d2291e4d37",
+    "run.py": "a52165f2cc1ac7c4ee09d83def8015abad834c7d69c92b7cf7d339c99a32530b"
+  },
+  "evidence_sha256": "817845e303183020ddd02e81bced8925f665bf49699452e110960395440694d7"
+}

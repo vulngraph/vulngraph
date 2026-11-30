@@ -1,0 +1,57 @@
+-- name: LockEnrichmentShard :one
+SELECT rows_pending, bytes_pending FROM enrichment_pending_shards WHERE shard = @shard FOR UPDATE;
+
+-- name: GetPendingEnrichmentInputs :many
+SELECT finding_id, source FROM enrichment_pending WHERE finding_id = ANY(@ids::text[]);
+
+-- name: UpsertPendingEnrichmentBatch :exec
+INSERT INTO enrichment_pending (finding_id, source, shard, priority)
+SELECT unnest(@ids::text[]), unnest(@sources::text[]), unnest(@shards::smallint[]), @priority
+ON CONFLICT (finding_id) DO UPDATE SET
+    source = CASE WHEN EXCLUDED.source <> '' THEN EXCLUDED.source ELSE enrichment_pending.source END,
+    priority = least(enrichment_pending.priority, EXCLUDED.priority),
+    revision = nextval('enrichment_pending_revision');
+
+-- name: AdjustEnrichmentShard :exec
+UPDATE enrichment_pending_shards
+SET rows_pending = rows_pending + @rows_delta, bytes_pending = bytes_pending + @bytes_delta
+WHERE shard = @shard;
+
+-- name: PendingEnrichmentPage :many
+SELECT finding_id, source, revision FROM enrichment_pending
+WHERE shard = @shard ORDER BY priority, revision LIMIT @page_limit;
+
+-- name: AckPendingEnrichment :many
+DELETE FROM enrichment_pending AS p
+USING (SELECT unnest(@ids::text[]) AS id, unnest(@revisions::bigint[]) AS revision) AS done
+WHERE p.shard = @shard AND p.finding_id = done.id AND p.revision = done.revision
+RETURNING p.finding_id, p.source;
+
+-- name: PendingEnrichmentShards :many
+SELECT shard FROM enrichment_pending_shards WHERE rows_pending > 0 ORDER BY shard;
+
+-- name: GetEnrichmentScan :one
+SELECT cursor_value, revision FROM enrichment_scan_progress WHERE mode = @mode;
+
+-- name: LockEnrichmentScan :one
+SELECT revision FROM enrichment_scan_progress WHERE mode = @mode FOR UPDATE;
+
+-- name: SaveEnrichmentScan :exec
+UPDATE enrichment_scan_progress SET cursor_value = @cursor_value, revision = revision + 1
+WHERE mode = @mode;
+
+-- name: PendingEnrichmentPriority :one
+SELECT min(priority)::smallint FROM enrichment_pending WHERE shard = sqlc.arg(shard)::smallint;
+
+-- name: LockEnrichmentShards :many
+SELECT shard, rows_pending, bytes_pending FROM enrichment_pending_shards
+WHERE shard = ANY(@shards::smallint[]) ORDER BY shard FOR UPDATE;
+
+-- name: AdjustEnrichmentShards :exec
+UPDATE enrichment_pending_shards AS s
+SET rows_pending = s.rows_pending + delta.rows_delta,
+    bytes_pending = s.bytes_pending + delta.bytes_delta
+FROM (SELECT unnest(@shards::smallint[]) AS shard,
+             unnest(@rows_deltas::integer[]) AS rows_delta,
+             unnest(@bytes_deltas::integer[]) AS bytes_delta) AS delta
+WHERE s.shard = delta.shard;

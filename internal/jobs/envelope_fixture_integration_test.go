@@ -25,6 +25,7 @@ type envelopeCollector struct {
 	trace    *envelopeTrace
 	hold     time.Duration // modeled wait while a whole Result remains allocated
 	scopes   []envelopeScope
+	dense    *envelopeDensePlan
 }
 
 func envelopeSizes(connectors, resources int) []int {
@@ -102,7 +103,9 @@ func (c *envelopeCollector) Collect(ctx context.Context, cfg map[string]string) 
 			out.Edges = append(out.Edges, asset.Edge{SrcID: a.ID, DstID: target, SrcType: a.Type,
 				DstType: targetType, EdgeType: edgeType})
 		}
-		if i%100 == 1 {
+		if c.dense != nil {
+			out.Findings = c.dense.findings(a, index, i, revision, now, out.Findings)
+		} else if i%100 == 1 {
 			severity := finding.SeverityHigh
 			if revision > 0 {
 				severity = finding.SeverityCritical

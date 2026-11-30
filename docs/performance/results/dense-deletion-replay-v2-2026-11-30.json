@@ -1,0 +1,131 @@
+{
+  "status": "failed/incomplete",
+  "scope": "Targeted deletion/reappearance on retained synthetic1m-assets/20m-findings state; not cold or full lifecycle.",
+  "overall_limit_seconds": 1800,
+  "all_sync_jobs_completed": true,
+  "unfinished_jobs": [
+    {
+      "kind": "enrich_sweep",
+      "state": "available"
+    }
+  ],
+  "raw_report_present": false,
+  "final_all_ID_audit_completed": false,
+  "recorded_trace_reads": {
+    "graph": {
+      "count": 1774,
+      "errors": 0
+    },
+    "/api/assets?limit=25": {
+      "count": 1773,
+      "errors": 0
+    },
+    "/api/findings?limit=25": {
+      "count": 841,
+      "errors": 0
+    },
+    "/api/findings/summary": {
+      "count": 609,
+      "errors": 0
+    }
+  },
+  "recorded_SQL_terminals": {
+    "QueryFinish": 71846,
+    "ExceptionWhileProcessing": 4,
+    "ExceptionBeforeStart": 1
+  },
+  "recorded_SQL_exception_codes": [
+    210,
+    210,
+    735,
+    210,
+    735
+  ],
+  "exception_qualification": "Two native finding-history broken pipes before deadline; three query cancellations at deadline. One new sweep cancellation retained. No60s sync attempt failure, but not a zero-error run.",
+  "resources": {
+    "worker": "4CPU/16GiB",
+    "clickhouse": "10CPU/8GiB container/6GiB server/4 query threads",
+    "postgres": "2CPU/2GiB",
+    "swap": "disabled all3"
+  },
+  "resource_peaks": {
+    "worker": {
+      "sample_peak_bytes": 15555330048,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 2401.550624
+    },
+    "clickhouse": {
+      "sample_peak_bytes": 6228312064,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 12175.939553
+    },
+    "postgres": {
+      "sample_peak_bytes": 2147483648,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 29216,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 692.287501
+    }
+  },
+  "aligned_peak": {
+    "at": "2026-11-30T12:13:24.767757886Z",
+    "span_ms": 46.23889923095703,
+    "bytes": 20960288768,
+    "active": {
+      "collect": 0,
+      "correlation_full": 0,
+      "enrich": 0,
+      "graph": 0,
+      "oracle": 0,
+      "retained_result": 0,
+      "sync": 1
+    }
+  },
+  "qualifications": [
+    "Deletion drain finished; missing final envelope report prevents reconstructing full phase/factor acceptance.",
+    "Reappearance first drain exceeded overall ceiling; background sweep unfinished.",
+    "Early monitor interrupted already-started diagnostic cleanup after observing the cancellation. This is a report completeness failure.",
+    "No accepted full estate or minimum sizing inference."
+  ],
+  "raw_hashes": {
+    "contract.json": "ac5ee0c03bd147b9db129ddeb4676791fb805c400bcad8be2e05a13d84caa673",
+    "completion.json": "44d4e23a86884d610cdcef38dd220e0e3d73f7cff728ba063ff1115d51eb93c8",
+    "state.json": "4b68112a5dd67a7f7f4bda8f8579c56995688355959716104fb89f9186ceb1a5",
+    "inherited-state-proof.json": "636d2a431fa82e45c1125bdd9053b20ad34c93b552934ab8b8890c22f55e28f2",
+    "worker-timeline.jsonl": "d4d491ebfdb91aae56d46370fe11914d8864239b01bc7360fe11283efe591b21",
+    "initial-all-job-timings.csv": "e6a98f5cef26b0af7e70aedd47b13bf8df022e276b74637ae32562cfdab9d450",
+    "initial-jobs-with-errors-or-pending.csv": "7413c3d0f8daec2bba0c19fa1f71f71cb30c0b419f78c929ed74037bb2f9c3e0",
+    "all-job-timings.csv": "42e427e7d9d8c20e37ec5311ade001021682454799e0cd9cb0ebde8030130ffa",
+    "jobs-with-errors-or-pending.csv": "addab84d34e237c0422bbc2b396ea9ad661bdf4184542c74ce3c860cea96e3e7",
+    "application-query-costs.jsonl": "6494c119818853bba7b858b2efd5b12a9a8acc32668bb6989ddb385ecbddce42",
+    "worker-exit.json": "3248105ab615b470bb99f5ba5ffddb63a468befa82b21434de49b63fac1de0c9",
+    "clickhouse-resources.jsonl": "7e3e2940a5039ea2be9489ba7a05c2d68ab5e64db5d5523dbb3681f9964ed0e5",
+    "postgres-resources.jsonl": "52016d06566a69ee1a8aa1cad1a0e5f5648baad1c0ba5fd164f564a2e05bca68",
+    "runtime-bootstrap.json": "18f36f90a93adf9d6f0a5cf99c139db0b9292b5e6ecaa13d1e45626ed0fdfb0c",
+    "run.log": "5d4e5145051187395e2c40ad4f9fd1a934c654d29bed4354e92018f1a9149943",
+    "early-error-stop.json": "3f0ecf267c620e2922872a12e7e3acc7ad095026292f647ae2dba14dea0ffcd5",
+    "early-error-checks.jsonl": "132c4b4a4b3d9614c65cb48751bcdb626721882c86c8706a58e07c7f7dafd4de"
+  }
+}

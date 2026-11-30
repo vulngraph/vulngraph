@@ -4090,6 +4090,7 @@
         "module:internal/app/graphstore/schema.go",
         "module:internal/app/graphstore/score_refresh.go",
         "module:internal/app/graphstore/service.go",
+        "module:internal/app/graphstore/service_capacity.go",
         "module:internal/app/graphstore/service_package_queries.go",
         "module:internal/app/graphstore/service_query.go",
         "module:internal/app/graphstore/service_signal_delta.go",
@@ -4100,8 +4101,7 @@
         "module:internal/app/graphstore/snapshot.go",
         "module:internal/app/graphstore/sync_phases.go",
         "module:internal/app/graphstore/traversal_liveness.go",
-        "module:internal/jobs/ladybug_rebuild.go",
-        "module:internal/app/graphstore/service_capacity.go"
+        "module:internal/jobs/ladybug_rebuild.go"
       ],
       "next_action": "Native build and score-refresh component costs are recorded in native-risk-loading.md; measure current-source SQL plus concurrent ingestion/readers, freshness and recovery on the declared profiles and native architectures before full-profile acceptance."
     },
@@ -4748,6 +4748,7 @@
       "status": "unmeasured",
       "entries": [
         "job:enrich",
+        "job:enrich_batch",
         "job:enrich_sweep",
         "job:reenrich_all",
         "module:internal/app/enrich/agent_guard.go",
@@ -4757,11 +4758,13 @@
         "module:internal/app/enrich/mustfix.go",
         "module:internal/app/enrich/mustfix_k8s_rbac.go",
         "module:internal/app/enrich/repo.go",
+        "module:internal/app/enrich/repo_batch.go",
         "module:internal/app/enrich/routing.go",
         "module:internal/app/enrich/routing_package.go",
         "module:internal/app/enrich/safety.go",
         "module:internal/app/enrich/score.go",
         "module:internal/app/enrich/service.go",
+        "module:internal/app/enrich/service_batch.go",
         "module:internal/app/enrich/source.go",
         "module:internal/app/enrich/sources.go",
         "module:internal/app/enrich/sources_age.go",
@@ -4782,12 +4785,27 @@
         "module:internal/app/enrich/sources_takeover_probe.go",
         "module:internal/app/enrich/sources_threat_floor.go",
         "module:internal/jobs/enrich.go",
+        "module:internal/jobs/enrich_admit.go",
         "module:internal/jobs/enrich_alert.go",
         "module:internal/jobs/enrich_backfill.go",
+        "module:internal/jobs/enrich_batch.go",
         "module:internal/jobs/enrich_fetch.go",
         "module:internal/jobs/enrich_fingerprint.go",
+        "module:internal/jobs/enrich_registration.go",
+        "module:internal/jobs/enrich_result.go",
+        "module:internal/jobs/enrich_sweep_batch.go",
+        "module:internal/jobs/enrich_sweep_check.go",
         "module:internal/jobs/enrich_sweep_progress.go",
-        "module:internal/jobs/reenrich.go"
+        "module:internal/jobs/enrichwork/domain.go",
+        "module:internal/jobs/enrichwork/middleware.go",
+        "module:internal/jobs/enrichwork/repo.go",
+        "module:internal/jobs/enrichwork/repo_enqueue.go",
+        "module:internal/jobs/enrichwork/repo_forward.go",
+        "module:internal/jobs/enrichwork/repo_progress.go",
+        "module:internal/jobs/enrichwork/repo_wakeup.go",
+        "module:internal/jobs/enrichwork/worker.go",
+        "module:internal/jobs/reenrich.go",
+        "worker:enrichwork.NewWorker"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -4845,7 +4863,6 @@
         "worker:DriftSweepWorker",
         "worker:EPSSWorker",
         "worker:EnqueueWorker",
-        "worker:newEnrichSweepWorker",
         "worker:EnrichWorker",
         "worker:ImageVulnWorker",
         "worker:InventoryRetirementWorker",
@@ -4861,7 +4878,8 @@
         "worker:SavedQueryWorker",
         "worker:SuppressionExpiryWorker",
         "worker:SyncWorker",
-        "worker:VMVulnWorker"
+        "worker:VMVulnWorker",
+        "worker:newEnrichSweepWorker"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -4907,6 +4925,7 @@
         "module:internal/jobs/sync_provider.go",
         "module:internal/jobs/sync_recheck.go",
         "module:internal/jobs/sync_record.go",
+        "module:internal/jobs/sync_resolution_candidates.go",
         "module:internal/jobs/sync_supersede.go"
       ],
       "next_action": "Timestamp-history batching has exact100k SyncWorker component evidence in sync-history.md. Measure remaining observation/edge write amplification, provider transport, concurrent connectors and downstream freshness/resource/recovery scenarios before full-profile credit."
@@ -5288,8 +5307,10 @@
         "module:internal/app/enrichcache/domain.go",
         "module:internal/app/enrichcache/fingerprint.go",
         "module:internal/app/enrichcache/repo.go",
+        "module:internal/app/enrichcache/repo_batch.go",
         "module:internal/app/enrichcache/repo_sweep.go",
         "module:internal/app/enrichcache/service.go",
+        "module:internal/app/enrichcache/service_batch.go",
         "module:internal/app/enrichcache/service_sweep.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -5364,18 +5385,27 @@
         "module:internal/app/finding/repo_base_risk.go",
         "module:internal/app/finding/repo_compliance.go",
         "module:internal/app/finding/repo_enrichment.go",
+        "module:internal/app/finding/repo_enrichment_checks.go",
         "module:internal/app/finding/repo_enrichment_page.go",
         "module:internal/app/finding/repo_observation.go",
+        "module:internal/app/finding/repo_ranked_page.go",
         "module:internal/app/finding/repo_read.go",
+        "module:internal/app/finding/repo_read_budget.go",
+        "module:internal/app/finding/repo_resolution_candidates.go",
+        "module:internal/app/finding/repo_sweep_candidates.go",
+        "module:internal/app/finding/repo_sweep_keys.go",
         "module:internal/app/finding/repo_write_size.go",
         "module:internal/app/finding/resolution.go",
         "module:internal/app/finding/risk.go",
         "module:internal/app/finding/routing.go",
         "module:internal/app/finding/service.go",
         "module:internal/app/finding/service_base_risk.go",
+        "module:internal/app/finding/service_enrichment_checks.go",
         "module:internal/app/finding/service_enrichment_page.go",
         "module:internal/app/finding/service_observation.go",
+        "module:internal/app/finding/service_resolution_candidates.go",
         "module:internal/app/finding/service_resolve.go",
+        "module:internal/app/finding/service_sweep_keys.go",
         "module:internal/app/finding/source_activity.go",
         "module:internal/app/finding/summary.go",
         "module:internal/app/finding/summary_handler.go",
@@ -5810,6 +5840,8 @@
         "module:internal/db/sqlcgen/disk_scan_packages.sql.go",
         "module:internal/db/sqlcgen/drift_batches.sql.go",
         "module:internal/db/sqlcgen/enrichcache.sql.go",
+        "module:internal/db/sqlcgen/enrichcache_batch.sql.go",
+        "module:internal/db/sqlcgen/enrichment_pending.sql.go",
         "module:internal/db/sqlcgen/enrichment_sweep.sql.go",
         "module:internal/db/sqlcgen/executor_grant.sql.go",
         "module:internal/db/sqlcgen/kev.sql.go",
@@ -5853,6 +5885,7 @@
         "migration:migrations/postgres/00009_inventory_retirement.sql",
         "migration:migrations/postgres/00010_deletion_confirmation.sql",
         "migration:migrations/postgres/00011_enrichment_sweep_progress.sql",
+        "migration:migrations/postgres/00012_enrichment_pending.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"
@@ -5919,9 +5952,9 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/jobs/capacity.go",
         "module:internal/jobs/client.go",
-        "module:internal/jobs/rescue.go",
-        "module:internal/jobs/capacity.go"
+        "module:internal/jobs/rescue.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

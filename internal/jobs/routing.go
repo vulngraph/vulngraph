@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 )
 
 // allJobArgs is every JobArgs type this package defines, and the single source
@@ -30,6 +31,7 @@ func allJobArgs() []river.JobArgs {
 		DriftSweepArgs{},
 		EnqueueSyncsArgs{},
 		EnrichArgs{},
+		enrichwork.EnrichBatchArgs{},
 		EnrichSweepArgs{},
 		OptimizeAssetsArgs{},
 		ReenrichAllArgs{},

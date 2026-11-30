@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "cohort": "retained restart lifecycleV9",
+  "accepted": false,
+  "assets": 1000000,
+  "active_findings": 20000000,
+  "verified_phases": [
+    "retained_restart",
+    "unchanged",
+    "changed_one_percent",
+    "partial_omission"
+  ],
+  "failure": "Findings List exceeded10s HTTP deadline during confirmed deletion; reappearance and post-final-drain audit not reached.",
+  "resources": {
+    "worker_cpu": 4,
+    "worker_memory_gib": 16,
+    "clickhouse_cpu": 10,
+    "clickhouse_memory_gib": 8,
+    "server_memory_gib": 6,
+    "query_memory_gib": 2,
+    "query_threads": 4,
+    "postgres_cpu": 2,
+    "postgres_memory_gib": 2,
+    "swap": "disabled"
+  },
+  "checks": {
+    "raw_test_passed": false,
+    "exact_declared_wave_names": false,
+    "timely_complete_changed_factors": true,
+    "final_complete_current_factors": false,
+    "final_audit_within_overall_limit": false,
+    "all_four_reader_lanes_successful": false,
+    "exact_inherited_error_case": true,
+    "inherited_error_history_preserved_and_recovered": true,
+    "zero_new_or_rewritten_error_attempts": true,
+    "no_unexplained_terminal_or_pending_jobs": false,
+    "complete_error_free_sql_export": false,
+    "no_swap_or_oom": true,
+    "worker_exit_clean": false,
+    "controller_completed_successfully": false,
+    "frozen_source_unchanged": true,
+    "aligned_resource_telemetry_present": true
+  },
+  "timely_static_factor_witnesses": [
+    {
+      "audit": {
+        "phase": "changed_one_percent",
+        "wave": 2,
+        "at": "2026-11-30T10:27:30.350510102Z",
+        "expected_active_findings": 20000000,
+        "matching_static_factors": 20000000,
+        "missing_signals": 0,
+        "stale_or_invalid_factors": 0,
+        "missing_or_stale_sample": null,
+        "source_queries": 1383,
+        "audit_complete": true
+      },
+      "completed_at": "2026-11-30T10:28:34.964210+00:00",
+      "seconds_after_changed_start": 1606.822917
+    }
+  ],
+  "reads": {
+    "/api/assets?limit=25": {
+      "count": 3880,
+      "errors": 0,
+      "p50_seconds": 0.26669259,
+      "p95_seconds": 0.621965356,
+      "p99_seconds": 0.951744314,
+      "max_seconds": 2.174533666
+    },
+    "/api/findings/summary": {
+      "count": 1230,
+      "errors": 0,
+      "p50_seconds": 3.066571811,
+      "p95_seconds": 4.523555892,
+      "p99_seconds": 5.785066145,
+      "max_seconds": 7.407593721
+    },
+    "/api/findings?limit=25": {
+      "count": 865,
+      "errors": 1,
+      "p50_seconds": 4.10071351,
+      "p95_seconds": 7.397922969,
+      "p99_seconds": 9.082315618,
+      "max_seconds": 10.00145094
+    },
+    "graph": {
+      "count": 3882,
+      "errors": 0,
+      "p50_seconds": 0.001408551,
+      "p95_seconds": 0.009225,
+      "p99_seconds": 0.029262357,
+      "max_seconds": 0.478852333
+    }
+  },
+  "successful_reads": 9856,
+  "read_errors": 1,
+  "new_error_histories": 0,
+  "unfinished_jobs": 141,
+  "sql_terminal_types": {
+    "QueryFinish": 334277,
+    "ExceptionWhileProcessing": 1
+  },
+  "resource_peaks": {
+    "worker": {
+      "sample_peak_bytes": 15485394944,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 4714.633834
+    },
+    "clickhouse": {
+      "sample_peak_bytes": 7545237504,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 27556.926578
+    },
+    "postgres": {
+      "sample_peak_bytes": 2147483648,
+      "swap_sample_peak_bytes": 0,
+      "swap_limit_values": [
+        0
+      ],
+      "memory_events_max": {
+        "max": 59027,
+        "oom": 0,
+        "oom_kill": 0
+      },
+      "cpu_usage_seconds": 1723.109938
+    }
+  },
+  "aligned_peak": {
+    "at": "2026-11-30T10:02:17.013726197Z",
+    "span_ms": 127.66003608703613,
+    "bytes": 22383493120,
+    "active": {
+      "collect": 0,
+      "correlation_full": 0,
+      "enrich": 0,
+      "graph": 0,
+      "oracle": 0,
+      "retained_result": 0,
+      "sync": 11
+    }
+  },
+  "failure_query_timing": {
+    "selection_seconds": 9.869,
+    "hydration_seconds": 0.097,
+    "qualification": "Adjacent terminal timing and one serial List lane associate the queries; no request traceID. Hydration broken pipe follows HTTP deadline but precedes global shutdown and remains a workload error."
+  },
+  "qualifications": [
+    "Restart/lifecycle on retained cloned state; original V4 remains failed with zero accepted waves.",
+    "All query terminals include graph-user bootstrap/settings and independent oracle work.",
+    "Static severity-factor freshness only; not every graph-dependent score input.",
+    "Memory includes file cache; samples cannot exclude unsampled peaks; max events are retained.",
+    "No cold-start/uninterrupted-six-wave, minimum hardware, all-family or full-profile acceptance.",
+    "Four phases and a timely20m static-factor witness cannot accept the failed complete run. No new PGerror history does not imply all work drained.",
+    "The graph read lane repeatedly looks up one stable sentinel; it is not general traversal throughput.",
+    "The later two-line CTE materialization is a different candidate. Its isolated gain does not retroactively accept this run."
+  ],
+  "raw_artifacts_sha256": {
+    "contract.json": "57d0faff57e2f4dba7f7e315fb0f781b81796ce29222109fdfd823c9599b298a",
+    "completion.json": "b892789d7712d5a4ef8c6170253d07b3b503d708b3be54cc8d939fe94c346b78",
+    "state.json": "e91436e9b97d6f752ffc919c950152e60abe9104d3d78cd7572a0b3fe12a2c84",
+    "envelope.json": "6871c9c7f45517eacf578ae77e33e0b626e9caeac80c7c806d9405aee9744dd4",
+    "worker-timeline.jsonl": "7bfba64b6c6712d6be61fcc70fb1130ed63530fff045101624eb01632c4ede6b",
+    "initial-all-job-timings.csv": "c3918374aca3599c22fb47d11b5854ba5949a6ca32a2bfffc234dd340f6535c4",
+    "initial-jobs-with-errors-or-pending.csv": "919dabbb36420ac0a828fada345c6b224e95f78cd55f943e2dab0541b55cef16",
+    "all-job-timings.csv": "e6a98f5cef26b0af7e70aedd47b13bf8df022e276b74637ae32562cfdab9d450",
+    "jobs-with-errors-or-pending.csv": "7413c3d0f8daec2bba0c19fa1f71f71cb30c0b419f78c929ed74037bb2f9c3e0",
+    "application-query-costs.jsonl": "d57e0059923673fe983bfeed22da40e6ad90507dd09a038677bda0391b636bd3",
+    "worker-exit.json": "e6111fc26876027e631af6493964dba0754d2070abf31025183336f3756519e1",
+    "clickhouse-resources.jsonl": "cb8178a1fafcd795c2a2b3437c242262abddfa031a635c26fa265dcf10326eb3",
+    "postgres-resources.jsonl": "eed38a6da58d00128d01094cfbe6ea33aa15ef6e4f81d2a4c578e7d04e36c7c1",
+    "runtime-bootstrap.json": "18f36f90a93adf9d6f0a5cf99c139db0b9292b5e6ecaa13d1e45626ed0fdfb0c",
+    "run.log": "00dbc8cc6f694de1a1f9e5f00be67d3d69e6ae1294e7e8bcd76c17f802199e32"
+  }
+}

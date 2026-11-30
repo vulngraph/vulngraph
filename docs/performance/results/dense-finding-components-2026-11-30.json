@@ -1,0 +1,234 @@
+{
+  "measurement_date": "2026-11-30",
+  "scope": "Selected component comparisons on synthetic retained fixtures; no combined estate or original-main speedup inference.",
+  "ranked_list": {
+    "corpus_findings": 20000000,
+    "control": "intermediate bounded full List selection, before ranked-prefix fast path",
+    "operations_per_variant": 6,
+    "results": {
+      "full": {
+        "median_seconds": 4.024434847,
+        "cpu_seconds": 93.711865,
+        "peak_bytes": 1027515225,
+        "logical_read_bytes": 11185944276
+      },
+      "ranked": {
+        "median_seconds": 2.1791011875,
+        "cpu_seconds": 29.149852,
+        "peak_bytes": 45761247,
+        "logical_read_bytes": 8411667288
+      }
+    },
+    "summary_sha256": "cb007dcbe6f9b1687c7fe11f140bcc25ec7ef96c39fce2ca2afc242c34f3f164",
+    "qualifications": [
+      "Two score pages, three repetitions; output hashes match.",
+      "Hydration and caller deadlines retained.",
+      "Conditional prefix proof only; fallback is measured separately."
+    ]
+  },
+  "ranked_fallback": {
+    "corpus_findings": 20000000,
+    "operations_per_variant": 3,
+    "results": {
+      "full": {
+        "median_seconds": 4.009459791,
+        "cpu_seconds": 46.534184,
+        "peak_bytes": 1029816067,
+        "logical_read_bytes": 5587900404,
+        "terminals": 3
+      },
+      "ranked": {
+        "median_seconds": 5.114214952,
+        "cpu_seconds": 53.489484,
+        "peak_bytes": 1014822037,
+        "logical_read_bytes": 7687898349,
+        "terminals": 6
+      }
+    },
+    "summary_sha256": "326bd17ddb55b3d3ca1f3d1b37f7b2b610259c66b8eef5d452f02712cb449127",
+    "qualification": "Insufficient valid positive candidates triggers full selection after the probe; the extra query and slower result are part of the cost."
+  },
+  "resolution_candidates": {
+    "empty-relevant-20m": {
+      "samples": 18,
+      "terminals": 24,
+      "groups": {
+        "1": {
+          "full": {
+            "median_ms": 15.296682,
+            "rows": [
+              0,
+              0,
+              0
+            ],
+            "cpu_seconds_sum": 0.081598,
+            "peak_bytes": 14358645,
+            "read_bytes_sum": 77411732,
+            "query_count": 3,
+            "errors": 0
+          },
+          "candidates": {
+            "median_ms": 3.602254,
+            "rows": [
+              0,
+              0,
+              0
+            ],
+            "cpu_seconds_sum": 0.012996,
+            "peak_bytes": 1319130,
+            "read_bytes_sum": 0,
+            "query_count": 3,
+            "errors": 0
+          }
+        },
+        "100": {
+          "full": {
+            "median_ms": 97.647804,
+            "rows": [
+              0,
+              0,
+              0
+            ],
+            "cpu_seconds_sum": 0.84035,
+            "peak_bytes": 39289186,
+            "read_bytes_sum": 2914922362,
+            "query_count": 3,
+            "errors": 0
+          },
+          "candidates": {
+            "median_ms": 2.955919,
+            "rows": [
+              0,
+              0,
+              0
+            ],
+            "cpu_seconds_sum": 0.007289,
+            "peak_bytes": 1593847,
+            "read_bytes_sum": 0,
+            "query_count": 3,
+            "errors": 0
+          }
+        },
+        "1000": {
+          "full": {
+            "median_ms": 330.649152,
+            "rows": [
+              0,
+              0,
+              0
+            ],
+            "cpu_seconds_sum": 2.302825,
+            "peak_bytes": 96002862,
+            "read_bytes_sum": 6422091663,
+            "query_count": 6,
+            "errors": 0
+          },
+          "candidates": {
+            "median_ms": 7.72767,
+            "rows": [
+              0,
+              0,
+              0
+            ],
+            "cpu_seconds_sum": 0.018945,
+            "peak_bytes": 6160943,
+            "read_bytes_sum": 0,
+            "query_count": 6,
+            "errors": 0
+          }
+        }
+      }
+    },
+    "populated-2m": {
+      "samples": 18,
+      "terminals": 24,
+      "groups": {
+        "1": {
+          "full": {
+            "median_ms": 23.760265,
+            "rows": [
+              14,
+              14,
+              14
+            ],
+            "cpu_seconds_sum": 0.075819,
+            "peak_bytes": 15592080,
+            "read_bytes_sum": 164938020,
+            "query_count": 3,
+            "errors": 0
+          },
+          "candidates": {
+            "median_ms": 7.893755,
+            "rows": [
+              14,
+              14,
+              14
+            ],
+            "cpu_seconds_sum": 0.027009,
+            "peak_bytes": 2044429,
+            "read_bytes_sum": 29807946,
+            "query_count": 3,
+            "errors": 0
+          }
+        },
+        "100": {
+          "full": {
+            "median_ms": 76.485491,
+            "rows": [
+              1334,
+              1334,
+              1334
+            ],
+            "cpu_seconds_sum": 0.424728,
+            "peak_bytes": 39208384,
+            "read_bytes_sum": 1146856407,
+            "query_count": 3,
+            "errors": 0
+          },
+          "candidates": {
+            "median_ms": 29.165047,
+            "rows": [
+              1334,
+              1334,
+              1334
+            ],
+            "cpu_seconds_sum": 0.176474,
+            "peak_bytes": 6986330,
+            "read_bytes_sum": 278928423,
+            "query_count": 3,
+            "errors": 0
+          }
+        },
+        "1000": {
+          "full": {
+            "median_ms": 197.600995,
+            "rows": [
+              13334,
+              13334,
+              13334
+            ],
+            "cpu_seconds_sum": 1.037209,
+            "peak_bytes": 65717545,
+            "read_bytes_sum": 2315570204,
+            "query_count": 6,
+            "errors": 0
+          },
+          "candidates": {
+            "median_ms": 84.686289,
+            "rows": [
+              13334,
+              13334,
+              13334
+            ],
+            "cpu_seconds_sum": 0.495153,
+            "peak_bytes": 12862227,
+            "read_bytes_sum": 584406804,
+            "query_count": 6,
+            "errors": 0
+          }
+        }
+      }
+    }
+  },
+  "resolution_summary_sha256": "4ebafc4ff75d43b404ae30ac1997babe8f4fe734bea4329f4d3de7b28bab1802"
+}

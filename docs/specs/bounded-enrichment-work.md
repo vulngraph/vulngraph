@@ -1,0 +1,145 @@
+# Bounded enrichment work
+
+This change separates durable finding invalidations from the size of a hydrated
+scoring batch. River still executes and retries jobs. PostgreSQL records which
+finding revisions need work; ClickHouse remains the source of finding facts and
+scored outputs. The scoring rules and producer/enrichment write ownership in
+[ADR 075](../adr/075-enrichment-write-ownership.md) are retained.
+
+## Why the execution unit changes
+
+With millions of findings, a job and several database round trips per finding
+make queue bookkeeping and repeated reads a substantial part of scoring cost.
+Increasing the hydrated batch without a bound would trade that work for larger
+memory spikes. The new path admits compact IDs independently of the smaller
+scoring unit and retains failed or superseded revisions for replay.
+
+| Boundary | Limit | What it bounds |
+| --- | ---: | --- |
+| Pending shards | 64, selected by a stable hash of finding ID | Execution ownership and pending accounting |
+| Pending work per shard | 512 IDs and 1 MiB of ID/source payload | Retained logical pending state |
+| Admission request | 1,024 IDs and 1 MiB of ID/source payload | One compact admission transaction |
+| Scoring unit | 128 findings | Hydrated rows evaluated together |
+| Batch execution | At most 16 units; 5-minute timeout | Work before yielding to other jobs |
+| Source page | 8,192 raw keys and 1 MiB of retained ID bytes | Enumeration progress |
+| Fused drift projection | 4 MiB of modeled projected data | Retained narrow fingerprint inputs |
+| Sweep execution | Soft five seconds or 512K requested raw keys | Enumeration before continuation; time checked between pages |
+
+The sweep time limit does not interrupt an in-flight page or commit. A page can
+take longer than five seconds. Longer slices reduce rescheduling but can delay
+other jobs when all queue slots are occupied.
+
+These are row and logical-byte limits. They do not bound driver buffers, Go
+allocator overhead, native graph memory, total PostgreSQL storage or the sum of
+concurrent work. A large returned projection can fail explicitly rather than
+silently advance the checkpoint. Worker capacity admission remains a separate
+control; it is not a proof that every permitted operation fits its process cap.
+
+## Durable admission and execution
+
+A finding ID is the pending-work identity. Its source is a read-pruning hint,
+not a second ownership key. Admission locks affected shards in ascending order,
+checks every shard before writing, and commits pending revisions and River
+wakeups in one PostgreSQL transaction. Full capacity rolls the request back.
+The caller can retry a smaller raw-key prefix; it does not advance a sweep
+cursor past an uncommitted prefix.
+
+A processor reads at most 128 pending IDs, fetches current finding inputs and
+uses the same preparation, scoring and downstream policies as singleton work.
+Acknowledgement deletes only the revision it processed. A newer invalidation
+for the same ID survives. At an empty page or bounded slice boundary, current
+job completion and any required successor share the shard lock and transaction.
+A concurrent enqueue cannot disappear between an empty-page check and job exit.
+
+Urgency is preserved in both pending rows and wakeups. A queued lower-priority
+wakeup can be transactionally replaced using River's supported APIs. The old
+job records the exact successor. Running work is not canceled for promotion;
+it reads urgent pending rows and yields to a successor at the current required
+priority. Canceled promotion jobs are not automatically ignored in failure
+accounting: their successor, shard, queue, priority and error history must agree.
+
+A repeatedly failing finding can still block its bounded page or shard. The
+change preserves retry visibility; it does not introduce poison-row isolation
+or claim that a discarded job is completed work.
+
+## Cache completion and publication
+
+Before scoring, the worker conditionally installs an unfinished cache token
+against the cache entry it actually read. Concurrent invalidation or creation
+prevents that installation from silently overwriting the new state. The marker
+retains prior timing and context history but cannot satisfy normal freshness or
+version-only shortcuts.
+
+The worker checks cancellation between scoring and downstream work, and before
+final cache completion. Completion replaces only its own token, preserving an
+explicit invalidation or failed-alert clearing that happened meanwhile. Cache
+completion failures are logged; an unfinished token causes a later sweep to
+retry rather than declaring the input fresh.
+
+Finding scores, signals, downstream actions and PostgreSQL acknowledgement are
+not one cross-database transaction. A crash may leave visible outputs and repeat
+some work. The protocol prevents an untouched remainder of a batch from gaining
+a fresh cache fingerprint; it does not promise atomic output publication or
+exactly-once external delivery.
+
+## Finite source passes
+
+Backfill and drift have separate durable progress. A pass captures source/key
+ranges and a cutoff, then advances using the original raw key order. Resolution,
+missing enrichment and eligibility filters cannot remove the key needed for
+progress. Exact full pages, deleted cursor rows and byte-clipped prefixes retain
+explicit EOF semantics. Requested-key accounting bounds the number of source
+pages per execution, not physical rows read inside ClickHouse aggregation.
+
+Drift reads the raw key page and narrow fingerprint fields in one statement with
+a shared per-table storage snapshot. It checks current fields against cached
+inputs before admitting work. Fresh findings do not acquire new pending work,
+and the check never acknowledges an already pending revision. Dirty findings
+still receive a full current read in the scoring worker. Cache-read failures
+conservatively admit work; source-query failures do not advance progress.
+
+Cold backfill keeps its own eligibility reader. A successful physical-absence
+probe may skip an empty severity range. Retained old versions can cause extra
+work but cannot justify a false absence. A failed probe propagates an error;
+negative results are not remembered across passes.
+
+The ordinary scheduler repeats every 15 minutes. Its first local constructor
+invocation schedules the job eight minutes later to stagger startup; subsequent
+ticks create immediately eligible work. Existing scheduled or running singletons
+keep their scheduled time. A newly constructed registration has its own startup
+stagger; a leader change that reuses the registration does not reset its state.
+This removes a recurring eligibility delay, not the periodic interval. It can
+admit more passes and increase total database and worker work. It does not imply
+an eight-minute improvement for every arrival phase or a fixed freshness bound.
+
+Incomplete passes continue as bounded executions; they do not wait for a new
+ordinary tick. A completed pass does not start a new pass through its own
+continuation. Updates behind an already visited key or after a fresh precheck
+may require a later pass. Enumeration, durable admission, scoring and independent
+freshness verification are separate milestones.
+
+## Upgrade boundary
+
+Migration `00012_enrichment_pending.sql` adds the pending, shard-accounting and
+scan-progress tables. Apply it before starting new workers. Existing singleton
+finding jobs remain registered and hand off transactionally to pending work.
+Keep pending rows, checkpoints and error history across deployment and recovery.
+
+An older binary does not recognize the new batch job kind. Do not drop the new
+tables while compatible work remains. The single-worker Ladybug deployment
+strategy is not proof of arbitrary mixed-version consumer compatibility or a
+zero-downtime upgrade. Follow the normal migration and graceful shutdown process.
+
+## Validation scope
+
+Real-store regressions cover revision races, full-shard rollback, failed
+admission/checkpoint commits, restart and wrap, urgent queued and running
+handoffs, late cancellation, cache invalidation, latest zero-score clearing,
+source collisions, wide IDs, projection clipping and oversized-row refusal.
+Small deterministic tests establish those contracts independently of large-run
+throughput.
+
+See the associated dense-workload results for measured query costs, completed
+phases and deadlines. Component improvements and static-severity-factor audits
+do not establish every graph-dependent score input, all rule families, provider
+throughput, multiple replicas, sustained arrival capacity or a 24-hour profile.

@@ -114,10 +114,12 @@ func TestListKeysQuerySplitsFiltersAcrossWhereAndHaving(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	groupByIdx := strings.Index(q, " GROUP BY "+findingKeysGroupBy)
-	require.Greater(t, groupByIdx, -1, "GROUP BY must be the full findingKeysGroupBy suffix")
+	groupByIdx := strings.Index(q, " GROUP BY f.id")
+	require.Greater(t, groupByIdx, -1, "findings must collapse by global ID before the enrichment join")
 	where := q[:groupByIdx]
 	having := q[groupByIdx:]
+	require.Less(t, groupByIdx, strings.Index(q, "JOIN ("))
+	require.NotContains(t, q, "GROUP BY f.id, fe.", "enrichment fields must not expand per-finding aggregation keys")
 
 	for _, c := range []string{"f.source = ?", "f.resource_id = ?", "f.check_id = ?"} {
 		require.Containsf(t, where, c, "%q is baked into the deterministic id, so it must prune pre-aggregation", c)
@@ -130,12 +132,11 @@ func TestListKeysQuerySplitsFiltersAcrossWhereAndHaving(t *testing.T) {
 
 	// ResourceID and CheckID are also fe's own scope (resource_id/check_id,
 	// never source, per selectFindingKeysArgMax's
-	// comment) — fe's bare scope args bind FIRST (textually first, inside
-	// the fe subquery), then the outer f.-qualified WHERE args, then HAVING,
+	// comment) — base WHERE binds first, then fe scope and latest-state filters,
 	// then the limit.
 	require.Equal(t, []any{
+		"aws", "arn:x", "aws-1", // base WHERE: source, resource_id, check_id
 		"arn:x", "aws-1", // fe scope: resource_id, check_id
-		"aws", "arn:x", "aws-1", // outer WHERE: source, resource_id, check_id
 		string(SeverityHigh), uint8(1), // HAVING: severity, score
 		DefaultLimit,
 	}, args)
@@ -221,6 +222,33 @@ func TestListKeysQueryJoinsOnlyWhenNeeded(t *testing.T) {
 			q, _, err := listKeysQuery(f)
 			require.NoError(t, err)
 			require.Equal(t, tc.join, strings.Contains(q, "finding_enrichment"), "query: %s", q)
+		})
+	}
+}
+
+func TestListMergeJoinIsLimitedToUnfilteredScorePages(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	cases := map[string]struct {
+		value any
+		merge bool
+	}{
+		"Source": {"source", false}, "Severity": {SeverityHigh, false},
+		"ResourceID": {"resource", false}, "CheckID": {"check", false},
+		"MinScore": {uint8(1), false}, "SortByScore": {false, false},
+		"SafeOnly": {true, false}, "MustFixOnly": {true, false}, "Unenriched": {true, false},
+		"Owner": {"team", false}, "Environment": {"prod", false}, "StaleFirst": {true, false},
+		"EnrichedBefore": {now, false}, "OldestFirst": {true, false}, "IncludeResolved": {true, false},
+		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
+		"Limit": {25, true}, "Cursor": {EncodeCursor(Finding{ID: "id", Score: 40}, true), true},
+		"CVEIn": {[]string{"CVE-2024-0001"}, false},
+	}
+	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before extending the merge policy")
+	require.True(t, unfilteredScorePage(Filter{SortByScore: true}))
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := Filter{SortByScore: true}
+			reflect.ValueOf(&f).Elem().FieldByName(name).Set(reflect.ValueOf(tc.value))
+			require.Equal(t, tc.merge, unfilteredScorePage(f))
 		})
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/db"
+	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
@@ -40,6 +41,9 @@ type envelopeFreshnessAudit struct {
 }
 
 func envelopeAuditFreshness(ctx context.Context, ch *db.CH, sizes []int, scopes []envelopeScope, wave int, phase string) (audit envelopeFreshnessAudit, resultErr error) {
+	if envelopeDense(ctx) != nil {
+		return envelopeAuditDenseFreshness(ctx, ch, sizes, wave, phase)
+	}
 	audit = envelopeFreshnessAudit{Phase: phase, Wave: wave, At: time.Now().UTC()}
 	defer func() {
 		if resultErr != nil {
@@ -246,34 +250,30 @@ func TestEnvelopeFreshnessAuditFindsUnqueuedChangedAndMissingIDs(t *testing.T) {
 
 const envelopeEnrichScheduleQ = `SELECT
  count(*) FILTER (WHERE kind='enrich' AND state IN ('available','pending','running','retryable','scheduled')),
+ count(*) FILTER (WHERE kind='enrich_batch' AND state IN ('available','pending','running','retryable','scheduled')),
  count(*) FILTER (WHERE kind='enrich_sweep' AND (state='running' OR (state IN ('available','pending','retryable') AND scheduled_at<=now()))),
  min(scheduled_at) FILTER (WHERE kind='enrich_sweep' AND state IN ('available','pending','retryable','scheduled') AND coalesce(args->>'backfill_only','false')='false')
- FROM river_job WHERE kind IN ('enrich','enrich_sweep')`
+ FROM river_job WHERE kind IN ('enrich','enrich_batch','enrich_sweep')`
 
-func envelopeFreshnessFeasibility(ctx context.Context, pool *pgxpool.Pool, progress SweepProgressStore, audit envelopeFreshnessAudit, deadline time.Time) (map[string]any, error) {
-	var pending, activeSweeps int
+func envelopeFreshnessFeasibility(ctx context.Context, pool *pgxpool.Pool, audit envelopeFreshnessAudit, deadline time.Time) (map[string]any, error) {
+	var pending, batches, activeSweeps, pendingIDs int
 	var next *time.Time
-	if err := pool.QueryRow(ctx, envelopeEnrichScheduleQ).Scan(&pending, &activeSweeps, &next); err != nil {
+	if err := pool.QueryRow(ctx, envelopeEnrichScheduleQ).Scan(&pending, &batches, &activeSweeps, &next); err != nil {
 		return nil, err
 	}
-	checkpoint, err := progress.GetSweepProgress(ctx)
-	if err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM enrichment_pending`).Scan(&pendingIDs); err != nil {
 		return nil, err
 	}
-	// Counting every queued scoring job as useful is deliberately optimistic.
-	// Missing signals can use backfill; this lower bound uses stale existing ones.
-	deferred := max(0, audit.Stale-pending)
-	executions := (deferred + enrichSweepMax - 1) / enrichSweepMax
-	out := map[string]any{"observed_stale_factors": audit.Stale, "pending_scoring_jobs": pending, "active_sweeps": activeSweeps,
-		"optimistic_deferred_existing_findings": deferred, "minimum_future_executions": executions, "next_sweep_scheduled_at": next,
-		"enumeration_checkpoint": checkpoint, "diagnostic_deadline": deadline, "continuation_delay_seconds": enrichSweepContinuationDelay.Seconds(),
-		"qualification": "lower bound assumes every execution uses its full budget on these stale IDs and may continue; cache hits, backpressure, query and scoring time add delay; updates behind the cursor may need the next ordinary pass"}
-	if executions > 0 && next != nil && activeSweeps == 0 {
-		earliest := next.Add(time.Duration(executions-1) * enrichSweepContinuationDelay)
-		out["optimistic_last_admission_at"] = earliest
-		if earliest.After(deadline) {
-			return out, fmt.Errorf("enrichment schedule alone exceeds declared diagnostic freshness window: at least %d future executions, last admission no earlier than %s", executions, earliest.Format(time.RFC3339))
+	checkpoints := make(map[string]enrichwork.Progress, 2)
+	for _, mode := range []string{"backfill", "drift"} {
+		checkpoint, err := enrichwork.NewRepo(pool).Progress(ctx, mode)
+		if err != nil {
+			return nil, err
 		}
+		checkpoints[mode] = checkpoint
 	}
-	return out, nil
+	return map[string]any{"observed_stale_factors": audit.Stale, "pending_legacy_scoring_jobs": pending,
+		"pending_batch_jobs": batches, "pending_finding_ids": pendingIDs, "active_sweeps": activeSweeps,
+		"next_sweep_scheduled_at": next, "enumeration_checkpoints": checkpoints, "diagnostic_deadline": deadline,
+		"qualification": "source-key batch path; checkpoints measure enumeration, not completed scoring. Pending IDs need not match stale IDs. No completion-time estimate is inferred from job counts; updates behind a cursor may need the next ordinary pass."}, nil
 }

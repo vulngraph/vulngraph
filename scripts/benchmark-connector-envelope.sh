@@ -8,17 +8,19 @@ case "$profile" in smoke|target|million|two-million) ;; *) echo 'expected smoke,
 root="$(cd "$(dirname "$0")/.." && pwd)"
 bounded() { python3 "$root/scripts/run_bounded.py" "$@"; }
 resources="${PERF_ENVELOPE_RESOURCES:-deployed}"
+query_threads=2; pg_cpus=1; pg_memory=1g
 case "$resources" in
  deployed) ch_cpus=2; ch_memory=4g; server_memory=3221225472; query_memory=2147483648; worker_cpus=1; worker_memory=4g;;
  local16g) ch_cpus=4; ch_memory=8g; server_memory=6442450944; query_memory=2147483648; worker_cpus=4; worker_memory=16g;;
- *) echo 'expected deployed or local16g resources' >&2; exit 2;;
+ local-dense) ch_cpus=10; ch_memory=8g; server_memory=6442450944; query_memory=2147483648; worker_cpus=4; worker_memory=16g; query_threads=4; pg_cpus=2; pg_memory=2g;;
+ *) echo 'expected deployed, local16g or local-dense resources' >&2; exit 2;;
 esac
 # Declare total RAM+swap explicitly. "equal" matches the previous Docker
 # default of one RAM allowance of swap; "disabled" is a separate cohort.
 swap_mode="${PERF_ENVELOPE_SWAP:-equal}"
 case "$swap_mode" in
- equal) pg_memory_swap=2g; ch_memory_swap="$(( ${ch_memory%g} * 2 ))g"; worker_memory_swap="$(( ${worker_memory%g} * 2 ))g";;
- disabled) pg_memory_swap=1g; ch_memory_swap="$ch_memory"; worker_memory_swap="$worker_memory";;
+ equal) pg_memory_swap="$(( ${pg_memory%g} * 2 ))g"; ch_memory_swap="$(( ${ch_memory%g} * 2 ))g"; worker_memory_swap="$(( ${worker_memory%g} * 2 ))g";;
+ disabled) pg_memory_swap="$pg_memory"; ch_memory_swap="$ch_memory"; worker_memory_swap="$worker_memory";;
  *) echo 'expected equal or disabled swap' >&2; exit 2;;
 esac
 case "$profile" in
@@ -27,10 +29,14 @@ case "$profile" in
  million) connectors=500; assets=1000000;;
  two-million) connectors=500; assets=2000000;;
 esac
+assets="${PERF_ENVELOPE_ASSET_OVERRIDE:-$assets}"
+if [[ ! "$assets" =~ ^[1-9][0-9]*$ ]]; then echo 'asset override must be positive integer' >&2; exit 2; fi
 if [[ -n "${PERF_ENVELOPE_SCOPE_COUNTS:-}" ]]; then
   connectors="$(python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert set(x)<=set(("aws","gcp","kubernetes","github")); assert all(type(v) is int and 0<=v<=10000 for v in x.values()); print(sum(x.values()))' "$PERF_ENVELOPE_SCOPE_COUNTS")"
 fi
-helm_limits=(--set-string "clickhouse.tuning.maxServerMemoryBytes=$server_memory" --set-string "clickhouse.tuning.maxMemoryBytes=$query_memory")
+helm_limits=(--set-string "clickhouse.tuning.maxServerMemoryBytes=$server_memory" --set-string "clickhouse.tuning.maxMemoryBytes=$query_memory" --set "clickhouse.tuning.maxThreads=$query_threads")
+run_seconds="${PERF_ENVELOPE_TIMEOUT_SECONDS:-3300}"
+if [[ ! "$run_seconds" =~ ^[1-9][0-9]*$ ]] || (( run_seconds > 10800 )); then echo 'timeout must be 1..10800 seconds' >&2; exit 2; fi
 output="${2:?choose a fresh output directory}"
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
@@ -53,9 +59,9 @@ cleanup() {
  case "$resources_status" in 0|143) ;; *) result=1;; esac
  case "$stats_status" in 0|143) ;; *) result=1;; esac
  if [[ "$measurements_started" = 1 ]]; then
-  bounded 20 docker exec "$pg" psql -U bench -d vg_query_perf -c "COPY (SELECT id,kind,queue,state,attempt,created_at,attempted_at,finalized_at,scheduled_at,array_to_json(errors) AS errors FROM river_job WHERE cardinality(errors)>0 OR state IN ('cancelled','discarded','retryable','running','available') OR (state='scheduled' AND COALESCE((metadata->>'snoozes')::int,0)>0) ORDER BY id) TO STDOUT WITH CSV HEADER" > "$output/jobs-with-errors-or-pending.csv" 2> "$output/jobs-export-errors.log" || result=1
+  bounded 20 docker exec "$pg" psql -U bench -d vg_query_perf -c "COPY (SELECT id,kind,queue,state,attempt,priority,args,created_at,attempted_at,finalized_at,scheduled_at,array_to_json(errors) AS errors,metadata FROM river_job WHERE cardinality(errors)>0 OR state IN ('cancelled','discarded','retryable','running','available') OR (state='scheduled' AND COALESCE((metadata->>'snoozes')::int,0)>0) ORDER BY id) TO STDOUT WITH CSV HEADER" > "$output/jobs-with-errors-or-pending.csv" 2> "$output/jobs-export-errors.log" || result=1
   bounded 20 docker exec "$pg" psql -U bench -d vg_query_perf -c "COPY (SELECT kind,queue,state,count(*) AS count FROM river_job GROUP BY kind,queue,state ORDER BY kind,queue,state) TO STDOUT WITH CSV HEADER" > "$output/job-states.csv" 2> "$output/job-states-export-errors.log" || result=1
-  bounded 20 docker exec "$pg" psql -U bench -d vg_query_perf -c "COPY (SELECT id,kind,queue,state,attempt,created_at,attempted_at,finalized_at,scheduled_at,COALESCE((metadata->>'snoozes')::int,0) AS snoozes,cardinality(errors) AS error_count FROM river_job ORDER BY id) TO STDOUT WITH CSV HEADER" > "$output/all-job-timings.csv" 2> "$output/all-job-timings-export-errors.log" || result=1
+  bounded 20 docker exec "$pg" psql -U bench -d vg_query_perf -c "COPY (SELECT id,kind,queue,state,attempt,priority,args,metadata,created_at,attempted_at,finalized_at,scheduled_at,COALESCE((metadata->>'snoozes')::int,0) AS snoozes,cardinality(errors) AS error_count FROM river_job ORDER BY id) TO STDOUT WITH CSV HEADER" > "$output/all-job-timings.csv" 2> "$output/all-job-timings-export-errors.log" || result=1
   bounded 20 docker exec "$ch" clickhouse-client --user bench --password "$password" --query 'SYSTEM FLUSH LOGS' > "$output/query-log-flush.log" 2>&1 || result=1
   bounded 60 docker exec "$ch" clickhouse-client --user bench --password "$password" --query "SELECT event_time_microseconds, query_id, type, log_comment, normalizeQuery(query) AS normalized_query, query_duration_ms, read_rows, read_bytes, written_rows, written_bytes, memory_usage, ProfileEvents, exception_code FROM system.query_log WHERE initial_user='graph' AND type!='QueryStart' SETTINGS max_threads=1,max_block_size=256,max_memory_usage=536870912,max_execution_time=50 FORMAT JSONEachRow" > "$output/application-query-costs.jsonl" 2> "$output/query-cost-errors.log" || result=1
  fi
@@ -81,14 +87,15 @@ cd "$root"
 helm template graph deploy/helm-chart/graph --set secret.create=false --show-only templates/clickhouse-config.yaml > "$output/deployed-config.yaml"
 helm template graph deploy/helm-chart/graph --set secret.create=false "${helm_limits[@]}" --show-only templates/clickhouse-config.yaml > "$output/effective-config.yaml"
 cp deploy/helm-chart/graph/values.yaml "$output/deployed-values.yaml"
-python3 - "$output" "$resources" "$ch_cpus" "$server_memory" "$query_memory" "$swap_mode" <<'PY'
+python3 - "$output" "$resources" "$ch_cpus" "$server_memory" "$query_memory" "$swap_mode" "$query_threads" "$pg_cpus" "$pg_memory" <<'PY'
 import json,pathlib,re,shutil,subprocess,sys
 root=pathlib.Path(sys.argv[1]);src=(root/'effective-config.yaml').read_text()
 host=json.loads(subprocess.check_output(['docker','info','--format','{"cpus":{{.NCPU}},"memory_bytes":{{.MemTotal}}}']))
 free=shutil.disk_usage(root).free
 if free<40*1024**3:raise SystemExit('less than 40 GiB free workspace disk')
-if sys.argv[2]=='local16g' and (host['memory_bytes']<32*1024**3 or host['cpus']<8):raise SystemExit('local16g requires at least 24 GiB Docker memory and 8 CPUs')
-(root/'resource-profile.json').write_text(json.dumps({'cohort':sys.argv[2],'swap_policy':sys.argv[6],'clickhouse_cpus':int(sys.argv[3]),'server_memory_bytes':int(sys.argv[4]),'query_memory_bytes':int(sys.argv[5]),'per_query_threads':2,'fixed_comparison_query_budget_bytes':512*1024**2,'docker':host,'workspace_free_bytes':free,'limitation':'local synthetic one-worker envelope, not SDK or fleet capacity evidence'},indent=2)+'\n')
+if sys.argv[2]=='local16g' and (host['memory_bytes']<32*1024**3 or host['cpus']<8):raise SystemExit('local16g requires at least 32 GiB Docker memory and 8 CPUs')
+if sys.argv[2]=='local-dense' and (host['memory_bytes']<32*1024**3 or host['cpus']<16):raise SystemExit('local-dense requires at least 32 GiB Docker memory and 16 CPUs')
+(root/'resource-profile.json').write_text(json.dumps({'cohort':sys.argv[2],'swap_policy':sys.argv[6],'clickhouse_cpus':int(sys.argv[3]),'server_memory_bytes':int(sys.argv[4]),'query_memory_bytes':int(sys.argv[5]),'per_query_threads':int(sys.argv[7]),'postgres_cpus':int(sys.argv[8]),'postgres_memory':sys.argv[9],'fixed_comparison_query_budget_bytes':512*1024**2,'docker':host,'workspace_free_bytes':free,'limitation':'local synthetic one-worker envelope, not SDK or fleet capacity evidence'},indent=2)+'\n')
 for name in ['config.xml','users.xml','graph-users.xml']:
  m=re.search(r'^  '+re.escape(name)+r': \|\n((?:    .*\n|\n)+)',src,re.M)
  if not m: raise SystemExit('missing rendered '+name)
@@ -108,7 +115,7 @@ printf "stage=database-start time=%s\n" "$(date -u +%FT%TZ)"
 password="$(openssl rand -hex 16)"
 app_password="$(openssl rand -hex 16)"
 bounded 10 docker network create "$suffix" >/dev/null
-bounded 180 docker run -d --network "$suffix" --name "$pg" --cpus 1 --memory 1g --memory-swap "$pg_memory_swap" \
+bounded 180 docker run -d --network "$suffix" --name "$pg" --cpus "$pg_cpus" --memory "$pg_memory" --memory-swap "$pg_memory_swap" \
  -e POSTGRES_USER=bench -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=vg_query_perf \
  -p 127.0.0.1::5432 "$pg_image" > /dev/null
 bounded 180 docker run -d --network "$suffix" --name "$ch" --cpus "$ch_cpus" --memory "$ch_memory" --memory-swap "$ch_memory_swap" \
@@ -165,10 +172,13 @@ python3 scripts/sample-envelope-database.py "$ch" vg_query_perf > "$output/datab
 stats_pid=$!
 printf "stage=measurements time=%s\n" "$(date -u +%FT%TZ)"
 measurements_started=1
-bounded 3500 docker run --name "$worker" --network "$suffix" --cpus "$worker_cpus" --memory "$worker_memory" --memory-swap "$worker_memory_swap" \
+bounded "$((run_seconds + 200))" docker run --name "$worker" --network "$suffix" --cpus "$worker_cpus" --memory "$worker_memory" --memory-swap "$worker_memory_swap" \
  --user "$(id -u):$(id -g)" -v "$output:/evidence" -v "$root:/workspace:ro" -w /evidence \
  -e GOMAXPROCS="$worker_cpus" -e PERF_ENVELOPE_ISOLATED=1 -e PERF_ENVELOPE_DIR=/evidence \
  -e PERF_ENVELOPE_CONNECTORS="$connectors" -e PERF_ENVELOPE_ASSETS="$assets" -e PERF_COMMIT="$PERF_COMMIT" \
+ -e PERF_ENVELOPE_FINDINGS_PER_ASSET="${PERF_ENVELOPE_FINDINGS_PER_ASSET:-0}" \
+ -e PERF_ENVELOPE_INITIAL_ONLY="${PERF_ENVELOPE_INITIAL_ONLY:-0}" \
+ -e PERF_ENVELOPE_TIMEOUT_SECONDS="$run_seconds" \
  -e PERF_ENVELOPE_SCOPE_COUNTS="${PERF_ENVELOPE_SCOPE_COUNTS:-}" \
  -e PERF_CORRELATION_JOIN_PROBE="${PERF_CORRELATION_JOIN_PROBE:-0}" \
  -e CORRELATE_INDEX_MIB="${CORRELATE_INDEX_MIB:-}" -e CORRELATE_CONTEXT_MIB="${CORRELATE_CONTEXT_MIB:-}" \
@@ -179,7 +189,7 @@ bounded 3500 docker run --name "$worker" --network "$suffix" --cpus "$worker_cpu
  -e PERF_POSTGRES_URL="postgres://bench:$password@$pg:5432/vg_query_perf?sslmode=disable" \
  -e PERF_APP_CLICKHOUSE_URL="clickhouse://graph:$app_password@$ch:9000/vg_query_perf" \
  -e PERF_CLICKHOUSE_URL="clickhouse://bench:$password@$ch:9000/vg_query_perf" \
- golang:1.26.11-trixie /evidence/envelope.test -test.run "${PERF_ENVELOPE_TEST:-^TestConnectorMemoryEnvelope$}" -test.v -test.timeout=58m \
+ golang:1.26.11-trixie /evidence/envelope.test -test.run "${PERF_ENVELOPE_TEST:-^TestConnectorMemoryEnvelope$}" -test.v -test.timeout="$((run_seconds + 180))s" \
  > "$output/run.log" 2>&1
 completed=1
 printf "stage=complete time=%s\n" "$(date -u +%FT%TZ)"

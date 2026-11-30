@@ -84,80 +84,6 @@ const (
 	// and its point-lookup twin, both joining finding_enrichment) live in
 	// repo_read.go, alongside the ByIDs/ByResourceIDs/Get methods that use them.
 
-	// selectFindingKeysArgMax is List()'s page-selection form: the SAME
-	// argMax/GROUP BY collapse as selectFindingsArgMax, but carrying ONLY the
-	// seven columns List can filter or sort on. It exists because `LIMIT 200`
-	// bounds a result set, not an aggregation.
-	//
-	// List's filters are almost all post-aggregation HAVINGs (see List), so
-	// ClickHouse must build argMax state for EVERY id in `findings` before any
-	// of them can prune — and with the full column set that state carries every
-	// long String column (title, description, remediation, tags,
-	// must_fix_reason) for every id in the table. Narrowing to the seven
-	// columns List actually filters/sorts on is what keeps that unavoidable
-	// full-table aggregation inside ClickHouse's per-query memory limit even
-	// at the client semaphore's full concurrency.
-	//
-	// Same aliasing rule as selectFindingsArgMax: these ARE aliased because every
-	// one of them is referenced post-aggregation (HAVING/ORDER BY) and none is
-	// ever a pre-aggregation WHERE predicate — the inverse of source/resource_id/
-	// check_id, which are deliberately left unaliased there.
-	//
-	// score/safety_class/must_fix_class/enriched_at come from finding_enrichment,
-	// keeping List's filter (this query) and its hydration (ByIDs) reading the
-	// same source — otherwise a page could return a finding whose hydrated
-	// Score/MustFixClass contradicts the filter that selected it.
-	//
-	// %s-templated (costAtRiskFrom's pattern): fe's own WHERE is
-	// caller-supplied. listKeysQuery scopes it by resource_id/check_id when
-	// either is set — both are near-always highly selective (a single
-	// resource or check), so scoping turns the join into a bounded lookup.
-	// source alone is deliberately NEVER used to scope fe: it has only a
-	// handful of values, each covering a large fraction of the table, so
-	// scoping by it makes fe's nested subquery build a huge id list that is
-	// SLOWER than leaving fe unscoped — a filter too coarse to prune gains
-	// nothing from scoping and pays for building the IN-list anyway. A
-	// source-only or unscoped call leaves fe unscoped when an enrichment filter
-	// or sort needs it. Otherwise page selection uses selectFindingBaseKeys
-	// and omits the join; ByIDs hydrates the selected rows' enrichment.
-	//
-	// findingKeysEnrichmentCols (not the shared 10-column
-	// findingEnrichmentJoinCols ByIDs/ByResourceIDs/Get use) carries ONLY
-	// the four columns this query filters/sorts on — the same "narrow
-	// columns, not the full set" principle as this query's own column split,
-	// applied to the enrichment side.
-	//
-	// fe.score/safety_class/must_fix_class ARE explicitly re-aliased here
-	// (unlike selectFindingsArgMax/selectFindingByID, which leave them bare)
-	// — this query's outer wrapper (listKeysQuery's "SELECT id FROM (...)
-	// ORDER BY score") references them by name through an EXTRA layer of
-	// subquery, and ClickHouse cannot project a bare qualified reference
-	// through that extra layer: `fe.score` unaliased raises "Unknown
-	// expression identifier 'score'" from the outer ORDER BY, while `fe.score
-	// AS score` resolves fine. Get/ByIDs/ByResourceIDs never hit this because
-	// Go's Scan() reads columns positionally, with no SQL layer needing to
-	// resolve them by name.
-	//
-	// Three %s, in order: the join kind, fe's WHERE scope, and fe's HAVING.
-	// The owner/environment filters live in fe's HAVING (they are enrichment
-	// columns, versioned by enriched_at like every other fe column) and flip
-	// the join to INNER, so they prune ids inside fe instead of adding columns
-	// to the outer per-id aggregation state — the same narrowing discipline,
-	// and the reason they are not in findingKeysEnrichmentCols.
-	selectFindingKeysArgMax = `SELECT f.id,
-		argMax(f.severity, f.synced_at) AS severity,
-		fe.score AS score,
-		fe.safety_class AS safety_class,
-		fe.must_fix_class AS must_fix_class,
-		fe.enr_at AS enriched_at,
-		argMax(f.detected_at, f.synced_at) AS detected_at,
-		argMax(f.resolved_at, f.synced_at) AS resolved_at
-		FROM findings f
-		%s JOIN (
-			SELECT id,` + findingKeysEnrichmentCols + `
-			FROM finding_enrichment WHERE %s
-			GROUP BY id%s
-		) fe ON fe.id = f.id`
 )
 
 // Ordinary pages filter and order only finding columns. Their enrichment is
@@ -168,7 +94,7 @@ const selectFindingBaseKeys = `SELECT f.id,
  argMax(f.resolved_at, f.synced_at) AS resolved_at
  FROM findings f`
 
-// findingKeysEnrichmentCols is selectFindingKeysArgMax's fe subquery column
+// findingKeysEnrichmentCols is selectCollapsedFindingKeys' fe subquery column
 // list — see that const's comment for why it's narrower than
 // findingEnrichmentJoinCols. enr_at, never enriched_at: the same
 // ILLEGAL_AGGREGATION aliasing hazard as every other fe subquery
@@ -180,16 +106,9 @@ const findingKeysEnrichmentCols = `
 			argMax(must_fix_class, enriched_at) AS must_fix_class,
 			max(enriched_at)                     AS enr_at`
 
-// findingKeysGroupBy is selectFindingKeysArgMax's GROUP BY suffix: f.id plus
-// every bare-selected fe.* column this query actually selects (narrower than
-// findingEnrichmentGroupBy, which covers all ten ByIDs/ByResourceIDs/Get
-// columns) — fe is already grouped 1:1 by id inside its own subquery, so
-// this is a no-op aggregation-wise, but ClickHouse's checker requires it.
-const findingKeysGroupBy = "f.id, fe.score, fe.safety_class, fe.must_fix_class, fe.enr_at"
-
 // listWideColumns are the columns List must NOT aggregate while selecting a
 // page. They are the long String columns whose argMax state dominated the old
-// single-query form's memory (see selectFindingKeysArgMax); ByIDs fetches them
+// single-query form's memory; ByIDs fetches them
 // afterwards for the ≤200 ids that survived, where the pre-aggregation
 // `id IN (...)` prunes on the primary key and the idx_id bloom index.
 var listWideColumns = []string{"title", "description", "remediation", "tags", "must_fix_reason", "resource_name"}
@@ -280,19 +199,17 @@ func (r *CHRepo) Upsert(ctx context.Context, findings []Finding) error {
 // List returns one page of findings, newest-first by default.
 //
 // It runs in two phases on purpose. Phase one selects only the page's ids using
-// selectFindingKeysArgMax — the narrow column set — because List's filters are
+// the narrow key projection, because List's filters are
 // post-aggregation HAVINGs and so cannot prune before the GROUP BY; phase two
 // hydrates those ≤200 ids through ByIDs, whose pre-aggregation `id IN (...)`
 // prunes on the primary key and the idx_id bloom index. One query carrying all
 // 27 columns through the unprunable aggregation is what blew the ClickHouse
-// server memory limit (see selectFindingKeysArgMax).
+// server memory limit.
 //
 // The two phases are not one snapshot. A finding whose row changes between them
-// is returned with its phase-two state, and one that stops matching the filter
-// is dropped, so a page can come back shorter than the limit. Both are benign
-// here: findings are never deleted (resolved_at is stamped instead), the
-// handler treats a short page as the last one. Durable enrichment enumeration
-// uses EnrichmentCandidates instead, retaining phase one's key and row count.
+// is returned with its phase-two state. Missing hydration rows can shorten a
+// page; this is not a durable enumeration contract. Durable enrichment uses
+// EnrichmentCandidates, retaining phase one's key and row count.
 func (r *CHRepo) List(ctx context.Context, f Filter) ([]Finding, error) {
 	qCtx, cancel := context.WithTimeout(ctx, batchReadTimeout)
 	defer cancel()
@@ -302,18 +219,23 @@ func (r *CHRepo) List(ctx context.Context, f Filter) ([]Finding, error) {
 		return nil, err
 	}
 
-	var ids []string
-	if err := r.ch.Select(qCtx, func(rows driver.Rows) error {
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return fmt.Errorf("scan: %w", err)
-			}
-			ids = append(ids, id)
-		}
-		return nil
-	}, query, args...); err != nil {
+	ids, complete, err := r.rankedListKeys(qCtx, f)
+	if err != nil {
 		return nil, fmt.Errorf("List: %w", err)
+	}
+	if !complete {
+		if err := r.ch.Select(r.withListBudget(qCtx, f), func(rows driver.Rows) error {
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return fmt.Errorf("scan: %w", err)
+				}
+				ids = append(ids, id)
+			}
+			return rows.Err()
+		}, query, args...); err != nil {
+			return nil, fmt.Errorf("List: %w", err)
+		}
 	}
 	if len(ids) == 0 {
 		return nil, nil
@@ -344,6 +266,16 @@ func (r *CHRepo) List(ctx context.Context, f Filter) ([]Finding, error) {
 func listKeysQuery(f Filter) (string, []any, error) {
 	return listKeyProjectionQuery(f, false)
 }
+
+// Collapse finding versions before joining enrichment. The join is one row per
+// ID, so its strings and timestamps need not enlarge every finding aggregation
+// key. Base predicates stay inside that collapse; mutable predicates follow it.
+const selectCollapsedFindingKeys = `SELECT f.id, f.severity AS severity,
+ fe.score AS score,fe.safety_class AS safety_class,fe.must_fix_class AS must_fix_class,
+ fe.enr_at AS enriched_at,f.detected_at AS detected_at,f.resolved_at AS resolved_at
+ FROM (%s) f %s JOIN (
+ SELECT id,` + findingKeysEnrichmentCols + ` FROM finding_enrichment WHERE %s GROUP BY id%s
+ ) fe ON fe.id=f.id`
 
 func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error) {
 	// Pre-aggregation WHERE: source, resource_id and check_id are baked into a
@@ -381,8 +313,8 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		whereArgs = append(whereArgs, append(checkArgs, tagArgs...)...)
 	}
 
-	// fe's own scope (see selectFindingKeysArgMax's comment for the reasoning
-	// behind this): resource_id/check_id, never source. Built
+	// Resource/check predicates narrow enrichment; source alone can cover most
+	// IDs and would add a large IN set without useful pruning. Built
 	// separately from whereConds/whereArgs above because fe's nested
 	// subquery is bare (unaliased, matching ByResourceIDs' own nested
 	// subquery) while the outer WHERE is f.-qualified, and because source
@@ -510,21 +442,22 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		}
 	}
 
-	inner, groupBy := selectFindingBaseKeys, "f.id"
+	inner := selectFindingBaseKeys
 	args := append([]any{}, whereArgs...)
-	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly ||
-		f.Unenriched || f.StaleFirst || !f.EnrichedBefore.IsZero() || feHaving != ""
-	if needsEnrichment {
-		inner = fmt.Sprintf(selectFindingKeysArgMax, joinKind, feScope, feHaving)
-		groupBy = findingKeysGroupBy
-		args = append(append(append([]any{}, feScopeArgs...), feHavingArgs...), whereArgs...)
-	}
 	if len(whereConds) > 0 {
 		inner += " WHERE " + strings.Join(whereConds, " AND ")
 	}
-	inner += " GROUP BY " + groupBy
+	inner += " GROUP BY f.id"
+	predicate := " HAVING "
+	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly ||
+		f.Unenriched || f.StaleFirst || !f.EnrichedBefore.IsZero() || feHaving != ""
+	if needsEnrichment {
+		inner = fmt.Sprintf(selectCollapsedFindingKeys, inner, joinKind, feScope, feHaving)
+		args = append(append(args, feScopeArgs...), feHavingArgs...)
+		predicate = " WHERE "
+	}
 	if len(havingConds) > 0 {
-		inner += " HAVING " + strings.Join(havingConds, " AND ")
+		inner += predicate + strings.Join(havingConds, " AND ")
 		args = append(args, havingArgs...)
 	}
 
@@ -545,7 +478,7 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 	args = append(args, limit)
 
 	// The ORDER BY / LIMIT sit OUTSIDE the aggregation so the sort runs over the
-	// rows the HAVING kept, not over one argMax state per id in the table. List
+	// rows the latest-state filters kept. List
 	// projects IDs for ByIDs hydration; durable enrichment paging also returns
 	// the original seek key from this same selection snapshot.
 	projection := "id"

@@ -9,6 +9,7 @@ package enrichcache
 
 import (
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -87,3 +88,17 @@ type AlertState struct {
 }
 
 var ErrNotFound = errors.New("enrichcache: not found")
+
+// ExpectedEntry binds an unfinished batch marker to the cache observation used
+// for preparation. Missing rows are compared too: a concurrent insert is a change.
+type ExpectedEntry struct {
+	FindingID string
+	Entry     Entry
+	Exists    bool
+}
+
+var ErrBatchChanged = errors.New("enrichcache: cache changed before batch admission")
+
+const PendingBatchPrefix = "pending-batch:"
+
+func IsPendingBatch(fp string) bool { return strings.HasPrefix(fp, PendingBatchPrefix) }

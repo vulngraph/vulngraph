@@ -438,7 +438,7 @@ func scheduledKinds(t *testing.T, cfg PeriodicConfig) map[string]bool {
 	return out
 }
 
-func TestEnrichSweepPeriodicKeepsRecurrenceAndOffsetDistinct(t *testing.T) {
+func TestEnrichSweepPeriodicOffsetsStartupOnly(t *testing.T) {
 	for _, configured := range []time.Duration{0, 3 * time.Minute} {
 		job := newEnrichSweepPeriodic(configured)
 		every := configured
@@ -449,12 +449,17 @@ func TestEnrichSweepPeriodicKeepsRecurrenceAndOffsetDistinct(t *testing.T) {
 		schedule := *(*river.PeriodicSchedule)(unsafe.Pointer(value.FieldByName("scheduleFunc").UnsafeAddr()))
 		now := time.Now()
 		require.Equal(t, now.Add(every), schedule.Next(now))
-		for range 2 {
+		for invocation := range 3 {
 			before := time.Now()
 			args, opts, start := periodicByKind(t, []*river.PeriodicJob{job}, "enrich_sweep")
 			require.Equal(t, EnrichSweepArgs{}, args)
 			require.True(t, start)
-			require.WithinRange(t, opts.ScheduledAt, before.Add(8*time.Minute), time.Now().Add(8*time.Minute))
+			if invocation == 0 {
+				require.WithinRange(t, opts.ScheduledAt, before.Add(8*time.Minute), time.Now().Add(8*time.Minute))
+				require.Equal(t, queueEnrich, opts.Queue)
+			} else {
+				require.Nil(t, opts, "recurring ticks use the args' ordinary queue and singleton options without another boot delay")
+			}
 		}
 	}
 }

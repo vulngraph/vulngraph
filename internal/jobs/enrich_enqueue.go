@@ -3,10 +3,14 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -17,6 +21,21 @@ type enrichBatchInserter interface {
 // Preserve priority and args-level uniqueness while bounding allocation and each
 // transaction. A failed batch is retried by the periodic finding sweep.
 func insertEnrichBatches(ctx context.Context, client enrichBatchInserter, found []finding.Finding, priority int) error {
+	if pending := enrichwork.FromContext(ctx); pending != nil {
+		riverClient, ok := client.(*river.Client[pgx.Tx])
+		if !ok {
+			return fmt.Errorf("insertEnrichBatches: transactional client unavailable")
+		}
+		err := admitEnrichmentKeys(ctx, len(found), func(i int) (enrichwork.Input, bool) {
+			return enrichwork.Input{ID: found[i].ID, Source: found[i].Source}, true
+		}, func(_ int, inputs []enrichwork.Input) error {
+			return pending.Enqueue(ctx, riverClient, inputs, priority)
+		})
+		if err != nil {
+			return fmt.Errorf("insertEnrichBatches: %w", err)
+		}
+		return nil
+	}
 	const batchSize = 500
 	var batchErr error
 	opts := &river.InsertOpts{Priority: priority}

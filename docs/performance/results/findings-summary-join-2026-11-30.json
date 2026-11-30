@@ -1,0 +1,190 @@
+{
+  "version": 1,
+  "status": "component proof; no full estate acceptance",
+  "runtime": "Only unfiltered Summary join and bounded sort settings; unchanged SQL/deadline/output semantics.",
+  "concurrent_actual_reader": {
+    "scope": "Three alternating actual-reader concurrent pairs on paused-merge retained failedV8 clone, no ingestion. Caller10s Summary/List and60s Signals. Does not reproduce fullworker allocations or cloud collection.",
+    "resources": "CH10CPU/8GiBcontainer/6GiBserver/4querythreads/2GiBquery/noswap; each client2CPU/2GiB/GOGC60/GOMEMLIMIT1GiB",
+    "operations": 18,
+    "terminal_queries": 24,
+    "exceptions": 0,
+    "qualification": [
+      "Three alternating pairs on one aged clone with paused merges, no concurrent ingestion/worker/native reclamation. Both controls and candidates meet the caller deadlines here; original integrated failure is not reproduced.",
+      "Output hash parity for List/Signals; Summary additionally checks independent 20m total and 138290 critical findings.",
+      "UserTimeMicroseconds + SystemTimeMicroseconds used for query CPU. read_bytes is logical query work; external-join compressed bytes are spill accounting, not all physical device IO."
+    ],
+    "metrics": {
+      "control": {
+        "summary": {
+          "median_seconds": 5.371672102,
+          "max_seconds": 6.209775205,
+          "peak_query_bytes": 942631142,
+          "query_cpu_seconds_total": 38.050596,
+          "logical_read_rows_total": 225709032,
+          "logical_read_bytes_total": 8186121588,
+          "effective_join": [
+            "grace_hash"
+          ],
+          "join_and_sort_compressed_spill_bytes_total": 1111685999
+        },
+        "list": {
+          "median_seconds": 3.111179482,
+          "max_seconds": 3.113196922,
+          "peak_query_bytes": 51339822,
+          "query_cpu_seconds_total": 18.964484,
+          "logical_read_rows_total": 120959205,
+          "logical_read_bytes_total": 4239394809,
+          "effective_join": [
+            "",
+            "hash"
+          ],
+          "join_and_sort_compressed_spill_bytes_total": 0
+        },
+        "signals": {
+          "median_seconds": 21.224683261,
+          "max_seconds": 22.044173388,
+          "peak_query_bytes": 887129184,
+          "query_cpu_seconds_total": 167.283372,
+          "logical_read_rows_total": 225142038,
+          "logical_read_bytes_total": 12465702486,
+          "effective_join": [
+            "grace_hash"
+          ],
+          "join_and_sort_compressed_spill_bytes_total": 1695834973
+        }
+      },
+      "candidate": {
+        "summary": {
+          "median_seconds": 2.512254065,
+          "max_seconds": 2.643007553,
+          "peak_query_bytes": 483013478,
+          "query_cpu_seconds_total": 23.18951,
+          "logical_read_rows_total": 225709032,
+          "logical_read_bytes_total": 8186121588,
+          "effective_join": [
+            "full_sorting_merge"
+          ],
+          "join_and_sort_compressed_spill_bytes_total": 498100056
+        },
+        "list": {
+          "median_seconds": 3.010175858,
+          "max_seconds": 3.201360183,
+          "peak_query_bytes": 48962230,
+          "query_cpu_seconds_total": 18.77891,
+          "logical_read_rows_total": 120959205,
+          "logical_read_bytes_total": 4239394809,
+          "effective_join": [
+            "",
+            "hash"
+          ],
+          "join_and_sort_compressed_spill_bytes_total": 0
+        },
+        "signals": {
+          "median_seconds": 21.436662468,
+          "max_seconds": 21.50475735,
+          "peak_query_bytes": 862426397,
+          "query_cpu_seconds_total": 165.778028,
+          "logical_read_rows_total": 225142038,
+          "logical_read_bytes_total": 12465702486,
+          "effective_join": [
+            "grace_hash"
+          ],
+          "join_and_sort_compressed_spill_bytes_total": 1705009309
+        }
+      }
+    },
+    "physical_parts_unchanged": true
+  },
+  "small_actual_reader": {
+    "samples": 24,
+    "terminal_queries": 28,
+    "exceptions": 0,
+    "qualification": [
+      "Candidate real-store lifecycle and combined filters in NEW empty schema copies. Then three alternating actual Summary pairs per 20k/2m retained uniform fixture, unfiltered and source=cspm. No ingestion or full-estate proof.",
+      "Lifecycle tests both pass without skips. Export prefix captured four source-filtered lifecycle queries, not the two unfiltered lifecycle statements. All24 cost calls are captured and verify both effective join policies.",
+      "Audit initially expected6 lifecycle records and stopped; corrected to actual export coverage, raw artifacts unchanged."
+    ],
+    "resources": "CH4CPU/8GiB container/6GiB server/2 query threads/2GiB query; client2CPU/2GiB/GOGC60/Go1GiB; no swap.",
+    "metrics": {
+      "small": {
+        "unfiltered": {
+          "control": {
+            "median_seconds": 0.006412748,
+            "max_seconds": 0.009978313,
+            "query_peak_bytes": 7260082,
+            "query_cpu_seconds_total": 0.019565,
+            "logical_read_bytes_total": 3360132
+          },
+          "candidate": {
+            "median_seconds": 0.005155116,
+            "max_seconds": 0.005486784,
+            "query_peak_bytes": 4739339,
+            "query_cpu_seconds_total": 0.014946,
+            "logical_read_bytes_total": 5150892
+          }
+        },
+        "source_filtered": {
+          "control": {
+            "median_seconds": 0.008768597,
+            "max_seconds": 0.010115855,
+            "query_peak_bytes": 10213381,
+            "query_cpu_seconds_total": 0.02683,
+            "logical_read_bytes_total": 3900192
+          },
+          "candidate": {
+            "median_seconds": 0.009354142,
+            "max_seconds": 0.010059772,
+            "query_peak_bytes": 10210069,
+            "query_cpu_seconds_total": 0.027298,
+            "logical_read_bytes_total": 3900192
+          }
+        }
+      },
+      "medium": {
+        "unfiltered": {
+          "control": {
+            "median_seconds": 0.181853436,
+            "max_seconds": 0.216783823,
+            "query_peak_bytes": 354778984,
+            "query_cpu_seconds_total": 1.041194,
+            "logical_read_bytes_total": 387625035
+          },
+          "candidate": {
+            "median_seconds": 0.150605032,
+            "max_seconds": 0.151588288,
+            "query_peak_bytes": 163874214,
+            "query_cpu_seconds_total": 0.726975,
+            "logical_read_bytes_total": 415177803
+          }
+        },
+        "source_filtered": {
+          "control": {
+            "median_seconds": 0.41274964,
+            "max_seconds": 0.418645927,
+            "query_peak_bytes": 381298518,
+            "query_cpu_seconds_total": 2.411509,
+            "logical_read_bytes_total": 412265856
+          },
+          "candidate": {
+            "median_seconds": 0.412284512,
+            "max_seconds": 0.426470184,
+            "query_peak_bytes": 384181056,
+            "query_cpu_seconds_total": 2.421896,
+            "logical_read_bytes_total": 412265856
+          }
+        }
+      }
+    }
+  },
+  "evidence_sha256": {
+    "summary-merge-v2/summary.json": "9acec7637ce3400b5548d3d8c0890c11b2ba387bed314691663ec52fb344a06a",
+    "summary-merge-reader/concurrent-v1/reviewed-summary.json": "7defc06d146038d42dd30c62f74474fb42ca0524968869f89b22334d36571b7b",
+    "summary-merge-gates/run-v1/summary.json": "97dcb6bd1e12c1e400ce2695dc315aaa9d2c9c9ac83abc5d69d69daaade4d7c2"
+  },
+  "limitations": [
+    "All comparisons are on retained paused-merge fixtures, not live cloud providers or the uninterrupted failed worker.",
+    "Three alternating pairs per size, no sustained workload guarantee.",
+    "Smaller input logical read_bytes increased; unchanged source-filtered method has measurement variation.",
+    "CPU is query user+system time. Join+sort compressed spill does not include external aggregation or all physical IO."
+  ]
+}

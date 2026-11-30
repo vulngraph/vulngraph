@@ -4,7 +4,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
+	"io/fs"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,17 +20,19 @@ import (
 // literal returned by every `func (XxxArgs) Kind() string` method.
 func kindLiteralsInPackage(t *testing.T) map[string]bool {
 	t.Helper()
-	entries, err := os.ReadDir(".")
-	require.NoError(t, err)
-
 	fset := token.NewFileSet()
 	kinds := map[string]bool{}
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-			continue
+	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		file, err := parser.ParseFile(fset, entry.Name(), nil, 0)
-		require.NoError(t, err)
+		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Name.Name != "Kind" || fn.Recv == nil || len(fn.Body.List) != 1 {
@@ -47,7 +50,9 @@ func kindLiteralsInPackage(t *testing.T) map[string]bool {
 			require.NoError(t, err)
 			kinds[kind] = true
 		}
-	}
+		return nil
+	})
+	require.NoError(t, err)
 	require.NotEmpty(t, kinds, "no Kind() methods found — parser broken?")
 	return kinds
 }

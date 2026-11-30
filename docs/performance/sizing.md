@@ -34,6 +34,7 @@ a benchmark omitting provider families or checks is a different workload.
 | 860k assets, 1m findings, 5m enrichment IDs, 20m package memberships | ClickHouse 2 CPUs, 4-GiB container / 3-GiB server cap | Three rewrite catch-up runs return 90/90 reads and 18/18 update windows; read p95 2.540–2.745 s misses the 1.5-s reference. Use as a comparison, not a low-latency guarantee; [proof](large-join-measurements.md). |
 | 1m assets, 5m findings, 25m enrichment IDs, 100m memberships; settled parts | ClickHouse 8 CPUs, 16-GiB container / 12-GiB server cap | One diagnostic run returns 30/30 reads, p95 1.579 s. Catch-up fails under the same limits, so this is insufficient evidence for sustained ingestion; [proof](large-corpus-query-costs.md). |
 | Same huge corpus during merge catch-up, 1 dashboard read/s + 200 observations/s | ClickHouse 16 CPUs, 32-GiB container / 24-GiB server cap, no swap | **Measured starting configuration for this database workload.** Three runs: 90/90 reads, 18/18 updates, 18/18 package reads, no errors; p95 3.814–4.222 s. [Proof and limits](catchup-capacity.md), [optional Helm values](clickhouse-catchup-values.yaml). |
+| 1m assets, 20m active findings with skewed density; retained restart/lifecycle | Worker 4 CPUs / 16 GiB; ClickHouse 10 CPUs / 8-GiB container / 6-GiB server; Postgres 2 CPUs / 2 GiB; no swap | **Not an accepted size.** Dense component and lifecycle evidence is recorded [separately](dense-enrichment.md). V9 verified four phases and all20m static factors within1,606.823s, then failed a10s finding read during deletion. This does not certify deletion/reappearance, final drain or current-source cold completion. |
 | Complete estate with collection, enrichment, correlation, native graph, scans and UI together | No accepted size | Do not infer this from database-only rows. The [bounded production correlator](../specs/bounded-correlation.md) completes one million-asset mixed/native cohort with an 8.635-GB resident-plus-swap peak. Its byte limits replace the default row-count refusal; this is not a no-swap or full-estate sizing guarantee. Complete score freshness, aged recovery and 24-hour acceptance remain open. |
 
 These are workload-specific observations, not monotonically increasing product
@@ -64,6 +65,9 @@ verify it under the intended retention/maintenance schedule.
 
 1. Run the [smoke and connector fixtures](../pipeline-benchmarks.md) on the intended
    architecture. They use synthetic local responses, not live API quota evidence.
+   During development, use the [short feedback loop](feedback-loop.md) to establish
+   correctness and a matched component effect before spending on estate replays.
+   Small-fixture success is not an extrapolated capacity guarantee.
 2. Select the closest fixture of `scripts/benchmark-large-joins.sh`: `smoke`
    (1k findings), `target` (100k), `large` (1m) or `stress-cardinality` (5m). These runner names are not assurance
    profile acceptance. Run [catch-up and settled controls](catchup-capacity.md#configuration-and-replay)

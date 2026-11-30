@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 )
 
 // Slot contention can clear without another trip through the durable queue.
 // Memory/telemetry refusals always return immediately for a snooze.
 type deferral struct {
-	reason    string
-	shortWait bool
+	reason      string
+	waitForSlot bool
 }
 
 func (d *deferral) Error() string { return ErrDeferred.Error() + ": " + d.reason }
@@ -30,30 +29,20 @@ func (c *Controller) finishWait(class Class, ticket *waitTicket) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	wait, ok := c.waiting[class]
-	if !ok || wait.order != ticket.order {
+	if waitingClass, ok := c.waiting[ticket]; !ok || waitingClass != class {
 		return
 	}
-	wait.live--
-	if wait.live == 0 {
-		delete(c.waiting, class)
-		c.notifyLocked()
-	} else {
-		c.waiting[class] = wait
-	}
+	delete(c.waiting, ticket)
+	c.notifyLocked()
 }
 
 func (c *Controller) awaitAdmission(ctx context.Context, class Class) (context.Context, func(), error) {
 	ticket := &waitTicket{}
 	defer c.finishWait(class, ticket)
-	timer := time.NewTimer(c.maxWait)
-	defer timer.Stop()
-	var timeout <-chan time.Time
-	if !isHeavy(class) {
-		timeout = timer.C
-	}
-	// A heavy phase keeps a live, allocation-free place in the drain order
-	// until its caller cancels, resources refuse it, or admission succeeds.
+	// Keep each execution's place until its caller cancels, resources refuse
+	// it, or admission succeeds. Expiring a light wait during a heavy callback
+	// would repeatedly put it behind newly arriving heavy jobs. Admission is
+	// before Work, so these waiters hold no collected results or work transaction.
 	// A snoozed job never reserves an otherwise empty execution slot.
 	for {
 		// Subscribe before checking: a release between the failed check and wait
@@ -69,14 +58,12 @@ func (c *Controller) awaitAdmission(ctx context.Context, class Class) (context.C
 		if !errors.As(err, &refusal) {
 			return nil, nil, admissionError(err)
 		}
-		if !refusal.shortWait {
+		if !refusal.waitForSlot {
 			return nil, nil, err
 		}
 		select {
 		case <-ctx.Done():
 			return nil, nil, admissionError(ctx.Err())
-		case <-timeout:
-			return nil, nil, err
 		case <-changed:
 		}
 	}

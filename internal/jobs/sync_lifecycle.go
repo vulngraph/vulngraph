@@ -30,15 +30,12 @@ type findingLifecycler interface {
 	Resolve(ctx context.Context, findings []finding.Finding, reason finding.ResolutionReason) error
 }
 
-// reconcileBatch is how many resource IDs are diffed per ByResourceIDs call.
+// reconcileBatch is how many resource IDs are diffed per candidate read.
 //
-// Sized from the read's cost profile, not a result cap. ByResourceIDs
-// cannot prune on the IN-list: `findings`'s ordering means the resource_id bloom
-// filter matches nearly every granule, so the query scans the whole table
-// regardless of batch size and per-call cost is roughly fixed — the only lever on
-// total ClickHouse load is making fewer calls. Capped at 1000 rather than higher
-// because of Go-side result size and ClickHouse memory per in-flight call,
-// multiplied by the client's concurrency slots.
+// The production projection uses source-key pruning and reads only lifecycle
+// fields. A populated source can still scan many resource bloom granules;
+// batching amortizes those scans. Keep the existing1000-resource bound on
+// input/result materialization and the explicit candidate-overflow error.
 //
 // MUST NOT be raised while ByResourceIDs has a silent row cap — that combination
 // converts occasional truncation into systematic truncation.
@@ -103,7 +100,7 @@ func reconcileResolvedFindings(ctx context.Context, svc findingLifecycler, regis
 		for _, a := range targets[start:end] {
 			ids = append(ids, a.ID)
 		}
-		stored, err := svc.ByResourceIDs(ctx, ids)
+		stored, err := resolutionCandidates(ctx, svc, ids)
 		if err != nil {
 			logger.Warn().Err(err).Msg("sync: lifecycle reconcile read failed (batch skipped)")
 			continue

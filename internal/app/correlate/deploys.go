@@ -8,19 +8,20 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-// DeploysTo links a github_repo to the k8s workloads it ships, the supply-chain
+// DeploysTo links a github_repo to the workloads it ships, the supply-chain
 // lineage that lets the reasoner say "this workload came from org/payments-api,
-// an owned prod repo" rather than treating it as origin-less. Two
-// match strengths, recorded on the edge so the reasoner can weigh them:
+// an owned prod repo" rather than treating it as origin-less. The match
+// strength is recorded on the edge so the reasoner can weigh it:
 //
-//   - high   — a container image is ghcr.io/<org>/<repo>..., which IS the repo's
-//     full name; an exact identity match, not a guess.
-//   - medium — the workload's app.kubernetes.io/name or part-of label matches a
-//     repo's short name; a strong convention, but names can collide.
+//   - high   — a container image is ghcr.io/<org>/<repo>..., the repo's full name.
+//   - medium — an image's name equals a repo's short name AND the image
+//     reference shows the repo's org publishes it (see imageNameEvidence).
+//   - low    — the name is the only evidence (evidence=name_only): a workload
+//     label, a compute service's name, or an image on a registry that says
+//     nothing about who owns it.
 //
-// Cloud-registry images (ECR/GCR) are not matched here — their repo name rarely
-// equals the GitHub repo, so a name match would be low-confidence noise. They
-// land if/when an image→repo mapping exists.
+// An image in a public registry namespace the repo's org does not own is never
+// matched by name: docker.io/bitnami/redis is not built from acme/redis.
 type DeploysTo struct{}
 
 func (DeploysTo) Name() string { return "deploys_to" }
@@ -40,12 +41,10 @@ func (DeploysTo) Edges(g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
 
 		for _, w := range g.Workloads() {
-			// One repo links to a workload at most once, and a high-confidence image
-			// match wins over a medium-confidence label match for the same repo.
+			// One repo links to a workload at most once.
 			seen := map[string]bool{}
 
 			for _, img := range splitValues(w.Metadata["images"]) {
-				// High confidence: ghcr.io/org/repo — namespace IS the GitHub full name.
 				if full, ok := ghcrRepo(img); ok {
 					if repo, ok := g.RepoByFullName(full); ok && !seen[repo.ID] {
 						seen[repo.ID] = true
@@ -55,25 +54,29 @@ func (DeploysTo) Edges(g Graph) iter.Seq[asset.Edge] {
 					}
 					continue
 				}
-				// Medium confidence: GCR/ECR — extract the image name (last path segment
-				// before the tag/digest) and match it against known repo short names.
-				// Covers eu.gcr.io/<project>/<service>[:tag] where <service> == repo short name.
-				if name := cloudImageName(img); name != "" {
-					for _, repo := range g.ReposByName(name) {
-						if seen[repo.ID] {
-							continue
-						}
-						seen[repo.ID] = true
-						if !yield(deploysEdge(repo, w, imageMatchVia(repo, name), "medium")) {
-							return
-						}
+				host, namespace, name, ok := splitImageRef(img)
+				if !ok {
+					continue
+				}
+				for _, repo := range g.ReposByName(name) {
+					evidence := imageNameEvidence(host, namespace, repo)
+					if evidence == imageForeign || seen[repo.ID] {
+						continue
+					}
+					seen[repo.ID] = true
+					e := deploysEdge(repo, w, imageMatchVia(repo, name), confidenceMedium)
+					if evidence == imageUnproven {
+						e = nameOnlyEdge(repo, w, imageMatchVia(repo, name))
+					}
+					if !yield(e) {
+						return
 					}
 				}
 			}
 
-			// Medium confidence: standard k8s app labels. Add your own org's service-
-			// registry label here too if you have one (e.g. "example.com/service-name") —
-			// it's an additional signal alongside these, not a replacement for them.
+			// Standard k8s app labels. Add your own org's service-registry label
+			// here too if you have one (e.g. "example.com/service-name") — it's an
+			// additional signal alongside these, not a replacement for them.
 			for _, label := range []string{
 				"app.kubernetes.io/name",
 				"app.kubernetes.io/part-of",
@@ -87,7 +90,7 @@ func (DeploysTo) Edges(g Graph) iter.Seq[asset.Edge] {
 						continue
 					}
 					seen[repo.ID] = true
-					if !yield(deploysEdge(repo, w, "label", "medium")) {
+					if !yield(nameOnlyEdge(repo, w, "label")) {
 						return
 					}
 				}
@@ -103,7 +106,7 @@ func (DeploysTo) Edges(g Graph) iter.Seq[asset.Edge] {
 					continue
 				}
 				seen[repo.ID] = true
-				if !yield(deploysEdge(repo, svc, "service_name", "medium")) {
+				if !yield(nameOnlyEdge(repo, svc, "service_name")) {
 					return
 				}
 			}
@@ -115,9 +118,9 @@ func (DeploysTo) Edges(g Graph) iter.Seq[asset.Edge] {
 // imageMatchVia records HOW a cloud-registry image name matched a repo, so the
 // reasoner can tell an exact short-name hit from one that only landed after the
 // "<domain>_" ownership prefix was stripped (see
-// correlate.repoNameWithoutDomainPrefix). Both are medium confidence — a name
-// match is a convention either way — but they are not the same evidence, and
-// flattening them would hide which convention the estate actually follows.
+// correlate.repoNameWithoutDomainPrefix). They grade alike — a name match is a
+// convention either way — but they are not the same evidence, and flattening
+// them would hide which convention the estate actually follows.
 func imageMatchVia(repo asset.Asset, matchedName string) string {
 	if strings.EqualFold(repoShortName(repo.ID), matchedName) {
 		return "gcr_image"
@@ -139,37 +142,82 @@ func deploysEdge(repo, workload asset.Asset, via, confidence string) asset.Edge 
 	}
 }
 
-// cloudImageName extracts the service name from a cloud registry image
-// (eu.gcr.io/<project>/<service>[:tag], ECR, etc.) as the last non-empty path
-// segment before any tag or digest. Returns "" for GHCR images (handled by
-// ghcrRepo) or images with no recognisable service segment.
-func cloudImageName(image string) string {
-	// Skip GHCR — handled by ghcrRepo with higher confidence.
-	if strings.HasPrefix(image, "ghcr.io/") {
-		return ""
+// nameOnlyEdge is a link whose whole evidence is that a name equals a repo's
+// short name (or its prefix-stripped form). Nothing ties the workload to the
+// repo's org, so it is a hint to verify, never an ownership statement.
+func nameOnlyEdge(repo, workload asset.Asset, via string) asset.Edge {
+	e := deploysEdge(repo, workload, via, confidenceLow)
+	e.Properties["evidence"] = "name_only"
+	return e
+}
+
+// splitImageRef splits a non-GHCR image reference into its registry host, the
+// namespace segments between host and image, and the image name (the last
+// path segment, tag and digest removed), all lowercased. ok is false for GHCR
+// (handled by ghcrRepo) and for a bare name with no namespace at all
+// ("redis:7"), which is a Docker Hub official image.
+func splitImageRef(image string) (host string, namespace []string, name string, ok bool) {
+	segs := strings.Split(asset.NormalizeImageRef(image), "/")
+	if len(segs) < 2 || segs[0] == "ghcr.io" {
+		return "", nil, "", false
 	}
-	// Must look like a registry reference (contains at least one /).
-	if !strings.Contains(image, "/") {
-		return ""
+	// A first segment is a registry host only when it looks like one; otherwise
+	// the reference is Docker Hub shorthand ("bitnami/redis").
+	host = "docker.io"
+	if strings.ContainsAny(segs[0], ".:") || segs[0] == "localhost" {
+		host, segs = segs[0], segs[1:]
 	}
-	// Strip digest first, then tag.
-	ref := image
-	if i := strings.IndexByte(ref, '@'); i >= 0 {
-		ref = ref[:i]
-	}
-	if i := strings.LastIndexByte(ref, ':'); i >= 0 {
-		// Only strip the tag if it's in the last segment (not a host:port).
-		if strings.LastIndexByte(ref[:i], '/') >= 0 {
-			ref = ref[:i]
-		}
-	}
-	segs := strings.Split(ref, "/")
-	// Last segment is the image/service name; must be non-empty.
-	name := segs[len(segs)-1]
+	name = segs[len(segs)-1]
 	if name == "" || name == "." {
-		return ""
+		return "", nil, "", false
 	}
-	return name
+	return host, segs[:len(segs)-1], name, true
+}
+
+// What an image reference says about whether a repo's org publishes it.
+const (
+	imageForeign  = iota // public registry, a namespace that is not the repo's org
+	imageUnproven        // unrecognised registry: no evidence either way
+	imageOwned           // owner-push registry, or the repo's org is the namespace
+)
+
+// publicRegistries are hosts where anyone can publish under their own
+// namespace, so an image there belongs to its namespace's owner.
+var publicRegistries = map[string]bool{
+	"docker.io": true, "index.docker.io": true, "registry-1.docker.io": true,
+	"registry.hub.docker.com": true, "quay.io": true, "registry.k8s.io": true,
+	"k8s.gcr.io": true, "public.ecr.aws": true, "mcr.microsoft.com": true,
+	"docker.elastic.co": true, "nvcr.io": true, "lscr.io": true, "cgr.dev": true,
+	"registry.gitlab.com": true,
+}
+
+// ownerPushRegistry reports whether host is a cloud registry only the owning
+// project or account can push to (GCR, Artifact Registry, ECR, ACR) — the same
+// set the GitHub image harvest treats as private.
+func ownerPushRegistry(host string) bool {
+	switch {
+	case publicRegistries[host]:
+		return false
+	case host == "gcr.io", strings.HasSuffix(host, ".gcr.io"):
+		return true
+	case strings.HasSuffix(host, "-docker.pkg.dev"), strings.HasSuffix(host, ".azurecr.io"):
+		return true
+	}
+	return strings.Contains(host, ".dkr.ecr.") && strings.HasSuffix(host, ".amazonaws.com")
+}
+
+// imageNameEvidence grades an image whose name matched repo's short name. The
+// only ownership evidence an image reference carries is where it is hosted:
+// the repo's GitHub org as a namespace segment, or an owner-push registry.
+func imageNameEvidence(host string, namespace []string, repo asset.Asset) int {
+	org, _, _ := strings.Cut(strings.ToLower(repo.ID), "/")
+	switch {
+	case slices.Contains(namespace, org), ownerPushRegistry(host):
+		return imageOwned
+	case publicRegistries[host]:
+		return imageForeign
+	}
+	return imageUnproven
 }
 
 // ghcrRepo extracts the "org/repo" GitHub full name from a GitHub Container

@@ -49,7 +49,7 @@ func TestDeploysTo_GhcrImageMatch_HighConfidence(t *testing.T) {
 	require.Equal(t, edgeOrigin, e.Properties["origin"])
 }
 
-func TestDeploysTo_LabelMatch_MediumConfidence(t *testing.T) {
+func TestDeploysTo_LabelMatch_IsNameOnly(t *testing.T) {
 	g := NewGraph([]asset.Asset{
 		{ID: "example/checkout", Type: "github_repo"},
 		{ID: "prod/deploy/checkout", Type: "k8s_deployment", Tags: map[string]string{
@@ -59,8 +59,77 @@ func TestDeploysTo_LabelMatch_MediumConfidence(t *testing.T) {
 	edges := DeploysTo{}.Correlate(g)
 	require.Len(t, edges, 1)
 	require.Equal(t, "example/checkout", edges[0].SrcID)
-	require.Equal(t, "medium", edges[0].Properties["confidence"])
+	require.Equal(t, "low", edges[0].Properties["confidence"])
+	require.Equal(t, "name_only", edges[0].Properties["evidence"])
 	require.Equal(t, "label", edges[0].Properties["matched_via"])
+}
+
+// An image name matches a repo's short name only as far as the image reference
+// shows the repo's org publishes it.
+func TestDeploysTo_ImageNameNeedsOwnershipEvidence(t *testing.T) {
+	tests := []struct {
+		name, image, repo string
+		wantConfidence    string // "" = no edge
+		wantVia           string
+	}{
+		{"public image, prefix-stripped repo", "docker.io/bitnami/redis:7", "acme/platform_redis", "", ""},
+		{"public image, exact repo name", "docker.io/bitnami/redis:7", "acme/redis", "", ""},
+		{"docker hub shorthand", "bitnami/redis:7", "acme/redis", "", ""},
+		{"quay namespace of another org", "quay.io/prometheus/node-exporter:v1", "acme/node-exporter", "", ""},
+		{"legacy public k8s registry", "k8s.gcr.io/pause:3.9", "acme/pause", "", ""},
+		{"public registry, the repo's org namespace", "docker.io/acme/api:1", "acme/api", "medium", "gcr_image"},
+		{"docker hub shorthand, the repo's org", "Acme/api:1", "acme/api", "medium", "gcr_image"},
+		{"gcr project", "eu.gcr.io/proj/api:1", "acme/api", "medium", "gcr_image"},
+		{"artifact registry", "europe-docker.pkg.dev/proj/apps/api@sha256:abc", "acme/api", "medium", "gcr_image"},
+		{"ecr", "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:1", "acme/api", "medium", "gcr_image"},
+		{"acr", "acme.azurecr.io/team/api:1", "acme/platform_api", "medium", "gcr_image_domain_prefix"},
+		{"unrecognised registry", "registry.internal:5000/team/api:1", "acme/api", "low", "gcr_image"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGraph([]asset.Asset{
+				{ID: tt.repo, Type: "github_repo"},
+				{ID: "prod/pod/x", Type: "k8s_pod", Metadata: map[string]string{"images": tt.image}},
+			})
+			edges := DeploysTo{}.Correlate(g)
+			if tt.wantConfidence == "" {
+				require.Empty(t, edges)
+				return
+			}
+			require.Len(t, edges, 1)
+			require.Equal(t, tt.wantConfidence, edges[0].Properties["confidence"])
+			require.Equal(t, tt.wantVia, edges[0].Properties["matched_via"])
+			wantEvidence := ""
+			if tt.wantConfidence == "low" {
+				wantEvidence = "name_only"
+			}
+			require.Equal(t, wantEvidence, edges[0].Properties["evidence"])
+		})
+	}
+}
+
+// The label and service-name paths use the same repo-name index as the image
+// path, prefix-stripped keys included, and grade a name-only hit the same way.
+func TestDeploysTo_NameOnlyMatchesAreLowOnEveryPath(t *testing.T) {
+	g := NewGraph([]asset.Asset{
+		{ID: "acme/platform_redis", Type: "github_repo"},
+		{ID: "prod/pod/redis-0", Type: "k8s_pod",
+			Metadata: map[string]string{"images": "docker.io/bitnami/redis:7"},
+			Tags:     map[string]string{"app.kubernetes.io/name": "redis"}},
+		{ID: "arn:aws:ecs:eu-west-1:123456789012:service/redis", Type: "ecs_service", Name: "redis"},
+	})
+	edges := DeploysTo{}.Correlate(g)
+	require.Len(t, edges, 2)
+	via := map[string]string{}
+	for _, e := range edges {
+		require.Equal(t, "low", e.Properties["confidence"], e.DstID)
+		require.Equal(t, "name_only", e.Properties["evidence"], e.DstID)
+		via[e.DstID] = e.Properties["matched_via"]
+	}
+	require.Equal(t, map[string]string{
+		"prod/pod/redis-0": "label",
+		"arn:aws:ecs:eu-west-1:123456789012:service/redis": "service_name",
+	}, via)
 }
 
 func TestDeploysTo_ImageWinsOverLabel_NoDuplicate(t *testing.T) {

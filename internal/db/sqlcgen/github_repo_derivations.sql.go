@@ -10,6 +10,40 @@ import (
 	"time"
 )
 
+const deleteDepartedGitHubRepoDerivations = `-- name: DeleteDepartedGitHubRepoDerivations :exec
+DELETE FROM github_repo_derivations
+WHERE connector_id = $1::uuid AND kind <> 'departed' AND NOT (repo = ANY($2::text[]))
+`
+
+type DeleteDepartedGitHubRepoDerivationsParams struct {
+	ConnectorID string
+	Repos       []string
+}
+
+func (q *Queries) DeleteDepartedGitHubRepoDerivations(ctx context.Context, arg DeleteDepartedGitHubRepoDerivationsParams) error {
+	_, err := q.db.Exec(ctx, deleteDepartedGitHubRepoDerivations, arg.ConnectorID, arg.Repos)
+	return err
+}
+
+const deleteSettledGitHubDepartures = `-- name: DeleteSettledGitHubDepartures :exec
+DELETE FROM github_repo_derivations
+WHERE connector_id = $1::uuid AND kind = 'departed'
+  AND (repo = ANY($2::text[]) OR stored_at < $3::timestamptz)
+`
+
+type DeleteSettledGitHubDeparturesParams struct {
+	ConnectorID    string
+	Repos          []string
+	DepartedBefore time.Time
+}
+
+// A departure is settled when the repository is listed again or the marker
+// has been kept for the whole retention period.
+func (q *Queries) DeleteSettledGitHubDepartures(ctx context.Context, arg DeleteSettledGitHubDeparturesParams) error {
+	_, err := q.db.Exec(ctx, deleteSettledGitHubDepartures, arg.ConnectorID, arg.Repos, arg.DepartedBefore)
+	return err
+}
+
 const getGitHubRepoDerivation = `-- name: GetGitHubRepoDerivation :one
 SELECT tree_sha, default_branch, derivation_version, payload, stored_at
 FROM github_repo_derivations
@@ -43,6 +77,52 @@ func (q *Queries) GetGitHubRepoDerivation(ctx context.Context, arg GetGitHubRepo
 	return i, err
 }
 
+const listDepartedGitHubRepos = `-- name: ListDepartedGitHubRepos :many
+SELECT repo FROM github_repo_derivations
+WHERE connector_id = $1::uuid AND kind = 'departed'
+ORDER BY repo
+`
+
+func (q *Queries) ListDepartedGitHubRepos(ctx context.Context, connectorID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDepartedGitHubRepos, connectorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var repo string
+		if err := rows.Scan(&repo); err != nil {
+			return nil, err
+		}
+		items = append(items, repo)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markDepartedGitHubRepos = `-- name: MarkDepartedGitHubRepos :exec
+INSERT INTO github_repo_derivations (connector_id, repo, kind, tree_sha, default_branch, derivation_version, payload)
+SELECT DISTINCT d.connector_id, d.repo, 'departed', 'departed', '', 0, ''::bytea
+FROM github_repo_derivations AS d
+WHERE d.connector_id = $1::uuid AND NOT (d.repo = ANY($2::text[]))
+ON CONFLICT (connector_id, repo, kind) DO NOTHING
+`
+
+type MarkDepartedGitHubReposParams struct {
+	ConnectorID string
+	Repos       []string
+}
+
+// A repository with rows here that the complete listing no longer returns has
+// left the installation. DO NOTHING keeps the time it was first found gone.
+func (q *Queries) MarkDepartedGitHubRepos(ctx context.Context, arg MarkDepartedGitHubReposParams) error {
+	_, err := q.db.Exec(ctx, markDepartedGitHubRepos, arg.ConnectorID, arg.Repos)
+	return err
+}
+
 const putGitHubRepoDerivation = `-- name: PutGitHubRepoDerivation :exec
 INSERT INTO github_repo_derivations (connector_id, repo, kind, tree_sha, default_branch, derivation_version, payload, stored_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, now())
@@ -74,5 +154,25 @@ func (q *Queries) PutGitHubRepoDerivation(ctx context.Context, arg PutGitHubRepo
 		arg.DerivationVersion,
 		arg.Payload,
 	)
+	return err
+}
+
+const recordListedGitHubRepos = `-- name: RecordListedGitHubRepos :exec
+INSERT INTO github_repo_derivations (connector_id, repo, kind, tree_sha, default_branch, derivation_version, payload)
+SELECT $1::uuid, listed.repo, 'listed', 'listed', '', 0, ''::bytea
+FROM unnest($2::text[]) AS listed(repo)
+ON CONFLICT (connector_id, repo, kind) DO NOTHING
+`
+
+type RecordListedGitHubReposParams struct {
+	ConnectorID string
+	Repos       []string
+}
+
+// One 'listed' row per repository of a complete listing, so the table knows
+// every repository the connector has seen: one whose read never completed has
+// no derivation, and must still be noticed when it leaves.
+func (q *Queries) RecordListedGitHubRepos(ctx context.Context, arg RecordListedGitHubReposParams) error {
+	_, err := q.db.Exec(ctx, recordListedGitHubRepos, arg.ConnectorID, arg.Repos)
 	return err
 }

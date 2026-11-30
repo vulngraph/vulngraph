@@ -1,16 +1,19 @@
 package github
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/forget"
+	"github.com/vulngraph/vulngraph/internal/app/repocache"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
@@ -335,4 +338,121 @@ func TestTerraformEnvironmentsSharingABlockAddressAreSeparateRows(t *testing.T) 
 	// carries the repository because migration 00014 backfills it.
 	legacy := asset.Asset{ID: "declared_tf_resource:org/app:aws_iam_role.app", Type: kindTFResource, Region: "org/app"}
 	require.Equal(t, []string{legacy.ID}, retiredBy([]asset.Asset{legacy}, res))
+}
+
+func idsOf(assets []asset.Asset) []string {
+	out := make([]string, 0, len(assets))
+	for _, a := range assets {
+		out = append(out, a.ID)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// A repository deleted, transferred or removed from the installation simply
+// stops being listed. Its rows are retired once a complete listing no longer
+// holds it, and its stored derivations go with it.
+func TestRepositoryThatLeftTheInstallationRetiresItsRowsAndIsPruned(t *testing.T) {
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": newDerivationRepo("tree-1"), "org/gone": newDerivationRepo("tree-g")})
+	cfg := derivationConfig(t)
+	store := newFakeDerivationStore()
+	first := derivationSync(t, estate, store, cfg, derivationState())
+	gone := declaredRows(first, "org/gone")
+	require.NotEmpty(t, gone)
+	require.True(t, store.has("org/gone", derivationSources))
+
+	estate.edit(func(repos map[string]*derivationRepo) { delete(repos, "org/gone") })
+	second := derivationSync(t, estate, store, cfg, derivationState())
+
+	require.Equal(t, idsOf(gone), retiredBy(first.Assets, second), "every declared row of the departed repository, and no other")
+	require.False(t, store.has("org/gone", derivationSources), "a departed repository's derivation is pruned")
+	require.False(t, store.has("org/gone", derivationSBOM))
+	require.True(t, store.has("org/app", derivationSources))
+
+	// Retirement may need a later sweep (this one could have been partial for
+	// another reason), so the departure is still reported on the next sync.
+	third := derivationSync(t, estate, store, cfg, derivationState())
+	require.Equal(t, idsOf(gone), retiredBy(first.Assets, third))
+
+	// Past the retention period the marker is dropped and nothing is claimed.
+	store.edit("org/gone", "departed", func(e *repocache.Entry) { e.StoredAt = time.Now().Add(-departedRetention - time.Hour) })
+	fourth := derivationSync(t, estate, store, cfg, derivationState())
+	require.Empty(t, retiredBy(first.Assets, fourth))
+	require.False(t, store.has("org/gone", "departed"))
+}
+
+func TestReturningRepositoryIsNoLongerDeparted(t *testing.T) {
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": newDerivationRepo("tree-1"), "org/back": newDerivationRepo("tree-b")})
+	cfg := derivationConfig(t)
+	store := newFakeDerivationStore()
+	first := derivationSync(t, estate, store, cfg, derivationState())
+	saved := estate.repos["org/back"]
+	estate.edit(func(repos map[string]*derivationRepo) { delete(repos, "org/back") })
+	require.NotEmpty(t, retiredBy(first.Assets, derivationSync(t, estate, store, cfg, derivationState())))
+
+	estate.edit(func(repos map[string]*derivationRepo) { repos["org/back"] = saved })
+	returned := derivationSync(t, estate, store, cfg, derivationState())
+
+	require.Empty(t, retiredBy(first.Assets, returned))
+	require.False(t, store.has("org/back", "departed"))
+	require.Len(t, declaredRows(returned, "org/back"), len(declaredRows(first, "org/back")))
+}
+
+func TestDepartureIsNotClaimedWithoutACompleteListingOrAWorkingStore(t *testing.T) {
+	for name, tc := range map[string]struct {
+		degrade func(*derivationEstate, *fakeDerivationStore)
+		store   bool
+	}{
+		"repository listing incomplete": {func(e *derivationEstate, _ *fakeDerivationStore) {
+			three := 3
+			e.listTotal = &three
+		}, true},
+		"store unreadable": {func(_ *derivationEstate, s *fakeDerivationStore) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.getErr = errors.New("postgres unavailable")
+		}, true},
+		"no store wired": {func(*derivationEstate, *fakeDerivationStore) {}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": newDerivationRepo("tree-1"), "org/gone": newDerivationRepo("tree-g")})
+			cfg := derivationConfig(t)
+			store := newFakeDerivationStore()
+			var wired DerivationStore
+			if tc.store {
+				wired = store
+			}
+			first := derivationSync(t, estate, wired, cfg, derivationState())
+
+			estate.edit(func(repos map[string]*derivationRepo) { delete(repos, "org/gone") })
+			tc.degrade(estate, store)
+			second := derivationSync(t, estate, wired, cfg, derivationState())
+
+			require.Empty(t, retiredBy(first.Assets, second), "a repository is not known to have left, so its rows are kept")
+			for _, se := range second.CompletedEnumerations {
+				require.NotContains(t, se.Scope, "org/gone/")
+			}
+			if tc.store {
+				require.True(t, store.has("org/gone", derivationSources), "nothing is pruned on a listing that proves nothing")
+			}
+		})
+	}
+}
+
+// A repository whose read never completed has no stored derivation, and is
+// still remembered as listed, so its departure is noticed.
+func TestRepositoryNeverReadInFullIsStillNoticedLeaving(t *testing.T) {
+	unread := newDerivationRepo("tree-u")
+	unread.truncated = true
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": newDerivationRepo("tree-1"), "org/unread": unread})
+	cfg := derivationConfig(t)
+	store := newFakeDerivationStore()
+	first := derivationSync(t, estate, store, cfg, derivationState())
+	require.False(t, store.has("org/unread", derivationSources))
+	require.NotEmpty(t, declaredRows(first, "org/unread"))
+
+	estate.edit(func(repos map[string]*derivationRepo) { delete(repos, "org/unread") })
+	second := derivationSync(t, estate, store, cfg, derivationState())
+
+	require.Equal(t, idsOf(declaredRows(first, "org/unread")), retiredBy(first.Assets, second))
 }

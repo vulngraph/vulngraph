@@ -3,6 +3,12 @@
 // re-emit those rows without fetching the repository's files again. It is a
 // cache: an entry that is missing, unreadable or mismatched only costs a full
 // read of that repository.
+//
+// The same table is the connector's memory of which repositories it has
+// listed. A repository that a complete listing stops returning has its
+// entries replaced by a departure marker, which is what lets the collector
+// say, on later syncs, that the repository's declared rows are gone. Losing a
+// marker early costs correctness nothing: those rows then wait for their TTL.
 package repocache
 
 import "time"

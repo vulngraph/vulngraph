@@ -247,6 +247,50 @@ func (s *fakeDerivationStore) Put(_ context.Context, e repocache.Entry) error {
 	return nil
 }
 
+// ReconcileListing mirrors repocache.PGRepo: entries of a repository the
+// listing no longer holds become one "departed" marker, and a marker goes
+// when its repository is listed again or it is older than departedBefore.
+func (s *fakeDerivationStore) ReconcileListing(_ context.Context, connectorID string, listed []string, departedBefore time.Time) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
+	inListing := map[string]bool{}
+	for _, name := range listed {
+		inListing[name] = true
+	}
+	marker := func(repo string) string { return connectorID + "|" + repo + "|departed" }
+	for key, e := range s.entries {
+		if e.ConnectorID != connectorID || inListing[e.Repo] || e.Kind == "departed" {
+			continue
+		}
+		if _, marked := s.entries[marker(e.Repo)]; !marked {
+			s.entries[marker(e.Repo)] = repocache.Entry{ConnectorID: connectorID, Repo: e.Repo, Kind: "departed", StoredAt: time.Now()}
+		}
+		delete(s.entries, key)
+	}
+	var departed []string
+	for key, e := range s.entries {
+		if e.ConnectorID != connectorID || e.Kind != "departed" {
+			continue
+		}
+		if inListing[e.Repo] || e.StoredAt.Before(departedBefore) {
+			delete(s.entries, key)
+			continue
+		}
+		departed = append(departed, e.Repo)
+	}
+	for _, name := range listed {
+		key := connectorID + "|" + name + "|listed"
+		if _, ok := s.entries[key]; !ok {
+			s.entries[key] = repocache.Entry{ConnectorID: connectorID, Repo: name, Kind: "listed", StoredAt: time.Now()}
+		}
+	}
+	sort.Strings(departed)
+	return departed, nil
+}
+
 func (s *fakeDerivationStore) has(repo, kind string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -621,7 +665,7 @@ func TestTreeThatMovesMidReadIsIncomplete(t *testing.T) {
 // is derived from the same repository content. When this test fails, decide
 // whether derivationVersion must be bumped (see its comment), then set the pin
 // to the digest the failure prints.
-const derivationInputsPin = "6536e4d9ce775e5e"
+const derivationInputsPin = "21b9668d29b22f40"
 
 func TestDerivationInputsPinned(t *testing.T) {
 	var files []string

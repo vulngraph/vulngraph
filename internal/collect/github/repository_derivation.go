@@ -53,7 +53,18 @@ const (
 type DerivationStore interface {
 	Get(ctx context.Context, connectorID, repo, kind string) (repocache.Entry, bool, error)
 	Put(ctx context.Context, e repocache.Entry) error
+	// ReconcileListing takes one complete repository listing. It drops the
+	// entries of every repository the listing no longer holds and returns the
+	// repositories that left within the retention period ending at
+	// departedBefore.
+	ReconcileListing(ctx context.Context, connectorID string, listed []string, departedBefore time.Time) ([]string, error)
 }
+
+// departedRetention is how long a repository that left the installation keeps
+// being reported as departed. Retirement of its declared rows needs a sweep
+// that is not partial, and for a large set a second one a confirmation window
+// later; a month leaves room for both without keeping a marker forever.
+const departedRetention = 30 * 24 * time.Hour
 
 // SetDerivationStore lets Collect skip the file and SBOM reads of a repository
 // whose default-branch tree is unchanged (cmd/graph/worker.go passes a
@@ -135,6 +146,34 @@ func (d derivationCache) load(ctx context.Context, r repo, kind, treeSHA string,
 		return false
 	}
 	return true
+}
+
+// departed returns the repositories that were in an earlier complete listing
+// of this connector and are not in this one, which the caller has established
+// is complete too. The store forgets their derivations in the same call. With
+// no store, or a store that fails, nothing is known to have left.
+func (d derivationCache) departed(ctx context.Context, repos []repo) []string {
+	if !d.enabled() {
+		return nil
+	}
+	listed := make([]string, 0, len(repos))
+	inListing := make(map[string]bool, len(repos))
+	for _, r := range repos {
+		listed = append(listed, r.FullName)
+		inListing[r.FullName] = true
+	}
+	gone, err := d.store.ReconcileListing(ctx, d.connectorID, listed, time.Now().Add(-departedRetention))
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("github: departed repositories unknown — their declared rows are kept")
+		return nil
+	}
+	out := gone[:0:0]
+	for _, name := range gone {
+		if !inListing[name] {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // storeDerivation stores v as the derivation of treeSHA, unless v does not

@@ -133,3 +133,14 @@ func markDeclaredComplete(result *collect.Result, repos []repo, coverage map[str
 		}
 	}
 }
+
+// markDepartedComplete claims every declared kind of a repository that left
+// the installation fully enumerated, at nothing: a complete listing that no
+// longer holds the repository proves none of its declarations remain.
+func markDepartedComplete(result *collect.Result, departed []string) {
+	for _, name := range departed {
+		for _, kind := range declaredKinds {
+			result.MarkComplete(name+"/"+declaredFamilies[kind], []string{kind}, 0)
+		}
+	}
+}

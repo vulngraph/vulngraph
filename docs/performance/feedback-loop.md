@@ -121,3 +121,25 @@ ID `fd7e1e1f-0fa1-4c77-8084-34c6da7411db`, at 17:42:16.471687 UTC on
 2026-11-29. The retained terminal export lacks the exception message.
 Its timing is consistent with reader shutdown; the cause remains unconfirmed.
 Keep that run outside the clean reference set.
+
+On 2026-11-30 a fresh initial-only 5k/100k background completed in 15.75s
+of test time. The post-drain audit matched all 100,000 expected static
+factors. Four read paths completed 15 requests each with zero errors.
+All 3,971 recorded ClickHouse terminals were QueryFinish. This run prepares
+the background for the deployment test. It did not deploy an image.
+
+The companion integration test `TestDeploymentFixtureImageAdvisoryMatching`
+exercises the image manifest parser and production OSV adapter over loopback
+HTTP. Publishing a fixture advisory then explicitly rescanning the same
+requests 2.19.0 digest changed its package finding count from zero to one.
+The requests 2.32.0 control stayed clean. The two worker tests
+`TestImageVulnWorker_ScansECSAndCloudRunImages` and
+`TestImageVulnWorker_RecentlyScannedDigestsAreSkipped` separately exercised
+cross-provider digest deduplication and cursor eligibility with test stores.
+
+For the end-to-end read, trace the specific workload through its digest to
+the affected package and check the advisory ID and exposure of that workload.
+The named query `supply_chain_exposure` seeds by risk score and internet hops
+and traverses direct package dependencies. Its output alone cannot establish
+that a specific pod runs a vulnerable digest. Appearance and clearance times
+remain unmeasured.

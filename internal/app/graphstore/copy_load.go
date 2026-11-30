@@ -96,8 +96,8 @@ var ladybugRelProps = map[string][]relProp{
 	// kubernetes collector emits Properties{"image_ref": …}.
 	"RunsImage":        {{"image_ref", "image_ref"}},
 	"RunsImageAsset":   {{"image_ref", "image_ref"}},
-	"DeploysTo":        {{"confidence", "via"}},
-	"DeploysToService": {{"confidence", "via"}},
+	"DeploysTo":        {{"confidence", "confidence"}},
+	"DeploysToService": {{"confidence", "confidence"}},
 	"FederatedAccess": {
 		{"trust_type", "trust_type"}, {"subject", "subject"},
 		{"provenance", "provenance"}, {"confidence", "confidence"}, {"workflow_path", "workflow_path"}, {"evidence", "evidence"}, {"execution", "execution"}, {"coverage", "coverage"}, {"condition", "condition"},

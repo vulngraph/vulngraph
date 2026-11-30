@@ -448,3 +448,40 @@ func TestBulkSyncCopyControlChars(t *testing.T) {
 	require.Equal(t, int64(1), countQuery(t, wc,
 		`MATCH (s:Asset {id:'sg-1'}) WHERE s.name = 'app-sg - 22,80,443,3000,5000,8080,8443' RETURN count(s)`))
 }
+
+// DeploysTo.confidence must hold the deploys_to edge's own confidence. It was
+// loaded from the "via" row key, which deploys_to never sets, so the fallback
+// chain filled the column with the edge's origin ("correlate") on every row.
+// Both loaders, both rel tables (k8s and the DeploysToService reroute).
+func TestDeploysToLoadsItsConfidence(t *testing.T) {
+	assets := []asset.Asset{
+		{ID: "repo-1", Name: "org/api", Type: "github_repo", Provider: "github"},
+		{ID: "pod-1", Name: "api", Type: "k8s_pod", Provider: "gcp", RiskScore: 30},
+		{ID: "fn-1", Name: "api-fn", Type: "lambda_function", Provider: "aws", RiskScore: 30},
+	}
+	deploys := func(dst, dstType, confidence string) asset.Edge {
+		return asset.Edge{
+			SrcID: "repo-1", SrcType: "github_repo", DstID: dst, DstType: dstType, EdgeType: "deploys_to",
+			Properties: map[string]string{"origin": "correlate", "matched_via": "ghcr_image", "confidence": confidence},
+		}
+	}
+	edges := []asset.Edge{deploys("pod-1", "k8s_pod", "medium"), deploys("fn-1", "lambda_function", "low")}
+
+	load := map[string]func(*testing.T, *ladybug.Connection){
+		"unwind": func(t *testing.T, wc *ladybug.Connection) {
+			require.NoError(t, bulkSync(context.Background(), wc, assets, edges, nil))
+		},
+		"copy": func(t *testing.T, wc *ladybug.Connection) {
+			_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 4, nil, nil)
+			require.NoError(t, err)
+		},
+	}
+	for name, fn := range load {
+		t.Run(name, func(t *testing.T) {
+			_, wc := openTestDB(t)
+			fn(t, wc)
+			require.Equal(t, [][]any{{"medium"}}, queryRows(t, wc, `MATCH (:Repo)-[d:DeploysTo]->(:K8sWorkload) RETURN d.confidence`))
+			require.Equal(t, [][]any{{"low"}}, queryRows(t, wc, `MATCH (:Repo)-[d:DeploysToService]->(:Asset) RETURN d.confidence`))
+		})
+	}
+}

@@ -16,12 +16,13 @@ func dnsValueKey(value string) string {
 	if net.ParseIP(value) != nil {
 		return "ip:" + value
 	}
-	return "domain:" + strings.ToLower(strings.TrimSuffix(value, "."))
+	return "domain:" + dnsValueDomain(value)
 }
 
-// Keep the same global smallest-ID target cap as DNSPointsTo. Collect wanted
-// values first, scan matching target types once, then replay records. Paging
-// targets independently would apply the cap once per page and change topology.
+// Keep the same global smallest-ID target cap as DNSPointsTo, applied like it
+// to target types only. Collect wanted values first, scan the target types
+// once, then replay records. Paging targets independently would apply the cap
+// once per page and change topology.
 func (s *Service) runStagedDNS(ctx context.Context, snapshot stagedView) error {
 	targets := make(map[string][]stagedDNSTarget)
 	var used int64
@@ -82,7 +83,7 @@ func (s *Service) runStagedDNS(ctx context.Context, snapshot stagedView) error {
 	}
 	var types []string
 	for _, kind := range correlationTypes {
-		if !isDNSNameType(kind) {
+		if dnsPointsToTargetTypes[kind] {
 			types = append(types, kind)
 		}
 	}
@@ -107,11 +108,6 @@ func (s *Service) runStagedDNS(ctx context.Context, snapshot stagedView) error {
 		for _, record := range page {
 			for _, value := range splitValues(record.Metadata["values"]) {
 				for _, target := range targets[dnsValueKey(value)] {
-					// The legacy rule caps before filtering target types. Keep that
-					// order when other rules load extra types into the shared view.
-					if !dnsPointsToTargetTypes[target.kind] {
-						continue
-					}
 					if err := ctx.Err(); err != nil {
 						return err
 					}

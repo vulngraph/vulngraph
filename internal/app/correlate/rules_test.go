@@ -1,6 +1,7 @@
 package correlate
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -225,4 +226,84 @@ func TestDNSPointsTo_RecordsDoNotCrowdOutRealTargetsUnderTheCap(t *testing.T) {
 	for _, e := range edges {
 		require.Equal(t, "zzz-instance", e.DstID)
 	}
+}
+
+// dnsEdgesBothPaths runs DNSPointsTo on the legacy full sweep and staged, next
+// to InternetReachability so the shared view also holds types DNSPointsTo
+// never targets, and returns the dns_points_to edges after asserting the two
+// paths agree.
+func dnsEdgesBothPaths(t *testing.T, rows []asset.Asset) []asset.Edge {
+	t.Helper()
+	rules := []Rule{DNSPointsTo{}, InternetReachability{}}
+	dnsEdges := func(w *fakeWriter) []asset.Edge {
+		var out []asset.Edge
+		for _, e := range w.got {
+			if e.EdgeType == EdgeDNSPointsTo {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	legacy := &fakeWriter{}
+	_, err := NewService(fakeLoader{assets: rows}, legacy, rules).Correlate(context.Background())
+	require.NoError(t, err)
+	staged := &fakeWriter{}
+	limits := DefaultStagedViewLimits()
+	limits.PageRows = 3
+	_, err = NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, staged, rules).WithStagedViews(limits).Correlate(context.Background())
+	require.NoError(t, err)
+	require.ElementsMatch(t, dnsEdges(legacy), dnsEdges(staged))
+	return dnsEdges(legacy)
+}
+
+// Route 53 returns an ALB/NLB/CLB alias target as "dualstack.<lb-dns-name>.",
+// which must resolve to the load balancer whose Domain is "<lb-dns-name>".
+func TestDNSPointsTo_AliasDualstackPrefixMatchesLoadBalancer(t *testing.T) {
+	const lbDomain = "my-lb-123.eu-west-1.elb.amazonaws.com"
+	tests := []struct {
+		name, value string
+		matches     bool
+	}{
+		{"alias target", "dualstack." + lbDomain + ".", true},
+		{"alias target, mixed case", "Dualstack.MY-LB-123.eu-west-1.elb.amazonaws.com.", true},
+		{"plain CNAME", lbDomain, true},
+		{"another label is not stripped", "ipv6." + lbDomain + ".", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			edges := dnsEdgesBothPaths(t, []asset.Asset{
+				dnsRecord("rec-alias", "ALIAS", tt.value),
+				{ID: "lb-1", Type: "load_balancer", Domain: lbDomain},
+			})
+			if !tt.matches {
+				require.Empty(t, edges)
+				return
+			}
+			require.Len(t, edges, 1)
+			require.Equal(t, "lb-1", edges[0].DstID)
+			require.Equal(t, tt.value, edges[0].Properties["matched_value"], "the stored value is the record's own")
+		})
+	}
+}
+
+// The cap applies to the assets the rule can emit. Assets of other types that
+// share the value and sort first must not use up the cap and evict the target.
+func TestDNSPointsTo_NonTargetTypesDoNotEvictRealTargetUnderTheCap(t *testing.T) {
+	const lbDomain = "shared.eu-west-1.elb.amazonaws.com"
+	rows := []asset.Asset{
+		dnsRecord("rec-ip", "A", "1.2.3.4"),
+		dnsRecord("rec-host", "CNAME", lbDomain),
+		// Lexically last, so capping before the type filter always dropped them.
+		{ID: "zzz-instance", Type: "ec2_instance", PublicIP: "1.2.3.4"},
+		{ID: "zzz-lb", Type: "load_balancer", Domain: lbDomain},
+	}
+	for i := range maxDNSTargetsPerValue {
+		rows = append(rows, asset.Asset{ID: fmt.Sprintf("aaa-db-%03d", i), Type: "rds_instance", PublicIP: "1.2.3.4", Domain: lbDomain})
+	}
+	edges := dnsEdgesBothPaths(t, rows)
+	var got []string
+	for _, e := range edges {
+		got = append(got, e.SrcID+"->"+e.DstID)
+	}
+	require.ElementsMatch(t, []string{"rec-ip->zzz-instance", "rec-host->zzz-lb"}, got)
 }

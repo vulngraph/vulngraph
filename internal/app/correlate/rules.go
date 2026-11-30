@@ -62,29 +62,30 @@ func (DNSPointsTo) Edges(g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
 		for _, rec := range g.DNSRecords() {
 			for _, val := range splitValues(rec.Metadata["values"]) {
-				var targets []asset.Asset
+				var matched []asset.Asset
 				if net.ParseIP(val) != nil {
-					targets = g.AssetsByPublicIP(val)
+					matched = g.AssetsByPublicIP(val)
 				} else {
-					targets = g.AssetsByDomain(val)
+					matched = g.AssetsByDomain(dnsValueDomain(val))
+				}
+				// Filter to target types BEFORE capping: the index holds every
+				// non-DNS-name asset, so capping first lets assets this rule can
+				// never emit evict the real target. No self/record-to-record guard
+				// is needed: NewGraph keeps DNS name assets out of the index.
+				var targets []asset.Asset
+				for _, t := range matched {
+					if dnsPointsToTargetTypes[t.Type] {
+						targets = append(targets, t)
+					}
 				}
 				// Deterministic truncation: sort by ID before capping so a value
 				// over the cap drops the same tail every rebuild rather than a
 				// nondeterministic subset (the map-iteration order of the index).
 				if len(targets) > maxDNSTargetsPerValue {
-					targets = slices.Clone(targets)
-					slices.SortFunc(targets, func(a, b asset.Asset) int {
-						return strings.Compare(a.ID, b.ID)
-					})
+					slices.SortFunc(targets, compareAssetID)
 					targets = targets[:maxDNSTargetsPerValue]
 				}
-				// No self/record-to-record guard is needed here: NewGraph keeps DNS
-				// name assets out of byPublicIP/byDomain entirely, so a target is
-				// always infrastructure.
 				for _, t := range targets {
-					if !dnsPointsToTargetTypes[t.Type] {
-						continue
-					}
 					if !yield(dnsResolutionEdge(rec.ID, t.ID, t.Type, val)) {
 						return
 					}
@@ -92,6 +93,15 @@ func (DNSPointsTo) Edges(g Graph) iter.Seq[asset.Edge] {
 			}
 		}
 	}
+}
+
+// dnsValueDomain is the domain a hostname record VALUE is matched on, shared
+// by the legacy and staged paths: lower-cased, without the trailing dot or a
+// leading "dualstack." label. Route 53 returns an ELB alias target as
+// "dualstack.<lb-dns-name>." while the load balancer's own Domain is
+// "<lb-dns-name>"; both names resolve to the same load balancer.
+func dnsValueDomain(value string) string {
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSuffix(value, ".")), "dualstack.")
 }
 
 func dnsResolutionEdge(record, target, kind, value string) asset.Edge {

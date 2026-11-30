@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -47,8 +48,11 @@ func NewHandler(connectors ConnectorLookup, syncer Syncer) *Handler {
 
 // GitHub handles a GitHub webhook for one connector (id in the path). It verifies
 // the X-Hub-Signature-256 HMAC against the connector's stored webhook_secret,
-// then — for any verified event other than ping — enqueues an immediate sync
-// of that connector.
+// then — for any verified event other than ping and a push that leaves the
+// default branch untouched (pushOffDefaultBranch) — enqueues an immediate sync
+// of that connector. The sync is of the whole connector: the GitHub collector
+// re-reads only repositories whose default-branch tree changed, so there is no
+// per-repository job.
 // The sync job is unique-while-queued, so a burst of pushes coalesces into one
 // sync rather than a thundering herd.
 //
@@ -132,6 +136,13 @@ func (h *Handler) GitHub(w http.ResponseWriter, r *http.Request) {
 		// GitHub's setup handshake — verified, nothing to sync.
 		w.WriteHeader(http.StatusOK)
 		return
+	case "push":
+		if pushOffDefaultBranch(body) {
+			log.FromContext(r.Context()).Debug().Str("connector_id", id).Str("delivery_id", deliveryID).
+				Msg("webhook: push off the default branch ignored")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 	}
 
 	if err := h.syncer.EnqueueSync(r.Context(), id); err != nil {
@@ -142,4 +153,26 @@ func (h *Handler) GitHub(w http.ResponseWriter, r *http.Request) {
 	log.FromContext(r.Context()).Info().Str("connector_id", id).
 		Str("event", r.Header.Get("X-GitHub-Event")).Msg("webhook: targeted sync enqueued")
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// pushOffDefaultBranch reports whether a push payload names a ref other than
+// its repository's default branch. The connector reads repository content only
+// from the default branch, so such a push (a feature branch, a tag) changes
+// none of it. Secret-scanning alerts are the exception — GitHub raises them
+// for any branch — and they still reach the connector through their own event
+// or the periodic sync. A payload that cannot be read, or that lacks either
+// field, reports false: an event is only ever ignored on positive evidence.
+//
+// It is called only on a body whose signature has been verified.
+func pushOffDefaultBranch(body []byte) bool {
+	var push struct {
+		Ref        string `json:"ref"`
+		Repository struct {
+			DefaultBranch string `json:"default_branch"`
+		} `json:"repository"`
+	}
+	if err := json.Unmarshal(body, &push); err != nil {
+		return false
+	}
+	return push.Ref != "" && push.Repository.DefaultBranch != "" && push.Ref != "refs/heads/"+push.Repository.DefaultBranch
 }

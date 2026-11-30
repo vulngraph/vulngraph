@@ -259,3 +259,92 @@ func TestGitHub_ReplayAcrossDifferentConnectors_BothAccepted(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, rec2.Code)
 	require.Equal(t, []string{"c1", "c2"}, syncer.enqueued)
 }
+
+// --- push scoping ---
+
+func TestGitHub_PushOffDefaultBranchIsAcknowledgedWithoutSync(t *testing.T) {
+	for name, ref := range map[string]string{
+		"feature branch": "refs/heads/feature/login",
+		"tag":            "refs/tags/v1.2.3",
+		// A branch whose name merely ends with the default branch's name.
+		"lookalike branch": "refs/heads/release/main",
+	} {
+		t.Run(name, func(t *testing.T) {
+			syncer := &fakeSyncer{}
+			h := NewHandler(fakeConnectors{conn: ghConnector()}, syncer)
+			body := fmt.Sprintf(`{"ref":%q,"after":%q,"repository":{"full_name":"org/app","default_branch":"main"}}`, ref, name)
+
+			rec := post(t, h, "push", body, sign(secret, []byte(body)))
+
+			require.Equal(t, http.StatusOK, rec.Code, "an ignored delivery is still a 2xx, or GitHub redelivers it")
+			require.Empty(t, syncer.enqueued, "the connector reads only the default branch")
+		})
+	}
+}
+
+func TestGitHub_PushToDefaultBranchEnqueuesSync(t *testing.T) {
+	syncer := &fakeSyncer{}
+	h := NewHandler(fakeConnectors{conn: ghConnector()}, syncer)
+	body := `{"ref":"refs/heads/trunk","repository":{"full_name":"org/app","default_branch":"trunk"}}`
+
+	rec := post(t, h, "push", body, sign(secret, []byte(body)))
+
+	require.Equal(t, http.StatusAccepted, rec.Code)
+	require.Equal(t, []string{"c1"}, syncer.enqueued)
+}
+
+// Only a push is ever scoped by its ref. Other events carry a ref too (a
+// `create` names the new branch), and they keep enqueueing as before.
+func TestGitHub_OtherEventsEnqueueWhateverTheirPayload(t *testing.T) {
+	for _, event := range []string{"create", "repository", "installation_repositories", "secret_scanning_alert", "some_future_event"} {
+		t.Run(event, func(t *testing.T) {
+			syncer := &fakeSyncer{}
+			h := NewHandler(fakeConnectors{conn: ghConnector()}, syncer)
+			body := fmt.Sprintf(`{"ref":"refs/heads/feature","event":%q,"repository":{"default_branch":"main"}}`, event)
+
+			rec := post(t, h, event, body, sign(secret, []byte(body)))
+
+			require.Equal(t, http.StatusAccepted, rec.Code)
+			require.Equal(t, []string{"c1"}, syncer.enqueued)
+		})
+	}
+}
+
+// A push is ignored only on positive evidence. A payload that cannot be read
+// as one must sync, exactly as before the handler looked at payloads.
+func TestGitHub_UnreadablePushPayloadEnqueuesSync(t *testing.T) {
+	for name, body := range map[string]string{
+		"malformed json":         `{"ref":"refs/heads/feature","repository":{"default_branch":`,
+		"form encoded":           `payload=%7B%22ref%22%3A%22refs%2Fheads%2Ffeature%22%7D`,
+		"not an object":          `["refs/heads/feature"]`,
+		"wrong field types":      `{"ref":7,"repository":"org/app"}`,
+		"no default branch":      `{"ref":"refs/heads/feature","repository":{"full_name":"org/app"}}`,
+		"no repository":          `{"ref":"refs/heads/feature"}`,
+		"no ref":                 `{"repository":{"default_branch":"main"}}`,
+		"empty default branch":   `{"ref":"refs/heads/feature","repository":{"default_branch":""}}`,
+		"null repository object": `{"ref":"refs/heads/feature","repository":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			syncer := &fakeSyncer{}
+			h := NewHandler(fakeConnectors{conn: ghConnector()}, syncer)
+
+			rec := post(t, h, "push", body, sign(secret, []byte(body)))
+
+			require.Equal(t, http.StatusAccepted, rec.Code)
+			require.Equal(t, []string{"c1"}, syncer.enqueued, "a delivery must never be dropped because it could not be parsed")
+		})
+	}
+}
+
+// The payload is read only after its signature verifies: a forged
+// off-default-branch push is rejected, not quietly acknowledged.
+func TestGitHub_UnsignedPushOffDefaultBranchIsRejected(t *testing.T) {
+	syncer := &fakeSyncer{}
+	h := NewHandler(fakeConnectors{conn: ghConnector()}, syncer)
+	body := `{"ref":"refs/heads/feature","repository":{"default_branch":"main"}}`
+
+	rec := post(t, h, "push", body, sign("wrong-secret", []byte(body)))
+
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	require.Empty(t, syncer.enqueued)
+}

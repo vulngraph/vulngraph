@@ -43,63 +43,9 @@ func (DeploysTo) Edges(g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
 
 		for _, w := range g.Workloads() {
-			// One repo links to a workload at most once.
-			seen := map[string]bool{}
-
-			for _, img := range splitValues(w.Metadata["images"]) {
-				if full, ok := ghcrRepo(img); ok {
-					if repo, ok := g.RepoByFullName(full); ok && !seen[repo.ID] {
-						seen[repo.ID] = true
-						if !yield(deploysEdge(repo, w, "ghcr_image", "high")) {
-							return
-						}
-					}
-					continue
-				}
-				host, namespace, name, ok := splitImageRef(img)
-				if !ok {
-					continue
-				}
-				var matched []asset.Edge
-				for _, repo := range g.ReposByName(name) {
-					switch imageNameEvidence(host, namespace, repo) {
-					case imageOwned:
-						matched = append(matched, deploysEdge(repo, w, imageMatchVia(repo, name), confidenceMedium))
-					case imageUnproven:
-						matched = append(matched, nameOnlyEdge(repo, w, imageMatchVia(repo, name)))
-					}
-				}
-				for _, e := range matched {
-					if seen[e.SrcID] {
-						continue
-					}
-					seen[e.SrcID] = true
-					if !yield(demoteAmbiguous(e, len(matched))) {
-						return
-					}
-				}
-			}
-
-			// Standard k8s app labels. Add your own org's service-registry label
-			// here too if you have one (e.g. "example.com/service-name") — it's an
-			// additional signal alongside these, not a replacement for them.
-			for _, label := range []string{
-				"app.kubernetes.io/name",
-				"app.kubernetes.io/part-of",
-			} {
-				name := w.Tags[label]
-				if name == "" {
-					continue
-				}
-				repos := g.ReposByName(name)
-				for _, repo := range repos {
-					if seen[repo.ID] {
-						continue
-					}
-					seen[repo.ID] = true
-					if !yield(demoteAmbiguous(nameOnlyEdge(repo, w, "label"), len(repos))) {
-						return
-					}
+			for _, e := range workloadDeployEdges(g, w) {
+				if !yield(e) {
+					return
 				}
 			}
 		}
@@ -121,6 +67,74 @@ func (DeploysTo) Edges(g Graph) iter.Seq[asset.Edge] {
 		}
 
 	}
+}
+
+// workloadDeployEdges returns one edge per repo that matches the workload:
+// the strongest evidence any of its images or labels gives for that repo, in
+// repo order, so neither the image list's order nor the view's decides it.
+func workloadDeployEdges(g Graph, w asset.Asset) []asset.Edge {
+	best := map[string]asset.Edge{}
+	offer := func(e asset.Edge) {
+		if cur, ok := best[e.SrcID]; !ok || deployEvidenceRank(e) > deployEvidenceRank(cur) {
+			best[e.SrcID] = e
+		}
+	}
+
+	for _, img := range splitValues(w.Metadata["images"]) {
+		if full, ok := ghcrRepo(img); ok {
+			if repo, ok := g.RepoByFullName(full); ok {
+				offer(deploysEdge(repo, w, "ghcr_image", confidenceHigh))
+			}
+			continue
+		}
+		host, namespace, name, ok := splitImageRef(img)
+		if !ok {
+			continue
+		}
+		var matched []asset.Edge
+		for _, repo := range g.ReposByName(name) {
+			switch imageNameEvidence(host, namespace, repo) {
+			case imageOwned:
+				matched = append(matched, deploysEdge(repo, w, imageMatchVia(repo, name), confidenceMedium))
+			case imageUnproven:
+				matched = append(matched, nameOnlyEdge(repo, w, imageMatchVia(repo, name)))
+			}
+		}
+		for _, e := range matched {
+			offer(demoteAmbiguous(e, len(matched)))
+		}
+	}
+
+	// Standard k8s app labels. Add your own org's service-registry label here
+	// too if you have one (e.g. "example.com/service-name") — it's an additional
+	// signal alongside these, not a replacement for them.
+	for _, label := range []string{
+		"app.kubernetes.io/name",
+		"app.kubernetes.io/part-of",
+	} {
+		repos := g.ReposByName(w.Tags[label])
+		for _, repo := range repos {
+			offer(demoteAmbiguous(nameOnlyEdge(repo, w, "label"), len(repos)))
+		}
+	}
+
+	edges := make([]asset.Edge, 0, len(best))
+	for _, e := range best {
+		edges = append(edges, e)
+	}
+	slices.SortFunc(edges, func(a, b asset.Edge) int { return strings.Compare(a.SrcID, b.SrcID) })
+	return edges
+}
+
+// deployEvidenceRank orders the candidate edges for one repo → workload link.
+// Confidence decides; at equal confidence a GHCR path, which names the repo's
+// org as well as its name, outranks a match on the short name alone.
+func deployEvidenceRank(e asset.Edge) int {
+	rank := 2 * confidenceRank[e.Properties["confidence"]]
+	if e.Properties["matched_via"] == "ghcr_image" {
+		rank++
+	}
+	return rank
 }
 
 // imageMatchVia records HOW a cloud-registry image name matched a repo, so the

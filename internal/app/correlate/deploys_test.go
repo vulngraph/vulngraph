@@ -191,3 +191,35 @@ func TestDeploysTo_SharedShortNameIsAmbiguous(t *testing.T) {
 	require.Equal(t, "medium", one[0].Properties["confidence"])
 	require.Empty(t, one[0].Properties["ambiguous_repos"])
 }
+
+// The edge for a repo carries the strongest evidence any image gives, not the
+// evidence of whichever image the pod lists first.
+func TestDeploysTo_BestEvidenceWinsRegardlessOfImageOrder(t *testing.T) {
+	tests := []struct {
+		name           string
+		images         []string
+		wantConfidence string
+		wantVia        string
+	}{
+		{"ghcr over a cloud-registry name match",
+			[]string{"gcr.io/p/api:1", "ghcr.io/acme/api:1"}, "high", "ghcr_image"},
+		{"owned registry over an unrecognised one",
+			[]string{"registry.internal:5000/team/api:1", "eu.gcr.io/p/api:1"}, "medium", "gcr_image"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, images := range [][]string{tt.images, {tt.images[1], tt.images[0]}} {
+				g := NewGraph([]asset.Asset{
+					{ID: "acme/api", Type: "github_repo"},
+					{ID: "prod/pod/api", Type: "k8s_pod", Metadata: map[string]string{
+						"images": images[0] + "," + images[1],
+					}},
+				})
+				edges := DeploysTo{}.Correlate(g)
+				require.Len(t, edges, 1, images)
+				require.Equal(t, tt.wantConfidence, edges[0].Properties["confidence"], images)
+				require.Equal(t, tt.wantVia, edges[0].Properties["matched_via"], images)
+			}
+		})
+	}
+}

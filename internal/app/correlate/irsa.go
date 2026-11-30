@@ -256,7 +256,7 @@ func (g irsaGrant) excludes(sa asset.Asset) bool {
 // on a key the token always carries, so StringLikeIfExists is StringLike.
 func irsaGrants(role asset.Asset, provider string) []irsaGrant {
 	var out []irsaGrant
-	for _, pol := range decodePolicies(role.Metadata["policies"]) {
+	for _, pol := range trustPolicies(role) {
 		if pol.Type != "trust" && pol.Type != "" {
 			continue
 		}

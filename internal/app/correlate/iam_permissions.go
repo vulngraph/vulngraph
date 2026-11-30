@@ -3,6 +3,7 @@ package correlate
 import (
 	"encoding/json"
 	"iter"
+	"maps"
 	"slices"
 	"strings"
 
@@ -233,7 +234,10 @@ func iamPermissionStream(role asset.Asset, scps []collectedPolicy) iter.Seq[asse
 			// Policy node ID: use ARN if available (managed policies) else synthesize.
 			policyID := policyIDFor(role, p)
 
-			for category := range categories {
+			// Sorted: every category's edge shares one (src, type, dst), and
+			// dedupe keeps the first of equals, so map order would make the
+			// stored category differ from run to run.
+			for _, category := range slices.Sorted(maps.Keys(categories)) {
 				key := role.ID + "|" + policyID + "|" + category
 				if policyEdgeSeen[key] {
 					continue

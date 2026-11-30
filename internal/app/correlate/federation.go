@@ -64,7 +64,7 @@ func (FederationTrust) Edges(g Graph) iter.Seq[asset.Edge] {
 //	or "repo:org/name:*"  (any branch)
 func githubOIDCStream(role asset.Asset, g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
-		policies := decodePolicies(role.Metadata["policies"])
+		policies := trustPolicies(role)
 		if len(policies) == 0 {
 			return
 		}

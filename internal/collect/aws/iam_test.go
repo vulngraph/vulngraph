@@ -408,6 +408,22 @@ func TestCollectPrincipals_IncompletePolicySetOmitted(t *testing.T) {
 	require.False(t, present)
 }
 
+// The trust document comes from ListRoles, not from the policy listing that
+// failed, so the role still carries it when `policies` is omitted.
+func TestCollectRoles_TrustPolicySurvivesIncompletePolicySet(t *testing.T) {
+	c := &degradedIAM{attachedErr: apiErr{code: "Throttling"}}
+	roles, _, err := collectRoles(context.Background(), c, newManagedPolicyCache(c), "1", time.Now())
+	require.NoError(t, err)
+	var role asset.Asset
+	for _, a := range roles {
+		if a.Type == "iam_role" {
+			role = a
+		}
+	}
+	require.NotContains(t, role.Metadata, "policies")
+	require.JSONEq(t, `{"Statement":[{"Effect":"Allow","Action":"sts:AssumeRole","Principal":{"Service":"ec2.amazonaws.com"}}]}`, role.Metadata["trust_policy"])
+}
+
 // A managed policy document that could not be fetched marks the set
 // incomplete, and the failure is not cached — the next principal retries.
 func TestManagedPolicyCache_FailuresNotCached(t *testing.T) {

@@ -80,7 +80,7 @@ func (HumanIdentityFederation) Edges(g Graph) iter.Seq[asset.Edge] {
 // extractOIDCSubs returns OIDC subject values from an IAM role's trust policies.
 // Parses the JSON document string and extracts any Condition :sub values.
 func extractOIDCSubs(role asset.Asset) []string {
-	policies := decodePolicies(role.Metadata["policies"])
+	policies := trustPolicies(role)
 	var subs []string
 	for _, pol := range policies {
 		if pol.Type != "trust" && pol.Type != "" {

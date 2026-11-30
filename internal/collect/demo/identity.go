@@ -112,6 +112,7 @@ func (b *builder) identity() {
 			ciem.MetaAWSOrganizationMembership: membership,
 			"permission_boundary_complete":     "true",
 			"policies":                         encode(append(r.policies, policy{Name: "trust", Type: "trust", Document: trust(r.service)})...),
+			"trust_policy":                     trust(r.service),
 			"public_trust":                     "false",
 			"mfa_required_to_assume":           "false",
 			"trust_entry":                      "service",

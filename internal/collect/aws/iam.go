@@ -253,6 +253,11 @@ func collectRoles(ctx context.Context, c iamAPI, cache *managedPolicyCache, acco
 			// "no trust document available", and aws-iam-public-trust-policy
 			// reads exactly this key.
 			if trustDoc != "" {
+				// Under its own key, not only inside `policies`: that key is
+				// omitted when the identity-policy read was incomplete, and the
+				// trust document, read in full from ListRoles, must still reach
+				// the rules that derive who may assume this role.
+				meta["trust_policy"] = trustDoc
 				meta["public_trust"] = strconv.FormatBool(trustHasWildcardPrincipal(trustDoc))
 				// Compensating-control signal for scoring: an MFA-gated or
 				// IdP-federated assumption path is materially harder to exploit,

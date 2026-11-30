@@ -1,7 +1,6 @@
 package correlate
 
 import (
-	"encoding/json"
 	"iter"
 	"slices"
 	"strings"
@@ -42,7 +41,7 @@ func (IAMCanAssume) Edges(g Graph) iter.Seq[asset.Edge] {
 			if !g.NeedsRecompute(role.ID) {
 				continue
 			}
-			for _, principalARN := range trustPrincipals(role.Metadata["policies"]) {
+			for _, principalARN := range trustPrincipals(role) {
 				if principalARN == role.ID {
 					continue
 				}
@@ -62,29 +61,29 @@ func (IAMCanAssume) Edges(g Graph) iter.Seq[asset.Edge] {
 	}
 }
 
+// trustPolicies returns the policies that may hold the role's trust document.
+// The collector publishes it under trust_policy because `policies` is omitted
+// when the identity-policy read was incomplete; a role stored before that key
+// existed carries its trust document only inside `policies`.
+func trustPolicies(role asset.Asset) []struct{ Type, Document string } {
+	if doc := role.Metadata["trust_policy"]; doc != "" {
+		return []struct{ Type, Document string }{{Type: "trust", Document: doc}}
+	}
+	return decodePolicies(role.Metadata["policies"])
+}
+
 // trustPrincipals extracts the concrete IAM principal ARNs that may assume the
-// role, from the trust policy stored in the policies metadata.
+// role, from its trust policy.
 //
 // Delegates to ciem.EvaluateTrustPolicy — the shared, deny-aware trust evaluator
 // the AWS collector also uses, rather than a second independent parser here.
 // Because blast-radius and enrichment BFS traverse these edges, a phantom edge
 // (e.g. one for a principal an explicit Deny has revoked) becomes a phantom
 // attack path.
-func trustPrincipals(policiesJSON string) []string {
-	if policiesJSON == "" {
-		return nil
-	}
-	var stored []struct {
-		Type     string `json:"type"`
-		Document string `json:"document"`
-	}
-	if err := json.Unmarshal([]byte(policiesJSON), &stored); err != nil {
-		return nil
-	}
-
+func trustPrincipals(role asset.Asset) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, p := range stored {
+	for _, p := range trustPolicies(role) {
 		if p.Type != "trust" || p.Document == "" {
 			continue
 		}

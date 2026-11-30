@@ -51,13 +51,12 @@ func (c *summarySnapshots) clock() time.Time {
 	return time.Now()
 }
 
-// lookup reports the retained snapshot for source and whether a new one may be
-// retained when none exists.
-func (c *summarySnapshots) lookup(source string) (Summary, bool, bool) {
+// lookup reports the retained snapshot for source.
+func (c *summarySnapshots) lookup(source string) (Summary, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	sum, ok := c.entries[source]
-	return sum, ok, ok || len(c.entries) < summarySnapshotSources
+	return sum, ok
 }
 
 func (c *summarySnapshots) store(source string, sum Summary) {
@@ -66,25 +65,18 @@ func (c *summarySnapshots) store(source string, sum Summary) {
 	if c.entries == nil {
 		c.entries = map[string]Summary{}
 	}
-	c.entries[source] = sum
+	if _, exists := c.entries[source]; exists || len(c.entries) < summarySnapshotSources {
+		c.entries[source] = sum
+	}
 }
 
 // get returns a snapshot no older than summaryMaxStale, or an error. load runs
 // at most once at a time per source.
 func (c *summarySnapshots) get(ctx context.Context, source string, load func(context.Context) (Summary, error)) (Summary, error) {
-	cached, ok, retain := c.lookup(source)
+	cached, ok := c.lookup(source)
 	age := c.clock().Sub(cached.ComputedAt)
 	if ok && age < summaryFreshFor {
 		return cached, nil
-	}
-	if !retain {
-		started := c.clock()
-		sum, err := load(ctx)
-		if err != nil {
-			return Summary{}, err
-		}
-		sum.ComputedAt = started
-		return sum, nil
 	}
 	done := c.refresh.DoChan(source, func() (result any, err error) {
 		defer func() {
@@ -92,6 +84,9 @@ func (c *summarySnapshots) get(ctx context.Context, source string, load func(con
 				err = fmt.Errorf("summary refresh panicked: %v", p)
 			}
 		}()
+		if current, exists := c.lookup(source); exists && c.clock().Sub(current.ComputedAt) < summaryFreshFor {
+			return current, nil
+		}
 		// Every waiter shares this scan, so one caller's cancellation must not
 		// fail the others. The timeout still bounds it.
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), summaryRefreshTimeout)
@@ -106,9 +101,9 @@ func (c *summarySnapshots) get(ctx context.Context, source string, load func(con
 		c.store(source, sum)
 		return sum, nil
 	})
-	usable := ok && age < summaryMaxStale
+	usable := func() bool { return ok && c.clock().Sub(cached.ComputedAt) < summaryMaxStale }
 	var fallback <-chan time.Time
-	if usable {
+	if usable() {
 		timer := time.NewTimer(summaryWaitFor)
 		defer timer.Stop()
 		fallback = timer.C
@@ -118,16 +113,19 @@ func (c *summarySnapshots) get(ctx context.Context, source string, load func(con
 		if res.Err == nil {
 			return res.Val.(Summary), nil
 		}
-		if usable {
-			log.FromContext(ctx).Warn().Err(res.Err).Dur("snapshot_age", age).
+		if usable() {
+			log.FromContext(ctx).Warn().Err(res.Err).Dur("snapshot_age", c.clock().Sub(cached.ComputedAt)).
 				Msg("finding summary refresh failed; serving the previous snapshot")
 			return cached, nil
 		}
 		return Summary{}, res.Err
 	case <-fallback:
-		return cached, nil
+		if usable() {
+			return cached, nil
+		}
+		return Summary{}, fmt.Errorf("summary snapshot expired while waiting for refresh")
 	case <-ctx.Done():
-		if usable {
+		if usable() {
 			return cached, nil
 		}
 		return Summary{}, ctx.Err()

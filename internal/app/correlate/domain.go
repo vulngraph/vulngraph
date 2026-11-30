@@ -519,7 +519,7 @@ func repoShortName(fullName string) string {
 // repos are often named <domain>_<service> by convention. Stripping the prefix
 // closes most of that gap; an ambiguous stripped name that resolves to more
 // than one repo is handled by DeploysTo the same way a plain ambiguous short
-// name is — an edge per candidate at medium confidence.
+// name is — an edge per candidate, demoted to low confidence.
 //
 // Only the first "_" segment is stripped, and only when something follows it, so
 // a repo genuinely named with an underscore (gamma_svc_c_infra → svc_c_infra)

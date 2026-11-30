@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -12,12 +13,21 @@ import (
 	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
+// River considers running attempts for rescue after one hour and exempts a
+// kind while its own timeout has not elapsed since fetch. The worker timeout
+// itself starts after middleware, so admission and execution need a shared
+// outer deadline. Leave a minute for cooperative shutdown and acknowledgment.
+const capacityRescueAfter = time.Hour
+
+var capacityJobKinds = rescueRegistrations()
+
 // Admission precedes Work, including Collect and whole-Result allocation. The
 // graph owns admission at its service entrypoints so boot/recovery cannot bypass
 // it, and a River wrapper cannot acquire a second permit around the same build.
 type capacityMiddleware struct {
 	river.MiddlewareDefaults
-	controller *worklimit.Controller
+	controller  *worklimit.Controller
+	rescueAfter time.Duration
 }
 
 // WorkerMiddleware is shared by the production client and integrated replays.
@@ -25,7 +35,7 @@ type capacityMiddleware struct {
 func WorkerMiddleware(controller *worklimit.Controller, metrics *obs.Metrics, pending ...*enrichwork.Repo) []rivertype.Middleware {
 	var middleware []rivertype.Middleware
 	if controller != nil {
-		middleware = append(middleware, &capacityMiddleware{controller: controller})
+		middleware = append(middleware, &capacityMiddleware{controller: controller, rescueAfter: capacityRescueAfter})
 	}
 	if metrics != nil {
 		middleware = append(middleware, &obsMiddleware{m: metrics})
@@ -40,6 +50,12 @@ func (m *capacityMiddleware) Work(ctx context.Context, job *rivertype.JobRow, in
 	class, managed := capacityClass(job.Kind)
 	var err error
 	if managed {
+		if job.AttemptedAt != nil {
+			horizon := max(m.rescueAfter, capacityJobKinds[job.Kind].timeout)
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, job.AttemptedAt.Add(horizon-min(time.Minute, horizon/10)))
+			defer cancel()
+		}
 		err = m.controller.Run(ctx, class, inner)
 	} else {
 		err = inner(ctx)

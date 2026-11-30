@@ -363,13 +363,14 @@ func NewClient(pool *pgxpool.Pool, deps Deps) (*river.Client[pgx.Tx], error) {
 
 	middleware := WorkerMiddleware(deps.Capacity, deps.Metrics, enrichwork.NewRepo(pool))
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Queues:            consumedQueues(rescueOnly),
-		Workers:           workers,
-		ErrorHandler:      jobErrorLogger{},
-		PeriodicJobs:      periodic,
-		Middleware:        middleware,
-		ReindexerSchedule: reindexerSchedule,
-		SoftStopTimeout:   workerSoftStopTimeout,
+		RescueStuckJobsAfter: capacityRescueAfter,
+		Queues:               consumedQueues(rescueOnly),
+		Workers:              workers,
+		ErrorHandler:         jobErrorLogger{},
+		PeriodicJobs:         periodic,
+		Middleware:           middleware,
+		ReindexerSchedule:    reindexerSchedule,
+		SoftStopTimeout:      workerSoftStopTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("NewClient: %w", err)
@@ -535,13 +536,14 @@ func NewScanClient(pool *pgxpool.Pool, deps ScanDeps, cfg PeriodicConfig) (*rive
 		middleware = append(middleware, &obsMiddleware{m: deps.Metrics})
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Queues:            consumedQueues(rescueOnly), // one disk-volume job at a time
-		Workers:           workers,
-		ErrorHandler:      jobErrorLogger{},
-		Middleware:        middleware,
-		PeriodicJobs:      buildPeriodicJobs(cfg),
-		ReindexerSchedule: reindexerSchedule,
-		SoftStopTimeout:   scannerSoftStopTimeout,
+		RescueStuckJobsAfter: capacityRescueAfter,
+		Queues:               consumedQueues(rescueOnly), // one disk-volume job at a time
+		Workers:              workers,
+		ErrorHandler:         jobErrorLogger{},
+		Middleware:           middleware,
+		PeriodicJobs:         buildPeriodicJobs(cfg),
+		ReindexerSchedule:    reindexerSchedule,
+		SoftStopTimeout:      scannerSoftStopTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("NewScanClient: %w", err)

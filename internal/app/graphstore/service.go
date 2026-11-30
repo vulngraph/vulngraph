@@ -97,17 +97,19 @@ type Service struct {
 	signalsDirty     bool
 	lastSignalRows   atomic.Int64
 	lastSignalLockNS atomic.Int64
-	packageInventory explore.Repo
-	packageNames     PackageNameReader
-	packageSeeds     atomic.Pointer[packageSeedSet]
-	mu               sync.RWMutex
-	db               *ladybugDB
-	bufferMB         int         // remembered so SyncFromSources can build a fresh DB
-	poolSize         int         // connection pool depth (LADYBUG_POOL_SIZE)
-	queryThreads     int         // per-connection Ladybug threads (LADYBUG_QUERY_THREADS)
-	loadThreads      int         // COPY-load parallelism (LADYBUG_LOAD_THREADS); 0 = default
-	snapshotPath     string      // LADYBUG_SNAPSHOT_PATH; empty = snapshots disabled
-	synced           atomic.Bool // true once the first full sync has completed
+	// signalRowLimitOverride lowers signalRefreshMaxRows in tests; zero in production.
+	signalRowLimitOverride int
+	packageInventory       explore.Repo
+	packageNames           PackageNameReader
+	packageSeeds           atomic.Pointer[packageSeedSet]
+	mu                     sync.RWMutex
+	db                     *ladybugDB
+	bufferMB               int         // remembered so SyncFromSources can build a fresh DB
+	poolSize               int         // connection pool depth (LADYBUG_POOL_SIZE)
+	queryThreads           int         // per-connection Ladybug threads (LADYBUG_QUERY_THREADS)
+	loadThreads            int         // COPY-load parallelism (LADYBUG_LOAD_THREADS); 0 = default
+	snapshotPath           string      // LADYBUG_SNAPSHOT_PATH; empty = snapshots disabled
+	synced                 atomic.Bool // true once the first full sync has completed
 	// lastLoadVersion and lastLoadAt describe the last successful read of the
 	// whole load set, whichever path it then took: the load-set marker version
 	// read BEFORE that read, and when it finished. See SyncIfLoadSetChanged.

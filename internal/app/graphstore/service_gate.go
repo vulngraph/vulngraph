@@ -2,6 +2,7 @@ package graphstore
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -69,7 +70,12 @@ func (s *Service) SyncIfLoadSetChanged(ctx context.Context, marker LoadSetMarker
 	if !s.loadSetUnchanged(version, writesOpen, start) {
 		return s.SyncFromSources(ctx, version, assets, edges, signals)
 	}
-	if err := s.RefreshSignals(ctx, signals); err != nil {
+	err = s.RefreshSignals(ctx, signals)
+	if errors.Is(err, errSignalRefreshTooLarge) {
+		// Nothing was written. The full path rebuilds with the new signals.
+		return s.SyncFromSources(ctx, version, assets, edges, signals)
+	}
+	if err != nil {
 		// A failed signal write drops the latched digest so that the next sync
 		// rebuilds. Forget the loaded version too, or the next sync would come
 		// back here instead of reaching that rebuild.

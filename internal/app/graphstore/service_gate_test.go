@@ -169,6 +169,29 @@ func TestGate_FailedSignalRefreshForcesTheNextRead(t *testing.T) {
 	assert.True(t, f.sync(t))
 }
 
+// A refresh too large to write under the read lock must not be written in
+// place, and must not leave the old signals served: the graph is rebuilt.
+func TestGate_OversizedSignalRefreshRebuildsInsteadOfWritingInPlace(t *testing.T) {
+	f := newGateFixture(t)
+	require.True(t, f.sync(t))
+	f.svc.signalRowLimitOverride = 1
+
+	f.sigs = map[string]NodeSignals{
+		"lb-1":  {HasKEV: true, Exploitable: true, MaxScore: 95, PrivescCount: 2},
+		"pod-1": {MaxScore: 41},
+	}
+	assert.True(t, f.sync(t), "two changed rows exceed the limit of one: the load set is read")
+	assert.Equal(t, syncPathFull, f.svc.LastSyncPath())
+	_, lock := f.svc.SignalRefreshStats()
+	assert.Zero(t, lock, "the in-place write must not have taken the read lock")
+	res, err := f.svc.RunCypher(context.Background(), `MATCH (n:Asset {id: "lb-1"}) RETURN n`, 10, 10)
+	require.NoError(t, err)
+	require.Len(t, res.Nodes, 1)
+	assert.Equal(t, 95, res.Nodes[0].MaxScore)
+
+	assert.False(t, f.sync(t), "the rebuild latched the new signals, so the next sweep is cheap again")
+}
+
 // The safety interval and the restamp window are only safe relative to the
 // liveness windows they are derived from. If a window shrinks, these must be
 // revisited rather than silently outliving it.

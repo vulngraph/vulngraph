@@ -9,6 +9,20 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
+// signalRefreshMaxRows is the most node rows one in-place signal refresh writes.
+//
+// The write holds the lock that every graph read waits on, and it runs inside
+// the serving database's buffer pool. Measured on a 1,000,001-node graph, about
+// 280,000 changed rows held that lock for 15.7 s and then exhausted a 1280 MB
+// pool. Above this limit the caller builds a replacement graph instead, which
+// readers do not wait on. At the measured ~56 µs per row this bounds the hold
+// to roughly half a second.
+const signalRefreshMaxRows = 10_000
+
+// errSignalRefreshTooLarge reports a refresh refused before any write. The
+// live graph and the latched digest are untouched.
+var errSignalRefreshTooLarge = errors.New("graphstore: signal refresh exceeds the in-place row limit")
+
 // RefreshSignals updates finding-derived signal columns in the live Ladybug graph and
 // refreshes the in-memory caches without a full topology rebuild. Called by
 // SyncIfLoadSetChanged when the load-set marker shows no write since the load
@@ -58,6 +72,9 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 	}
 	s.lastSignalRows.Store(int64(count))
 	s.lastSignalLockNS.Store(0)
+	if count > s.signalRowLimit() {
+		return fmt.Errorf("RefreshSignals: %d changed rows: %w", count, errSignalRefreshTooLarge)
+	}
 
 	// Prepare deltas before taking the read-blocking lock, then write only the
 	// changed nodes to their actual labels. writerMu keeps this baseline stable.
@@ -118,6 +135,14 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 		Int("rows", count).
 		Msg("graphstore: signals refreshed (no topology rebuild)")
 	return nil
+}
+
+// signalRowLimit is signalRefreshMaxRows unless a test lowered it.
+func (s *Service) signalRowLimit() int {
+	if s.signalRowLimitOverride > 0 {
+		return s.signalRowLimitOverride
+	}
+	return signalRefreshMaxRows
 }
 
 func signalRow(id string, sig NodeSignals, exposed bool) map[string]any {

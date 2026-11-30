@@ -2,6 +2,7 @@ package graphstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -246,7 +247,12 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 		}
 		refreshed := true
 		if prev.Signals != dig.Signals {
-			if sErr := s.applySignals(ctx, sigByResource); sErr != nil {
+			sErr := s.applySignals(ctx, sigByResource)
+			switch {
+			case errors.Is(sErr, errSignalRefreshTooLarge):
+				logger.Info().Err(sErr).Msg("graphstore: too many changed signals to write in place — rebuilding")
+				refreshed = false
+			case sErr != nil:
 				logger.Warn().Err(sErr).Msg("graphstore: signal refresh failed — falling through to full rebuild")
 				refreshed = false
 			}

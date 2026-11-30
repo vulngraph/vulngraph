@@ -2,6 +2,7 @@ package correlate
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -49,6 +50,14 @@ func irsaRole(arn, provider string, subs ...string) asset.Asset {
 		"federated_provider": provider,
 		"policies":           irsaTrustPolicy(provider, subs...),
 	}}
+}
+
+// irsaRoleLike is irsaRole with its subs under StringLike, the only operator
+// under which a "*" in a sub is a wildcard.
+func irsaRoleLike(arn, provider string, subs ...string) asset.Asset {
+	role := irsaRole(arn, provider, subs...)
+	role.Metadata["policies"] = strings.Replace(role.Metadata["policies"], "StringEquals", "StringLike", 1)
+	return role
 }
 
 func eksCluster(name string) asset.Asset {
@@ -141,7 +150,7 @@ func TestIRSATrust(t *testing.T) {
 			k8sSA("prod", "payments", "worker"),
 			k8sSA("prod", "billing", "api"),
 			k8sSA("staging", "payments", "api"),
-			irsaRole("arn:aws:iam::1:role/r", testOIDCProvider, "system:serviceaccount:payments:*"),
+			irsaRoleLike("arn:aws:iam::1:role/r", testOIDCProvider, "system:serviceaccount:payments:*"),
 		})
 		var srcs []string
 		for _, e := range (IRSATrust{}).Correlate(g) {
@@ -159,7 +168,7 @@ func TestIRSATrust(t *testing.T) {
 			eksCluster("prod"),
 			k8sSA("blue", "payments", "api"),
 			k8sSA("green", "payments", "api"),
-			irsaRole("arn:aws:iam::1:role/r", testOIDCProvider, "system:serviceaccount:payments:*"),
+			irsaRoleLike("arn:aws:iam::1:role/r", testOIDCProvider, "system:serviceaccount:payments:*"),
 		})
 		require.Empty(t, IRSATrust{}.Correlate(g))
 	})
@@ -168,7 +177,7 @@ func TestIRSATrust(t *testing.T) {
 		g := NewGraph([]asset.Asset{
 			eksCluster("prod"),
 			k8sSA("blue", "payments", "api"),
-			irsaRole("arn:aws:iam::1:role/r", testOIDCProvider, "system:serviceaccount:*"),
+			irsaRoleLike("arn:aws:iam::1:role/r", testOIDCProvider, "system:serviceaccount:*"),
 		})
 		edges := IRSATrust{}.Correlate(g)
 		require.Len(t, edges, 1)
@@ -305,6 +314,30 @@ func TestIRSATrust_SubOperators(t *testing.T) {
 		{"a negated literal is not a pattern",
 			map[string]any{"StringNotEquals": map[string]any{subKey: "system:serviceaccount:payments:*"}},
 			[]string{"payments:api", "payments:worker", "billing:cron"}},
+		// AWS compares a StringEquals value literally; no ServiceAccount's sub
+		// ends in a star character.
+		{"a star under StringEquals is not a wildcard",
+			map[string]any{"StringEquals": map[string]any{subKey: "system:serviceaccount:payments:*"}},
+			nil},
+		{"a qualified StringLike is still a pattern",
+			map[string]any{"ForAnyValue:StringLike": map[string]any{subKey: "system:serviceaccount:payments:*"}},
+			[]string{"payments:api", "payments:worker"}},
+		// Conditions of one statement are ANDed: the sub must satisfy both.
+		{"a pattern and a literal on sub admit only what satisfies both",
+			map[string]any{
+				"StringLike":   map[string]any{subKey: "system:serviceaccount:payments:*"},
+				"StringEquals": map[string]any{subKey: "system:serviceaccount:payments:api"},
+			},
+			[]string{"payments:api"}},
+		{"a pattern and a literal that no sub satisfies together admit nothing",
+			map[string]any{
+				"StringLike":   map[string]any{subKey: "system:serviceaccount:payments:*"},
+				"StringEquals": map[string]any{subKey: "system:serviceaccount:billing:cron"},
+			},
+			nil},
+		{"a sub that is not a ServiceAccount's admits nothing",
+			map[string]any{"StringEquals": map[string]any{subKey: "repo:acme/api:ref:refs/heads/main"}},
+			nil},
 		{"an aud check alone admits every SA in the cluster",
 			map[string]any{"StringEquals": map[string]any{audKey: "sts.amazonaws.com"}},
 			[]string{"payments:api", "payments:worker", "billing:cron"}},

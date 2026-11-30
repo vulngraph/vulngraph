@@ -3,10 +3,12 @@ package correlate
 import (
 	"encoding/json"
 	"iter"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/ciem"
 	"github.com/vulngraph/vulngraph/internal/awspolicy"
 )
 
@@ -61,67 +63,244 @@ func (FederationTrust) Edges(g Graph) iter.Seq[asset.Edge] {
 // GitHub trust policy condition format:
 //
 //	"token.actions.githubusercontent.com:sub": "repo:org/name:ref:refs/heads/main"
-//	or "repo:org/name:*"  (any branch)
+//	or "repo:org/name:*"  (any branch, under StringLike only)
+//
+// Grants whose repo set is exact are emitted first, so a repo admitted both
+// exactly and by an approximated grant keeps the exact edge.
 func githubOIDCStream(role asset.Asset, g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
-		policies := trustPolicies(role)
-		if len(policies) == 0 {
-			return
-		}
-
-		seen := map[string]bool{}
-		emit := func(repo asset.Asset, sub string) bool {
-			if seen[repo.ID] {
-				return true
-			}
-			seen[repo.ID] = true
-			return yield(asset.Edge{
-				SrcID: repo.ID, SrcType: "github_repo",
-				DstID: role.ID, DstType: role.Type,
-				EdgeType: EdgeFederatedAccess,
-				Properties: map[string]string{
-					"origin":     edgeOrigin,
-					"rule":       "federation_trust",
-					"trust_type": "github_oidc",
-					"subject":    sub,
-					"provenance": "trust_policy",
-				},
-			})
-		}
-		for _, pol := range policies {
+		var grants []githubGrant
+		for _, pol := range trustPolicies(role) {
 			// Only trust policies contain federated principals; skip identity/boundary/scp.
 			if pol.Type != "trust" && pol.Type != "" {
 				continue
 			}
-			for _, sub := range extractGitHubSubjects(pol.Document) {
-				// sub format: "repo:org/name:ref:refs/heads/main" or "repo:org/name:*".
-				// The full "org/name" is required: a short-name match would link
-				// repo:otherorg/infra to every repo called "infra" in the estate.
-				pattern := githubRepoFromSub(sub)
-				if pattern == "" {
+			grants = append(grants, githubGrants(pol.Document)...)
+		}
+
+		seen := map[string]bool{}
+		for _, approximate := range []bool{false, true} {
+			for _, grant := range grants {
+				if grant.approximate() != approximate {
 					continue
 				}
-				if !strings.ContainsAny(pattern, "*?") {
-					if repo, ok := g.RepoByFullName(pattern); ok {
-						if !emit(repo, sub) {
-							return
-						}
+				for m := range grant.repos(g) {
+					if seen[m.repo.ID] {
+						continue
 					}
-					continue
-				}
-				// A wildcard subject (StringLike "repo:org/*:ref:refs/heads/main")
-				// trusts every repo whose full name the pattern can match.
-				for _, repo := range g.GitHubRepos() {
-					if githubSubjectMatchesRepo(sub, repo.ID) {
-						if !emit(repo, sub) {
-							return
-						}
+					seen[m.repo.ID] = true
+					if !yield(githubEdge(m.repo, role, m.subject, approximate)) {
+						return
 					}
 				}
 			}
 		}
-
 	}
+}
+
+func githubEdge(repo, role asset.Asset, sub string, approximate bool) asset.Edge {
+	props := map[string]string{
+		"origin":     edgeOrigin,
+		"rule":       "federation_trust",
+		"trust_type": "github_oidc",
+		"subject":    sub,
+		"provenance": "trust_policy",
+	}
+	if approximate {
+		props["confidence"] = confidenceMedium
+	}
+	return asset.Edge{
+		SrcID: repo.ID, SrcType: "github_repo",
+		DstID: role.ID, DstType: role.Type,
+		EdgeType:   EdgeFederatedAccess,
+		Properties: props,
+	}
+}
+
+// subCondition is one condition on a web-identity token's sub claim. A token
+// satisfies it when its sub matches any one of the values. like marks the
+// StringLike family, whose values are glob patterns; every other string
+// operator compares the value literally, so "repo:org/*" under StringEquals
+// names a sub that ends in a star character, which no token carries.
+type subCondition struct {
+	values []string
+	like   bool
+	fold   bool // ...IgnoreCase
+}
+
+// matches reports whether a concrete sub satisfies the condition.
+func (c subCondition) matches(sub string) bool {
+	for _, v := range c.values {
+		switch {
+		case c.like && ciem.WildcardMatch(v, sub):
+			return true
+		case c.fold && strings.EqualFold(v, sub):
+			return true
+		case v == sub:
+			return true
+		}
+	}
+	return false
+}
+
+// subConditions returns a trust statement's conditions on the sub claim of the
+// keys keyOK accepts (lowercased): those a token's sub must match, and those it
+// must not. IAM ANDs the conditions of one statement, so a token is admitted
+// only when it satisfies every required one and no negated one. Operators and
+// keys are read in sorted order so the result is the same on every run. An
+// operator is read as on a key the token always carries, so StringLikeIfExists
+// is StringLike.
+func subConditions(stmt trustStatement, keyOK func(key string) bool) (required, negated []subCondition) {
+	for _, op := range slices.Sorted(maps.Keys(stmt.Condition)) {
+		matching, neg := awspolicy.PresentKeyOperator(op)
+		if !matching && !neg {
+			continue
+		}
+		lowerOp := strings.ToLower(op)
+		condMap := stmt.Condition[op]
+		for _, key := range slices.Sorted(maps.Keys(condMap)) {
+			if lk := strings.ToLower(key); !strings.HasSuffix(lk, ":sub") || !keyOK(lk) {
+				continue
+			}
+			c := subCondition{
+				values: conditionStrings(condMap[key]),
+				like:   strings.Contains(lowerOp, "like"),
+				fold:   strings.Contains(lowerOp, "ignorecase"),
+			}
+			if matching {
+				required = append(required, c)
+			} else {
+				negated = append(negated, c)
+			}
+		}
+	}
+	return required, negated
+}
+
+// githubGrant is one Allow statement federating GitHub Actions: the sub
+// conditions a workflow's token must all satisfy. With none, GitHub's provider
+// issues tokens to every workflow in every repository on github.com and an aud
+// check alone does not narrow that, so the role is assumable from ANY repo.
+//
+// A sub under a negated operator (StringNotLike) names repos kept OUT; it is
+// not read, so the grant is never narrower than its required conditions.
+type githubGrant struct {
+	required []subCondition
+}
+
+// githubMatch is a repo a grant admits and the sub value that admitted it.
+type githubMatch struct {
+	repo    asset.Asset
+	subject string
+}
+
+// literal returns the first required condition compared literally, if any.
+func (gr githubGrant) literal() (subCondition, bool) {
+	for _, c := range gr.required {
+		if !c.like {
+			return c, true
+		}
+	}
+	return subCondition{}, false
+}
+
+// approximate reports whether repos over-approximates the grant: several
+// pattern conditions and no literal one. Each repo it returns can satisfy
+// every pattern on its own, which is necessary but does not prove one token
+// satisfies them all.
+func (gr githubGrant) approximate() bool {
+	_, hasLiteral := gr.literal()
+	return !hasLiteral && len(gr.required) > 1
+}
+
+// repos streams the collected repos whose workflows the grant admits.
+func (gr githubGrant) repos(g Graph) iter.Seq[githubMatch] {
+	lit, ok := gr.literal()
+	if !ok {
+		return gr.patternRepos(g)
+	}
+	// A literal condition lists the only subs that can be admitted, so the
+	// statement's AND is decided exactly: each listed sub either satisfies
+	// every other condition or it does not.
+	return func(yield func(githubMatch) bool) {
+		for _, sub := range lit.values {
+			// A literal "*" or "?" is a character no GitHub sub contains.
+			if strings.ContainsAny(sub, "*?") || !gr.admits(sub) {
+				continue
+			}
+			// The full "org/name" is required: a short-name match would link
+			// repo:otherorg/infra to every repo called "infra" in the estate.
+			if repo, ok := g.RepoByFullName(githubRepoFromSub(sub)); ok {
+				if !yield(githubMatch{repo: repo, subject: sub}) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// admits reports whether a concrete sub satisfies every required condition.
+func (gr githubGrant) admits(sub string) bool {
+	for _, c := range gr.required {
+		if !c.matches(sub) {
+			return false
+		}
+	}
+	return true
+}
+
+// patternRepos resolves a grant whose conditions are all patterns (or absent):
+// the repos the first condition's patterns can match, kept only if every
+// further condition has a pattern the repo can match too.
+func (gr githubGrant) patternRepos(g Graph) iter.Seq[githubMatch] {
+	first := subCondition{values: []string{"*"}, like: true}
+	var rest []subCondition
+	if len(gr.required) > 0 {
+		first, rest = gr.required[0], gr.required[1:]
+	}
+	return func(yield func(githubMatch) bool) {
+		for _, pattern := range first.values {
+			for repo := range githubReposForPattern(g, pattern) {
+				if githubRepoSatisfiesAll(rest, repo.ID) && !yield(githubMatch{repo: repo, subject: pattern}) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// githubReposForPattern streams the repos a StringLike sub pattern trusts: the
+// one it names, or, when the "org/name" part holds a wildcard
+// ("repo:org/*:ref:refs/heads/main"), every repo whose full name it can match.
+func githubReposForPattern(g Graph, pattern string) iter.Seq[asset.Asset] {
+	return func(yield func(asset.Asset) bool) {
+		name := githubRepoFromSub(pattern)
+		if name == "" {
+			return
+		}
+		if !strings.ContainsAny(name, "*?") {
+			if repo, ok := g.RepoByFullName(name); ok {
+				yield(repo)
+			}
+			return
+		}
+		for _, repo := range g.GitHubRepos() {
+			if githubSubjectMatchesRepo(pattern, repo.ID) && !yield(repo) {
+				return
+			}
+		}
+	}
+}
+
+// githubRepoSatisfiesAll reports whether each pattern condition has a pattern
+// that some token GitHub issues to repoFull can satisfy.
+func githubRepoSatisfiesAll(conds []subCondition, repoFull string) bool {
+	for _, c := range conds {
+		if !slices.ContainsFunc(c.values, func(p string) bool { return githubSubjectMatchesRepo(p, repoFull) }) {
+			return false
+		}
+	}
+	return true
 }
 
 // githubSubjectMatchesRepo reports whether a StringLike sub pattern can be
@@ -170,48 +349,25 @@ type trustStatement struct {
 	Condition map[string]map[string]any `json:"Condition"`
 }
 
-// extractGitHubSubjects finds GitHub Actions OIDC sub conditions in a trust
-// policy document.
+// githubGrants returns one githubGrant per Allow statement of a trust policy
+// document that federates GitHub Actions.
 //
 // Statement is accepted as a single object as well as an array, since a role
 // trusted by GitHub Actions almost always has exactly one trust statement (the
 // single-object shape), not the array shape — this is the common case, not an
 // edge case.
-func extractGitHubSubjects(document string) []string {
-	var subjects []string
+func githubGrants(document string) []githubGrant {
+	var grants []githubGrant
 	for _, stmt := range trustStatements(document) {
-		if !strings.EqualFold(stmt.Effect, "Allow") {
+		if !strings.EqualFold(stmt.Effect, "Allow") || !hasFederatedGitHub(stmt.Principal) {
 			continue
 		}
-		if !hasFederatedGitHub(stmt.Principal) {
-			continue
-		}
-		// A sub names the repos let in only under a matching operator
-		// (StringEquals, StringLike, either ...IfExists, as a token always
-		// carries sub): under a negated one (StringNotLike) it names the
-		// repos kept OUT, so reading it as the subject would invert the trust.
-		found := false
-		for op, condMap := range stmt.Condition {
-			if matching, _ := awspolicy.PresentKeyOperator(op); !matching {
-				continue
-			}
-			for key, val := range condMap {
-				if strings.HasSuffix(strings.ToLower(key), ":sub") &&
-					strings.Contains(strings.ToLower(key), "actions.githubusercontent.com") {
-					subjects = append(subjects, conditionStrings(val)...)
-					found = true
-				}
-			}
-		}
-		// No sub condition: GitHub's provider issues tokens to every workflow
-		// in every repository on github.com, and an aud check alone does not
-		// narrow that, so the role is assumable from ANY repo. It is reported
-		// as the subject "*", which matches every repo in the graph.
-		if !found {
-			subjects = append(subjects, "*")
-		}
+		required, _ := subConditions(stmt, func(key string) bool {
+			return strings.Contains(key, "actions.githubusercontent.com")
+		})
+		grants = append(grants, githubGrant{required: required})
 	}
-	return subjects
+	return grants
 }
 
 // trustStatements decodes a trust policy's Statement(s), tolerant of the

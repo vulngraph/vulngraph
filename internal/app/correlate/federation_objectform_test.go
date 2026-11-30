@@ -90,3 +90,18 @@ func TestExtractGitHubSubjects_IfExistsSubIsTheSubject(t *testing.T) {
 
 	require.Equal(t, []string{"repo:example/api:*"}, extractGitHubSubjects(doc))
 }
+
+// extractGitHubSubjects flattens the sub values githubGrants reads from a
+// trust document, with "*" for a grant that has no sub condition.
+func extractGitHubSubjects(document string) []string {
+	var subjects []string
+	for _, grant := range githubGrants(document) {
+		if len(grant.required) == 0 {
+			subjects = append(subjects, "*")
+		}
+		for _, c := range grant.required {
+			subjects = append(subjects, c.values...)
+		}
+	}
+	return subjects
+}

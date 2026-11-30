@@ -59,6 +59,28 @@ func TestFederationTrust_SubjectMatching(t *testing.T) {
 		{"a star before the name is as broad as IAM makes it",
 			`,"Condition":{"StringLike":{"token.actions.githubusercontent.com:sub":"repo:*/infra"}}`,
 			[]string{"acme-labs/tool", "acme/api", "acme/infra", "otherorg/infra"}},
+		// AWS compares a StringEquals value literally, so these name a sub
+		// containing a star character, which GitHub never issues.
+		{"a star in the repo under StringEquals matches nothing",
+			`,"Condition":{"StringEquals":{"token.actions.githubusercontent.com:sub":"repo:acme/*"}}`,
+			nil},
+		{"a star in the ref under StringEquals matches nothing",
+			`,"Condition":{"StringEquals":{"token.actions.githubusercontent.com:sub":"repo:acme/api:*"}}`,
+			nil},
+		{"a qualified StringLike is still a pattern",
+			`,"Condition":{"ForAnyValue:StringLike":{"token.actions.githubusercontent.com:sub":"repo:acme/*:ref:refs/heads/main"}}`,
+			[]string{"acme/api", "acme/infra"}},
+		// Conditions of one statement are ANDed: only a sub that satisfies both.
+		{"a literal and a pattern on sub admit only what satisfies both",
+			`,"Condition":{` +
+				`"StringEquals":{"token.actions.githubusercontent.com:sub":["repo:acme/api:ref:refs/heads/main","repo:acme/infra:ref:refs/heads/main"]},` +
+				`"StringLike":{"token.actions.githubusercontent.com:sub":"repo:acme/api:*"}}`,
+			[]string{"acme/api"}},
+		{"two patterns on sub admit only repos both can match",
+			`,"Condition":{` +
+				`"StringLike":{"token.actions.githubusercontent.com:sub":"repo:acme/*"},` +
+				`"StringLikeIfExists":{"token.actions.githubusercontent.com:sub":"repo:acme/a*"}}`,
+			[]string{"acme/api"}},
 		{"no sub condition trusts every repo",
 			`,"Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com"}}`,
 			[]string{"acme-labs/tool", "acme/api", "acme/infra", "otherorg/infra"}},
@@ -69,6 +91,29 @@ func TestFederationTrust_SubjectMatching(t *testing.T) {
 			require.Equal(t, tc.want, federatedRepos(g))
 		})
 	}
+}
+
+// Two pattern conditions are checked one at a time, which cannot prove a single
+// token satisfies both, so that edge says it is approximate. A repo an exact
+// statement also admits keeps the exact edge.
+func TestFederationTrust_TwoPatternConditionsAreMediumConfidence(t *testing.T) {
+	const twoPatterns = `{"Effect":"Allow",` +
+		`"Principal":{"Federated":"arn:aws:iam::1:oidc-provider/token.actions.githubusercontent.com"},` +
+		`"Condition":{` +
+		`"StringLike":{"token.actions.githubusercontent.com:sub":"repo:acme/*"},` +
+		`"StringLikeIfExists":{"token.actions.githubusercontent.com:sub":"repo:*:ref:refs/heads/main"}}}`
+	const exact = `{"Effect":"Allow",` +
+		`"Principal":{"Federated":"arn:aws:iam::1:oidc-provider/token.actions.githubusercontent.com"},` +
+		`"Condition":{"StringEquals":{"token.actions.githubusercontent.com:sub":"repo:acme/api:ref:refs/heads/main"}}}`
+	doc := `{"Statement":[` + twoPatterns + `,` + exact + `]}`
+	role := asset.Asset{ID: "arn:aws:iam::1:role/ci", Type: "iam_role", Metadata: map[string]string{"trust_policy": doc}}
+	g := NewGraph([]asset.Asset{role, {ID: "acme/api", Type: "github_repo"}, {ID: "acme/infra", Type: "github_repo"}})
+
+	confidence := map[string]string{}
+	for _, e := range (FederationTrust{}).Correlate(g) {
+		confidence[e.SrcID] = e.Properties["confidence"]
+	}
+	require.Equal(t, map[string]string{"acme/api": "", "acme/infra": confidenceMedium}, confidence)
 }
 
 func TestGitHubSubjectMatchesRepo(t *testing.T) {

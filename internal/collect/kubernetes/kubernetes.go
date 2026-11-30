@@ -151,7 +151,8 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 
 		// Fetch ServiceAccounts first so pods can inherit the IRSA/WIF role
 		// annotation that standard setups put on the SA, not the pod. saRoles maps
-		// SA name → eks.amazonaws.com/role-arn (or GKE WIF SA email).
+		// SA name → eks.amazonaws.com/role-arn, or the GKE Workload Identity
+		// service account as the GCP collector IDs it ("serviceAccount:<email>").
 		sas, saErr := client.ListServiceAccounts(ctx, nsName)
 		if saErr != nil {
 			// Best-effort, but an un-fetched SA list means absent ≠ deleted: flag

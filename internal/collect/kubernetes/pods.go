@@ -101,11 +101,10 @@ func podAsset(pod corev1.Pod, cluster string, now time.Time) (asset.Asset, []ass
 	// IRSA (IAM Roles for Service Accounts): the pod annotation carries the AWS
 	// IAM role ARN the workload runs as. Set exec_role so the ExecutesAs correlate
 	// rule creates the pod→IAM_role edge, enabling blast radius through the role.
-	// GKE Workload Identity uses a different annotation but the same principle.
-	irsaRole := pod.Annotations["eks.amazonaws.com/role-arn"] // AWS EKS IRSA
-	if irsaRole == "" {
-		irsaRole = pod.Annotations["iam.gke.io/service-account"] // GKE Workload Identity
-	}
+	// GKE Workload Identity has no pod annotation: it is declared on the
+	// ServiceAccount (iam.gke.io/gcp-service-account), which Collect resolves
+	// for the pod along with the ServiceAccount-level IRSA role.
+	irsaRole := pod.Annotations["eks.amazonaws.com/role-arn"]
 
 	meta := map[string]string{
 		"namespace":             pod.Namespace,

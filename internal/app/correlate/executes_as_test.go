@@ -193,3 +193,55 @@ func TestExecutesAs_StagedVerdictDoesNotDependOnPaging(t *testing.T) {
 	require.Len(t, changed, 1)
 	require.Equal(t, confidenceHigh, changed[0].Properties["confidence"])
 }
+
+// A GKE pod runs as the GCP service account its ServiceAccount is annotated
+// with; the Kubernetes collector resolves that onto the pod as
+// "serviceAccount:<email>", the ID gcp_service_account assets carry. The pod
+// must get its executes_as edge on the legacy path, on the staged path
+// whatever the paging, and when a partial run touches only the pod. A bare
+// email names no principal and gets none.
+func TestExecutesAs_GKEPodReachesItsGCPServiceAccount(t *testing.T) {
+	const (
+		email = "api@proj.iam.gserviceaccount.com"
+		gcpSA = "serviceAccount:" + email
+	)
+	sa := k8sSA("gke", "prod", "api")
+	sa.Metadata = map[string]string{"namespace": "prod", "iam.gke.io/gcp-service-account": email}
+	rows := []asset.Asset{
+		{ID: gcpSA, Type: "gcp_service_account", AccountID: "proj"},
+		sa,
+		{ID: "gke/pod/prod/bare", Type: "k8s_pod",
+			Metadata: map[string]string{"namespace": "prod", "service_account": "api", "exec_role": email}},
+	}
+	var want []asset.Edge
+	for i := range 5 {
+		id := fmt.Sprintf("gke/pod/prod/api-%d", i)
+		rows = append(rows, asset.Asset{ID: id, Type: "k8s_pod",
+			Metadata: map[string]string{"namespace": "prod", "service_account": "api", "exec_role": gcpSA}})
+		want = append(want, asset.Edge{
+			SrcID: id, SrcType: "k8s_pod", DstID: gcpSA, DstType: "gcp_service_account", EdgeType: EdgeExecutesAs,
+			Properties: map[string]string{"origin": edgeOrigin, "rule": "executes_as",
+				"confidence": confidenceMedium, "basis": basisAnnotationUnverified},
+		})
+	}
+	rules := []Rule{ExecutesAs{}}
+	ctx := context.Background()
+
+	legacy := &fakeWriter{}
+	_, err := NewService(fakeLoader{assets: rows}, legacy, rules).Correlate(ctx)
+	require.NoError(t, err)
+	require.ElementsMatch(t, want, legacy.got)
+
+	limits := DefaultStagedViewLimits()
+	limits.PageRows = 1
+	staged := &fakeWriter{}
+	_, err = NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, staged, rules).WithStagedViews(limits).Correlate(ctx)
+	require.NoError(t, err)
+	require.ElementsMatch(t, legacy.got, staged.got)
+
+	partial := &fakeWriter{}
+	_, err = NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, partial, rules).WithStagedViews(limits).
+		PartialCorrelate(ctx, []string{"gke/pod/prod/api-3"})
+	require.NoError(t, err)
+	require.Equal(t, want[3:4], partial.got)
+}

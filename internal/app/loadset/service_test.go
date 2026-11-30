@@ -76,6 +76,21 @@ func TestRestampDoesNotBumpOrOpen(t *testing.T) {
 	assert.Equal(t, before.Version+1, state(t, svc).Version)
 }
 
+// Rows a writer has not re-stamped for longer than a liveness window have left
+// the load set. Writing them again re-creates them, whatever the digest says.
+func TestRestampClaimExpiresWithTheLivenessWindow(t *testing.T) {
+	svc, repo := newService()
+	write(t, svc, "connector:a", "d1")
+	repo.Age("connector:a", loadset.RestampWindow-time.Minute)
+	assert.True(t, write(t, svc, "connector:a", "d1"))
+	assert.True(t, write(t, svc, "connector:a", "d1"), "a restamp renews the claim")
+
+	before := state(t, svc).Version
+	repo.Age("connector:a", loadset.RestampWindow+time.Minute)
+	assert.False(t, write(t, svc, "connector:a", "d1"))
+	assert.Equal(t, before+1, state(t, svc).Version)
+}
+
 func TestStreamedWriteBumpsOnlyWhenDigestDiffers(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newService()

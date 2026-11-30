@@ -61,7 +61,8 @@ type Row struct {
 	// means unknown.
 	Digest []byte
 	// Seq is the highest source version acknowledged for the key (0 = unused).
-	Seq      uint64
+	Seq uint64
+	// OpenedAt is when a run of the key last began, restamps included.
 	OpenedAt time.Time
 }
 

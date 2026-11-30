@@ -19,6 +19,14 @@ import (
 // row and bumps.
 const abandonedAfter = 24 * time.Hour
 
+// RestampWindow is how recently a key must have written for an identical write
+// to count as a restamp. Rows a writer stops re-stamping age out of the load
+// set (edges after 48h, graphschema.EdgeFreshnessCond; ephemeral assets after
+// 72h, asset.EphemeralLivenessCond), and writing them again then re-creates
+// them: a content change the digest cannot see. Half the shortest window keeps
+// every row of the previous write live when the claim is made.
+const RestampWindow = 24 * time.Hour
+
 // Repo is the marker's storage. Update and Reap each run in one transaction that
 // serialises with every other marker transaction.
 type Repo interface {
@@ -55,8 +63,9 @@ func (s *Service) State(ctx context.Context) (State, error) {
 //
 // digest fingerprints the rows about to be written, or is nil when the caller
 // only knows it afterwards (a streamed write). When digest equals the one stored
-// by the last complete run and no run of the key is open, the write is a
-// restamp: nothing is recorded and End will not bump.
+// by the last complete run, no run of the key is open, and the key wrote within
+// RestampWindow, the write is a restamp: no intent is recorded and End will not
+// bump.
 //
 // The restamp claim covers the writer's own rows only. Two keys that keep
 // writing the same row with different content each look unchanged to
@@ -82,12 +91,13 @@ func (s *Service) Begin(ctx context.Context, key string, digest []byte, seq uint
 			w.Superseded = true
 			return Change{}
 		}
+		if found && s.now().Sub(row.OpenedAt) >= RestampWindow {
+			// The previous write's rows may have aged out, so it proves nothing.
+			row.Digest = nil
+		}
 		if found && !row.Open && digest != nil && bytes.Equal(row.Digest, digest) {
 			w.Restamp = true
-			if seq <= row.Seq {
-				return Change{}
-			}
-			row.Seq = seq
+			row.Seq, row.OpenedAt = max(row.Seq, seq), s.now()
 			return Change{Row: &row}
 		}
 		return Change{Row: &Row{

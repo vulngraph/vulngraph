@@ -73,6 +73,15 @@ func (r *Repo) Reap(_ context.Context, before time.Time) error {
 	return nil
 }
 
+// Age moves key's last-write time into the past.
+func (r *Repo) Age(key string, by time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row := r.rows[key]
+	row.OpenedAt = row.OpenedAt.Add(-by)
+	r.rows[key] = row
+}
+
 // Row returns the stored row for key.
 func (r *Repo) Row(key string) (loadset.Row, bool) {
 	r.mu.Lock()

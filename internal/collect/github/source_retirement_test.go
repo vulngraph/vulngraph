@@ -456,3 +456,20 @@ func TestRepositoryNeverReadInFullIsStillNoticedLeaving(t *testing.T) {
 
 	require.Equal(t, idsOf(declaredRows(first, "org/unread")), retiredBy(first.Assets, second))
 }
+
+// A secondary rate limit that outlasts the retry budget leaves the repository
+// unread: unknown coverage, nothing retired.
+func TestExhaustedSecondaryLimitLeavesTheRepositoryIncompleteNotEmpty(t *testing.T) {
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": newDerivationRepo("tree-1"), "org/other": newDerivationRepo("tree-o")})
+	cfg := derivationConfig(t)
+	store := newFakeDerivationStore()
+	first := derivationSync(t, estate, store, cfg, derivationState())
+
+	estate.edit(func(repos map[string]*derivationRepo) { repos["org/app"].secondaryLimited = true })
+	second := derivationSync(t, estate, store, cfg, derivationState())
+
+	require.Empty(t, declaredRows(second, "org/app"), "fixture: the limited repository emits nothing")
+	require.Equal(t, coverageUnknown, repoCoverage(t, second, "org/app")[sourceCoverageKey])
+	require.Equal(t, coverageComplete, repoCoverage(t, second, "org/other")[sourceCoverageKey])
+	require.Empty(t, retiredBy(first.Assets, second))
+}

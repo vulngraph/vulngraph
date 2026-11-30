@@ -486,7 +486,8 @@ func (c *Collector) listRepos(ctx context.Context, baseURL, token string) ([]rep
 // distinguish 404 not-enabled / 403 unlicensed / 403 rate-limited. GitHub
 // signals primary-limit exhaustion as 403 with X-RateLimit-Remaining: 0 —
 // that is starvation, not a licensing state, and must never be classified
-// as "GHAS not enabled".
+// as "GHAS not enabled". A secondary limit that outlasts doJSON's retries is
+// reported the same way.
 type apiError struct {
 	status      int
 	rateLimited bool
@@ -501,7 +502,8 @@ func (e *apiError) Error() string {
 
 // doJSON sends req, requires wantStatus, and decodes the body into out.
 // It tracks X-RateLimit-* headers to throttle proactively and retries
-// 429 and transient 5xx responses.
+// secondary rate limits (429, or 403 with Retry-After) and transient 5xx
+// responses, each a bounded number of times.
 func (c *Collector) doJSON(req *http.Request, wantStatus int, out any) error {
 	// Derive the rate-limit bucket from the installation token so concurrent
 	// syncs for different connectors track independently.
@@ -509,7 +511,8 @@ func (c *Collector) doJSON(req *http.Request, wantStatus int, out any) error {
 	rs := getRateState(token)
 
 	for attempt := 0; attempt < 3; attempt++ {
-		// Wait proactively if we're near the rate limit ceiling.
+		// Wait proactively if we're near the rate limit ceiling, or another
+		// request on this token was just told to back off.
 		if err := rs.waitIfNeeded(req.Context()); err != nil {
 			return fmt.Errorf("doJSON: rate limit wait: %w", err)
 		}
@@ -521,22 +524,17 @@ func (c *Collector) doJSON(req *http.Request, wantStatus int, out any) error {
 		// Always update rate state from response headers, even on error responses.
 		rs.update(resp)
 
-		if resp.StatusCode == http.StatusTooManyRequests {
+		if wait, limited := secondaryLimit(resp); limited {
 			_ = resp.Body.Close()
-			// Secondary rate limit — honour Retry-After or fall back to 60s.
-			wait := 60 * time.Second
-			if ra := resp.Header.Get("Retry-After"); ra != "" {
-				if s, err := strconv.Atoi(ra); err == nil && s > 0 {
-					wait = time.Duration(s) * time.Second
-				}
+			// Out of attempts, or told to wait longer than this sync is
+			// willing to: the caller gets a rate-limit error at once and
+			// reports the work unread, rather than sleeping the job away.
+			if attempt == 2 || wait > secondaryLimitMaxWait {
+				return fmt.Errorf("doJSON: %w", &apiError{status: resp.StatusCode, rateLimited: true})
 			}
-			select {
-			case <-req.Context().Done():
-				return req.Context().Err()
-			case <-time.After(wait):
-				req = retryClone(req)
-				continue
-			}
+			rs.pause(time.Now().Add(wait))
+			req = retryClone(req)
+			continue
 		}
 		// Transient upstream failure — retry twice with short backoff (otherwise
 		// a single 502 fails the request, and via listRepos the whole
@@ -563,7 +561,7 @@ func (c *Collector) doJSON(req *http.Request, wantStatus int, out any) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("doJSON: exceeded 3 retries on rate limit")
+	return fmt.Errorf("doJSON: exceeded 3 attempts")
 }
 
 // retryClone prepares a request for another attempt. Cloning alone is not

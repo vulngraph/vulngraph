@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,12 +23,69 @@ const rateLimitThreshold = 100
 // and classify the work as rate-limit-skipped instead of blocking to death.
 var errRateLimitWait = errors.New("github: rate limit window resets after deadline")
 
+// A secondary rate limit is GitHub asking the client to slow down, with
+// budget left: 429, or 403 carrying Retry-After. Unlike the primary limit it
+// clears in seconds to minutes, so it is worth waiting out — within bounds.
+//
+// secondaryLimitDefaultWait is used when the response names no delay
+// (GitHub: "wait at least one minute"). A variable so tests need not sleep.
+var secondaryLimitDefaultWait = 60 * time.Second
+
+// secondaryLimitMaxWait is the longest back-off a request will sit through. A
+// longer Retry-After fails the request as rate limited instead: two such
+// waits per request across eight concurrent repositories would otherwise
+// consume the sync job's whole deadline.
+const secondaryLimitMaxWait = 2 * time.Minute
+
+// secondaryLimit reports whether resp is a secondary rate limit and how long
+// it asks the client to stay away. A 403 with an exhausted budget is the
+// primary limit (waitIfNeeded handles its reset). A 403 with budget left is a
+// secondary limit when it carries Retry-After or says so in its body, which
+// this reads; any other 403 is a permission answer, not a limit.
+func secondaryLimit(resp *http.Response) (time.Duration, bool) {
+	retryAfter := resp.Header.Get("Retry-After")
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+	case resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") != "0" &&
+		(retryAfter != "" || saysSecondaryLimit(resp)):
+	default:
+		return 0, false
+	}
+	if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds >= 0 {
+		return time.Duration(seconds) * time.Second, true
+	}
+	return secondaryLimitDefaultWait, true
+}
+
+// saysSecondaryLimit reads the start of an error body for GitHub's
+// secondary-limit message ("You have exceeded a secondary rate limit").
+func saysSecondaryLimit(resp *http.Response) bool {
+	if resp.Body == nil {
+		return false
+	}
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	return strings.Contains(strings.ToLower(string(head)), "secondary rate limit")
+}
+
 // tokenRateState tracks the current rate-limit window for one installation token.
 type tokenRateState struct {
 	mu        sync.Mutex
 	known     bool // false until the first X-RateLimit-Remaining header is seen
 	remaining int
 	resetAt   time.Time
+	// pausedUntil is the end of a secondary-limit back-off. It is shared by
+	// every request on the token: the other readers must stay away too, not
+	// each discover the limit with a request of their own.
+	pausedUntil time.Time
+}
+
+// pause records a secondary-limit back-off ending at until.
+func (s *tokenRateState) pause(until time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if until.After(s.pausedUntil) {
+		s.pausedUntil = until
+	}
 }
 
 // update reads X-RateLimit-* headers from a response and records the new state.
@@ -52,7 +111,8 @@ func (s *tokenRateState) update(resp *http.Response) {
 }
 
 // waitIfNeeded blocks until the rate-limit window resets when the remaining
-// budget is below the threshold; non-blocking while the limit is healthy or no
+// budget is below the threshold, and until a secondary-limit back-off ends
+// (pause); non-blocking while the limit is healthy or no
 // response has been seen yet. remaining==0 is a genuinely exhausted budget —
 // "no data yet" is tracked by known, not a zero sentinel (reading ==0 as "no
 // data" would let exhausted syncs sail straight into 403s). When the reset lies beyond the
@@ -60,14 +120,17 @@ func (s *tokenRateState) update(resp *http.Response) {
 // until the deadline kills the job.
 func (s *tokenRateState) waitIfNeeded(ctx context.Context) error {
 	s.mu.Lock()
-	known, remaining, resetAt := s.known, s.remaining, s.resetAt
+	known, remaining, resetAt, pausedUntil := s.known, s.remaining, s.resetAt, s.pausedUntil
 	s.mu.Unlock()
 
-	if !known || remaining >= rateLimitThreshold {
-		return nil
+	// A secondary-limit back-off applies whatever the budget says.
+	wait := time.Until(pausedUntil)
+	if known && remaining < rateLimitThreshold {
+		// Below threshold — wait until the window resets, then add 1s of buffer.
+		if reset := time.Until(resetAt) + time.Second; reset > wait {
+			wait = reset
+		}
 	}
-	// Below threshold — wait until the window resets, then add 1s of buffer.
-	wait := time.Until(resetAt) + time.Second
 	if wait <= 0 {
 		return nil
 	}

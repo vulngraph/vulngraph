@@ -57,6 +57,9 @@ type derivationRepo struct {
 	// rateLimited answers every tree and file request the way GitHub answers
 	// an installation whose request budget is spent.
 	rateLimited bool
+	// secondaryLimited answers every tree request with a secondary rate
+	// limit that asks for an immediate retry.
+	secondaryLimited bool
 }
 
 func newDerivationRepo(treeSHA string) *derivationRepo {
@@ -129,6 +132,11 @@ func newDerivationEstate(t *testing.T, repos map[string]*derivationRepo) *deriva
 		r := e.repos[name]
 		if r.rateLimited {
 			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.secondaryLimited {
+			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}

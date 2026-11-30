@@ -110,3 +110,47 @@ func TestTrust_BlockedWildcardDoesNotClassifySurvivingEntry(t *testing.T) {
 	require.False(t, eval.HasWildcard)
 	require.Equal(t, TrustEntrySameAcct, eval.EntryClass(selfAccount))
 }
+
+// "Deny NotPrincipal X" denies everyone except X. It is how a trust is pinned
+// to X, so it must not remove X's own entry.
+func TestTrust_DenyNotPrincipalExemptsTheListedPrincipals(t *testing.T) {
+	const ci = "arn:aws:iam::111122223333:role/ci"
+	const dev = "arn:aws:iam::111122223333:role/dev"
+	const saml = "arn:aws:iam::111122223333:saml-provider/Okta"
+	tests := []struct {
+		name         string
+		allow        string
+		notPrincipal string
+		denyAction   string
+		want         []string
+		federated    bool
+	}{
+		{"the listed role keeps its entry", `{"AWS":"` + ci + `"}`, `{"AWS":"` + ci + `"}`, "sts:AssumeRole", []string{ci}, false},
+		{"a role that is not listed is denied", `{"AWS":["` + ci + `","` + dev + `"]}`, `{"AWS":"` + ci + `"}`, "sts:AssumeRole", []string{ci}, false},
+		{"every listed role keeps its entry", `{"AWS":["` + ci + `","` + dev + `"]}`, `{"AWS":["` + ci + `","` + dev + `"]}`, "sts:AssumeRole", []string{ci, dev}, false},
+		{"a listing of another kind exempts nothing", `{"AWS":"` + ci + `"}`, `{"Federated":"` + ci + `"}`, "sts:AssumeRole", nil, false},
+		{"an account root does not exempt its roles", `{"AWS":"` + ci + `"}`, `{"AWS":"arn:aws:iam::111122223333:root"}`, "sts:AssumeRole", nil, false},
+		{"a Deny of another method leaves every entry", `{"AWS":"` + dev + `"}`, `{"AWS":"` + ci + `"}`, "sts:AssumeRoleWithSAML", []string{dev}, false},
+		{"a listed federated provider keeps its entry", `{"Federated":"` + saml + `"}`, `{"Federated":"` + saml + `"}`, "sts:AssumeRoleWithSAML", nil, true},
+		{"a federated provider that is not listed is denied", `{"Federated":"` + saml + `"}`, `{"AWS":"` + ci + `"}`, "sts:AssumeRoleWithSAML", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := fmt.Sprintf(`{"Statement":[
+				{"Effect":"Allow","Principal":%s,"Action":"sts:*"},
+				{"Effect":"Deny","NotPrincipal":%s,"Action":%q}]}`, tt.allow, tt.notPrincipal, tt.denyAction)
+			eval := EvaluateTrustPolicy(doc)
+			require.ElementsMatch(t, tt.want, eval.AWSPrincipals)
+			require.Equal(t, tt.federated, eval.HasFederated)
+		})
+	}
+}
+
+// A wildcard Allow is not a named principal, so no NotPrincipal listing
+// exempts it: the public path stays blocked.
+func TestTrust_DenyNotPrincipalStillBlocksAWildcardAllow(t *testing.T) {
+	eval := EvaluateTrustPolicy(`{"Statement":[
+		{"Effect":"Allow","Principal":"*","Action":"sts:AssumeRole"},
+		{"Effect":"Deny","NotPrincipal":{"AWS":"arn:aws:iam::111122223333:role/ci"},"Action":"sts:AssumeRole"}]}`)
+	require.False(t, eval.PublicEntry)
+}

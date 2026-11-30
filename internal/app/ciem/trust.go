@@ -253,7 +253,11 @@ type trustStatement struct {
 	// not be credited with blocking another.
 	Action    json.RawMessage `json:"Action"`
 	Principal json.RawMessage `json:"Principal"`
-	Condition json.RawMessage `json:"Condition"`
+	// NotPrincipal applies the statement to everyone EXCEPT the listed
+	// principals. Read for Deny only: "Deny NotPrincipal role/ci" is how a trust
+	// is pinned to role/ci, so it must not be credited with blocking role/ci.
+	NotPrincipal json.RawMessage `json:"NotPrincipal"`
+	Condition    json.RawMessage `json:"Condition"`
 }
 
 // conditions decodes the Condition block into operator → key → value; nil
@@ -363,11 +367,17 @@ func (s trustStatement) hasServicePrincipal() bool {
 
 // principalMap flattens the Principal block's object form into type → values.
 func (s trustStatement) principalMap() map[string][]string {
-	if len(s.Principal) == 0 {
+	return principalBlockMap(s.Principal)
+}
+
+// principalBlockMap flattens a Principal or NotPrincipal block's object form
+// into type → values; nil for the string form, or when absent or unparseable.
+func principalBlockMap(block json.RawMessage) map[string][]string {
+	if len(block) == 0 {
 		return nil
 	}
 	var obj map[string]json.RawMessage
-	if json.Unmarshal(s.Principal, &obj) != nil {
+	if json.Unmarshal(block, &obj) != nil {
 		return nil
 	}
 	out := make(map[string][]string, len(obj))

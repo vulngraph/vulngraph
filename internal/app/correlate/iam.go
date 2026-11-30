@@ -18,6 +18,19 @@ import (
 //
 // Service principals (ec2.amazonaws.com) and federated/OIDC/SAML trusts are not
 // emitted as edges (they have no principal node); only IAM user/role/root ARNs.
+//
+// Two trusts are NOT a traversable path here, and are carried elsewhere:
+//
+//   - Principal "*" names no node, so it has no edge. It is the role's
+//     public_trust / trust_entry=public metadata and the
+//     aws-iam-public-trust-policy finding.
+//   - An account root ("arn:aws:iam::111122223333:root") gets an edge whose
+//     source type is aws_account. No collector creates that node, so the edge
+//     stays in graph_edges and is not loaded into the graph; the trust shows as
+//     the role's trust_entry / trust_principals metadata. It is not expanded to
+//     the principals of that account that hold sts:AssumeRole on the role:
+//     that needs every principal's effective permissions (making this rule
+//     two-sided on partial runs) and a bound on admin × role fan-out.
 type IAMCanAssume struct{}
 
 func (IAMCanAssume) Name() string { return "can_assume" }

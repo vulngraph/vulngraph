@@ -69,3 +69,23 @@ func TestIAMCanAssume_GlobalDenyBlocksAllEdges(t *testing.T) {
 
 	require.Empty(t, IAMCanAssume{}.Correlate(g))
 }
+
+// "Deny NotPrincipal role/ci" pins the trust to role/ci; it does not revoke
+// role/ci's own entry.
+func TestIAMCanAssume_DenyNotPrincipalKeepsTheListedPrincipal(t *testing.T) {
+	g := NewGraph([]asset.Asset{
+		roleWithTrustStatements("arn:aws:iam::1:role/target",
+			map[string]any{"Effect": "Allow", "Action": "sts:AssumeRole",
+				"Principal": map[string]any{"AWS": []any{
+					"arn:aws:iam::1:role/ci",
+					"arn:aws:iam::1:role/other",
+				}}},
+			map[string]any{"Effect": "Deny", "Action": "sts:AssumeRole",
+				"NotPrincipal": map[string]any{"AWS": "arn:aws:iam::1:role/ci"}},
+		),
+	})
+
+	edges := IAMCanAssume{}.Correlate(g)
+	require.Len(t, edges, 1, "only the principal the Deny exempts keeps its edge")
+	require.Equal(t, "arn:aws:iam::1:role/ci", edges[0].SrcID)
+}

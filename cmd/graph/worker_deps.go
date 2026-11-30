@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
+
 	"fmt"
 	"strconv"
 	"strings"
@@ -195,50 +195,6 @@ func (b beliefFormer) FormBelief(ctx context.Context, in enrich.BeliefInput) err
 		TrustEntry: in.TrustEntry, PageFloor: in.PageFloor, HighFloor: in.HighFloor,
 	})
 	return err
-}
-
-// imageVulnOSVAdapter adapts osv.Client to imagevuln.VulnQuerier, batched: one
-// Query call resolves every package in an image, preserving severity + fixed
-// version.
-type imageVulnOSVAdapter struct{ c *osv.Client }
-
-// errOSVIncomplete: OSV answered, but not in full — an advisory failed to
-// hydrate or a package's ecosystem was refused. The answer is a lower bound, and
-// a scanner that published it would call the missing advisories clean.
-var errOSVIncomplete = errors.New("osv: advisory lookup incomplete")
-
-func (a imageVulnOSVAdapter) VulnsFor(ctx context.Context, pkgs []imagevuln.Package) (map[imagevuln.Package][]imagevuln.Vuln, error) {
-	osvPkgs := make([]osv.Package, len(pkgs))
-	for i, p := range pkgs {
-		osvPkgs[i] = osv.Package{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version}
-	}
-	res, incomplete, err := a.c.Query(ctx, osvPkgs)
-	if err != nil {
-		return nil, err
-	}
-	if len(incomplete) > 0 {
-		return nil, fmt.Errorf("%w: %d of %d packages", errOSVIncomplete, len(incomplete), len(pkgs))
-	}
-	out := make(map[imagevuln.Package][]imagevuln.Vuln, len(res))
-	for op, vulns := range res {
-		ip := imagevuln.Package{Ecosystem: op.Ecosystem, Name: op.Name, Version: op.Version}
-		for _, h := range osv.Hits(vulns) {
-			title, description := h.Describe(op.Name)
-			v := imagevuln.Vuln{
-				CheckID:      h.CheckID,
-				Advisory:     h.Advisory(),
-				Title:        title,
-				Description:  description,
-				Severity:     h.Severity,
-				FixedVersion: h.Vuln.FixedVersion(op),
-			}
-			if osv.IsMalicious(h.CheckID) {
-				v.CVE = h.Vuln.CVE()
-			}
-			out[ip] = append(out[ip], v)
-		}
-	}
-	return out, nil
 }
 
 // ladybugSyncFn wraps a graphstore.Service as a jobs.LadybugSyncer closure.
@@ -440,7 +396,7 @@ func imageVulnSource(ctx context.Context, getenv func(string) string, feeds jobs
 		logger.Warn().Msg("worker: image-vuln scanner DISABLED — no OS-package visibility into container images")
 		return nil, nil
 	}
-	osvAdapter := imageVulnOSVAdapter{osv.NewClient()}
+	osvAdapter := imagevuln.OSVAdapter{Client: osv.NewClient()}
 	if root := strings.TrimSpace(getenv("IMAGE_SCAN_ROOT")); root != "" {
 		logger.Info().Str("root", root).Msg("worker: image-vuln scanner enabled (local rootfs source)")
 		return imagevuln.New(imagevuln.LocalImageSource{Root: root}, osvAdapter).

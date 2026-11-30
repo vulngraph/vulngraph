@@ -29,6 +29,16 @@ import (
 )
 
 func TestAWSProtocolEstatePipeline(t *testing.T) {
+	runAWSProtocolEstate(t, "inventory")
+}
+
+func TestAWSDeploymentObservation(t *testing.T) {
+	runAWSProtocolEstate(t, "deployment")
+}
+
+func TestMixedSecurityEstate(t *testing.T) { runAWSProtocolEstate(t, "mixed") }
+
+func runAWSProtocolEstate(t *testing.T, mode string) {
 	if os.Getenv("PERF_ENVELOPE_ISOLATED") != "1" {
 		t.Skip("requires isolated migrated benchmark stores")
 	}
@@ -62,7 +72,17 @@ func TestAWSProtocolEstatePipeline(t *testing.T) {
 	api := httptest.NewServer(mock)
 	defer api.Close()
 	reg := collect.NewRegistry()
-	reg.Register(connector.TypeAWS, aws.FixtureEC2GuardDuty{Server: api})
+	collector := aws.FixtureEC2GuardDuty{Server: api}
+	if mode != "inventory" {
+		collector.Transport = localEstateTransport{mock}
+	}
+	if mode == "mixed" {
+		for _, kind := range []connector.Type{connector.TypeAWS, connector.TypeGitHub, connector.TypeKubernetes} {
+			reg.Register(kind, mixedCollector{kind: kind, background: collector})
+		}
+	} else {
+		reg.Register(connector.TypeAWS, collector)
+	}
 	// Start with an empty estate. The ordinary startup enqueuer discovers
 	// these enabled connectors, so no test-only sync or enrich job is needed.
 	for i := 1; i <= mockAccounts; i++ {
@@ -76,6 +96,12 @@ func TestAWSProtocolEstatePipeline(t *testing.T) {
 	deps := Deps{Capacity: capacity, Connectors: conns, Registry: reg, Assets: inv, Findings: findings, Checks: checks.Default(),
 		Enrich: enrich.NewService(findings, enrich.NewSignalCHRepo(ch), []enrich.Source{enrich.BaseSeverity{}}), EnrichCache: cache,
 		Correlate: correlate.NewService(correlate.NewCHRepo(ch), inv, envelopeRules()).WithStagedViews(correlate.DefaultStagedViewLimits()), LadybugSync: rebuild}
+	var product *deploymentObservation
+	if mode != "inventory" {
+		product = newDeploymentObservation(t)
+		reg.Register(connector.TypeGCP, product)
+		deps.ImageVuln, deps.OSV = product.scanner, product.advisories
+	}
 	client, err := NewClient(pool, deps)
 	require.NoError(t, err)
 	require.NoError(t, client.Start(ctx))
@@ -165,4 +191,11 @@ func TestAWSProtocolEstatePipeline(t *testing.T) {
 	require.Equal(t, int64(5000), envelopeNativeCount(t, ctx, graph, "MATCH (a:Asset) WHERE a.id STARTS WITH 'i-' RETURN count(a) AS n"))
 	require.EqualValues(t, 4300, mock.calls.Load())
 	t.Logf("verified 5000 native instances and 100000 active GuardDuty cases with scores in %s", time.Since(start))
+	if mode == "mixed" {
+		verifyMixedSecurity(t, ctx, pool, client, cipher, findings, inv, product)
+	}
+	if mode == "deployment" {
+		product.observe(t, ctx, pool, ch, client, cipher, findings, inv, graph)
+	}
+
 }

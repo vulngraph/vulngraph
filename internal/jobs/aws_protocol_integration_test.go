@@ -59,9 +59,17 @@ func (s *awsEstate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	enc := json.NewEncoder(w)
+	writeJSON := func(body any) {
+		data, err := json.Marshal(body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		_, _ = w.Write(data)
+	}
 	if path == "detector" && r.Method == "GET" {
-		_ = enc.Encode(map[string]any{"detectorIds": []string{"fixture"}})
+		writeJSON(map[string]any{"detectorIds": []string{"fixture"}})
 		return
 	}
 	var body struct {
@@ -91,7 +99,7 @@ func (s *awsEstate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if from+50 < mockInstances*mockThreats {
 			page["nextToken"] = strconv.Itoa(from + 50)
 		}
-		_ = enc.Encode(page)
+		writeJSON(page)
 	case "detector/fixture/findings/get":
 		rows := make([]map[string]any, 0, len(body.FindingIds))
 		if len(body.FindingIds) != 50 {
@@ -107,7 +115,7 @@ func (s *awsEstate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, map[string]any{"id": id, "accountId": account, "type": fmt.Sprintf("Fixture:EC2/Threat%02d", i%mockThreats), "severity": 8,
 				"resource": map[string]any{"instanceDetails": map[string]string{"instanceId": fmt.Sprintf("i-%017x", scope*mockInstances+int(i)/mockThreats)}}})
 		}
-		_ = enc.Encode(map[string]any{"findings": rows})
+		writeJSON(map[string]any{"findings": rows})
 	default:
 		http.NotFound(w, r)
 	}

@@ -54,7 +54,7 @@ func TestDeploymentFixtureImageAdvisoryMatching(t *testing.T) {
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	adapter := imageVulnOSVAdapter{osv.NewFixtureClient(server)}
+	adapter := imagevuln.OSVAdapter{Client: osv.NewFixtureClient(server)}
 	scan := func(version, digest string, wantMatch bool) {
 		t.Helper()
 		dir := t.TempDir()

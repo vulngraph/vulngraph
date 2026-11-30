@@ -18,7 +18,10 @@ import (
 
 // FixtureEC2GuardDuty runs the ordinary regional collectors against a local AWS
 // protocol fixture. Account discovery and other AWS surfaces are outside it.
-type FixtureEC2GuardDuty struct{ Server *httptest.Server }
+type FixtureEC2GuardDuty struct {
+	Server    *httptest.Server
+	Transport http.RoundTripper
+}
 
 func (f FixtureEC2GuardDuty) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
 	account := cfg["account_id"]
@@ -28,8 +31,12 @@ func (f FixtureEC2GuardDuty) Collect(ctx context.Context, cfg map[string]string)
 	const region = "us-east-1"
 	// A scope owns its SDK transport. Independent collectors must not borrow
 	// active connections from another account's HTTP pool.
-	transport := f.Server.Client().Transport.(*http.Transport).Clone()
-	defer transport.CloseIdleConnections()
+	transport := f.Transport
+	if transport == nil {
+		local := f.Server.Client().Transport.(*http.Transport).Clone()
+		defer local.CloseIdleConnections()
+		transport = local
+	}
 	client := &http.Client{Transport: transport}
 	c := awssdk.Config{Region: region, Credentials: credentials.NewStaticCredentialsProvider("fixture", "fixture", ""),
 		BaseEndpoint: awssdk.String(f.Server.URL + "/" + account), HTTPClient: client, RetryMaxAttempts: 1}

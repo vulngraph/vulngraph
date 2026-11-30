@@ -972,3 +972,36 @@ func (c *fakeEnrichCache) FindingsResolved(ctx context.Context, ids []string) er
 	}
 	return c.InvalidateFingerprints(ctx, ids)
 }
+
+type fixtureBlastCount int
+
+func (n *fixtureBlastCount) BlastRadiusCount(context.Context, string, int) (int, error) {
+	return int(*n), nil
+}
+
+func TestBlastRadiusOnlyChangeWaitsForAgeBackstop(t *testing.T) {
+	ctx := t.Context()
+	f := finding.Finding{ID: "radius", ResourceID: "same-asset", Severity: finding.SeverityHigh, Score: 44}
+	now := gateNow
+	w := &EnrichWorker{now: func() time.Time { return now }, graph: &flakyGraph{exposed: true, found: true}}
+	input, observed := w.fingerprintFor(ctx, f, enrichcache.GraphContext{})
+	cached := enrichcache.Entry{InputFP: enrichcache.Fingerprint(input), EnrichedAt: now}
+	count := fixtureBlastCount(3)
+	source := enrich.BlastRadius{Counter: &count}
+	before, applied, err := source.Evaluate(ctx, f)
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, 4, before.Points)
+	count = 4
+	after, applied, err := source.Evaluate(ctx, f)
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, 10, after.Points)
+	changed, _ := w.fingerprintFor(ctx, f, observed)
+	fp := enrichcache.Fingerprint(changed)
+	require.Equal(t, cached.InputFP, fp)
+	now = gateNow.Add(24*time.Hour - time.Nanosecond)
+	require.True(t, w.enrichmentFresh(f.Score, cached, true, fp))
+	now = now.Add(time.Nanosecond)
+	require.False(t, w.enrichmentFresh(f.Score, cached, true, fp))
+}

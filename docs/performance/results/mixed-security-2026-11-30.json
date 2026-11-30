@@ -1,0 +1,33 @@
+{
+  "scope": "Three mixed connector outputs replayed through normal River syncs after an initial 5000 EC2 / 100000 GuardDuty background. One local run with a synthetic advisory feed and explicit OSV dispatch. Stage evidence; no changed-wave latency or mixed-density capacity claim.",
+  "whole_test_seconds": 18.08,
+  "mixed_sync_dispatch_and_reads_seconds": 2.156692956,
+  "api_positives": 4,
+  "api_negative_controls": 4,
+  "repo_package_edges_verified": 2,
+  "checks": [
+    "aws-ec2-imdsv2-not-required",
+    "aws-security-group-world-open-admin-port",
+    "k8s-privileged-container",
+    "CVE-2099-12345 (synthetic)"
+  ],
+  "river_error_entries": 0,
+  "river_states": {
+    "completed": 466,
+    "scheduled": 5,
+    "available": 3
+  },
+  "sql_terminal_types": {
+    "QueryFinish": 5058
+  },
+  "earlier_attempt": "Mixed-v1 found an already scheduled singleton; a second insertion left it scheduled and the fixture timed out. Mixed-v2 expedited the same scheduled row with River JobRetry.",
+  "sha256": {
+    "aws.json": "c6373a5650b1a2c70c381a035e7b5274cdd127e8334f376fa2f33c37651b6673",
+    "github.json": "6cb434e49263724686a19749da6b4d50708228fcfc6e4539f88cf7438669e8a0",
+    "kubernetes.json": "6cd8ea99de21f3c5404c6844ea64eca56ca934b489616460b87292fa819d3075",
+    "all-job-timings.csv": "2ec2a69f2380e86c1e62565a98bc0c73a7b89199814f57f3ce9b9c7fc987d41b",
+    "application-query-costs.jsonl": "e09018103c79b6659a3898295c255ae8a9e11a6533459b292f97310ce9dc6417",
+    "run.log": "f931fd2b817fd67e38e87704215dbcae7d1a4436a1fb887986918bdf80d96b43",
+    "worker-exit.json": "ab0e47552cb74c09aa58d264d5cc10da1d5acbbfdce4310c79aca491e316cef6"
+  }
+}

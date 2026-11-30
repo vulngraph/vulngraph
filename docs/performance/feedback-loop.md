@@ -154,3 +154,28 @@ The named query `supply_chain_exposure` seeds by risk score and internet hops
 and traverses direct package dependencies. Its output alone cannot establish
 that a specific pod runs a vulnerable digest. Appearance and clearance times
 remain unmeasured.
+
+In the ordinary-schedule deployment observation, 100 AWS connector syncs and
+a full correlation were enqueued before the three workloads were introduced.
+The first sample showing all three workload-to-image links was at 4.82s.
+Across 30 samples ending at 60.74s there were zero image pulls, zero advisory
+batch requests, and no positive combined answer. The image and advisory
+refresh jobs were still scheduled. Clearance could not be timed. The AWS
+SDK used an in-process HTTP transport for this run. An earlier loopback TCP
+measurement exercises the transport separately. [Observation results](results/deployment-observation-2026-11-30.json)
+
+Run the mixed known-answer fixture with the connector-envelope runner and
+`PERF_ENVELOPE_TEST='^TestMixedSecurityEstate$'`. It uses host Go and Helm to
+produce three connector outputs from AWS SDK fixtures, GitHub SPDX reports
+served over local HTTPS, and two rendered Pods with simulated running status.
+River sync workers ingest these observations after the 5k EC2 / 100k GuardDuty
+background is verified. The test expedites the scheduled OSV singleton for
+the package-matching case. It reads each positive and negative case through
+the Findings API and checks both persisted repository dependency edges.
+The four targeted checks cover package advisory matching, IMDSv2 enforcement,
+public SSH ingress, and privileged containers. The 100k background measures
+GuardDuty density; the four pairs measure cross-provider correctness.
+
+The first completed run verified the four positive findings, all four controls
+and the two repo-to-package links. Mixed sync through final verification took
+2.16s with the explicit advisory dispatch. [Mixed results](results/mixed-security-2026-11-30.json)

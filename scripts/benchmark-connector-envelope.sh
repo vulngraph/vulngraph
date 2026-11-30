@@ -41,6 +41,11 @@ output="${2:?choose a fresh output directory}"
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
 if [[ -n "$(find "$output" -mindepth 1 -print -quit)" ]]; then echo 'output must be fresh' >&2; exit 2; fi
+if [[ "${PERF_ENVELOPE_TEST:-}" == '^TestMixedSecurityEstate$' ]]; then
+ (cd "$root" && PERF_MIXED_INPUT_DIR="$output" go test -count=1 -tags=integration \
+  ./internal/collect/aws ./internal/collect/github ./internal/collect/kubernetes \
+  -run '^TestMixed.*Inventory$') > "$output/fixture-producers.log" 2>&1
+fi
 ch_image="${PERF_ENVELOPE_IMAGE:-clickhouse/clickhouse-server:26.8-alpine@sha256:31d60795ca6ac748a20712b5d8d047e415c44d370a86e89a63cd251b0eaed9e9}"
 case "$ch_image" in clickhouse/clickhouse-server:*@sha256:*) ;; *) echo 'pin an official ClickHouse image digest' >&2; exit 2;; esac
 pg_image='postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d'

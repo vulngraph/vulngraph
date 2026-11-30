@@ -1,0 +1,41 @@
+{
+  "scope": "Ordinary River startup timers; 100 local AWS protocol scopes, 5,000 EC2 instances and 100,000 synthetic GuardDuty cases already verified before deployment. At deployment, a second sync wave and a full correlation were enqueued. AWS SDK used an in-process HTTP transport in this cohort. The three Cloud Run observations came from a fixture collector. Local image filesystem and advisory HTTP server. Actual PG, ClickHouse, native graph and API handlers. No scan or publication manually dispatched after deployment.",
+  "observed": {
+    "cold_background_verified_seconds": 14.560505271,
+    "samples": 30,
+    "seconds_to_first_sample_with_all_image_links": 4.819369,
+    "last_sample_seconds": 60.741353,
+    "total_pulls": 0,
+    "total_advisory_batch_requests": 0,
+    "combined_answer_ever_visible_by_workload": [
+      false,
+      false,
+      false
+    ],
+    "order": [
+      "public_vulnerable",
+      "private_same_digest",
+      "public_clean"
+    ],
+    "remediation_exercised": false,
+    "initial_product_question_passed": false
+  },
+  "whole_test_session": {
+    "terminal_types": {
+      "QueryFinish": 6300
+    },
+    "river_job_error_entries": 0
+  },
+  "previous_attempts": [
+    "Absent graph seed needed expected HTTP 400 handling.",
+    "Intermittent synthetic AWS loopback connection failure.",
+    "Earlier probe also supplied a stable seed, which could mask graph fallback."
+  ],
+  "artifact_sha256": {
+    "deployment-reads.jsonl": "d0c7b8bb71054d3b80deea3e70c8f712f4af855799e27d92608fd7dade671fb5",
+    "all-job-timings.csv": "9f11eb0ffeccdfd7582b851ac59bace4540c0ac1e30514812ff2ec97a8eeee6a",
+    "application-query-costs.jsonl": "45df2abbdbd5d25028cf0164fc3047838bff063d36a4bd06cb485fb1212de65d",
+    "worker-exit.json": "c4bac7c176e39337cea05f1173012ddb458e54b93226f8f79f99ac5f7ccc891b",
+    "run.log": "90ff4f5774ff4eeadb4e35f0ebadbc8d3052338b1d85a9e1774303d759fe5fda"
+  }
+}

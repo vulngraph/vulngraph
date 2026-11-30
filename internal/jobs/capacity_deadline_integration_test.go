@@ -5,6 +5,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -42,7 +43,11 @@ func (s *capacityGraphSyncer) Sync(ctx context.Context) error {
 func TestCapacityGraphAdmissionDeadlineDoesNotSpendRiverAttempt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		dsn = pgDSN
+	}
+	pool, err := db.NewPool(ctx, dsn, db.MaxConnsWorker)
 	require.NoError(t, err)
 	defer pool.Close()
 	controller := worklimit.New(func() (worklimit.Sample, error) {

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -179,7 +180,13 @@ const (
 	sourceHeuristic    = "heuristic"     // resource-name pattern match
 )
 
-// tagClassifications maps tag values to DataClass IDs.
+// classificationTagKeys are the operator tags read for an explicit class, in
+// the order their classes are reported.
+var classificationTagKeys = []string{"data-classification", "data_classification", "sensitivity", "compliance"}
+
+// tagClassifications maps one token of a tag value to its DataClass ID. A token
+// must equal a key: "non-pii" and "not-financial" name the absence of a class,
+// and a substring match would assert that class at high confidence.
 var tagClassifications = map[string]string{
 	"pii":           DataClassPII,
 	"gdpr":          DataClassPII,
@@ -215,6 +222,8 @@ func (DataClassification) InterestedIn() []string {
 		"azure_sql_server", "azure_sql_database",
 		"dynamodb_table", "firestore_collection",
 		"elasticache_cluster",
+		// secretStoreTypes, classified by resource type.
+		"secretsmanager_secret", "ssm_parameter", "gcp_secret",
 	}
 }
 
@@ -311,15 +320,11 @@ func classifyAsset(a asset.Asset) []classification {
 
 	// Explicit operator tags → high confidence. Never suppressed: an operator who
 	// tagged the bucket outranks every guess this file makes about its name.
-	tagValue := strings.ToLower(
-		a.Tags["data-classification"] + " " +
-			a.Tags["data_classification"] + " " +
-			a.Tags["sensitivity"] + " " +
-			a.Tags["compliance"],
-	)
-	for pattern, class := range tagClassifications {
-		if strings.Contains(tagValue, pattern) {
-			add(class, confidenceHigh, sourceTag)
+	for _, key := range classificationTagKeys {
+		for _, token := range tagTokens(a.Tags[key]) {
+			if class, ok := tagClassifications[token]; ok {
+				add(class, confidenceHigh, sourceTag)
+			}
 		}
 	}
 
@@ -334,6 +339,16 @@ func classifyAsset(a asset.Asset) []classification {
 		out[i] = classification{class: class, confidence: conf[class], source: src[class]}
 	}
 	return out
+}
+
+// tagTokens splits a tag value that lists several classes ("pii, financial",
+// "pii/pci-dss") into lowercased tokens. Hyphens and underscores are not
+// separators: they join the words of one value ("personal-data", "non-pii").
+// "+" is one because AWS tag values cannot hold a comma, semicolon or pipe.
+func tagTokens(value string) []string {
+	return strings.FieldsFunc(strings.ToLower(value), func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(",;/|+", r)
+	})
 }
 
 // tokenize splits a lowercased resource name into alphanumeric tokens. Any

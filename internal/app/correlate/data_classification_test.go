@@ -1,6 +1,8 @@
 package correlate
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -260,5 +262,79 @@ func TestCorrelateEdgesCarryOriginAndRule(t *testing.T) {
 			require.Equal(t, edgeOrigin, e.Properties["origin"], tc.want)
 			require.Equal(t, tc.want, e.Properties["rule"])
 		}
+	}
+}
+
+// An operator tag asserts a class at high confidence, so it must name the class
+// outright: "non-pii" says the opposite of "pii".
+func TestClassifyAsset_TagsMatchWholeTokens(t *testing.T) {
+	tests := []struct {
+		name string
+		tags map[string]string
+		want []string
+	}{
+		{"negated pii", map[string]string{"data-classification": "non-pii"}, nil},
+		{"no-pii", map[string]string{"sensitivity": "no-pii"}, nil},
+		{"negated financial", map[string]string{"data_classification": "not-financial"}, nil},
+		{"class inside a longer word", map[string]string{"compliance": "healthy"}, nil},
+		{"case-insensitive", map[string]string{"data-classification": "PII"}, []string{DataClassPII}},
+		{"multi-word key", map[string]string{"data-classification": "personal-data"}, []string{DataClassPII}},
+		{"pci-dss is not pci plus something else", map[string]string{"compliance": "PCI-DSS"}, []string{DataClassPCI}},
+		{"listed values keep their order", map[string]string{"data-classification": "financial, pii;health"},
+			[]string{DataClassFinancial, DataClassPII, DataClassHealth}},
+		{"slash, pipe and plus", map[string]string{"compliance": "hipaa/pci|gdpr+secrets"},
+			[]string{DataClassHealth, DataClassPCI, DataClassPII, DataClassCredentials}},
+		{"tag keys are read in a fixed order", map[string]string{"compliance": "pci", "sensitivity": "pii", "data-classification": "financial"},
+			[]string{DataClassFinancial, DataClassPII, DataClassPCI}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Repeated: the order must not depend on map iteration.
+			for range 20 {
+				var got []string
+				for _, c := range classifyAsset(asset.Asset{ID: "b", Name: "prod-data", Type: "s3_bucket", Tags: tt.tags}) {
+					if c.class == DataClassInternal {
+						require.Equal(t, confidenceLow, c.confidence)
+						continue
+					}
+					require.Equal(t, confidenceHigh, c.confidence)
+					require.Equal(t, sourceTag, c.source)
+					got = append(got, c.class)
+				}
+				require.Equal(t, tt.want, got)
+			}
+		})
+	}
+}
+
+// The staged path replays only declared types, so a secret store reaches the
+// rule only if InterestedIn names it.
+func TestDataClassification_StagedClassifiesSecretStores(t *testing.T) {
+	rows := []asset.Asset{
+		{ID: "arn:aws:secretsmanager:us-east-1:1:secret:9f3c2d1e", Name: "9f3c2d1e", Type: "secretsmanager_secret"},
+		{ID: "arn:aws:ssm:us-east-1:1:parameter/9f3c2d1e", Name: "9f3c2d1e", Type: "ssm_parameter"},
+		{ID: "projects/p/secrets/9f3c2d1e", Name: "9f3c2d1e", Type: "gcp_secret"},
+	}
+	for _, changed := range [][]string{nil, {rows[0].ID}, {rows[1].ID}, {rows[2].ID}} {
+		t.Run(fmt.Sprintf("changed=%v", changed), func(t *testing.T) {
+			writer := &fakeWriter{}
+			service := NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, writer, []Rule{DataClassification{}}).WithStagedViews(DefaultStagedViewLimits())
+			var err error
+			want := changed
+			if changed == nil {
+				_, err = service.Correlate(context.Background())
+				want = []string{rows[0].ID, rows[1].ID, rows[2].ID}
+			} else {
+				_, err = service.PartialCorrelate(context.Background(), changed)
+			}
+			require.NoError(t, err)
+			var got []string
+			for _, e := range writer.got {
+				require.Equal(t, DataClassCredentials, e.DstID)
+				require.Equal(t, sourceResourceType, e.Properties["source"])
+				got = append(got, e.SrcID)
+			}
+			require.ElementsMatch(t, want, got)
+		})
 	}
 }

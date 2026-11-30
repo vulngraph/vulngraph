@@ -36,8 +36,10 @@ type ImageOwnership struct{}
 
 func (ImageOwnership) Name() string { return "image_ownership" }
 
+// github_repo is the edge's destination, resolved through RepoByFullName: a
+// declaration whose repo row is not in the view emits nothing.
 func (ImageOwnership) InterestedIn() []string {
-	return []string{"declared_image_build", "container_image"}
+	return []string{"declared_image_build", "container_image", "github_repo"}
 }
 
 func (r ImageOwnership) Correlate(g Graph) []asset.Edge {

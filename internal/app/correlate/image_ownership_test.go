@@ -1,6 +1,7 @@
 package correlate
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -109,5 +110,35 @@ func TestNormalizeImageRef(t *testing.T) {
 		{"", ""},
 	} {
 		require.Equal(t, tc.want, asset.NormalizeImageRef(tc.in), tc.in)
+	}
+}
+
+// The staged path replays only declared types. The repo row is the edge's
+// destination, so the rule must declare github_repo to emit at all, and a repo
+// collected after its image and declaration must activate the rule.
+func TestImageOwnership_StagedFullAndPartial(t *testing.T) {
+	image := liveImage("image/sha256:aaa", "eu.gcr.io/example-project-a/svc-alpha:1.0")
+	declaration := declaredImage("example-corp/svc-alpha", "eu.gcr.io/example-project-a/svc-alpha", "helm/values.yaml")
+	repo := repoAsset("example-corp/svc-alpha")
+	rows := []asset.Asset{
+		image, declaration, repo,
+		liveImage("image/sha256:bbb", "eu.gcr.io/example-project-a/other:1.0"),
+		declaredImage("example-corp/other", "eu.gcr.io/example-project-a/other", "helm/values.yaml"),
+		repoAsset("example-corp/other"),
+	}
+	limits := DefaultStagedViewLimits()
+	limits.PageRows = 1
+	full := &fakeWriter{}
+	_, err := NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, full, []Rule{ImageOwnership{}}).WithStagedViews(limits).Correlate(context.Background())
+	require.NoError(t, err)
+	require.Len(t, full.got, 2)
+
+	for _, changed := range []asset.Asset{image, declaration, repo} {
+		t.Run("changed "+changed.Type, func(t *testing.T) {
+			partial := &fakeWriter{}
+			_, err := NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, partial, []Rule{ImageOwnership{}}).WithStagedViews(limits).PartialCorrelate(context.Background(), []string{changed.ID})
+			require.NoError(t, err)
+			require.ElementsMatch(t, full.got, partial.got, "the rule reads all of its input at once, so a partial run replays it whole")
+		})
 	}
 }

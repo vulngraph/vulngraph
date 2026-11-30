@@ -100,6 +100,11 @@ type FindingClosure struct {
 // already-earned proof.
 const ProvenCapabilitiesConfigKey = "proven_capabilities"
 
+// ConnectorIDConfigKey is the cfg key internal/jobs/sync.go sets to the id of
+// the connector being collected, for a collector that keeps state between
+// sweeps keyed by connector. Absent when Collect is called outside a sync.
+const ConnectorIDConfigKey = "connector_id"
+
 // ScopeEnumeration is one proven-complete listing: the collector read every
 // page of Types within Scope and swallowed no error, and Count is what it
 // found.

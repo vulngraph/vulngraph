@@ -49,7 +49,10 @@ type pkgCoords struct {
 // unavailable (dependency graph disabled, 404/403) is logged and skipped —
 // package inventory degrades and coverage remains unknown. The caller marks
 // the result partial so absence cannot reconcile previously observed packages.
-func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, repos []repo) ([]asset.Asset, []asset.Edge, map[string]string) {
+//
+// A repository whose tree SHA (treeSHAs) has a stored SBOM derivation is not
+// fetched: its stored packages are used as if just read.
+func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, repos []repo, cache derivationCache, treeSHAs map[string]string) ([]asset.Asset, []asset.Edge, map[string]string) {
 	logger := log.FromContext(ctx)
 	now := time.Now()
 	coverage := make(map[string]string, len(repos))
@@ -88,11 +91,19 @@ scan:
 				}
 			}()
 
-			pkgs, err := c.fetchSBOM(ctx, baseURL, token, r.FullName)
-			if err != nil {
-				logger.Warn().Err(err).Str("repo", r.FullName).
-					Msg("sbom unavailable; repo skipped")
-				return
+			treeSHA := treeSHAs[r.FullName]
+			var pkgs []pkgCoords
+			if !cache.load(ctx, r, derivationSBOM, treeSHA, sbomMaxAgeFor(r), &pkgs) {
+				var err error
+				pkgs, err = c.fetchSBOM(ctx, baseURL, token, r.FullName)
+				if err != nil {
+					logger.Warn().Err(err).Str("repo", r.FullName).
+						Msg("sbom unavailable; repo skipped")
+					return
+				}
+				if sbomSettled(r, time.Now()) {
+					storeDerivation(ctx, cache, r, derivationSBOM, treeSHA, pkgs)
+				}
 			}
 			mu.Lock()
 			defer mu.Unlock()

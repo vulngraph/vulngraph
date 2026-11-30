@@ -118,7 +118,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		return river.JobCancel(err)
 	}
 
-	res, runErr := collector.Collect(ctx, configWithProvenCapabilities(ctx, w.connectors, c))
+	res, runErr := collector.Collect(ctx, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID))
 	// Persist any capability this sweep proved (e.g. AWS Identity Center's
 	// sso_admin — internal/collect/aws/identitycenter.go) regardless of runErr:
 	// a collector can prove a capability in one region/scope and still fail

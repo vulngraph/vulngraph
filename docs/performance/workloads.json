@@ -2426,8 +2426,11 @@
       "entries": [
         "collection:internal/collect/github:collectRepositorySources",
         "collector:TypeGitHub",
+        "module:internal/app/repocache/domain.go",
+        "module:internal/app/repocache/repo.go",
         "module:internal/collect/github/github.go",
         "module:internal/collect/github/ratelimit.go",
+        "module:internal/collect/github/repository_derivation.go",
         "module:internal/collect/github/repository_read_cache.go",
         "module:internal/collect/github/repository_sources.go",
         "module:internal/collect/github/resolve.go"
@@ -5845,6 +5848,7 @@
         "module:internal/db/sqlcgen/enrichment_pending.sql.go",
         "module:internal/db/sqlcgen/enrichment_sweep.sql.go",
         "module:internal/db/sqlcgen/executor_grant.sql.go",
+        "module:internal/db/sqlcgen/github_repo_derivations.sql.go",
         "module:internal/db/sqlcgen/kev.sql.go",
         "module:internal/db/sqlcgen/llm_usage.sql.go",
         "module:internal/db/sqlcgen/memory.sql.go",
@@ -5887,6 +5891,7 @@
         "migration:migrations/postgres/00010_deletion_confirmation.sql",
         "migration:migrations/postgres/00011_enrichment_sweep_progress.sql",
         "migration:migrations/postgres/00012_enrichment_pending.sql",
+        "migration:migrations/postgres/00013_github_repo_derivations.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

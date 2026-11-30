@@ -22,6 +22,11 @@ type repositoryReadCache struct {
 	bytes   int
 	entries int
 	closed  bool
+	// What this repository's reads proved, for the stored derivation
+	// (repository_derivation.go): the tree SHA they saw, and whether any of
+	// them failed or stopped early.
+	treeSHA    string
+	incomplete bool
 }
 
 func withRepositoryReadCache(ctx context.Context) (context.Context, *repositoryReadCache) {
@@ -96,6 +101,45 @@ func (c *repositoryReadCache) rememberFile(key repositoryReadKey, content string
 	if _, exists := c.files[key]; !exists && c.admit(key, len(content)) {
 		c.files[key] = content
 	}
+}
+
+// markIncomplete records that a read of this repository failed or stopped
+// early, so what was derived from it must not be stored as the repository's
+// content.
+func (c *repositoryReadCache) markIncomplete() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.incomplete = true
+}
+
+// observeTree records the SHA of a tree listing. Two listings of one
+// repository in one sync that disagree mean the branch moved mid-read, so the
+// derived rows belong to neither tree.
+func (c *repositoryReadCache) observeTree(sha string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.treeSHA != "" && c.treeSHA != sha {
+		c.incomplete = true
+		return
+	}
+	c.treeSHA = sha
+}
+
+// observed returns the tree SHA the reads saw ("" when none did) and whether
+// every read completed.
+func (c *repositoryReadCache) observed() (treeSHA string, complete bool) {
+	if c == nil {
+		return "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.treeSHA, !c.incomplete
 }
 
 func (c *repositoryReadCache) close() {

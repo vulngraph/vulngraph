@@ -25,6 +25,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/notify"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
+	"github.com/vulngraph/vulngraph/internal/app/repocache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
@@ -171,6 +172,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		}
 		return out, nil
 	})
+
+	// A repository whose default-branch tree is unchanged since its last
+	// complete read is re-emitted from its stored derivation, not re-fetched.
+	ghCollector.SetDerivationStore(repocache.NewPGRepo(pool))
 
 	findingSvc := finding.NewService(finding.NewCHRepo(ch)).WithResolveObserver(enrichcache.NewService(enrichcache.NewPGRepo(pool)))
 

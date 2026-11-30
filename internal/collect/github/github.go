@@ -87,6 +87,9 @@ type Collector struct {
 	// a repo whose CODEOWNERS read failed this sweep keeps its stored rules.
 	// nil by default (nothing is carried forward); see SetPriorRepoMetadata.
 	priorRepoMeta priorRepoMetadata
+	// derivations stores each repository's derived rows by tree SHA. nil by
+	// default (every repository is read in full); see SetDerivationStore.
+	derivations DerivationStore
 }
 
 // priorRepoMetadata returns stored repo asset metadata keyed by repo ID
@@ -174,14 +177,6 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		return collect.Result{}, fmt.Errorf("Collect: %w", err)
 	}
 
-	// Dependencies become graph nodes: each repo's SBOM yields package assets
-	// and repo→package depends_on edges.
-	pkgAssets, edges, sbomCoverage := c.collectPackages(ctx, baseURL, instToken, repos)
-	sbomPartial := false
-	for _, coverage := range sbomCoverage {
-		sbomPartial = sbomPartial || coverage == "unknown"
-	}
-
 	// GHAS: code-scanning + secret-scanning alerts become findings that flow
 	// through the enrichment → reasoning pipeline. Org-level list endpoints
 	// with a per-repo fallback; skipped repos are counted and summarised.
@@ -210,9 +205,19 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		}
 	}
 	appInventory := c.collectAppInventory(ctx, baseURL, jwtToken, instToken, installationID, repos, reposPartial, prior[priorIDs[0]])
-	sources := c.collectRepositorySources(ctx, baseURL, instToken, repos, prior, appInventory, cfg["tfstate_aws_account_id"])
+	cache := derivationCache{store: c.derivations, connectorID: cfg[collect.ConnectorIDConfigKey]}
+	sources := c.collectRepositorySources(ctx, baseURL, instToken, repos, prior, appInventory, cfg["tfstate_aws_account_id"], cache)
 	if sources.Failed {
 		return collect.Result{}, fmt.Errorf("Collect: repository source scan panicked")
+	}
+
+	// Dependencies become graph nodes: each repo's SBOM yields package assets
+	// and repo→package depends_on edges. Runs after the source scan because
+	// that is what learns each repository's tree SHA.
+	pkgAssets, edges, sbomCoverage := c.collectPackages(ctx, baseURL, instToken, repos, cache, sources.TreeSHAs)
+	sbomPartial := false
+	for _, coverage := range sbomCoverage {
+		sbomPartial = sbomPartial || coverage == "unknown"
 	}
 	workflows := sources.Workflows
 	for i := range appInventory.Assets {
@@ -392,6 +397,9 @@ type repo struct {
 	Archived      bool       `json:"archived"`
 	Language      string     `json:"language"`
 	DefaultBranch string     `json:"default_branch"`
+	// PushedAt stays a string so a value GitHub formats unexpectedly cannot
+	// fail the repository listing; sbomSettled parses it.
+	PushedAt string `json:"pushed_at"`
 }
 
 // listRepos returns the installation's repos. The bool is true when the listing

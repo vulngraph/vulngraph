@@ -173,7 +173,7 @@ func TestRepositorySourcesShareReadsAndReleaseRawContent(t *testing.T) {
 		return c.fetchFileContent(ctx, base, token, r, path)
 	}
 	for iteration := range 2 {
-		result := c.collectRepositorySources(t.Context(), srv.URL, "token", []repo{{FullName: "org/repo", DefaultBranch: "main"}}, nil, appInventory{}, "")
+		result := c.collectRepositorySources(t.Context(), srv.URL, "token", []repo{{FullName: "org/repo", DefaultBranch: "main"}}, nil, appInventory{}, "", derivationCache{})
 		require.True(t, result.Workflows.Complete)
 		require.NotEmpty(t, result.Workflows.Assets)
 		require.EqualValues(t, iteration+1, trees.Load())

@@ -26,6 +26,9 @@ type workflowInventory struct {
 	Findings []finding.Finding
 	Metadata map[string]map[string]string
 	Complete bool
+	// Snapshots holds each repository's parsed workflows as read, before the
+	// JSON encoding in Metadata drops the difference between empty and absent.
+	Snapshots map[string]workflowSnapshot
 }
 
 func (c *Collector) collectWorkflowVisibility(ctx context.Context, baseURL, token string, repos []repo, prior map[string]map[string]string, apps appInventory) workflowInventory {
@@ -33,7 +36,7 @@ func (c *Collector) collectWorkflowVisibility(ctx context.Context, baseURL, toke
 }
 
 func (c *Collector) collectWorkflowVisibilityIndexed(ctx context.Context, baseURL, token string, repos []repo, prior map[string]map[string]string, index appScopeIndex) workflowInventory {
-	out := workflowInventory{Metadata: map[string]map[string]string{}, Complete: true}
+	out := workflowInventory{Metadata: map[string]map[string]string{}, Complete: true, Snapshots: map[string]workflowSnapshot{}}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, workflowConcurrency)
@@ -96,21 +99,37 @@ func (c *Collector) collectWorkflowVisibilityIndexed(ctx context.Context, baseUR
 					}
 				}
 			}
-			sort.Slice(snapshot.Workflows, func(i, j int) bool { return snapshot.Workflows[i].Path < snapshot.Workflows[j].Path })
-			assets, edges, findings := projectWorkflowVisibility(baseURL, r, snapshot, index)
+			one := repoWorkflowInventory(baseURL, r, snapshot, index)
 			mu.Lock()
 			defer mu.Unlock()
-			out.Assets = append(out.Assets, assets...)
-			out.Edges = append(out.Edges, edges...)
-			out.Findings = append(out.Findings, findings...)
-			out.Metadata[r.FullName] = map[string]string{"workflow_coverage": snapshot.Coverage, "workflow_snapshot": jsonString(snapshot)}
-			if snapshot.Coverage != "complete" {
+			out.Assets = append(out.Assets, one.Assets...)
+			out.Edges = append(out.Edges, one.Edges...)
+			out.Findings = append(out.Findings, one.Findings...)
+			out.Metadata[r.FullName] = one.Metadata[r.FullName]
+			out.Snapshots[r.FullName] = snapshot
+			if !one.Complete {
 				out.Complete = false
 			}
 		}(r)
 	}
 	wg.Wait()
 	return out
+}
+
+// repoWorkflowInventory projects one repository's workflow snapshot against
+// the current App installation index. The index changes without the
+// repository changing, so the projection runs every sync even when the
+// snapshot comes from the stored derivation of an unchanged tree.
+func repoWorkflowInventory(baseURL string, r repo, snapshot workflowSnapshot, index appScopeIndex) workflowInventory {
+	sort.Slice(snapshot.Workflows, func(i, j int) bool { return snapshot.Workflows[i].Path < snapshot.Workflows[j].Path })
+	assets, edges, findings := projectWorkflowVisibility(baseURL, r, snapshot, index)
+	return workflowInventory{
+		Assets:   assets,
+		Edges:    edges,
+		Findings: findings,
+		Metadata: map[string]map[string]string{r.FullName: {"workflow_coverage": snapshot.Coverage, "workflow_snapshot": jsonString(snapshot)}},
+		Complete: snapshot.Coverage == "complete",
+	}
 }
 
 type appScopeIndex struct {

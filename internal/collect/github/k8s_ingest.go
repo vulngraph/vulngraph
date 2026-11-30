@@ -37,6 +37,7 @@ func (c *Collector) collectK8sManifests(ctx context.Context, baseURL, token stri
 			defer wg.Done()
 			defer func() {
 				if rec := recover(); rec != nil {
+					repositoryCache(ctx).markIncomplete()
 					log.FromContext(ctx).Error().Interface("panic", rec).Str("repo", r.FullName).Msg("k8s manifest scan panicked; skipped")
 				}
 			}()
@@ -83,6 +84,7 @@ func (c *Collector) listManifestPaths(ctx context.Context, baseURL, token string
 	var paths []string
 	for _, e := range tree.Tree {
 		if len(paths) >= k8sManifestMaxFiles {
+			repositoryCache(ctx).markIncomplete()
 			log.FromContext(ctx).Warn().Str("repo", r.FullName).Int("cap", k8sManifestMaxFiles).Msg("k8s manifest: file cap hit — remaining YAML not scanned")
 			break
 		}

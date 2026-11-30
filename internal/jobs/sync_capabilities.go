@@ -53,6 +53,19 @@ func configWithProvenCapabilities(ctx context.Context, connectors *connector.Ser
 	return cfg
 }
 
+// withConnectorID returns a copy of cfg with collect.ConnectorIDConfigKey set,
+// for collectors that keep state between sweeps keyed by connector. A copy for
+// the same reason as configWithProvenCapabilities: cfg may be the connector's
+// own decrypted config map.
+func withConnectorID(cfg map[string]string, connectorID string) map[string]string {
+	out := make(map[string]string, len(cfg)+1)
+	for k, v := range cfg {
+		out[k] = v
+	}
+	out[collect.ConnectorIDConfigKey] = connectorID
+	return out
+}
+
 // recordProvenCapabilities persists every capability this sweep proved
 // (collect.Result.ProvenCapabilities) so a LATER sweep's denial can be
 // judged against it via configWithProvenCapabilities above. Recording is

@@ -2551,6 +2551,13 @@ var mutations = []Mutation{
 			"rules — \"not read\" becomes \"nobody owns it\" until the next good sweep",
 	},
 	{
+		Guard: "TestDerivationInputsPinned", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/image_harvest.go",
+		Old:  "const harvestMaxImagesPerRepo = 100", New: "const harvestMaxImagesPerRepo = 200",
+		Why: "a change to what is derived from a repository, shipped without reviewing derivationVersion, keeps " +
+			"serving the old rows for every repository whose tree does not change",
+	},
+	{
 		Guard: "TestCollect_SameNameTwoZones", Pkg: "./internal/collect/gcp",
 		File: "internal/collect/gcp/gcp.go",
 		Old:  "\treturn projectID + \"/\" + zone + \"/\" + name\n",

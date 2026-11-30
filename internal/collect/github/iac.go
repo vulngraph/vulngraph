@@ -50,6 +50,7 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 			defer wg.Done()
 			defer func() {
 				if rec := recover(); rec != nil {
+					repositoryCache(ctx).markIncomplete()
 					log.FromContext(ctx).Error().Interface("panic", rec).Str("repo", r.FullName).Msg("iac scan panicked; skipped")
 				}
 			}()
@@ -98,6 +99,7 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 
 // treeEntry is one node in a git tree listing.
 type treeResponse struct {
+	SHA  string `json:"sha"`
 	Tree []struct {
 		Path string `json:"path"`
 		Type string `json:"type"`
@@ -109,6 +111,18 @@ type treeResponse struct {
 // per-repo file ingest here needs it; callers decide what to do about tree.Truncated, which is why it is
 // returned rather than logged in here.
 func (c *Collector) repoTree(ctx context.Context, baseURL, token string, r repo) (treeResponse, bool) {
+	cache := repositoryCache(ctx)
+	tree, ok := c.readRepoTree(ctx, baseURL, token, r)
+	if !ok || tree.Tree == nil || tree.Truncated {
+		cache.markIncomplete()
+	}
+	if ok {
+		cache.observeTree(tree.SHA)
+	}
+	return tree, ok
+}
+
+func (c *Collector) readRepoTree(ctx context.Context, baseURL, token string, r repo) (treeResponse, bool) {
 	url := fmt.Sprintf("%s/repos/%s/git/trees/%s?recursive=1", baseURL, r.FullName, r.DefaultBranch)
 	if ctx.Err() != nil {
 		return treeResponse{}, false
@@ -152,6 +166,7 @@ func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token stri
 	files := map[string]string{}
 	for _, e := range tree.Tree {
 		if len(files) >= iacMaxFiles {
+			repositoryCache(ctx).markIncomplete()
 			log.FromContext(ctx).Warn().Str("repo", r.FullName).Int("cap", iacMaxFiles).Msg("iac: .tf file cap hit — remaining files not scanned")
 			break
 		}
@@ -208,37 +223,51 @@ type contentResponse struct {
 	Size     int    `json:"size"`
 }
 
+// fetchFileContent reads one file. A file GitHub will not inline, or one over
+// the size cap, is skipped the same way on every read of the same tree; any
+// other failure marks the repository's read incomplete.
 func (c *Collector) fetchFileContent(ctx context.Context, baseURL, token string, r repo, path string) (string, bool) {
+	content, skipped, ok := c.readFileContent(ctx, baseURL, token, r, path)
+	if !ok && !skipped {
+		repositoryCache(ctx).markIncomplete()
+	}
+	return content, ok
+}
+
+func (c *Collector) readFileContent(ctx context.Context, baseURL, token string, r repo, path string) (content string, skipped, ok bool) {
 	url := fmt.Sprintf("%s/repos/%s/contents/%s?ref=%s", baseURL, r.FullName, path, r.DefaultBranch)
 	if ctx.Err() != nil {
-		return "", false
+		return "", false, false
 	}
 	cache, key := repositoryCache(ctx), repositoryReadKey{URL: url, Token: token}
 	if content, ok := cache.file(key); ok {
-		return content, true
+		return content, false, true
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	var cr contentResponse
 	if err := c.doJSON(req, http.StatusOK, &cr); err != nil {
-		return "", false
+		return "", false, false
 	}
 	if cr.Size > iacMaxFileBytes || cr.Encoding != "base64" {
-		return "", false
+		return "", true, false
 	}
 	// GitHub base64 content is newline-wrapped.
 	decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(cr.Content, "\n", ""))
-	if err != nil || len(decoded) > iacMaxFileBytes || ctx.Err() != nil {
-		return "", false
+	if err != nil || ctx.Err() != nil {
+		return "", false, false
 	}
-	content := string(decoded)
+	if len(decoded) > iacMaxFileBytes {
+		return "", true, false
+	}
+	content = string(decoded)
 	cache.rememberFile(key, content)
-	return content, true
+	return content, false, true
 }
 
 func iacSeverity(s string) finding.Severity {

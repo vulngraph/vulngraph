@@ -347,7 +347,7 @@ func TestSBOMReportCanceledBeforeAdmissionMakesNoRequests(t *testing.T) {
 	for i := range repos {
 		repos[i].FullName = fmt.Sprintf("org/repo%d", i)
 	}
-	assets, edges, coverage := c.collectPackages(ctx, sbomTestAPI, "sbom-fixture-token", repos)
+	assets, edges, coverage := c.collectPackages(ctx, sbomTestAPI, "sbom-fixture-token", repos, derivationCache{}, nil)
 	require.Empty(t, assets)
 	require.Empty(t, edges)
 	require.Len(t, coverage, len(repos))

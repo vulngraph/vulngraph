@@ -70,6 +70,7 @@ func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token strin
 			defer wg.Done()
 			defer func() {
 				if rec := recover(); rec != nil {
+					repositoryCache(ctx).markIncomplete()
 					logger.Error().Interface("panic", rec).Str("repo", r.FullName).Msg("repo harvest panicked; skipped")
 				}
 			}()
@@ -148,6 +149,7 @@ func (c *Collector) fetchHarvestFiles(ctx context.Context, baseURL, token string
 		}
 	}
 	if capped > 0 {
+		repositoryCache(ctx).markIncomplete()
 		logger.Warn().Str("repo", r.FullName).Int("cap", harvestMaxFiles).Int("skipped", capped).
 			Msg("repo harvest: content-fetch cap hit — those files' identifiers not read")
 	}

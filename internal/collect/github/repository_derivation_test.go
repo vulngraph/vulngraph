@@ -621,7 +621,7 @@ func TestTreeThatMovesMidReadIsIncomplete(t *testing.T) {
 // is derived from the same repository content. When this test fails, decide
 // whether derivationVersion must be bumped (see its comment), then set the pin
 // to the digest the failure prints.
-const derivationInputsPin = "5a6d6152a6d74c13"
+const derivationInputsPin = "6536e4d9ce775e5e"
 
 func TestDerivationInputsPinned(t *testing.T) {
 	var files []string

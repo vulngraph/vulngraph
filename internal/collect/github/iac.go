@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	neturl "net/url"
 	"strings"
 	"sync"
 	"time"
@@ -124,7 +125,7 @@ func (c *Collector) repoTree(ctx context.Context, baseURL, token string, r repo)
 }
 
 func (c *Collector) readRepoTree(ctx context.Context, baseURL, token string, r repo) (treeResponse, bool) {
-	url := fmt.Sprintf("%s/repos/%s/git/trees/%s?recursive=1", baseURL, r.FullName, r.DefaultBranch)
+	url := fmt.Sprintf("%s/repos/%s/git/trees/%s?recursive=1", baseURL, r.FullName, escapePath(r.DefaultBranch))
 	if ctx.Err() != nil {
 		return treeResponse{}, false
 	}
@@ -242,7 +243,7 @@ func (c *Collector) fetchFileContent(ctx context.Context, baseURL, token string,
 }
 
 func (c *Collector) readFileContent(ctx context.Context, baseURL, token string, r repo, path string) (content string, skipped, ok bool) {
-	url := fmt.Sprintf("%s/repos/%s/contents/%s?ref=%s", baseURL, r.FullName, path, r.DefaultBranch)
+	url := fmt.Sprintf("%s/repos/%s/contents/%s?ref=%s", baseURL, r.FullName, escapePath(path), neturl.QueryEscape(r.DefaultBranch))
 	if ctx.Err() != nil {
 		return "", false, false
 	}
@@ -275,6 +276,17 @@ func (c *Collector) readFileContent(ctx context.Context, baseURL, token string, 
 	content = string(decoded)
 	cache.rememberFile(key, content)
 	return content, false, true
+}
+
+// escapePath escapes a repository path or ref for a URL path, one segment at
+// a time so the separators stay. Unescaped, a "#" or "?" in a file name ends
+// the path there and the request reads some other file, or none.
+func escapePath(p string) string {
+	segments := strings.Split(p, "/")
+	for i, segment := range segments {
+		segments[i] = neturl.PathEscape(segment)
+	}
+	return strings.Join(segments, "/")
 }
 
 func iacSeverity(s string) finding.Severity {

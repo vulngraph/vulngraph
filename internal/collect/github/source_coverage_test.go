@@ -169,3 +169,26 @@ func TestArchivedAndBranchlessRepositoriesAreNotReportedComplete(t *testing.T) {
 	require.Equal(t, coverageUnknown, sourceCoverageMetadata(nil)[sourceCoverageKey], "a repository whose sources were never reached is unknown")
 	require.Equal(t, coverageUnknown, sourceCoverageMetadata(nil)[kindK8sWorkload+"_coverage"])
 }
+
+// A "#" or "?" in a file name used to end the request path there, so the file
+// was never read and the repository looked as if it did not declare it.
+func TestFilePathsAreEscapedInTheContentsRequest(t *testing.T) {
+	const odd = "deploy/odd name #1 100%?.yaml"
+	repo := newDerivationRepo("tree-1")
+	repo.defaultBranch = "v1 #stable"
+	delete(repo.files, "deploy/api.yaml")
+	repo.files[odd] = derivationManifest
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
+
+	res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), derivationState())
+
+	var paths []string
+	for _, a := range res.Assets {
+		if a.Type == kindK8sWorkload {
+			paths = append(paths, a.Metadata["path"])
+		}
+	}
+	require.Equal(t, []string{odd}, paths)
+	require.Equal(t, coverageComplete, repoCoverage(t, res, "org/app")[sourceCoverageKey])
+	require.Equal(t, "a%20b/c%23d%3F/e%25f", escapePath("a b/c#d?/e%f"), "separators stay, everything else in a segment is escaped")
+}

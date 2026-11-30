@@ -14,9 +14,9 @@ import (
 // an owned prod repo" rather than treating it as origin-less. The match
 // strength is recorded on the edge so the reasoner can weigh it:
 //
-//   - high   — a container image is ghcr.io/<org>/<repo>..., the repo's full name.
-//   - medium — an image's name equals a repo's short name AND the image
-//     reference shows the repo's org publishes it (see imageNameEvidence).
+//   - medium — a container image is ghcr.io/<org>/<repo>..., or an image's
+//     name equals a repo's short name AND the image reference shows the repo's
+//     org publishes it (see imageNameEvidence).
 //   - low    — the name is the only evidence (evidence=name_only): a workload
 //     label, a compute service's name, or an image on a registry that says
 //     nothing about who owns it. Also any name more than one repo shares
@@ -24,6 +24,10 @@ import (
 //
 // An image in a public registry namespace the repo's org does not own is never
 // matched by name: docker.io/bitnami/redis is not built from acme/redis.
+//
+// Nothing here is high confidence. A GHCR package is named within its org, not
+// after the repo that builds it (ghcr.io/acme/api can come from acme/monorepo),
+// and the view holds no build provenance to tell the two apart.
 type DeploysTo struct{}
 
 func (DeploysTo) Name() string { return "deploys_to" }
@@ -83,7 +87,7 @@ func workloadDeployEdges(g Graph, w asset.Asset) []asset.Edge {
 	for _, img := range splitValues(w.Metadata["images"]) {
 		if full, ok := ghcrRepo(img); ok {
 			if repo, ok := g.RepoByFullName(full); ok {
-				offer(deploysEdge(repo, w, "ghcr_image", confidenceHigh))
+				offer(deploysEdge(repo, w, "ghcr_image", confidenceMedium))
 			}
 			continue
 		}
@@ -254,10 +258,10 @@ func imageNameEvidence(host string, namespace []string, repo asset.Asset) int {
 	return imageUnproven
 }
 
-// ghcrRepo extracts the "org/repo" GitHub full name from a GitHub Container
-// Registry image reference (ghcr.io/org/repo[/path][:tag|@digest]), if it is
-// one. ghcr images are namespaced by the owning org/repo, so the first two path
-// segments are exactly the repo's full name.
+// ghcrRepo extracts the "org/name" a GitHub Container Registry image reference
+// (ghcr.io/org/name[/path][:tag|@digest]) is published under, if it is one. The
+// org is the owning GitHub org; the name is the package's, which equals the
+// building repo's only by convention.
 func ghcrRepo(image string) (string, bool) {
 	const prefix = "ghcr.io/"
 	if !strings.HasPrefix(image, prefix) {

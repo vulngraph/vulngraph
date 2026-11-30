@@ -30,9 +30,13 @@ func TestGhcrRepo(t *testing.T) {
 	}
 }
 
-func TestDeploysTo_GhcrImageMatch_HighConfidence(t *testing.T) {
+// A GHCR package is named within its org, not after the repo that builds it:
+// ghcr.io/example/payments-api may come from example/monorepo. The path is
+// evidence the org publishes an image of that name, which is not repo identity.
+func TestDeploysTo_GhcrImageMatch_IsNotRepoIdentity(t *testing.T) {
 	g := NewGraph([]asset.Asset{
 		{ID: "example/payments-api", Type: "github_repo"},
+		{ID: "example/monorepo", Type: "github_repo"},
 		{ID: "prod/pod/payments-7f", Type: "k8s_pod", Metadata: map[string]string{
 			"images": "ghcr.io/example/payments-api:v1,ghcr.io/example/sidecar:v1",
 		}},
@@ -44,7 +48,7 @@ func TestDeploysTo_GhcrImageMatch_HighConfidence(t *testing.T) {
 	require.Equal(t, "github_repo", e.SrcType)
 	require.Equal(t, "prod/pod/payments-7f", e.DstID)
 	require.Equal(t, EdgeDeploysTo, e.EdgeType)
-	require.Equal(t, "high", e.Properties["confidence"])
+	require.Equal(t, "medium", e.Properties["confidence"])
 	require.Equal(t, "ghcr_image", e.Properties["matched_via"])
 	require.Equal(t, edgeOrigin, e.Properties["origin"])
 }
@@ -133,8 +137,8 @@ func TestDeploysTo_NameOnlyMatchesAreLowOnEveryPath(t *testing.T) {
 }
 
 func TestDeploysTo_ImageWinsOverLabel_NoDuplicate(t *testing.T) {
-	// Same repo reachable by both an exact image match and a label — emit once,
-	// at the higher (image) confidence.
+	// Same repo reachable by both a GHCR image and a label — emit once, with the
+	// stronger (image) evidence.
 	g := NewGraph([]asset.Asset{
 		{ID: "example/api", Type: "github_repo"},
 		{ID: "prod/pod/api", Type: "k8s_pod",
@@ -144,7 +148,8 @@ func TestDeploysTo_ImageWinsOverLabel_NoDuplicate(t *testing.T) {
 	})
 	edges := DeploysTo{}.Correlate(g)
 	require.Len(t, edges, 1, "one edge per repo→workload pair")
-	require.Equal(t, "high", edges[0].Properties["confidence"])
+	require.Equal(t, "medium", edges[0].Properties["confidence"])
+	require.Equal(t, "ghcr_image", edges[0].Properties["matched_via"])
 }
 
 func TestDeploysTo_NoMatch(t *testing.T) {
@@ -202,7 +207,7 @@ func TestDeploysTo_BestEvidenceWinsRegardlessOfImageOrder(t *testing.T) {
 		wantVia        string
 	}{
 		{"ghcr over a cloud-registry name match",
-			[]string{"gcr.io/p/api:1", "ghcr.io/acme/api:1"}, "high", "ghcr_image"},
+			[]string{"gcr.io/p/api:1", "ghcr.io/acme/api:1"}, "medium", "ghcr_image"},
 		{"owned registry over an unrecognised one",
 			[]string{"registry.internal:5000/team/api:1", "eu.gcr.io/p/api:1"}, "medium", "gcr_image"},
 	}

@@ -22,6 +22,7 @@ func ProjectDeclaredIdentities(ids []DeclaredIdentity, repo, path string, now ti
 			ID:           "declared_cloud_identity:" + repo + ":" + path + ":" + d.Value,
 			Name:         d.Raw,
 			Type:         "declared_cloud_identity",
+			Region:       repo,
 			DiscoveredAt: now,
 			LastSeen:     now,
 			Metadata: map[string]string{

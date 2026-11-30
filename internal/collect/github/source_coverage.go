@@ -1,5 +1,10 @@
 package github
 
+import (
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/collect"
+)
+
 // The declared kinds: the asset types a repository's files produce. Each is
 // read by its own reader with its own file cap, so each has its own coverage.
 const (
@@ -10,6 +15,16 @@ const (
 )
 
 var declaredKinds = []string{kindK8sWorkload, kindTFResource, kindImageBuild, kindCloudIdentity}
+
+// declaredFamilies is each declared kind's retirement scope family. The scope
+// key is "<repository full name>/<family>" and must match forget's audited
+// list, where the prefix selects rows by the Region the projectors stamp.
+var declaredFamilies = map[string]string{
+	kindK8sWorkload:   "github:declared-k8s",
+	kindTFResource:    "github:declared-tf",
+	kindImageBuild:    "github:declared-images",
+	kindCloudIdentity: "github:declared-identities",
+}
 
 // Coverage values, the vocabulary sbom_coverage and workflow_coverage use.
 // Only coverageComplete says the rows emitted for a kind are all the
@@ -95,4 +110,26 @@ func sourceCoverageMetadata(coverage map[string]string) map[string]string {
 	}
 	out[sourceCoverageKey] = worst
 	return out
+}
+
+// markDeclaredComplete claims a repository's declared rows of one kind fully
+// enumerated only where that kind's coverage is complete: this claim is what
+// lets the sync worker retire a stored row the repository no longer derives,
+// so an unread, truncated or capped repository must claim nothing. The caller
+// has already established that the repository listing itself was complete.
+func markDeclaredComplete(result *collect.Result, repos []repo, coverage map[string]map[string]string, assets []asset.Asset) {
+	type scope struct{ repo, kind string }
+	counts := map[scope]int{}
+	for _, a := range assets {
+		if _, ok := declaredFamilies[a.Type]; ok {
+			counts[scope{a.Region, a.Type}]++
+		}
+	}
+	for _, r := range repos {
+		for _, kind := range declaredKinds {
+			if coverage[r.FullName][kind] == coverageComplete {
+				result.MarkComplete(r.FullName+"/"+declaredFamilies[kind], []string{kind}, counts[scope{r.FullName, kind}])
+			}
+		}
+	}
 }

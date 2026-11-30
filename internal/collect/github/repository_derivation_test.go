@@ -53,6 +53,10 @@ type derivationRepo struct {
 	oversized  map[string]bool
 	purls      []string
 	sbomDenied bool
+	archived   bool
+	// rateLimited answers every tree and file request the way GitHub answers
+	// an installation whose request budget is spent.
+	rateLimited bool
 }
 
 func newDerivationRepo(treeSHA string) *derivationRepo {
@@ -81,7 +85,9 @@ type derivationEstate struct {
 	trees    map[string]int
 	contents map[string]int
 	sboms    map[string]int
-	srv      *httptest.Server
+	// listTotal, when set, is the total_count the repository listing reports.
+	listTotal *int
+	srv       *httptest.Server
 }
 
 func newDerivationEstate(t *testing.T, repos map[string]*derivationRepo) *derivationEstate {
@@ -106,9 +112,14 @@ func newDerivationEstate(t *testing.T, repos map[string]*derivationRepo) *deriva
 			list = append(list, map[string]any{
 				"name": strings.TrimPrefix(name, "org/"), "full_name": name, "html_url": "https://gh/" + name,
 				"visibility": "private", "language": "Go", "default_branch": r.defaultBranch, "pushed_at": r.pushedAt,
+				"archived": r.archived,
 			})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"repositories": list})
+		body := map[string]any{"repositories": list}
+		if e.listTotal != nil {
+			body["total_count"] = *e.listTotal
+		}
+		_ = json.NewEncoder(w).Encode(body)
 	})
 	mux.HandleFunc("GET /repos/{owner}/{name}/git/trees/{ref}", func(w http.ResponseWriter, req *http.Request) {
 		name := req.PathValue("owner") + "/" + req.PathValue("name")
@@ -116,6 +127,11 @@ func newDerivationEstate(t *testing.T, repos map[string]*derivationRepo) *deriva
 		defer e.mu.Unlock()
 		e.trees[name]++
 		r := e.repos[name]
+		if r.rateLimited {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if r.treeStatus != 0 {
 			w.WriteHeader(r.treeStatus)
 			return
@@ -137,6 +153,11 @@ func newDerivationEstate(t *testing.T, repos map[string]*derivationRepo) *deriva
 		defer e.mu.Unlock()
 		e.contents[name]++
 		r := e.repos[name]
+		if r.rateLimited {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		content, ok := r.files[req.PathValue("path")]
 		if !ok || r.deniedFiles[req.PathValue("path")] {
 			w.WriteHeader(http.StatusForbidden)
@@ -600,7 +621,7 @@ func TestTreeThatMovesMidReadIsIncomplete(t *testing.T) {
 // is derived from the same repository content. When this test fails, decide
 // whether derivationVersion must be bumped (see its comment), then set the pin
 // to the digest the failure prints.
-const derivationInputsPin = "30e7f190e518a437"
+const derivationInputsPin = "562a416004005a02"
 
 func TestDerivationInputsPinned(t *testing.T) {
 	var files []string

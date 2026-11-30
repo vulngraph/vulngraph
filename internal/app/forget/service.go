@@ -280,11 +280,12 @@ func (s *Service) edgeHealth() (truncated []string, known bool) {
 	return trunc, true
 }
 
-// enforceable narrows a sweep's declared scopes to the audited families.
+// enforceable narrows a sweep's declared scopes to the audited families that
+// are recorded per scope (see Family.PerRepository).
 func enforceable(all []ScopeEnumeration) []ScopeEnumeration {
 	out := make([]ScopeEnumeration, 0, len(all))
 	for _, se := range all {
-		if _, ok := ParseScope(se.Scope); ok {
+		if sc, ok := ParseScope(se.Scope); ok && !sc.Family.PerRepository {
 			out = append(out, se)
 		}
 	}

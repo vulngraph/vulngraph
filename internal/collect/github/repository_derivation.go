@@ -29,7 +29,7 @@ import (
 //
 // TestDerivationInputsPinned fails when one of the files that hold these
 // changes without the pin beside this version being reviewed.
-const derivationVersion = 2
+const derivationVersion = 3
 
 const (
 	derivationSources = "sources"

@@ -288,6 +288,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	if !reposPartial {
 		result.MarkComplete(installationID+"/github:repos", []string{"github_repo"}, len(repos))
 	}
+	if !reposPartial {
+		markDeclaredComplete(&result, repos, sources.Coverage, sources.Assets)
+	}
 	if !reposPartial && workflows.Complete {
 		result.MarkComplete(installationID+"/github:workflows", []string{"github_workflow", "github_workflow_reference", "declared_ci_access"}, len(workflows.Assets))
 	}

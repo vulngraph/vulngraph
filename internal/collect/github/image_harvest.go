@@ -89,6 +89,7 @@ func projectDeclaredImageBuilds(byImage map[string]string, repo string, now time
 			ID:           "declared_image_build:" + repo + ":" + img,
 			Name:         img,
 			Type:         "declared_image_build",
+			Region:       repo,
 			DiscoveredAt: now,
 			LastSeen:     now,
 			Metadata: map[string]string{

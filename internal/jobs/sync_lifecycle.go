@@ -329,6 +329,10 @@ func recordDeletionSignal(m *obs.Metrics, connectorID string, res collect.Result
 	if len(res.CompletedEnumerations) > 0 {
 		scopes := make([]obs.ScopeCompletion, 0, len(res.CompletedEnumerations))
 		for _, se := range res.CompletedEnumerations {
+			// One gauge series per repository would be thousands per connector.
+			if sc, ok := forget.ParseScope(se.Scope); ok && sc.Family.PerRepository {
+				continue
+			}
 			scopes = append(scopes, obs.ScopeCompletion{Scope: se.Scope, Count: se.Count})
 		}
 		m.ObserveScopeCompletions(connectorID, scopes, float64(at.Unix()))

@@ -207,7 +207,7 @@ func TestForgetNeverActsWithoutProvenCompleteness(t *testing.T) {
 // far side of the seam, which no amount of running the code can do.
 func TestEnforceableFamiliesAreDeclaredByACollector(t *testing.T) {
 	sources := map[string]string{}
-	for _, f := range []string{"../../collect/aws/aws.go", "../../collect/gcp/gcp.go", "../../collect/azure/azure.go", "../../collect/github/github.go", "../../collect/kubernetes/kubernetes.go"} {
+	for _, f := range []string{"../../collect/aws/aws.go", "../../collect/gcp/gcp.go", "../../collect/azure/azure.go", "../../collect/github/github.go", "../../collect/github/source_coverage.go", "../../collect/kubernetes/kubernetes.go"} {
 		b, err := os.ReadFile(f)
 		require.NoError(t, err)
 		sources[f] = string(b)

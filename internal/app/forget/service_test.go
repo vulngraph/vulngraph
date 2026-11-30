@@ -244,3 +244,31 @@ func TestEnforceScoped_RefusesTypesNotTombstoneEligible(t *testing.T) {
 	require.False(t, svc.enforceScoped("gce_instance"))
 	require.True(t, svc.enforceScoped("vpc"))
 }
+
+// A per-repository scope is audited for the sync worker's reconciliation and
+// is not evaluated here: one stored record and four gauge series per
+// repository and kind would be thousands per connector, each the same
+// population_too_small refusal.
+func TestEvaluate_PerRepositoryScopesAreNotRecordedPerScope(t *testing.T) {
+	for _, family := range []string{"github:declared-k8s", "github:declared-tf", "github:declared-images", "github:declared-identities"} {
+		sc, ok := ParseScope("org/app/" + family)
+		require.True(t, ok, family)
+		require.True(t, sc.Family.PerRepository && sc.Family.RegionScoped, family)
+		require.Equal(t, "org/app", sc.Region, "the repository is the prefix, slash included")
+		require.NotContains(t, EnforceableTypes(), sc.Family.Types[0], "the population read must not group a type by thousands of repositories")
+	}
+
+	metrics := &fakeMetrics{}
+	svc := NewService(ModeEnforce, map[string]bool{"vpc": true}, &fakePopulationReader{}, &fakeStore{}, fakeEdgeHealth{}, metrics)
+	n, err := svc.Evaluate(context.Background(), Sweep{
+		ConnectorID: "conn-1", At: time.Now(),
+		Scope: []ScopeEnumeration{
+			{Scope: "org/app/github:declared-k8s", Types: []string{"declared_k8s_workload"}, Count: 3},
+			{Scope: "123/github:repos", Types: []string{"github_repo"}, Count: 1},
+		},
+	})
+	require.NoError(t, err)
+	require.Zero(t, n)
+	require.Len(t, metrics.verdicts, 1)
+	require.Equal(t, "123/github:repos", metrics.verdicts[0].scope)
+}

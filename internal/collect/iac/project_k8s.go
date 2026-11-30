@@ -35,6 +35,7 @@ func ProjectDeclaredK8s(decls []DeclaredK8sWorkload, repo string, now time.Time)
 			ID:           "declared_k8s_workload:" + repo + ":" + d.Path + ":" + key,
 			Name:         d.Name,
 			Type:         "declared_k8s_workload",
+			Region:       repo,
 			DiscoveredAt: now,
 			LastSeen:     now,
 			Metadata: map[string]string{

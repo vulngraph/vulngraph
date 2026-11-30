@@ -5898,6 +5898,7 @@
         "migration:migrations/postgres/00011_enrichment_sweep_progress.sql",
         "migration:migrations/postgres/00012_enrichment_pending.sql",
         "migration:migrations/postgres/00013_github_repo_derivations.sql",
+        "migration:migrations/postgres/00014_declared_row_repository_scope.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

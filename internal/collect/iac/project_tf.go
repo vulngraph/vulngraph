@@ -42,6 +42,7 @@ func ProjectDeclaredTF(resources []StateResource, repo string, now time.Time) []
 			ID:           "declared_tf_resource:" + repo + ":" + r.Address,
 			Name:         r.Address,
 			Type:         "declared_tf_resource",
+			Region:       repo,
 			DiscoveredAt: now,
 			LastSeen:     now,
 			Metadata:     meta,

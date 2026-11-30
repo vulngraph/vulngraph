@@ -10,11 +10,9 @@ import (
 )
 
 // RefreshSignals updates finding-derived signal columns in the live Ladybug graph and
-// refreshes the in-memory caches without a full topology rebuild. Called when the
-// topology_version in ClickHouse sync_state is unchanged since the last full
-// sync. The correlate worker bumps it after every full sweep, so an unchanged
-// version means no sweep has completed since then, or the sweep's bump failed;
-// in the second case that sweep's topology changes are not loaded.
+// refreshes the in-memory caches without a full topology rebuild. Called by
+// SyncIfLoadSetChanged when the load-set marker shows no write since the load
+// set was last read.
 //
 // Signal refresh is safe to call concurrently with read queries: the write lock is
 // held only for the Ladybug SET operations, not for the ClickHouse read. The

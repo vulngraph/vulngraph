@@ -102,17 +102,21 @@ type Service struct {
 	packageSeeds     atomic.Pointer[packageSeedSet]
 	mu               sync.RWMutex
 	db               *ladybugDB
-	bufferMB         int           // remembered so SyncFromSources can build a fresh DB
-	poolSize         int           // connection pool depth (LADYBUG_POOL_SIZE)
-	queryThreads     int           // per-connection Ladybug threads (LADYBUG_QUERY_THREADS)
-	loadThreads      int           // COPY-load parallelism (LADYBUG_LOAD_THREADS); 0 = default
-	snapshotPath     string        // LADYBUG_SNAPSHOT_PATH; empty = snapshots disabled
-	synced           atomic.Bool   // true once the first full sync has completed
-	lastTopoVersion  atomic.Uint64 // topology version from last full SyncFromSources
-	nodeCount        atomic.Int64  // asset count in the live graph; 0 = empty/never-built
-	emptyConfirmed   atomic.Bool   // two consecutive sweeps built the same empty graph: an empty estate, not a blip
-	lastBuiltAt      atomic.Int64  // unix-nanos of the last successful build (sync or snapshot)
-	reachComplete    atomic.Bool   // last build fetched every reach edge type and all assets untruncated (obs gauge)
+	bufferMB         int         // remembered so SyncFromSources can build a fresh DB
+	poolSize         int         // connection pool depth (LADYBUG_POOL_SIZE)
+	queryThreads     int         // per-connection Ladybug threads (LADYBUG_QUERY_THREADS)
+	loadThreads      int         // COPY-load parallelism (LADYBUG_LOAD_THREADS); 0 = default
+	snapshotPath     string      // LADYBUG_SNAPSHOT_PATH; empty = snapshots disabled
+	synced           atomic.Bool // true once the first full sync has completed
+	// lastLoadVersion and lastLoadAt describe the last successful read of the
+	// whole load set, whichever path it then took: the load-set marker version
+	// read BEFORE that read, and when it finished. See SyncIfLoadSetChanged.
+	lastLoadVersion atomic.Uint64
+	lastLoadAt      atomic.Int64
+	nodeCount       atomic.Int64 // asset count in the live graph; 0 = empty/never-built
+	emptyConfirmed  atomic.Bool  // two consecutive sweeps built the same empty graph: an empty estate, not a blip
+	lastBuiltAt     atomic.Int64 // unix-nanos of the last successful build (sync or snapshot)
+	reachComplete   atomic.Bool  // last build fetched every reach edge type and all assets untruncated (obs gauge)
 	// edgeFetchComplete is the completeness signal — every synced edge tier fetched
 	// in full — which reachComplete must not be mistaken for. See
 	// asset.EdgeSyncResult.FetchComplete.
@@ -135,9 +139,9 @@ type Service struct {
 	prevLoadStats atomic.Value // copyStats, one build behind lastLoadStats
 	// lastDigest fingerprints the load set of the last successful build. It is the
 	// change signal that decides full rebuild vs signal-only refresh vs no-op
-	// (see loadDigest). The caller's sync_state.topology_version check can
-	// still route a sync to the signal-only path when correlate's bump failed
-	// (worker_deps.go). Stored only AFTER a successful graph swap, so a failed rebuild
+	// (see loadDigest). It is only computed on a sync that reads the load set;
+	// SyncIfLoadSetChanged decides, from the load-set marker, whether to read it
+	// at all. Stored only AFTER a successful graph swap, so a failed rebuild
 	// retries rather than latching a digest it never actually loaded.
 	lastDigest atomic.Pointer[loadDigest]
 	// lastScores stashes the post-BFS risk score the live graph holds per node

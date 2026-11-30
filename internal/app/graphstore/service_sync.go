@@ -21,14 +21,16 @@ import (
 // graph keeps serving reads throughout. Only the final swap takes the write lock,
 // so callers never observe an empty or half-built graph.
 //
-// topoVersion is the topology_version from sync_state at the time the caller
-// decided to do a full rebuild; stored so the next sync call can skip a full rebuild
-// if the version hasn't changed. Pass 0 to disable version tracking.
-func (s *Service) SyncFromSources(ctx context.Context, topoVersion uint64, assets AssetSource, edges EdgeSource, signals SignalSource) error {
-	return s.runGraphWork(ctx, func(ctx context.Context) error { return s.syncFromSources(ctx, topoVersion, assets, edges, signals) })
+// loadVersion is the load-set marker version the caller read BEFORE calling
+// this. It is recorded once the load set has been read and published by any of
+// the three paths, so SyncIfLoadSetChanged can tell that nothing was written
+// since. It must be read first: a version read after the load could cover a
+// write the load did not see. Pass 0 when the marker is unknown or unused.
+func (s *Service) SyncFromSources(ctx context.Context, loadVersion uint64, assets AssetSource, edges EdgeSource, signals SignalSource) error {
+	return s.runGraphWork(ctx, func(ctx context.Context) error { return s.syncFromSources(ctx, loadVersion, assets, edges, signals) })
 }
 
-func (s *Service) syncFromSources(ctx context.Context, topoVersion uint64, assets AssetSource, edges EdgeSource, signals SignalSource) error {
+func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, assets AssetSource, edges EdgeSource, signals SignalSource) error {
 	s.writerMu.Lock()
 	defer s.writerMu.Unlock()
 	logger := log.FromContext(ctx)
@@ -236,6 +238,7 @@ func (s *Service) syncFromSources(ctx context.Context, topoVersion uint64, asset
 			// no full rebuild ever runs to set the baseline.
 			s.fidelity.publishedShape(cand)
 			clearRefusalRecord(refusalRecordPath(s.snapshotPath))
+			s.recordLoad(loadVersion)
 			s.recordSyncPath(syncPathNoop, time.Since(start))
 			logger.Info().Uint64("topo_digest", dig.Topo).Dur("elapsed", time.Since(start)).
 				Msg("graphstore: load set unchanged — rebuild skipped")
@@ -263,6 +266,7 @@ func (s *Service) syncFromSources(ctx context.Context, topoVersion uint64, asset
 			s.lastBuiltAt.Store(time.Now().UnixNano())
 			s.fidelity.publishedShape(cand)
 			clearRefusalRecord(refusalRecordPath(s.snapshotPath))
+			s.recordLoad(loadVersion)
 			s.recordSyncPath(syncPathSignals, time.Since(start))
 			return nil
 		}
@@ -331,9 +335,7 @@ func (s *Service) syncFromSources(ctx context.Context, topoVersion uint64, asset
 	logger.Debug().Int("finding_bearing", len(sigByResource)).Int("nodes_loaded", len(allAssets)).
 		Msg("graphstore: nodeSignalsCache pre-warmed for every loaded node")
 
-	if topoVersion != 0 {
-		s.lastTopoVersion.Store(topoVersion)
-	}
+	s.recordLoad(loadVersion)
 	phases.mark(phaseSwap)
 
 	// Write topology snapshot to PVC for fast restarts. Best-effort — failure
@@ -391,7 +393,7 @@ func (s *Service) syncFromSources(ctx context.Context, topoVersion uint64, asset
 	// filter misconfig). Ready() stays false so serve won't route to it, but log
 	// loudly so the empty graph is visible rather than silently "synced".
 	if len(allAssets) == 0 {
-		logger.Error().Uint64("topo_version", topoVersion).
+		logger.Error().Uint64("load_version", loadVersion).
 			Msg("graphstore: sync produced ZERO nodes — graph stays not-ready; check ClickHouse/filters")
 	}
 	busyHits := newDB.poolBusyHits.Load()
@@ -403,7 +405,7 @@ func (s *Service) syncFromSources(ctx context.Context, topoVersion uint64, asset
 		Int("assets", len(allAssets)).
 		Int("edges", len(allEdges)).
 		Int("boosted", len(boosted)).
-		Uint64("topo_version", topoVersion).
+		Uint64("load_version", loadVersion).
 		Int64("pool_busy_hits", busyHits).
 		Int64("pool_queries", queryCount)).
 		Msg("graphstore: sync complete")

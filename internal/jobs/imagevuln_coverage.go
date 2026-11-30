@@ -85,7 +85,7 @@ func (w *ImageVulnWorker) coverUnscanned(ctx context.Context, failed []imageFail
 				Msg("imagevuln: could not read which unscanned images are running; their package edges were not re-stamped")
 			continue
 		}
-		n, err := w.restampPackageEdges(ctx, running)
+		n, err := w.restampPackageEdges(imageRestampLoadSet(ctx, start/imageEdgeBatch), running)
 		if err != nil {
 			logger.Error().Err(err).Int("images", len(running)).
 				Msg("imagevuln: could not re-stamp unscanned running images' package edges")

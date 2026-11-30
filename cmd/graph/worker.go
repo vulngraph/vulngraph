@@ -20,6 +20,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
 	"github.com/vulngraph/vulngraph/internal/app/llmusage"
+	"github.com/vulngraph/vulngraph/internal/app/loadset"
 	"github.com/vulngraph/vulngraph/internal/app/mcp"
 	"github.com/vulngraph/vulngraph/internal/app/memory"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
@@ -115,7 +116,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	))
 
 	assetRepo := asset.NewCHRepo(ch)
-	assetSvc := asset.NewService(assetRepo).WithDeletionProofs(connectorSvc)
+	// Every asset and edge write records itself against the load-set marker, so
+	// the Ladybug sync below can skip reading a load set nothing changed.
+	loadSetSvc := loadset.NewService(loadset.NewPGRepo(pool))
+	assetSvc := asset.NewService(assetRepo).WithDeletionProofs(connectorSvc).WithLoadSetMarker(loadSetSvc)
 
 	// Which default-on outbound feeds this pod runs; logs once what is off. The
 	// VM collectors read it too: a VM on a distribution whose advisory feed is off
@@ -547,14 +551,14 @@ func worker(ctx context.Context, getenv func(string) string) error {
 			}
 			return &graphCtxSvc{assets: assetSvc, findings: findingSvc}
 		}(),
-		LadybugSync:    ladybugSyncFn(graphDB, assetSvc, findingSvc, ch, epssCache, metrics),
-		TopologyBumper: topologyBumperFn(ch),
-		Intel:          domainMonitor(feeds, pool, ch, llmUsage.Client(llmClient, llmusage.PurposeCTTriage)),
-		Notify:         notifySvc,
-		SavedQueries:   savedQuerySvc,
-		Adjudicator:    adjudicator,
-		DriftAnalysis:  driftAnalysis,
-		DiskScan:       diskScan,
+		LadybugSync:   ladybugSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics),
+		LoadSet:       assetSvc,
+		Intel:         domainMonitor(feeds, pool, ch, llmUsage.Client(llmClient, llmusage.PurposeCTTriage)),
+		Notify:        notifySvc,
+		SavedQueries:  savedQuerySvc,
+		Adjudicator:   adjudicator,
+		DriftAnalysis: driftAnalysis,
+		DiskScan:      diskScan,
 		// The advisory sources the collectors were built with, so the inventory
 		// overlay judges CVE-matchability against the same ones.
 		InventoryAdvisory: feeds.AdvisorySources(),
@@ -573,7 +577,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// a full ClickHouse read (slow on a large graph) on every pod restart.
 	if graphDB != nil {
 		signals := &graphSignalSource{findings: findingSvc, epss: epssCache}
-		syncFn := ladybugSyncFn(graphDB, assetSvc, findingSvc, ch, epssCache, metrics)
+		syncFn := ladybugSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics)
 		// Warm-start: load the last good snapshot. A restart then serves in seconds
 		// instead of waiting for a cold ClickHouse rebuild. The snapshot may lag the
 		// current topology, so we ALWAYS refresh in the background afterwards — and

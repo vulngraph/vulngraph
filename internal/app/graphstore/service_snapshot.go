@@ -184,11 +184,3 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 		Msg("graphstore: loaded from snapshot (skipped ClickHouse read)")
 	return nil
 }
-
-// LastTopologyVersion returns the topology version used in the last full rebuild.
-// Zero means no full sync has completed yet.
-func (s *Service) LastTopologyVersion() uint64 { return s.lastTopoVersion.Load() }
-
-// SetLastTopologyVersion records the topology version after a successful full
-// rebuild. It has no production caller: SyncFromSources stores the version itself.
-func (s *Service) SetLastTopologyVersion(v uint64) { s.lastTopoVersion.Store(v) }

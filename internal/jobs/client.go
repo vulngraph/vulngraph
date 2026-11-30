@@ -291,12 +291,10 @@ type Deps struct {
 	// LadybugSync rebuilds the Ladybug embedded graph after each correlate sweep.
 	// Nil disables Ladybug sync. See ladybugSyncFn in worker.go.
 	LadybugSync LadybugSyncer
-	// TopologyBumper increments the topology version in sync_state after
-	// each full correlate sweep. The Ladybug sync closure takes the signal-only
-	// path when the version has not moved, so a failed bump defers that sweep's
-	// topology to the next successful bump or a worker restart. Nil disables
-	// version bumping.
-	TopologyBumper TopologyBumper
+	// LoadSet records correlation sweeps against the graph load-set marker, so
+	// the Ladybug sync can skip reading a load set no writer changed. Nil
+	// disables recording; the sync closure must then not gate on the marker.
+	LoadSet LoadSetStreams
 	// Intel drives domain squatting / phishing domain monitoring. Nil disables
 	// DomainMonitorWorker registration.
 	Intel *intel.Service
@@ -443,7 +441,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		findings:      deps.ExposedFindings,
 		enrichCache:   deps.EnrichCacheInvalidator,
 		ladybug:       deps.LadybugSync,
-		topoBumper:    deps.TopologyBumper,
+		loadSet:       deps.LoadSet,
 		findingsList:  deps.Findings,
 		derivedAssets: deps.Assets,
 		ciAccess:      deps.CIAccessPending,

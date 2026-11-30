@@ -1454,7 +1454,7 @@ groups:
       # happen, so "every sync is a full sync" has no other shape. This does.
       - alert: GraphLadybugSyncAlwaysFullRebuild
         expr: |-
-          sum by (namespace) (rate(graph_ladybug_sync_total{namespace="__NAMESPACE__", path=~"noop|signals"}[6h])) == 0
+          sum by (namespace) (rate(graph_ladybug_sync_total{namespace="__NAMESPACE__", path=~"noop|signals|unread"}[6h])) == 0
             and
           sum by (namespace) (rate(graph_ladybug_sync_total{namespace="__NAMESPACE__", path="full"}[6h])) > 0
         for: 6h

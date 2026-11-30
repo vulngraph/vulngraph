@@ -1,6 +1,6 @@
 # ADR 074 — the Ladybug rebuild gate is a content digest, not a version counter
 
-**Status:** accepted (2026-08-13) · amended 2026-08-18, 2026-08-19 (twice) and 2026-08-21; see
+**Status:** accepted (2026-08-13) · amended 2026-08-18, 2026-08-19 (twice), 2026-08-21 and 2026-11-30; see
 the amendment notes at the end. The later amendments narrow what this ADR can
 deliver: the gate is correct, but on a corpus that changes between every sweep it
 will always choose a full rebuild, and the real lever for rebuild cost is a cheaper
@@ -119,12 +119,9 @@ that feeds AttackPaths/ToxicCombo. The fix changes scores.
   that pod's own `/metrics`.
 - The serve replica inherits the gate by construction, since the gate lives below
   every caller. It stays `enabled: false` for the memory reason recorded in ADR 041.
-- `sync_state.topology_version` still routes: when it has not moved since the
-  last full rebuild, the caller takes the signal-only path (`worker_deps.go`), so a
-  failed bump defers that sweep's topology to the next successful bump or a worker
-  restart. Removing the counter, the bumper chain,
-  `SetLastTopologyVersion` (no callers) and the table is a mechanical follow-up, kept
-  separate so this change stays independently revertible.
+- `sync_state.topology_version` no longer routes anything; see the 2026-11-30
+  amendment. The table stays (dropping it needs its own migration) and nothing reads
+  or writes the row.
 
 Related: ADR 022 (the content-hash principle applied one layer up), 025/026 (the
 graph), 037 (metrics), 041 (the pods that rebuild), 044 (why a missing asset's reach
@@ -376,3 +373,26 @@ includes concurrent ingestion, native COPY/BFS and periodic enrichment. Its succ
 does not remove graph-loader bulk caps or establish RAM-only, all-rule, aged,
 multi-replica or 24-hour capacity. The [sizing guide](../performance/sizing.md)
 separates this evidence from the remaining deployment-profile work.
+
+### 2026-11-30 — a load-set marker in front of the digest gate
+
+"Why the counter could not be repaired in place" still holds for a counter bumped at
+the correlate site. It does not hold for one driven at `asset.Service`, which every
+write to `assets`, `graph_edges`, `asset_annotations` and the finding-risk generation
+already passes through. That is one chokepoint, not a contract spread over producers:
+a write with no further information moves the marker, and only a writer that declares
+a stable row set (`asset.WithLoadSet`, `OpenLoadSetStream`) and reproduces it exactly
+is treated as a restamp.
+
+The marker (`internal/app/loadset`, Postgres) is a version plus one row per writer.
+Each write records an intent before its first ClickHouse row and bumps after its last;
+`graphstore.Service.SyncIfLoadSetChanged` skips the source read only when the version
+equals the one read before its last load and no intent is open. A writer that dies
+mid-write leaves its intent open, which keeps the worker reading. The digest gate
+described above is unchanged and still decides what a read leads to.
+
+Rows also leave the load set by ageing out of a liveness window, with no writer.
+`graphstore.LoadSetSafetyInterval` (2h) forces a read regardless, so such a row is
+served for at most that long past its window rather than one sweep. A restart always
+reads. `graph_ladybug_sync_total` gains `path="unread"` for a sweep that skipped the
+read.

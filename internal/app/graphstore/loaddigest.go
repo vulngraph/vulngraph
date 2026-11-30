@@ -277,7 +277,8 @@ func (s *Service) recordSyncPath(path string, elapsed time.Duration) {
 }
 
 // LastSyncPath reports which path the most recent sync took ("full", "signals",
-// "noop"), or "" before the first sync. Exported so a test can assert the gate fired
+// "noop", or "unread" when the load-set marker let it skip the read), or ""
+// before the first sync. Exported so a test can assert the gate fired
 // without reaching into metrics.
 func (s *Service) LastSyncPath() string {
 	v, _ := s.lastSyncPath.Load().(string)

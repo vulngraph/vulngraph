@@ -942,7 +942,7 @@ var mutations = []Mutation{
 		Guard: "TestWorkerWiresEveryJobsDep",
 		Pkg:   "./internal/jobs",
 		File:  "cmd/graph/worker.go",
-		Old:   "\t\tDriftAnalysis:  driftAnalysis,\n",
+		Old:   "\t\tDriftAnalysis: driftAnalysis,\n",
 		New:   "",
 		Why:   "a Deps field the binary forgets to pass silently disables the worker gated on it — Deps.Profiles was exactly this",
 	},
@@ -3595,10 +3595,51 @@ var mutations = []Mutation{
 	{
 		Guard: "TestImageVulnWorker_FailedScanKeepsLastKnownPackagesLive", Pkg: "./internal/jobs",
 		File: "internal/jobs/imagevuln_coverage.go",
-		Old:  "		n, err := w.restampPackageEdges(ctx, running)\n",
-		New:  "		n, err := w.restampPackageEdges(ctx, nil)\n",
+		Old:  "		n, err := w.restampPackageEdges(imageRestampLoadSet(ctx, start/imageEdgeBatch), running)\n",
+		New:  "		n, err := w.restampPackageEdges(imageRestampLoadSet(ctx, start/imageEdgeBatch), nil)\n",
 		Why: "a running image that cannot be scanned lets its runs_package edges age out, and every CVE on " +
 			"its packages is resolved resource_gone while it still runs",
+	},
+	// ── load-set marker: the gate in front of the load digest ─────────
+	{
+		Guard: "TestGate_OpenWriteIntentForcesTheRead", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_gate.go",
+		Old:  "	if loaded == 0 || version != loaded || writesOpen {\n",
+		New:  "	if loaded == 0 || version != loaded {\n",
+		Why: "the version only moves after a write completes, so a worker that ignores open intents takes the " +
+			"cheap path over a load that saw half a write, and never revisits it if the writer died",
+	},
+	{
+		Guard: "TestGate_SafetyIntervalForcesTheRead", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_gate.go",
+		Old:  "	return now.Sub(time.Unix(0, s.lastLoadAt.Load())) < LoadSetSafetyInterval\n",
+		New:  "	return true\n",
+		Why: "rows age out of the load set with no writer and no bump; without the unconditional read an " +
+			"edge nobody re-stamps is served until the worker restarts",
+	},
+	{
+		Guard: "TestPublishFindingRisk_OlderRunCannotBecomeActiveAfterANewerSkip", Pkg: "./internal/app/asset",
+		File: "internal/app/loadset/service.go",
+		Old:  "		if found && seq != 0 && row.Seq > seq {\n",
+		New:  "		if false {\n",
+		Why: "a skipped publication writes no generation, so an older overlapping sweep that publishes afterwards " +
+			"becomes the highest generation and serves its older, possibly lower, risk",
+	},
+	{
+		Guard: "TestPublishFindingRisk_NewerRunPublishesWhileOlderIsInFlight", Pkg: "./internal/app/asset",
+		File: "internal/app/loadset/service.go",
+		Old:  "		if found && !row.Open && digest != nil && bytes.Equal(row.Digest, digest) {\n",
+		New:  "		if found && digest != nil && bytes.Equal(row.Digest, digest) {\n",
+		Why: "a restamp claimed while another run of the key is in flight lets that run's rows land last: for " +
+			"finding risk the older sweep's generation becomes active",
+	},
+	{
+		Guard: "TestIngestUnderLoadSetKeyBumpsOnlyOnChangedContent", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/loadset_digest.go",
+		Old:  "	d.fieldMap(e.Properties)\n",
+		New:  "",
+		Why: "a digest that skips a loaded column calls a real change a restamp: an edge whose properties " +
+			"changed would never reach the graph until the safety interval",
 	},
 	{
 		Guard: "TestOpen_DefaultTransportBlocksPrivateRegistries", Pkg: "./internal/scanner/imagevuln",

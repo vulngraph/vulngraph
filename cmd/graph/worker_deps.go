@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/v1/google"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,6 +18,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/forget"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
+	"github.com/vulngraph/vulngraph/internal/app/loadset"
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/intel/epss"
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
@@ -198,13 +198,12 @@ func (b beliefFormer) FormBelief(ctx context.Context, in enrich.BeliefInput) err
 }
 
 // ladybugSyncFn wraps a graphstore.Service as a jobs.LadybugSyncer closure.
-// On each sync it reads the topology_version from sync_state:
-//   - unchanged since the last sync → RefreshSignals (no Ladybug rebuild, fast)
-//   - changed or unknown → SyncFromSources, which decides rebuild-vs-skip via
-//     its load-digest gate
+// Each sync goes through graphstore.Service.SyncIfLoadSetChanged, which reads
+// the load-set marker and reads the whole load set from ClickHouse only when a
+// writer changed it, a write is in flight, or the safety interval elapsed.
 //
 // Returns nil when svc is nil (ladybug disabled).
-func ladybugSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc *finding.Service, chClient *db.CH, epssCache *epss.Cache, metrics *obs.Metrics) jobs.LadybugSyncer {
+func ladybugSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc *finding.Service, marker *loadset.Service, epssCache *epss.Cache, metrics *obs.Metrics) jobs.LadybugSyncer {
 	if svc == nil {
 		return nil
 	}
@@ -215,67 +214,19 @@ func ladybugSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc 
 	svc.WithSyncMetrics(metrics)
 
 	return jobs.LadybugSyncFn(func(ctx context.Context) error {
-		topoVersion, err := readTopologyVersion(ctx, chClient)
-		if err == nil && topoVersion != 0 && topoVersion == svc.LastTopologyVersion() {
-			// Topology unchanged — fast signal-only refresh.
-			return svc.RefreshSignals(ctx, signals)
-		}
-		// Topology changed (or first sync, or version read failed) — hand off to
-		// SyncFromSources, which owns the real rebuild-vs-skip decision via its
-		// own load-digest gate. SyncFromSources records the sync path and the
-		// rebuild duration itself.
 		ctx, end := obs.SpanJob(ctx, "ladybug.rebuild")
 		defer end()
-		return svc.SyncFromSources(ctx, topoVersion, assetSvc, assetSvc, signals)
+		return svc.SyncIfLoadSetChanged(ctx, loadSetMarker{marker}, assetSvc, assetSvc, signals)
 	})
 }
 
-const readTopoVersionQ = `SELECT max(version) FROM sync_state FINAL WHERE key = 'topology_version'`
+// loadSetMarker adapts loadset.Service to graphstore.LoadSetMarker, so
+// graphstore needn't import the loadset domain.
+type loadSetMarker struct{ svc *loadset.Service }
 
-// toUnixTimestamp64Milli gives millisecond resolution so two correlate sweeps
-// completing within the same wall-clock second get distinct versions.
-// toUnixTimestamp (second precision) would let the second run silently skip a
-// full Ladybug rebuild even though topology changed.
-const bumpTopoVersionQ = `INSERT INTO sync_state (key, version) VALUES ('topology_version', toUnixTimestamp64Milli(now64()))`
-
-// readTopologyVersion reads the current topology version from sync_state.
-// Returns 0 on error or when the table doesn't exist yet (migration not applied).
-func readTopologyVersion(ctx context.Context, ch *db.CH) (uint64, error) {
-	var version uint64
-	err := ch.Select(ctx, func(rows driver.Rows) error {
-		for rows.Next() {
-			if err := rows.Scan(&version); err != nil {
-				return err
-			}
-		}
-		return rows.Err()
-	}, readTopoVersionQ)
-	if err != nil {
-		return 0, err
-	}
-	return version, nil
-}
-
-// bumpTopologyVersion writes a new monotonic topology_version to sync_state.
-// Called by the correlate worker after every completed full sweep, whether or not
-// topology changed.
-func bumpTopologyVersion(ctx context.Context, ch *db.CH) error {
-	return ch.Exec(ctx, bumpTopoVersionQ)
-}
-
-// topologyBumperFn returns a jobs.TopologyBumper backed by a CH Exec call.
-// Returns nil when ch is nil (CH not configured).
-func topologyBumperFn(ch *db.CH) jobs.TopologyBumper {
-	if ch == nil {
-		return nil
-	}
-	return topologyBumperCH{ch: ch}
-}
-
-type topologyBumperCH struct{ ch *db.CH }
-
-func (t topologyBumperCH) BumpTopologyVersion(ctx context.Context) error {
-	return bumpTopologyVersion(ctx, t.ch)
+func (m loadSetMarker) LoadSetState(ctx context.Context) (uint64, bool, error) {
+	st, err := m.svc.State(ctx)
+	return st.Version, st.WritesOpen, err
 }
 
 // graphSignalSource adapts finding.Service to graphstore.SignalSource, mapping

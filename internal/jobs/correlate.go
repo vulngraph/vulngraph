@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/correlate"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/obs"
@@ -120,16 +121,21 @@ type LadybugSyncer interface {
 	Sync(ctx context.Context) error
 }
 
-// TopologyBumper increments the topology version counter in ClickHouse
-// sync_state after every completed full correlate sweep, whether or not
-// topology changed. The Ladybug sync closure compares this counter with the
-// version it last loaded: equal means a signal-only refresh, anything else
-// hands off to SyncFromSources and its load-digest gate. Nil disables bumping,
-// so the counter never moves and every sync after the first one that loads a
-// non-zero version is signal-only.
-type TopologyBumper interface {
-	BumpTopologyVersion(ctx context.Context) error
+// LoadSetStreams records a correlation sweep's edge writes against the graph
+// load-set marker (see internal/app/loadset). The sweep's edges are collected
+// as it publishes them and compared, as one order-independent set, with the set
+// the previous full sweep published: only a different set moves the marker, so
+// a sweep that re-stamps the same edges does not make the graph worker read
+// the whole load set. *asset.Service implements it. Nil disables recording,
+// which is only correct where no graph worker gates on the marker.
+type LoadSetStreams interface {
+	OpenLoadSetStream(ctx context.Context, key string) (context.Context, *asset.LoadSetStream, error)
 }
+
+// correlateLoadSet keys the derived edge set. Full and partial sweeps share it:
+// a partial sweep rewrites a subset of the same rows, so the next full sweep
+// must not compare itself against the full sweep before it.
+const correlateLoadSet = "correlate"
 
 // DerivedAssetStore publishes fields that cannot overwrite observations.
 type DerivedAssetStore interface {
@@ -152,7 +158,8 @@ type PendingCIVerifier interface {
 // CorrelateWorker runs one correlation sweep, then:
 //  1. Bumps asset scores from high/critical finding severity (when wired)
 //  2. Invalidates the enrich cache for exposed assets (score freshness)
-//  3. Bumps the topology version so Ladybug knows a full rebuild is needed
+//  3. Moves the load-set marker if the derived edge set or the risk
+//     generation changed, so the graph worker knows whether to reload
 //  4. Rebuilds the Ladybug graph (when wired) for real Cypher traversal
 type CorrelateWorker struct {
 	river.WorkerDefaults[CorrelateArgs]
@@ -161,7 +168,7 @@ type CorrelateWorker struct {
 	findings      FindingsByResource
 	enrichCache   EnrichCacheInvalidator
 	ladybug       LadybugSyncer     // nil = Ladybug not configured
-	topoBumper    TopologyBumper    // nil = topology version bumping disabled
+	loadSet       LoadSetStreams    // nil = load-set marker recording disabled
 	findingsList  FindingRiskSource // nil = finding scoring disabled
 	derivedAssets DerivedAssetStore // nil = finding scoring disabled
 	ciAccess      PendingCIVerifier // nil = verify_ci_role enqueue disabled
@@ -207,9 +214,35 @@ func correlateSweepStatus(err error) string {
 	return "error"
 }
 
+// sweep runs one correlation under a load-set stream. complete says the run
+// rewrote the whole derived edge set (a full sweep); a partial run's set is
+// unknown, which always moves the marker.
+//
+// The stream is closed on every path, including failure: a failed sweep may
+// have published a prefix of its edges, and that prefix is a change the graph
+// worker must see.
+func (w *CorrelateWorker) sweep(ctx context.Context, complete bool, run func(context.Context) (int, error)) (int, error) {
+	if w.loadSet == nil {
+		return run(ctx)
+	}
+	streamCtx, stream, err := w.loadSet.OpenLoadSetStream(ctx, correlateLoadSet)
+	if err != nil {
+		return 0, fmt.Errorf("load-set marker: %w", err)
+	}
+	n, runErr := run(streamCtx)
+	if closeErr := stream.Close(ctx, complete && runErr == nil); closeErr != nil {
+		// The intent stays open, so the graph worker keeps loading. Fail the
+		// job anyway: its retry is what closes the intent.
+		return n, errors.Join(runErr, fmt.Errorf("load-set marker: %w", closeErr))
+	}
+	return n, runErr
+}
+
 func (w *CorrelateWorker) workPartial(ctx context.Context, changedIDs []string) error {
 	start := time.Now()
-	n, err := w.correlate.PartialCorrelate(ctx, changedIDs)
+	n, err := w.sweep(ctx, false, func(ctx context.Context) (int, error) {
+		return w.correlate.PartialCorrelate(ctx, changedIDs)
+	})
 	if err != nil {
 		w.metrics.ObserveCorrelateSweep("partial", correlateSweepStatus(err))
 		return fmt.Errorf("workPartial: %w", err)
@@ -225,7 +258,7 @@ func (w *CorrelateWorker) workPartial(ctx context.Context, changedIDs []string) 
 
 func (w *CorrelateWorker) workFull(ctx context.Context) error {
 	start := time.Now()
-	n, err := w.correlate.Correlate(ctx)
+	n, err := w.sweep(ctx, true, w.correlate.Correlate)
 	if err != nil {
 		w.metrics.ObserveCorrelateSweep("full", correlateSweepStatus(err))
 		return fmt.Errorf("workFull: %w", err)
@@ -236,6 +269,10 @@ func (w *CorrelateWorker) workFull(ctx context.Context) error {
 	if w.findingsList != nil && w.derivedAssets != nil {
 		if err := scoreAssetsFromFindings(ctx, w.findingsList, w.derivedAssets); err != nil {
 			w.metrics.ObserveCorrelateSweep("full", correlateSweepStatus(err))
+			// The sweep's edges are published and the marker already reflects
+			// them. A failed risk publication must not also keep them out of
+			// the graph, so the rebuild is still enqueued before the job fails.
+			w.enqueueLadybugRebuild(ctx)
 			return fmt.Errorf("workFull: finding risk: %w", err)
 		}
 	}
@@ -255,24 +292,7 @@ func (w *CorrelateWorker) workFull(ctx context.Context) error {
 		invalidateExposedFindings(ctx, w.assets, w.findings, w.enrichCache)
 	}
 
-	// Post-correlate: bump the topology version so the Ladybug sync closure
-	// hands the rebuild enqueued below to SyncFromSources rather than taking
-	// its signal-only path.
-	if w.topoBumper != nil {
-		if err := w.topoBumper.BumpTopologyVersion(ctx); err != nil {
-			log.FromContext(ctx).Warn().Err(err).Msg("topology version bump failed — the next Ladybug sync sees an unchanged version and refreshes signals only, so this sweep's topology changes are not loaded until a later bump succeeds or the worker restarts")
-		}
-	}
-
-	// Post-correlate: enqueue the Ladybug rebuild, the worker's only rebuild
-	// trigger once its boot-time syncs are done. LadybugRebuildArgs is unique-while-queued,
-	// so a burst of correlate completions produces at most one queued rebuild.
-	if w.ladybug != nil {
-		client := river.ClientFromContext[pgx.Tx](ctx)
-		if _, err := client.Insert(ctx, LadybugRebuildArgs{}, nil); err != nil {
-			log.FromContext(ctx).Warn().Err(err).Msg("ladybug rebuild enqueue failed — graph queries may be stale")
-		}
-	}
+	w.enqueueLadybugRebuild(ctx)
 
 	// Post-correlate: enqueue a verify_ci_role job for every AWS CI-workflow
 	// target the CIAccess rule couldn't match to a live iam_role node this sweep.
@@ -284,6 +304,25 @@ func (w *CorrelateWorker) workFull(ctx context.Context) error {
 		enqueueVerifyCIRole(ctx, w.ciAccess.PendingLiveVerify())
 	}
 	return nil
+}
+
+// enqueueLadybugRebuild queues the graph worker's sync, the worker's only
+// trigger once its boot-time syncs are done. The sync decides for itself, from
+// the load-set marker, whether it has anything to load. LadybugRebuildArgs is
+// unique-while-queued, so a burst of correlate completions produces at most
+// one queued rebuild.
+func (w *CorrelateWorker) enqueueLadybugRebuild(ctx context.Context) {
+	if w.ladybug == nil {
+		return
+	}
+	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("ladybug rebuild enqueue failed — no river client in context; graph queries may be stale")
+		return
+	}
+	if _, err := client.Insert(ctx, LadybugRebuildArgs{}, nil); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("ladybug rebuild enqueue failed — graph queries may be stale")
+	}
 }
 
 // enqueueVerifyCIRole inserts one VerifyCIRoleArgs job per pending target,

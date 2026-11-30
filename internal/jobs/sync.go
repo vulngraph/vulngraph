@@ -206,7 +206,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// restampLastSeen for why "wrote nothing because nothing changed"
 			// silently turns last_seen into "last CHANGED" and drops stable live
 			// assets from the graph.
-			runErr = w.assets.Ingest(ctx, restampLastSeen(res.Assets, time.Now()), res.Edges)
+			runErr = w.assets.Ingest(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
 			logger.Info().Str("connector_id", c.ID).
 				Int("assets", len(res.Assets)).Int("edges", len(res.Edges)).
 				Msg("connector sync: no changes — skipped enrich, re-stamped assets + edges")
@@ -249,7 +249,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// (changedAssetIDs below) — that is the expensive half the diff exists
 			// to skip. It must not also decide what gets re-OBSERVED: see
 			// restampLastSeen.
-			runErr = w.assets.Ingest(ctx, restampLastSeen(res.Assets, time.Now()), res.Edges)
+			runErr = w.assets.Ingest(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
 		}
 	}
 
@@ -267,7 +267,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 				Msg("ciem: escalation targets outside this sweep's asset set, not written")
 		}
 		if len(ciemEdges) > 0 {
-			if err := w.assets.IngestEdges(ctx, ciemEdges); err != nil {
+			if err := w.assets.IngestEdges(ciemLoadSet(ctx, c.ID), ciemEdges); err != nil {
 				log.FromContext(ctx).Warn().Err(err).
 					Int("edges", len(ciemEdges)).Msg("ciem: escalation edge ingest failed")
 			} else {

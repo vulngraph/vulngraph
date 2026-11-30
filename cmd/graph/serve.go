@@ -31,6 +31,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/intel"
 	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
 	"github.com/vulngraph/vulngraph/internal/app/llmusage"
+	"github.com/vulngraph/vulngraph/internal/app/loadset"
 	"github.com/vulngraph/vulngraph/internal/app/mcp"
 	"github.com/vulngraph/vulngraph/internal/app/memory"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
@@ -327,7 +328,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	})
 
 	assetCHRepo := asset.NewCHRepo(ch)
-	assetSvc := asset.NewService(assetCHRepo)
+	// The serve pod writes assets and edges too (package inventory submissions,
+	// the connector purge). They must reach the worker's load-set marker.
+	assetSvc := asset.NewService(assetCHRepo).WithLoadSetMarker(loadset.NewService(loadset.NewPGRepo(pool)))
 	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newAWSOrgDiscoverer()).
 		WithAudit(adminAudit)
 	assetSvc.WithDeletionProofs(connectorSvc)

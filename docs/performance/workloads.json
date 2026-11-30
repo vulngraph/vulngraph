@@ -4038,7 +4038,8 @@
         "module:internal/app/correlate/staged_config.go",
         "module:internal/app/correlate/tf_ownership.go",
         "module:internal/jobs/correlate.go",
-        "module:internal/jobs/correlate_coalescer.go"
+        "module:internal/jobs/correlate_coalescer.go",
+        "module:internal/jobs/loadset_keys.go"
       ],
       "next_action": "Bounded source/context/output replay replaces the production 600k row refusal; retain component latency tradeoffs and the current-source million-asset mixed diagnostic. Complete populated-rule, no-swap, aged, multi-replica and full-profile freshness/resource acceptance."
     },
@@ -4099,6 +4100,7 @@
         "module:internal/app/graphstore/score_refresh.go",
         "module:internal/app/graphstore/service.go",
         "module:internal/app/graphstore/service_capacity.go",
+        "module:internal/app/graphstore/service_gate.go",
         "module:internal/app/graphstore/service_package_queries.go",
         "module:internal/app/graphstore/service_query.go",
         "module:internal/app/graphstore/service_signal_delta.go",

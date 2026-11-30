@@ -180,6 +180,16 @@ disposable projection — never store anything in Ladybug that ClickHouse can't 
   (the rollup, refreshed by `applySignals`). Per-row hashes get a `mix64` avalanche
   before the additive combine — raw FNV sums are byte-linear and two trailing-byte
   changes can cancel.
+- The digest is only computed on a sync that reads the load set. Whether to read it at
+  all is decided by the **load-set marker** (`internal/app/loadset`, Postgres; ADR 074,
+  2026-11-30): each write records an intent before its first ClickHouse row and bumps
+  the version after its last, and the worker skips the read only when the version is
+  the one it loaded at and no intent is open. It is driven at `asset.Service`, so
+  **every write to `assets`, `graph_edges`, annotations or the risk generation must go
+  through that service** — a write that bypasses it is invisible to the worker for up
+  to `graphstore.LoadSetSafetyInterval`. A plain write always bumps; only a writer
+  that declares a stable complete row set (`asset.WithLoadSet`, `OpenLoadSetStream`)
+  can be recognised as a restamp. Never make a writer skip the marker to save a bump.
 - Risk is a **score on the node**, propagated by BFS (`graphstore/bfs.go`), never a self-loop
   edge — BFS ignores self-loops. The post-BFS score lives ONLY in Ladybug, which
   serves it; there is no ClickHouse copy of node scores (nothing would read one), and

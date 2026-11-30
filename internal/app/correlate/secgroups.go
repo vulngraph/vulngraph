@@ -120,7 +120,8 @@ func portLabel(r ingressRule) string {
 // graph: for every rule that references a security group, it emits an edge
 // from the owning SG to the referenced source SG (A permits ingress from B).
 // A self-referencing rule is a self-loop: it is the rule that lets members of
-// one SG reach each other, which sharing the SG alone does not. World-open
+// one SG reach each other, which sharing the SG alone does not. The edge's
+// ports are those of every rule naming that source group. World-open
 // (0.0.0.0/0) ingress is handled by InternetReachability, not here, and CIDR
 // rules covering another SG's members' private addresses are not modelled.
 type SecurityGroupAllows struct{}
@@ -137,25 +138,47 @@ func (SecurityGroupAllows) Edges(g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
 
 		for _, sg := range g.SecurityGroups() {
+			// One edge per referenced group. Several rules may name the same
+			// group, and edges are deduplicated on src/type/dst, so an edge per
+			// rule would keep only the first rule's ports.
+			var refs []string
+			labels := map[string][]string{}
 			for _, r := range parseIngress(sg.Metadata["ingress"]) {
 				for _, ref := range r.SGRefs {
 					if ref == "" {
 						continue
 					}
-					if !yield(asset.Edge{
-						SrcID: sg.ID, SrcType: "security_group",
-						DstID: ref, DstType: "security_group",
-						EdgeType: EdgeSGAllowsFrom,
-						Properties: map[string]string{
-							"origin": edgeOrigin,
-							"rule":   "sg_allows_from",
-							"ports":  portLabel(r),
-						},
-					}) {
-						return
+					if _, seen := labels[ref]; !seen {
+						refs = append(refs, ref)
 					}
+					labels[ref] = append(labels[ref], portLabel(r))
+				}
+			}
+			for _, ref := range refs {
+				if !yield(asset.Edge{
+					SrcID: sg.ID, SrcType: "security_group",
+					DstID: ref, DstType: "security_group",
+					EdgeType: EdgeSGAllowsFrom,
+					Properties: map[string]string{
+						"origin": edgeOrigin,
+						"rule":   "sg_allows_from",
+						"ports":  mergedPortLabel(labels[ref]),
+					},
+				}) {
+					return
 				}
 			}
 		}
 	}
+}
+
+// mergedPortLabel joins the port labels of several rules into one sorted,
+// duplicate-free summary; "all" subsumes every other label.
+func mergedPortLabel(labels []string) string {
+	if slices.Contains(labels, "all") {
+		return "all"
+	}
+	labels = slices.Clone(labels)
+	slices.Sort(labels)
+	return strings.Join(slices.Compact(labels), ",")
 }

@@ -505,3 +505,36 @@ func TestInternetReachability_PublicSnapshots(t *testing.T) {
 	require.NotContains(t, tier, "snap/ebs-closed")
 	require.NotContains(t, tier, "disk/azure-closed")
 }
+
+// Edges are deduplicated on src/type/dst, so several rules naming the same
+// source group must arrive as one edge carrying all of their ports, in an
+// order that does not depend on the order of the rules.
+func TestSecurityGroupAllows_MergesPortsOfRulesForTheSameSource(t *testing.T) {
+	const (
+		ssh   = `{"protocol":"tcp","from_port":22,"to_port":22,"sg_refs":["sg-bastion"]}`
+		https = `{"protocol":"tcp","from_port":443,"to_port":443,"sg_refs":["sg-bastion","sg-lb"]}`
+		all   = `{"protocol":"-1","from_port":0,"to_port":0,"sg_refs":["sg-bastion"]}`
+	)
+	tests := []struct {
+		name    string
+		ingress string
+		want    map[string]string
+	}{
+		{"two rules, one source", "[" + ssh + "," + https + "]", map[string]string{"sg-bastion": "tcp:22,tcp:443", "sg-lb": "tcp:443"}},
+		{"rule order does not matter", "[" + https + "," + ssh + "]", map[string]string{"sg-bastion": "tcp:22,tcp:443", "sg-lb": "tcp:443"}},
+		{"a repeated rule is listed once", "[" + ssh + "," + ssh + "]", map[string]string{"sg-bastion": "tcp:22"}},
+		{"all traffic subsumes the rest", "[" + ssh + "," + all + "]", map[string]string{"sg-bastion": "all"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := map[string]string{}
+			edges := SecurityGroupAllows{}.Correlate(NewGraph([]asset.Asset{sg("sg-app", tt.ingress)}))
+			for _, e := range edges {
+				require.Equal(t, "sg-app", e.SrcID)
+				got[e.DstID] = e.Properties["ports"]
+			}
+			require.Len(t, edges, len(tt.want), "one edge per source group")
+			require.Equal(t, tt.want, got)
+		})
+	}
+}

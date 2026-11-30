@@ -5886,6 +5886,7 @@
         "migration:migrations/clickhouse/00003_precise_versions.go",
         "migration:migrations/clickhouse/00004_precise_observations.sql",
         "migration:migrations/clickhouse/00005_asset_derivations.sql",
+        "migration:migrations/clickhouse/00006_finding_changes.sql",
         "migration:migrations/postgres/00001_init.sql",
         "migration:migrations/postgres/00002_drift_analysis.sql",
         "migration:migrations/postgres/00003_disk_scan.sql",

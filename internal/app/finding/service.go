@@ -111,15 +111,21 @@ func (s *Service) RecordObserved(ctx context.Context, findings []Finding) error 
 	if err := s.pinFirstDetectedAt(ctx, findings); err != nil {
 		return fmt.Errorf("RecordObserved: %w", err)
 	}
+	if err := s.writeObserved(ctx, findings); err != nil {
+		return fmt.Errorf("RecordObserved: %w", err)
+	}
+	return nil
+}
+
+// writeObserved stamps the observation and writes the full producer rows.
+// Callers have already pinned FirstDetectedAt.
+func (s *Service) writeObserved(ctx context.Context, findings []Finding) error {
 	now := time.Now()
 	for i := range findings {
 		findings[i].LastObservedAt = now
 		findings[i].ResolvedAt = time.Time{}
 	}
-	if err := s.repo.Upsert(ctx, findings); err != nil {
-		return fmt.Errorf("RecordObserved: %w", err)
-	}
-	return nil
+	return s.repo.Upsert(ctx, findings)
 }
 
 // pinFirstDetectedAt prevents a producer re-confirming an EXISTING finding

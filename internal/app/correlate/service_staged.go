@@ -260,6 +260,10 @@ func stagedRuleInput(rule Rule) (types, contextTypes []string, anchor string) {
 		contextTypes = []string{"k8s_service_account"}
 	case DeploysTo:
 		contextTypes = []string{"github_repo"}
+	case ImageOwnership:
+		// Confidence counts the repos declaring an image, never the live
+		// images, so each image is graded against the declarations alone.
+		contextTypes = []string{"declared_image_build", "github_repo"}
 	case TFOwnership:
 		anchor = "declared_tf_resource"
 		contextTypes = []string{anchor}

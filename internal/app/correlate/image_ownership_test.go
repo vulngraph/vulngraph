@@ -144,7 +144,13 @@ func TestImageOwnership_StagedFullAndPartial(t *testing.T) {
 			partial := &fakeWriter{}
 			_, err := NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, partial, []Rule{ImageOwnership{}}).WithStagedViews(limits).PartialCorrelate(context.Background(), []string{changed.ID})
 			require.NoError(t, err)
-			require.ElementsMatch(t, full.got, partial.got, "the rule reads all of its input at once, so a partial run replays it whole")
+			if changed.Type != "container_image" {
+				require.ElementsMatch(t, full.got, partial.got, "a changed declaration or repo can alter any image's edge")
+				return
+			}
+			require.Len(t, partial.got, 1, "a changed image is graded against the declarations alone")
+			require.Contains(t, full.got, partial.got[0])
+			require.Equal(t, changed.ID, partial.got[0].SrcID)
 		})
 	}
 }

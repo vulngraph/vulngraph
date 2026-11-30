@@ -264,7 +264,11 @@ func TestStagedPartialAgreesWithFullSweep(t *testing.T) {
 	rows := partialReferenceFixture()
 	limits := DefaultStagedViewLimits()
 	limits.PageRows = 3
-	key := func(e asset.Edge) string { return e.SrcID + "|" + e.EdgeType + "|" + e.DstID }
+	// Properties are part of the comparison: a partial run that reaches the
+	// same edge with a different confidence or basis has not agreed.
+	key := func(e asset.Edge) string {
+		return fmt.Sprintf("%s|%s|%s|%v", e.SrcID, e.EdgeType, e.DstID, e.Properties)
+	}
 	for _, rule := range allRules {
 		full := &fakeWriter{}
 		_, err := NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, full, []Rule{rule}).WithStagedViews(limits).Correlate(context.Background())

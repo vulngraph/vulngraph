@@ -282,6 +282,8 @@ func TestStagedPartialAgreesWithFullSweep(t *testing.T) {
 			{"declared-tf-narrow"}, {"declared-tf-gce", "fn-narrow"}, {"azure-ip-1"}, {"prod/service/payments/api"},
 			{"fw-web-p1"}, {"gce-public-p2"}, {"gce-public-p1", "gce-04"},
 			{"z-lb"}, {"eip-multi"}, {"vm-00", "z-lb"}, {"dns-shared"}, {"dns-shared", "vm-39"},
+			{"image/sha256:ccc"}, {"image/sha256:fff", "org/deploy"}, {"declared_image_build:org/repo:eu.gcr.io/example-project/web"},
+			{"staging/deployment/payments/api"},
 		} {
 			t.Run(fmt.Sprintf("%T/%v", rule, changed), func(t *testing.T) {
 				partial := &fakeWriter{}

@@ -67,6 +67,25 @@ func ruleParityFixture() []asset.Asset {
 		// HumanIdentityFederation
 		asset.Asset{ID: "arn:aws:iam::222222222222:role/sso", Type: "iam_role", Metadata: map[string]string{"policies": humanOIDCTrustPolicy("person@example.com")}},
 		asset.Asset{ID: "human-1", Type: "human_identity", Domain: "person@example.com"},
+		// Rows that would expose a rule paged apart from rows it grades
+		// together. ImageOwnership: five live builds of the one image, more than
+		// a page, declared by two repos (medium for each build), and an image
+		// one repo declares (high).
+		liveImage("image/sha256:bbb", "eu.gcr.io/example-project/api:1.1"),
+		liveImage("image/sha256:ccc", "eu.gcr.io/example-project/api:1.2"),
+		liveImage("image/sha256:ddd", "eu.gcr.io/example-project/api:1.3"),
+		liveImage("image/sha256:eee", "eu.gcr.io/example-project/api:1.4"),
+		liveImage("image/sha256:fff", "eu.gcr.io/example-project/web:2.0"),
+		repoAsset("org/deploy"),
+		declaredImage("org/deploy", "eu.gcr.io/example-project/api", "values.yaml"),
+		declaredImage("org/repo", "eu.gcr.io/example-project/web", "helm/web.yaml"),
+		// K8sManifestOwnership: the declared deployment also runs in a second
+		// cluster, more than a page of live workloads after the first, which
+		// lowers the confidence of both matches.
+		asset.Asset{ID: "prod/statefulset/payments/db", Type: "k8s_statefulset"},
+		asset.Asset{ID: "prod/daemonset/kube-system/agent", Type: "k8s_daemonset"},
+		asset.Asset{ID: "prod/job/payments/migrate", Type: "k8s_job"},
+		asset.Asset{ID: "staging/deployment/payments/api", Type: "k8s_deployment"},
 	)
 }
 

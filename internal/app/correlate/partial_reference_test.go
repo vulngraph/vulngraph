@@ -355,6 +355,10 @@ func contextMutations() []contextMutation {
 		{name: "firewall appears", before: without("fw-p2"), after: after, changed: []string{"fw-p2"}},
 		{name: "instance joins a firewall's tag", before: with("gce-00", map[string]string{"network": "default", "network_tags": "idle"}), after: after, changed: []string{"gce-00"}},
 		{name: "instances of two projects change", before: without("gce-00", "gce-01"), after: after, changed: []string{"gce-00", "gce-01"}},
+		{name: "image build appears", before: without("image/sha256:ddd"), after: after, changed: []string{"image/sha256:ddd"}},
+		{name: "second repo declares an image", before: without("declared_image_build:org/deploy:eu.gcr.io/example-project/api"), after: after,
+			changed: []string{"declared_image_build:org/deploy:eu.gcr.io/example-project/api"}},
+		{name: "workload appears in a second cluster", before: without("staging/deployment/payments/api"), after: after, changed: []string{"staging/deployment/payments/api"}},
 		{name: "role and its instance change together", before: without(narrowRole, "vm-narrow"), after: after, changed: []string{narrowRole, "vm-narrow"}},
 		{name: "role and group change together", before: without(narrowRole, "sg-narrow"), after: after, changed: []string{narrowRole, "sg-narrow"}},
 	}
@@ -440,4 +444,13 @@ func TestStagedReferenceConditionsBindEveryPlaceholder(t *testing.T) {
 	}
 	_, _, err := stagedReferenceCond(refList, nil, ids)
 	require.Error(t, err)
+}
+
+// K8sManifestOwnership grades a match by the number of clusters holding one
+// and flags drift when no cluster does, so a live workload's edges depend on
+// the other live workloads and the rule must keep reading its input at once.
+// ruleParityFixture holds the two-cluster case that a split would get wrong.
+func TestManifestOwnershipReadsItsInputAtOnce(t *testing.T) {
+	_, contextTypes, _ := stagedRuleInput(K8sManifestOwnership{})
+	require.Nil(t, contextTypes)
 }

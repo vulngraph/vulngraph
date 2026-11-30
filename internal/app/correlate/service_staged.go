@@ -75,6 +75,9 @@ type stagedView interface {
 
 type stagedViewLoader interface {
 	StageView(context.Context, []string, StagedViewLimits) (stagedView, error)
+	// StageRows adds live rows of the given types to a snapshot StageView
+	// returned: every row when ids is nil, otherwise only those IDs.
+	StageRows(ctx context.Context, snapshot stagedView, types, ids []string) error
 }
 
 // WithStagedViews uses a complete disk-backed source and bounded rule replay.
@@ -88,11 +91,16 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 	if !ok {
 		return 0, fmt.Errorf("staged correlate: repository has no snapshot support")
 	}
-	types := neededTypesFor(rules)
-	if changed == nil {
-		types = correlationTypes
+	types := correlationTypes
+	var scope partialScope
+	if changed != nil {
+		scope = partialScopeFor(rules, typesOf(changed))
+		types = scope.full
 	}
 	snapshot, err := loader.StageView(ctx, types, *s.staged)
+	if err == nil && changed != nil {
+		err = stagePartialRows(ctx, loader, snapshot, scope, changed)
+	}
 	if snapshot == nil {
 		return 0, fmt.Errorf("staged correlate: %w", err)
 	}
@@ -206,10 +214,12 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 	return count, nil
 }
 
-func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule Rule, run func(Rule, []asset.Asset) error) error {
-	types := rule.InterestedIn()
-	var contextTypes []string
-	var anchor string
+// stagedRuleInput splits the types a rule reads. A rule with context sees
+// every context row together with one page of the remaining types at a time,
+// so a page row's edges may depend on that row and the context only. A nil
+// context means the rule needs all of its types at once.
+func stagedRuleInput(rule Rule) (types, contextTypes []string, anchor string) {
+	types = rule.InterestedIn()
 	switch rule.(type) {
 	case ExecutesAs:
 		// This index is metadata-driven for every type in the captured view.
@@ -241,6 +251,11 @@ func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule R
 	case GCPFirewallApplies, GCPFirewallReachability:
 		anchor = "gcp_firewall"
 	}
+	return types, contextTypes, anchor
+}
+
+func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule Rule, run func(Rule, []asset.Asset) error) error {
+	types, contextTypes, anchor := stagedRuleInput(rule)
 	// Absence is usable only after StageView has successfully consumed the whole
 	// source. Still call the rule once: stateful empty-sweep resets are required.
 	if anchor != "" && snapshot.Count([]string{anchor}) == 0 {

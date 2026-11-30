@@ -40,6 +40,8 @@ const loadViewSelect = `SELECT id,row.1 AS name,row.2 AS type,row.3 AS account_i
  FROM `
 const loadViewFilter = ` WHERE type IN (%s) AND ` + asset.EphemeralLivenessCond + `
  GROUP BY id)`
+const loadViewIDFilter = ` WHERE type IN (%s) AND id IN (%s) AND ` + asset.EphemeralLivenessCond + `
+ GROUP BY id)`
 const loadViewSource = loadViewSelect + `(` + correlationObservations + `)` + loadViewFilter
 const loadViewWithoutAnnotations = loadViewSelect + `assets` + loadViewFilter + ` LIMIT ?` + loadViewSettings
 
@@ -60,4 +62,13 @@ func loadStagedForTypesQuery(types []string) string {
 		return loadStagedView
 	}
 	return loadViewSelect + `assets` + loadViewFilter + loadViewSettings
+}
+
+// loadStagedForIDsQuery is loadStagedForTypesQuery narrowed to listed IDs.
+func loadStagedForIDsQuery(types []string) string {
+	source := `assets`
+	if slices.Contains(types, "declared_k8s_workload") {
+		source = `(` + correlationObservations + `)`
+	}
+	return loadViewSelect + source + loadViewIDFilter + loadViewSettings
 }

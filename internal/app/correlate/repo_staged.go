@@ -73,15 +73,75 @@ func (r *CHRepo) StageView(ctx context.Context, types []string, limits StagedVie
 		snapshot.stats.SourceComplete = true
 		return snapshot, nil
 	}
-	qctx, cancel := context.WithTimeout(ctx, loadViewTimeout)
-	defer cancel()
-	qctx = r.ch.WithQuerySettings(qctx, map[string]any{"max_bytes_before_external_group_by": limits.AggregationSpillBytes, "max_block_size": 4096})
 	placeholders, typeArgs := dbutil.CHIn(types)
 	args := append(append([]any{}, metadataKeyArgs...), typeArgs...)
+	query := fmt.Sprintf(loadStagedForTypesQuery(types), metadataKeyPlaceholders, placeholders)
+	if err := r.stageSource(ctx, snapshot, query, args); err != nil {
+		return snapshot, err
+	}
+	snapshot.stats.SourceComplete = true
+	return snapshot, nil
+}
+
+// stagedRowIDsPerQuery and stagedRowIDBytesPerQuery bound one ID-scoped source
+// query, like the seed read in LoadByIDs.
+const (
+	stagedRowIDsPerQuery     = 200
+	stagedRowIDBytesPerQuery = 128 << 10
+)
+
+// StageRows adds rows to a snapshot in further source queries, so the result
+// is not one storage snapshot. The source is complete again only when every
+// query has succeeded.
+func (r *CHRepo) StageRows(ctx context.Context, view stagedView, types, ids []string) error {
+	snapshot, ok := view.(*stagedFile)
+	if !ok {
+		return fmt.Errorf("StageRows: unsupported snapshot %T", view)
+	}
+	if len(types) == 0 {
+		return nil
+	}
+	snapshot.stats.SourceComplete = false
+	placeholders, typeArgs := dbutil.CHIn(types)
+	if ids == nil {
+		args := append(append([]any{}, metadataKeyArgs...), typeArgs...)
+		query := fmt.Sprintf(loadStagedForTypesQuery(types), metadataKeyPlaceholders, placeholders)
+		if err := r.stageSource(ctx, snapshot, query, args); err != nil {
+			return err
+		}
+	}
+	for len(ids) > 0 {
+		n, bytes := 0, 0
+		for n < len(ids) && n < stagedRowIDsPerQuery {
+			cost := 6*len(ids[n]) + 3
+			if cost > stagedRowIDBytesPerQuery {
+				return fmt.Errorf("StageRows: ID exceeds source query byte limit")
+			}
+			if bytes+cost > stagedRowIDBytesPerQuery {
+				break
+			}
+			bytes += cost
+			n++
+		}
+		idPlaceholders, idArgs := dbutil.CHIn(ids[:n])
+		args := append(append(append([]any{}, metadataKeyArgs...), typeArgs...), idArgs...)
+		query := fmt.Sprintf(loadStagedForIDsQuery(types), metadataKeyPlaceholders, placeholders, idPlaceholders)
+		if err := r.stageSource(ctx, snapshot, query, args); err != nil {
+			return err
+		}
+		ids = ids[n:]
+	}
+	snapshot.stats.SourceComplete = true
+	return nil
+}
+
+func (r *CHRepo) stageSource(ctx context.Context, snapshot *stagedFile, query string, args []any) error {
+	qctx, cancel := context.WithTimeout(ctx, loadViewTimeout)
+	defer cancel()
+	qctx = r.ch.WithQuerySettings(qctx, map[string]any{"max_bytes_before_external_group_by": snapshot.limits.AggregationSpillBytes, "max_block_size": 4096})
 	buffer := bufio.NewWriterSize(snapshot.input, 256<<10)
-	snapshot.stats.SourceQueries = 1
-	query := loadStagedForTypesQuery(types)
-	err = r.ch.Select(qctx, func(rows driver.Rows) error {
+	snapshot.stats.SourceQueries++
+	err := r.ch.Select(qctx, func(rows driver.Rows) error {
 		for rows.Next() {
 			a, scanErr := scanCorrelationAsset(rows)
 			if scanErr != nil {
@@ -92,15 +152,14 @@ func (r *CHRepo) StageView(ctx context.Context, types []string, limits StagedVie
 			}
 		}
 		return rows.Err()
-	}, fmt.Sprintf(query, metadataKeyPlaceholders, placeholders), args...)
+	}, query, args...)
 	if err == nil {
 		err = buffer.Flush()
 	}
 	if err != nil {
-		return snapshot, fmt.Errorf("stage correlation source (%d rows, %d bytes): %w", snapshot.stats.SourceRows, snapshot.stats.SpoolBytes, err)
+		return fmt.Errorf("stage correlation source (%d rows, %d bytes): %w", snapshot.stats.SourceRows, snapshot.stats.SpoolBytes, err)
 	}
-	snapshot.stats.SourceComplete = true
-	return snapshot, nil
+	return nil
 }
 
 func (s *stagedFile) appendInput(writer io.Writer, a asset.Asset) error {

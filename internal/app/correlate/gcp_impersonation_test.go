@@ -122,3 +122,64 @@ func TestGCPImpersonation_SingleSANoEdges(t *testing.T) {
 	})
 	require.Empty(t, GCPImpersonation{}.Correlate(g))
 }
+
+// A disabled service account cannot authenticate, so it impersonates nobody.
+func TestGCPImpersonation_DisabledSourceEmitsNothing(t *testing.T) {
+	src := gcpSA("serviceAccount:off@p1.iam", "p1", "iam.serviceAccounts.getAccessToken")
+	src.Metadata["disabled"] = "true"
+	g := NewGraph([]asset.Asset{src, gcpSA("serviceAccount:target@p1.iam", "p1", "")})
+	require.Empty(t, GCPImpersonation{}.Correlate(g))
+}
+
+// An incomplete permission read still proves the permissions it did return,
+// so the edge is emitted, and says the read was incomplete.
+func TestGCPImpersonation_IncompletePermissionReadIsMarked(t *testing.T) {
+	tests := []struct {
+		name       string
+		complete   string
+		confidence string
+		marker     string
+	}{
+		{"complete read", "true", "", ""},
+		{"incomplete read", "false", confidenceMedium, "false"},
+		{"completeness not recorded", "", confidenceMedium, "false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := gcpSA("serviceAccount:deployer@p1.iam", "p1", "iam.serviceAccounts.actAs")
+			if tt.complete != "" {
+				src.Metadata["permissions_complete"] = tt.complete
+			}
+			edges := GCPImpersonation{}.Correlate(NewGraph([]asset.Asset{src, gcpSA("serviceAccount:target@p1.iam", "p1", "")}))
+			require.Len(t, edges, 1)
+			require.Equal(t, tt.confidence, edges[0].Properties["confidence"])
+			require.Equal(t, tt.marker, edges[0].Properties["permissions_complete"])
+		})
+	}
+}
+
+// The cap keeps the lowest target IDs whatever order the view returns them in,
+// and every edge of a capped source says the list was cut.
+func TestGCPImpersonation_CapIsDeterministicAndVisible(t *testing.T) {
+	const src = "serviceAccount:attacker@p1.iam"
+	targets := func(n int) []asset.Asset {
+		out := []asset.Asset{gcpSA(src, "p1", "iam.serviceAccounts.getAccessToken")}
+		for i := n - 1; i >= 0; i-- {
+			out = append(out, gcpSA(fmt.Sprintf("serviceAccount:a%04d@p1.iam", i), "p1", ""))
+		}
+		return out
+	}
+
+	capped := GCPImpersonation{}.Correlate(NewGraph(targets(maxImpersonationTargetsPerSA + 20)))
+	require.Len(t, capped, maxImpersonationTargetsPerSA)
+	for i, e := range capped {
+		require.Equal(t, fmt.Sprintf("serviceAccount:a%04d@p1.iam", i), e.DstID)
+		require.Equal(t, "true", e.Properties["targets_capped"])
+	}
+
+	whole := GCPImpersonation{}.Correlate(NewGraph(targets(maxImpersonationTargetsPerSA)))
+	require.Len(t, whole, maxImpersonationTargetsPerSA)
+	for _, e := range whole {
+		require.NotContains(t, e.Properties, "targets_capped")
+	}
+}

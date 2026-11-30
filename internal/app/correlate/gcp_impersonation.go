@@ -2,6 +2,7 @@ package correlate
 
 import (
 	"iter"
+	"maps"
 	"slices"
 	"strings"
 
@@ -26,7 +27,9 @@ var gcpImpersonationPerms = []string{
 // project-wide impersonation grant is O(N) targets per source (every other SA
 // in the project); capping keeps a large project from generating an N² edge
 // mesh, mirroring the gcp_firewall O(N²) lesson. Truncation is deterministic
-// (targets sorted by ID) and logged by the caller via the returned count.
+// (the lowest target IDs are kept) and visible on the edges: rules do no I/O,
+// so nothing logs it, and every edge of a capped source carries
+// targets_capped=true instead.
 const maxImpersonationTargetsPerSA = 500
 
 // GCPImpersonation links a service account that can impersonate or act-as other
@@ -40,6 +43,17 @@ const maxImpersonationTargetsPerSA = 500
 // grant fans out to every SA in the same project. A future slice can read
 // per-SA IAM policies (ServiceAccounts.GetIamPolicy) to emit precise
 // member→SA edges instead of the project-wide approximation.
+//
+// A disabled source cannot authenticate, so it emits nothing.
+//
+// When the collector could not read every role the source holds
+// (permissions_complete is not "true"), the permissions it did read are still
+// real grants, so their edges are emitted, marked confidence=medium and
+// permissions_complete=false: the technique may be understated. A source whose
+// incomplete read shows no impersonation permission gets no edge, and that is
+// NOT evidence it cannot impersonate — guessing edges for it would be a
+// project-wide mesh of invented reach. Its permissions_complete metadata is
+// what says the answer is unknown.
 type GCPImpersonation struct{}
 
 func (GCPImpersonation) Name() string { return "gcp_impersonation" }
@@ -78,13 +92,26 @@ func (GCPImpersonation) Edges(g Graph) iter.Seq[asset.Edge] {
 		}
 
 		for _, src := range sas {
-			if src.AccountID == "" || !canImpersonate(src.Metadata["permissions"]) {
+			if src.AccountID == "" || src.Metadata["disabled"] == "true" || !canImpersonate(src.Metadata["permissions"]) {
 				continue
 			}
-			technique := impersonationTechnique(src.Metadata["permissions"])
+			project := byProject[src.AccountID]
+			props := map[string]string{
+				"origin":    edgeOrigin,
+				"rule":      "gcp_impersonation",
+				"technique": impersonationTechnique(src.Metadata["permissions"]),
+				"scope":     "project",
+			}
+			if src.Metadata["permissions_complete"] != "true" {
+				props["confidence"] = confidenceMedium
+				props["permissions_complete"] = "false"
+			}
+			if len(project)-1 > maxImpersonationTargetsPerSA {
+				props["targets_capped"] = "true"
+			}
 
 			count := 0
-			for _, dst := range byProject[src.AccountID] {
+			for _, dst := range project {
 				if dst.ID == src.ID {
 					continue
 				}
@@ -95,13 +122,8 @@ func (GCPImpersonation) Edges(g Graph) iter.Seq[asset.Edge] {
 				if !yield(asset.Edge{
 					SrcID: src.ID, SrcType: "gcp_service_account",
 					DstID: dst.ID, DstType: "gcp_service_account",
-					EdgeType: EdgeCanAssume,
-					Properties: map[string]string{
-						"origin":    edgeOrigin,
-						"rule":      "gcp_impersonation",
-						"technique": technique,
-						"scope":     "project",
-					},
+					EdgeType:   EdgeCanAssume,
+					Properties: maps.Clone(props),
 				}) {
 					return
 				}

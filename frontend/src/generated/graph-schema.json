@@ -483,6 +483,10 @@
       "tier": "critical"
     },
     {
+      "type": "claims_identity",
+      "tier": "unsynced"
+    },
+    {
       "type": "federated_access",
       "rel": "FederatedAccess",
       "tier": "critical"

@@ -17,6 +17,8 @@ package graphschema
 //   - DirReverse edges of the capability/contents shape keep src→dst: risk
 //     flows dst→src (a readable secret makes the role worth attacking), but a
 //     compromised role still reaches the secret, not the other way round.
+//   - A claim edge (IsClaimEdge) is walked in neither direction: the cloud
+//     refuses it, so holding the source gets the attacker nothing.
 //
 // Both the Ladybug walk (internal/app/graphstore) and the ClickHouse fallback
 // (internal/app/asset) use this one classification, so the two paths agree.
@@ -24,6 +26,8 @@ package graphschema
 // type is added without being placed in one of the two sets.
 func AttackDirection(edgeType string) Direction {
 	switch {
+	case IsClaimEdge(edgeType):
+		return DirNone
 	case attackReverseTypes[edgeType]:
 		return DirReverse
 	case DirectionFor(edgeType) == DirBoth:
@@ -32,6 +36,11 @@ func AttackDirection(edgeType string) Direction {
 		return DirForward
 	}
 }
+
+// DirNone is an AttackDirection answer only: the edge is not walked at all.
+// It is never a registry Dir — DirectionFor would read it as the fail-open
+// DirBoth.
+const DirNone Direction = "none"
 
 var (
 	attackReverseTypes = map[string]bool{

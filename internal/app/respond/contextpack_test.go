@@ -183,18 +183,22 @@ func TestBuildContextPack_SourceRepoByConfidenceRank(t *testing.T) {
 	}
 }
 
-// A pod annotated with a role the cloud side refuses, and also running as a
-// trust-policy-backed one: the identity chain names the backed role whatever
-// order the blast walk returned them in.
+// A pod with several executes_as edges of differing backing: the identity
+// chain names the best-backed role whatever order the blast walk returned them
+// in. An annotation the cloud side refuses is a claims_identity edge, which
+// names no identity at all — alone or beside a backed one.
 func TestBuildIdentityLinks_ExecutesAsByConfidenceRank(t *testing.T) {
 	executesAs := func(role, conf string) asset.Edge {
 		return asset.Edge{SrcID: "pod", DstID: role, EdgeType: "executes_as", Properties: map[string]string{"confidence": conf}}
 	}
+	refusedClaim := asset.Edge{SrcID: "pod", DstID: "role/refused", EdgeType: "claims_identity",
+		Properties: map[string]string{"confidence": "low", "basis": "annotation_not_trusted"}}
 	tests := []struct {
 		name  string
 		edges []asset.Edge
 		want  string
 	}{
+		{"a refused claim beside a trusted role", []asset.Edge{refusedClaim, executesAs("role/trusted", "high")}, "role/trusted"},
 		{"high after low", []asset.Edge{executesAs("role/refused", "low"), executesAs("role/trusted", "high")}, "role/trusted"},
 		{"medium after low", []asset.Edge{executesAs("role/refused", "low"), executesAs("role/unverified", "medium")}, "role/unverified"},
 		{"equal rank is deterministic", []asset.Edge{executesAs("role/z", "medium"), executesAs("role/a", "medium")}, "role/a"},
@@ -207,6 +211,9 @@ func TestBuildIdentityLinks_ExecutesAsByConfidenceRank(t *testing.T) {
 			require.Equal(t, tt.want, links.ExecutesAsID)
 		})
 	}
+
+	require.Nil(t, packSvc().buildIdentityLinks(context.Background(), "pod", asset.BlastRadius{Edges: []asset.Edge{refusedClaim}}),
+		"a refused claim alone names no identity")
 }
 
 func TestBuildContextPack_NoLineage_NoSourceRepo(t *testing.T) {

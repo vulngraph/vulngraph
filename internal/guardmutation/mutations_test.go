@@ -569,6 +569,14 @@ var mutations = []Mutation{
 			"privesc chain and leaves the weakly-held role at the start — the remediation target — unelevated",
 	},
 	{
+		Guard: "TestClaimEdgeTypesAreNeverWalked", Pkg: "./internal/graphschema",
+		File: "internal/graphschema/graphschema.go",
+		Old:  "{Type: \"claims_identity\", Tier: TierUnsynced, Claim: true, Dir: DirForward,",
+		New:  "{Type: \"claims_identity\", Tier: TierUnsynced, Weight: defaultWeight, Dir: DirForward,",
+		Why: "an annotation the role's trust policy refuses is not an identity the workload runs as: registered as an " +
+			"ordinary edge type it is walked forward by the blast radius and carries a risk weight",
+	},
+	{
 		Guard: "TestBFSRiskDoesNotFlowBackwards", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/bfs.go",
 		Old: "\t\tswitch graphschema.DirectionFor(e.EdgeType) {\n" +

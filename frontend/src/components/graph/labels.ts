@@ -18,6 +18,7 @@ function stripEndpointSuffix(name: string): string {
 // runs_in) cannot say which one a result row was, so it is left unmapped.
 const typesByRel = new Map<string, Set<string>>();
 for (const { type, rel } of schema.edge_types) {
+  if (!rel) continue; // an edge type with no rel table (claims_identity) never labels a Cypher result
   for (const name of [rel, stripEndpointSuffix(rel)]) {
     const types = typesByRel.get(name) ?? typesByRel.set(name, new Set()).get(name)!;
     types.add(type);
@@ -37,7 +38,7 @@ export function edgeLabel(type: string): string {
     protected_by: "protects", runs_in: "runs in", can_assume: "can assume",
     deploys_to: "deploys", exposed_to_internet: "exposed", dns_points_to: "DNS",
     sg_allows_from: "allows", applies_to: "applies", in_vpc: "in VPC",
-    executes_as: "executes as", can_escalate: "escalates", can_escalate_to: "escalates to",
+    executes_as: "executes as", claims_identity: "claims (not trusted)", can_escalate: "escalates", can_escalate_to: "escalates to",
   };
   return map[type] ?? type.replace(/_/g, " ");
 }

@@ -143,6 +143,7 @@ type EdgeType struct {
 	OnDemand bool      // inventory traversal is served by bounded ClickHouse reads
 	Reach    bool      // attacker-movement edge for the internet_hops BFS
 	Inherit  bool      // containment edge: dst inherits src's hop count at no extra depth
+	Claim    bool      // a claim the far side refuses: stored to be explained, never followed — see IsClaimEdge
 	Weight   float64   // BFS risk-propagation weight (bfs.go), keyed on THIS snake value
 	Dir      Direction // direction risk propagates in the BFS — see Direction
 	Doc      string    // one-line meaning; unsynced types must explain why they are unsynced
@@ -337,6 +338,23 @@ var EdgeTypes = []EdgeType{
 	{Type: "executes_as", Rel: "ExecutesAs", Tier: TierCritical, Reach: true, Weight: 0.6, Dir: DirForward,
 		Reroutes: []string{"ExecutesAsK8sWorkload", "ExecutesAsK8sServiceAccount"},
 		Doc:      "workload runs under this IAM identity — or, for a k8s pod, under the in-cluster ServiceAccount that fronts it (K8sWorkload→K8sWorkload, rerouted to ExecutesAsK8sServiceAccount)"},
+	// The refused half of an annotation-derived executes_as. A Kubernetes pod or
+	// ServiceAccount names its cloud role in an annotation anyone who can edit
+	// the object can set; when the role's trust policy was read and does not
+	// admit that ServiceAccount, the cloud refuses the token, so the workload
+	// does not run as the role. correlate.ExecutesAs emits this type instead of
+	// executes_as for exactly that verdict (confidence=low,
+	// basis=annotation_not_trusted): every reader keyed on executes_as — reach,
+	// risk BFS, the Ladybug blast radius, "role in use", dependents — then leaves
+	// it out with no per-reader predicate. The ClickHouse attack walk follows
+	// every type it is not told to skip, so it reads AttackDirection (DirNone).
+	//
+	// Unsynced with no rel, rather than a loaded rel table: everything the worker
+	// fetches enters the risk BFS, and every loaded rel is walked by the blast
+	// radius, so loading it would need an exclusion in each of those. Left in
+	// ClickHouse it reaches none of them. Weight 0 and Dir are therefore latent.
+	{Type: "claims_identity", Tier: TierUnsynced, Claim: true, Dir: DirForward,
+		Doc: "k8s pod/ServiceAccount is annotated with a cloud role whose trust policy does not admit it — a refused claim, not an identity the workload runs as; unsynced ON PURPOSE — it must not count toward reach, blast radius or risk, and stays readable in ClickHouse to explain why the role is not counted"},
 	{Type: "federated_access", Rel: "FederatedAccess", Tier: TierCritical, Weight: defaultWeight, Dir: DirForward,
 		Reroutes: []string{"FederatedAccessK8sWorkload", "FederatedAccessAsset"},
 		Doc:      "GitHub OIDC / IRSA / WIF trust into a cloud role (not Reach: gated by the IdP). K8sWorkload-labeled src (k8s_service_account) reroutes to FederatedAccessK8sWorkload in buildEdgeRows — the default table is Repo→IamRole and silently dropped every GKE Workload-Identity edge. Asset-labeled src (human_identity, from the Okta/Google connectors via correlate/human_identity.go) reroutes to FederatedAccessAsset for the same reason."},
@@ -901,6 +919,20 @@ func DirectionFor(edgeType string) Direction {
 		return DirBoth
 	}
 	return DirBoth
+}
+
+// IsClaimEdge reports whether an edge type records a claim the far side
+// refuses (EdgeType.Claim). No walk follows a claim edge in either direction:
+// it is not Reach or Inherit, it is never fetched into the worker (so it has no
+// risk weight and no Ladybug rel), and AttackDirection answers DirNone for it.
+// TestClaimEdgeTypesAreNeverWalked holds the registry to that.
+func IsClaimEdge(edgeType string) bool {
+	for _, e := range EdgeTypes {
+		if e.Type == edgeType {
+			return e.Claim
+		}
+	}
+	return false
 }
 
 // EdgeTypesForRel returns the snake_case edge_type values that feed a

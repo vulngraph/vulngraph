@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { edgeType } from "./labels";
+import { edgeLabel, edgeType } from "./labels";
 
 describe("edgeType", () => {
   it.each([
@@ -26,6 +26,12 @@ describe("edgeType", () => {
   it("leaves edge types and unknown labels unchanged", () => {
     expect(edgeType("can_assume")).toBe("can_assume");
     expect(edgeType("SomethingNew")).toBe("SomethingNew");
+  });
+
+  it("handles an edge type that has no rel table", () => {
+    expect(edgeType("claims_identity")).toBe("claims_identity");
+    expect(edgeType("")).toBe("");
+    expect(edgeLabel("claims_identity")).toBe("claims (not trusted)");
   });
 
   it("leaves a rel shared by several edge types unchanged", () => {

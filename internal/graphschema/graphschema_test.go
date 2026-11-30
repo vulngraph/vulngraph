@@ -49,7 +49,11 @@ func TestRegistryConsistency(t *testing.T) {
 		require.False(t, seenType[e.Type], "duplicate edge type %q", e.Type)
 		seenType[e.Type] = true
 		require.NotEmpty(t, e.Doc, "edge type %q missing Doc", e.Type)
-		assert.Greater(t, e.Weight, 0.0, "edge type %q weight must be positive", e.Type)
+		if e.Claim {
+			assert.Zero(t, e.Weight, "claim edge type %q must carry no risk weight", e.Type)
+		} else {
+			assert.Greater(t, e.Weight, 0.0, "edge type %q weight must be positive", e.Type)
+		}
 		assert.LessOrEqual(t, e.Weight, 1.0, "edge type %q weight above 1.0", e.Type)
 
 		// Every entry declares a risk direction, including the unsynced ones: the
@@ -166,6 +170,37 @@ func TestReachAndInheritTypesAreCritical(t *testing.T) {
 	require.NotEmpty(t, ReachEdgeTypes(), "reach edge set is empty")
 	require.NotEmpty(t, InheritEdgeTypes(), "inherit edge set is empty")
 	require.NotEmpty(t, InheritReverseEdgeTypes(), "inherit-reverse edge set is empty")
+}
+
+// TestClaimEdgeTypesAreNeverWalked pins what makes a refused claim safe to
+// store: nothing that sizes reach, blast radius or risk can follow it. A
+// ServiceAccount in `dev` annotated with a prod-admin role whose trust policy
+// admits only `prod:admin` must not put that role within reach of the pod.
+func TestClaimEdgeTypesAreNeverWalked(t *testing.T) {
+	require.True(t, IsClaimEdge("claims_identity"), "the refused-annotation claim must be registered as a claim")
+	require.False(t, IsClaimEdge("executes_as"))
+	require.False(t, IsClaimEdge("no_such_type"))
+
+	dependents := sliceToSet(DependentEdgeTypes)
+	for _, e := range EdgeTypes {
+		if !e.Claim {
+			continue
+		}
+		assert.False(t, e.Reach || e.Inherit || e.InheritReverse,
+			"claim edge type %q must not feed the internet-hops BFS", e.Type)
+		assert.False(t, ReachEdgeTypes()[e.Type], "claim edge type %q is in the reach set", e.Type)
+		assert.Equal(t, TierUnsynced, e.Tier,
+			"claim edge type %q must stay out of the worker: every fetched edge enters the risk BFS", e.Type)
+		assert.Empty(t, e.Rel, "claim edge type %q must have no Ladybug rel: every loaded rel is walked by the blast radius", e.Type)
+		assert.Empty(t, e.Reroutes, "claim edge type %q must have no reroute rel", e.Type)
+		assert.Zero(t, WeightFor(e.Type), "claim edge type %q must carry no risk weight", e.Type)
+		assert.Equal(t, DirNone, AttackDirection(e.Type), "claim edge type %q must not be walked by the blast radius", e.Type)
+		assert.False(t, dependents[e.Type],
+			"claim edge type %q is counted as a dependent: a refused claim does not rely on the role", e.Type)
+	}
+	for _, tier := range []Tier{TierCritical, TierBulk} {
+		assert.NotContains(t, TierEdgeTypes(tier), "claims_identity")
+	}
 }
 
 // TestReachRelsIncludeRerouteTargets pins that ReachRels includes reroute

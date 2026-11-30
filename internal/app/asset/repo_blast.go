@@ -22,7 +22,7 @@ var attackOutgoingExcluded, attackIncomingIncluded = attackDirectionTypes()
 func attackDirectionTypes() (outgoingExcluded, incomingIncluded []string) {
 	for _, edge := range graphschema.EdgeTypes {
 		direction := graphschema.AttackDirection(edge.Type)
-		if direction == graphschema.DirReverse {
+		if direction == graphschema.DirReverse || direction == graphschema.DirNone {
 			outgoingExcluded = append(outgoingExcluded, edge.Type)
 		}
 		if direction == graphschema.DirReverse || direction == graphschema.DirBoth {
@@ -34,7 +34,8 @@ func attackDirectionTypes() (outgoingExcluded, incomingIncluded []string) {
 
 // EdgesForAttack applies the existing attacker-direction rules before grouping
 // or transmitting rows. A shared image may have thousands of incoming runs_image
-// edges, none of which can advance this walk. Unknown types remain forward.
+// edges, none of which can advance this walk. Unknown types remain forward; a
+// claim the cloud refuses (graphschema.DirNone) is fetched from neither side.
 func (r *CHRepo) EdgesForAttack(ctx context.Context, ids []string) ([]Edge, error) {
 	if len(ids) == 0 {
 		return nil, nil

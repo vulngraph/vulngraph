@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -584,13 +585,16 @@ func (s *Service) hopEdges(ctx context.Context, frontier []string, dir Direction
 		}
 		edges = append(edges, in...)
 	}
-	return edges, nil
+	// A claim the cloud refuses is stored, not a relationship anything reaches
+	// along: no direction of the walk follows it.
+	return slices.DeleteFunc(edges, func(e Edge) bool { return graphschema.IsClaimEdge(e.EdgeType) }), nil
 }
 
 // attackFollowsOut / attackFollowsIn report whether an attacker-direction walk
 // follows an edge type src→dst / dst→src.
 func attackFollowsOut(edgeType string) bool {
-	return graphschema.AttackDirection(edgeType) != graphschema.DirReverse
+	d := graphschema.AttackDirection(edgeType)
+	return d != graphschema.DirReverse && d != graphschema.DirNone
 }
 
 func attackFollowsIn(edgeType string) bool {

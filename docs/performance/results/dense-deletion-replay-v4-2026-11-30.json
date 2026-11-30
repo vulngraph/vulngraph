@@ -1,0 +1,90 @@
+{
+  "scope": "Targeted confirmed deletion and reappearance on retained synthetic 1M-asset, 20M-finding state. Runtime 09951b6.",
+  "accepted": false,
+  "verified_waves": [
+    "confirmed_deletion"
+  ],
+  "stop": "List and Summary exceeded ten-second HTTP read budgets during reappearance. Cleanup also reported a resource sampler failure.",
+  "read_lanes": {
+    "/api/assets?limit=25": {
+      "count": 875,
+      "errors": 0,
+      "p50_seconds": 0.264887039,
+      "p95_seconds": 0.807038308,
+      "p99_seconds": 1.1871756310000001,
+      "max_seconds": 5.074777058
+    },
+    "/api/findings/summary": {
+      "count": 253,
+      "errors": 1,
+      "p50_seconds": 3.685256397,
+      "p95_seconds": 5.686667063,
+      "p99_seconds": 8.310313699,
+      "max_seconds": 10.020534451
+    },
+    "/api/findings?limit=25": {
+      "count": 306,
+      "errors": 1,
+      "p50_seconds": 2.229209472,
+      "p95_seconds": 4.982773483,
+      "p99_seconds": 7.095955906,
+      "max_seconds": 10.047199315
+    },
+    "graph": {
+      "count": 877,
+      "errors": 0,
+      "p50_seconds": 0.001743051,
+      "p95_seconds": 0.018563233,
+      "p99_seconds": 0.048328364,
+      "max_seconds": 1.107428132
+    }
+  },
+  "sql_terminals": {
+    "QueryFinish": 34901,
+    "ExceptionBeforeStart": 1,
+    "ExceptionWhileProcessing": 1
+  },
+  "new_river_error_entries": 31,
+  "new_error_messages_ending_in_context_canceled": 31,
+  "maximum_seconds_from_new_error_attempt_start_to_controller_exit": 92.898998,
+  "new_river_failures_due_to_rescue_age_deadline": 0,
+  "new_river_errors_reporting_deadline_or_timeout": 0,
+  "sync_fetch_to_callback_entry": {
+    "matches": 519,
+    "maximum_seconds": 66.395893
+  },
+  "completed_final_attempts": {
+    "enrich_sweep": {
+      "completed_final_attempts": 2,
+      "max_fetch_to_finalization_seconds": 1.291703
+    },
+    "sync_connector": {
+      "completed_final_attempts": 519,
+      "max_fetch_to_finalization_seconds": 68.101025
+    },
+    "enrich_batch": {
+      "completed_final_attempts": 1227,
+      "max_fetch_to_finalization_seconds": 54.755958
+    },
+    "correlate": {
+      "completed_final_attempts": 2,
+      "max_fetch_to_finalization_seconds": 32.672843
+    },
+    "ladybug_rebuild": {
+      "completed_final_attempts": 2,
+      "max_fetch_to_finalization_seconds": 81.166348
+    },
+    "inventory_retirement": {
+      "completed_final_attempts": 1,
+      "max_fetch_to_finalization_seconds": 6.143332
+    }
+  },
+  "measurement_limits": "Postgres fetch to finalization includes wait, work and acknowledgment; it bounds only the listed completed final attempts, not earlier snoozes. Sync callback entry is after capacity middleware and includes dispatch overhead and DB/worker clock difference. The trace has no per-kind admission timestamp for other workers. Error text alone cannot establish why a deadline expired.",
+  "final_current_factor_audit": false,
+  "source_artifact_hashes": {
+    "state.json": "711c735b908036676e644a9eda71c553063eb5ab93d76b900e2c54683e1d7bf9",
+    "deletion-acceptance-summary.json": "d8684c63396b6b3cd738fe2a98bfc1055f9a6be7721f6a09cd5bd71949d41862",
+    "worker-timeline.jsonl": "f41846dc028dfb12b78c108f4d10b7271744d150d3a5d625f09c7f8fdf55830f",
+    "all-job-timings.csv": "ef892aa5adbc45177592bc767a697dc3ddff3199a7bc04605ad865b857a370b6"
+  }
+}

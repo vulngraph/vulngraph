@@ -187,3 +187,32 @@ budgets and scoped million-asset evidence. Neither report establishes full-profi
 
 [Critical-edge source measurements](critical-edge-measurements.md) record bounded
 ordered aggregation, exact version/property checks and the smaller-input tradeoff.
+
+### LocalStack connector sync and GitHub packages
+
+Run this opt-in integration check on a machine with Docker, AWS CLI, Go, Helm,
+and the pinned Ladybug library for the worker image's architecture. The runner
+creates fresh Postgres and ClickHouse stores and a private LocalStack 4.8
+container with Route 53 and EC2 enabled. The AWS CLI uses fixture credentials
+and an explicit loopback endpoint.
+
+```sh
+PERF_LINUX_GO_CACHE=/tmp/vg-localstack-go-cache \
+PERF_ENVELOPE_TEST='^TestLocalStackPackageSync$' \
+  bash scripts/benchmark-connector-envelope.sh smoke /tmp/vg-localstack-sync
+```
+
+Choose a fresh output directory. Two live AWS listings exercise the initial
+and unchanged sync paths. The check reads back each of 5,000 distinct DNS
+record IDs and its hosted-zone edge. It compares public and VPC-only SSH
+ingress, changes the public rule in LocalStack, and checks the finding's
+resolution on a third sync.
+
+Two local HTTPS GitHub SBOM responses supply packages for a vulnerable
+repository and a clean control. The test replays the collected inventory
+through the GitHub sync worker, verifies both repository dependency edges,
+and dispatches the OSV worker against a synthetic advisory server. It checks
+the affected package, its clean counterpart, and that an immediate second
+dispatch makes zero additional advisory batch requests. The sync and matching
+workers run directly with real storage. The fixture excludes scheduled dispatch
+latency, cloud API throughput, and the enterprise-scale graph lifecycle.

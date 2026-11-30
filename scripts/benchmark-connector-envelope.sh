@@ -35,6 +35,10 @@ output="${2:?choose a fresh output directory}"
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
 if [[ -n "$(find "$output" -mindepth 1 -print -quit)" ]]; then echo 'output must be fresh' >&2; exit 2; fi
+localstack_sync=0
+if [[ "${PERF_ENVELOPE_TEST:-}" == '^TestLocalStackPackageSync$' ]]; then
+ localstack_sync=1
+fi
 ch_image="${PERF_ENVELOPE_IMAGE:-clickhouse/clickhouse-server:26.8-alpine@sha256:31d60795ca6ac748a20712b5d8d047e415c44d370a86e89a63cd251b0eaed9e9}"
 case "$ch_image" in clickhouse/clickhouse-server:*@sha256:*) ;; *) echo 'pin an official ClickHouse image digest' >&2; exit 2;; esac
 pg_image='postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d'
@@ -63,6 +67,7 @@ cleanup() {
  bounded 10 docker logs "$pg" > "$output/postgres.log" 2>&1 || true
  bounded 10 docker inspect --format '{"memory_bytes":{{.HostConfig.Memory}},"ram_plus_swap_bytes":{{.HostConfig.MemorySwap}},"nanocpus":{{.HostConfig.NanoCpus}}}'  "$worker" > "$output/worker-container-limits.json" 2>/dev/null || true
  bounded 10 docker inspect --format '{{json .State}}' "$worker" > "$output/worker-exit.json" 2>/dev/null || true
+ if [[ "$localstack_sync" = 1 ]]; then bounded 15 docker rm -fv "$suffix-localstack" >/dev/null 2>&1 || true; fi
  if [[ "$result" = 0 ]]; then
   bounded 15 docker rm -fv "$worker" "$builder" "$ch" "$pg" >/dev/null 2>&1 || true
   bounded 10 docker network rm "$suffix" >/dev/null 2>&1 || true
@@ -108,6 +113,11 @@ printf "stage=database-start time=%s\n" "$(date -u +%FT%TZ)"
 password="$(openssl rand -hex 16)"
 app_password="$(openssl rand -hex 16)"
 bounded 10 docker network create "$suffix" >/dev/null
+if [[ "$localstack_sync" = 1 ]]; then
+ bounded 180 docker run -d --name "$suffix-localstack" --network "$suffix" --network-alias vg-sync-localstack \
+  --cpus 1 --memory 1g -e SERVICES=route53,ec2 -p 127.0.0.1::4566 localstack/localstack:4.8 >/dev/null
+ bounded 300 bash "$root/scripts/prepare-localstack-sync.sh" "$output" "$suffix-localstack" > "$output/prepare-localstack.log" 2>&1
+fi
 bounded 180 docker run -d --network "$suffix" --name "$pg" --cpus 1 --memory 1g --memory-swap "$pg_memory_swap" \
  -e POSTGRES_USER=bench -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=vg_query_perf \
  -p 127.0.0.1::5432 "$pg_image" > /dev/null
@@ -167,7 +177,7 @@ printf "stage=measurements time=%s\n" "$(date -u +%FT%TZ)"
 measurements_started=1
 bounded 3500 docker run --name "$worker" --network "$suffix" --cpus "$worker_cpus" --memory "$worker_memory" --memory-swap "$worker_memory_swap" \
  --user "$(id -u):$(id -g)" -v "$output:/evidence" -v "$root:/workspace:ro" -w /evidence \
- -e GOMAXPROCS="$worker_cpus" -e PERF_ENVELOPE_ISOLATED=1 -e PERF_ENVELOPE_DIR=/evidence \
+ -e GOMAXPROCS="$worker_cpus" -e PERF_LOCALSTACK_SYNC="$localstack_sync" -e PERF_ENVELOPE_ISOLATED=1 -e PERF_ENVELOPE_DIR=/evidence \
  -e PERF_ENVELOPE_CONNECTORS="$connectors" -e PERF_ENVELOPE_ASSETS="$assets" -e PERF_COMMIT="$PERF_COMMIT" \
  -e PERF_ENVELOPE_SCOPE_COUNTS="${PERF_ENVELOPE_SCOPE_COUNTS:-}" \
  -e PERF_CORRELATION_JOIN_PROBE="${PERF_CORRELATION_JOIN_PROBE:-0}" \

@@ -273,6 +273,7 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 				}
 				for _, res := range resources {
 					if _, ok := declared[res.Address]; ok {
+						res.State = backend.Bucket + "/" + backend.Key
 						kept = append(kept, res)
 					}
 				}

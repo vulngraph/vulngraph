@@ -106,7 +106,7 @@ func TestCompleteReadRetiresExactlyTheRowsItNoLongerDerives(t *testing.T) {
 func TestIncompleteReadRetiresNothing(t *testing.T) {
 	// The Terraform read is its own reader: where it alone saw every .tf file
 	// of the emptied repository, it alone may retire its row.
-	terraformOnly := []string{"declared_tf_resource:org/app:aws_iam_role.app"}
+	terraformOnly := []string{"declared_tf_resource:org/app:state-bucket/org/repo/terraform.tfstate:aws_iam_role.app"}
 	for name, tc := range map[string]struct {
 		degrade func(*derivationRepo)
 		retired []string
@@ -291,4 +291,48 @@ func TestDeclaredCountMatchesWhatIsDelivered(t *testing.T) {
 		require.Equal(t, delivered, se.Count, se.Scope)
 	}
 	require.Equal(t, 2*len(declaredKinds), claimed)
+}
+
+func envTF(key string) string {
+	return "terraform {\n  backend \"s3\" {\n    bucket = \"state-bucket\"\n    key    = \"" + key + "\"\n  }\n}\n\n" +
+		"resource \"aws_iam_role\" \"app\" {\n  name = \"app\"\n}\n"
+}
+
+func envState(arn string) []byte {
+	return []byte(`{"resources":[{"mode":"managed","type":"aws_iam_role","name":"app","instances":[{"attributes":{"arn":"` + arn + `","id":"app"}}]}]}`)
+}
+
+// envs/dev and envs/prod both declare aws_iam_role.app. Keyed on the block
+// address they shared one row, and the role whose row lost had no owner.
+func TestTerraformEnvironmentsSharingABlockAddressAreSeparateRows(t *testing.T) {
+	repo := newDerivationRepo("tree-1")
+	delete(repo.files, "infra/main.tf")
+	repo.files["envs/dev/main.tf"] = envTF("envs/dev/terraform.tfstate")
+	repo.files["envs/prod/main.tf"] = envTF("envs/prod/terraform.tfstate")
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
+	state := &fakeTFStateReader{data: map[string][]byte{
+		"state-bucket/envs/dev/terraform.tfstate":  envState("arn:aws:iam::111111111111:role/app"),
+		"state-bucket/envs/prod/terraform.tfstate": envState("arn:aws:iam::222222222222:role/app"),
+	}}
+	cfg := derivationConfig(t)
+	store := newFakeDerivationStore()
+
+	res := derivationSync(t, estate, store, cfg, state)
+
+	targets := map[string]string{}
+	for _, a := range res.Assets {
+		if a.Type == kindTFResource {
+			targets[a.ID] = a.Metadata["target_arn"]
+		}
+	}
+	require.Equal(t, map[string]string{
+		"declared_tf_resource:org/app:state-bucket/envs/dev/terraform.tfstate:aws_iam_role.app":  "arn:aws:iam::111111111111:role/app",
+		"declared_tf_resource:org/app:state-bucket/envs/prod/terraform.tfstate:aws_iam_role.app": "arn:aws:iam::222222222222:role/app",
+	}, targets)
+
+	// The row stored under the old id is no longer derived, so the same
+	// complete read that emits the two new rows retires it. Its stored hash
+	// carries the repository because migration 00014 backfills it.
+	legacy := asset.Asset{ID: "declared_tf_resource:org/app:aws_iam_role.app", Type: kindTFResource, Region: "org/app"}
+	require.Equal(t, []string{legacy.ID}, retiredBy([]asset.Asset{legacy}, res))
 }

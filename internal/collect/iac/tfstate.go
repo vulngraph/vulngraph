@@ -17,12 +17,37 @@ type S3Backend struct {
 }
 
 // StateResource is one managed resource instance recovered from a Terraform
-// state file. ARN/ID are the only fields — see ParseTFState for why
+// state file. ARN/ID are the only attributes — see ParseTFState for why
 // that's a hard constraint, not a convenience.
 type StateResource struct {
-	Address string // "<type>.<name>", e.g. "aws_iam_role.app"
-	ARN     string
-	ID      string
+	// Address is "<type>.<name>", e.g. "aws_iam_role.app": what a .tf file
+	// declares, so it is the key instances are attributed to a repository by.
+	// It is not unique: every environment, module and count/for_each instance
+	// of the block shares it.
+	Address string
+	// Module is the module path as state writes it ("module.app",
+	// "module.app[\"eu\"].module.db"), empty in the root module.
+	Module string
+	// Index is the instance's count or for_each key the way Terraform prints
+	// it ("[0]", "[\"blue\"]"), empty for a single instance. A deposed object
+	// awaiting destruction shares its replacement's key, so it also carries
+	// " (deposed <key>)".
+	Index string
+	// State names the state object the instance was read from, as
+	// "<bucket>/<key>". ParseTFState cannot know it; the reader sets it.
+	State string
+	ARN   string
+	ID    string
+}
+
+// StateAddress is the instance's address within its state file, unique there:
+// module path, resource address and instance key.
+func (r StateResource) StateAddress() string {
+	addr := r.Address + r.Index
+	if r.Module != "" {
+		return r.Module + "." + addr
+	}
+	return addr
 }
 
 var (
@@ -72,7 +97,8 @@ func ParseTFResourceAddresses(tf []byte) []string {
 
 // tfStateFile is the narrow decode target for a Terraform state JSON file.
 // Deliberately minimal: attributes has ONLY the two fields ParseTFState is
-// permitted to read. Terraform state routinely embeds plaintext secrets
+// permitted to read. module, index_key and deposed sit beside attributes, not
+// in it, and address an instance; they hold no resource data. Terraform state routinely embeds plaintext secrets
 // (DB passwords, access keys, tokens) in a resource instance's attributes
 // map; decoding into a map[string]any here would pull every one of those
 // values into memory as usable data. Decoding into this struct instead means
@@ -81,10 +107,13 @@ func ParseTFResourceAddresses(tf []byte) []string {
 // re-emitted. Do not widen this struct.
 type tfStateFile struct {
 	Resources []struct {
+		Module    string `json:"module"`
 		Mode      string `json:"mode"`
 		Type      string `json:"type"`
 		Name      string `json:"name"`
 		Instances []struct {
+			IndexKey   json.RawMessage `json:"index_key"`
+			Deposed    string          `json:"deposed"`
 			Attributes struct {
 				ARN string `json:"arn"`
 				ID  string `json:"id"`
@@ -111,12 +140,39 @@ func ParseTFState(state []byte) ([]StateResource, error) {
 		}
 		address := r.Type + "." + r.Name
 		for _, inst := range r.Instances {
+			index, err := instanceIndex(inst.IndexKey)
+			if err != nil {
+				return nil, fmt.Errorf("ParseTFState: %s: %w", address, err)
+			}
+			if inst.Deposed != "" {
+				index += " (deposed " + inst.Deposed + ")"
+			}
 			out = append(out, StateResource{
 				Address: address,
+				Module:  r.Module,
+				Index:   index,
 				ARN:     inst.Attributes.ARN,
 				ID:      inst.Attributes.ID,
 			})
 		}
 	}
 	return out, nil
+}
+
+// instanceIndex renders a state index_key the way Terraform prints it: a
+// count index as [0], a for_each key as ["blue"], nothing for a single
+// instance. Any other JSON is not a state file this parser understands.
+func instanceIndex(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var key string
+	if err := json.Unmarshal(raw, &key); err == nil {
+		return fmt.Sprintf("[%q]", key), nil
+	}
+	var n int64
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return "", fmt.Errorf("index_key %s is neither a string nor an integer", raw)
+	}
+	return fmt.Sprintf("[%d]", n), nil
 }

@@ -13,9 +13,15 @@ import (
 // (iam_role by ARN, others by id) happens in the tf_ownership correlate rule,
 // mirroring the DeploysTo / CI-access collector-supplies, correlate-joins split.
 //
-// Only address/arn/id ever flow through here — ParseTFState already guarantees
-// a StateResource carries nothing else, so there is no secret-leak surface in
-// this function to guard.
+// The ID is unique per instance: "<repo>:<bucket>/<key>:<state address>".
+// envs/dev and envs/prod both declaring aws_iam_role.app are two instances in
+// two state objects with two ARNs, as are the instances of one count/for_each
+// block or of one module called twice; keyed on "<type>.<name>" alone they are
+// one row, and whichever is written last owns the role.
+//
+// Only addresses and arn/id ever flow through here — ParseTFState already
+// guarantees a StateResource carries nothing else, so there is no secret-leak
+// surface in this function to guard.
 func ProjectDeclaredTF(resources []StateResource, repo string, now time.Time) []asset.Asset {
 	assets := make([]asset.Asset, 0, len(resources))
 	for _, r := range resources {
@@ -29,8 +35,10 @@ func ProjectDeclaredTF(resources []StateResource, repo string, now time.Time) []
 			continue
 		}
 		meta := map[string]string{
-			"repo":    repo,
-			"address": r.Address,
+			"repo":          repo,
+			"address":       r.Address,
+			"state":         r.State,
+			"state_address": r.StateAddress(),
 		}
 		if r.ARN != "" {
 			meta["target_arn"] = r.ARN
@@ -39,8 +47,8 @@ func ProjectDeclaredTF(resources []StateResource, repo string, now time.Time) []
 			meta["target_id"] = r.ID
 		}
 		assets = append(assets, asset.Asset{
-			ID:           "declared_tf_resource:" + repo + ":" + r.Address,
-			Name:         r.Address,
+			ID:           "declared_tf_resource:" + repo + ":" + r.State + ":" + r.StateAddress(),
+			Name:         r.StateAddress(),
 			Type:         "declared_tf_resource",
 			Region:       repo,
 			DiscoveredAt: now,

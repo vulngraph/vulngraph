@@ -13,7 +13,7 @@ func TestProjectDeclaredTF(t *testing.T) {
 
 	t.Run("resource with arn gets target_arn and account_id", func(t *testing.T) {
 		resources := []StateResource{
-			{Address: "aws_iam_role.app", ARN: "arn:aws:iam::123456789012:role/app"},
+			{Address: "aws_iam_role.app", State: "state-bucket/app.tfstate", ARN: "arn:aws:iam::123456789012:role/app"},
 		}
 		assets := ProjectDeclaredTF(resources, "org/repo", now)
 		require.Len(t, assets, 1)
@@ -24,7 +24,37 @@ func TestProjectDeclaredTF(t *testing.T) {
 		assert.Equal(t, "arn:aws:iam::123456789012:role/app", a.Metadata["target_arn"])
 		assert.Equal(t, "123456789012", a.Metadata["account_id"])
 		assert.NotContains(t, a.Metadata, "target_id")
-		assert.Equal(t, "declared_tf_resource:org/repo:aws_iam_role.app", a.ID)
+		assert.Equal(t, "declared_tf_resource:org/repo:state-bucket/app.tfstate:aws_iam_role.app", a.ID)
+		assert.Equal(t, "state-bucket/app.tfstate", a.Metadata["state"])
+		assert.Equal(t, "aws_iam_role.app", a.Metadata["state_address"])
+	})
+
+	// Every one of these is the block `resource "aws_iam_role" "app"`, and each
+	// is a different role. Keyed on the block address alone they were one row.
+	t.Run("instances sharing a block address keep their own row and target", func(t *testing.T) {
+		resources := []StateResource{
+			{Address: "aws_iam_role.app", State: "tf/envs/dev.tfstate", ARN: "arn:aws:iam::111111111111:role/app"},
+			{Address: "aws_iam_role.app", State: "tf/envs/prod.tfstate", ARN: "arn:aws:iam::222222222222:role/app"},
+			{Address: "aws_iam_role.app", State: "tf/envs/prod.tfstate", Module: "module.worker", ARN: "arn:aws:iam::222222222222:role/worker"},
+			{Address: "aws_iam_role.app", State: "tf/envs/prod.tfstate", Module: `module.region["eu"]`, Index: "[0]", ARN: "arn:aws:iam::222222222222:role/eu-0"},
+			{Address: "aws_iam_role.app", State: "tf/envs/prod.tfstate", Module: `module.region["eu"]`, Index: "[1]", ARN: "arn:aws:iam::222222222222:role/eu-1"},
+			{Address: "aws_iam_role.app", State: "tf/envs/prod.tfstate", Module: "module.fleet", Index: `["blue"]`, ARN: "arn:aws:iam::222222222222:role/blue"},
+		}
+
+		assets := ProjectDeclaredTF(resources, "org/infra", now)
+
+		require.Len(t, assets, len(resources))
+		ids, targets := map[string]bool{}, map[string]bool{}
+		for _, a := range assets {
+			ids[a.ID] = true
+			targets[a.Metadata["target_arn"]] = true
+			assert.Equal(t, "aws_iam_role.app", a.Metadata["address"], "the block address stays the attribution key")
+		}
+		assert.Len(t, ids, len(resources), "one row per instance")
+		assert.Len(t, targets, len(resources), "and one ownership target per instance")
+		assert.Contains(t, ids, "declared_tf_resource:org/infra:tf/envs/dev.tfstate:aws_iam_role.app")
+		assert.Contains(t, ids, `declared_tf_resource:org/infra:tf/envs/prod.tfstate:module.region["eu"].aws_iam_role.app[1]`)
+		assert.Contains(t, ids, `declared_tf_resource:org/infra:tf/envs/prod.tfstate:module.fleet.aws_iam_role.app["blue"]`)
 	})
 
 	t.Run("resource with only id gets target_id, no account_id", func(t *testing.T) {

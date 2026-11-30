@@ -190,3 +190,46 @@ func TestParseTFState_MultipleInstances(t *testing.T) {
 	assert.Equal(t, "app-0", got[0].ID)
 	assert.Equal(t, "app-1", got[1].ID)
 }
+
+// The block address is shared by every module and count/for_each instance of
+// the block; the state address tells them apart.
+func TestParseTFState_InstanceAddressesAreUniqueWithinAState(t *testing.T) {
+	state := []byte(`{
+  "resources": [
+    {"mode": "managed", "type": "aws_iam_role", "name": "app",
+     "instances": [{"attributes": {"arn": "arn:root"}}]},
+    {"module": "module.worker", "mode": "managed", "type": "aws_iam_role", "name": "app",
+     "instances": [
+       {"index_key": 0, "attributes": {"arn": "arn:worker-0"}},
+       {"index_key": 1, "attributes": {"arn": "arn:worker-1"}}]},
+    {"module": "module.region[\"eu\"].module.db", "mode": "managed", "type": "aws_iam_role", "name": "app",
+     "instances": [
+       {"index_key": "blue", "attributes": {"arn": "arn:blue"}},
+       {"index_key": "blue", "deposed": "a1b2c3d4", "attributes": {"arn": "arn:blue-old"}}]}
+  ]
+}`)
+
+	got, err := ParseTFState(state)
+	require.NoError(t, err)
+
+	byAddress := map[string]string{}
+	for _, r := range got {
+		assert.Equal(t, "aws_iam_role.app", r.Address)
+		byAddress[r.StateAddress()] = r.ARN
+	}
+	assert.Equal(t, map[string]string{
+		"aws_iam_role.app":                                                          "arn:root",
+		"module.worker.aws_iam_role.app[0]":                                         "arn:worker-0",
+		"module.worker.aws_iam_role.app[1]":                                         "arn:worker-1",
+		`module.region["eu"].module.db.aws_iam_role.app["blue"]`:                    "arn:blue",
+		`module.region["eu"].module.db.aws_iam_role.app["blue"] (deposed a1b2c3d4)`: "arn:blue-old",
+	}, byAddress)
+}
+
+// An index_key that is neither a count index nor a for_each key is not a
+// state file this parser understands, and must not be read as some instance.
+func TestParseTFState_UnreadableIndexKeyIsAnError(t *testing.T) {
+	got, err := ParseTFState([]byte(`{"resources":[{"mode":"managed","type":"aws_iam_role","name":"app","instances":[{"index_key":{"a":1},"attributes":{"arn":"arn:x"}}]}]}`))
+	require.Error(t, err)
+	assert.Nil(t, got)
+}

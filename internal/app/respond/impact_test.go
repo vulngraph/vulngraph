@@ -113,8 +113,26 @@ func TestAssessImpact_UnusedSignals(t *testing.T) {
 
 	t.Run("workload with a source repo is not an orphan", func(t *testing.T) {
 		seed := asset.Asset{Type: "k8s_pod"}
-		imp := assessImpact(ContextPack{Provenance: Provenance{SourceRepo: "example/api"}}, seed, nil, true)
+		imp := assessImpact(ContextPack{Provenance: Provenance{SourceRepo: "example/api", SourceCandidates: 1}}, seed, nil, true)
 		require.False(t, imp.Unused)
+		require.NotContains(t, joinSignals(imp.Signals), "no repo deploys to this")
+	})
+
+	t.Run("several equally linked repos: the deploying repo is unknown, not absent", func(t *testing.T) {
+		seed := asset.Asset{Type: "k8s_pod"}
+		prov := Provenance{SourceConfidence: "low", SourceReason: "name shared by 3 repos", SourceCandidates: 3, AccountID: "1234"}
+		imp := assessImpact(ContextPack{Provenance: prov}, seed, nil, true)
+		sig := joinSignals(imp.Signals)
+		require.Contains(t, sig, "deploying repo unknown — 3 repos match this resource equally (low-confidence: name shared by 3 repos)")
+		require.NotContains(t, sig, "no repo deploys to this", "a tie is not a missing link")
+		require.Equal(t, FixUnknown, imp.FixLocation.Kind, "a tie must not fall back to the console")
+		require.False(t, imp.Unused)
+	})
+
+	t.Run("a tie is surfaced when the resource has dependents too", func(t *testing.T) {
+		prov := Provenance{SourceConfidence: "medium", SourceCandidates: 2}
+		imp := assessImpact(ContextPack{Provenance: prov}, asset.Asset{Type: "k8s_pod"}, []asset.Edge{{SrcID: "dns-a"}}, true)
+		require.Contains(t, joinSignals(imp.Signals), "deploying repo unknown — 2 repos match this resource equally (medium-confidence)")
 	})
 
 	t.Run("active service with dependents is used", func(t *testing.T) {
@@ -146,6 +164,25 @@ func TestFixLocationOf(t *testing.T) {
 			wantKind:   FixSourceRepo,
 			wantRepo:   "example/guess",
 			wantHintIn: "verify it is the right repo",
+		},
+		{
+			name:       "low-confidence source repo warns to verify and says why",
+			prov:       Provenance{SourceRepo: "example/api", SourceConfidence: "low", SourceReason: "name-only match", SourceCandidates: 1},
+			wantKind:   FixSourceRepo,
+			wantRepo:   "example/api",
+			wantHintIn: "(link is low-confidence: name-only match — verify it is the right repo)",
+		},
+		{
+			name:       "a link with no confidence warns to verify",
+			prov:       Provenance{SourceRepo: "example/legacy", SourceCandidates: 1},
+			wantKind:   FixSourceRepo,
+			wantRepo:   "example/legacy",
+			wantHintIn: "(link is of unstated confidence — verify it is the right repo)",
+		},
+		{
+			name:     "several equally linked repos: unknown, never the console",
+			prov:     Provenance{Connector: "aws", AccountID: "1234", SourceConfidence: "low", SourceCandidates: 2},
+			wantKind: FixUnknown,
 		},
 		{
 			name:       "cloud console fallback when no repo",

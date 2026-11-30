@@ -113,24 +113,36 @@ func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, d
 		// it" — the edge is best-effort (name/image match). So surface it as
 		// evidence to check, but do NOT promote it to Unused (which would flip the
 		// band to "safe" on the strength of a correlation gap).
-		if isWorkload(seed.Type) && pack.Provenance.SourceRepo == "" {
+		if isWorkload(seed.Type) && pack.Provenance.SourceRepo == "" && pack.Provenance.SourceCandidates == 0 {
 			imp.Signals = append(imp.Signals, "no repo deploys to this workload — no IaC owner correlated (verify it is really unused)")
 		}
 	default:
 		imp.Signals = append(imp.Signals, fmt.Sprintf("%d asset(s) depend on this (DNS, execution identity, or OIDC access) — confirm before changing it", imp.Dependents))
+	}
+	if p := pack.Provenance; p.SourceCandidates > 1 {
+		imp.Signals = append(imp.Signals, fmt.Sprintf(
+			"deploying repo unknown — %d repos match this resource equally (%s); find which one deploys it before changing it, a console change may be reverted",
+			p.SourceCandidates, weakLinkDetail(p)))
 	}
 
 	return imp
 }
 
 // fixLocationOf resolves where a fix should be applied. A resolved source repo
-// (from a deploys_to edge) means "change it there and redeploy"; otherwise, if we
-// know the cloud account, point at the console; else unknown.
+// (from a deploys_to edge) means "change it there and redeploy" — with a
+// caveat for any link below high confidence. Several equally linked repos
+// resolve to unknown, never to the console: one of them may well deploy the
+// resource, and a console change would then be reverted (assessImpact says so
+// in a signal). Otherwise, if we know the cloud account, point at the console;
+// else unknown.
 func fixLocationOf(p Provenance) FixLocation {
+	if p.SourceCandidates > 1 {
+		return FixLocation{Kind: FixUnknown}
+	}
 	if p.SourceRepo != "" {
 		hint := fmt.Sprintf("Change the configuration in %s and redeploy", p.SourceRepo)
-		if p.SourceConfidence == "medium" {
-			hint += " (link is a medium-confidence name match — verify it is the right repo)"
+		if p.SourceConfidence != asset.OwnerConfidenceHigh {
+			hint += " (link is " + weakLinkDetail(p) + " — verify it is the right repo)"
 		}
 		return FixLocation{Kind: FixSourceRepo, Repo: p.SourceRepo, Confidence: p.SourceConfidence, Hint: hint}
 	}
@@ -221,6 +233,19 @@ func safetyRank(band string) int {
 	default:
 		return 0
 	}
+}
+
+// weakLinkDetail words a below-high deploys_to link: its confidence and, when
+// the edge carries one, the reason it was graded that way.
+func weakLinkDetail(p Provenance) string {
+	d := "of unstated confidence"
+	if p.SourceConfidence != "" {
+		d = p.SourceConfidence + "-confidence"
+	}
+	if p.SourceReason != "" {
+		d += ": " + p.SourceReason
+	}
+	return d
 }
 
 // fixLocationJSON is the compact fix-location shape written to the audit trail so

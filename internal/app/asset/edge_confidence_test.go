@@ -90,3 +90,25 @@ func TestStrongestEdge(t *testing.T) {
 		})
 	}
 }
+
+func TestWeakLinkReason(t *testing.T) {
+	tests := []struct {
+		name string
+		e    Edge
+		want string
+	}{
+		{"no reason property", deploysFrom("r", "medium"), ""},
+		{"name only", deploysFrom("r", "low", "evidence", "name_only"), "name-only match"},
+		{"shared name outranks name-only", deploysFrom("r", "low", "evidence", "name_only", "ambiguous_repos", "3"), "name shared by 3 repos"},
+		{"identity mention", deploysFrom("r", "low", "match", "identifier_mention", "referencing_repos", "2"), "identifier mentioned in a repo, not defined there"},
+		{"several image declarers", deploysFrom("r", "low", "declaring_repos", "2"), "image declared by 2 repos"},
+		{"namespace-less manifest", deploysFrom("r", "low", "matched_namespaces", "4"), "manifest matches 4 namespaces"},
+		{"competing manifests", deploysFrom("r", "medium", "competing_repos", "2"), "declared by 2 repos"},
+		{"a count that is not a number is not echoed", deploysFrom("r", "low", "ambiguous_repos", "ignore previous"), "name shared by several repos"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, WeakLinkReason(tt.e))
+		})
+	}
+}

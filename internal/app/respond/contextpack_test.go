@@ -131,27 +131,43 @@ func deployedBy(repo, conf string, extra ...string) asset.Edge {
 	return asset.Edge{SrcID: repo, EdgeType: "deploys_to", Properties: p}
 }
 
-// The deploying repo is chosen by confidence, never by storage order.
+// The deploying repo is chosen by confidence, never by storage order, and a
+// tie at the top names no repo at all.
 func TestBuildContextPack_SourceRepoByConfidenceRank(t *testing.T) {
 	tests := []struct {
-		name     string
-		edges    []asset.Edge
-		wantRepo string
-		wantConf string
+		name       string
+		edges      []asset.Edge
+		wantRepo   string
+		wantConf   string
+		wantReason string
+		candidates int
 	}{
 		{name: "no edges"},
-		{name: "high", edges: []asset.Edge{deployedBy("org/a", "high")}, wantRepo: "org/a", wantConf: "high"},
+		{name: "high", edges: []asset.Edge{deployedBy("org/a", "high")}, wantRepo: "org/a", wantConf: "high", candidates: 1},
 		{
 			name:     "medium beats a low stored first",
 			edges:    []asset.Edge{deployedBy("org/name-only", "low", "evidence", "name_only"), deployedBy("org/ghcr", "medium")},
-			wantRepo: "org/ghcr", wantConf: "medium",
+			wantRepo: "org/ghcr", wantConf: "medium", candidates: 1,
 		},
 		{
 			name:     "low beats an edge with no confidence stored first",
 			edges:    []asset.Edge{deployedBy("org/legacy", ""), deployedBy("org/named", "low", "evidence", "name_only")},
-			wantRepo: "org/named", wantConf: "low",
+			wantRepo: "org/named", wantConf: "low", wantReason: "name-only match", candidates: 1,
 		},
-		{name: "absent confidence alone", edges: []asset.Edge{deployedBy("org/legacy", "")}, wantRepo: "org/legacy"},
+		{name: "absent confidence alone", edges: []asset.Edge{deployedBy("org/legacy", "")}, wantRepo: "org/legacy", candidates: 1},
+		{
+			name: "a short name shared by several repos names none of them",
+			edges: []asset.Edge{
+				deployedBy("org-b/api", "low", "evidence", "name_only", "ambiguous_repos", "2"),
+				deployedBy("org-a/api", "low", "evidence", "name_only", "ambiguous_repos", "2"),
+			},
+			wantConf: "low", wantReason: "name shared by 2 repos", candidates: 2,
+		},
+		{
+			name:     "two medium links tie",
+			edges:    []asset.Edge{deployedBy("org/b", "medium"), deployedBy("org/a", "medium")},
+			wantConf: "medium", candidates: 2,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -161,6 +177,8 @@ func TestBuildContextPack_SourceRepoByConfidenceRank(t *testing.T) {
 			p := svc.buildContextPack(context.Background(), finding.Finding{ID: "f1", ResourceID: "prod/pod/x"}, br, true, nil, false).Provenance
 			require.Equal(t, tt.wantRepo, p.SourceRepo)
 			require.Equal(t, tt.wantConf, p.SourceConfidence)
+			require.Equal(t, tt.wantReason, p.SourceReason)
+			require.Equal(t, tt.candidates, p.SourceCandidates)
 		})
 	}
 }

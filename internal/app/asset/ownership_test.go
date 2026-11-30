@@ -95,6 +95,55 @@ func TestResolveOwnership(t *testing.T) {
 			want: Ownership{Team: "payments", Source: OwnerSourceCodeowners, Confidence: "high", Evidence: "codeowners:acme/infra:/k8s/payments/"},
 		},
 		{
+			name: "medium beats low regardless of order",
+			a:    Asset{ID: "r"},
+			ev: OwnershipEvidence{DefinedIn: []Edge{
+				definedIn("acme/aaa-mentions", "low", ""),
+				definedIn("acme/declares", "medium", ""),
+			}},
+			want: Ownership{Team: "repo:acme/declares", Source: OwnerSourceIaC, Confidence: "medium", Evidence: "defined_in:acme/declares"},
+		},
+		{
+			name: "a lone low mention is a low-confidence owner",
+			a:    Asset{ID: "r"},
+			ev:   OwnershipEvidence{DefinedIn: []Edge{definedIn("acme/one", "low", "")}},
+			want: Ownership{Team: "repo:acme/one", Source: OwnerSourceIaC, Confidence: "low", Evidence: "defined_in:acme/one"},
+		},
+		{
+			name: "several equal low mentions name no owner",
+			a:    Asset{ID: "r"},
+			ev: OwnershipEvidence{DefinedIn: []Edge{
+				definedIn("acme/zeta", "low", "a.tf"),
+				definedIn("acme/infra", "low", "k8s/payments/x.yaml"),
+				definedIn("acme/alpha", "low", "b.tf"),
+			}, Repos: repos},
+			want: Ownership{Source: OwnerSourceNone, Evidence: "defined_in:ambiguous: 3 repos at low confidence"},
+		},
+		{
+			name: "competing medium declarers name no owner",
+			a:    Asset{ID: "r"},
+			ev: OwnershipEvidence{DefinedIn: []Edge{
+				definedIn("acme/b", "medium", ""), definedIn("acme/a", "medium", ""),
+			}},
+			want: Ownership{Source: OwnerSourceNone, Evidence: "defined_in:ambiguous: 2 repos at medium confidence"},
+		},
+		{
+			name: "a mention the rule counted in other repos names no owner, even read alone",
+			a:    Asset{ID: "r"},
+			ev: OwnershipEvidence{DefinedIn: []Edge{{DstID: "acme/one", EdgeType: EdgeTypeDefinedIn, Properties: map[string]string{
+				"confidence": "low", "match": "identifier_mention", "referencing_repos": "4",
+			}}}},
+			want: Ownership{Source: OwnerSourceNone, Evidence: "defined_in:ambiguous: 4 repos at low confidence"},
+		},
+		{
+			name: "one high declaration beats several equal mentions",
+			a:    Asset{ID: "r"},
+			ev: OwnershipEvidence{DefinedIn: []Edge{
+				definedIn("acme/a", "low", ""), definedIn("acme/b", "low", ""), definedIn("acme/state", "high", ""),
+			}},
+			want: Ownership{Team: "repo:acme/state", Source: OwnerSourceIaC, Confidence: "high", Evidence: "defined_in:acme/state"},
+		},
+		{
 			name: "a repo's own CODEOWNERS default owns repo-keyed findings",
 			a:    repo,
 			want: Ownership{Team: "platform", Source: OwnerSourceCodeowners, Confidence: "medium", Evidence: "codeowners:acme/infra:*"},
@@ -194,9 +243,47 @@ func TestServiceResolveOwner(t *testing.T) {
 		assert.Equal(t, OwnerSourceIaC, o.Source)
 		assert.Equal(t, "repo:acme/infra", o.Team)
 	})
+	t.Run("equal mentions resolve unowned without reading any repo", func(t *testing.T) {
+		amb := newFakeRepo()
+		amb.edges["role-1"] = []Edge{definedIn("acme/b", "low", ""), definedIn("acme/a", "low", "")}
+		svc := NewService(edgeErrRepo{fakeRepo: amb, getErr: errors.New("must not be read")})
+		o, err := svc.ResolveOwner(ctx, Asset{ID: "role-1"}, nil)
+		require.NoError(t, err)
+		assert.True(t, o.Unowned())
+		assert.Empty(t, o.Team)
+		assert.Contains(t, o.Evidence, "ambiguous")
+	})
 	t.Run("no evidence resolves unowned", func(t *testing.T) {
 		o, err := NewService(fr).ResolveOwner(ctx, Asset{ID: "lonely"}, nil)
 		require.NoError(t, err)
 		assert.True(t, o.Unowned())
 	})
+}
+
+func TestBestDefiningEdge(t *testing.T) {
+	tests := []struct {
+		name  string
+		edges []Edge
+		want  string
+		ok    bool
+	}{
+		{name: "none"},
+		{name: "single high", edges: []Edge{definedIn("a", "high", "")}, want: "a", ok: true},
+		{name: "single medium", edges: []Edge{definedIn("a", "medium", "")}, want: "a", ok: true},
+		{name: "single low", edges: []Edge{definedIn("a", "low", "")}, want: "a", ok: true},
+		{name: "single absent", edges: []Edge{definedIn("a", "", "")}, want: "a", ok: true},
+		{name: "high over medium", edges: []Edge{definedIn("a", "medium", ""), definedIn("z", "high", "")}, want: "z", ok: true},
+		{name: "low over absent", edges: []Edge{definedIn("a", "", ""), definedIn("z", "low", "")}, want: "z", ok: true},
+		{name: "equal low mentions", edges: []Edge{definedIn("b", "low", ""), definedIn("a", "low", "")}},
+		{name: "equal high claims", edges: []Edge{definedIn("b", "high", ""), definedIn("a", "high", "")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, ok := BestDefiningEdge(tt.edges)
+			assert.Equal(t, tt.ok, ok)
+			if tt.ok {
+				assert.Equal(t, tt.want, e.DstID)
+			}
+		})
+	}
 }

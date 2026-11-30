@@ -64,3 +64,32 @@ func StrongestEdge(edges []Edge, peer func(Edge) string) (best Edge, candidates 
 	}
 	return best, candidates
 }
+
+// WeakLinkReason says in a few words why a rule graded a repo link below
+// high, from the reason properties it stamped; "" when the edge carries none.
+// Counts are rendered only when they are numbers, so the text is safe to show
+// and to put in a prompt whatever wrote the edge.
+func WeakLinkReason(e Edge) string {
+	p := e.Properties
+	count := func(key string) string {
+		if n, err := strconv.Atoi(p[key]); err == nil {
+			return strconv.Itoa(n)
+		}
+		return "several"
+	}
+	switch {
+	case p["ambiguous_repos"] != "":
+		return "name shared by " + count("ambiguous_repos") + " repos"
+	case p["evidence"] == "name_only":
+		return "name-only match"
+	case p["match"] == "identifier_mention":
+		return "identifier mentioned in a repo, not defined there"
+	case p["declaring_repos"] != "":
+		return "image declared by " + count("declaring_repos") + " repos"
+	case p["matched_namespaces"] != "":
+		return "manifest matches " + count("matched_namespaces") + " namespaces"
+	case p["competing_repos"] != "":
+		return "declared by " + count("competing_repos") + " repos"
+	}
+	return ""
+}

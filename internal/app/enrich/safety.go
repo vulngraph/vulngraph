@@ -245,18 +245,32 @@ func clampU16(n int) uint16 {
 // EdgesIntoTypes call below: defined_in points FROM the resource TO the repo
 // (gcp_service_account → github_repo), the opposite of deploys_to
 // (github_repo → k8s_pod).
+//
+// The hint has no room for a caveat, so it names a repo only on a link that is
+// at least medium confidence and held by that repo alone. A weaker or tied
+// link names nothing — and not the console either: "console" tells the reader
+// no repo manages the resource, which a name match that might be right does
+// not establish.
 func fixTargetOf(ctx context.Context, p FixSafetyProvider, f finding.Finding, seed asset.Asset) string {
+	weakLink := false
 	// The same defined_in pick ownership resolution makes (asset.ResolveOwnership),
 	// so the fix hint and the finding's owner never name different repos.
 	if edges, err := p.EdgesOut(ctx, f.ResourceID, asset.EdgeTypeDefinedIn); err == nil {
-		if e, ok := asset.BestDefiningEdge(edges); ok {
+		e, repos := asset.StrongestEdge(edges, func(e asset.Edge) string { return e.DstID })
+		if namesOneRepo(e, repos) {
 			return "repo:" + e.DstID
 		}
+		weakLink = weakLink || repos > 0
 	}
 	if edges, err := p.EdgesIntoTypes(ctx, f.ResourceID, []string{"deploys_to"}); err == nil {
-		if best, repos := asset.StrongestEdge(edges, func(e asset.Edge) string { return e.SrcID }); repos > 0 {
-			return "repo:" + best.SrcID
+		e, repos := asset.StrongestEdge(edges, func(e asset.Edge) string { return e.SrcID })
+		if namesOneRepo(e, repos) {
+			return "repo:" + e.SrcID
 		}
+		weakLink = weakLink || repos > 0
+	}
+	if weakLink {
+		return ""
 	}
 	if seed.AccountID != "" {
 		if seed.Region != "" {
@@ -265,4 +279,11 @@ func fixTargetOf(ctx context.Context, p FixSafetyProvider, f finding.Finding, se
 		return "console:" + seed.AccountID
 	}
 	return ""
+}
+
+// namesOneRepo reports whether the strongest repo link (asset.StrongestEdge)
+// is evidence enough to name its repo without a caveat.
+func namesOneRepo(best asset.Edge, repos int) bool {
+	c := best.Properties["confidence"]
+	return repos == 1 && (c == asset.OwnerConfidenceHigh || c == asset.OwnerConfidenceMedium)
 }

@@ -100,3 +100,30 @@ func TestDecisionWebhook_CarriesBlastRadiusKnown(t *testing.T) {
 	require.True(t, p.Decision.BlastRadiusKnown)
 	require.Equal(t, 3, p.Decision.BlastRadius)
 }
+
+// A receiver routing on deployed_from sees how well the link is backed, and
+// sees no repo at all when several are linked equally.
+func TestDecisionWebhook_DeployedFromCarriesItsConfidence(t *testing.T) {
+	tests := []struct {
+		name     string
+		prov     Provenance
+		wantRepo bool
+		wantConf string
+	}{
+		{"medium link", Provenance{SourceRepo: "org/api", SourceConfidence: "medium", SourceCandidates: 1}, true, "medium"},
+		{"low link", Provenance{SourceRepo: "org/api", SourceConfidence: "low", SourceCandidates: 1}, true, "low"},
+		{"link with no confidence", Provenance{SourceRepo: "org/api", SourceCandidates: 1}, true, ""},
+		{"tie between repos", Provenance{SourceConfidence: "low", SourceCandidates: 2}, false, ""},
+		{"no link", Provenance{}, false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n, ct := testNotifier("s")
+			require.NoError(t, n.Notify(context.Background(), finding.Finding{ID: "f1"}, hookDecision, ContextPack{Provenance: tt.prov}))
+			var p GraphDecisionPayload
+			require.NoError(t, json.Unmarshal(ct.body, &p))
+			require.Equal(t, tt.wantRepo, p.Context.DeployedFrom != "")
+			require.Equal(t, tt.wantConf, p.Context.DeployedFromConfidence)
+		})
+	}
+}

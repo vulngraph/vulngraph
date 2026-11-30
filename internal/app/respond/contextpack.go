@@ -95,9 +95,17 @@ type Provenance struct {
 
 	// Supply-chain lineage: the github repo that deploys to
 	// this resource, via the deploys_to correlation edge, with the edge's match
-	// confidence so the reasoner weighs a medium-confidence link as a hint.
+	// confidence so the reasoner weighs anything below high as a hint.
+	// SourceRepo is empty when no repo is linked AND when several are linked
+	// equally (SourceCandidates > 1): no winner is picked among equals.
 	SourceRepo       string
 	SourceConfidence string
+	// SourceReason is why the link was graded below high, when the edge says
+	// (asset.WeakLinkReason).
+	SourceReason string
+	// SourceCandidates is how many repos hold the strongest link: 0 none, 1 the
+	// SourceRepo, more than 1 an unresolved tie.
+	SourceCandidates int
 }
 
 // BlastSummary summarizes the blast-radius walk (counts + types, not raw assets,
@@ -523,8 +531,9 @@ func isWorkload(assetType string) bool {
 }
 
 // addSourceRepo fills in the supply-chain source (the repo that deploys to this
-// resource) from the deploys_to lineage edges: the strongest link by
-// confidence. Best-effort: a nil seam or read error leaves the source empty.
+// resource) from the deploys_to lineage edges: the strongest link by confidence,
+// or no repo at all when several are linked equally. Best-effort: a nil seam or
+// read error leaves the source empty.
 func (s *Service) addSourceRepo(ctx context.Context, f finding.Finding, p *Provenance) {
 	if s.lineage == nil || f.ResourceID == "" {
 		return
@@ -537,8 +546,12 @@ func (s *Service) addSourceRepo(ctx context.Context, f finding.Finding, p *Prove
 	if candidates == 0 {
 		return
 	}
-	p.SourceRepo = best.SrcID
+	p.SourceCandidates = candidates
 	p.SourceConfidence = best.Properties["confidence"]
+	p.SourceReason = asset.WeakLinkReason(best)
+	if candidates == 1 {
+		p.SourceRepo = best.SrcID
+	}
 }
 
 func deployingRepo(e asset.Edge) string { return e.SrcID }

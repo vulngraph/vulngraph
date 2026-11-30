@@ -161,6 +161,33 @@ func TestProvenanceLine(t *testing.T) {
 	require.Contains(t, src, "deployed_from=<<<UNTRUSTED>>>example/payments-api<<<END UNTRUSTED>>> (high confidence)")
 }
 
+// Anything below high reaches the reasoner as a hint with its reason, and a
+// tie between repos as unknown — never as a bare repo name.
+func TestProvenanceLine_DeployedFromByConfidence(t *testing.T) {
+	const repo = "deployed_from=<<<UNTRUSTED>>>org/api<<<END UNTRUSTED>>>"
+	tests := []struct {
+		name string
+		p    respond.Provenance
+		want string
+	}{
+		{"high", respond.Provenance{SourceRepo: "org/api", SourceConfidence: "high", SourceCandidates: 1}, repo + " (high confidence)"},
+		{"medium", respond.Provenance{SourceRepo: "org/api", SourceConfidence: "medium", SourceCandidates: 1},
+			repo + " (medium confidence — unverified, treat as a hint)"},
+		{"low with a reason", respond.Provenance{SourceRepo: "org/api", SourceConfidence: "low", SourceReason: "name-only match", SourceCandidates: 1},
+			repo + " (low confidence: name-only match — unverified, treat as a hint)"},
+		{"absent", respond.Provenance{SourceRepo: "org/api", SourceCandidates: 1},
+			repo + " (confidence not stated — unverified, treat as a hint)"},
+		{"tie", respond.Provenance{SourceConfidence: "low", SourceReason: "name shared by 3 repos", SourceCandidates: 3},
+			"deployed_from=unknown (3 repos match equally: name shared by 3 repos — do not assume any one of them deploys it)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := provenanceLine(tt.p)
+			require.True(t, strings.HasSuffix(got, tt.want), "got %q", got)
+		})
+	}
+}
+
 func TestParsePlan(t *testing.T) {
 	tests := []struct {
 		name    string

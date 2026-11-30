@@ -89,6 +89,11 @@ type ContextPayload struct {
 	Owner          string `json:"owner,omitempty"`
 	Environment    string `json:"environment,omitempty"`
 	DeployedFrom   string `json:"deployed_from,omitempty"`
+	// DeployedFromConfidence grades the deployed_from link: high | medium | low,
+	// empty when the edge did not say. Anything but high is a match to verify,
+	// not a fact to route on. deployed_from is omitted when several repos are
+	// linked equally.
+	DeployedFromConfidence string `json:"deployed_from_confidence,omitempty"`
 }
 
 // HTTPDecisionNotifier POSTs decisions to a webhook URL. Observe-class decisions
@@ -174,6 +179,9 @@ func (n *HTTPDecisionNotifier) Notify(ctx context.Context, f finding.Finding, d 
 			Environment:    fenceOpt(pack.Provenance.Environment),
 			DeployedFrom:   fenceOpt(pack.Provenance.SourceRepo),
 		},
+	}
+	if pack.Provenance.SourceRepo != "" {
+		payload.Context.DeployedFromConfidence = pack.Provenance.SourceConfidence
 	}
 
 	body, err := json.Marshal(payload)

@@ -422,10 +422,10 @@ func TestFixTargetOf_DefinedInBeatsDeploysToAndConsole(t *testing.T) {
 	p := fakeSafetyProvider{
 		seed: asset.Asset{AccountID: "111122223333", Region: "eu-west-1"},
 		out: map[string][]asset.Edge{
-			"defined_in": {{DstID: "contoso/terraform-modules"}},
+			"defined_in": {{DstID: "contoso/terraform-modules", Properties: map[string]string{"confidence": "high"}}},
 		},
 		into: map[string][]asset.Edge{
-			"deploys_to": {{SrcID: "org/app"}},
+			"deploys_to": {{SrcID: "org/app", Properties: map[string]string{"confidence": "medium"}}},
 		},
 	}
 	f := finding.Finding{ResourceID: "arn:aws:iam::1:role/r"}
@@ -460,7 +460,7 @@ func TestFixTargetOf_DefinedInPrefersHighConfidence(t *testing.T) {
 func TestFixTargetOf_FallsBackWhenNoIaCOwner(t *testing.T) {
 	p := fakeSafetyProvider{
 		seed: asset.Asset{AccountID: "111122223333", Region: "eu-west-1"},
-		into: map[string][]asset.Edge{"deploys_to": {{SrcID: "org/app"}}},
+		into: map[string][]asset.Edge{"deploys_to": {{SrcID: "org/app", Properties: map[string]string{"confidence": "medium"}}}},
 	}
 	f := finding.Finding{ResourceID: "r"}
 
@@ -482,26 +482,88 @@ func TestFixTargetOf_DefinedInErrorFallsThrough(t *testing.T) {
 	}
 }
 
-// The deploying repo is chosen by confidence, never by storage order.
-func TestFixTargetOf_DeploysToByConfidenceRank(t *testing.T) {
-	edge := func(repo, conf string) asset.Edge {
-		return asset.Edge{SrcID: repo, Properties: map[string]string{"confidence": conf}}
+// The compact hint names a repo only on a link that is at least medium and
+// held by one repo; the pick never depends on storage order; and a weak or
+// tied link is never reported as "console" (no IaC owner), which is what a
+// resource with no link at all gets.
+func TestFixTargetOf_ByConfidenceRank(t *testing.T) {
+	edge := func(repo, conf string, extra ...string) asset.Edge {
+		p := map[string]string{}
+		if conf != "" {
+			p["confidence"] = conf
+		}
+		for i := 0; i+1 < len(extra); i += 2 {
+			p[extra[i]] = extra[i+1]
+		}
+		return asset.Edge{SrcID: repo, DstID: repo, Properties: p}
 	}
+	seed := asset.Asset{AccountID: "111122223333", Region: "eu-west-1"}
+	const console = "console:111122223333:eu-west-1"
 	tests := []struct {
-		name  string
-		edges []asset.Edge
-		want  string
+		name      string
+		definedIn []asset.Edge
+		deploysTo []asset.Edge
+		want      string
 	}{
-		{"medium beats a low stored first", []asset.Edge{edge("org/aaa-name-only", "low"), edge("org/ghcr", "medium")}, "repo:org/ghcr"},
-		{"low beats an edge with no confidence", []asset.Edge{{SrcID: "org/legacy"}, edge("org/named", "low")}, "repo:org/named"},
-		{"high beats medium", []asset.Edge{edge("org/a", "medium"), edge("org/z", "high")}, "repo:org/z"},
+		{name: "no link at all: console", want: console},
+		{name: "deploys_to medium", deploysTo: []asset.Edge{edge("org/app", "medium")}, want: "repo:org/app"},
+		{
+			name:      "deploys_to medium beats a low stored first",
+			deploysTo: []asset.Edge{edge("org/aaa-name-only", "low", "evidence", "name_only"), edge("org/ghcr", "medium")},
+			want:      "repo:org/ghcr",
+		},
+		{name: "deploys_to low name-only: unknown, not the repo and not console", deploysTo: []asset.Edge{edge("org/app", "low", "evidence", "name_only")}},
+		{name: "deploys_to with no confidence: unknown", deploysTo: []asset.Edge{edge("org/app", "")}},
+		{
+			name:      "deploys_to tie on a shared short name: unknown",
+			deploysTo: []asset.Edge{edge("org-b/api", "low", "ambiguous_repos", "2"), edge("org-a/api", "low", "ambiguous_repos", "2")},
+		},
+		{name: "deploys_to tie at medium: unknown", deploysTo: []asset.Edge{edge("org/b", "medium"), edge("org/a", "medium")}},
+		{name: "defined_in high", definedIn: []asset.Edge{edge("org/tf", "high")}, want: "repo:org/tf"},
+		{name: "defined_in lone low mention: unknown", definedIn: []asset.Edge{edge("org/mentions", "low", "match", "identifier_mention", "referencing_repos", "1")}},
+		{
+			name:      "defined_in equal low mentions: unknown, not the alphabetically first",
+			definedIn: []asset.Edge{edge("org/b", "low"), edge("org/a", "low")},
+		},
+		{
+			name:      "a weak defined_in falls through to a medium deploys_to",
+			definedIn: []asset.Edge{edge("org/mentions", "low")},
+			deploysTo: []asset.Edge{edge("org/ghcr", "medium")},
+			want:      "repo:org/ghcr",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := fakeSafetyProvider{into: map[string][]asset.Edge{"deploys_to": tt.edges}}
-			if got := fixTargetOf(context.Background(), p, finding.Finding{ResourceID: "r"}, asset.Asset{}); got != tt.want {
+			p := fakeSafetyProvider{
+				seed: seed,
+				out:  map[string][]asset.Edge{"defined_in": tt.definedIn},
+				into: map[string][]asset.Edge{"deploys_to": tt.deploysTo},
+			}
+			got := fixTargetOf(context.Background(), p, finding.Finding{ResourceID: "r"}, seed)
+			if got != tt.want {
 				t.Fatalf("fixTargetOf = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// The repo link never reaches the safety class: whatever deploys_to or
+// defined_in says, at any confidence, the class is the one the dependents,
+// presence, environment and exposure give.
+func TestAssessSafety_RepoLinkNeverChangesTheClass(t *testing.T) {
+	now := time.Now()
+	seed := asset.Asset{AccountID: "1", LastSeen: now}
+	f := finding.Finding{ResourceID: "r", ResourceType: "k8s_pod"}
+	base := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, f, seed, now)
+	for _, conf := range []string{"high", "medium", "low", ""} {
+		p := fakeSafetyProvider{
+			seed: seed,
+			out:  map[string][]asset.Edge{"defined_in": {{DstID: "org/tf", Properties: map[string]string{"confidence": conf}}}},
+			into: map[string][]asset.Edge{"deploys_to": {{SrcID: "org/app", Properties: map[string]string{"confidence": conf}}}},
+		}
+		got := assessSafety(context.Background(), p, f, seed, now)
+		if got.Class != base.Class || got.Dependents != base.Dependents {
+			t.Fatalf("confidence %q: class %q deps %d, want the no-link %q / %d", conf, got.Class, got.Dependents, base.Class, base.Dependents)
+		}
 	}
 }

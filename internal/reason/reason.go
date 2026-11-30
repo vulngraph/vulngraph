@@ -373,14 +373,33 @@ func provenanceLine(p respond.Provenance) string {
 	if p.AgeBucket != "" {
 		parts = append(parts, "age="+p.AgeBucket)
 	}
-	if p.SourceRepo != "" {
+	switch {
+	case p.SourceCandidates > 1:
+		parts = append(parts, fmt.Sprintf("deployed_from=unknown (%d repos match equally%s — do not assume any one of them deploys it)",
+			p.SourceCandidates, sourceReason(p)))
+	case p.SourceRepo != "":
 		s := "deployed_from=" + fence(p.SourceRepo)
-		if p.SourceConfidence != "" {
-			s += " (" + p.SourceConfidence + " confidence)"
+		switch p.SourceConfidence {
+		case "high":
+			s += " (high confidence)"
+		case "":
+			s += " (confidence not stated" + sourceReason(p) + " — unverified, treat as a hint)"
+		default:
+			s += " (" + p.SourceConfidence + " confidence" + sourceReason(p) + " — unverified, treat as a hint)"
 		}
 		parts = append(parts, s)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// sourceReason renders why the deploys_to link was graded below high, when
+// the edge said. The text is composed by asset.WeakLinkReason from fixed
+// phrases and counts, so it is not fenced.
+func sourceReason(p respond.Provenance) string {
+	if p.SourceReason == "" {
+		return ""
+	}
+	return ": " + p.SourceReason
 }
 
 // typeHistogram renders a blast-radius type count as "ec2_instance:3, subnet:2"

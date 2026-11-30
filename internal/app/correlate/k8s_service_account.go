@@ -34,6 +34,11 @@ const defaultServiceAccountName = "default"
 // default ExecutesAs table is Asset→IamRole and would silently discard every one
 // of them.
 //
+// This hop is never a claim: the pod spec names its ServiceAccount and the
+// cluster mounts that token. Only the ServiceAccount's own hop to a cloud role
+// rests on an annotation, and ExecutesAs emits that one as claims_identity
+// when the role's trust policy refuses it — so the chain ends here.
+//
 // # Why nothing is emitted for an uncollected ServiceAccount
 //
 // Same reasoning as IRSATrust: the edge is only emitted when the ServiceAccount

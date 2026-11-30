@@ -577,6 +577,14 @@ var mutations = []Mutation{
 			"ordinary edge type it is walked forward by the blast radius and carries a risk weight",
 	},
 	{
+		Guard: "TestExecutesAs_RefusedClaimIsNotReachableThroughTheServiceAccount", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/executes_as.go",
+		Old:  "\t\t\t\t\tedgeType = EdgeClaimsIdentity\n",
+		New:  "\t\t\t\t\tedgeType = EdgeExecutesAs\n",
+		Why: "a ServiceAccount in dev annotated with a prod-admin role that admits only prod:admin must not put that " +
+			"role within reach: emitted as executes_as, the refused claim is a Reach edge like a confirmed one",
+	},
+	{
 		Guard: "TestBFSRiskDoesNotFlowBackwards", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/bfs.go",
 		Old: "\t\tswitch graphschema.DirectionFor(e.EdgeType) {\n" +

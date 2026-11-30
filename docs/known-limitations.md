@@ -28,6 +28,14 @@ limits are in [capabilities](capabilities.md).
   to that role, so attack paths and blast radius stop at the pod, and CIS EKS 5.2.1 is listed
   as missing. This is about the clusters Vulngraph scans; running Vulngraph itself with Pod
   Identity (the default in [AWS org onboarding](onboarding-aws-org.md)) is unaffected.
+- **A refused IRSA annotation stops counting up to 48 hours after the trust policy changes.**
+  A pod or ServiceAccount annotated with a role whose trust policy was read and does not
+  admit it is stored as a `claims_identity` edge, which no reach, blast-radius or risk
+  computation follows. Edges are never deleted, only left to age out, so when a trust policy
+  is tightened (or read for the first time) the earlier `executes_as` edge keeps counting
+  for up to 48 hours beside the new claim. The claim is stored in ClickHouse only
+  (`graph_edges`, with its `basis` and `confidence`): it is not loaded into the graph
+  engine, so graph exploration, Cypher and the asset page do not show it.
 - **Graph capacity depends on the workload.** The production correlator uses bounded
   source replay and output rather than the former 600,000-asset refusal. A million-asset
   mixed/native run passes its recorded checks, but uses swap and does not establish every

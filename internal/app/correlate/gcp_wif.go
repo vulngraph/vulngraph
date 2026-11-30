@@ -34,7 +34,9 @@ import (
 // grants roles/iam.workloadIdentityUser to this Kubernetes SA, and the GCP
 // collector does not read per-service-account IAM policies. Both edges
 // therefore carry confidence=medium, basis=annotation_unverified (see
-// ExecutesAs) until that binding is collected.
+// ExecutesAs) until that binding is collected. With no binding to read there
+// is no refused verdict, so this rule never emits claims_identity: an
+// unverified claim stays executes_as.
 type GCPWorkloadIdentity struct{}
 
 func (GCPWorkloadIdentity) Name() string { return "gcp_workload_identity" }

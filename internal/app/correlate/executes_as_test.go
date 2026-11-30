@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 func TestExecutesAs_AWSLambdaAndGCEServiceAccount(t *testing.T) {
@@ -46,7 +47,8 @@ func TestExecutesAs_NoEdgeWhenTargetMissing(t *testing.T) {
 }
 
 // An annotation naming a role is a claim anyone who can edit the object can
-// make. The edge is kept, and says whether the role's trust policy backs it.
+// make. The edge is kept, and says whether the role's trust policy backs it: a
+// claim the trust policy refuses is a claims_identity edge, never executes_as.
 func TestExecutesAs_AnnotationIsCheckedAgainstTheTrustPolicy(t *testing.T) {
 	const role = "arn:aws:iam::111122223333:role/prod-admin"
 	annotatedSA := func(cluster, ns, name string) asset.Asset {
@@ -64,27 +66,28 @@ func TestExecutesAs_AnnotationIsCheckedAgainstTheTrustPolicy(t *testing.T) {
 		name       string
 		assets     []asset.Asset
 		src        string
+		edgeType   string
 		confidence string
 		basis      string
 	}{
 		{"the trust policy admits the ServiceAccount",
 			[]asset.Asset{eksCluster("prod"), trusted, annotatedSA("prod", "prod", "admin")},
-			"prod/namespace/prod/serviceaccount/admin", confidenceHigh, basisTrustPolicy},
+			"prod/namespace/prod/serviceaccount/admin", EdgeExecutesAs, confidenceHigh, basisTrustPolicy},
 		{"a pod under the admitted ServiceAccount",
 			[]asset.Asset{eksCluster("prod"), trusted, annotatedSA("prod", "prod", "admin"), pod("prod", "prod", "admin")},
-			"prod/pod/prod/p", confidenceHigh, basisTrustPolicy},
+			"prod/pod/prod/p", EdgeExecutesAs, confidenceHigh, basisTrustPolicy},
 		{"the trust policy admits a different ServiceAccount",
 			[]asset.Asset{eksCluster("prod"), trusted, annotatedSA("prod", "dev", "x")},
-			"prod/namespace/dev/serviceaccount/x", confidenceLow, basisAnnotationNotTrusted},
+			"prod/namespace/dev/serviceaccount/x", EdgeClaimsIdentity, confidenceLow, basisAnnotationNotTrusted},
 		{"a pod under a ServiceAccount the trust policy does not admit",
 			[]asset.Asset{eksCluster("prod"), trusted, annotatedSA("prod", "dev", "x"), pod("prod", "dev", "x")},
-			"prod/pod/dev/p", confidenceLow, basisAnnotationNotTrusted},
+			"prod/pod/dev/p", EdgeClaimsIdentity, confidenceLow, basisAnnotationNotTrusted},
 		{"the role's trust document was not read",
 			[]asset.Asset{eksCluster("prod"), {ID: role, Type: "iam_role"}, annotatedSA("prod", "prod", "admin")},
-			"prod/namespace/prod/serviceaccount/admin", confidenceMedium, basisAnnotationUnverified},
+			"prod/namespace/prod/serviceaccount/admin", EdgeExecutesAs, confidenceMedium, basisAnnotationUnverified},
 		{"the trust names the ServiceAccount but the issuing cluster is ambiguous",
 			[]asset.Asset{trusted, annotatedSA("blue", "prod", "admin"), annotatedSA("green", "prod", "admin")},
-			"blue/namespace/prod/serviceaccount/admin", confidenceMedium, basisAnnotationUnverified},
+			"blue/namespace/prod/serviceaccount/admin", EdgeExecutesAs, confidenceMedium, basisAnnotationUnverified},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,6 +99,7 @@ func TestExecutesAs_AnnotationIsCheckedAgainstTheTrustPolicy(t *testing.T) {
 			}
 			require.NotNil(t, got, "the edge is kept whatever the verdict")
 			require.Equal(t, role, got.DstID)
+			require.Equal(t, tt.edgeType, got.EdgeType)
 			require.Equal(t, tt.confidence, got.Properties["confidence"])
 			require.Equal(t, tt.basis, got.Properties["basis"])
 		})
@@ -125,6 +129,7 @@ func TestExecutesAs_GKEAnnotationIsUnverified(t *testing.T) {
 	})
 	edges := ExecutesAs{}.Correlate(g)
 	require.Len(t, edges, 1)
+	require.Equal(t, EdgeExecutesAs, edges[0].EdgeType, "an unverified claim is still followed")
 	require.Equal(t, confidenceMedium, edges[0].Properties["confidence"])
 	require.Equal(t, basisAnnotationUnverified, edges[0].Properties["basis"])
 }
@@ -244,4 +249,152 @@ func TestExecutesAs_GKEPodReachesItsGCPServiceAccount(t *testing.T) {
 		PartialCorrelate(ctx, []string{"gke/pod/prod/api-3"})
 	require.NoError(t, err)
 	require.Equal(t, want[3:4], partial.got)
+}
+
+// prodAdminRole admits only the `admin` ServiceAccount of namespace `prod`.
+const prodAdminRole = "arn:aws:iam::111122223333:role/prod-admin"
+
+// refusedClaimRows is the counterexample: a ServiceAccount in `dev` annotated
+// with the prod-admin role, and pods running under it carrying the same
+// annotation. trustSubject is the one subject the role's trust policy admits.
+func refusedClaimRows(trustSubject string, pods int) []asset.Asset {
+	sa := k8sSA("prod", "dev", "x")
+	sa.Metadata = map[string]string{"namespace": "dev", "exec_role": prodAdminRole}
+	rows := []asset.Asset{eksCluster("prod"), irsaRole(prodAdminRole, testOIDCProvider, trustSubject), sa}
+	for i := range pods {
+		rows = append(rows, asset.Asset{ID: fmt.Sprintf("prod/pod/dev/p%d", i), Type: "k8s_pod",
+			Metadata: map[string]string{"namespace": "dev", "service_account": "x", "exec_role": prodAdminRole}})
+	}
+	return rows
+}
+
+// reachedFrom walks the attacker-movement edge types (the registry's Reach
+// set, as graphstore's internet-hops BFS does) from one asset.
+func reachedFrom(edges []asset.Edge, start string) map[string]bool {
+	reach := graphschema.ReachEdgeTypes()
+	seen := map[string]bool{start: true}
+	for frontier := []string{start}; len(frontier) > 0; {
+		var next []string
+		for _, e := range edges {
+			if reach[e.EdgeType] && seen[e.SrcID] && !seen[e.DstID] {
+				seen[e.DstID] = true
+				next = append(next, e.DstID)
+			}
+		}
+		frontier = next
+	}
+	return seen
+}
+
+// A pod under a ServiceAccount whose annotation the role's trust policy
+// refuses must not reach the role: not directly, and not through the
+// ServiceAccount it really does run as. Both hops into the role are the same
+// claim, so both are claims_identity.
+func TestExecutesAs_RefusedClaimIsNotReachableThroughTheServiceAccount(t *testing.T) {
+	const pod, sa = "prod/pod/dev/p0", "prod/namespace/dev/serviceaccount/x"
+	rules := []Rule{ExecutesAs{}, K8sPodServiceAccount{}, IRSATrust{}}
+	edgesFor := func(trustSubject string) []asset.Edge {
+		w := &fakeWriter{}
+		_, err := NewService(fakeLoader{assets: refusedClaimRows(trustSubject, 1)}, w, rules).Correlate(context.Background())
+		require.NoError(t, err)
+		return w.got
+	}
+	typeOf := func(edges []asset.Edge, src, dst string) []string {
+		var types []string
+		for _, e := range edges {
+			if e.SrcID == src && e.DstID == dst {
+				types = append(types, e.EdgeType)
+			}
+		}
+		return types
+	}
+
+	refused := edgesFor("system:serviceaccount:prod:admin")
+	require.Equal(t, []string{EdgeExecutesAs}, typeOf(refused, pod, sa), "a pod does run as its ServiceAccount")
+	require.Equal(t, []string{EdgeClaimsIdentity}, typeOf(refused, sa, prodAdminRole))
+	require.Equal(t, []string{EdgeClaimsIdentity}, typeOf(refused, pod, prodAdminRole))
+	reached := reachedFrom(refused, pod)
+	require.True(t, reached[sa])
+	require.False(t, reached[prodAdminRole], "a refused annotation must not put the role within reach")
+	for _, e := range refused {
+		if e.EdgeType == EdgeClaimsIdentity {
+			require.Equal(t, confidenceLow, e.Properties["confidence"])
+			require.Equal(t, basisAnnotationNotTrusted, e.Properties["basis"])
+			require.Equal(t, "executes_as", e.Properties["rule"])
+		}
+	}
+
+	// Control: the same objects, with a trust policy that admits dev:x.
+	admitted := edgesFor("system:serviceaccount:dev:x")
+	require.ElementsMatch(t, []string{EdgeExecutesAs, EdgeFederatedAccess}, typeOf(admitted, sa, prodAdminRole))
+	require.Equal(t, []string{EdgeExecutesAs}, typeOf(admitted, pod, prodAdminRole))
+	require.True(t, reachedFrom(admitted, pod)[prodAdminRole])
+}
+
+// The production path is the staged sweep and the partial run. A refused claim
+// must come out as the same claims_identity edges whatever the paging, when
+// only a pod changed, and when only the role changed — a trust policy edit is
+// what flips the verdict, in either direction.
+func TestExecutesAs_StagedRefusedClaimMatchesLegacy(t *testing.T) {
+	ctx := context.Background()
+	rules := []Rule{ExecutesAs{}}
+	limits := DefaultStagedViewLimits()
+	limits.PageRows = 1
+	legacyEdges := func(rows []asset.Asset) []asset.Edge {
+		w := &fakeWriter{}
+		_, err := NewService(fakeLoader{assets: rows}, w, rules).Correlate(ctx)
+		require.NoError(t, err)
+		return w.got
+	}
+	// staged runs the staged service over rows: a full sweep when no row is
+	// named as changed, a partial run otherwise.
+	staged := func(rows []asset.Asset, changed ...string) []asset.Edge {
+		w := &fakeWriter{}
+		svc := NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, w, rules).WithStagedViews(limits)
+		var err error
+		if len(changed) == 0 {
+			_, err = svc.Correlate(ctx)
+		} else {
+			_, err = svc.PartialCorrelate(ctx, changed)
+		}
+		require.NoError(t, err)
+		return w.got
+	}
+	into := func(edges []asset.Edge, srcs ...string) []asset.Edge {
+		var out []asset.Edge
+		for _, e := range edges {
+			for _, src := range srcs {
+				if e.SrcID == src {
+					out = append(out, e)
+				}
+			}
+		}
+		return out
+	}
+
+	refusedRows := refusedClaimRows("system:serviceaccount:prod:admin", 7)
+	legacy := legacyEdges(refusedRows)
+	require.Len(t, legacy, 8)
+	for _, e := range legacy {
+		require.Equal(t, EdgeClaimsIdentity, e.EdgeType, "%s -> %s", e.SrcID, e.DstID)
+	}
+
+	require.ElementsMatch(t, legacy, staged(refusedRows))
+
+	const pod = "prod/pod/dev/p3"
+	require.Equal(t, into(legacy, pod), into(staged(refusedRows, pod), pod))
+
+	require.ElementsMatch(t, legacy, staged(refusedRows, prodAdminRole),
+		"a tightened trust policy must re-derive every workload that claims the role")
+
+	// The trust policy now admits dev:x: the role is the only changed row, and
+	// every claim on it becomes an executes_as edge again.
+	admittedRows := refusedClaimRows("system:serviceaccount:dev:x", 7)
+	admitted := legacyEdges(admittedRows)
+	require.Len(t, admitted, 8)
+	for _, e := range admitted {
+		require.Equal(t, EdgeExecutesAs, e.EdgeType, "%s -> %s", e.SrcID, e.DstID)
+		require.Equal(t, confidenceHigh, e.Properties["confidence"])
+	}
+	require.ElementsMatch(t, admitted, staged(admittedRows, prodAdminRole))
 }

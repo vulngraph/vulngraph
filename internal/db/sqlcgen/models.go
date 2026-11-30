@@ -418,6 +418,21 @@ type LlmUsage struct {
 	UserID           string
 }
 
+type LoadSetVersion struct {
+	ID      bool
+	Version int64
+}
+
+type LoadSetWrite struct {
+	Key        string
+	Token      string
+	Open       bool
+	Overlapped bool
+	Digest     []byte
+	Seq        int64
+	OpenedAt   time.Time
+}
+
 type OsvMalfeedWatermark struct {
 	ID        int16
 	LastSha   string

@@ -1,0 +1,205 @@
+package loadset
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"time"
+)
+
+// abandonedAfter is how long an intent may stay open before the gate treats its
+// writer as dead and removes it. Every writer is bounded far below this: River
+// job timeouts are minutes to a few hours, and an HTTP request ends with its
+// client. The purge hold relies on the same bound: its asynchronous mutation
+// must finish within it.
+//
+// Removing an intent whose writer is still alive stays safe: its End finds no
+// row and bumps.
+const abandonedAfter = 24 * time.Hour
+
+// Repo is the marker's storage. Update and Reap each run in one transaction that
+// serialises with every other marker transaction.
+type Repo interface {
+	State(ctx context.Context) (State, error)
+	// Update calls fn once with the stored row for key and applies its Change.
+	Update(ctx context.Context, key string, fn func(row Row, found bool) Change) error
+	// Reap removes intents opened before the cutoff. When it removes any it
+	// also forgets every digest and bumps the version.
+	Reap(ctx context.Context, before time.Time) error
+}
+
+// Service implements the marker protocol over a Repo.
+type Service struct {
+	repo Repo
+	now  func() time.Time
+}
+
+func NewService(repo Repo) *Service { return &Service{repo: repo, now: time.Now} }
+
+// State returns what the graph worker's gate needs. It reaps abandoned intents
+// first, so a dead writer cannot hold the worker on its full path forever.
+func (s *Service) State(ctx context.Context) (State, error) {
+	if err := s.repo.Reap(ctx, s.now().Add(-abandonedAfter)); err != nil {
+		return State{}, fmt.Errorf("State: reap: %w", err)
+	}
+	st, err := s.repo.State(ctx)
+	if err != nil {
+		return State{}, fmt.Errorf("State: %w", err)
+	}
+	return st, nil
+}
+
+// Begin records the intent to write key's complete row set.
+//
+// digest fingerprints the rows about to be written, or is nil when the caller
+// only knows it afterwards (a streamed write). When digest equals the one stored
+// by the last complete run and no run of the key is open, the write is a
+// restamp: nothing is recorded and End will not bump.
+//
+// The restamp claim covers the writer's own rows only. Two keys that keep
+// writing the same row with different content each look unchanged to
+// themselves while the row alternates in ClickHouse; the graph then holds one
+// of the two until the next load. Deletes do not have that problem: they
+// invalidate every digest (EndDestructive, Hold).
+//
+// seq orders writers of one key by source version (0 = unordered). A write
+// older than a version already acknowledged is Superseded and must not happen:
+// without that, a newer run that restamps (writes nothing) could be followed by
+// an older overlapping run that writes its older rows.
+func (s *Service) Begin(ctx context.Context, key string, digest []byte, seq uint64) (Write, error) {
+	if key == "" {
+		return Write{}, fmt.Errorf("Begin: empty key")
+	}
+	token, err := newToken()
+	if err != nil {
+		return Write{}, fmt.Errorf("Begin: %w", err)
+	}
+	w := Write{key: key, token: token, digest: digest}
+	err = s.repo.Update(ctx, key, func(row Row, found bool) Change {
+		if found && seq != 0 && row.Seq > seq {
+			w.Superseded = true
+			return Change{}
+		}
+		if found && !row.Open && digest != nil && bytes.Equal(row.Digest, digest) {
+			w.Restamp = true
+			if seq <= row.Seq {
+				return Change{}
+			}
+			row.Seq = seq
+			return Change{Row: &row}
+		}
+		return Change{Row: &Row{
+			Token: token, Open: true, Overlapped: found && row.Open,
+			Digest: row.Digest, Seq: max(row.Seq, seq), OpenedAt: s.now(),
+		}}
+	})
+	if err != nil {
+		return Write{}, fmt.Errorf("Begin: %w", err)
+	}
+	return w, nil
+}
+
+// BeginOnce records the intent of a write that has no stable row set to compare
+// against. Its End always bumps.
+func (s *Service) BeginOnce(ctx context.Context) (Write, error) {
+	w, err := s.open(ctx)
+	if err != nil {
+		return Write{}, fmt.Errorf("BeginOnce: %w", err)
+	}
+	return w, nil
+}
+
+func (s *Service) open(ctx context.Context) (Write, error) {
+	token, err := newToken()
+	if err != nil {
+		return Write{}, err
+	}
+	w := Write{key: "once:" + token, token: token, once: true}
+	err = s.repo.Update(ctx, w.key, func(Row, bool) Change {
+		return Change{Row: &Row{Token: token, Open: true, OpenedAt: s.now()}}
+	})
+	return w, err
+}
+
+// End completes a write. digest fingerprints the rows written, or is nil when
+// the write failed part-way or its content is unknown.
+//
+// It bumps unless the write is proven to have left content as it was: a restamp
+// that nothing interleaved with, or a run whose digest equals the stored one
+// with no other run of the key open at any point during it.
+func (s *Service) End(ctx context.Context, w Write, digest []byte) error {
+	if w.Superseded {
+		return nil
+	}
+	err := s.repo.Update(ctx, w.key, func(row Row, found bool) Change {
+		switch {
+		case w.once:
+			return Change{Delete: found, Bump: true}
+		case !found:
+			return Change{Bump: true}
+		case w.Restamp:
+			if !row.Open && bytes.Equal(row.Digest, w.digest) {
+				return Change{}
+			}
+			// Another run began after the restamp was claimed. The restamped rows
+			// may have overwritten some of its rows, so neither digest describes
+			// what ClickHouse holds.
+			row.Digest, row.Overlapped = nil, row.Open
+			return Change{Row: &row, Bump: true}
+		case row.Token != w.token:
+			row.Digest, row.Overlapped = nil, true
+			return Change{Row: &row, Bump: true}
+		}
+		clean := !row.Overlapped && digest != nil
+		unchanged := clean && row.Digest != nil && bytes.Equal(row.Digest, digest)
+		row.Open, row.Overlapped, row.Digest = false, false, nil
+		if clean {
+			row.Digest = digest
+		}
+		return Change{Row: &row, Bump: !unchanged}
+	})
+	if err != nil {
+		return fmt.Errorf("End: %w", err)
+	}
+	return nil
+}
+
+// EndDestructive completes a BeginOnce write that deleted rows. Deleted rows
+// may belong to any key, so every stored digest is forgotten: the owner's next
+// run re-creates them and must bump.
+func (s *Service) EndDestructive(ctx context.Context, w Write) error {
+	err := s.repo.Update(ctx, w.key, func(_ Row, found bool) Change {
+		return Change{Delete: found, InvalidateAll: true, Bump: true}
+	})
+	if err != nil {
+		return fmt.Errorf("EndDestructive: %w", err)
+	}
+	return nil
+}
+
+// Hold records a delete whose completion the caller cannot observe (an
+// asynchronous ClickHouse mutation). The intent is left open on purpose: the
+// worker keeps loading until it is reaped after abandonedAfter, and the reap
+// forgets every digest again.
+func (s *Service) Hold(ctx context.Context) error {
+	w, err := s.open(ctx)
+	if err == nil {
+		err = s.repo.Update(ctx, w.key, func(row Row, _ bool) Change {
+			return Change{Row: &row, InvalidateAll: true, Bump: true}
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("Hold: %w", err)
+	}
+	return nil
+}
+
+func newToken() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("token: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
+}

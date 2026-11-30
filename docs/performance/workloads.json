@@ -4109,6 +4109,10 @@
         "module:internal/app/graphstore/snapshot.go",
         "module:internal/app/graphstore/sync_phases.go",
         "module:internal/app/graphstore/traversal_liveness.go",
+        "module:internal/app/loadset/domain.go",
+        "module:internal/app/loadset/loadsettest/repo.go",
+        "module:internal/app/loadset/repo.go",
+        "module:internal/app/loadset/service.go",
         "module:internal/jobs/ladybug_rebuild.go"
       ],
       "next_action": "Native build and score-refresh component costs are recorded in native-risk-loading.md; measure current-source SQL plus concurrent ingestion/readers, freshness and recovery on the declared profiles and native architectures before full-profile acceptance."
@@ -5861,6 +5865,7 @@
         "module:internal/db/sqlcgen/github_repo_derivations.sql.go",
         "module:internal/db/sqlcgen/kev.sql.go",
         "module:internal/db/sqlcgen/llm_usage.sql.go",
+        "module:internal/db/sqlcgen/load_set.sql.go",
         "module:internal/db/sqlcgen/memory.sql.go",
         "module:internal/db/sqlcgen/models.go",
         "module:internal/db/sqlcgen/osv_malfeed_watermark.sql.go",
@@ -5904,6 +5909,7 @@
         "migration:migrations/postgres/00012_enrichment_pending.sql",
         "migration:migrations/postgres/00013_github_repo_derivations.sql",
         "migration:migrations/postgres/00014_declared_row_repository_scope.sql",
+        "migration:migrations/postgres/00015_load_set_marker.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

@@ -229,34 +229,37 @@ func envelopeVerifyDenseNative(t *testing.T, ctx context.Context, graph *graphst
 		if wave == 4 {
 			want--
 		}
-		seen := make([]bool, n)
+		next := first
 		count, cursor := 0, ""
 		for {
 			// RunCypher clamps its row budget to 2,000 even if a caller asks for
-			// more. Page below that cap and retain exact per-scope membership.
-			const pageRows = 1000
+			// more. Request one full page per scan and check the final count.
+			const pageRows = 2000
 			query := fmt.Sprintf("MATCH (a:%s) WHERE a.id STARTS WITH '%s' AND a.id > '%s' RETURN a.id AS id,%s AS score ORDER BY a.id LIMIT %d", label, prefix, cursor, scoreExpr, pageRows)
 			result, err := graph.RunCypher(ctx, query, pageRows, pageRows)
 			require.NoError(t, err)
 			for _, row := range result.Rows {
-				id, ok := row["id"].(string)
-				require.True(t, ok)
-				require.Greater(t, id, cursor, "native keyset must advance")
-				scope, i, err := envelopeIdentity(id)
-				require.NoError(t, err)
-				require.Equal(t, c, scope)
-				require.GreaterOrEqual(t, i, first)
-				require.Less(t, i, n)
-				require.Equal(t, envelopeDenseResource(c, i, scopes[c]), id, "native IDs must be canonical")
-				require.False(t, seen[i], id)
-				seen[i] = true
-				count++
-				if wave == 4 {
-					require.NotEqual(t, 1, i)
+				// The fixture IDs are zero-padded, so their exact canonical
+				// sequence is also the query's lexical order. Comparing every
+				// row to its expected ID catches omissions, extras and repeats.
+				if wave == 4 && next == 1 {
+					next++
+				}
+				if next >= n {
+					t.Fatalf("scope %d: unexpected extra native row %v", c, row)
+				}
+				id := envelopeDenseResource(c, next, scopes[c])
+				if row["id"] != id {
+					t.Fatalf("scope %d: expected native ID %q, got %v", c, id, row["id"])
 				}
 				if label != "Repo" {
-					require.EqualValues(t, plan.risk(c, i, wave), row["score"], id)
+					wantScore := int32(plan.risk(c, next, wave))
+					if row["score"] != wantScore {
+						t.Fatalf("%s: expected score %d, got %v (%T)", id, wantScore, row["score"], row["score"])
+					}
 				}
+				count++
+				next++
 				cursor = id
 			}
 			if len(result.Rows) < pageRows {

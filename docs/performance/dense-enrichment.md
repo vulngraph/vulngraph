@@ -306,3 +306,21 @@ nor the four earlier phases accepts deletion, reappearance or the absent final
 drain. The [failed lifecycle record](results/dense-lifecycle-v9-2026-11-30.json)
 retains checks, reader tails, costs and raw evidence hashes. The later materialized
 ranked-query candidate must establish its own integrated outcome.
+
+### Checking the highest stored scores against current findings
+
+For an unfiltered positive-score page, the reader takes up to 128 stored
+score/ID pairs after the cursor, ordered by score and ID. It reads the latest
+scores and resolution states for those IDs. Every unseen current pair ranks
+at or below the cutoff because the current pair itself exists in storage.
+A page is usable only if enough distinct open findings still match their
+sampled scores. A short page or conflicting scores at the latest timestamp
+uses the ordinary full query. A cleared historical high score cannot win.
+
+On a retained 20M-finding fixture, the median actual List call across the
+first two pages went from 1.087 s to 0.084 s, including hydration. In separate
+120-second fresh-process reappearance bursts, List p95 went from 2.75 s to
+0.38 s. Both bursts met the ten-second HTTP deadline. The control started
+171 syncs and the candidate 120, so this comparison does not establish a
+change in whole-pipeline throughput. The [result record](results/findings-raw-prefix-2026-11-30.json)
+includes the competing reads, counts, memory, query CPU, and scope.

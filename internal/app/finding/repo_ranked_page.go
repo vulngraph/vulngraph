@@ -9,19 +9,28 @@ import (
 
 const rankedPageCandidates = 128
 
-// Ranking enrichment first avoids joining the full finding corpus for a small
-// score page. Only positive, latest scores qualify; absent/cleared enrichment
-// belongs to the zero-score tail, which the ordinary List query still handles.
-// Repeated candidate reads share a storage snapshot within this statement.
-const rankedPageKeys = `WITH ranked AS MATERIALIZED (
- SELECT id,argMax(score,enriched_at) AS rank_score FROM finding_enrichment
- GROUP BY id HAVING rank_score>0 %s ORDER BY rank_score DESC,id DESC LIMIT ?
+// Every current positive score is also a stored (score,id) pair. The highest
+// raw pairs therefore bound every unseen current pair. A prefix is exact
+// when enough distinct open IDs still have their sampled score. Old versions,
+// duplicates and orphans can exhaust the sample, in which case List falls
+// back. Conflicting scores at the latest timestamp are left to the ordinary
+// reader so selection does not introduce a new tie-breaking policy.
+const rankedPageKeys = `WITH raw_prefix AS MATERIALIZED (
+ SELECT id,score FROM finding_enrichment WHERE score>0 %s
+ ORDER BY score DESC,id DESC LIMIT ?
+), latest_scores AS MATERIALIZED (
+ SELECT id,argMax(score,(enriched_at,score)) AS rank_score,
+ argMax(score,(enriched_at,-toInt16(score))) AS low_score FROM finding_enrichment
+ WHERE id IN (SELECT id FROM raw_prefix) GROUP BY id
+), open_findings AS (
+ SELECT id,argMax(resolved_at,synced_at) AS latest_resolved FROM findings
+ WHERE id IN (SELECT id FROM raw_prefix) GROUP BY id
+ HAVING latest_resolved<toDateTime('2000-01-01 00:00:00')
 )
-SELECT r.id FROM ranked r INNER JOIN (
- SELECT id,argMax(resolved_at,synced_at) AS latest_resolved
- FROM findings WHERE id IN (SELECT id FROM ranked)
- GROUP BY id HAVING latest_resolved<toDateTime('2000-01-01 00:00:00')
-) f ON r.id=f.id ORDER BY r.rank_score DESC,r.id DESC LIMIT ?`
+SELECT s.id FROM latest_scores s INNER JOIN open_findings f ON s.id=f.id
+WHERE (SELECT countIf(rank_score!=low_score) FROM latest_scores)=0
+ AND (s.id,s.rank_score) IN (SELECT id,score FROM raw_prefix)
+ORDER BY s.rank_score DESC,s.id DESC LIMIT ?`
 
 // rankedListKeys proves a full positive-score prefix or declines the shortcut.
 // Removing orphan/resolved candidates cannot displace a valid candidate with a
@@ -41,7 +50,7 @@ func (r *CHRepo) rankedListKeys(ctx context.Context, f Filter) ([]string, bool, 
 		if c.score == 0 {
 			return nil, false, nil
 		}
-		cursor = "AND (rank_score,id)<(?,?)"
+		cursor = "AND (score,id)<(?,?)"
 		args = append(args, c.score, c.id)
 	}
 	args = append(args, rankedPageCandidates, f.Limit)

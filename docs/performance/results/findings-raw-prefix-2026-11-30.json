@@ -1,0 +1,155 @@
+{
+  "scope": "One retained deletion-v4 ClickHouse clone; no ingestion in this component. Go reader included hydration. Three paired repeats on each of two pages, one control-first concurrent List/Summary/Signals pair, four threads and 2 GiB query limit.",
+  "passed": true,
+  "variants": {
+    "control": {
+      "two_page_reads": 6,
+      "median_list_seconds": 1.087061534,
+      "query_CPU_virtual_seconds_sum": 14.300044,
+      "max_query_memory_bytes": 48535746,
+      "concurrent_seconds": {
+        "list": 1.429323624,
+        "summary": 1.711214842,
+        "signals": 19.723189606
+      }
+    },
+    "candidate": {
+      "two_page_reads": 6,
+      "median_list_seconds": 0.0838212985,
+      "query_CPU_virtual_seconds_sum": 1.727124,
+      "max_query_memory_bytes": 5479574,
+      "concurrent_seconds": {
+        "list": 0.110426807,
+        "summary": 1.711549427,
+        "signals": 18.505753587
+      }
+    }
+  },
+  "raw_sha256": {
+    "two-pages/samples.json": "ba330c9268cf211b90691242383333079c48ccca42fd6f20bba6f0196afe85ac",
+    "concurrent/samples.json": "e597b48bd99f7b8c1cd24b267b849e62aea4a802e117c939edcaf357468317d1",
+    "lifecycle/run.log": "28071a91b828876609052c0483ffa0194bb5421077a4cb50ac7f966689ba895d",
+    "readonly/run.log": "7c64b45662129f89bc40eb5fcd5d5ab9f9a70763eca457749f1d2d4ec4683188",
+    "query-costs.jsonl": "6c9dd74dd10a07fd269fbb09da6e976d5de1c8efaf2496df29cb3f60ed4c4071",
+    "completion.json": "8fdb096fa3cc1f8ccae5160fc200a03b951faf8d1c33cfc9a236682b5b60371d"
+  },
+  "finite_prefix_check": {
+    "cases": 73728,
+    "accepted": 9208,
+    "fallback": 64520,
+    "scope": "finite mathematical model; the real ClickHouse reader has separate lifecycle and differential tests"
+  },
+  "reappearance_bursts": {
+    "control": {
+      "completed_read_window": true,
+      "controller_errors": [],
+      "reads": {
+        "graph": {
+          "calls": 120,
+          "errors": 0,
+          "p50_seconds": 0.001286466,
+          "p95_seconds": 0.00396144,
+          "max_seconds": 0.031382098
+        },
+        "/api/assets?limit=25": {
+          "calls": 120,
+          "errors": 0,
+          "p50_seconds": 0.2015396415,
+          "p95_seconds": 0.406295024,
+          "max_seconds": 0.63984017
+        },
+        "/api/findings/summary": {
+          "calls": 52,
+          "errors": 0,
+          "p50_seconds": 2.304917363,
+          "p95_seconds": 2.722387918,
+          "max_seconds": 2.908388498
+        },
+        "/api/findings?limit=25": {
+          "calls": 62,
+          "errors": 0,
+          "p50_seconds": 1.7929506585000001,
+          "p95_seconds": 2.748969698,
+          "max_seconds": 2.975221802
+        }
+      },
+      "work_started_before_cleanup": {
+        "graph": 1,
+        "sync": 171,
+        "collect": 171,
+        "retained_result": 171,
+        "correlation_partial": 5
+      },
+      "sql_terminals": {
+        "QueryFinish": 13347
+      },
+      "sql_exceptions": [],
+      "worker_oom": false,
+      "hashes": {
+        "completion.json": "bfdf174c3c632f3ecac35c537937fe93fa84e7bccd70228da3ebde2dccf2069f",
+        "envelope.json": "739742a2f0aba5930410b3eb8f974fbd03532ee8fa50aa94b9cf57bd07447049",
+        "contract.json": "e352e9435a0fa282ec131b86abcd829dcd7da491f39c081a3f951fc342d40b56",
+        "worker-timeline.jsonl": "4f6933f7c80b1baae4bd744161355846936b0e4fb4f3d3caee2bbded30b88c8a",
+        "application-query-costs.jsonl": "1a3b48b5c874385efa0877213748f30b1439a5bfae5e74b256f155760d6e8696",
+        "diagnostic-cleanup.json": "15c40382adcfff301efd545d31945e8276896b542d1329e4fb852bc5fb65f3b4",
+        "all-job-timings.csv": "40cf037b0d1a688caab98c21b97fa7cb7d4a9a41d87b77da23f5d115a0e9a466"
+      }
+    },
+    "candidate": {
+      "completed_read_window": true,
+      "controller_errors": [],
+      "reads": {
+        "graph": {
+          "calls": 120,
+          "errors": 0,
+          "p50_seconds": 0.0011873405,
+          "p95_seconds": 0.012992873,
+          "max_seconds": 0.067250924
+        },
+        "/api/findings?limit=25": {
+          "calls": 120,
+          "errors": 0,
+          "p50_seconds": 0.13383313600000002,
+          "p95_seconds": 0.378660597,
+          "max_seconds": 0.720033791
+        },
+        "/api/assets?limit=25": {
+          "calls": 120,
+          "errors": 0,
+          "p50_seconds": 0.196199008,
+          "p95_seconds": 0.386307312,
+          "max_seconds": 0.979191384
+        },
+        "/api/findings/summary": {
+          "calls": 59,
+          "errors": 0,
+          "p50_seconds": 2.016027758,
+          "p95_seconds": 2.462346782,
+          "max_seconds": 2.490844836
+        }
+      },
+      "work_started_before_cleanup": {
+        "graph": 1,
+        "sync": 120,
+        "collect": 120,
+        "retained_result": 120,
+        "correlation_partial": 6
+      },
+      "sql_terminals": {
+        "QueryFinish": 12783
+      },
+      "sql_exceptions": [],
+      "worker_oom": false,
+      "hashes": {
+        "completion.json": "2d63ed27d3ad8b2837dbd77572c19f41beb1693982088307e09d0fbffb2303d8",
+        "envelope.json": "bf0ea85de2c067966d4d0741b38f47cb535e52c4e7a5b0f8b1e79a5bde57d23d",
+        "contract.json": "eaf2e7cafcbd63308eb241a645e372ed88d75777277bc9d4299e2282a162e6f3",
+        "worker-timeline.jsonl": "c2bd209a897471828c61a25981dba1bec13fa0d9e6760aa2d01b0a301081167c",
+        "application-query-costs.jsonl": "577d33e0f088b6426c4a14731553f0d474cd7fdf101bbbd6e0146d0def6a501f",
+        "diagnostic-cleanup.json": "78ff063881e1916877903f40919a8f20bc29f62318bccf1e2178405bab8bca22",
+        "all-job-timings.csv": "a8b9ced47a33db6a71129fe74718362af09f87120f67f799924bf499f91ccb2d"
+      }
+    }
+  },
+  "burst_scope": "One 120-second window per variant on separate copies of the same stopped estate, original 10s HTTP deadline. Fresh processes, control first, real concurrent ingestion. Both passed. Different admitted sync counts and subsequent backlog; no whole-cycle or timeout-causality claim."
+}

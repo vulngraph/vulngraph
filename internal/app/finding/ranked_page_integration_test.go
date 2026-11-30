@@ -118,6 +118,16 @@ func TestRankedPageLatestPrefixAndFallback(t *testing.T) {
 	require.NoError(t, r.Upsert(ctx, extra))
 	require.NoError(t, r.UpsertEnrichment(ctx, extraScores))
 	assertPage(Filter{SortByScore: true, Limit: 2, Cursor: EncodeCursor(Finding{ID: "ranked-test-extra-032", Score: 50}, true)}, []string{"extra-031", "extra-030"}, true)
+	// Two different scores at the same latest millisecond make the winner
+	// ambiguous. An older conflict ceases to matter after a newer clear.
+	write("ambiguous", "a", 1, false)
+	enrich("ambiguous", 99, 2)
+	enrich("ambiguous", 1, 2)
+	_, complete, err := r.rankedListKeys(ctx, Filter{SortByScore: true, Limit: 2})
+	require.NoError(t, err)
+	require.False(t, complete)
+	enrich("ambiguous", 0, 3)
+	assertPage(Filter{SortByScore: true, Limit: 2}, []string{"reopen", "tie-z"}, true)
 	// A prefix crowded by non-finding IDs must fall back, not silently return
 	// an empty/short page or discard the valid positive rows beyond the prefix.
 	var orphans []Enrichment

@@ -70,6 +70,7 @@ const (
 type Service struct {
 	repo           Repo
 	deletionProofs DeletionProofs
+	loadSet        LoadSetMarker // nil = load-set writes are not recorded
 }
 
 type DeletionProofs interface {
@@ -95,6 +96,10 @@ func (s *Service) ChangeLog(ctx context.Context, assetID string, limit int) ([]F
 
 // Ingest stores a batch of assets and their edges.
 func (s *Service) Ingest(ctx context.Context, assets []Asset, edges []Edge) error {
+	return s.markedWrite(ctx, assets, edges, nil, func() error { return s.ingest(ctx, assets, edges) })
+}
+
+func (s *Service) ingest(ctx context.Context, assets []Asset, edges []Edge) error {
 	s.pinFirstDiscoveredAt(ctx, assets)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("Ingest: observation interrupted: %w", err)
@@ -110,15 +115,21 @@ func (s *Service) Ingest(ctx context.Context, assets []Asset, edges []Edge) erro
 
 // IngestEdges stores computed edges (correlate output).
 func (s *Service) IngestEdges(ctx context.Context, edges []Edge) error {
-	if err := s.repo.UpsertEdges(ctx, edges); err != nil {
-		return fmt.Errorf("IngestEdges: %w", err)
-	}
-	return nil
+	return s.markedWrite(ctx, nil, edges, nil, func() error {
+		if err := s.repo.UpsertEdges(ctx, edges); err != nil {
+			return fmt.Errorf("IngestEdges: %w", err)
+		}
+		return nil
+	})
 }
 
 // IngestAssets upserts a batch of assets (correlate output, e.g. a rule
 // annotating an existing asset's metadata rather than emitting an edge).
 func (s *Service) IngestAssets(ctx context.Context, assets []Asset) error {
+	return s.markedWrite(ctx, assets, nil, nil, func() error { return s.ingestAssets(ctx, assets) })
+}
+
+func (s *Service) ingestAssets(ctx context.Context, assets []Asset) error {
 	s.pinFirstDiscoveredAt(ctx, assets)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("IngestAssets: observation interrupted: %w", err)
@@ -652,6 +663,9 @@ func farEndpoints(e Edge, frontier []string, dir Direction, seen map[string]bool
 // CHRepo.PurgeAccount for why this exists as a separate, explicit action
 // rather than a staleness sweep, and why it is never called automatically.
 func (s *Service) PurgeAccount(ctx context.Context, provider, accountID string) (int, error) {
+	if err := s.holdLoadSet(ctx); err != nil {
+		return 0, fmt.Errorf("PurgeAccount: %w", err)
+	}
 	n, err := s.repo.PurgeAccount(ctx, provider, accountID)
 	if err != nil {
 		return 0, fmt.Errorf("PurgeAccount: %w", err)
@@ -687,6 +701,9 @@ func (s *Service) AssetMetadata(ctx context.Context, id string) (map[string]stri
 // given asset IDs — see CHRepo.PurgeEdgesForAssets for why PurgeAccount alone
 // leaves a purged account's topology dangling in the graph.
 func (s *Service) PurgeEdgesForAssets(ctx context.Context, ids []string) (int, error) {
+	if err := s.holdLoadSet(ctx); err != nil {
+		return 0, fmt.Errorf("PurgeEdgesForAssets: %w", err)
+	}
 	n, err := s.repo.PurgeEdgesForAssets(ctx, ids)
 	if err != nil {
 		return 0, fmt.Errorf("PurgeEdgesForAssets: %w", err)

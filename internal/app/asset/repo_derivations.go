@@ -23,6 +23,7 @@ const pinFindingRisk = `INSERT INTO asset_finding_risk (generation,digest,id,ris
 const pinnedFindingRiskCount = `SELECT count() FROM (
  SELECT id FROM asset_finding_risk WHERE generation=parseDateTime64BestEffort(?,9) AND digest=? AND id!='' GROUP BY id HAVING max(pinned)=1)`
 const retainedRiskGenerations = `SELECT DISTINCT generation,digest FROM asset_finding_risk WHERE id='' AND pinned=1 ORDER BY generation DESC,digest DESC LIMIT 2`
+const activeFindingRisk = `SELECT generation,digest FROM asset_finding_risk WHERE id='' AND pinned=1 ORDER BY generation DESC,digest DESC LIMIT 1`
 const retireRiskPublications = `INSERT INTO asset_risk_publications (generation,digest,updated_at,retired,retired_at)
  SELECT generation,digest,now64(9),toUInt8(1),now64(9) FROM asset_finding_risk
  WHERE id='' AND pinned=1 AND (generation,digest)<(parseDateTime64BestEffort(?,9),?)
@@ -77,24 +78,9 @@ func (r *CHRepo) PublishFindingRisk(ctx context.Context, version time.Time, scor
 	if err := r.pruneFindingRisk(ctx); err != nil {
 		return err
 	}
-	type scoreRow struct {
-		ID    string
-		Score uint8
-	}
-	rows := make([]scoreRow, 0, len(scores))
-	for id, score := range scores {
-		rows = append(rows, scoreRow{id, score})
-	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
-	hash := sha256.New()
-	for _, row := range rows {
-		if _, err := fmt.Fprintf(hash, "%d:%s:%d\n", len(row.ID), row.ID, row.Score); err != nil {
-			return fmt.Errorf("PublishFindingRisk: digest: %w", err)
-		}
-	}
-	digest := fmt.Sprintf("%x", hash.Sum(nil))
+	rows, digest := findingRiskRows(scores)
 	for start := 0; start < len(rows); {
-		end := dbutil.CHWriteBatchEnd(rows, start, func(row scoreRow) int { return len(row.ID) + 96 })
+		end := dbutil.CHWriteBatchEnd(rows, start, func(row riskScoreRow) int { return len(row.ID) + 96 })
 		if err := r.ch.Batch(ctx, insertFindingRisk, func(b driver.Batch) error {
 			for _, row := range rows[start:end] {
 				if err := b.Append(version, digest, row.ID, row.Score); err != nil {
@@ -137,6 +123,48 @@ func (r *CHRepo) PublishFindingRisk(ctx context.Context, version time.Time, scor
 		return fmt.Errorf("PublishFindingRisk: cleanup ledger: %w", err)
 	}
 	return r.pruneFindingRisk(ctx)
+}
+
+// ActiveFindingRiskDigest returns the digest of the generation readers resolve
+// to, or "" when none was ever published.
+func (r *CHRepo) ActiveFindingRiskDigest(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var digest string
+	if err := r.ch.Select(ctx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var generation time.Time
+			if err := rows.Scan(&generation, &digest); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	}, activeFindingRisk); err != nil {
+		return "", fmt.Errorf("ActiveFindingRiskDigest: %w", err)
+	}
+	return digest, nil
+}
+
+// riskScoreRow is one resource's published base risk.
+type riskScoreRow struct {
+	ID    string
+	Score uint8
+}
+
+// findingRiskRows returns the generation's rows in id order and the digest
+// that names their content: equal digests mean equal generations.
+func findingRiskRows(scores map[string]uint8) ([]riskScoreRow, string) {
+	rows := make([]riskScoreRow, 0, len(scores))
+	for id, score := range scores {
+		rows = append(rows, riskScoreRow{id, score})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	hash := sha256.New()
+	for _, row := range rows {
+		// hash.Hash.Write never returns an error.
+		_, _ = fmt.Fprintf(hash, "%d:%s:%d\n", len(row.ID), row.ID, row.Score)
+	}
+	return rows, fmt.Sprintf("%x", hash.Sum(nil))
 }
 
 func (r *CHRepo) WriteAnnotations(ctx context.Context, version time.Time, annotations []Annotation) error {

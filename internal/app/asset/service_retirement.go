@@ -70,7 +70,12 @@ func observedBeforeDeletion(observed, cutoff time.Time) bool {
 }
 
 func (s *Service) RetireAssets(ctx context.Context, deletions map[string]time.Time) ([]string, error) {
-	ids, err := s.repo.RetireAssets(ctx, deletions)
+	var ids []string
+	err := s.markedDelete(ctx, func() error {
+		var err error
+		ids, err = s.repo.RetireAssets(ctx, deletions)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("RetireAssets: %w", err)
 	}

@@ -54,13 +54,19 @@ func ContentHash(a Asset) string {
 	return hex.EncodeToString(sum[:8]) // 64-bit — collision probability negligible at ~100k-asset scale
 }
 
+// ObservationStampedMetadataKeys are the metadata keys whose embedded
+// observed_at ContentHash ignores. The load-set digest inherits that, so none
+// of them may be a key the graph loads: a change confined to the timestamp
+// would then be called a restamp.
+var ObservationStampedMetadataKeys = []string{"organization_policies", "organization_membership"}
+
 // Organization observations are refreshed even on unchanged sweeps. Their
 // collection time controls evidence freshness, not semantic change detection.
 // CIEM evaluates freshness before the sync fingerprint; its resulting tier and
 // coverage remain hashed. Keep the original timestamp in the stored metadata.
 func hashMetadata(metadata map[string]string) map[string]string {
 	var normalized map[string]string
-	for _, key := range []string{"organization_policies", "organization_membership"} {
+	for _, key := range ObservationStampedMetadataKeys {
 		raw := metadata[key]
 		if raw == "" {
 			continue

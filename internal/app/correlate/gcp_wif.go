@@ -29,6 +29,12 @@ import (
 //
 // The GCP SA must be present in the inventory (collected by the GCP connector)
 // for an edge to be emitted — we never emit edges to dangling IDs.
+//
+// The annotation is a claim: GCP honours it only if the GCP SA's own IAM policy
+// grants roles/iam.workloadIdentityUser to this Kubernetes SA, and the GCP
+// collector does not read per-service-account IAM policies. Both edges
+// therefore carry confidence=medium, basis=annotation_unverified (see
+// ExecutesAs) until that binding is collected.
 type GCPWorkloadIdentity struct{}
 
 func (GCPWorkloadIdentity) Name() string { return "gcp_workload_identity" }
@@ -63,6 +69,8 @@ func (GCPWorkloadIdentity) Edges(g Graph) iter.Seq[asset.Edge] {
 						"rule":       "gcp_workload_identity",
 						"trust_type": "gke_wif",
 						"annotation": gcpSAEmail,
+						"confidence": confidenceMedium,
+						"basis":      basisAnnotationUnverified,
 					},
 				}) {
 					return

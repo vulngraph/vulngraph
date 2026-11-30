@@ -102,7 +102,7 @@ func (IRSATrust) Edges(g Graph) iter.Seq[asset.Edge] {
 						}
 					}
 					for _, sa := range matched {
-						if linked[sa.ID] || grant.excludes(sa) {
+						if linked[sa.ID] || grant.excludesSA(sa) {
 							continue
 						}
 						linked[sa.ID] = true
@@ -230,14 +230,30 @@ type irsaExclusion struct {
 	like    bool
 }
 
-// excludes reports whether a negated sub condition of the grant keeps sa out.
-func (g irsaGrant) excludes(sa asset.Asset) bool {
+// excludesSA reports whether a negated sub condition of the grant keeps sa out.
+func (g irsaGrant) excludesSA(sa asset.Asset) bool {
 	subject, ok := serviceAccountSubject(sa)
-	if !ok {
-		return false
-	}
+	return ok && g.excludes(subject)
+}
+
+// excludes reports whether a negated sub condition of the grant keeps the
+// "<namespace>:<name>" subject out.
+func (g irsaGrant) excludes(subject string) bool {
 	for _, x := range g.excluded {
 		if x.pattern == subject || (x.like && ciem.WildcardMatch(x.pattern, subject)) {
+			return true
+		}
+	}
+	return false
+}
+
+// admits reports whether the grant lets the "<namespace>:<name>" subject in.
+func (g irsaGrant) admits(subject string) bool {
+	if g.excludes(subject) {
+		return false
+	}
+	for _, sub := range g.subjects {
+		if ciem.WildcardMatch(sub, subject) {
 			return true
 		}
 	}
@@ -316,6 +332,77 @@ func serviceAccountSubject(sa asset.Asset) (string, bool) {
 func grantsProvider(stmt trustStatement, provider string) bool {
 	for _, f := range federatedPrincipals(stmt.Principal) {
 		if f == provider {
+			return true
+		}
+	}
+	return false
+}
+
+// irsaVerdict is what a role's trust policy says about one ServiceAccount
+// that claims the role by annotation.
+type irsaVerdict int
+
+const (
+	// irsaUnverified: the claim could not be checked. The role's trust document
+	// was not read, or it names the ServiceAccount but the issuing cluster could
+	// not be tied to the one the ServiceAccount was collected from.
+	irsaUnverified irsaVerdict = iota
+	// irsaTrusted: IRSATrust links this ServiceAccount to the role.
+	irsaTrusted
+	// irsaNotTrusted: the trust document was read and no web-identity statement
+	// admits the ServiceAccount's subject — AWS would refuse the assumption.
+	irsaNotTrusted
+)
+
+// irsaVerifier answers, for an annotation claiming "this ServiceAccount runs as
+// that role", whether the role's trust policy agrees. It holds the links
+// IRSATrust derives so the verdict and the federated_access edge cannot
+// disagree.
+type irsaVerifier struct {
+	linked map[string]bool // "<service account id>|<role id>"
+}
+
+func newIRSAVerifier(g Graph) irsaVerifier {
+	v := irsaVerifier{linked: map[string]bool{}}
+	for e := range (IRSATrust{}).Edges(g) {
+		v.linked[e.SrcID+"|"+e.DstID] = true
+	}
+	return v
+}
+
+func (v irsaVerifier) verdict(saID string, role asset.Asset) irsaVerdict {
+	if v.linked[saID+"|"+role.ID] {
+		return irsaTrusted
+	}
+	subject, ok := serviceAccountSubject(asset.Asset{ID: saID})
+	if !ok {
+		return irsaUnverified
+	}
+	read := false
+	for _, pol := range trustPolicies(role) {
+		if pol.Type != "trust" && pol.Type != "" {
+			continue
+		}
+		for _, stmt := range trustStatements(pol.Document) {
+			read = true
+			if strings.EqualFold(stmt.Effect, "Allow") && federatesKubernetes(stmt) && statementIRSAGrant(stmt).admits(subject) {
+				return irsaUnverified
+			}
+		}
+	}
+	if !read {
+		return irsaUnverified
+	}
+	return irsaNotTrusted
+}
+
+// federatesKubernetes reports whether a trust statement federates an OIDC
+// provider that could be a cluster's ServiceAccount issuer: any OIDC provider
+// other than GitHub Actions, since a self-managed cluster's issuer has no
+// recognisable shape.
+func federatesKubernetes(stmt trustStatement) bool {
+	for _, f := range federatedPrincipals(stmt.Principal) {
+		if ciem.FederationKind(f) == "oidc" && !strings.Contains(strings.ToLower(f), "actions.githubusercontent.com") {
 			return true
 		}
 	}

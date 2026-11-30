@@ -42,3 +42,87 @@ func TestExecutesAs_NoEdgeWhenTargetMissing(t *testing.T) {
 	})
 	require.Empty(t, ExecutesAs{}.Correlate(g))
 }
+
+// An annotation naming a role is a claim anyone who can edit the object can
+// make. The edge is kept, and says whether the role's trust policy backs it.
+func TestExecutesAs_AnnotationIsCheckedAgainstTheTrustPolicy(t *testing.T) {
+	const role = "arn:aws:iam::111122223333:role/prod-admin"
+	annotatedSA := func(cluster, ns, name string) asset.Asset {
+		sa := k8sSA(cluster, ns, name)
+		sa.Metadata = map[string]string{"namespace": ns, "exec_role": role}
+		return sa
+	}
+	pod := func(cluster, ns, sa string) asset.Asset {
+		return asset.Asset{ID: cluster + "/pod/" + ns + "/p", Type: "k8s_pod",
+			Metadata: map[string]string{"namespace": ns, "service_account": sa, "exec_role": role}}
+	}
+	trusted := irsaRole(role, testOIDCProvider, "system:serviceaccount:prod:admin")
+
+	tests := []struct {
+		name       string
+		assets     []asset.Asset
+		src        string
+		confidence string
+		basis      string
+	}{
+		{"the trust policy admits the ServiceAccount",
+			[]asset.Asset{eksCluster("prod"), trusted, annotatedSA("prod", "prod", "admin")},
+			"prod/namespace/prod/serviceaccount/admin", confidenceHigh, basisTrustPolicy},
+		{"a pod under the admitted ServiceAccount",
+			[]asset.Asset{eksCluster("prod"), trusted, annotatedSA("prod", "prod", "admin"), pod("prod", "prod", "admin")},
+			"prod/pod/prod/p", confidenceHigh, basisTrustPolicy},
+		{"the trust policy admits a different ServiceAccount",
+			[]asset.Asset{eksCluster("prod"), trusted, annotatedSA("prod", "dev", "x")},
+			"prod/namespace/dev/serviceaccount/x", confidenceLow, basisAnnotationNotTrusted},
+		{"a pod under a ServiceAccount the trust policy does not admit",
+			[]asset.Asset{eksCluster("prod"), trusted, annotatedSA("prod", "dev", "x"), pod("prod", "dev", "x")},
+			"prod/pod/dev/p", confidenceLow, basisAnnotationNotTrusted},
+		{"the role's trust document was not read",
+			[]asset.Asset{eksCluster("prod"), {ID: role, Type: "iam_role"}, annotatedSA("prod", "prod", "admin")},
+			"prod/namespace/prod/serviceaccount/admin", confidenceMedium, basisAnnotationUnverified},
+		{"the trust names the ServiceAccount but the issuing cluster is ambiguous",
+			[]asset.Asset{trusted, annotatedSA("blue", "prod", "admin"), annotatedSA("green", "prod", "admin")},
+			"blue/namespace/prod/serviceaccount/admin", confidenceMedium, basisAnnotationUnverified},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got *asset.Edge
+			for _, e := range (ExecutesAs{}).Correlate(NewGraph(tt.assets)) {
+				if e.SrcID == tt.src {
+					got = &e
+				}
+			}
+			require.NotNil(t, got, "the edge is kept whatever the verdict")
+			require.Equal(t, role, got.DstID)
+			require.Equal(t, tt.confidence, got.Properties["confidence"])
+			require.Equal(t, tt.basis, got.Properties["basis"])
+		})
+	}
+}
+
+// A cloud-configured execution role is not an annotation claim.
+func TestExecutesAs_CloudConfiguredRoleCarriesNoConfidence(t *testing.T) {
+	g := NewGraph([]asset.Asset{
+		{ID: "fn", Type: "lambda_function", Metadata: map[string]string{"exec_role": "arn:aws:iam::1:role/fn"}},
+		{ID: "arn:aws:iam::1:role/fn", Type: "iam_role"},
+	})
+	edges := ExecutesAs{}.Correlate(g)
+	require.Len(t, edges, 1)
+	require.NotContains(t, edges[0].Properties, "confidence")
+	require.NotContains(t, edges[0].Properties, "basis")
+}
+
+// A pod's GKE Workload Identity exec_role is the same unverified claim
+// GCPWorkloadIdentity stamps on the ServiceAccount's edge.
+func TestExecutesAs_GKEAnnotationIsUnverified(t *testing.T) {
+	const gcpSA = "serviceAccount:api@proj.iam.gserviceaccount.com"
+	g := NewGraph([]asset.Asset{
+		{ID: "gke/pod/prod/api-1", Type: "k8s_pod",
+			Metadata: map[string]string{"namespace": "prod", "service_account": "api", "exec_role": gcpSA}},
+		{ID: gcpSA, Type: "gcp_service_account"},
+	})
+	edges := ExecutesAs{}.Correlate(g)
+	require.Len(t, edges, 1)
+	require.Equal(t, confidenceMedium, edges[0].Properties["confidence"])
+	require.Equal(t, basisAnnotationUnverified, edges[0].Properties["basis"])
+}

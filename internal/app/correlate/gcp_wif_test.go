@@ -30,6 +30,9 @@ func TestGCPWorkloadIdentity_EmitsReachEdge(t *testing.T) {
 		require.Equal(t, saID, e.SrcID)
 		require.Equal(t, gcpSA, e.DstID)
 		types[e.EdgeType] = true
+		// The GCP side of the binding is not collected, so the annotation is unverified.
+		require.Equal(t, confidenceMedium, e.Properties["confidence"])
+		require.Equal(t, basisAnnotationUnverified, e.Properties["basis"])
 	}
 	require.Equal(t, map[string]bool{EdgeFederatedAccess: true, EdgeExecutesAs: true}, types)
 

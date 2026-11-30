@@ -1131,6 +1131,13 @@ var mutations = []Mutation{
 		Why:  "a check split (aws-s3-public-bucket into public read/write) would resolve the suppressed finding and open an unsuppressed one, so an accepted exception comes back at full severity",
 	},
 	{
+		Guard: "TestSyncOffersOnlyObservedChangesForEnrichment", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync.go",
+		Old:  "\t\t\tenqueueObservedChanges(ctx, w.findings, changes)\n\t\t}\n\t}\n",
+		New:  "\t\t\tenqueueObservedChanges(ctx, w.findings, changes)\n\t\t\tenqueueEnrichIfCapacity(ctx, res.Findings)\n\t\t}\n\t}\n",
+		Why:  "a no-change sweep that offers every provider finding again fills the bounded pending table with work the change-gate discards, and the findings that did change wait for a key sweep",
+	},
+	{
 		Guard: "TestNoCollectorJudgesNXDOMAIN", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/notoffered.go",
 		Old:  "\t\"errors\"\n\t\"net/http\"\n\n\tawshttp \"github.com/aws/aws-sdk-go-v2/aws/transport/http\"\n)\n",

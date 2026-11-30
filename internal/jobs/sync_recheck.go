@@ -25,7 +25,8 @@ const recheckRecordBatch = 1000
 
 // findingRecorder is the slice of finding.Service the re-check writes through.
 type findingRecorder interface {
-	RecordObserved(ctx context.Context, findings []finding.Finding) error
+	RecordObservedChanges(ctx context.Context, findings []finding.Finding, diff finding.ObservationDiff) (finding.ObservedChanges, error)
+	findingChangeRecorder
 }
 
 // recheckTimeDependent evaluates the time-dependent checks in td over every
@@ -58,12 +59,18 @@ func recheckTimeDependent(ctx context.Context, rec findingRecorder, life finding
 		return 0, nil
 	}
 	found := td.Run(targets, now)
+	// These assets did not change this sweep, so only a finding that is new or
+	// whose own row changed needs enriching.
+	var changes finding.ObservedChanges
 	for start := 0; start < len(found); start += recheckRecordBatch {
-		if err := rec.RecordObserved(ctx, found[start:min(start+recheckRecordBatch, len(found))]); err != nil {
+		page, err := rec.RecordObservedChanges(ctx, found[start:min(start+recheckRecordBatch, len(found))], observationDiff(map[string]bool{}))
+		if err != nil {
 			return 0, fmt.Errorf("recheckTimeDependent: record: %w", err)
 		}
+		changes.New = append(changes.New, page.New...)
+		changes.Changed = append(changes.Changed, page.Changed...)
 	}
-	enqueueEnrichIfCapacity(ctx, found)
+	enqueueObservedChanges(ctx, rec, changes)
 	ids := make(map[string]bool, len(tdChecks))
 	for _, c := range tdChecks {
 		ids[c.ID] = true

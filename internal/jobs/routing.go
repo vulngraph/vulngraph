@@ -32,6 +32,7 @@ func allJobArgs() []river.JobArgs {
 		EnqueueSyncsArgs{},
 		EnrichArgs{},
 		enrichwork.EnrichBatchArgs{},
+		EnrichChangesArgs{},
 		EnrichSweepArgs{},
 		OptimizeAssetsArgs{},
 		ReenrichAllArgs{},

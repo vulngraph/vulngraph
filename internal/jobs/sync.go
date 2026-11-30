@@ -327,13 +327,14 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		}
 		found = append(found, ciemFindings(ciemResult.Findings, ciemTargets, now)...)
 		findingCount = len(found)
-		if runErr = w.findings.RecordObserved(ctx, found); runErr == nil {
-			// Only enqueue enrich if the queue isn't already backed up.
-			// This prevents a sync wave (many connectors × N findings) from
-			// flooding the enrich queue and competing with the sweep backstop.
-			// If the enrich queue is full, the periodic enrich sweep picks these up.
+		var changes finding.ObservedChanges
+		if changes, runErr = w.findings.RecordObservedChanges(ctx, found, observationDiff(changedAssetIDs)); runErr == nil {
+			// Enrich what this sync created or changed, and what sits on a
+			// changed asset. Provider findings re-sent unchanged on unchanged
+			// assets are not offered: they would only crowd the bounded pending
+			// table ahead of the findings that did change.
 			carrySuppressions(ctx, w.suppressions, found)
-			enqueueEnrichIfCapacity(ctx, found)
+			enqueueObservedChanges(ctx, w.findings, changes)
 
 			// Lifecycle reconcile: the checks just ran against
 			// checkTargets — any stored open check finding on those resources
@@ -371,8 +372,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// would stay resolved. Record them on a no-change sweep too.
 	if skipped && runErr == nil && len(res.Findings) > 0 {
 		findingCount += len(res.Findings)
-		if runErr = w.findings.RecordObserved(ctx, res.Findings); runErr == nil {
-			enqueueEnrichIfCapacity(ctx, res.Findings)
+		var changes finding.ObservedChanges
+		if changes, runErr = w.findings.RecordObservedChanges(ctx, res.Findings, observationDiff(map[string]bool{})); runErr == nil {
+			enqueueObservedChanges(ctx, w.findings, changes)
 		}
 	}
 

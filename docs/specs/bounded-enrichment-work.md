@@ -62,6 +62,45 @@ A repeatedly failing finding can still block its bounded page or shard. The
 change preserves retry visibility; it does not introduce poison-row isolation
 or claim that a discarded job is completed work.
 
+## Changes a sync made
+
+A sync writes every finding it observed, changed or not, so that a finding
+which stops being reported can be told from one that still exists. It offers
+for enrichment only what it created or changed. `RecordObservedChanges` compares
+each observed finding with its stored latest version, in the same bounded read
+that pins the first-seen date, using the static enrichment fingerprint as the
+definition of an input. A finding on an asset the sync found changed counts as
+changed even when its own row is identical. A finding re-observed unchanged is
+not offered: its score already reflects those inputs, and inputs outside the
+finding row (graph context, feeds, ownership) remain the drift pass's and the
+freshness backstop's to detect.
+
+The two kinds of offered finding are recovered differently when admission is
+refused, so they are queued differently:
+
+| Finding | Queued as | If pending is full |
+| --- | --- | --- |
+| New (no stored version) | Admitted directly | Left to the never-enriched backfill, which enumerates exactly these |
+| Changed or reopened | One `finding_changes` batch in ClickHouse and one `enrich_changes` job | Stays in the batch; the job waits and continues |
+
+A changed finding still carries its previous score, so no backfill finds it and
+only a drift check would. Its identifier is therefore kept. The batch holds
+identifiers only, keyed by batch then finding ID. The `enrich_changes` job pages
+it 1,024 identifiers at a time into the pending shards and yields after 16
+pages. Its arguments are the batch name and the last admitted identifier: a
+successor is inserted in the transaction that completes the current job, and a
+slice that admitted nothing snoozes with its arguments unchanged. Pending
+capacity therefore limits how much is admitted at once, not how much one sync
+may change, and PostgreSQL holds one job row per batch rather than one row per
+changed finding.
+
+The batch write is ClickHouse and the job insert is PostgreSQL, so a crash can
+lose either. Neither is repaired in place. The drift pass re-finds those
+findings because their stored inputs no longer match their cache entry. Batch
+rows expire after seven days. A replayed slice or a duplicate job admits the
+same identifiers again; the batch worker's change-gate scores each at most once
+per change.
+
 ## Cache completion and publication
 
 Before scoring, the worker conditionally installs an unfinished cache token
@@ -125,7 +164,11 @@ scan-progress tables. Apply it before starting new workers. Existing singleton
 finding jobs remain registered and hand off transactionally to pending work.
 Keep pending rows, checkpoints and error history across deployment and recovery.
 
-An older binary does not recognize the new batch job kind. Do not drop the new
+Migration `00006_finding_changes.sql` (ClickHouse) adds the change-batch table.
+Apply it before starting new workers: a sync that cannot write a batch logs the
+failure and leaves those findings to the drift pass.
+
+An older binary does not recognize the new batch job kinds. Do not drop the new
 tables while compatible work remains. The single-worker Ladybug deployment
 strategy is not proof of arbitrary mixed-version consumer compatibility or a
 zero-downtime upgrade. Follow the normal migration and graceful shutdown process.

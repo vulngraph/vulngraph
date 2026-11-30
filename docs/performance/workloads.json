@@ -4757,6 +4757,7 @@
       "entries": [
         "job:enrich",
         "job:enrich_batch",
+        "job:enrich_changes",
         "job:enrich_sweep",
         "job:reenrich_all",
         "module:internal/app/enrich/agent_guard.go",
@@ -4797,6 +4798,7 @@
         "module:internal/jobs/enrich_alert.go",
         "module:internal/jobs/enrich_backfill.go",
         "module:internal/jobs/enrich_batch.go",
+        "module:internal/jobs/enrich_changes.go",
         "module:internal/jobs/enrich_fetch.go",
         "module:internal/jobs/enrich_fingerprint.go",
         "module:internal/jobs/enrich_registration.go",
@@ -4813,6 +4815,7 @@
         "module:internal/jobs/enrichwork/repo_wakeup.go",
         "module:internal/jobs/enrichwork/worker.go",
         "module:internal/jobs/reenrich.go",
+        "worker:EnrichChangesWorker",
         "worker:enrichwork.NewWorker"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

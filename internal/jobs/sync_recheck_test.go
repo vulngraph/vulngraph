@@ -20,9 +20,13 @@ type fakeRecorder struct {
 	err     error
 }
 
-func (f *fakeRecorder) RecordObserved(_ context.Context, fs []finding.Finding) error {
+func (f *fakeRecorder) RecordObservedChanges(_ context.Context, fs []finding.Finding, _ finding.ObservationDiff) (finding.ObservedChanges, error) {
 	f.batches = append(f.batches, append([]finding.Finding(nil), fs...))
-	return f.err
+	return finding.ObservedChanges{}, f.err
+}
+
+func (f *fakeRecorder) RecordFindingChanges(context.Context, string, []finding.ObservedRef) error {
+	return nil
 }
 
 func (f *fakeRecorder) all() []finding.Finding {

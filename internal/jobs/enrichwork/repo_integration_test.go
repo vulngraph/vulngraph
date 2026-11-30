@@ -475,3 +475,76 @@ func TestRunningWakeupHandsUrgentPriorityToNextSlice(t *testing.T) {
 	}
 	require.ElementsMatch(t, []int{4, 1}, priorities)
 }
+
+type chainArgs struct {
+	Step int `json:"step"`
+}
+
+func (chainArgs) Kind() string { return "pending_test_chain" }
+func (chainArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: "enrich", MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{rivertype.JobStateAvailable, rivertype.JobStateRunning, rivertype.JobStateScheduled, rivertype.JobStateRetryable, rivertype.JobStatePending}}}
+}
+
+type chainWorker struct {
+	river.WorkerDefaults[chainArgs]
+	repo   *Repo
+	steps  chan int
+	failed atomic.Bool
+}
+
+func (w *chainWorker) Work(ctx context.Context, job *river.Job[chainArgs]) error {
+	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	if err != nil {
+		return err
+	}
+	w.steps <- job.Args.Step
+	if job.Args.Step == 1 && w.failed.CompareAndSwap(false, true) {
+		return errors.New("crash before the handoff")
+	}
+	if job.Args.Step == 3 {
+		return nil
+	}
+	return Handoff(ctx, w.repo, client, job, chainArgs{Step: job.Args.Step + 1}, nil)
+}
+
+func (*chainWorker) NextRetry(*river.Job[chainArgs]) time.Time { return time.Now() }
+
+// A paging producer's cursor lives in its successor's arguments. A failed
+// slice retries from the cursor it was given; a completed one cannot be
+// repeated, and a refused completion inserts no successor.
+func TestHandoffCarriesProducerCursorAcrossFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	repo, schema := pendingStore(t)
+	worker := &chainWorker{repo: repo, steps: make(chan int, 16)}
+	workers := river.NewWorkers()
+	river.AddWorker(workers, worker)
+	client, err := river.NewClient(riverpgxv5.New(repo.pool), &river.Config{Schema: schema, Workers: workers, Queues: map[string]river.QueueConfig{"enrich": {MaxWorkers: 2}}, FetchCooldown: time.Millisecond, FetchPollInterval: 10 * time.Millisecond})
+	require.NoError(t, err)
+	_, err = client.Insert(ctx, chainArgs{}, nil)
+	require.NoError(t, err)
+	startPending(t, ctx, client)
+	var steps []int
+	for len(steps) < 5 {
+		select {
+		case step := <-worker.steps:
+			steps = append(steps, step)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	require.Equal(t, []int{0, 1, 1, 2, 3}, steps, "the failed slice repeats from its own cursor, nothing else does")
+	require.Eventually(t, func() bool {
+		var open int
+		e := repo.pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind='pending_test_chain' AND state <> 'completed'").Scan(&open)
+		return e == nil && open == 0
+	}, 5*time.Second, 10*time.Millisecond)
+	var total int
+	require.NoError(t, repo.pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind='pending_test_chain'").Scan(&total))
+	require.Equal(t, 4, total, "one job per cursor")
+
+	err = Handoff(rivertest.WorkContext(ctx, client), repo, client, &river.Job[chainArgs]{JobRow: &rivertype.JobRow{ID: -1, State: rivertype.JobStateRunning}}, chainArgs{Step: 99}, nil)
+	require.Error(t, err)
+	require.NoError(t, repo.pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind='pending_test_chain' AND args->>'step'='99'").Scan(&total))
+	require.Zero(t, total, "a failed completion rolls its successor back")
+}

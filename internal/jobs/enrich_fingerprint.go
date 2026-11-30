@@ -44,6 +44,38 @@ func rootCauseCounts(f finding.Finding) string {
 	return strings.Join(parts, ",")
 }
 
+// observationMetadataKeys are the finding metadata keys any source's static
+// fingerprint reads; a producer loads only these from the stored version.
+func observationMetadataKeys() []string {
+	keys := []string{finding.SecretValidityKey}
+	for _, source := range []string{"base_image", "vm_vuln"} {
+		keys = append(keys, rootCauseMetaKeys[source]...)
+	}
+	return keys
+}
+
+// observationUnchanged reports whether a re-observed finding carries the same
+// producer-written fingerprint inputs as its stored version. It is
+// fingerprintInput on both sides, so a field added there is compared here.
+// KnownExploited is an enrichment output the producer row does not hold, and
+// graph context is not in the row at all: neither can change by re-observation.
+func observationUnchanged(stored, observed finding.Finding) bool {
+	before, after := fingerprintInput(stored), fingerprintInput(observed)
+	before.KnownExploited, after.KnownExploited = false, false
+	return before == after
+}
+
+// observationDiff is how sync asks the finding service which findings to
+// re-enrich. A finding on a changed asset counts as changed even when its own
+// row is identical: the asset's change is what may have moved its exposure. A
+// nil changedAssets means the sync could not tell which assets changed, so
+// every asset is treated as changed.
+func observationDiff(changedAssets map[string]bool) finding.ObservationDiff {
+	return finding.ObservationDiff{MetadataKeys: observationMetadataKeys(), Unchanged: func(stored, observed finding.Finding) bool {
+		return changedAssets != nil && !changedAssets[observed.ResourceID] && observationUnchanged(stored, observed)
+	}}
+}
+
 // fingerprintFor builds the full FingerprintInput for a finding, enriching the
 // static fields with graph context when a GraphContextProvider is wired, and
 // returns the graph context to store beside it.

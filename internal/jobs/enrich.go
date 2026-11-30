@@ -543,13 +543,10 @@ func enqueueEnrichIfCapacity(ctx context.Context, found []finding.Finding) {
 		return
 	}
 	if enrichwork.FromContext(ctx) != nil {
-		client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
-		if err != nil {
-			enqueueDeferredBackfill(ctx)
-			return
-		}
-		if err := insertEnrichBatches(ctx, client, found, river.PriorityDefault); err != nil {
-			enqueueDeferredBackfill(ctx)
+		if queue := changeQueueFromContext(ctx); queue != nil {
+			admitUnenriched(ctx, queue, len(found), func(i int) enrichwork.Input {
+				return enrichwork.Input{ID: found[i].ID, Source: found[i].Source}
+			})
 		}
 		return
 	}

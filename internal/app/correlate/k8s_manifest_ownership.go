@@ -2,7 +2,9 @@ package correlate
 
 import (
 	"iter"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -16,8 +18,13 @@ import (
 // The join is cluster-agnostic: a live asset's ID is <cluster>/<kind>/<ns>/<name>
 // but a manifest never names the cluster, so the match is on the suffix
 // <kind>/<ns>/<name>. One manifest may legitimately deploy to several clusters —
-// every live match gets its own edge, and confidence drops to "medium" when >1
-// cluster matches or when the manifest omitted the namespace (name-key fallback).
+// every live match gets its own edge. Confidence is "high" only for one repo
+// declaring an object that matches in one cluster. It drops to "medium" when >1
+// cluster matches, when the manifest omitted the namespace (name-key fallback),
+// or when several repos declare the same object (competing_repos=<n>), and to
+// "low" when a namespace-less manifest matches in more than one namespace
+// (matched_namespaces=<n>): it then names an object in each, and most of those
+// are somebody else's.
 //
 // This is higher-confidence and file-anchored, complementing (not duplicating)
 // the image/label-heuristic DeploysTo edge (deploys.go): DeploysTo says "CI ships
@@ -39,6 +46,19 @@ func (r K8sManifestOwnership) Correlate(g Graph) []asset.Edge { return slices.Co
 func (K8sManifestOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
 
+		// declarers[object] = the repos declaring it. A manifest is evidence for
+		// its repo only as far as no other repo declares the same object.
+		declarers := map[string]map[string]bool{}
+		for _, d := range g.DeclaredK8sWorkloads() {
+			if repoID := d.Metadata["repo"]; repoID != "" {
+				object := declaredObjectKey(d)
+				if declarers[object] == nil {
+					declarers[object] = map[string]bool{}
+				}
+				declarers[object][repoID] = true
+			}
+		}
+
 		for _, d := range g.DeclaredK8sWorkloads() {
 			repoID := d.Metadata["repo"]
 			if repoID == "" {
@@ -48,19 +68,30 @@ func (K8sManifestOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 			if len(matches) == 0 {
 				continue
 			}
+			props := map[string]string{
+				"origin":     edgeOrigin,
+				"rule":       "k8s_manifest_ownership",
+				"confidence": confidence,
+				"provenance": "iac_manifest",
+				"path":       d.Metadata["path"],
+			}
+			if n := len(declarers[declaredObjectKey(d)]); n > 1 {
+				if confidence == confidenceHigh {
+					props["confidence"] = confidenceMedium
+				}
+				props["competing_repos"] = strconv.Itoa(n)
+			}
+			if n := matchedNamespaces(matches); d.Metadata["namespace"] == "" && n > 1 {
+				props["confidence"] = confidenceLow
+				props["matched_namespaces"] = strconv.Itoa(n)
+			}
 
 			for _, m := range matches {
 				if !yield(asset.Edge{
 					SrcID: m.ID, SrcType: m.Type,
 					DstID: repoID, DstType: "github_repo",
-					EdgeType: EdgeDefinedIn,
-					Properties: map[string]string{
-						"origin":     edgeOrigin,
-						"rule":       "k8s_manifest_ownership",
-						"confidence": confidence,
-						"provenance": "iac_manifest",
-						"path":       d.Metadata["path"],
-					},
+					EdgeType:   EdgeDefinedIn,
+					Properties: maps.Clone(props),
 				}) {
 					return
 				}
@@ -69,11 +100,33 @@ func (K8sManifestOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 	}
 }
 
+// declaredObjectKey identifies the object a manifest declares, so two repos
+// declaring the same one can be told from two repos declaring different ones.
+func declaredObjectKey(d asset.Asset) string {
+	return d.Metadata["live_type"] + "\x00" + d.Metadata["manifest_key"]
+}
+
+// matchedNamespaces counts the distinct namespaces among live matches.
+func matchedNamespaces(matches []asset.Asset) int {
+	namespaces := map[string]bool{}
+	for _, m := range matches {
+		if parts := strings.Split(m.ID, "/"); len(parts) == 4 {
+			namespaces[parts[2]] = true
+		}
+	}
+	return len(namespaces)
+}
+
 // driftDeclaredNotLive is the metadata value CorrelateAssets stamps on a
 // declared_k8s_workload with zero live matches (the drift model: "a
 // signal on the asset, not a hard finding" — an orphaned manifest has no
 // live node to anchor a defined_in edge to, so it can't be surfaced as one).
 const driftDeclaredNotLive = "declared_not_live"
+
+// driftUnknown is stamped when there is no live match and no evidence that a
+// match would have been seen: absence from an inventory that was never read
+// is not drift, and it is not "in sync" either.
+const driftUnknown = "unknown"
 
 // CorrelateAssets records the current drift intent for every declaration.
 // Reaffirming unchanged state prevents an older delayed sweep from replacing a
@@ -84,17 +137,67 @@ func (r K8sManifestOwnership) CorrelateAssets(g Graph) []asset.Annotation {
 
 func (K8sManifestOwnership) Annotations(g Graph) iter.Seq[asset.Annotation] {
 	return func(yield func(asset.Annotation) bool) {
+		inventory := liveManifestInventory(g)
 		for _, d := range g.DeclaredK8sWorkloads() {
 			matches, _ := liveMatchesFor(g, d)
-			value := ""
-			if len(matches) == 0 {
-				value = driftDeclaredNotLive
-			}
-			if !yield(withMetadata(d, "drift", value)) {
+			if !yield(withMetadata(d, "drift", driftVerdict(inventory, d, len(matches)))) {
 				return
 			}
 		}
 	}
+}
+
+// manifestLiveTypes are the live types a manifest can declare. Inventory
+// evidence is limited to them because they are all this rule is given on a
+// staged or partial sweep; counting anything else (pods) would make the
+// verdict depend on which kind of sweep computed it.
+var manifestLiveTypes = map[string]bool{
+	"k8s_deployment": true, "k8s_statefulset": true, "k8s_daemonset": true,
+	"k8s_job": true, "k8s_service": true,
+}
+
+// manifestInventory is what the view shows was actually read from the
+// clusters: the live types present, and the namespaces holding any of them.
+type manifestInventory struct {
+	types      map[string]bool
+	namespaces map[string]bool
+}
+
+func liveManifestInventory(g Graph) manifestInventory {
+	inv := manifestInventory{types: map[string]bool{}, namespaces: map[string]bool{}}
+	for suffix, live := range g.liveK8sBySuffix {
+		parts := strings.SplitN(suffix, "/", 3)
+		for _, a := range live {
+			if manifestLiveTypes[a.Type] {
+				inv.types[a.Type] = true
+				inv.namespaces[parts[1]] = true
+			}
+		}
+	}
+	return inv
+}
+
+// driftVerdict decides the drift field for a declaration with the given number
+// of live matches. "Declared but not live" is asserted only when the view holds
+// inventory the object would have appeared in: the manifest's namespace holds
+// some live object, or, for a manifest without a namespace, some live object of
+// its kind exists. A GitHub sync before any Kubernetes sync, a cluster that is
+// not connected, and a kind the collector cannot list all leave it unknown.
+//
+// A Job is never asserted: live k8s_job rows leave the view 72h after they were
+// last seen (asset.EphemeralLivenessCond), so a completed Job is absent while
+// its manifest is exactly as deployed.
+func driftVerdict(inv manifestInventory, d asset.Asset, liveMatches int) string {
+	liveType, ns := d.Metadata["live_type"], d.Metadata["namespace"]
+	switch {
+	case liveMatches > 0:
+		return ""
+	case liveType == "k8s_job":
+		return driftUnknown
+	case ns != "" && inv.namespaces[ns], ns == "" && inv.types[liveType]:
+		return driftDeclaredNotLive
+	}
+	return driftUnknown
 }
 
 // withMetadata carries only the owned field and the declaration inputs it

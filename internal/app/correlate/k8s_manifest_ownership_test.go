@@ -136,12 +136,16 @@ func TestK8sManifestOwnership_CorrelateAssets_MatchedGetsNoDrift(t *testing.T) {
 }
 
 // TestK8sManifestOwnership_CorrelateAssets_OrphanGetsDrift verifies a
-// declared workload with zero live matches gets flagged
-// drift="declared_not_live", and that the original asset's Metadata map is
-// untouched (annotation must not mutate the shared Graph view).
+// declared workload with zero live matches, in a namespace whose live
+// inventory is in the view, gets flagged drift="declared_not_live", and that
+// the original asset's Metadata map is untouched (annotation must not mutate
+// the shared Graph view).
 func TestK8sManifestOwnership_CorrelateAssets_OrphanGetsDrift(t *testing.T) {
 	orphan := declared("org/repo", "deployment/ghost/none", "k8s_deployment", "ghost", "d.yaml")
-	g := NewGraph([]asset.Asset{orphan})
+	g := NewGraph([]asset.Asset{
+		orphan,
+		liveWorkload("prod-cluster/service/ghost/other", "k8s_service", "prod-cluster", "ghost"),
+	})
 
 	annotated := K8sManifestOwnership{}.CorrelateAssets(g)
 	require.Len(t, annotated, 1)
@@ -149,6 +153,86 @@ func TestK8sManifestOwnership_CorrelateAssets_OrphanGetsDrift(t *testing.T) {
 	require.Equal(t, "declared_not_live", annotated[0].Metadata["drift"])
 	require.Len(t, annotated[0].Metadata, 1, "annotation must carry only the changed key, not the whole view-projected map")
 	require.Empty(t, orphan.Metadata["drift"], "original asset must not be mutated")
+}
+
+// Absence from an inventory that was never read is not drift. The verdict is
+// asserted only when the view holds live inventory the object would have
+// appeared in; otherwise it is unknown, which is neither drift nor in sync.
+func TestK8sManifestOwnership_CorrelateAssets_DriftNeedsLiveInventory(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared asset.Asset
+		live     []asset.Asset
+		want     string
+	}{
+		{"no kubernetes inventory at all",
+			declared("org/repo", "deployment/billing/api", "k8s_deployment", "billing", "d.yaml"),
+			nil, "unknown"},
+		{"inventory only in another namespace",
+			declared("org/repo", "deployment/billing/api", "k8s_deployment", "billing", "d.yaml"),
+			[]asset.Asset{liveWorkload("prod/deployment/web/site", "k8s_deployment", "prod", "web")}, "unknown"},
+		{"only pods seen in the namespace",
+			declared("org/repo", "deployment/billing/api", "k8s_deployment", "billing", "d.yaml"),
+			[]asset.Asset{liveWorkload("prod/pod/billing/api-1", "k8s_pod", "prod", "billing")}, "unknown"},
+		{"namespace inventory present, object absent",
+			declared("org/repo", "deployment/billing/api", "k8s_deployment", "billing", "d.yaml"),
+			[]asset.Asset{liveWorkload("prod/deployment/billing/worker", "k8s_deployment", "prod", "billing")}, "declared_not_live"},
+		{"no namespace, kind absent everywhere",
+			declared("org/repo", "statefulset//db", "k8s_statefulset", "", "d.yaml"),
+			[]asset.Asset{liveWorkload("prod/deployment/billing/worker", "k8s_deployment", "prod", "billing")}, "unknown"},
+		{"no namespace, kind present, object absent",
+			declared("org/repo", "statefulset//db", "k8s_statefulset", "", "d.yaml"),
+			[]asset.Asset{liveWorkload("prod/statefulset/billing/queue", "k8s_statefulset", "prod", "billing")}, "declared_not_live"},
+		{"completed job aged out of the live view",
+			declared("org/repo", "job/billing/migrate", "k8s_job", "billing", "d.yaml"),
+			[]asset.Asset{liveWorkload("prod/deployment/billing/worker", "k8s_deployment", "prod", "billing")}, "unknown"},
+		{"job still live",
+			declared("org/repo", "job/billing/migrate", "k8s_job", "billing", "d.yaml"),
+			[]asset.Asset{liveWorkload("prod/job/billing/migrate", "k8s_job", "prod", "billing")}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			annotated := K8sManifestOwnership{}.CorrelateAssets(NewGraph(append(tt.live, tt.declared)))
+			require.Len(t, annotated, 1)
+			require.Equal(t, tt.want, annotated[0].Metadata["drift"])
+		})
+	}
+}
+
+// Two repos declaring the same object cannot both be its definition: each
+// edge is lowered and carries the number of declarers.
+func TestK8sManifestOwnership_CompetingDeclarersAreMedium(t *testing.T) {
+	g := NewGraph([]asset.Asset{
+		liveWorkload("prod/deployment/default/web", "k8s_deployment", "prod", "default"),
+		declared("org/app", "deployment/default/web", "k8s_deployment", "default", "k8s/web.yaml"),
+		declared("org/app", "deployment/default/web", "k8s_deployment", "default", "k8s/overlay/web.yaml"),
+		declared("org/gitops", "deployment/default/web", "k8s_deployment", "default", "apps/web.yaml"),
+		declared("org/other", "service/default/web", "k8s_service", "default", "svc.yaml"),
+	})
+	edges := K8sManifestOwnership{}.Correlate(g)
+	require.Len(t, edges, 3)
+	for _, e := range edges {
+		require.Equal(t, "medium", e.Properties["confidence"], e.DstID)
+		require.Equal(t, "2", e.Properties["competing_repos"], "two files in one repo are one declarer")
+	}
+}
+
+// A manifest without a namespace matches its <kind>/<name> in every namespace.
+// One live candidate is the existing medium fallback; several namespaces mean
+// it names an object in each, so no edge is better than low.
+func TestK8sManifestOwnership_NamespaceLessAcrossNamespacesIsLow(t *testing.T) {
+	g := NewGraph([]asset.Asset{
+		liveWorkload("prod/deployment/billing/web", "k8s_deployment", "prod", "billing"),
+		liveWorkload("prod/deployment/search/web", "k8s_deployment", "prod", "search"),
+		liveWorkload("staging/deployment/search/web", "k8s_deployment", "staging", "search"),
+		declared("org/repo", "deployment//web", "k8s_deployment", "", "d.yaml"),
+	})
+	edges := K8sManifestOwnership{}.Correlate(g)
+	require.Len(t, edges, 3)
+	for _, e := range edges {
+		require.Equal(t, "low", e.Properties["confidence"], e.SrcID)
+		require.Equal(t, "2", e.Properties["matched_namespaces"], e.SrcID)
+	}
 }
 
 // TestK8sManifestOwnership_CorrelateAssets_AlreadyFlaggedIsNoop pins the

@@ -32,6 +32,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
+	"github.com/vulngraph/vulngraph/internal/app/loadset"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/db"
@@ -222,7 +223,11 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	cipher, err := connector.NewCipher(testKey(t))
 	require.NoError(t, err)
 	conns := connector.NewService(connector.NewPGRepo(pool), cipher)
-	inv := asset.NewService(asset.NewCHRepo(ch)).WithDeletionProofs(conns)
+	// Wired as the worker wires it: writers record against the load-set marker
+	// and the graph reads the load set only when the marker moved, so a change
+	// the marker misses fails the native oracle below.
+	loadSet := loadset.NewService(loadset.NewPGRepo(pool))
+	inv := asset.NewService(asset.NewCHRepo(ch)).WithDeletionProofs(conns).WithLoadSetMarker(loadSet)
 	cache := enrichcache.NewService(enrichcache.NewPGRepo(pool))
 	findings := finding.NewService(finding.NewCHRepo(ch)).WithResolveObserver(cache)
 	stable := asset.Asset{ID: "envelope-stable", Name: "stable", Type: "container_image", Provider: asset.ProviderAWS, LastSeen: time.Now()}
@@ -236,7 +241,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	signals := soakSignals{findings}
 	syncGraph := LadybugSyncFn(func(ctx context.Context) error {
 		finish := trace.begin("graph", "")
-		err := graph.SyncFromSources(ctx, 0, inv, inv, signals)
+		err := graph.SyncIfLoadSetChanged(ctx, envelopeLoadSetMarker{loadSet}, inv, inv, signals)
 		finish(err)
 		return err
 	})
@@ -275,7 +280,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &envelopeSyncWorker{SyncWorker: &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default()}, trace: trace})
 	registerEnrichmentWorkers(workers, pool, &EnrichWorker{enrich: &envelopeEnricher{soakEnricher: observed, trace: trace}, findings: newEnrichFindingFetcher(findings), cache: cache}, findings)
-	river.AddWorker(workers, &CorrelateWorker{correlate: correlation, assets: inv, findings: findings, enrichCache: cache, ladybug: syncGraph, findingsList: findings, derivedAssets: inv})
+	river.AddWorker(workers, &CorrelateWorker{correlate: correlation, assets: inv, findings: findings, enrichCache: cache, ladybug: syncGraph, findingsList: findings, derivedAssets: inv, loadSet: inv})
 	river.AddWorker(workers, &LadybugRebuildWorker{ladybug: syncGraph})
 	river.AddWorker(workers, &InventoryRetirementWorker{proofs: conns, assets: inv, findings: findings})
 	river.AddWorker(workers, &DanglingSweepWorker{findings: findings, assets: inv})
@@ -676,4 +681,11 @@ func envelopeRules() []correlate.Rule {
 		correlate.SharedSecurityGroup{}, correlate.GCPFirewallApplies{}, correlate.GCPFirewallReachability{}, correlate.K8sServiceTargets{}, correlate.InternetReachability{},
 		correlate.FederationTrust{}, correlate.GCPWorkloadIdentity{}, correlate.IRSATrust{}, correlate.K8sPodServiceAccount{}, &correlate.CIAccess{}, correlate.IAMEffectivePermissions{},
 		correlate.SecretAccess{}, correlate.DataClassification{}, correlate.HumanIdentityFederation{}}
+}
+
+type envelopeLoadSetMarker struct{ svc *loadset.Service }
+
+func (m envelopeLoadSetMarker) LoadSetState(ctx context.Context) (uint64, bool, error) {
+	st, err := m.svc.State(ctx)
+	return st.Version, st.WritesOpen, err
 }

@@ -225,7 +225,7 @@ func TestPipelineSoak(t *testing.T) {
 		waitSoakQueues(t, ctx, pool, []string{queueSync}, r.MaxPending)
 		// Exercise the real coalescer after the writes, then the full sweep that
 		// covers batches above its targeted-correlation limit.
-		partialCorrelateCoalescer.flush(ctx, client, client)
+		partialCorrelateCoalescer.flushWithAdmission(ctx, client, client, true)
 		_, err = client.Insert(ctx, CorrelateArgs{}, fullCorrelateOpts())
 		require.NoError(t, err)
 		completed := waitSoakQueues(t, ctx, pool, soakQueues, r.MaxPending)

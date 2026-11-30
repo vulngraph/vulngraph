@@ -611,7 +611,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	log.FromContext(ctx).Info().Msg("graph worker started")
 
 	// Coalesce partial-correlate enqueues from bursty sync completions into a
-	// small number of CorrelateArgs jobs per correlateCoalesceInterval instead
+	// small number of CorrelateArgs jobs per burst instead
 	// of one per completion — see internal/jobs/correlate_coalescer.go.
 	//
 	// coalesceStop, NOT ctx, tells the loop to do its final flush and return —

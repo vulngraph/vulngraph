@@ -19,8 +19,15 @@ import (
 // is busy, share one bounded union instead of queuing another global replay.
 const correlateCoalesceInterval = 5 * time.Second
 
-// Persist even a low-rate partial after one minute of busy-lane buffering.
-// This bounds admission delay, not queue completion or source freshness.
+// Hold a partial batch until no sync has added to it for two ticks. Each
+// partial is exclusive in the worker's admission controller, so flushing on
+// every idle tick stalls a sync wave behind a stream of tiny jobs. The cost is
+// latency for an isolated change: 10–15 s to enqueue instead of at most 5 s.
+const correlateCoalesceQuiet = 2 * correlateCoalesceInterval
+
+// Persist a partial after one minute even if changes keep arriving or the
+// lane stays busy, so a sustained wave yields about one job per minute. This
+// bounds admission delay, not queue completion or source freshness.
 const correlateCoalesceMaxWait = time.Minute
 
 // correlateCoalesceFlushTimeout bounds one flush's queue-depth check plus its
@@ -39,12 +46,18 @@ type correlateBuffer struct {
 	bytes  int
 	full   bool
 	oldest time.Time
+	// lastAdd is deliberately not reset by drain or moved by restore: a batch
+	// put back after a busy-lane check must not restart its quiet period.
+	lastAdd time.Time
 }
 
 func newCorrelateBuffer() *correlateBuffer { return &correlateBuffer{ids: make(map[string]struct{})} }
 func (b *correlateBuffer) add(ids []string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if len(ids) > 0 {
+		b.lastAdd = time.Now()
+	}
 	return b.addLocked(ids)
 }
 func (b *correlateBuffer) addLocked(ids []string) int {
@@ -96,6 +109,18 @@ func (b *correlateBuffer) drain() ([]string, bool, time.Time) {
 	b.bytes = 0
 	b.ids = make(map[string]struct{})
 	return ids, full, oldest
+}
+
+// settling reports whether a partial batch should keep collecting: changes
+// arrived within the quiet period and none has waited the maximum. A full
+// request or a batch at the size threshold never settles.
+func (b *correlateBuffer) settling() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.full || len(b.ids) == 0 || len(b.ids) >= maxPartialCorrelateIDs {
+		return false
+	}
+	return time.Since(b.lastAdd) < correlateCoalesceQuiet && time.Since(b.oldest) < correlateCoalesceMaxWait
 }
 func (b *correlateBuffer) state() (int, bool, time.Duration) {
 	b.mu.Lock()
@@ -174,6 +199,9 @@ func (c *correlateCoalescer) flush(ctx context.Context, client jobInserter, list
 func (c *correlateCoalescer) flushWithAdmission(ctx context.Context, client jobInserter, lister jobLister, force bool) {
 	c.flushing.Add(1)
 	defer c.flushing.Add(-1)
+	if !force && c.buf.settling() {
+		return
+	}
 	ids, full, oldest := c.buf.drain()
 	if len(ids) == 0 && !full {
 		return
@@ -261,8 +289,8 @@ func pendingFullCorrelate(ctx context.Context, lister jobLister) (bool, error) {
 // RunCorrelateCoalescer drives the package-level partial-correlate
 // coalescer's flush loop until stop is closed. It ticks every
 // correlateCoalesceInterval, or sooner when Add signals a size-threshold
-// crossing, draining whatever enqueuePartialCorrelate has accumulated into
-// one or more CorrelateArgs jobs per flush.
+// crossing, draining what enqueuePartialCorrelate has accumulated into one
+// CorrelateArgs job once the batch has gone quiet or waited long enough.
 //
 // stop is deliberately NOT the root shutdown ctx: River's SoftStopTimeout
 // keeps an in-flight SyncWorker.Work call running on a detached context for

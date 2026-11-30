@@ -184,6 +184,7 @@ func TestCorrelateCoalescer_FlushEnqueuesUnionWhenUnderCapacity(t *testing.T) {
 	c := newCorrelateCoalescer()
 	c.Add([]string{"a", "b"})
 	c.Add([]string{"b", "c"})
+	goQuiet(c)
 
 	ins := &fakeJobInserter{}
 	c.flush(context.Background(), ins, fakeJobLister{})
@@ -195,6 +196,7 @@ func TestCorrelateCoalescer_FlushEnqueuesUnionWhenUnderCapacity(t *testing.T) {
 func TestCorrelateCoalescer_FlushRespectsBackpressure(t *testing.T) {
 	c := newCorrelateCoalescer()
 	c.Add([]string{"a", "b"})
+	goQuiet(c)
 	ins := &fakeJobInserter{}
 	c.flush(t.Context(), ins, fakeJobLister{jobs: correlateQueueMax})
 	// This fake has undecodable rows. Uncertain coverage must remain pending.
@@ -278,7 +280,8 @@ func (f fakeCorrelateClient) JobList(_ context.Context, _ *river.JobListParams) 
 
 // TestRunCorrelateCoalescer_TickerFlushesAccumulatedBatch proves the
 // ticker-based trigger: a batch added well under the size threshold still
-// goes out once correlateCoalesceInterval elapses, without any shutdown.
+// goes out on the first tick after correlateCoalesceQuiet, without any
+// shutdown.
 func TestRunCorrelateCoalescer_TickerFlushesAccumulatedBatch(t *testing.T) {
 	partialCorrelateCoalescer = newCorrelateCoalescer() // isolate from other tests sharing the package singleton
 	defer func() { partialCorrelateCoalescer = newCorrelateCoalescer() }()
@@ -297,7 +300,7 @@ func TestRunCorrelateCoalescer_TickerFlushesAccumulatedBatch(t *testing.T) {
 
 	enqueuePartialCorrelate([]string{"a", "b"})
 
-	require.Eventually(t, func() bool { return ins.callCount() == 1 }, 3*correlateCoalesceInterval, 50*time.Millisecond,
+	require.Eventually(t, func() bool { return ins.callCount() == 1 }, correlateCoalesceQuiet+2*correlateCoalesceInterval, 50*time.Millisecond,
 		"ticker should have flushed the accumulated batch")
 	require.ElementsMatch(t, []string{"a", "b"}, ins.lastArgs().ChangedIDs)
 
@@ -443,6 +446,7 @@ func TestCorrelateCoalescer_AnalysisBatchSharesContextBeyondSQLPage(t *testing.T
 func TestCorrelateCoalescer_FailedEnqueueRetainsFullFollowup(t *testing.T) {
 	c := newCorrelateCoalescer()
 	c.Add(makeBatchIDs(400))
+	goQuiet(c)
 	failed := &failNInserter{failFirst: 2}
 	for range 2 {
 		c.flush(t.Context(), failed, fakeJobLister{})
@@ -490,12 +494,16 @@ func TestCorrelateCoalescer_BusyLaneUnionsWithoutResettingAge(t *testing.T) {
 	ins := &fakeJobInserter{}
 	busy := listedCorrelateJobs{[]*rivertype.JobRow{{State: rivertype.JobStateRunning, EncodedArgs: []byte("{}")}}}
 	c.Add([]string{"a"})
+	goQuiet(c)
 	oldest := c.buf.oldest
 	c.flush(t.Context(), ins, busy)
 	c.Add([]string{"b"})
+	goQuiet(c)
+	quietSince := c.buf.lastAdd
 	c.flush(t.Context(), ins, busy)
 	require.Zero(t, ins.callCount())
 	require.Equal(t, oldest, c.buf.oldest)
+	require.Equal(t, quietSince, c.buf.lastAdd, "a busy-lane restore must not restart the quiet period")
 	c.flush(t.Context(), ins, fakeJobLister{})
 	require.Equal(t, 1, ins.callCount())
 	require.ElementsMatch(t, []string{"a", "b"}, ins.lastArgs().ChangedIDs)
@@ -517,6 +525,7 @@ func TestCorrelateCoalescer_AdmissionDeadlineAndShutdownPersistWhileBusy(t *test
 func TestCorrelateCoalescer_PendingFullCoversAlreadyCommittedChange(t *testing.T) {
 	c := newCorrelateCoalescer()
 	c.Add([]string{"a"})
+	goQuiet(c)
 	ins := &fakeJobInserter{}
 	c.flush(t.Context(), ins, listedCorrelateJobs{[]*rivertype.JobRow{{State: rivertype.JobStateAvailable, EncodedArgs: []byte("{}")}}})
 	require.Zero(t, ins.callCount())
@@ -529,4 +538,75 @@ type listedCorrelateJobs struct{ jobs []*rivertype.JobRow }
 
 func (l listedCorrelateJobs) JobList(context.Context, *river.JobListParams) (*river.JobListResult, error) {
 	return &river.JobListResult{Jobs: l.jobs}, nil
+}
+
+// goQuiet backdates the last Add so the batch reads as having collected
+// nothing for the quiet period.
+func goQuiet(c *correlateCoalescer) {
+	c.buf.lastAdd = time.Now().Add(-correlateCoalesceQuiet)
+}
+
+func TestCorrelateCoalescer_IdleLaneHoldsBatchStillCollecting(t *testing.T) {
+	c := newCorrelateCoalescer()
+	ins := &fakeJobInserter{}
+	c.Add([]string{"a"})
+	oldest := c.buf.oldest
+	c.flush(t.Context(), ins, fakeJobLister{})
+	c.Add([]string{"b"})
+	c.flush(t.Context(), ins, fakeJobLister{})
+
+	require.Zero(t, ins.callCount(), "an idle lane is no reason to flush a batch that is still collecting")
+	require.Equal(t, oldest, c.buf.oldest, "holding must not reset the batch age")
+	require.ElementsMatch(t, []string{"a", "b"}, drainIDs(t, c.buf), "holding must not drop IDs")
+}
+
+func TestCorrelateCoalescer_IdleLaneFlushesQuietBatch(t *testing.T) {
+	c := newCorrelateCoalescer()
+	ins := &fakeJobInserter{}
+	c.Add([]string{"a"})
+	c.Add([]string{"b"})
+	c.buf.lastAdd = time.Now().Add(-correlateCoalesceQuiet + time.Second)
+	c.flush(t.Context(), ins, fakeJobLister{})
+	require.Zero(t, ins.callCount(), "one second short of the quiet period")
+
+	goQuiet(c)
+	c.flush(t.Context(), ins, fakeJobLister{})
+	require.Equal(t, 1, ins.callCount())
+	require.ElementsMatch(t, []string{"a", "b"}, ins.lastArgs().ChangedIDs)
+	n, full, _ := c.buf.state()
+	require.Zero(t, n)
+	require.False(t, full)
+}
+
+func TestCorrelateCoalescer_MaxWaitFlushesWhileIDsStillArrive(t *testing.T) {
+	c := newCorrelateCoalescer()
+	ins := &fakeJobInserter{}
+	c.Add([]string{"a"})
+	c.buf.oldest = time.Now().Add(-correlateCoalesceMaxWait - time.Second)
+	c.Add([]string{"b"})
+	c.flush(t.Context(), ins, fakeJobLister{})
+	require.Equal(t, 1, ins.callCount())
+	require.ElementsMatch(t, []string{"a", "b"}, ins.lastArgs().ChangedIDs)
+}
+
+func TestCorrelateCoalescer_ForceAndSizeThresholdSkipTheHold(t *testing.T) {
+	t.Run("force", func(t *testing.T) {
+		c := newCorrelateCoalescer()
+		ins := &fakeJobInserter{}
+		c.Add([]string{"a"})
+		c.flushWithAdmission(t.Context(), ins, fakeJobLister{}, true)
+		require.Equal(t, 1, ins.callCount())
+		require.Equal(t, []string{"a"}, ins.lastArgs().ChangedIDs)
+	})
+	t.Run("size threshold", func(t *testing.T) {
+		c := newCorrelateCoalescer()
+		ins := &fakeJobInserter{}
+		c.Add(makeBatchIDs(maxPartialCorrelateIDs - 1))
+		c.flush(t.Context(), ins, fakeJobLister{})
+		require.Zero(t, ins.callCount(), "one short of the threshold is still held")
+		c.Add([]string{"one-more"})
+		c.flush(t.Context(), ins, fakeJobLister{})
+		require.Equal(t, 1, ins.callCount())
+		require.Len(t, ins.lastArgs().ChangedIDs, maxPartialCorrelateIDs)
+	})
 }

@@ -364,7 +364,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 		_, err = client.Insert(ctx, LadybugRebuildArgs{}, nil)
 		require.NoError(t, err)
 		envelopeDrain(t, ctx, pool, ch, trace, r)
-		partialCorrelateCoalescer.flush(ctx, client, client)
+		partialCorrelateCoalescer.flushWithAdmission(ctx, client, client, true)
 		envelopeDrain(t, ctx, pool, ch, trace, r)
 		if wave == 4 {
 			_, err = client.Insert(ctx, InventoryRetirementArgs{}, nil)

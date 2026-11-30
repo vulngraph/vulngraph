@@ -41,8 +41,8 @@ func correlateQueueDepth(ctx context.Context, client jobLister) (int, error) {
 // enqueueing a River job directly. A burst of connector syncs completing
 // together each call this; the coalescer batches all of them into one or more
 // CorrelateArgs jobs — chunked at maxPartialCorrelateIDs each — covering the
-// union of changed IDs per correlateCoalesceInterval, rather than one job per
-// sync completion landing on the single-worker correlate queue.
+// union of changed IDs per burst (see correlateCoalesceQuiet), rather than one
+// job per sync completion landing on the single-worker correlate queue.
 //
 // Takes no context: Add() is a pure in-memory buffer merge (correlateBuffer).
 // Any I/O this batch eventually causes happens later inside flush(), on its

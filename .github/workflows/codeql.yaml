@@ -28,6 +28,8 @@ permissions:
   contents: read
 
 jobs:
+  # A merge-queue run keeps these jobs so the required checks report, but skips the scan:
+  # the pull request already passed it and every push to main scans again.
   codeql:
     name: CodeQL (${{ matrix.language }})
     # Code scanning on a private repo requires GitHub Advanced Security; without
@@ -48,21 +50,23 @@ jobs:
             build-mode: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name != 'merge_group'
         with:
           persist-credentials: false
 
       - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        if: github.event_name != 'merge_group'
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
 
       # The Go build links liblbug, the pinned prebuilt LadybugDB release.
       - name: Fetch liblbug
-        if: matrix.language == 'go'
+        if: github.event_name != 'merge_group' && matrix.language == 'go'
         run: scripts/fetch-ladybug.sh --install-dir "$RUNNER_TEMP/ladybug" linux-amd64
 
       - name: Install liblbug
-        if: matrix.language == 'go'
+        if: github.event_name != 'merge_group' && matrix.language == 'go'
         run: |
           sudo cp -P "$RUNNER_TEMP"/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
           echo 'CGO_LDFLAGS=-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib' >> "$GITHUB_ENV"
@@ -72,12 +76,13 @@ jobs:
       # ("lost communication with the server"). Build with limited parallelism and a
       # memory limit instead.
       - name: Build
-        if: matrix.language == 'go'
+        if: github.event_name != 'merge_group' && matrix.language == 'go'
         env:
           GOFLAGS: -p=2
           GOMEMLIMIT: 4GiB
         run: go build ./...
 
       - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        if: github.event_name != 'merge_group'
         with:
           category: "/language:${{ matrix.language }}"

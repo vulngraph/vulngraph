@@ -7,7 +7,10 @@ same CI workflow before publishing an image. The CI concurrency group includes
 the calling workflow and event so release verification does not cancel normal CI.
 
 A `changes` job lists the files in a pull request, or in a merge-queue run the files
-between the base and the queued commit. When every changed file is
+between the base and the queued commit. A merge-queue run skips the same heavy jobs and
+the CodeQL scan, because the pull request already passed them and every push to `main`
+runs them again; it keeps lint, unit tests, the structural guards, the secret scan and
+the documentation build. When every changed file is
 Markdown, `docs/images/`, `llms.txt`, `mkdocs.yml` or `requirements-docs.txt`, the
 jobs that cannot see such a change are skipped: race, govulncheck, frontend,
 integration, release stack, Helm, and the Docker and performance runs. Lint, unit

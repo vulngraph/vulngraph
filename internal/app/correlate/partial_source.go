@@ -26,11 +26,14 @@ type partialScope struct {
 	// anchored maps an anchor type to changedOnly types that need more than
 	// the changed rows once the snapshot holds a row of the anchor. DNS
 	// resolution caps the targets sharing a value by rank among all of them,
-	// so its types are then loaded completely. A GCP firewall rule links
-	// instances of one project to each other, so its types are loaded for the
-	// projects of the changed rows (changedFirewallAccounts). Both produce
-	// nothing without their anchor, which is what makes deferring safe.
+	// so a changed record loads its types completely. A GCP firewall rule
+	// links instances of one project to each other, so its types are loaded
+	// for the projects of the changed rows (changedFirewallAccounts). Both
+	// produce nothing without their anchor, which is what makes deferring safe.
 	anchored map[string][]string
+	// dnsByValue: DNS resolution runs and no record changed, so it is limited
+	// to the values the changed targets carry (stageDNSTargets).
+	dnsByValue bool
 	// referenced adds, to changedOnly types, the rows that read a changed
 	// context row.
 	referenced []partialReference
@@ -73,8 +76,17 @@ func partialScopeFor(rules []Rule, changedTypes map[string]bool) partialScope {
 	full := make(map[string]bool)
 	anchored := make(map[string]map[string]bool)
 	var referenced []partialReference
+	dnsByValue := false
 	for _, rule := range rules {
 		types, contextTypes, anchor := stagedRuleInput(rule)
+		switch rule.(type) {
+		case DNSPointsTo:
+			if !changedTypes[anchor] {
+				full[anchor] = true
+				dnsByValue = true
+				continue
+			}
+		}
 		switch rule.(type) {
 		case DNSPointsTo, GCPFirewallApplies, GCPFirewallReachability:
 			full[anchor] = true
@@ -123,7 +135,7 @@ func partialScopeFor(rules []Rule, changedTypes map[string]bool) partialScope {
 			}
 		}
 	}
-	scope := partialScope{anchored: make(map[string][]string)}
+	scope := partialScope{anchored: make(map[string][]string), dnsByValue: dnsByValue}
 	for _, kind := range neededTypesFor(rules) {
 		if full[kind] {
 			scope.full = append(scope.full, kind)
@@ -244,7 +256,14 @@ func stagePartialRows(ctx context.Context, loader stagedViewLoader, snapshot sta
 			return err
 		}
 	}
-	return nil
+	if !scope.dnsByValue || snapshot.Count([]string{"dns_record"}) == 0 {
+		return nil
+	}
+	changedSet := make(map[string]bool, len(changed))
+	for _, a := range changed {
+		changedSet[a.ID] = true
+	}
+	return stageDNSTargets(ctx, loader, snapshot, changedSet, append(promoted, scope.full...), limits)
 }
 
 // declaredTargets returns the live IDs the given declarations name, read the

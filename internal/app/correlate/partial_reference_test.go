@@ -48,7 +48,22 @@ func partialReferenceFixture() []asset.Asset {
 		asset.Asset{ID: "fw-web-p1", Type: "gcp_firewall", AccountID: "p1", Metadata: map[string]string{
 			"network": "default", "target_tags": "web", "source_ranges": "0.0.0.0/0", "direction": "INGRESS", "allowed": "tcp:443"}},
 		webGCE("gce-public-p1", "p1"), webGCE("gce-public-p2", "p2"),
+		// The balancer's domain differs from the record's value in case and
+		// trailing dot; the address is one of two.
+		asset.Asset{ID: "dns-shared", Type: "dns_record", Metadata: map[string]string{"values": "shared.example.com, 203.0.113.51"}},
+		asset.Asset{ID: "z-lb", Type: "load_balancer", Domain: "Shared.Example.com."},
+		asset.Asset{ID: "eip-multi", Type: "elastic_ip", PublicIP: "203.0.113.50, 203.0.113.51"},
 	)
+}
+
+// sharedDomainBuckets carry the domain of z-lb and sort before it, enough of
+// them to fill the cap on their own.
+func sharedDomainBuckets() []asset.Asset {
+	rows := make([]asset.Asset, 0, maxDNSTargetsPerValue)
+	for i := range maxDNSTargetsPerValue {
+		rows = append(rows, asset.Asset{ID: fmt.Sprintf("a-bucket-%02d", i), Type: "s3_bucket", Domain: "shared.example.com"})
+	}
+	return rows
 }
 
 func webGCE(id, project string) asset.Asset {
@@ -93,7 +108,7 @@ func TestStagedPartialLoadsOnlyRowsReadingAChangedContextRow(t *testing.T) {
 	}{
 		{name: "instance profile role", rule: EC2InstanceProfile{}, changed: narrowRole, context: []string{"iam_role"}, pages: 1,
 			edges: []string{"vm-narrow|has_role|" + narrowRole}},
-		{name: "execution role", rule: ExecutesAs{}, changed: narrowRole, context: principals, pages: 1,
+		{name: "execution role", rule: ExecutesAs{}, changed: narrowRole, context: append(slices.Clone(principals), "k8s_service_account", "eks_cluster"), pages: 1,
 			edges: []string{"fn-narrow|executes_as|" + narrowRole}},
 		{name: "security group membership", rule: SharedSecurityGroup{}, changed: "sg-narrow", context: []string{"security_group"}, pages: 2,
 			edges: []string{"vm-narrow|connected_via_sg|sg-narrow", "azure-vm-1|connected_via_sg|sg-narrow"}},
@@ -188,9 +203,9 @@ func TestStagedPartialEvaluatesFirewallRulesForChangedProjectsOnly(t *testing.T)
 				rows: countTypes(rows, "gcp_firewall") + countAccount(rows, "gce_instance", "p1")},
 			{name: "both projects", changed: []string{"fw-p1", "gce-03"}, projects: []string{"p1", "p2"},
 				rows: countTypes(rows, "gcp_firewall", "gce_instance")},
-			// DNS records exist, so DNSPointsTo loads every instance. The other
+			// A changed record makes DNSPointsTo load every instance. The other
 			// project is then complete in the snapshot and still not evaluated.
-			{name: "instance with every instance loaded", with: []Rule{DNSPointsTo{}}, changed: []string{"gce-03"}, projects: []string{"p2"},
+			{name: "instance with every instance loaded", with: []Rule{DNSPointsTo{}}, changed: []string{"gce-03", "dns-cross-account"}, projects: []string{"p2"},
 				rows: countTypes(rows, append([]string{"gcp_firewall"}, DNSPointsTo{}.InterestedIn()...)...)},
 		} {
 			t.Run(fmt.Sprintf("%T/%s", rule, tt.name), func(t *testing.T) {
@@ -217,6 +232,75 @@ func TestStagedPartialEvaluatesFirewallRulesForChangedProjectsOnly(t *testing.T)
 	}
 }
 
+// While no record changed, DNS resolution loads the changed targets, then every
+// row sharing a wanted value with one of them, and resolves those values with
+// the full sweep's cap.
+func TestStagedPartialResolvesDNSForChangedTargetValuesOnly(t *testing.T) {
+	plain := partialReferenceFixture()
+	crowded := append(partialReferenceFixture(), sharedDomainBuckets()...)
+	records := countTypes(plain, "dns_record")
+	sharedIP := countTypes(plain, "ec2_instance") - 2 // every instance but vm-narrow and vm-near
+	for _, tt := range []struct {
+		name    string
+		rows    []asset.Asset
+		changed []string
+		loaded  int
+		edges   []string
+		absent  []string
+	}{
+		{name: "target within the cap", rows: plain, changed: []string{"vm-01"}, loaded: records + sharedIP,
+			edges: []string{"dns-cross-account|dns_points_to|vm-01", "dns-cross-account|dns_points_to|vm-24"}},
+		{name: "target beyond the cap", rows: plain, changed: []string{"vm-39"}, loaded: records + sharedIP,
+			edges: []string{"dns-cross-account|dns_points_to|vm-24"}, absent: []string{"dns-cross-account|dns_points_to|vm-39"}},
+		{name: "target without a value", rows: plain, changed: []string{"gce-03"}, loaded: records + 1},
+		{name: "target with a value no record wants", rows: plain, changed: []string{"vm-narrow"}, loaded: records + 1},
+		{name: "one of several addresses", rows: plain, changed: []string{"eip-multi"}, loaded: records + 1,
+			edges: []string{"dns-shared|dns_points_to|eip-multi"}},
+		{name: "domain differing in case and trailing dot", rows: plain, changed: []string{"z-lb"}, loaded: records + 1,
+			edges: []string{"dns-shared|dns_points_to|z-lb"}},
+		// The cap ranks target types only: buckets sharing the value, which
+		// this rule never links to, are neither loaded nor given a slot.
+		{name: "other types take no slot under the cap", rows: crowded, changed: []string{"z-lb"}, loaded: records + 1,
+			edges: []string{"dns-shared|dns_points_to|z-lb"}},
+		{name: "changed record loads every target type", rows: plain, changed: []string{"dns-shared"},
+			loaded: records + countTypes(plain, DNSPointsTo{}.InterestedIn()[1:]...),
+			edges:  []string{"dns-shared|dns_points_to|eip-multi", "dns-cross-account|dns_points_to|vm-01"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			limits := DefaultStagedViewLimits()
+			limits.PageRows = 3
+			full := &fakeWriter{}
+			_, err := NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: tt.rows}}, full, []Rule{DNSPointsTo{}}).WithStagedViews(limits).Correlate(context.Background())
+			require.NoError(t, err)
+			fullKeys := make([]string, 0, len(full.got))
+			for _, e := range full.got {
+				fullKeys = append(fullKeys, edgeKey(e))
+			}
+			loader := &stagedFakeLoader{fakeLoader: fakeLoader{assets: tt.rows}}
+			partial := &fakeWriter{}
+			_, err = NewService(loader, partial, []Rule{DNSPointsTo{}}).WithStagedViews(limits).PartialCorrelate(context.Background(), tt.changed)
+			require.NoError(t, err)
+			require.Equal(t, tt.loaded, loader.snapshot.Stats().SourceRows)
+			got := make([]string, 0, len(partial.got))
+			for _, e := range partial.got {
+				got = append(got, edgeKey(e))
+				require.Contains(t, fullKeys, edgeKey(e), "partial run produced an edge the full sweep does not")
+			}
+			for _, want := range tt.edges {
+				require.Contains(t, fullKeys, want)
+				require.Contains(t, got, want)
+			}
+			for _, absent := range tt.absent {
+				require.NotContains(t, fullKeys, absent)
+				require.NotContains(t, got, absent)
+			}
+			if len(tt.edges) == 0 {
+				require.Empty(t, got)
+			}
+		})
+	}
+}
+
 // contextMutation is one change to a context row: the store before it, the
 // store after it, and the changed IDs a partial run is told about.
 type contextMutation struct {
@@ -239,8 +323,21 @@ func contextMutations() []contextMutation {
 		}
 		return rows
 	}
+	readdressed := func(id, publicIP, domain string) []asset.Asset {
+		rows := slices.Clone(after)
+		for i := range rows {
+			if rows[i].ID == id {
+				rows[i].PublicIP, rows[i].Domain = publicIP, domain
+			}
+		}
+		return rows
+	}
 	const sharedSA = "serviceAccount:shared@p2.iam.gserviceaccount.com"
 	return []contextMutation{
+		{name: "target gains a record's address", before: readdressed("eip-multi", "203.0.113.50", ""), after: after, changed: []string{"eip-multi"}},
+		{name: "target enters a capped value", before: without("vm-00"), after: after, changed: []string{"vm-00"}},
+		{name: "target appears under a record's domain", before: without("z-lb"), after: after, changed: []string{"z-lb"}},
+		{name: "record appears", before: without("dns-shared"), after: after, changed: []string{"dns-shared"}},
 		{name: "role appears", before: without(narrowRole), after: after, changed: []string{narrowRole}},
 		{name: "shared role appears", before: without("arn:aws:iam::222222222222:role/shared"), after: after, changed: []string{"arn:aws:iam::222222222222:role/shared"}},
 		{name: "gcp service account appears", before: without(sharedSA), after: after, changed: []string{sharedSA}},
@@ -334,10 +431,13 @@ func TestStagedReferenceConditionsBindEveryPlaceholder(t *testing.T) {
 		require.NotContains(t, query, "%!", "every format verb is filled")
 		require.Equal(t, len(metadataKeyArgs)+1+len(args), strings.Count(query, "?"))
 	}
-	_, _, err := stagedReferenceCond(refFull, nil, ids)
-	require.Error(t, err)
-	_, _, err = stagedReferenceCond(refDeclaredTarget, nil, ids)
-	require.Error(t, err)
-	_, _, err = stagedReferenceCond(refList, nil, ids)
+	keySelect := fmt.Sprintf(selectDNSTargetIDs, "?, ?", "?, ?, ?")
+	require.NotContains(t, keySelect, "%!")
+	require.Equal(t, 2+2*3, strings.Count(keySelect, "?"), "types once, keys twice")
+	for _, kind := range []stagedRefKind{refFull, refDeclaredTarget, refDNSValue} {
+		_, _, err := stagedReferenceCond(kind, nil, ids)
+		require.Error(t, err)
+	}
+	_, _, err := stagedReferenceCond(refList, nil, ids)
 	require.Error(t, err)
 }

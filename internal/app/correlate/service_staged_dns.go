@@ -19,11 +19,89 @@ func dnsValueKey(value string) string {
 	return "domain:" + dnsValueDomain(value)
 }
 
+// dnsTargetKeys are the values a record can resolve to this asset by.
+func dnsTargetKeys(a asset.Asset) []string {
+	var keys []string
+	for _, ip := range splitValues(a.PublicIP) {
+		keys = append(keys, "ip:"+ip)
+	}
+	if a.Domain != "" {
+		keys = append(keys, "domain:"+strings.ToLower(strings.TrimSuffix(a.Domain, ".")))
+	}
+	return keys
+}
+
+// changedDNSKeys returns the values the changed resolution targets carry in
+// the snapshot. While no record changed, the target list of every other value
+// is what it was: a list changes only when a row carrying its value does. The
+// value a target carried before its change is not known; its edge ages out.
+func changedDNSKeys(ctx context.Context, snapshot stagedView, changed map[string]bool, limits StagedViewLimits) (map[string]bool, error) {
+	types := make([]string, 0, len(dnsPointsToTargetTypes))
+	for kind := range dnsPointsToTargetTypes {
+		types = append(types, kind)
+	}
+	keys := make(map[string]bool)
+	err := snapshot.Read(ctx, types, nil, limits.PageRows, limits.PageBytes, func(page []asset.Asset) error {
+		for _, a := range page {
+			if !changed[a.ID] {
+				continue
+			}
+			for _, key := range dnsTargetKeys(a) {
+				keys[key] = true
+			}
+		}
+		return nil
+	})
+	return keys, err
+}
+
+// stageDNSTargets completes, for each value a changed target carries and some
+// record wants, the list of target rows carrying it, so the cap ranks the same
+// rows a full sweep ranks. Complete types are in the snapshot already.
+func stageDNSTargets(ctx context.Context, loader stagedViewLoader, snapshot stagedView, changed map[string]bool, complete []string, limits StagedViewLimits) error {
+	keys, err := changedDNSKeys(ctx, snapshot, changed, limits)
+	if err != nil || len(keys) == 0 {
+		return err
+	}
+	var wanted []string
+	err = snapshot.Read(ctx, []string{"dns_record"}, nil, limits.PageRows, limits.PageBytes, func(page []asset.Asset) error {
+		for _, record := range page {
+			for _, value := range splitValues(record.Metadata["values"]) {
+				if key := dnsValueKey(value); keys[key] {
+					wanted = append(wanted, key)
+					delete(keys, key)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil || len(wanted) == 0 {
+		return err
+	}
+	var types []string
+	for _, kind := range correlationTypes {
+		if dnsPointsToTargetTypes[kind] && !slices.Contains(complete, kind) {
+			types = append(types, kind)
+		}
+	}
+	return loader.StageReferencing(ctx, snapshot, types, stagedReference{kind: refDNSValue, ids: wanted})
+}
+
 // Keep the same global smallest-ID target cap as DNSPointsTo, applied like it
 // to target types only. Collect wanted values first, scan the target types
 // once, then replay records. Paging targets independently would apply the cap
 // once per page and change topology.
-func (s *Service) runStagedDNS(ctx context.Context, snapshot stagedView) error {
+//
+// A non-nil changed limits resolution to the values those targets carry, the
+// only values whose rows stageDNSTargets made complete in a partial snapshot.
+func (s *Service) runStagedDNS(ctx context.Context, snapshot stagedView, changed map[string]bool) error {
+	var only map[string]bool
+	if changed != nil {
+		var err error
+		if only, err = changedDNSKeys(ctx, snapshot, changed, *s.staged); err != nil {
+			return err
+		}
+	}
 	targets := make(map[string][]stagedDNSTarget)
 	var used int64
 	charge := func(bytes int64) error {
@@ -40,6 +118,9 @@ func (s *Service) runStagedDNS(ctx context.Context, snapshot stagedView) error {
 		for _, record := range page {
 			for _, value := range splitValues(record.Metadata["values"]) {
 				key := dnsValueKey(value)
+				if only != nil && !only[key] {
+					continue
+				}
 				if _, exists := targets[key]; !exists {
 					if err := charge(int64(len(key) + 96)); err != nil {
 						return err
@@ -89,13 +170,8 @@ func (s *Service) runStagedDNS(ctx context.Context, snapshot stagedView) error {
 	}
 	if err := read(types, func(page []asset.Asset) error {
 		for _, a := range page {
-			for _, ip := range splitValues(a.PublicIP) {
-				if err := add("ip:"+ip, a); err != nil {
-					return err
-				}
-			}
-			if a.Domain != "" {
-				if err := add("domain:"+strings.ToLower(strings.TrimSuffix(a.Domain, ".")), a); err != nil {
+			for _, key := range dnsTargetKeys(a) {
+				if err := add(key, a); err != nil {
 					return err
 				}
 			}

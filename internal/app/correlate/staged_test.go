@@ -95,6 +95,12 @@ func fakeReferences(a asset.Asset, ref stagedReference) bool {
 		return ok && slices.Contains(ref.ids, id)
 	case refAccount:
 		return slices.Contains(ref.ids, a.AccountID)
+	case refDNSValue:
+		for _, key := range dnsTargetKeys(a) {
+			if slices.Contains(ref.ids, key) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -275,6 +281,7 @@ func TestStagedPartialAgreesWithFullSweep(t *testing.T) {
 			{narrowSA}, {"prod/namespace/payments/serviceaccount/api"}, {defaultSA, "prod/pod/payments/api-1"},
 			{"declared-tf-narrow"}, {"declared-tf-gce", "fn-narrow"}, {"azure-ip-1"}, {"prod/service/payments/api"},
 			{"fw-web-p1"}, {"gce-public-p2"}, {"gce-public-p1", "gce-04"},
+			{"z-lb"}, {"eip-multi"}, {"vm-00", "z-lb"}, {"dns-shared"}, {"dns-shared", "vm-39"},
 		} {
 			t.Run(fmt.Sprintf("%T/%v", rule, changed), func(t *testing.T) {
 				partial := &fakeWriter{}
@@ -319,6 +326,7 @@ func TestPartialScope(t *testing.T) {
 		changedOnly []string
 		anchored    map[string][]string
 		referenced  []partialReference
+		dnsByValue  bool
 	}{
 		{name: "changed page row keeps the page type narrow", rules: []Rule{EC2InstanceProfile{}}, changed: changed("ec2_instance"),
 			full: []string{"iam_role"}, changedOnly: []string{"ec2_instance"}},
@@ -339,9 +347,12 @@ func TestPartialScope(t *testing.T) {
 			referenced: []partialReference{{context: "declared_tf_resource", types: tfOwnershipPages(), kind: refDeclaredTarget}}},
 		{name: "a rule without context loads all its types", rules: []Rule{SecurityGroupAllows{}}, changed: changed("security_group"),
 			full: []string{"security_group"}},
-		{name: "DNS targets load in full only when records exist", rules: []Rule{DNSPointsTo{}}, changed: changed("ec2_instance"),
+		{name: "DNS targets load in full only when a record changed and records exist", rules: []Rule{DNSPointsTo{}}, changed: changed("ec2_instance", "dns_record"),
 			full: []string{"dns_record"}, changedOnly: []string{"azure_public_ip", "azure_vm", "ec2_instance", "elastic_ip", "gce_instance", "gcp_forwarding_rule", "load_balancer"},
 			anchored: map[string][]string{"dns_record": {"azure_public_ip", "azure_vm", "ec2_instance", "elastic_ip", "gce_instance", "gcp_forwarding_rule", "load_balancer"}}},
+		{name: "DNS resolves by value while no record changed", rules: []Rule{DNSPointsTo{}}, changed: changed("ec2_instance"),
+			full: []string{"dns_record"}, changedOnly: []string{"azure_public_ip", "azure_vm", "ec2_instance", "elastic_ip", "gce_instance", "gcp_forwarding_rule", "load_balancer"},
+			dnsByValue: true},
 		{name: "GCP instances load for the changed projects only when firewalls exist", rules: []Rule{GCPFirewallApplies{}}, changed: changed("gce_instance"),
 			full: []string{"gcp_firewall"}, changedOnly: []string{"gce_instance", "vpc_network"},
 			anchored: map[string][]string{"gcp_firewall": {"gce_instance", "vpc_network"}}},
@@ -356,6 +367,7 @@ func TestPartialScope(t *testing.T) {
 			}
 			require.Equal(t, tt.anchored, scope.anchored)
 			require.Equal(t, tt.referenced, scope.referenced)
+			require.Equal(t, tt.dnsByValue, scope.dnsByValue)
 		})
 	}
 }

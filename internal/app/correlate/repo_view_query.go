@@ -111,3 +111,14 @@ const stagedRefPodServiceAccountCond = `(position(id, '/pod/') > 1 AND concat(su
  '/serviceaccount/', if(trimBoth(JSONExtractString(row.8, 'service_account')) = '', 'default', trimBoth(JSONExtractString(row.8, 'service_account')))) IN (%s)
  OR match(concat(JSONExtractString(row.8, 'namespace'), JSONExtractString(row.8, 'service_account')), '[^ -~]')
  OR NOT isValidUTF8(concat(JSONExtractString(row.8, 'namespace'), JSONExtractString(row.8, 'service_account'))))`
+
+// selectDNSTargetIDs selects the assets any observation of which carries one
+// of the given dnsTargetKeys. It reads observations, not latest rows, so it
+// names an asset whose value has since changed as well; the rows are then
+// loaded by ID, where the latest one decides. A public_ip or domain that is
+// not printable ASCII selects its asset for the reason stagedRefUnprovableKey
+// gives.
+const selectDNSTargetIDs = `SELECT DISTINCT id FROM assets WHERE type IN (%[1]s) AND (
+ hasAny(arrayMap(v -> concat('ip:', trimBoth(v)), splitByChar(',', public_ip)), [%[2]s])
+ OR (domain != '' AND concat('domain:', lower(if(endsWith(domain, '.'), substring(domain, 1, length(domain) - 1), domain))) IN (%[2]s))
+ OR match(concat(public_ip, domain), '[^ -~]') OR NOT isValidUTF8(concat(public_ip, domain)))`

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
@@ -18,6 +20,9 @@ func (r *CHRepo) StageReferencing(ctx context.Context, view stagedView, types []
 	}
 	if len(types) == 0 || len(ref.ids) == 0 {
 		return nil
+	}
+	if ref.kind == refDNSValue {
+		return r.stageDNSTargets(ctx, snapshot, types, ref.ids)
 	}
 	snapshot.stats.SourceComplete = false
 	placeholders, typeArgs := dbutil.CHIn(types)
@@ -39,6 +44,48 @@ func (r *CHRepo) StageReferencing(ctx context.Context, view stagedView, types []
 	}
 	snapshot.stats.SourceComplete = true
 	return nil
+}
+
+// stageDNSTargets adds the rows of the given types that carry one of the
+// dnsTargetKeys: their IDs first, from two narrow columns, then the rows.
+func (r *CHRepo) stageDNSTargets(ctx context.Context, snapshot *stagedFile, types, keys []string) error {
+	snapshot.stats.SourceComplete = false
+	placeholders, typeArgs := dbutil.CHIn(types)
+	seen := make(map[string]bool)
+	var ids []string
+	for len(keys) > 0 {
+		n, err := stagedIDBatch(keys)
+		if err != nil {
+			return fmt.Errorf("stageDNSTargets: %w", err)
+		}
+		keyPlaceholders, keyArgs := dbutil.CHIn(keys[:n])
+		args := append(append(append([]any{}, typeArgs...), keyArgs...), keyArgs...)
+		qctx, cancel := context.WithTimeout(ctx, loadViewTimeout)
+		snapshot.stats.SourceQueries++
+		err = r.ch.Select(qctx, func(rows driver.Rows) error {
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return err
+				}
+				if !seen[id] {
+					seen[id] = true
+					ids = append(ids, id)
+				}
+			}
+			return rows.Err()
+		}, fmt.Sprintf(selectDNSTargetIDs, placeholders, keyPlaceholders), args...)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("stageDNSTargets: %w", err)
+		}
+		keys = keys[n:]
+	}
+	if len(ids) == 0 {
+		snapshot.stats.SourceComplete = true
+		return nil
+	}
+	return r.StageRows(ctx, snapshot, types, ids)
 }
 
 // stagedReferenceCond returns the condition for one reference kind over the

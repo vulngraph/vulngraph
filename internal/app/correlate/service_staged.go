@@ -185,11 +185,14 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 		}
 		return nil
 	}
-	var firewallAccounts map[string]bool
+	var narrow stagedNarrowing
 	if changed != nil {
-		firewallAccounts = make(map[string]bool)
+		narrow.firewallAccounts = make(map[string]bool)
 		for _, account := range changedFirewallAccounts(changed) {
-			firewallAccounts[account] = true
+			narrow.firewallAccounts[account] = true
+		}
+		if scope.dnsByValue {
+			narrow.dnsTargets = changedSet
 		}
 	}
 	// Pending live verification is a result of the entire successful pass. Keep
@@ -202,7 +205,7 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 			pending[original] = staged
 			rule = staged
 		}
-		if err := s.runStagedRule(ctx, snapshot, rule, firewallAccounts, run); err != nil {
+		if err := s.runStagedRule(ctx, snapshot, rule, narrow, run); err != nil {
 			return 0, fmt.Errorf("staged rule %s: %w", rule.Name(), err)
 		}
 	}
@@ -288,6 +291,8 @@ const (
 	// refAccount: the page row reads the context rows of its own non-empty
 	// account, so the IDs to look for are accounts.
 	refAccount
+	// refDNSValue: the IDs to look for are dnsTargetKeys of the row.
+	refDNSValue
 )
 
 // stagedContextRef says which page rows read one context type of a rule.
@@ -336,9 +341,18 @@ func stagedContextRefs(rule Rule) map[string][]stagedContextRef {
 	return nil
 }
 
-// firewallAccounts are the projects a partial run evaluates the firewall rules
-// for, the only ones whose instances it loads completely. Nil is every project.
-func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule Rule, firewallAccounts map[string]bool, run func(Rule, []asset.Asset) error) error {
+// stagedNarrowing limits the rules that group their input to the groups a
+// partial snapshot holds completely. The zero value is a full sweep.
+type stagedNarrowing struct {
+	// firewallAccounts are the projects the firewall rules run for; nil is
+	// every project.
+	firewallAccounts map[string]bool
+	// dnsTargets are the changed IDs whose values DNS resolution runs for; nil
+	// is every value.
+	dnsTargets map[string]bool
+}
+
+func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule Rule, narrow stagedNarrowing, run func(Rule, []asset.Asset) error) error {
 	types, contextTypes, anchor := stagedRuleInput(rule)
 	// Absence is usable only after StageView has successfully consumed the whole
 	// source. Still call the rule once: stateful empty-sweep resets are required.
@@ -347,10 +361,10 @@ func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule R
 	}
 	switch rule.(type) {
 	case DNSPointsTo:
-		return s.runStagedDNS(ctx, snapshot)
+		return s.runStagedDNS(ctx, snapshot, narrow.dnsTargets)
 	case GCPFirewallApplies, GCPFirewallReachability:
 		for _, account := range snapshot.Accounts([]string{"gcp_firewall"}) {
-			if firewallAccounts != nil && !firewallAccounts[account] {
+			if narrow.firewallAccounts != nil && !narrow.firewallAccounts[account] {
 				continue
 			}
 			input, err := s.readStagedContext(ctx, snapshot, types, &account)

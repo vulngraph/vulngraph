@@ -161,3 +161,56 @@ func TestGCPFirewallReachability_SourceSideNeverCrossesProjects(t *testing.T) {
 	require.Equal(t, "example-project-e/instance/app", edges[0].SrcID)
 	require.Equal(t, "example-project-e/instance/bast", edges[0].DstID)
 }
+
+// A rule governs every interface on its network, and the top-level network is
+// only the first interface's. Exposure already reads network_interfaces; the
+// applies_to and lateral rules must see the same attachments.
+func TestGCPFirewall_MultiNICInstanceIsOnEveryInterfaceNetwork(t *testing.T) {
+	multiNIC := gce("proj", "default", "web")
+	multiNIC.Metadata["network_interfaces"] = `[{"network":"default","private_ipv4":"10.0.0.2"},{"network":"mgmt","private_ipv4":"10.9.0.2"}]`
+	bastion := asset.Asset{ID: "proj/instance/bastion", Type: "gce_instance", AccountID: "proj",
+		Metadata: map[string]string{"network": "mgmt", "network_tags": "bastion"}}
+
+	tests := []struct {
+		name    string
+		network string
+		applies bool
+	}{
+		{"first interface's network", "default", true},
+		{"second interface's network", "mgmt", true},
+		{"a network it has no interface on", "other", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rule := fw("proj", tt.network, "web")
+			rule.Metadata["source_tags"] = "bastion"
+			rule.Metadata["allowed"] = "tcp:22"
+			require.Equal(t, tt.applies, firewallApplies(rule, multiNIC))
+
+			g := NewGraph([]asset.Asset{rule, multiNIC, bastion})
+			applies := GCPFirewallApplies{}.Correlate(g)
+			reach := GCPFirewallReachability{}.Correlate(g)
+			if !tt.applies {
+				require.Empty(t, applies)
+				require.Empty(t, reach)
+				return
+			}
+			require.Len(t, applies, 1)
+			require.Equal(t, multiNIC.ID, applies[0].DstID)
+			if tt.network == "mgmt" {
+				require.Len(t, reach, 1, "the bastion on mgmt reaches the instance's mgmt interface")
+				require.Equal(t, multiNIC.ID, reach[0].SrcID)
+				require.Equal(t, bastion.ID, reach[0].DstID)
+			}
+		})
+	}
+
+	t.Run("source side on a second interface", func(t *testing.T) {
+		rule := fw("proj", "mgmt", "bastion")
+		rule.Metadata["source_tags"] = "web"
+		reach := GCPFirewallReachability{}.Correlate(NewGraph([]asset.Asset{rule, multiNIC, bastion}))
+		require.Len(t, reach, 1)
+		require.Equal(t, bastion.ID, reach[0].SrcID)
+		require.Equal(t, multiNIC.ID, reach[0].DstID)
+	})
+}

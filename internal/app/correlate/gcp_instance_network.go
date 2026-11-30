@@ -46,6 +46,21 @@ func gceNICs(inst asset.Asset) []gceNIC {
 		PublicIPv4: inst.PublicIP, Unknown: true}}
 }
 
+// gceOnNetwork reports whether an instance is attached to a network through
+// any of its interfaces. The top-level network is only the first interface's,
+// and a firewall rule governs every interface on its network.
+func gceOnNetwork(inst asset.Asset, network string) bool {
+	if inst.Metadata["network"] == network {
+		return true
+	}
+	for _, n := range gceNICs(inst) {
+		if n.Network != "" && n.Network == network {
+			return true
+		}
+	}
+	return false
+}
+
 func gceDestinations(n gceNIC) []gceDestination {
 	var out []gceDestination
 	if n.PublicIPv4 != "" {

@@ -72,10 +72,7 @@ func (GCPFirewallApplies) Edges(g Graph) iter.Seq[asset.Edge] {
 				if fw.AccountID == "" || fw.AccountID != inst.AccountID {
 					continue
 				}
-				if inst.Metadata["network"] != network {
-					continue
-				}
-				if !firewallTargets(fw, inst) {
+				if !firewallTargets(fw, inst) || !gceOnNetwork(inst, network) {
 					continue
 				}
 				if !yield(asset.Edge{
@@ -155,8 +152,7 @@ func (GCPFirewallReachability) Edges(g Graph) iter.Seq[asset.Edge] {
 				if fw.AccountID == "" || fw.AccountID != inst.AccountID {
 					continue
 				}
-				if inst.Metadata["network"] == network &&
-					intersects(sourceTags, splitValues(inst.Metadata["network_tags"])) {
+				if intersects(sourceTags, splitValues(inst.Metadata["network_tags"])) && gceOnNetwork(inst, network) {
 					sources = append(sources, inst)
 				}
 			}
@@ -236,7 +232,7 @@ func firewallApplies(fw, inst asset.Asset) bool {
 		return false
 	}
 	fwNet := fw.Metadata["network"]
-	if fwNet == "" || fwNet != inst.Metadata["network"] {
+	if fwNet == "" {
 		return false
 	}
 	if fw.Metadata["disabled"] == "true" {
@@ -245,7 +241,7 @@ func firewallApplies(fw, inst asset.Asset) bool {
 	if dir := fw.Metadata["direction"]; dir != "" && dir != "INGRESS" {
 		return false
 	}
-	return firewallTargets(fw, inst)
+	return firewallTargets(fw, inst) && gceOnNetwork(inst, fwNet)
 }
 
 // firewallTargets applies a rule's target scoping to a same-network instance:

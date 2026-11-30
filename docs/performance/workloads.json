@@ -4015,6 +4015,7 @@
         "module:internal/app/correlate/k8s_service_account.go",
         "module:internal/app/correlate/network_match.go",
         "module:internal/app/correlate/network_ports.go",
+        "module:internal/app/correlate/partial_source.go",
         "module:internal/app/correlate/partial_scope.go",
         "module:internal/app/correlate/port_eval.go",
         "module:internal/app/correlate/reachability.go",

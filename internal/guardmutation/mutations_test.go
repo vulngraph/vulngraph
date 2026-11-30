@@ -2558,6 +2558,13 @@ var mutations = []Mutation{
 			"serving the old rows for every repository whose tree does not change",
 	},
 	{
+		Guard: "TestCorpusSourceAlertsOutlastTheRefreshInterval", Pkg: "./internal/obs",
+		File: "internal/obs/metrics.go",
+		Old:  "const corpusSourceTTL = 5 * time.Minute", New: "const corpusSourceTTL = 10 * time.Minute",
+		Why: "whole-table metric sources refreshed no faster than the alerts' 10m windows let an alert evaluate " +
+			"without a refreshed reading, so it can miss a real backlog or flap",
+	},
+	{
 		Guard: "TestCollect_SameNameTwoZones", Pkg: "./internal/collect/gcp",
 		File: "internal/collect/gcp/gcp.go",
 		Old:  "\treturn projectID + \"/\" + zone + \"/\" + name\n",

@@ -115,6 +115,17 @@ largest scope's open findings, peak hourly changed assets/findings, and
 observed read concurrency. Give the measurement window and distinguish
 semantic changes from repeated observations. Use aggregate exports only.
 
+For a DNS-heavy pilot, count provider record sets and distinct stored asset
+IDs separately. Report counts by type, zone-to-record edges, matched
+record-to-target edges, busiest zone, changed record sets per hour, and
+findings per type. Record values in one set are metadata on a single asset.
+At this revision the GCP DNS collector keys by project, zone and name,
+omitting record type. The Route 53 collector includes type but omits the
+routing set identifier. Record sets sharing those keys cannot be counted as
+distinct graph IDs. Include same-name A/AAAA and routed records in the
+fixture and check expected identities before using its asset total for sizing.
+Keep the dense 20-findings-per-asset stress case as a separate workload.
+
 The earlier 5k / 100k lifecycle verified its wave outputs but recorded one
 ClickHouse network exception (210) on the Findings List key-selection query,
 ID `fd7e1e1f-0fa1-4c77-8084-34c6da7411db`, at 17:42:16.471687 UTC on

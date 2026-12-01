@@ -88,10 +88,14 @@ func TestSyncWorker_Work_SkippedSweepRechecksTimeDependent(t *testing.T) {
 	fp.day = "2000-01-01"
 	require.NoError(t, connSvc.UpdateSyncFingerprint(ctx, created.ID, combineSyncFingerprint(fp)))
 
-	time.Sleep(1100 * time.Millisecond) // last_observed_at has second precision
+	// An unchanged finding is not rewritten within a day of its last stamp, so
+	// its stamp cannot show that the check ran. A finding closed in the
+	// meantime can: only a check that ran and fired again reopens it.
+	require.NoError(t, findingSvc.Resolve(ctx, []finding.Finding{first}, finding.ReasonFixed))
+	require.True(t, eolFinding().Resolved())
+	time.Sleep(1100 * time.Millisecond) // row versions have second precision
 	require.NoError(t, w.Work(ctx, job))
-	require.True(t, eolFinding().LastObservedAt.After(first.LastObservedAt),
-		"the skipped sweep must re-run the time-dependent check")
+	require.False(t, eolFinding().Resolved(), "the skipped sweep must re-run the time-dependent check")
 
 	c, err = connSvc.Get(ctx, created.ID)
 	require.NoError(t, err)

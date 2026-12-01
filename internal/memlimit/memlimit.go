@@ -63,9 +63,9 @@ const DefaultGCPercent = 60
 // reads four times in one run, for memory a collection then freed.
 //
 // At this share the runtime collects harder before admission would close. It
-// must stay below worklimit's pause threshold; TestGoBudgetSitsBelowThePause
-// Threshold in that package pins the relationship. On a 4 GiB container the
-// 1 GiB reserve is already the tighter bound, so nothing changes there.
+// must stay below worklimit's pause threshold, which that package pins with
+// TestGoBudgetSitsBelowThePauseThreshold. On a 4 GiB container the 1 GiB
+// reserve is already the tighter bound, so nothing changes there.
 const WorkerSharePercent int64 = 75
 
 // Budget is the outcome of the derivation, suitable for logging as one line.

@@ -95,7 +95,7 @@ func runAWSProtocolEstate(t *testing.T, mode string) {
 	rebuild := LadybugSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{findings}) })
 	deps := Deps{Capacity: capacity, Connectors: conns, Registry: reg, Assets: inv, Findings: findings, Checks: checks.Default(),
 		Enrich: enrich.NewService(findings, enrich.NewSignalCHRepo(ch), []enrich.Source{enrich.BaseSeverity{}}), EnrichCache: cache,
-		Correlate: correlate.NewService(correlate.NewCHRepo(ch), inv, envelopeRules()).WithStagedViews(correlate.DefaultStagedViewLimits()), LadybugSync: rebuild}
+		Correlate: correlate.NewService(correlate.NewCHRepo(ch), inv, envelopeCorrelationRules()).WithStagedViews(correlate.DefaultStagedViewLimits()), LadybugSync: rebuild}
 	var product *deploymentObservation
 	if mode != "inventory" {
 		product = newDeploymentObservation(t)

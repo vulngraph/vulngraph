@@ -85,6 +85,14 @@ func (r *CHRepo) Summary(ctx context.Context, f Filter) (Summary, error) {
 	if f.Source != "" {
 		query = fmt.Sprintf(summaryOpenFindings, "WHERE source = ?")
 		args = append(args, f.Source)
+	} else {
+		// The estate-wide join can exceed the query memory limit building a
+		// hash table for all enrichment rows. Bound sorting and allow spill.
+		qCtx = r.ch.WithQuerySettings(qCtx, map[string]any{
+			"join_algorithm":                       "full_sorting_merge",
+			"max_bytes_before_external_sort":       128 << 20,
+			"max_bytes_ratio_before_external_sort": 0,
+		})
 	}
 
 	s := newSummary()

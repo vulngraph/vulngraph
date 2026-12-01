@@ -56,11 +56,9 @@ const DefaultGCPercent = 60
 //
 // The worker's admission controller (internal/worklimit) stops admitting work
 // when the container reaches 80% of its limit and cancels admitted work at 90%.
-// Without this cap the Go limit on a large container sits above both: on a
-// 16 GiB worker the runtime was allowed 13.75 GiB, so it let collectable
-// garbage grow past the 12.8 GiB at which admission closes. Syncing a million
-// assets, that closed admission about once a minute and cancelled in-flight
-// reads four times in one run, for memory a collection then freed.
+// Without this cap the Go limit on a large container sits above both, so the
+// runtime lets collectable garbage grow past the level at which admission
+// closes and in-flight work is cancelled, for memory a collection then frees.
 //
 // At this share the runtime collects harder before admission would close. It
 // must stay below worklimit's pause threshold, which that package pins with

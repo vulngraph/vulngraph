@@ -12,11 +12,10 @@ import (
 // signalRefreshMaxRows is the most node rows one in-place signal refresh writes.
 //
 // The write holds the lock that every graph read waits on, and it runs inside
-// the serving database's buffer pool. Measured on a 1,000,001-node graph, about
-// 280,000 changed rows held that lock for 15.7 s and then exhausted a 1280 MB
-// pool. Above this limit the caller builds a replacement graph instead, which
-// readers do not wait on. At the measured ~56 µs per row this bounds the hold
-// to roughly half a second.
+// the serving database's buffer pool. A refresh that touches a large share of a
+// large graph blocks readers past their deadlines and can exhaust that pool.
+// Above this limit the caller builds a replacement graph instead, which
+// readers do not wait on. The limit keeps the hold well under a second.
 const signalRefreshMaxRows = 10_000
 
 // errSignalRefreshTooLarge reports a refresh refused before any write. The

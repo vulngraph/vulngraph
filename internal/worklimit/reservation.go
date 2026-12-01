@@ -8,13 +8,12 @@ import (
 // syncReservePercent is the share of the container memory limit that the
 // results held by running syncs may claim together.
 //
-// A sync holds its collector's whole result until it finishes. Syncing a
-// million assets on a 16 GiB worker, 14 connectors of about 350,000 findings
-// each were admitted together: roughly 5.5 GiB of live results, which the
-// collector's garbage allowance and the graph's own memory carried past the
-// 80% pause threshold within seconds, after which those syncs took 20 to 43
-// seconds each. A quarter of the limit leaves room for that allowance and for
-// the worker's baseline below the resume threshold.
+// A sync holds its collector's whole result until it finishes. Admitted by
+// count alone, several large connectors start together, and their results,
+// with the collector's garbage allowance and the graph's own memory on top,
+// carry the worker past its pause threshold. A quarter of the limit leaves
+// room for that allowance and for the worker's baseline below the resume
+// threshold.
 const syncReservePercent = 25
 
 // reservation is one admitted execution's claim, updated when the work reports

@@ -62,9 +62,8 @@ func sameListing(stored StoredObservation, observed Finding) bool {
 // a re-observation that changed nothing is written anyway.
 //
 // A producer that re-observes a finding with the same inputs has nothing new
-// to store except the stamp, and at 20M findings rewriting every row on every
-// sync was most of an unchanged sync's time: about 10,400 insert batches per
-// cycle, 20 to 43 seconds for a connector of 350,000 findings. The stamp
+// to store except the stamp, and rewriting every row on every sync is most of
+// what an unchanged sync of a large connector does. The stamp
 // (last_observed_at) is read with coarse horizons only: the dark-source alert
 // at 7 days, package and image departure at 30 days, the table TTL at 365.
 // One day keeps every one of them true.

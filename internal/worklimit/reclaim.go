@@ -16,9 +16,8 @@ const reclaimInterval = time.Minute
 // native memory or file cache. The minimum interval across episodes applies
 // only after an attempt that did not clear the pressure: one that did has shown
 // the memory was collectable, and making the next episode wait the interval
-// leaves a worker with nothing running closed for most of each minute. On a
-// 16 GiB worker syncing a million assets, 7 GiB of unreachable heap sat for 40
-// to 50 seconds per episode, seven times in one sync cycle.
+// leaves a worker with nothing running closed for most of each minute, holding
+// heap that one collection frees.
 func (c *Controller) reclaimIdle(ctx context.Context) {
 	c.mu.Lock()
 	now := c.now()

@@ -39,10 +39,6 @@ Older reports below describe the materialized reader at the time of measurement;
 that historical row cap is not the current production limit. The current path uses
 explicit byte and temporary-storage budgets.
 
-For an iteration on a measured bottleneck, start with the
-[short feedback loop](feedback-loop.md): focused regressions, a matched component
-probe, then a full estate confirmation. The small checks do not certify capacity.
-
 ## Shipped improvements and remaining acceptance
 
 Resource admission and its limits are described in
@@ -55,14 +51,14 @@ run was recorded. Use this table for current implementation status.
 | Area | Shipped and measured | Still to establish |
 | --- | --- | --- |
 | Inventory pages | [Version-key hydration](../specs/asset-derived-state.md#inventory-page-costs) preserves effective risk/drift and passes the measured 100k page budgets. | Selective-read amplification and sustained full-profile HTTP/browser costs. |
-| Findings and large joins | [Latest-row query rewrite](large-join-measurements.md); [5m-finding/100m-membership catch-up](catchup-capacity.md) passes the recorded larger database configuration. [Dense finding readers](dense-enrichment.md) add a verified ranked prefix with full-query fallback and narrow resolution lookups; fallback and smaller-case costs remain explicit. | Sustained mixed-pipeline capacity at each corpus shape; the short database runs and intermediate-reader comparisons are not a whole-estate guarantee. |
+| Findings and large joins | [Latest-row query rewrite](large-join-measurements.md); [5m-finding/100m-membership catch-up](catchup-capacity.md) passes the recorded larger database configuration. | Sustained mixed-pipeline capacity at that corpus size; the short database runs are not a whole-estate guarantee. |
 | Graph source reads | [Projected asset fields](graph-projection-measurements.md) and [bounded critical-edge aggregation/input blocks](critical-edge-measurements.md) reduce measured memory and allocation costs. | Dense/high-fanout native builds, retained old/new graphs, aged recovery and complete resource budgets. |
 | Graph finding signals | [Bounded signal aggregation and join](signal-rollup.md) completes three exact reads of 20m fully enriched findings with the same 2 GiB query cap and an explicit 60-second background deadline. | Cold production scoring, concurrent graph source reads, spill IO and complete dense-estate freshness. |
 | Native graph scoring | [Final-score COPY and reusable traversal buffers](native-risk-loading.md) reduce measured fresh-build and score-refresh costs at up to one million nodes. | Source SQL, snapshot-write cost, concurrent readers/ingestion and sustained resource/freshness profiles remain separate measurements. |
-| Asset observation-history reads | [Bounded native ID batches](sync-history.md) reduce asset timestamp-history queries and measured 100k unchanged-sync time. Finding observation-history reads retain their separate batching path. | Observation/edge write amplification, provider transport, concurrent connectors and downstream freshness remain separate costs. |
+| Sync history reads | [Bounded native ID batches](sync-history.md) reduce timestamp-history queries and measured 100k unchanged-sync time. | Observation/edge write amplification, provider transport, concurrent connectors and downstream freshness remain separate costs. |
 | Correlation | [Bounded source/context/output replay](../specs/bounded-correlation.md) is the production default; the former 600k row refusal is a historical control. | All populated rule families, per-rule context exhaustion, RAM-only and multi-replica capacity. |
-| Enrichment | [Bounded durable work](../specs/bounded-enrichment-work.md) separates compact pending revisions from 128-row scoring units. Finite source passes, fused fingerprint reads, revision-safe completion and startup-only periodic staggering retain explicit replay semantics. [Dense results](dense-enrichment.md) distinguish component gains, timely static-factor evidence and failed lifecycle attempts. | Every graph-dependent scoring input, complete dense lifecycle acceptance and sustained backlog. Separate checkpoint recovery passes exact output/error checks; it does not replace the failed collection phases. A source pass or fresh cache check is not scoring completion. |
-| Worker admission | [Shared capacity control](../worker-capacity.md) admits collection before Result allocation, coordinates heavy phases and durably defers pressure. Idle reclamation can return discarded Go memory before new admission; live Go and native memory cannot be assumed reclaimable. Earlier 5k and incomplete 4-GiB diagnostics retain their original outcomes. | Single-operation allocation bounds, completed no-swap capacity, sustained freshness and cluster-wide admission. Survival and isolated reclamation do not establish a capacity pass. |
+| Enrichment | [Durable sweep progress and continuation](../specs/enrichment-sweep-progress.md) fix cached-prefix starvation and idle gaps. The later million-asset cohort verifies every expected static severity factor. | Every graph-dependent scoring input, sustained backlog and failure recovery. |
+| Worker admission | [Shared capacity control](../worker-capacity.md) admits collection before Result allocation, coordinates heavy phases and durably defers pressure. The 5k lifecycle replay passes; the 4-GiB million-target diagnostic stays alive but cannot complete graph replacement. | Single-operation allocation bounds, completed no-swap capacity, sustained freshness and cluster-wide admission. Survival does not establish a capacity pass. |
 | Observation and lifecycle correctness | [Derived state](../specs/asset-derived-state.md) prevents stale whole-asset rewrites; proof-aware traversal excludes confirmed-deleted endpoints. | Coherent generations across source tables and broader partial-source/recovery scenarios. |
 | Mixed execution | One [million-asset cohort](../specs/bounded-correlation.md#integrated-validation-and-limits) completes six waves with native COPY/BFS, real queues and periodic enrichment. | No-swap sizing, temporary-volume enforcement, aged/multi-replica recovery, a 24-hour soak and the combined huge-corpus workload. |
 
@@ -191,3 +187,54 @@ budgets and scoped million-asset evidence. Neither report establishes full-profi
 
 [Critical-edge source measurements](critical-edge-measurements.md) record bounded
 ordered aggregation, exact version/property checks and the smaller-input tradeoff.
+
+### LocalStack connector sync and GitHub packages
+
+Run this opt-in integration check on a machine with Docker, AWS CLI, Go, Helm,
+and the pinned Ladybug library for the worker image's architecture. The runner
+creates fresh Postgres and ClickHouse stores and a private LocalStack 4.8
+container for Route 53 and EC2. A pinned Moto sidecar serves the ECS APIs on
+the same private network. The AWS CLI uses fixture credentials
+and an explicit loopback endpoint.
+
+```sh
+PERF_LINUX_GO_CACHE=/tmp/vg-localstack-go-cache \
+PERF_ENVELOPE_TEST='^TestLocalStackPackageSync$' \
+  bash scripts/benchmark-connector-envelope.sh smoke /tmp/vg-localstack-sync
+```
+
+Choose a fresh output directory. Two live AWS listings exercise the initial
+and unchanged sync paths. The repeatable inventory includes the following resources.
+
+- 1,000 EC2 instances split between two instance types, subnets and security groups. The check reads back every provisioned instance ID and its security-group, subnet and VPC edges.
+- 1,000 EBS volumes and 3,000 DNS A records with hosted-zone edges.
+- Two ECS clusters, eight services and eight container definitions. The test verifies cluster membership on each service and each service-to-container edge. Desired count is zero, so no container images are pulled or tasks executed.
+
+The check compares public and VPC-only SSH
+ingress, changes the public rule in LocalStack, and checks the finding's
+resolution on a third sync.
+
+Two local HTTPS GitHub SBOM responses supply packages for a vulnerable
+repository and a clean control. The test replays the collected inventory
+through the GitHub sync worker, verifies both repository dependency edges,
+and dispatches the OSV worker against a synthetic advisory server. It checks
+the affected package, its clean counterpart, and that an immediate second
+dispatch makes zero additional advisory batch requests. After SSH remediation, the test submits a full correlation job to River. Its
+completion enqueues the Ladybug rebuild. The first graph timer stops after Cypher reads
+verify the 1,000 collected instance-to-security-group links and the 1,000
+independently derived group memberships. The logs report each sync, correlation,
+rebuild, and first-sync-to-verified-graph elapsed time.
+
+After first graph publication the test starts the River enrichment and feed
+queues. It drains the queued finding jobs and backfill, verifies every open
+finding has a persisted score band, refreshes the graph and repeats the
+membership query. The second timer includes this work. Scoring uses base
+severity, KEV and exposure type. External feeds, model calls and notifications
+are disabled.
+
+Sync and OSV workers are invoked directly. The first timer includes the unchanged syncs, local advisory
+lookup, remediation sync and test reads. Setup, migrations and compilation are
+timed separately by the runner. Moto does not implement an unfiltered
+DescribeCapacityProviders request in this image. The AWS collector flags the
+listing as partial and skips absence-based retirement. This fixture exercises
+update and finding resolution. It does not measure deletion, live provider quotas or the wait for a scheduled full sweep.

@@ -43,7 +43,7 @@ async function classify(title, {
   return added;
 }
 
-async function selected(inputs, prs) {
+async function selected(inputs, prs, pullRequest) {
   const github = {
     rest: { pulls: {
       list: 'pulls',
@@ -55,15 +55,19 @@ async function selected(inputs, prs) {
       return prs;
     },
   };
-  return select(github, { repo, payload: { inputs } });
+  return select(github, { repo, payload: { inputs, pull_request: pullRequest } });
 }
 
 const pr = (number, state = 'open', base = 'main') => ({ number, state, base: { ref: base } });
 
-test('only trusted main-branch scheduled/manual automation can write labels', () => {
+test('only the trusted main-branch workflow can write labels, and it never runs PR code', () => {
   assert.match(workflow, /  schedule:/);
   assert.match(workflow, /  workflow_dispatch:/);
-  assert.doesNotMatch(workflow, /^  (pull_request|pull_request_target|workflow_run|issue_comment):/m);
+  // pull_request_target runs this file from main with a write token. The
+  // checkout/run/secrets/interpolation bans below are what keep that safe.
+  assert.match(workflow, /^  pull_request_target:.*\n    types: \[[a-z_, ]+\]\n    branches: \[main\]\n/m);
+  assert.doesNotMatch(workflow, /^  (pull_request|workflow_run|issue_comment):/m);
+  assert.doesNotMatch(workflow, /\$\{\{\s*github\.event\.pull_request\.(?!number\b)/);
   assert.match(workflow, /if: github.repository == 'vulngraph\/vulngraph' && github.ref == 'refs\/heads\/main'/);
   assert.doesNotMatch(workflow, /actions\/checkout|\brun:|\bsecrets\./);
   for (const script of scripts) assert.doesNotMatch(script, /\$\{\{/);
@@ -78,6 +82,12 @@ test('only trusted main-branch scheduled/manual automation can write labels', ()
 test('scheduled selection paginates and filters open PRs targeting main', async () => {
   assert.equal(await selected(undefined, [pr(53), pr(54), pr(55, 'closed'), pr(56, 'open', 'release')]), '53\n54');
   assert.equal(await selected(undefined, []), '');
+});
+
+test('a PR event selects only that PR, and only while open and targeting main', async () => {
+  assert.equal(await selected(undefined, [pr(53), pr(54)], { number: 54 }), '54');
+  assert.equal(await selected(undefined, [pr(54, 'closed')], { number: 54 }), '');
+  assert.equal(await selected(undefined, [pr(54, 'open', 'release')], { number: 54 }), '');
 });
 
 test('manual selection is scoped to one open PR targeting main', async () => {

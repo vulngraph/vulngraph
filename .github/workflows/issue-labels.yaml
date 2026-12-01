@@ -1,0 +1,26 @@
+name: Issue labels
+
+on:
+  issues:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  label:
+    if: github.repository == 'vulngraph/vulngraph'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      # Issue text is never read: the label depends only on the issue's label history.
+      - name: Mark for triage
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const issue = { ...context.repo, issue_number: context.payload.issue.number };
+            const events = await github.paginate(github.rest.issues.listEvents, { ...issue, per_page: 100 });
+            const triaged = events.some(event =>
+              ['labeled', 'unlabeled'].includes(event.event) && event.label?.name === 'needs-triage');
+            if (!triaged) await github.rest.issues.addLabels({ ...issue, labels: ['needs-triage'] });

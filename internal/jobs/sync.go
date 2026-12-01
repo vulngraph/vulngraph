@@ -328,7 +328,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		// other rather than as one concatenated slice, which would hold a second
 		// copy of the collector's findings.
 		diff := observationDiff(changedAssetIDs)
-		runErr = recorded.record(ctx, w.findings, w.suppressions, w.checks.Run(checkTargets, now), diff, "")
+		runErr = w.checks.RunBatched(checkTargets, now, findingRecordChunk, func(batch []finding.Finding) error {
+			return recorded.record(ctx, w.findings, w.suppressions, batch, diff, "")
+		})
 		if runErr == nil {
 			runErr = recorded.record(ctx, w.findings, w.suppressions, res.Findings, diff, c.ID)
 		}

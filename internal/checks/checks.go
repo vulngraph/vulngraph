@@ -381,6 +381,40 @@ func (r *Registry) TimeDependent() *Registry {
 // replica count. Mirrors the GuardDuty (resource, type) collapse.
 func (r *Registry) Run(assets []asset.Asset, now time.Time) []finding.Finding {
 	var out []finding.Finding
+	// The callback cannot fail, so neither can the run.
+	_ = r.RunBatched(assets, now, len(assets)+1, func(batch []finding.Finding) error {
+		out = append(out, batch...)
+		return nil
+	})
+	return out
+}
+
+// RunBatched is Run for a caller that consumes findings as they are produced:
+// emit receives them in batches of at most size and may reuse nothing from a
+// batch after it returns. The findings are the ones Run returns, in the same
+// order. Workload roll-ups are emitted last, after every pod was seen, because
+// a roll-up is not complete until then; they are one per (workload, check),
+// so what is held until the end is bounded by workloads, not by assets.
+//
+// An error from emit stops the run and is returned as it is.
+func (r *Registry) RunBatched(assets []asset.Asset, now time.Time, size int, emit func([]finding.Finding) error) error {
+	size = max(size, 1)
+	batch := make([]finding.Finding, 0, min(size, 1024))
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		err := emit(batch)
+		batch = make([]finding.Finding, 0, min(size, 1024))
+		return err
+	}
+	add := func(f finding.Finding) error {
+		batch = append(batch, f)
+		if len(batch) < size {
+			return nil
+		}
+		return flush()
+	}
 	agg := newWorkloadAggregator()
 	for _, a := range assets {
 		for _, c := range r.checks {
@@ -394,10 +428,17 @@ func (r *Registry) Run(assets []asset.Asset, now time.Time) []finding.Finding {
 			if agg.absorb(a, f) {
 				continue
 			}
-			out = append(out, f)
+			if err := add(f); err != nil {
+				return err
+			}
 		}
 	}
-	return append(out, agg.findings()...)
+	for _, f := range agg.findings() {
+		if err := add(f); err != nil {
+			return err
+		}
+	}
+	return flush()
 }
 
 // workloadAggregator groups pod findings by (owner workload, check). The

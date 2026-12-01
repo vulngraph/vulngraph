@@ -19,8 +19,11 @@ type recheckFindings struct {
 	byResource map[string][]finding.Finding
 	reads      [][]string
 	readErr    error
-	recorded   map[string][]finding.ObservedRef
-	recordErr  error
+	// maxRows, when set, refuses a read whose result would exceed it, as
+	// ByResourceIDs does past its row guard.
+	maxRows   int
+	recorded  map[string][]finding.ObservedRef
+	recordErr error
 }
 
 func (f *recheckFindings) ByResourceIDs(_ context.Context, ids []string) ([]finding.Finding, error) {
@@ -31,6 +34,9 @@ func (f *recheckFindings) ByResourceIDs(_ context.Context, ids []string) ([]find
 	var out []finding.Finding
 	for _, id := range ids {
 		out = append(out, f.byResource[id]...)
+	}
+	if f.maxRows > 0 && len(out) > f.maxRows {
+		return nil, fmt.Errorf("ByResourceIDs: %w", finding.ErrResultTooLarge)
 	}
 	return out, nil
 }
@@ -113,4 +119,46 @@ func TestOfferResourceFindingsFailsWhenAnyStepDoes(t *testing.T) {
 			require.ErrorIs(t, err, boom)
 		})
 	}
+}
+
+// Dense resources must stay on the targeted path: a read refused for its size
+// is split, not turned into a failed recheck.
+func TestOfferResourceFindingsSplitsAReadThatIsTooLarge(t *testing.T) {
+	const resources, perResource, guard = 167, 300, 50_000
+	findings := &recheckFindings{byResource: map[string][]finding.Finding{}, maxRows: guard}
+	ids := make([]string, resources)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("r-%03d", i)
+		for j := range perResource {
+			findings.byResource[ids[i]] = append(findings.byResource[ids[i]],
+				finding.Finding{ID: fmt.Sprintf("f-%03d-%03d", i, j), Source: "cspm"})
+		}
+	}
+	queue := &recheckQueue{}
+	n, err := offerResourceFindings(context.Background(), findings, findings, queue, ids, "b")
+	require.NoError(t, err)
+	assert.Equal(t, resources*perResource, n, "every finding is offered")
+	assert.Len(t, findings.recorded["b"], resources*perResource)
+	assert.Equal(t, []string{"b"}, queue.started)
+	seen := map[string]int{}
+	for _, read := range findings.reads[1:] {
+		for _, id := range read {
+			seen[id]++
+		}
+	}
+	for _, id := range ids {
+		assert.Equal(t, 1, seen[id], "%s is read once after the refused attempt", id)
+	}
+}
+
+func TestOfferResourceFindingsFailsWhenOneResourceAloneIsTooLarge(t *testing.T) {
+	findings := &recheckFindings{maxRows: 2, byResource: map[string][]finding.Finding{
+		"small": {{ID: "f-1", Source: "cspm"}},
+		"huge":  {{ID: "f-2", Source: "cspm"}, {ID: "f-3", Source: "cspm"}, {ID: "f-4", Source: "cspm"}},
+	}}
+	queue := &recheckQueue{}
+	_, err := offerResourceFindings(context.Background(), findings, findings, queue, []string{"small", "huge"}, "b")
+	require.ErrorIs(t, err, finding.ErrResultTooLarge)
+	assert.Empty(t, findings.recorded, "a recheck that could not read everything offers nothing")
+	assert.Empty(t, queue.started)
 }

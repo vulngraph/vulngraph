@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -10,7 +11,7 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// recheckResourceBatch bounds one ByResourceIDs read.
+// recheckResourceBatch is the most resources one ByResourceIDs read names.
 const recheckResourceBatch = 500
 
 type resourceFindingReader interface {
@@ -54,11 +55,22 @@ func (w *EnrichSweepWorker) recheckChangedResources(ctx context.Context) bool {
 // pages is not an offer.
 func offerResourceFindings(ctx context.Context, reader resourceFindingReader, recorder findingChangeRecorder, queue changeQueue, resourceIDs []string, batch string) (int, error) {
 	var refs []finding.ObservedRef
-	for start := 0; start < len(resourceIDs); start += recheckResourceBatch {
-		rows, err := reader.ByResourceIDs(ctx, resourceIDs[start:min(start+recheckResourceBatch, len(resourceIDs))])
+	// ByResourceIDs refuses a result over its row guard, and how many findings
+	// a resource has is not known in advance: 500 resources of 300 findings
+	// each are three times the guard. A refused read is retried with half the
+	// resources, down to one, and the smaller size is kept for the rest.
+	size := recheckResourceBatch
+	for start := 0; start < len(resourceIDs); {
+		end := min(start+size, len(resourceIDs))
+		rows, err := reader.ByResourceIDs(ctx, resourceIDs[start:end])
+		if errors.Is(err, finding.ErrResultTooLarge) && end-start > 1 {
+			size = (end - start + 1) / 2
+			continue
+		}
 		if err != nil {
 			return 0, fmt.Errorf("offerResourceFindings: %w", err)
 		}
+		start = end
 		for _, f := range rows {
 			if !f.Resolved() {
 				refs = append(refs, finding.ObservedRef{ID: f.ID, Source: f.Source})

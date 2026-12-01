@@ -51,6 +51,23 @@ const MinGoLimitMiB int64 = 512
 // 1/GOGC while the memory saved is bounded by the live set.
 const DefaultGCPercent = 60
 
+// WorkerSharePercent caps the worker's Go budget plus the cgo buffer pool at
+// this share of the container limit.
+//
+// The worker's admission controller (internal/worklimit) stops admitting work
+// when the container reaches 80% of its limit and cancels admitted work at 90%.
+// Without this cap the Go limit on a large container sits above both: on a
+// 16 GiB worker the runtime was allowed 13.75 GiB, so it let collectable
+// garbage grow past the 12.8 GiB at which admission closes. Syncing a million
+// assets, that closed admission about once a minute and cancelled in-flight
+// reads four times in one run, for memory a collection then freed.
+//
+// At this share the runtime collects harder before admission would close. It
+// must stay below worklimit's pause threshold; TestGoBudgetSitsBelowThePause
+// Threshold in that package pins the relationship. On a 4 GiB container the
+// 1 GiB reserve is already the tighter bound, so nothing changes there.
+const WorkerSharePercent int64 = 75
+
 // Budget is the outcome of the derivation, suitable for logging as one line.
 type Budget struct {
 	CgroupLimit   int64  // bytes; 0 when unlimited or unreadable
@@ -78,6 +95,17 @@ func (b Budget) String() string {
 // there is nothing to derive from, so an explicit envLimit stands as-is and absent
 // that nothing is applied — guessing a limit is worse than the runtime default.
 func Derive(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget {
+	return derive(cgroupLimit, ladybugBuffer, reserve, envLimit, 0)
+}
+
+// DeriveWorker is Derive for the process that runs the admission controller:
+// the budget is additionally capped so Go plus the cgo buffer pool stay within
+// WorkerSharePercent of the container limit.
+func DeriveWorker(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget {
+	return derive(cgroupLimit, ladybugBuffer, reserve, envLimit, WorkerSharePercent)
+}
+
+func derive(cgroupLimit, ladybugBuffer, reserve, envLimit, sharePercent int64) Budget {
 	b := Budget{CgroupLimit: cgroupLimit, LadybugBuffer: ladybugBuffer, Reserve: reserve}
 
 	if cgroupLimit <= 0 {
@@ -88,6 +116,10 @@ func Derive(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget {
 
 	derived := cgroupLimit - ladybugBuffer - reserve
 	effective, source := derived, "derived from the cgroup limit minus the cgo buffer pool and reserve"
+	if share := cgroupLimit*sharePercent/100 - ladybugBuffer; sharePercent > 0 && share < derived {
+		derived, effective = share, share
+		source = fmt.Sprintf("derived from %d%% of the cgroup limit, below the worker's admission threshold, minus the cgo buffer pool", sharePercent)
+	}
 	if envLimit > 0 && envLimit < derived {
 		effective, source = envLimit, fmt.Sprintf(
 			"GOMEMLIMIT=%dMiB is tighter than the %dMiB derived budget; honouring the tighter value",
@@ -111,7 +143,16 @@ func Derive(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget {
 //
 // getenv is injected for testability; pass os.Getenv.
 func Apply(getenv func(string) string, ladybugBufferMB int) Budget {
-	b := Derive(
+	return apply(getenv, ladybugBufferMB, Derive)
+}
+
+// ApplyWorker is Apply with the worker's admission cap (DeriveWorker).
+func ApplyWorker(getenv func(string) string, ladybugBufferMB int) Budget {
+	return apply(getenv, ladybugBufferMB, DeriveWorker)
+}
+
+func apply(getenv func(string) string, ladybugBufferMB int, derive func(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget) Budget {
+	b := derive(
 		CgroupLimit(),
 		int64(ladybugBufferMB)*MiB,
 		reserveFromEnv(getenv),

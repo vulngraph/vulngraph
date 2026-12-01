@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/memlimit"
 )
 
 func TestIdleReclaimRequiresKnownMemoryPressure(t *testing.T) {
@@ -123,6 +125,14 @@ func TestIdleReclaimThatClearedPressureDoesNotDelayTheNextEpisode(t *testing.T) 
 		require.Equal(t, episode, calls)
 		require.NoError(t, c.Run(t.Context(), Sync, func(context.Context) error { return nil }))
 	}
+}
+
+// The Go runtime must start collecting harder before admission closes, or
+// collectable garbage closes it.
+func TestGoBudgetSitsBelowThePauseThreshold(t *testing.T) {
+	require.Less(t, memlimit.WorkerSharePercent, int64(pausePercent))
+	require.GreaterOrEqual(t, memlimit.WorkerSharePercent, int64(resumePercent),
+		"a budget below the resume threshold buys nothing and costs collection time")
 }
 
 func runCapacityMonitor(c *Controller, ctx context.Context) <-chan error {

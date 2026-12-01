@@ -56,13 +56,13 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 		if err != nil {
 			return fmt.Errorf("serve: %w", err)
 		}
-		applyMemoryBudget(ctx, getenv, bufMB)
+		applyMemoryBudget(ctx, getenv, bufMB, memlimit.Apply)
 		return serve(ctx, getenv)
 	case "worker":
-		applyMemoryBudget(ctx, getenv, workerLadybugBufferMB(getenv))
+		applyMemoryBudget(ctx, getenv, workerLadybugBufferMB(getenv), memlimit.ApplyWorker)
 		return worker(ctx, getenv)
 	case "scanner":
-		applyMemoryBudget(ctx, getenv, 0) // no Ladybug on the scanner pod
+		applyMemoryBudget(ctx, getenv, 0, memlimit.Apply) // no Ladybug on the scanner pod
 		return scanner(ctx, getenv)
 	case "migrate":
 		return migrate.Run(ctx, pgDSN(getenv), chDSN(getenv))
@@ -102,8 +102,11 @@ func printVersion(w io.Writer) error {
 // collectors and the Ladybug rebuild start allocating, not after. ladybugBufferMB is how
 // much of the container is spoken for by the cgo buffer pool, which GOMEMLIMIT
 // cannot see — see internal/memlimit.
-func applyMemoryBudget(ctx context.Context, getenv func(string) string, ladybugBufferMB int) {
-	b := memlimit.Apply(getenv, ladybugBufferMB)
+//
+// apply is memlimit.ApplyWorker for the process that runs the admission
+// controller and memlimit.Apply for the others.
+func applyMemoryBudget(ctx context.Context, getenv func(string) string, ladybugBufferMB int, apply func(func(string) string, int) memlimit.Budget) {
+	b := apply(getenv, ladybugBufferMB)
 	log.FromContext(ctx).Info().
 		Int64("cgroup_mib", b.CgroupLimit/memlimit.MiB).
 		Int64("ladybug_buffer_mib", b.LadybugBuffer/memlimit.MiB).

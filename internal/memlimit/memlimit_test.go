@@ -130,6 +130,44 @@ func TestDerive(t *testing.T) {
 	}
 }
 
+func TestDeriveWorker(t *testing.T) {
+	tests := []struct {
+		name            string
+		cgroup, ladybug int64
+		envLimit        int64
+		wantLimit       int64
+		wantReason      string
+	}{
+		{name: "a large container is capped at its share minus the pool",
+			cgroup: 16384 * MiB, ladybug: 1280 * MiB, wantLimit: 11008 * MiB, wantReason: "admission threshold"},
+		{name: "on a 4 GiB container the reserve is already as tight",
+			cgroup: 4096 * MiB, ladybug: 1280 * MiB, wantLimit: 1792 * MiB, wantReason: "reserve"},
+		{name: "a small container keeps the tighter reserve bound",
+			cgroup: 3072 * MiB, ladybug: 1280 * MiB, wantLimit: 768 * MiB, wantReason: "reserve"},
+		{name: "an explicit limit tighter than the share is honoured",
+			cgroup: 16384 * MiB, ladybug: 1280 * MiB, envLimit: 4096 * MiB, wantLimit: 4096 * MiB, wantReason: "tighter"},
+		{name: "an explicit limit looser than the share is tightened to it",
+			cgroup: 16384 * MiB, ladybug: 1280 * MiB, envLimit: 14000 * MiB, wantLimit: 11008 * MiB, wantReason: "admission threshold"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b := DeriveWorker(tc.cgroup, tc.ladybug, 1024*MiB, tc.envLimit)
+			require.True(t, b.Applied)
+			require.Equal(t, tc.wantLimit, b.GoLimit)
+			require.Contains(t, b.Reason, tc.wantReason)
+			require.LessOrEqual(t, b.GoLimit+tc.ladybug, tc.cgroup*WorkerSharePercent/100,
+				"Go plus the cgo pool must stay within the worker's share")
+			require.LessOrEqual(t, b.GoLimit, Derive(tc.cgroup, tc.ladybug, 1024*MiB, tc.envLimit).GoLimit,
+				"the worker cap only ever tightens")
+		})
+	}
+	t.Run("a share under the floor is refused, not applied", func(t *testing.T) {
+		b := DeriveWorker(2048*MiB, 1280*MiB, 256*MiB, 0)
+		require.False(t, b.Applied)
+		require.Contains(t, b.Reason, "below the")
+	})
+}
+
 // Derive must never hand the runtime a non-positive limit, which would be an
 // immediate GC death spiral.
 func TestDerive_NeverAppliesNonPositive(t *testing.T) {

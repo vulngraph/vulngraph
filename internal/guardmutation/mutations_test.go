@@ -130,8 +130,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapacityMiddlewareDefersBeforeCollectorAndPreservesRealErrors", Pkg: "./internal/jobs",
 		File: "internal/jobs/capacity.go",
-		Old:  "\t\terr = m.controller.Run(ctx, class, inner)\n",
-		New:  "\t\t_ = class\n\t\terr = inner(ctx)\n",
+		Old:  "\t\terr = m.controller.RunKeyedBefore(ctx, class, latestStart, heldKey(job), inner)\n",
+		New:  "\t\t_, _ = class, latestStart\n\t\terr = inner(ctx)\n",
 		Why:  "bypassing admission lets a collector allocate its complete Result while resource pressure says to wait",
 	},
 	{
@@ -2188,15 +2188,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEveryQueueConsumingClientDisablesTheReindexer", Pkg: "./internal/jobs",
 		File: "internal/jobs/client.go",
-		Old:  "\t\tPeriodicJobs:      buildPeriodicJobs(cfg),\n\t\tReindexerSchedule: reindexerSchedule,\n",
-		New:  "\t\tPeriodicJobs:      buildPeriodicJobs(cfg),\n",
+		Old:  "\t\tPeriodicJobs:         buildPeriodicJobs(cfg),\n\t\tReindexerSchedule:    reindexerSchedule,\n",
+		New:  "\t\tPeriodicJobs:         buildPeriodicJobs(cfg),\n",
 		Why:  "a queue-consuming client that leaves River's reindexer on runs it concurrently with the other pods' copies",
 	},
 	{
 		Guard: "TestEveryElectableClientConfiguresSoftStopTimeout", Pkg: "./internal/jobs",
 		File: "internal/jobs/client.go",
-		Old:  "\t\tReindexerSchedule: reindexerSchedule,\n\t\tSoftStopTimeout:   scannerSoftStopTimeout,\n",
-		New:  "\t\tReindexerSchedule: reindexerSchedule,\n",
+		Old:  "\t\tReindexerSchedule:    reindexerSchedule,\n\t\tSoftStopTimeout:      scannerSoftStopTimeout,\n",
+		New:  "\t\tReindexerSchedule:    reindexerSchedule,\n",
 		Why: "a queue-consuming client with no SoftStopTimeout hard-cancels every in-flight job the instant " +
 			"SIGTERM arrives (river.Config's default), so every deploy — not just a crash — kills whatever " +
 			"was running and forces a full retry, no matter how close to finishing, which can surface as " +

@@ -516,7 +516,7 @@ func NewScanClient(pool *pgxpool.Pool, deps ScanDeps, cfg PeriodicConfig) (*rive
 	// before PeriodicJobs, not between it and ReindexerSchedule: that pair
 	// stays textually adjacent on purpose —
 	// TestEveryQueueConsumingClientDisablesTheReindexer's mutation fixture
-	// matches the exact text "PeriodicJobs:      buildPeriodicJobs(cfg),\n\t\tReindexerSchedule: reindexerSchedule,\n"
+	// matches the exact text "PeriodicJobs:         buildPeriodicJobs(cfg),\n\t\tReindexerSchedule:    reindexerSchedule,\n"
 	// here and requires it unbroken to cover THIS client. NewClient is not a
 	// counter-example proving the adjacency unnecessary (even though
 	// NewClient's own Middleware sits between the same two field NAMES): its

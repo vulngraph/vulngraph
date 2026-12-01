@@ -14,7 +14,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/guardduty"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
+
+// protocolFixtureTimeout bounds one request to the local fixture server.
+const protocolFixtureTimeout = 30 * time.Second
 
 // FixtureEC2GuardDuty runs the ordinary regional collectors against a local AWS
 // protocol fixture. Account discovery and other AWS surfaces are outside it.
@@ -37,7 +41,7 @@ func (f FixtureEC2GuardDuty) Collect(ctx context.Context, cfg map[string]string)
 		defer local.CloseIdleConnections()
 		transport = local
 	}
-	client := &http.Client{Transport: transport}
+	client := safenet.NewWithTransport(protocolFixtureTimeout, transport)
 	c := awssdk.Config{Region: region, Credentials: credentials.NewStaticCredentialsProvider("fixture", "fixture", ""),
 		BaseEndpoint: awssdk.String(f.Server.URL + "/" + account), HTTPClient: client, RetryMaxAttempts: 1}
 	now := time.Now().UTC()

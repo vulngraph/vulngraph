@@ -24,7 +24,8 @@ import (
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
-// The three input files are produced by TestMixed{AWS,GitHub,Helm}Inventory.
+// The three input files are produced by TestMixedAWSInventory,
+// TestMixedGitHubInventory and TestMixedHelmInventory.
 // Replay each through its normal connector type. The background uses the SDK.
 type mixedCollector struct {
 	kind       connector.Type

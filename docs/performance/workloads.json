@@ -864,6 +864,7 @@
         "module:internal/collect/aws/autoscaling.go",
         "module:internal/collect/aws/ec2_fields.go",
         "module:internal/collect/aws/instances.go",
+        "module:internal/collect/aws/protocol_fixture_integration.go",
         "module:internal/collect/aws/launch_templates.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -3834,6 +3835,7 @@
         "module:internal/scanner/imagevuln/ecr.go",
         "module:internal/scanner/imagevuln/imagevuln.go",
         "module:internal/scanner/imagevuln/layerwalk.go",
+        "module:internal/scanner/imagevuln/osv_adapter.go",
         "module:internal/scanner/imagevuln/registry.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -3907,6 +3909,7 @@
         "job:refresh_osv_malfeed",
         "module:internal/intel/osv/cvss.go",
         "module:internal/intel/osv/distro.go",
+        "module:internal/intel/osv/fixture_integration.go",
         "module:internal/intel/osv/hits.go",
         "module:internal/intel/osv/malfeed.go",
         "module:internal/intel/osv/osv.go",

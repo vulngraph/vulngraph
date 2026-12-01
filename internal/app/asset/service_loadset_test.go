@@ -498,3 +498,25 @@ func TestServiceWithoutMarkerWritesUnchanged(t *testing.T) {
 	require.NoError(t, svc.PublishFindingRisk(ctx, time.Now(), scores))
 	assert.Equal(t, 2, repo.published)
 }
+
+// A sync that returns the same assets with a value moved from one map to the
+// other has changed them. It must be written, not left out as a restamp of an
+// identical set: left out, the stored row keeps the old placement.
+func TestChangedAssetIsWrittenEvenWhenOnlyAValueMovedBetweenMaps(t *testing.T) {
+	svc, repo, _ := newMarked(t)
+	ctx := WithLoadSet(context.Background(), "connector:c1")
+	before := observed("role-1", "role-1", time.Now())
+	before.Metadata = map[string]string{"role": "admin"}
+	stamped, err := svc.IngestStamped(ctx, []Asset{before}, nil)
+	require.NoError(t, err)
+	require.True(t, stamped)
+
+	after := observed("role-1", "role-1", time.Now())
+	after.Tags = map[string]string{"role": "admin"}
+	stamped, err = svc.IngestStamped(ctx, []Asset{after}, nil)
+	require.NoError(t, err)
+	require.True(t, stamped, "the set changed, so it is not a restamp")
+	stored := repo.assets["role-1"]
+	assert.Equal(t, "admin", stored.Tags["role"])
+	assert.NotContains(t, stored.Metadata, "role")
+}

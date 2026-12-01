@@ -4,51 +4,40 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// hashVersion prefixes the content hash input so future field additions can
-// bump the version (invalidating all stored fingerprints) without a migration.
-const hashVersion = "asset:v1"
+// hashVersion prefixes the content hash input so a change to what is hashed,
+// or to how, invalidates every stored fingerprint without a migration. Bumping
+// it makes each connector's next sync treat all its assets as changed, once.
+//
+// v2: every field is length-prefixed and each map is preceded by its entry
+// count. v1 separated fields with newlines and wrote Tags and Metadata as two
+// runs of key=value lines with nothing between them, so moving a key from one
+// map to the other, or a value that contained a newline, produced the same
+// hash as a different asset. An asset whose hash did not move is not written.
+const hashVersion = "asset:v2"
 
 // ContentHash computes a stable 8-byte (16 hex char) SHA-256 over an asset's
 // semantic fields. Excludes operational timestamps (DiscoveredAt, LastSeen) and
 // score outputs (RiskScore IS included since CIEM scores it based on IAM policy
 // analysis — it reflects the asset's security posture, not enrichment state).
 //
-// The canonical form: fields are newline-separated; map keys are sorted before
-// serialisation so map insertion order never affects the hash.
+// The encoding is injective: two assets hash the same input only if every
+// hashed field is equal. Map keys are sorted so insertion order never matters.
 func ContentHash(a Asset) string {
 	var b strings.Builder
-	b.WriteString(hashVersion)
-	b.WriteByte('\n')
-	b.WriteString(a.ID)
-	b.WriteByte('\n')
-	b.WriteString(a.Name)
-	b.WriteByte('\n')
-	b.WriteString(a.Type)
-	b.WriteByte('\n')
-	b.WriteString(string(a.Provider))
-	b.WriteByte('\n')
-	b.WriteString(a.Region)
-	b.WriteByte('\n')
-	b.WriteString(a.AccountID)
-	b.WriteByte('\n')
-	b.WriteString(a.Endpoint)
-	b.WriteByte('\n')
-	b.WriteString(a.PublicIP)
-	b.WriteByte('\n')
-	b.WriteString(a.PrivateIP)
-	b.WriteByte('\n')
-	b.WriteString(a.Domain)
-	b.WriteByte('\n')
+	for _, field := range []string{hashVersion, a.ID, a.Name, a.Type, string(a.Provider), a.Region,
+		a.AccountID, a.Endpoint, a.PublicIP, a.PrivateIP, a.Domain} {
+		writeField(&b, field)
+	}
 	writeMap(&b, a.Tags)
 	writeMap(&b, hashMetadata(a.Metadata))
-	fmt.Fprintf(&b, "score=%d\n", a.RiskScore)
+	writeField(&b, strconv.Itoa(int(a.RiskScore)))
 
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:8]) // 64-bit — collision probability negligible at ~100k-asset scale
@@ -112,20 +101,25 @@ func ConnectorFingerprint(assets []Asset) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// writeMap appends sorted key=value lines from m to b.
+// writeField appends s preceded by its length, so no field can be read as
+// part of its neighbour.
+func writeField(b *strings.Builder, s string) {
+	b.WriteString(strconv.Itoa(len(s)))
+	b.WriteByte(':')
+	b.WriteString(s)
+}
+
+// writeMap appends the entry count of m and then its entries in key order,
+// each key and value as its own field.
 func writeMap(b *strings.Builder, m map[string]string) {
-	if len(m) == 0 {
-		return
-	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	writeField(b, strconv.Itoa(len(keys)))
 	for _, k := range keys {
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(m[k])
-		b.WriteByte('\n')
+		writeField(b, k)
+		writeField(b, m[k])
 	}
 }

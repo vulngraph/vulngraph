@@ -53,3 +53,50 @@ func TestConnectorFingerprint_ChangesOnAssetChange(t *testing.T) {
 	// Empty slice → empty string (no short-circuit on empty collector output).
 	require.Empty(t, ConnectorFingerprint(nil))
 }
+
+// Two assets that differ in any hashed field must not share a hash: an asset
+// whose hash did not move is not written, so a collision keeps the old row.
+func TestContentHash_DistinguishesAssetsThatOnlyDifferInWhereAValueSits(t *testing.T) {
+	base := Asset{ID: "role-1", Type: "iam_role", Provider: ProviderAWS}
+	with := func(edit func(*Asset)) Asset {
+		a := base
+		edit(&a)
+		return a
+	}
+	pairs := map[string][2]Asset{
+		"a key moved from metadata to tags": {
+			with(func(a *Asset) { a.Metadata = map[string]string{"role": "admin"} }),
+			with(func(a *Asset) { a.Tags = map[string]string{"role": "admin"} }),
+		},
+		"one key moved, another stayed": {
+			with(func(a *Asset) {
+				a.Tags = map[string]string{"env": "prod"}
+				a.Metadata = map[string]string{"role": "admin"}
+			}),
+			with(func(a *Asset) { a.Tags = map[string]string{"env": "prod", "role": "admin"} }),
+		},
+		"a value containing a line break against two entries": {
+			with(func(a *Asset) { a.Tags = map[string]string{"a": "1\nb=2"} }),
+			with(func(a *Asset) { a.Tags = map[string]string{"a": "1", "b": "2"} }),
+		},
+		"a key containing the old separator": {
+			with(func(a *Asset) { a.Tags = map[string]string{"a=b": "c"} }),
+			with(func(a *Asset) { a.Tags = map[string]string{"a": "b=c"} }),
+		},
+		"a line break moved between adjacent fields": {
+			with(func(a *Asset) { a.Name, a.Type = "web\niam_role", "" }),
+			with(func(a *Asset) { a.Name = "web" }),
+		},
+		"a value moved between adjacent fields": {
+			with(func(a *Asset) { a.PublicIP = "10.0.0.1" }),
+			with(func(a *Asset) { a.PrivateIP = "10.0.0.1" }),
+		},
+	}
+	for name, pair := range pairs {
+		t.Run(name, func(t *testing.T) {
+			require.NotEqual(t, ContentHash(pair[0]), ContentHash(pair[1]))
+		})
+	}
+	require.Equal(t, ContentHash(base), ContentHash(with(func(a *Asset) { a.Tags = map[string]string{} })),
+		"an empty map and a nil one are the same asset")
+}

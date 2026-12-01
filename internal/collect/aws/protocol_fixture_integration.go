@@ -17,9 +17,6 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
 
-// protocolFixtureTimeout bounds one request to the local fixture server.
-const protocolFixtureTimeout = 30 * time.Second
-
 // FixtureEC2GuardDuty runs the ordinary regional collectors against a local AWS
 // protocol fixture. Account discovery and other AWS surfaces are outside it.
 type FixtureEC2GuardDuty struct {
@@ -41,7 +38,11 @@ func (f FixtureEC2GuardDuty) Collect(ctx context.Context, cfg map[string]string)
 		defer local.CloseIdleConnections()
 		transport = local
 	}
-	client := safenet.NewWithTransport(protocolFixtureTimeout, transport)
+	// No client-level timeout: the caller's context bounds every request. A
+	// client timeout cancels each request's context once its response body is
+	// finished, and with one set GetFindings failed intermittently in CI with
+	// "use of closed network connection" while reading a response.
+	client := safenet.NewWithTransport(0, transport)
 	c := awssdk.Config{Region: region, Credentials: credentials.NewStaticCredentialsProvider("fixture", "fixture", ""),
 		BaseEndpoint: awssdk.String(f.Server.URL + "/" + account), HTTPClient: client, RetryMaxAttempts: 1}
 	now := time.Now().UTC()

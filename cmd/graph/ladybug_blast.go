@@ -91,6 +91,17 @@ type ladybugGraphCtx struct {
 	}
 }
 
+// SignalGeneration lets the enrichment drift sweep skip a pass while the graph
+// serves the signals a completed pass already checked. A graph that cannot
+// report one is treated as unknown, which never skips.
+func (g *ladybugGraphCtx) SignalGeneration() (uint64, bool) {
+	source, ok := g.graph.(interface{ SignalGeneration() (uint64, bool) })
+	if !ok {
+		return 0, false
+	}
+	return source.SignalGeneration()
+}
+
 func (g *ladybugGraphCtx) IsExposedEdge(ctx context.Context, resourceID string) (bool, error) {
 	if g.graph.Ready() {
 		// TryNodeSignals (non-blocking): a cache hit is free; on a miss it returns

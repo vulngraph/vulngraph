@@ -281,12 +281,13 @@ type EnrichSweepWorker struct {
 	alerts   AlertStatePruner // nil => alert state is never pruned
 	progress SweepProgressStore
 	checker  enrichmentDriftChecker
+	gate     *driftSweepGate // nil => every drift pass walks
 }
 
 // newEnrichSweepWorker shares cache/progress/pruning wiring between production
 // and complete pipeline fixtures. Fault-injection tests may construct directly.
-func newEnrichSweepWorker(findings FindingLister, cache EnrichCache, checker enrichmentDriftChecker) *EnrichSweepWorker {
-	return &EnrichSweepWorker{findings: findings, alerts: alertStatePruner(cache), progress: cache, checker: checker}
+func newEnrichSweepWorker(findings FindingLister, cache EnrichCache, checker enrichmentDriftChecker, gate *driftSweepGate) *EnrichSweepWorker {
+	return &EnrichSweepWorker{findings: findings, alerts: alertStatePruner(cache), progress: cache, checker: checker, gate: gate}
 }
 
 // AlertStatePruner drops alert state for findings gone without a resolve.

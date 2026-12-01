@@ -106,7 +106,7 @@ func TestEnrichmentContinuationRecoversAndEndsAtPassBoundary(t *testing.T) {
 	tail.Severity = finding.SeverityCritical
 	require.NoError(t, findings.RecordObserved(ctx, []finding.Finding{tail}))
 	source := &continuationFindings{scopedBackfillFindings: scopedBackfillFindings{findings, prefix}}
-	first := newEnrichSweepWorker(source, cache, nil)
+	first := newEnrichSweepWorker(source, cache, nil, nil)
 	err = first.Work(workCtx, &river.Job[EnrichSweepArgs]{})
 	var snooze *river.JobSnoozeError
 	require.ErrorAs(t, err, &snooze, "a full bounded page must retain its own durable continuation")
@@ -156,7 +156,7 @@ func TestEnrichmentContinuationRecoversAndEndsAtPassBoundary(t *testing.T) {
 	newClient := func() *river.Client[pgx.Tx] {
 		workers := river.NewWorkers()
 		river.AddWorker(workers, &EnrichWorker{enrich: observed, findings: newEnrichFindingFetcher(findings), cache: cache})
-		river.AddWorker(workers, newEnrichSweepWorker(source, enrichcache.NewService(enrichcache.NewPGRepo(pool)), nil))
+		river.AddWorker(workers, newEnrichSweepWorker(source, enrichcache.NewService(enrichcache.NewPGRepo(pool)), nil, nil))
 		addRescueOnlyWorkers(workers)
 		client, e := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: map[string]river.QueueConfig{queueEnrich: queueConfig(queueEnrich)}})
 		require.NoError(t, e)

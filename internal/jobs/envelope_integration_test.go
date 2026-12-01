@@ -279,7 +279,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	observed.skipObservation = r.Dense != nil
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &envelopeSyncWorker{SyncWorker: &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default()}, trace: trace})
-	registerEnrichmentWorkers(workers, pool, &EnrichWorker{enrich: &envelopeEnricher{soakEnricher: observed, trace: trace}, findings: newEnrichFindingFetcher(findings), cache: cache}, findings)
+	registerEnrichmentWorkers(workers, pool, &EnrichWorker{enrich: &envelopeEnricher{soakEnricher: observed, trace: trace}, findings: newEnrichFindingFetcher(findings), cache: cache, graph: envelopeGraphContext{graph}}, findings)
 	river.AddWorker(workers, &CorrelateWorker{correlate: correlation, assets: inv, findings: findings, enrichCache: cache, ladybug: syncGraph, findingsList: findings, derivedAssets: inv, loadSet: inv})
 	river.AddWorker(workers, &LadybugRebuildWorker{ladybug: syncGraph})
 	river.AddWorker(workers, &InventoryRetirementWorker{proofs: conns, assets: inv, findings: findings})
@@ -682,6 +682,39 @@ func envelopeRules() []correlate.Rule {
 		correlate.FederationTrust{}, correlate.GCPWorkloadIdentity{}, correlate.IRSATrust{}, correlate.K8sPodServiceAccount{}, &correlate.CIAccess{}, correlate.IAMEffectivePermissions{},
 		correlate.SecretAccess{}, correlate.DataClassification{}, correlate.HumanIdentityFederation{}}
 }
+
+// envelopeGraphContext gives enrichment the graph inputs the worker reads in
+// production (cmd/graph ladybugGraphCtx), without its ClickHouse fallback: a
+// node the graph does not hold is unmeasured, so the last value carries forward.
+type envelopeGraphContext struct{ graph *graphstore.Service }
+
+func (g envelopeGraphContext) signals(ctx context.Context, id string) (graphstore.NodeSignals, error) {
+	if !g.graph.Ready() {
+		return graphstore.NodeSignals{}, graphstore.ErrLadybugUnavailable
+	}
+	sig, err := g.graph.TryNodeSignals(ctx, id)
+	if err == nil && sig.InternetHops == graphstore.ReachUnknown {
+		err = fmt.Errorf("envelope graph context: %s is not a loaded node", id)
+	}
+	return sig, err
+}
+
+func (g envelopeGraphContext) IsExposedEdge(ctx context.Context, id string) (bool, error) {
+	sig, err := g.signals(ctx, id)
+	return sig.Exposed, err
+}
+
+func (g envelopeGraphContext) PrivescBucket(ctx context.Context, id string) (string, error) {
+	sig, err := g.signals(ctx, id)
+	return enrichcache.PrivescBucketFor(sig.PrivescCount), err
+}
+
+func (g envelopeGraphContext) InternetHops(ctx context.Context, id string) (int, bool, error) {
+	sig, err := g.signals(ctx, id)
+	return sig.InternetHops, err == nil, nil
+}
+
+func (g envelopeGraphContext) SignalGeneration() (uint64, bool) { return g.graph.SignalGeneration() }
 
 type envelopeLoadSetMarker struct{ svc *loadset.Service }
 

@@ -169,6 +169,45 @@ func TestGate_FailedSignalRefreshForcesTheNextRead(t *testing.T) {
 	assert.True(t, f.sync(t))
 }
 
+// The enrichment drift sweep skips its walk while this value holds still, so it
+// must move for every change a signal reader can observe and for nothing else.
+func TestSignalGenerationMovesOnlyWhenServedSignalsChange(t *testing.T) {
+	f := newGateFixture(t)
+	_, ok := f.svc.SignalGeneration()
+	require.False(t, ok, "no graph is served yet")
+
+	require.True(t, f.sync(t))
+	built, ok := f.svc.SignalGeneration()
+	require.True(t, ok)
+
+	require.False(t, f.sync(t))
+	same, ok := f.svc.SignalGeneration()
+	require.True(t, ok)
+	assert.Equal(t, built, same, "an unchanged sweep serves the same signals")
+
+	f.sigs = map[string]NodeSignals{
+		"lb-1":  {HasKEV: true, Exploitable: true, MaxScore: 95, PrivescCount: 2},
+		"pod-1": f.sigs["pod-1"],
+	}
+	require.False(t, f.sync(t))
+	refreshed, _ := f.svc.SignalGeneration()
+	assert.Greater(t, refreshed, same, "an in-place signal refresh changes what readers are served")
+
+	// A resource the graph does not hold: no row is written, but readers that
+	// fall back to ClickHouse for it now see a different finding rollup.
+	f.sigs["not-loaded"] = NodeSignals{PrivescCount: 1}
+	require.False(t, f.sync(t))
+	rollup, _ := f.svc.SignalGeneration()
+	assert.Greater(t, rollup, refreshed)
+
+	f.marker.version++
+	f.assets = append(f.assets, asset.Asset{ID: "lb-2", Type: "load_balancer", Provider: "aws"})
+	f.edges = append(f.edges, asset.Edge{SrcID: "lb-2", DstID: "pod-1", EdgeType: "routes_to"})
+	require.True(t, f.sync(t))
+	rebuilt, _ := f.svc.SignalGeneration()
+	assert.Greater(t, rebuilt, rollup, "a rebuilt graph may serve different exposure and reach")
+}
+
 // A refresh too large to write under the read lock must not be written in
 // place, and must not leave the old signals served: the graph is rebuilt.
 func TestGate_OversizedSignalRefreshRebuildsInsteadOfWritingInPlace(t *testing.T) {

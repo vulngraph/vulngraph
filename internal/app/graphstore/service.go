@@ -113,6 +113,9 @@ type Service struct {
 	// lastLoadVersion and lastLoadAt describe the last successful read of the
 	// whole load set, whichever path it then took: the load-set marker version
 	// read BEFORE that read, and when it finished. See SyncIfLoadSetChanged.
+	// signalGen counts changes to the node signals readers are served. See
+	// SignalGeneration.
+	signalGen       atomic.Uint64
 	lastLoadVersion atomic.Uint64
 	lastLoadAt      atomic.Int64
 	nodeCount       atomic.Int64 // asset count in the live graph; 0 = empty/never-built

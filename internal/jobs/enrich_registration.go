@@ -14,5 +14,5 @@ func registerEnrichmentWorkers(workers *river.Workers, pool *pgxpool.Pool, worke
 	river.AddWorker(workers, worker)
 	river.AddWorker(workers, enrichwork.NewWorker(enrichwork.NewRepo(pool), &batchEnrichmentProcessor{worker: worker, findings: findings}))
 	river.AddWorker(workers, &EnrichChangesWorker{changes: findings})
-	river.AddWorker(workers, newEnrichSweepWorker(findings, worker.cache, &enrichmentSweepChecker{worker: worker, findings: findings}))
+	river.AddWorker(workers, newEnrichSweepWorker(findings, worker.cache, &enrichmentSweepChecker{worker: worker, findings: findings}, newDriftSweepGate(worker.graph)))
 }

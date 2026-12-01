@@ -58,6 +58,10 @@ func (w *EnrichSweepWorker) workBatchSweep(ctx context.Context, job *river.Job[E
 	}
 	var cursor sourceSweepCursor
 	if progress.Cursor == "" {
+		if !cold && w.gate.redundant() {
+			log.FromContext(ctx).Info().Msg("enrich sweep skipped: graph signals unchanged since the last completed pass")
+			return nil
+		}
 		if !cold {
 			enqueueDeferredBackfill(ctx)
 		}
@@ -73,6 +77,9 @@ func (w *EnrichSweepWorker) workBatchSweep(ctx context.Context, job *river.Job[E
 		cursor.Before = time.Now().UTC().Truncate(time.Millisecond)
 		if len(cursor.Ranges) == 0 {
 			return nil
+		}
+		if !cold {
+			w.gate.started(cursor.Before)
 		}
 		if err := saveSourceSweep(ctx, repo, client, mode, &progress, cursor, nil, priority); err != nil {
 			return err
@@ -156,6 +163,9 @@ func (w *EnrichSweepWorker) workBatchSweep(ctx context.Context, job *river.Job[E
 				// late/new IDs and pending scores are not silently declared done.
 				if cold && cursor.Admitted > 0 {
 					return river.JobSnooze(enrichBackfillDelay)
+				}
+				if !cold {
+					w.gate.finished(cursor.Before)
 				}
 				return nil
 			}

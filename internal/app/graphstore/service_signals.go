@@ -23,6 +23,21 @@ const signalRefreshMaxRows = 10_000
 // live graph and the latched digest are untouched.
 var errSignalRefreshTooLarge = errors.New("graphstore: signal refresh exceeds the in-place row limit")
 
+// SignalGeneration identifies the node signals (exposure, internet reach,
+// privilege-escalation count) that NodeSignals currently serves. Two equal
+// readings with ok=true mean no reader between them can have been served a
+// different value for any node.
+//
+// It moves twice around every change: before the graph or its signal columns
+// are replaced, and again once the signal cache holds the new values. A reader
+// that starts inside that window therefore sees a generation that will move
+// again, never one that already describes the finished state.
+//
+// The value is process state: it is only comparable within one worker run.
+func (s *Service) SignalGeneration() (generation uint64, ok bool) {
+	return s.signalGen.Load(), s.Ready()
+}
+
 // RefreshSignals updates finding-derived signal columns in the live Ladybug graph and
 // refreshes the in-memory caches without a full topology rebuild. Called by
 // SyncIfLoadSetChanged when the load-set marker shows no write since the load
@@ -66,12 +81,21 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 	ov, _, _ := s.lastReach()
 	rows, count, err := s.changedSignalRows(sigByResource, ov)
 	if err != nil {
+		s.signalGen.Add(1)
 		s.signalsDirty = true
 		s.rebaseSignalsDigest(0, false)
 		return fmt.Errorf("RefreshSignals: %w", err)
 	}
 	s.lastSignalRows.Store(int64(count))
 	s.lastSignalLockNS.Store(0)
+	// The rollup also feeds readers that fall back to ClickHouse for a node the
+	// graph does not hold, so a moved rollup counts even with no row to write.
+	rollup := signalsDigest(sigByResource)
+	prev := s.lastDigest.Load()
+	moved := count > 0 || s.signalsDirty || prev == nil || prev.Signals != rollup
+	if moved {
+		s.signalGen.Add(1)
+	}
 	if count > s.signalRowLimit() {
 		return fmt.Errorf("RefreshSignals: %d changed rows: %w", count, errSignalRefreshTooLarge)
 	}
@@ -116,7 +140,7 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 		s.rebaseSignalsDigest(0, false)
 		return fmt.Errorf("RefreshSignals: label write: %w", errors.Join(writeErrs...))
 	}
-	s.rebaseSignalsDigest(signalsDigest(sigByResource), true)
+	s.rebaseSignalsDigest(rollup, true)
 
 	// Refresh caches outside the write lock — new entries from the updated graph.
 	// Topology (and thus reach) is unchanged here, so prewarmSignalCache overlays
@@ -128,6 +152,9 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 		s.refreshSignalCache(sigByResource)
 	}
 	s.resetSignalBaseline(sigByResource)
+	if moved {
+		s.signalGen.Add(1)
+	}
 
 	logger.Info().
 		Dur("elapsed", time.Since(start)).

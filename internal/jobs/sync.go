@@ -19,6 +19,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/obs"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -119,6 +120,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	res, runErr := collector.Collect(ctx, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID))
+	// The whole result stays in memory until this job returns. Tell admission
+	// how much, so it does not start more large syncs than the worker can hold.
+	worklimit.ObserveHeld(ctx, syncHeldBytes(res))
 	// Persist any capability this sweep proved (e.g. AWS Identity Center's
 	// sso_admin — internal/collect/aws/identitycenter.go) regardless of runErr:
 	// a collector can prove a capability in one region/scope and still fail

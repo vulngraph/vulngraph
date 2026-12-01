@@ -26,6 +26,7 @@ errors still follow their normal failure policy.
 | A graph, correlation or bulk phase is waiting | Admit only its finite cohort of earlier light waiters within the class limits, drain admitted work, then run the heavy phase alone. Later work cannot bypass an earlier heavy ticket. |
 | Container memory reaches 80% of its limit | Stop new managed work. Resume below 70% to avoid oscillation. |
 | Container memory reaches 90% | Also request cancellation of admitted work. Keep its admission slot until the actual operation returns. |
+| Connector syncs whose last results together exceed 25% of the memory limit | Admit only as many as fit; the rest wait for a running sync to release its result. A connector never synced by this process counts as zero until its collector returns. One sync is always admitted when no other holds a claim. |
 | Sustained CPU utilization reaches 90% of quota | Reduce light-job concurrency, down to one per class. Recover gradually when utilization falls below 70%. |
 | Native graph replacement lacks estimated headroom | Postpone replacement, retain the last published graph, and report `capacity_blocked`. Let other work progress between graph retry probes. |
 | Memory pressure remains after every admitted operation returns | Attempt to collect unused Go heap and return idle Go pages to the OS, at most once per pressure episode, and no more than once per minute after an attempt that did not clear the pressure. Keep admission closed until that attempt returns. |

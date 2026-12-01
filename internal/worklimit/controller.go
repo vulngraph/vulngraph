@@ -50,11 +50,15 @@ type Controller struct {
 	// reclaimCleared reports whether the last attempt brought usage below the
 	// resume threshold.
 	reclaimCleared bool
+	// held is what each key's last execution reported holding, and reserved is
+	// the sum claimed by keyed work now running. See RunKeyedBefore.
+	held     map[string]int64
+	reserved int64
 }
 
 func New(read func() (Sample, error)) *Controller {
 	return &Controller{read: read, now: time.Now, active: map[uint64]context.CancelCauseFunc{},
-		classes: map[Class]int{}, waiting: map[*waitTicket]Class{},
+		classes: map[Class]int{}, waiting: map[*waitTicket]Class{}, held: map[string]int64{},
 		changed:       make(chan struct{}),
 		reclaimMemory: debug.FreeOSMemory,
 		status:        Status{State: "unknown", Reason: "resource telemetry has not been read"}}
@@ -245,6 +249,9 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 		if c.classes[class] >= limit {
 			return deferWork("adaptive concurrency limit", true)
 		}
+		if ticket.key != "" && !c.reserveLocked(c.held[ticket.key]) {
+			return deferWork("large syncs are running; waiting for their results to be released", true)
+		}
 	}
 	delete(c.waiting, ticket)
 	c.next++
@@ -252,6 +259,12 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 	workCtx, cancel := context.WithCancelCause(ctx)
 	c.active[id] = cancel
 	c.classes[class]++
+	var claim *reservation
+	if ticket.key != "" && !isHeavy(class) {
+		claim = &reservation{c: c, id: id, key: ticket.key, bytes: c.held[ticket.key]}
+		c.reserved += claim.bytes
+		workCtx = context.WithValue(workCtx, reservationKey{}, claim)
+	}
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
@@ -259,6 +272,9 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 			defer c.mu.Unlock()
 			delete(c.active, id)
 			c.classes[class]--
+			if claim != nil {
+				c.reserved -= claim.bytes
+			}
 			if isHeavy(class) {
 				c.heavy = ""
 			}
@@ -276,13 +292,17 @@ func (c *Controller) Run(ctx context.Context, class Class, work func(context.Con
 // RunBefore bounds admission separately from execution. A lease acquired at
 // or after latestStart is returned without entering the callback.
 func (c *Controller) RunBefore(ctx context.Context, class Class, latestStart time.Time, work func(context.Context) error) error {
+	return c.runBefore(ctx, class, latestStart, "", work)
+}
+
+func (c *Controller) runBefore(ctx context.Context, class Class, latestStart time.Time, key string, work func(context.Context) error) error {
 	waitCtx := ctx
 	if !latestStart.IsZero() {
 		var cancel context.CancelFunc
 		waitCtx, cancel = context.WithDeadline(ctx, latestStart)
 		defer cancel()
 	}
-	workCtx, release, err := c.awaitAdmission(waitCtx, ctx, class)
+	workCtx, release, err := c.awaitAdmission(waitCtx, ctx, class, key)
 	if err != nil {
 		return err
 	}

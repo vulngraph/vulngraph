@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -68,7 +69,7 @@ func (m *capacityMiddleware) Work(ctx context.Context, job *rivertype.JobRow, in
 			ctx, cancel = context.WithDeadline(ctx, rescueDeadline)
 			defer cancel()
 		}
-		err = m.controller.RunBefore(ctx, class, latestStart, inner)
+		err = m.controller.RunKeyedBefore(ctx, class, latestStart, heldKey(job), inner)
 	} else {
 		err = inner(ctx)
 	}
@@ -78,6 +79,21 @@ func (m *capacityMiddleware) Work(ctx context.Context, job *rivertype.JobRow, in
 		return river.JobSnooze(worklimit.RetryAfter)
 	}
 	return err
+}
+
+// heldKey names the work whose memory use repeats between executions: one
+// connector's sync holds about what it held last time. Everything else is
+// unkeyed and limited by count alone. Arguments that do not parse are unkeyed
+// too; the worker itself reports them.
+func heldKey(job *rivertype.JobRow) string {
+	if job.Kind != (SyncConnectorArgs{}).Kind() {
+		return ""
+	}
+	var args SyncConnectorArgs
+	if err := json.Unmarshal(job.EncodedArgs, &args); err != nil {
+		return ""
+	}
+	return args.ConnectorID
 }
 
 func capacityClass(kind string) (worklimit.Class, bool) {

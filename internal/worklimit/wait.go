@@ -16,7 +16,11 @@ type deferral struct {
 func (d *deferral) Error() string { return ErrDeferred.Error() + ": " + d.reason }
 func (*deferral) Unwrap() error   { return ErrDeferred }
 
-type waitTicket struct{ order uint64 }
+type waitTicket struct {
+	order uint64
+	// key names keyed work for the memory reserve; empty for everything else.
+	key string
+}
 
 func (c *Controller) notifyLocked() {
 	close(c.changed)
@@ -36,8 +40,8 @@ func (c *Controller) finishWait(class Class, ticket *waitTicket) {
 	c.notifyLocked()
 }
 
-func (c *Controller) awaitAdmission(waitCtx, ctx context.Context, class Class) (context.Context, func(), error) {
-	ticket := &waitTicket{}
+func (c *Controller) awaitAdmission(waitCtx, ctx context.Context, class Class, key string) (context.Context, func(), error) {
+	ticket := &waitTicket{key: key}
 	defer c.finishWait(class, ticket)
 	// Keep each execution's place until its caller cancels, resources refuse
 	// it, or admission succeeds. Expiring a light wait during a heavy callback

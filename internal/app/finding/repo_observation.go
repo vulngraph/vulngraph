@@ -21,7 +21,7 @@ const (
 		minIf(first_detected_at,first_detected_at > toDateTime(0)),argMax(type,synced_at),
 		argMax(severity,synced_at),argMax(resource_id,synced_at),argMax(check_id,synced_at),
 		argMax(resolved_at,synced_at),argMax(mapFilter((k,v)->has(?,k),tags),synced_at),
-		argMax(last_observed_at,synced_at)
+		argMax(last_observed_at,synced_at),argMax(region,synced_at),argMax(resource_type,synced_at)
 		FROM findings WHERE id IN (%s) GROUP BY id`
 	insertFindingChanges = `INSERT INTO finding_changes (batch, id, source, changed_at)`
 	findingChangesPage   = `SELECT id, argMax(source, changed_at) FROM finding_changes
@@ -69,7 +69,7 @@ func (r *CHRepo) StoredObservationsByIDs(ctx context.Context, ids, metadataKeys 
 		var id, severity string
 		var row StoredObservation
 		var observed, first, resolved time.Time
-		if err := rows.Scan(&id, &row.Source, &observed, &first, &row.Type, &severity, &row.ResourceID, &row.CheckID, &resolved, &row.Metadata, &row.LastObserved); err != nil {
+		if err := rows.Scan(&id, &row.Source, &observed, &first, &row.Type, &severity, &row.ResourceID, &row.CheckID, &resolved, &row.Metadata, &row.LastObserved, &row.Region, &row.ResourceType); err != nil {
 			return err
 		}
 		row.Severity, row.FirstSeen = Severity(severity), earliest(observed, first)

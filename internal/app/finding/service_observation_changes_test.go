@@ -70,7 +70,8 @@ func TestRecordObservedChangesReportsOnlyNewAndChangedFindings(t *testing.T) {
 	require.Equal(t, []ObservedRef{{ID: "new", Source: "provider"}}, changes.New)
 	require.Equal(t, []ObservedRef{{ID: "severity", Source: "provider"}, {ID: "metadata", Source: "provider"}, {ID: "reopened", Source: "provider"}}, changes.Changed,
 		"an identical re-observation is not a change; a reopened finding is")
-	require.Equal(t, [][]string{keys}, repo.keys, "only the comparison's metadata keys are read")
+	require.Equal(t, [][]string{{SecretValidityKey, ProvenanceConnectorKey}}, repo.keys,
+		"only the comparison's metadata keys and the listing a finding belongs to are read")
 	require.Len(t, repo.stored, len(found), "every observation is still written")
 	for _, row := range repo.stored {
 		require.False(t, row.LastObservedAt.IsZero(), row.ID)
@@ -205,4 +206,53 @@ func TestRecordObservedChangesWritesNothingWhenEveryStampIsCurrent(t *testing.T)
 	require.Empty(t, changes.Changed)
 	require.Empty(t, repo.stored)
 	require.Equal(t, []int{2}, repo.lookups, "the stored versions are still read: that is how unchanged is known")
+}
+
+// A provider finding is closed for its absence by the listing its stored row
+// names, in the region it names. If connector B now emits a finding that A
+// emitted before, and the write were skipped because nothing that scores it
+// changed, A's next complete listing would close a finding B still reports.
+func TestRecordObservedChangesRewritesAFindingThatMovedToAnotherListing(t *testing.T) {
+	fresh := time.Now().Add(-time.Minute)
+	stored := func(o StoredObservation) StoredObservation {
+		o.Source, o.Severity, o.LastObserved = "guardduty", SeverityHigh, fresh
+		if o.Metadata == nil {
+			o.Metadata = map[string]string{ProvenanceConnectorKey: "connector-a"}
+		}
+		return o
+	}
+	repo := &storedObservationRepo{fakeRepo: &fakeRepo{}, rows: map[string]StoredObservation{
+		"same-listing":    stored(StoredObservation{Region: "eu-west-1", ResourceType: "ec2_instance"}),
+		"other-connector": stored(StoredObservation{Region: "eu-west-1", ResourceType: "ec2_instance"}),
+		"other-region":    stored(StoredObservation{Region: "eu-west-1", ResourceType: "ec2_instance"}),
+		"other-type":      stored(StoredObservation{Region: "eu-west-1", ResourceType: "ec2_instance"}),
+		"gained-listing":  stored(StoredObservation{Region: "eu-west-1", ResourceType: "ec2_instance", Metadata: map[string]string{}}),
+	}}
+	observed := func(id, connector, region, typ string) Finding {
+		return Finding{ID: id, Source: "guardduty", Severity: SeverityHigh, Region: region, ResourceType: typ,
+			Metadata: map[string]string{ProvenanceConnectorKey: connector}}
+	}
+	found := []Finding{
+		observed("same-listing", "connector-a", "eu-west-1", "ec2_instance"),
+		observed("other-connector", "connector-b", "eu-west-1", "ec2_instance"),
+		observed("other-region", "connector-a", "us-east-1", "ec2_instance"),
+		observed("other-type", "connector-a", "eu-west-1", "package"),
+		observed("gained-listing", "connector-a", "eu-west-1", "ec2_instance"),
+	}
+	changes, err := NewService(repo).RecordObservedChanges(t.Context(), found,
+		ObservationDiff{MetadataKeys: []string{SecretValidityKey}, Unchanged: sameSeverityAndValidity})
+	require.NoError(t, err)
+	require.Empty(t, changes.New)
+	require.Empty(t, changes.Changed, "nothing that scores these findings changed, so none is offered for enrichment")
+
+	written := map[string]Finding{}
+	for _, row := range repo.stored {
+		written[row.ID] = row
+	}
+	require.Len(t, written, 4)
+	require.NotContains(t, written, "same-listing", "the stored row already names this listing and placement")
+	require.Equal(t, "connector-b", written["other-connector"].Metadata[ProvenanceConnectorKey])
+	require.Equal(t, "us-east-1", written["other-region"].Region)
+	require.Equal(t, "package", written["other-type"].ResourceType)
+	require.Equal(t, "connector-a", written["gained-listing"].Metadata[ProvenanceConnectorKey])
 }

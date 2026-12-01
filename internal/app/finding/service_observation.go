@@ -3,6 +3,7 @@ package finding
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -39,6 +40,22 @@ type StoredObservation struct {
 	// LastObserved is when the stored row was last stamped by an observation.
 	// Zero means unknown, which is treated as due for a stamp.
 	LastObserved time.Time
+	// Region and ResourceType, with Metadata[ProvenanceConnectorKey], are what
+	// the lifecycle reconciles read to decide whose listing may close a
+	// finding. They are not enrichment inputs. See sameListing.
+	Region, ResourceType string
+}
+
+// sameListing reports whether the stored row already names the listing and
+// placement this observation carries. A provider finding is closed for its
+// absence only by the listing its stored row names, in the region it names, so
+// a finding now emitted by another connector, or in another region, must be
+// rewritten even though nothing that scores it changed: left as it was, the
+// former connector's next complete listing would close a finding that is
+// still being reported.
+func sameListing(stored StoredObservation, observed Finding) bool {
+	return stored.Region == observed.Region && stored.ResourceType == observed.ResourceType &&
+		stored.Metadata[ProvenanceConnectorKey] == observed.Metadata[ProvenanceConnectorKey]
 }
 
 // observationRestampAfter is how old a stored observation stamp may get before
@@ -96,7 +113,7 @@ func (s *Service) storedObservations(ctx context.Context, ids, metadataKeys []st
 	for _, row := range existing {
 		stored[row.ID] = StoredObservation{Source: row.Source, Type: row.Type, ResourceID: row.ResourceID, CheckID: row.CheckID,
 			Severity: row.Severity, FirstSeen: earliest(row.FirstDetectedAt, row.DetectedAt), Resolved: row.Resolved(), Metadata: row.Metadata,
-			LastObserved: row.LastObservedAt}
+			LastObserved: row.LastObservedAt, Region: row.Region, ResourceType: row.ResourceType}
 	}
 	return stored, nil
 }
@@ -110,9 +127,10 @@ func (s *Service) storedObservations(ctx context.Context, ids, metadataKeys []st
 // skipped: a finding whose stored inputs could not be compared is not
 // reported unchanged, because the read failed the whole call.
 //
-// A finding re-observed unchanged, still open, and stamped within
-// observationRestampAfter is not written: its stored row already says
-// everything this observation would. Everything else is written in full.
+// A finding re-observed unchanged, still open, under the same listing and
+// placement (sameListing), and stamped within observationRestampAfter is not
+// written: its stored row already says everything this observation would.
+// Everything else is written in full.
 func (s *Service) RecordObservedChanges(ctx context.Context, findings []Finding, diff ObservationDiff) (ObservedChanges, error) {
 	if diff.Unchanged == nil {
 		return ObservedChanges{}, fmt.Errorf("RecordObservedChanges: comparison required")
@@ -121,13 +139,17 @@ func (s *Service) RecordObservedChanges(ctx context.Context, findings []Finding,
 	now := time.Now()
 	current := make([]bool, len(findings))
 	var skip int
+	keys := diff.MetadataKeys
+	if !slices.Contains(keys, ProvenanceConnectorKey) {
+		keys = append(slices.Clone(keys), ProvenanceConnectorKey)
+	}
 	for start := 0; start < len(findings); start += observationHistoryBatchRows {
 		chunk := findings[start:min(start+observationHistoryBatchRows, len(findings))]
 		ids := make([]string, len(chunk))
 		for i, f := range chunk {
 			ids[i] = f.ID
 		}
-		stored, err := s.storedObservations(ctx, ids, diff.MetadataKeys)
+		stored, err := s.storedObservations(ctx, ids, keys)
 		if err != nil {
 			return ObservedChanges{}, fmt.Errorf("RecordObservedChanges: %w", err)
 		}
@@ -145,7 +167,7 @@ func (s *Service) RecordObservedChanges(ctx context.Context, findings []Finding,
 				changes.Changed = append(changes.Changed, ref)
 				continue
 			}
-			if !prev.LastObserved.IsZero() && now.Sub(prev.LastObserved) < observationRestampAfter {
+			if sameListing(prev, f) && !prev.LastObserved.IsZero() && now.Sub(prev.LastObserved) < observationRestampAfter {
 				current[start+i] = true
 				skip++
 			}

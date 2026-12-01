@@ -8,8 +8,9 @@
 import type { components } from "./api.gen";
 
 // APIError carries the HTTP status plus the server's problem `detail`.
-// `message` is what the UI renders: 403 and 429 are rewritten into clear
-// permission / rate-limit copy (the raw detail is still on `.detail`).
+// `message` is what the UI renders: a role refusal and a 429 with no detail are
+// rewritten into clear permission / rate-limit copy (the raw detail is still on
+// `.detail`).
 export class APIError extends Error {
   public detail: string;
   constructor(
@@ -22,20 +23,27 @@ export class APIError extends Error {
   }
 }
 
-// FORBIDDEN_MESSAGE is the UI copy for any 403: the action needs a role the
-// session doesn't have. Clear and actionable, instead of a bare "Forbidden".
+// FORBIDDEN_MESSAGE is the UI copy for a role refusal: the action needs a role
+// the session doesn't have. Clear and actionable, instead of a bare "Forbidden".
 export const FORBIDDEN_MESSAGE =
   "You don't have permission to do this — it needs a higher role. Ask an admin if you need access.";
 
 // RATE_LIMITED_MESSAGE is the UI copy for a 429 whose body carries no detail.
 export const RATE_LIMITED_MESSAGE = "Rate limited — try again shortly.";
 
-// statusMessage is the user-facing text for a failed response: fixed copy for
-// 403, the server's problem detail otherwise. A 429 keeps the server's detail
-// when it sent one (a provider rate-limiting a connector says which), and falls
-// back to fixed copy when it didn't.
+// ROLE_REFUSED_DETAIL is the detail the server's role gate (auth.RequireRole)
+// sends with its 403.
+const ROLE_REFUSED_DETAIL = "insufficient role";
+
+// statusMessage is the user-facing text for a failed response: the server's
+// problem detail, except where fixed copy says it better. A 403 from the role
+// gate, or one with no detail, gets the permission copy; any other 403 keeps
+// the server's reason (an expired approval, an API key where a person must
+// sign in), because a higher role would not fix it. A 429 keeps the server's
+// detail when it sent one (a provider rate-limiting a connector says which),
+// and falls back to fixed copy when it didn't.
 function statusMessage(status: number, detail: string, fromServer: boolean): string {
-  if (status === 403) return FORBIDDEN_MESSAGE;
+  if (status === 403 && (!fromServer || detail === ROLE_REFUSED_DETAIL)) return FORBIDDEN_MESSAGE;
   if (status === 429 && !fromServer) return RATE_LIMITED_MESSAGE;
   return detail;
 }
@@ -73,7 +81,7 @@ export function notifyUnauthorized() {
 }
 
 // rawFetchError builds the user-facing Error for a failed streamPost, reporting
-// a 401 as session expiry and a 403 as a permission problem — the same
+// a 401 as session expiry and a role refusal as a permission problem — the same
 // treatment request() gives everything else.
 async function rawFetchError(res: Response): Promise<Error> {
   if (res.status === 401) notifyUnauthorized();

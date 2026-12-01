@@ -74,3 +74,19 @@ func TestUnsupportedRiskParams(t *testing.T) {
 		require.Contains(t, riskIgnoredParams, p)
 	}
 }
+
+// An asset that reaches nothing has no edges. The contract requires `edges` to
+// be a list, so it is `[]`, never `null`.
+func TestBlastRadius_NoEdgesIsEmptyListNotNull(t *testing.T) {
+	repo := newFakeRepo()
+	repo.addAsset("alone")
+	req := httptest.NewRequest(http.MethodGet, "/api/assets/alone/blast-radius", nil)
+	req.SetPathValue("id", "alone")
+	rec := httptest.NewRecorder()
+	NewHandler(NewService(repo), nil).BlastRadius(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.JSONEq(t, `[]`, string(body["edges"]))
+	require.NotEqual(t, "null", string(body["assets"]))
+}

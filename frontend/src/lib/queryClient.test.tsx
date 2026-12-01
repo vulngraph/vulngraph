@@ -82,13 +82,28 @@ test("a raw-fetch 401 reported via notifyUnauthorized resets the session", async
 });
 
 test("a 403 surfaces a clear permission message, not a bare 'Forbidden'", async () => {
-  server.use(http.post("/api/thing", () => HttpResponse.json({ detail: "forbidden" }, { status: 403 })));
+  server.use(http.post("/api/thing", () => HttpResponse.json({ detail: "insufficient role" }, { status: 403 })));
 
   const err = await api.post("/api/thing").catch((e: unknown) => e);
   expect(err).toBeInstanceOf(APIError);
   expect((err as APIError).status).toBe(403);
   expect((err as APIError).message).toBe(FORBIDDEN_MESSAGE);
-  expect((err as APIError).detail).toBe("forbidden");
+  expect((err as APIError).detail).toBe("insufficient role");
+});
+
+test("a 403 that is not about role keeps the server's reason", async () => {
+  server.use(http.post("/api/thing", () => HttpResponse.json({ detail: "approval expired" }, { status: 403 })));
+
+  const err = await api.post("/api/thing").catch((e: unknown) => e);
+  expect((err as APIError).status).toBe(403);
+  expect((err as APIError).message).toBe("approval expired");
+});
+
+test("a 403 with no problem body falls back to the permission message", async () => {
+  server.use(http.post("/api/thing", () => new HttpResponse("nope", { status: 403 })));
+
+  const err = await api.post("/api/thing").catch((e: unknown) => e);
+  expect((err as APIError).message).toBe(FORBIDDEN_MESSAGE);
 });
 
 test("a 429 shows the server detail when there is one", async () => {
@@ -111,7 +126,7 @@ test("a 403 from a mutation shows the permission message in the page", async () 
   server.use(
     http.get("/api/auth/me", () => HttpResponse.json({ id: "u1", email: "admin@example.com", role: "admin" })),
     http.get("/api/keys", () => HttpResponse.json([])),
-    http.post("/api/keys", () => HttpResponse.json({ detail: "forbidden" }, { status: 403 })),
+    http.post("/api/keys", () => HttpResponse.json({ detail: "insufficient role" }, { status: 403 })),
   );
 
   renderApp("/settings?sub=apikeys");

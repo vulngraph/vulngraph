@@ -36,7 +36,7 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
           '503':
-            description: The AI provider request failed before any output was streamed.
+            description: No AI provider is configured, or the provider request failed before any output was streamed.
             content:
               application/problem+json:
                 schema: { $ref: '../openapi.yaml#/components/schemas/Problem' }

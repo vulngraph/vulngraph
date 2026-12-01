@@ -38,7 +38,7 @@ async function suppressWithReason() {
 test("a failed suppress shows why instead of doing nothing", async () => {
   server.use(
     meHandler("admin"),
-    http.post("/api/findings/f1/suppress", () => HttpResponse.json({ detail: "forbidden" }, { status: 403 })),
+    http.post("/api/findings/f1/suppress", () => HttpResponse.json({ detail: "insufficient role" }, { status: 403 })),
   );
 
   renderWithClient(<SuppressControl finding={finding} />);
@@ -132,13 +132,13 @@ test("saved detections: a failed run is reported", async () => {
         ],
       }),
     ),
-    http.post("/api/saved-queries/q1/run", () => HttpResponse.json({ detail: "cypher timeout" }, { status: 504 })),
+    http.post("/api/saved-queries/q1/run", () => HttpResponse.json({ detail: "failed to run saved query" }, { status: 500 })),
   );
 
   renderWithClient(<SavedDetections onClose={() => {}} onLoad={() => {}} />);
   fireEvent.click(await screen.findByTitle("Run now"));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("Run failed: cypher timeout");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Run failed: failed to run saved query");
 });
 
 test("saved detections: a stored invalid schedule is shown, not silently idle", async () => {

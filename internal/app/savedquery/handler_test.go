@@ -101,3 +101,16 @@ func TestRunStatus(t *testing.T) {
 		require.Equal(t, tt.want, Run{Error: tt.err}.Status(), tt.err)
 	}
 }
+
+// A manual run while the graph is loading ran nothing. It is a 503 the caller
+// can retry, not a 500, and no run is recorded.
+func TestRun_GraphNotReadyIs503(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewService(repo).WithRunner(&fakeRunner{}).WithReadiness(func() bool { return false })
+	req := httptest.NewRequest(http.MethodPost, "/api/saved-queries/q1/run", nil)
+	req.SetPathValue("id", "q1")
+	rec := httptest.NewRecorder()
+	NewHandler(svc).Run(rec, req)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	require.Empty(t, repo.recorded)
+}

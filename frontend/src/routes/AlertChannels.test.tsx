@@ -28,8 +28,12 @@ test("a successful test send shows a success message, a failed one shows a clear
     http.post("/api/alerts/channels/:id/test", () => {
       testCalls += 1;
       // First send fails, second succeeds — both must be reflected accurately,
-      // not a hardcoded "Test sent" regardless of outcome.
-      return HttpResponse.json({ ok: testCalls !== 1 });
+      // not a hardcoded "Test sent" regardless of outcome. A failed delivery is
+      // a 400 carrying the provider's reason.
+      if (testCalls === 1) {
+        return HttpResponse.json({ detail: "slack: channel_not_found" }, { status: 400 });
+      }
+      return HttpResponse.json({ ok: true });
     }),
   );
 
@@ -39,7 +43,7 @@ test("a successful test send shows a success message, a failed one shows a clear
   const testButton = screen.getByRole("button", { name: /Test/ });
 
   fireEvent.click(testButton);
-  expect(await screen.findByText(/Test failed/)).toBeInTheDocument();
+  expect(await screen.findByText("Test failed: slack: channel_not_found")).toBeInTheDocument();
   expect(screen.queryByText("Test sent ✓")).not.toBeInTheDocument();
 
   fireEvent.click(testButton);
@@ -81,7 +85,9 @@ test("switching to edit resets any stale test result from before", async () => {
   server.use(
     meHandler("admin"),
     http.get("/api/alerts/channels", () => HttpResponse.json({ channels: [CHANNEL] })),
-    http.post("/api/alerts/channels/:id/test", () => HttpResponse.json({ ok: false })),
+    http.post("/api/alerts/channels/:id/test", () =>
+      HttpResponse.json({ detail: "slack: channel_not_found" }, { status: 400 }),
+    ),
   );
 
   renderWithClient(<AlertsSection />);

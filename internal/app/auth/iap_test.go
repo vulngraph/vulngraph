@@ -156,3 +156,14 @@ func TestPasswordLogin_DisabledBehindProxyUnlessBreakGlass(t *testing.T) {
 	require.Equal(t, http.StatusOK, login(h), "explicit break-glass keeps it")
 	require.Contains(t, providers(h), "password")
 }
+
+// With a proxy doing all sign-in no method is listed. The body must be `[]`:
+// the login page reads an empty list as proxy-only, and `null` as nothing.
+func TestProviders_ProxyOnlyIsEmptyListNotNull(t *testing.T) {
+	h, _ := newTestHandler(t)
+	h.WithOAuth2Proxy(proxyCfg([]string{"example.com"}, false))
+	rec := httptest.NewRecorder()
+	h.Providers(rec, httptest.NewRequest(http.MethodGet, "/api/auth/providers", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.JSONEq(t, `[]`, rec.Body.String())
+}

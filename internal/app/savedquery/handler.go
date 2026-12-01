@@ -175,6 +175,11 @@ func (h *Handler) Run(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if errors.Is(err, ErrGraphNotReady) {
+		// Nothing ran and nothing was recorded: the graph is loading, not broken.
+		errs.WriteHTTPError(w, errs.Unavailable("the graph is still loading; try again shortly"))
+		return
+	}
 	if err != nil {
 		// Don't echo the raw backend error to the client (it can leak query
 		// internals / engine detail); log it and return a static message.

@@ -381,7 +381,10 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := blastRadiusResponse{SeedID: br.SeedID, MaxDepth: br.MaxDepth, Truncated: br.Truncated}
+	resp := blastRadiusResponse{
+		SeedID: br.SeedID, MaxDepth: br.MaxDepth, Truncated: br.Truncated,
+		Assets: []assetResponse{}, Edges: []edgeResponse{},
+	}
 	risk := h.riskFor(r.Context(), idsOf(br.Assets))
 	for _, a := range br.Assets {
 		resp.Assets = append(resp.Assets, toAssetResponse(a, risk[a.ID]))

@@ -7,7 +7,7 @@ import { ChatPanel } from "./ChatPanel";
 // Minimal SSE body: one text delta, then done. The panel reads a fetch stream.
 function chatHandler() {
   return http.post("/api/chat", () =>
-    HttpResponse.text('data: {"type":"text","text":"ok"}\n\ndata: [DONE]\n\n', {
+    HttpResponse.text('data: {"type":"text","text":"ok"}\n\ndata: {"type":"done"}\n\n', {
       headers: { "Content-Type": "text/event-stream" },
     }),
   );

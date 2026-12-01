@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { renderWithClient } from "../test/render";
@@ -80,4 +80,29 @@ test("a query that never ran says so", async () => {
 test("baselineLabel never calls the baseline the last run", () => {
   expect(baselineLabel({ ...base, last_run_at: "2026-10-01T00:00:00Z", last_result_count: 3 })).toMatch(/^Baseline: 3 results/);
   expect(baselineLabel({ ...base, schedule: "" })).toBe("Manual only: no change-detection baseline");
+});
+
+test("a manual run that finished says so with its counts", async () => {
+  server.use(
+    http.post("/api/saved-queries/q1/run", () => HttpResponse.json({ node_count: 3, edge_count: 2, error: "" })),
+  );
+  serve([base]);
+  fireEvent.click(await screen.findByTitle("Run now"));
+
+  expect(await screen.findByText("Run finished: 3 nodes, 2 edges.")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("a manual run with a truncated result is reported as incomplete, not as failed", async () => {
+  server.use(
+    http.post("/api/saved-queries/q1/run", () =>
+      HttpResponse.json({ node_count: 500, edge_count: 0, error: "result truncated at the row budget" }),
+    ),
+  );
+  serve([base]);
+  fireEvent.click(await screen.findByTitle("Run now"));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Run finished with an incomplete result (500 nodes, 0 edges): result truncated at the row budget");
+  expect(alert).not.toHaveTextContent("Run failed");
 });

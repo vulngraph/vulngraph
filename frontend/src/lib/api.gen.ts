@@ -5346,7 +5346,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
-            /** @description The AI provider request failed before any output was streamed. */
+            /** @description No AI provider is configured, or the provider request failed before any output was streamed. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -6602,6 +6602,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     listSavedQueryRuns: {

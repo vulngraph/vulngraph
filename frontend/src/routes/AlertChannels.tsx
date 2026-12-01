@@ -343,8 +343,7 @@ function ChannelRow({ ch, isAdmin, unwired }: { ch: AlertChannel; isAdmin: boole
   const runTest = () => {
     setTestMsg("");
     test.mutate(ch.id, {
-      onSuccess: (res) =>
-        setTestMsg(res.ok ? "Test sent ✓" : "Test failed — the channel rejected the message. Check its configuration."),
+      onSuccess: () => setTestMsg("Test sent ✓"),
       onError: (e) => setTestMsg(`Test failed: ${(e as Error).message}`),
     });
   };

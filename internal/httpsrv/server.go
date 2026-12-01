@@ -275,9 +275,13 @@ func New(addr string, h Handlers) *http.Server {
 	// analysts and admins, not viewers.
 	mux.HandleFunc("GET /api/compliance/frameworks/{id}/export", authH.RequireAuth(auth.RequireRole(auth.RoleAnalyst, h.Compliance.ExportFramework)))
 
+	// Always registered: with no LLM provider the route answers 503 with the
+	// reason, not the fallback's "no such API endpoint".
+	chatStream := chatUnavailable
 	if h.Chat != nil {
-		mux.HandleFunc("POST /api/chat", authH.RequireAuth(llm(h.Chat.Stream)))
+		chatStream = h.Chat.Stream
 	}
+	mux.HandleFunc("POST /api/chat", authH.RequireAuth(llm(chatStream)))
 	// CVEs newly added to CISA KEV (the kev.added record). Read-only.
 	if h.KEV != nil {
 		mux.HandleFunc("GET /api/kev/additions", authH.RequireAuth(h.KEV.Additions))
@@ -490,4 +494,9 @@ func newRequestID() string {
 	raw := make([]byte, 8)
 	_, _ = rand.Read(raw) // crypto/rand never fails on supported platforms
 	return hex.EncodeToString(raw)
+}
+
+// chatUnavailable answers POST /api/chat when no LLM provider is configured.
+func chatUnavailable(w http.ResponseWriter, _ *http.Request) {
+	errs.WriteHTTPError(w, errs.Unavailable("no LLM provider configured"))
 }

@@ -511,7 +511,9 @@ func (h *Handler) Providers(w http.ResponseWriter, r *http.Request) {
 	// When oauth2-proxy or IAP is active, the proxy handles authentication
 	// before the request reaches the app — password login is irrelevant.
 	// Omitting it makes the frontend skip the form and go straight to Google.
-	var items []item
+	// Never nil: with a proxy doing all sign-in the list is empty, and the login
+	// page tells that apart from a failed lookup by reading `[]`, not `null`.
+	items := []item{}
 	if h.passwordLoginEnabled() {
 		items = append(items, item{ID: "password", Name: "Email + password"})
 	}

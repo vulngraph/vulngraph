@@ -99,7 +99,13 @@ export function SavedDetections({
             ? `Run failed: ${errorMessage(run.error)}`
             : del.isError
               ? `Delete failed: ${errorMessage(del.error)}`
-              : `Run failed: ${run.data?.error}`}
+              : // The query ran; the server reports why its counts are not the whole result.
+                `Run finished with an incomplete result (${run.data?.node_count} nodes, ${run.data?.edge_count} edges): ${run.data?.error}`}
+        </p>
+      )}
+      {run.isSuccess && !run.data.error && !del.isError && (
+        <p role="status" className="mb-2 text-[11px] text-text-3">
+          Run finished: {run.data.node_count} nodes, {run.data.edge_count} edges.
         </p>
       )}
       {!isLoading && !isError && queries.length === 0 && (

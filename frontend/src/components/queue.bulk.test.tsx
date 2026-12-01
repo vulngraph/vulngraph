@@ -102,7 +102,7 @@ test("a 401 mid-bulk stops the run instead of failing every remaining cluster", 
 
 test("a failed single verdict shows an error instead of failing silently", async () => {
   server.use(
-    http.post("/api/queue/resolve", () => HttpResponse.json({ detail: "forbidden" }, { status: 403 })),
+    http.post("/api/queue/resolve", () => HttpResponse.json({ detail: "insufficient role" }, { status: 403 })),
   );
 
   renderWithClient(<QueueCard item={item("solo")} isAdmin />);

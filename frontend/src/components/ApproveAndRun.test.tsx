@@ -169,7 +169,8 @@ test("the second admin reads the approved plan, types the confirmation and runs 
   fireEvent.click(go);
 
   await waitFor(() => expect(confirmed).toEqual({ confirm: "i-abc" }));
-  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  // The refusal is not about role, so the server's reason is what is shown.
+  expect(await screen.findByRole("alert")).toHaveTextContent("approval expired");
 });
 
 test("a failed run shows the executor's reason and can be tried again", async () => {

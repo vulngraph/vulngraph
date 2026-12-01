@@ -89,6 +89,7 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
     listSavedQueryRuns:
       get:

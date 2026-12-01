@@ -2,6 +2,7 @@ package ciem
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"time"
 
@@ -153,9 +154,10 @@ func StampAWSOrganizationCoverage(assets []asset.Asset, coverage map[string]bool
 		if !ok {
 			continue
 		}
-		metadata := make(map[string]string, len(assets[i].Metadata)+1)
-		for key, value := range assets[i].Metadata {
-			metadata[key] = value
+		// A copy: the caller's map may be shared with the collected result.
+		metadata := maps.Clone(assets[i].Metadata)
+		if metadata == nil {
+			metadata = map[string]string{}
 		}
 		metadata[MetaAWSOrganizationComplete] = "false"
 		if complete {

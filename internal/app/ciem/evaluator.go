@@ -521,7 +521,9 @@ func expandDenyActionsResources(stmt PermissionStatement) []actionResource {
 		resources = []string{"*"}
 	}
 
-	pairs := make([]actionResource, 0, len(actions)*len(resources))
+	// Sized for the common single-resource statement. The product of the two
+	// lengths is not used as a capacity: both come from a policy document.
+	pairs := make([]actionResource, 0, len(actions))
 	for _, a := range actions {
 		for _, r := range resources {
 			pairs = append(pairs, actionResource{

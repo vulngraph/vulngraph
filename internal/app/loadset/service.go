@@ -106,9 +106,14 @@ func (s *Service) Begin(ctx context.Context, key string, digest []byte, seq uint
 			row.Seq, row.OpenedAt = max(row.Seq, seq), w.begun
 			return Change{Row: &row}
 		}
+		// The digest carried through an open run still describes the rows of
+		// the write that stored it, so that write's time travels with it. A
+		// digest with no time would be dropped at the next Begin, and what stops
+		// a restamp from being claimed over a run in flight would then be that
+		// accident and not the Open check above.
 		return Change{Row: &Row{
 			Token: token, Open: true, Overlapped: found && row.Open,
-			Digest: row.Digest, Seq: max(row.Seq, seq), OpenedAt: w.begun,
+			Digest: row.Digest, WrittenAt: row.WrittenAt, Seq: max(row.Seq, seq), OpenedAt: w.begun,
 		}}
 	})
 	if err != nil {

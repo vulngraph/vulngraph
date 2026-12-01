@@ -4378,7 +4378,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestRecheckTimeDependent", Pkg: "./internal/jobs",
-		File: "internal/jobs/sync_recheck.go",
+		File: "internal/jobs/sync_resolution_candidates.go",
 		Old:  "\t\tif s.checkIDs[f.CheckID] {\n",
 		New:  "\t\tif true {\n",
 		Why: "the daily end-of-life re-check reconciles every open finding on the assets it touched, " +

@@ -163,10 +163,17 @@ func TestOnlyACompleteWriteRecordsWhenItWasMade(t *testing.T) {
 	require.True(t, write(t, svc, "k", "d1"))
 	assert.True(t, writtenAt().After(first.Add(-time.Hour)), "a restamp that wrote the set again")
 
+	last := writtenAt()
 	crashed, err := svc.Begin(ctx, "k", []byte("d2"), 0) // dies before End
 	require.NoError(t, err)
 	require.False(t, crashed.Restamp)
-	assert.True(t, writtenAt().IsZero(), "an intent left open")
+	assert.Equal(t, last, writtenAt(), "an intent left open carries the digest it found, and so the time of the write that digest describes")
+
+	// What keeps that carried pair from being claimed is the open intent, not a
+	// missing time.
+	over, err := svc.Begin(ctx, "k", []byte("d1"), 0)
+	require.NoError(t, err)
+	assert.False(t, over.Restamp, "an identical set is still written while another run of the key is in flight")
 }
 
 func TestStreamedWriteBumpsOnlyWhenDigestDiffers(t *testing.T) {

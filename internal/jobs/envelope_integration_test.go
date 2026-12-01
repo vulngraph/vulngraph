@@ -211,7 +211,9 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 		if lastWave < 0 {
 			return
 		}
-		auditCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		// One audit of 20M findings takes about 40 seconds; the wave audits run
+		// under the test's own deadline.
+		auditCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer done()
 		audit, err := envelopeAuditFreshness(auditCtx, ch, r.Sizes, scopes, lastWave, "final_before_cleanup")
 		r.Freshness = append(r.Freshness, audit)

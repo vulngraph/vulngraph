@@ -1133,8 +1133,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncOffersOnlyObservedChangesForEnrichment", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync.go",
-		Old:  "\t\t\tenqueueObservedChanges(ctx, w.findings, recorded.changes)\n\t\t}\n\t}\n",
-		New:  "\t\t\tenqueueObservedChanges(ctx, w.findings, recorded.changes)\n\t\t\tenqueueEnrichIfCapacity(ctx, res.Findings)\n\t\t}\n\t}\n",
+		Old:  "\t\tres.Findings = nil\n\t\tenqueueObservedChanges(ctx, w.findings, recorded.changes)\n\t}\n",
+		New:  "\t\tenqueueEnrichIfCapacity(ctx, res.Findings)\n\t\tres.Findings = nil\n\t\tenqueueObservedChanges(ctx, w.findings, recorded.changes)\n\t}\n",
 		Why:  "a no-change sweep that offers every provider finding again fills the bounded pending table with work the change-gate discards, and the findings that did change wait for a key sweep",
 	},
 	{

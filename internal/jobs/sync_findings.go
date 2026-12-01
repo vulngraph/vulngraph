@@ -35,8 +35,8 @@ type recordedFindings struct {
 // That is safe only while the caller treats the sweep as failed: an observation
 // is an idempotent upsert the retry repeats, but nothing may be resolved for
 // its absence from a sweep that was not recorded whole. The retry reads the
-// stored chunks as unchanged, so what they changed reaches enrichment through
-// the never-enriched backfill and the drift sweep, not through that retry.
+// stored chunks as unchanged and reports no change for them, so the caller
+// must offer r.changes for enrichment whether or not this returned an error.
 func (r *recordedFindings) record(ctx context.Context, rec findingRecorder, carrier SuppressionCarrier, found []finding.Finding, diff finding.ObservationDiff, provenance string) error {
 	for start := 0; start < len(found); start += findingRecordChunk {
 		chunk := found[start:min(start+findingRecordChunk, len(found))]

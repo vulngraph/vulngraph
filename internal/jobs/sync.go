@@ -337,13 +337,14 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		}
 		res.Findings = nil
 		findingCount = recorded.count
+		// Enrich what this sync created or changed, and what sits on a changed
+		// asset. Provider findings re-sent unchanged on unchanged assets are not
+		// offered: they would only crowd the bounded pending table ahead of the
+		// findings that did change. Offered even when a later chunk failed: the
+		// chunks before it are stored, and the retry will read them as unchanged
+		// and offer nothing for them.
+		enqueueObservedChanges(ctx, w.findings, recorded.changes)
 		if runErr == nil {
-			// Enrich what this sync created or changed, and what sits on a
-			// changed asset. Provider findings re-sent unchanged on unchanged
-			// assets are not offered: they would only crowd the bounded pending
-			// table ahead of the findings that did change.
-			enqueueObservedChanges(ctx, w.findings, recorded.changes)
-
 			// Lifecycle reconcile: the checks just ran against
 			// checkTargets — any stored open check finding on those resources
 			// that was NOT re-emitted is fixed. Best-effort: a reconcile error
@@ -382,9 +383,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		findingCount += len(res.Findings)
 		runErr = recorded.record(ctx, w.findings, nil, res.Findings, observationDiff(map[string]bool{}), c.ID)
 		res.Findings = nil
-		if runErr == nil {
-			enqueueObservedChanges(ctx, w.findings, recorded.changes)
-		}
+		enqueueObservedChanges(ctx, w.findings, recorded.changes)
 	}
 
 	// Only after this sweep's findings are recorded: a finding the listing

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"sort"
@@ -16,26 +17,45 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
+// An enterprise owner or account is an Enterprise object: it has a slug and
+// neither a login nor a type.
 type appAccount struct {
 	Login string `json:"login"`
 	Type  string `json:"type"`
+	Slug  string `json:"slug,omitempty"`
 }
+
+// Nil Permissions or Events mean the App was not read, not that it declares none.
 type appIdentity struct {
-	ID       int64      `json:"id"`
-	ClientID string     `json:"client_id"`
-	Slug     string     `json:"slug"`
-	Name     string     `json:"name"`
-	Owner    appAccount `json:"owner"`
+	ID          int64             `json:"id"`
+	ClientID    string            `json:"client_id"`
+	Slug        string            `json:"slug"`
+	Name        string            `json:"name"`
+	Owner       appAccount        `json:"owner"`
+	Permissions map[string]string `json:"permissions"`
+	Events      []string          `json:"events"`
+	CreatedAt   string            `json:"created_at,omitempty"`
+	UpdatedAt   string            `json:"updated_at,omitempty"`
+	ExternalURL string            `json:"external_url,omitempty"`
 }
+
+// Nil Events or SingleFilePaths mean the listing did not return the field.
 type appInstallation struct {
 	SuspensionKnown bool              `json:"-"`
 	ID              int64             `json:"id"`
 	AppID           int64             `json:"app_id"`
 	AppSlug         string            `json:"app_slug"`
 	Account         appAccount        `json:"account"`
+	TargetType      string            `json:"target_type,omitempty"`
 	Selection       string            `json:"repository_selection"`
 	Permissions     map[string]string `json:"permissions"`
+	Events          []string          `json:"events"`
+	SingleFilePaths []string          `json:"single_file_paths"`
+	SingleFileName  string            `json:"single_file_name,omitempty"`
+	CreatedAt       string            `json:"created_at,omitempty"`
+	UpdatedAt       string            `json:"updated_at,omitempty"`
 	SuspendedAt     *string           `json:"suspended_at"`
+	SuspendedBy     *appAccount       `json:"suspended_by,omitempty"`
 	// Coverage is our observation state, never an API-supplied field.
 	Coverage   string   `json:"coverage,omitempty"`
 	Members    []string `json:"observed_members,omitempty"`
@@ -55,6 +75,10 @@ func (i *appInstallation) UnmarshalJSON(data []byte) error {
 	}
 	*i = appInstallation(value)
 	_, i.SuspensionKnown = fields["suspended_at"]
+	// Older servers return only the single-path form.
+	if i.SingleFilePaths == nil && i.SingleFileName != "" {
+		i.SingleFilePaths = []string{i.SingleFileName}
+	}
 	return nil
 }
 
@@ -69,6 +93,8 @@ type appInventory struct {
 	Assets   []asset.Asset
 	Edges    []asset.Edge
 	ID       string
+	// OwnAppID is the connector's own App; zero when it could not be established.
+	OwnAppID int64
 }
 
 func visibilityID(baseURL, kind, id string) string {
@@ -175,6 +201,13 @@ func (c *Collector) collectAppInventory(ctx context.Context, baseURL, jwtToken, 
 			out.Snapshot.Apps = append(out.Snapshot.Apps, a)
 		}
 	}
+	out.OwnAppID = own.ID
+	for _, i := range byID {
+		// The connector's installation names its App even when GET /app failed.
+		if out.OwnAppID == 0 && strconv.FormatInt(i.ID, 10) == installationID {
+			out.OwnAppID = i.AppID
+		}
+	}
 	for _, i := range byID {
 		i.Membership = "unknown"
 		if i.Coverage == "observed" && strconv.FormatInt(i.ID, 10) == installationID {
@@ -269,14 +302,41 @@ func (in *appInventory) project(baseURL string) {
 		}
 	}
 	for _, a := range identities {
-		meta := map[string]string{"app_id": strconv.FormatInt(a.ID, 10), "client_id": a.ClientID, "slug": a.Slug, "owner": a.Owner.Login, "app_visibility": "unknown"}
+		meta := map[string]string{
+			"app_id": strconv.FormatInt(a.ID, 10), "client_id": a.ClientID, "slug": a.Slug, "owner": a.Owner.Login, "app_visibility": "unknown",
+			"owner_type":  ownerType(a.Owner),
+			"permissions": jsonOrUnknown(a.Permissions, a.Permissions != nil),
+			"events":      jsonOrUnknown(a.Events, a.Events != nil),
+			"created_at":  textOrUnknown(a.CreatedAt), "updated_at": textOrUnknown(a.UpdatedAt),
+			"external_url": textOrUnknown(a.ExternalURL),
+		}
+		if a.Owner.Login == "" && a.Owner.Slug != "" {
+			meta["owner_enterprise"] = a.Owner.Slug
+		}
 		in.Assets = append(in.Assets, visibilityAsset(visibilityID(baseURL, "app", meta["app_id"]), "github_app", a.Slug, meta, now))
 	}
 	for _, i := range in.Snapshot.Installations {
 		id := visibilityID(baseURL, "installation", strconv.FormatInt(i.ID, 10))
-		meta := map[string]string{"installation_id": strconv.FormatInt(i.ID, 10), "app_id": strconv.FormatInt(i.AppID, 10), "account": i.Account.Login, "repository_selection": i.Selection, "permissions": jsonString(i.Permissions), "coverage": i.Coverage, "membership_coverage": i.Membership, "suspended": "false"}
+		app := identities[i.AppID]
+		meta := map[string]string{
+			"installation_id": strconv.FormatInt(i.ID, 10), "app_id": strconv.FormatInt(i.AppID, 10), "account": i.Account.Login, "repository_selection": i.Selection, "permissions": jsonString(i.Permissions), "coverage": i.Coverage, "membership_coverage": i.Membership, "suspended": "false",
+			"target_type":  lowerOrUnknown(i.TargetType),
+			"account_type": lowerOrUnknown(i.Account.Type),
+			"events":       jsonOrUnknown(i.Events, i.Events != nil),
+			"created_at":   textOrUnknown(i.CreatedAt), "updated_at": textOrUnknown(i.UpdatedAt),
+			"app_relationship":    appRelationship(in.OwnAppID, app, i.Account),
+			"permissions_current": permissionsCurrent(app.Permissions, i.Permissions),
+		}
 		if i.SuspendedAt != nil {
 			meta["suspended"] = "true"
+			meta["suspended_at"] = textOrUnknown(*i.SuspendedAt)
+			meta["suspended_by"] = "unknown"
+			if i.SuspendedBy != nil {
+				meta["suspended_by"] = textOrUnknown(i.SuspendedBy.Login)
+			}
+		}
+		if i.SingleFilePaths != nil {
+			meta["single_file_paths"] = jsonString(i.SingleFilePaths)
 		}
 		in.Assets = append(in.Assets, visibilityAsset(id, "github_app_installation", i.AppSlug+"@"+i.Account.Login, meta, now))
 		in.Edges = append(in.Edges, visibilityEdge(visibilityID(baseURL, "app", meta["app_id"]), "github_app", id, "github_app_installation", "github_app_installation", "observed_grant", i.Coverage))
@@ -299,12 +359,81 @@ func installationGrantID(baseURL string, i appInstallation) string {
 	return visibilityID(baseURL, "grant", installationGrantKey(i))
 }
 
+// installationGrantKey digests what the grant allows and where: a change in
+// any of these retires the grant node. Deliberately left out: updated_at, which
+// GitHub moves for reasons that leave the grant as it was and would mint a new
+// node each time; created_at and suspended_by, which describe the installation
+// and not its grant (suspended_at carries the suspension); our own coverage
+// state, which must not change the identity of a retained grant; and the
+// derived app_relationship and permissions_current, which follow the App.
 func installationGrantKey(i appInstallation) string {
-	// Observation coverage must not change the identity of a retained grant.
-	i.Coverage = ""
-	i.Membership = ""
-	i.SuspensionKnown = false
-	return strconv.FormatInt(i.ID, 10) + ":" + digest(jsonString(i))
+	events := append([]string(nil), i.Events...)
+	sort.Strings(events)
+	return strconv.FormatInt(i.ID, 10) + ":" + digest(jsonString(struct {
+		AppID           int64             `json:"app_id"`
+		AppSlug         string            `json:"app_slug"`
+		Account         appAccount        `json:"account"`
+		TargetType      string            `json:"target_type"`
+		Selection       string            `json:"repository_selection"`
+		Permissions     map[string]string `json:"permissions"`
+		Events          []string          `json:"events"`
+		SingleFilePaths []string          `json:"single_file_paths"`
+		SuspendedAt     *string           `json:"suspended_at"`
+		Members         []string          `json:"observed_members"`
+	}{i.AppID, i.AppSlug, i.Account, i.TargetType, i.Selection, i.Permissions, events, i.SingleFilePaths, i.SuspendedAt, i.Members}))
+}
+
+func ownerType(owner appAccount) string {
+	if owner.Type == "" && owner.Login == "" && owner.Slug != "" {
+		return "enterprise"
+	}
+	return lowerOrUnknown(owner.Type)
+}
+
+// appRelationship says whose App is installed on account. Every answer but
+// "own" could be the connector's own App, so nothing is claimed while that App
+// is not established.
+func appRelationship(ownAppID int64, app appIdentity, account appAccount) string {
+	owner := ownerType(app.Owner)
+	sameAccount := app.Owner.Login != "" && strings.EqualFold(app.Owner.Login, account.Login)
+	switch {
+	case ownAppID == 0:
+		return "unknown"
+	case app.ID == ownAppID:
+		return "own"
+	case owner == "enterprise":
+		return "enterprise_owned"
+	case sameAccount && (owner == "organization" || owner == "user"):
+		return "first_party"
+	case app.Owner.Login == "" || sameAccount:
+		return "unknown"
+	default:
+		return "third_party"
+	}
+}
+
+// permissionsCurrent compares the installation's grant with what the App now
+// declares. An account that has not accepted a permission update keeps its old
+// grant, so a difference is the only visible sign of one.
+func permissionsCurrent(declared, granted map[string]string) string {
+	if declared == nil || granted == nil {
+		return "unknown"
+	}
+	return strconv.FormatBool(maps.Equal(declared, granted))
+}
+
+func lowerOrUnknown(s string) string { return textOrUnknown(strings.ToLower(s)) }
+func textOrUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
+}
+func jsonOrUnknown(v any, known bool) string {
+	if !known {
+		return "unknown"
+	}
+	return jsonString(v)
 }
 func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))

@@ -103,8 +103,33 @@ Azure connector supplies principal object IDs and role grants without the client
 ID/tenant mapping or federated credentials. Azure workflow identity resolution is
 explicitly unknown; no object-ID/client-ID guess or trust confirmation is made.
 
+App assets record the owner login, `owner_type` (`user`, `organization`,
+`enterprise`), the App's declared `permissions` and `events`, `created_at`,
+`updated_at` and `external_url`. An enterprise owner is an Enterprise object with
+a slug and no login: its slug is stored as `owner_enterprise` and `owner` stays
+empty. Installation and grant assets record `target_type`, `account_type`,
+`events`, `created_at`, `updated_at`, `suspended_at` and `suspended_by` when
+suspended, and `single_file_paths` when returned. A field the API did not return
+is stored as `unknown`; the installation listing stays complete without these
+fields, since older GitHub Enterprise Server versions omit some. No enterprise
+endpoint is called: enterprise installations and Apps the organization listing
+does not return are not inventoried.
+
+Two values are derived on each installation and grant. `app_relationship` is
+`own` (the connector's own App), `enterprise_owned` (the owner is an enterprise),
+`first_party` (the owner is the organization or user the App is installed on),
+`third_party` (any other known owner) or `unknown` (the owner was not read, for
+example a failed `GET /apps/{slug}`, or the connector's own App could not be
+established). `permissions_current` is `true` when the installation's granted
+permissions equal the App's declared permissions, `false` when they differ, and
+`unknown` when the declared permissions were not read. An account that has not
+accepted a permission update keeps its old grant, so `false` is the only
+observable sign of a pending or declined update; it does not say which.
+
 Installations and grants are separate: grant and token-scope generations change
-when observed permissions, memberships or suspension changes. Complete source
+when observed permissions, events, repository selection, single-file paths,
+target, memberships or suspension changes. `updated_at` alone does not start a
+new generation. Complete source
 scopes use the existing bounded retirement/confirmation pipeline. Failed reads
 retain prior sanitized snapshots with unknown coverage. Large retirement sets
 remain subject to the existing confirmation window and bounded drain; old

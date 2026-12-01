@@ -36,6 +36,20 @@ App and installation assets are available in Inventory and Graph. The Identity
 page's current census excludes `github_app` and `github_app_installation`;
 its totals are not an inventory of every GitHub principal.
 
+**Whose App, installed where.** The graph carries topology only, so ownership is
+read from inventory metadata, not from Cypher. A `github_app` records `owner`,
+`owner_type` (`user`, `organization`, `enterprise`) and its declared
+`permissions` and `events`. Each `github_app_installation` and `github_app_grant`
+records `target_type`, `account_type`, `events`, and two derived values:
+`app_relationship` (`own`, `first_party`, `enterprise_owned`, `third_party` or
+`unknown`) and `permissions_current` (`true`, `false` or `unknown`; `false` means
+the grant differs from what the App now declares, as with a pending or declined
+permission update). To list third-party Apps that can write, open Inventory,
+choose type `github_app_installation`, and keep the rows whose
+`app_relationship` is `third_party` and whose `permissions` contain a `write` or
+`admin` level. Inventory has no metadata filter, so that selection is made on the
+returned rows. `unknown` is not `third_party`: it means the owner was not read.
+
 **Where the findings are.** In Findings, choose **Supply chain**. The GitHub
 collector already emits these checks when the required evidence is available:
 

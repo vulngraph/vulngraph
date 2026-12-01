@@ -26,11 +26,17 @@ func (b *builder) github() {
 	})
 	b.githubAsset(appID, "github_app", "Acme release bot", map[string]string{
 		"app_id": "1001", "slug": "acme-release-bot", "app_visibility": "unknown",
+		"owner": "acme-corp", "owner_type": "organization",
+		"permissions": `{"contents":"write","metadata":"read"}`, "events": `["push"]`,
+		"created_at": "2025-03-04T09:00:00Z", "updated_at": "2026-05-06T10:00:00Z", "external_url": "unknown",
 	})
 	grantMeta := map[string]string{
 		"app_id": "1001", "installation_id": "2001", "account": "acme-corp",
 		"repository_selection": "selected", "permissions": `{"contents":"write","metadata":"read"}`,
 		"coverage": "observed", "membership_coverage": "complete", "suspended": "false",
+		"target_type": "organization", "account_type": "organization", "events": `["push"]`,
+		"created_at": "2025-03-05T09:00:00Z", "updated_at": "2026-05-06T10:00:00Z",
+		"app_relationship": "first_party", "permissions_current": "true",
 	}
 	b.githubAsset(installationID, "github_app_installation", "Release bot @ Acme", grantMeta)
 	b.githubAsset(grantID, "github_app_grant", "Release bot repository grant", grantMeta)

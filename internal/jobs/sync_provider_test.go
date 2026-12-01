@@ -113,7 +113,7 @@ func TestReconcileGuardDutyFindings_ResolvesOnlyProvenAbsence(t *testing.T) {
 	reconcileGuardDutyFindings(context.Background(), svc, "conn-a",
 		[]collect.ScopeEnumeration{gdScope("eu-west-1"), gdScope("us-east-1"),
 			{Scope: "ap-south-1/ec2:instances", Types: []string{"ec2_instance"}}},
-		emitted)
+		findingIDs(emitted))
 
 	require.Equal(t, []string{"archived"}, resolvedIDs(svc.resolved))
 	require.Equal(t, []finding.ResolutionReason{finding.ReasonProviderClosed}, svc.reasons,
@@ -214,7 +214,7 @@ func TestReconcileProviderClosures_ResolvesWithProviderReason(t *testing.T) {
 	}
 	emitted := []finding.Finding{{ID: "ghas_secrets:o/r:4"}}
 
-	reconcileProviderClosures(context.Background(), svc, "conn-a", closures, emitted)
+	reconcileProviderClosures(context.Background(), svc, "conn-a", closures, findingIDs(emitted))
 
 	require.Len(t, svc.reasons, 3, "one Resolve per reason")
 	require.Equal(t, map[string]finding.ResolutionReason{

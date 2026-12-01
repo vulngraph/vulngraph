@@ -88,7 +88,7 @@ func TestReconcileResolvedFindings(t *testing.T) {
 		{ID: "elsewhere", Source: "cspm", ResourceID: "i-9"},                    // resource not checked → untouched
 	}}
 
-	reconcileResolvedFindings(context.Background(), svc, nil, targets, emitted, false)
+	reconcileResolvedFindings(context.Background(), svc, nil, targets, findingIDs(emitted), false)
 
 	ids := make([]string, len(svc.resolved))
 	for i, f := range svc.resolved {
@@ -118,7 +118,7 @@ func TestReconcileResolvedFindings_IaCTerraformReconciled(t *testing.T) {
 		{ID: "ghas", Source: "github_ghas", ResourceID: "org/repo"},                // provider-native → untouched
 	}}
 
-	reconcileResolvedFindings(context.Background(), svc, nil, targets, emitted, false)
+	reconcileResolvedFindings(context.Background(), svc, nil, targets, findingIDs(emitted), false)
 
 	ids := make([]string, len(svc.resolved))
 	for i, f := range svc.resolved {

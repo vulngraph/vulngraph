@@ -167,7 +167,7 @@ func (w *SCCWorker) Work(ctx context.Context, _ *river.Job[RefreshSCCArgs]) erro
 		closeUnlistedFindings(ctx, w.closer, unlistedFeed{
 			name: "scc", source: sccSource, typ: sccThreatType, provenance: scope,
 			inScope: func(string) bool { return true },
-		}, found)
+		}, findingIDs(found))
 	}
 	log.FromContext(ctx).Info().Int("findings", len(found)).Msg("scc threat findings refreshed")
 	return nil

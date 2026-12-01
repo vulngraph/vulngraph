@@ -40,15 +40,20 @@ func TestCarrySuppressionsFollowsSupersededChecks(t *testing.T) {
 // call a check split silently drops every accepted exception, and no
 // behavioural test of the worker would notice.
 func TestSyncWorkerCarriesSuppressions(t *testing.T) {
+	chunked, err := os.ReadFile("sync_findings.go")
+	require.NoError(t, err)
+	recorded := strings.Index(string(chunked), "changes, err := rec.RecordObservedChanges(ctx, chunk, diff)")
+	carry := strings.Index(string(chunked), "carrySuppressions(ctx, carrier, chunk)")
+	require.Positive(t, recorded)
+	require.Greater(t, carry, recorded, "the carry follows a successful record")
+
 	src, err := os.ReadFile("sync.go")
 	require.NoError(t, err)
 	s := string(src)
-	recorded := strings.Index(s, "if changes, runErr = w.findings.RecordObservedChanges(ctx, found, observationDiff(changedAssetIDs)); runErr == nil {")
-	carry := strings.Index(s, "carrySuppressions(ctx, w.suppressions, found)")
-	enrich := strings.Index(s, "enqueueObservedChanges(ctx, w.findings, changes)")
-	require.Positive(t, recorded)
-	require.Greater(t, carry, recorded, "the carry follows a successful record")
-	require.Greater(t, enrich, carry, "and precedes enrichment")
+	const record = "recorded.record(ctx, w.findings, w.suppressions, "
+	require.Equal(t, 3, strings.Count(s, record), "check, provider-native and CIEM findings are all recorded with the carrier")
+	enrich := strings.Index(s, "enqueueObservedChanges(ctx, w.findings, recorded.changes)")
+	require.Greater(t, enrich, strings.LastIndex(s, record), "and the carry precedes enrichment")
 
 	client, err := os.ReadFile("client.go")
 	require.NoError(t, err)

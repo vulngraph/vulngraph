@@ -75,7 +75,7 @@ func recheckTimeDependent(ctx context.Context, rec findingRecorder, life finding
 	for _, c := range tdChecks {
 		ids[c.ID] = true
 	}
-	reconcileResolvedFindings(ctx, checkScopedLifecycler{findingLifecycler: life, checkIDs: ids}, td, targets, found, partial)
+	reconcileResolvedFindings(ctx, checkScopedLifecycler{findingLifecycler: life, checkIDs: ids}, td, targets, findingIDs(found), partial)
 	return len(found), nil
 }
 

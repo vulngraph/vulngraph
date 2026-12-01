@@ -467,9 +467,10 @@ func TestObservationDiffFollowsTheFingerprintAndTheAsset(t *testing.T) {
 
 // Sync must offer enrichment only through the change-aware path: a direct
 // offer of everything it observed is what filled the pending table with
-// unchanged findings.
+// unchanged findings. The chunked recorder offers nothing itself: an offer is
+// one change batch and one job, so it is made once per sweep, not per chunk.
 func TestSyncOffersOnlyObservedChangesForEnrichment(t *testing.T) {
-	for file, offers := range map[string]int{"sync.go": 2, "sync_recheck.go": 1} {
+	for file, offers := range map[string]int{"sync.go": 2, "sync_recheck.go": 1, "sync_findings.go": 0} {
 		src, err := os.ReadFile(file)
 		require.NoError(t, err)
 		s := string(src)

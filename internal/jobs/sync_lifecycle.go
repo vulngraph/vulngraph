@@ -42,7 +42,8 @@ type findingLifecycler interface {
 const reconcileBatch = 1000
 
 // reconcileResolvedFindings implements the finding lifecycle's resolution edge:
-// the check registry just ran against targets and emitted `emitted`. Any stored
+// the check registry just ran against targets and emitted the findings in
+// emittedIDs. Any stored
 // OPEN check-registry finding (source "cspm" — CSPM/CIEM/RBAC all record under
 // it) on those resources that was NOT re-emitted no longer reproduces — mark it
 // resolved. Absence is only meaningful for resources the checks actually ran on,
@@ -74,15 +75,11 @@ const reconcileBatch = 1000
 // may depend on the family that failed. Its absence after a partial collection
 // is not evidence of a fix, so it is withheld. CIEM additionally requires a
 // complete per-principal permission observation even when the family succeeded.
-func reconcileResolvedFindings(ctx context.Context, svc findingLifecycler, registry *checks.Registry, targets []asset.Asset, emitted []finding.Finding, partial bool) {
+func reconcileResolvedFindings(ctx context.Context, svc findingLifecycler, registry *checks.Registry, targets []asset.Asset, emittedIDs map[string]bool, partial bool) {
 	if len(targets) == 0 {
 		return
 	}
 	logger := log.FromContext(ctx)
-	emittedIDs := make(map[string]bool, len(emitted))
-	for _, f := range emitted {
-		emittedIDs[f.ID] = true
-	}
 	targetByID := make(map[string]asset.Asset, len(targets))
 	checkedPods := map[string][]asset.Asset{} // workload asset ID → its pods in targets
 	for _, a := range targets {

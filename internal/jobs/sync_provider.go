@@ -79,7 +79,7 @@ func completedGuardDutyRegions(completed []collect.ScopeEnumeration) map[string]
 //
 // Best-effort like every lifecycle edge: any read or write error resolves
 // nothing this sweep and the next sweep retries.
-func reconcileGuardDutyFindings(ctx context.Context, svc providerFindingReconciler, connectorID string, completed []collect.ScopeEnumeration, emitted []finding.Finding) {
+func reconcileGuardDutyFindings(ctx context.Context, svc providerFindingReconciler, connectorID string, completed []collect.ScopeEnumeration, emittedIDs map[string]bool) {
 	regions := completedGuardDutyRegions(completed)
 	if len(regions) == 0 {
 		return
@@ -87,7 +87,7 @@ func reconcileGuardDutyFindings(ctx context.Context, svc providerFindingReconcil
 	closeUnlistedFindings(ctx, svc, unlistedFeed{
 		name: "guardduty", source: guardDutySource, typ: guardDutyThreatType, provenance: connectorID,
 		inScope: func(region string) bool { return regions[region] },
-	}, emitted)
+	}, emittedIDs)
 }
 
 // unlistedFeed names one provider listing proven complete: the open findings
@@ -102,18 +102,14 @@ type unlistedFeed struct {
 }
 
 // closeUnlistedFindings resolves, as ReasonProviderClosed, every stored open
-// finding of feed that its complete listing did not return (emitted). The
+// finding of feed that its complete listing did not return (emittedIDs). The
 // listing is matched by id alone: a provider id can be live in a region other
 // than the one its stored row names. Any read or write error resolves nothing.
-func closeUnlistedFindings(ctx context.Context, svc providerFindingReconciler, feed unlistedFeed, emitted []finding.Finding) {
+func closeUnlistedFindings(ctx context.Context, svc providerFindingReconciler, feed unlistedFeed, emittedIDs map[string]bool) {
 	if feed.provenance == "" {
 		return
 	}
 	logger := log.FromContext(ctx).With().Str("feed", feed.name).Str("provenance", feed.provenance).Logger()
-	emittedIDs := make(map[string]bool, len(emitted))
-	for _, f := range emitted {
-		emittedIDs[f.ID] = true
-	}
 
 	keys, err := svc.OpenKeysByConnector(ctx, feed.source, feed.provenance)
 	if err != nil {
@@ -167,15 +163,11 @@ func closeUnlistedFindings(ctx context.Context, svc providerFindingReconciler, f
 // Best-effort like every lifecycle edge: a read or write error resolves nothing
 // for that batch, and the next sweep reads the closure again (the collector
 // re-reads closures inside its lookback window).
-func reconcileProviderClosures(ctx context.Context, svc providerFindingReconciler, connectorID string, closures []collect.FindingClosure, emitted []finding.Finding) {
+func reconcileProviderClosures(ctx context.Context, svc providerFindingReconciler, connectorID string, closures []collect.FindingClosure, emittedIDs map[string]bool) {
 	if len(closures) == 0 || connectorID == "" {
 		return
 	}
 	logger := log.FromContext(ctx)
-	emittedIDs := make(map[string]bool, len(emitted))
-	for _, f := range emitted {
-		emittedIDs[f.ID] = true
-	}
 	byID := make(map[string]collect.FindingClosure, len(closures))
 	var ids []string
 	for _, c := range closures {

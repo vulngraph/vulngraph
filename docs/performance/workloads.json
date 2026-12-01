@@ -4938,6 +4938,7 @@
         "module:internal/jobs/sync_correlate.go",
         "module:internal/jobs/sync_deletion_scope.go",
         "module:internal/jobs/sync_diskscan.go",
+        "module:internal/jobs/sync_findings.go",
         "module:internal/jobs/sync_lifecycle.go",
         "module:internal/jobs/sync_provider.go",
         "module:internal/jobs/sync_recheck.go",

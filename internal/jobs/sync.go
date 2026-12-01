@@ -120,8 +120,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	res, runErr := collector.Collect(ctx, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID))
-	// The whole result stays in memory until this job returns. Tell admission
-	// how much, so it does not start more large syncs than the worker can hold.
+	// The whole result is in memory from here until its findings are recorded
+	// (sync_findings.go), the rest until this job returns. Tell admission the
+	// peak, so it does not start more large syncs than the worker can hold.
 	worklimit.ObserveHeld(ctx, syncHeldBytes(res))
 	// Persist any capability this sweep proved (e.g. AWS Identity Center's
 	// sso_admin — internal/collect/aws/identitycenter.go) regardless of runErr:
@@ -135,6 +136,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		w.inventory.apply(ctx, c, &res)
 	}
 	var findingCount, changedAssets int
+	// recorded keeps the changes and IDs of this sweep's findings once their
+	// payloads are released (sync_findings.go).
+	var recorded recordedFindings
 	var skipped bool
 	// changedAssetIDs tracks which assets were new/changed so CSPM checks only
 	// run against them — unchanged assets' findings already exist in CH with
@@ -177,7 +181,6 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	partial := res.Partial
 	if runErr == nil {
 		stampProvenance(res.Assets, c)
-		stampFindingProvenance(res.Findings, c.ID)
 		var ciemPartial bool
 		ciemInput, ciemResult, ciemPartial, runErr = analyzeIAM(ctx, w.assets, res.Assets)
 		partial = partial || ciemPartial
@@ -312,14 +315,6 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		// subset — the question is what the check can see, not what moved.
 		recordCheckEvaluability(w.metrics, c.ID, w.checks, res.Assets)
 		now := time.Now()
-		found := w.checks.Run(checkTargets, now)
-		if len(found) == 0 {
-			// RecordObserved may stamp the collected rows in place, just as on a
-			// skipped sync. Provider closure reconciliation later reads their IDs.
-			found = res.Findings[:len(res.Findings):len(res.Findings)]
-		} else {
-			found = append(found, res.Findings...)
-		}
 		// CIEM privesc findings come from the unified engine, not the
 		// check registry — scoped to the same changed-asset target set as CSPM.
 		var ciemTargets map[string]bool
@@ -329,22 +324,31 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 				ciemTargets[a.ID] = true
 			}
 		}
-		found = append(found, ciemFindings(ciemResult.Findings, ciemTargets, now)...)
-		findingCount = len(found)
-		var changes finding.ObservedChanges
-		if changes, runErr = w.findings.RecordObservedChanges(ctx, found, observationDiff(changedAssetIDs)); runErr == nil {
+		// Check, provider-native and CIEM findings are recorded one after the
+		// other rather than as one concatenated slice, which would hold a second
+		// copy of the collector's findings.
+		diff := observationDiff(changedAssetIDs)
+		runErr = recorded.record(ctx, w.findings, w.suppressions, w.checks.Run(checkTargets, now), diff, "")
+		if runErr == nil {
+			runErr = recorded.record(ctx, w.findings, w.suppressions, res.Findings, diff, c.ID)
+		}
+		if runErr == nil {
+			runErr = recorded.record(ctx, w.findings, w.suppressions, ciemFindings(ciemResult.Findings, ciemTargets, now), diff, "")
+		}
+		res.Findings = nil
+		findingCount = recorded.count
+		if runErr == nil {
 			// Enrich what this sync created or changed, and what sits on a
 			// changed asset. Provider findings re-sent unchanged on unchanged
 			// assets are not offered: they would only crowd the bounded pending
 			// table ahead of the findings that did change.
-			carrySuppressions(ctx, w.suppressions, found)
-			enqueueObservedChanges(ctx, w.findings, changes)
+			enqueueObservedChanges(ctx, w.findings, recorded.changes)
 
 			// Lifecycle reconcile: the checks just ran against
 			// checkTargets — any stored open check finding on those resources
 			// that was NOT re-emitted is fixed. Best-effort: a reconcile error
 			// must not fail a successful sync; the next sweep retries.
-			reconcileResolvedFindings(ctx, w.findings, w.checks, checkTargets, found, partial)
+			reconcileResolvedFindings(ctx, w.findings, w.checks, checkTargets, recorded.emitted, partial)
 			if len(checkTargets) == len(res.Assets) {
 				day = today // the full registry, time-dependent checks included, just ran on every asset
 			}
@@ -376,9 +380,10 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// would stay resolved. Record them on a no-change sweep too.
 	if skipped && runErr == nil && len(res.Findings) > 0 {
 		findingCount += len(res.Findings)
-		var changes finding.ObservedChanges
-		if changes, runErr = w.findings.RecordObservedChanges(ctx, res.Findings, observationDiff(map[string]bool{})); runErr == nil {
-			enqueueObservedChanges(ctx, w.findings, changes)
+		runErr = recorded.record(ctx, w.findings, nil, res.Findings, observationDiff(map[string]bool{}), c.ID)
+		res.Findings = nil
+		if runErr == nil {
+			enqueueObservedChanges(ctx, w.findings, recorded.changes)
 		}
 	}
 
@@ -386,8 +391,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// returned must be stored as open before anything reasons about what the
 	// listing did not return. Best-effort, like the reconcile above.
 	if runErr == nil {
-		reconcileGuardDutyFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, res.Findings)
-		reconcileProviderClosures(ctx, w.findings, c.ID, res.ClosedFindings, res.Findings)
+		reconcileGuardDutyFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
+		reconcileProviderClosures(ctx, w.findings, c.ID, res.ClosedFindings, recorded.emitted)
 	}
 
 	// On a successful full ingest (not skipped), store the new fingerprint so the

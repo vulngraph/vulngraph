@@ -39,7 +39,7 @@ func TestAWSOrganizationPostureLifecycle(t *testing.T) {
 					current[i].ID = old.ID
 				}
 			}
-			reconcileResolvedFindings(context.Background(), svc, reg, []asset.Asset{a}, current, false)
+			reconcileResolvedFindings(context.Background(), svc, reg, []asset.Asset{a}, findingIDs(current), false)
 			require.Equal(t, tc.resolves, len(svc.resolved) == 1)
 			if tc.lastUse == "180" && tc.tier != "admin" {
 				found := false

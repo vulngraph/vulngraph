@@ -71,6 +71,7 @@ type envelopeReport struct {
 	Resources         int                      `json:"fixture_assets_excluding_stable_sentinel"`
 	Dense             *envelopeDensePlan       `json:"dense_findings,omitempty"`
 	CollectHoldMillis int                      `json:"modeled_whole_result_hold_milliseconds"`
+	WholeResult       bool                     `json:"findings_collected_as_whole_result"`
 	Sizes             []int                    `json:"connector_asset_counts"`
 	Scopes            []envelopeScope          `json:"connector_scopes"`
 	Queues            map[string]int           `json:"queue_worker_limits"`
@@ -255,9 +256,15 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	require.LessOrEqual(t, hold, 5000, "modeled collection hold is bounded")
 	r.CollectHoldMillis = hold
 	producer := &envelopeCollector{trace: trace, hold: time.Duration(hold) * time.Millisecond, scopes: scopes, dense: r.Dense}
+	// The collector streams its findings unless the run asks for the path a
+	// collector that does not stream takes, to measure the two against each other.
+	var registered collect.Collector = producer
+	if r.WholeResult = os.Getenv("PERF_ENVELOPE_WHOLE_RESULT") == "1"; r.WholeResult {
+		registered = wholeResultOnly{collector: producer}
+	}
 	registry := collect.NewRegistry()
 	for _, kind := range []connector.Type{connector.TypeAWS, connector.TypeGCP, connector.TypeKubernetes, connector.TypeGitHub} {
-		registry.Register(kind, producer)
+		registry.Register(kind, registered)
 	}
 	ids := make([]string, n)
 	for i, size := range r.Sizes {

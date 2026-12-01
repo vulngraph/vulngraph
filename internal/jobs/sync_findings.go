@@ -1,9 +1,9 @@
 // Package jobs — how a connector sync records its findings.
 //
-// A collector returns every finding at once and they are most of what a sync
-// holds. Nothing after the write needs a finding's payload, only its ID, so
-// they are recorded in chunks and each chunk is released as soon as it is
-// stored.
+// A collector returns every finding at once, unless it streams them
+// (sync_stream.go), and they are most of what a sync holds. Nothing after the
+// write needs a finding's payload, only its ID, so they are recorded in chunks
+// and each chunk is released as soon as it is stored.
 package jobs
 
 import (

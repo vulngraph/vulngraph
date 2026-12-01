@@ -2,11 +2,14 @@ package collect
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
 type stubCollector struct{}
@@ -74,4 +77,82 @@ func TestMarkComplete_CoexistsWithPartial(t *testing.T) {
 	r.MarkComplete("eu-west-1/ec2:instances", []string{"ec2_instance"}, 7)
 	require.True(t, r.Partial)
 	require.Len(t, r.CompletedEnumerations, 1)
+}
+
+// batchStreamer emits its batches in order, stopping at emit's first error,
+// then returns res and err.
+type batchStreamer struct {
+	batches [][]finding.Finding
+	res     Result
+	err     error
+	emitted int
+}
+
+func (s *batchStreamer) Collect(ctx context.Context, cfg map[string]string) (Result, error) {
+	return CollectAll(ctx, s, cfg)
+}
+
+func (s *batchStreamer) CollectStream(_ context.Context, _ map[string]string, emit func([]finding.Finding) error) (Result, error) {
+	for _, batch := range s.batches {
+		s.emitted++
+		if err := emit(batch); err != nil {
+			return Result{}, err
+		}
+	}
+	return s.res, s.err
+}
+
+// Collect built from CollectStream returns every streamed finding, in order,
+// beside the rest of the Result.
+func TestCollectAll_GathersEveryStreamedBatch(t *testing.T) {
+	s := &batchStreamer{
+		batches: [][]finding.Finding{{{ID: "a"}, {ID: "b"}}, nil, {{ID: "c"}}},
+		res:     Result{Assets: []asset.Asset{{ID: "asset"}}, Partial: true},
+	}
+	var streamed []finding.Finding
+	_, err := s.CollectStream(t.Context(), nil, func(batch []finding.Finding) error {
+		streamed = append(streamed, batch...)
+		return nil
+	})
+	require.NoError(t, err)
+
+	res, err := s.Collect(t.Context(), nil)
+	require.NoError(t, err)
+	require.Equal(t, []finding.Finding{{ID: "a"}, {ID: "b"}, {ID: "c"}}, res.Findings)
+	require.Equal(t, streamed, res.Findings, "both paths produce the same findings")
+	require.Equal(t, s.res.Assets, res.Assets)
+	require.True(t, res.Partial)
+}
+
+// The gathered findings are copies: the worker zeroes a batch it was handed,
+// and CollectAll's caller must not see that through a shared backing array.
+func TestCollectAll_DoesNotAliasABatch(t *testing.T) {
+	batch := []finding.Finding{{ID: "a"}}
+	res, err := CollectAll(t.Context(), &batchStreamer{batches: [][]finding.Finding{batch}}, nil)
+	require.NoError(t, err)
+	clear(batch)
+	require.Equal(t, "a", res.Findings[0].ID)
+}
+
+func TestCollectAll_ReturnsTheCollectorsError(t *testing.T) {
+	denied := errors.New("AccessDenied")
+	res, err := CollectAll(t.Context(), &batchStreamer{batches: [][]finding.Finding{{{ID: "a"}}}, err: denied}, nil)
+	require.ErrorIs(t, err, denied)
+	require.Len(t, res.Findings, 1)
+}
+
+// A streaming collector written to the contract stops at emit's error and
+// returns it.
+func TestFindingStreamer_EmitErrorStopsTheCollection(t *testing.T) {
+	full := errors.New("storage unavailable")
+	s := &batchStreamer{batches: [][]finding.Finding{{{ID: "a"}}, {{ID: "b"}}, {{ID: "c"}}}}
+	calls := 0
+	_, err := s.CollectStream(t.Context(), nil, func([]finding.Finding) error {
+		if calls++; calls == 2 {
+			return full
+		}
+		return nil
+	})
+	require.ErrorIs(t, err, full)
+	require.Equal(t, 2, s.emitted, "no batch is emitted after the failure")
 }

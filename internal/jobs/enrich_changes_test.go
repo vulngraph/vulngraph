@@ -469,8 +469,10 @@ func TestObservationDiffFollowsTheFingerprintAndTheAsset(t *testing.T) {
 // offer of everything it observed is what filled the pending table with
 // unchanged findings. The chunked recorder offers nothing itself: an offer is
 // one change batch and one job, so it is made once per sweep, not per chunk.
+// The one offer in sync_stream.go is of a streamed collection's changes, made by
+// the sync when neither of its own two will run.
 func TestSyncOffersOnlyObservedChangesForEnrichment(t *testing.T) {
-	for file, offers := range map[string]int{"sync.go": 2, "sync_recheck.go": 1, "sync_findings.go": 0} {
+	for file, offers := range map[string]int{"sync.go": 2, "sync_recheck.go": 1, "sync_findings.go": 0, "sync_stream.go": 1} {
 		src, err := os.ReadFile(file)
 		require.NoError(t, err)
 		s := string(src)

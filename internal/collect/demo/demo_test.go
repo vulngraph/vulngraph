@@ -2,6 +2,7 @@ package demo_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
 	"github.com/vulngraph/vulngraph/internal/app/correlate"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect/demo"
 )
@@ -43,6 +45,36 @@ func TestCollect_IsDeterministicAndNeedsNoConfig(t *testing.T) {
 	require.NotEmpty(t, a1)
 	require.Equal(t, ids(a1), ids(a2))
 	require.Len(t, e2, len(e1))
+}
+
+// The demo streams its findings (collect.FindingStreamer): Collect returns the
+// same ones, and a batch the worker could not store stops the collection.
+func TestCollectStream_MatchesCollectAndStopsOnEmitError(t *testing.T) {
+	c := demo.New()
+	whole, err := c.Collect(context.Background(), nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, whole.Findings)
+
+	var streamed []string
+	res, err := c.CollectStream(context.Background(), nil, func(batch []finding.Finding) error {
+		for _, f := range batch {
+			streamed = append(streamed, f.ID)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Empty(t, res.Findings, "a streamed Result carries no findings")
+	require.Len(t, res.Assets, len(whole.Assets))
+	require.Len(t, res.Edges, len(whole.Edges))
+	ids := make([]string, len(whole.Findings))
+	for i, f := range whole.Findings {
+		ids[i] = f.ID
+	}
+	require.Equal(t, ids, streamed)
+
+	unstored := errors.New("storage unavailable")
+	_, err = c.CollectStream(context.Background(), nil, func([]finding.Finding) error { return unstored })
+	require.ErrorIs(t, err, unstored)
 }
 
 func TestCollect_EdgesPointAtAssets(t *testing.T) {

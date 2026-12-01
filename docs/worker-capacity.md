@@ -114,8 +114,9 @@ graph-status UI is not a general status endpoint for every worker topology.
 
 This is admission and cooperative cancellation, **not a hard allocator limit or
 a guarantee that every workload fits any container**. A single collector still
-returns a complete Result; decoding, rule context and native calls may allocate
-between samples. Synchronous native calls cannot always stop immediately.
+returns its assets and edges as one complete Result, and its findings too unless
+it streams them (`collect.FindingStreamer`; today only the demo collector does);
+decoding, rule context and native calls may allocate between samples. Synchronous native calls cannot always stop immediately.
 Replacement preflight reserves the configured additional buffer pool and a
 container margin, not a proven upper bound on native memory.
 

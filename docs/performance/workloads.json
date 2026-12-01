@@ -4948,6 +4948,7 @@
         "module:internal/jobs/sync_recheck.go",
         "module:internal/jobs/sync_record.go",
         "module:internal/jobs/sync_resolution_candidates.go",
+        "module:internal/jobs/sync_stream.go",
         "module:internal/jobs/sync_supersede.go"
       ],
       "next_action": "Timestamp-history batching has exact100k SyncWorker component evidence in sync-history.md. Measure remaining observation/edge write amplification, provider transport, concurrent connectors and downstream freshness/resource/recovery scenarios before full-profile credit."

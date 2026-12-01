@@ -39,6 +39,40 @@ SCC); the sync worker records all three and runs the check registry over the ass
 registry.Register(connector.TypeMyProvider, collectmyprovider.New())
 ```
 
+### Streaming findings
+
+A collector's findings are most of what its sync holds in memory, and `Collect` returns
+all of them at once. A collector that can return more findings than the sync worker
+records in one chunk (10,000, `findingRecordChunk` in `internal/jobs/sync_findings.go`)
+should also implement `collect.FindingStreamer`, so the worker stores each batch and
+releases it before the next exists:
+
+```go
+type FindingStreamer interface {
+    Collector
+    CollectStream(ctx context.Context, cfg map[string]string, emit func([]finding.Finding) error) (Result, error)
+}
+```
+
+- Call `emit` with batches of any size, in any order, from one goroutine at a time.
+- A batch belongs to `emit` once passed: do not read, keep or reuse it afterwards. The
+  worker zeroes it.
+- An error from `emit` stops the collection and is returned. Never swallow it: the
+  batches before it are already stored.
+- The returned `Result` carries assets, edges, `Partial`, completed enumerations and
+  closures exactly as from `Collect`, with `Findings` empty.
+- Still implement `Collect`, as `return collect.CollectAll(ctx, c, cfg)`. Callers that do
+  not stream (`graph scan`) use it, and both must produce the same findings.
+
+Streamed findings are stored before the collector's error and `Result.Partial` are
+known. That changes nothing about completeness: a finding is resolved for its absence
+only after a collection that returned no error and proved the listing complete. A
+collector whose findings depend on the whole listing (a summary computed over every
+finding) holds them anyway and gains nothing from streaming.
+
+`internal/collect/demo` is the reference implementation. No provider collector streams
+yet.
+
 Existing collectors under `internal/collect/` (`aws`, `gcp`, `azure`, `github`,
 `kubernetes`, `okta`, `google`) are the reference implementations. Keep the provider SDK
 behind an unexported interface so the mapping logic is unit-tested without network calls.

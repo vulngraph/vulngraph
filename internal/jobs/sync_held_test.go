@@ -38,6 +38,18 @@ func TestSyncHeldBytesCountsEveryCollectedRow(t *testing.T) {
 		Edges:    make([]asset.Edge, 2),
 		Findings: make([]finding.Finding, 5),
 	}
-	assert.Equal(t, int64(10*syncHeldBytesPerRow), syncHeldBytes(res))
-	assert.Zero(t, syncHeldBytes(collect.Result{}))
+	assert.Equal(t, int64(10*syncHeldBytesPerRow), syncHeldBytes(res, streamedFindings{}))
+	assert.Zero(t, syncHeldBytes(collect.Result{}, streamedFindings{}))
+}
+
+// A streamed sync holds one batch of findings at a time and, of the rest, only
+// what it keeps once they are recorded: far less than a row each.
+func TestSyncHeldBytesOfAStreamedCollection(t *testing.T) {
+	res := collect.Result{Assets: make([]asset.Asset, 3), Edges: make([]asset.Edge, 2)}
+	streamed := streamedFindings{used: true, recorded: 1000, largestBatch: 10}
+	want := int64(15*syncHeldBytesPerRow + 1000*syncHeldBytesPerRecordedFinding)
+	assert.Equal(t, want, syncHeldBytes(res, streamed))
+
+	res.Findings = make([]finding.Finding, 1000)
+	assert.Less(t, want, syncHeldBytes(res, streamedFindings{}), "the same findings held as one slice claim more")
 }

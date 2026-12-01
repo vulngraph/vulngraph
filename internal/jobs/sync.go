@@ -119,11 +119,16 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		return river.JobCancel(err)
 	}
 
-	res, runErr := collector.Collect(ctx, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID))
-	// The whole result is in memory from here until its findings are recorded
-	// (sync_findings.go), the rest until this job returns. Tell admission the
-	// peak, so it does not start more large syncs than the worker can hold.
-	worklimit.ObserveHeld(ctx, syncHeldBytes(res))
+	// recorded keeps the changes and IDs of this sweep's findings once their
+	// payloads are released (sync_findings.go).
+	var recorded recordedFindings
+	cfg := withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID)
+	res, streamed, runErr := collectInventory(ctx, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
+	// What the collector returned is in memory from here: its findings until
+	// they are recorded (sync_findings.go), the rest until this job returns.
+	// Tell admission the peak, so it does not start more large syncs than the
+	// worker can hold.
+	worklimit.ObserveHeld(ctx, syncHeldBytes(res, streamed))
 	// Persist any capability this sweep proved (e.g. AWS Identity Center's
 	// sso_admin — internal/collect/aws/identitycenter.go) regardless of runErr:
 	// a collector can prove a capability in one region/scope and still fail
@@ -136,9 +141,6 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		w.inventory.apply(ctx, c, &res)
 	}
 	var findingCount, changedAssets int
-	// recorded keeps the changes and IDs of this sweep's findings once their
-	// payloads are released (sync_findings.go).
-	var recorded recordedFindings
 	var skipped bool
 	// changedAssetIDs tracks which assets were new/changed so CSPM checks only
 	// run against them — unchanged assets' findings already exist in CH with
@@ -281,6 +283,19 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 				log.FromContext(ctx).Debug().
 					Int("edges", len(ciemEdges)).Msg("ciem: escalation edges written")
 			}
+		}
+	}
+
+	// A streamed collection recorded its findings before any of the above was
+	// known (sync_stream.go). The check phase offers everything recorded so far
+	// and treats findings on changed assets as changed; what it will not do for
+	// the streamed ones is done here.
+	if streamed.used {
+		findingCount = recorded.count
+		if skipped || runErr != nil {
+			recorded.offer(ctx, w.findings)
+		} else if streamed.recorded > 0 {
+			offerChangedAssetFindings(ctx, w.findings, changeQueueFromContext(ctx), changedExistingAssets(res.Assets, changedAssetIDs, currentHashes))
 		}
 	}
 

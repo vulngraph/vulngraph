@@ -8,6 +8,7 @@ package demo
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -28,7 +29,14 @@ type Collector struct{ now func() time.Time }
 func New() *Collector { return &Collector{now: time.Now} }
 
 // Collect ignores cfg: the demo needs no configuration or credentials.
-func (c *Collector) Collect(_ context.Context, _ map[string]string) (collect.Result, error) {
+func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
+	return collect.CollectAll(ctx, c, cfg)
+}
+
+// CollectStream is Collect with the findings handed to emit
+// (collect.FindingStreamer). The estate is small enough for one batch; the demo
+// streams so that the path every bulk collector uses runs on a fresh install.
+func (c *Collector) CollectStream(_ context.Context, _ map[string]string, emit func([]finding.Finding) error) (collect.Result, error) {
 	now := c.now().UTC().Truncate(time.Second)
 	b := &builder{now: now}
 	b.network()
@@ -38,7 +46,10 @@ func (c *Collector) Collect(_ context.Context, _ map[string]string) (collect.Res
 	b.services()
 	b.github()
 	b.dns()
-	return collect.Result{Assets: b.assets, Edges: b.edges, Findings: b.findings}, nil
+	if err := emit(b.findings); err != nil {
+		return collect.Result{}, fmt.Errorf("CollectStream: %w", err)
+	}
+	return collect.Result{Assets: b.assets, Edges: b.edges}, nil
 }
 
 type builder struct {

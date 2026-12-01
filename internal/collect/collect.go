@@ -198,6 +198,46 @@ type Collector interface {
 	Collect(ctx context.Context, cfg map[string]string) (Result, error)
 }
 
+// FindingStreamer is a Collector that hands its findings to the caller in
+// batches instead of returning them in Result.Findings, so they never exist as
+// one slice. Implement it when a collector can return more findings than the
+// sync worker records in one chunk (internal/jobs findingRecordChunk): a
+// connector's findings are most of what its sync holds in memory.
+//
+// The contract of CollectStream:
+//   - emit receives the findings in batches of any size and in any order. It is
+//     called from one goroutine at a time.
+//   - A batch belongs to emit once it is passed: the collector must not read,
+//     retain or reuse it after emit returns (the sync worker zeroes it).
+//   - An error from emit stops the collection and is returned. Findings emitted
+//     before it are already stored, so a collector must not swallow it.
+//   - The returned Result carries everything else exactly as from Collect, and
+//     its Findings must be empty.
+//
+// Findings reach storage before the collector's error and Result.Partial are
+// known. A streaming collector therefore relies on the same rule as any other:
+// nothing is resolved for its absence unless the collection returned no error
+// and proved the listing complete.
+//
+// Collect must still work, because not every caller streams (the scan command),
+// and must produce the same findings: implement it with CollectAll.
+type FindingStreamer interface {
+	Collector
+	CollectStream(ctx context.Context, cfg map[string]string, emit func([]finding.Finding) error) (Result, error)
+}
+
+// CollectAll is Collect for a FindingStreamer: it gathers every streamed batch
+// into Result.Findings, ahead of any the collector returned there regardless.
+func CollectAll(ctx context.Context, s FindingStreamer, cfg map[string]string) (Result, error) {
+	var found []finding.Finding
+	res, err := s.CollectStream(ctx, cfg, func(batch []finding.Finding) error {
+		found = append(found, batch...)
+		return nil
+	})
+	res.Findings = append(found, res.Findings...)
+	return res, err
+}
+
 // Registry maps a connector type to its collector. A type with no registered
 // collector cannot sync yet — the sync job reports that explicitly rather than
 // failing silently.

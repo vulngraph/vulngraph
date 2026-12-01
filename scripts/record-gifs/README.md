@@ -40,7 +40,22 @@ gives each frame its own 256-colour palette.
 `BASE` selects another address (default `http://localhost:8080`) and `GIFSKI`
 another gifski binary.
 
-## What the recording changes
+## Clips for the examples page
+
+`clips.mjs` records one short clip per screen for `docs/examples.md`. A scene is
+a list of steps (open a page, click, scroll, hold). These are plain captures at
+real speed and need no LLM.
+
+```sh
+for scene in findings decisions posture drift identity assets data github; do
+  COOKIE=/tmp/vulngraph-cookie OUT=../../docs/images/clip-$scene-dark.gif node clips.mjs $scene
+done
+```
+
+`PROBE=1 node clips.mjs <scene>` saves a still after each step instead of
+recording, which is the quick way to check a scene after the UI changes.
+
+## What the hero recording changes
 
 Say so wherever the GIF is used: it is not a raw screen capture.
 

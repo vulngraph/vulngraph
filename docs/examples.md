@@ -36,6 +36,8 @@ LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
 
    ![The findings list filtered to supply chain: 16 LiteLLM advisories scored 50 to 93, the known-exploited ones marked KEV, each with the fixed version](images/prioritised-findings-dark.gif)
 
+   ![Clip: the All tab of Findings ranked by score, the top LiteLLM advisory opened to its fix and the affected package](images/clip-findings-dark.gif)
+
 2. **Find where it runs.** One query returns every workload, image and package.
 
    ![Where litellm runs](images/litellm-where-running-dark.png)
@@ -149,6 +151,8 @@ risk story, and a score broken into attack paths, blast radius, identity hygiene
 
 ![Assets filtered to internet-facing](images/assets-internet-facing-dark.png)
 
+![Clip: the asset list filtered to internet-facing, then acme-web-1 opened in the side panel with its exposure, its findings and the assets it can reach](images/clip-assets-dark.gif)
+
 ## What changed
 
 Every sync records new assets, changed fields and new exposures, so "what changed since the last
@@ -162,6 +166,8 @@ inventory and exposure changes with the findings attached to each.
 The Drift page lists every change with its findings.
 
 ![The Drift page: 25 new inventory changes from the first sync, each with its findings](images/drift-dark.png)
+
+![Clip: scrolling the Drift page, each new asset listed with its type, account and findings](images/clip-drift-dark.gif)
 
 With an LLM configured, the chat panel answers the same question in words. It reads the same data through
 read-only tools (`list_findings`, `list_connectors`, `run_cypher`, and `get_cloudtrail_events` for who made a
@@ -186,12 +192,16 @@ Open the cited asset to inspect the evidence before acting.
 
 ![The Identity page: people with cloud access, workload identities and IAM attack chains](images/identity-dark.png)
 
+![Clip: the Identity page's summary and graph, the graph opened fullscreen, then the People tab listing an IAM user without MFA](images/clip-identity-dark.gif)
+
 ## Data stores, ranked by exposure
 
 Classes are inferred from names and tags, and the page says so: nothing reads object contents, so an
 inferred class is a lead to verify.
 
 ![Data security: one sensitive store, acme-customer-exports, flagged unencrypted and inferred as PII](images/data-security-dark.png)
+
+![Clip: the Data page, then acme-customer-exports opened in the side panel with its classification and its findings](images/clip-data-dark.gif)
 
 ## Look-alike domains
 
@@ -201,11 +211,36 @@ verdicts below are fixed sample text, not model output.
 
 ![Two suspected phishing domains for acme.example, with the AI's verdict and reasoning, and Confirm and Dismiss buttons](images/domain-monitor-dark.png)
 
+## GitHub workflows that can reach AWS
+
+A workflow that can assume a cloud role through OIDC is a path from a repository into the account.
+This query returns each repository's workflows, the role they federate into, any role that role can
+escalate to, and the token scopes the workflow's jobs request.
+
+```cypher
+MATCH (repo:Repo)-[w:GitHubWorkflow]->(wf:Asset)
+MATCH (wf)-[f:FederatedAccessAsset]->(role:IamRole)
+OPTIONAL MATCH (role)-[e:CanEscalateTo]->(adm:IamRole)
+OPTIONAL MATCH (wf)-[t:GitHubWorkflowToken]->(scope:Asset)
+RETURN repo, w, wf, f, role, e, adm, t, scope
+```
+
+![Clip: the query typed into the Graph page and run; the result shows acme-corp/community-tools, its review workflow, the acme-web role it federates into, the acme-ec2-admin role beyond it and the workflow's two token scopes](images/clip-github-dark.gif)
+
+## Decisions
+
+Every proposal the agent makes is listed with its reason. A state-changing fix runs only after a
+person approves it.
+
+![Clip: the Decisions page filtered to escalated proposals, each with the action it proposes, why it was escalated and a Review button](images/clip-decisions-dark.gif)
+
 ## Posture and unknown controls
 
 A control that cannot be assessed because the data is missing is shown as unknown, never as passing.
 
 ![Posture: 2 of 31 controls passing, with the failing CIS and SOC 2 controls and the findings behind them](images/compliance-dark.png)
+
+![Clip: the Posture page with a failing control opened to the finding that causes it, then the controls of the other frameworks](images/clip-posture-dark.gif)
 
 ## Disk scan results
 

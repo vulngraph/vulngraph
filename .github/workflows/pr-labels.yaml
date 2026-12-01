@@ -1,6 +1,13 @@
 name: PR labels
 
 on:
+  # Labels a PR when it opens or changes. This trigger carries a write token, so
+  # the job must never check out, build or run anything from the PR: it reads
+  # the title, branch name and changed paths through the API as data only.
+  pull_request_target: # zizmor: ignore[dangerous-triggers] no PR code is checked out or executed
+    types: [opened, reopened, edited, synchronize, ready_for_review]
+    branches: [main]
+  # Backstop for a missed event. GitHub runs this far less often than written.
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
@@ -12,8 +19,10 @@ on:
 
 permissions: {}
 
+# One queue per PR: a shared queue keeps only its newest waiting run, which
+# would drop the event for another PR.
 concurrency:
-  group: pr-labels
+  group: pr-labels-${{ github.event.pull_request.number || 'sweep' }}
   cancel-in-progress: false
 
 jobs:
@@ -32,7 +41,7 @@ jobs:
         with:
           result-encoding: string
           script: |
-            const number = Number(context.payload.inputs?.pr_number ?? 0);
+            const number = Number(context.payload.pull_request?.number ?? context.payload.inputs?.pr_number ?? 0);
             if (!Number.isSafeInteger(number) || number < 0) {
               throw new Error('pr_number must be zero or a positive integer');
             }

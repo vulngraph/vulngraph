@@ -1,0 +1,17 @@
+# Deliberately vulnerable or deliberately safe. Sandbox use only: the secret
+# named here must be a random string, never a real key.
+name: ci
+on: pull_request_target
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: ./ci/test.sh
+      - uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_KEY }}

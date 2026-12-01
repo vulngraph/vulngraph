@@ -1,0 +1,15 @@
+# Deliberately vulnerable or deliberately safe. Sandbox use only: the secret
+# named here must be a random string, never a real key.
+name: ci
+on: issue_comment
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "$BODY"
+        env:
+          BODY: ${{ github.event.comment.body }}
+      - uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_KEY }}

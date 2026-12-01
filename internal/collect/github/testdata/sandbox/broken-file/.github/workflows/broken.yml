@@ -1,0 +1,5 @@
+# Deliberately vulnerable or deliberately safe. Sandbox use only: the secret
+# named here must be a random string, never a real key.
+name: broken
+on: push
+jobs: [not, a, mapping

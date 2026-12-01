@@ -19,6 +19,9 @@ import (
 type workflowSnapshot struct {
 	Workflows []iac.WorkflowSupplyChain `json:"workflows"`
 	Coverage  string                    `json:"coverage"`
+	// parsed holds the paths read and parsed in full by this read. The other
+	// workflows of an incomplete snapshot are carried over from an earlier one.
+	parsed map[string]bool
 }
 type workflowInventory struct {
 	Assets   []asset.Asset
@@ -82,6 +85,10 @@ func (c *Collector) collectWorkflowVisibilityIndexed(ctx context.Context, baseUR
 						continue
 					}
 					snapshot.Workflows = append(snapshot.Workflows, parsed)
+					if snapshot.parsed == nil {
+						snapshot.parsed = map[string]bool{}
+					}
+					snapshot.parsed[path] = true
 				}
 			}
 			if snapshot.Coverage != "complete" {
@@ -175,9 +182,16 @@ func projectWorkflowVisibility(baseURL string, r repo, snapshot workflowSnapshot
 	var findings []finding.Finding
 	now := time.Now()
 	for _, w := range snapshot.Workflows {
+		// A file parsed in full is evidence about itself even when another file of
+		// the repository was not read; a workflow carried over from an earlier
+		// snapshot is not evidence of what the file declares now.
+		fileRead := snapshot.Coverage == "complete" || snapshot.parsed[w.Path]
 		// Versions isolate changed declarations from old edges during retirement.
 		wid := visibilityID(baseURL, "workflow", r.FullName+":"+w.Path+":"+digest(jsonString(w)))
 		meta := map[string]string{"repo": r.FullName, "workflow_path": w.Path, "coverage": snapshot.Coverage, "triggers": jsonString(w.Triggers), "credential_references": jsonString(w.CredentialRefs), "reusable_workflows": jsonString(w.Calls), "cloud_declarations": jsonString(w.Cloud), "evidence": "declaration", "execution": "unverified"}
+		if len(w.PublicInputTriggers) > 0 {
+			meta["public_input_triggers"] = jsonString(w.PublicInputTriggers)
+		}
 		for _, d := range w.Cloud {
 			if d.Provider == "azure" {
 				meta["azure_identity_coverage"] = "unknown_client_id_to_principal_mapping"
@@ -206,24 +220,43 @@ func projectWorkflowVisibility(baseURL string, r repo, snapshot workflowSnapshot
 				tokenEdges[i].Properties["scope"] = t.Scope
 			}
 			edges = append(edges, tokenEdges...)
-			if knownRepoVisibility(r.Visibility) && t.PublicInput && t.UntrustedExecution && t.CredentialProvided && t.Condition != "disabled" && snapshot.Coverage == "complete" {
+			if fileRead && snapshot.Coverage != "complete" {
+				// The token edges above keep the repository's unknown coverage; the
+				// path itself depends only on this file and the installation.
+				_, privateCount, _, effective = resolveTokenScope(baseURL, r, t, id, idx, "complete")
+			}
+			exposed := knownRepoVisibility(r.Visibility) && fileRead && t.PublicInput && t.UntrustedExecution && t.Condition != "disabled"
+			if exposed && t.CredentialProvided {
 				f := workflowPathFinding(id, "github_app_token_scope", r, w.Path, "github-app-key-untrusted-job", "Untrusted job may expose an App private key despite token narrowing", t.Condition, now)
 				f.Metadata["requested_scope"] = t.Scope
 				f.Metadata["app_identity"] = t.AppID
 				f.Metadata["key_identity"] = "unverified"
+				f.Metadata["credential"] = "github_app_private_key"
+				f.Metadata["credential_step"] = strconv.Itoa(t.Step)
+				f.Metadata["credential_references"] = jsonString(t.CredentialRefs)
+				pathEvidence(&f, w, t.Job, t.Untrusted, snapshot.Coverage)
 				f.Description = "The same job declares an App private-key input and potential untrusted execution. A narrowed installation token does not narrow the private key used to mint it. Key validity, process isolation, runtime conditions and successful credential exposure are unverified. Secret-reference names are not shared-credential identities."
 				findings = append(findings, f)
 			}
-			if knownRepoVisibility(r.Visibility) && t.PublicInput && t.UntrustedExecution && t.Condition != "disabled" && snapshot.Coverage == "complete" && privateCount > 0 && repositoryContentAccess(effective) {
-				findings = append(findings, workflowPathFinding(id, "github_app_token_scope", r, w.Path, "github-app-public-input-private-access", fmt.Sprintf("Untrusted-input workflow may expose App access to %d other observed private repositories", privateCount), t.Condition, now))
+			if exposed && privateCount > 0 && repositoryContentAccess(effective) {
+				f := workflowPathFinding(id, "github_app_token_scope", r, w.Path, "github-app-public-input-private-access", fmt.Sprintf("Untrusted-input workflow may expose App access to %d other observed private repositories", privateCount), t.Condition, now)
+				f.Metadata["credential"] = "github_app_installation_token"
+				f.Metadata["credential_step"] = strconv.Itoa(t.Step)
+				pathEvidence(&f, w, t.Job, t.Untrusted, snapshot.Coverage)
+				findings = append(findings, f)
 			}
 		}
 		for _, d := range w.Cloud {
-			if knownRepoVisibility(r.Visibility) && d.PublicInput && d.UntrustedExecution && d.Condition != "disabled" && snapshot.Coverage == "complete" && d.Resolved {
+			if knownRepoVisibility(r.Visibility) && fileRead && cloudPathPotential(d) && d.Resolved {
 				f := workflowPathFinding(wid, "github_workflow", r, w.Path, "github-workflow-public-input-cloud-"+d.Provider, "Untrusted-input workflow declares access to a cloud identity", d.Condition, now)
 				f.Metadata["provider"] = d.Provider
 				f.Metadata["target"] = d.Target
 				f.Metadata["oidc"] = d.OIDC
+				f.Metadata["credential"] = "cloud_identity_login"
+				if d.Federated {
+					f.Metadata["credential"] = "cloud_identity_oidc"
+				}
+				pathEvidence(&f, w, d.Job, d.Untrusted, snapshot.Coverage)
 				findings = append(findings, f)
 			}
 			// Keep the existing AWS/GCP join inputs, but retain unknown declarations
@@ -252,6 +285,26 @@ func projectWorkflowVisibility(baseURL string, r repo, snapshot workflowSnapshot
 		}
 	}
 	return assets, edges, findings
+}
+
+// cloudPathPotential is the workflow half of a cloud path finding. A login that
+// federates through GitHub OIDC obtains nothing unless the job's effective
+// permissions grant id-token: write.
+func cloudPathPotential(d iac.WorkflowCloud) bool {
+	return d.PublicInput && d.UntrustedExecution && d.Condition != "disabled" && (!d.Federated || d.OIDC == "requested")
+}
+
+// pathEvidence records why a path finding fired: trigger names, step positions
+// and context names, never the content of a step or a credential.
+func pathEvidence(f *finding.Finding, w iac.WorkflowSupplyChain, job string, untrusted *iac.WorkflowUntrusted, coverage string) {
+	f.Metadata["public_input_triggers"] = jsonString(w.PublicInputTriggers)
+	f.Metadata["job"] = job
+	f.Metadata["workflow_coverage"] = coverage
+	if untrusted != nil {
+		f.Metadata["untrusted_step"] = strconv.Itoa(untrusted.Step)
+		f.Metadata["untrusted_reason"] = untrusted.Reason
+		f.Metadata["untrusted_evidence"] = untrusted.Evidence
+	}
 }
 
 func resolveObservedTokenScope(baseURL string, r repo, t iac.WorkflowToken, id string, idx appScopeIndex) ([]asset.Edge, int, string, map[string]string) {

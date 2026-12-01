@@ -2657,6 +2657,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/collect/iac/workflow_supply_chain.go",
+        "module:internal/collect/iac/workflow_untrusted.go",
         "module:internal/collect/iac/workflows.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

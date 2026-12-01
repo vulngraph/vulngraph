@@ -161,6 +161,121 @@ that declares the private-key input, even if the token is restricted to the sour
 repository. Trusted minting in a separate job is distinguished from that pattern;
 no shared credential is inferred across jobs or workflows by secret name.
 
+## Path finding rules
+
+The three path findings (`github-app-key-untrusted-job`,
+`github-app-public-input-private-access`,
+`github-workflow-public-input-cloud-{aws,gcp,azure}`) are derived from one
+workflow file at a time. Each needs all of the following.
+
+**A privileged trigger an outsider can cause.** `pull_request_target`,
+`issue_comment`, `issues`, `discussion`, `discussion_comment` and `workflow_run`
+run from the default branch with secrets and a write-capable token, and someone
+without write access can cause them. `pull_request`, `pull_request_review` and
+`pull_request_review_comment` run a fork's pull request with no secrets and a
+read-only token, and a same-repository pull request needs write access, so they
+are not public input. `repository_dispatch`, `workflow_dispatch`, `push`,
+`schedule`, `merge_group`, `workflow_call` and every other event need write
+access. The workflow records the privileged triggers it declares as
+`public_input_triggers`.
+
+**Untrusted execution in the job.** Either a `run:` step or a local `uses: ./`
+action that follows a step which put pull-request-controlled code in the
+workspace, or an attacker-controlled context interpolated into a script.
+
+- An `actions/checkout` step is untrusted when its `ref` contains
+  `github.event.pull_request.head.`, `github.head_ref`, `refs/pull/`,
+  `github.event.workflow_run.head_sha` or `github.event.workflow_run.head_branch`,
+  or its `repository` contains `github.event.pull_request.head.repo.` or
+  `github.event.workflow_run.head_repository.`. A checkout with no `ref` is the
+  base and is trusted. A `run:` step is an untrusted checkout when one command
+  in it is `gh pr checkout`, a `git fetch` naming a `pull/` ref, or a
+  `git checkout` of `github.event.pull_request.head.` or `github.head_ref`.
+  Once a job has checked out untrusted code, a later trusted checkout does not
+  clear it.
+- A `${{ }}` expression is attacker-controlled when it references an issue,
+  pull request or discussion title or body, a comment, review or review-comment
+  body, `github.event.pull_request.head.ref`, `.head.label` or
+  `.head.repo.default_branch`, `github.head_ref`, the head commit's message or
+  author name or email, a message or author under `github.event.commits`, a
+  `page_name` under `github.event.pages`, or the triggering workflow run's head
+  branch or head commit message. It is reported in `run:` and in the `script`
+  input of `actions/github-script`. The same expression in an `env:` mapping is
+  the recommended safe pattern and is not reported.
+
+**No same-repository guard on that execution.** A job or step `if:` that has
+`github.event.pull_request.head.repo.full_name == github.repository` as a
+conjunct (either operand order, with or without `${{ }}`, combined with other
+terms by `&&`) can only be true for a pull request from the repository itself.
+Steps under such a condition are skipped when looking for untrusted execution,
+and the credential step's `condition` is recorded as `same_repository`.
+`github.event.pull_request.head.repo.fork == false` and
+`!github.event.pull_request.head.repo.fork` are accepted only when
+`pull_request_target` is the only privileged trigger the workflow declares: on
+any other event `github.event.pull_request` is null and the comparison is true.
+A guard inside an `||` alternative, an expression that cannot be split into
+`&&` terms (parentheses are followed eight levels deep), and checks of
+`github.actor`, `github.triggering_actor` or author association are not guards;
+the condition stays `conditional` and the finding is raised.
+
+The guard is judged on the step that runs the untrusted code, not on the step
+that declares the credential. A guard that covers only the credential step is
+recorded on it and the finding is still raised, because the outsider's code
+runs in the same job: any step of a job granted `id-token: write` can request
+the OIDC token itself, and skipping the minting step does not isolate the
+runner the untrusted step has already controlled.
+
+**A credential the job can reach.** For the App findings, the
+`actions/create-github-app-token` step. For the cloud findings, a resolved
+literal target; and when the login federates through GitHub OIDC
+(`aws-actions/configure-aws-credentials` with `role-to-assume` and no static
+keys, `google-github-actions/auth` with `workload_identity_provider`,
+`azure/login` with `client-id` and `tenant-id` and no `creds`), the job's
+effective permissions must grant `id-token: write`, explicitly or through
+`write-all`. Effective permissions are the job's `permissions` block when it
+has one, otherwise the workflow's. The `id-token` permission is never part of
+the default token permissions, so no block, `{}`, `read-all` or a block without
+`id-token: write` means no OIDC token can be issued: the declaration and its
+edge are still recorded with `oidc: not_granted`, and no finding is raised. A
+login with static credentials does not depend on the grant and is reported as
+before.
+
+**A fully parsed file.** A finding comes from each workflow file that was read
+and parsed in full, whether or not another file of the repository failed. One
+unparsable or oversize file, or more than 50 files, leaves the repository's
+`workflow_coverage` at `unknown` and the finding's `workflow_coverage` says so.
+A workflow carried over from an earlier snapshot because its file could not be
+read this time is kept as a declaration and is not reported again. Resolving a
+finding and retiring workflow or token-scope assets still require a complete
+read of the repository, so an incomplete read never resolves the finding it
+raised, and the finding ID, which is derived from the file's parsed content, is
+the same on an incomplete and a complete read.
+
+Finding metadata states why it fired without holding step content or secret
+values: `public_input_triggers`, `job`, `untrusted_step`, `untrusted_reason`
+(`run_after_checkout`, `local_action_after_checkout`, `script_injection`),
+`untrusted_evidence` (the checkout input or context name), `credential`,
+`credential_step` and, for the App key, the secret reference names.
+
+### Not evaluated
+
+A path through any of these is neither reported nor ruled out:
+
+- environment protection rules, required reviewers and environment secrets;
+- organisation and repository settings that require approval before a fork's
+  pull request runs workflows, and the default `GITHUB_TOKEN` permission
+  setting;
+- reusable workflows: the call site and its `secrets` mode are recorded, the
+  called workflow is not followed, and a caller's permissions are not applied
+  to it;
+- third-party actions that check out or execute pull-request code;
+- a fetch of pull-request code and its execution inside the same `run:` step,
+  head refs handed to `git` through `env:`, and contexts written with index
+  syntax (`github.event['comment']['body']`);
+- workflow files on non-default branches;
+- ordinary secrets, `GITHUB_TOKEN` write permissions, `secrets: inherit` and
+  static cloud keys as credentials in their own right.
+
 ## Measured fixture evidence
 
 Final collector replay on macOS ARM64, Go 1.26.11, GOMAXPROCS=4, with exclusive hardware

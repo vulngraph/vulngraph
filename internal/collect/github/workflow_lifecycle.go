@@ -85,7 +85,7 @@ func workflowClosures(baseURL string, repos []repo, prior map[string]map[string]
 				if exists {
 					potential := false
 					for _, next := range replacement.Cloud {
-						if next.Provider == cloud.Provider && next.PublicInput && next.UntrustedExecution && next.Condition != "disabled" {
+						if next.Provider == cloud.Provider && cloudPathPotential(next) {
 							potential = true
 						}
 					}

@@ -55,14 +55,62 @@ collector already emits these checks when the required evidence is available:
 
 | Check ID | Evidence required |
 |---|---|
-| `github-app-key-untrusted-job` | Known repository visibility, complete workflow read, a public-input trigger, potential untrusted execution and an App private-key input in the job |
-| `github-app-public-input-private-access` | Known visibility, complete workflow read, public input, potential untrusted execution, another observed private repository in the token scope and effective repository-content permission |
-| `github-workflow-public-input-cloud-aws` (also `-gcp`, `-azure`) | Known visibility, complete workflow read, public input, potential untrusted execution and a resolved literal cloud target |
+| `github-app-key-untrusted-job` | Known repository visibility, a fully parsed workflow file, a privileged outsider-triggerable trigger, potential untrusted execution and an App private-key input in the job |
+| `github-app-public-input-private-access` | Known visibility, a fully parsed workflow file, a privileged outsider-triggerable trigger, potential untrusted execution, another observed private repository in the token scope and effective repository-content permission |
+| `github-workflow-public-input-cloud-aws` (also `-gcp`, `-azure`) | Known visibility, a fully parsed workflow file, a privileged outsider-triggerable trigger, potential untrusted execution, a resolved literal cloud target and, for an OIDC login, `id-token: write` in the job's effective permissions |
+
+What each term means, from the workflow file alone:
+
+- **Privileged outsider-triggerable trigger**: `pull_request_target`,
+  `issue_comment`, `issues`, `discussion`, `discussion_comment` or
+  `workflow_run`. `pull_request` and its review events do not count: from a
+  fork they run with no secrets and a read-only token. `repository_dispatch`,
+  `workflow_dispatch`, `push`, `schedule`, `merge_group` and `workflow_call`
+  need write access to trigger.
+- **Potential untrusted execution**: a `run:` step or a local `uses: ./` action
+  after a step that checked out pull-request code (an `actions/checkout` `ref`
+  or `repository` taken from the pull request or the triggering workflow run,
+  `gh pr checkout`, `git fetch` of a `pull/` ref, `git checkout` of the head),
+  or an attacker-controlled `${{ }}` context (titles, bodies, head ref and
+  label, commit messages and authors, page names) written straight into `run:`
+  or into the `script` of `actions/github-script`. A later checkout of a trusted
+  ref does not undo an earlier one. The same context passed through `env:` is
+  not reported.
+- **Same-repository guard**: steps whose job or step `if:` requires
+  `github.event.pull_request.head.repo.full_name == github.repository` as a
+  conjunct never run for an outsider and are ignored.
+  `github.event.pull_request.head.repo.fork == false` (or `!…fork`) counts only
+  when `pull_request_target` is the workflow's only privileged trigger, because
+  that test is true on events that carry no pull request. A guard inside `||`,
+  an actor or author-association check, or an expression that cannot be split
+  into `&&` terms is not a guard. A guard only on the step that declares the
+  credential does not remove the finding: the untrusted step still runs in the
+  job.
+- **OIDC**: a login that assumes its identity through GitHub OIDC obtains a
+  token only if the job's `permissions` (or, when the job has none, the
+  workflow's) grant `id-token: write` or are `write-all`. Without that grant
+  the declaration is still recorded, with `oidc: not_granted`, and no finding
+  is raised. A login with static credentials is not gated on it.
+
+Each finding's metadata names the triggers (`public_input_triggers`), the job,
+the step that made it untrusted and why (`untrusted_step`, `untrusted_reason`,
+`untrusted_evidence`) and the kind of credential (`credential`). No step
+content or secret value is stored.
 
 Disabled jobs do not produce these findings. Conditions, credentials, trust and
 successful execution are not proven by static declarations. Missing permissions,
-unresolved App IDs, unknown selected-repository memberships, and incomplete file
-reads can prevent a finding; their absence is not a clean security assessment.
+unresolved App IDs and unknown selected-repository memberships can prevent a
+finding; their absence is not a clean security assessment. A workflow file that
+could not be read or parsed produces no finding of its own and leaves the
+repository's `workflow_coverage` at `unknown`, but it no longer hides the
+findings of the files that were parsed; findings are resolved only by a complete
+read. The following are not evaluated, so a path through them is neither
+reported nor ruled out: environment protection rules and required reviewers,
+organisation and repository settings for approving fork pull-request workflows,
+reusable workflows (the call site is recorded, the called file is not
+followed), third-party actions that check out or run pull-request code, a
+fetch and its execution inside one `run:` step, head refs passed through
+`env:`, and workflow files on non-default branches.
 The parser recognizes `actions/create-github-app-token`, not arbitrary scripts
 that mint tokens. [Connector permissions](iam/identity-and-code-connectors.md#github-app)
 and the [visibility spec](specs/github-app-workflow-visibility.md) explain coverage.

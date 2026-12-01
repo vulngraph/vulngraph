@@ -13,12 +13,15 @@ import (
 // WorkflowSupplyChain contains declarations, never credential values or proof
 // that a job ran. References are local to this workflow, not credential IDs.
 type WorkflowSupplyChain struct {
-	Path           string          `json:"path"`
-	Triggers       []string        `json:"triggers"`
-	Tokens         []WorkflowToken `json:"tokens"`
-	Calls          []WorkflowCall  `json:"calls"`
-	Cloud          []WorkflowCloud `json:"cloud"`
-	CredentialRefs []string        `json:"credential_refs"`
+	Path     string   `json:"path"`
+	Triggers []string `json:"triggers"`
+	// PublicInputTriggers are the declared triggers that run with secrets and a
+	// write-capable token for someone without write access.
+	PublicInputTriggers []string        `json:"public_input_triggers,omitempty"`
+	Tokens              []WorkflowToken `json:"tokens"`
+	Calls               []WorkflowCall  `json:"calls"`
+	Cloud               []WorkflowCloud `json:"cloud"`
+	CredentialRefs      []string        `json:"credential_refs"`
 }
 
 type WorkflowToken struct {
@@ -33,9 +36,11 @@ type WorkflowToken struct {
 	Permissions        map[string]string `json:"permissions,omitempty"`
 	PermissionScope    string            `json:"permission_scope"` // installation, selected, unknown
 	CredentialRefs     []string          `json:"credential_refs,omitempty"`
-	Condition          string            `json:"condition"` // unconditional, conditional, disabled
-	PublicInput        bool              `json:"public_input"`
-	UntrustedExecution bool              `json:"untrusted_execution"`
+	// Condition is the condition of the step that declares the credential.
+	Condition          string             `json:"condition"` // unconditional, conditional, same_repository, disabled
+	PublicInput        bool               `json:"public_input"`
+	UntrustedExecution bool               `json:"untrusted_execution"`
+	Untrusted          *WorkflowUntrusted `json:"untrusted,omitempty"`
 }
 
 type WorkflowCall struct {
@@ -54,7 +59,12 @@ type WorkflowCloud struct {
 	Condition          string `json:"condition"`
 	PublicInput        bool   `json:"public_input"`
 	UntrustedExecution bool   `json:"untrusted_execution"`
-	OIDC               string `json:"oidc"` // requested, unknown
+	// OIDC is whether the job's effective permissions grant id-token: write.
+	OIDC string `json:"oidc"` // requested, not_granted, unknown
+	// Federated is true when the step assumes its identity through GitHub OIDC,
+	// which only a job granted id-token: write can do.
+	Federated bool               `json:"federated,omitempty"`
+	Untrusted *WorkflowUntrusted `json:"untrusted,omitempty"`
 }
 
 type supplyStep struct {
@@ -82,7 +92,8 @@ var azureIDRE = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 
 // ParseWorkflowSupplyChain deliberately has no general expression evaluator.
 // Unknown expressions, environment protection and conditional execution stay
-// explicit. It recognizes exact action names, not prefix lookalikes.
+// explicit; the one condition it reads is the same-repository guard. It
+// recognizes exact action names, not prefix lookalikes.
 func ParseWorkflowSupplyChain(path string, content []byte, repository string) (WorkflowSupplyChain, error) {
 	var doc struct {
 		On          yaml.Node            `yaml:"on"`
@@ -99,13 +110,9 @@ func ParseWorkflowSupplyChain(path string, content []byte, repository string) (W
 	out.Triggers = workflowTriggers(doc.On)
 	out.CredentialRefs = credentialRefs(string(content))
 	owner, _, _ := strings.Cut(repository, "/")
-	publicInput := false
-	for _, trigger := range out.Triggers {
-		switch trigger {
-		case "pull_request_target", "pull_request", "issue_comment", "issues", "workflow_run", "repository_dispatch":
-			publicInput = true
-		}
-	}
+	out.PublicInputTriggers = publicInputTriggers(out.Triggers)
+	publicInput := len(out.PublicInputTriggers) > 0
+	forkFlag := forkFlagGuards(out.PublicInputTriggers)
 	jobs := make([]string, 0, len(doc.Jobs))
 	for id := range doc.Jobs {
 		jobs = append(jobs, id)
@@ -127,19 +134,19 @@ func ParseWorkflowSupplyChain(path string, content []byte, repository string) (W
 			}
 			out.Calls = append(out.Calls, WorkflowCall{Job: id, Target: target, Secrets: secretMode, Condition: executionCondition(job.If)})
 		}
-		untrusted := untrustedJob(job)
+		untrusted := untrustedJob(job, forkFlag)
 		for i, step := range job.Steps {
 			action, _, pinned := strings.Cut(strings.ToLower(step.Uses), "@")
 			if !pinned {
 				continue
 			}
-			condition := executionCondition(job.If, step.If)
+			condition := stepCondition(forkFlag, job.If, step.If)
 			if job.Environment != nil && condition == "unconditional" {
 				condition = "conditional"
 			}
 			switch action {
 			case "actions/create-github-app-token":
-				t := WorkflowToken{Job: id, Step: i, Scope: "current", Owner: owner, PermissionScope: "installation", Condition: condition, PublicInput: publicInput, UntrustedExecution: untrusted, Permissions: map[string]string{}}
+				t := WorkflowToken{Job: id, Step: i, Scope: "current", Owner: owner, PermissionScope: "installation", Condition: condition, PublicInput: publicInput, UntrustedExecution: untrusted != nil, Untrusted: untrusted, Permissions: map[string]string{}}
 				app := scalarArg(step.With, "app-id")
 				client := scalarArg(step.With, "client-id")
 				if numericAppRE.MatchString(app) {
@@ -200,21 +207,24 @@ func ParseWorkflowSupplyChain(path string, content []byte, repository string) (W
 				t.CredentialProvided = scalarArg(step.With, "private-key") != ""
 				out.Tokens = append(out.Tokens, t)
 			case "aws-actions/configure-aws-credentials", "google-github-actions/auth", "azure/login":
-				d := WorkflowCloud{Job: id, Condition: condition, PublicInput: publicInput, UntrustedExecution: untrusted, OIDC: "unknown"}
+				d := WorkflowCloud{Job: id, Condition: condition, PublicInput: publicInput, UntrustedExecution: untrusted != nil, Untrusted: untrusted}
 				switch action {
 				case "aws-actions/configure-aws-credentials":
 					d.Provider = "aws"
 					d.Target = resolvedOrEmpty(scalarArg(step.With, "role-to-assume"))
 					d.Resolved = strings.HasPrefix(d.Target, "arn:") && strings.Contains(d.Target, ":role/")
+					d.Federated = scalarArg(step.With, "role-to-assume") != "" && scalarArg(step.With, "aws-access-key-id") == "" && scalarArg(step.With, "aws-secret-access-key") == ""
 				case "google-github-actions/auth":
 					d.Provider = "gcp"
 					d.Target = resolvedOrEmpty(scalarArg(step.With, "service_account"))
 					d.Resolved = strings.Contains(d.Target, "@") && strings.HasSuffix(d.Target, ".gserviceaccount.com")
+					d.Federated = scalarArg(step.With, "workload_identity_provider") != ""
 				case "azure/login":
 					d.Provider = "azure"
 					d.Target = resolvedOrEmpty(scalarArg(step.With, "client-id"))
 					d.Tenant = resolvedOrEmpty(scalarArg(step.With, "tenant-id"))
 					d.Resolved = azureIDRE.MatchString(d.Target) && azureIDRE.MatchString(d.Tenant)
+					d.Federated = scalarArg(step.With, "client-id") != "" && scalarArg(step.With, "tenant-id") != "" && scalarArg(step.With, "creds") == ""
 				}
 				if !d.Resolved {
 					d.Target = ""
@@ -224,14 +234,36 @@ func ParseWorkflowSupplyChain(path string, content []byte, repository string) (W
 				if job.Permissions != nil {
 					permissions = job.Permissions
 				}
-				if p, ok := permissions.(map[string]any); ok && p["id-token"] == "write" {
-					d.OIDC = "requested"
-				}
+				d.OIDC = idTokenGrant(permissions)
 				out.Cloud = append(out.Cloud, d)
 			}
 		}
 	}
 	return out, nil
+}
+
+// idTokenGrant reads a job's effective permissions. The id-token permission is
+// never part of the default token permissions, so an absent block grants none.
+func idTokenGrant(permissions any) string {
+	switch p := permissions.(type) {
+	case nil:
+		return "not_granted"
+	case string:
+		switch p {
+		case "write-all":
+			return "requested"
+		case "read-all":
+			return "not_granted"
+		}
+	case map[string]any:
+		switch p["id-token"] {
+		case "write":
+			return "requested"
+		case nil, "read", "none":
+			return "not_granted"
+		}
+	}
+	return "unknown"
 }
 
 func scalarArg(values map[string]any, key string) string {
@@ -290,34 +322,4 @@ func workflowTriggers(n yaml.Node) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func untrustedJob(job supplyJob) bool {
-	checkedOutUntrusted := false
-	for _, step := range job.Steps {
-		if executionCondition(step.If) == "disabled" {
-			continue
-		}
-		action, _, _ := strings.Cut(strings.ToLower(step.Uses), "@")
-		if action == "actions/checkout" {
-			ref := scalarArg(step.With, "ref")
-			checkedOutUntrusted = strings.Contains(ref, "github.event.pull_request.head") || strings.Contains(ref, "github.head_ref")
-		}
-		if step.Run != "" && (checkedOutUntrusted || untrustedExpression(step.Run)) {
-			return true
-		}
-		if strings.HasPrefix(step.Uses, "./") && checkedOutUntrusted {
-			return true
-		}
-	}
-	return false
-}
-
-func untrustedExpression(s string) bool {
-	for _, field := range []string{"github.event.pull_request.title", "github.event.pull_request.body", "github.event.issue.title", "github.event.issue.body", "github.event.comment.body", "github.event.client_payload"} {
-		if strings.Contains(s, "${{") && strings.Contains(s, field) {
-			return true
-		}
-	}
-	return false
 }

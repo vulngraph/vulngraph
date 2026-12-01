@@ -36,7 +36,26 @@ type StoredObservation struct {
 	FirstSeen                         time.Time
 	Resolved                          bool
 	Metadata                          map[string]string
+	// LastObserved is when the stored row was last stamped by an observation.
+	// Zero means unknown, which is treated as due for a stamp.
+	LastObserved time.Time
 }
+
+// observationRestampAfter is how old a stored observation stamp may get before
+// a re-observation that changed nothing is written anyway.
+//
+// A producer that re-observes a finding with the same inputs has nothing new
+// to store except the stamp, and at 20M findings rewriting every row on every
+// sync was most of an unchanged sync's time: about 10,400 insert batches per
+// cycle, 20 to 43 seconds for a connector of 350,000 findings. The stamp
+// (last_observed_at) is read with coarse horizons only: the dark-source alert
+// at 7 days, package and image departure at 30 days, the table TTL at 365.
+// One day keeps every one of them true.
+//
+// What it costs: a change to a field that is not an enrichment input (title,
+// description, remediation) on an otherwise identical finding is stored with
+// the next stamp, so up to this long after it was observed.
+const observationRestampAfter = 24 * time.Hour
 
 // ObservedRef names one observed finding without its payload.
 type ObservedRef struct{ ID, Source string }
@@ -76,7 +95,8 @@ func (s *Service) storedObservations(ctx context.Context, ids, metadataKeys []st
 	stored := make(map[string]StoredObservation, len(existing))
 	for _, row := range existing {
 		stored[row.ID] = StoredObservation{Source: row.Source, Type: row.Type, ResourceID: row.ResourceID, CheckID: row.CheckID,
-			Severity: row.Severity, FirstSeen: earliest(row.FirstDetectedAt, row.DetectedAt), Resolved: row.Resolved(), Metadata: row.Metadata}
+			Severity: row.Severity, FirstSeen: earliest(row.FirstDetectedAt, row.DetectedAt), Resolved: row.Resolved(), Metadata: row.Metadata,
+			LastObserved: row.LastObservedAt}
 	}
 	return stored, nil
 }
@@ -89,11 +109,18 @@ func (s *Service) storedObservations(ctx context.Context, ids, metadataKeys []st
 // A read failure writes nothing, as in RecordObserved. A comparison is never
 // skipped: a finding whose stored inputs could not be compared is not
 // reported unchanged, because the read failed the whole call.
+//
+// A finding re-observed unchanged, still open, and stamped within
+// observationRestampAfter is not written: its stored row already says
+// everything this observation would. Everything else is written in full.
 func (s *Service) RecordObservedChanges(ctx context.Context, findings []Finding, diff ObservationDiff) (ObservedChanges, error) {
 	if diff.Unchanged == nil {
 		return ObservedChanges{}, fmt.Errorf("RecordObservedChanges: comparison required")
 	}
 	var changes ObservedChanges
+	now := time.Now()
+	current := make([]bool, len(findings))
+	var skip int
 	for start := 0; start < len(findings); start += observationHistoryBatchRows {
 		chunk := findings[start:min(start+observationHistoryBatchRows, len(findings))]
 		ids := make([]string, len(chunk))
@@ -116,10 +143,29 @@ func (s *Service) RecordObservedChanges(ctx context.Context, findings []Finding,
 				ResourceID: prev.ResourceID, CheckID: prev.CheckID, Metadata: prev.Metadata}
 			if prev.Resolved || !diff.Unchanged(before, f) {
 				changes.Changed = append(changes.Changed, ref)
+				continue
+			}
+			if !prev.LastObserved.IsZero() && now.Sub(prev.LastObserved) < observationRestampAfter {
+				current[start+i] = true
+				skip++
 			}
 		}
 	}
-	if err := s.writeObserved(ctx, findings); err != nil {
+	due := findings
+	if skip > 0 {
+		// Copied, not compacted in place: callers read the identifiers of the
+		// slice they passed after this returns.
+		due = make([]Finding, 0, len(findings)-skip)
+		for i, f := range findings {
+			if !current[i] {
+				due = append(due, f)
+			}
+		}
+	}
+	if len(due) == 0 {
+		return changes, nil
+	}
+	if err := s.writeObserved(ctx, due); err != nil {
 		return ObservedChanges{}, fmt.Errorf("RecordObservedChanges: %w", err)
 	}
 	return changes, nil

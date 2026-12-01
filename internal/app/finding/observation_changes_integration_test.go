@@ -81,8 +81,10 @@ func TestFindingObservationChangesAgainstClickHouse(t *testing.T) {
 	require.Len(t, stored, 1)
 	row := stored[changed.Changed[0].ID]
 	require.Equal(t, StoredObservation{Source: "changes", Type: "secret", ResourceID: "resource-1", CheckID: "check",
-		Severity: SeverityCritical, FirstSeen: row.FirstSeen, Metadata: map[string]string{SecretValidityKey: SecretValidityActive}}, row)
+		Severity: SeverityCritical, FirstSeen: row.FirstSeen, Metadata: map[string]string{SecretValidityKey: SecretValidityActive},
+		LastObserved: row.LastObserved}, row)
 	require.False(t, row.FirstSeen.IsZero())
+	require.WithinDuration(t, time.Now(), row.LastObserved, time.Minute, "the stamp of the write that changed it")
 
 	require.NoError(t, svc.Resolve(ctx, []Finding{{ID: changed.Changed[0].ID}}, ReasonFixed))
 	reopened, err := svc.RecordObservedChanges(ctx, observe(1), diff)

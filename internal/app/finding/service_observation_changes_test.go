@@ -141,3 +141,68 @@ func TestFindingChangeBatchesRequireTheirStore(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []ObservedRef{{ID: "b", Source: "s"}}, page)
 }
+
+// An unchanged re-observation has nothing to store but its stamp, so it is
+// written only when that stamp is due. Everything else is written as before.
+func TestRecordObservedChangesWritesOnlyWhatTheObservationAdds(t *testing.T) {
+	old := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	fresh := time.Now().Add(-time.Hour)
+	due := time.Now().Add(-observationRestampAfter - time.Minute)
+	stored := func(o StoredObservation) StoredObservation {
+		o.Source, o.Severity, o.FirstSeen = "provider", SeverityHigh, old
+		return o
+	}
+	repo := &storedObservationRepo{fakeRepo: &fakeRepo{}, rows: map[string]StoredObservation{
+		"fresh":         stored(StoredObservation{LastObserved: fresh}),
+		"due":           stored(StoredObservation{LastObserved: due}),
+		"never-stamped": stored(StoredObservation{}),
+		"changed":       stored(StoredObservation{LastObserved: fresh}),
+		"reopened":      stored(StoredObservation{LastObserved: fresh, Resolved: true}),
+	}}
+	found := []Finding{
+		{ID: "fresh", Source: "provider", Severity: SeverityHigh},
+		{ID: "due", Source: "provider", Severity: SeverityHigh},
+		{ID: "never-stamped", Source: "provider", Severity: SeverityHigh},
+		{ID: "changed", Source: "provider", Severity: SeverityCritical},
+		{ID: "reopened", Source: "provider", Severity: SeverityHigh},
+		{ID: "new", Source: "provider", Severity: SeverityHigh},
+	}
+	changes, err := NewService(repo).RecordObservedChanges(t.Context(), found,
+		ObservationDiff{MetadataKeys: []string{SecretValidityKey}, Unchanged: sameSeverityAndValidity})
+	require.NoError(t, err)
+	require.Equal(t, []ObservedRef{{ID: "new", Source: "provider"}}, changes.New)
+	require.Equal(t, []ObservedRef{{ID: "changed", Source: "provider"}, {ID: "reopened", Source: "provider"}}, changes.Changed,
+		"a stamp that is due is not a change to enrich")
+
+	var written []string
+	for _, row := range repo.stored {
+		written = append(written, row.ID)
+		require.False(t, row.LastObservedAt.IsZero(), row.ID)
+		require.True(t, row.ResolvedAt.IsZero(), "%s is written open", row.ID)
+	}
+	require.ElementsMatch(t, []string{"due", "never-stamped", "changed", "reopened", "new"}, written,
+		"only the unchanged, open, recently stamped finding is left alone")
+
+	ids := make([]string, len(found))
+	for i, f := range found {
+		ids[i] = f.ID
+	}
+	require.Equal(t, []string{"fresh", "due", "never-stamped", "changed", "reopened", "new"}, ids,
+		"the caller's slice keeps every finding in order: later steps read its identifiers")
+}
+
+func TestRecordObservedChangesWritesNothingWhenEveryStampIsCurrent(t *testing.T) {
+	fresh := time.Now().Add(-time.Minute)
+	repo := &storedObservationRepo{fakeRepo: &fakeRepo{}, rows: map[string]StoredObservation{
+		"a": {Source: "provider", Severity: SeverityHigh, LastObserved: fresh},
+		"b": {Source: "provider", Severity: SeverityHigh, LastObserved: fresh},
+	}}
+	found := []Finding{{ID: "a", Source: "provider", Severity: SeverityHigh}, {ID: "b", Source: "provider", Severity: SeverityHigh}}
+	changes, err := NewService(repo).RecordObservedChanges(t.Context(), found,
+		ObservationDiff{MetadataKeys: []string{SecretValidityKey}, Unchanged: sameSeverityAndValidity})
+	require.NoError(t, err)
+	require.Empty(t, changes.New)
+	require.Empty(t, changes.Changed)
+	require.Empty(t, repo.stored)
+	require.Equal(t, []int{2}, repo.lookups, "the stored versions are still read: that is how unchanged is known")
+}

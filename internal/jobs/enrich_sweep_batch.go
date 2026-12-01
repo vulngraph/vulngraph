@@ -62,6 +62,9 @@ func (w *EnrichSweepWorker) workBatchSweep(ctx context.Context, job *river.Job[E
 			log.FromContext(ctx).Info().Msg("enrich sweep skipped: graph signals unchanged since the last completed pass")
 			return nil
 		}
+		if !cold && w.recheckChangedResources(ctx) {
+			return nil
+		}
 		if !cold {
 			enqueueDeferredBackfill(ctx)
 		}

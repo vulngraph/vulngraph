@@ -318,7 +318,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 
 	// Swap the new graph in. The write lock waits for in-flight reads to drain, so
 	// the old database has no readers by the time we close it.
-	s.signalGen.Add(1)
+	s.beginSignalChange()
 	s.mu.Lock()
 	old := s.db
 	s.db = newDB
@@ -339,7 +339,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	s.prewarmSignalCache(sigByResource)
 	s.blastAdj.Store(buildBlastAdjacency(allAssets, allEdges))
 	s.resetSignalBaseline(sigByResource)
-	s.signalGen.Add(1)
+	s.endSignalChange()
 	logger.Debug().Int("finding_bearing", len(sigByResource)).Int("nodes_loaded", len(allAssets)).
 		Msg("graphstore: nodeSignalsCache pre-warmed for every loaded node")
 

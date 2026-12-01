@@ -11,6 +11,22 @@ import (
 type fakeSignalGraph struct {
 	gen uint64
 	ok  bool
+	// delta is what TakeSignalDelta returns for a since at or after deltaFrom.
+	delta     []string
+	deltaFrom uint64
+	deltaOK   bool
+	taken     []uint64
+}
+
+func (f *fakeSignalGraph) TakeSignalDelta(since uint64) ([]string, uint64, bool) {
+	f.taken = append(f.taken, since)
+	ok := f.deltaOK && since >= f.deltaFrom
+	ids := f.delta
+	f.delta, f.deltaFrom = nil, f.gen
+	if !ok {
+		return nil, f.gen, false
+	}
+	return ids, f.gen, true
 }
 
 func (f *fakeSignalGraph) IsExposedEdge(context.Context, string) (bool, error) { return false, nil }
@@ -93,6 +109,78 @@ func TestDriftSweepGate(t *testing.T) {
 	}
 }
 
+func TestDriftSweepGateRechecksOnlyAfterAPassItTrusts(t *testing.T) {
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	newGate := func() (*driftSweepGate, *fakeSignalGraph, *time.Time) {
+		graph := &fakeSignalGraph{gen: 4, ok: true, deltaOK: true}
+		clock := start.Add(time.Minute)
+		g := newDriftSweepGate(graph)
+		g.now = func() time.Time { return clock }
+		return g, graph, &clock
+	}
+	t.Run("no completed pass in this process", func(t *testing.T) {
+		g, graph, _ := newGate()
+		_, _, ok := g.changedSince()
+		assert.False(t, ok)
+		assert.Empty(t, graph.taken, "nothing may be taken that a walk is not about to cover")
+	})
+	t.Run("the graph names what changed since the trusted pass", func(t *testing.T) {
+		g, graph, _ := newGate()
+		g.started(start)
+		g.finished(start)
+		graph.gen, graph.delta = 6, []string{"lb-1"}
+		assert.False(t, g.redundant())
+		ids, gen, ok := g.changedSince()
+		assert.True(t, ok)
+		assert.Equal(t, []string{"lb-1"}, ids)
+		assert.Equal(t, uint64(4), graph.taken[len(graph.taken)-1], "the delta is asked for from the trusted generation")
+		g.rechecked(gen)
+		assert.True(t, g.redundant(), "the recheck brings the gate up to the graph's generation")
+	})
+	t.Run("a recheck that was not completed leaves the gate behind the graph", func(t *testing.T) {
+		g, graph, _ := newGate()
+		g.started(start)
+		g.finished(start)
+		graph.gen, graph.delta = 6, []string{"lb-1"}
+		_, _, ok := g.changedSince()
+		assert.True(t, ok)
+		assert.False(t, g.redundant())
+		_, _, ok = g.changedSince()
+		assert.False(t, ok, "the taken delta is gone, so the next tick must walk")
+	})
+	t.Run("the graph cannot name what changed", func(t *testing.T) {
+		g, graph, _ := newGate()
+		g.started(start)
+		g.finished(start)
+		graph.gen, graph.deltaOK = 6, false
+		_, _, ok := g.changedSince()
+		assert.False(t, ok)
+	})
+	t.Run("a recheck does not extend the safety interval", func(t *testing.T) {
+		g, graph, clock := newGate()
+		g.started(start)
+		g.finished(start)
+		graph.gen = 6
+		_, gen, ok := g.changedSince()
+		assert.True(t, ok)
+		g.rechecked(gen)
+		*clock = start.Add(driftSweepSafetyInterval)
+		assert.False(t, g.redundant())
+		_, _, ok = g.changedSince()
+		assert.False(t, ok, "past the interval only a walk will do")
+	})
+	t.Run("a walk discards changes it is about to cover", func(t *testing.T) {
+		g, graph, _ := newGate()
+		graph.delta = []string{"stale"}
+		g.started(start)
+		g.finished(start)
+		graph.gen = 6
+		ids, _, ok := g.changedSince()
+		assert.True(t, ok)
+		assert.Empty(t, ids)
+	})
+}
+
 func TestDriftSweepGateNeedsAGraphThatReportsItsSignals(t *testing.T) {
 	for _, graph := range []GraphContextProvider{nil, plainGraph{}} {
 		g := newDriftSweepGate(graph)
@@ -100,5 +188,7 @@ func TestDriftSweepGateNeedsAGraphThatReportsItsSignals(t *testing.T) {
 		g.started(time.Now())
 		g.finished(time.Now())
 		assert.False(t, g.redundant(), "without a generation the sweep always walks")
+		_, _, ok := g.changedSince()
+		assert.False(t, ok)
 	}
 }

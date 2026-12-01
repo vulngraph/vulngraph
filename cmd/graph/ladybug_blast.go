@@ -102,6 +102,19 @@ func (g *ladybugGraphCtx) SignalGeneration() (uint64, bool) {
 	return source.SignalGeneration()
 }
 
+// TakeSignalDelta names the resources whose graph inputs changed, so the
+// drift sweep can recheck only their findings. See
+// graphstore.Service.TakeSignalDelta.
+func (g *ladybugGraphCtx) TakeSignalDelta(since uint64) ([]string, uint64, bool) {
+	source, ok := g.graph.(interface {
+		TakeSignalDelta(uint64) ([]string, uint64, bool)
+	})
+	if !ok {
+		return nil, 0, false
+	}
+	return source.TakeSignalDelta(since)
+}
+
 func (g *ladybugGraphCtx) IsExposedEdge(ctx context.Context, resourceID string) (bool, error) {
 	if g.graph.Ready() {
 		// TryNodeSignals (non-blocking): a cache hit is free; on a miss it returns

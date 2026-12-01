@@ -23,14 +23,18 @@ const driftSweepSafetyInterval = time.Hour
 // graphstore.Service implements it.
 type signalGenerationSource interface {
 	SignalGeneration() (generation uint64, ok bool)
+	// TakeSignalDelta names every resource whose graph inputs changed after
+	// generation since, and the generation that set describes. ok=false means
+	// the set is unknown. See graphstore.Service.TakeSignalDelta.
+	TakeSignalDelta(since uint64) (resourceIDs []string, generation uint64, ok bool)
 }
 
 // driftSweepGate decides whether a new drift pass can find anything a completed
 // pass did not. It holds process state only: after a restart the first pass
 // always walks. A nil gate never skips.
 type driftSweepGate struct {
-	generation func() (uint64, bool)
-	now        func() time.Time
+	graph signalGenerationSource
+	now   func() time.Time
 
 	mu sync.Mutex
 	// The pass in flight, identified by its cutoff, and the generation read
@@ -48,7 +52,7 @@ func newDriftSweepGate(graph GraphContextProvider) *driftSweepGate {
 	if !ok {
 		return nil
 	}
-	return &driftSweepGate{generation: source.SignalGeneration, now: time.Now}
+	return &driftSweepGate{graph: source, now: time.Now}
 }
 
 // redundant reports whether a pass starting now would recheck findings against
@@ -58,10 +62,36 @@ func (g *driftSweepGate) redundant() bool {
 	if g == nil {
 		return false
 	}
-	gen, ok := g.generation()
+	gen, ok := g.graph.SignalGeneration()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return ok && !g.cleanAt.IsZero() && gen == g.cleanGen && g.now().Sub(g.cleanAt) < driftSweepSafetyInterval
+}
+
+// changedSince returns the resources to recheck in place of a walk: those
+// whose graph inputs changed since the last pass this gate trusts. ok=false
+// means walk. A caller that gets ok=true must recheck every finding on them
+// and then call rechecked, or walk.
+func (g *driftSweepGate) changedSince() (resourceIDs []string, generation uint64, ok bool) {
+	if g == nil {
+		return nil, 0, false
+	}
+	g.mu.Lock()
+	clean, due := g.cleanGen, g.cleanAt.IsZero() || g.now().Sub(g.cleanAt) >= driftSweepSafetyInterval
+	g.mu.Unlock()
+	if due {
+		return nil, 0, false
+	}
+	return g.graph.TakeSignalDelta(clean)
+}
+
+// rechecked records that every finding whose graph inputs changed up to
+// generation has been offered for enrichment. The safety interval still counts
+// from the last walk.
+func (g *driftSweepGate) rechecked(generation uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.cleanGen = generation
 }
 
 // started records the generation a new pass begins under. Call it before the
@@ -70,7 +100,11 @@ func (g *driftSweepGate) started(before time.Time) {
 	if g == nil {
 		return
 	}
-	gen, ok := g.generation()
+	gen, ok := g.graph.SignalGeneration()
+	if ok {
+		// The walk checks everything, so changes before it need no recheck.
+		g.graph.TakeSignalDelta(gen)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.passBefore, g.passGen = time.Time{}, 0
@@ -87,7 +121,7 @@ func (g *driftSweepGate) finished(before time.Time) {
 	if g == nil {
 		return
 	}
-	gen, ok := g.generation()
+	gen, ok := g.graph.SignalGeneration()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if ok && !g.passBefore.IsZero() && g.passBefore.Equal(before) && gen == g.passGen {

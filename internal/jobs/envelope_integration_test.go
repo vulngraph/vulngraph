@@ -718,6 +718,10 @@ func (g envelopeGraphContext) InternetHops(ctx context.Context, id string) (int,
 
 func (g envelopeGraphContext) SignalGeneration() (uint64, bool) { return g.graph.SignalGeneration() }
 
+func (g envelopeGraphContext) TakeSignalDelta(since uint64) ([]string, uint64, bool) {
+	return g.graph.TakeSignalDelta(since)
+}
+
 type envelopeLoadSetMarker struct{ svc *loadset.Service }
 
 func (m envelopeLoadSetMarker) LoadSetState(ctx context.Context) (uint64, bool, error) {

@@ -115,7 +115,10 @@ type Service struct {
 	// read BEFORE that read, and when it finished. See SyncIfLoadSetChanged.
 	// signalGen counts changes to the node signals readers are served. See
 	// SignalGeneration.
-	signalGen       atomic.Uint64
+	signalGen atomic.Uint64
+	// delta names the resources whose served signals changed. See
+	// TakeSignalDelta.
+	delta           signalDelta
 	lastLoadVersion atomic.Uint64
 	lastLoadAt      atomic.Int64
 	nodeCount       atomic.Int64 // asset count in the live graph; 0 = empty/never-built

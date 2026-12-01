@@ -87,6 +87,9 @@ func (s *Service) refreshSignalCache(current map[string]NodeSignals) {
 		if strings.HasPrefix(id, "pkg:") {
 			merged.InternetHops = ReachUnknown
 		}
+		if old, ok := s.nodeSignalsCache.Load(id); !ok || servedOf(old.(NodeSignals)) != servedOf(merged) {
+			s.noteSignalChange(id)
+		}
 		s.nodeSignalsCache.Store(id, merged)
 	}
 	for id, sig := range current {
@@ -104,6 +107,7 @@ func (s *Service) refreshSignalCache(current map[string]NodeSignals) {
 				continue
 			}
 		}
+		s.noteSignalChange(id)
 		s.nodeSignalsCache.Delete(id)
 	}
 	s.packageSeeds.Store(kevPackageSeeds(current))

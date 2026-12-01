@@ -307,6 +307,7 @@ func (s *Service) prewarmSignalCache(sigByResource map[string]NodeSignals) {
 	if !reachDone {
 		notReached = ReachUnknown
 	}
+	before := s.servedSignals()
 	s.nodeSignalsCache.Range(func(k, _ any) bool { s.nodeSignalsCache.Delete(k); return true })
 	for id, sig := range sigByResource {
 		// Exposed, ToxicCombo and InternetHops are topology-derived — no
@@ -328,6 +329,7 @@ func (s *Service) prewarmSignalCache(sigByResource map[string]NodeSignals) {
 		// a finding-free node lands correctly at ToxicCombo=false.
 		s.nodeSignalsCache.Store(id, ov.signalsFor(id, NodeSignals{}, notReached))
 	}
+	s.noteServedChanges(before)
 	s.packageSeeds.Store(kevPackageSeeds(sigByResource))
 }
 

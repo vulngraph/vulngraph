@@ -81,7 +81,7 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 	ov, _, _ := s.lastReach()
 	rows, count, err := s.changedSignalRows(sigByResource, ov)
 	if err != nil {
-		s.signalGen.Add(1)
+		s.beginSignalChange()
 		s.signalsDirty = true
 		s.rebaseSignalsDigest(0, false)
 		return fmt.Errorf("RefreshSignals: %w", err)
@@ -94,7 +94,7 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 	prev := s.lastDigest.Load()
 	moved := count > 0 || s.signalsDirty || prev == nil || prev.Signals != rollup
 	if moved {
-		s.signalGen.Add(1)
+		s.beginSignalChange()
 	}
 	if count > s.signalRowLimit() {
 		return fmt.Errorf("RefreshSignals: %d changed rows: %w", count, errSignalRefreshTooLarge)
@@ -153,7 +153,7 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 	}
 	s.resetSignalBaseline(sigByResource)
 	if moved {
-		s.signalGen.Add(1)
+		s.endSignalChange()
 	}
 
 	logger.Info().

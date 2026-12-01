@@ -47,6 +47,9 @@ type Controller struct {
 	reclaiming    bool
 	reclaimed     bool
 	lastReclaim   time.Time
+	// reclaimCleared reports whether the last attempt brought usage below the
+	// resume threshold.
+	reclaimCleared bool
 }
 
 func New(read func() (Sample, error)) *Controller {

@@ -106,6 +106,25 @@ func TestIdleReclaimOncePerEpisodeAndCooldown(t *testing.T) {
 	require.Equal(t, 3, calls)
 }
 
+// An attempt that cleared the pressure proved the memory was collectable, so
+// the next episode must not wait out the interval with nothing running.
+func TestIdleReclaimThatClearedPressureDoesNotDelayTheNextEpisode(t *testing.T) {
+	c, sample := testController(t)
+	calls := 0
+	c.reclaimMemory = func() {
+		calls++
+		sample.MemoryUsed = sample.MemoryLimit / 4
+	}
+	for episode := 1; episode <= 3; episode++ {
+		sample.MemoryUsed = sample.MemoryLimit * 85 / 100
+		sample.At = sample.At.Add(10 * time.Second)
+		c.Refresh()
+		c.reclaimIdle(t.Context())
+		require.Equal(t, episode, calls)
+		require.NoError(t, c.Run(t.Context(), Sync, func(context.Context) error { return nil }))
+	}
+}
+
 func runCapacityMonitor(c *Controller, ctx context.Context) <-chan error {
 	done := make(chan error, 1)
 	go func() {

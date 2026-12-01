@@ -28,7 +28,7 @@ errors still follow their normal failure policy.
 | Container memory reaches 90% | Also request cancellation of admitted work. Keep its admission slot until the actual operation returns. |
 | Sustained CPU utilization reaches 90% of quota | Reduce light-job concurrency, down to one per class. Recover gradually when utilization falls below 70%. |
 | Native graph replacement lacks estimated headroom | Postpone replacement, retain the last published graph, and report `capacity_blocked`. Let other work progress between graph retry probes. |
-| Memory pressure remains after every admitted operation returns | Attempt to collect unused Go heap and return idle Go pages to the OS, at most once per pressure episode and no more than once per minute. Keep admission closed until that attempt returns. |
+| Memory pressure remains after every admitted operation returns | Attempt to collect unused Go heap and return idle Go pages to the OS, at most once per pressure episode, and no more than once per minute after an attempt that did not clear the pressure. Keep admission closed until that attempt returns. |
 | Memory telemetry is missing or stale | Report `unknown` and defer new work; missing data is not free memory. |
 | There is no finite container memory limit | Report `unmanaged`. Heavy-phase coordination still applies, but memory protection cannot be established. |
 

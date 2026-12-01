@@ -5527,6 +5527,14 @@ var mutations = []Mutation{
 		Why: "an inventory key whose owner was demoted from admin still submits, so demoting the owner does not " +
 			"switch the key off",
 	},
+	{
+		Guard: "TestSandboxCorpus", Pkg: "./internal/collect/github",
+		File: "internal/collect/iac/workflow_untrusted.go",
+		Old:  "\t\"pull_request_target\": true,\n",
+		New:  "\t\"pull_request_target\": true,\n\t\"pull_request\":        true,\n",
+		Why: "a plain pull_request from a fork runs with no secrets and a read-only token; counting it as outsider " +
+			"input reports every such workflow as an exposed credential path",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

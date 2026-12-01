@@ -282,17 +282,20 @@ func ExpiredShareStepBudgets() map[string]float64 {
 // EdgeFreshnessCond is the SQL condition EVERY graph_edges reader must apply
 // (except deliberately-historical queries like asset drift). graph_edges is
 // ReplacingMergeTree with no delete path: an edge that disappears from reality
-// is never removed, only its synced_at stops advancing. Producers re-stamp all
-// live edges each sweep (correlate every 30min; connector sync re-stamps edges
-// even on no-change sweeps), so an edge not re-stamped within 48h (24x the
-// default 2h SYNC_INTERVAL) is treated as gone. Without this filter, stale
-// edges stay traversable until the table TTL.
+// is never removed, only its synced_at stops advancing. Producers keep
+// re-stamping all live edges (correlate every 30min; connector sync on
+// no-change sweeps too, though it leaves out the write of an identical set
+// younger than asset.RestampWriteInterval, so a live edge's stamp can be that
+// much older than its connector's last sync). An edge not re-stamped within 48h
+// (24x the default 2h SYNC_INTERVAL) is treated as gone. Without this filter,
+// stale edges stay traversable until the table TTL.
 //
 // Known gap: the cutoff is wall-clock, not anchored to each connector's last
 // successful sync the way asset freshness uses a per-provider high-water mark.
 // A connector that has not synced for more than 48h (expired credentials, for
-// example) loses its sync-written edges from traversal, which reads as "no
-// path" rather than "unknown". Correlate-derived edges over its assets keep
+// example; up to asset.RestampWriteInterval sooner when its last syncs left
+// their write out) loses its sync-written edges from traversal, which reads as
+// "no path" rather than "unknown". Correlate-derived edges over its assets keep
 // being re-stamped, because correlate's load applies no wall-clock freshness
 // gate to asset rows. The exception is the full-sweep load, which applies
 // asset.EphemeralLivenessCond: it drops k8s_pod/container/k8s_job rows more

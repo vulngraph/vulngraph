@@ -3642,6 +3642,30 @@ var mutations = []Mutation{
 			"changed would never reach the graph until the safety interval",
 	},
 	{
+		Guard: "TestLeftOutRestampNeverReadsLiveAssetsAsAbsent", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_lifecycle.go",
+		Old:  "	if !stamped {\n",
+		New:  "	if false {\n",
+		Why: "a sync that left its unchanged rows unwritten re-stamped nothing, so the deletion decision " +
+			"reads every live asset of the connector as absent from the sweep",
+	},
+	{
+		Guard: "TestAssetSeenByALeftOutSweepIsNotConfirmedWhenItFirstGoesMissing", Pkg: "./internal/jobs",
+		File: "internal/app/forget/service.go",
+		Old:  "	confirmedBefore := sw.At.Add(-ConfirmWindow - StampLag - observationSkew)\n",
+		New:  "	confirmedBefore := sw.At.Add(-ConfirmWindow)\n",
+		Why: "last_seen trails the last sighting by up to the restamp write interval, so the first sweep that " +
+			"misses an asset reads hours of absence into one observation and, in enforce mode, tombstones it",
+	},
+	{
+		Guard: "TestRestampWindowCountsFromTheLastPhysicalWrite", Pkg: "./internal/app/loadset",
+		File: "internal/app/loadset/service.go",
+		Old:  "				if digest == nil || !w.begun.After(row.WrittenAt) {\n",
+		New:  "				if !w.begun.After(row.WrittenAt) {\n",
+		Why: "a restamp that wrote nothing would renew the write time, so a chain of left-out writes keeps " +
+			"claiming rows whose stamps have aged out of the liveness windows, and nothing writes them again",
+	},
+	{
 		Guard: "TestOpen_DefaultTransportBlocksPrivateRegistries", Pkg: "./internal/scanner/imagevuln",
 		File: "internal/scanner/imagevuln/registry.go",
 		Old:  "		transport = safenet.NewGuardedTransport(registryDialTimeout, nil)\n",

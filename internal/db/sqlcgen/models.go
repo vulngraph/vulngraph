@@ -431,6 +431,7 @@ type LoadSetWrite struct {
 	Digest     []byte
 	Seq        int64
 	OpenedAt   time.Time
+	WrittenAt  pgtype.Timestamptz
 }
 
 type OsvMalfeedWatermark struct {

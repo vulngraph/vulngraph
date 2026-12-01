@@ -175,9 +175,12 @@ func (r *CHRepo) ProviderDimensionCounts(ctx context.Context) ([]ProviderDimensi
 //     from account_id or region would be a guess, and this is the one query
 //     whose wrong answer would be a deletion.
 //   - Absence is read from last_seen, not from a set difference against the
-//     collected ids. Sync re-stamps last_seen for EVERY collected asset
-//     (restampLastSeen), so the diff is a comparison of two timestamps instead
-//     of a set intersection, and it needs no ids over the wire.
+//     collected ids. A sync that writes re-stamps last_seen for EVERY collected
+//     asset (restampLastSeen), so the diff is a comparison of two timestamps
+//     instead of a set intersection, and it needs no ids over the wire. A sync
+//     that left its write out (RestampWriteInterval) stamped nothing: the
+//     caller must not ask on its behalf, and must allow forget.StampLag when
+//     reading an old stamp as a long absence.
 //   - GROUP BY (type, id), never GROUP BY (provider, type, id): `assets` is
 //     ORDER BY (type, id) — `provider` is not part of the row's identity,
 //     so grouping by a three-column tuple would silently manufacture a fork

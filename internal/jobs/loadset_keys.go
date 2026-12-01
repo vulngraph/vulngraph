@@ -13,7 +13,9 @@ import (
 // recognised as a restamp and does not make the graph worker reload.
 
 // connectorLoadSet keys one connector's collected assets and edges. A sync
-// writes all of them in one Ingest whether or not anything changed.
+// hands all of them to one Ingest whether or not anything changed.
+// verify_ci_role writes a single role row of the connector's account under the
+// same key, on purpose: see there.
 func connectorLoadSet(ctx context.Context, connectorID string) context.Context {
 	return asset.WithLoadSet(ctx, "connector:"+connectorID)
 }

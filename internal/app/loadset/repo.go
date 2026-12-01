@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
@@ -64,9 +65,11 @@ func (r *PGRepo) Update(ctx context.Context, key string, fn func(row Row, found 
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read: %w", err)
 		}
+		// A NULL written_at scans as the zero time, which Row defines as unknown.
 		change := fn(Row{
 			Token: stored.Token, Open: stored.Open, Overlapped: stored.Overlapped,
 			Digest: stored.Digest, Seq: uint64(stored.Seq), OpenedAt: stored.OpenedAt,
+			WrittenAt: stored.WrittenAt.Time,
 		}, found)
 		return applyChange(ctx, q, key, change)
 	})
@@ -81,6 +84,7 @@ func applyChange(ctx context.Context, q *sqlcgen.Queries, key string, c Change) 
 		if err := q.UpsertLoadSetWrite(ctx, sqlcgen.UpsertLoadSetWriteParams{
 			Key: key, Token: c.Row.Token, Open: c.Row.Open, Overlapped: c.Row.Overlapped,
 			Digest: c.Row.Digest, Seq: int64(c.Row.Seq), OpenedAt: c.Row.OpenedAt,
+			WrittenAt: pgtype.Timestamptz{Time: c.Row.WrittenAt, Valid: !c.Row.WrittenAt.IsZero()},
 		}); err != nil {
 			return fmt.Errorf("write: %w", err)
 		}

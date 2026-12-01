@@ -33,6 +33,15 @@ func write(t *testing.T, svc *loadset.Service, key, digest string) bool {
 	return w.Restamp
 }
 
+// claim runs a keyed write whose caller, told it is a restamp, wrote nothing.
+func claim(t *testing.T, svc *loadset.Service, key, digest string) bool {
+	t.Helper()
+	w, err := svc.Begin(context.Background(), key, []byte(digest), 0)
+	require.NoError(t, err)
+	require.NoError(t, svc.End(context.Background(), w, nil))
+	return w.Restamp
+}
+
 // The crash-ordering argument, as the worker sees it: at every point of a
 // content-changing write, a worker that loaded then either sees an open intent
 // or a version different from the one it loaded at. It can never take the
@@ -61,13 +70,16 @@ func TestChangedWriteIsNeverInvisibleToTheWorker(t *testing.T) {
 
 func TestRestampDoesNotBumpOrOpen(t *testing.T) {
 	ctx := context.Background()
-	svc, _ := newService()
+	svc, repo := newService()
 	assert.False(t, write(t, svc, "connector:a", "d1"), "the first write of a key is never a restamp")
 	before := state(t, svc)
+	stored, _ := repo.Row("connector:a")
+	require.False(t, stored.WrittenAt.IsZero(), "a complete write records when it was made")
 
 	w, err := svc.Begin(ctx, "connector:a", []byte("d1"), 0)
 	require.NoError(t, err)
 	assert.True(t, w.Restamp)
+	assert.Equal(t, stored.WrittenAt, w.WrittenAt, "a restamp is told how old the stored rows are")
 	assert.False(t, state(t, svc).WritesOpen, "a restamp records no intent")
 	require.NoError(t, svc.End(ctx, w, []byte("d1")))
 	assert.Equal(t, before, state(t, svc))
@@ -83,12 +95,78 @@ func TestRestampClaimExpiresWithTheLivenessWindow(t *testing.T) {
 	write(t, svc, "connector:a", "d1")
 	repo.Age("connector:a", loadset.RestampWindow-time.Minute)
 	assert.True(t, write(t, svc, "connector:a", "d1"))
-	assert.True(t, write(t, svc, "connector:a", "d1"), "a restamp renews the claim")
+	repo.Age("connector:a", loadset.RestampWindow-time.Minute)
+	assert.True(t, write(t, svc, "connector:a", "d1"), "a restamp that wrote the rows again renews the claim")
 
 	before := state(t, svc).Version
 	repo.Age("connector:a", loadset.RestampWindow+time.Minute)
 	assert.False(t, write(t, svc, "connector:a", "d1"))
 	assert.Equal(t, before+1, state(t, svc).Version)
+}
+
+// A restamp may write nothing. A chain of such claims must not keep the claim
+// alive: nobody stamped the rows, so they age out of the load set all the same.
+func TestRestampWindowCountsFromTheLastPhysicalWrite(t *testing.T) {
+	svc, repo := newService()
+	write(t, svc, "connector:a", "d1")
+	written, _ := repo.Row("connector:a")
+
+	third := loadset.RestampWindow / 3
+	repo.Age("connector:a", third)
+	require.True(t, claim(t, svc, "connector:a", "d1"))
+	repo.Age("connector:a", third)
+	require.True(t, claim(t, svc, "connector:a", "d1"))
+	row, _ := repo.Row("connector:a")
+	assert.Equal(t, written.WrittenAt.Add(-2*third), row.WrittenAt, "a claim that wrote nothing must not move the write time")
+	assert.True(t, row.OpenedAt.After(row.WrittenAt), "the claim itself is still recorded")
+
+	before := state(t, svc).Version
+	repo.Age("connector:a", third+time.Minute)
+	assert.False(t, claim(t, svc, "connector:a", "d1"),
+		"the rows were last written a full window ago, however recent the last claim")
+	assert.Equal(t, before+1, state(t, svc).Version)
+}
+
+// The write time is evidence only when the whole set went in cleanly.
+func TestOnlyACompleteWriteRecordsWhenItWasMade(t *testing.T) {
+	ctx := context.Background()
+	svc, repo := newService()
+	writtenAt := func() time.Time {
+		row, _ := repo.Row("k")
+		return row.WrittenAt
+	}
+
+	failed, err := svc.Begin(ctx, "k", []byte("d1"), 0)
+	require.NoError(t, err)
+	require.NoError(t, svc.End(ctx, failed, nil))
+	assert.True(t, writtenAt().IsZero(), "a write that failed part-way")
+
+	a, err := svc.Begin(ctx, "k", []byte("d1"), 0)
+	require.NoError(t, err)
+	b, err := svc.Begin(ctx, "k", []byte("d1"), 0)
+	require.NoError(t, err)
+	require.NoError(t, svc.End(ctx, a, []byte("d1")))
+	require.NoError(t, svc.End(ctx, b, []byte("d1")))
+	assert.True(t, writtenAt().IsZero(), "two runs that overlapped")
+
+	write(t, svc, "k", "d1")
+	first := writtenAt()
+	require.False(t, first.IsZero())
+	repo.Age("k", time.Hour)
+
+	w, err := svc.Begin(ctx, "k", []byte("d1"), 0)
+	require.NoError(t, err)
+	require.True(t, w.Restamp)
+	require.NoError(t, svc.End(ctx, w, nil))
+	assert.Equal(t, first.Add(-time.Hour), writtenAt(), "a restamp whose write failed or was left out")
+
+	require.True(t, write(t, svc, "k", "d1"))
+	assert.True(t, writtenAt().After(first.Add(-time.Hour)), "a restamp that wrote the set again")
+
+	crashed, err := svc.Begin(ctx, "k", []byte("d2"), 0) // dies before End
+	require.NoError(t, err)
+	require.False(t, crashed.Restamp)
+	assert.True(t, writtenAt().IsZero(), "an intent left open")
 }
 
 func TestStreamedWriteBumpsOnlyWhenDigestDiffers(t *testing.T) {

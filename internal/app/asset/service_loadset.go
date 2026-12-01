@@ -46,7 +46,8 @@ type loadSetStreamCtx struct{}
 // WithLoadSet declares that the next Ingest or IngestEdges under ctx writes the
 // COMPLETE current row set of the writer named key (one connector's inventory,
 // say). The service then compares the set with the one that key wrote last and
-// treats an identical one as a restamp.
+// treats an identical one as a restamp, which it does not write at all while
+// the stored rows are younger than RestampWriteInterval.
 //
 // The claim must be true. A caller that passes a subset under a key that
 // usually writes more is safe (the digest differs, so it bumps); a caller that
@@ -110,14 +111,42 @@ func (st *LoadSetStream) add(assets []Asset, edges []Edge, annotations []Annotat
 	}
 }
 
+// RestampWriteInterval is how old the rows of a keyed write may be before an
+// identical set is written again. Inside it the write is left out: every
+// reader resolves to the rows already stored, and only their liveness stamps
+// (last_seen, synced_at) and the observed_at inside the metadata keys of
+// ObservationStampedMetadataKeys stay as that earlier write left them.
+//
+// The first run at or past the interval writes, so a stamp is never older than
+// the interval plus the writer's gap to its next run: under 18h for a connector
+// at the 12h sync backoff ceiling. Everything that reads those stamps as "still
+// there" allows more: edges 48h (graphschema.EdgeFreshnessCond), ephemeral
+// assets 72h (EphemeralLivenessCond), a restamp claim and stored organization
+// evidence 24h (loadset.RestampWindow, ciem.AWSOrganizationMaxAge). The one
+// reader with a shorter window is forget, which widens its confirmation cutoff
+// by forget.StampLag and is not run for a sweep whose write was left out
+// (IngestStamped). jobs.TestRestampWriteIntervalFitsEveryStampReader pins all
+// of it.
+const RestampWriteInterval = 6 * time.Hour
+
 // markedWrite runs one upsert under the marker protocol.
 func (s *Service) markedWrite(ctx context.Context, assets []Asset, edges []Edge, annotations []Annotation, write func() error) error {
+	_, err := s.stampedWrite(ctx, assets, edges, annotations, write)
+	return err
+}
+
+// stampedWrite is markedWrite that also reports whether the rows were written,
+// and so carry this run's liveness stamps. It is false for a failed write and
+// for a keyed restamp left out under RestampWriteInterval.
+func (s *Service) stampedWrite(ctx context.Context, assets []Asset, edges []Edge, annotations []Annotation, write func() error) (bool, error) {
 	if s.loadSet == nil {
-		return write()
+		err := write()
+		return err == nil, err
 	}
 	if stream, ok := ctx.Value(loadSetStreamCtx{}).(*LoadSetStream); ok {
 		stream.add(assets, edges, annotations)
-		return write()
+		err := write()
+		return err == nil, err
 	}
 	var (
 		w      loadset.Write
@@ -133,14 +162,18 @@ func (s *Service) markedWrite(ctx context.Context, assets []Asset, edges []Edge,
 		w, err = s.loadSet.BeginOnce(ctx)
 	}
 	if err != nil {
-		return fmt.Errorf("load-set marker: %w", err)
+		return false, fmt.Errorf("load-set marker: %w", err)
+	}
+	// A stamp from the future is a clock that moved, not a fresh write.
+	if age := time.Since(w.WrittenAt); w.Restamp && age >= 0 && age < RestampWriteInterval {
+		return false, s.endLoadSetWrite(ctx, w, nil)
 	}
 	writeErr := write()
 	if writeErr != nil {
 		// A prefix of the rows may be visible.
 		digest = nil
 	}
-	return errors.Join(writeErr, s.endLoadSetWrite(ctx, w, digest))
+	return writeErr == nil, errors.Join(writeErr, s.endLoadSetWrite(ctx, w, digest))
 }
 
 func (s *Service) endLoadSetWrite(ctx context.Context, w loadset.Write, digest []byte) error {

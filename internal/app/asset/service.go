@@ -96,7 +96,17 @@ func (s *Service) ChangeLog(ctx context.Context, assetID string, limit int) ([]F
 
 // Ingest stores a batch of assets and their edges.
 func (s *Service) Ingest(ctx context.Context, assets []Asset, edges []Edge) error {
-	return s.markedWrite(ctx, assets, edges, nil, func() error { return s.ingest(ctx, assets, edges) })
+	_, err := s.IngestStamped(ctx, assets, edges)
+	return err
+}
+
+// IngestStamped is Ingest for a caller that goes on to read the batch's
+// liveness stamps back as "observed by this run". stamped is false when the
+// batch was not written (see RestampWriteInterval): the stored rows then carry
+// an earlier run's last_seen, and reading that as absence would call the whole
+// batch gone.
+func (s *Service) IngestStamped(ctx context.Context, assets []Asset, edges []Edge) (stamped bool, err error) {
+	return s.stampedWrite(ctx, assets, edges, nil, func() error { return s.ingest(ctx, assets, edges) })
 }
 
 func (s *Service) ingest(ctx context.Context, assets []Asset, edges []Edge) error {

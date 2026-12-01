@@ -159,6 +159,16 @@ const (
 	// of two hours of latency on a mechanism whose current latency is infinite.
 	ConfirmWindow = 2 * time.Hour
 
+	// StampLag is how far a stored last_seen may trail the last sweep that
+	// observed the asset. A sync whose rows are unchanged leaves its write out
+	// for up to asset.RestampWriteInterval, so an asset seen live by such a
+	// sweep still carries the stamp of the write before it. Without this
+	// allowance, the first sweep that misses the asset would read that old
+	// stamp as hours of absence and confirm on a single observation. Must not
+	// be smaller than asset.RestampWriteInterval (pinned in jobs, the one
+	// package that sees both domains).
+	StampLag = 6 * time.Hour
+
 	// EnumerationShrinkFraction refuses a scope whose current enumerated count
 	// has fallen below this fraction of its own recent high-water. This is the
 	// test that CAN separate "10 instances were terminated" from "the
@@ -348,7 +358,8 @@ type Population struct {
 	Stored int
 	// Absent did not have last_seen refreshed by this enumeration.
 	Absent int
-	// Confirmed has been absent for longer than ConfirmWindow.
+	// Confirmed has been absent for longer than ConfirmWindow: its last_seen is
+	// older than ConfirmWindow plus StampLag.
 	Confirmed int
 }
 

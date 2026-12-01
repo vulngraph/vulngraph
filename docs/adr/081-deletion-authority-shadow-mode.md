@@ -30,11 +30,14 @@ like success until someone goes looking.
 Ship the decision engine (`internal/app/forget`) with two modes, `shadow` (default) and
 `enforce`.
 
-**In both modes**, `forget.Service.Evaluate` runs at the end of every sync sweep, for every
+**In both modes**, `forget.Service.Evaluate` runs at the end of every sync sweep that wrote
+its observations (a sweep whose unchanged rows were not written again,
+`asset.RestampWriteInterval`, re-stamped nothing and is not evaluated), for every
 scope the sweep proved complete, and:
 
 1. Reads the scope's stored population from ClickHouse (`asset.ScopeStaleness`) — total rows,
-   rows not re-observed by this sweep, rows absent longer than `ConfirmWindow`.
+   rows not re-observed by this sweep, rows absent longer than `ConfirmWindow` (a `last_seen`
+   older than `ConfirmWindow` plus `StampLag`).
 2. Applies every refusal below, in the fixed order in `Decide` (cheapest and most categorical
    first — the order is for the RECORD, not the outcome, since every path either refuses or
    returns a count).
@@ -83,6 +86,7 @@ because ADR review is where they get revisited.
 | `MinScopePopulation` | 10 | small scopes give ratios too noisy to act on |
 | `MaxForgetPerSweep` | 500 | sized to be reviewable by a human, not merely to tolerate normal churn |
 | `ConfirmWindow` | 2 hours | spans several completed enumerations at normal sync cadence |
+| `StampLag` | 6 hours | how far `last_seen` may trail the last sweep that saw an asset (`asset.RestampWriteInterval`); added to the confirm cutoff |
 | `EnumerationShrinkFraction` | 0.5 | **not calibrated** — placeholder, shipped saying so |
 | `HighWaterTTL` | 7 days | longer than `ConfirmWindow`, short enough that a genuine account shrink drains promptly; a design choice |
 

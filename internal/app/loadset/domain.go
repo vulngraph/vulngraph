@@ -21,10 +21,11 @@
 //     a later run or the intent is reaped. A crash therefore costs extra
 //     loads and never a missed one.
 //
-// A writer that proves it rewrote identical rows (a restamp: same digest as its
-// last complete write, no other run of the same key in between) records nothing
-// and does not bump. That is the whole gain, and its limits are stated on
-// Service.Begin.
+// A writer that proves its rows are identical to the ones it wrote last (a
+// restamp: same digest as its last complete write, no other run of the same key
+// in between) records nothing and does not bump. That is the whole gain, and
+// its limits are stated on Service.Begin. Such a writer may also leave the
+// write out; Row.WrittenAt is what tells it how old the stored rows are.
 //
 // The marker cannot see rows that leave the load set by ageing out of a
 // liveness window, because no writer is involved. graphstore.LoadSetSafetyInterval
@@ -64,6 +65,11 @@ type Row struct {
 	Seq uint64
 	// OpenedAt is when a run of the key last began, restamps included.
 	OpenedAt time.Time
+	// WrittenAt is when the run that put the rows Digest describes into
+	// ClickHouse began, so every liveness stamp of those rows is at or after it
+	// (less the moment between a caller reading its clock and Begin). A restamp
+	// that only claims the rows does not move it. Zero means unknown.
+	WrittenAt time.Time
 }
 
 // Change is what one transaction applies to a writer row and the version.
@@ -85,10 +91,14 @@ type Write struct {
 	key    string
 	token  string
 	digest []byte
+	begun  time.Time
 	once   bool
 	// Restamp means the rows about to be written equal the last complete write
 	// of this key: nothing was recorded, and End only confirms that stayed true.
 	Restamp bool
+	// WrittenAt is, for a restamp, the stored Row.WrittenAt: how old the
+	// liveness stamps are that the key's rows carry in ClickHouse.
+	WrittenAt time.Time
 	// Superseded means a newer source version was already acknowledged for this
 	// key: the caller must not write.
 	Superseded bool

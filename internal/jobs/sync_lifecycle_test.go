@@ -569,7 +569,7 @@ func TestEvaluateForget_DropsDeliveryMismatchNotConnectorPartial(t *testing.T) {
 
 	f := &fakeScopeForgetter{}
 	m := obs.New()
-	evaluateForget(context.Background(), f, m, "conn-1", res, time.Now())
+	evaluateForget(context.Background(), f, m, "conn-1", res, time.Now(), true)
 
 	// forget.Sweep has no Partial field — res.Partial=true above proves
 	// nothing stops the eu-west-1 scope from reaching Evaluate despite it.

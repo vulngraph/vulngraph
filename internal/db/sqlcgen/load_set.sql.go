@@ -8,6 +8,8 @@ package sqlcgen
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const bumpLoadSetVersion = `-- name: BumpLoadSetVersion :exec
@@ -46,7 +48,7 @@ func (q *Queries) GetLoadSetState(ctx context.Context) (GetLoadSetStateRow, erro
 }
 
 const getLoadSetWrite = `-- name: GetLoadSetWrite :one
-SELECT token, open, overlapped, digest, seq, opened_at FROM load_set_writes WHERE key = $1
+SELECT token, open, overlapped, digest, seq, opened_at, written_at FROM load_set_writes WHERE key = $1
 `
 
 type GetLoadSetWriteRow struct {
@@ -56,6 +58,7 @@ type GetLoadSetWriteRow struct {
 	Digest     []byte
 	Seq        int64
 	OpenedAt   time.Time
+	WrittenAt  pgtype.Timestamptz
 }
 
 func (q *Queries) GetLoadSetWrite(ctx context.Context, key string) (GetLoadSetWriteRow, error) {
@@ -68,6 +71,7 @@ func (q *Queries) GetLoadSetWrite(ctx context.Context, key string) (GetLoadSetWr
 		&i.Digest,
 		&i.Seq,
 		&i.OpenedAt,
+		&i.WrittenAt,
 	)
 	return i, err
 }
@@ -105,11 +109,11 @@ func (q *Queries) ReapLoadSetWrites(ctx context.Context, before time.Time) (int6
 }
 
 const upsertLoadSetWrite = `-- name: UpsertLoadSetWrite :exec
-INSERT INTO load_set_writes (key, token, open, overlapped, digest, seq, opened_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO load_set_writes (key, token, open, overlapped, digest, seq, opened_at, written_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (key) DO UPDATE SET token = EXCLUDED.token, open = EXCLUDED.open,
     overlapped = EXCLUDED.overlapped, digest = EXCLUDED.digest, seq = EXCLUDED.seq,
-    opened_at = EXCLUDED.opened_at
+    opened_at = EXCLUDED.opened_at, written_at = EXCLUDED.written_at
 `
 
 type UpsertLoadSetWriteParams struct {
@@ -120,6 +124,7 @@ type UpsertLoadSetWriteParams struct {
 	Digest     []byte
 	Seq        int64
 	OpenedAt   time.Time
+	WrittenAt  pgtype.Timestamptz
 }
 
 func (q *Queries) UpsertLoadSetWrite(ctx context.Context, arg UpsertLoadSetWriteParams) error {
@@ -131,6 +136,7 @@ func (q *Queries) UpsertLoadSetWrite(ctx context.Context, arg UpsertLoadSetWrite
 		arg.Digest,
 		arg.Seq,
 		arg.OpenedAt,
+		arg.WrittenAt,
 	)
 	return err
 }

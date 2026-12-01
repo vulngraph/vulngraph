@@ -142,6 +142,11 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 	var findingCount, changedAssets int
 	var skipped bool
+	// stamped: this sweep's inventory write reached ClickHouse, so every
+	// collected asset carries a last_seen from this sweep. False when the write
+	// failed or was left out (asset.RestampWriteInterval); evaluateForget reads
+	// last_seen as absence and must not run then.
+	var stamped bool
 	// changedAssetIDs tracks which assets were new/changed so CSPM checks only
 	// run against them — unchanged assets' findings already exist in CH with
 	// their enriched scores and must not be overwritten with Score=0.
@@ -200,25 +205,29 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		newFP := asset.ConnectorFingerprint(res.Assets)
 		if newFP != "" && !needBackfill && newFP == stored.assetFP {
 			skipped = true
-			// Assets AND edges are ALWAYS re-stamped, even on a no-change sweep,
-			// for the same reason: both tables are ReplacingMergeTree with no
-			// delete path, so a row that stops being re-inserted is
-			// indistinguishable from one that still exists. Every graph_edges
-			// reader filters on synced_at freshness
-			// (graphschema.EdgeFreshnessCond) and every asset liveness gate
-			// filters on last_seen (asset.EphemeralLivenessCond) —
-			// skipping either write evicts a stable connector's live rows from
-			// the graph. These full observation writes and background merges
-			// remain part of the cost of an otherwise unchanged sync.
+			// Assets AND edges are re-stamped on a no-change sweep too, for the
+			// same reason: both tables are ReplacingMergeTree with no delete
+			// path, so a row that stops being re-inserted is indistinguishable
+			// from one that still exists. Every graph_edges reader filters on
+			// synced_at freshness (graphschema.EdgeFreshnessCond) and every
+			// asset liveness gate filters on last_seen
+			// (asset.EphemeralLivenessCond) — never stamping evicts a stable
+			// connector's live rows from the graph.
 			//
 			// The write is deliberately NOT gated on the content diff. See
 			// restampLastSeen for why "wrote nothing because nothing changed"
 			// silently turns last_seen into "last CHANGED" and drops stable live
-			// assets from the graph.
-			runErr = w.assets.Ingest(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
+			// assets from the graph. The asset service leaves it out only while
+			// the identical rows it wrote last are younger than
+			// asset.RestampWriteInterval, and reports that as stamped == false.
+			stamped, runErr = w.assets.IngestStamped(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
+			msg := "connector sync: no changes — skipped enrich, re-stamped assets + edges"
+			if runErr == nil && !stamped {
+				msg = "connector sync: no changes — skipped enrich; assets + edges were written recently and keep those stamps"
+			}
 			logger.Info().Str("connector_id", c.ID).
 				Int("assets", len(res.Assets)).Int("edges", len(res.Edges)).
-				Msg("connector sync: no changes — skipped enrich, re-stamped assets + edges")
+				Msg(msg)
 		} else {
 			// Phase 2: per-asset diff — only write new/changed assets.
 			// Load current hashes from Postgres (indexed read, O(connector size))
@@ -258,7 +267,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// (changedAssetIDs below) — that is the expensive half the diff exists
 			// to skip. It must not also decide what gets re-OBSERVED: see
 			// restampLastSeen.
-			runErr = w.assets.Ingest(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
+			stamped, runErr = w.assets.IngestStamped(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
 		}
 	}
 
@@ -267,8 +276,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// write. Never re-insert the pre-restamp analysis rows over inventory.
 	// Paths: emit can_escalate_to edges into ClickHouse so the graph shows the
 	// full CIEM attack chain, not only the CanAssume edges from trust policies.
-	// Runs on skipped sweeps too: the can_escalate_to edges must be re-stamped
-	// each sweep (freshness eviction, see above).
+	// Runs on skipped sweeps too: the can_escalate_to edges must keep being
+	// re-stamped (freshness eviction, see above).
 	if runErr == nil {
 		ciemEdges, dangling := ciemEscalationEdges(ciemInput, ciemResult.Paths)
 		if dangling > 0 {
@@ -541,7 +550,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// about what exists.
 	if runErr == nil {
 		recordDeletionSignal(w.metrics, c.ID, res, deletionCandidates, candidatesKnown, time.Now())
-		evaluateForget(ctx, w.forget, w.metrics, c.ID, res, start)
+		evaluateForget(ctx, w.forget, w.metrics, c.ID, res, start, stamped)
 	}
 
 	runErr = syncOutcome(ctx, runErr)
@@ -633,9 +642,11 @@ func stampProvenance(assets []asset.Asset, c connector.Connector) {
 // last_seen refreshed, and the column would quietly come to mean "last
 // CHANGED" instead of "last observed". Every liveness gate, staleness report,
 // and TTL that reads last_seen as "still exists" depends on it being
-// refreshed every sweep regardless of whether the asset's content moved —
-// stable, long-lived infrastructure is exactly what such a gap would misread
-// as gone.
+// refreshed regardless of whether the asset's content moved — stable,
+// long-lived infrastructure is exactly what such a gap would misread as gone.
+// Refreshed means within asset.RestampWriteInterval of every sweep, not on
+// every sweep: an identical set written more recently than that is not
+// written again.
 //
 // The diff itself is untouched and still gates the expensive half — which
 // assets get re-checked and re-enriched (changedAssetIDs). This only

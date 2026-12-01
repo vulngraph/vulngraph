@@ -168,7 +168,11 @@ func (w *VerifyCIRoleWorker) run(ctx context.Context, a VerifyCIRoleArgs) error 
 			"workflow_path": a.WorkflowPath,
 		},
 	}
-	if err := w.roles.Ingest(ctx, []asset.Asset{roleAsset}, []asset.Edge{edge}); err != nil {
+	// Under the account's connector key: the role is a row of that connector's
+	// inventory, and a sync that collected it may have written its full row
+	// moments ago. A digest that is not the connector's own makes its next sync
+	// write in full instead of leaving this sparser row in place as unchanged.
+	if err := w.roles.Ingest(connectorLoadSet(ctx, connID), []asset.Asset{roleAsset}, []asset.Edge{edge}); err != nil {
 		return fmt.Errorf("verify_ci_role: ingest role+edge: %w", err)
 	}
 	return nil

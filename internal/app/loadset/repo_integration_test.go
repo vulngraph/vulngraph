@@ -47,10 +47,23 @@ func TestPGRepo_MarkerProtocol(t *testing.T) {
 	restamp, err := svc.Begin(ctx, "it:connector", []byte("d1"), 0)
 	require.NoError(t, err)
 	assert.True(t, restamp.Restamp)
-	require.NoError(t, svc.End(ctx, restamp, []byte("d1")))
+	assert.WithinDuration(t, time.Now(), restamp.WrittenAt, time.Minute, "written_at survives the round trip")
+	require.NoError(t, svc.End(ctx, restamp, nil))
 	after, err := svc.State(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, loadsetState(start.Version+1, false), after)
+
+	// A write that failed stores no write time: NULL reads back as unknown.
+	failed, err := svc.Begin(ctx, "it:failed", []byte("d1"), 0)
+	require.NoError(t, err)
+	require.NoError(t, svc.End(ctx, failed, nil))
+	require.NoError(t, repo.Update(ctx, "it:failed", func(row Row, found bool) Change {
+		assert.True(t, found)
+		assert.True(t, row.WrittenAt.IsZero())
+		return Change{}
+	}))
+	after, err = svc.State(ctx)
+	require.NoError(t, err)
 
 	// Concurrent once-writes: every End bumps exactly once.
 	const writers = 16

@@ -367,11 +367,22 @@ func recordDeletionSignal(m *obs.Metrics, connectorID string, res collect.Result
 // checkDelivered below closes that gap directly, at the scope it actually
 // concerns, instead of treating every scope in the connector as suspect because
 // any family anywhere failed.
-func evaluateForget(ctx context.Context, f scopeForgetter, m *obs.Metrics, connectorID string, res collect.Result, sweepStart time.Time) {
+//
+// stamped says this sweep's inventory write reached ClickHouse
+// (asset.Service.IngestStamped). The decision reads "last_seen older than this
+// sweep" as absence, so a sweep that left its write out is not evaluated at
+// all: its live assets still carry the previous write's stamp and would every
+// one of them count as absent. The next sweep that writes evaluates instead.
+func evaluateForget(ctx context.Context, f scopeForgetter, m *obs.Metrics, connectorID string, res collect.Result, sweepStart time.Time, stamped bool) {
 	if f == nil || len(res.CompletedEnumerations) == 0 {
 		return
 	}
 	logger := log.FromContext(ctx)
+	if !stamped {
+		logger.Debug().Str("connector_id", connectorID).
+			Msg("forget: this sweep wrote no observations — scope evaluation left to the next sweep that does")
+		return
+	}
 	delivered := deliveredCounts(res.Assets)
 	scopes := make([]forget.ScopeEnumeration, 0, len(res.CompletedEnumerations))
 	for _, se := range res.CompletedEnumerations {

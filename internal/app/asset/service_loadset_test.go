@@ -24,12 +24,17 @@ type markedRepo struct {
 	// duringPublish runs inside PublishFindingRisk, before its commit.
 	duringPublish func()
 	annotations   int
+	// edgeWrites counts the UpsertEdges calls that reached storage.
+	edgeWrites int
+	// marker is the load-set store behind the service, for ageing a key.
+	marker *loadsettest.Repo
 }
 
 func (r *markedRepo) UpsertEdges(ctx context.Context, edges []Edge) error {
 	if r.failWrites != nil {
 		return r.failWrites
 	}
+	r.edgeWrites++
 	return r.fakeRepo.UpsertEdges(ctx, edges)
 }
 
@@ -64,8 +69,8 @@ func (r *markedRepo) ActiveFindingRiskDigest(context.Context) (string, error) {
 
 func newMarked(t *testing.T) (*Service, *markedRepo, *loadset.Service) {
 	t.Helper()
-	repo := &markedRepo{fakeRepo: newFakeRepo(), generations: map[int64]string{}}
-	marker := loadset.NewService(loadsettest.NewRepo())
+	repo := &markedRepo{fakeRepo: newFakeRepo(), generations: map[int64]string{}, marker: loadsettest.NewRepo()}
+	marker := loadset.NewService(repo.marker)
 	return NewService(repo).WithLoadSetMarker(marker), repo, marker
 }
 
@@ -123,7 +128,7 @@ func TestLoadSetDigestIsOrderIndependentAndContentSensitive(t *testing.T) {
 }
 
 func TestIngestUnderLoadSetKeyBumpsOnlyOnChangedContent(t *testing.T) {
-	svc, _, marker := newMarked(t)
+	svc, repo, marker := newMarked(t)
 	ctx := WithLoadSet(context.Background(), "connector:c1")
 	now := time.Now()
 	assets := []Asset{observed("a", "a", now), observed("b", "b", now)}
@@ -134,10 +139,13 @@ func TestIngestUnderLoadSetKeyBumpsOnlyOnChangedContent(t *testing.T) {
 	assert.Equal(t, uint64(2), first.Version, "the first write of a set is a change")
 
 	// The restamp a no-change sync performs: same rows, new observation times.
+	// Written again once the stored rows are old enough, and never a bump.
 	later := now.Add(2 * time.Hour)
 	restamp := []Asset{observed("b", "b", later), observed("a", "a", later)}
+	repo.marker.Age("connector:c1", RestampWriteInterval)
 	require.NoError(t, svc.Ingest(ctx, restamp, edges))
 	assert.Equal(t, first, markerState(t, marker), "a restamp-only write must not bump")
+	assert.Equal(t, later, repo.assets["a"].LastSeen, "and still refreshes the liveness stamps")
 
 	require.NoError(t, svc.Ingest(ctx, restamp, []Edge{edge("a", "b", "runs_in", map[string]string{"via": "y"})}))
 	assert.Equal(t, first.Version+1, markerState(t, marker).Version, "a changed edge property bumps")
@@ -187,13 +195,15 @@ func TestFailedKeyedWriteBumpsAndForgetsTheDigest(t *testing.T) {
 	assert.False(t, failed.WritesOpen)
 
 	repo.failWrites = nil
+	wrote := repo.edgeWrites
 	require.NoError(t, svc.IngestEdges(ctx, edges))
 	assert.Equal(t, failed.Version+1, markerState(t, marker).Version,
 		"the pre-failure digest must not be trusted: the failed write may have landed rows")
+	assert.Equal(t, wrote+1, repo.edgeWrites, "so the set written before the failure is written again, however recent")
 }
 
 func TestDeletesForgetDigestsSoARecreatedRowBumps(t *testing.T) {
-	svc, _, marker := newMarked(t)
+	svc, repo, marker := newMarked(t)
 	keyed := WithLoadSet(context.Background(), "connector:c1")
 	edges := []Edge{edge("a", "b", "runs_in", nil)}
 	require.NoError(t, svc.IngestEdges(keyed, edges))
@@ -205,9 +215,11 @@ func TestDeletesForgetDigestsSoARecreatedRowBumps(t *testing.T) {
 	assert.Equal(t, before.Version+1, retired.Version)
 	assert.False(t, retired.WritesOpen, "retirement deletes synchronously")
 
+	wrote := repo.edgeWrites
 	require.NoError(t, svc.IngestEdges(keyed, edges))
 	assert.Equal(t, retired.Version+1, markerState(t, marker).Version,
 		"the same edges after a delete re-create rows: not a restamp")
+	assert.Equal(t, wrote+1, repo.edgeWrites, "and they are written, however recently the key last wrote")
 
 	// The purge mutation is asynchronous, so its intent stays open.
 	_, err = svc.PurgeEdgesForAssets(context.Background(), []string{"a"})
@@ -217,6 +229,132 @@ func TestDeletesForgetDigestsSoARecreatedRowBumps(t *testing.T) {
 	_, err = svc.PurgeAccount(context.Background(), "aws", "1")
 	require.NoError(t, err)
 	assert.Greater(t, markerState(t, marker).Version, purged.Version)
+}
+
+// The point of the marker's write time: an identical set is not written again
+// while the stored rows are young, and is written as soon as they are not.
+func TestIdenticalKeyedWriteIsLeftOutUntilTheIntervalHasPassed(t *testing.T) {
+	svc, repo, marker := newMarked(t)
+	const key = "connector:c1"
+	ctx := WithLoadSet(context.Background(), key)
+	first := time.Now().Add(-RestampWriteInterval)
+	edges := []Edge{edge("a", "b", "runs_in", nil)}
+	sweep := func(at time.Time) bool {
+		t.Helper()
+		stamped, err := svc.IngestStamped(ctx, []Asset{observed("a", "a", at), observed("b", "b", at)}, edges)
+		require.NoError(t, err)
+		return stamped
+	}
+
+	require.True(t, sweep(first), "the first write of a set is made")
+	version := markerState(t, marker).Version
+	require.Equal(t, 1, repo.edgeWrites)
+
+	repo.marker.Age(key, RestampWriteInterval-time.Minute)
+	assert.False(t, sweep(first.Add(time.Hour)), "an identical set written under the interval ago is left out")
+	assert.Equal(t, 1, repo.edgeWrites)
+	assert.Equal(t, first, repo.assets["a"].LastSeen, "the stored rows keep the stamps of the write that made them")
+
+	repo.marker.Age(key, time.Minute)
+	last := first.Add(2 * time.Hour)
+	assert.True(t, sweep(last), "at the interval the set is written again")
+	assert.Equal(t, 2, repo.edgeWrites)
+	assert.Equal(t, last, repo.assets["a"].LastSeen)
+
+	assert.False(t, sweep(last.Add(time.Hour)), "and that write starts the interval over")
+	assert.Equal(t, 2, repo.edgeWrites)
+	after := markerState(t, marker)
+	assert.Equal(t, version, after.Version, "none of it is a content change")
+	assert.False(t, after.WritesOpen)
+}
+
+// Everything that makes the stored rows something other than the last complete
+// write of the key forces the next identical write to be made, at any age.
+func TestLeftOutWriteIsForcedWheneverTheStoredRowsAreNotProven(t *testing.T) {
+	const key = "connector:c1"
+	edges := []Edge{edge("a", "b", "runs_in", nil)}
+	changed := []Edge{edge("a", "c", "runs_in", nil)}
+	cases := map[string]func(t *testing.T, svc *Service, repo *markedRepo, marker *loadset.Service){
+		"a run of the key that died mid-write": func(t *testing.T, _ *Service, _ *markedRepo, marker *loadset.Service) {
+			_, err := marker.Begin(context.Background(), key, []byte("other rows"), 0)
+			require.NoError(t, err)
+		},
+		"a write that failed part-way": func(t *testing.T, svc *Service, repo *markedRepo, _ *loadset.Service) {
+			repo.failWrites = errors.New("clickhouse down")
+			require.Error(t, svc.IngestEdges(WithLoadSet(context.Background(), key), changed))
+			repo.failWrites = nil
+		},
+		"a restamp write that failed": func(t *testing.T, svc *Service, repo *markedRepo, _ *loadset.Service) {
+			repo.marker.Age(key, RestampWriteInterval)
+			repo.failWrites = errors.New("clickhouse down")
+			require.Error(t, svc.IngestEdges(WithLoadSet(context.Background(), key), edges))
+			repo.failWrites = nil
+		},
+		"another run of the key overlapping": func(t *testing.T, svc *Service, _ *markedRepo, marker *loadset.Service) {
+			other, err := marker.Begin(context.Background(), key, []byte("other rows"), 0)
+			require.NoError(t, err)
+			require.NoError(t, svc.IngestEdges(WithLoadSet(context.Background(), key), edges))
+			require.NoError(t, marker.End(context.Background(), other, []byte("other rows")))
+		},
+		"a delete": func(t *testing.T, svc *Service, _ *markedRepo, _ *loadset.Service) {
+			_, err := svc.RetireAssets(context.Background(), map[string]time.Time{"a": time.Now()})
+			require.NoError(t, err)
+		},
+		"an asynchronous purge": func(t *testing.T, svc *Service, _ *markedRepo, _ *loadset.Service) {
+			_, err := svc.PurgeEdgesForAssets(context.Background(), []string{"zz"})
+			require.NoError(t, err)
+		},
+		"changed content in between": func(t *testing.T, svc *Service, _ *markedRepo, _ *loadset.Service) {
+			require.NoError(t, svc.IngestEdges(WithLoadSet(context.Background(), key), changed))
+		},
+		"a subset of the set in between": func(t *testing.T, svc *Service, _ *markedRepo, _ *loadset.Service) {
+			require.NoError(t, svc.IngestEdges(WithLoadSet(context.Background(), key), nil))
+		},
+	}
+	for name, disturb := range cases {
+		t.Run(name, func(t *testing.T) {
+			svc, repo, marker := newMarked(t)
+			ctx := WithLoadSet(context.Background(), key)
+			require.NoError(t, svc.IngestEdges(ctx, edges))
+			require.NoError(t, svc.IngestEdges(ctx, edges))
+			require.Equal(t, 1, repo.edgeWrites, "undisturbed, the second identical write is left out")
+
+			disturb(t, svc, repo, marker)
+			wrote := repo.edgeWrites
+			require.NoError(t, svc.IngestEdges(ctx, edges))
+			assert.Equal(t, wrote+1, repo.edgeWrites, "the set must be written again")
+		})
+	}
+}
+
+// A write that is left out reports it, and a failed one is not "stamped".
+func TestIngestStampedReportsWhetherTheRowsWereWritten(t *testing.T) {
+	svc, repo, _ := newMarked(t)
+	ctx := WithLoadSet(context.Background(), "connector:c1")
+	assets := []Asset{observed("a", "a", time.Now())}
+	edges := []Edge{edge("a", "b", "runs_in", nil)}
+
+	stamped, err := svc.IngestStamped(ctx, assets, edges)
+	require.NoError(t, err)
+	assert.True(t, stamped)
+	stamped, err = svc.IngestStamped(ctx, assets, edges)
+	require.NoError(t, err)
+	assert.False(t, stamped, "left out")
+
+	repo.failWrites = errors.New("clickhouse down")
+	stamped, err = svc.IngestStamped(ctx, assets, []Edge{edge("a", "c", "runs_in", nil)})
+	require.Error(t, err)
+	assert.False(t, stamped, "failed")
+	repo.failWrites = nil
+
+	stamped, err = svc.IngestStamped(context.Background(), assets, edges)
+	require.NoError(t, err)
+	assert.True(t, stamped, "a write with no key is always made")
+
+	plain := NewService(newFakeRepo())
+	stamped, err = plain.IngestStamped(ctx, assets, edges)
+	require.NoError(t, err)
+	assert.True(t, stamped, "and so is every write of a service with no marker")
 }
 
 func TestLoadSetStreamComparesTheWholeSweep(t *testing.T) {

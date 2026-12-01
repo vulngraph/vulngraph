@@ -190,6 +190,12 @@ disposable projection — never store anything in Ladybug that ClickHouse can't 
   to `graphstore.LoadSetSafetyInterval`. A plain write always bumps; only a writer
   that declares a stable complete row set (`asset.WithLoadSet`, `OpenLoadSetStream`)
   can be recognised as a restamp. Never make a writer skip the marker to save a bump.
+  A keyed restamp is not written at all while the identical rows it wrote last are
+  younger than `asset.RestampWriteInterval`, so `last_seen`/`synced_at` trail the last
+  sync by up to that much. A caller that reads those stamps back as "seen by this
+  run" uses `IngestStamped` and stops when it reports false (forget does, and widens
+  its confirm cutoff by `forget.StampLag`); a new stamp reader with a window shorter
+  than `TestRestampWriteIntervalFitsEveryStampReader` allows must be added to it.
 - Risk is a **score on the node**, propagated by BFS (`graphstore/bfs.go`), never a self-loop
   edge — BFS ignores self-loops. The post-BFS score lives ONLY in Ladybug, which
   serves it; there is no ClickHouse copy of node scores (nothing would read one), and

@@ -19,12 +19,16 @@ import (
 // row and bumps.
 const abandonedAfter = 24 * time.Hour
 
-// RestampWindow is how recently a key must have written for an identical write
-// to count as a restamp. Rows a writer stops re-stamping age out of the load
-// set (edges after 48h, graphschema.EdgeFreshnessCond; ephemeral assets after
-// 72h, asset.EphemeralLivenessCond), and writing them again then re-creates
-// them: a content change the digest cannot see. Half the shortest window keeps
-// every row of the previous write live when the claim is made.
+// RestampWindow is how recently a key's rows must have been written for an
+// identical write to count as a restamp. Rows a writer stops re-stamping age
+// out of the load set (edges after 48h, graphschema.EdgeFreshnessCond;
+// ephemeral assets after 72h, asset.EphemeralLivenessCond), and writing them
+// again then re-creates them: a content change the digest cannot see. Half the
+// shortest window keeps every row of the previous write live when the claim is
+// made.
+//
+// It is measured from Row.WrittenAt, not from the last claim: a restamp may
+// write nothing, so a chain of claims proves nothing about the stamps.
 const RestampWindow = 24 * time.Hour
 
 // Repo is the marker's storage. Update and Reap each run in one transaction that
@@ -63,9 +67,10 @@ func (s *Service) State(ctx context.Context) (State, error) {
 //
 // digest fingerprints the rows about to be written, or is nil when the caller
 // only knows it afterwards (a streamed write). When digest equals the one stored
-// by the last complete run, no run of the key is open, and the key wrote within
-// RestampWindow, the write is a restamp: no intent is recorded and End will not
-// bump.
+// by the last complete run, no run of the key is open, and those rows were
+// written within RestampWindow, the write is a restamp: no intent is recorded
+// and End will not bump. Write.WrittenAt then says when, so the caller can
+// decide whether the stored stamps are fresh enough to leave the write out.
 //
 // The restamp claim covers the writer's own rows only. Two keys that keep
 // writing the same row with different content each look unchanged to
@@ -91,18 +96,19 @@ func (s *Service) Begin(ctx context.Context, key string, digest []byte, seq uint
 			w.Superseded = true
 			return Change{}
 		}
-		if found && s.now().Sub(row.OpenedAt) >= RestampWindow {
+		w.begun = s.now()
+		if found && (row.WrittenAt.IsZero() || w.begun.Sub(row.WrittenAt) >= RestampWindow) {
 			// The previous write's rows may have aged out, so it proves nothing.
 			row.Digest = nil
 		}
 		if found && !row.Open && digest != nil && bytes.Equal(row.Digest, digest) {
-			w.Restamp = true
-			row.Seq, row.OpenedAt = max(row.Seq, seq), s.now()
+			w.Restamp, w.WrittenAt = true, row.WrittenAt
+			row.Seq, row.OpenedAt = max(row.Seq, seq), w.begun
 			return Change{Row: &row}
 		}
 		return Change{Row: &Row{
 			Token: token, Open: true, Overlapped: found && row.Open,
-			Digest: row.Digest, Seq: max(row.Seq, seq), OpenedAt: s.now(),
+			Digest: row.Digest, Seq: max(row.Seq, seq), OpenedAt: w.begun,
 		}}
 	})
 	if err != nil {
@@ -134,11 +140,15 @@ func (s *Service) open(ctx context.Context) (Write, error) {
 }
 
 // End completes a write. digest fingerprints the rows written, or is nil when
-// the write failed part-way or its content is unknown.
+// the write failed part-way, its content is unknown, or (a restamp only)
+// nothing was written at all.
 //
 // It bumps unless the write is proven to have left content as it was: a restamp
 // that nothing interleaved with, or a run whose digest equals the stored one
 // with no other run of the key open at any point during it.
+//
+// Row.WrittenAt moves only with a non-nil digest: a run that wrote the whole
+// set, or a restamp whose caller wrote it again or checked ClickHouse holds it.
 func (s *Service) End(ctx context.Context, w Write, digest []byte) error {
 	if w.Superseded {
 		return nil
@@ -151,7 +161,11 @@ func (s *Service) End(ctx context.Context, w Write, digest []byte) error {
 			return Change{Bump: true}
 		case w.Restamp:
 			if !row.Open && bytes.Equal(row.Digest, w.digest) {
-				return Change{}
+				if digest == nil || !w.begun.After(row.WrittenAt) {
+					return Change{}
+				}
+				row.WrittenAt = w.begun
+				return Change{Row: &row}
 			}
 			// Another run began after the restamp was claimed. The restamped rows
 			// may have overwritten some of its rows, so neither digest describes
@@ -164,9 +178,9 @@ func (s *Service) End(ctx context.Context, w Write, digest []byte) error {
 		}
 		clean := !row.Overlapped && digest != nil
 		unchanged := clean && row.Digest != nil && bytes.Equal(row.Digest, digest)
-		row.Open, row.Overlapped, row.Digest = false, false, nil
+		row.Open, row.Overlapped, row.Digest, row.WrittenAt = false, false, nil, time.Time{}
 		if clean {
-			row.Digest = digest
+			row.Digest, row.WrittenAt = digest, w.begun
 		}
 		return Change{Row: &row, Bump: !unchanged}
 	})

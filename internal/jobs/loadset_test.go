@@ -16,10 +16,19 @@ import (
 
 // writeOnlyAssetRepo accepts the upserts a job makes. Any other repo call is a
 // nil-interface panic, which is the point: these tests cover writes only.
-type writeOnlyAssetRepo struct{ asset.Repo }
+// assetWrites, when set, counts the UpsertAssets calls.
+type writeOnlyAssetRepo struct {
+	asset.Repo
+	assetWrites *int
+}
 
-func (writeOnlyAssetRepo) UpsertAssets(context.Context, []asset.Asset) error { return nil }
-func (writeOnlyAssetRepo) UpsertEdges(context.Context, []asset.Edge) error   { return nil }
+func (r writeOnlyAssetRepo) UpsertAssets(context.Context, []asset.Asset) error {
+	if r.assetWrites != nil {
+		*r.assetWrites++
+	}
+	return nil
+}
+func (writeOnlyAssetRepo) UpsertEdges(context.Context, []asset.Edge) error { return nil }
 func (writeOnlyAssetRepo) ByIDs(context.Context, []string) ([]asset.Asset, error) {
 	return nil, nil
 }
@@ -128,10 +137,15 @@ func TestCorrelateWorker_FailedSweepMovesTheMarker(t *testing.T) {
 	assert.Equal(t, base+2, loadSetVersion(t, marker), "the failed sweep's digest is unknown")
 }
 
-// What SyncWorker does on every sweep of a stable connector: write every
-// collected asset with a fresh LastSeen, every edge, and the CIEM edges.
+// What SyncWorker does on every sweep of a stable connector: hand every
+// collected asset with a fresh LastSeen, every edge, and the CIEM edges to the
+// asset service. None of it moves the marker, and the inventory is written
+// again only once the stored rows have reached asset.RestampWriteInterval.
 func TestConnectorSyncRestampDoesNotMoveTheMarker(t *testing.T) {
-	assets, marker := markedAssets()
+	var writes int
+	store := loadsettest.NewRepo()
+	marker := loadset.NewService(store)
+	assets := asset.NewService(writeOnlyAssetRepo{assetWrites: &writes}).WithLoadSetMarker(marker)
 	ctx := context.Background()
 	collected := []asset.Asset{
 		{ID: "i-1", Type: "ec2_instance", Name: "web", Metadata: map[string]string{"public": "true"}},
@@ -139,28 +153,76 @@ func TestConnectorSyncRestampDoesNotMoveTheMarker(t *testing.T) {
 	}
 	edges := []asset.Edge{{SrcID: "i-1", SrcType: "ec2_instance", DstID: "r-1", DstType: "iam_role", EdgeType: "assumes"}}
 	ciem := []asset.Edge{{SrcID: "r-1", SrcType: "iam_role", DstID: "r-2", DstType: "iam_role", EdgeType: "can_escalate_to"}}
-	sync := func(connector string, at time.Time, collected []asset.Asset, edges []asset.Edge) {
-		require.NoError(t, assets.Ingest(connectorLoadSet(ctx, connector), restampLastSeen(collected, at), edges))
+	// sync runs one sweep of connector, gap after the one before it.
+	sync := func(connector string, gap time.Duration, collected []asset.Asset, edges []asset.Edge) bool {
+		store.Age("connector:"+connector, gap)
+		store.Age("connector-ciem:"+connector, gap)
+		stamped, err := assets.IngestStamped(connectorLoadSet(ctx, connector), restampLastSeen(collected, time.Now()), edges)
+		require.NoError(t, err)
 		require.NoError(t, assets.IngestEdges(ciemLoadSet(ctx, connector), ciem))
+		return stamped
 	}
-	now := time.Now()
-	sync("c1", now, collected, edges)
+	require.True(t, sync("c1", 0, collected, edges))
 	first := loadSetVersion(t, marker)
 	require.Equal(t, uint64(3), first, "inventory and CIEM edges are two sets")
 
-	sync("c1", now.Add(2*time.Hour), collected, edges)
-	sync("c1", now.Add(4*time.Hour), []asset.Asset{collected[1], collected[0]}, edges)
-	assert.Equal(t, first, loadSetVersion(t, marker), "a restamp-only sync must not move the marker")
+	assert.False(t, sync("c1", 2*time.Hour, collected, edges), "identical rows two hours old are not written again")
+	assert.False(t, sync("c1", 2*time.Hour, []asset.Asset{collected[1], collected[0]}, edges))
+	assert.Equal(t, 1, writes)
+	assert.True(t, sync("c1", 2*time.Hour, collected, edges), "six hours after the write they are")
+	assert.Equal(t, 2, writes)
+	assert.Equal(t, first, loadSetVersion(t, marker), "a restamp-only sync must not move the marker, written or not")
 
 	changed := []asset.Asset{collected[0], {ID: "r-1", Type: "iam_role", Name: "role", RiskScore: 70}}
-	sync("c1", now.Add(6*time.Hour), changed, edges)
+	assert.True(t, sync("c1", 2*time.Hour, changed, edges), "changed rows are written at any age")
 	assert.Equal(t, first+1, loadSetVersion(t, marker), "a changed asset moves it; the unchanged CIEM set does not")
 
-	sync("c1", now.Add(8*time.Hour), changed, nil)
+	assert.True(t, sync("c1", 2*time.Hour, changed, nil))
 	assert.Equal(t, first+2, loadSetVersion(t, marker), "an edge the connector stopped reporting moves it")
 
-	sync("c2", now, collected, edges)
+	assert.True(t, sync("c2", 0, collected, edges))
 	assert.Equal(t, first+4, loadSetVersion(t, marker), "another connector is compared with its own history")
+}
+
+// verify_ci_role writes one role row into a connector's inventory. A sync that
+// collected the same role may have written its full row a moment earlier, and
+// would then see its own rows as unchanged and leave the sparse one in place.
+// Writing under the connector's key makes that next sync write in full.
+func TestVerifiedRoleMakesTheConnectorsNextSyncWrite(t *testing.T) {
+	var writes int
+	marker := loadset.NewService(loadsettest.NewRepo())
+	assets := asset.NewService(writeOnlyAssetRepo{assetWrites: &writes}).WithLoadSetMarker(marker)
+	ctx := context.Background()
+	const arn = "arn:aws:iam::1:role/deploy"
+	collected := []asset.Asset{{ID: arn, Type: "iam_role", Name: "deploy", Metadata: map[string]string{"trust_policy": "{}"}}}
+	sync := func() bool {
+		stamped, err := assets.IngestStamped(connectorLoadSet(ctx, "c1"), restampLastSeen(collected, time.Now()), nil)
+		require.NoError(t, err)
+		return stamped
+	}
+	require.True(t, sync())
+	require.False(t, sync(), "undisturbed, the identical sync is left out")
+
+	sink := &markedSink{assets: assets}
+	w := NewVerifyCIRoleWorker(&fakeLive{role: map[string]any{"role_name": "deploy", "path": "/"}},
+		stubConnectorByAccount{accountID: "1", connectorID: "c1"}, sink, sink)
+	require.NoError(t, w.run(ctx, VerifyCIRoleArgs{RepoID: "org/repo", TargetARN: arn, AccountID: "1"}))
+	before := loadSetVersion(t, marker)
+
+	wrote := writes
+	assert.True(t, sync(), "the connector's rows are no longer the last thing written under its key")
+	assert.Equal(t, wrote+1, writes)
+	assert.Equal(t, before+1, loadSetVersion(t, marker), "and the graph worker reloads the restored row")
+}
+
+// markedSink routes the verify job's writes through a marked asset service.
+type markedSink struct {
+	fakeSink
+	assets *asset.Service
+}
+
+func (s *markedSink) Ingest(ctx context.Context, a []asset.Asset, e []asset.Edge) error {
+	return s.assets.Ingest(ctx, a, e)
 }
 
 func TestImageRestampBatchesAreSeparateSets(t *testing.T) {
@@ -179,8 +241,7 @@ func TestImageRestampBatchesAreSeparateSets(t *testing.T) {
 }
 
 // Writers with no stable set to compare (an image scan, a package inventory
-// submission, a verified CI role) go through the plain calls and always move
-// the marker.
+// submission) go through the plain calls and always move the marker.
 func TestUnkeyedJobWritesMoveTheMarker(t *testing.T) {
 	assets, marker := markedAssets()
 	ctx := context.Background()

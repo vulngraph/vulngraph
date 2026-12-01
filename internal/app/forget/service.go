@@ -102,6 +102,10 @@ type Sweep struct {
 	// re-stamped past to count as observed. Never wall-clock at evaluation
 	// time: a slow sweep would otherwise read its own late-collected assets as
 	// absent.
+	//
+	// The sweep must have WRITTEN its observations. One whose write was left
+	// out (asset.Service.IngestStamped) re-stamped nothing, so every live row
+	// would read as absent: the caller must not evaluate it.
 	At    time.Time
 	Scope []ScopeEnumeration
 }
@@ -132,7 +136,9 @@ func (s *Service) Evaluate(ctx context.Context, sw Sweep) (int, error) {
 		return 0, nil
 	}
 
-	confirmedBefore := sw.At.Add(-ConfirmWindow)
+	// last_seen may understate the last observation by StampLag, and by the
+	// skew below on top of it.
+	confirmedBefore := sw.At.Add(-ConfirmWindow - StampLag - observationSkew)
 	// absentBefore is the sweep clock less a small skew: last_seen is stamped by
 	// the ingest that follows collection, so a row observed by THIS sweep can
 	// carry a timestamp slightly after sw.At. Reading it as absent would be a

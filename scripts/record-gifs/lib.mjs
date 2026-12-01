@@ -30,24 +30,32 @@ export async function open({ base, cookie, width = 1280, height = 800 }) {
 export async function record(page, run) {
   // Page.startScreencast ignores the device scale factor, so frames come from
   // a screenshot loop instead: full 2x pixels at whatever rate Chromium manages.
+  // cut() stops the clock while the app waits on something slow, so the wait
+  // does not appear in the recording; roll() starts it again.
   const frames = [];
-  let on = true;
+  let on = true, cutAt = null, skipped = 0;
+  const now = () => performance.now() / 1000;
+  const rec = {
+    cut() { cutAt ??= now(); },
+    roll() { if (cutAt !== null) { skipped += now() - cutAt; cutAt = null; } },
+  };
   const loop = (async () => {
     while (on) {
-      const t = performance.now() / 1000;
+      if (cutAt !== null) { await new Promise(r => setTimeout(r, 40)); continue; }
+      const t = now() - skipped;
       // JPEG at full quality: about a third of the PNG capture time, so motion
       // is sampled often enough; frames become PNG again before encoding.
-      frames.push({ t, data: await page.screenshot({ type: 'jpeg', quality: 100, caret: 'initial', animations: 'allow' }) });
+      const data = await page.screenshot({ type: 'jpeg', quality: 100, caret: 'initial', animations: 'allow' });
+      if (cutAt === null) frames.push({ t, data });
     }
   })();
-  await run();
-  on = false;
-  await loop;
+  try { await run(rec); } finally { on = false; await loop; }
   return frames;
 }
 
 // Frames arrive unevenly, so resample them onto a fixed clock.
-export function encode(frames, out, { fps = 12, width = 1600, quality = 100, tail = 1.5, dir = 'frames' } = {}) {
+// speed > 1 plays the recording faster than it was captured.
+export function encode(frames, out, { fps = 12, width = 1600, quality = 100, tail = 1.5, speed = 1, dir = 'frames' } = {}) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(`${dir}/jpg`, { recursive: true });
   frames.forEach((f, i) => writeFileSync(`${dir}/jpg/${i}.jpg`, f.data));
@@ -57,12 +65,12 @@ export function encode(frames, out, { fps = 12, width = 1600, quality = 100, tai
   const t0 = frames[0].t, t1 = frames[frames.length - 1].t + tail;
   const files = [];
   let j = 0;
-  for (let i = 0, t = t0; t <= t1; i++, t = t0 + i / fps) {
+  for (let i = 0, t = t0; t <= t1; i++, t = t0 + i * speed / fps) {
     while (j + 1 < frames.length && frames[j + 1].t <= t) j++;
     files.push(`${dir}/${j}.png`);
   }
   execFileSync(process.env.GIFSKI ?? 'gifski', ['--fps', String(fps), '--width', String(width), '--quality', String(quality), '--motion-quality', '100', '--lossy-quality', '100', '-o', out, ...files], { stdio: 'ignore' });
-  return { captured: frames.length, frames: files.length, seconds: (t1 - t0).toFixed(1) };
+  return { captured: frames.length, frames: files.length, seconds: (files.length / fps).toFixed(1) };
 }
 
 export async function glide(page, locator, { steps = 18 } = {}) {
@@ -77,9 +85,10 @@ export function labelHidden(page, labels, nodes) {
   return page.evaluate(([labels, nodes]) => {
     const own = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join('');
     const divs = [...document.querySelectorAll('div')].filter(d => !d.className);
-    const rect = (el, pad = 0) => { const r = el.getBoundingClientRect(); return { x: r.x - pad * 3, y: r.y - pad, r: r.right + pad, b: r.bottom + pad * 2 }; };
+    // A node card extends left of its name (icon) and below it (type line).
+    const rect = (el, card) => { const r = el.getBoundingClientRect(); return card ? { x: r.x - 34, y: r.y - 8, r: r.right + 8, b: r.bottom + 22 } : { x: r.x, y: r.y, r: r.right, b: r.bottom }; };
     const L = divs.filter(d => labels.includes(own(d))).map(d => rect(d));
-    const N = divs.filter(d => nodes.includes(own(d))).map(d => rect(d, 12));
+    const N = divs.filter(d => nodes.includes(own(d))).map(d => rect(d, true));
     const hit = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
     return L.length !== labels.length || L.some((l, i) => N.some(n => hit(l, n)) || L.slice(i + 1).some(m => hit(l, m)));
   }, [labels, nodes]);

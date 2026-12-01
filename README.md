@@ -37,7 +37,7 @@ Evaluating an infrastructure graph such as Cartography or a commercial CNAPP? St
 the [roadmap](ROADMAP.md). Native AWS/GCP event ingestion and consistently low event-to-graph
 latency remain work to do; this is not a claim of instant sync or feature parity with another product.
 
-![A Cypher query on the bundled demo estate returns the internet-exposed web server, its role, the administrator role that role can escalate to and a secret it reads. Opening attack paths highlights the route from the internet through the server and its role to the administrator role, with each step labelled](docs/images/hero-dark.gif)
+![On the bundled demo estate, a question typed in plain English becomes a Cypher query and a graph. Attack paths highlights the route from the internet through a web server and its role to an administrator role, with each step labelled. Opening the server shows its risk score and relationships, and the assistant then explains the risk and the confirmed path. The recording is sped up and the model's thinking time is cut](docs/images/hero-dark.gif)
 
 - **See why a finding matters.** Rank findings using modeled exposure, exploitability and blast radius,
   then inspect the evidence and relationships behind the score.

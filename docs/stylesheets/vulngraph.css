@@ -56,3 +56,14 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
 }
+
+.vg-investigation {
+  border-inline-start: .2rem solid var(--md-accent-fg-color);
+  background: var(--md-code-bg-color);
+  border-radius: .2rem;
+  padding: 1rem 1.2rem;
+  margin: 1.6rem 0;
+}
+.vg-investigation h2 { margin-top: 0; }
+.vg-investigation img { display: block; width: 100%; border-radius: .2rem; }
+.vg-investigation p:last-child { margin-bottom: 0; }

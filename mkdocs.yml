@@ -77,6 +77,8 @@ nav:
       - Quick scan: quick-scan.md
       - Configuration: configuration.md
   - Investigate:
+      - Trace deployment origin: guides/deployment-origin.md
+      - Investigate GitHub Apps and Actions: guides/github-access.md
       - Queries and detections: queries.md
       - Agent access and optional AI: agent-access.md
       - Model providers and costs: llm-providers.md

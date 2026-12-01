@@ -5,14 +5,24 @@ hide:
   - toc
 ---
 
-# Vulngraph documentation
+# Investigate your cloud with Vulngraph
 
-Vulngraph is a self-hosted security graph project.
-It collects resources, identities, repositories and findings, then derives relationships for
-inventory queries and security analysis. Inventory, correlation, checks and scoring run without an LLM.
+Which repository ships the service exposed to the internet? Which GitHub App can reach that repository? Vulngraph connects cloud inventory, identities, code and findings in a self-hosted security graph. Follow the evidence in the browser or query it from your own tools.
 
-New to the project? Start with the [installation guide](getting-started.md), or read the
-[capabilities](capabilities.md) and [known limitations](known-limitations.md) before deploying.
+[Run the local demo](getting-started.md#1-run-it-locally){ .md-button .md-button--primary }
+[Connect a real account](connecting.md){ .md-button }
+
+<div class="vg-investigation" markdown>
+
+## Trace a package to production
+
+Two demo services run `litellm`. Only one has a modeled path from the internet. Follow its image to the running service, then identify the GitHub repository that ships it.
+
+[Walk through the investigation](guides/deployment-origin.md)
+
+[![Demo graph connecting the package, image, internet-facing service and source repository](images/supply-chain-dark.png)](guides/deployment-origin.md)
+
+</div>
 
 <div class="vg-doc-index" markdown>
 
@@ -39,6 +49,8 @@ Use the graph explorer, read-only Cypher, scheduled detections or MCP tools to i
 resources and their relationships.
 
 - [Queries and detections](queries.md)
+- [Investigate GitHub Apps and Actions](guides/github-access.md)
+- [Trace deployment origin](guides/deployment-origin.md)
 - [Worked examples](examples.md)
 - [Product security](use-cases/product-security.md)
 - [Cloud security](use-cases/cloud-security.md)

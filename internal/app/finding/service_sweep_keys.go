@@ -15,6 +15,10 @@ type SweepKeyPage struct {
 	IDs     []string
 	AfterID string
 	Done    bool
+	// EnrichedAfterCutoff reports that the page held an open finding enriched
+	// after the pass's cutoff. A drift check leaves such a finding to a later
+	// pass, so a pass that met one has not checked every finding.
+	EnrichedAfterCutoff bool
 }
 
 type sweepKeyRepo interface {

@@ -39,6 +39,17 @@ func (s *stampedInventory) UpsertAssets(_ context.Context, assets []asset.Asset)
 	return nil
 }
 func (*stampedInventory) UpsertEdges(context.Context, []asset.Edge) error { return nil }
+
+// CountAssetsWrittenSince answers the restamp probe from the rows it holds.
+func (s *stampedInventory) CountAssetsWrittenSince(_ context.Context, ids []string, _ time.Time) (int, error) {
+	n := 0
+	for _, id := range ids {
+		if _, ok := s.rows[id]; ok {
+			n++
+		}
+	}
+	return n, nil
+}
 func (*stampedInventory) ByIDs(context.Context, []string) ([]asset.Asset, error) {
 	return nil, nil
 }

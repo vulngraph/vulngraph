@@ -108,8 +108,19 @@ func (w *EnrichSweepWorker) workBatchSweep(ctx context.Context, job *river.Job[E
 		var eligible []string
 		if !cold && w.checker != nil {
 			page, eligible, err = w.checker.Page(ctx, scope, cursor.After, limit, cursor.Before)
+			if page.EnrichedAfterCutoff {
+				// An enrichment that was in flight when the pass began stamped
+				// this finding after the cutoff, possibly from graph signals older
+				// than the ones the pass started under. The pass did not check it.
+				w.gate.unchecked()
+			}
 		} else {
 			page, eligible, err = reader.SweepCandidates(ctx, scope, cursor.After, limit, filter)
+			if !cold {
+				// Without a drift checker nothing reports which findings the
+				// cutoff left out, so this pass cannot vouch for all of them.
+				w.gate.unchecked()
+			}
 		}
 		remaining -= limit
 		if err != nil {

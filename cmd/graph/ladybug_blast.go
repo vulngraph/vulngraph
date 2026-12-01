@@ -175,9 +175,11 @@ func (g *ladybugGraphCtx) PrivescBucket(ctx context.Context, resourceID string) 
 	if err != nil {
 		return "0", err
 	}
+	// Open findings only, as the graph's own count is: a bucket that counted
+	// resolved ones would change whenever a lookup moved between the two paths.
 	count := 0
 	for _, f := range findings {
-		if f.Type == "ciem_privesc" {
+		if f.Type == "ciem_privesc" && !f.Resolved() {
 			count++
 		}
 	}

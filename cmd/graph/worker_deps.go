@@ -292,7 +292,7 @@ func (g *graphCtxSvc) PrivescBucket(ctx context.Context, resourceID string) (str
 	}
 	count := 0
 	for _, f := range findings {
-		if f.Type == "ciem_privesc" {
+		if f.Type == "ciem_privesc" && !f.Resolved() {
 			count++
 		}
 	}

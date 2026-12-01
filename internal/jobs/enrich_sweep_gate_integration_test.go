@@ -86,7 +86,18 @@ func TestDriftSweepWalksSkipsOrRechecks(t *testing.T) {
 	require.NoError(t, err)
 
 	graph := &fakeSignalGraph{gen: 4, ok: true, deltaOK: true}
-	worker := &EnrichSweepWorker{findings: fixture, gate: newDriftSweepGate(graph)}
+	// recent, when set, makes the checker report a finding enriched after the
+	// pass's cutoff on every page, as an enrichment in flight at its start does.
+	recent := false
+	checker := sweepCheckFunc(func(ctx context.Context, scope finding.SweepRange, after string, limit int, _ time.Time) (finding.SweepKeyPage, []string, error) {
+		fixture.mu.Lock()
+		fixture.requested = append(fixture.requested, limit)
+		fixture.mu.Unlock()
+		page, err := fixture.SweepKeys(ctx, scope, after, limit)
+		page.EnrichedAfterCutoff = recent
+		return page, nil, err
+	})
+	worker := &EnrichSweepWorker{findings: fixture, checker: checker, gate: newDriftSweepGate(graph)}
 	// run reports whether the sweep walked the corpus.
 	run := func() bool {
 		t.Helper()
@@ -124,6 +135,17 @@ func TestDriftSweepWalksSkipsOrRechecks(t *testing.T) {
 	graph.gen, graph.deltaOK = 8, false
 	require.True(t, run(), "the graph cannot name what changed: walk")
 	graph.deltaOK = true
+	require.False(t, run())
+
+	// A pass that met a finding enriched after it began did not check it, so
+	// it is not trusted: the next tick walks again.
+	graph.gen, graph.deltaOK = 9, false
+	recent = true
+	require.True(t, run())
+	graph.deltaOK = true
+	require.True(t, run(), "the pass before this one left a finding unchecked")
+	recent = false
+	require.True(t, run())
 	require.False(t, run())
 
 	graph.gen, graph.delta = 10, []string{"lb-1"}

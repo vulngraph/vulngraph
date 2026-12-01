@@ -520,3 +520,34 @@ func TestChangedAssetIsWrittenEvenWhenOnlyAValueMovedBetweenMaps(t *testing.T) {
 	assert.Equal(t, "admin", stored.Tags["role"])
 	assert.NotContains(t, stored.Metadata, "role")
 }
+
+// The marker lives in Postgres. If ClickHouse lost the rows (a restore from an
+// older backup, a dropped table) the digest still matches, and without a look
+// at ClickHouse the rows would not be written back until the interval passed.
+func TestLeftOutWriteNeedsTheRowsToStillBeStored(t *testing.T) {
+	assets := []Asset{observed("a", "a", time.Now()), observed("b", "b", time.Now())}
+	for name, lose := range map[string]func(*markedRepo){
+		"the rows are gone":            func(r *markedRepo) { delete(r.assets, "a"); delete(r.writtenAt, "a") },
+		"the rows are an older backup": func(r *markedRepo) { r.writtenAt["a"] = time.Now().Add(-24 * time.Hour) },
+		"the store cannot be asked":    func(r *markedRepo) { r.probeErr = errors.New("clickhouse down") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, repo, marker := newMarked(t)
+			ctx := WithLoadSet(context.Background(), "connector:c1")
+			stamped, err := svc.IngestStamped(ctx, assets, nil)
+			require.NoError(t, err)
+			require.True(t, stamped)
+			stamped, err = svc.IngestStamped(ctx, assets, nil)
+			require.NoError(t, err)
+			require.False(t, stamped, "with the rows stored, the identical set is left out")
+			version := markerState(t, marker).Version
+
+			lose(repo)
+			stamped, err = svc.IngestStamped(ctx, assets, nil)
+			require.NoError(t, err)
+			assert.True(t, stamped, "the rows are written back")
+			assert.Contains(t, repo.assets, "a")
+			assert.Equal(t, version, markerState(t, marker).Version, "it is still the same content")
+		})
+	}
+}

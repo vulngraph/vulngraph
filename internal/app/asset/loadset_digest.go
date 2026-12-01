@@ -58,7 +58,7 @@ func (d *loadSetDigest) commit() {
 func (d *loadSetDigest) addAsset(a Asset) {
 	d.buf = append(d.buf[:0], loadSetRowAsset)
 	d.field(a.ID)
-	d.field(ContentHash(a))
+	d.field(contentHashInput(a))
 	d.commit()
 }
 

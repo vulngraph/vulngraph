@@ -113,6 +113,17 @@ func (g *driftSweepGate) started(before time.Time) {
 	}
 }
 
+// unchecked marks the pass in flight as one that did not check every finding,
+// so finishing it proves nothing.
+func (g *driftSweepGate) unchecked() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.passBefore, g.passGen = time.Time{}, 0
+}
+
 // finished records a completed pass. It counts only when this process saw the
 // pass start and the generation is the one it started under: a pass resumed
 // after a restart, or one the graph changed under, proves nothing about the

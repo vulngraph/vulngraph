@@ -258,8 +258,12 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 			}
 		} else {
 			// Score-only refresh still re-warms the cache: the rollup is unchanged
-			// but this sweep's copy is the one enrich reads next.
+			// but this sweep's copy is the one enrich reads next. Bracketed like
+			// every other cache rewrite, so a reader in the middle of it is not
+			// taken to have seen a settled generation.
+			s.beginSignalChange()
 			s.prewarmSignalCache(sigByResource)
+			s.endSignalChange()
 		}
 		if refreshed && prev.Scores != dig.Scores {
 			if scErr := s.refreshScores(ctx, allAssets, allEdges); scErr != nil {
@@ -343,7 +347,11 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	logger.Debug().Int("finding_bearing", len(sigByResource)).Int("nodes_loaded", len(allAssets)).
 		Msg("graphstore: nodeSignalsCache pre-warmed for every loaded node")
 
-	s.recordLoad(loadVersion)
+	// A build with no nodes is not a load to trust: Ready stays false until a
+	// second sweep confirms the estate is empty, and only a real read can.
+	if len(allAssets) > 0 {
+		s.recordLoad(loadVersion)
+	}
 	phases.mark(phaseSwap)
 
 	// Write topology snapshot to PVC for fast restarts. Best-effort — failure

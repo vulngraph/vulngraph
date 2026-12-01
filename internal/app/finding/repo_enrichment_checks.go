@@ -73,8 +73,12 @@ func (r *CHRepo) EnrichmentCheckPage(ctx context.Context, scope SweepRange, afte
 			projectionBytes += charge
 			page.IDs = append(page.IDs, row.ID)
 			page.AfterID = row.ID
-			if row.ResolvedAt.Before(epoch) && !enriched.Before(epoch) && !enriched.After(before) {
-				checks = append(checks, row)
+			if row.ResolvedAt.Before(epoch) && !enriched.Before(epoch) {
+				if enriched.After(before) {
+					page.EnrichedAfterCutoff = true
+				} else {
+					checks = append(checks, row)
+				}
 			}
 		}
 		return rows.Err()

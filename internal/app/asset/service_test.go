@@ -14,6 +14,9 @@ import (
 
 // fakeRepo is an in-memory asset graph for service tests.
 type fakeRepo struct {
+	probeErr error
+	// writtenAt is when each asset row was last written, by the wall clock.
+	writtenAt map[string]time.Time
 	highWater time.Time
 	assets    map[string]Asset
 	edges     map[string][]Edge // by src id
@@ -50,9 +53,29 @@ func (f *fakeRepo) link(src, dst, kind string) {
 	f.edges[src] = append(f.edges[src], Edge{SrcID: src, DstID: dst, EdgeType: kind})
 }
 
+// CountAssetsWrittenSince backs the restamp probe: which of ids were written at
+// or after since, by the wall clock of the write as synced_at is. probeErr
+// fails it.
+func (f *fakeRepo) CountAssetsWrittenSince(_ context.Context, ids []string, since time.Time) (int, error) {
+	if f.probeErr != nil {
+		return 0, f.probeErr
+	}
+	n := 0
+	for _, id := range ids {
+		if at, ok := f.writtenAt[id]; ok && !at.Before(since) {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *fakeRepo) UpsertAssets(_ context.Context, assets []Asset) error {
+	if f.writtenAt == nil {
+		f.writtenAt = map[string]time.Time{}
+	}
 	for _, a := range assets {
 		f.assets[a.ID] = a
+		f.writtenAt[a.ID] = time.Now()
 	}
 	return nil
 }

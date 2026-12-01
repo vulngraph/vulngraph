@@ -71,6 +71,11 @@ func TestDriftSweepGate(t *testing.T) {
 			g.started(start)
 			g.finished(start.Add(time.Minute))
 		}, false},
+		{"the pass met a finding it could not check", func(g *driftSweepGate, _ *fakeSignalGraph, _ *time.Time) {
+			g.started(start)
+			g.unchecked()
+			g.finished(start)
+		}, false},
 		{"the graph was not ready when the pass started", func(g *driftSweepGate, graph *fakeSignalGraph, _ *time.Time) {
 			graph.ok = false
 			g.started(start)

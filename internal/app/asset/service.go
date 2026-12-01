@@ -680,6 +680,12 @@ func (s *Service) PurgeAccount(ctx context.Context, provider, accountID string) 
 	if err != nil {
 		return 0, fmt.Errorf("PurgeAccount: %w", err)
 	}
+	// Held again once the delete is submitted: a writer that ran between the
+	// first hold and the delete stored a digest for rows the delete then
+	// removed, and would otherwise leave its next identical write out.
+	if err := s.holdLoadSet(ctx); err != nil {
+		return n, fmt.Errorf("PurgeAccount: %w", err)
+	}
 	return n, nil
 }
 
@@ -717,6 +723,9 @@ func (s *Service) PurgeEdgesForAssets(ctx context.Context, ids []string) (int, e
 	n, err := s.repo.PurgeEdgesForAssets(ctx, ids)
 	if err != nil {
 		return 0, fmt.Errorf("PurgeEdgesForAssets: %w", err)
+	}
+	if err := s.holdLoadSet(ctx); err != nil {
+		return n, fmt.Errorf("PurgeEdgesForAssets: %w", err)
 	}
 	return n, nil
 }

@@ -165,7 +165,8 @@ func (s *Service) stampedWrite(ctx context.Context, assets []Asset, edges []Edge
 		return false, fmt.Errorf("load-set marker: %w", err)
 	}
 	// A stamp from the future is a clock that moved, not a fresh write.
-	if age := time.Since(w.WrittenAt); w.Restamp && age >= 0 && age < RestampWriteInterval {
+	if age := time.Since(w.WrittenAt); w.Restamp && age >= 0 && age < RestampWriteInterval &&
+		s.restampedRowsPresent(ctx, assets, w.WrittenAt) {
 		return false, s.endLoadSetWrite(ctx, w, nil)
 	}
 	writeErr := write()
@@ -174,6 +175,45 @@ func (s *Service) stampedWrite(ctx context.Context, assets []Asset, edges []Edge
 		digest = nil
 	}
 	return writeErr == nil, errors.Join(writeErr, s.endLoadSetWrite(ctx, w, digest))
+}
+
+// restampProbeSample is how many of a write's assets are looked up before the
+// write is left out, and restampProbeSlack how far before the recorded write
+// their insert time may lie: the marker records when the write began, and the
+// two clocks are the worker's and ClickHouse's second-precision column.
+const (
+	restampProbeSample = 32
+	restampProbeSlack  = 5 * time.Minute
+)
+
+type restampProber interface {
+	CountAssetsWrittenSince(ctx context.Context, ids []string, since time.Time) (int, error)
+}
+
+// restampedRowsPresent reports whether ClickHouse still holds the rows the
+// marker says were written at writtenAt. The marker lives in Postgres: after
+// ClickHouse is restored from a backup or loses a table, its digest still
+// matches and would keep the rows from being written back for the whole
+// interval. A sample of the assets is enough to catch that; edges are not
+// probed, so a write of edges alone is trusted.
+//
+// Anything short of a clean, complete answer is "not present": unknown is not
+// unchanged, and the cost of being wrong is one write.
+func (s *Service) restampedRowsPresent(ctx context.Context, assets []Asset, writtenAt time.Time) bool {
+	if len(assets) == 0 {
+		return true
+	}
+	prober, ok := s.repo.(restampProber)
+	if !ok {
+		return false
+	}
+	step := max(len(assets)/restampProbeSample, 1)
+	ids := make([]string, 0, restampProbeSample)
+	for i := 0; i < len(assets) && len(ids) < restampProbeSample; i += step {
+		ids = append(ids, assets[i].ID)
+	}
+	n, err := prober.CountAssetsWrittenSince(ctx, ids, writtenAt.Add(-restampProbeSlack))
+	return err == nil && n == len(ids)
 }
 
 func (s *Service) endLoadSetWrite(ctx context.Context, w loadset.Write, digest []byte) error {

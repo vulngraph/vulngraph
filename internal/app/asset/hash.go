@@ -30,6 +30,14 @@ const hashVersion = "asset:v2"
 // The encoding is injective: two assets hash the same input only if every
 // hashed field is equal. Map keys are sorted so insertion order never matters.
 func ContentHash(a Asset) string {
+	sum := sha256.Sum256([]byte(contentHashInput(a)))
+	return hex.EncodeToString(sum[:8]) // 64-bit — collision probability negligible at ~100k-asset scale
+}
+
+// contentHashInput is the canonical encoding ContentHash hashes. The load-set
+// digest hashes it whole: a write left out on the strength of a digest must
+// not rest on a 64-bit truncation that a chosen tag value could collide.
+func contentHashInput(a Asset) string {
 	var b strings.Builder
 	for _, field := range []string{hashVersion, a.ID, a.Name, a.Type, string(a.Provider), a.Region,
 		a.AccountID, a.Endpoint, a.PublicIP, a.PrivateIP, a.Domain} {
@@ -38,9 +46,7 @@ func ContentHash(a Asset) string {
 	writeMap(&b, a.Tags)
 	writeMap(&b, hashMetadata(a.Metadata))
 	writeField(&b, strconv.Itoa(int(a.RiskScore)))
-
-	sum := sha256.Sum256([]byte(b.String()))
-	return hex.EncodeToString(sum[:8]) // 64-bit — collision probability negligible at ~100k-asset scale
+	return b.String()
 }
 
 // ObservationStampedMetadataKeys are the metadata keys whose embedded

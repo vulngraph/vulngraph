@@ -1,0 +1,21 @@
+{
+  "production_memory_policy": {
+    "CgroupLimit": 0,
+    "LadybugBuffer": 1342177280,
+    "Reserve": 1073741824,
+    "GoLimit": 0,
+    "Applied": false,
+    "GCPercent": 60,
+    "Reason": "no cgroup memory limit visible; nothing to derive from"
+  },
+  "go_version": "go1.27.2",
+  "platform": "darwin/arm64",
+  "gomaxprocs": 18,
+  "actual_gogc_percent": 60,
+  "actual_go_memory_limit_bytes": 9223372036854775807,
+  "cgroup_limits": {},
+  "clickhouse_version": "",
+  "clickhouse_session_settings": {},
+  "clickhouse_server_settings": {},
+  "error": "benchmark requires applied production memory limit; runtime=9223372036854775807 policy=0"
+}

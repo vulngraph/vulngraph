@@ -3,7 +3,10 @@ package jobs
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -109,6 +112,8 @@ func (w *EnrichWorker) maybeAlert(ctx context.Context, f finding.Finding, score 
 		if w.cache != nil {
 			if err := w.cache.InvalidateFingerprints(ctx, []string{f.ID}); err != nil {
 				logger.Error().Err(err).Str("finding_id", f.ID).Msg("alert: could not schedule the retry; it waits for the freshness backstop")
+			} else {
+				scheduleAlertRetry(ctx, f.ID)
 			}
 		}
 		return
@@ -178,4 +183,25 @@ func alertStatePruner(c EnrichCache) AlertStatePruner {
 		return nil
 	}
 	return p
+}
+
+// alertRetryDelay is how long a finding whose alert no channel delivered waits
+// before it is enriched again. One drift-sweep interval, which is how soon the
+// sweep retried it while the sweep walked every finding on every tick.
+const alertRetryDelay = defaultEnrichInterval
+
+// scheduleAlertRetry enqueues the enrichment that retries an undelivered
+// alert. The cleared fingerprint alone no longer does: the drift sweep that
+// would notice it is skipped while the graph is unchanged. Best-effort: on
+// failure the retry waits for the next walk, and the insert is unique per
+// finding while pending, so repeated failures do not stack.
+func scheduleAlertRetry(ctx context.Context, findingID string) {
+	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	if err != nil {
+		return
+	}
+	if _, err := client.Insert(ctx, EnrichArgs{FindingID: findingID}, &river.InsertOpts{ScheduledAt: time.Now().Add(alertRetryDelay)}); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("finding_id", findingID).
+			Msg("alert: could not schedule the retry; it waits for the next drift walk")
+	}
 }

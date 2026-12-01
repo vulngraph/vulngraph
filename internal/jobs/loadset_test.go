@@ -29,6 +29,12 @@ func (r writeOnlyAssetRepo) UpsertAssets(context.Context, []asset.Asset) error {
 	return nil
 }
 func (writeOnlyAssetRepo) UpsertEdges(context.Context, []asset.Edge) error { return nil }
+
+// CountAssetsWrittenSince answers the restamp probe: this store never loses a
+// row it accepted.
+func (writeOnlyAssetRepo) CountAssetsWrittenSince(_ context.Context, ids []string, _ time.Time) (int, error) {
+	return len(ids), nil
+}
 func (writeOnlyAssetRepo) ByIDs(context.Context, []string) ([]asset.Asset, error) {
 	return nil, nil
 }

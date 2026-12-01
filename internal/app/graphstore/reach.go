@@ -308,7 +308,9 @@ func (s *Service) prewarmSignalCache(sigByResource map[string]NodeSignals) {
 		notReached = ReachUnknown
 	}
 	before := s.servedSignals()
-	s.nodeSignalsCache.Range(func(k, _ any) bool { s.nodeSignalsCache.Delete(k); return true })
+	// New values are stored over the old ones and stale keys removed afterwards,
+	// so a reader never finds the cache empty for a node it holds.
+	fresh := make(map[string]struct{}, len(sigByResource)+len(nodeIDs))
 	for id, sig := range sigByResource {
 		// Exposed, ToxicCombo and InternetHops are topology-derived — no
 		// SignalSource populates them, so the rollup carries zero values (which for
@@ -319,6 +321,7 @@ func (s *Service) prewarmSignalCache(sigByResource map[string]NodeSignals) {
 			merged.InternetHops = ReachUnknown
 		}
 		s.nodeSignalsCache.Store(id, merged)
+		fresh[id] = struct{}{}
 	}
 	for _, id := range nodeIDs {
 		if _, ok := sigByResource[id]; ok {
@@ -328,7 +331,14 @@ func (s *Service) prewarmSignalCache(sigByResource map[string]NodeSignals) {
 		// InternetHops and recomputes ToxicCombo from Exposed && PrivescCount>0, so
 		// a finding-free node lands correctly at ToxicCombo=false.
 		s.nodeSignalsCache.Store(id, ov.signalsFor(id, NodeSignals{}, notReached))
+		fresh[id] = struct{}{}
 	}
+	s.nodeSignalsCache.Range(func(k, _ any) bool {
+		if _, keep := fresh[k.(string)]; !keep {
+			s.nodeSignalsCache.Delete(k)
+		}
+		return true
+	})
 	s.noteServedChanges(before)
 	s.packageSeeds.Store(kevPackageSeeds(sigByResource))
 }

@@ -338,11 +338,13 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 		return v.(NodeSignals), nil
 	}
 	sig := NodeSignals{InternetHops: ReachUnknown}
+	found := false
 	err := s.withRead(ctx, defaultQueryTimeout, func(conn *ladybug.Connection) error {
 		n, ok, err := nodeSignalByID(conn, id)
 		if err != nil || !ok {
 			return err
 		}
+		found = true
 		sig = NodeSignals{
 			Exposed:      n.Exposed,
 			HasKEV:       n.HasKEV,
@@ -354,7 +356,10 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 		}
 		return nil
 	})
-	if err == nil {
+	// A node the graph does not hold is not cached. The signal cache is rebuilt
+	// by clearing and refilling it, and an "unknown" stored by a reader that
+	// missed in between would outlive the real value until the next rebuild.
+	if err == nil && found {
 		s.nodeSignalsCache.Store(id, sig)
 	}
 	return sig, err
@@ -371,11 +376,13 @@ func (s *Service) TryNodeSignals(_ context.Context, id string) (NodeSignals, err
 		return v.(NodeSignals), nil
 	}
 	sig := NodeSignals{InternetHops: ReachUnknown}
+	found := false
 	err := s.withTryRead(func(conn *ladybug.Connection) error {
 		n, ok, err := nodeSignalByID(conn, id)
 		if err != nil || !ok {
 			return err
 		}
+		found = true
 		sig = NodeSignals{
 			Exposed:      n.Exposed,
 			HasKEV:       n.HasKEV,
@@ -387,7 +394,10 @@ func (s *Service) TryNodeSignals(_ context.Context, id string) (NodeSignals, err
 		}
 		return nil
 	})
-	if err == nil {
+	// A node the graph does not hold is not cached. The signal cache is rebuilt
+	// by clearing and refilling it, and an "unknown" stored by a reader that
+	// missed in between would outlive the real value until the next rebuild.
+	if err == nil && found {
 		s.nodeSignalsCache.Store(id, sig)
 	}
 	return sig, err

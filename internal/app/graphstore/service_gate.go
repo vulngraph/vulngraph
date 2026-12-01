@@ -15,7 +15,8 @@ import (
 // leaves the load set because its liveness stamp crossed a window with no
 // writer involved: an edge 48h after its producer stopped re-stamping it
 // (graphschema.EdgeFreshnessCond), an ephemeral asset 72h behind the newest pod
-// (asset.EphemeralLivenessCond). Only a load notices those.
+// (asset.EphemeralLivenessCond), and rows the assets and asset_annotations
+// table TTLs remove. Only a load notices those.
 //
 // Before the marker a load ran after every 30-minute sweep, so such a row was
 // served for at most one sweep interval past its window. Now it is served for

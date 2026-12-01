@@ -249,8 +249,24 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 		if c.classes[class] >= limit {
 			return deferWork("adaptive concurrency limit", true)
 		}
-		if ticket.key != "" && !c.reserveLocked(c.held[ticket.key]) {
-			return deferWork("large syncs are running; waiting for their results to be released", true)
+		if ticket.key != "" {
+			claim := c.held[ticket.key]
+			// Light waiters are otherwise unordered. Without this, keyed work
+			// too large to share the reserve is admitted only at an instant when
+			// nothing holds a claim, and smaller keyed work arriving later keeps
+			// that instant from coming. Work that claims nothing is not held
+			// back: it does not occupy the reserve.
+			if claim > 0 {
+				for other := range c.waiting {
+					if other.reserveRefused && other.order < ticket.order {
+						return deferWork("an earlier large sync is waiting for running syncs to release their results", true)
+					}
+				}
+			}
+			if !c.reserveLocked(claim) {
+				ticket.reserveRefused = true
+				return deferWork("large syncs are running; waiting for their results to be released", true)
+			}
 		}
 	}
 	delete(c.waiting, ticket)

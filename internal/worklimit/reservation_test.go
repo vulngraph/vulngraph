@@ -132,3 +132,73 @@ func TestReserveDoesNotApplyWithoutAMemoryLimit(t *testing.T) {
 		done()
 	}
 }
+
+// Work too large to share the reserve runs only when nothing else holds a
+// claim. Smaller keyed work arriving later must not keep taking that moment.
+func TestLargeKeyedSyncIsNotStarvedByLaterSmallerOnes(t *testing.T) {
+	c, sample := testController(t)
+	sample.CPUQuota = 4
+	c.Refresh()
+	ctx := context.Background()
+	reserve := sample.MemoryLimit * syncReservePercent / 100
+	learn := func(key string, bytes int64) {
+		work, done, err := c.hold(ctx, key)
+		require.NoError(t, err)
+		ObserveHeld(work, bytes)
+		done()
+	}
+	learn("huge", reserve*2)
+	learn("small-1", reserve/4)
+	learn("small-2", reserve/4)
+
+	_, doneSmall1, err := c.hold(ctx, "small-1")
+	require.NoError(t, err)
+
+	// The huge sync arrives and waits: it keeps its ticket, as a live waiter does.
+	huge := &waitTicket{key: "huge"}
+	_, _, err = c.tryAcquire(ctx, Sync, huge)
+	require.ErrorIs(t, err, ErrDeferred)
+
+	_, _, err = c.hold(ctx, "small-2")
+	require.ErrorIs(t, err, ErrDeferred, "a later claim would fit, but it queues behind the waiting large sync")
+	_, doneUnknown, err := c.hold(ctx, "never-seen")
+	require.NoError(t, err, "work that claims nothing does not occupy the reserve and is not held back")
+	doneUnknown()
+
+	doneSmall1()
+	_, doneHuge, err := c.tryAcquire(ctx, Sync, huge)
+	require.NoError(t, err, "the reserve emptied, so the large sync runs")
+	doneHuge()
+
+	_, doneSmall2, err := c.hold(ctx, "small-2")
+	require.NoError(t, err, "and the smaller one follows")
+	doneSmall2()
+	require.Zero(t, c.reserved)
+}
+
+// A large waiter that gives up (deadline, snooze, cancel) must not leave later
+// work queued behind a ticket nobody holds.
+func TestAbandonedLargeWaiterDoesNotBlockLaterWork(t *testing.T) {
+	c, sample := testController(t)
+	sample.CPUQuota = 4
+	c.Refresh()
+	ctx := context.Background()
+	reserve := sample.MemoryLimit * syncReservePercent / 100
+	for key, bytes := range map[string]int64{"huge": reserve * 2, "small-1": reserve / 4, "small-2": reserve / 4} {
+		work, done, err := c.hold(ctx, key)
+		require.NoError(t, err)
+		ObserveHeld(work, bytes)
+		done()
+	}
+	_, doneSmall1, err := c.hold(ctx, "small-1")
+	require.NoError(t, err)
+	huge := &waitTicket{key: "huge"}
+	_, _, err = c.tryAcquire(ctx, Sync, huge)
+	require.ErrorIs(t, err, ErrDeferred)
+	c.finishWait(Sync, huge)
+
+	_, doneSmall2, err := c.hold(ctx, "small-2")
+	require.NoError(t, err)
+	doneSmall2()
+	doneSmall1()
+}

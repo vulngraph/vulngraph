@@ -20,6 +20,9 @@ type waitTicket struct {
 	order uint64
 	// key names keyed work for the memory reserve; empty for everything else.
 	key string
+	// reserveRefused marks a waiter the reserve turned away. Later keyed
+	// waiters with a claim queue behind it. Guarded by the controller's mutex.
+	reserveRefused bool
 }
 
 func (c *Controller) notifyLocked() {

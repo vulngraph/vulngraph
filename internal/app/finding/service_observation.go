@@ -54,7 +54,7 @@ type StoredObservation struct {
 // former connector's next complete listing would close a finding that is
 // still being reported.
 func sameListing(stored StoredObservation, observed Finding) bool {
-	return stored.Region == observed.Region && stored.ResourceType == observed.ResourceType &&
+	return stored.Source == observed.Source && stored.Region == observed.Region && stored.ResourceType == observed.ResourceType &&
 		stored.Metadata[ProvenanceConnectorKey] == observed.Metadata[ProvenanceConnectorKey]
 }
 
@@ -68,9 +68,16 @@ func sameListing(stored StoredObservation, observed Finding) bool {
 // at 7 days, package and image departure at 30 days, the table TTL at 365.
 // One day keeps every one of them true.
 //
-// What it costs: a change to a field that is not an enrichment input (title,
-// description, remediation) on an otherwise identical finding is stored with
-// the next stamp, so up to this long after it was observed.
+// What it costs: a change to a field that is neither an enrichment input nor
+// part of sameListing (title, description, remediation, resource name, the
+// producer's detected_at, other metadata) on an otherwise identical finding is
+// stored with the next stamp. That is up to this long plus one observation
+// interval after it was observed, since a re-observation just short of the
+// limit is left out and the next one writes.
+//
+// A finding resolved by another writer between this call's read and its write
+// used to be reopened by the unconditional write. It is now reopened by the
+// next observation, which reads it as resolved.
 const observationRestampAfter = 24 * time.Hour
 
 // ObservedRef names one observed finding without its payload.

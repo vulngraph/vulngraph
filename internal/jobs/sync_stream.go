@@ -6,7 +6,7 @@
 // no-change one, or whether the collection succeeded. So a batch is recorded as
 // a no-change sweep records provider findings, with no asset treated as
 // changed, and what the asset diff would have added is offered for enrichment
-// once the diff is known (changedExistingAssets).
+// once the diff is known (changedAssetsToOffer).
 //
 // Recording before the collector's error and Result.Partial are known is safe
 // only because an observation is an idempotent upsert and every step that
@@ -33,6 +33,8 @@ type streamedFindings struct {
 	// recorded is how many were stored; largestBatch is the most the collector
 	// handed over at once.
 	recorded, largestBatch int
+	// allNew reports that no streamed finding had a stored version.
+	allNew bool
 }
 
 // collectInventory runs the connector's collector. The findings of a
@@ -65,6 +67,7 @@ func collectInventory(ctx context.Context, collector collect.Collector, cfg map[
 		err = emitErr
 	}
 	stream.recorded = recorded.count
+	stream.allNew = len(recorded.changes.New) == recorded.count
 	return res, stream, err
 }
 
@@ -75,14 +78,20 @@ func (r *recordedFindings) offer(ctx context.Context, rec findingChangeRecorder)
 	r.changes = finding.ObservedChanges{}
 }
 
-// changedExistingAssets lists the collected assets that were stored before this
-// sweep and changed in it. A new asset is left out: its findings are new and
-// are offered as such. A nil changed means the asset diff failed, so every
-// asset is listed.
-func changedExistingAssets(assets []asset.Asset, changed map[string]bool, stored map[string]connector.StoredAssetHash) []string {
+// changedAssetsToOffer lists the collected assets whose streamed findings must
+// be offered for enrichment now that the asset diff is known: every asset that
+// changed. A nil changed means the asset diff failed, so every asset is listed.
+//
+// An asset that is new to this sweep is left out only when every streamed
+// finding was itself new (allNew): those were offered as new. Otherwise some
+// streamed finding was already stored, which is what an earlier attempt that
+// failed after recording leaves behind: findings stored and scored before
+// their asset existed, read as unchanged by this attempt.
+func changedAssetsToOffer(assets []asset.Asset, changed map[string]bool, stored map[string]connector.StoredAssetHash, allNew bool) []string {
 	var ids []string
 	for _, a := range assets {
-		if _, existed := stored[a.ID]; changed == nil || (changed[a.ID] && existed) {
+		_, existed := stored[a.ID]
+		if changed == nil || (changed[a.ID] && (existed || !allNew)) {
 			ids = append(ids, a.ID)
 		}
 	}

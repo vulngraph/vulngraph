@@ -127,8 +127,11 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// What the collector returned is in memory from here: its findings until
 	// they are recorded (sync_findings.go), the rest until this job returns.
 	// Tell admission the peak, so it does not start more large syncs than the
-	// worker can hold.
-	worklimit.ObserveHeld(ctx, syncHeldBytes(res, streamed))
+	// worker can hold. A failed collection returns little or nothing, which
+	// says nothing about what the connector holds when it succeeds.
+	if runErr == nil {
+		worklimit.ObserveHeld(ctx, syncHeldBytes(res, streamed))
+	}
 	// Persist any capability this sweep proved (e.g. AWS Identity Center's
 	// sso_admin — internal/collect/aws/identitycenter.go) regardless of runErr:
 	// a collector can prove a capability in one region/scope and still fail
@@ -304,7 +307,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if skipped || runErr != nil {
 			recorded.offer(ctx, w.findings)
 		} else if streamed.recorded > 0 {
-			offerChangedAssetFindings(ctx, w.findings, changeQueueFromContext(ctx), changedExistingAssets(res.Assets, changedAssetIDs, currentHashes))
+			offerChangedAssetFindings(ctx, w.findings, changeQueueFromContext(ctx), changedAssetsToOffer(res.Assets, changedAssetIDs, currentHashes, streamed.allNew))
 		}
 	}
 

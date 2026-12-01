@@ -189,22 +189,29 @@ func TestRecordedFindings_OfferForgetsWhatItOffered(t *testing.T) {
 	require.Equal(t, 2, recorded.count)
 }
 
-func TestChangedExistingAssets(t *testing.T) {
+func TestChangedAssetsToOffer(t *testing.T) {
 	assets := []asset.Asset{{ID: "new"}, {ID: "changed"}, {ID: "unchanged"}}
 	stored := map[string]connector.StoredAssetHash{"changed": {}, "unchanged": {}, "gone": {}}
 	for _, tc := range []struct {
 		name    string
 		changed map[string]bool
 		stored  map[string]connector.StoredAssetHash
+		allNew  bool
 		want    []string
 	}{
-		{"only an asset that was stored and changed", map[string]bool{"new": true, "changed": true}, stored, []string{"changed"}},
-		{"nothing changed", map[string]bool{}, stored, nil},
-		{"a first sync has only new assets", map[string]bool{"new": true, "changed": true, "unchanged": true}, nil, nil},
-		{"a failed asset diff is every asset", nil, nil, []string{"new", "changed", "unchanged"}},
+		{"every streamed finding was new: only an asset that was stored and changed",
+			map[string]bool{"new": true, "changed": true}, stored, true, []string{"changed"}},
+		{"nothing changed", map[string]bool{}, stored, false, nil},
+		{"a first sync has only new assets and new findings",
+			map[string]bool{"new": true, "changed": true, "unchanged": true}, nil, true, nil},
+		{"a failed asset diff is every asset", nil, nil, true, []string{"new", "changed", "unchanged"}},
+		// An earlier attempt stored findings for an asset it never ingested.
+		// This attempt reads them as unchanged, so only the asset can bring them back.
+		{"a streamed finding was already stored: a new asset is offered too",
+			map[string]bool{"new": true, "changed": true}, stored, false, []string{"new", "changed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, changedExistingAssets(assets, tc.changed, tc.stored))
+			require.Equal(t, tc.want, changedAssetsToOffer(assets, tc.changed, tc.stored, tc.allNew))
 		})
 	}
 }

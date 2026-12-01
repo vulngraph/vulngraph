@@ -35,6 +35,10 @@ const enrichChangesSlicePages = 16
 // refused it. Draining a full table takes the batch workers a few seconds.
 const enrichChangesFullDelay = 5 * time.Second
 
+// observedChangesOfferBudget bounds one offer of observed changes: a ClickHouse
+// insert of identifiers and a Postgres insert.
+const observedChangesOfferBudget = 30 * time.Second
+
 // enrichChangesMaxAttempts covers a transient ClickHouse or Postgres error.
 // Waiting for capacity is a snooze and spends none; past this the drift sweep
 // owns the remainder.
@@ -116,7 +120,19 @@ func changeQueueFromContext(ctx context.Context) changeQueue {
 // enrichment. Findings re-observed unchanged are not in changes and are not
 // offered: their stored score already reflects those inputs, and the drift
 // sweep and freshness backstop own everything outside the finding row.
+//
+// The offer runs detached from the caller's cancellation, on its own short
+// budget. It is made for findings that are already stored, often right after
+// the sync that stored them was cancelled (timeout, shutdown, memory pressure).
+// The retry reads those findings as unchanged and offers nothing for them, so
+// an offer that died with the sync would leave them unscored until a drift
+// check.
 func enqueueObservedChanges(ctx context.Context, recorder findingChangeRecorder, changes finding.ObservedChanges) {
+	if len(changes.New) == 0 && len(changes.Changed) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), observedChangesOfferBudget)
+	defer cancel()
 	queue := changeQueueFromContext(ctx)
 	if queue == nil {
 		refs := append(append([]finding.ObservedRef{}, changes.New...), changes.Changed...)

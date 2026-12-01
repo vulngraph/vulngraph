@@ -1,0 +1,95 @@
+// Shared recorder: drives the app in headless Chromium at 2x, resamples the
+// frames onto a fixed clock and encodes them with gifski.
+import { chromium } from 'playwright';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
+export async function open({ base, cookie, width = 1280, height = 800 }) {
+  const [name, value] = cookie.split('=');
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: 'dark' });
+  await ctx.addCookies([{ name, value, domain: new URL(base).hostname, path: '/', httpOnly: true, secure: false, sameSite: 'Lax' }]);
+  const page = await ctx.newPage();
+  // Headless Chromium draws no pointer; show one so clicks are readable.
+  await page.addInitScript(() => {
+    window.addEventListener('DOMContentLoaded', () => {
+      const c = document.createElement('div');
+      c.id = '__cursor';
+      c.style.cssText = 'position:fixed;z-index:2147483647;left:-40px;top:-40px;width:18px;height:18px;border-radius:50%;' +
+        'background:rgba(255,255,255,.92);box-shadow:0 0 0 2px rgba(0,0,0,.55),0 0 0 6px rgba(255,255,255,.18);' +
+        'pointer-events:none;transform:translate(-50%,-50%);transition:width .12s,height .12s';
+      document.body.appendChild(c);
+      addEventListener('mousemove', e => { c.style.left = e.clientX + 'px'; c.style.top = e.clientY + 'px'; }, true);
+      addEventListener('mousedown', () => { c.style.width = c.style.height = '12px'; }, true);
+      addEventListener('mouseup', () => { c.style.width = c.style.height = '18px'; }, true);
+    });
+  });
+  return { browser, page };
+}
+
+export async function record(page, run) {
+  // Page.startScreencast ignores the device scale factor, so frames come from
+  // a screenshot loop instead: full 2x pixels at whatever rate Chromium manages.
+  // cut() stops the clock while the app waits on something slow, so the wait
+  // does not appear in the recording; roll() starts it again.
+  const frames = [];
+  let on = true, cutAt = null, skipped = 0;
+  const now = () => performance.now() / 1000;
+  const rec = {
+    cut() { cutAt ??= now(); },
+    roll() { if (cutAt !== null) { skipped += now() - cutAt; cutAt = null; } },
+  };
+  const loop = (async () => {
+    while (on) {
+      if (cutAt !== null) { await new Promise(r => setTimeout(r, 40)); continue; }
+      const t = now() - skipped;
+      // JPEG at full quality: about a third of the PNG capture time, so motion
+      // is sampled often enough; frames become PNG again before encoding.
+      const data = await page.screenshot({ type: 'jpeg', quality: 100, caret: 'initial', animations: 'allow' });
+      if (cutAt === null) frames.push({ t, data });
+    }
+  })();
+  try { await run(rec); } finally { on = false; await loop; }
+  return frames;
+}
+
+// Frames arrive unevenly, so resample them onto a fixed clock.
+// speed > 1 plays the recording faster than it was captured.
+export function encode(frames, out, { fps = 12, width = 1600, quality = 100, tail = 1.5, speed = 1, dir = 'frames' } = {}) {
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(`${dir}/jpg`, { recursive: true });
+  frames.forEach((f, i) => writeFileSync(`${dir}/jpg/${i}.jpg`, f.data));
+  const jpgs = frames.map((_, i) => `${dir}/jpg/${i}.jpg`);
+  if (process.platform === 'darwin') execFileSync('sips', ['-s', 'format', 'png', ...jpgs, '--out', dir], { stdio: 'ignore' });
+  else execFileSync('magick', ['mogrify', '-format', 'png', '-path', dir, ...jpgs], { stdio: 'ignore' });
+  const t0 = frames[0].t, t1 = frames[frames.length - 1].t + tail;
+  const files = [];
+  let j = 0;
+  for (let i = 0, t = t0; t <= t1; i++, t = t0 + i * speed / fps) {
+    while (j + 1 < frames.length && frames[j + 1].t <= t) j++;
+    files.push(`${dir}/${j}.png`);
+  }
+  execFileSync(process.env.GIFSKI ?? 'gifski', ['--fps', String(fps), '--width', String(width), '--quality', String(quality), '--motion-quality', '100', '--lossy-quality', '100', '-o', out, ...files], { stdio: 'ignore' });
+  return { captured: frames.length, frames: files.length, seconds: (files.length / fps).toFixed(1) };
+}
+
+export async function glide(page, locator, { steps = 18 } = {}) {
+  const b = await locator.boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps });
+  await page.waitForTimeout(250);
+}
+
+// True when an edge label on the canvas is covered by a node card or by
+// another label. Labels and node names are plain unclassed divs on the canvas.
+export function labelHidden(page, labels, nodes) {
+  return page.evaluate(([labels, nodes]) => {
+    const own = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join('');
+    const divs = [...document.querySelectorAll('div')].filter(d => !d.className);
+    // A node card extends left of its name (icon) and below it (type line).
+    const rect = (el, card) => { const r = el.getBoundingClientRect(); return card ? { x: r.x - 34, y: r.y - 8, r: r.right + 8, b: r.bottom + 22 } : { x: r.x, y: r.y, r: r.right, b: r.bottom }; };
+    const L = divs.filter(d => labels.includes(own(d))).map(d => rect(d));
+    const N = divs.filter(d => nodes.includes(own(d))).map(d => rect(d, true));
+    const hit = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
+    return L.length !== labels.length || L.some((l, i) => N.some(n => hit(l, n)) || L.slice(i + 1).some(m => hit(l, m)));
+  }, [labels, nodes]);
+}

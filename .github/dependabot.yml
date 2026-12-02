@@ -1,17 +1,26 @@
-# One pull request per ecosystem per month, never one per dependency. Security
-# updates are separate and still open as soon as an advisory lands.
+# Grouped pull requests once a month, never one per dependency, except frontend
+# major versions (below). Security updates are separate and still open as soon
+# as an advisory lands.
 version: 2
 updates:
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     groups:
+      # The AWS SDK is about a third of go.mod and one upstream repository.
+      # With it in the catch-all group, the update job was cancelled at its
+      # time limit while reading that repository's commits for the pull request
+      # text, and no Go update opened at all. Listed second so everything else
+      # is not held up by it.
       go-dependencies:
         patterns: ["*"]
+        exclude-patterns: ["github.com/aws/*"]
+      aws-sdk:
+        patterns: ["github.com/aws/*"]
 
   - package-ecosystem: "gomod"
     directory: "/internal/graphdb/ladybug"
@@ -29,12 +38,16 @@ updates:
     directory: "/frontend"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
     groups:
+      # Minor and patch releases only. A major version gets its own pull
+      # request: grouped with the rest, one breaking release made the whole
+      # update unmergeable.
       frontend-dependencies:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

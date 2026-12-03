@@ -1,4 +1,4 @@
-import { EdgeLabelRenderer, useStore, type EdgeProps } from "@xyflow/react";
+import { EdgeLabelRenderer, useViewportStore, type EdgeProps } from "@xyflow/react";
 import { edgeWidth } from "./overview";
 
 // RelationshipEdge renders a Neo4j-style edge: a gentle fixed-curvature bezier
@@ -17,7 +17,7 @@ export function RelationshipEdge({
   data,
   markerEnd,
 }: EdgeProps) {
-  const zoom = useStore((s) => s.transform[2]);
+  const zoom = useViewportStore((s) => s.transform[2]);
 
   // Straight-line midpoint + small perpendicular offset for a gentle fixed bow.
   // At close zoom we increase the bow slightly so parallel edges separate.

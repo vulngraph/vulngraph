@@ -60,7 +60,7 @@ function withForeignSignal(inner: typeof fetch): typeof fetch {
 
 let mswFetch: typeof fetch;
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: "error" });
+  server.listen({ onUnhandledFrame: "error" });
   mswFetch = globalThis.fetch;
   globalThis.fetch = withForeignSignal(mswFetch);
 });

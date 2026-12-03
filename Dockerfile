@@ -80,7 +80,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # ── 3) Runtime ──────────────────────────────────────────────────────────────────
 FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# The upgrade takes Debian security fixes published since the pinned base image
+# was built; the image scan in CI fails on a package that has a fix and was
+# left behind.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
+    apt-get install -y --no-install-recommends \
       ca-certificates libssl3t64 && \
     rm -rf /var/lib/apt/lists/*
 COPY --from=build-ladybug /usr/local/lib/liblbug.so* /usr/local/lib/

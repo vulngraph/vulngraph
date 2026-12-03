@@ -1,0 +1,62 @@
+name: Image scan
+
+# Scans the Debian packages in the published edge image once a week. The pull
+# request check in ci.yaml only sees an image when someone opens a pull request;
+# a fix Debian publishes while main is quiet shows up here. The job fails when a
+# high or critical finding has a fix available, which means the image needs a
+# rebuild. Findings without a fix are listed in the run summary and do not fail
+# it. The Go binary and the frontend lockfile have their own checks in ci.yaml.
+
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  scan:
+    name: scan the edge image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: read # pull the image from ghcr.io
+    env:
+      TRIVY_USERNAME: ${{ github.actor }}
+      TRIVY_PASSWORD: ${{ github.token }}
+    steps:
+      - name: Install Trivy 0.76.2
+        env:
+          VERSION: "0.76.2"
+          SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+        run: |
+          set -euo pipefail
+          tarball="trivy_${VERSION}_Linux-64bit.tar.gz"
+          curl -sSfL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${VERSION}/${tarball}"
+          echo "${SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" trivy
+
+      - name: Resolve the image
+        id: image
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY,,}:edge" >> "$GITHUB_OUTPUT"
+
+      - name: List every high and critical finding in the run summary
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### OS package findings in \`$IMAGE\` (high and critical, fixed or not)"
+            echo '```'
+            "$RUNNER_TEMP/trivy" image --image-src remote --scanners vuln --pkg-types os \
+              --severity HIGH,CRITICAL --no-progress "$IMAGE"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: No fixable high or critical vulnerability in the image's OS packages
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: |
+          "$RUNNER_TEMP/trivy" image --image-src remote --scanners vuln --pkg-types os \
+            --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 --no-progress "$IMAGE"

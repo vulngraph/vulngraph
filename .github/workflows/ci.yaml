@@ -568,6 +568,11 @@ jobs:
         with:
           bun-version-file: .tool-versions
       - run: bun install --frozen-lockfile
+      # Every package in bun.lock. GitHub's dependency graph, and so Dependabot
+      # alerts, see only the packages package.json names. Accept an advisory
+      # with --ignore=<GHSA id> and the reason in a comment here.
+      - name: audit (no high or critical advisory in bun.lock)
+        run: bun audit --audit-level=high
       - run: bun run gen:api
       - run: git diff --exit-code src/lib/api.gen.ts
       # The "lint" script is the TypeScript type check (tsc); there is no linter.
@@ -1174,6 +1179,29 @@ jobs:
           docker run --rm graph:ci-smoke version
           echo "OK: binary loads its shared libraries (graph version exited 0)"
 
+      # The Debian packages in the runtime image. govulncheck covers the Go
+      # binary and the frontend job audits bun.lock; nothing else reads these.
+      # Only findings Debian has published a fix for fail the job: the rest
+      # cannot be acted on here and are listed by the weekly image scan. One
+      # architecture is enough, both install the same packages.
+      - name: Install Trivy 0.76.2
+        if: matrix.arch == 'amd64'
+        env:
+          VERSION: "0.76.2"
+          SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+        run: |
+          set -euo pipefail
+          tarball="trivy_${VERSION}_Linux-64bit.tar.gz"
+          curl -sSfL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${VERSION}/${tarball}"
+          echo "${SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" trivy
+      - name: No fixable high or critical vulnerability in the image's OS packages
+        if: matrix.arch == 'amd64'
+        run: |
+          "$RUNNER_TEMP/trivy" image --scanners vuln --pkg-types os --ignore-unfixed \
+            --severity HIGH,CRITICAL --exit-code 1 --no-progress graph:ci-smoke
+
   docs:
     name: documentation build and links
     runs-on: ubuntu-24.04
@@ -1194,6 +1222,24 @@ jobs:
           python -m unittest discover -s scripts -p docs_links_test.py
           python -m mkdocs build --strict
 
+  # Fails a pull request that adds or moves to a dependency version with a known
+  # high or critical advisory (Go modules, package.json, workflow actions). It
+  # compares the dependency graph of the base and the head, so it only exists
+  # for pull requests; govulncheck and the frontend audit cover what is already
+  # in the tree.
+  dependency-review:
+    name: dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
+
   # Performance is a pre-merge gate; do not repeat it on main or releases.
   pipeline-throughput:
     needs: changes
@@ -1203,7 +1249,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [changes, fetch-ladybug, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs]
+    needs: [changes, fetch-ladybug, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every applicable check to pass
@@ -1216,7 +1262,7 @@ jobs:
           import json, os, sys
           results = json.loads(os.environ["RESULTS"])
           required = {"changes", "fetch-ladybug", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
-          pr_only = {"migration-order", "docker-build", "pipeline-throughput"}
+          pr_only = {"dependency-review", "migration-order", "docker-build", "pipeline-throughput"}
           skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
           skip_heavy = os.environ.get("SKIP_HEAVY") == "true"
           expected = required | pr_only

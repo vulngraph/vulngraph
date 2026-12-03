@@ -4,6 +4,21 @@ Each ADR records one decision and why. **Read the relevant ADR before changing a
 covers** (CLAUDE.md). The overview that ties them together is
 [`../architecture.md`](../architecture.md); when a doc and the code disagree, the code wins.
 
+## Find the decision for your change
+
+For a small fix, begin with the row for the behavior you are changing. Read the status and amendment at the top of the linked ADR before its original context.
+
+| If you are changing… | Start here | What to check in the implementation |
+|---|---|---|
+| Which findings get re-scored | [024](024-change-driven-enrichment.md) for change detection, [014](014-enrichment-stage.md) for the enrichment stage | A finding being observed again and its score needing to change are separate events. |
+| Where a score or KEV flag is stored | [075](075-enrichment-write-ownership.md) updates the storage design in [014](014-enrichment-stage.md) | Producer findings and enrichment have separate writers. The KEV worker owns `known_exploited`. The status of 075 lists the parts that never shipped. |
+| How exposure affects a score | [067](067-scoring-integrity-pipeline.md) for internet hops, [080](080-unmeasured-is-not-zero.md) for missing evidence, [059](059-band-floor-family.md) for score floors | Zero hops means direct exposure. Missing reachability evidence must stay unknown. A score floor is a minimum band assigned by a rule. |
+| When a replacement graph can serve reads | [074](074-ladybug-rebuild-gate-is-a-content-digest.md) for change detection, [077](077-rebuild-fidelity-gate.md) for publication | The digest answers whether inputs changed. The fidelity check answers whether the candidate graph is complete enough to replace the serving graph. |
+| Which actions require a person | [087](087-no-autonomous-remediation.md) first, then [030](030-agentic-first-decision-pipeline.md) for the decision pipeline | In `internal/policy`, see `TestAutoExecuteGateRequiresKnownEvidence` and `TestGate_NoStateChangingInputIsAutonomous`. |
+| Which scanners a worker may start | [097](097-retire-external-scanning.md) for the retirement decision, [096](096-opt-in-vm-disk-scanning.md) for opt-in disk inventory | The embedded external scanning engine in [009](009-embedded-nuclei-sdk.md) is historical. VM disk inventory has a separate authorization path. |
+
+For compliance reporting ([019](019-compliance-reporting-and-evidence.md)), forcing a connector resync ([073](073-connector-force-resync.md)), and the agent runtime and first-party agents ([085](085-agent-runtime.md), [086](086-first-party-agents.md)), check implementation status before depending on an interface. The full index also records retired numbers so old references remain traceable.
+
 ## Start here
 
 New to the codebase? These explain most of how the system is shaped:
@@ -13,7 +28,7 @@ New to the codebase? These explain most of how the system is shaped:
 3. [010](010-enforced-layering.md) — the domain layering, and which parts the linter enforces
 4. [025](025-graph-topology-and-reachability.md) — graph topology and computed internet reachability
 5. [048](048-graphschema-registry.md) — `internal/graphschema`, the single source of truth for edges
-6. [049](049-graph-edge-staleness.md) — edges are re-stamped, never deleted; every reader filters on freshness
+6. [049](049-graph-edge-staleness.md) — how readers filter stale edges; see [081](081-deletion-authority-shadow-mode.md) for deletion authority
 7. [074](074-ladybug-rebuild-gate-is-a-content-digest.md) and [077](077-rebuild-fidelity-gate.md) — when the in-memory graph is rebuilt, and when a rebuild is refused
 8. [080](080-unmeasured-is-not-zero.md) — unmeasured evidence is unknown, never zero
 9. [084](084-provider-neutral-llm-seam.md) — the provider-neutral LLM seam
@@ -37,7 +52,7 @@ unused). Each ADR's own status line carries the dates and detail.
 | [006](006-embedded-opa.md) | OPA embedded as a Go library | superseded (the gate is the Go function `policy.Decide`; OPA is no longer a dependency) |
 | [007](007-clouds-and-cis-scope.md) | AWS + GCP + GitHub only; focused CIS check set | amended |
 | [008](008-no-monitoring-stack.md) | No monitoring/error-tracking stack | superseded in part by 037 |
-| [009](009-embedded-nuclei-sdk.md) | Nuclei embedded via its official Go SDK | accepted |
+| [009](009-embedded-nuclei-sdk.md) | Nuclei embedded via its official Go SDK | superseded by [097](097-retire-external-scanning.md) |
 | [010](010-enforced-layering.md) | Layering: import bans lint-enforced, the rest in review | accepted |
 | [011](011-mcp-first-a2a-deferred.md) | MCP server in the binary; A2A deferred | superseded in part by 015 |
 | [012](012-supply-chain-first-class.md) | Supply chain is a first-class domain | accepted |
@@ -48,7 +63,7 @@ unused). Each ADR's own status line carries the dates and detail.
 | [017](017-openapi-spec.md) | OpenAPI spec as the API contract | amended |
 | [018](018-findings-pagination.md) | Keyset pagination for findings | amended |
 | [019](019-compliance-reporting-and-evidence.md) | Compliance reporting with frozen evidence | not implemented |
-| [020](020-context-aware-active-scanning.md) | Context-aware active scanning | partially implemented |
+| [020](020-context-aware-active-scanning.md) | Context-aware active scanning | active external scanning superseded by [097](097-retire-external-scanning.md) |
 | [021](021-change-driven-context-aware-reasoning.md) | Change-driven, context-aware reasoning | accepted |
 | [022](022-incremental-diff-sync.md) | Incremental, diff-based sync | amended |
 | [023](023-asset-provenance.md) | Asset provenance | accepted |
@@ -125,7 +140,5 @@ unused). Each ADR's own status line carries the dates and detail.
 | [094](094-node-posture-reader.md) | Kubernetes control-plane and node posture without new privileges | accepted |
 | [095](095-upstream-ladybugdb.md) | Run upstream LadybugDB, unmodified | accepted |
 | [096](096-opt-in-vm-disk-scanning.md) | Opt-in VM disk scanning, and the one cloud write it needs | accepted |
-
 | [097](097-retire-external-scanning.md) | Retire active external scanning; preserve opt-in disk inventory | accepted |
-
 | [098](098-precise-storage-versions.md) | Precise storage versions and verified resumable upgrades | accepted |

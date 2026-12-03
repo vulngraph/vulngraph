@@ -225,7 +225,7 @@ function ChannelForm({
                   }`}
                 >
                   {ev.label}
-                  {notEmitted && <span className="ml-1 text-amber">({NOT_EMITTED})</span>}
+                  {notEmitted && <> <span className="text-amber">({NOT_EMITTED})</span></>}
                 </button>
               );
             })}
@@ -380,7 +380,7 @@ function ChannelRow({ ch, isAdmin, unwired }: { ch: AlertChannel; isAdmin: boole
               ch.event_types.map((e) => (
                 <span key={e} className="rounded border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[11px] text-text-2">
                   {eventLabel(e)}
-                  {ch.unwired_event_types?.includes(e) && <span className="ml-1 text-amber">({NOT_EMITTED})</span>}
+                  {ch.unwired_event_types?.includes(e) && <> <span className="text-amber">({NOT_EMITTED})</span></>}
                 </span>
               ))
             )}

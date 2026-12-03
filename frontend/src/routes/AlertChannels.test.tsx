@@ -178,7 +178,7 @@ test("event types nothing emits yet are labelled, in the form and on channel row
     await screen.findByText("Inventory drift, Connector failure: not emitted yet, so this channel never receives them."),
   ).toBeInTheDocument();
   // A routed channel marks only its unwired chip.
-  expect(screen.getByText("Connector failure").textContent).toBe("Connector failure(not emitted yet)");
+  expect(screen.getByText("Connector failure").textContent).toBe("Connector failure (not emitted yet)");
   expect(screen.getByText("New high/critical finding").textContent).toBe("New high/critical finding");
 
   // The form labels the choice before any channel routes it, and keeps it selectable.

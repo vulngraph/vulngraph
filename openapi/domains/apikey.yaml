@@ -77,17 +77,15 @@ components:
         prefix: { type: string, description: "First 8 chars of key (gph_xxxx)" }
         scopes: { $ref: '#/components/schemas/APIKeyScope' }
         last_used_at:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
           description: >
             Last successful authentication, accurate to a minute: a use within
             a minute of the stored value does not rewrite it. Null when never
             used.
         expires_at:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
           description: >
             When the key stops authenticating: its own expiry capped at
             created_at + the maximum lifetime. Keys created before the cap with

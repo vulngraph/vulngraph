@@ -149,9 +149,8 @@ components:
           type: boolean
           description: True once expires_at has passed. Expired suppressions are kept so the finding can say its exception expired.
         last_reviewed_at:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
           description: Last renewal; null when never reviewed since it was created.
         reviewed_by: { type: string, description: Who last renewed it; empty when never reviewed. }
     SuppressRequest:

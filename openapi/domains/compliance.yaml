@@ -142,9 +142,8 @@ components:
             sync within 24h (connector.DefaultStaleAfter) or repeatedly Partial,
             or inventory no enabled connector refreshes. Never passing.
         evidence_as_of:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
           description: Oldest last successful sync behind the requirement; null when unknown.
     ComplianceCloud:
       type: object
@@ -154,9 +153,8 @@ components:
         connectors: { type: integer, description: Enabled collecting connectors. }
         has_inventory: { type: boolean }
         evidence_as_of:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
           description: Oldest last successful sync across the provider's connectors; null when one never synced.
         stale: { type: boolean }
     ComplianceFramework:

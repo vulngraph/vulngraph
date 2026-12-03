@@ -215,7 +215,7 @@ components:
         totp_enabled: { type: boolean }
         created_at: { type: string, format: date-time }
         disabled: { type: boolean, description: True when an admin has disabled (offboarded) the user. }
-        disabled_at: { type: string, format: date-time, nullable: true, description: When the user was disabled; null while active. }
+        disabled_at: { type: [string, 'null'], format: date-time, description: When the user was disabled; null while active. }
     UpdateUserRequest:
       type: object
       minProperties: 1

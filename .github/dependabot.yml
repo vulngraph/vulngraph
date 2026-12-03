@@ -50,6 +50,12 @@ updates:
       frontend-majors:
         patterns: ["*"]
         update-types: ["major"]
+    # openapi-typescript (gen:api) needs the TypeScript compiler API and
+    # declares typescript ^5 as its peer; TypeScript 7 does not ship that API,
+    # so the generator crashes. Take the major once the generator supports it.
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

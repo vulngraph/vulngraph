@@ -44,7 +44,7 @@ func TestEnrichCancellationCannotPublishDegradedOutput(t *testing.T) {
 				if preparationOnly {
 					// Batch callers must not receive a successful degraded measurement
 					// even when the later publication guard also checks cancellation.
-					_, err = svc.prepare(ctx, sampleFinding())
+					_, err = svc.prepare(ctx, sampleFinding(), svc.sources)
 				} else {
 					_, err = svc.Enrich(ctx, sampleFinding())
 				}

@@ -70,18 +70,20 @@ type BeliefFormer interface {
 }
 
 type Service struct {
-	findings FindingWriter
-	signals  SignalRepo
-	sources  []Source
-	safety   FixSafetyProvider        // nil => structural safety left unknown (SafetyClass "")
-	reach    ReachProvider            // nil => must-fix reachability unknown
-	blast    BlastRadiusCounter       // nil => must-fix blast unknown
-	scReach  SupplyChainReachProvider // nil => supply-chain must-fix reachability unknown
-	rbac     RBACBindingResolver      // nil => k8s RBAC subject set unknown for Roles
-	beliefs  BeliefFormer             // nil => no belief formed
-	sso      SSOResolver              // nil => SSO grounding off (isControlled uses trust metadata only)
-	owners   OwnerResolver            // nil => owner left unresolved (routes as unowned)
-	runners  RunnerLineage            // nil => package findings keep the purl's own routing
+	findings  FindingWriter
+	signals   SignalRepo
+	readPeers func(context.Context, []string) (map[string]*peerWitnesses, error)
+	peerReach ReachProvider
+	sources   []Source
+	safety    FixSafetyProvider        // nil => structural safety left unknown (SafetyClass "")
+	reach     ReachProvider            // nil => must-fix reachability unknown
+	blast     BlastRadiusCounter       // nil => must-fix blast unknown
+	scReach   SupplyChainReachProvider // nil => supply-chain must-fix reachability unknown
+	rbac      RBACBindingResolver      // nil => k8s RBAC subject set unknown for Roles
+	beliefs   BeliefFormer             // nil => no belief formed
+	sso       SSOResolver              // nil => SSO grounding off (isControlled uses trust metadata only)
+	owners    OwnerResolver            // nil => owner left unresolved (routes as unowned)
+	runners   RunnerLineage            // nil => package findings keep the purl's own routing
 
 	ownerTagKeys []string // owner tag keys for owners; nil => asset.DefaultOwnerTagKeys
 	timeout      time.Duration
@@ -181,7 +183,7 @@ func NewService(findings FindingWriter, signals SignalRepo, sources []Source, op
 // records the per-source breakdown, and returns the score so the caller can gate
 // the decision pipeline on it.
 func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) {
-	prepared, err := s.prepare(ctx, f)
+	prepared, err := s.prepare(ctx, f, s.scoringSources(ctx, []finding.Finding{f}))
 	if err != nil {
 		return Score{}, err
 	}
@@ -193,8 +195,8 @@ func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) 
 
 // prepare is shared by individual and bounded batch execution. It makes no
 // durable writes, so a failed or interrupted evaluation cannot publish a score.
-func (s *Service) prepare(ctx context.Context, f finding.Finding) (preparedEnrichment, error) {
-	factors, unmeasured := s.gather(ctx, f)
+func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Source) (preparedEnrichment, error) {
+	factors, unmeasured := s.gather(ctx, f, sources)
 	score := Aggregate(factors)
 
 	f.Score = score.Value
@@ -322,7 +324,7 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding) (preparedEnric
 	}
 	if flagged {
 		f.KnownExploited = true
-		return s.prepare(ctx, f)
+		return s.prepare(ctx, f, sources)
 	}
 
 	// Writers extend their budget to finish valid computed rows. A cancelled
@@ -370,13 +372,13 @@ func (s *Service) Factors(ctx context.Context, findingID string) ([]Factor, erro
 // is logged and reported unmeasured — enrichment still produces a score from
 // the rest. An erroring source's factor is kept only if it says it applied
 // (a fail-safe ceiling; see Source.Evaluate).
-func (s *Service) gather(ctx context.Context, f finding.Finding) (factors []Factor, unmeasured []string) {
+func (s *Service) gather(ctx context.Context, f finding.Finding, sources []Source) (factors []Factor, unmeasured []string) {
 	logger := log.FromContext(ctx)
 	var (
 		mu sync.Mutex
 		wg sync.WaitGroup
 	)
-	for _, src := range s.sources {
+	for _, src := range sources {
 		src := src
 		wg.Add(1)
 		go func() {

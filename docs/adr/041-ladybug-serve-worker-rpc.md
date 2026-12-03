@@ -110,15 +110,9 @@ miss as a one-asset, typeless, zero-edge blast radius **with a nil error**, and
 pruned `dns_record` (e.g. a subdomain-takeover candidate) could be sized as zero-blast. It now
 delegates to the ClickHouse BFS, the same thing its not-ready branch already did.
 
-Where the Ladybug answer for a pruned node is *correct* rather than merely empty, it
-was deliberately left alone, because a ClickHouse fallback there would be worse
-than the gap: `BlastRadiusCount` returns 0 for a node with no retention edge, and
-that is the graph's own semantics — the CH BFS walks pure-topology adjacency
-(`in_vpc`, `member_of_zone`, `runs_in`) and would re-inflate blast scores with the
-zero-value clusters the filter removes, at the cost of a sequential CH BFS for every
-open finding that sits on a pruned asset. Likewise the node-signal reads
-(`NodeSignals`, `IsExposedEdge`, `InternetHops`, `ladybugPeerFindings`) are safe by
-construction and not by luck: `prewarmSignalCache` is keyed by finding
-`resource_id`, not by graph membership, so any id that carries a finding is
-answered from the ClickHouse rollup; and every exposure/reach edge type is a
-retention edge, so a node with one is never pruned in the first place.
+For enrichment, a loaded seed with no traversable neighbors has a measured blast
+count of zero. A missing seed returns `ErrBlastSeedMissing`, allowing the worker
+to try the ClickHouse blast reader. That fallback can add read cost for pruned
+resources and uses the relationships available in ClickHouse. Finding rollups
+remain available by resource ID even when the graph omits the resource. Its
+internet distance stays unknown until graph membership and reach are measured.

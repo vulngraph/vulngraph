@@ -223,9 +223,6 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// must never demote (see sources_takeover_probe.go).
 	takeoverResolver := enrich.NewNetResolver(3 * time.Second)
 	var respondBlast respond.BlastRadiusProvider = assetSvc
-	// Peer findings for AttackPaths + ToxicCombo: ladybug node signals when available
-	// (pre-computed privesc_count + exposed = zero CH reads), CH otherwise.
-	var peerFindings enrich.ResourceFindings = findingSvc
 	// SupplyChainExposure: ladybug Neighbors replaces 2 sequential CH edge hops
 	// (deploys_to + exposed_to_internet) when ladybug is available.
 	var supplyChainLadybug enrich.LadybugDeployGraph
@@ -236,7 +233,6 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	if graphDB != nil {
 		blastSource.Counter = graphDB // ladybug primary for scoring (single count query)
 		respondBlast = &ladybugBlastProvider{graph: graphDB, assets: assetSvc}
-		peerFindings = &ladybugPeerFindings{graph: graphDB, fallback: findingSvc}
 		supplyChainLadybug = &ladybugDeployGraph{graph: graphDB}
 		reachProvider = &ladybugGraphCtx{graph: graphDB} // only InternetHops is used
 	}
@@ -253,19 +249,17 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// SSO permission set that grants admin is not demoted as "SSO-gated". Shared by
 	// IdentityHygiene (un-suppress) and the must-fix isControlled check.
 	ssoResolver := &enrich.AssetSSOResolver{Lister: assetSvc}
-	enrichSvc := enrich.NewService(findingSvc, enrich.NewSignalCHRepo(ch), []enrich.Source{
+	signalRepo := enrich.NewSignalCHRepo(ch)
+	enrichSvc := enrich.NewService(findingSvc, signalRepo, []enrich.Source{
 		enrich.BaseSeverity{},
-		enrich.ExposureType{},                      // medium exposure findings boosted to the high band
-		enrich.CriticalFloor{},                     // context-independent criticals (root access key) → page band floor
-		enrich.ThreatFloor{Findings: peerFindings}, // GuardDuty/SCC active-threat findings → actionable/page (not buried in monitor); corroborated DNS-observation hits escalate too
-		enrich.SignalFloor{},                       // secrets/web-vulns/IaC on edge-less resource types → out of monitor
-		enrich.HygieneCeiling{},                    // IAM hygiene/optimization advisories (right-size, rotate, disable-if-unused) capped below page band
+		enrich.ExposureType{},   // medium exposure findings boosted to the high band
+		enrich.CriticalFloor{},  // context-independent criticals (root access key) → page band floor
+		enrich.SignalFloor{},    // secrets/web-vulns/IaC on edge-less resource types → out of monitor
+		enrich.HygieneCeiling{}, // IAM hygiene/optimization advisories (right-size, rotate, disable-if-unused) capped below page band
 		enrich.KEV{},
 		enrich.RootCauseKEV{}, // a base-image root cause pages for the KEV members it carries (their own alerts are suppressed)
 		blastSource,
-		enrich.TeamHistory{Provider: memorySvc},    // decaying-memory model
-		enrich.AttackPaths{Findings: peerFindings}, // ladybug signals: zero CH when ladybug on
-		enrich.ToxicCombo{Findings: peerFindings, Reach: reachProvider}, // + transitive reachability
+		enrich.TeamHistory{Provider: memorySvc}, // decaying-memory model
 		&enrich.CrossCluster{Findings: findingSvc},
 		supplyChainExposure,            // ladybug: 1 call vs 3 CH hops
 		enrich.EPSS{Scores: epssCache}, // exploit probability
@@ -291,6 +285,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		// graph seams that answer "what depends on this / is it used / where is it
 		// fixed" (see internal/app/enrich/safety.go).
 		enrich.WithSafetyProvider(assetSvc),
+		enrich.WithPeerScoring(signalRepo, reachProvider),
 		// Evidence-backed must-fix tier: reachability (Ladybug internet_hops) + blast
 		// counter it weighs. Nil reachProvider (Ladybug off) → no-op. Wires the whole
 		// blastSource (Ladybug-primary/ClickHouse-fallback), not its bare Ladybug
@@ -345,7 +340,6 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	governSvc := govern.NewService(governRepo, reasonCache, findingSvc, memorySvc, respondAudit).
 		WithPatterns(governRepo)
 
-	signalRepo := enrich.NewSignalCHRepo(ch)
 	respondSvc := respond.NewService(
 		reason.New(llmUsage.Client(llmClient, llmusage.PurposeReason), getenv("REASON_MODEL")),
 		policy.Gate{}, memorySvc, respondBlast, respondAudit,

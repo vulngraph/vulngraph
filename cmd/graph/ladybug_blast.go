@@ -13,65 +13,13 @@ import (
 // ladybugBlastMaxNodes caps the blast walk node budget — mirrors asset.maxNodeBudget.
 const ladybugBlastMaxNodes = 500
 
-// signalGraph is the Ladybug surface ladybugPeerFindings/ladybugGraphCtx need.
+// signalGraph is the Ladybug surface ladybugGraphCtx needs.
 // *graphstore.Service satisfies it. Narrowed to an interface (rather than the
 // concrete type) so a not-found NodeSignals response can be exercised in a unit
 // test without a live Ladybug connection.
 type signalGraph interface {
 	Ready() bool
 	TryNodeSignals(ctx context.Context, id string) (graphstore.NodeSignals, error)
-}
-
-// ─── Peer findings from ladybug signals ─────────────────────────────────────────
-
-// ladybugPeerFindings implements enrich.ResourceFindings using ladybug node signal
-// columns instead of querying ClickHouse. It synthesizes ciem_privesc and
-// exposure "virtual" findings from n.PrivescCount and n.Exposed which are
-// pre-computed from the finding rollup at ladybug sync time.
-//
-// This replaces the two identical CH peer-findings reads that AttackPaths and
-// ToxicCombo each fire independently — making both sources zero-CH-query.
-type ladybugPeerFindings struct {
-	graph signalGraph
-	// fallback is the ClickHouse-backed peer-findings reader (finding.Service),
-	// used whenever Ladybug is unavailable or its pool is busy. Without it, peer
-	// findings silently return nil during a rebuild/deploy window → AttackPaths
-	// and ToxicCombo lose their bonus → genuinely toxic findings score LOW and
-	// (because enrich swallows source errors as "degrading") that low score is
-	// persisted. CH is the source of truth, so the fallback keeps scoring correct.
-	fallback interface {
-		List(ctx context.Context, f finding.Filter) ([]finding.Finding, error)
-	}
-}
-
-func (k *ladybugPeerFindings) List(ctx context.Context, f finding.Filter) ([]finding.Finding, error) {
-	if f.ResourceID == "" {
-		return nil, nil
-	}
-	// Use Ladybug signals only when the graph is ready AND a non-blocking read
-	// succeeds AND the node was actually found. Any other state (not ready, pool
-	// busy, lookup error, or not found — err==nil with sig.InternetHops still
-	// ReachUnknown, see the IsExposedEdge comment below) falls back to ClickHouse
-	// so the window between deploy and a populated graph never under-scores
-	// AttackPaths / ToxicCombo, and a pruned/not-yet-loaded resource never reports
-	// zero peer findings for one it actually has.
-	if k.graph.Ready() {
-		sig, err := k.graph.TryNodeSignals(ctx, f.ResourceID)
-		if err == nil && sig.InternetHops != graphstore.ReachUnknown {
-			peers := make([]finding.Finding, 0, sig.PrivescCount+1)
-			for i := 0; i < sig.PrivescCount; i++ {
-				peers = append(peers, finding.Finding{Type: "ciem_privesc", ResourceID: f.ResourceID})
-			}
-			if sig.Exposed {
-				peers = append(peers, finding.Finding{Type: "exposure", ResourceID: f.ResourceID})
-			}
-			return peers, nil
-		}
-	}
-	if k.fallback != nil {
-		return k.fallback.List(ctx, f)
-	}
-	return nil, nil
 }
 
 // ─── Fingerprint context from ladybug ───────────────────────────────────────────

@@ -58,12 +58,13 @@ func (s *Service) EnrichBatch(ctx context.Context, rows []finding.Finding) ([]Sc
 			return nil, fmt.Errorf("EnrichBatch: resolved finding %q", f.ID)
 		}
 	}
+	sources := s.scoringSources(ctx, rows)
 	prepared := make([]preparedEnrichment, 0, len(rows))
 	for _, f := range rows {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("EnrichBatch: interrupted: %w", err)
 		}
-		result, err := s.prepare(ctx, f)
+		result, err := s.prepare(ctx, f, sources)
 		if err != nil {
 			return nil, fmt.Errorf("EnrichBatch: finding %s: %w", f.ID, err)
 		}
@@ -92,7 +93,7 @@ func (s *Service) EnrichBatch(ctx context.Context, rows []finding.Finding) ([]Sc
 			}
 			f := prepared[i].finding
 			f.KnownExploited = true
-			p, err := s.prepare(ctx, f)
+			p, err := s.prepare(ctx, f, sources)
 			if err != nil {
 				return nil, fmt.Errorf("EnrichBatch: refreshed KEV: %w", err)
 			}

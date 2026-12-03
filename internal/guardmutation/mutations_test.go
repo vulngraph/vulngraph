@@ -2874,17 +2874,11 @@ var mutations = []Mutation{
 			"ciem_privesc findings reports bucket \"0\" instead of falling back to ClickHouse",
 	},
 	{
-		Guard: "TestLadybugPeerFindings_NotFoundFallsBackToClickHouse", Pkg: "./cmd/graph",
-		File: "cmd/graph/ladybug_blast.go",
-		Old: "\t\tsig, err := k.graph.TryNodeSignals(ctx, f.ResourceID)\n" +
-			"\t\tif err == nil && sig.InternetHops != graphstore.ReachUnknown {\n" +
-			"\t\t\tpeers := make([]finding.Finding, 0, sig.PrivescCount+1)",
-		New: "\t\tsig, err := k.graph.TryNodeSignals(ctx, f.ResourceID)\n" +
-			"\t\tif err == nil {\n" +
-			"\t\t\tpeers := make([]finding.Finding, 0, sig.PrivescCount+1)",
-		Why: "restores ladybugPeerFindings.List trusting err==nil alone — a not-found resource synthesizes zero " +
-			"ciem_privesc/exposure peer findings instead of falling back to ClickHouse, silently under-scoring " +
-			"AttackPaths and ToxicCombo for anything Ladybug hasn't loaded yet",
+		Guard: "TestPeerWitnessesPreserveScoringAtTheBound", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/peers.go",
+		Old:  "&& n < 2 {",
+		New:  "&& n < 1 {",
+		Why:  "without the second finding for a technique, excluding the subject can hide its independently observed peer",
 	},
 	{
 		Guard: "TestChunkIDs_SplitsIntoIDChunkSizeBatches", Pkg: "./internal/app/explore",

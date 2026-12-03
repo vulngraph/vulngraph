@@ -3,7 +3,6 @@ package graphstore
 import (
 	"fmt"
 	"maps"
-	"strings"
 	"time"
 )
 
@@ -83,10 +82,11 @@ func (s *Service) refreshSignalCache(current map[string]NodeSignals) {
 	}
 	index := s.blastAdj.Load()
 	update := func(id string, sig NodeSignals) {
-		merged := ov.signalsFor(id, sig, notReached)
-		if strings.HasPrefix(id, "pkg:") {
-			merged.InternetHops = ReachUnknown
+		loaded := false
+		if index != nil {
+			_, loaded = index.meta[id]
 		}
+		merged := ov.cachedSignals(id, sig, notReached, loaded)
 		if old, ok := s.nodeSignalsCache.Load(id); !ok || servedOf(old.(NodeSignals)) != servedOf(merged) {
 			s.noteSignalChange(id)
 		}

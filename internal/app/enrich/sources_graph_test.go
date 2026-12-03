@@ -10,20 +10,14 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
-// fakeFindings returns a fixed finding set, ignoring the filter except for the
-// ResourceID/Source predicates the sources rely on.
 type fakeFindings struct{ all []finding.Finding }
 
-func (f fakeFindings) List(_ context.Context, flt finding.Filter) ([]finding.Finding, error) {
+func (f fakeFindings) Peers(_ context.Context, resource string) ([]finding.Finding, error) {
 	var out []finding.Finding
 	for _, fd := range f.all {
-		if flt.ResourceID != "" && fd.ResourceID != flt.ResourceID {
-			continue
+		if fd.ResourceID == resource {
+			out = append(out, fd)
 		}
-		if flt.Source != "" && fd.Source != flt.Source {
-			continue
-		}
-		out = append(out, fd)
 	}
 	return out, nil
 }

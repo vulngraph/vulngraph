@@ -205,7 +205,7 @@ func TestThreatFloor_DNSObservation_SameFamilyPeersDoNotCorroborate(t *testing.T
 
 type failingFindings struct{}
 
-func (failingFindings) List(context.Context, finding.Filter) ([]finding.Finding, error) {
+func (failingFindings) Peers(context.Context, string) ([]finding.Finding, error) {
 	return nil, errors.New("clickhouse: timeout")
 }
 

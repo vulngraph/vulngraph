@@ -255,7 +255,7 @@ func (t ThreatFloor) corroboratedByAnotherThreat(ctx context.Context, f finding.
 	if t.Findings == nil || f.ResourceID == "" || !isDNSObservationFamily(f.CheckID) {
 		return false, nil
 	}
-	peers, err := t.Findings.List(ctx, finding.Filter{ResourceID: f.ResourceID, Limit: 200})
+	peers, err := t.Findings.Peers(ctx, f.ResourceID)
 	if err != nil {
 		return false, err
 	}

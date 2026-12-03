@@ -51,3 +51,24 @@ func TestBlastCountAdjacencyMatchesNativeCap(t *testing.T) {
 	require.Equal(t, blastRadiusCountCap, want)
 	require.Equal(t, want, got)
 }
+
+func TestBlastRadiusMissingSeedIsNotMeasuredZero(t *testing.T) {
+	s, conn := openSeededGraph(t)
+	require.NoError(t, runQuery(conn, "CREATE (:`"+NodeSSOGroup+"` {id:'isolated-group'})"))
+	groupCount, err := s.BlastRadiusCount(t.Context(), "isolated-group", 2)
+	require.NoError(t, err)
+	require.Zero(t, groupCount)
+	// Before a topology index is published the native reader also needs
+	// positive membership evidence before returning a measured count.
+	_, err = s.BlastRadiusCount(t.Context(), "outside-projection", 2)
+	require.ErrorIs(t, err, ErrBlastSeedMissing)
+	_, err = s.BlastRadiusCount(t.Context(), "a1", 2)
+	require.NoError(t, err)
+	assets := []asset.Asset{{ID: "isolated", Type: "ec2_instance", RiskScore: 10}, {ID: "outside-projection", Type: "ec2_instance"}}
+	require.NoError(t, s.SyncFromSources(t.Context(), 0, stubAssets{assets}, stubEdges{}, nil))
+	n, err := s.BlastRadiusCount(t.Context(), "isolated", 2)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	_, err = s.BlastRadiusCount(t.Context(), "outside-projection", 2)
+	require.ErrorIs(t, err, ErrBlastSeedMissing)
+}

@@ -219,6 +219,7 @@ const SchemaDDLChecksum = "838d4c7c6f3c71d7"
 const InternetNodeID = "internet"
 
 var (
+	ErrBlastSeedMissing   = errors.New("graphstore: blast seed outside loaded topology")
 	ErrLadybugUnavailable = errors.New("graphstore: ladybug unavailable")
 	ErrSchemaMismatch     = errors.New("graphstore: schema version mismatch — rebuild required")
 	ErrReadOnly           = errors.New("graphstore: write operations not permitted on query connection")

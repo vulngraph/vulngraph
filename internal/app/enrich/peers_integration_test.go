@@ -1,0 +1,97 @@
+//go:build integration
+
+package enrich
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+)
+
+// Exercise the same source registration used by the worker through finding
+// and factor persistence, including later moves, resolutions and reopens.
+func TestPeerScoringPublishesOpenEvidenceAcrossGraphModes(t *testing.T) {
+	ctx, findings, base, prefix := enrichHarness(t)
+	signals := base.signals.(*SignalCHRepo)
+	t.Cleanup(func() {
+		for _, table := range []string{"findings", "finding_enrichment", "signals"} {
+			_ = signals.ch.Exec(context.Background(), "ALTER TABLE "+table+" DELETE WHERE startsWith(id, ?)", prefix)
+		}
+	})
+	row := func(id, typ, check string) finding.Finding {
+		return finding.Finding{ID: prefix + id, ResourceID: prefix, Source: "aws_guardduty", Type: typ, CheckID: check, Severity: finding.SeverityLow, DetectedAt: time.Now()}
+	}
+	dns := row("dns", "threat", "Trojan:EC2/PhishingDomainRequest!DNS")
+	threat := row("threat", "threat", "Backdoor:EC2/C&CActivity.B")
+	self := row("self", "ciem_privesc", "tech-a")
+	duplicate := row("dup", "ciem_privesc", "tech-a")
+	other := row("other", "ciem_privesc", "tech-b")
+	exposed := row("exposure", "exposure", "public-bucket")
+	rows := []finding.Finding{dns, threat, self, duplicate, other, exposed}
+	for i := range 215 {
+		f := row(fmt.Sprint("noise", i), "hygiene", "unrelated")
+		f.Source = "cspm"
+		rows = append(rows, f)
+	}
+	require.NoError(t, findings.RecordObserved(ctx, rows))
+	check := func(t *testing.T, reach ReachProvider, corroborated bool, points int) {
+		t.Helper()
+		s := NewService(findings, signals, []Source{BaseSeverity{}}, WithPeerScoring(signals, reach))
+		read := s.readPeers
+		reads := 0
+		s.readPeers = func(ctx context.Context, ids []string) (map[string]*peerWitnesses, error) {
+			reads++
+			require.Equal(t, []string{prefix}, ids)
+			return read(ctx, ids)
+		}
+		scores, err := s.EnrichBatch(ctx, []finding.Finding{dns, self})
+		require.NoError(t, err)
+		require.Equal(t, 1, reads)
+		for i, target := range []finding.Finding{dns, self} {
+			persisted, err := findings.Get(ctx, target.ID)
+			require.NoError(t, err)
+			require.Equal(t, scores[i].Value, persisted.Score)
+			factors, err := signals.Factors(ctx, target.ID)
+			require.NoError(t, err)
+			require.Equal(t, scores[i].Factors, factors)
+			bySource := map[string]Factor{}
+			for _, factor := range factors {
+				bySource[factor.Source] = factor
+			}
+			if i == 0 {
+				if corroborated {
+					require.Equal(t, ThresholdHigh, bySource[sourceThreatFloor].Floor)
+					require.GreaterOrEqual(t, int(persisted.Score), ThresholdHigh)
+				} else {
+					require.Equal(t, ThresholdHigh, bySource[sourceThreatFloor].Ceiling)
+					require.Less(t, int(persisted.Score), ThresholdHigh)
+				}
+			} else {
+				require.Equal(t, points, bySource[sourceAttackPaths].Points)
+			}
+		}
+	}
+	for _, mode := range []struct {
+		name  string
+		reach ReachProvider
+	}{
+		{"ready", fakeReach{hops: 3, ok: true}}, {"busy", fakeReach{err: fmt.Errorf("busy")}}, {"disabled", nil},
+	} {
+		t.Run(mode.name, func(t *testing.T) { check(t, mode.reach, true, 14) })
+	}
+	// Keep the corroborator open on a different resource. Its previous version
+	// on this host must not corroborate. A resolved duplicate no longer counts.
+	threat.ResourceID = prefix + "-other"
+	threat.Source = "gcp_scc" // another physical (source,id) key retains the prior host row
+	require.NoError(t, findings.RecordObserved(ctx, []finding.Finding{threat}))
+	require.NoError(t, findings.Resolve(ctx, []finding.Finding{duplicate, other}, finding.ReasonFixed))
+	check(t, nil, false, 0)
+	threat.ResourceID = prefix
+	threat.Source = "aws_guardduty"
+	require.NoError(t, findings.RecordObserved(ctx, []finding.Finding{threat, other}))
+	check(t, nil, true, 8)
+}

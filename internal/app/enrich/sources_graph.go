@@ -10,12 +10,9 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
-// ResourceFindings lists the other findings on a given resource. finding.Service
-// implements it (List with a ResourceID filter). It is the read seam the
-// graph-aware sources share, so they reason about an asset's full finding set
-// rather than the single finding in isolation.
+// ResourceFindings supplies the open peer evidence required by the three scorers.
 type ResourceFindings interface {
-	List(ctx context.Context, f finding.Filter) ([]finding.Finding, error)
+	Peers(context.Context, string) ([]finding.Finding, error)
 }
 
 // ── attack paths ─────────────────────────────────────────────────────────────
@@ -48,7 +45,7 @@ func (a AttackPaths) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 	if f.ResourceID == "" {
 		return Factor{}, false, nil
 	}
-	peers, err := a.Findings.List(ctx, finding.Filter{ResourceID: f.ResourceID, Limit: 200})
+	peers, err := a.Findings.Peers(ctx, f.ResourceID)
 	if err != nil {
 		return Factor{}, false, fmt.Errorf("attack paths: %w", err)
 	}
@@ -74,10 +71,14 @@ func (a AttackPaths) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 	if techniques == 0 {
 		return Factor{}, false, nil
 	}
+	detail := fmt.Sprintf("%d other privilege-escalation technique(s) on this principal", techniques)
+	if techniques >= 4 {
+		detail = "at least 4 other privilege-escalation techniques on this principal"
+	}
 	return Factor{
 		Source: sourceAttackPaths,
 		Points: attackPathPoints(techniques),
-		Detail: fmt.Sprintf("%d other privilege-escalation technique(s) on this principal", techniques),
+		Detail: detail,
 	}, true, nil
 }
 
@@ -130,7 +131,7 @@ func (t ToxicCombo) Evaluate(ctx context.Context, f finding.Finding) (Factor, bo
 	if f.ResourceID == "" {
 		return Factor{}, false, nil
 	}
-	peers, err := t.Findings.List(ctx, finding.Filter{ResourceID: f.ResourceID, Limit: 200})
+	peers, err := t.Findings.Peers(ctx, f.ResourceID)
 	if err != nil {
 		return Factor{}, false, fmt.Errorf("toxic combo: %w", err)
 	}

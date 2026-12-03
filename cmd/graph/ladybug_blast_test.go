@@ -71,17 +71,6 @@ func TestLadybugGraphCtx_FoundUsesLadybugSignalsDirectly(t *testing.T) {
 	require.Zero(t, fallbackAssets.calls, "a found node must not pay for a ClickHouse fallback")
 }
 
-// ladybugPeerFindings has the identical shape of bug: a not-found node must defer
-// to the ClickHouse fallback rather than report zero peer findings.
-func TestLadybugPeerFindings_NotFoundFallsBackToClickHouse(t *testing.T) {
-	fallback := &stubFindingsList{findings: []finding.Finding{{Type: "ciem_privesc", ResourceID: "r-1"}}}
-	k := &ladybugPeerFindings{graph: &stubSignalGraph{ready: true, found: false}, fallback: fallback}
-
-	got, err := k.List(context.Background(), finding.Filter{ResourceID: "r-1"})
-	require.NoError(t, err)
-	require.Equal(t, fallback.findings, got, "a not-found Ladybug lookup must defer to the ClickHouse fallback")
-}
-
 type stubExposedFallback struct {
 	exposed bool
 	calls   int
@@ -95,12 +84,6 @@ func (s *stubExposedFallback) IsExposedEdge(context.Context, string) (bool, erro
 type stubFindingsFallback struct{ findings []finding.Finding }
 
 func (s *stubFindingsFallback) ByResourceIDs(context.Context, []string) ([]finding.Finding, error) {
-	return s.findings, nil
-}
-
-type stubFindingsList struct{ findings []finding.Finding }
-
-func (s *stubFindingsList) List(context.Context, finding.Filter) ([]finding.Finding, error) {
 	return s.findings, nil
 }
 

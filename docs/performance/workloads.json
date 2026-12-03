@@ -4779,6 +4779,7 @@
         "module:internal/app/enrich/mustfix.go",
         "module:internal/app/enrich/mustfix_k8s_rbac.go",
         "module:internal/app/enrich/repo.go",
+        "module:internal/app/enrich/peers.go",
         "module:internal/app/enrich/repo_batch.go",
         "module:internal/app/enrich/routing.go",
         "module:internal/app/enrich/routing_package.go",

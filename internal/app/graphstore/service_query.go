@@ -100,11 +100,27 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 		return 0, ErrLadybugUnavailable
 	}
 	if adj != nil {
+		if _, loaded := adj.meta[seedID]; !loaded {
+			return 0, ErrBlastSeedMissing
+		}
 		return adj.count(ctx, seedID, depth)
 	}
 	var count int
 	err := s.withRead(ctx, blastRadiusTimeout, func(conn *ladybug.Connection) error {
-		var err error
+		stmt, err := conn.Prepare(`MATCH (n) WHERE n.id = $id RETURN n.id LIMIT 1`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		rows, err := conn.Execute(stmt, map[string]any{"id": seedID})
+		if err != nil {
+			return err
+		}
+		present := rows.HasNext()
+		rows.Close()
+		if !present {
+			return ErrBlastSeedMissing
+		}
 		count, err = blastRadiusCount(conn, seedID, depth)
 		return err
 	})

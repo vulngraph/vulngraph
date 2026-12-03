@@ -148,9 +148,10 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 	}
 
 	s.identityZeroHop.Store(int64(ov.identityDropped))
-	s.setLastHops(ov, snap.ReachComplete, assetIDs(snap.Assets))
+	adj := buildBlastAdjacency(snap.Assets, snap.Edges)
+	s.blastAdj.Store(adj)
+	s.setLastHops(ov, snap.ReachComplete, adj.nodeIDs())
 	s.prewarmSignalCache(sigByResource)
-	s.blastAdj.Store(buildBlastAdjacency(snap.Assets, snap.Edges))
 	s.resetSignalBaseline(sigByResource)
 
 	// Record count + build time BEFORE flipping synced, so a concurrent Ready()

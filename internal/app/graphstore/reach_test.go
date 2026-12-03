@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -282,7 +283,7 @@ func TestPrewarmSignalCache_OverlaysReach(t *testing.T) {
 		edge("ec2", "exposed_to_internet", InternetNodeID),
 		edge("ec2", "executes_as", "role"),
 	}
-	s.setLastHops(newReachOverlay(edges), true, nil)
+	s.setLastHops(newReachOverlay(edges), true, []string{"ec2", "role", "user"})
 
 	// The signal rollup carries InternetHops=0 (zero value) for every resource —
 	// exactly the poison the fix must overwrite.
@@ -639,4 +640,24 @@ func TestSyncFromSources_PrewarmsFindingFreeNode(t *testing.T) {
 	assert.Equal(t, ReachNone, role.InternetHops)
 	assert.False(t, role.Exposed)
 	assert.Equal(t, 0, role.PrivescCount)
+}
+
+func TestFindingOnlyResourceKeepsUnknownReach(t *testing.T) {
+	s := &Service{}
+	s.setLastHops(reachOverlay{}, true, []string{"isolated"})
+	s.blastAdj.Store(buildBlastAdjacency([]asset.Asset{{ID: "isolated", Type: "ec2_instance"}}, nil))
+	s.prewarmSignalCache(map[string]NodeSignals{"external": {PrivescCount: 1}})
+	check := func(wantCount int) {
+		t.Helper()
+		unknown, err := s.TryNodeSignals(t.Context(), "external")
+		require.NoError(t, err)
+		require.Equal(t, ReachUnknown, unknown.InternetHops)
+		require.Equal(t, wantCount, unknown.PrivescCount)
+		known, err := s.TryNodeSignals(t.Context(), "isolated")
+		require.NoError(t, err)
+		require.Equal(t, ReachNone, known.InternetHops)
+	}
+	check(1)
+	s.refreshSignalCache(map[string]NodeSignals{"external": {PrivescCount: 2}})
+	check(2)
 }

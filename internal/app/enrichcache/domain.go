@@ -44,8 +44,8 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // checks.Fingerprint (internal/checks) hashes only sorted check IDs, so editing a
 // check's predicate without renaming it never triggers its backfill — the same
 // blind spot, one layer up. Logic changes are exactly what a name hash cannot see.
-// v2 removes name-based principal suppression and recomputes existing scores.
-const LogicVersion = "v2"
+// v3 scores corroboration and escalation techniques from open finding identities.
+const LogicVersion = "v3"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

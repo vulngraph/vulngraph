@@ -107,6 +107,16 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 	return &blastAdjacency{out: out, meta: meta}
 }
 
+// nodeIDs is the membership side of the reach cache. Reuse the adjacency's
+// COPY-compatible membership instead of assuming every input asset loaded.
+func (a *blastAdjacency) nodeIDs() []string {
+	ids := make([]string, 0, len(a.meta))
+	for id := range a.meta {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // assetFromMeta synthesizes the asset.Asset ladybugBlastProvider.BlastRadius needs
 // for id from the retained meta map plus nodeSignalsCache. RiskScore is set from
 // NodeSignals.MaxScore, not asset.RiskScore, mirroring the pre-existing Ladybug-path

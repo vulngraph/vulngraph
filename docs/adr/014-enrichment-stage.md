@@ -33,6 +33,14 @@ A first-class **enrichment stage** (`internal/app/enrich`), run as River jobs.
   `Source` and appending it to the slice in `cmd/graph/worker.go` — the scorer and service
   never change. Initial sources: base severity, KEV (a hit floors the score so it always
   pages), blast radius, team history (asset-type confidence from decaying memory).
+- **Peer findings and topology have different evidence requirements.** Threat corroboration
+  needs an independent open detection on the resource. Attack paths need distinct techniques
+  after excluding the finding itself. These scorers and toxic combinations share a bounded
+  set of witnesses from the latest ClickHouse findings for each scoring batch. Ladybug
+  supplies topology such as internet distance. A resource outside the loaded topology has
+  unknown reach, and blast-radius scoring falls back to its ClickHouse provider.
+  `TestPeerScoringPublishesOpenEvidenceAcrossGraphModes` checks the persisted score and factors
+  as peers move, resolve and reopen.
 - **Score replaces severity as the surfaced value.** It is written back onto the finding (full
   ReplacingMergeTree row rewrite — never a score-only row) and is what the API/UI sort and lead
   on; raw severity is demoted to an input.

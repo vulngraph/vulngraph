@@ -289,17 +289,8 @@ func internetHops(edges []asset.Edge) (map[string]int, int) {
 // list via setLastHops first; RefreshSignals (no topology change) reuses the
 // stored pair.
 //
-// Two passes over disjoint id sets:
-//  1. sigByResource — every finding-bearing resource, whether or not it is a
-//     loaded Ladybug node (this cache is keyed by resource id, not graph membership).
-//  2. lastNodeIDs minus whatever pass 1 already wrote — every OTHER loaded node,
-//     i.e. one with no finding-signal-rollup entry. Without this second pass,
-//     lookups fell through to Ladybug for every finding-free node, which is most of
-//     the graph. The stored value is not a guess: Ladybug's own signal columns for
-//     that node were written from this same sigByResource snapshot, so a cache
-//     miss would return the same zero finding-fields anyway. signalsFor still
-//     overlays the real Exposed/ToxicCombo/InternetHops from ov, so a
-//     finding-free but internet-reachable node still reports its true hop count.
+// A finding-only resource can carry rollup counts without being a loaded
+// topology node. Only loaded nodes can be measured as unreachable.
 func (s *Service) prewarmSignalCache(sigByResource map[string]NodeSignals) {
 	ov, reachDone, nodeIDs := s.lastReach()
 
@@ -311,27 +302,15 @@ func (s *Service) prewarmSignalCache(sigByResource map[string]NodeSignals) {
 	// New values are stored over the old ones and stale keys removed afterwards,
 	// so a reader never finds the cache empty for a node it holds.
 	fresh := make(map[string]struct{}, len(sigByResource)+len(nodeIDs))
-	for id, sig := range sigByResource {
-		// Exposed, ToxicCombo and InternetHops are topology-derived — no
-		// SignalSource populates them, so the rollup carries zero values (which for
-		// InternetHops means "0-hop exposed", not "unknown"). Overlay all three from
-		// the last topology build instead of trusting the rollup's zeros.
-		merged := ov.signalsFor(id, sig, notReached)
-		if strings.HasPrefix(id, "pkg:") {
-			merged.InternetHops = ReachUnknown
-		}
-		s.nodeSignalsCache.Store(id, merged)
+	for _, id := range nodeIDs {
+		s.nodeSignalsCache.Store(id, ov.cachedSignals(id, sigByResource[id], notReached, true))
 		fresh[id] = struct{}{}
 	}
-	for _, id := range nodeIDs {
-		if _, ok := sigByResource[id]; ok {
-			continue // already written above from the real rollup entry
+	for id, sig := range sigByResource {
+		if _, loaded := fresh[id]; !loaded {
+			s.nodeSignalsCache.Store(id, ov.cachedSignals(id, sig, notReached, false))
+			fresh[id] = struct{}{}
 		}
-		// A zero-value NodeSignals is safe here: signalsFor always overwrites
-		// InternetHops and recomputes ToxicCombo from Exposed && PrivescCount>0, so
-		// a finding-free node lands correctly at ToxicCombo=false.
-		s.nodeSignalsCache.Store(id, ov.signalsFor(id, NodeSignals{}, notReached))
-		fresh[id] = struct{}{}
 	}
 	s.nodeSignalsCache.Range(func(k, _ any) bool {
 		if _, keep := fresh[k.(string)]; !keep {
@@ -361,12 +340,12 @@ func (s *Service) lastReach() (reachOverlay, bool, []string) {
 	return s.lastOverlay, s.lastReachDone, s.lastNodeIDs
 }
 
-// assetIDs extracts the id column from an asset slice, in order. Used to stash
-// the loaded-node-id list for prewarmSignalCache's full-coverage pass.
-func assetIDs(assets []asset.Asset) []string {
-	ids := make([]string, len(assets))
-	for i := range assets {
-		ids[i] = assets[i].ID
+// cachedSignals keeps rollup evidence for resources outside topology without
+// treating their absence as proof of safety.
+func (o reachOverlay) cachedSignals(id string, sig NodeSignals, notReached int, loaded bool) NodeSignals {
+	sig = o.signalsFor(id, sig, notReached)
+	if !loaded || strings.HasPrefix(id, "pkg:") {
+		sig.InternetHops = ReachUnknown
 	}
-	return ids
+	return sig
 }

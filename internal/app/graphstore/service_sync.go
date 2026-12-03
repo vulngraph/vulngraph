@@ -339,9 +339,10 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	// correlate: without pre-population every job cache-misses into several
 	// serialised Ladybug queries and the pool saturates.
 	s.identityZeroHop.Store(int64(ov.identityDropped))
-	s.setLastHops(ov, reachComplete, assetIDs(allAssets))
+	adj := buildBlastAdjacency(allAssets, allEdges)
+	s.blastAdj.Store(adj)
+	s.setLastHops(ov, reachComplete, adj.nodeIDs())
 	s.prewarmSignalCache(sigByResource)
-	s.blastAdj.Store(buildBlastAdjacency(allAssets, allEdges))
 	s.resetSignalBaseline(sigByResource)
 	s.endSignalChange()
 	logger.Debug().Int("finding_bearing", len(sigByResource)).Int("nodes_loaded", len(allAssets)).

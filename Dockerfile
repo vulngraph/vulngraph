@@ -39,9 +39,10 @@ RUN bun run build
 # Licence texts of the packages that can reach the bundle: a production-only
 # install from the same frozen lockfile, collected by package.
 COPY scripts/collect-licenses.sh /collect-licenses.sh
+COPY scripts/licenses-supplied/npm /licenses-supplied/npm
 RUN mkdir /prod && cp package.json bun.lock /prod/ && \
     cd /prod && bun install --production --frozen-lockfile --ignore-scripts && \
-    bash /collect-licenses.sh npm /licenses /prod/node_modules
+    bash /collect-licenses.sh npm /licenses /prod/node_modules /licenses-supplied/npm
 
 # ── 2) Go binary (CGO, liblbug fetched above) ──────────────────────────────
 # Seed for the Go build cache. Empty unless the caller passes

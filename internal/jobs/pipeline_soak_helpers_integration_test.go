@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,9 +84,17 @@ type soakBlast struct {
 	assets   *asset.Service
 	graph    *graphstore.Service
 	failures atomic.Uint64
+	// outside counts seeds the graph refused because they are not loaded nodes.
+	outside atomic.Uint64
 }
 
 func (s *soakBlast) observe(ctx context.Context, err error) {
+	// A seed that is not a loaded node is not a failed query: the graph declines
+	// to count it and the scorer takes the ClickHouse walk, the slower path.
+	if errors.Is(err, graphstore.ErrBlastSeedMissing) {
+		s.outside.Add(1)
+		return
+	}
 	// Forced worker cancellation is expected; timeouts and storage failures
 	// must not turn into a fast run through the scorer's fallback path.
 	if err != nil && ctx.Err() != context.Canceled {
@@ -248,6 +257,7 @@ type soakReport struct {
 	GoMaxProcs     int                    `json:"gomaxprocs"`
 	CHConcurrency  int                    `json:"clickhouse_concurrency"`
 	BlastFailures  uint64                 `json:"blast_query_failures"`
+	BlastOutside   uint64                 `json:"blast_seeds_outside_graph"`
 	Passed         bool                   `json:"passed"`
 	Seconds        float64                `json:"seconds"`
 	MinimumSeconds int                    `json:"minimum_seconds"`

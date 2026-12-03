@@ -250,7 +250,7 @@ func TestPipelineSoak(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `SELECT COALESCE(sum(attempt+COALESCE((metadata->>'snoozes')::int,0)),0) FROM river_job WHERE kind='enrich_sweep' AND args->>'backfill_only'='true'`).Scan(&r.BackfillTicks))
 	stopReads()
 	require.NoError(t, readers.Wait())
-	r.BlastFailures = blast.failures.Load()
+	r.BlastFailures, r.BlastOutside = blast.failures.Load(), blast.outside.Load()
 	require.Zero(t, r.BlastFailures, "a faster fallback after failed blast queries is not a throughput improvement")
 	require.NoError(t, ch.Exec(plainCtx, "SYSTEM FLUSH LOGS"))
 	require.NoError(t, ch.Select(plainCtx, func(rows driver.Rows) error {

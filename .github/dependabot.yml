@@ -1,6 +1,5 @@
-# Grouped pull requests once a month, never one per dependency, except frontend
-# major versions (below). Security updates are separate and still open as soon
-# as an advisory lands.
+# Grouped pull requests once a month, never one per dependency. Security
+# updates are separate and still open as soon as an advisory lands.
 version: 2
 updates:
   - package-ecosystem: "gomod"
@@ -38,22 +37,25 @@ updates:
     directory: "/frontend"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     groups:
-      # Minor and patch releases only. A major version gets its own pull
-      # request: grouped with the rest, one breaking release made the whole
-      # update unmergeable.
+      # Minor and patch releases in one pull request, major versions in
+      # another: a major usually needs a code change, and grouped with the rest
+      # it made the whole update unmergeable.
       frontend-dependencies:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+      frontend-majors:
+        patterns: ["*"]
+        update-types: ["major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     groups:

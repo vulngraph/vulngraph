@@ -1,4 +1,4 @@
-import { Handle, Position, useStore } from "@xyflow/react";
+import { Handle, Position, useViewportStore } from "@xyflow/react";
 import { typeMetaFor } from "../../lib/assetMeta";
 import { DOT_ZOOM, dotDiameter } from "./overview";
 
@@ -29,7 +29,7 @@ function signalDots(d: AssetNodeData) {
 }
 
 export function AssetNode({ data, selected }: { data: AssetNodeData; selected?: boolean }) {
-  const zoom = useStore((s) => s.transform[2]);
+  const zoom = useViewportStore((s) => s.transform[2]);
   const far = zoom < DOT_ZOOM;
   const meta = typeMetaFor(data.rawType ?? "");
   const Icon = meta.icon;

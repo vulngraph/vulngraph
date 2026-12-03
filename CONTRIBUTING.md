@@ -14,7 +14,7 @@ responsible for the change, and it is reviewed like any other.
 
 The public git history starts at the first public commit; earlier history is
 not published. The ADRs in [`docs/adr/`](docs/adr/README.md) are the record of
-why things are the way they are.
+why things are the way they are. [Find the decision for your change](docs/adr/README.md#find-the-decision-for-your-change) for scoring, graph publication, remediation or scanning.
 
 The aggregate `CI required` result is the intended required merge check.
 See [PR security checks](docs/pr-security-checks.md) for the separate repository

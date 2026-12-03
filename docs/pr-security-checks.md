@@ -43,6 +43,26 @@ See GitHub's [protected branch documentation](https://docs.github.com/en/reposit
 Adding the YAML does not enable branch protection. Verify the live rule in
 Settings and on a test pull request before treating merge enforcement as active.
 
+## Dependency checks
+
+Four checks cover third-party code, each for a part the others cannot see:
+
+| Check | Covers | Fails on |
+| --- | --- | --- |
+| `govulncheck` | Go modules compiled into the binary | A known vulnerability in code the binary contains, unless listed with a reason in `.github/govulncheck-allow.txt` |
+| `bun audit` (frontend job) | Every package in `frontend/bun.lock` | A high or critical advisory |
+| `dependency review` | Dependencies a pull request adds or changes: Go modules, `package.json`, workflow actions | A high or critical advisory on the new version |
+| Image scan (Docker smoke test, and weekly on the published `edge` image) | Debian packages in the runtime image | A high or critical finding that Debian has a fix for |
+
+`dependency review` runs only on pull requests, because it compares two commits.
+The image scan does not fail on findings Debian has not fixed: those cannot be
+resolved by a rebuild. The weekly run lists them in its summary. A finding with a
+fix means the image needs a rebuild; the runtime stage runs `apt-get upgrade`, so
+a new build picks the fix up.
+
+GitHub's dependency graph reads `package.json` but not the full `bun.lock` tree,
+so Dependabot alerts do not cover transitive frontend packages. `bun audit` does.
+
 Security fixes belong with regression tests. Authentication and executor packages
 also run under the race detector. Goose parser tests and real-database integration
 tests cover fresh installation, upgrade, reruns and rollback behavior; the migration

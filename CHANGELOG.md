@@ -19,6 +19,11 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- The runtime image now installs the Debian security fixes published since its pinned base
+  image was built (it shipped `libzstd1` without the fix for CVE-2026-124851). CI scans the
+  image's Debian packages, audits the full frontend lockfile, and reviews the dependencies a
+  pull request adds.
+
 - Upgrade LadybugDB to v0.22.3, resolving multi-hop paths lost when a node table spans
   more than one storage group. Add the 131,112-node upstream reproducer to normal CI,
   stop issuing the obsolete size warning, and invalidate old graph snapshots so they

@@ -87,7 +87,7 @@ class CIPolicyTest(unittest.TestCase):
         aggregate = cls.ci.split("  required:\n", 1)[1]
         cls.jobs = re.search(r"needs: \[(.*?)\]", aggregate)[1].split(", ")
         cls.program = textwrap.dedent(aggregate.split("<<'PYCODE'\n", 1)[1].split("          PYCODE", 1)[0])
-        cls.pr_only = {"migration-order", "docker-build", "pipeline-throughput"}
+        cls.pr_only = {"dependency-review", "migration-order", "docker-build", "pipeline-throughput"}
 
     skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
 

@@ -30,7 +30,7 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",
     "jsdom": "^26.0.0",
-    "msw": "^2.7.0",
+    "msw": "^3.0.8",
     "openapi-typescript": "^7.4.4",
     "tailwindcss": "^4.1.0",
     "typescript": "~5.9.0",

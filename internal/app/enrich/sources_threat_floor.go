@@ -259,13 +259,17 @@ func (t ThreatFloor) corroboratedByAnotherThreat(ctx context.Context, f finding.
 	if err != nil {
 		return false, err
 	}
+	return hasCorroboratingThreat(f, peers), nil
+}
+
+func hasCorroboratingThreat(f finding.Finding, peers []finding.Finding) bool {
 	for _, p := range peers {
 		if p.ID == f.ID || p.CheckID == f.CheckID || !isThreatFinding(p) {
 			continue
 		}
 		if threatFloor(p) > 0 {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }

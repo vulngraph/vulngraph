@@ -4833,7 +4833,7 @@
         "worker:EnrichChangesWorker",
         "worker:enrichwork.NewWorker"
       ],
-      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+      "next_action": "Measure warm drift-page peer lookups, dense resource change-batch writes, and persisted sibling score freshness under concurrent ingestion on the required profiles and native architectures."
     },
     {
       "id": "ingest.routing",

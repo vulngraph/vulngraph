@@ -21,6 +21,9 @@ contain breaking changes; they are called out in its entry.
 
 - Enrichment uses open peer findings for threat corroboration and distinct escalation techniques across graph modes. Missing graph seeds no longer establish a zero blast radius or verified isolation. Existing scores are refreshed through the scoring-version backfill.
 
+- Enrichment refreshes cached findings when open evidence on their resource changes.
+  A connector sync offers findings on both affected resources when a scoring peer moves.
+
 - The runtime image now installs the Debian security fixes published since its pinned base
   image was built (it shipped `libzstd1` without the fix for CVE-2026-124851). CI scans the
   image's Debian packages, audits the full frontend lockfile, and reviews the dependencies a

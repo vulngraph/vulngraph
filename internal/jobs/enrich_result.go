@@ -17,8 +17,20 @@ type preparedEnrichmentWork struct {
 	graph     enrichcache.GraphContext
 }
 
-func (w *EnrichWorker) prepareEnrichment(ctx context.Context, f finding.Finding, cached enrichcache.Entry, cacheHit bool) (preparedEnrichmentWork, bool) {
+// Only production peer-aware scorers supply peer input. Keep custom scorers
+// on their original fingerprint when they have no such scoring source.
+func (w *EnrichWorker) preparePeers(ctx context.Context, rows []finding.Finding) (enricher, map[string]string) {
+	if scorer, ok := w.enrich.(interface {
+		PreparePeerScoring(context.Context, []finding.Finding) (enrich.BatchScorer, map[string]string)
+	}); ok {
+		return scorer.PreparePeerScoring(ctx, rows)
+	}
+	return w.enrich, nil
+}
+
+func (w *EnrichWorker) prepareEnrichment(ctx context.Context, f finding.Finding, cached enrichcache.Entry, cacheHit bool, peerInput string) (preparedEnrichmentWork, bool) {
 	in, graphCtx := w.fingerprintFor(ctx, f, cached.Graph)
+	in.PeerInputs = peerInput
 	fp := enrichcache.Fingerprint(in)
 	ctxFP := enrichcache.ContextFingerprint(in)
 

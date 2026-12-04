@@ -48,7 +48,10 @@ func TestPeerScoringPublishesOpenEvidenceAcrossGraphModes(t *testing.T) {
 			require.Equal(t, []string{prefix}, ids)
 			return read(ctx, ids)
 		}
-		scores, err := s.EnrichBatch(ctx, []finding.Finding{dns, self})
+		rows := []finding.Finding{dns, self}
+		scorer, inputs := s.PreparePeerScoring(ctx, rows)
+		require.Len(t, inputs, 2)
+		scores, err := scorer.EnrichBatch(ctx, rows)
 		require.NoError(t, err)
 		require.Equal(t, 1, reads)
 		for i, target := range []finding.Finding{dns, self} {

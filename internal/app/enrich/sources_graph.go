@@ -49,25 +49,7 @@ func (a AttackPaths) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 	if err != nil {
 		return Factor{}, false, fmt.Errorf("attack paths: %w", err)
 	}
-	seen := make(map[string]struct{}, len(peers))
-	for _, p := range peers {
-		if p.Type != "ciem_privesc" {
-			continue
-		}
-		if f.ID != "" && p.ID == f.ID {
-			continue // never count the finding being scored
-		}
-		// CheckID identifies the escalation technique (aws-privesc-NN /
-		// gcp-privesc-NN / azure-privesc-NN). Fall back to the finding ID only
-		// when a producer left CheckID empty, so unkeyed peers are not collapsed
-		// into one another (fail toward counting, not toward silence).
-		key := p.CheckID
-		if key == "" {
-			key = "\x00id:" + p.ID
-		}
-		seen[key] = struct{}{}
-	}
-	techniques := len(seen)
+	techniques := otherTechniques(f.ID, peers)
 	if techniques == 0 {
 		return Factor{}, false, nil
 	}
@@ -80,6 +62,29 @@ func (a AttackPaths) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 		Points: attackPathPoints(techniques),
 		Detail: detail,
 	}, true, nil
+}
+
+func otherTechniques(subjectID string, peers []finding.Finding) int {
+	seen := make(map[string]struct{}, len(peers))
+	for _, p := range peers {
+		if p.Type != "ciem_privesc" {
+			continue
+		}
+		if subjectID != "" && p.ID == subjectID {
+			continue // never count the finding being scored
+		}
+		seen[techniqueKey(p)] = struct{}{}
+	}
+	return min(len(seen), 4)
+}
+
+// Two unkeyed findings are distinct evidence; two named checks of the same
+// technique contribute just once.
+func techniqueKey(f finding.Finding) string {
+	if f.CheckID == "" {
+		return "\x00id:" + f.ID
+	}
+	return f.CheckID
 }
 
 func attackPathPoints(n int) int {

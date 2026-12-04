@@ -433,6 +433,7 @@ func TestObservationDiffFollowsTheFingerprintAndTheAsset(t *testing.T) {
 	base := finding.Finding{ID: "id", Source: "base_image", Type: "vulnerability", CheckID: "cve", ResourceID: "asset",
 		Severity: finding.SeverityHigh, Metadata: map[string]string{finding.SecretValidityKey: "active", "running_images": "3"}}
 	edits := map[string]func(*finding.Finding){
+		"source":   func(f *finding.Finding) { f.Source = "other" },
 		"severity": func(f *finding.Finding) { f.Severity = finding.SeverityCritical },
 		"type":     func(f *finding.Finding) { f.Type = "other" },
 		"resource": func(f *finding.Finding) { f.ResourceID = "other" },

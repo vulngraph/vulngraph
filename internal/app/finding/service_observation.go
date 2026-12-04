@@ -3,6 +3,7 @@ package finding
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 )
@@ -93,14 +94,38 @@ type ObservedChanges struct {
 	// differ. They keep their previous score until re-enriched, so only a
 	// drift check can find them again.
 	Changed []ObservedRef
+	// PeerResources are the distinct old and new locations of changed scoring evidence.
+	PeerResources map[string]bool
+}
+
+// Append retains the changes from an additional committed observation chunk.
+func (c *ObservedChanges) Append(other ObservedChanges) {
+	c.New = append(c.New, other.New...)
+	c.Changed = append(c.Changed, other.Changed...)
+	if c.PeerResources == nil {
+		c.PeerResources = other.PeerResources
+	} else {
+		maps.Copy(c.PeerResources, other.PeerResources)
+	}
+}
+
+func (c *ObservedChanges) addPeerResource(id string) {
+	if id == "" {
+		return
+	}
+	if c.PeerResources == nil {
+		c.PeerResources = make(map[string]bool)
+	}
+	c.PeerResources[id] = true
 }
 
 // ObservationDiff decides which re-observed findings changed. Unchanged
 // compares the stored inputs with the observed finding; MetadataKeys are the
 // metadata keys it reads, the only ones loaded from storage.
 type ObservationDiff struct {
-	MetadataKeys []string
-	Unchanged    func(stored, observed Finding) bool
+	MetadataKeys  []string
+	Unchanged     func(stored, observed Finding) bool
+	PeerResources func(storedOpen, observed Finding) (oldResource, newResource string)
 }
 
 type storedObservationReader interface {
@@ -162,13 +187,25 @@ func (s *Service) RecordObservedChanges(ctx context.Context, findings []Finding,
 		for i, f := range chunk {
 			ref := ObservedRef{ID: f.ID, Source: f.Source}
 			prev, ok := stored[f.ID]
+			var before Finding
+			if ok {
+				before = Finding{ID: f.ID, Source: prev.Source, Type: prev.Type, Severity: prev.Severity,
+					ResourceID: prev.ResourceID, CheckID: prev.CheckID, Metadata: prev.Metadata}
+			}
+			if diff.PeerResources != nil {
+				open := before
+				if prev.Resolved {
+					open = Finding{}
+				}
+				old, next := diff.PeerResources(open, f)
+				changes.addPeerResource(old)
+				changes.addPeerResource(next)
+			}
 			if !ok {
 				changes.New = append(changes.New, ref)
 				continue
 			}
 			chunk[i].FirstDetectedAt = earliest(prev.FirstSeen, f.FirstDetectedAt, f.DetectedAt)
-			before := Finding{ID: f.ID, Source: prev.Source, Type: prev.Type, Severity: prev.Severity,
-				ResourceID: prev.ResourceID, CheckID: prev.CheckID, Metadata: prev.Metadata}
 			if prev.Resolved || !diff.Unchanged(before, f) {
 				changes.Changed = append(changes.Changed, ref)
 				continue
@@ -212,6 +249,18 @@ func (s *Service) RecordFindingChanges(ctx context.Context, batch string, refs [
 		return fmt.Errorf("RecordFindingChanges: change batches unavailable")
 	}
 	return r.RecordChanges(ctx, batch, refs)
+}
+
+// RecordPeerChanges records the current open siblings on affected resources
+// as one change batch without transferring their payloads to the worker.
+func (s *Service) RecordPeerChanges(ctx context.Context, batch string, resources []string) error {
+	r, ok := s.repo.(interface {
+		RecordPeerChanges(context.Context, string, []string) error
+	})
+	if !ok {
+		return fmt.Errorf("RecordPeerChanges: resource change batches unavailable")
+	}
+	return r.RecordPeerChanges(ctx, batch, resources)
 }
 
 // ChangedFindingsPage returns up to limit findings of a batch after a cursor,

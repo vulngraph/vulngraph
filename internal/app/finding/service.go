@@ -37,10 +37,11 @@ type Repo interface {
 }
 
 type Service struct {
-	repo     Repo
-	resolved ResolveObserver
-	audit    AuditRecorder        // nil: no audit rows (tests)
-	agent    func(Finding) string // AgentRefusal; nil refuses every API-key resolve
+	repo         Repo
+	resolved     ResolveObserver
+	resolvedRows func(context.Context, []Finding)
+	audit        AuditRecorder        // nil: no audit rows (tests)
+	agent        func(Finding) string // AgentRefusal; nil refuses every API-key resolve
 	// summaries shares one overview scan per source between requests.
 	summaries summarySnapshots
 }
@@ -56,6 +57,13 @@ type ResolveObserver interface {
 
 // WithResolveObserver wires o into every Resolve. Call once at construction.
 func (s *Service) WithResolveObserver(o ResolveObserver) *Service { s.resolved = o; return s }
+
+// WithResolvedRows runs an additional best-effort observer on the current rows
+// after resolution is persisted. Install it once, before serving work.
+func (s *Service) WithResolvedRows(observer func(context.Context, []Finding)) *Service {
+	s.resolvedRows = observer
+	return s
+}
 
 // Record stores a batch of findings exactly as given, with no lifecycle
 // stamping. It has no production caller and must not gain one from a
@@ -262,6 +270,9 @@ func (s *Service) Resolve(ctx context.Context, findings []Finding, reason Resolu
 			log.FromContext(ctx).Error().Err(err).Int("findings", len(ids)).
 				Msg("finding: resolve observer failed; a regression of these findings may not re-alert")
 		}
+	}
+	if s.resolvedRows != nil && len(fresh) > 0 {
+		s.resolvedRows(ctx, fresh)
 	}
 	return nil
 }

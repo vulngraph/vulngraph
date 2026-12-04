@@ -173,14 +173,23 @@ type ExposureFlags struct {
 
 // CVEContext carries CVE-specific intel for findings whose CheckID is a CVE.
 // EPSS is the live exploit probability from FIRST.org (in-memory, not stored).
-// FixedVersion comes from the OSV-synced finding.Remediation field.
+// Fix fields identify the release named by the package advisory.
 type CVEContext struct {
 	CVEID        string
 	EPSS         float64
 	EPSSBand     string // "critical" / "high" / "moderate" / "low"
 	KEV          bool   // CISA Known-Exploited
-	FixedVersion string // from finding.Remediation (OSV-synced)
+	FixedPackage string
+	FixedVersion string
 	Advisory     string // trimmed finding.Description (OSV advisory summary)
+}
+
+// FixTarget names the package when the advisory identifies it.
+func (c CVEContext) FixTarget() string {
+	if c.FixedVersion == "" {
+		return ""
+	}
+	return strings.TrimSpace(c.FixedPackage + " " + c.FixedVersion)
 }
 
 // IdentityLinks is the execution-identity chain for a workload: what IAM role it
@@ -353,10 +362,13 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 	// ── CVE context (EPSS + KEV + OSV fix version + advisory) ─────────────────
 	if strings.HasPrefix(f.CheckID, "CVE-") {
 		cve := &CVEContext{
-			CVEID:        f.CheckID,
-			KEV:          f.KnownExploited,
-			FixedVersion: f.Remediation,
-			Advisory:     truncate(f.Description, advisoryLen),
+			CVEID:    f.CheckID,
+			KEV:      f.KnownExploited,
+			Advisory: truncate(f.Description, advisoryLen),
+		}
+		if (f.Source == "supply_chain" || f.Source == "vm_vuln") && f.Metadata["fixed_version"] != "" {
+			cve.FixedVersion = f.Metadata["fixed_version"]
+			cve.FixedPackage = f.Metadata["fixed_package"]
 		}
 		if s.epss != nil {
 			if score, ok := s.epss.Score(f.CheckID); ok {
@@ -693,6 +705,9 @@ func (p ContextPack) fingerprintExtra() []string {
 		fmt.Sprintf("exp:internet=%t", p.Exposure.InternetFacing),
 		fmt.Sprintf("exp:priv=%t", p.Exposure.Privileged),
 		fmt.Sprintf("blast:truncated=%t", p.Blast.Truncated),
+	}
+	if p.CVE != nil {
+		extra = append(extra, "cve:fix:v1:package="+p.CVE.FixedPackage, "cve:fix:v1:version="+p.CVE.FixedVersion)
 	}
 	// An unmeasured blast walk, peer set, or score breakdown is a different
 	// context from a measured empty one: a plan reasoned while any was unknown

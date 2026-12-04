@@ -508,11 +508,13 @@ func supplyChainFinding(p osv.Package, purl, name string, h osv.Hit, now time.Ti
 	v := h.Vuln
 	malicious := osv.IsMalicious(v.ID)
 	title, description := h.Describe(p.Name)
-	remediation := "No fixed version published yet; review the advisory."
-	if fixed := v.FixedVersion(p); fixed != "" {
+	meta := map[string]string{"advisory": h.Advisory()}
+	remediation := "No fixed version identified for this package release; review the advisory."
+	if fixed := v.FixedVersion(p); !malicious && fixed != "" {
+		meta["fixed_package"] = p.Name
+		meta["fixed_version"] = fixed
 		remediation = upgradeRemediation(name, p.Name, fixed)
 	}
-	meta := map[string]string{"advisory": h.Advisory()}
 	// A malicious package is not remediated by upgrading. The advisory says the
 	// published artefact contains hostile code, so anything that installed it
 	// must be treated as compromised — "no fixed version published yet" reads as

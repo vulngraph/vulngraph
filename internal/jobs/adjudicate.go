@@ -337,8 +337,8 @@ func renderAdjudicationContext(f finding.Finding, pack respond.ContextPack, expo
 	}
 	if pack.CVE != nil {
 		fmt.Fprintf(&b, "Exploitability: EPSS=%.1f%% KEV=%t", pack.CVE.EPSS*100, pack.CVE.KEV)
-		if pack.CVE.FixedVersion != "" {
-			fmt.Fprintf(&b, " fix=%s", pack.CVE.FixedVersion)
+		if target := pack.CVE.FixTarget(); target != "" {
+			fmt.Fprintf(&b, " fix=%s", target)
 		}
 		b.WriteByte('\n')
 	}

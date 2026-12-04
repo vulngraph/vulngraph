@@ -101,7 +101,8 @@ func pkgCVE() finding.Finding {
 	return finding.Finding{
 		ID: "pkgfinding", Source: "supply_chain", Type: "vulnerable_dependency", Severity: finding.SeverityHigh,
 		ResourceType: "package", ResourceID: testPurl, ResourceName: "openssl", CheckID: "CVE-2023-0286",
-		Title: "X.400 address type confusion", Remediation: "Upgrade openssl to 3.0.2-0ubuntu1.12 or later.",
+		Metadata: map[string]string{"fixed_version": "3.0.2-0ubuntu1.12", "fixed_package": "openssl"},
+		Title:    "X.400 address type confusion", Remediation: "Upgrade openssl to 3.0.2-0ubuntu1.12 or later.",
 	}
 }
 
@@ -141,6 +142,8 @@ func TestVMVuln_GroupsPerFleet(t *testing.T) {
 	require.Equal(t, finding.SeverityHigh, asg.Severity)
 	require.Equal(t, "pkgfinding", asg.Metadata["package_finding_id"])
 	require.Contains(t, asg.Remediation, "launch template")
+	require.Equal(t, "3.0.2-0ubuntu1.12", asg.Metadata["fixed_version"])
+	require.Equal(t, "openssl", asg.Metadata["fixed_package"])
 
 	solo := byFleet["ami"]
 	require.Equal(t, "1", solo.Metadata["affected_instances"])

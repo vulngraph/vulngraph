@@ -251,7 +251,7 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 			EdgeType: "runs_package",
 		})
 		for _, v := range affected[b.query] {
-			res.Findings = append(res.Findings, imageVulnFinding(b.pkg, b.purl, v, now))
+			res.Findings = append(res.Findings, imageVulnFinding(b.pkg, b.purl, b.query.Name, v, now))
 		}
 	}
 
@@ -537,18 +537,13 @@ func packageAsset(p pkginventory.InstalledPackage, purl, ref string, now time.Ti
 // malicious-packages) advisory, which always keeps its own ID regardless of any
 // CVE alias — isMaliciousPackage (internal/app/enrich/sources_supply_chain.go)
 // gates on the "MAL-" prefix regardless of which producer emitted the finding.
-func imageVulnFinding(p pkginventory.InstalledPackage, purl string, v Vuln, now time.Time) finding.Finding {
+func imageVulnFinding(p pkginventory.InstalledPackage, purl, advisoryPackage string, v Vuln, now time.Time) finding.Finding {
 	malicious := strings.HasPrefix(v.CheckID, "MAL-")
 	checkID := v.CheckID
-	remediation := "No fixed version published yet; review the advisory."
-	if v.FixedVersion != "" {
-		remediation = fmt.Sprintf("Rebuild the image on a base/layer that ships %s %s or later.", p.Name, v.FixedVersion)
-	}
+	remediation := "No fixed version identified for this package release; review the advisory."
 	if malicious {
 		remediation = fmt.Sprintf(
-			"Rebuild without %s immediately — there is no fixed version, the published package is malicious. "+
-				"Treat every image and container that ran it as compromised: rotate the credentials and tokens "+
-				"reachable from those workloads, then audit for outbound exfiltration.",
+			"Rebuild without %s immediately. Investigate whether installs or running workloads executed the malicious code, audit outbound activity, and rotate credentials that may have been exposed.",
 			p.Name)
 	}
 	metadata := map[string]string{
@@ -557,6 +552,14 @@ func imageVulnFinding(p pkginventory.InstalledPackage, purl string, v Vuln, now 
 		"version":   p.Version,
 		"origin":    "container_image",
 		"advisory":  v.Advisory,
+	}
+	if !malicious && v.FixedVersion != "" {
+		metadata["fixed_version"] = v.FixedVersion
+		metadata["fixed_package"] = advisoryPackage
+		remediation = fmt.Sprintf("Rebuild the image with the advisory’s fixed %s release %s.", advisoryPackage, v.FixedVersion)
+		if p.Name != advisoryPackage {
+			remediation = fmt.Sprintf("Rebuild the image with %s built from the advisory’s fixed %s source release %s.", p.Name, advisoryPackage, v.FixedVersion)
+		}
 	}
 	if p.SourceName != "" && p.SourceName != p.Name {
 		metadata[pkginventory.MetaSourcePackage] = p.SourceName

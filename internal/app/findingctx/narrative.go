@@ -46,8 +46,8 @@ func buildNarrative(pack respond.ContextPack) string {
 		if cve.EPSS > 0 {
 			q = append(q, fmt.Sprintf("EPSS %.0f%%", cve.EPSS*100))
 		}
-		if cve.FixedVersion != "" {
-			q = append(q, "fixed in "+cve.FixedVersion)
+		if target := cve.FixTarget(); target != "" {
+			q = append(q, "fixed in "+target)
 		}
 		if len(q) > 0 {
 			s = append(s, fmt.Sprintf("%s is %s.", cve.CVEID, strings.Join(q, ", ")))

@@ -467,6 +467,10 @@ func fleetFinding(g *fleetGroup, exposed map[string]bool, prevRep string, now ti
 		"package_ecosystem":        rep.Metadata[asset.MetaPackageEcosystem],
 		asset.MetaPackageInventory: rep.Metadata[asset.MetaPackageInventory],
 	}
+	if fixed := g.pkg.Metadata["fixed_version"]; fixed != "" {
+		meta["fixed_version"] = fixed
+		meta["fixed_package"] = g.pkg.Metadata["fixed_package"]
+	}
 	if cve := g.pkg.Metadata["cve"]; cve != "" {
 		meta["cve"] = cve // a MAL-* advisory's CVE alias, for KEV/EPSS matching
 	}

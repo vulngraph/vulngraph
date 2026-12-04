@@ -337,3 +337,21 @@ func TestContext_PeersPanicLeavesPeersUnknown(t *testing.T) {
 	require.NoError(t, err, "a panic in the peers goroutine must not propagate out of Context")
 	require.False(t, pack.Exposure.PeersKnown, "a panicked peer query must leave PeersKnown false, not a successful-empty result")
 }
+
+func TestCVEFixRequiresAdvisoryEvidence(t *testing.T) {
+	f := finding.Finding{Source: "supply_chain", CheckID: "CVE-2026-1234", Remediation: "No fixed version published yet; review the advisory."}
+	build := func() ContextPack {
+		return packSvc().buildContextPack(context.Background(), f, asset.BlastRadius{}, true, nil, false)
+	}
+	unknown := build()
+	require.Empty(t, unknown.CVE.FixedVersion)
+	f.Metadata = map[string]string{"fixed_version": "3.1", "fixed_package": "openssl"}
+	known := build()
+	require.Equal(t, "3.1", known.CVE.FixedVersion)
+	require.Equal(t, "openssl 3.1", known.CVE.FixTarget())
+	require.NotEqual(t, known.fingerprintExtra(), unknown.fingerprintExtra())
+	f.Metadata["fixed_package"] = "openssl-libs"
+	require.NotEqual(t, known.fingerprintExtra(), build().fingerprintExtra())
+	f.Source = "other"
+	require.Empty(t, build().CVE.FixedVersion)
+}

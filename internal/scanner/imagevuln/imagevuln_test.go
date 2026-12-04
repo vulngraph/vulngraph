@@ -275,13 +275,15 @@ func TestScanImage_EmptyDigest(t *testing.T) {
 // preserved in Metadata["cve"] so KEV/EPSS matching by CVE isn't lost.
 func TestImageVulnFinding_MaliciousPackageKeepsOwnIDEvenWithCVEAlias(t *testing.T) {
 	p := pkginventory.InstalledPackage{Name: "nx", Ecosystem: "npm", Version: "21.5.2"}
-	f := imageVulnFinding(p, "pkg:npm/nx@21.5.2", Vuln{CheckID: "MAL-2025-41443", CVE: "CVE-2025-10894"}, time.Now())
+	f := imageVulnFinding(p, "pkg:npm/nx@21.5.2", "nx", Vuln{CheckID: "MAL-2025-41443", CVE: "CVE-2025-10894", FixedVersion: "1.2.3"}, time.Now())
 
 	require.Equal(t, "MAL-2025-41443", f.CheckID,
 		"a MAL advisory found in an image must keep its own ID as CheckID even when it also carries a CVE alias")
 	require.Equal(t, "CVE-2025-10894", f.Metadata["cve"],
 		"the CVE alias must still be preserved for KEV/EPSS matching, even though it lost the CheckID slot")
 	require.Contains(t, f.Remediation, "Rebuild without nx")
+	require.NotContains(t, f.Metadata, "fixed_version")
+	require.NotContains(t, f.Remediation, "as compromised")
 	require.Contains(t, f.Remediation, "rotate")
 }
 
@@ -290,7 +292,7 @@ func TestImageVulnFinding_MaliciousPackageKeepsOwnIDEvenWithCVEAlias(t *testing.
 // found in an image must still prefer its CVE alias as CheckID, unchanged.
 func TestImageVulnFinding_OrdinaryCVEStillPrefersAlias(t *testing.T) {
 	p := pkginventory.InstalledPackage{Name: "openssl", Ecosystem: "Debian", Version: "1.1.1"}
-	f := imageVulnFinding(p, "pkg:deb/debian/openssl@1.1.1", Vuln{CheckID: "CVE-2022-9999", Advisory: "DEBIAN-CVE-2022-9999"}, time.Now())
+	f := imageVulnFinding(p, "pkg:deb/debian/openssl@1.1.1", "openssl", Vuln{CheckID: "CVE-2022-9999", Advisory: "DEBIAN-CVE-2022-9999"}, time.Now())
 
 	require.Equal(t, "CVE-2022-9999", f.CheckID, "an ordinary advisory still prefers its CVE alias, unchanged")
 	require.NotContains(t, f.Metadata, "cve", "the cve metadata fallback is only needed for the malicious carve-out")
@@ -343,6 +345,9 @@ func TestScanImage_QueriesBySourcePackage(t *testing.T) {
 	var purls []string
 	for _, f := range res.Findings {
 		require.Equal(t, "CVE-2023-5678", f.CheckID)
+		require.Equal(t, "openssl", f.Metadata["fixed_package"])
+		require.Equal(t, "3.0.13-1~deb12u1", f.Metadata["fixed_version"])
+		require.Contains(t, f.Remediation, "openssl")
 		purls = append(purls, f.ResourceID)
 	}
 	require.ElementsMatch(t, []string{

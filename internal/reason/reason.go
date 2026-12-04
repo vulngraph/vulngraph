@@ -217,8 +217,8 @@ func buildPrompt(pack respond.ContextPack) string {
 		} else {
 			b.WriteString("  KEV: no\n")
 		}
-		if pack.CVE.FixedVersion != "" {
-			fmt.Fprintf(&b, "  Fix available: %s\n", fence(pack.CVE.FixedVersion))
+		if target := pack.CVE.FixTarget(); target != "" {
+			fmt.Fprintf(&b, "  Fix available: %s\n", fence(target))
 		}
 		if pack.CVE.Advisory != "" {
 			// Same field as the already-fenced f.Description (truncate(f.Description,

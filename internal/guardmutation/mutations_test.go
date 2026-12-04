@@ -5529,6 +5529,13 @@ var mutations = []Mutation{
 		Why: "a plain pull_request from a fork runs with no secrets and a read-only token; counting it as outsider " +
 			"input reports every such workflow as an exposed credential path",
 	},
+	{
+		Guard: "TestNamedDirectExposureRequiresConfirmedEntry", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/named_queries.go",
+		Old:  "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
+		New:  "MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
+		Why:  "a possible-only internet edge would put a high-risk function in the confirmed direct-exposure results",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

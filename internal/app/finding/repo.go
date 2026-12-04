@@ -288,28 +288,17 @@ const selectCollapsedFindingKeys = `SELECT f.id, f.severity AS severity,
  ) fe ON fe.id=f.id`
 
 func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error) {
-	// Pre-aggregation WHERE: source, resource_id and check_id are baked into a
-	// finding's deterministic ID (dbutil.DeterministicID, checks.eval) so they
-	// are identical across every ReplacingMergeTree version of a given id —
-	// filtering the raw column before GROUP BY is correct, and it's the actual
-	// performance fix: it can use the (source, id) primary key and the
-	// resource_id/id bloom indexes that FINAL/argMax
-	// both block from a post-aggregation predicate.
-	var (
-		whereConds []string // f.-qualified, for the outer WHERE
-		whereArgs  []any
-	)
-	if f.Source != "" {
-		whereConds = append(whereConds, "f.source = ?")
-		whereArgs = append(whereArgs, f.Source)
-	}
+	// A provider can move or reclassify the same ID. These predicates discover
+	// candidate IDs from physical rows; the latest version must still match.
+	var matchConds []string
+	var matchArgs []any
 	if f.ResourceID != "" {
-		whereConds = append(whereConds, "f.resource_id = ?")
-		whereArgs = append(whereArgs, f.ResourceID)
+		matchConds = append(matchConds, "f.resource_id = ?")
+		matchArgs = append(matchArgs, f.ResourceID)
 	}
 	if f.CheckID != "" {
-		whereConds = append(whereConds, "f.check_id = ?")
-		whereArgs = append(whereArgs, f.CheckID)
+		matchConds = append(matchConds, "f.check_id = ?")
+		matchArgs = append(matchArgs, f.CheckID)
 	}
 	if len(f.CVEIn) > 0 {
 		upper := make([]string, len(f.CVEIn))
@@ -318,14 +307,14 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		}
 		checkPh, checkArgs := dbutil.CHIn(upper)
 		tagPh, tagArgs := dbutil.CHIn(upper)
-		whereConds = append(whereConds,
+		matchConds = append(matchConds,
 			"(upper(f.check_id) IN ("+checkPh+") OR upper(f.tags['cve']) IN ("+tagPh+"))")
-		whereArgs = append(whereArgs, append(checkArgs, tagArgs...)...)
+		matchArgs = append(matchArgs, append(checkArgs, tagArgs...)...)
 	}
 
 	// Resource/check predicates narrow enrichment; source alone can cover most
 	// IDs and would add a large IN set without useful pruning. Built
-	// separately from whereConds/whereArgs above because fe's nested
+	// separately from matchConds/matchArgs above because fe's nested
 	// subquery is bare (unaliased, matching ByResourceIDs' own nested
 	// subquery) while the outer WHERE is f.-qualified, and because source
 	// must never reach it.
@@ -453,12 +442,35 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 	}
 
 	inner := selectFindingBaseKeys
-	args := append([]any{}, whereArgs...)
-	if len(whereConds) > 0 {
-		inner += " WHERE " + strings.Join(whereConds, " AND ")
+	var args []any
+	var baseConds []string
+	if f.Source != "" {
+		baseConds = append(baseConds, "f.source = ?")
+		args = append(args, f.Source)
+	}
+	match := strings.Join(matchConds, " AND ")
+	if match != "" {
+		// Scope both reads to the requested source. Without a source, List
+		// selects the winner across all observations of a global finding ID.
+		candidateConds := append(append([]string{}, baseConds...), match)
+		if f.Source != "" {
+			args = append(args, f.Source)
+		}
+		baseConds = append(baseConds, "f.id IN (SELECT f.id FROM findings f WHERE "+strings.Join(candidateConds, " AND ")+")")
+		args = append(args, matchArgs...)
+	}
+	if len(baseConds) > 0 {
+		inner += " WHERE " + strings.Join(baseConds, " AND ")
 	}
 	inner += " GROUP BY f.id"
 	predicate := " HAVING "
+	if match != "" {
+		// Aggregate only one boolean per candidate ID, even for the CVE map
+		// tag. The original columns need no string-valued aggregate states.
+		inner += " HAVING argMax(" + match + ", f.synced_at)"
+		args = append(args, matchArgs...)
+		predicate = " AND "
+	}
 	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly ||
 		f.Unenriched || f.StaleFirst || !f.EnrichedBefore.IsZero() || feHaving != ""
 	if needsEnrichment {

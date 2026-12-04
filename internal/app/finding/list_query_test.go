@@ -105,9 +105,8 @@ func TestListKeysQuerySortsOutsideTheAggregation(t *testing.T) {
 }
 
 // TestListKeysQuerySplitsFiltersAcrossWhereAndHaving pins the split the narrow
-// column set depends on: identity-stable columns prune BEFORE the GROUP BY (the
-// primary key and bloom indexes can be used), mutable ones must be filtered
-// after or they match a stale ReplacingMergeTree version.
+// column set depends on: resource and check filters discover candidates before
+// grouping and verify the winning row afterward.
 func TestListKeysQuerySplitsFiltersAcrossWhereAndHaving(t *testing.T) {
 	q, args, err := listKeysQuery(Filter{
 		Source: "aws", ResourceID: "arn:x", CheckID: "aws-1", Severity: SeverityHigh, MinScore: 1,
@@ -122,7 +121,7 @@ func TestListKeysQuerySplitsFiltersAcrossWhereAndHaving(t *testing.T) {
 	require.NotContains(t, q, "GROUP BY f.id, fe.", "enrichment fields must not expand per-finding aggregation keys")
 
 	for _, c := range []string{"f.source = ?", "f.resource_id = ?", "f.check_id = ?"} {
-		require.Containsf(t, where, c, "%q is baked into the deterministic id, so it must prune pre-aggregation", c)
+		require.Containsf(t, where, c, "%q should prune candidate discovery before aggregation", c)
 	}
 	require.Contains(t, having, "severity = ?",
 		"severity is rewritten on re-observation (a genuine change is never blocked by "+
@@ -130,13 +129,11 @@ func TestListKeysQuerySplitsFiltersAcrossWhereAndHaving(t *testing.T) {
 			"filter would match whichever historical version satisfied it")
 	require.NotContains(t, where, "severity = ?")
 
-	// ResourceID and CheckID are also fe's own scope (resource_id/check_id,
-	// never source, per selectFindingKeysArgMax's
-	// comment) — base WHERE binds first, then fe scope and latest-state filters,
-	// then the limit.
+	require.Contains(t, having, "HAVING argMax(f.resource_id = ? AND f.check_id = ?, f.synced_at)")
 	require.Equal(t, []any{
-		"aws", "arn:x", "aws-1", // base WHERE: source, resource_id, check_id
-		"arn:x", "aws-1", // fe scope: resource_id, check_id
+		"aws", "aws", "arn:x", "aws-1", // source scope and historical candidates
+		"arn:x", "aws-1", // winning version
+		"arn:x", "aws-1", // enrichment candidate scope
 		string(SeverityHigh), uint8(1), // HAVING: severity, score
 		DefaultLimit,
 	}, args)
@@ -147,9 +144,7 @@ func TestListKeysQuerySplitsFiltersAcrossWhereAndHaving(t *testing.T) {
 // per-source scan (every open finding of the source, fully re-aggregated on
 // every one of many pagination pages, because the GROUP BY runs before
 // ORDER BY/LIMIT) can hit on a large catalog.
-// check_id is baked into the deterministic finding id (like source/
-// resource_id above), so — like them — CVEIn must prune in the outer WHERE,
-// before GROUP BY, not in HAVING.
+// Current-state validation must also reject a subsequently cleared CVE.
 func TestListKeysQueryCVEInPrunesPreAggregation(t *testing.T) {
 	q, args, err := listKeysQuery(Filter{Source: "supply_chain", CVEIn: []string{"cve-2021-44228", "CVE-2024-0001"}})
 	require.NoError(t, err)
@@ -160,13 +155,15 @@ func TestListKeysQueryCVEInPrunesPreAggregation(t *testing.T) {
 
 	require.Contains(t, where,
 		"(upper(f.check_id) IN (?, ?) OR upper(f.tags['cve']) IN (?, ?))",
-		"must prune pre-aggregation using the primary-key-eligible check_id column, "+
+		"must discover candidate IDs before grouping, "+
 			"matching kev.findingCVE's own two-lineage check_id/tags['cve'] match")
 
 	// Args upper-cased to match kev.Catalog's own upper-casing (case-insensitive
 	// lookup) — and doubled, once for the check_id IN, once for the tags IN.
 	require.Equal(t, []any{
-		"supply_chain",                    // outer WHERE: source
+		"supply_chain", "supply_chain", // base and candidate source
+		"CVE-2021-44228", "CVE-2024-0001", // candidate check and tag
+		"CVE-2021-44228", "CVE-2024-0001",
 		"CVE-2021-44228", "CVE-2024-0001", // check_id IN
 		"CVE-2021-44228", "CVE-2024-0001", // tags['cve'] IN
 		DefaultLimit,

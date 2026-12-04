@@ -109,6 +109,9 @@ var gkePublicEndpoint = Check{
 	Provider:    asset.ProviderGCP,
 	AssetType:   "gke_cluster",
 	Violates:    gkePublicEndpointViolates,
+	EvidenceFor: func(asset.Asset) map[string]string {
+		return map[string]string{finding.GKEOpenEndpointKey: "true"}
+	},
 }
 
 // gkeLegacyABAC flags a GKE cluster still running legacy attribute-based access

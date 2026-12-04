@@ -434,3 +434,13 @@ func TestEnrichWorker_ChannelCheckError_StillRetries(t *testing.T) {
 	assert.Empty(t, cache.entries[f.ID].InputFP)
 	assert.Empty(t, cache.alerts)
 }
+
+func TestGKEExposureEvidenceInvalidatesLegacyFingerprints(t *testing.T) {
+	f := finding.Finding{ID: "gke", Source: "cspm", CheckID: "gcp-gke-public-endpoint"}
+	unverified := fingerprintInput(f)
+	old := unverified
+	old.GKEEndpointEvidence = ""
+	assert.NotEqual(t, enrichcache.Fingerprint(old), enrichcache.Fingerprint(unverified))
+	f.Metadata = map[string]string{finding.GKEOpenEndpointKey: "true"}
+	assert.NotEqual(t, enrichcache.Fingerprint(unverified), enrichcache.Fingerprint(fingerprintInput(f)))
+}

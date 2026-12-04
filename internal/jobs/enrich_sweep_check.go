@@ -27,6 +27,9 @@ type enrichmentSweepChecker struct {
 // never become a scoring/persistence payload or an acknowledgement of pending work.
 func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRange, after string, limit int, before time.Time) (finding.SweepKeyPage, []string, error) {
 	keys := append([]string{finding.SecretValidityKey}, rootCauseMetaKeys[scope.Source]...)
+	if scope.Source == "cspm" {
+		keys = append(keys, finding.GKEOpenEndpointKey)
+	}
 	page, rows, err := c.findings.EnrichmentCheckPage(ctx, scope, after, limit, before, keys)
 	if err != nil {
 		return finding.SweepKeyPage{}, nil, fmt.Errorf("check enrichment inputs: %w", err)

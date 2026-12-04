@@ -224,7 +224,9 @@ func isExposure(f finding.Finding) bool {
 		// Medium proves public endpoint placement only. Critical also requires
 		// a public data-plane grant with no effective authentication gate.
 		return f.Severity == finding.SeverityCritical
-	case "aws-alb-internet-facing", "aws-eks-public-endpoint", "gcp-gke-public-endpoint",
+	case "gcp-gke-public-endpoint":
+		return f.Metadata[finding.GKEOpenEndpointKey] == "true"
+	case "aws-alb-internet-facing", "aws-eks-public-endpoint",
 		"aws-s3-public-read", "aws-s3-public-write", "gcp-gcs-public-bucket",
 		"aws-ebs-snapshot-public", "aws-rds-snapshot-public", "aws-ami-public",
 		"aws-ssm-document-public", "aws-lambda-public-access",

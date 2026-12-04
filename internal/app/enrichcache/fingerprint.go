@@ -50,7 +50,8 @@ type FingerprintInput struct {
 	// see and moves the must-fix class (active/unknown vs inactive), so without
 	// it a key GitHub found revoked kept its cached class. Empty — and then not
 	// hashed — for every other finding.
-	SecretValidity string
+	SecretValidity      string
+	GKEEndpointEvidence string
 	// PeerInputs captures measured peer evidence used by the scorer.
 	PeerInputs string
 }
@@ -128,6 +129,11 @@ func writeFingerprintBody(b *strings.Builder, in FingerprintInput) {
 	if in.PeerInputs != "" {
 		b.WriteString("peers:")
 		b.WriteString(in.PeerInputs)
+		b.WriteByte('\n')
+	}
+	if in.GKEEndpointEvidence != "" {
+		b.WriteString("gke_endpoint:")
+		b.WriteString(in.GKEEndpointEvidence)
 		b.WriteByte('\n')
 	}
 	if in.SecretValidity != "" {

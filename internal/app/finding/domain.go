@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// GKEOpenEndpointKey records that the producer verified an unrestricted control plane.
+const GKEOpenEndpointKey = "gke_open_endpoint_verified"
+
 // Severity is the raw severity assigned by whatever produced the finding.
 type Severity string
 

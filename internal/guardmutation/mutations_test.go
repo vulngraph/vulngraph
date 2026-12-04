@@ -3499,7 +3499,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestFingerprintInput_RootCauseCounts", Pkg: "./internal/jobs",
 		File: "internal/jobs/enrich_fingerprint.go",
-		Old:  "\t\tRootCause:      rootCauseCounts(f),\n",
+		Old:  "\t\tRootCause:           rootCauseCounts(f),\n",
 		New:  "\t\tRootCause:      \"\",\n",
 		Why:  "a base that gains a KEV member keeps its fingerprint, so it is never re-scored to the page its silenced members rely on",
 	},

@@ -98,3 +98,12 @@ func TestUnknownPolicyCannotProduceConfirmedGrant(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownGKEAllowlistIsNotExposure(t *testing.T) {
+	a := asset.Asset{ID: "cluster", Type: "gke_cluster", Provider: asset.ProviderGCP, Metadata: map[string]string{"public_endpoint": "true"}}
+	for _, f := range checks.Default().Run([]asset.Asset{a}, time.Now()) {
+		require.NotContains(t, []string{"gcp-gke-public-endpoint", "gcp-gke-private-endpoint-disabled"}, f.CheckID)
+	}
+	legacy := finding.Finding{ID: "legacy", ResourceID: a.ID, Source: "cspm", Type: "exposure", CheckID: "gcp-gke-public-endpoint", Severity: finding.SeverityHigh}
+	require.False(t, enrich.ConfirmsResourceExposure(legacy, a.ID))
+}

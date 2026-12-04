@@ -208,8 +208,8 @@ func (w *peerWitnesses) add(f finding.Finding) {
 // closure. Old versions on this host must never resurrect moved or closed peers.
 const openPeersSQL = `WITH (t,s) -> (t IN ('ciem_privesc','threat') OR (s='cspm' AND t='exposure')
  OR s IN ('aws_guardduty','gcp_scc')) AS relevant
-SELECT id, v.1, v.2, v.3, v.4, v.5 FROM (
- SELECT id, argMax(tuple(resource_id,type,check_id,source,severity,resolved_at), synced_at) AS v
+SELECT id, v.1, v.2, v.3, v.4, v.5, v.7 FROM (
+ SELECT id, argMax(tuple(resource_id,type,check_id,source,severity,resolved_at,if(check_id='gcp-gke-public-endpoint',tags['` + finding.GKEOpenEndpointKey + `'],'')), synced_at) AS v
  FROM findings
  WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s)
    AND relevant(type,source))
@@ -229,9 +229,12 @@ func (r *SignalCHRepo) openPeers(ctx context.Context, resources []string) (map[s
 		err := r.ch.Select(ctx, func(rows driver.Rows) error {
 			for rows.Next() {
 				var f finding.Finding
-				var severity string
-				if err := rows.Scan(&f.ID, &f.ResourceID, &f.Type, &f.CheckID, &f.Source, &severity); err != nil {
+				var severity, verified string
+				if err := rows.Scan(&f.ID, &f.ResourceID, &f.Type, &f.CheckID, &f.Source, &severity, &verified); err != nil {
 					return err
+				}
+				if verified == "true" {
+					f.Metadata = map[string]string{finding.GKEOpenEndpointKey: verified}
 				}
 				f.Severity = finding.Severity(severity)
 				w := out[f.ResourceID]

@@ -24,7 +24,7 @@ func nodePoolEvidence(key string) func(asset.Asset) map[string]string {
 // restricts nothing.
 func gkePublicEndpointViolates(a asset.Asset) bool {
 	return a.Metadata["public_endpoint"] == "true" &&
-		(a.Metadata["authorized_networks"] != "true" || a.Metadata["authorized_networks_world"] == "true")
+		(a.Metadata["authorized_networks"] == "false" || a.Metadata["authorized_networks_world"] == "true")
 }
 
 var gcpGKEPrivateEndpointDisabled = Check{
@@ -37,7 +37,7 @@ var gcpGKEPrivateEndpointDisabled = Check{
 	Provider:    asset.ProviderGCP,
 	AssetType:   "gke_cluster",
 	Violates: func(a asset.Asset) bool {
-		return a.Metadata["public_endpoint"] == "true" && !gkePublicEndpointViolates(a)
+		return a.Metadata["public_endpoint"] == "true" && a.Metadata["authorized_networks"] == "true" && a.Metadata["authorized_networks_world"] == "false"
 	},
 }
 

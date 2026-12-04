@@ -5,11 +5,14 @@ package enrich
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/db"
 )
 
 // Exercise the same source registration used by the worker through finding
@@ -103,4 +106,33 @@ func TestPeerScoringPublishesOpenEvidenceAcrossGraphModes(t *testing.T) {
 	threat.Source = "aws_guardduty"
 	require.NoError(t, findings.RecordObserved(ctx, []finding.Finding{threat, other}))
 	check(t, nil, true, 8, false)
+}
+
+func TestStoredGKEPeerNeedsObservedAllowlist(t *testing.T) {
+	url := os.Getenv("TEST_CLICKHOUSE_URL")
+	if url == "" {
+		url = chDSN
+	}
+	ctx := t.Context()
+	ch, err := db.NewCH(ctx, url, 2)
+	require.NoError(t, err)
+	defer ch.Close()
+	prefix := "gke-peer-" + uuid.NewString()
+	defer func() {
+		require.NoError(t, ch.Exec(context.Background(), "ALTER TABLE findings DELETE WHERE id=? SETTINGS mutations_sync=1", prefix))
+	}()
+	repo := finding.NewCHRepo(ch)
+	signals := NewSignalCHRepo(ch)
+	f := finding.Finding{ID: prefix, ResourceID: prefix, CheckID: "gcp-gke-public-endpoint", Type: "exposure", Source: "cspm", Severity: finding.SeverityHigh, DetectedAt: time.Now()}
+	for _, verified := range []bool{false, true, false} {
+		f.Metadata = nil
+		if verified {
+			f.Metadata = map[string]string{finding.GKEOpenEndpointKey: "true"}
+		}
+		require.NoError(t, repo.Upsert(ctx, []finding.Finding{f}))
+		peers, err := signals.openPeers(ctx, []string{prefix})
+		require.NoError(t, err)
+		require.Contains(t, peers, prefix)
+		require.Equal(t, verified, peers[prefix].exposure)
+	}
 }

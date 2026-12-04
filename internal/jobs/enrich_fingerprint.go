@@ -14,16 +14,24 @@ import (
 // fingerprintInput projects a finding's static fields onto FingerprintInput.
 // Used by tests and as the base for fingerprintFor (which adds graph context).
 func fingerprintInput(f finding.Finding) enrichcache.FingerprintInput {
+	var gkeExposure string
+	if f.Source == "cspm" && f.CheckID == "gcp-gke-public-endpoint" {
+		gkeExposure = "unverified"
+		if f.Metadata[finding.GKEOpenEndpointKey] == "true" {
+			gkeExposure = "verified"
+		}
+	}
 	return enrichcache.FingerprintInput{
-		FindingID:      f.ID,
-		Source:         f.Source,
-		CheckID:        f.CheckID,
-		Type:           f.Type,
-		Severity:       string(f.Severity),
-		ResourceID:     f.ResourceID,
-		KnownExploited: f.KnownExploited,
-		RootCause:      rootCauseCounts(f),
-		SecretValidity: f.Metadata[finding.SecretValidityKey],
+		FindingID:           f.ID,
+		Source:              f.Source,
+		CheckID:             f.CheckID,
+		Type:                f.Type,
+		Severity:            string(f.Severity),
+		ResourceID:          f.ResourceID,
+		KnownExploited:      f.KnownExploited,
+		RootCause:           rootCauseCounts(f),
+		SecretValidity:      f.Metadata[finding.SecretValidityKey],
+		GKEEndpointEvidence: gkeExposure,
 	}
 }
 
@@ -49,7 +57,7 @@ func rootCauseCounts(f finding.Finding) string {
 // observationMetadataKeys are the finding metadata keys any source's static
 // fingerprint reads; a producer loads only these from the stored version.
 func observationMetadataKeys() []string {
-	keys := []string{finding.SecretValidityKey}
+	keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey}
 	for _, source := range []string{"base_image", "vm_vuln"} {
 		keys = append(keys, rootCauseMetaKeys[source]...)
 	}

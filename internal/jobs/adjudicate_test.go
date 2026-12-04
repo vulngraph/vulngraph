@@ -465,10 +465,10 @@ func TestRenderAdjudicationContext_IdentityScoping(t *testing.T) {
 		ResourceType: "iam_role", Score: 91, ScoreBand: "page",
 		MustFixClass: "must_fix", MustFixReason: "assumable from an internet-exposed asset · blast radius 18",
 	}
-	got := renderAdjudicationContext(f, respond.ContextPack{}, false)
-	require.Contains(t, got, "identity_itself_internet_facing=false")
+	got := renderAdjudicationContext(f, respond.ContextPack{}, new(false))
+	require.Contains(t, got, "identity_itself_internet_facing=unknown")
 	require.Contains(t, got, "does NOT contradict reachability via a trust path")
-	require.Contains(t, got, "scope: the internet-exposed SOURCE asset in the trust path, NOT this identity")
+	require.Contains(t, got, "scope: the modeled entry and trust path to this identity")
 	require.Contains(t, got, "assumable from an internet-exposed asset")
 	require.NotContains(t, got, "Exposure: internet_facing=")
 	// The independent exposed-edge witness is rendered (false here: an identity
@@ -478,8 +478,8 @@ func TestRenderAdjudicationContext_IdentityScoping(t *testing.T) {
 	// Non-identity resources keep the plain exposure line.
 	f.ResourceType = "ec2_instance"
 	f.MustFixReason = "internet-exposed · blast radius 18"
-	got = renderAdjudicationContext(f, respond.ContextPack{}, true)
-	require.Contains(t, got, "Exposure: internet_facing=false")
+	got = renderAdjudicationContext(f, respond.ContextPack{}, new(true))
+	require.Contains(t, got, "Exposure: internet_facing=unknown")
 	require.NotContains(t, got, "identity_itself_internet_facing")
 	require.NotContains(t, got, "SOURCE asset")
 	require.Contains(t, got, "Exposed_to_internet edge (fresh graph re-query): present=true")
@@ -497,13 +497,13 @@ func TestRenderAdjudicationContext_NonReachReasonIsNotLabelledAsReachability(t *
 		MustFixClass:  "routine",
 		MustFixReason: "no urgency evidence: not exploitable (no KEV, no privilege escalation path)",
 	}
-	got := renderAdjudicationContext(f, respond.ContextPack{}, false)
+	got := renderAdjudicationContext(f, respond.ContextPack{}, new(false))
 	require.Contains(t, got, "Must-fix class: routine")
 	require.Contains(t, got, "no urgency evidence: not exploitable")
 	require.NotContains(t, got, "reachability claim")
 	require.NotContains(t, got, "SOURCE asset")
 	// The identity exposure framing itself is unconditional and stays.
-	require.Contains(t, got, "identity_itself_internet_facing=false")
+	require.Contains(t, got, "identity_itself_internet_facing=unknown")
 }
 
 // A failed blast walk is not a measurement: the prompt must say "unknown",
@@ -511,16 +511,24 @@ func TestRenderAdjudicationContext_NonReachReasonIsNotLabelledAsReachability(t *
 func TestRenderAdjudicationContext_BlastKnownness(t *testing.T) {
 	f := finding.Finding{ResourceID: "r1", ResourceType: "ec2_instance"}
 
-	got := renderAdjudicationContext(f, respond.ContextPack{}, false)
+	got := renderAdjudicationContext(f, respond.ContextPack{}, new(false))
 	require.Contains(t, got, "Blast radius: unknown (lookup failed)")
 	require.NotContains(t, got, "0 reachable")
 
 	pack := respond.ContextPack{Blast: respond.BlastSummary{Count: 0, Known: true}}
-	require.Contains(t, renderAdjudicationContext(f, pack, false), "Blast radius: 0 reachable asset(s)\n")
+	require.Contains(t, renderAdjudicationContext(f, pack, new(false)), "Blast radius: 0 reachable asset(s)\n")
 
 	pack.Blast = respond.BlastSummary{Count: 7, Known: true, Truncated: true}
-	require.Contains(t, renderAdjudicationContext(f, pack, false), "Blast radius: 7 reachable asset(s) (truncated)")
+	require.Contains(t, renderAdjudicationContext(f, pack, new(false)), "Blast radius: 7 reachable asset(s) (truncated)")
 
 	f.ResourceID = ""
-	require.Contains(t, renderAdjudicationContext(f, respond.ContextPack{}, false), "Blast radius: not applicable (no resource)")
+	require.Contains(t, renderAdjudicationContext(f, respond.ContextPack{}, new(false)), "Blast radius: not applicable (no resource)")
+}
+
+func TestUnobservedExposureWitnessInPrompt(t *testing.T) {
+	pack := respond.ContextPack{Exposure: respond.ExposureFlags{Privileged: true}}
+	msg := renderAdjudicationContext(finding.Finding{}, pack, nil)
+	require.Contains(t, msg, "internet_facing=unknown, privileged=true")
+	require.Contains(t, msg, "no successful independent observation")
+	require.NotContains(t, msg, "present=false")
 }

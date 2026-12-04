@@ -211,7 +211,7 @@ func (f fixtureInventory) MatchSeed(_ context.Context, m explore.NodeMatch, limi
 		if m.Provider != "" && m.Provider != string(a.Provider) {
 			continue
 		}
-		out = append(out, explore.Node{ID: a.ID, Name: a.Name, Type: a.Type, Score: int(a.RiskScore), InternetHops: ReachUnknown})
+		out = append(out, explore.Node{ID: a.ID, Name: a.Name, Type: a.Type, Score: int(a.RiskScore)})
 		if len(out) >= limit {
 			break
 		}

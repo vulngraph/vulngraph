@@ -41,7 +41,7 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 		truncated = len(rows) > inventorySeedLimit
 		for _, a := range rows[:min(len(rows), inventorySeedLimit)] {
 			if a.Type == "package" {
-				seeds = append(seeds, explore.Node{ID: a.ID, Type: a.Type, Name: a.Name, Score: int(a.RiskScore), InternetHops: ReachUnknown})
+				seeds = append(seeds, explore.Node{ID: a.ID, Type: a.Type, Name: a.Name, Score: int(a.RiskScore)})
 			}
 		}
 		if name == "package_source_repos" {
@@ -63,7 +63,7 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 		if name == "high_risk_package_dependents" {
 			threshold = 61
 		}
-		query := fmt.Sprintf("MATCH (app:Asset) WHERE app.score >= %d AND app.internet_hops >= 0 RETURN app ORDER BY app.score DESC, app.id LIMIT %d", threshold, inventorySeedLimit+1)
+		query := fmt.Sprintf("MATCH (app:Asset) WHERE app.score >= %d AND app.exposed = 1 RETURN app ORDER BY app.score DESC, app.id LIMIT %d", threshold, inventorySeedLimit+1)
 		result, err := s.RunCypher(ctx, query, inventorySeedLimit+1, 1)
 		if err != nil {
 			return explore.Result{}, err
@@ -109,7 +109,7 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 			if sig.InternetHops == ReachUnknown {
 				result.Truncated = true
 			}
-			if sig.InternetHops >= 0 {
+			if sig.Exposed {
 				kept = append(kept, e)
 			}
 		}
@@ -149,14 +149,14 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 		if seed, ok := seedByID[n.ID]; ok {
 			n.Score = seed.Score
 		}
-		n.InternetHops = ReachUnknown
+		n.InternetHops = explore.ReachDistance{}
 		if cached, ok := s.nodeSignalsCache.Load(n.ID); ok {
 			sig := cached.(NodeSignals)
 			n.MaxScore = sig.MaxScore
 			n.HasKEV = sig.HasKEV
 			n.Exploitable = sig.Exploitable
 			n.Exposed = sig.Exposed
-			n.InternetHops = sig.InternetHops
+			n.InternetHops = explore.NewReachDistance(int64(sig.InternetHops))
 		}
 		kept = append(kept, n)
 	}
@@ -188,7 +188,7 @@ func kevPackageSeeds(signals map[string]NodeSignals) *packageSeedSet {
 			continue
 		}
 		count++
-		n := explore.Node{ID: id, Type: "package", HasKEV: true, MaxScore: sig.MaxScore, InternetHops: ReachUnknown}
+		n := explore.Node{ID: id, Type: "package", HasKEV: true, MaxScore: sig.MaxScore}
 		if len(seeds) == inventorySeedLimit && less(n, seeds[len(seeds)-1]) >= 0 {
 			continue
 		}

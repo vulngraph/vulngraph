@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -15,6 +16,7 @@ import (
 func fingerprintInput(f finding.Finding) enrichcache.FingerprintInput {
 	return enrichcache.FingerprintInput{
 		FindingID:      f.ID,
+		Source:         f.Source,
 		CheckID:        f.CheckID,
 		Type:           f.Type,
 		Severity:       string(f.Severity),
@@ -71,7 +73,7 @@ func observationUnchanged(stored, observed finding.Finding) bool {
 // nil changedAssets means the sync could not tell which assets changed, so
 // every asset is treated as changed.
 func observationDiff(changedAssets map[string]bool) finding.ObservationDiff {
-	return finding.ObservationDiff{MetadataKeys: observationMetadataKeys(), Unchanged: func(stored, observed finding.Finding) bool {
+	return finding.ObservationDiff{MetadataKeys: observationMetadataKeys(), PeerResources: enrich.ChangedPeerResources, Unchanged: func(stored, observed finding.Finding) bool {
 		return changedAssets != nil && !changedAssets[observed.ResourceID] && observationUnchanged(stored, observed)
 	}}
 }

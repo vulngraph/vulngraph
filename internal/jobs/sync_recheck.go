@@ -67,8 +67,7 @@ func recheckTimeDependent(ctx context.Context, rec findingRecorder, life finding
 		if err != nil {
 			return 0, fmt.Errorf("recheckTimeDependent: record: %w", err)
 		}
-		changes.New = append(changes.New, page.New...)
-		changes.Changed = append(changes.Changed, page.Changed...)
+		changes.Append(page)
 	}
 	enqueueObservedChanges(ctx, rec, changes)
 	ids := make(map[string]bool, len(tdChecks))

@@ -9,15 +9,15 @@ defaulting to the literal `"in-cluster"` (`internal/collect/kubernetes/client.go
 compares that operator-typed string with the cluster actually being collected, and it can
 easily differ from the name the cloud provider uses for the same cluster.
 
-Two joins assume the prefix is the cloud provider's cluster name, and both fail silently when
-it is not:
+Two joins originally relied on the prefix matching the cloud provider's cluster name. A mismatch
+could silently leave workloads unlinked.
 
 - any reconciliation of cloud cluster inventory (`eks_cluster` / `gke_cluster`) against
   collected Kubernetes workloads — a name join reports every cluster as having no workloads,
   including the one being collected;
-- the GuardDuty EKS container join, which builds
-  `"<EksClusterDetails.Name>/pod/<ns>/<pod>/container/<name>"` and whose source comment
-  concedes it only resolves if `cfg["cluster_name"]` is set to the real EKS cluster name.
+- the original GuardDuty EKS container join, which built
+  `"<EksClusterDetails.Name>/pod/<ns>/<pod>/container/<name>"` and depended on configuring
+  the Kubernetes connector with the real EKS cluster name.
 
 "Configure it correctly" is not a remedy; it is the failure mode. A recurring defect class in
 this codebase is a knob nobody sets and nothing checks (METRICS_PORT, IMAGE_SCAN_ROOT,
@@ -55,11 +55,15 @@ this codebase is a knob nobody sets and nothing checks (METRICS_PORT, IMAGE_SCAN
 - Cluster-inventory reconciliation gets a key no configuration can break. It has to run where
   both connectors' assets are visible (correlate, or a job reading ClickHouse); the check
   registry evaluates one connector's assets at a time and cannot express the join.
-- The GuardDuty EKS container join is not fixed by this ADR: an EKS issuer carries an opaque
-  id, not the cluster name, so the name cannot be recovered from inside the cluster. Resolving
-  it needs the issuer↔`eks_cluster` join from a cross-connector reader. What changed is that
-  the dependency is now observed and published instead of assumed.
+- GuardDuty now identifies an EKS pod container by cluster ARN, namespace, pod and container.
+  Same-named clusters in separate accounts or regions therefore have distinct threat subjects.
+  Inventory keyed by the configured cluster name needs an issuer-verified cross-connector
+  mapping to recover its container-level graph link. Until then topology evidence may be unavailable.
 - A failed issuer read is not `result.Partial`: one unobserved metadata key must not disable
   deletion reconciliation for the whole connector.
 - New asset type `k8s_cluster` (one row per cluster). It is not in `asset.NeverSyncTypes`, so it
   becomes one generic Ladybug `Asset` node per cluster; add it there if that node is unwanted.
+
+### Inventory ownership
+
+The configured prefix stays stable. Connector creation reserves it transactionally and syncs verify the kube-system namespace UID before publishing inventory. Existing duplicate registrations stop before collection. See [connecting a Kubernetes cluster](../connecting.md#kubernetes) for recovery and shared-worker configuration.

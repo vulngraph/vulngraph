@@ -45,6 +45,14 @@ func resolveTarget(ctx context.Context, projectID string) context.Context {
 	return withTargetProject(ctx, idents...)
 }
 
+// stampGCEProjectNumber lets SCC join its numbered project path to this VM
+// using the project identity already returned by Resource Manager.
+func stampGCEProjectNumber(ctx context.Context, metadata map[string]string) {
+	if ids := targetIdents(ctx); len(ids) == 2 && ids[1] != "" && ids[1] != "0" {
+		metadata["gcp_project_number"] = ids[1]
+	}
+}
+
 // errorProjectPattern pulls the project out of GCP's long-standing message
 // ("... has not been used in project 123 before or it is disabled").
 var errorProjectPattern = regexp.MustCompile(`in project ([a-z0-9-]+)`)

@@ -269,7 +269,11 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	ids := make([]string, n)
 	for i, size := range r.Sizes {
 		ids[i] = uuid.NewString()
-		cfg, e := json.Marshal(map[string]string{"index": strconv.Itoa(i), "resources": strconv.Itoa(size)})
+		config := map[string]string{"index": strconv.Itoa(i), "resources": strconv.Itoa(size)}
+		if scopes[i].Kind == connector.TypeKubernetes {
+			config["cluster_name"] = fmt.Sprintf("synthetic-cluster-%04d", i)
+		}
+		cfg, e := json.Marshal(config)
 		require.NoError(t, e)
 		enc, e := cipher.EncryptWithAAD(cfg, []byte("connector:"+ids[i]))
 		require.NoError(t, e)

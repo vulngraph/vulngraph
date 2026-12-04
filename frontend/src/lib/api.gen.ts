@@ -2617,7 +2617,12 @@ export interface components {
                 decided_at?: string;
             };
             exposure: {
+                /** @description Current finding evidence of a public grant or endpoint. */
                 internet_facing?: boolean;
+                /** @description Public access evidence or a modeled path in the stored urgency assessment. */
+                internet_reachable?: boolean;
+                /** @description The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured. */
+                peers_known?: boolean;
                 privileged?: boolean;
             };
             /** @description Live blast-radius walk, recomputed on every request — distinct from reasoning.blast_radius above, which is a decision-time snapshot. */
@@ -2643,6 +2648,15 @@ export interface components {
                     dst_id?: string;
                     edge_type?: string;
                 }[];
+            };
+            /** @description Supply-chain findings only. Counts cover distinct repository dependency and deployment endpoints observed in the graph. The workload read covers the returned repositories. A truncated read can omit further links. Runtime package presence needs independent evidence. */
+            repository_lineage?: {
+                /** @enum {string} */
+                repo_read: "complete" | "truncated" | "unavailable";
+                /** @enum {string} */
+                workload_read: "complete" | "truncated" | "unavailable";
+                repositories_observed: number;
+                workloads_observed: number;
             };
             provenance: {
                 connector?: string;
@@ -3251,6 +3265,8 @@ export interface components {
             public?: boolean;
             /** @description Grades public: 0 not public, 1 possible (S3 public-access-block missing/unlocked, no public policy/ACL observed), 2 confirmed unauthenticated access. */
             public_tier?: number;
+            /** @description Graph reach distance. -2 means unmeasured (also assumed for an omitted legacy field), -1 means no path within the measured depth, and 0–3 means reachable. Zero may be inherited and does not by itself prove direct public exposure. */
+            internet_hops?: number;
             /** @description IAM roles only — who can assume the role, from its trust policy: public (wildcard), mixed, federated (IdP-only: Okta/Identity Center/OIDC), cross_account, same_account, service. */
             trust_entry?: string;
         };
@@ -5738,7 +5754,7 @@ export interface operations {
                 "application/json": {
                     /**
                      * @description Cypher query string (MATCH ... RETURN ...).
-                     * @example MATCH (n:Asset)-[:ExposedToInternet]->() WHERE n.score > 60 RETURN n.name, n.type, n.score ORDER BY n.score DESC LIMIT 10
+                     * @example MATCH (n:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE n.score > 60 RETURN n.name, n.type, n.score ORDER BY n.score DESC LIMIT 10
                      */
                     query: string;
                     /** @description Node result cap (default 500, max 2000). */

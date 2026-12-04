@@ -59,14 +59,14 @@ SCHEMA — Node tables:
   PermissionSet(id, name, provider, account_id, grants_admin INT32)  — AWS Identity Center permission sets
   CloudAccount(id, name, provider, account_id)  — an AWS account; the target SSO access is granted to
 
-Special sentinel: Asset {id: 'internet'} — the internet node (target of ExposedToInternet edges)
+Special sentinel: Asset {id: 'internet'} — the target of confirmed and possible exposure edges. For confirmed direct exposure require exposed: 1 on the source node. A positive internet_hops value is a weighted reach distance and can also represent possible public access.
 
 `
 
 const cypherPromptTail = `
 EXAMPLES:
 Q: show all internet-exposed assets with high risk
-A: MATCH (a:Asset)-[r:ExposedToInternet]->(:Asset {id: 'internet'})
+A: MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.score >= 61
 RETURN a, r
 ORDER BY a.score DESC LIMIT 50
@@ -89,7 +89,7 @@ RETURN a, r1, role, r2, target
 ORDER BY target.score DESC LIMIT 30
 
 Q: databases reachable from internet-exposed assets through security groups
-A: MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+A: MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (db:Asset)-[:ConnectedViaSG]->(dst)
@@ -106,7 +106,7 @@ ORDER BY a.days_until_expiry ASC LIMIT 100
 
 Q: public-facing services deployed from github repos
 A: MATCH (r:Repo)-[d:DeploysToService]->(a:Asset)
-MATCH (a)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN r, d, a
 ORDER BY a.score DESC LIMIT 50
 
@@ -118,7 +118,7 @@ RETURN repo, role, target
 ORDER BY target.score DESC LIMIT 30
 
 Q: kubernetes services exposed to the internet
-A: MATCH (s:Asset)-[r:ExposedToInternet]->(:Asset {id: 'internet'})
+A: MATCH (s:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE s.type = 'k8s_service'
 RETURN s, r
 ORDER BY s.score DESC LIMIT 50
@@ -135,7 +135,7 @@ WHERE a.exposed = 1
 RETURN count(DISTINCT r) AS repo_count
 
 Q: count internet-exposed assets by provider
-A: MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+A: MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN a.provider AS provider, count(*) AS n
 ORDER BY n DESC LIMIT 50
 

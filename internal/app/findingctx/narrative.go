@@ -46,47 +46,44 @@ func buildNarrative(pack respond.ContextPack) string {
 		if cve.EPSS > 0 {
 			q = append(q, fmt.Sprintf("EPSS %.0f%%", cve.EPSS*100))
 		}
-		if cve.FixedVersion != "" {
-			q = append(q, "fixed in "+cve.FixedVersion)
+		if target := cve.FixTarget(); target != "" {
+			q = append(q, "fixed in "+target)
 		}
 		if len(q) > 0 {
 			s = append(s, fmt.Sprintf("%s is %s.", cve.CVEID, strings.Join(q, ", ")))
 		}
 	}
 
-	// 2. Exposure. InternetFacing is the DIRECT edge (ExposedToInternet on this
-	// resource itself); transitivelyReachable is the separate BFS verdict the
-	// enrich pipeline already computed and persisted on must_fix_reason (e.g.
-	// "reachable from an internet-exposed asset (2 hops)"). The two can and do
-	// disagree — a resource can be not directly internet-facing yet still
-	// transitively reachable from one that is — so the narrative must name both
-	// facts explicitly rather than flatly asserting "not internet-facing", which
-	// would contradict must_fix_reason in the same payload.
-	transitive := !pack.Exposure.InternetFacing && transitivelyReachable(pack.Finding)
+	// Direct access comes from current finding evidence. The score can also
+	// carry a modeled inbound path when direct access has never been observed.
 	switch {
 	case pack.Exposure.InternetFacing && pack.Exposure.Privileged:
-		s = append(s, "The resource is internet-facing and runs with a privileged identity.")
+		s = append(s, "Findings provide evidence of public access and a privilege-escalation path on this resource.")
 	case pack.Exposure.InternetFacing:
-		s = append(s, "The resource is internet-facing.")
-	case pack.Exposure.Privileged && transitive:
-		s = append(s, "The resource runs with a privileged identity and is not directly internet-facing, but is "+pack.Finding.MustFixReason+".")
-	case pack.Exposure.Privileged:
-		s = append(s, "The resource runs with a privileged identity but is not internet-facing.")
-	case transitive:
-		s = append(s, "The resource is not directly internet-facing, but is "+pack.Finding.MustFixReason+".")
+		s = append(s, "A finding provides evidence of public access to this resource.")
+	case !pack.Exposure.PeersKnown:
+		s = append(s, "Peer evidence for direct public access is incomplete.")
 	default:
-		s = append(s, "The resource is not internet-facing.")
+		s = append(s, "The findings reviewed contain no confirmation of direct public access.")
+	}
+	if pack.Exposure.Privileged && !pack.Exposure.InternetFacing {
+		s = append(s, "A peer finding identifies a privilege-escalation path.")
+	}
+	if !pack.Exposure.InternetFacing && transitivelyReachable(f) {
+		s = append(s, "The stored reach assessment is modeled: "+f.MustFixReason+".")
 	}
 
 	// 3. Reachability / blast radius.
-	if pack.Blast.Count > 0 {
+	if !pack.Blast.Known {
+		s = append(s, "The blast radius is unmeasured.")
+	} else if pack.Blast.Count > 0 {
 		reach := fmt.Sprintf("An attacker who compromised it could reach %d other asset%s", pack.Blast.Count, plural(pack.Blast.Count))
 		if bt := topByType(pack.Blast.ByType); bt != "" {
 			reach += " (" + bt + ")"
 		}
 		s = append(s, reach+".")
 	} else {
-		s = append(s, "Its blast radius is empty — no other asset is reachable from it.")
+		s = append(s, "The graph walk returned no reachable assets.")
 	}
 
 	// 4. Identity chain.
@@ -98,16 +95,9 @@ func buildNarrative(pack respond.ContextPack) string {
 		s = append(s, clause+".")
 	}
 
-	// 5. Supply-chain deployed-vs-installed.
-	if sc := pack.SupplyChain; sc != nil {
-		switch {
-		case len(sc.Workloads) > 0:
-			s = append(s, fmt.Sprintf("The package is included by %d repo%s and deployed to %d workload%s.",
-				len(sc.RepoIDs), plural(len(sc.RepoIDs)), len(sc.Workloads), plural(len(sc.Workloads))))
-		case len(sc.RepoIDs) > 0:
-			s = append(s, fmt.Sprintf("The package is present in %d repo%s' SBOM but no workload deploys it — installed, not deployed.",
-				len(sc.RepoIDs), plural(len(sc.RepoIDs))))
-		}
+	// Repository lineage identifies workloads to investigate for this package.
+	if sc := pack.SupplyChain; sc != nil || f.Source == "supply_chain" {
+		s = append(s, sc.Summary())
 	}
 
 	// 6. Verdict — the graph-grounded "so what".
@@ -139,20 +129,17 @@ func transitivelyReachable(f finding.Finding) bool {
 func verdict(pack respond.ContextPack) string {
 	kev := pack.CVE != nil && pack.CVE.KEV
 	exposed := pack.Exposure.InternetFacing
-	reachable := pack.Blast.Count > 0
-	notDeployed := pack.SupplyChain != nil && len(pack.SupplyChain.Workloads) == 0 && len(pack.SupplyChain.RepoIDs) > 0
-
 	switch {
-	case exposed && (kev || pack.Finding.Score >= 61) && reachable:
-		return "Exposed, exploitable, and connected — a real attack path, not noise."
-	case notDeployed && !reachable && !exposed:
-		return "Not deployed and not reachable — low real risk despite the severity label."
-	case !exposed && !reachable:
-		return "Isolated with no reachable neighbours — limited real risk in place."
-	case exposed && !reachable:
-		return "Exposed but with no onward blast radius — contained if compromised."
+	case exposed && kev:
+		return "Prioritize this exposure: CISA lists the vulnerability as exploited in the wild."
+	case exposed:
+		return "Review access to the affected resource and the impact of the finding."
+	case transitivelyReachable(pack.Finding):
+		return "Verify the modeled entry point and path to the affected resource."
+	case kev:
+		return "CISA lists the vulnerability as exploited in the wild. Verify which workloads use the affected version."
 	default:
-		return "Weigh the exposure and blast radius above against the fix's remediation impact."
+		return "Use the available exposure and blast-radius evidence to prioritize investigation."
 	}
 }
 

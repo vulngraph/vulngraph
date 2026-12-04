@@ -61,10 +61,11 @@ type ApprovalLinkNonce struct {
 }
 
 type AssetDeletion struct {
-	AssetID     string
-	ConnectorID string
-	DeletedAt   time.Time
-	RetiredAt   pgtype.Timestamptz
+	AssetID                   string
+	ConnectorID               string
+	DeletedAt                 time.Time
+	RetiredAt                 pgtype.Timestamptz
+	KubernetesScopeUnverified bool
 }
 
 type AutomationPolicy struct {
@@ -399,6 +400,13 @@ type KevCatalog struct {
 	DateAdded   pgtype.Timestamptz
 	Name        string
 	FirstSeenAt time.Time
+}
+
+type KubernetesInventoryScope struct {
+	Scope            string
+	ConnectorID      pgtype.UUID
+	KubeSystemUid    string
+	LegacyUnverified bool
 }
 
 type LlmUsage struct {

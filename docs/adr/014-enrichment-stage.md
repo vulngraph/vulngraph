@@ -36,7 +36,11 @@ A first-class **enrichment stage** (`internal/app/enrich`), run as River jobs.
 - **Peer findings and topology have different evidence requirements.** Threat corroboration
   needs an independent open detection on the resource. Attack paths need distinct techniques
   after excluding the finding itself. These scorers and toxic combinations share a bounded
-  set of witnesses from the latest ClickHouse findings for each scoring batch. Ladybug
+  set of witnesses from the latest ClickHouse findings for each scoring batch. Peer exposure requires a CSPM check whose current
+  result establishes a public grant or endpoint. Mixed-result S3 and Kubernetes checks use
+  their producer's severity grade. New check names and broad exposure categories do not
+  automatically qualify. The same predicate governs the exposure boost and age exception.
+  Ladybug
   supplies topology such as internet distance. A resource outside the loaded topology has
   unknown reach, and blast-radius scoring falls back to its ClickHouse provider.
   `TestPeerScoringPublishesOpenEvidenceAcrossGraphModes` checks the persisted score and factors
@@ -59,3 +63,14 @@ A first-class **enrichment stage** (`internal/app/enrich`), run as River jobs.
 - River, not Temporal: enrichment and reasoning are plain fan-out jobs with no long-running
   waits (approval/parking/verify belong to *execution*, which runs synchronously through the
   executor after a person's approval — ADR 087 — so none of that machinery is needed here).
+
+
+### Reading internet reach evidence
+
+A weighted internet distance can start at one for a possible entry point.
+A workload or principal can also inherit a distance from another node. The
+distance supplies a prioritization signal. Direct public access requires
+separate evidence, such as a confirmed public grant or an observed public
+endpoint. Scoring version v5 refreshes the stored explanation on the ordinary
+version backfill. Finding context reports whether its peer evidence was complete;
+a full page can establish a positive match while leaving other peers unmeasured.

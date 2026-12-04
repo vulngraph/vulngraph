@@ -18,7 +18,7 @@ const context = {
   score_band: "page",
   known_exploited: false,
   detected_at: "2026-06-14T00:00:00Z",
-  exposure: { internet_facing: true, privileged: false },
+  exposure: { internet_facing: false, internet_reachable: true, peers_known: false, privileged: false },
   blast: { count: 4, by_type: { ec2_instance: 3 }, can_assume: [], truncated: false },
   provenance: { connector: "aws", owner: "payments-team", environment: "prod", age_bucket: "established" },
   reasoning: {
@@ -68,6 +68,9 @@ test("renders a finding's full context", async () => {
   renderApp("/investigate/findings/f1");
 
   expect(await screen.findByText("SSH brute force against i-123")).toBeInTheDocument();
+  expect(screen.getByText("modeled internet path")).toBeInTheDocument();
+  expect(screen.getByText("peer evidence incomplete")).toBeInTheDocument();
+  expect(screen.queryByText("public access observed")).not.toBeInTheDocument();
   // reasoning, factors, provenance, peers, blast all surface
   expect(screen.getByText("contain the host")).toBeInTheDocument();
   expect(screen.getByText("payments-team")).toBeInTheDocument();

@@ -15,7 +15,7 @@ import (
 func TestConnectorScale(t *testing.T) {
 	for _, n := range collectbench.Sizes(t) {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
-			f := &fakeK8s{pods: map[string][]corev1.Pod{}, sas: map[string][]corev1.ServiceAccount{}}
+			f := &fakeK8s{namespaces: []corev1.Namespace{{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: "430ca640-de00-4886-a515-6d3dd0decdb1"}}}, pods: map[string][]corev1.Pod{}, sas: map[string][]corev1.ServiceAccount{}}
 			for i := 0; i < n/100; i++ {
 				ns := fmt.Sprintf("ns-%d", i)
 				f.namespaces = append(f.namespaces, corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})

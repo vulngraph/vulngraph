@@ -47,6 +47,12 @@ func collectInventory(ctx context.Context, collector collect.Collector, cfg map[
 	streamer, ok := collector.(collect.FindingStreamer)
 	if !ok {
 		res, err := collector.Collect(ctx, cfg)
+		if verifyErr := collect.RequireKubernetesIdentity(ctx); verifyErr != nil {
+			if err == nil {
+				err = verifyErr
+			}
+			res = collect.Result{}
+		}
 		return res, streamedFindings{}, err
 	}
 	stream := streamedFindings{used: true}
@@ -54,6 +60,9 @@ func collectInventory(ctx context.Context, collector collect.Collector, cfg map[
 	var emitErr error
 	res, err := streamer.CollectStream(ctx, cfg, func(batch []finding.Finding) error {
 		if emitErr != nil {
+			return emitErr
+		}
+		if emitErr = collect.RequireKubernetesIdentity(ctx); emitErr != nil {
 			return emitErr
 		}
 		stream.largestBatch = max(stream.largestBatch, len(batch))
@@ -65,6 +74,12 @@ func collectInventory(ctx context.Context, collector collect.Collector, cfg map[
 	// the stored findings missing from the emitted set.
 	if err == nil {
 		err = emitErr
+	}
+	if verifyErr := collect.RequireKubernetesIdentity(ctx); verifyErr != nil {
+		if err == nil {
+			err = verifyErr
+		}
+		res = collect.Result{}
 	}
 	stream.recorded = recorded.count
 	stream.allNew = len(recorded.changes.New) == recorded.count

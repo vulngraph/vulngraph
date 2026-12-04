@@ -41,7 +41,7 @@ func (a OSVAdapter) VulnsFor(ctx context.Context, pkgs []Package) (map[Package][
 				Title:        title,
 				Description:  description,
 				Severity:     h.Severity,
-				FixedVersion: h.Vuln.FixedVersion(op),
+				FixedVersion: h.FixedVersion(op),
 			}
 			if osv.IsMalicious(h.CheckID) {
 				v.CVE = h.Vuln.CVE()

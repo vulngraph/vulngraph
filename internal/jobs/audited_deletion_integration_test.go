@@ -20,12 +20,17 @@ import (
 )
 
 type enumerationCollector struct {
-	assets            []asset.Asset
-	scope, typ        string
-	complete, partial bool
+	assets                 []asset.Asset
+	scope, typ, clusterUID string
+	complete, partial      bool
 }
 
-func (c *enumerationCollector) Collect(context.Context, map[string]string) (collect.Result, error) {
+func (c *enumerationCollector) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
+	if c.typ == "k8s_pod" {
+		if err := collect.ObserveKubernetesIdentity(ctx, connector.KubernetesScope(cfg), c.clusterUID); err != nil {
+			return collect.Result{}, err
+		}
+	}
 	r := collect.Result{Assets: append([]asset.Asset(nil), c.assets...), Partial: c.partial}
 	for i := range r.Assets {
 		r.Assets[i].LastSeen = time.Now()
@@ -66,7 +71,7 @@ func TestAuditedFamiliesRetireOnlyProvenAbsence(t *testing.T) {
 	}{
 		{connector.TypeAzure, "azure_vm", "azure_sql_server", "subscription/compute:vms", "westeurope", map[string]string{"subscription_id": "subscription"}},
 		{connector.TypeGitHub, "github_repo", "package", "123/github:repos", "global", map[string]string{"app_id": "1", "installation_id": "123", "private_key_pem": "fixture"}},
-		{connector.TypeKubernetes, "k8s_pod", "container", "organization/cluster-a/kubernetes:pods", "organization/cluster-a", nil},
+		{connector.TypeKubernetes, "k8s_pod", "container", "organization/cluster-a/kubernetes:pods", "organization/cluster-a", map[string]string{"cluster_name": "organization/cluster-a"}},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			c, err := conns.Create(ctx, tc.kind, "audit-"+uuid.NewString(), tc.cfg, "")
@@ -83,7 +88,7 @@ func TestAuditedFamiliesRetireOnlyProvenAbsence(t *testing.T) {
 					_ = ch.Exec(ctx, "DELETE FROM findings WHERE resource_id=? SETTINGS mutations_sync=1", id)
 				}
 			})
-			producer := &enumerationCollector{scope: tc.scope, typ: tc.typ, complete: true, assets: []asset.Asset{
+			producer := &enumerationCollector{scope: tc.scope, typ: tc.typ, clusterUID: "fixture-uid-cluster-a", complete: true, assets: []asset.Asset{
 				{ID: keep, Name: keep, Type: tc.typ, Provider: asset.Provider(tc.kind), Region: tc.region},
 				{ID: gone, Name: gone, Type: tc.typ, Provider: asset.Provider(tc.kind), Region: tc.region},
 				{ID: unknown, Name: unknown, Type: tc.uncovered, Provider: asset.Provider(tc.kind), Region: tc.region},
@@ -98,6 +103,26 @@ func TestAuditedFamiliesRetireOnlyProvenAbsence(t *testing.T) {
 				{ID: unknown, ResourceID: unknown, ResourceType: tc.uncovered, Source: "fixture", Type: "exposure", Severity: finding.SeverityHigh, Title: "uncovered finding"},
 			}))
 			producer.assets = producer.assets[:1]
+			if tc.kind == connector.TypeKubernetes {
+				prior, err := conns.Get(ctx, c.ID)
+				require.NoError(t, err)
+				producer.clusterUID = "different-physical-cluster"
+				require.ErrorIs(t, w.Work(ctx, job), connector.ErrKubernetesScopeConflict)
+				failed, err := conns.Get(ctx, c.ID)
+				require.NoError(t, err)
+				require.Equal(t, connector.SyncError, failed.SyncStatus)
+				require.Equal(t, prior.LastSuccessAt, failed.LastSuccessAt)
+				proofs, err := conns.AssetDeletions(ctx, ids)
+				require.NoError(t, err)
+				require.Empty(t, proofs)
+				hashes, err := conns.GetAssetHashes(ctx, c.ID)
+				require.NoError(t, err)
+				require.Len(t, hashes, 3)
+				current, err := findings.Get(ctx, gone)
+				require.NoError(t, err)
+				require.False(t, current.Resolved())
+				producer.clusterUID = "fixture-uid-cluster-a"
+			}
 			for _, partial := range []bool{true, false} {
 				producer.partial, producer.complete = partial, partial
 				require.NoError(t, w.Work(ctx, job))

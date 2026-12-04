@@ -184,6 +184,33 @@ func (r *CHRepo) RecordChanges(ctx context.Context, batch string, refs []Observe
 	return nil
 }
 
+// RecordPeerChanges copies only open finding IDs and sources into the durable
+// change batch. A dense resource never sends its sibling payloads (or even
+// the complete ID list) through the worker. An old resource row discovers a
+// candidate only; the globally latest row decides membership and resolution.
+func (r *CHRepo) RecordPeerChanges(ctx context.Context, batch string, resources []string) error {
+	if batch == "" {
+		return fmt.Errorf("RecordPeerChanges: batch required")
+	}
+	ctx = r.ch.WithQuerySettings(ctx, map[string]any{"enable_shared_storage_snapshot_in_query": 1})
+	chunks, err := dbutil.CHStringBatches(resources)
+	if err != nil {
+		return fmt.Errorf("RecordPeerChanges: %w", err)
+	}
+	for _, chunk := range chunks {
+		keys, ids := dbutil.CHIn(chunk)
+		query := insertFindingChanges + fmt.Sprintf(` SELECT ?, id, v.2, now64(3) FROM (
+			SELECT id, argMax(tuple(resource_id, source, resolved_at), synced_at) AS v
+			FROM findings WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s))
+			GROUP BY id) WHERE v.1 IN (%s) AND toYear(v.3) <= 2000`, keys, keys)
+		args := append([]any{batch}, ids...)
+		if err := r.ch.Exec(ctx, query, append(args, ids...)...); err != nil {
+			return fmt.Errorf("RecordPeerChanges: %w", err)
+		}
+	}
+	return nil
+}
+
 // ChangesPage reads one key-ordered page of a batch after a cursor. The batch
 // is the leading key, so the read touches that batch's rows only.
 func (r *CHRepo) ChangesPage(ctx context.Context, batch, after string, limit int) ([]ObservedRef, error) {

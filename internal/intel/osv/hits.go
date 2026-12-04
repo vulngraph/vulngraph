@@ -46,12 +46,30 @@ type Hit struct {
 	CheckID string
 	// Vuln is the most specific advisory naming the check id — the one naming
 	// the fewest others (the per-CVE record over the bundle), then the lowest id.
-	// Its summary, details and fixed version describe the hit.
+	// Its summary and details describe the hit.
 	Vuln Vuln
 	// Severity is the highest any merged advisory assigns.
 	Severity finding.Severity
 	// Advisories lists every merged advisory id, sorted.
 	Advisories []string
+	// Additional affected-package records for the same check. Keep even an
+	// empty record: that advisory could not independently verify a fix.
+	otherAffected [][]affectedPkg
+}
+
+// FixedVersion recommends an exact release only when every advisory naming
+// this CVE independently supports it for the installed package and stream.
+func (h Hit) FixedVersion(p Package) string {
+	fix := h.Vuln.FixedVersion(p)
+	if fix == "" {
+		return ""
+	}
+	for _, affected := range h.otherAffected {
+		if (Vuln{affected: affected}).FixedVersion(p) != fix {
+			return ""
+		}
+	}
+	return fix
 }
 
 // Hits merges a package's advisories into one Hit per check id, sorted by check
@@ -69,9 +87,12 @@ func Hits(vulns []Vuln) []Hit {
 			if !slices.Contains(h.Advisories, v.ID) {
 				h.Advisories = append(h.Advisories, v.ID)
 			}
+			other := v.affected
 			if moreSpecific(v, h.Vuln) {
+				other = h.Vuln.affected
 				h.Vuln = v
 			}
+			h.otherAffected = append(h.otherAffected, other)
 			if severityRank(v.Severity) > severityRank(h.Severity) {
 				h.Severity = v.Severity
 			}

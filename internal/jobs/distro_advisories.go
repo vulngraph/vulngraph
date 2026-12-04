@@ -222,6 +222,7 @@ func matchDistroAdvisories(src updateinfo.Source, pkgs []distroPkg, advs []updat
 			"advisory_source": src.Feed,
 			"advisory_url":    url,
 			"fixed_version":   h.fixed,
+			"fixed_package":   h.pkg.name,
 		}
 		if strings.HasPrefix(h.check, "CVE-") {
 			meta["cve"] = h.check

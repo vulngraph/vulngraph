@@ -492,8 +492,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	findingCtxSvc := findingctx.NewService(
 		findingSvc,
 		respond.NewReadService(findingCtxBlast, findingSvc, assetSvc).
-			WithFactors(signalRepo). // score breakdown in finding-detail view
-			WithOutEdger(assetSvc),  // identity chain + supply-chain path in detail view
+			WithFactors(signalRepo).         // score breakdown in finding-detail view
+			WithRepositoryLineage(assetSvc), // bounded repository deployment lineage
 		reasonCacheSvc,
 		signalRepo,
 	).WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing

@@ -40,7 +40,7 @@ func TestHits_OnePerCVEAcrossDistroAdvisories(t *testing.T) {
 		require.Equal(t, "DEBIAN-CVE-2023-6246", first.Vuln.ID, "the per-CVE record is the more specific")
 		require.Equal(t, []string{"DEBIAN-CVE-2023-6246", "DSA-5611-1"}, first.Advisories)
 		require.Equal(t, "DSA-5611-1", hits[1].Vuln.ID)
-		require.Equal(t, "2.36-9+deb12u4", hits[1].Vuln.FixedVersion(glibc))
+		require.Equal(t, "2.36-9+deb12u4", hits[1].FixedVersion(glibc))
 
 		title, description := hits[1].Describe("glibc")
 		require.Equal(t, "CVE-2023-6779 in glibc (DSA-5611-1)", title)

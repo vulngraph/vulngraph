@@ -14,8 +14,7 @@ import (
 // open finding, under exactly distinctCheckIDs' definition of open and alive
 // (shared CTE and liveness gate): a compliance export counting failing
 // resources must not disagree with the rollup that called the check failing.
-// The check filter sits in the inner WHERE, before the argMax grouping, so
-// only the requested checks' findings are aggregated.
+// Discover matching identities using the check index, then validate their current check.
 const openResourcesByCheck = openFindingsCTE + `
 	SELECT check_id, groupUniqArray(resource_id) FROM open_findings
 	WHERE resource_id != '' AND ` + notVerifiedDead + `
@@ -36,7 +35,9 @@ func (r *CHRepo) OpenResourcesByCheck(ctx context.Context, checkIDs []string) (m
 	qCtx, cancel := context.WithTimeout(ctx, openResourcesTimeout)
 	defer cancel()
 	ph, args := dbutil.CHIn(checkIDs)
-	query := fmt.Sprintf(openResourcesByCheck, "WHERE findings.check_id IN ("+ph+") AND")
+	candidates := "WHERE (source,id) IN (SELECT source,id FROM findings WHERE check_id IN (" + ph + "))"
+	query := fmt.Sprintf(openResourcesByCheck, candidates, "v.1 IN ("+ph+")")
+	args = append(args, args...)
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var id string

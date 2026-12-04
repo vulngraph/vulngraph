@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
@@ -24,15 +25,19 @@ func NewNodeSignals() NodeSignals {
 	return NodeSignals{InternetHops: ReachUnknown}
 }
 
-// clampInternetHops collapses any out-of-domain hop count to ReachUnknown
-// (fail-open). Valid values are the two sentinels and 0..maxReachHops; anything
-// else (a corrupt map, an unexpected external value) must never be trusted as a
-// concrete reach distance. Returns the clamped value and whether it was invalid.
-func clampInternetHops(h int) (int, bool) {
-	if h == ReachUnknown || h == ReachNone || (h >= 0 && h <= maxReachHops) {
-		return h, false
+// Ladybug INT32 projections may arrive as native signed integers. Only those
+// types are observations. In particular NULL and a missing column are unknown.
+func clampInternetHops(v any) explore.ReachDistance {
+	switch h := v.(type) {
+	case int:
+		return explore.NewReachDistance(int64(h))
+	case int32:
+		return explore.NewReachDistance(int64(h))
+	case int64:
+		return explore.NewReachDistance(h)
+	default:
+		return explore.ReachDistance{}
 	}
-	return ReachUnknown, true
 }
 
 // IdentityZeroHop returns the number of exposed_to_internet edges dropped in the
@@ -113,10 +118,14 @@ const possibleSeedDepth = 1
 // An edge with no tier property is confirmed: every network-derived exposure
 // omits it deliberately.
 func seedDepthFor(e asset.Edge) int {
-	if e.Properties[asset.EdgePropPublicAccess] == asset.PublicAccessPossible {
+	switch asset.ExposureEdgeTier(e.Properties) {
+	case asset.PublicAccessConfirmed:
+		return 0
+	case asset.PublicAccessNone:
+		return -1
+	default:
 		return possibleSeedDepth
 	}
-	return 0
 }
 
 // reachOverlay is the pair of edge-derived facts every node row needs: the
@@ -191,6 +200,9 @@ func internetHops(edges []asset.Edge) (map[string]int, int) {
 			// The exposed asset is the entry point. Its distance is graded by the
 			// tier the collector could prove: see possibleSeedDepth.
 			d := seedDepthFor(e)
+			if d < 0 {
+				continue
+			}
 			if cur, ok := seedDepth[e.SrcID]; !ok || d < cur {
 				seedDepth[e.SrcID] = d
 			}

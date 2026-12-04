@@ -43,13 +43,14 @@ func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs
 	if len(inputs) > enrich.MaxBatchFindings {
 		return fmt.Errorf("ProcessEnrichment: too many findings")
 	}
-	scorer, ok := b.worker.enrich.(batchEnricher)
-	if !ok {
-		return fmt.Errorf("ProcessEnrichment: batch scorer unavailable")
-	}
 	rows, err := b.fetch(ctx, inputs)
 	if err != nil {
 		return err
+	}
+	preparedScorer, peers := b.worker.preparePeers(ctx, rows)
+	scorer, ok := preparedScorer.(batchEnricher)
+	if !ok {
+		return fmt.Errorf("ProcessEnrichment: batch scorer unavailable")
 	}
 	ids := make([]string, len(rows))
 	for i, f := range rows {
@@ -66,7 +67,7 @@ func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs
 			continue
 		}
 		cached, hit := cache[f.ID]
-		p, skip := b.worker.prepareEnrichment(ctx, f, cached, hit)
+		p, skip := b.worker.prepareEnrichment(ctx, f, cached, hit, peers[f.ID])
 		if skip {
 			continue
 		}

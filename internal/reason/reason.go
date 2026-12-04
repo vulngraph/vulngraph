@@ -69,7 +69,7 @@ Risk gates the action — not how cheap or safe a fix would be. FIRST decide whe
 
 For CVE findings: EPSS ≥50% means exploit is highly likely within 30 days — treat it as urgent. KEV means it is actively being exploited in the wild. A fix version in the advisory means remediation is concrete and available.
 
-For supply-chain findings: if the vulnerable package is deployed to an internet-facing workload, the blast radius is real and the action class should reflect it. If it only appears in archived or internal repos, downgrade accordingly.
+For supply-chain findings, repository SBOMs and deployment links identify workloads to investigate. Runtime package presence, execution, public access, and absence of use each require separate evidence. An empty, unavailable, or truncated repository lookup cannot establish that the package is unused.
 
 Weigh provenance: an owned, production resource with real exposure is a genuine risk; an orphaned resource with no owner and no exposure is usually low-risk. Do NOT treat "stale" as safe — a stale resource that is still privileged or internet-facing is more concerning, not less, because no one is tending it.
 
@@ -217,8 +217,8 @@ func buildPrompt(pack respond.ContextPack) string {
 		} else {
 			b.WriteString("  KEV: no\n")
 		}
-		if pack.CVE.FixedVersion != "" {
-			fmt.Fprintf(&b, "  Fix available: %s\n", fence(pack.CVE.FixedVersion))
+		if target := pack.CVE.FixTarget(); target != "" {
+			fmt.Fprintf(&b, "  Fix available: %s\n", fence(target))
 		}
 		if pack.CVE.Advisory != "" {
 			// Same field as the already-fenced f.Description (truncate(f.Description,
@@ -273,21 +273,18 @@ func buildPrompt(pack respond.ContextPack) string {
 		}
 	}
 
-	// Supply-chain blast path: repos that include the package + workloads they deploy to.
-	if pack.SupplyChain != nil {
-		b.WriteString("- Supply-chain blast path:\n")
-		if len(pack.SupplyChain.RepoIDs) > 0 {
-			fmt.Fprintf(&b, "  included by: %s\n", fence(strings.Join(pack.SupplyChain.RepoIDs, ", ")))
+	// Only repository dependency and deployment edges contribute to this section.
+	if sc := pack.SupplyChain; sc != nil || f.Source == "supply_chain" {
+		fmt.Fprintf(&b, "- Repository deployment lineage: %s\n", sc.Summary())
+		if sc != nil && len(sc.RepoIDs) > 0 {
+			fmt.Fprintf(&b, "  repositories observed: %s\n", fence(strings.Join(sc.RepoIDs, ", ")))
 		}
-		if len(pack.SupplyChain.Workloads) > 0 {
+		if sc != nil && len(sc.Workloads) > 0 {
 			byType := map[string]int{}
-			for _, w := range pack.SupplyChain.Workloads {
+			for _, w := range sc.Workloads {
 				byType[w.Type]++
 			}
-			fmt.Fprintf(&b, "  deployed to: %d workload(s) [%s]\n",
-				len(pack.SupplyChain.Workloads), typeHistogram(byType))
-		} else {
-			b.WriteString("  deployed to: (no deployed workloads found — package may be unused)\n")
+			fmt.Fprintf(&b, "  observed workload types: %s\n", fence(typeHistogram(byType)))
 		}
 	}
 
@@ -305,7 +302,7 @@ func buildPrompt(pack respond.ContextPack) string {
 	} else if pack.Exposure.PeersKnown {
 		b.WriteString("- No other findings on this resource.\n")
 	} else {
-		b.WriteString("- Other findings on this resource: unknown (lookup failed)\n")
+		b.WriteString("- Other findings on this resource: unknown (peer inventory incomplete)\n")
 	}
 	return b.String()
 }
@@ -314,9 +311,10 @@ func buildPrompt(pack respond.ContextPack) string {
 // findings, so when that read failed a false flag is unmeasured, not clean.
 func exposureLine(e respond.ExposureFlags) string {
 	if !e.PeersKnown && !e.InternetFacing && !e.Privileged {
-		return "- Exposure: unknown (peer-findings lookup failed — internet_facing and privileged were not checked)\n"
+		return "- Exposure: unknown (peer-findings evidence unavailable or incomplete)\n"
 	}
-	return fmt.Sprintf("- Exposure: internet_facing=%t, privileged=%t\n", e.InternetFacing, e.Privileged)
+	facing, privileged := e.Observations()
+	return fmt.Sprintf("- Exposure: internet_facing=%s, privileged=%s\n", facing, privileged)
 }
 
 // blastLine renders the blast-radius count. An unmeasured walk renders as

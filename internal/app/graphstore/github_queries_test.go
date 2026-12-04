@@ -74,7 +74,7 @@ func TestGitHubInvestigationsReturnExactPaths(t *testing.T) {
 		{"github_reusable_workflows", []string{"source", "workflow", "reference"}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ui := githubUIQuery(t, strings.ReplaceAll(tc.name, "_", "-"))
+			ui := uiCypherExample(t, strings.ReplaceAll(tc.name, "_", "-"))
 			var named string
 			for _, q := range NamedQueries {
 				if q.Name == tc.name {
@@ -101,7 +101,7 @@ func TestGitHubInvestigationsReturnExactPaths(t *testing.T) {
 			}
 		})
 	}
-	result, err := svc.RunCypherBudget(t.Context(), githubUIQuery(t, "github-token-evidence"), DefaultBudget)
+	result, err := svc.RunCypherBudget(t.Context(), uiCypherExample(t, "github-token-evidence"), DefaultBudget)
 	require.NoError(t, err)
 	require.Len(t, result.Rows, 3)
 	for _, row := range result.Rows {
@@ -117,7 +117,7 @@ func TestGitHubInvestigationsReturnExactPaths(t *testing.T) {
 	}
 }
 
-func githubUIQuery(t *testing.T, id string) string {
+func uiCypherExample(t *testing.T, id string) string {
 	t.Helper()
 	source, err := os.ReadFile("../../../frontend/src/lib/queryLibrary.ts")
 	require.NoError(t, err)

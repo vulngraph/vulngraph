@@ -17,6 +17,8 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
 // client.go holds the real, in-cluster implementation of k8sAPI; the mappers
@@ -220,10 +222,7 @@ func newTypedClient(cfg *rest.Config) (*kubernetes.Clientset, error) {
 }
 
 func defaultClient(_ context.Context, cfg map[string]string) (k8sAPI, string, error) {
-	clusterName := cfg["cluster_name"]
-	if clusterName == "" {
-		clusterName = "in-cluster"
-	}
+	clusterName := connector.KubernetesScope(cfg)
 	rc, err := rest.InClusterConfig()
 	if err != nil {
 		return nil, "", fmt.Errorf("defaultClient: in-cluster config: %w (is the pod running in Kubernetes?)", err)

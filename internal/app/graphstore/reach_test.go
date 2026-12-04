@@ -240,25 +240,17 @@ func TestInternetHops(t *testing.T) {
 // INV-6: any InternetHops outside the valid domain {-2,-1,0..maxReachHops}
 // collapses to ReachUnknown (fail-open) — a corrupt or unexpected value must never
 // be trusted as a concrete reach distance.
+
 func TestClampInternetHops(t *testing.T) {
-	cases := []struct {
-		in      int
-		want    int
-		wantBad bool
+	for _, tc := range []struct {
+		raw  any
+		want int
 	}{
-		{ReachUnknown, ReachUnknown, false},
-		{ReachNone, ReachNone, false},
-		{0, 0, false},
-		{maxReachHops, maxReachHops, false},
-		{maxReachHops + 1, ReachUnknown, true}, // beyond the BFS depth → invalid
-		{-3, ReachUnknown, true},               // below the sentinels → invalid
-		{99, ReachUnknown, true},
-	}
-	for _, c := range cases {
-		got, bad := clampInternetHops(c.in)
-		if got != c.want || bad != c.wantBad {
-			t.Errorf("clampInternetHops(%d) = (%d,%t), want (%d,%t)", c.in, got, bad, c.want, c.wantBad)
-		}
+		{nil, ReachUnknown}, {"0", ReachUnknown}, {0.0, ReachUnknown}, {false, ReachUnknown},
+		{int64(1 << 32), ReachUnknown}, {int32(-3), ReachUnknown}, {int32(4), ReachUnknown},
+		{ReachUnknown, ReachUnknown}, {int64(ReachNone), ReachNone}, {int32(0), 0}, {int64(3), 3},
+	} {
+		require.Equal(t, tc.want, clampInternetHops(tc.raw).Value())
 	}
 }
 
@@ -416,6 +408,13 @@ func TestInternetHopsSeedTier(t *testing.T) {
 		if hops["graded"] != 0 || hops["ungraded"] != 0 {
 			t.Errorf("hops = %d/%d, want 0/0 — an absent tier must never demote a legacy edge", hops["graded"], hops["ungraded"])
 		}
+	})
+
+	t.Run("explicit unknown grades are not confirmed and none is not an entry", func(t *testing.T) {
+		edges := []asset.Edge{exposureEdge("unknown", "unknown"), exposureEdge("typo", "comfirmed"), exposureEdge("empty", ""), exposureEdge("private", asset.PublicAccessNone)}
+		hops, _ := internetHops(edges)
+		require.Equal(t, map[string]int{"unknown": 1, "typo": 1, "empty": 1}, hops)
+		require.Empty(t, exposedSeedSet(edges))
 	})
 
 	t.Run("the strongest evidence wins when both tiers name one asset", func(t *testing.T) {
@@ -660,4 +659,23 @@ func TestFindingOnlyResourceKeepsUnknownReach(t *testing.T) {
 	check(1)
 	s.refreshSignalCache(map[string]NodeSignals{"external": {PrivescCount: 2}})
 	check(2)
+}
+
+func TestNativeUnknownExposureGrade(t *testing.T) {
+	ctx := t.Context()
+	svc, err := Open("", 64, 0, 0, "")
+	require.NoError(t, err)
+	defer svc.Close()
+	nodes := []asset.Asset{{ID: "vm", Type: "load_balancer", RiskScore: 75}}
+	edges := []asset.Edge{{SrcID: "vm", SrcType: "load_balancer", DstID: InternetNodeID, DstType: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: "unverified"}}}
+	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{nodes}, stubEdges{edges}, stubSignals{}))
+	for _, native := range []bool{false, true} {
+		if native {
+			svc.nodeSignalsCache.Delete("vm")
+		}
+		got, err := svc.NodeSignals(ctx, "vm")
+		require.NoError(t, err)
+		require.False(t, got.Exposed)
+		require.Equal(t, 1, got.InternetHops)
+	}
 }

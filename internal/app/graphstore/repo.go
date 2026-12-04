@@ -333,7 +333,7 @@ func nodeSignalByID(conn *ladybug.Connection, id string) (explore.Node, bool, er
 				ToxicCombo:   intVal(vals[10]) != 0,
 				MaxScore:     intVal(vals[11]),
 				PrivescCount: intVal(vals[12]),
-				InternetHops: intVal(vals[13]),
+				InternetHops: clampInternetHops(vals[13]),
 			}
 			return n, true, nil
 		}
@@ -412,17 +412,7 @@ func readSignals(n *explore.Node, m map[string]any) {
 	if s, ok := m["trust_entry"].(string); ok {
 		n.TrustEntry = s
 	}
-	if _, ok := m["internet_hops"]; ok {
-		// Clamp out-of-domain values to ReachUnknown (fail-open): a corrupt or
-		// unexpected hop count must never be trusted as a concrete reach distance.
-		hops, _ := clampInternetHops(intVal(m["internet_hops"]))
-		n.InternetHops = hops
-	} else {
-		// A node label without the signal column is UNKNOWN, not "unreachable":
-		// defaulting to ReachNone would falsely assert non-reachability for any node
-		// missing the projection, poisoning must-fix demotion the other direction.
-		n.InternetHops = ReachUnknown
-	}
+	n.InternetHops = clampInternetHops(m["internet_hops"])
 }
 
 // seedLabelCols is the per-label seed projection: which column list to select and

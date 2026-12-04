@@ -483,9 +483,9 @@ func OSVScanStaleness(ctx context.Context, pool *pgxpool.Pool) (scannedCount int
 // it pairs the binary's name with another package's version.
 func upgradeRemediation(binary, source, fixed string) string {
 	if binary == "" || binary == source {
-		return fmt.Sprintf("Upgrade %s to %s or later.", source, fixed)
+		return fmt.Sprintf("Upgrade %s to %s.", source, fixed)
 	}
-	return fmt.Sprintf("Upgrade %s to the build from source package %s %s or later.", binary, source, fixed)
+	return fmt.Sprintf("Upgrade %s to the build from source package %s %s.", binary, source, fixed)
 }
 
 // supplyChainFinding shapes one hit into a finding on the binary package purl
@@ -508,20 +508,21 @@ func supplyChainFinding(p osv.Package, purl, name string, h osv.Hit, now time.Ti
 	v := h.Vuln
 	malicious := osv.IsMalicious(v.ID)
 	title, description := h.Describe(p.Name)
-	remediation := "No fixed version published yet; review the advisory."
-	if fixed := v.FixedVersion(p); fixed != "" {
+	meta := map[string]string{"advisory": h.Advisory()}
+	remediation := "No fixed version identified for this package release; review the advisory."
+	if fixed := h.FixedVersion(p); !malicious && fixed != "" {
+		meta["fixed_package"] = p.Name
+		meta["fixed_version"] = fixed
 		remediation = upgradeRemediation(name, p.Name, fixed)
 	}
-	meta := map[string]string{"advisory": h.Advisory()}
 	// A malicious package is not remediated by upgrading. The advisory says the
 	// published artefact contains hostile code, so anything that installed it
 	// must be treated as compromised — "no fixed version published yet" reads as
 	// "wait for one", which is the opposite of what this needs.
 	if malicious {
 		remediation = fmt.Sprintf(
-			"Remove %s immediately — there is no fixed version, the published package is malicious. "+
-				"Treat every host and CI job that installed it as compromised: rotate the credentials and "+
-				"tokens reachable from those builds, then audit for outbound exfiltration around the install time.",
+			"Remove %s at the affected version and block its use in builds. Identify hosts and CI jobs that installed it. "+
+				"On affected systems, investigate execution, rotate exposed credentials and audit outbound traffic.",
 			name)
 		if cve := v.CVE(); cve != "" {
 			// Preserved even though it lost the CheckID slot above, so KEV

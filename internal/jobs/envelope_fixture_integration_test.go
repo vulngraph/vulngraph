@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
@@ -91,6 +92,11 @@ func (c *envelopeCollector) CollectStream(ctx context.Context, cfg map[string]st
 	defer func() { finish(resultErr) }()
 	now := time.Now().UTC()
 	scope := c.scopes[index]
+	if scope.Kind == connector.TypeKubernetes {
+		if err := collect.ObserveKubernetesIdentity(ctx, cfg["cluster_name"], "fixture-uid-"+cfg["cluster_name"]); err != nil {
+			return collect.Result{}, err
+		}
+	}
 	mode, revision := c.mode.Load(), int(c.revision.Load())
 	out := collect.Result{Assets: make([]asset.Asset, 0, n), Edges: make([]asset.Edge, 0, n-1), Partial: mode == 1}
 	var batch []finding.Finding

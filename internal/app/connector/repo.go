@@ -72,6 +72,11 @@ func (r *PGRepo) Create(ctx context.Context, c Connector, encrypt func(id string
 		return storedConnector{}, fmt.Errorf("Create: %w", err)
 	}
 
+	if c.inventoryScope != "" {
+		if err := reserveKubernetesScope(ctx, q, row.ID, c.inventoryScope, false); err != nil {
+			return storedConnector{}, err
+		}
+	}
 	enc, err := encrypt(row.ID)
 	if err != nil {
 		return storedConnector{}, fmt.Errorf("Create: encrypt config: %w", err)

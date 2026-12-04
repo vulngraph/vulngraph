@@ -288,28 +288,17 @@ const selectCollapsedFindingKeys = `SELECT f.id, f.severity AS severity,
  ) fe ON fe.id=f.id`
 
 func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error) {
-	// Pre-aggregation WHERE: source, resource_id and check_id are baked into a
-	// finding's deterministic ID (dbutil.DeterministicID, checks.eval) so they
-	// are identical across every ReplacingMergeTree version of a given id —
-	// filtering the raw column before GROUP BY is correct, and it's the actual
-	// performance fix: it can use the (source, id) primary key and the
-	// resource_id/id bloom indexes that FINAL/argMax
-	// both block from a post-aggregation predicate.
-	var (
-		whereConds []string // f.-qualified, for the outer WHERE
-		whereArgs  []any
-	)
-	if f.Source != "" {
-		whereConds = append(whereConds, "f.source = ?")
-		whereArgs = append(whereArgs, f.Source)
-	}
+	// A provider can move or reclassify the same ID. These predicates discover
+	// candidate IDs from physical rows; the latest version must still match.
+	var matchConds []string
+	var matchArgs []any
 	if f.ResourceID != "" {
-		whereConds = append(whereConds, "f.resource_id = ?")
-		whereArgs = append(whereArgs, f.ResourceID)
+		matchConds = append(matchConds, "f.resource_id = ?")
+		matchArgs = append(matchArgs, f.ResourceID)
 	}
 	if f.CheckID != "" {
-		whereConds = append(whereConds, "f.check_id = ?")
-		whereArgs = append(whereArgs, f.CheckID)
+		matchConds = append(matchConds, "f.check_id = ?")
+		matchArgs = append(matchArgs, f.CheckID)
 	}
 	if len(f.CVEIn) > 0 {
 		upper := make([]string, len(f.CVEIn))
@@ -318,14 +307,14 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		}
 		checkPh, checkArgs := dbutil.CHIn(upper)
 		tagPh, tagArgs := dbutil.CHIn(upper)
-		whereConds = append(whereConds,
+		matchConds = append(matchConds,
 			"(upper(f.check_id) IN ("+checkPh+") OR upper(f.tags['cve']) IN ("+tagPh+"))")
-		whereArgs = append(whereArgs, append(checkArgs, tagArgs...)...)
+		matchArgs = append(matchArgs, append(checkArgs, tagArgs...)...)
 	}
 
 	// Resource/check predicates narrow enrichment; source alone can cover most
 	// IDs and would add a large IN set without useful pruning. Built
-	// separately from whereConds/whereArgs above because fe's nested
+	// separately from matchConds/matchArgs above because fe's nested
 	// subquery is bare (unaliased, matching ByResourceIDs' own nested
 	// subquery) while the outer WHERE is f.-qualified, and because source
 	// must never reach it.
@@ -453,12 +442,35 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 	}
 
 	inner := selectFindingBaseKeys
-	args := append([]any{}, whereArgs...)
-	if len(whereConds) > 0 {
-		inner += " WHERE " + strings.Join(whereConds, " AND ")
+	var args []any
+	var baseConds []string
+	if f.Source != "" {
+		baseConds = append(baseConds, "f.source = ?")
+		args = append(args, f.Source)
+	}
+	match := strings.Join(matchConds, " AND ")
+	if match != "" {
+		// Scope both reads to the requested source. Without a source, List
+		// selects the winner across all observations of a global finding ID.
+		candidateConds := append(append([]string{}, baseConds...), match)
+		if f.Source != "" {
+			args = append(args, f.Source)
+		}
+		baseConds = append(baseConds, "f.id IN (SELECT f.id FROM findings f WHERE "+strings.Join(candidateConds, " AND ")+")")
+		args = append(args, matchArgs...)
+	}
+	if len(baseConds) > 0 {
+		inner += " WHERE " + strings.Join(baseConds, " AND ")
 	}
 	inner += " GROUP BY f.id"
 	predicate := " HAVING "
+	if match != "" {
+		// Aggregate only one boolean per candidate ID, even for the CVE map
+		// tag. The original columns need no string-valued aggregate states.
+		inner += " HAVING argMax(" + match + ", f.synced_at)"
+		args = append(args, matchArgs...)
+		predicate = " AND "
+	}
 	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly ||
 		f.Unenriched || f.StaleFirst || !f.EnrichedBefore.IsZero() || feHaving != ""
 	if needsEnrichment {
@@ -545,20 +557,15 @@ const distinctCheckIDs = openFindingsCTE + `
 	SELECT DISTINCT check_id FROM open_findings
 	WHERE resource_id = '' OR ` + notVerifiedDead
 
-// openFindingsCTE is the open (check_id, resource_id) set distinctCheckIDs and
-// openResourcesByCheck share, so "open" has one definition. The %s is the
-// inner WHERE prefix (an optional source or check_id filter ending in AND).
+// Filter candidate identities before grouping, then apply mutable check and
+// lifecycle conditions to the winning version of each (source, id).
 const openFindingsCTE = `WITH open_findings AS (
-		SELECT check_id, resource_id FROM (
-			SELECT
-				argMax(check_id, synced_at) AS check_id,
-				argMax(resolved_at, synced_at) AS resolved_at,
-				argMax(resource_id, synced_at) AS resource_id
-			FROM findings
-			%s findings.check_id != ''
+		SELECT v.1 AS check_id, v.2 AS resource_id FROM (
+			SELECT argMax(tuple(check_id,resource_id,resolved_at), synced_at) AS v
+			FROM findings %s
 			GROUP BY source, id
 		)
-		WHERE resolved_at < toDateTime('2000-01-01 00:00:00')
+		WHERE v.3 < toDateTime('2000-01-01 00:00:00') AND %s
 	)`
 
 // notVerifiedDead keeps a resource unless a matched assets row proves it
@@ -580,13 +587,13 @@ func (r *CHRepo) DistinctCheckIDs(ctx context.Context, source string) ([]string,
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	innerWhere := "WHERE"
+	innerWhere := ""
 	var args []any
 	if source != "" {
-		innerWhere = "WHERE source = ? AND"
+		innerWhere = "WHERE source = ?"
 		args = append(args, source)
 	}
-	query := fmt.Sprintf(distinctCheckIDs, innerWhere)
+	query := fmt.Sprintf(distinctCheckIDs, innerWhere, "v.1 != ''")
 
 	var ids []string
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
@@ -605,21 +612,11 @@ func (r *CHRepo) DistinctCheckIDs(ctx context.Context, source string) ([]string,
 	return ids, nil
 }
 
-// countByCheckID counts the distinct resources with an OPEN finding for a
-// specific check_id within a source — the CrossCluster enrichment score
-// denominator. Inner GROUP BY on (source, id) collapses RMT versions without
-// FINAL and keeps only ids whose latest version is unresolved (a fixed finding
-// is not evidence the issue is systemic); outer counts distinct non-empty
-// resource_ids. res_at, not resolved_at: aliasing an aggregate to its own
-// argument's column name is ClickHouse's ILLEGAL_AGGREGATION hazard.
-const countByCheckID = `SELECT count(DISTINCT resource_id)
-	FROM (
-		SELECT resource_id, argMax(resolved_at, synced_at) AS res_at
-		FROM findings
-		WHERE source = ? AND check_id = ? AND resource_id != ''
-		GROUP BY source, id, resource_id
-		HAVING res_at < toDateTime('2000-01-01 00:00:00')
-	)`
+// A former check match identifies a candidate, but only its current version
+// can contribute a resource to the systemic score.
+var countByCheckID = fmt.Sprintf(openFindingsCTE,
+	"WHERE source = ? AND id IN (SELECT id FROM findings WHERE source = ? AND check_id = ?)",
+	"v.1 = ?") + ` SELECT uniqExact(resource_id) FROM open_findings WHERE resource_id != ''`
 
 // CountByCheckID returns the number of distinct resources that currently have
 // a finding with the given check_id and source. Used by the CrossCluster enrich
@@ -637,7 +634,7 @@ func (r *CHRepo) CountByCheckID(ctx context.Context, source, checkID string) (in
 			return rows.Scan(&n)
 		}
 		return nil
-	}, countByCheckID, source, checkID)
+	}, countByCheckID, source, source, checkID, checkID)
 	if err != nil {
 		return 0, fmt.Errorf("CountByCheckID: %w", err)
 	}

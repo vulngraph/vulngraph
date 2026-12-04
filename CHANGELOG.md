@@ -9,6 +9,10 @@ contain breaking changes; they are called out in its entry.
 
 ### Changed
 
+- GuardDuty keeps detections with unidentified resources separate by provider event. EKS pod
+  container detections use the cluster ARN. Legacy grouped findings can coexist until a
+  complete connector and region listing reconciles them.
+
 - Only NIST SP 800-53 Rev. 5 ships as a built-in requirement framework. The HIPAA, ISO/IEC
   27001, PCI DSS and SOC 2 mappings moved to `docs/frameworks` as examples to copy. Breaking:
   those four frameworks no longer appear in the Framework requirements section unless you load them.
@@ -19,7 +23,16 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- Finding explanations distinguish modeled internet paths from confirmed direct public access.
+  Context responses expose incomplete peer evidence, and adjudication labels unavailable graph witnesses.
+
+- Exposure-based enrichment uses reviewed public grants and public endpoint checks. Missing
+  public-access guardrails no longer corroborate a privilege-escalation finding on their own.
+
 - Enrichment uses open peer findings for threat corroboration and distinct escalation techniques across graph modes. Missing graph seeds no longer establish a zero blast radius or verified isolation. Existing scores are refreshed through the scoring-version backfill.
+
+- Enrichment refreshes cached findings when open evidence on their resource changes.
+  A connector sync offers findings on both affected resources when a scoring peer moves.
 
 - The runtime image now installs the Debian security fixes published since its pinned base
   image was built (it shipped `libzstd1` without the fix for CVE-2026-124851). CI scans the
@@ -31,9 +44,13 @@ contain breaking changes; they are called out in its entry.
   stop issuing the obsolete size warning, and invalidate old graph snapshots so they
   rebuild from ClickHouse. Retain legacy status fields and metrics for existing clients.
 
+- Direct-exposure graph investigations and package-host queries now distinguish confirmed
+  public entry points from possible public access and downstream reachability.
 - Update the pinned Go toolchain to 1.26.11 and patched OpenAPI, compression,
   WebSocket, HTML parsing and OpenTelemetry dependencies. Keep the existing
   deprecated OpenPGP exception explicit; moving it to a separate module is not a fix.
+- Finding context reports repository deployment links, distinct workloads, and incomplete
+  lookups. Runtime package use requires separate evidence.
 - Track AWS organization applicability and per-level SCP completeness, including management
   account and service-linked-role exemptions. Missing organization evidence cannot prove
   unrestricted authority or resolve privilege findings. Posture checks use the observed

@@ -248,3 +248,16 @@ func TestOfferChangedAssetFindings(t *testing.T) {
 		require.Empty(t, findings.recorded)
 	})
 }
+
+func TestKubernetesIdentityMissingFromCollectionPreventsPublication(t *testing.T) {
+	ctx := collect.WithKubernetesIdentityGate(t.Context(), func(context.Context, string, string) error { return nil })
+	batch := chunkFixture("unverified", 2)
+	want := collect.Result{Findings: batch}
+	for _, producer := range []collect.Collector{wholeResultCollector{res: want}, &scriptedStreamer{batches: [][]finding.Finding{batch}, res: want, swallow: true}} {
+		var recorded recordedFindings
+		rec := new(chunkRecorder)
+		_, _, err := collectInventory(ctx, producer, nil, &recorded, rec, nil, "wrong-cluster")
+		require.ErrorContains(t, err, "before verifying cluster identity")
+		require.Empty(t, rec.all())
+	}
+}

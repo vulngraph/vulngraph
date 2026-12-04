@@ -335,10 +335,14 @@ func bootstrapGCP(ctx context.Context, api *graphAPI, getenv func(string) string
 func bootstrapKubernetes(ctx context.Context, api *graphAPI, getenv func(string) string) {
 	logger := log.FromContext(ctx)
 	cluster := envOr(getenv, "K8S_CLUSTER_NAME", "in-cluster")
+	config := map[string]string{"cluster_name": cluster}
+	if uid := getenv("K8S_CLUSTER_UID"); uid != "" {
+		config["kube_system_uid"] = uid
+	}
 	if err := api.createConnector(ctx, connectorPayload{
 		Type:   "kubernetes",
 		Name:   "kubernetes-" + cluster,
-		Config: map[string]string{"cluster_name": cluster},
+		Config: config,
 	}); err != nil {
 		logger.Warn().Err(err).Msg("kubernetes connector skipped")
 	} else {

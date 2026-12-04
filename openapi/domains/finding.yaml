@@ -504,7 +504,9 @@ components:
         exposure:
           type: object
           properties:
-            internet_facing: { type: boolean }
+            internet_facing: { type: boolean, description: "Current finding evidence of a public grant or endpoint." }
+            internet_reachable: { type: boolean, description: "Public access evidence or a modeled path in the stored urgency assessment." }
+            peers_known: { type: boolean, description: "The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured." }
             privileged: { type: boolean }
         blast:
           type: object
@@ -542,6 +544,19 @@ components:
                   src_id: { type: string }
                   dst_id: { type: string }
                   edge_type: { type: string }
+        repository_lineage:
+          type: object
+          description: >-
+            Supply-chain findings only. Counts cover distinct repository dependency
+            and deployment endpoints observed in the graph. The workload read covers
+            the returned repositories. A truncated read can omit further links.
+            Runtime package presence needs independent evidence.
+          required: [repo_read, workload_read, repositories_observed, workloads_observed]
+          properties:
+            repo_read: { type: string, enum: [complete, truncated, unavailable] }
+            workload_read: { type: string, enum: [complete, truncated, unavailable] }
+            repositories_observed: { type: integer, minimum: 0 }
+            workloads_observed: { type: integer, minimum: 0 }
         provenance:
           type: object
           properties:

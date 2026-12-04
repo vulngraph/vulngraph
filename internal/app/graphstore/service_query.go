@@ -368,7 +368,7 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 			ToxicCombo:   n.ToxicCombo,
 			MaxScore:     n.MaxScore,
 			PrivescCount: n.PrivescCount,
-			InternetHops: n.InternetHops,
+			InternetHops: n.InternetHops.Value(),
 		}
 		return nil
 	})
@@ -406,7 +406,7 @@ func (s *Service) TryNodeSignals(_ context.Context, id string) (NodeSignals, err
 			ToxicCombo:   n.ToxicCombo,
 			MaxScore:     n.MaxScore,
 			PrivescCount: n.PrivescCount,
-			InternetHops: n.InternetHops,
+			InternetHops: n.InternetHops.Value(),
 		}
 		return nil
 	})

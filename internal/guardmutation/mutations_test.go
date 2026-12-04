@@ -783,7 +783,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNodeRowsExposedIsConfirmedOnly", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/node_rows.go",
-		Old: "\t\tif e.Properties[asset.EdgePropPublicAccess] == asset.PublicAccessPossible {\n" +
+		Old: "\t\tif asset.ExposureEdgeTier(e.Properties) != asset.PublicAccessConfirmed {\n" +
 			"\t\t\tcontinue\n\t\t}\n",
 		New: "",
 		Why: "the possible tier asserting observed exposure: `exposed` labels the node in the UI, gates " +
@@ -5528,6 +5528,13 @@ var mutations = []Mutation{
 		New:  "\t\"pull_request_target\": true,\n\t\"pull_request\":        true,\n",
 		Why: "a plain pull_request from a fork runs with no secrets and a read-only token; counting it as outsider " +
 			"input reports every such workflow as an exposed credential path",
+	},
+	{
+		Guard: "TestNamedDirectExposureRequiresConfirmedEntry", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/named_queries.go",
+		Old:  "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
+		New:  "MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
+		Why:  "a possible-only internet edge would put a high-risk function in the confirmed direct-exposure results",
 	},
 }
 

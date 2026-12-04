@@ -70,13 +70,13 @@ func (r InternetReach) Evaluate(ctx context.Context, f finding.Finding) (Factor,
 		return Factor{
 			Source: sourceInternetReach,
 			Points: directExposurePoints,
-			Detail: "directly reachable from the internet (0-hop)",
+			Detail: modeledReachDetail(hops),
 		}, true, nil
 	case hops >= 1 && hops <= 3:
 		return Factor{
 			Source: sourceInternetReach,
 			Points: reachPoints(hops),
-			Detail: fmt.Sprintf("reachable from the internet via a %d-hop attack path", hops),
+			Detail: modeledReachDetail(hops),
 		}, true, nil
 	case hops == reachNone:
 		// Definitively unreachable. Never demote a known-exploited finding (the
@@ -93,6 +93,15 @@ func (r InternetReach) Evaluate(ctx context.Context, f finding.Finding) (Factor,
 	return Factor{}, false, nil
 }
 
+// A possible entry starts at distance one. Containment can transfer even a
+// zero distance to a different node, so distance alone cannot certify that
+// the subject has a public endpoint or count the edges in a witnessed path.
+const modeledInternetPath = "modeled internet path"
+
+func modeledReachDetail(hops int) string {
+	return fmt.Sprintf("%s (weighted distance %d)", modeledInternetPath, hops)
+}
+
 // directExposurePoints is the highest reach tier — a directly internet-facing
 // resource is at least as urgent as a 1-hop path, so it scores at or above
 // reachPoints(1).
@@ -102,7 +111,7 @@ const directExposurePoints = 18
 // this finding's direct exposure, so InternetReach must skip hop 0 to avoid
 // awarding the same "internet-facing" signal twice.
 func exposureTypeCovers(f finding.Finding) bool {
-	return f.Type == "exposure" && f.Severity == finding.SeverityMedium
+	return isExposure(f) && f.Severity == finding.SeverityMedium
 }
 
 func reachPoints(hops int) int {

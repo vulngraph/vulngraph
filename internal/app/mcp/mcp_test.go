@@ -20,6 +20,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
+	"github.com/vulngraph/vulngraph/pkg/promptfence"
 )
 
 type fakeAssets struct {
@@ -56,14 +57,17 @@ func (fakeFindings) List(context.Context, finding.Filter) ([]finding.Finding, er
 }
 
 // fakeFindingCtx returns f for every id, or an unscored finding when f is unset.
-type fakeFindingCtx struct{ f finding.Finding }
+type fakeFindingCtx struct {
+	f    finding.Finding
+	path *respond.SupplyChainPath
+}
 
 func (c fakeFindingCtx) Context(_ context.Context, id string) (findingctx.FindingContext, error) {
 	f := c.f
 	if f.ID == "" {
 		f = finding.Finding{ID: id, Title: "ctx"}
 	}
-	return findingctx.FindingContext{ContextPack: respond.ContextPack{Finding: f}}, nil
+	return findingctx.FindingContext{ContextPack: respond.ContextPack{Finding: f, SupplyChain: c.path}}, nil
 }
 
 // routineFinding is scored, low-urgency and not critical: the only shape MCP may
@@ -329,4 +333,15 @@ func TestToolsList_IncludesNewTools(t *testing.T) {
 		names[tl.(map[string]any)["name"].(string)] = true
 	}
 	require.True(t, names["search_assets"], "search_assets must be registered")
+}
+
+func TestGetFindingContextRepositoryLineage(t *testing.T) {
+	reader := fakeFindingCtx{path: &respond.SupplyChainPath{RepoIDs: []string{"org/repo"}, RepoRead: respond.LineageTruncated, WorkloadRead: respond.LineageUnavailable}}
+	h := NewHandler(fakeAssets{}, fakeFindings{}, reader, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil)
+	r := rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_finding_context","arguments":{"finding_id":"f1"}}}`)
+	require.Nil(t, r.Error)
+	text := r.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var result struct{ SupplyChain respond.SupplyChainPath }
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(text, promptfence.Open), promptfence.Close)), &result))
+	require.Equal(t, *reader.path, result.SupplyChain)
 }

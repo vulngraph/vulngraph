@@ -278,7 +278,9 @@ func TestGuardDutyResource(t *testing.T) {
 		{"govcloud user", "IAMUser", "deployer", "111111111111", "us-gov-west-1", "arn:aws-us-gov:iam::111111111111:user/deployer", "iam_user"},
 		{"root", "Root", "Root", "111111111111", "eu-west-1", "arn:aws:iam::111111111111:root", "iam_user"},
 		{"assumed role", "AssumedRole", "deploy-role", "111111111111", "cn-north-1", "arn:aws-cn:iam::111111111111:role/deploy-role", "iam_role"},
-		{"unknown account keeps the name", "IAMUser", "deployer", "", "eu-west-1", "deployer", "iam_user"},
+		{"unknown account", "IAMUser", "deployer", "", "eu-west-1", "", "iam_user"},
+		{"unmapped principal kind", "FederatedUser", "deployer", "111111111111", "eu-west-1", "", "iam_user"},
+		{"unnamed session", "AssumedRole", "", "111111111111", "eu-west-1", "", "iam_role"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			id, typ := guardDutyResource(&gdtypes.Resource{AccessKeyDetails: &gdtypes.AccessKeyDetails{
@@ -323,6 +325,19 @@ func TestGuardDutyResource(t *testing.T) {
 	require.Equal(t, "arn:aws-us-gov:rds:us-gov-east-1:111111111111:db:orders", id, "rebuilt ARN carries the region's partition")
 
 	id, typ = guardDutyResource(&gdtypes.Resource{
+		RdsDbInstanceDetails: &gdtypes.RdsDbInstanceDetails{DbInstanceIdentifier: awssdk.String("orders")},
+	}, "", "eu-west-1")
+	require.Empty(t, id)
+	require.Equal(t, "rds_instance", typ)
+
+	id, typ = guardDutyResource(&gdtypes.Resource{
+		ContainerDetails:  &gdtypes.Container{Name: awssdk.String("app")},
+		EksClusterDetails: &gdtypes.EksClusterDetails{Arn: awssdk.String("arn:aws:eks:eu-west-1:111111111111:cluster/prod")},
+	}, "111111111111", "eu-west-1")
+	require.Empty(t, id, "an unidentified container cannot use its parent cluster as subject")
+	require.Equal(t, "container", typ)
+
+	id, typ = guardDutyResource(&gdtypes.Resource{
 		ResourceType:      awssdk.String("EKSCluster"),
 		EksClusterDetails: &gdtypes.EksClusterDetails{Arn: awssdk.String("arn:aws:eks:eu-west-1:111111111111:cluster/prod")},
 	}, "", "")
@@ -357,8 +372,7 @@ func TestGuardDutyResource(t *testing.T) {
 	require.Equal(t, "container", typ)
 
 	// EKS-sourced container finding: KubernetesWorkloadDetails carries the pod's
-	// namespace/name, so this DOES join — the id matches kubernetes.go's
-	// podAsset container ID scheme exactly.
+	// namespace/name. The cluster ARN scopes that path to its provider identity.
 	id, typ = guardDutyResource(&gdtypes.Resource{
 		ResourceType:      awssdk.String("Container"),
 		ContainerDetails:  &gdtypes.Container{Name: awssdk.String("app")},
@@ -369,7 +383,7 @@ func TestGuardDutyResource(t *testing.T) {
 			},
 		},
 	}, "", "")
-	require.Equal(t, "prod/pod/billing/api-7f9c4/container/app", id, "matches kubernetes.go podAsset's container ID scheme")
+	require.Equal(t, "arn:aws:eks:eu-west-1:1:cluster/prod/pod/billing/api-7f9c4/container/app", id)
 	require.Equal(t, "container", typ)
 
 	// EKS cluster-level finding (no ContainerDetails) still resolves to the
@@ -381,10 +395,9 @@ func TestGuardDutyResource(t *testing.T) {
 	require.Equal(t, "arn:aws:eks:eu-west-1:1:cluster/prod", id)
 	require.Equal(t, "eks_cluster", typ)
 
-	// Genuinely unmodeled shape (no detail struct at all) still falls back to
-	// the raw resource type — the placeholder of last resort, not a silent bug.
+	// A resource type alone cannot identify a host.
 	id, typ = guardDutyResource(&gdtypes.Resource{ResourceType: awssdk.String("CloudFormationStack")}, "", "")
-	require.Equal(t, "CloudFormationStack", id)
+	require.Empty(t, id)
 	require.Equal(t, "CloudFormationStack", typ)
 
 	id, typ = guardDutyResource(nil, "", "")
@@ -473,4 +486,52 @@ func TestUninventoriedEKSClusterFindings(t *testing.T) {
 		again := uninventoriedEKSClusterFindings(in, nil, listed, now.Add(time.Hour))
 		require.Equal(t, got[0].ID, again[0].ID, "re-sweeps upsert the same row")
 	})
+}
+
+func TestGuardDutyUnknownResourceKeepsEventIdentity(t *testing.T) {
+	collect := func(detector, region string) []finding.Finding {
+		t.Helper()
+		client := &fakeGuardDuty{detectors: []string{detector}, ids: []string{"a", "b"}}
+		for _, id := range client.ids {
+			client.findings = append(client.findings, gdtypes.Finding{AccountId: awssdk.String("111111111111"), Id: awssdk.String(id), Type: awssdk.String("threat-family"), Resource: &gdtypes.Resource{ResourceType: awssdk.String("Instance")}})
+		}
+		rows, complete, err := collectGuardDutyFindings(t.Context(), client, region, gdNow)
+		require.NoError(t, err)
+		require.True(t, complete)
+		require.Len(t, rows, 2)
+		for _, row := range rows {
+			require.Empty(t, row.ResourceID)
+			require.Equal(t, "Instance", row.ResourceType)
+			require.NotEmpty(t, row.ID)
+		}
+		return rows
+	}
+	rows := collect("det-a", "eu-west-1")
+	require.NotEqual(t, rows[0].ID, rows[1].ID)
+	require.Equal(t, rows, collect("det-a", "eu-west-1"))
+	require.NotEqual(t, rows[0].ID, collect("det-b", "eu-west-1")[0].ID)
+	require.NotEqual(t, rows[0].ID, collect("det-a", "us-east-1")[0].ID)
+}
+
+func TestGuardDutyEKSContainersRequireScopedIdentity(t *testing.T) {
+	resource := &gdtypes.Resource{
+		ContainerDetails:  &gdtypes.Container{Name: awssdk.String("app")},
+		EksClusterDetails: &gdtypes.EksClusterDetails{Name: awssdk.String("prod")},
+		KubernetesDetails: &gdtypes.KubernetesDetails{KubernetesWorkloadDetails: &gdtypes.KubernetesWorkloadDetails{
+			Type: awssdk.String("Pod"), Namespace: awssdk.String("default"), Name: awssdk.String("api-0"),
+		}},
+	}
+	event := gdtypes.Finding{Id: awssdk.String("event"), Type: awssdk.String("same-check"), Resource: resource}
+	unattributed := mapGuardDutyFinding(event, "det", "eu-west-1", gdNow)
+	require.Empty(t, unattributed.ResourceID)
+	mapped := func(account string) finding.Finding {
+		event.AccountId = awssdk.String(account)
+		resource.EksClusterDetails.Arn = awssdk.String("arn:aws:eks:eu-west-1:" + account + ":cluster/prod")
+		return mapGuardDutyFinding(event, "det", "eu-west-1", gdNow)
+	}
+	first, second := mapped("111111111111"), mapped("222222222222")
+	require.NotEmpty(t, first.ResourceID)
+	require.NotEmpty(t, second.ResourceID)
+	require.NotEqual(t, first.ResourceID, second.ResourceID)
+	require.NotEqual(t, first.ID, second.ID)
 }

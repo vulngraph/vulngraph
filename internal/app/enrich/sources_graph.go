@@ -3,7 +3,6 @@ package enrich
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -49,25 +48,7 @@ func (a AttackPaths) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 	if err != nil {
 		return Factor{}, false, fmt.Errorf("attack paths: %w", err)
 	}
-	seen := make(map[string]struct{}, len(peers))
-	for _, p := range peers {
-		if p.Type != "ciem_privesc" {
-			continue
-		}
-		if f.ID != "" && p.ID == f.ID {
-			continue // never count the finding being scored
-		}
-		// CheckID identifies the escalation technique (aws-privesc-NN /
-		// gcp-privesc-NN / azure-privesc-NN). Fall back to the finding ID only
-		// when a producer left CheckID empty, so unkeyed peers are not collapsed
-		// into one another (fail toward counting, not toward silence).
-		key := p.CheckID
-		if key == "" {
-			key = "\x00id:" + p.ID
-		}
-		seen[key] = struct{}{}
-	}
-	techniques := len(seen)
+	techniques := otherTechniques(f.ID, peers)
 	if techniques == 0 {
 		return Factor{}, false, nil
 	}
@@ -80,6 +61,29 @@ func (a AttackPaths) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 		Points: attackPathPoints(techniques),
 		Detail: detail,
 	}, true, nil
+}
+
+func otherTechniques(subjectID string, peers []finding.Finding) int {
+	seen := make(map[string]struct{}, len(peers))
+	for _, p := range peers {
+		if p.Type != "ciem_privesc" {
+			continue
+		}
+		if subjectID != "" && p.ID == subjectID {
+			continue // never count the finding being scored
+		}
+		seen[techniqueKey(p)] = struct{}{}
+	}
+	return min(len(seen), 4)
+}
+
+// Two unkeyed findings are distinct evidence; two named checks of the same
+// technique contribute just once.
+func techniqueKey(f finding.Finding) string {
+	if f.CheckID == "" {
+		return "\x00id:" + f.ID
+	}
+	return f.CheckID
 }
 
 func attackPathPoints(n int) int {
@@ -160,7 +164,7 @@ func (t ToxicCombo) Evaluate(ctx context.Context, f finding.Finding) (Factor, bo
 	}
 	if !exposed && hopsOK && hops >= 0 && hops <= 2 {
 		exposed = true
-		detail = fmt.Sprintf("privilege-escalation path %d hop(s) from an internet-exposed asset", hops)
+		detail = "privilege escalation on a " + modeledReachDetail(hops)
 	}
 	if !exposed {
 		return Factor{}, false, nil
@@ -197,9 +201,38 @@ func internetReachCovers(f finding.Finding, hops int, hopsOK bool) bool {
 	return hops >= 0 && hops <= 3
 }
 
-// isExposure reports whether a peer finding represents internet exposure.
+// ConfirmsResourceExposure reports whether a current finding provides direct
+// public-access evidence for the resource whose context is being assembled.
+func ConfirmsResourceExposure(f finding.Finding, resourceID string) bool {
+	return resourceID != "" && f.ResourceID == resourceID && !f.Resolved() && isExposure(f)
+}
+
+// isExposure identifies CSPM checks whose observed configuration establishes a
+// public endpoint or public grant on this resource. A policy gap, outbound
+// rule, or public IP assignment alone cannot establish inbound exposure.
+// These decisions use fields also present in the latest-version peer query.
 func isExposure(f finding.Finding) bool {
-	return f.Type == "exposure" || strings.Contains(f.CheckID, "public")
+	if f.Source != "cspm" || f.Type != "exposure" {
+		return false
+	}
+	switch f.CheckID {
+	case "aws-s3-public-bucket", "k8s-service-public-loadbalancer":
+		// Both producers use lower severities for incomplete guardrails,
+		// uncertain schemes or restricted clients.
+		return f.Severity == finding.SeverityHigh
+	case "aws-alb-internet-facing", "aws-eks-public-endpoint",
+		"aws-s3-public-read", "aws-s3-public-write", "gcp-gcs-public-bucket",
+		"aws-ebs-snapshot-public", "aws-rds-snapshot-public", "aws-ami-public",
+		"aws-ssm-document-public", "aws-lambda-public-access",
+		"aws-kms-key-policy-public", "aws-sqs-queue-policy-public",
+		"aws-sns-topic-policy-public", "aws-ecr-repository-policy-public",
+		"aws-secretsmanager-resource-policy-public", "gcp-cloudrun-unauthenticated",
+		"gcp-kms-key-public", "gcp-artifact-registry-public", "gcp-bigquery-dataset-public",
+		"gcp-image-public", "gcp-snapshot-public", "azure-aks-api-unrestricted":
+		return true
+	default:
+		return false
+	}
 }
 
 // ── cross-cluster recurrence ─────────────────────────────────────────────────

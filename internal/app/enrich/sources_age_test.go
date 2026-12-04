@@ -35,7 +35,7 @@ func TestFindingAge(t *testing.T) {
 		{"KEV never demoted", func() finding.Finding { f := base(400); f.KnownExploited = true; return f }(), false},
 		{"exposure age is not a mitigant", func() finding.Finding {
 			f := base(400)
-			f.Type, f.CheckID = "exposure", "s3-public"
+			f.Source, f.Type, f.CheckID = "cspm", "exposure", "aws-s3-public-read"
 			return f
 		}(), false},
 		{"no first_detected_at no-op", finding.Finding{CheckID: "iam-privesc-01"}, false},

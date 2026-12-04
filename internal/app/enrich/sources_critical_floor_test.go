@@ -47,7 +47,10 @@ func TestCriticalFloor_MaliciousPackage(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.Equal(t, ThresholdPage, f.Floor)
-	require.NotEmpty(t, f.Detail)
+	require.Contains(t, f.Detail, "whether its code ran")
+	class, reason := assessSupplyChainMustFix(t.Context(), malFinding, nil, nil)
+	require.Equal(t, MustFixElevated, class)
+	require.Equal(t, f.Detail, reason)
 
 	// An ordinary CVE package finding (no MAL- CheckID) is untouched by this source.
 	_, applied, err = CriticalFloor{}.Evaluate(context.Background(),

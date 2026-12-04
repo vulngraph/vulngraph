@@ -48,8 +48,7 @@ func (r *recordedFindings) record(ctx context.Context, rec findingRecorder, carr
 			return fmt.Errorf("record findings: %w", err)
 		}
 		carrySuppressions(ctx, carrier, chunk)
-		r.changes.New = append(r.changes.New, changes.New...)
-		r.changes.Changed = append(r.changes.Changed, changes.Changed...)
+		r.changes.Append(changes)
 		if r.emitted == nil {
 			r.emitted = make(map[string]bool, len(found))
 		}

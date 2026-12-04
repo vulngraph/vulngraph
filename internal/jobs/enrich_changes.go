@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -116,6 +119,28 @@ func changeQueueFromContext(ctx context.Context) changeQueue {
 	return pendingChangeQueue{repo: repo, client: client}
 }
 
+// watchResolvedPeers offers siblings of a finding that stopped contributing
+// evidence. Resolve supplies its committed, hydrated rows, including severity
+// and actual resource membership even when the caller supplied only IDs.
+func watchResolvedPeers(s *finding.Service) {
+	s.WithResolvedRows(func(ctx context.Context, rows []finding.Finding) {
+		enqueueObservedChanges(ctx, s, resolvedPeerChanges(rows))
+	})
+}
+
+func resolvedPeerChanges(rows []finding.Finding) finding.ObservedChanges {
+	var resources map[string]bool
+	for _, f := range rows {
+		if old, _ := enrich.ChangedPeerResources(f, finding.Finding{}); old != "" {
+			if resources == nil {
+				resources = make(map[string]bool)
+			}
+			resources[old] = true
+		}
+	}
+	return finding.ObservedChanges{PeerResources: resources}
+}
+
 // enqueueObservedChanges offers what one observation created or changed for
 // enrichment. Findings re-observed unchanged are not in changes and are not
 // offered: their stored score already reflects those inputs, and the drift
@@ -128,7 +153,7 @@ func changeQueueFromContext(ctx context.Context) changeQueue {
 // an offer that died with the sync would leave them unscored until a drift
 // check.
 func enqueueObservedChanges(ctx context.Context, recorder findingChangeRecorder, changes finding.ObservedChanges) {
-	if len(changes.New) == 0 && len(changes.Changed) == 0 {
+	if len(changes.New) == 0 && len(changes.Changed) == 0 && len(changes.PeerResources) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), observedChangesOfferBudget)
@@ -155,17 +180,24 @@ func offerObservedChanges(ctx context.Context, queue changeQueue, recorder findi
 	admitUnenriched(ctx, queue, len(changes.New), func(i int) enrichwork.Input {
 		return enrichwork.Input{ID: changes.New[i].ID, Source: changes.New[i].Source}
 	})
-	if len(changes.Changed) == 0 {
-		return
+	if len(changes.Changed) > 0 {
+		if err := recorder.RecordFindingChanges(ctx, batch, changes.Changed); err != nil {
+			log.FromContext(ctx).Error().Err(err).Int("findings", len(changes.Changed)).
+				Msg("recording changed findings failed; the drift sweep will re-find them")
+		} else if err := queue.Start(ctx, batch); err != nil {
+			log.FromContext(ctx).Error().Err(err).Int("findings", len(changes.Changed)).
+				Msg("enqueueing changed findings failed; the drift sweep will re-find them")
+		}
 	}
-	if err := recorder.RecordFindingChanges(ctx, batch, changes.Changed); err != nil {
-		log.FromContext(ctx).Error().Err(err).Int("findings", len(changes.Changed)).
-			Msg("recording changed findings failed; the drift sweep will re-find them")
-		return
-	}
-	if err := queue.Start(ctx, batch); err != nil {
-		log.FromContext(ctx).Error().Err(err).Int("findings", len(changes.Changed)).
-			Msg("enqueueing changed findings failed; the drift sweep will re-find them")
+	if peers, ok := recorder.(interface {
+		RecordPeerChanges(context.Context, string, []string) error
+	}); ok && len(changes.PeerResources) != 0 {
+		peerBatch := uuid.NewString()
+		if err := peers.RecordPeerChanges(ctx, peerBatch, slices.Sorted(maps.Keys(changes.PeerResources))); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Msg("recording peer changes failed; the drift sweep will recheck them")
+		} else if err := queue.Start(ctx, peerBatch); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Msg("enqueueing peer changes failed; the drift sweep will recheck them")
+		}
 	}
 }
 

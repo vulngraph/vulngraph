@@ -348,7 +348,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		assetSvc, // lineage: deploys_to / depends_on edges into a resource
 	).WithFactors(signalRepo). // per-source score breakdown → reason prompt
 					WithEPSS(epssCache).             // live EPSS probability for CVE findings
-					WithOutEdger(assetSvc).          // identity chain + supply-chain blast path
+					WithRepositoryLineage(assetSvc). // bounded repository deployment lineage
 					WithReasonCacheMetrics(metrics). // planFor cache hit/miss
 		// executor.HasExecutableAction is the single source of truth for what
 		// can actually run (respond never imports executor

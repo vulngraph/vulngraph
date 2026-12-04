@@ -1,8 +1,11 @@
 package enrich
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -43,5 +46,59 @@ func TestPeerWitnessesPreserveScoringAtTheBound(t *testing.T) {
 				require.Equal(t, want, got)
 			}
 		}
+	}
+}
+
+func TestPreparedPeerInputsReuseEvidenceAndDistinguishFailure(t *testing.T) {
+	f := finding.Finding{ID: "dns", Source: "aws_guardduty", CheckID: "Backdoor!DNS", ResourceID: "a"}
+	peer := finding.Finding{ID: "peer", Type: "threat", CheckID: "Backdoor", ResourceID: "a"}
+	w := &peerWitnesses{}
+	var readErr error
+	n := 0
+	s := &Service{timeout: time.Second, readPeers: func(_ context.Context, ids []string) (map[string]*peerWitnesses, error) {
+		n++
+		require.Equal(t, []string{"a"}, ids)
+		// Each read materializes its own snapshot.
+		row := *w
+		return map[string]*peerWitnesses{"a": &row}, readErr
+	}}
+	rows := []finding.Finding{f, {ID: "other", ResourceID: "a"}}
+	bound, before := s.PreparePeerScoring(t.Context(), rows)
+	w.add(peer)
+	_, after := s.PreparePeerScoring(t.Context(), rows)
+	require.NotEqual(t, before[f.ID], after[f.ID], "independent corroboration")
+	require.Equal(t, before["other"], after["other"], "other subject does not consume corroboration")
+	sources := bound.(*Service).scoringSources(t.Context(), rows)
+	require.Len(t, sources, 3)
+	for _, source := range sources {
+		if source.Name() == "threat_floor" {
+			factor, ok, err := source.Evaluate(t.Context(), f)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, ThresholdHigh, factor.Ceiling)
+		}
+	}
+	require.Equal(t, 2, n, "prepared scorer must not refetch")
+	readErr = errors.New("unavailable")
+	_, failed := s.PreparePeerScoring(t.Context(), rows)
+	require.NotEqual(t, before[f.ID], failed[f.ID])
+	require.NotEqual(t, after[f.ID], failed[f.ID])
+}
+
+func TestPeerCheckPageSharesResourcesAcrossCachePartitions(t *testing.T) {
+	var sizes []int
+	s := &Service{timeout: time.Second, readPeers: func(_ context.Context, ids []string) (map[string]*peerWitnesses, error) {
+		sizes = append(sizes, len(ids))
+		return nil, nil
+	}}
+	rows := make([]finding.EnrichmentCheck, 5*finding.EnrichmentCheckLimit)
+	for i := range rows {
+		rows[i] = finding.EnrichmentCheck{ID: fmt.Sprint(i), ResourceID: fmt.Sprint(i % (finding.EnrichmentCheckLimit + 1))}
+	}
+	got := s.PeerInputsForChecks(t.Context(), rows)
+	require.Len(t, got, len(rows))
+	require.Equal(t, []int{finding.EnrichmentCheckLimit, 1}, sizes)
+	for _, input := range got {
+		require.Equal(t, "0/false/false/false", input)
 	}
 }

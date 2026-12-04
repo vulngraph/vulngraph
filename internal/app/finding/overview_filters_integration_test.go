@@ -34,6 +34,7 @@ func TestOverviewCombinedFiltersAndCursors(t *testing.T) {
 			require.NoError(t, admin.Exec(ctx, "DELETE FROM "+table+" WHERE startsWith(id,?) SETTINGS mutations_sync=1", prefix))
 		}
 	})
+	require.NoError(t, admin.Exec(ctx, "SYSTEM STOP MERGES findings"))
 	base := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	version := base
 	repo := NewCHRepo(ch, WithClock(func() time.Time { return version }))
@@ -108,4 +109,58 @@ func TestOverviewCombinedFiltersAndCursors(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page, 1)
 	require.Equal(t, rows[6].ID, page[0].ID)
+
+	// Provider finding IDs can survive a move, a check reclassification and
+	// removal of their CVE tag. Keep the physical versions unmerged above.
+	moved := Finding{ID: prefix + "moved", Source: prefix + "provider", ResourceID: prefix + "old", CheckID: "CVE-2099-1111", Metadata: map[string]string{"cve": "CVE-2099-2222"}, Severity: SeverityHigh, DetectedAt: base}
+	require.NoError(t, repo.Upsert(ctx, []Finding{moved}))
+	version = version.Add(time.Second)
+	moved.ResourceID = prefix + "new"
+	moved.CheckID = "CVE-2099-3333"
+	moved.Metadata = nil
+	require.NoError(t, repo.Upsert(ctx, []Finding{moved}))
+	for name, f := range map[string]Filter{
+		"old-host":           {ResourceID: prefix + "old"},
+		"old-check":          {CheckID: "CVE-2099-1111"},
+		"old-cve-from-check": {CVEIn: []string{"cve-2099-1111"}},
+		"cleared-cve-tag":    {CVEIn: []string{"cve-2099-2222"}, SortByScore: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.Source = moved.Source
+			got, err := repo.List(ctx, f)
+			require.NoError(t, err)
+			require.Empty(t, got, "historical match returned a hydrated row on %q", moved.ResourceID)
+		})
+	}
+	got, err := repo.List(ctx, Filter{ResourceID: moved.ResourceID, CheckID: moved.CheckID, CVEIn: []string{"cve-2099-3333"}})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, moved.ID, got[0].ID)
+	version = version.Add(time.Second)
+	moved.CheckID = ""
+	moved.Metadata = map[string]string{"cve": "CVE-2099-4444"}
+	require.NoError(t, repo.Upsert(ctx, []Finding{moved}))
+	got, err = repo.List(ctx, Filter{CheckID: "CVE-2099-3333"})
+	require.NoError(t, err)
+	require.Empty(t, got, "a cleared check must leave its former list")
+	got, err = repo.List(ctx, Filter{CVEIn: []string{"cve-2099-4444"}})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, moved.ID, got[0].ID)
+
+	// Global selection sees the newer observation from the second source.
+	// Specifying Source retains the original per-source selection contract.
+	version = version.Add(time.Second)
+	previousSource, previousHost := moved.Source, moved.ResourceID
+	moved.Source = prefix + "other-provider"
+	moved.ResourceID = prefix + "other-host"
+	require.NoError(t, repo.Upsert(ctx, []Finding{moved}))
+	got, err = repo.List(ctx, Filter{ResourceID: previousHost})
+	require.NoError(t, err)
+	require.Empty(t, got)
+	got, err = repo.List(ctx, Filter{Source: previousSource, ResourceID: previousHost})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, moved.ID, got[0].ID)
+
 }

@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	securitycenter "google.golang.org/api/securitycenter/v1"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/intel/scc"
 )
 
 type fakeSCCFetcher struct {
@@ -33,7 +36,7 @@ func (f fakeGCEInstanceLister) ListByType(context.Context, string, int) ([]asset
 
 func gceAsset(project, name, numericID string) asset.Asset {
 	return asset.Asset{
-		ID: project + "/" + name, Type: "gce_instance",
+		ID: project + "/zone-a/" + name, Type: "gce_instance",
 		Metadata: map[string]string{"gcp_instance_id": numericID},
 	}
 }
@@ -55,7 +58,7 @@ func TestSCCWorker_ResolvesGCEInstanceNumericID(t *testing.T) {
 
 	require.NoError(t, w.Work(context.Background(), nil))
 	require.Len(t, store.recorded, 1)
-	require.Equal(t, "proj-1/db-example-1", store.recorded[0].ResourceID,
+	require.Equal(t, "proj-1/zone-a/db-example-1", store.recorded[0].ResourceID,
 		"the finding must be rewritten to the REAL asset ID before it is ever persisted")
 }
 
@@ -115,11 +118,11 @@ func TestGCEIDResolver_ScopedToProject(t *testing.T) {
 
 	got, ok := r.resolve(context.Background(), "proj-a/42")
 	require.True(t, ok)
-	require.Equal(t, "proj-a/instance-a", got)
+	require.Equal(t, "proj-a/zone-a/instance-a", got)
 
 	got, ok = r.resolve(context.Background(), "proj-b/42")
 	require.True(t, ok)
-	require.Equal(t, "proj-b/instance-b", got)
+	require.Equal(t, "proj-b/zone-a/instance-b", got)
 }
 
 // A Lister error with no prior cache must report unresolved rather than
@@ -159,4 +162,43 @@ func TestSCCWorker_ClosesFindingsTheListingNoLongerReturns(t *testing.T) {
 	w = &SCCWorker{fetcher: fakeSCCFetcher{err: errors.New("permission denied")}, findings: &fakeFindingStore{}, closer: failing}
 	require.Error(t, w.Work(context.Background(), nil))
 	require.Empty(t, failing.resolved, "a failed fetch is not an empty listing")
+}
+
+func TestSCCResourceThroughWorker(t *testing.T) {
+	const base = "//compute.googleapis.com/projects/"
+	web := gceAsset("project-a", "web", "42")
+	web.Metadata["gcp_project_number"] = "12345"
+	twin := gceAsset("project-a", "second", "42")
+	twin.ID = "project-a/zone-b/second"
+	conflict := gceAsset("project-a", "stale", "99")
+	current := gceAsset("project-a", "current", "99")
+	other := gceAsset("project-b", "server", "42")
+	lister := fakeGCEInstanceLister{instances: []asset.Asset{web, twin, other, conflict, current}}
+	cases := []struct{ resource, want, typ string }{
+		{base + "project-a/zones/zone-b/instances/web", "project-a/zone-b/web", "gce_instance"},
+		{base + "project-a/zones/zone-a/instances/42", web.ID, "gce_instance"},
+		{base + "project-a/zones/zone-b/instances/42", twin.ID, "gce_instance"},
+		{base + "project-b/zones/zone-a/instances/42", other.ID, "gce_instance"},
+		{base + "12345/zones/zone-a/instances/web", web.ID, "gce_instance"},
+		{base + "12345/zones/zone-a/instances/42", web.ID, "gce_instance"},
+		{base + "54321/zones/zone-a/instances/42", "54321/zone-a/42", "gce_instance"},
+		{base + "project-a/zones/zone-c/instances/42", "project-a/zone-c/42", "gce_instance"},
+		{base + "project-a/zones/zone-a/instances/99", "project-a/zone-a/99", "gce_instance"},
+		{"//sqladmin.googleapis.com/projects/project-a/instances/web", "//sqladmin.googleapis.com/projects/project-a/instances/web", ""},
+	}
+	var rows []finding.Finding
+	for _, tc := range cases {
+		rows = append(rows, scc.MapFinding(&securitycenter.Finding{Name: tc.resource, ResourceName: tc.resource, Category: "THREAT"}, time.Unix(1, 0)))
+	}
+	store := &fakeFindingStore{}
+	resolver := newGCEIDResolver(lister)
+	w := SCCWorker{fetcher: fakeSCCFetcher{found: rows}, findings: store, gceResolver: resolver}
+	require.NoError(t, w.Work(context.Background(), nil))
+	require.Len(t, store.recorded, len(cases))
+	for i, tc := range cases {
+		require.Equal(t, tc.want, store.recorded[i].ResourceID, tc.resource)
+		require.Equal(t, tc.typ, store.recorded[i].ResourceType, tc.resource)
+	}
+	_, ok := resolver.resolve(context.Background(), "project-a/42")
+	require.False(t, ok, "legacy zone-less key has two inventory matches")
 }

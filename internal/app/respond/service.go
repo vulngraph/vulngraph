@@ -118,9 +118,9 @@ type Service struct {
 	repeatTracker RepeatTracker
 
 	// Optional enrichment seams — nil = skip that section of the context pack.
-	factors  FactorsReader // per-source score breakdown from signals table
-	epss     EPSSScorer    // live EPSS probability from in-memory cache
-	outEdger OutEdger      // outgoing edge lookups for identity chain + supply-chain path
+	factors     FactorsReader     // per-source score breakdown from signals table
+	epss        EPSSScorer        // live EPSS probability from in-memory cache
+	repoLineage RepositoryLineage // bounded repository dependency and deployment endpoints
 
 	// notifier receives each audited decision; the receivers filter (webhook and
 	// Slack take Notifiable decisions, email only parked ones). Nil = disabled.
@@ -164,9 +164,8 @@ func (s *Service) WithFactors(f FactorsReader) *Service { s.factors = f; return 
 // context" block for CVE-keyed findings. Call before Decide/Context.
 func (s *Service) WithEPSS(e EPSSScorer) *Service { s.epss = e; return s }
 
-// WithOutEdger wires the outgoing-edge resolver used for identity-chain and
-// supply-chain blast-path enrichment. Call before Decide/Context.
-func (s *Service) WithOutEdger(o OutEdger) *Service { s.outEdger = o; return s }
+// WithRepositoryLineage wires bounded endpoint reads for supply-chain findings.
+func (s *Service) WithRepositoryLineage(r RepositoryLineage) *Service { s.repoLineage = r; return s }
 
 // WithDecisionWebhook wires the decision notification. When set, every
 // decision Decision.Notifiable accepts (a non-observe plan, or an observe plan
@@ -518,15 +517,9 @@ func (s *Service) Context(ctx context.Context, f finding.Finding) (ContextPack, 
 		br         asset.BlastRadius
 		blastKnown bool
 		peers      []finding.Finding
-		// peersKnown mirrors blastKnown for the peer-findings query below.
-		// Without it, a failed peer query would be normalized into an
-		// empty-but-not-nil slice at the end of this method and read by
-		// buildContextPack as "successfully queried, found nothing". Starts
-		// true: if
-		// s.peers is nil (feature not wired) or there's no ResourceID, the
-		// peers goroutine below never even runs, and "nothing to know" is
-		// correctly known, not unknown.
-		peersKnown = true
+		// A resource with no peer reader has unmeasured peer evidence.
+		// A finding without a resource has no peer set to consult.
+		peersKnown = f.ResourceID == "" || s.peers != nil
 		wg         sync.WaitGroup
 	)
 	logger := log.FromContext(ctx)
@@ -552,22 +545,14 @@ func (s *Service) Context(ctx context.Context, f finding.Finding) (ContextPack, 
 		})
 		if s.peers != nil {
 			wg.Go(func() {
-				// peersKnown starts true (see its doc above) for the "goroutine
-				// never runs" case — a panic here is a THIRD state (ran, but
-				// produced nothing usable) and must land on the same unsafe-value
-				// side as a query error, not fall through to the true default
-				// meant for "nothing to know". Without this, a panic in
-				// s.peers.List (a nil map, a driver panic) silently reported
-				// "successfully queried, found nothing" — the exact known-ness
-				// gap this goroutine's error branch exists to close, missed on
-				// its recover path.
+				// A panicking reader produced no usable evidence.
 				defer func() {
 					if r := recover(); r != nil {
 						peersKnown = false
 						logger.Error().Any("panic", r).Str("resource_id", f.ResourceID).Msg("respond: peer fetch panicked; skipped")
 					}
 				}()
-				if p, err := s.peers.List(ctx, finding.Filter{ResourceID: f.ResourceID, Limit: 200}); err == nil {
+				if p, err := s.peers.List(ctx, finding.Filter{ResourceID: f.ResourceID, Limit: finding.DefaultLimit}); err == nil {
 					peers = p
 				} else {
 					// A failed query must not read the same as "queried,

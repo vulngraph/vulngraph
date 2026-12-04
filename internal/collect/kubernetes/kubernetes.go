@@ -91,6 +91,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// over it. Absent = unknown is exactly what the omitted key means, and the
 	// check reading it stays silent (Check.Evaluable).
 	ident := clusterIdentity{Configured: clusterName, KubeSystemUID: kubeSystemUID(namespaces)}
+	if err := collect.ObserveKubernetesIdentity(ctx, clusterName, ident.KubeSystemUID); err != nil {
+		return collect.Result{}, fmt.Errorf("Collect: %w", err)
+	}
 	if issuer, err := client.ServiceAccountIssuer(ctx); err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("cluster_name", clusterName).
 			Msg("k8s cluster identity discovery skipped")

@@ -202,12 +202,13 @@ func (w *EnrichWorker) Work(ctx context.Context, job *river.Job[EnrichArgs]) err
 			cached, cacheHit = e, true
 		}
 	}
-	p, skip := w.prepareEnrichment(ctx, f, cached, cacheHit)
+	scorer, peers := w.preparePeers(ctx, []finding.Finding{f})
+	p, skip := w.prepareEnrichment(ctx, f, cached, cacheHit, peers[f.ID])
 	if skip {
 		return nil
 	}
 
-	score, err := w.enrich.Enrich(ctx, f)
+	score, err := scorer.Enrich(ctx, f)
 	if err != nil {
 		return fmt.Errorf("Work: %w", err)
 	}

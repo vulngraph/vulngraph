@@ -96,9 +96,9 @@ func TestBuildPrompt_UnknownSignalsRenderAsUnknown(t *testing.T) {
 	})
 	require.Contains(t, p, "Blast radius: unknown (lookup failed")
 	require.NotContains(t, p, "0 reachable asset(s)")
-	require.Contains(t, p, "Exposure: unknown (peer-findings lookup failed")
+	require.Contains(t, p, "Exposure: unknown (peer-findings evidence unavailable")
 	require.NotContains(t, p, "internet_facing=false")
-	require.Contains(t, p, "Other findings on this resource: unknown (lookup failed)")
+	require.Contains(t, p, "Other findings on this resource: unknown (peer inventory incomplete)")
 	require.NotContains(t, p, "No other findings on this resource")
 	require.Contains(t, p, "Score breakdown: unknown (lookup failed")
 	require.Contains(t, p, "dependents=unknown")
@@ -435,15 +435,15 @@ func TestBuildPrompt_SupplyChainPath(t *testing.T) {
 	p := buildPrompt(respond.ContextPack{
 		Finding: finding.Finding{Title: "lodash vuln", Source: "supply_chain"},
 		SupplyChain: &respond.SupplyChainPath{
-			RepoIDs: []string{"github.com/org/payments-service"},
+			RepoIDs: []string{"github.com/org/payments-service"}, RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete,
 			Workloads: []respond.WorkloadSummary{
 				{ID: "prod/payments-api", Type: "k8s_deployment"},
 			},
 		},
 	})
-	require.Contains(t, p, "Supply-chain blast path")
+	require.Contains(t, p, "Repository deployment lineage")
 	require.Contains(t, p, "github.com/org/payments-service")
-	require.Contains(t, p, "1 workload(s)")
+	require.Contains(t, p, "1 distinct workload")
 	require.Contains(t, p, "k8s_deployment:1")
 }
 
@@ -554,4 +554,22 @@ func TestBuildPrompt_EveryStringFieldIsFenced(t *testing.T) {
 		require.Contains(t, p, c, "canary must appear in the prompt at all")
 		require.True(t, canaryIsFenced(p, c), "canary %q must sit inside a fence pair", c)
 	}
+}
+
+func TestBuildPromptRepositoryLookupStates(t *testing.T) {
+	pack := respond.ContextPack{Finding: finding.Finding{Source: "supply_chain"}}
+	require.Contains(t, buildPrompt(pack), "Repository deployment lineage is unavailable")
+	pack.SupplyChain = &respond.SupplyChainPath{RepoIDs: []string{"org/app"}, RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageUnavailable}
+	prompt := buildPrompt(pack)
+	require.Contains(t, prompt, "Workload deployment evidence is unavailable")
+	require.NotContains(t, prompt, "unused")
+	pack.SupplyChain.WorkloadRead = respond.LineageComplete
+	require.Contains(t, buildPrompt(pack), "No workload deployment link was found for the repositories checked")
+	pack.SupplyChain.Workloads = []respond.WorkloadSummary{{ID: "prod", Type: "k8s_deployment"}}
+	pack.SupplyChain.WorkloadRead = respond.LineageTruncated
+	prompt = buildPrompt(pack)
+	require.Contains(t, prompt, "1 distinct workload")
+	require.Contains(t, prompt, "Runtime package presence needs separate evidence")
+	require.Contains(t, prompt, "workload lookup was truncated")
+	require.NotContains(t, prompt, "package is deployed")
 }

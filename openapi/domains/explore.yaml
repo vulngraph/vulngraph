@@ -66,7 +66,7 @@ components:
                   query:
                     type: string
                     description: Cypher query string (MATCH ... RETURN ...).
-                    example: "MATCH (n:Asset)-[:ExposedToInternet]->() WHERE n.score > 60 RETURN n.name, n.type, n.score ORDER BY n.score DESC LIMIT 10"
+                    example: "MATCH (n:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE n.score > 60 RETURN n.name, n.type, n.score ORDER BY n.score DESC LIMIT 10"
                   max_nodes:
                     type: integer
                     description: Node result cap (default 500, max 2000).
@@ -428,6 +428,7 @@ components:
           description: "Encryption-at-rest state of an Asset node. unencrypted and encrypted are observations, collected only for S3 buckets (SSE configuration) and for RDS instances and RDS, DocumentDB and Neptune clusters (storage_encrypted); unknown means never observed (every other asset type, or a describe that did not report it) and is neither an alarm nor a pass. Absent on node labels that carry no such signal."
         public: { type: boolean, description: "Config-level public accessibility of a data store (public S3 bucket, publicly-accessible RDS/CloudSQL); distinct from exposed." }
         public_tier: { type: integer, description: "Grades public: 0 not public, 1 possible (S3 public-access-block missing/unlocked, no public policy/ACL observed), 2 confirmed unauthenticated access." }
+        internet_hops: { type: integer, minimum: -2, maximum: 3, description: "Graph reach distance. -2 means unmeasured (also assumed for an omitted legacy field), -1 means no path within the measured depth, and 0–3 means reachable. Zero may be inherited and does not by itself prove direct public exposure." }
         trust_entry: { type: string, description: "IAM roles only — who can assume the role, from its trust policy: public (wildcard), mixed, federated (IdP-only: Okta/Identity Center/OIDC), cross_account, same_account, service." }
     GraphEdge:
       type: object

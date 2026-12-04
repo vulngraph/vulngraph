@@ -416,7 +416,8 @@ Secret named below; Azure and GitHub App credentials from a Secret named
 | `AWS_REGION` | `us-east-1` | region | No | Home region of the org connector and its account connectors. |
 | `AWS_READONLY_ROLE` | `GraphReadOnly` | IAM role name | No | Member role assumed in each account. |
 | `GCP_PROJECT_IDS` | none | comma-separated project IDs | No | One GCP connector is created per project. |
-| `K8S_CLUSTER_NAME` | `in-cluster` | string | No | Name for the Kubernetes connector. |
+| `K8S_CLUSTER_NAME` | `in-cluster` | string | No | Unique inventory prefix for this Kubernetes cluster. |
+| `K8S_CLUSTER_UID` | | string | No | Expected UID of the kube-system namespace. Supply it when workers in multiple clusters share a queue. |
 
 ## Dev-only and dangerous
 

@@ -43,6 +43,16 @@ filter to the node `Exposed` flag. `readSignals` treats a node missing `internet
 `enrich.IsIdentityResource` (`internal/app/enrich/mustfix.go`) derives from the same registry
 instead of duplicating the type list (keeps ADR 010 layering intact).
 
+Explore returns a numeric `internet_hops` on graph nodes. The point lookup, seed reader and Cypher reader all
+decode a missing, NULL, non-integer or out-of-range projection as -2 (unknown). A measured -1 means no
+path was found within the graph’s depth limit. A measured 0 can belong to a directly exposed node or to a
+node that inherits its distance. The separate `exposed` field identifies direct exposure.
+
+During a rolling upgrade, an older worker or API server may omit a measured zero. Consumers must treat
+that omission as unknown. Upgraded API servers return -2 for an omitted field, including for inventory
+fallbacks with no reach observation. Both worker and API must be upgraded for measured zeros to survive
+the full round trip.
+
 **Phase 1 — per-finding scoring-consistency gate at enrich.** `reconcileConsistency`
 (`internal/app/enrich/consistency.go`), a pure function between scoring and persist, checks
 INV-1 directly: if a finding's resource `IsIdentityResource` and its score carries a factor

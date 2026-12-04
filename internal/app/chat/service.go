@@ -63,7 +63,7 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"5. Conclude with a clear risk assessment and specific remediation steps.\n\n" +
 	"## Ladybug graph schema\n\n" +
 	reason.NodeLabelBlock() + "\n" +
-	"Special sentinel: Asset {id:'internet'} — the target of ExposedToInternet edges (publicly reachable).\n\n" +
+	"Special sentinel: Asset {id:'internet'} — the target of confirmed and possible exposure edges. For confirmed direct exposure, require exposed = 1 on the source node.\n\n" +
 	reason.RelSchemaBlock() + "\n" +
 	"IamRole node (Cypher-queryable) fields: id, name, provider, account_id, score, type, region,\n" +
 	"  exposed (INT32), has_kev (INT32), exploitable (INT32), max_score, privesc_count,\n" +
@@ -250,7 +250,7 @@ func (s *Service) toolDefs() []llm.Tool {
 				"Boolean fields: use = 1 not = true. Variable-length paths need an upper bound of at most 6 (e.g. -[:CanAssume*1..3]->); prefer explicit rel types. Always include LIMIT.\n" +
 				"RETURN node and edge objects (not individual properties) so results render as a graph — e.g. RETURN a, r, b not RETURN a.name, b.id.\n" +
 				"If query returns 0 results: retry without WHERE filters to check the data exists, or try K8sWorkload instead of Asset.\n" +
-				"Example: MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id:'internet'}) RETURN a ORDER BY a.score DESC LIMIT 10",
+				"Example: MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id:'internet'}) RETURN a ORDER BY a.score DESC LIMIT 10",
 			InputSchema: toolSchema{
 				Properties: map[string]any{
 					"query": map[string]any{

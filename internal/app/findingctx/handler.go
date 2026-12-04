@@ -64,7 +64,8 @@ type response struct {
 	SuppressedBy         string     `json:"suppressed_by,omitempty"`
 
 	// Narrative is the deterministic plain-English risk story (see narrative.go).
-	Narrative string `json:"narrative,omitempty"`
+	Narrative         string                 `json:"narrative,omitempty"`
+	RepositoryLineage *repositoryLineageResp `json:"repository_lineage,omitempty"`
 
 	// Detection context — scanner-native fields (e.g. nuclei) that explain what
 	// was found and where. Sourced from the finding's metadata map.
@@ -122,9 +123,18 @@ type fixLocationResp struct {
 	Hint       string `json:"hint,omitempty"`
 }
 
+// Counts cover distinct observed endpoints. WorkloadRead applies only to the
+// repositories returned by RepoRead.
+type repositoryLineageResp struct {
+	RepoRead     respond.LineageRead `json:"repo_read"`
+	WorkloadRead respond.LineageRead `json:"workload_read"`
+	Repositories int                 `json:"repositories_observed"`
+	Workloads    int                 `json:"workloads_observed"`
+}
+
 type exposureResp struct {
-	// InternetFacing is the DIRECT signal: this resource itself carries an
-	// ExposedToInternet edge.
+	// InternetFacing reports confirmed public-access finding evidence on this resource.
+	PeersKnown     bool `json:"peers_known"`
 	InternetFacing bool `json:"internet_facing"`
 	Privileged     bool `json:"privileged"`
 	// InternetReachable is the TRANSITIVE signal: the enrich pipeline's
@@ -239,6 +249,7 @@ func toResponse(fc FindingContext) response {
 		IsSuppressed:     fc.Suppression.Suppressed,
 		ExceptionExpired: fc.Suppression.Expired,
 		Exposure: exposureResp{
+			PeersKnown:     fc.Exposure.PeersKnown,
 			InternetFacing: fc.Exposure.InternetFacing,
 			Privileged:     fc.Exposure.Privileged,
 			// Direct facing already implies reachable; only worth asserting the
@@ -309,6 +320,13 @@ func toResponse(fc FindingContext) response {
 	for _, p := range fc.Peers {
 		out.Peers = append(out.Peers, peerResp{Type: p.Type, CheckID: p.CheckID, ScoreBand: p.ScoreBand})
 	}
+	if sc := fc.SupplyChain; sc != nil {
+		out.RepositoryLineage = &repositoryLineageResp{
+			RepoRead: sc.RepoRead, WorkloadRead: sc.WorkloadRead,
+			Repositories: len(sc.RepoIDs), Workloads: len(sc.Workloads),
+		}
+	}
+
 	return out
 }
 

@@ -1,8 +1,11 @@
 package findingctx
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
@@ -61,4 +64,27 @@ func TestToResponse_NotInternetFacingAndNotReachable(t *testing.T) {
 	if out.Exposure.InternetFacing || out.Exposure.InternetReachable {
 		t.Errorf("expected both exposure flags false with no reachability evidence, got %+v", out.Exposure)
 	}
+}
+
+func TestExposureJSONKeepsIncompleteEvidenceAndModeledReach(t *testing.T) {
+	f := finding.Finding{MustFixClass: "elevated", MustFixReason: "modeled internet path (weighted distance 1)"}
+	pack := respond.ContextPack{Finding: f}
+	data, err := json.Marshal(toResponse(FindingContext{ContextPack: pack}).Exposure)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privileged":false,"internet_reachable":true}`, string(data))
+}
+
+func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
+	pack := respond.ContextPack{
+		Finding:     finding.Finding{Source: "supply_chain"},
+		SupplyChain: &respond.SupplyChainPath{RepoIDs: []string{"org/repo"}, RepoRead: respond.LineageTruncated, WorkloadRead: respond.LineageUnavailable},
+	}
+	out := toResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
+	require.Contains(t, out.Narrative, "repository lookup was truncated")
+	require.Contains(t, out.Narrative, "Workload deployment evidence is unavailable")
+	require.NotContains(t, out.Narrative, "No workload")
+	encoded, err := json.Marshal(out.RepositoryLineage)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0}`, string(encoded))
+	require.Nil(t, toResponse(FindingContext{}).RepositoryLineage)
 }

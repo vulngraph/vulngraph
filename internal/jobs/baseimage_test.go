@@ -18,10 +18,11 @@ import (
 )
 
 type fakeBaseInventory struct {
-	images  []asset.Asset
-	bases   []asset.ImageBase
-	edges   []asset.Edge
-	edgeErr error
+	images      []asset.Asset
+	bases       []asset.ImageBase
+	edges       []asset.Edge
+	edgeErr     error
+	exposureErr error
 }
 
 func (f *fakeBaseInventory) ListByType(_ context.Context, typ string, _ int) ([]asset.Asset, error) {
@@ -64,6 +65,13 @@ func (f *fakeBaseInventory) EdgesOutBatch(_ context.Context, srcIDs []string, ed
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeBaseInventory) ConfirmedExposureIDs(_ context.Context, ids []string) ([]string, error) {
+	if f.exposureErr != nil {
+		return nil, f.exposureErr
+	}
+	return confirmedTestExposure(f.edges, ids), nil
 }
 
 type fakeCoverage struct{ counts map[string]int }
@@ -134,6 +142,9 @@ func baseFixture() (*fakeBaseInventory, *fakeVMVulnFindings) {
 
 func TestBaseImageWorker_GroupsByBaseAndGradesEOL(t *testing.T) {
 	inv, fs := baseFixture()
+	// Pod B is possibly public. Counting it would raise the second image's
+	// severity and overstate the exposed workload count on the grouped finding.
+	inv.edges = append(inv.edges, asset.Edge{SrcID: "pod-b", DstID: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessPossible}})
 	cov := &fakeCoverage{}
 	w := &BaseImageWorker{assets: inv, findings: fs, catalogue: imagevuln.DefaultCatalogue(), metrics: cov}
 	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshBaseImagesArgs]{}))
@@ -194,12 +205,22 @@ func TestBaseImageWorker_GroupsByBaseAndGradesEOL(t *testing.T) {
 // An unreadable edge read fails the run: an image whose exposure or packages
 // were not read must not be graded as unexposed or clean.
 func TestBaseImageWorker_ReadFailureFailsTheRun(t *testing.T) {
-	inv, fs := baseFixture()
-	inv.edgeErr = errors.New("clickhouse: timeout")
-	w := &BaseImageWorker{assets: inv, findings: fs, catalogue: imagevuln.DefaultCatalogue()}
-	require.Error(t, w.Work(context.Background(), &river.Job[RefreshBaseImagesArgs]{}))
-	require.Empty(t, fs.recorded)
-	require.Empty(t, fs.resolved)
+	for _, read := range []string{"packages", "exposure"} {
+		t.Run(read, func(t *testing.T) {
+			inv, fs := baseFixture()
+			cause := errors.New("clickhouse: timeout")
+			if read == "exposure" {
+				inv.exposureErr = cause
+			} else {
+				inv.edgeErr = cause
+			}
+			w := &BaseImageWorker{assets: inv, findings: fs, catalogue: imagevuln.DefaultCatalogue()}
+			require.ErrorIs(t, w.Work(context.Background(), &river.Job[RefreshBaseImagesArgs]{}), cause)
+			require.Empty(t, fs.recorded)
+			require.Empty(t, fs.resolved)
+		})
+	}
+
 }
 
 func TestBaseImageWorker_Reconcile(t *testing.T) {

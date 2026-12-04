@@ -344,16 +344,12 @@ func TestSupplyChainFinding_Remediation(t *testing.T) {
 // remediation must not pair a binary's name with it as if it were the
 // binary's own version.
 func TestUpgradeRemediation(t *testing.T) {
-	require.Equal(t, "Upgrade lodash to 4.17.21 or later.", upgradeRemediation("lodash", "lodash", "4.17.21"))
-	require.Equal(t, "Upgrade libssl3 to the build from source package openssl 3.0.11-1~deb12u2 or later.",
+	require.Equal(t, "Upgrade lodash to 4.17.21.", upgradeRemediation("lodash", "lodash", "4.17.21"))
+	require.Equal(t, "Upgrade libssl3 to the build from source package openssl 3.0.11-1~deb12u2.",
 		upgradeRemediation("libssl3", "openssl", "3.0.11-1~deb12u2"))
 }
 
-// A malicious package is not remediated by upgrading: the advisory says the
-// published artefact contains hostile code, so there is no fixed version to move
-// to and anything that installed it must be treated as compromised. The generic
-// "no fixed version published yet; review the advisory" reads as "wait for one",
-// which is the opposite of the required action.
+// Containment starts with the affected version and the systems that installed it.
 func TestSupplyChainFinding_MaliciousPackageRemediationIsContainment(t *testing.T) {
 	pkg := osv.Package{Name: "fs", Ecosystem: "npm"}
 	f := supplyChainFinding(pkg, "pkg:npm/fs@1.0.0", pkg.Name,

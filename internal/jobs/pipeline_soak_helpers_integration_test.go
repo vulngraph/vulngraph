@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
@@ -30,6 +31,7 @@ import (
 // Only the upstream API is substituted. The River workers, database adapters,
 // scorer, correlation rules and native graph execute their production code.
 type soakCollector struct {
+	kind      connector.Type
 	data      []byte
 	revision  atomic.Int64
 	failOnce  atomic.Bool
@@ -46,9 +48,9 @@ func (c *soakCollector) Collect(ctx context.Context, _ map[string]string) (colle
 		<-ctx.Done()
 		return collect.Result{}, ctx.Err()
 	}
-	var out collect.Result
-	if err := json.Unmarshal(c.data, &out); err != nil {
-		return out, err
+	out, err := readRecordedCollection(ctx, c.kind, c.data)
+	if err != nil {
+		return collect.Result{}, err
 	}
 	revision := c.revision.Load()
 	for i := 0; i < len(out.Assets); i += 100 {

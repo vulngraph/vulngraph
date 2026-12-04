@@ -119,6 +119,18 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		return river.JobCancel(err)
 	}
 
+	if c.Type == connector.TypeKubernetes {
+		if err := w.connectors.ReserveKubernetesInventory(ctx, c); err != nil {
+			if recErr := recordSync(ctx, w.connectors, c.ID, err, false, false); recErr != nil {
+				logger.Error().Err(recErr).Msg("record sync failed")
+			}
+			return fmt.Errorf("Work: Kubernetes inventory: %w", err)
+		}
+		ctx = collect.WithKubernetesIdentityGate(ctx, func(ctx context.Context, scope, uid string) error {
+			return w.connectors.VerifyKubernetesInventory(ctx, c, scope, uid)
+		})
+	}
+
 	// recorded keeps the changes and IDs of this sweep's findings once their
 	// payloads are released (sync_findings.go).
 	var recorded recordedFindings

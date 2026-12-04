@@ -101,3 +101,22 @@ The structural fix is one writer per column: a dedicated `finding_enrichment` ta
 (`ReplacingMergeTree(enriched_at) ORDER BY (id)`) written by the enrichment writers (enrich
 and the KEV refresh) and LEFT JOINed on read. That touches all five readers in `finding/repo.go` plus the downstream must-fix and
 safety consumers, so it is deliberately not done here.
+
+## Open scoring peers (December 2026)
+
+A sync tracks the old and new resources of each changed scoring peer. After the findings
+write, ClickHouse copies the IDs and sources of current open siblings into a change batch.
+The existing worker pages that batch into the pending table. Worker-side resolution uses
+the hydrated rows that were actually closed. Offers retain the sync's short best-effort
+budget. A lost offer, a writer outside that path, or a peer change after the batch read
+can leave a previous score visible until a later full drift pass reaches the finding.
+
+The singleton, batch worker and drift precheck compare the same peer inputs.
+These include the count of distinct other escalation techniques (saturated at four),
+the presence of escalation and co-located exposure, and independent corroboration for a
+DNS threat. The gate and scorer share one peer snapshot for each scoring batch. A failed
+read has a distinct fingerprint and gives affected scores the existing shorter retry interval when the scorer reports an unmeasured source.
+The finding source is also part of both fingerprints. Existing cached findings with a source
+will miss once as they are revisited. Each drift check deduplicates resources across the page, then reads peer evidence for
+groups of up to 500 resource keys under the existing query byte bound. This adds ClickHouse
+work even for a warm page. Graph reachability still comes from the graph provider.

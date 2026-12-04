@@ -2,6 +2,7 @@ package graphstore
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -130,5 +131,89 @@ func TestNamedQueries_SGReachabilityFollowsAllowRules(t *testing.T) {
 		require.True(t, ids["sg-web"] && ids["sg-db"], "%s: the path names both SGs: %v", name, ids)
 		require.True(t, ids["rds-self"], "%s: sg-self admits its own members: %v", name, ids)
 		require.True(t, ids["i-self"] && ids["sg-self"], "%s: %v", name, ids)
+	}
+}
+
+// A function URL whose authentication was not verified still has a topology
+// edge and a positive reach distance. Direct-exposure queries must keep it
+// distinct from a function whose URL is confirmed public.
+func TestNamedDirectExposureRequiresConfirmedEntry(t *testing.T) {
+	ctx := t.Context()
+	svc, err := Open("", 64, 0, 0, "")
+	require.NoError(t, err)
+	defer svc.Close()
+	var assets []asset.Asset
+	var edges []asset.Edge
+	for _, access := range []string{asset.PublicAccessPossible, asset.PublicAccessConfirmed, ""} {
+		id := "fn-" + access
+		if access == "" {
+			id = "fn-legacy"
+		}
+		assets = append(assets, asset.Asset{ID: id, Name: id, Type: "lambda_function", Provider: "aws", RiskScore: 80})
+		e := pathEdge(id, "lambda_function", "internet", "internet", "exposed_to_internet")
+		if access != "" {
+			e.Properties = map[string]string{asset.EdgePropPublicAccess: access}
+		}
+		edges = append(edges, e)
+	}
+	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, nil))
+	sig, err := svc.NodeSignals(ctx, "fn-"+asset.PublicAccessPossible)
+	require.NoError(t, err)
+	require.False(t, sig.Exposed)
+	require.Positive(t, sig.InternetHops)
+	ui, err := svc.RunCypherBudget(ctx, uiCypherExample(t, "all-exposed"), DefaultBudget)
+	require.NoError(t, err)
+	require.Contains(t, nodeIDs(ui.Nodes), "fn-"+asset.PublicAccessConfirmed)
+	require.NotContains(t, nodeIDs(ui.Nodes), "fn-"+asset.PublicAccessPossible)
+	ids := runNamedQueryIDs(t, svc, "internet_exposed_high_risk")
+	require.Contains(t, ids, "fn-"+asset.PublicAccessConfirmed)
+	require.Contains(t, ids, "fn-legacy", "legacy bare direct-exposure edges retain their established meaning")
+	require.NotContains(t, ids, "fn-"+asset.PublicAccessPossible)
+}
+
+func TestNamedPackageExposureUsesDirectEvidence(t *testing.T) {
+	ctx := t.Context()
+	svc, err := Open("", 64, 0, 0, "")
+	require.NoError(t, err)
+	defer svc.Close()
+	const pkg = "pkg:npm/sample@1"
+	assets := []asset.Asset{{ID: pkg, Type: "package"}, {ID: "repo", Type: "github_repo"}}
+	edges := []asset.Edge{pathEdge("repo", "github_repo", pkg, "package", "depends_on")}
+	for _, id := range []string{"direct", "possible", "downstream"} {
+		assets = append(assets, asset.Asset{ID: id, Name: id, Type: "lambda_function", RiskScore: 80, Provider: "aws"})
+		edges = append(edges, pathEdge(id, "lambda_function", pkg, "package", "runs_package"))
+	}
+	confirmed := pathEdge("direct", "lambda_function", "internet", "internet", "exposed_to_internet")
+	confirmed.Properties = map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}
+	possible := pathEdge("possible", "lambda_function", "internet", "internet", "exposed_to_internet")
+	possible.Properties = map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessPossible}
+	edges = append(edges, confirmed, possible, pathEdge("direct", "lambda_function", "downstream", "lambda_function", "routes_to"))
+	inv := fixtureInventory{assets: slices.Clone(assets), edges: slices.Clone(edges)}
+	// The package inventory also knows one host absent from the topology. A
+	// reverse KEV lookup must preserve that incomplete-evidence indication.
+	inv.assets = append(inv.assets, asset.Asset{ID: "unseen", Type: "lambda_function"})
+	inv.edges = append(inv.edges, pathEdge("unseen", "lambda_function", pkg, "package", "runs_package"))
+	svc.WithPackageInventory(inv, inv)
+	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{map[string]NodeSignals{pkg: {HasKEV: true}}}))
+	for _, id := range []string{"possible", "downstream"} {
+		sig, err := svc.NodeSignals(ctx, id)
+		require.NoError(t, err)
+		require.Positive(t, sig.InternetHops, id)
+		require.False(t, sig.Exposed, id)
+	}
+	for _, name := range []string{"supply_chain_exposure", "high_risk_package_dependents", "kev_packages_on_exposed_assets"} {
+		t.Run(name, func(t *testing.T) {
+			result, err := svc.RunNamedQuery(ctx, name, nil)
+			require.NoError(t, err)
+			ids := nodeIDs(result.Nodes)
+			require.Contains(t, ids, "direct")
+			require.Contains(t, ids, pkg)
+			require.NotContains(t, ids, "possible")
+			require.NotContains(t, ids, "downstream")
+			require.NotContains(t, ids, "unseen")
+			if name == "kev_packages_on_exposed_assets" {
+				require.True(t, result.Truncated)
+			}
+		})
 	}
 }

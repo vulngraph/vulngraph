@@ -16,6 +16,24 @@ var provNow = time.Date(2026, 6, 14, 0, 0, 0, 0, time.UTC)
 
 func packSvc() *Service { return &Service{now: func() time.Time { return provNow }} }
 
+func TestCVEFixRequiresAdvisoryEvidence(t *testing.T) {
+	f := finding.Finding{Source: "supply_chain", CheckID: "CVE-2026-1234", Remediation: "No fixed version published yet; review the advisory."}
+	build := func() ContextPack {
+		return packSvc().buildContextPack(context.Background(), f, asset.BlastRadius{}, true, nil, false)
+	}
+	unknown := build()
+	require.Empty(t, unknown.CVE.FixedVersion)
+	f.Metadata = map[string]string{"fixed_version": "3.1", "fixed_package": "openssl"}
+	known := build()
+	require.Equal(t, "3.1", known.CVE.FixedVersion)
+	require.Equal(t, "openssl 3.1", known.CVE.FixTarget())
+	require.NotEqual(t, known.fingerprintExtra(), unknown.fingerprintExtra())
+	f.Metadata["fixed_package"] = "openssl-libs"
+	require.NotEqual(t, known.fingerprintExtra(), build().fingerprintExtra())
+	f.Source = "other"
+	require.Empty(t, build().CVE.FixedVersion)
+}
+
 func TestAgeBucket(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -336,4 +354,46 @@ func TestContext_PeersPanicLeavesPeersUnknown(t *testing.T) {
 	pack, err := svc.Context(context.Background(), finding.Finding{ID: "f1", ResourceID: "i-1"})
 	require.NoError(t, err, "a panic in the peers goroutine must not propagate out of Context")
 	require.False(t, pack.Exposure.PeersKnown, "a panicked peer query must leave PeersKnown false, not a successful-empty result")
+}
+
+func TestFindingContextRequiresCurrentPublicAccessEvidence(t *testing.T) {
+	svc := &Service{now: func() time.Time { return provNow }}
+	subject := finding.Finding{ID: "subject", ResourceID: "bucket"}
+	witness := finding.Finding{ID: "peer", ResourceID: subject.ResourceID, Source: "cspm",
+		Type: "exposure", CheckID: "aws-s3-public-bucket", Severity: finding.SeverityHigh}
+	possible, moved, closed := witness, witness, witness
+	possible.Severity = finding.SeverityMedium
+	moved.ResourceID = "elsewhere"
+	closed.ResolvedAt = time.Now()
+	for _, tc := range []struct {
+		name             string
+		subject          finding.Finding
+		peers            []finding.Finding
+		facing, complete bool
+	}{
+		{"missing guardrail", subject, []finding.Finding{possible}, false, true},
+		{"confirmed access", subject, []finding.Finding{witness}, true, true},
+		{"moved or closed", subject, []finding.Finding{moved, closed}, false, true},
+		{"subject is the witness", witness, []finding.Finding{witness}, true, true},
+		{"page boundary", subject, make([]finding.Finding, finding.DefaultLimit), false, false},
+		{"positive in incomplete page", subject, append([]finding.Finding{witness}, make([]finding.Finding, finding.DefaultLimit-1)...), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pack := svc.buildContextPack(t.Context(), tc.subject, asset.BlastRadius{}, false, tc.peers, true)
+			require.Equal(t, tc.facing, pack.Exposure.InternetFacing)
+			require.Equal(t, tc.complete, pack.Exposure.PeersKnown)
+		})
+	}
+}
+
+func TestContextNoPeerReaderCannotClearObservedAccess(t *testing.T) {
+	svc := NewReadService(fakeBlast{n: 0}, nil, nil)
+	f := finding.Finding{ID: "bucket-check", ResourceID: "bucket", Source: "cspm",
+		Type: "exposure", CheckID: "aws-s3-public-bucket", Severity: finding.SeverityHigh}
+	pack, err := svc.Context(t.Context(), f)
+	require.NoError(t, err)
+	facing, privileged := pack.Exposure.Observations()
+	require.Equal(t, "true", facing)
+	require.Equal(t, "unknown", privileged)
+	require.False(t, pack.Exposure.PeersKnown)
 }

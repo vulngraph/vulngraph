@@ -337,7 +337,7 @@ func malFindingForMustFix() finding.Finding {
 // TestAssessSupplyChainMustFix_MaliciousPackage covers the category-error fix
 // directly: a MAL-* (OpenSSF malicious-packages) advisory must always resolve
 // to MustFixElevated, regardless of deployment/exposure state — its payload
-// already ran at install/build time, so the deploy-exposure switch that
+// can run at install/build time, so the deploy-exposure switch that
 // correctly gates an ordinary CVE must never apply to it. In particular the
 // "deployed but not exposed" case must NOT become MustFixContained, which is
 // exactly the behavior TestAssessSupplyChainMustFix pins for an ordinary CVE

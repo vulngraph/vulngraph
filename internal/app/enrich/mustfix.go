@@ -284,18 +284,11 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 // and reachability are the wrong axis for install-time compromise; do not
 // "fix" this a second time by adding another reachability gate here.
 func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach SupplyChainReachProvider, reach ReachProvider) (class, reason string) {
-	// A MAL-* (OpenSSF malicious-packages) advisory is a confirmed compromise,
-	// not a "vulnerable if reached" CVE: the credential-stealing/backdoor
-	// payload runs at npm-install/CI-build time merely by the dependency
-	// resolving — before any deploy/reachability question is even meaningful.
-	// Deployment and internet exposure answer "how far can an attacker move
-	// next", not "did the compromise happen"; falling through to the
-	// deploy-exposure switch below would silently demote an already-exploited
-	// finding to MustFixContained's "internal/lateral risk only" framing,
-	// which is simply false for this class. Checked first, the same way
-	// isPrivesc/KEV precedes the general reach path in assessMustFix.
+	// Installation or a build can execute a malicious dependency before any
+	// deployment. The inventory match warrants investigation even when the
+	// graph has no deployment or reach evidence.
 	if isMaliciousPackage(f) {
-		return MustFixElevated, "confirmed malicious package (OpenSSF malicious-packages advisory) — install-time compromise already occurred when the dependency resolved; deployment state and internet exposure are irrelevant to whether the payload ran"
+		return MustFixElevated, maliciousPackageEvidence
 	}
 	// A package run only by inventoried VMs is classified once, per fleet, on
 	// the host: grading the package node too would put the same hosts in the

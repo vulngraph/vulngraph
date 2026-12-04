@@ -19,6 +19,10 @@ var contextIndependentCriticals = map[string]string{
 
 const sourceCriticalFloor = "critical_floor"
 
+// Inventory proves the advisory match. Establishing execution needs separate
+// evidence, for example build logs or runtime telemetry.
+const maliciousPackageEvidence = "The inventoried package matches an OpenSSF malicious-package advisory. Investigate build and host records to determine whether its code ran."
+
 // CriticalFloor floors context-independent critical checks into the page band so
 // enrichment's graph-signal scoring can never leave them unprioritized. Two ways
 // in: an exact CheckID map (contextIndependentCriticals) and a predicate
@@ -50,7 +54,7 @@ func (CriticalFloor) Evaluate(_ context.Context, f finding.Finding) (Factor, boo
 		return Factor{
 			Source: sourceCriticalFloor,
 			Floor:  ThresholdPage,
-			Detail: "OpenSSF malicious-packages advisory — the package artefact itself is hostile, not merely vulnerable; install-time compromise already occurred independent of deployment or exposure",
+			Detail: maliciousPackageEvidence,
 		}, true, nil
 	}
 	return Factor{}, false, nil

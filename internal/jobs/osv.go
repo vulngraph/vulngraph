@@ -519,9 +519,8 @@ func supplyChainFinding(p osv.Package, purl, name string, h osv.Hit, now time.Ti
 	// "wait for one", which is the opposite of what this needs.
 	if malicious {
 		remediation = fmt.Sprintf(
-			"Remove %s immediately — there is no fixed version, the published package is malicious. "+
-				"Treat every host and CI job that installed it as compromised: rotate the credentials and "+
-				"tokens reachable from those builds, then audit for outbound exfiltration around the install time.",
+			"Remove %s at the affected version and block its use in builds. Identify hosts and CI jobs that installed it. "+
+				"On affected systems, investigate execution, rotate exposed credentials and audit outbound traffic.",
 			name)
 		if cve := v.CVE(); cve != "" {
 			// Preserved even though it lost the CheckID slot above, so KEV

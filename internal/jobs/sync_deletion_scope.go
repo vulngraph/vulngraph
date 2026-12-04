@@ -13,6 +13,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/forget"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // deletionCap bounds the blast radius of one scope-aware deletion decision to
@@ -247,6 +248,8 @@ func (w *SyncWorker) addQuarantinedPods(ctx context.Context, c connector.Connect
 			}
 		}
 		if delivered != se.Count {
+			log.FromContext(ctx).Warn().Str("connector_id", c.ID).Int("claimed", se.Count).Int("delivered", delivered).Int("quarantined", len(ids)).
+				Msg("sync: quarantined pod recovery skipped — the pod listing does not match its completeness claim")
 			return nil
 		}
 		for _, id := range ids {

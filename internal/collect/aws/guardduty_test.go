@@ -278,7 +278,9 @@ func TestGuardDutyResource(t *testing.T) {
 		{"govcloud user", "IAMUser", "deployer", "111111111111", "us-gov-west-1", "arn:aws-us-gov:iam::111111111111:user/deployer", "iam_user"},
 		{"root", "Root", "Root", "111111111111", "eu-west-1", "arn:aws:iam::111111111111:root", "iam_user"},
 		{"assumed role", "AssumedRole", "deploy-role", "111111111111", "cn-north-1", "arn:aws-cn:iam::111111111111:role/deploy-role", "iam_role"},
-		{"unknown account keeps the name", "IAMUser", "deployer", "", "eu-west-1", "deployer", "iam_user"},
+		{"unknown account", "IAMUser", "deployer", "", "eu-west-1", "", "iam_user"},
+		{"unmapped principal kind", "FederatedUser", "deployer", "111111111111", "eu-west-1", "", "iam_user"},
+		{"unnamed session", "AssumedRole", "", "111111111111", "eu-west-1", "", "iam_role"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			id, typ := guardDutyResource(&gdtypes.Resource{AccessKeyDetails: &gdtypes.AccessKeyDetails{
@@ -321,6 +323,19 @@ func TestGuardDutyResource(t *testing.T) {
 		RdsDbInstanceDetails: &gdtypes.RdsDbInstanceDetails{DbInstanceIdentifier: awssdk.String("orders")},
 	}, "111111111111", "us-gov-east-1")
 	require.Equal(t, "arn:aws-us-gov:rds:us-gov-east-1:111111111111:db:orders", id, "rebuilt ARN carries the region's partition")
+
+	id, typ = guardDutyResource(&gdtypes.Resource{
+		RdsDbInstanceDetails: &gdtypes.RdsDbInstanceDetails{DbInstanceIdentifier: awssdk.String("orders")},
+	}, "", "eu-west-1")
+	require.Empty(t, id)
+	require.Equal(t, "rds_instance", typ)
+
+	id, typ = guardDutyResource(&gdtypes.Resource{
+		ContainerDetails:  &gdtypes.Container{Name: awssdk.String("app")},
+		EksClusterDetails: &gdtypes.EksClusterDetails{Arn: awssdk.String("arn:aws:eks:eu-west-1:111111111111:cluster/prod")},
+	}, "111111111111", "eu-west-1")
+	require.Empty(t, id, "an unidentified container cannot use its parent cluster as subject")
+	require.Equal(t, "container", typ)
 
 	id, typ = guardDutyResource(&gdtypes.Resource{
 		ResourceType:      awssdk.String("EKSCluster"),

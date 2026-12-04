@@ -356,7 +356,7 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 			return "", "container"
 		}
 		return fmt.Sprintf("%s/pod/%s/%s/container/%s", cluster, *wl.Namespace, *wl.Name, *r.ContainerDetails.Name), "container"
-	case r.ContainerDetails != nil && r.ContainerDetails.Id != nil:
+	case r.ContainerDetails != nil:
 		// ECS-sourced (or otherwise parent-less) container finding. GuardDuty
 		// keys ECS container findings by the running TASK, but our ecs.go
 		// collector only promotes containers from the task DEFINITION under
@@ -367,7 +367,7 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 		return awssdk.ToString(r.ContainerDetails.Id), "container"
 	case r.InstanceDetails != nil && r.InstanceDetails.InstanceId != nil:
 		return awssdk.ToString(r.InstanceDetails.InstanceId), "ec2_instance"
-	case r.AccessKeyDetails != nil && r.AccessKeyDetails.UserName != nil:
+	case r.AccessKeyDetails != nil:
 		return accessKeyPrincipal(r.AccessKeyDetails, accountID, region)
 	case len(r.S3BucketDetails) > 0 && r.S3BucketDetails[0].Name != nil:
 		return awssdk.ToString(r.S3BucketDetails[0].Name), "s3_bucket"
@@ -379,6 +379,9 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 		// ARN in RDS's own convention (identifiers are case-insensitive, always
 		// lowercase in the real ARN) so this still joins graph.assets instead of
 		// falling through to the unlinkable "RDSDBInstance" placeholder below.
+		if accountID == "" || region == "" || *r.RdsDbInstanceDetails.DbInstanceIdentifier == "" {
+			return "", "rds_instance"
+		}
 		return fmt.Sprintf("arn:%s:rds:%s:%s:db:%s", partitionFor(region), region, accountID,
 			strings.ToLower(awssdk.ToString(r.RdsDbInstanceDetails.DbInstanceIdentifier))), "rds_instance"
 	case r.EksClusterDetails != nil && r.EksClusterDetails.Arn != nil:
@@ -395,21 +398,25 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 // names, because iam_user/iam_role assets are keyed by ARN (collectUsers,
 // collectRoles) and the bare user name never joined. GuardDuty reports no IAM
 // path, so a principal created under a path ("/ops/") still misses — the
-// common path-less principal joins. Unknown account or principal kinds with no
-// IAM asset (federated users, AWS services) keep the bare name.
+// common path-less principal joins. A bare name cannot establish principal identity.
 func accessKeyPrincipal(d *gdtypes.AccessKeyDetails, accountID, region string) (id, typ string) {
 	name := awssdk.ToString(d.UserName)
-	if accountID == "" {
-		return name, "iam_user"
+	if accountID == "" || region == "" {
+		return "", "iam_user"
 	}
 	prefix := "arn:" + partitionFor(region) + ":iam::" + accountID + ":"
 	switch awssdk.ToString(d.UserType) {
-	case "IAMUser":
-		return prefix + "user/" + name, "iam_user"
 	case "Root":
 		return prefix + "root", "iam_user"
+	case "IAMUser":
+		if name != "" {
+			return prefix + "user/" + name, "iam_user"
+		}
 	case "AssumedRole":
-		return prefix + "role/" + name, "iam_role"
+		if name != "" {
+			return prefix + "role/" + name, "iam_role"
+		}
+		return "", "iam_role"
 	}
-	return name, "iam_user"
+	return "", "iam_user"
 }

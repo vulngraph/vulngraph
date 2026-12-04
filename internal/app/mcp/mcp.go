@@ -271,6 +271,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				"Use for precise graph pattern queries: privilege escalation paths, supply-chain exposure, " +
 				"blast radius, DNS chains. Schema: Asset, IamRole, Repo, Package nodes; " +
 				"ExposedToInternet, CanAssume, HasRole, ExecutesAs, DnsPointsTo, DeploysTo edges. " +
+				"For confirmed direct internet exposure, require exposed = 1 on the source node. Exposure edges also represent possible public access. " +
 				"Example: MATCH (r:IamRole)-[:CanAssume]->(b:IamRole) WHERE r.privesc_count>0 RETURN r,b LIMIT 20",
 			InputSchema: objSchema(map[string]any{
 				"query":     strProp("Ladybug Cypher query (read-only; CREATE/MERGE/SET/DELETE rejected)"),

@@ -18,9 +18,8 @@
 //     compare with = 1, never = true or a bare boolean.
 //   - Labels that are Cypher reserved words (e.g. Group) need backticks:
 //     (:`Group`). See graphstore schema.go cypherReservedLabels.
-//   - Prefer the (:Asset)-[:ExposedToInternet]->({id:'internet'}) edge pattern
-//     over filtering on the `exposed` property: the edge is the computed
-//     reachability verdict.
+//   - Direct-exposure examples require exposed: 1 on the source. The raw
+//     topology edge also includes possible public access.
 //   - There is no SecurityGroup node label — use (:Asset {type: 'security_group'}).
 //   - RETURN node/relationship objects for graph shape, OR an aggregate
 //     (count/sum/avg AS alias) for a scalar/table result — execCypher maps both.
@@ -128,8 +127,8 @@ export const PRESET_CATEGORIES: PresetCategory[] = [
       },
       {
         id: "k8s-exposed",
-        label: "Exposed K8s services",
-        desc: "LoadBalancer/NodePort services reachable from internet",
+        label: "K8s service exposure topology",
+        desc: "Kubernetes services and their recorded internet edges, including possible public access",
         icon: "🔓",
         spec: { seed: { types: ["k8s_service"] }, traverse: [{ edge_types: ["ExposedToInternet"], max_hops: 1 }], max_nodes: 200 },
       },
@@ -256,7 +255,7 @@ LIMIT 50`,
     label: "High-risk exposed",
     desc: `Internet-facing assets with score ≥ ${SCORE_THRESHOLDS.high} — your highest-priority attack surface`,
     category: "Internet exposure",
-    cypher: `MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.score >= ${SCORE_THRESHOLDS.high}
 RETURN a, e
 ORDER BY a.score DESC
@@ -264,10 +263,10 @@ LIMIT 50`,
   },
   {
     id: "all-exposed",
-    label: "All internet-exposed",
-    desc: "Every asset reachable from the internet — your complete external footprint",
+    label: "Internet-exposed assets",
+    desc: "Up to 50 assets with confirmed direct exposure, ordered by risk score",
     category: "Internet exposure",
-    cypher: `MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN a, e
 ORDER BY a.score DESC
 LIMIT 50`,
@@ -277,7 +276,7 @@ LIMIT 50`,
     label: "Exposed → high-risk role",
     desc: "Internet-facing assets running as high-risk IAM roles — the most dangerous combination",
     category: "Internet exposure",
-    cypher: `MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (a)-[r:ExecutesAs|HasRole]->(role:IamRole)
 WHERE role.score >= 70
 RETURN a, r, role
@@ -419,7 +418,7 @@ LIMIT 30`,
     label: "Internet → workload → IAM → escalation target",
     desc: "End-to-end attack path: internet entry point through an IAM role that can escalate to or assume another role — highest-risk target first",
     category: "Attack chains",
-    cypher: `MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[r1:ExecutesAs|HasRole]->(role:IamRole)
 MATCH (role)-[r2:CanEscalateTo|CanAssume]->(target:IamRole)
 RETURN entry, r1, role, r2, target
@@ -434,7 +433,7 @@ LIMIT 25`,
     // Sharing a security group is not a network path: the target's SG must
     // admit the entry's SG. AllowsFrom runs permitting SG → admitted SG, and is
     // a self-loop when an SG admits its own members.
-    cypher: `MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[c1:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (db:Asset)-[c2:ConnectedViaSG]->(dst)
@@ -448,7 +447,7 @@ LIMIT 40`,
     label: "Widest blast radius",
     desc: "Internet-facing assets with the most reachable neighbours — biggest impact if compromised",
     category: "Attack chains",
-    cypher: `MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[r:ConnectedViaSG|ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(reached)
 RETURN entry, r, reached
 ORDER BY entry.score DESC
@@ -462,7 +461,7 @@ LIMIT 30`,
     desc: "GitHub repos deploying directly to internet-exposed Kubernetes workloads",
     category: "Supply chain",
     cypher: `MATCH (r:Repo)-[d:DeploysTo]->(w:K8sWorkload)
-MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
+MATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN r, d, w
 ORDER BY w.score DESC
 LIMIT 40`,
@@ -472,7 +471,7 @@ LIMIT 40`,
     label: "Repos → exposed services",
     desc: "Repos deploying to internet-exposed ECS, Lambda, or Cloud Run services",
     category: "Supply chain",
-    cypher: `MATCH (r:Repo)-[d:DeploysToService]->(s:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (r:Repo)-[d:DeploysToService]->(s:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN r, d, s
 ORDER BY s.score DESC
 LIMIT 40`,
@@ -505,7 +504,7 @@ LIMIT 40`,
     label: "Exposed K8s services",
     desc: "LoadBalancer and Ingress services directly reachable from the internet",
     category: "Kubernetes",
-    cypher: `MATCH (svc:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (svc:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE svc.type IN ['k8s_service', 'k8s_ingress']
 RETURN svc
 ORDER BY svc.score DESC
@@ -528,7 +527,7 @@ LIMIT 50`,
     category: "Kubernetes",
     cypher: `MATCH (w:K8sWorkload)-[:ExecutesAsK8sWorkload]->(role:IamRole)
 MATCH (role)-[:CanEscalateTo|CanAssume]->(target:IamRole)
-MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
+MATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN w, role, target
 ORDER BY target.score DESC
 LIMIT 30`,
@@ -543,7 +542,7 @@ LIMIT 30`,
     // Sharing a security group is not a network path: the target's SG must
     // admit the entry's SG. AllowsFrom runs permitting SG → admitted SG, and is
     // a self-loop when an SG admits its own members.
-    cypher: `MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[c1:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (db:Asset)-[c2:ConnectedViaSG]->(dst)
@@ -569,7 +568,7 @@ LIMIT 50`,
     label: "Exposed workload → role → secret",
     desc: "Internet-exposed compute that can read secrets via its IAM role — data exfiltration path",
     category: "Permissions & Secrets",
-    cypher: `MATCH (w:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (w:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (w)-[:ExecutesAs|HasRole]->(r:IamRole)
 MATCH (r)-[:AccessesSecret]->(secret:Asset)
 RETURN w, r, secret
@@ -590,7 +589,7 @@ LIMIT 30`,
     // ingress is what actually produces ExposedToInternet (see correlate/
     // reachability.go), so surface it via that edge + the SG that connects the
     // asset, which is the graph-expressible form of "why is this exposed".
-    cypher: `MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (a)-[c:ConnectedViaSG]->(sg:Asset {type: 'security_group'})
 RETURN a, c, sg
 ORDER BY a.score DESC
@@ -604,7 +603,7 @@ LIMIT 50`,
     // Sharing a security group is not a network path: the target's SG must
     // admit the entry's SG. AllowsFrom runs permitting SG → admitted SG, and is
     // a self-loop when an SG admits its own members.
-    cypher: `MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (a)-[c1:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[r:AllowsFrom]->(src)
 MATCH (b:Asset)-[c2:ConnectedViaSG]->(dst)
@@ -620,7 +619,7 @@ LIMIT 40`,
     label: "Highest blast radius",
     desc: `Internet-exposed assets scoring ≥ ${SCORE_THRESHOLDS.pipeline} — widest potential impact if compromised`,
     category: "Blast radius",
-    cypher: `MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (n:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE n.score >= ${SCORE_THRESHOLDS.pipeline}
 RETURN n
 ORDER BY n.score DESC
@@ -696,7 +695,7 @@ LIMIT 50`,
     desc: "DNS records pointing to internet-exposed assets — your externally-resolvable attack surface",
     category: "DNS",
     cypher: `MATCH (d:Asset)-[r:DnsPointsTo]->(target:Asset)
-MATCH (target)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (target {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN d, r, target
 ORDER BY target.score DESC
 LIMIT 40`,
@@ -714,7 +713,7 @@ LIMIT 40`,
     // even fixing (1) with the right id wouldn't reliably match. Show all orgs —
     // r.id is still returned so the owning org is visible per row.
     cypher: `MATCH (r:Repo)-[:DeploysTo]->(w:K8sWorkload)
-MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
+MATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN r, w
 ORDER BY w.score DESC
 LIMIT 50`,
@@ -726,7 +725,7 @@ LIMIT 50`,
     label: "IaC-orphan LBs",
     desc: "Internet-exposed load balancers not deployed-to by any source repo — no IaC ownership, potential dead weight",
     category: "Load balancers",
-    cypher: `MATCH (lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (lb:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']
 OPTIONAL MATCH (repo:Repo)-[:DeploysToService]->(lb)
 WITH lb, count(repo) AS owners
@@ -740,7 +739,7 @@ LIMIT 50`,
     label: "Zombie LBs",
     desc: "DNS resolves to them, internet-exposed, but no IaC repo owns them and no SG protection — scanner-only traffic",
     category: "Load balancers",
-    cypher: `MATCH (dns:Asset)-[p:DnsPointsTo]->(lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (dns:Asset)-[p:DnsPointsTo]->(lb:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']
 OPTIONAL MATCH (r:Repo)-[:DeploysToService]->(lb)
 WITH dns, p, lb, count(r) AS deployers
@@ -802,7 +801,7 @@ ORDER BY repo`,
     desc: "Exposed k8s workloads joined to the repo that declares them — triage 'who fixes this?'.",
     category: "IaC / Ownership",
     cypher: `MATCH (w:K8sWorkload)-[:DefinedInK8sWorkload]->(r:Repo)
-MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
+MATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN w.name AS workload, r.name AS repo
 ORDER BY workload`,
   },

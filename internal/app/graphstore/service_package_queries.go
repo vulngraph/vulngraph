@@ -63,7 +63,7 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 		if name == "high_risk_package_dependents" {
 			threshold = 61
 		}
-		query := fmt.Sprintf("MATCH (app:Asset) WHERE app.score >= %d AND app.internet_hops >= 0 RETURN app ORDER BY app.score DESC, app.id LIMIT %d", threshold, inventorySeedLimit+1)
+		query := fmt.Sprintf("MATCH (app:Asset) WHERE app.score >= %d AND app.exposed = 1 RETURN app ORDER BY app.score DESC, app.id LIMIT %d", threshold, inventorySeedLimit+1)
 		result, err := s.RunCypher(ctx, query, inventorySeedLimit+1, 1)
 		if err != nil {
 			return explore.Result{}, err
@@ -109,7 +109,7 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 			if sig.InternetHops == ReachUnknown {
 				result.Truncated = true
 			}
-			if sig.InternetHops >= 0 {
+			if sig.Exposed {
 				kept = append(kept, e)
 			}
 		}

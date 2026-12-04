@@ -5738,7 +5738,7 @@ export interface operations {
                 "application/json": {
                     /**
                      * @description Cypher query string (MATCH ... RETURN ...).
-                     * @example MATCH (n:Asset)-[:ExposedToInternet]->() WHERE n.score > 60 RETURN n.name, n.type, n.score ORDER BY n.score DESC LIMIT 10
+                     * @example MATCH (n:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE n.score > 60 RETURN n.name, n.type, n.score ORDER BY n.score DESC LIMIT 10
                      */
                     query: string;
                     /** @description Node result cap (default 500, max 2000). */

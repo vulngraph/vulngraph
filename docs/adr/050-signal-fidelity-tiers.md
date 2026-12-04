@@ -89,3 +89,13 @@ what changed and why stays legible — see `correlate/domain.go`'s comment at th
 Cites ADR 043/044 (must-fix / compensating controls this extends), 047 (DSPM
 layer), 048 (graphschema), 049 (edge freshness). Superseded-by-extension: the
 tier vocabulary generalizes into ADR 051.
+
+### Reading direct exposure in graph investigations
+
+The graph retains the topology edge to the internet sentinel for a possible entry point.
+Queries that label a resource directly exposed require the source node's
+`exposed = 1` verdict. A positive `internet_hops` value can represent a possible
+entry point or an attacker-movement path downstream. Legacy ungraded exposure edges keep the direct verdict assigned by the graph builder.
+Package inventory investigations
+apply the direct-exposure verdict to their runtime hosts. Unfiltered graph exploration
+can still show possible entry edges for investigation.

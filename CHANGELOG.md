@@ -19,6 +19,9 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- Direct-exposure graph investigations and package-host queries now distinguish confirmed
+  public entry points from possible public access and downstream reachability.
+
 - Enrichment uses open peer findings for threat corroboration and distinct escalation techniques across graph modes. Missing graph seeds no longer establish a zero blast radius or verified isolation. Existing scores are refreshed through the scoring-version backfill.
 
 - The runtime image now installs the Debian security fixes published since its pinned base

@@ -318,7 +318,7 @@ const SURFACE_PRESETS = [
   {
     id: "exposed",
     label: "Internet-exposed assets",
-    cypher: `MATCH (a:Asset)-[r:ExposedToInternet]->(i:Asset)
+    cypher: `MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(i:Asset)
 RETURN a, r, i
 ORDER BY a.score DESC
 LIMIT 100`,
@@ -326,7 +326,7 @@ LIMIT 100`,
   {
     id: "exposed-findings",
     label: "Exposed with findings",
-    cypher: `MATCH (a:Asset)-[r:ExposedToInternet]->(i:Asset)
+    cypher: `MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(i:Asset)
 WHERE a.score >= ${SCORE_THRESHOLDS.pipeline}
 RETURN a, r, i
 ORDER BY a.score DESC
@@ -338,7 +338,7 @@ LIMIT 50`,
     // Services an exposed asset can reach: the service's security group admits
     // the exposed asset's (AllowsFrom, a self-loop when an SG admits its own
     // members). Sharing a security group alone is not a path.
-    cypher: `MATCH (exposed:Asset)-[r3:ExposedToInternet]->(i:Asset {id: 'internet'})
+    cypher: `MATCH (exposed:Asset {exposed: 1})-[r3:ExposedToInternet]->(i:Asset {id: 'internet'})
 MATCH (exposed)-[r2:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (svc:Asset)-[r1:ConnectedViaSG]->(dst)

@@ -34,66 +34,79 @@ type GCEInstanceLister interface {
 	ListByType(ctx context.Context, assetType string, limit int) ([]asset.Asset, error)
 }
 
-// gceInstanceListLimit bounds the resolver's live listing. Well above any
-// real estate, with the same margin ssoPermSetListLimit uses for its own type.
+// gceInstanceListLimit bounds the resolver's inventory snapshot.
 const gceInstanceListLimit = 20000
 
-// gceIDResolver resolves an SCC finding's numeric-instance-ID resource_id
-// (project/numeric_id — the shape Security Command Center's resourceName
-// actually carries for a compute instance) to the asset ID our GCE collector
-// builds it under (project/name). Without this join, a finding on gce_instance
-// can never match its own asset: internetHops, blast-radius and every other
-// reach-based lookup key on the asset ID, so must_fix_class could never
-// resolve for it regardless of how exposed the real instance was.
-//
-// A short process-cached TTL, same shape as AssetSSOResolver
-// (enrich/sources_sso.go): GCE instances number in the thousands and churn
-// slowly enough that a per-finding ClickHouse round trip would be wasteful,
-// but stale for more than a few minutes risks missing a freshly-created
-// instance's malware finding.
+// gceIDResolver indexes inventory-proven SCC aliases for a short TTL. Named
+// instances under textual project IDs already use the inventory's zonal key.
 type gceIDResolver struct {
 	Lister GCEInstanceLister
 
-	byNumericID map[string]string // key: "project/numericID", value: real asset ID
-	loadedAt    time.Time
-	now         func() time.Time
+	aliases  map[string]string // conflicting aliases have an empty value
+	loadedAt time.Time
+	now      func() time.Time
 }
 
 func newGCEIDResolver(lister GCEInstanceLister) *gceIDResolver {
 	return &gceIDResolver{Lister: lister, now: time.Now}
 }
 
-// resolve returns the real gce_instance asset ID for a "project/numeric_id"
-// resource_id, or ("", false) if no matching instance is currently collected —
-// deliberately not a guess: a finding that fails to resolve keeps its original
-// (unjoinable) resource_id rather than being pointed at the wrong instance.
+func decimalID(id string) bool {
+	return id != "" && strings.Trim(id, "0123456789") == ""
+}
+
 func (r *gceIDResolver) resolve(ctx context.Context, resourceID string) (string, bool) {
+	parts := strings.Split(resourceID, "/")
+	if len(parts) == 3 && !decimalID(parts[0]) && !decimalID(parts[2]) {
+		return resourceID, true
+	}
 	const ttl = 10 * time.Minute
-	if r.byNumericID == nil || r.now().Sub(r.loadedAt) > ttl {
+	if r.aliases == nil || r.now().Sub(r.loadedAt) > ttl {
 		instances, err := r.Lister.ListByType(ctx, "gce_instance", gceInstanceListLimit)
-		if err != nil {
-			// Keep any prior cache on a transient error; if none, report unresolved
-			// rather than block the whole SCC sweep on one failed lookup.
-			if r.byNumericID == nil {
-				return "", false
-			}
-		} else {
-			m := make(map[string]string, len(instances))
-			for _, a := range instances {
-				project, _, ok := strings.Cut(a.ID, "/")
-				if !ok {
-					continue
-				}
-				if numID := a.Metadata["gcp_instance_id"]; numID != "" {
-					m[project+"/"+numID] = a.ID
-				}
-			}
-			r.byNumericID = m
+		if err == nil {
+			r.aliases = gceAliases(instances)
 			r.loadedAt = r.now()
 		}
 	}
-	realID, ok := r.byNumericID[resourceID]
-	return realID, ok
+	id := r.aliases[resourceID]
+	return id, id != ""
+}
+
+func gceAliases(instances []asset.Asset) map[string]string {
+	aliases := make(map[string]string, len(instances))
+	add := func(key, id string) {
+		if prev, ok := aliases[key]; ok && prev != id {
+			aliases[key] = ""
+		} else {
+			aliases[key] = id
+		}
+	}
+	for _, a := range instances {
+		parts := strings.Split(a.ID, "/")
+		if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+			continue
+		}
+		project, zone, name := parts[0], parts[1], parts[2]
+		num := a.Metadata["gcp_instance_id"]
+		projects := []string{project}
+		if alias := a.Metadata["gcp_project_number"]; decimalID(alias) && alias != "0" && alias != project {
+			projects = append(projects, alias)
+		}
+		for _, p := range projects {
+			if decimalID(p) {
+				add(p+"/"+zone+"/"+name, a.ID)
+			}
+			if decimalID(num) && num != "0" {
+				add(p+"/"+zone+"/"+num, a.ID)
+				// Legacy zone-less SCC keys are safe only with an uncapped listing
+				// and a single distinct inventory match in that project.
+				if len(instances) < gceInstanceListLimit {
+					add(p+"/"+num, a.ID)
+				}
+			}
+		}
+	}
+	return aliases
 }
 
 // RefreshSCCArgs pulls the org's active SCC THREAT findings and records them.
@@ -148,7 +161,7 @@ func (w *SCCWorker) Work(ctx context.Context, _ *river.Job[RefreshSCCArgs]) erro
 	}
 	if unresolved > 0 {
 		log.FromContext(ctx).Warn().Int("unresolved", unresolved).
-			Msg("scc: some gce_instance findings could not be matched to a collected instance; resource_id left as SCC's numeric ID")
+			Msg("scc: some gce_instance findings could not be matched to a collected instance; original scoped resource_id retained")
 	}
 	// The fetch is SCC's whole ACTIVE THREAT listing for the organization, so
 	// a stored finding it no longer returns went inactive in SCC (or stopped

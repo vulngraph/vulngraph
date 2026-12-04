@@ -29,13 +29,8 @@ import (
 // asset-mapping logic is independent of the GCP SDK's awkward shapes.
 type gceInstance struct {
 	Name string
-	// NumericID is compute.Instance.Id — the identifier Security Command Center
-	// resource names carry for a compute instance (.../instances/{numeric_id}),
-	// NOT the human-readable Name our asset ID is built from.
-	// internal/intel/scc.parseSCCResource extracts this numeric segment,
-	// gceMetadata stamps it onto the asset as gcp_instance_id, and SCCWorker
-	// (jobs/scc.go) resolves one to the other before persisting a finding —
-	// without it, an SCC finding could never join to its asset.
+	// NumericID is compute.Instance.Id. SCC can use this number in place of
+	// the instance name in an otherwise identical zonal resource path.
 	NumericID      uint64
 	Zone           string
 	Machine        string
@@ -311,6 +306,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	instanceAssets := make([]asset.Asset, 0, len(instances))
 	for _, in := range instances {
 		id := gceInstanceID(projectID, in.Zone, in.Name)
+		metadata := gceMetadata(in, projControls, projControlsKnown)
+		stampGCEProjectNumber(ctx, metadata)
+		metadata["firewall_rules_complete"] = boolStr(firewallsKnown)
 		instanceAssets = append(instanceAssets, asset.Asset{
 			ID:           id,
 			Name:         in.Name,
@@ -321,11 +319,11 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 			PublicIP:     in.PublicIP,
 			PrivateIP:    in.PrivateIP,
 			Tags:         in.Labels,
-			Metadata:     gceMetadata(in, projControls, projControlsKnown),
+			Metadata:     metadata,
 			DiscoveredAt: now,
 			LastSeen:     now,
 		})
-		instanceAssets[len(instanceAssets)-1].Metadata["firewall_rules_complete"] = boolStr(firewallsKnown)
+
 		result.Assets = append(result.Assets, instanceAssets[len(instanceAssets)-1])
 
 		if in.Network == "" {
@@ -452,11 +450,7 @@ func gceMetadata(in gceInstance, projControls map[string]string, projKnown bool)
 		"status":       in.Status,
 		"network":      in.Network,
 		"network_tags": strings.Join(in.NetworkTags, ","),
-		// gcp_instance_id is the numeric ID Security Command Center's resource
-		// names carry for this instance — see the NumericID field doc comment.
-		// SCCWorker (jobs/scc.go) uses this to resolve a finding's ResourceID
-		// (project/numeric_id) to this asset's real ID (gceInstanceID) before
-		// persisting.
+		// SCCWorker joins this number within the instance project and zone.
 		"gcp_instance_id": strconv.FormatUint(in.NumericID, 10),
 	}
 	if in.NetworkInterfaces != nil {

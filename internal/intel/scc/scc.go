@@ -64,7 +64,7 @@ func (f *Fetcher) fetch(ctx context.Context, svc *securitycenter.Service) ([]fin
 				if r == nil || r.Finding == nil || r.Finding.Name == "" || r.Finding.Category == "" {
 					return fmt.Errorf("SCC listing contains a finding without identity or category")
 				}
-				out = append(out, mapSCCFinding(r.Finding, now))
+				out = append(out, MapFinding(r.Finding, now))
 			}
 			return nil
 		})
@@ -74,9 +74,9 @@ func (f *Fetcher) fetch(ctx context.Context, svc *securitycenter.Service) ([]fin
 	return out, nil
 }
 
-// mapSCCFinding maps an SCC finding to a platform finding. The ID derives from
+// MapFinding maps an SCC finding to a platform finding. The ID derives from
 // SCC's stable finding name so re-fetches upsert in place.
-func mapSCCFinding(f *securitycenter.Finding, now time.Time) finding.Finding {
+func MapFinding(f *securitycenter.Finding, now time.Time) finding.Finding {
 	resID, resType := parseSCCResource(f.ResourceName)
 	return finding.Finding{
 		ID:           dbutil.DeterministicID("gcp_scc", f.Name),
@@ -107,25 +107,15 @@ func sccSeverity(s string) finding.Severity {
 	}
 }
 
-// parseSCCResource turns an SCC resourceName into a platform resource id + type.
-// Compute instances map to the gce_instance asset id (projectID/name) so the
-// threat links into the graph; other shapes fall back to the raw name.
+// parseSCCResource recognizes only Compute Engine's full zonal instance name.
+// A decimal instance or project component can later be resolved from inventory.
 func parseSCCResource(resourceName string) (id, typ string) {
-	if resourceName == "" {
-		return "", ""
-	}
-	parts := strings.Split(resourceName, "/")
-	idxOf := func(s string) int {
-		for i, p := range parts {
-			if p == s {
-				return i
-			}
+	path, ok := strings.CutPrefix(resourceName, "//compute.googleapis.com/projects/")
+	if ok {
+		parts := strings.Split(path, "/")
+		if len(parts) == 5 && parts[0] != "" && parts[1] == "zones" && parts[2] != "" && parts[3] == "instances" && parts[4] != "" {
+			return parts[0] + "/" + parts[2] + "/" + parts[4], "gce_instance"
 		}
-		return -1
-	}
-	pi, ii := idxOf("projects"), idxOf("instances")
-	if pi >= 0 && pi+1 < len(parts) && ii >= 0 && ii+1 < len(parts) {
-		return parts[pi+1] + "/" + parts[ii+1], "gce_instance"
 	}
 	return resourceName, ""
 }

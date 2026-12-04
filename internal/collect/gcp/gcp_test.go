@@ -413,3 +413,18 @@ func TestLastSegment(t *testing.T) {
 		require.Equal(t, want, lastSegment(in))
 	}
 }
+
+func TestSCCProjectAliasNeedsResolvedProjectNumber(t *testing.T) {
+	for _, tc := range []struct {
+		ids  []string
+		want string
+	}{
+		{[]string{"proj-1", "12345"}, "12345"},
+		{[]string{"proj-1"}, ""},
+		{[]string{"proj-1", "0"}, ""},
+	} {
+		md := map[string]string{}
+		stampGCEProjectNumber(withTargetProject(context.Background(), tc.ids...), md)
+		require.Equal(t, tc.want, md["gcp_project_number"])
+	}
+}

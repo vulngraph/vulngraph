@@ -27,7 +27,7 @@ func ObserveKubernetesIdentity(ctx context.Context, scope, uid string) error {
 		return nil
 	}
 	if err := g.verify(ctx, scope, uid); err != nil {
-		return fmt.Errorf("Kubernetes inventory identity: %w", err)
+		return fmt.Errorf("verify Kubernetes inventory identity: %w", err)
 	}
 	g.verified.Store(true)
 	return nil
@@ -36,7 +36,7 @@ func ObserveKubernetesIdentity(ctx context.Context, scope, uid string) error {
 func RequireKubernetesIdentity(ctx context.Context) error {
 	g, _ := ctx.Value(kubernetesIdentityKey{}).(*kubernetesIdentityGate)
 	if g != nil && !g.verified.Load() {
-		return fmt.Errorf("Kubernetes collection returned inventory before verifying cluster identity")
+		return fmt.Errorf("collection returned Kubernetes inventory before verifying cluster identity")
 	}
 	return nil
 }

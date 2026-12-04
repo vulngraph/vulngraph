@@ -4045,6 +4045,7 @@
         "module:internal/app/correlate/shared_sg.go",
         "module:internal/app/correlate/staged_config.go",
         "module:internal/app/correlate/tf_ownership.go",
+        "module:internal/app/correlate/withdrawals.go",
         "module:internal/jobs/correlate.go",
         "module:internal/jobs/correlate_coalescer.go",
         "module:internal/jobs/loadset_keys.go"
@@ -5578,6 +5579,7 @@
         "module:internal/app/asset/repo_blast.go",
         "module:internal/app/asset/repo_blast_accounts.go",
         "module:internal/app/asset/repo_derivations.go",
+        "module:internal/app/asset/repo_exposure.go",
         "module:internal/app/asset/repo_image_base.go",
         "module:internal/app/asset/repo_lineage.go",
         "module:internal/app/asset/repo_observation.go",
@@ -5594,6 +5596,7 @@
         "module:internal/app/asset/service_blast.go",
         "module:internal/app/asset/service_derivations.go",
         "module:internal/app/asset/service_edge_liveness.go",
+        "module:internal/app/asset/service_exposure.go",
         "module:internal/app/asset/service_lineage.go",
         "module:internal/app/asset/service_loadset.go",
         "module:internal/app/asset/service_observation.go",

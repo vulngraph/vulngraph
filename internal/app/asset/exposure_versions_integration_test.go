@@ -90,6 +90,23 @@ func TestIsExposedEdgeUsesLatestFreshTier(t *testing.T) {
 			require.Equal(t, g.tier == PublicAccessConfirmed, direct, g.id)
 		}
 	}
+
+	// Multiple currently confirmed relationships on one VM count once. A change
+	// to either type label cannot give an older tier a second logical identity.
+	insert("multi", "third", confirmed, 2)
+	insert("label-change", "internet", confirmed, 2)
+	require.NoError(t, ch.Exec(ctx, `INSERT INTO graph_edges
+  (src_id,src_type,dst_id,dst_type,edge_type,properties,synced_at)
+  VALUES ('label-change','different-type','internet','other-type','exposed_to_internet',?,?)`, possible, time.Now().Add(-time.Hour)))
+	ids := []string{"multi", "multi", "downgraded", "upgraded", "network", "stale", "absent", "label-change", "bad-string", "duplicate", "explicit-empty"}
+	confirmedIDs, err := repo.ConfirmedExposureIDs(ctx, ids)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"multi", "upgraded", "network"}, confirmedIDs)
+	empty, err := repo.ConfirmedExposureIDs(ctx, nil)
+	require.NoError(t, err)
+	require.Empty(t, empty)
+	_, err = repo.ConfirmedExposureIDs(ctx, make([]string, 1001))
+	require.ErrorContains(t, err, "too many endpoints")
 	for _, tc := range []struct {
 		id   string
 		want bool

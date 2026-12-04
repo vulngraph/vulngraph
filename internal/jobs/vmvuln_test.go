@@ -13,8 +13,9 @@ import (
 )
 
 type fakeVMInventory struct {
-	byType map[string][]asset.Asset
-	edges  []asset.Edge
+	byType      map[string][]asset.Asset
+	edges       []asset.Edge
+	exposureErr error
 }
 
 func (f *fakeVMInventory) ListByType(_ context.Context, typ string, _ int) ([]asset.Asset, error) {
@@ -33,6 +34,26 @@ func (f *fakeVMInventory) EdgesOutBatch(_ context.Context, srcIDs []string, edge
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeVMInventory) ConfirmedExposureIDs(ctx context.Context, ids []string) ([]string, error) {
+	if f.exposureErr != nil {
+		return nil, f.exposureErr
+	}
+	return confirmedTestExposure(f.edges, ids), nil
+}
+
+func confirmedTestExposure(edges []asset.Edge, ids []string) []string {
+	var confirmed []string
+	for _, id := range ids {
+		for _, e := range edges {
+			if e.SrcID == id && e.EdgeType == "exposed_to_internet" && asset.ExposureEdgeTier(e.Properties) == asset.PublicAccessConfirmed {
+				confirmed = append(confirmed, id)
+				break
+			}
+		}
+	}
+	return confirmed
 }
 
 type fakeVMVulnFindings struct {
@@ -158,6 +179,47 @@ func TestVMVuln_GroupsPerFleet(t *testing.T) {
 			require.Equal(t, "i-a", f.ResourceID)
 		}
 	}
+}
+
+// A possible edge on an earlier-sorting or previous representative is no
+// direct-exposure evidence. Every vulnerable VM remains an affected member.
+func TestVMFleetCountsOnlyConfirmedExposure(t *testing.T) {
+	inv := &fakeVMInventory{byType: map[string][]asset.Asset{}}
+	for _, id := range []string{"a-possible", "b-none", "c-unrecognized", "d-confirmed", "e-legacy"} {
+		inv.byType["ec2_instance"] = append(inv.byType["ec2_instance"], ec2(id, "fleet", "ami", asset.PackageInventorySSM))
+		inv.edges = append(inv.edges, runsPkg(id))
+	}
+	for id, tier := range map[string]string{"a-possible": "possible", "b-none": "none", "c-unrecognized": "unrecognized", "d-confirmed": "confirmed", "e-legacy": ""} {
+		e := asset.Edge{SrcID: id, EdgeType: "exposed_to_internet", DstID: "internet"}
+		if tier != "" {
+			e.Properties = map[string]string{asset.EdgePropPublicAccess: tier}
+		}
+		inv.edges = append(inv.edges, e)
+	}
+	fs := &fakeVMVulnFindings{byResource: map[string][]finding.Finding{testPurl: {pkgCVE()}}}
+	w := &VMVulnWorker{assets: inv, findings: fs}
+	require.NoError(t, w.Work(t.Context(), nil))
+	require.Len(t, fs.recorded, 1)
+	f := fs.recorded[0]
+	require.Equal(t, "5", f.Metadata["affected_instances"])
+	require.Equal(t, "2", f.Metadata["exposed_instances"])
+	require.Equal(t, "d-confirmed,e-legacy", f.Metadata["exposed_instance_ids"])
+	require.Equal(t, "d-confirmed", f.ResourceID)
+	f.ResourceID = "a-possible"
+	fs.open = []finding.Finding{f}
+	fs.recorded = nil
+	require.NoError(t, w.Work(t.Context(), nil))
+	require.Len(t, fs.recorded, 1)
+	require.Equal(t, "d-confirmed", fs.recorded[0].ResourceID)
+}
+
+func TestVMFleetExposureReadFailureWritesNothing(t *testing.T) {
+	inv := &fakeVMInventory{byType: map[string][]asset.Asset{"ec2_instance": {ec2("host", "fleet", "ami", asset.PackageInventorySSM)}}, edges: []asset.Edge{runsPkg("host")}, exposureErr: context.DeadlineExceeded}
+	fs := &fakeVMVulnFindings{byResource: map[string][]finding.Finding{testPurl: {pkgCVE()}}}
+	err := (&VMVulnWorker{assets: inv, findings: fs}).Work(t.Context(), nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Empty(t, fs.recorded)
+	require.Empty(t, fs.resolved)
 }
 
 // ClickHouse hands back an open finding's resolved_at as the epoch, not Go's

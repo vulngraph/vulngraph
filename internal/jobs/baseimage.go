@@ -81,6 +81,7 @@ func enqueueBaseImages(ctx context.Context) {
 
 // BaseImageInventory is the slice of the asset service the job reads.
 type BaseImageInventory interface {
+	ConfirmedExposureIDs(context.Context, []string) ([]string, error)
 	ListByType(ctx context.Context, assetType string, limit int) ([]asset.Asset, error)
 	EdgesTo(ctx context.Context, dstIDs []string) ([]asset.Edge, error)
 	EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error)
@@ -326,12 +327,12 @@ func (w *BaseImageWorker) attachExposure(ctx context.Context, running []*running
 	}
 	exposed := map[string]bool{}
 	for start := 0; start < len(workloads); start += baseImageWorkloadBatch {
-		edges, err := w.assets.EdgesOutBatch(ctx, workloads[start:min(start+baseImageWorkloadBatch, len(workloads))], "exposed_to_internet")
+		confirmed, err := w.assets.ConfirmedExposureIDs(ctx, workloads[start:min(start+baseImageWorkloadBatch, len(workloads))])
 		if err != nil {
 			return fmt.Errorf("attachExposure: %w", err)
 		}
-		for _, e := range edges {
-			exposed[e.SrcID] = true
+		for _, id := range confirmed {
+			exposed[id] = true
 		}
 	}
 	for _, r := range running {

@@ -431,9 +431,25 @@ func (f *fakeRepo) LineageTargets(ctx context.Context, ids []string, typ string,
 	return edges[:min(len(edges), limit)], len(edges) > limit, err
 }
 
-func (f *fakeRepo) AnyConfirmedExposure(ctx context.Context, ids []string) (bool, error) {
+func (f *fakeRepo) ConfirmedExposureIDs(ctx context.Context, ids []string) ([]string, error) {
 	edges, err := f.EdgesOutBatch(ctx, ids, "exposed_to_internet")
-	return len(edges) > 0, err
+	if err != nil {
+		return nil, err
+	}
+	var confirmed []string
+	seen := map[string]bool{}
+	for _, e := range edges {
+		if !seen[e.SrcID] && ExposureEdgeTier(e.Properties) == PublicAccessConfirmed {
+			confirmed = append(confirmed, e.SrcID)
+			seen[e.SrcID] = true
+		}
+	}
+	return confirmed, nil
+}
+
+func (f *fakeRepo) AnyConfirmedExposure(ctx context.Context, ids []string) (bool, error) {
+	ids, err := f.ConfirmedExposureIDs(ctx, ids)
+	return len(ids) > 0, err
 }
 
 func (f *fakeRepo) EdgesInto(_ context.Context, dstID, edgeType string) ([]Edge, error) {

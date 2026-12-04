@@ -16,3 +16,7 @@ func (s *Service) LineageTargets(ctx context.Context, ids []string, edgeType str
 func (s *Service) AnyConfirmedExposure(ctx context.Context, ids []string) (bool, error) {
 	return s.repo.AnyConfirmedExposure(ctx, ids)
 }
+
+func (s *Service) ConfirmedExposureIDs(ctx context.Context, ids []string) ([]string, error) {
+	return s.repo.ConfirmedExposureIDs(ctx, ids)
+}

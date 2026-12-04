@@ -20,11 +20,11 @@ const (
 		WHERE src_id IN (%s) AND edge_type = ? AND ` + graphschema.EdgeFreshnessCond + ` LIMIT ?`
 	// Use the last matching key, like Go's map decoding. Only an absent tier
 	// in an object (or a legacy empty properties column) inherits confirmed.
-	confirmedExposure = `SELECT src_id FROM (SELECT src_id, argMax(properties, synced_at) AS props FROM graph_edges
+	confirmedExposureFrom = ` FROM (SELECT src_id, argMax(properties, synced_at) AS props FROM graph_edges
 		WHERE src_id IN (%s) AND edge_type = 'exposed_to_internet' AND ` + graphschema.EdgeFreshnessCond + `
 		GROUP BY src_id, dst_id)
         WHERE props = '' OR (isValidJSON(props) AND JSONType(props) = 'Object' AND
-        (NOT JSONHas(props, 'public_access') OR JSONExtractString(arrayLast(kv -> kv.1 = 'public_access', JSONExtractKeysAndValuesRaw(props)).2) = 'confirmed')) LIMIT 1`
+        (NOT JSONHas(props, 'public_access') OR JSONExtractString(arrayLast(kv -> kv.1 = 'public_access', JSONExtractKeysAndValuesRaw(props)).2) = 'confirmed'))`
 )
 
 func (r *CHRepo) lineageContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -94,9 +94,38 @@ func (r *CHRepo) AnyConfirmedExposure(ctx context.Context, ids []string) (bool, 
 	err := r.ch.Select(ctx, func(rows driver.Rows) error {
 		exposed = rows.Next()
 		return nil
-	}, fmt.Sprintf(confirmedExposure, in), args...)
+	}, fmt.Sprintf("SELECT src_id"+confirmedExposureFrom+" LIMIT 1", in), args...)
 	if err != nil {
 		return false, fmt.Errorf("AnyConfirmedExposure: %w", err)
 	}
 	return exposed, nil
+}
+
+// ConfirmedExposureIDs returns each directly exposed member once. The result
+// cannot exceed the input cardinality, however many matching destinations exist.
+func (r *CHRepo) ConfirmedExposureIDs(ctx context.Context, ids []string) ([]string, error) {
+	if len(ids) > 1000 {
+		return nil, fmt.Errorf("ConfirmedExposureIDs: too many endpoints")
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	ctx, cancel := r.lineageContext(ctx)
+	defer cancel()
+	in, args := dbutil.CHIn(ids)
+	var confirmed []string
+	err := r.ch.Select(ctx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			confirmed = append(confirmed, id)
+		}
+		return nil
+	}, fmt.Sprintf("SELECT DISTINCT src_id"+confirmedExposureFrom, in), args...)
+	if err != nil {
+		return nil, fmt.Errorf("ConfirmedExposureIDs: %w", err)
+	}
+	return confirmed, nil
 }

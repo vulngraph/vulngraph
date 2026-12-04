@@ -96,6 +96,7 @@ func enqueueVMVuln(ctx context.Context) {
 
 // VMInventoryStore is the slice of the asset service the fleet job reads.
 type VMInventoryStore interface {
+	ConfirmedExposureIDs(context.Context, []string) ([]string, error)
 	ListByType(ctx context.Context, assetType string, limit int) ([]asset.Asset, error)
 	EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error)
 }
@@ -328,12 +329,12 @@ func (w *VMVulnWorker) group(ctx context.Context, vms []asset.Asset, want map[st
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("group: runs_package: %w", err)
 		}
-		exp, err := w.assets.EdgesOutBatch(ctx, ids, "exposed_to_internet")
+		exp, err := w.assets.ConfirmedExposureIDs(ctx, ids)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("group: exposed_to_internet: %w", err)
 		}
-		for _, e := range exp {
-			exposed[e.SrcID] = true
+		for _, id := range exp {
+			exposed[id] = true
 		}
 		var fresh []string
 		for _, e := range runs {

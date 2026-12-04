@@ -3,6 +3,7 @@ package correlate
 import (
 	"context"
 	"fmt"
+	"iter"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -22,6 +23,8 @@ type viewLoader interface {
 // methods cannot write an inventory observation, even after a concurrent sync.
 type assetStore interface {
 	IngestEdges(ctx context.Context, edges []asset.Edge) error
+	StaleExposureSources(ctx context.Context, before time.Time) ([]string, error)
+	RetractExposure(ctx context.Context, ids []string, before time.Time) error
 	BeginDerivedUpdate(context.Context) (time.Time, error)
 	WriteAnnotations(context.Context, time.Time, []asset.Annotation) error
 }
@@ -40,6 +43,13 @@ type AssetAnnotator interface {
 // so an exposure that disappears for a reason is visible as that reason.
 type DemotionReporter interface {
 	Demotions(g Graph) []Demotion
+}
+
+// WithdrawalReporter is an optional Rule extension naming assets a full sweep
+// observed without the access one of its edges asserts. The full sweep
+// retracts the stored edge of each one it did not emit again.
+type WithdrawalReporter interface {
+	Withdrawals(g Graph) iter.Seq[string]
 }
 
 // ViewObserver records the size of each inventory-view load against its
@@ -93,6 +103,7 @@ func (s *Service) Correlate(ctx context.Context) (int, error) {
 	if s.staged != nil {
 		return s.correlateStaged(ctx, s.rules, version, nil)
 	}
+	withdrawn := s.beginWithdrawals(ctx)
 	logger := log.FromContext(ctx)
 
 	assets, truncated, err := s.repo.LoadView(ctx)
@@ -136,6 +147,7 @@ func (s *Service) Correlate(ctx context.Context) (int, error) {
 		if d, ok := r.(DemotionReporter); ok {
 			logDemotions(logger, r.Name(), d.Demotions(g))
 		}
+		withdrawn.observe(r, g, found)
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -149,6 +161,7 @@ func (s *Service) Correlate(ctx context.Context) (int, error) {
 	if err := s.assets.WriteAnnotations(ctx, version, annotated); err != nil {
 		return 0, fmt.Errorf("Correlate: %w", err)
 	}
+	withdrawn.retract(ctx, s.assets)
 	return len(edges), nil
 }
 

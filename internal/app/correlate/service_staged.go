@@ -139,6 +139,10 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 			changedAccounts[a.AccountID] = true
 		}
 	}
+	var withdrawn *withdrawals
+	if changed == nil {
+		withdrawn = s.beginWithdrawals(ctx)
+	}
 	run := func(rule Rule, input []asset.Asset) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -160,6 +164,7 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			withdrawn.emitted(edge)
 			if err := snapshot.StageEdges([]asset.Edge{edge}); err != nil {
 				return err
 			}
@@ -182,6 +187,7 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 			if reporter, ok := rule.(DemotionReporter); ok {
 				logDemotions(log.FromContext(ctx), rule.Name(), reporter.Demotions(graph))
 			}
+			withdrawn.observe(rule, graph, nil)
 		}
 		return nil
 	}
@@ -219,6 +225,7 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 	if err != nil {
 		return 0, err
 	}
+	withdrawn.retract(ctx, s.assets)
 	for original, staged := range pending {
 		original.mu.Lock()
 		original.pending = staged.pending

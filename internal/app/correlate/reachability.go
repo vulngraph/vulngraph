@@ -77,6 +77,25 @@ func (r InternetReachability) DemotionEvents(g Graph) iter.Seq[Demotion] {
 	return func(yield func(Demotion) bool) { r.visit(g, func(asset.Edge) bool { return true }, yield) }
 }
 
+// Withdrawals names the assets this view shows without public access: those a
+// collector graded public_access=none, and those demoted on counter-evidence.
+// A missing or unknown grade is not listed. An asset this rule also exposes
+// through another path is the caller's to exclude.
+func (r InternetReachability) Withdrawals(g Graph) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, id := range g.noPublicAccess {
+			if !yield(id) {
+				return
+			}
+		}
+		for d := range r.DemotionEvents(g) {
+			if !yield(d.AssetID) {
+				return
+			}
+		}
+	}
+}
+
 func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitDemotion func(Demotion) bool) {
 
 	// AWS EC2: each address family is its own entry point. A public IPv4

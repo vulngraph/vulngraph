@@ -114,6 +114,7 @@ type Graph struct {
 	allEC2Instances        []asset.Asset            // ALL ec2_instance assets (for HasRole — instance profiles on private instances matter too)
 	publicAzureVMs         []asset.Asset            // azure_vm with a public IP resolved from NIC
 	publicManaged          []asset.Asset            // managed services intrinsically public (Cloud SQL/Run/Functions)
+	noPublicAccess         []string                 // ids a collector graded public_access=none: an observation, unlike a missing grade
 	publicRDSInstances     []asset.Asset            // rds_instance with publicly_accessible=true — network-reachable, ALWAYS credential-gated (never confirmed)
 	publicResourcePolicies []asset.Asset            // kms_key/ecr_repository/sqs_queue/sns_topic with a leaked resource policy — direct unauthenticated access, no possible tier
 	publicSnapshots        []asset.Asset            // ebs_snapshot/rds_snapshot/ami/gcp_image/gcp_disk_snapshot/azure_disk that is public/internet_exportable — copyable with no credential, no possible tier
@@ -198,6 +199,9 @@ func NewGraph(assets []asset.Asset) Graph {
 	nsgMembers := map[string][]asset.Asset{}
 	for _, a := range assets {
 		g.assetsByID[a.ID] = a
+		if a.Metadata["public_access"] == asset.PublicAccessNone {
+			g.noPublicAccess = append(g.noPublicAccess, a.ID)
+		}
 		// Any asset that declares the IAM identity it runs as is a candidate for an
 		// executes_as edge (lambda_function, gce_instance, ecs_service, …).
 		if a.Metadata["exec_role"] != "" {

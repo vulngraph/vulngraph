@@ -53,6 +53,11 @@ contain breaking changes; they are called out in its entry.
   lookups. Runtime package use requires separate evidence.
 - Destructive response plans are rated risky when the exposure peer lookup fails, is unwired,
   or reaches its result cap. A changed safety band is recorded when a cached plan is reused.
+- A full correlation sweep removes an internet exposure edge when the asset is observed without
+  public access and is not exposed again in that sweep. It previously stayed for up to 48 hours.
+  Missing or unknown evidence still leaves the edge to age out.
+- The exposure catalog counts an open GKE control plane and unauthenticated public MSK brokers.
+- Systemic-score and compliance reads of open findings use less memory on a widely matched check.
 - Track AWS organization applicability and per-level SCP completeness, including management
   account and service-linked-role exemptions. Missing organization evidence cannot prove
   unrestricted authority or resolve privilege findings. Posture checks use the observed

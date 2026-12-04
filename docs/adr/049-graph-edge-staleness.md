@@ -147,6 +147,35 @@ cannot hold a finding or a hop count either way; `executes_as` and `deploys_to`
 have the same shape. Genuine endpoint loss is concentrated in `binds`/`can_assume`,
 which the budget and producer rule above address.
 
+## Amendment 2026-12-04 — an observed withdrawal retracts the internet exposure edge
+
+`exposed_to_internet` is the only seed of the reachability walk, so a stale one
+is not one extra edge: for up to 48 hours it keeps the asset and everything
+downstream of it at an internet distance that no longer exists, and the finding
+context keeps reporting a confirmed public entry point.
+
+The full correlation sweep now deletes that edge early, under three conditions
+that must all hold:
+
+1. **An observation, not an absence.** The asset is in the sweep's view and
+   either its collector graded it `public_access=none`, or the reachability rule
+   demoted it on counter-evidence (an observed-private subnet). A missing or
+   unknown grade, an unread policy, and an asset that is not in the view at all
+   are not observations; those edges age out exactly as before.
+2. **Not emitted again.** If any path in the same sweep exposes the asset, the
+   emission wins.
+3. **Only older versions.** The delete is bounded by the time the sweep began,
+   read before the view loads. An edge a concurrent partial sweep writes from
+   newer evidence survives.
+
+A partial sweep never retracts. More than 200 withdrawals in one sweep are left
+to age out and logged, and so is a failed delete: the sweep's own edges are
+already published. The delete runs under the load-set marker, so the graph
+rebuild sees it.
+
+No other edge type is retracted. The rule in the Decision above still holds for
+them, including the `executes_as` case in `docs/known-limitations.md`.
+
 Cites ADR 048 (the registry these budgets live in, and the declared-drop gate),
 068 (ephemeral liveness), 056 (the k8s exposure chain), 044 (reachability),
 074 (the load digest).

@@ -1,0 +1,64 @@
+package asset
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
+)
+
+// staleExposureSources lists assets holding a live internet exposure edge
+// version written before the cutoff.
+const staleExposureSources = `SELECT DISTINCT src_id FROM graph_edges
+ WHERE edge_type = 'exposed_to_internet' AND dst_id = 'internet'
+ AND ` + graphschema.EdgeFreshnessCond + ` AND synced_at < ?`
+
+// retractExposureVersions removes only versions older than the cutoff: an
+// exposure written during or after the withdrawing sweep is newer evidence.
+const retractExposureVersions = `DELETE FROM graph_edges
+ WHERE edge_type = 'exposed_to_internet' AND dst_id = 'internet'
+ AND src_id IN (%s) AND synced_at < ?
+ SETTINGS lightweight_deletes_sync = 1`
+
+// StaleExposureSources returns the assets whose internet exposure edge has a
+// live version older than before.
+func (r *CHRepo) StaleExposureSources(ctx context.Context, before time.Time) ([]string, error) {
+	qCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var ids []string
+	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	}, staleExposureSources, before)
+	if err != nil {
+		return nil, fmt.Errorf("StaleExposureSources: %w", err)
+	}
+	return ids, nil
+}
+
+// RetractExposure deletes the internet exposure edge versions of ids written
+// before the cutoff.
+func (r *CHRepo) RetractExposure(ctx context.Context, ids []string, before time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if len(ids) > ExposureRetractionLimit {
+		return fmt.Errorf("RetractExposure: batch exceeds %d assets", ExposureRetractionLimit)
+	}
+	in, args := dbutil.CHIn(ids)
+	qCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if err := r.ch.Exec(qCtx, fmt.Sprintf(retractExposureVersions, in), append(args, before)...); err != nil {
+		return fmt.Errorf("RetractExposure: %w", err)
+	}
+	return nil
+}

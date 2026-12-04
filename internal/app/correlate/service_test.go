@@ -34,6 +34,20 @@ type fakeWriter struct {
 	got         []asset.Edge
 	annotations []asset.Annotation
 	err         error
+	// stale is what StaleExposureSources reports; retracted records each
+	// RetractExposure call's ids.
+	stale     []string
+	staleErr  error
+	retracted [][]string
+}
+
+func (f *fakeWriter) StaleExposureSources(context.Context, time.Time) ([]string, error) {
+	return f.stale, f.staleErr
+}
+
+func (f *fakeWriter) RetractExposure(_ context.Context, ids []string, _ time.Time) error {
+	f.retracted = append(f.retracted, ids)
+	return nil
 }
 
 func (f *fakeWriter) BeginDerivedUpdate(context.Context) (time.Time, error) { return time.Now(), f.err }

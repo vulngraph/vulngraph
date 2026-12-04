@@ -46,7 +46,7 @@ func TestInternetReach(t *testing.T) {
 		{"3 hops promotes less", reachPrivescFinding(), fakeReach{3, true, nil}, true, false, +1},
 		{"unreachable demotes (negative, not suppress)", reachPrivescFinding(), fakeReach{reachNone, true, nil}, true, false, -1},
 		{"direct (hop 0) scores — not an exposure-type finding, so ExposureType never covered it", reachPrivescFinding(), fakeReach{0, true, nil}, true, false, +1},
-		{"direct (hop 0) no-op when ExposureType already covers it", finding.Finding{ResourceID: "b", ResourceType: "s3_bucket", CheckID: "s3-public", Type: "exposure", Severity: finding.SeverityMedium}, fakeReach{0, true, nil}, false, false, 0},
+		{"direct (hop 0) no-op when ExposureType already covers it", finding.Finding{ResourceID: "b", ResourceType: "s3_bucket", Source: "cspm", CheckID: "aws-alb-internet-facing", Type: "exposure", Severity: finding.SeverityMedium}, fakeReach{0, true, nil}, false, false, 0},
 		{"unknown reachability → no signal", reachPrivescFinding(), fakeReach{0, false, nil}, false, false, 0},
 		{"error → not applied", reachPrivescFinding(), fakeReach{0, false, errors.New("busy")}, false, false, 0},
 		{"KEV never demoted for unreachable", func() finding.Finding { f := reachPrivescFinding(); f.KnownExploited = true; return f }(), fakeReach{reachNone, true, nil}, false, false, 0},
@@ -131,8 +131,8 @@ func TestExposureTypeCovers(t *testing.T) {
 		f    finding.Finding
 		want bool
 	}{
-		{"exposure + medium is covered", finding.Finding{Type: "exposure", Severity: finding.SeverityMedium}, true},
-		{"exposure + high is not covered (ExposureType only boosts medium)", finding.Finding{Type: "exposure", Severity: finding.SeverityHigh}, false},
+		{"exposure + medium is covered", finding.Finding{Source: "cspm", CheckID: "aws-alb-internet-facing", Type: "exposure", Severity: finding.SeverityMedium}, true},
+		{"exposure + high is not covered (ExposureType only boosts medium)", finding.Finding{Source: "cspm", CheckID: "aws-alb-internet-facing", Type: "exposure", Severity: finding.SeverityHigh}, false},
 		{"threat type is never covered", finding.Finding{Type: "threat", Severity: finding.SeverityMedium}, false},
 		{"misconfiguration type is never covered", finding.Finding{Type: "misconfiguration", Severity: finding.SeverityMedium}, false},
 	}
@@ -152,8 +152,8 @@ func TestReachabilityMeaningful(t *testing.T) {
 		want bool
 	}{
 		{"privesc by check id", finding.Finding{CheckID: "aws-privesc-15"}, true},
-		{"exposure type", finding.Finding{Type: "exposure"}, true},
-		{"public check id", finding.Finding{CheckID: "aws-s3-public"}, true},
+		{"unclassified exposure type", finding.Finding{Type: "exposure"}, false},
+		{"public in an unclassified check id", finding.Finding{CheckID: "aws-s3-public"}, false},
 		{"network resource type", finding.Finding{ResourceType: "ec2_instance", CheckID: "ec2-imdsv1-enabled"}, true},
 		{"k8s pod network resource", finding.Finding{ResourceType: "k8s_pod", CheckID: "k8s-allow-privilege-escalation"}, true},
 		{"non-network config hygiene", finding.Finding{ResourceType: "s3_bucket", CheckID: "s3-versioning-disabled"}, false},

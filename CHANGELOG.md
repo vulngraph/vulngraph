@@ -9,6 +9,9 @@ contain breaking changes; they are called out in its entry.
 
 ### Changed
 
+- Exposure-based enrichment uses reviewed public grants and public endpoint checks. Missing
+  public-access guardrails no longer corroborate a privilege-escalation finding on their own.
+
 - Only NIST SP 800-53 Rev. 5 ships as a built-in requirement framework. The HIPAA, ISO/IEC
   27001, PCI DSS and SOC 2 mappings moved to `docs/frameworks` as examples to copy. Breaking:
   those four frameworks no longer appear in the Framework requirements section unless you load them.

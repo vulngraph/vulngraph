@@ -94,16 +94,16 @@ func (w *peerWitnesses) add(f finding.Finding) {
 // Discover candidate identities by resource and evidence type first. Resolve
 // their latest global version before checking membership, eligibility and
 // closure. Old versions on this host must never resurrect moved or closed peers.
-const openPeersSQL = `WITH (t,c,s) -> (t IN ('ciem_privesc','exposure','threat')
- OR position(c,'public')>0 OR s IN ('aws_guardduty','gcp_scc')) AS relevant
+const openPeersSQL = `WITH (t,s) -> (t IN ('ciem_privesc','threat') OR (s='cspm' AND t='exposure')
+ OR s IN ('aws_guardduty','gcp_scc')) AS relevant
 SELECT id, v.1, v.2, v.3, v.4, v.5 FROM (
  SELECT id, argMax(tuple(resource_id,type,check_id,source,severity,resolved_at), synced_at) AS v
  FROM findings
  WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s)
-   AND relevant(type,check_id,source))
+   AND relevant(type,source))
  GROUP BY id)
  WHERE v.1 IN (%s) AND toYear(v.6)<=2000
- AND relevant(v.2,v.3,v.4)`
+ AND relevant(v.2,v.4)`
 
 func (r *SignalCHRepo) openPeers(ctx context.Context, resources []string) (map[string]*peerWitnesses, error) {
 	out := make(map[string]*peerWitnesses, len(resources))

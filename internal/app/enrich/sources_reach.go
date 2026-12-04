@@ -102,7 +102,7 @@ const directExposurePoints = 18
 // this finding's direct exposure, so InternetReach must skip hop 0 to avoid
 // awarding the same "internet-facing" signal twice.
 func exposureTypeCovers(f finding.Finding) bool {
-	return f.Type == "exposure" && f.Severity == finding.SeverityMedium
+	return isExposure(f) && f.Severity == finding.SeverityMedium
 }
 
 func reachPoints(hops int) int {

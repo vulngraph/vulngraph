@@ -97,18 +97,13 @@ type ExposureType struct{}
 func (ExposureType) Name() string { return sourceExposureType }
 
 func (ExposureType) Evaluate(_ context.Context, f finding.Finding) (Factor, bool, error) {
-	if f.Type != "exposure" {
-		return Factor{}, false, nil
-	}
-	// Only boost medium-severity exposure findings — high and critical already
-	// score high enough through BaseSeverity alone.
-	if f.Severity != finding.SeverityMedium {
+	if !exposureTypeCovers(f) {
 		return Factor{}, false, nil
 	}
 	return Factor{
 		Source: sourceExposureType,
 		Points: 12,
-		Detail: "internet-facing asset (medium severity boosted to high band)",
+		Detail: "observed public endpoint or grant on the resource",
 	}, true, nil
 }
 

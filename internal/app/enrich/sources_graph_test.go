@@ -36,7 +36,7 @@ func priv(resource string) finding.Finding {
 	return finding.Finding{Type: "ciem_privesc", ResourceID: resource, Source: "cspm", CheckID: "aws-privesc-11"}
 }
 func expo(resource string) finding.Finding {
-	return finding.Finding{Type: "exposure", ResourceID: resource, Source: "cspm", CheckID: "aws-ec2-public-ip"}
+	return finding.Finding{Type: "exposure", ResourceID: resource, Source: "cspm", CheckID: "aws-alb-internet-facing"}
 }
 
 func TestAttackPaths_CountsPrivescTechniques(t *testing.T) {

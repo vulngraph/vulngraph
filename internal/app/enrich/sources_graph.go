@@ -3,7 +3,6 @@ package enrich
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -197,9 +196,32 @@ func internetReachCovers(f finding.Finding, hops int, hopsOK bool) bool {
 	return hops >= 0 && hops <= 3
 }
 
-// isExposure reports whether a peer finding represents internet exposure.
+// isExposure identifies CSPM checks whose observed configuration establishes a
+// public endpoint or public grant on this resource. A policy gap, outbound
+// rule, or public IP assignment alone cannot establish inbound exposure.
+// These decisions use fields also present in the latest-version peer query.
 func isExposure(f finding.Finding) bool {
-	return f.Type == "exposure" || strings.Contains(f.CheckID, "public")
+	if f.Source != "cspm" || f.Type != "exposure" {
+		return false
+	}
+	switch f.CheckID {
+	case "aws-s3-public-bucket", "k8s-service-public-loadbalancer":
+		// Both producers use lower severities for incomplete guardrails,
+		// uncertain schemes or restricted clients.
+		return f.Severity == finding.SeverityHigh
+	case "aws-alb-internet-facing", "aws-eks-public-endpoint",
+		"aws-s3-public-read", "aws-s3-public-write", "gcp-gcs-public-bucket",
+		"aws-ebs-snapshot-public", "aws-rds-snapshot-public", "aws-ami-public",
+		"aws-ssm-document-public", "aws-lambda-public-access",
+		"aws-kms-key-policy-public", "aws-sqs-queue-policy-public",
+		"aws-sns-topic-policy-public", "aws-ecr-repository-policy-public",
+		"aws-secretsmanager-resource-policy-public", "gcp-cloudrun-unauthenticated",
+		"gcp-kms-key-public", "gcp-artifact-registry-public", "gcp-bigquery-dataset-public",
+		"gcp-image-public", "gcp-snapshot-public", "azure-aks-api-unrestricted":
+		return true
+	default:
+		return false
+	}
 }
 
 // ── cross-cluster recurrence ─────────────────────────────────────────────────

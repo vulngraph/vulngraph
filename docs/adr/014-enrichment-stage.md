@@ -36,7 +36,11 @@ A first-class **enrichment stage** (`internal/app/enrich`), run as River jobs.
 - **Peer findings and topology have different evidence requirements.** Threat corroboration
   needs an independent open detection on the resource. Attack paths need distinct techniques
   after excluding the finding itself. These scorers and toxic combinations share a bounded
-  set of witnesses from the latest ClickHouse findings for each scoring batch. Ladybug
+  set of witnesses from the latest ClickHouse findings for each scoring batch. Peer exposure requires a CSPM check whose current
+  result establishes a public grant or endpoint. Mixed-result S3 and Kubernetes checks use
+  their producer's severity grade. New check names and broad exposure categories do not
+  automatically qualify. The same predicate governs the exposure boost and age exception.
+  Ladybug
   supplies topology such as internet distance. A resource outside the loaded topology has
   unknown reach, and blast-radius scoring falls back to its ClickHouse provider.
   `TestPeerScoringPublishesOpenEvidenceAcrossGraphModes` checks the persisted score and factors

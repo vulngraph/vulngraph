@@ -31,6 +31,18 @@ func TestExposureScoringUsesCatalogEvidence(t *testing.T) {
 		{"public grant", "gcp-gcs-public-bucket", bucket(asset.ProviderGCP, "gcs_bucket", map[string]string{"public": "true"}), true},
 		{"possible S3 grant", "aws-s3-public-bucket", bucket(asset.ProviderAWS, "s3_bucket", map[string]string{"public": "true", "public_access": "possible"}), false},
 		{"confirmed S3 grant", "aws-s3-public-bucket", bucket(asset.ProviderAWS, "s3_bucket", map[string]string{"public": "true", "public_access": "confirmed"}), true},
+		{"open vault grant", "aws-backup-vault-policy-public", bucket(asset.ProviderAWS, "backup_vault", map[string]string{"public_access": "confirmed"}), true},
+		{"open table grant", "aws-dynamodb-table-policy-public", bucket(asset.ProviderAWS, "dynamodb_table", map[string]string{"public_access": "confirmed"}), true},
+		{"open mount grant", "aws-efs-policy-public", bucket(asset.ProviderAWS, "efs_file_system", map[string]string{"public_access": "confirmed"}), true},
+		{"open bus grant", "aws-eventbridge-bus-policy-public", bucket(asset.ProviderAWS, "eventbridge_bus", map[string]string{"public_access": "confirmed"}), true},
+		{"open search grant", "aws-opensearch-domain-public", bucket(asset.ProviderAWS, "opensearch_domain", map[string]string{"in_vpc": "false", "public_access": "confirmed"}), true},
+		{"restricted search endpoint", "aws-opensearch-domain-public", bucket(asset.ProviderAWS, "opensearch_domain", map[string]string{"in_vpc": "false", "public_access": "possible"}), false},
+		{"search policy unread", "aws-opensearch-domain-public", bucket(asset.ProviderAWS, "opensearch_domain", map[string]string{"in_vpc": "false"}), false},
+		{"public repo visibility", "github-public-repo", bucket(asset.ProviderGitHub, "github_repo", map[string]string{"visibility": "public"}), true},
+		{"redshift public listener", "aws-redshift-port-world-open", bucket(asset.ProviderAWS, "redshift_cluster", map[string]string{"port_world_open": "true", "publicly_accessible": "true"}), true},
+		{"redshift private listener", "aws-redshift-port-world-open", bucket(asset.ProviderAWS, "redshift_cluster", map[string]string{"port_world_open": "true", "publicly_accessible": "false"}), false},
+		{"Cloud Run public ingress alone", "gcp-cloudrun-public", bucket(asset.ProviderGCP, "cloudrun_service", map[string]string{"public": "true", "public_access": "possible"}), false},
+		{"Cloud Run broad invoker grant", "gcp-cloudrun-unauthenticated", bucket(asset.ProviderGCP, "cloudrun_service", map[string]string{"public": "true", "public_access": "confirmed"}), true},
 		{"regional guardrail disabled", "aws-vpc-block-public-access-off", bucket(asset.ProviderAWS, "aws_region_settings", map[string]string{"vpc_block_public_access": "off"}), false},
 		{"internet-facing endpoint", "aws-alb-internet-facing", bucket(asset.ProviderAWS, "load_balancer", map[string]string{"scheme": "internet-facing"}), true},
 		{"assumed load balancer", "k8s-service-public-loadbalancer", asset.Asset{ID: "subject", Provider: asset.ProviderKubernetes, Type: "k8s_service", PublicIP: "203.0.113.1", Metadata: map[string]string{"type": "LoadBalancer", "scheme_assumed": "true"}}, false},
@@ -62,5 +74,23 @@ func TestExposureScoringUsesCatalogEvidence(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, !tc.exposed, demote)
 		})
+	}
+}
+
+func TestUnknownPolicyCannotProduceConfirmedGrant(t *testing.T) {
+	registry := checks.Default()
+	for _, id := range []string{"aws-efs-policy-public", "aws-backup-vault-policy-public", "aws-dynamodb-table-policy-public", "aws-eventbridge-bus-policy-public", "gcp-cloudrun-unauthenticated"} {
+		check, ok := registry.ByID(id)
+		require.True(t, ok)
+		for _, grade := range []string{"", "unknown", "possible", "none"} {
+			m := map[string]string{}
+			if grade != "" {
+				m["public_access"] = grade
+			}
+			a := asset.Asset{ID: "subject", Provider: check.Provider, Type: check.AssetType, Metadata: m}
+			for _, f := range registry.Run([]asset.Asset{a}, time.Now()) {
+				require.NotEqual(t, id, f.CheckID, "grade %q", grade)
+			}
+		}
 	}
 }

@@ -216,15 +216,21 @@ func isExposure(f finding.Finding) bool {
 		return false
 	}
 	switch f.CheckID {
-	case "aws-s3-public-bucket", "k8s-service-public-loadbalancer":
-		// Both producers use lower severities for incomplete guardrails,
+	case "aws-s3-public-bucket", "k8s-service-public-loadbalancer", "aws-redshift-port-world-open":
+		// These producers use lower severities for incomplete guardrails,
 		// uncertain schemes or restricted clients.
 		return f.Severity == finding.SeverityHigh
+	case "aws-opensearch-domain-public":
+		// Medium proves public endpoint placement only. Critical also requires
+		// a public data-plane grant with no effective fine-grained auth gate.
+		return f.Severity == finding.SeverityCritical
 	case "aws-alb-internet-facing", "aws-eks-public-endpoint",
 		"aws-s3-public-read", "aws-s3-public-write", "gcp-gcs-public-bucket",
 		"aws-ebs-snapshot-public", "aws-rds-snapshot-public", "aws-ami-public",
 		"aws-ssm-document-public", "aws-lambda-public-access",
-		"aws-kms-key-policy-public", "aws-sqs-queue-policy-public",
+		"aws-backup-vault-policy-public", "aws-dynamodb-table-policy-public",
+		"aws-efs-policy-public", "aws-eventbridge-bus-policy-public",
+		"github-public-repo", "aws-kms-key-policy-public", "aws-sqs-queue-policy-public",
 		"aws-sns-topic-policy-public", "aws-ecr-repository-policy-public",
 		"aws-secretsmanager-resource-policy-public", "gcp-cloudrun-unauthenticated",
 		"gcp-kms-key-public", "gcp-artifact-registry-public", "gcp-bigquery-dataset-public",

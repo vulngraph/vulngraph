@@ -103,7 +103,7 @@ func collectGuardDutyFindings(ctx context.Context, client guardDutyAPI, region s
 			}
 			for _, f := range got.Findings {
 				id := awssdk.ToString(f.Id)
-				if !pending[id] {
+				if id == "" || !pending[id] {
 					return nil, false, fmt.Errorf("collectGuardDutyFindings: unexpected or duplicate finding %q", id)
 				}
 				delete(pending, id)
@@ -112,8 +112,8 @@ func collectGuardDutyFindings(ctx context.Context, client guardDutyAPI, region s
 				return nil, false, fmt.Errorf("collectGuardDutyFindings: %d listed findings were not returned", len(pending))
 			}
 			for i := range got.Findings {
-				f := mapGuardDutyFinding(got.Findings[i], region, now)
-				key := f.ResourceID + "\x00" + f.CheckID
+				f := mapGuardDutyFinding(got.Findings[i], det, region, now)
+				key := f.ID
 				counts[key]++
 				if g, ok := grouped[key]; !ok {
 					fc := f
@@ -129,8 +129,6 @@ func collectGuardDutyFindings(ctx context.Context, client guardDutyAPI, region s
 	out := make([]finding.Finding, 0, len(order))
 	for _, key := range order {
 		g := grouped[key]
-		// Stable per (resource, type) so repeats collapse across sweeps too.
-		g.ID = dbutil.DeterministicID("aws_guardduty", g.ResourceID, g.CheckID)
 		if n := counts[key]; n > 1 {
 			if g.Metadata == nil {
 				g.Metadata = map[string]string{}
@@ -287,14 +285,18 @@ func listFindingIDs(ctx context.Context, client guardDutyAPI, detectorID string,
 	return ids, false, nil
 }
 
-// mapGuardDutyFinding maps one GuardDuty finding to a platform finding. The ID
-// set here is provisional: the caller replaces it with a per-(resource, type)
-// DeterministicID once same-type findings are merged.
-func mapGuardDutyFinding(f gdtypes.Finding, region string, now time.Time) finding.Finding {
-	resourceID, resourceType := guardDutyResource(f.Resource, awssdk.ToString(f.AccountId), region)
+// Keep the existing identity for attributed findings. Without a resource,
+// only the provider event identifies the observation across retries.
+func mapGuardDutyFinding(f gdtypes.Finding, detector, region string, now time.Time) finding.Finding {
+	account := awssdk.ToString(f.AccountId)
+	resourceID, resourceType := guardDutyResource(f.Resource, account, region)
 	gdType := awssdk.ToString(f.Type)
+	id := dbutil.DeterministicID("aws_guardduty", resourceID, gdType)
+	if resourceID == "" {
+		id = dbutil.DeterministicID("aws_guardduty_event", region, detector, account, awssdk.ToString(f.Id))
+	}
 	return finding.Finding{
-		ID:           dbutil.DeterministicID("aws_guardduty", awssdk.ToString(f.Id)),
+		ID:           id,
 		Source:       "aws_guardduty",
 		Type:         "threat",
 		Severity:     guardDutySeverity(f.Severity),
@@ -329,10 +331,8 @@ func guardDutySeverity(sev *float64) finding.Severity {
 // guardDutyResource extracts the platform resource id + type from a GuardDuty
 // resource so the finding links to the asset it concerns. The id is built in
 // the same ARN/ID scheme our own collectors use for that resource kind, so
-// the join against graph.assets actually resolves. Falls back to the raw
-// GuardDuty resource type only when the specific detail struct isn't
-// populated — that placeholder can never match a real asset. The ECS
-// container case is a documented exception; see its comment below.
+// the join against graph.assets actually resolves. Unknown identities retain the provider type and leave
+// the resource ID empty so scoring cannot join them to another detection.
 func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ string) {
 	if r == nil {
 		return "", ""
@@ -344,24 +344,18 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 	// a container-level finding is the more specific resource — falling through
 	// to the cluster ARN would silently collapse every container finding in a
 	// cluster onto one asset.
-	case r.ContainerDetails != nil && r.ContainerDetails.Name != nil &&
+	case r.ContainerDetails != nil &&
 		r.KubernetesDetails != nil && r.KubernetesDetails.KubernetesWorkloadDetails != nil &&
-		r.EksClusterDetails != nil && r.EksClusterDetails.Name != nil &&
+		r.EksClusterDetails != nil &&
 		strings.EqualFold(awssdk.ToString(r.KubernetesDetails.KubernetesWorkloadDetails.Type), "Pod"):
-		// EKS-sourced container finding: GuardDuty's KubernetesWorkloadDetails
-		// carries the pod's namespace/name directly, so we can build the exact
-		// k8s_pod container ID scheme (kubernetes.go's podAsset:
-		// "<cluster>/pod/<ns>/<pod>/container/<name>") and the join resolves —
-		// provided the k8s connector's cfg["cluster_name"] matches the real EKS
-		// cluster name (nothing enforces this; the two collectors run
-		// independently). If it doesn't match, falls through to the fallback below.
+		// Inventory keyed by a bare cluster name cannot establish which account
+		// owns a pod. Use the provider's cluster identity for corroboration.
 		wl := r.KubernetesDetails.KubernetesWorkloadDetails
-		return fmt.Sprintf("%s/pod/%s/%s/container/%s",
-			awssdk.ToString(r.EksClusterDetails.Name),
-			awssdk.ToString(wl.Namespace),
-			awssdk.ToString(wl.Name),
-			awssdk.ToString(r.ContainerDetails.Name),
-		), "container"
+		cluster := awssdk.ToString(r.EksClusterDetails.Arn)
+		if cluster == "" || awssdk.ToString(wl.Namespace) == "" || awssdk.ToString(wl.Name) == "" || awssdk.ToString(r.ContainerDetails.Name) == "" {
+			return "", "container"
+		}
+		return fmt.Sprintf("%s/pod/%s/%s/container/%s", cluster, *wl.Namespace, *wl.Name, *r.ContainerDetails.Name), "container"
 	case r.ContainerDetails != nil && r.ContainerDetails.Id != nil:
 		// ECS-sourced (or otherwise parent-less) container finding. GuardDuty
 		// keys ECS container findings by the running TASK, but our ecs.go
@@ -394,7 +388,7 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 	case r.LambdaDetails != nil && r.LambdaDetails.FunctionArn != nil:
 		return awssdk.ToString(r.LambdaDetails.FunctionArn), "lambda_function"
 	}
-	return awssdk.ToString(r.ResourceType), awssdk.ToString(r.ResourceType)
+	return "", awssdk.ToString(r.ResourceType)
 }
 
 // accessKeyPrincipal rebuilds the ARN of the principal an access-key finding

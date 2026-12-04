@@ -9,6 +9,10 @@ contain breaking changes; they are called out in its entry.
 
 ### Changed
 
+- GuardDuty keeps detections with unidentified resources separate by provider event. EKS pod
+  container detections use the cluster ARN. Legacy grouped findings can coexist until a
+  complete connector and region listing reconciles them.
+
 - Only NIST SP 800-53 Rev. 5 ships as a built-in requirement framework. The HIPAA, ISO/IEC
   27001, PCI DSS and SOC 2 mappings moved to `docs/frameworks` as examples to copy. Breaking:
   those four frameworks no longer appear in the Framework requirements section unless you load them.

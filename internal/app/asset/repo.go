@@ -127,19 +127,6 @@ const (
 		FROM graph_edges WHERE src_id = ? AND edge_type = ? AND ` + graphschema.EdgeFreshnessCond + `
 		GROUP BY src_id, src_type, dst_id, dst_type, edge_type`
 
-	// hasExposedEdge is a fast point check: does this asset have an outgoing
-	// CONFIRMED exposed_to_internet edge? Used by the enrichment fingerprint so
-	// that topology changes re-score without relying solely on the time-based
-	// backstop, and as the adjudicator's independent exposure witness.
-	//
-	// The tier filter mirrors streamNodeRows' `exposed` map exactly: correlate
-	// also emits the edge for the `possible` tier so the reach BFS can seed one
-	// hop in, and without this predicate the Ladybug path (tier-aware) and this
-	// ClickHouse fallback (tier-blind) would answer "is this exposed?" two
-	// different ways for the same asset.
-	hasExposedEdge = `SELECT count() FROM graph_edges WHERE src_id = ? AND edge_type = 'exposed_to_internet'` +
-		` AND JSONExtractString(properties, '` + EdgePropPublicAccess + `') != '` + PublicAccessPossible + `' AND ` + graphschema.EdgeFreshnessCond
-
 	// existingAssetIDs returns the subset of the given ids that currently have an
 	// asset row. GROUP BY id (no FINAL, no argMax of other columns — presence is
 	// all the caller needs) collapses ReplacingMergeTree versions the same way
@@ -1090,23 +1077,14 @@ func (r *CHRepo) ListExternal(ctx context.Context, limit int) ([]Asset, error) {
 	return orderByIDs(ids, assets), nil
 }
 
-// IsExposedEdge reports whether the asset has any outgoing exposed_to_internet
-// edge in graph_edges. Point query — fast even without FINAL.
+// IsExposedEdge checks the latest fresh version of each exposure edge for the
+// asset. A newer possible tier supersedes an older confirmation before merges.
 func (r *CHRepo) IsExposedEdge(ctx context.Context, assetID string) (bool, error) {
-	qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	var count uint64
-	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
-		if rows.Next() {
-			return rows.Scan(&count)
-		}
-		return nil
-	}, hasExposedEdge, assetID)
+	exposed, err := r.AnyConfirmedExposure(ctx, []string{assetID})
 	if err != nil {
 		return false, fmt.Errorf("IsExposedEdge: %w", err)
 	}
-	return count > 0, nil
+	return exposed, nil
 }
 
 // ExistingIDs returns the subset of ids that currently have an asset row. Order

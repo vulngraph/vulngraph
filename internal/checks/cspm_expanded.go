@@ -354,14 +354,14 @@ var awsIAMPublicTrustPolicy = Check{
 
 var gcpCloudRunUnauthenticated = Check{
 	ID:          "gcp-cloudrun-unauthenticated",
-	Title:       "Cloud Run service allows unauthenticated public access",
-	Description: "This Cloud Run service permits unauthenticated invocations (allUsers/allAuthenticatedUsers has run.invoker). Anyone on the internet can invoke the service, reaching the container code and any backend it can access via its service account.",
+	Title:       "Cloud Run service grants public invoker access",
+	Description: "Public ingress is enabled and an unconditional roles/run.invoker binding grants access to allUsers or allAuthenticatedUsers. The first grant permits anonymous invocation. The second permits any Google-authenticated identity to invoke the service.",
 	Remediation: "Remove the allUsers/allAuthenticatedUsers IAM binding for roles/run.invoker, or set ingress to 'internal' / 'internal-and-cloud-load-balancing' and front it with an authenticating load balancer (IAP).",
 	Type:        "exposure",
 	Severity:    finding.SeverityHigh,
 	Provider:    asset.ProviderGCP,
 	AssetType:   "cloudrun_service",
-	// Only fires on a confirmed allUsers invoker binding — the network-ingress
+	// Only fires on a confirmed public invoker binding — the network-ingress
 	// case is covered at low severity by gcp-cloudrun-public. Dormant until the
 	// collector observes the IAM binding (public_access=confirmed).
 	Violates: func(a asset.Asset) bool {

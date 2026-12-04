@@ -199,7 +199,7 @@ func cloudRunMetadata(ctx context.Context, client cloudRunAPI, projectID string,
 				Msg("cloudrun: service has no location label; invoker IAM unread, exposure stays possible")
 		} else if public, err := invokerPublic(ctx, client, projectID, s); err != nil {
 			log.FromContext(ctx).Warn().Err(err).Str("service", s.Name).
-				Msg("cloudrun: invoker IAM policy unreadable; exposure stays possible")
+				Msg("cloudrun: invoker IAM access undetermined; exposure stays possible")
 		} else {
 			m["invoker_public"] = fmt.Sprintf("%t", public)
 			if public {
@@ -294,33 +294,38 @@ func (r *realCloudRun) RevisionImages(ctx context.Context, projectID, region, re
 
 func (r *realCloudRun) InvokerPublic(ctx context.Context, projectID, region, service string) (bool, error) {
 	resource := fmt.Sprintf("projects/%s/locations/%s/services/%s", projectID, region, service)
-	policy, err := r.svc.Projects.Locations.Services.GetIamPolicy(resource).Context(ctx).Do()
+	policy, err := r.svc.Projects.Locations.Services.GetIamPolicy(resource).OptionsRequestedPolicyVersion(3).Context(ctx).Do()
 	if err != nil {
 		return false, fmt.Errorf("InvokerPublic: %w", err)
 	}
-	return invokerIsPublic(policy), nil
+	return invokerIsPublic(policy)
 }
 
-// invokerIsPublic reports whether policy grants roles/run.invoker to
-// allUsers/allAuthenticatedUsers. A binding carrying an IAM Condition counts
-// too, as the GCS and Artifact Registry grades count theirs: the condition is
-// not evaluated here, and an unevaluated condition is no evidence that the
-// grant is closed.
-func invokerIsPublic(policy *run.Policy) bool {
+// A conditional public binding can admit some requests. Without evaluating
+// the condition for an actual request, the grant remains undetermined.
+func invokerIsPublic(policy *run.Policy) (bool, error) {
 	if policy == nil {
-		return false
+		return false, errors.New("Cloud Run invoker policy missing")
 	}
+	conditional := false
 	for _, b := range policy.Bindings {
 		if b == nil || b.Role != "roles/run.invoker" {
 			continue
 		}
-		for _, m := range b.Members {
-			if m == "allUsers" || m == "allAuthenticatedUsers" {
-				return true
+		for _, member := range b.Members {
+			if member != "allUsers" && member != "allAuthenticatedUsers" {
+				continue
 			}
+			if b.Condition == nil {
+				return true, nil
+			}
+			conditional = true
 		}
 	}
-	return false
+	if conditional {
+		return false, errors.New("Cloud Run public invoker grant depends on an IAM condition")
+	}
+	return false, nil
 }
 
 // toCloudRunService maps the API's Service to the neutral view.

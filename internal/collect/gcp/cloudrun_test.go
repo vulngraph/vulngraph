@@ -320,16 +320,26 @@ func TestInvokerIsPublic(t *testing.T) {
 		policy *run.Policy
 		want   bool
 	}{
-		{"nil", nil, false},
+
 		{"allUsers invoker", &run.Policy{Bindings: []*run.Binding{{Role: "roles/run.invoker", Members: []string{"allUsers"}}}}, true},
 		{"allAuthenticatedUsers invoker", &run.Policy{Bindings: []*run.Binding{{Role: "roles/run.invoker", Members: []string{"allAuthenticatedUsers"}}}}, true},
 		{"allUsers on another role", &run.Policy{Bindings: []*run.Binding{{Role: "roles/run.viewer", Members: []string{"allUsers"}}}}, false},
 		{"specific principal", &run.Policy{Bindings: []*run.Binding{{Role: "roles/run.invoker", Members: []string{"user:a@b.c"}}}}, false},
-		{"conditional binding still confirms", &run.Policy{Bindings: []*run.Binding{{Role: "roles/run.invoker", Members: []string{"allUsers"}, Condition: &run.Expr{Expression: "request.time < x"}}}}, true},
+		{"unconditional grant alongside conditional", &run.Policy{Bindings: []*run.Binding{{Role: "roles/run.invoker", Members: []string{"allUsers"}, Condition: &run.Expr{Expression: "false"}}, {Role: "roles/run.invoker", Members: []string{"allAuthenticatedUsers"}}}}, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, invokerIsPublic(tc.policy))
+			got, err := invokerIsPublic(tc.policy)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
 		})
+	}
+}
+
+func TestUnknownInvokerAccess(t *testing.T) {
+	for _, policy := range []*run.Policy{nil, {Bindings: []*run.Binding{{Role: "roles/run.invoker", Members: []string{"allUsers"}, Condition: &run.Expr{Expression: "false"}}}}} {
+		public, err := invokerIsPublic(policy)
+		require.Error(t, err)
+		require.False(t, public)
 	}
 }

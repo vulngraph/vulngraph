@@ -9,9 +9,9 @@ service in a project for three things:
    resolved image digest (`container_image` asset plus a `runs_image` edge). The
    image-vuln sweep then scans that digest, and an image CVE on an exposed
    service can reach must-fix through the same chain a Kubernetes pod uses.
-3. **Whether unauthenticated callers can invoke it.** The collector checks for a
-   `roles/run.invoker` binding to `allUsers`/`allAuthenticatedUsers`. Together
-   with `ingress=all`, that binding is what makes exposure *confirmed*.
+3. **Who can invoke it.** With public ingress, an unconditional `roles/run.invoker`
+   binding to `allUsers` confirms anonymous invocation. A binding to
+   `allAuthenticatedUsers` grants invocation to any Google-authenticated identity.
 
 > Vulngraph never grants this itself: no code path grants IAM permissions to Vulngraph or
 > anyone else. Its only IAM writes are human-approved key actions through the executor
@@ -46,4 +46,6 @@ first two also mark the sweep partial:
   as confirmed and never as safe. The `gcp-cloudrun-unauthenticated` check then
   stays dormant for that service, and the low-severity `gcp-cloudrun-public`
   check still fires. When the policy was read, the asset carries
-  `invoker_public=true|false`. A missing key means the policy was not read.
+  `invoker_public=true|false`. A missing key on a public-ingress service means the policy was
+  unreadable or access depended on an unevaluated IAM condition. Either case
+  preserves an earlier confirmed finding until the check can evaluate it.

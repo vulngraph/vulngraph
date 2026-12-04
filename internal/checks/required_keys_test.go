@@ -264,3 +264,20 @@ func TestRegistryEvaluability(t *testing.T) {
 	empty := Evaluability{CheckID: "x"}
 	require.Equal(t, 1.0, empty.Ratio())
 }
+
+func TestCloudRunPublicGrantClosureRequiresObservation(t *testing.T) {
+	c, ok := Default().ByID("gcp-cloudrun-unauthenticated")
+	require.True(t, ok)
+	for _, tc := range []struct {
+		m     map[string]string
+		known bool
+	}{
+		{map[string]string{"public": "true", "public_access": "possible"}, false},
+		{map[string]string{"public": "true", "public_access": "possible", "invoker_public": "false"}, true},
+		{map[string]string{"public": "false"}, true},
+	} {
+		a := asset.Asset{Provider: asset.ProviderGCP, Type: "cloudrun_service", Metadata: tc.m}
+		require.False(t, c.Violates(a))
+		require.Equal(t, tc.known, c.Evaluable(a))
+	}
+}

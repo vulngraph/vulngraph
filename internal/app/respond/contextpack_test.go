@@ -16,6 +16,24 @@ var provNow = time.Date(2026, 6, 14, 0, 0, 0, 0, time.UTC)
 
 func packSvc() *Service { return &Service{now: func() time.Time { return provNow }} }
 
+func TestCVEFixRequiresAdvisoryEvidence(t *testing.T) {
+	f := finding.Finding{Source: "supply_chain", CheckID: "CVE-2026-1234", Remediation: "No fixed version published yet; review the advisory."}
+	build := func() ContextPack {
+		return packSvc().buildContextPack(context.Background(), f, asset.BlastRadius{}, true, nil, false)
+	}
+	unknown := build()
+	require.Empty(t, unknown.CVE.FixedVersion)
+	f.Metadata = map[string]string{"fixed_version": "3.1", "fixed_package": "openssl"}
+	known := build()
+	require.Equal(t, "3.1", known.CVE.FixedVersion)
+	require.Equal(t, "openssl 3.1", known.CVE.FixTarget())
+	require.NotEqual(t, known.fingerprintExtra(), unknown.fingerprintExtra())
+	f.Metadata["fixed_package"] = "openssl-libs"
+	require.NotEqual(t, known.fingerprintExtra(), build().fingerprintExtra())
+	f.Source = "other"
+	require.Empty(t, build().CVE.FixedVersion)
+}
+
 func TestAgeBucket(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -336,22 +354,4 @@ func TestContext_PeersPanicLeavesPeersUnknown(t *testing.T) {
 	pack, err := svc.Context(context.Background(), finding.Finding{ID: "f1", ResourceID: "i-1"})
 	require.NoError(t, err, "a panic in the peers goroutine must not propagate out of Context")
 	require.False(t, pack.Exposure.PeersKnown, "a panicked peer query must leave PeersKnown false, not a successful-empty result")
-}
-
-func TestCVEFixRequiresAdvisoryEvidence(t *testing.T) {
-	f := finding.Finding{Source: "supply_chain", CheckID: "CVE-2026-1234", Remediation: "No fixed version published yet; review the advisory."}
-	build := func() ContextPack {
-		return packSvc().buildContextPack(context.Background(), f, asset.BlastRadius{}, true, nil, false)
-	}
-	unknown := build()
-	require.Empty(t, unknown.CVE.FixedVersion)
-	f.Metadata = map[string]string{"fixed_version": "3.1", "fixed_package": "openssl"}
-	known := build()
-	require.Equal(t, "3.1", known.CVE.FixedVersion)
-	require.Equal(t, "openssl 3.1", known.CVE.FixTarget())
-	require.NotEqual(t, known.fingerprintExtra(), unknown.fingerprintExtra())
-	f.Metadata["fixed_package"] = "openssl-libs"
-	require.NotEqual(t, known.fingerprintExtra(), build().fingerprintExtra())
-	f.Source = "other"
-	require.Empty(t, build().CVE.FixedVersion)
 }

@@ -10,6 +10,7 @@ import { GraphView } from "../components/GraphView";
 import { ReasoningTrace } from "../components/ReasoningTrace";
 import {
   askAIAboutFinding, ResolveControl, SafeToFixSection, ScoreFactors, SuppressControl,
+  ExposureEvidence,
 } from "../components/FindingDetailPanel";
 import { openVerify } from "../lib/verify";
 import { bandLabel, scoreToBand, shortenId } from "../lib/format";
@@ -68,8 +69,7 @@ export function FindingDetail() {
           <SeverityBadge severity={f.severity} />
           {f.known_exploited && <KevBadge />}
           <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
-          {f.exposure.internet_facing && <Pill label="internet-facing" className="border-amber/30 bg-amber/10 text-amber" />}
-          {f.exposure.privileged && <Pill label="privileged" className="border-amber/30 bg-amber/10 text-amber" />}
+          <ExposureEvidence exposure={f.exposure} />
           {f.resource_id && !escalation.isLoading && escalation.data && (
             escalation.data.chains > 0 ? (
               <Pill

@@ -65,8 +65,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
                 <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
                 <OwnerBadge finding={f} />
                 <EnvironmentBadge env={f.environment} />
-                {f.exposure?.internet_facing && <Pill label="internet-facing" className="border-amber/30 bg-amber/10 text-amber" />}
-                {f.exposure?.privileged && <Pill label="privileged" className="border-amber/30 bg-amber/10 text-amber" />}
+                <ExposureEvidence exposure={f.exposure} />
               </div>
             </>
           ) : q.isError ? (
@@ -211,6 +210,17 @@ export function askAIAboutFinding(f: FindingContext): void {
     question: "What is the root cause and how should I remediate this?",
     context: ctxParts.join("; "),
   });
+}
+
+export function ExposureEvidence({ exposure }: { exposure?: FindingContext["exposure"] }) {
+  if (!exposure) return null;
+  return <>
+    {exposure.internet_facing
+      ? <Pill label="public access observed" className="border-amber/30 bg-amber/10 text-amber" />
+      : exposure.internet_reachable && <Pill label="modeled internet path" className="border-amber/30 bg-amber/10 text-amber" />}
+    {exposure.privileged && <Pill label="privilege-escalation finding" className="border-amber/30 bg-amber/10 text-amber" />}
+    {exposure.peers_known === false && <Pill label="peer evidence incomplete" className="border-line text-text-3" />}
+  </>;
 }
 
 // ScoreFactors — the WHY behind the score. Each factor gets a contribution bar

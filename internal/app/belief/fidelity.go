@@ -127,9 +127,9 @@ func corroborationConflict(verdict finding.Severity, f GroundingFacts) (bool, Ev
 		}
 	case !f.ExposurePeersKnown:
 		return true, Evidence{
-			Clause: "CORROBORATION GATE (not part of the adjudicator's own reasoning): the peer-exposure witness lookup failed — this demotion cannot be corroborated as safe and is flagged for review rather than read as 'no exposure peer'",
+			Clause: "CORROBORATION GATE (not part of the adjudicator's own reasoning): peer-exposure evidence was incomplete — this demotion cannot be corroborated as safe and is flagged for review rather than read as 'no exposure peer'",
 			Source: corroborationGateSource,
-			Fact:   "exposure_peers_lookup=failed",
+			Fact:   "exposure_peer_evidence=incomplete",
 		}
 	case !f.PublicAccessKnown:
 		// A failed (or never-attempted) lookup is NOT the same as a

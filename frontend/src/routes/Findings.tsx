@@ -16,7 +16,7 @@ import { Button, Empty, ErrorNote, Field, KevBadge, Loading, PageHeader, ScoreBa
 import { openAssistant } from "../lib/assistant";
 import { StartHereView } from "../components/StartHereView";
 import { MustFixView } from "../components/MustFixView";
-import { FindingDetailPanel } from "../components/FindingDetailPanel";
+import { ExposureEvidence, FindingDetailPanel } from "../components/FindingDetailPanel";
 import { BulkSuppressBar } from "../components/BulkSuppressBar";
 import { ExceptionExpiredBadge, ExpiryPicker } from "../components/SuppressionExpiry";
 import { expiryBounds, expiryToISO } from "../lib/expiry";
@@ -86,27 +86,6 @@ function sourceLabel(source?: string): string {
 // isCVE returns true if the check_id looks like a CVE identifier.
 function isCVE(checkID: string): boolean {
   return /^CVE-\d{4}-\d+$/i.test(checkID);
-}
-
-// checkImpactLine returns a short "why this matters" line for common check
-// categories — visible on the collapsed card so users don't need to expand.
-// Returns the differentiating insight only — NOT a restatement of the title.
-// The card title already names the category (e.g. "IAM privilege escalation:
-// iam:PutRolePolicy"), so this line must add something new, or it's noise.
-function checkImpactLine(checkID: string): string {
-  if (checkID.startsWith("aws-privesc-")) return "reaches admin in one step if this principal is compromised";
-  if (checkID.startsWith("gcp-privesc-")) return "reaches project owner via this service-account grant";
-  if (checkID.includes("cname-takeover")) return "subdomain takeover — external party can serve from this domain";
-  if (checkID.includes("cluster-admin")) return "unrestricted cluster-admin access — all K8s resources";
-  if (checkID.includes("wildcard-verbs")) return "ClusterRole with wildcard verbs — overly permissive RBAC";
-  if (checkID.includes("public-ip") || checkID.includes("gce-public")) return "internet-facing compute instance";
-  if (checkID.includes("node-port")) return "NodePort exposes service on every cluster node's IP";
-  if (checkID.includes("no-ssl") || checkID.includes("no-tls")) return "unencrypted connections allowed";
-  if (checkID.includes("public-bucket") || checkID.includes("s3-public")) return "publicly readable storage bucket";
-  if (checkID.includes("world-open")) return "security group open to internet (0.0.0.0/0)";
-  if (checkID.includes("cert-expir")) return "TLS certificate expiring — outage risk";
-  if (checkID.includes("federated")) return "GitHub Actions can assume cloud IAM role via OIDC";
-  return "";
 }
 
 type FindingView = "mustFix" | "startHere" | "all";
@@ -598,9 +577,9 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
           </div>
 
           {/* Score drivers — explain why the score is high without expanding */}
-          {!isEnriching && (c.known_exploited || checkImpactLine(c.check_id)) && (
+          {!isEnriching && c.known_exploited && (
             <p className="mt-0.5 text-[11px] text-text-3">
-              {c.known_exploited ? "known exploited vulnerability (CISA KEV)" : checkImpactLine(c.check_id)}
+              known exploited vulnerability (CISA KEV)
             </p>
           )}
 
@@ -1129,12 +1108,9 @@ function FindingRow({ finding: f, isAdmin, compact, selectable, selected, onTogg
                 )}
 
                 {/* Exposure pills — promoted to be visible near the top */}
-                {(ctx.exposure?.internet_facing || ctx.exposure?.privileged) && (
-                  <div className="flex items-center gap-1.5">
-                    {ctx.exposure.internet_facing && <span className="rounded border border-orange/30 bg-orange/10 px-1.5 py-0.5 text-[11px] text-orange">internet-facing</span>}
-                    {ctx.exposure.privileged && <span className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] text-amber">privileged</span>}
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
+                  <ExposureEvidence exposure={ctx.exposure} />
+                </div>
 
                 <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[11px] md:grid-cols-4">
                   {/* Resource */}

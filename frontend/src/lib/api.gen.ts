@@ -2617,7 +2617,12 @@ export interface components {
                 decided_at?: string;
             };
             exposure: {
+                /** @description Current finding evidence of a public grant or endpoint. */
                 internet_facing?: boolean;
+                /** @description Public access evidence or a modeled path in the stored urgency assessment. */
+                internet_reachable?: boolean;
+                /** @description The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured. */
+                peers_known?: boolean;
                 privileged?: boolean;
             };
             /** @description Live blast-radius walk, recomputed on every request — distinct from reasoning.blast_radius above, which is a decision-time snapshot. */

@@ -504,7 +504,9 @@ components:
         exposure:
           type: object
           properties:
-            internet_facing: { type: boolean }
+            internet_facing: { type: boolean, description: "Current finding evidence of a public grant or endpoint." }
+            internet_reachable: { type: boolean, description: "Public access evidence or a modeled path in the stored urgency assessment." }
+            peers_known: { type: boolean, description: "The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured." }
             privileged: { type: boolean }
         blast:
           type: object

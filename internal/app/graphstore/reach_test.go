@@ -240,25 +240,17 @@ func TestInternetHops(t *testing.T) {
 // INV-6: any InternetHops outside the valid domain {-2,-1,0..maxReachHops}
 // collapses to ReachUnknown (fail-open) — a corrupt or unexpected value must never
 // be trusted as a concrete reach distance.
+
 func TestClampInternetHops(t *testing.T) {
-	cases := []struct {
-		in      int
-		want    int
-		wantBad bool
+	for _, tc := range []struct {
+		raw  any
+		want int
 	}{
-		{ReachUnknown, ReachUnknown, false},
-		{ReachNone, ReachNone, false},
-		{0, 0, false},
-		{maxReachHops, maxReachHops, false},
-		{maxReachHops + 1, ReachUnknown, true}, // beyond the BFS depth → invalid
-		{-3, ReachUnknown, true},               // below the sentinels → invalid
-		{99, ReachUnknown, true},
-	}
-	for _, c := range cases {
-		got, bad := clampInternetHops(c.in)
-		if got != c.want || bad != c.wantBad {
-			t.Errorf("clampInternetHops(%d) = (%d,%t), want (%d,%t)", c.in, got, bad, c.want, c.wantBad)
-		}
+		{nil, ReachUnknown}, {"0", ReachUnknown}, {0.0, ReachUnknown}, {false, ReachUnknown},
+		{int64(1 << 32), ReachUnknown}, {int32(-3), ReachUnknown}, {int32(4), ReachUnknown},
+		{ReachUnknown, ReachUnknown}, {int64(ReachNone), ReachNone}, {int32(0), 0}, {int64(3), 3},
+	} {
+		require.Equal(t, tc.want, clampInternetHops(tc.raw).Value())
 	}
 }
 

@@ -3251,6 +3251,8 @@ export interface components {
             public?: boolean;
             /** @description Grades public: 0 not public, 1 possible (S3 public-access-block missing/unlocked, no public policy/ACL observed), 2 confirmed unauthenticated access. */
             public_tier?: number;
+            /** @description Graph reach distance. -2 means unmeasured (also assumed for an omitted legacy field), -1 means no path within the measured depth, and 0–3 means reachable. Zero may be inherited and does not by itself prove direct public exposure. */
+            internet_hops?: number;
             /** @description IAM roles only — who can assume the role, from its trust policy: public (wildcard), mixed, federated (IdP-only: Okta/Identity Center/OIDC), cross_account, same_account, service. */
             trust_entry?: string;
         };

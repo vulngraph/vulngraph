@@ -9,8 +9,10 @@ package explore
 
 import (
 	"errors"
+	"strconv"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
@@ -94,11 +96,51 @@ type Node struct {
 	// Okta/Identity Center/OIDC), "cross_account", "same_account", "service".
 	// Empty for non-role nodes. See collect/aws trustEntryClass.
 	TrustEntry string `json:"trust_entry,omitempty"`
-	// InternetHops is the shortest attacker-movement distance from an internet-
-	// exposed node to this one: 0 = directly exposed, 1–3 = transitively reachable,
-	// -1 = not reachable from the internet (also the default for nodes without the
-	// signal). Computed at graph rebuild (see graphstore reach.go).
-	InternetHops int `json:"internet_hops,omitempty"`
+	// InternetHops is graph reach distance, independent of the Exposed flag.
+	// A zero-value node (including inventory fallbacks) carries unknown reach.
+	InternetHops ReachDistance `json:"internet_hops"`
+}
+
+const (
+	ReachUnknown = -2 // no measurement
+	ReachNone    = -1 // measured, no path within the graph's reach depth
+)
+
+// ReachDistance keeps a missing observation distinct from a measured zero-hop
+// path. Older workers omit zero and some readers have no graph signal at all.
+type ReachDistance struct {
+	hops     int
+	measured bool
+}
+
+func NewReachDistance(hops int64) ReachDistance {
+	if hops < ReachNone || hops > graphschema.MaxReachDepth {
+		return ReachDistance{}
+	}
+	return ReachDistance{hops: int(hops), measured: true}
+}
+
+func (d ReachDistance) Value() int {
+	if !d.measured {
+		return ReachUnknown
+	}
+	return d.hops
+}
+
+func (d ReachDistance) MarshalJSON() ([]byte, error) {
+	return strconv.AppendInt(nil, int64(d.Value()), 10), nil
+}
+
+func (d *ReachDistance) UnmarshalJSON(b []byte) error {
+	// Missing old fields start unknown. NULL, other types and out-of-domain
+	// numbers also carry no usable measurement; retain the rest of the node.
+	n, err := strconv.ParseInt(string(b), 10, 64)
+	if err != nil {
+		*d = ReachDistance{}
+		return nil
+	}
+	*d = NewReachDistance(n)
+	return nil
 }
 
 // Edge is a result edge between two nodes.

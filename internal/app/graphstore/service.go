@@ -68,8 +68,8 @@ type NodeSignals struct {
 // Reachability sentinels for NodeSignals.InternetHops (see the field doc).
 // The constructor and helpers live in reach.go.
 const (
-	ReachUnknown = -2 // node not found / couldn't determine
-	ReachNone    = -1 // definitively not reachable from the internet
+	ReachUnknown = explore.ReachUnknown // node not found / couldn't determine
+	ReachNone    = explore.ReachNone    // definitively not reachable from the internet
 
 	maxReachHops = maxReachDepth // largest valid transitive hop count (see reach.go)
 )

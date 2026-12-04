@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/db"
+	"github.com/vulngraph/vulngraph/migrations"
 )
 
 // Even concurrent registration and replacement must choose one owner. The
@@ -112,4 +114,36 @@ func TestQuarantinedKubernetesDeletionRequiresNewProof(t *testing.T) {
 		_, exists = pending[pod]
 		require.Equal(t, want, exists)
 	}
+}
+
+func TestKubernetesScopeMigrationQuarantinesPendingAndOrphanedEvidence(t *testing.T) {
+	ctx := t.Context()
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires isolated Postgres")
+	}
+	pool, err := db.NewPool(ctx, dsn, 1)
+	require.NoError(t, err)
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	_, err = tx.Exec(ctx, `
+   CREATE TEMP TABLE connectors(id uuid PRIMARY KEY, type text);
+   SET LOCAL search_path TO pg_temp;
+   CREATE TEMP TABLE asset_deletions(asset_id text, connector_id text, retired_at timestamptz);
+   INSERT INTO connectors VALUES ('00000000-0000-0000-0000-000000000001','kubernetes'),('00000000-0000-0000-0000-000000000002','aws');
+   INSERT INTO asset_deletions VALUES ('pod','00000000-0000-0000-0000-000000000001',null),
+     ('completed','00000000-0000-0000-0000-000000000001',now()),('other','00000000-0000-0000-0000-000000000002',null),
+     ('unknown-provider','no-longer-registered',null);`)
+	require.NoError(t, err)
+	migration, err := migrations.FS.ReadFile("postgres/00017_kubernetes_inventory_scopes.sql")
+	require.NoError(t, err)
+	up, _, ok := strings.Cut(string(migration), "-- +goose Down")
+	require.True(t, ok)
+	_, err = tx.Exec(ctx, up)
+	require.NoError(t, err)
+	var quarantined []string
+	require.NoError(t, tx.QueryRow(ctx, "SELECT array_agg(asset_id ORDER BY asset_id) FROM asset_deletions WHERE kubernetes_scope_unverified").Scan(&quarantined))
+	require.Equal(t, []string{"pod", "unknown-provider"}, quarantined)
 }

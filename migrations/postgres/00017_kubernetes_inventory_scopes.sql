@@ -12,8 +12,12 @@ CREATE TABLE kubernetes_inventory_scopes (
 -- A pre-upgrade pod absence carries no verified cluster identity. Preserve
 -- its evidence and time, but the independent retirement worker must not act on it.
 ALTER TABLE asset_deletions ADD COLUMN kubernetes_scope_unverified boolean NOT NULL DEFAULT false;
+-- Deleted connector rows cannot identify their former provider. Quarantine
+-- every outstanding orphan until its next attributable proof.
 UPDATE asset_deletions d SET kubernetes_scope_unverified = true
-FROM connectors c WHERE d.connector_id = c.id::text AND c.type = 'kubernetes' AND d.retired_at IS NULL;
+WHERE d.retired_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM connectors c WHERE c.id::text = d.connector_id AND c.type <> 'kubernetes'
+);
 
 -- +goose Down
 ALTER TABLE asset_deletions DROP COLUMN kubernetes_scope_unverified;

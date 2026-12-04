@@ -131,7 +131,8 @@ Each prefix belongs to one connector, including disabled connectors. An existing
 its asset IDs. Legacy connectors sharing a prefix report an error before writing inventory or issuing deletion
 proofs. Register each affected cluster under a distinct new prefix and verify inventory before removing the
 old registrations. Historical rows with ambiguous ownership require operator reconciliation. The upgrade
-preserves and quarantines pending deletion proofs attributable to existing Kubernetes connectors. Only a
+preserves and quarantines pending deletion proofs from Kubernetes connectors and all pending proofs whose
+connector has already been deleted, since the former provider cannot be established. Only a
 new verified proof for the same asset can authorize retirement. Stop old workers before applying this
 migration so they cannot issue fresh unverified proofs. If an old connector config cannot be decrypted,
 restore its encryption key before registering or syncing Kubernetes inventory. Prefixes and ownership

@@ -51,6 +51,8 @@ contain breaking changes; they are called out in its entry.
   deprecated OpenPGP exception explicit; moving it to a separate module is not a fix.
 - Finding context reports repository deployment links, distinct workloads, and incomplete
   lookups. Runtime package use requires separate evidence.
+- Destructive response plans are rated risky when the exposure peer lookup fails, is unwired,
+  or reaches its result cap. A changed safety band is recorded when a cached plan is reused.
 - Track AWS organization applicability and per-level SCP completeness, including management
   account and service-linked-role exemptions. Missing organization evidence cannot prove
   unrestricted authority or resolve privilege findings. Posture checks use the observed

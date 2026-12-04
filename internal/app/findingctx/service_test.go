@@ -1,6 +1,8 @@
 package findingctx
 
 import (
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+
 	"context"
 	"errors"
 	"testing"
@@ -98,4 +100,28 @@ func TestContext_FactorReadError_Ignored(t *testing.T) {
 	fc, err := svc(find, fakeReason{err: errors.New("pg blip")}, fakeFactors{}).Context(context.Background(), "f1")
 	require.NoError(t, err)
 	require.Nil(t, fc.Reasoning)
+}
+
+func TestFindingDetailDestructiveSafetyUsesLiveExposureCoverage(t *testing.T) {
+	f := finding.Finding{ID: "f1", ResourceID: "vm"}
+	pack := respond.ContextPack{Finding: f, Impact: respond.ImpactAssessment{DependentsKnown: true, Unused: true},
+		Provenance: respond.Provenance{Env: asset.EnvClassification{Env: asset.EnvDev}},
+	}
+	for _, tc := range []struct {
+		action       respond.ActionClass
+		cached, want string
+		peersKnown   bool
+	}{
+		{respond.ClassDestroy, respond.SafetySafe, respond.SafetyRisky, false},
+		{respond.ClassIsolate, respond.SafetyRisky, respond.SafetySafe, true},
+	} {
+		pack.Exposure.PeersKnown = tc.peersKnown
+		reader := NewService(fakeFindings{f: f}, fakeContext{pack: pack}, fakeReason{entry: reasoncache.Entry{ActionClass: string(tc.action), SafetyBand: tc.cached}}, fakeFactors{})
+		fc, err := reader.Context(t.Context(), f.ID)
+		require.NoError(t, err)
+		out := toResponse(fc)
+		require.Equal(t, tc.want, out.Reasoning.SafetyBand)
+		require.Equal(t, tc.peersKnown, out.Exposure.PeersKnown)
+		require.False(t, out.Exposure.InternetFacing)
+	}
 }

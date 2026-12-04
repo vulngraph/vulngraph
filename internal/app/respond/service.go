@@ -424,7 +424,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// recorded and the cache entry refreshed, so the next sweep compares
 	// against the new state instead of re-recording forever.
 	//
-	// The comparison covers outcome, action class, confidence band AND the
+	// The comparison covers outcome, action class, confidence band, safety band and the
 	// CoVe concern set, because outcome alone is too coarse: neither raw
 	// score nor blast edge types are in the reason fingerprint, so a finding
 	// can newly trip the CoVe circuit breaker — or flip insufficient→high
@@ -437,6 +437,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 		cachedEntry.Outcome == string(d.Outcome) &&
 		cachedEntry.ActionClass == string(plan.ActionClass) &&
 		cachedEntry.ConfidenceBand == d.ConfidenceBand &&
+		cachedEntry.SafetyBand == d.SafetyBand &&
 		concernDigest(cachedEntry.CoVeConcerns) == concernDigest(cove.concerns)
 
 	if !skipRecord {

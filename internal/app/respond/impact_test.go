@@ -237,21 +237,22 @@ func TestSafetyBand(t *testing.T) {
 		{"non-destructive ignores environment", ClassRemediate, unusedNoDeps, ExposureFlags{}, unknown, SafetySafe},
 		{"remediate on used active is caution", ClassRemediate, usedNoDeps, ExposureFlags{}, staging, SafetyCaution},
 		{"remediate with dependents is caution", ClassRemediate, withDeps, ExposureFlags{}, staging, SafetyCaution},
-		{"destroy with dependents is risky", ClassDestroy, withDeps, ExposureFlags{}, staging, SafetyRisky},
-		{"isolate on prod is risky", ClassIsolate, usedNoDeps, ExposureFlags{}, prod, SafetyRisky},
-		{"destroy on internet-facing is risky", ClassDestroy, usedNoDeps, ExposureFlags{InternetFacing: true}, staging, SafetyRisky},
-		{"destroy on unused isolated staging is not risky", ClassDestroy, unusedNoDeps, ExposureFlags{}, staging, SafetySafe},
-		{"destroy on unused isolated dev is not risky", ClassDestroy, unusedNoDeps, ExposureFlags{}, dev, SafetySafe},
+		{"destroy with dependents is risky", ClassDestroy, withDeps, ExposureFlags{PeersKnown: true}, staging, SafetyRisky},
+		{"isolate on prod is risky", ClassIsolate, usedNoDeps, ExposureFlags{PeersKnown: true}, prod, SafetyRisky},
+		{"destroy on internet-facing is risky", ClassDestroy, usedNoDeps, ExposureFlags{PeersKnown: true, InternetFacing: true}, staging, SafetyRisky},
+		{"destroy on used staging with a complete negative peer read is caution", ClassDestroy, usedNoDeps, ExposureFlags{PeersKnown: true}, staging, SafetyCaution},
+		{"destroy on unused isolated staging is not risky", ClassDestroy, unusedNoDeps, ExposureFlags{PeersKnown: true}, staging, SafetySafe},
+		{"destroy on unused isolated dev is not risky", ClassDestroy, unusedNoDeps, ExposureFlags{PeersKnown: true}, dev, SafetySafe},
 		// Fail-closed: a destructive fix on an asset we cannot place is rated
 		// as if it were production, never as safe.
-		{"destroy on unknown environment is risky", ClassDestroy, unusedNoDeps, ExposureFlags{}, unknown, SafetyRisky},
-		{"destroy with a zero-value environment is risky", ClassDestroy, unusedNoDeps, ExposureFlags{}, Provenance{}, SafetyRisky},
-		{"the raw label alone does not escape prod caution", ClassIsolate, unusedNoDeps, ExposureFlags{}, Provenance{Environment: "dev"}, SafetyRisky},
+		{"destroy on unknown environment is risky", ClassDestroy, unusedNoDeps, ExposureFlags{PeersKnown: true}, unknown, SafetyRisky},
+		{"destroy with a zero-value environment is risky", ClassDestroy, unusedNoDeps, ExposureFlags{PeersKnown: true}, Provenance{}, SafetyRisky},
+		{"the raw label alone does not escape prod caution", ClassIsolate, unusedNoDeps, ExposureFlags{PeersKnown: true}, Provenance{Environment: "dev"}, SafetyRisky},
 		// Fail-closed on unknown dependents: never safe, and a destructive fix
 		// is rated as if something depended on it.
-		{"remediate on unused with unknown dependents is caution", ClassRemediate, unusedUnknownDeps, ExposureFlags{}, staging, SafetyCaution},
-		{"modify on unused with unknown dependents is caution", ClassModify, unusedUnknownDeps, ExposureFlags{}, dev, SafetyCaution},
-		{"destroy on unused with unknown dependents is risky", ClassDestroy, unusedUnknownDeps, ExposureFlags{}, dev, SafetyRisky},
+		{"remediate on unused with unknown dependents is caution", ClassRemediate, unusedUnknownDeps, ExposureFlags{PeersKnown: true}, staging, SafetyCaution},
+		{"modify on unused with unknown dependents is caution", ClassModify, unusedUnknownDeps, ExposureFlags{PeersKnown: true}, dev, SafetyCaution},
+		{"destroy on unused with unknown dependents is risky", ClassDestroy, unusedUnknownDeps, ExposureFlags{PeersKnown: true}, dev, SafetyRisky},
 		{"zero-value impact is never safe", ClassRemediate, ImpactAssessment{}, ExposureFlags{}, staging, SafetyCaution},
 	}
 	for _, tt := range tests {

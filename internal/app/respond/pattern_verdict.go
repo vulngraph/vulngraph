@@ -173,8 +173,9 @@ func (s *Service) decideSuppressedByVerdict(ctx context.Context, f finding.Findi
 
 	// The same repeat-dedup applies here, narrowed to what this branch's
 	// Decision actually depends on: there is no gate/CoVe/confidence in this
-	// path to compare, so outcome + action class is the whole signal.
-	skipRecord := reused && cachedEntry.Outcome == string(d.Outcome) && cachedEntry.ActionClass == string(plan.ActionClass)
+	// path to compare. The safety band still reflects current evidence.
+	skipRecord := reused && cachedEntry.Outcome == string(d.Outcome) &&
+		cachedEntry.ActionClass == string(plan.ActionClass) && cachedEntry.SafetyBand == d.SafetyBand
 	if !skipRecord {
 		if err := s.audit.Record(ctx, auditFor(d)); err != nil {
 			return Decision{}, fmt.Errorf("Decide: audit: %w", err)

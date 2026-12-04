@@ -113,10 +113,14 @@ const possibleSeedDepth = 1
 // An edge with no tier property is confirmed: every network-derived exposure
 // omits it deliberately.
 func seedDepthFor(e asset.Edge) int {
-	if e.Properties[asset.EdgePropPublicAccess] == asset.PublicAccessPossible {
+	switch asset.ExposureEdgeTier(e.Properties) {
+	case asset.PublicAccessConfirmed:
+		return 0
+	case asset.PublicAccessNone:
+		return -1
+	default:
 		return possibleSeedDepth
 	}
-	return 0
 }
 
 // reachOverlay is the pair of edge-derived facts every node row needs: the
@@ -191,6 +195,9 @@ func internetHops(edges []asset.Edge) (map[string]int, int) {
 			// The exposed asset is the entry point. Its distance is graded by the
 			// tier the collector could prove: see possibleSeedDepth.
 			d := seedDepthFor(e)
+			if d < 0 {
+				continue
+			}
 			if cur, ok := seedDepth[e.SrcID]; !ok || d < cur {
 				seedDepth[e.SrcID] = d
 			}

@@ -18,10 +18,13 @@ const (
 		WHERE dst_id IN (%s) AND edge_type = ? AND ` + graphschema.EdgeFreshnessCond + ` LIMIT ?`
 	lineageTargets = `SELECT DISTINCT dst_id, dst_type FROM graph_edges
 		WHERE src_id IN (%s) AND edge_type = ? AND ` + graphschema.EdgeFreshnessCond + ` LIMIT ?`
-	confirmedExposure = `SELECT src_id FROM graph_edges
+	// Use the last matching key, like Go's map decoding. Only an absent tier
+	// in an object (or a legacy empty properties column) inherits confirmed.
+	confirmedExposure = `SELECT src_id FROM (SELECT src_id, argMax(properties, synced_at) AS props FROM graph_edges
 		WHERE src_id IN (%s) AND edge_type = 'exposed_to_internet' AND ` + graphschema.EdgeFreshnessCond + `
-		GROUP BY src_id, dst_id
-		HAVING JSONExtractString(argMax(properties, synced_at), 'public_access') != 'possible' LIMIT 1`
+		GROUP BY src_id, dst_id)
+        WHERE props = '' OR (isValidJSON(props) AND JSONType(props) = 'Object' AND
+        (NOT JSONHas(props, 'public_access') OR JSONExtractString(arrayLast(kv -> kv.1 = 'public_access', JSONExtractKeysAndValuesRaw(props)).2) = 'confirmed')) LIMIT 1`
 )
 
 func (r *CHRepo) lineageContext(ctx context.Context) (context.Context, context.CancelFunc) {

@@ -783,7 +783,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNodeRowsExposedIsConfirmedOnly", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/node_rows.go",
-		Old: "\t\tif e.Properties[asset.EdgePropPublicAccess] == asset.PublicAccessPossible {\n" +
+		Old: "\t\tif asset.ExposureEdgeTier(e.Properties) != asset.PublicAccessConfirmed {\n" +
 			"\t\t\tcontinue\n\t\t}\n",
 		New: "",
 		Why: "the possible tier asserting observed exposure: `exposed` labels the node in the UI, gates " +

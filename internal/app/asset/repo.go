@@ -1185,6 +1185,11 @@ func (r *CHRepo) AllEdgesForSync(ctx context.Context, proj SyncProjection) (Edge
 				} else {
 					e.Properties = decodeMap(propJSON)
 				}
+				if e.EdgeType == "exposed_to_internet" && len(e.Properties) == 0 && propJSON != "{}" && propJSON != "" {
+					if _, keepTier := edgePropKeep[EdgePropPublicAccess]; keepTier || len(edgePropKeep) == 0 {
+						e.Properties = recoverExposureProperties(propJSON)
+					}
+				}
 				all = append(all, e)
 			}
 			return nil
@@ -1514,6 +1519,24 @@ func decodeMap(s string) map[string]string {
 		return nil
 	}
 	return m
+}
+
+// A failed map[string]string decode must never masquerade as an untiered
+// legacy network edge. Extract just the tier when the ordinary projection
+// produced no fields; unrelated non-string properties do not change its grade.
+func recoverExposureProperties(raw string) map[string]string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &fields); err == nil && fields != nil {
+		value, found := fields[EdgePropPublicAccess]
+		if !found {
+			return nil
+		}
+		var tier string
+		if err := json.Unmarshal(value, &tier); err == nil {
+			return map[string]string{EdgePropPublicAccess: tier}
+		}
+	}
+	return map[string]string{EdgePropPublicAccess: PublicAccessPossible}
 }
 
 // decodeMapKeep decodes metadata JSON keeping ONLY the requested keys, without

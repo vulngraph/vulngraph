@@ -27,6 +27,7 @@ func TestIsExposedEdgeUsesLatestFreshTier(t *testing.T) {
 	require.NoError(t, admin.Exec(ctx, "CREATE DATABASE "+database))
 	defer func() { require.NoError(t, admin.Exec(ctx, "DROP DATABASE "+database+" SYNC")) }()
 	require.NoError(t, admin.Exec(ctx, "CREATE TABLE "+database+".graph_edges AS graph_edges"))
+	require.NoError(t, admin.Exec(ctx, "CREATE TABLE "+database+".assets AS assets"))
 	require.NoError(t, admin.Exec(ctx, "SYSTEM STOP MERGES "+database+".graph_edges"))
 
 	endpoint, err := url.Parse(dsn)
@@ -56,6 +57,39 @@ func TestIsExposedEdgeUsesLatestFreshTier(t *testing.T) {
 	insert("multi", "internet", confirmed, 2)
 	insert("multi", "other", confirmed, 3)
 
+	grades := []struct{ id, raw, tier string }{
+		{"explicit-empty", `{"public_access":""}`, PublicAccessPossible},
+		{"unknown", `{"public_access":"unknown"}`, PublicAccessPossible},
+		{"none", `{"public_access":"none"}`, PublicAccessNone},
+		{"typo", `{"public_access":"comfirmed"}`, PublicAccessPossible},
+		{"bad-string", "{oops", PublicAccessPossible},
+		{"bad-root", "[]", PublicAccessPossible},
+		{"bad-root-null", "null", PublicAccessPossible},
+		{"bad-tier", `{"public_access":42}`, PublicAccessPossible},
+		{"null-tier", `{"public_access":null}`, PublicAccessPossible},
+		{"legacy-via", `{"via":"network"}`, PublicAccessConfirmed},
+		{"legacy-empty", "", PublicAccessConfirmed},
+		{"confirmed-with-extra", `{"public_access":"confirmed","unused":42}`, PublicAccessConfirmed},
+		{"duplicate", `{"public_access":"confirmed","public_access":"possible"}`, PublicAccessPossible},
+	}
+	for _, g := range grades {
+		insert(g.id, "internet", g.raw, 1)
+	}
+	for _, p := range []SyncProjection{{}, {EdgePropertyKeys: []string{EdgePropPublicAccess}}} {
+		found, err := repo.AllEdgesForSync(ctx, p)
+		require.NoError(t, err)
+		require.False(t, found.BulkPassFailed)
+		actual := map[string]string{}
+		for _, e := range found.Edges {
+			actual[e.SrcID] = ExposureEdgeTier(e.Properties)
+		}
+		for _, g := range grades {
+			require.Equal(t, g.tier, actual[g.id], g.id)
+			direct, err := repo.AnyConfirmedExposure(ctx, []string{g.id})
+			require.NoError(t, err)
+			require.Equal(t, g.tier == PublicAccessConfirmed, direct, g.id)
+		}
+	}
 	for _, tc := range []struct {
 		id   string
 		want bool

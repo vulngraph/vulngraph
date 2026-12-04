@@ -54,7 +54,7 @@ func exposedSeedSet(edges []asset.Edge) map[string]bool {
 		if e.EdgeType != "exposed_to_internet" || graphschema.IsIdentityType(e.SrcType) {
 			continue
 		}
-		if e.Properties[asset.EdgePropPublicAccess] == asset.PublicAccessPossible {
+		if asset.ExposureEdgeTier(e.Properties) != asset.PublicAccessConfirmed {
 			continue
 		}
 		exposed[e.SrcID] = true

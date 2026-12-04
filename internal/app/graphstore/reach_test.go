@@ -418,6 +418,13 @@ func TestInternetHopsSeedTier(t *testing.T) {
 		}
 	})
 
+	t.Run("explicit unknown grades are not confirmed and none is not an entry", func(t *testing.T) {
+		edges := []asset.Edge{exposureEdge("unknown", "unknown"), exposureEdge("typo", "comfirmed"), exposureEdge("empty", ""), exposureEdge("private", asset.PublicAccessNone)}
+		hops, _ := internetHops(edges)
+		require.Equal(t, map[string]int{"unknown": 1, "typo": 1, "empty": 1}, hops)
+		require.Empty(t, exposedSeedSet(edges))
+	})
+
 	t.Run("the strongest evidence wins when both tiers name one asset", func(t *testing.T) {
 		hops, _ := internetHops([]asset.Edge{
 			exposureEdge("api", asset.PublicAccessPossible),
@@ -660,4 +667,23 @@ func TestFindingOnlyResourceKeepsUnknownReach(t *testing.T) {
 	check(1)
 	s.refreshSignalCache(map[string]NodeSignals{"external": {PrivescCount: 2}})
 	check(2)
+}
+
+func TestNativeUnknownExposureGrade(t *testing.T) {
+	ctx := t.Context()
+	svc, err := Open("", 64, 0, 0, "")
+	require.NoError(t, err)
+	defer svc.Close()
+	nodes := []asset.Asset{{ID: "vm", Type: "load_balancer", RiskScore: 75}}
+	edges := []asset.Edge{{SrcID: "vm", SrcType: "load_balancer", DstID: InternetNodeID, DstType: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: "unverified"}}}
+	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{nodes}, stubEdges{edges}, stubSignals{}))
+	for _, native := range []bool{false, true} {
+		if native {
+			svc.nodeSignalsCache.Delete("vm")
+		}
+		got, err := svc.NodeSignals(ctx, "vm")
+		require.NoError(t, err)
+		require.False(t, got.Exposed)
+		require.Equal(t, 1, got.InternetHops)
+	}
 }

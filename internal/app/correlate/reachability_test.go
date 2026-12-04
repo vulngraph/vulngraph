@@ -267,6 +267,9 @@ func TestInternetReachability_ManagedPublic(t *testing.T) {
 		{ID: "p/cloudrun/api", Type: "cloudrun_service", Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessPossible}},
 		{ID: "sub/storage", Type: "azure_storage_account", Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessPossible}},
 		// Confirmed tier (e.g. a wildcard-invocable lambda).
+		{ID: "p/typo", Type: "lambda_function", Metadata: map[string]string{"public": "true", "public_access": "comfirmed"}},
+		{ID: "p/unknown", Type: "lambda_function", Metadata: map[string]string{"public": "true", "public_access": "unknown"}},
+		{ID: "p/none", Type: "lambda_function", Metadata: map[string]string{"public": "true", "public_access": "none"}},
 		{ID: "p/fn", Type: "lambda_function", Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessConfirmed}},
 		{ID: "p/cloudsql/private", Type: "cloudsql_instance", Metadata: map[string]string{"public": "false"}},
 	})
@@ -282,7 +285,8 @@ func TestInternetReachability_ManagedPublic(t *testing.T) {
 	require.Equal(t, asset.PublicAccessConfirmed, tier["p/lb"], "an untiered legacy public flag must default to confirmed")
 	require.Equal(t, asset.PublicAccessConfirmed, tier["p/fn"])
 
-	for _, id := range []string{"p/cloudsql/db", "p/cloudrun/api", "sub/storage"} {
+	require.NotContains(t, via, "p/none")
+	for _, id := range []string{"p/cloudsql/db", "p/cloudrun/api", "sub/storage", "p/typo", "p/unknown"} {
 		require.Contains(t, via, id, "the possible tier must still produce a seed edge")
 		require.Equal(t, asset.PublicAccessPossible, tier[id],
 			"the possible tier must be carried on the edge, not encoded as the edge's absence")
@@ -404,7 +408,7 @@ func TestInternetReachability_PublicBuckets(t *testing.T) {
 		{ID: "b/s3-unblocked", Type: "s3_bucket", Metadata: map[string]string{
 			"public": "true", "public_access": asset.PublicAccessPossible}},
 		{ID: "b/s3-private", Type: "s3_bucket", Metadata: map[string]string{"public": "false"}},
-		// GCS carries only the plain boolean, no tier key — managedTier's
+		// GCS carries only the plain boolean, no tier key — ExposureEdgeTier's
 		// no-tier-key-means-confirmed fallback must still apply here exactly as
 		// it does for the legacy load_balancer case above.
 		{ID: "b/gcs-open", Type: "gcs_bucket", Metadata: map[string]string{"public": "true"}},

@@ -53,6 +53,21 @@ const (
 	EdgePropPublicAccess = "public_access"
 )
 
+// ExposureEdgeTier grades an already established exposure candidate. Legacy
+// network edges omit the property. An explicit unrecognized value provides
+// at most possible reach, while an observed none supplies no seed.
+func ExposureEdgeTier(properties map[string]string) string {
+	tier, present := properties[EdgePropPublicAccess]
+	switch {
+	case !present || tier == PublicAccessConfirmed:
+		return PublicAccessConfirmed
+	case tier == PublicAccessNone:
+		return PublicAccessNone
+	default:
+		return PublicAccessPossible
+	}
+}
+
 // Package-inventory known-ness, stamped by the cloud collectors on every VM
 // (ec2_instance, gce_instance) so that "no runs_package edges" can never be read
 // as "nothing vulnerable installed". MetaPackageInventory names where the VM's

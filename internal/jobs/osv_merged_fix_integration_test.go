@@ -54,10 +54,13 @@ func TestMergedOSVRemediationBothProducers(t *testing.T) {
 				require.Len(t, hits, 1)
 				require.Equal(t, []string{"A", "B"}, hits[0].Advisories)
 				finding := supplyChainFinding(p, "pkg:npm/lib@1.0.0", "lib", hits[0], time.Now())
+				require.Equal(t, tc.want, finding.Metadata["fixed_version"])
 				if tc.want == "" {
+					require.NotContains(t, finding.Metadata, "fixed_package")
 					assert.NotContains(t, finding.Remediation, "2.0.0")
 					assert.NotContains(t, finding.Remediation, "3.0.0")
 				} else {
+					require.Equal(t, p.Name, finding.Metadata["fixed_package"])
 					require.Contains(t, finding.Remediation, tc.want)
 				}
 				ip := imagevuln.Package{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version}

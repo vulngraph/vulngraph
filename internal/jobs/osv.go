@@ -509,7 +509,7 @@ func supplyChainFinding(p osv.Package, purl, name string, h osv.Hit, now time.Ti
 	malicious := osv.IsMalicious(v.ID)
 	title, description := h.Describe(p.Name)
 	remediation := "No fixed version published yet; review the advisory."
-	if fixed := v.FixedVersion(p); fixed != "" {
+	if fixed := h.FixedVersion(p); fixed != "" {
 		remediation = upgradeRemediation(name, p.Name, fixed)
 	}
 	meta := map[string]string{"advisory": h.Advisory()}

@@ -305,7 +305,7 @@ func buildPrompt(pack respond.ContextPack) string {
 	} else if pack.Exposure.PeersKnown {
 		b.WriteString("- No other findings on this resource.\n")
 	} else {
-		b.WriteString("- Other findings on this resource: unknown (lookup failed)\n")
+		b.WriteString("- Other findings on this resource: unknown (peer inventory incomplete)\n")
 	}
 	return b.String()
 }
@@ -314,9 +314,10 @@ func buildPrompt(pack respond.ContextPack) string {
 // findings, so when that read failed a false flag is unmeasured, not clean.
 func exposureLine(e respond.ExposureFlags) string {
 	if !e.PeersKnown && !e.InternetFacing && !e.Privileged {
-		return "- Exposure: unknown (peer-findings lookup failed — internet_facing and privileged were not checked)\n"
+		return "- Exposure: unknown (peer-findings evidence unavailable or incomplete)\n"
 	}
-	return fmt.Sprintf("- Exposure: internet_facing=%t, privileged=%t\n", e.InternetFacing, e.Privileged)
+	facing, privileged := e.Observations()
+	return fmt.Sprintf("- Exposure: internet_facing=%s, privileged=%s\n", facing, privileged)
 }
 
 // blastLine renders the blast-radius count. An unmeasured walk renders as

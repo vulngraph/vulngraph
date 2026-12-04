@@ -634,17 +634,17 @@ func TestMustFixReason_IdentityNeverInternetExposed(t *testing.T) {
 		{
 			"identity at 0 hops is not 'internet-exposed'",
 			mustFixInputs{reachKnown: true, reachable: true, hops: 0, exploitable: true, identity: true},
-			"assumable from an internet-exposed asset", "internet-exposed ",
+			"modeled internet path (weighted distance 0) to this principal", "internet-exposed ",
 		},
 		{
 			"identity with a path frames it as reachable-from, not exposed",
 			mustFixInputs{reachKnown: true, reachable: true, hops: 2, exploitable: true, identity: true},
-			"reachable from an internet-exposed asset (2 hops)", "internet-exposed·",
+			"modeled internet path (weighted distance 2) to this principal", "internet-exposed·",
 		},
 		{
-			"network resource at 0 hops keeps 'internet-exposed'",
+			"network resource at zero may inherit reach",
 			mustFixInputs{reachKnown: true, reachable: true, hops: 0, exploitable: true, identity: false},
-			"internet-exposed", "",
+			"modeled internet path (weighted distance 0)", "",
 		},
 	}
 	for _, tc := range tests {
@@ -672,6 +672,7 @@ func TestReachabilityEvidenced(t *testing.T) {
 		reason string
 		want   bool
 	}{
+		{"current modeled evidence", MustFixElevated, modeledReachDetail(1), true},
 		{"must_fix internet-exposed", MustFix, "internet-exposed · known-exploited (KEV) · blast radius 12", true},
 		{"must_fix identity assumable", MustFix, "assumable from an internet-exposed asset · blast radius 18", true},
 		{"elevated reachable hops", MustFixElevated, "internet-reachable (2 hops) · active privilege-escalation path", true},
@@ -809,7 +810,7 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //   - intended semantics change → bump enrichcache.LogicVersion AND update this
 //     constant;
 //   - unintended → you just changed the classifier by accident; fix the code.
-const classifyMustFixPin = "386525eac46e9e0aeb1f4fda341a7c8a90ea75d5bc2ca962dea122d718f8c74a"
+const classifyMustFixPin = "0e38575b00fa03013644817fcff1a78147c7fc67e9809f21c52cd66648538220"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	bools := []bool{false, true}

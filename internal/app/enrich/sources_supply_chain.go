@@ -119,7 +119,7 @@ func (s SupplyChainExposure) Evaluate(ctx context.Context, f finding.Finding) (F
 			Source: s.Name(),
 			Points: 20,
 			Floor:  ThresholdPipeline,
-			Detail: "vulnerable package runs on an internet-exposed workload",
+			Detail: "vulnerable package runs on a workload with a modeled internet path",
 		}, true, nil
 	}
 	return Factor{

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
@@ -165,5 +167,20 @@ func TestReachabilityMeaningful(t *testing.T) {
 				t.Errorf("reachabilityMeaningful = %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+// A possible entry starts at one, and an inherited zero can belong to a
+// workload with no public endpoint of its own. Both keep their risk weight.
+func TestWeightedReachDetailsDoNotAssertDirectAccessOrEdgeCount(t *testing.T) {
+	f := finding.Finding{ResourceID: "workload", ResourceType: "ec2_instance"}
+	for _, tc := range []struct{ distance, points int }{{0, directExposurePoints}, {1, 14}, {2, 10}, {3, 6}} {
+		fac, on, err := (InternetReach{Reach: fakeReach{hops: tc.distance, ok: true}}).Evaluate(t.Context(), f)
+		require.NoError(t, err)
+		require.True(t, on)
+		require.Equal(t, tc.points, fac.Points)
+		require.Contains(t, fac.Detail, "weighted distance")
+		require.NotContains(t, fac.Detail, "directly reachable")
+		require.NotContains(t, fac.Detail, "-hop attack path")
 	}
 }

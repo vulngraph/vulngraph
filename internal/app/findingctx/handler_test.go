@@ -1,8 +1,11 @@
 package findingctx
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
@@ -61,4 +64,12 @@ func TestToResponse_NotInternetFacingAndNotReachable(t *testing.T) {
 	if out.Exposure.InternetFacing || out.Exposure.InternetReachable {
 		t.Errorf("expected both exposure flags false with no reachability evidence, got %+v", out.Exposure)
 	}
+}
+
+func TestExposureJSONKeepsIncompleteEvidenceAndModeledReach(t *testing.T) {
+	f := finding.Finding{MustFixClass: "elevated", MustFixReason: "modeled internet path (weighted distance 1)"}
+	pack := respond.ContextPack{Finding: f}
+	data, err := json.Marshal(toResponse(FindingContext{ContextPack: pack}).Exposure)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privileged":false,"internet_reachable":true}`, string(data))
 }

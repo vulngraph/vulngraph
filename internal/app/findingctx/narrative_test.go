@@ -8,27 +8,27 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
 
-func TestBuildNarrative_RealAttackPath(t *testing.T) {
+func TestBuildNarrative_PublicAccessAndKEV(t *testing.T) {
 	pack := respond.ContextPack{
 		Finding: finding.Finding{
 			Title: "RCE in exposed API", ResourceName: "prod-web-1", ResourceType: "ec2_instance",
 			Score: 94, CheckID: "CVE-2024-9999",
 		},
 		Exposure: respond.ExposureFlags{InternetFacing: true, Privileged: true},
-		Blast:    respond.BlastSummary{Count: 18, ByType: map[string]int{"ec2_instance": 12, "rds_instance": 6}},
+		Blast:    respond.BlastSummary{Known: true, Count: 18, ByType: map[string]int{"ec2_instance": 12, "rds_instance": 6}},
 		CVE:      &respond.CVEContext{CVEID: "CVE-2024-9999", EPSS: 0.92, KEV: true, FixedVersion: "2.1.0"},
 	}
 	n := buildNarrative(pack)
-	// Names the resource, the exploitability, the reach, and calls it a real path.
+	// Report the KEV listing and measured reach separately.
 	for _, want := range []string{"prod-web-1", "ec2_instance", "CISA KEV", "EPSS 92%", "fixed in 2.1.0",
-		"internet-facing and runs with a privileged identity", "18 other assets", "12 ec2_instance", "real attack path"} {
+		"public access and a privilege-escalation path", "18 other assets", "12 ec2_instance", "Prioritize this exposure"} {
 		if !strings.Contains(n, want) {
 			t.Errorf("narrative missing %q\ngot: %s", want, n)
 		}
 	}
 }
 
-func TestBuildNarrative_NotDeployedNothingBurger(t *testing.T) {
+func TestBuildNarrative_SBOMEvidenceAndUnmeasuredRuntime(t *testing.T) {
 	pack := respond.ContextPack{
 		Finding: finding.Finding{
 			Title: "KEV CVE in unused dependency", ResourceID: "pkg:golang/x/[email protected]", ResourceType: "package",
@@ -40,7 +40,7 @@ func TestBuildNarrative_NotDeployedNothingBurger(t *testing.T) {
 		SupplyChain: &respond.SupplyChainPath{RepoIDs: []string{"org/app"}},
 	}
 	n := buildNarrative(pack)
-	for _, want := range []string{"not internet-facing", "blast radius is empty", "installed, not deployed", "Not deployed and not reachable"} {
+	for _, want := range []string{"evidence for direct public access is incomplete", "blast radius is unmeasured", "No deployment was returned", "exploited in the wild"} {
 		if !strings.Contains(n, want) {
 			t.Errorf("narrative missing %q\ngot: %s", want, n)
 		}
@@ -69,22 +69,14 @@ func TestBuildNarrative_NotInternetFacingButTransitivelyReachable(t *testing.T) 
 	if strings.Contains(n, "is not internet-facing") {
 		t.Errorf("narrative flatly claims not-internet-facing while must_fix_reason asserts transitive reachability, unqualified — self-refuting payload\ngot: %s", n)
 	}
-	for _, want := range []string{"not directly internet-facing", "reachable from an internet-exposed asset (2 hops)"} {
+	for _, want := range []string{"stored reach assessment is modeled", "reachable from an internet-exposed asset (2 hops)"} {
 		if !strings.Contains(n, want) {
 			t.Errorf("narrative missing %q — must name the transitive reachability explicitly\ngot: %s", want, n)
 		}
 	}
 }
 
-// TestBuildNarrative_ComposesBlastUnmeasuredFragmentIntoTheSentence pins the
-// composed sentence when must_fix_reason is itself a "·"-joined composite
-// (mustfix.go's mustFixReason, e.g. "assumable from an internet-exposed asset
-// · blast radius unmeasured") — the blast-known-ness fix added the
-// "blast radius unmeasured" fragment, and nothing tested what the narrative
-// looks like once it's spliced in alongside another fragment. The whole
-// composite is spliced verbatim (this function's existing, deliberate design:
-// the raw reason string IS the narrative fragment) — this test exists so a
-// future reader sees exactly what that renders as, not just that it compiles.
+// Preserve legacy stored reach evidence during the scoring-version rollout.
 func TestBuildNarrative_ComposesBlastUnmeasuredFragmentIntoTheSentence(t *testing.T) {
 	pack := respond.ContextPack{
 		Finding: finding.Finding{
@@ -97,15 +89,12 @@ func TestBuildNarrative_ComposesBlastUnmeasuredFragmentIntoTheSentence(t *testin
 	}
 	n := buildNarrative(pack)
 
-	want := "but is assumable from an internet-exposed asset · blast radius unmeasured."
+	want := "stored reach assessment is modeled: assumable from an internet-exposed asset · blast radius unmeasured."
 	if !strings.Contains(n, want) {
 		t.Errorf("narrative missing the composed reason fragment %q\ngot: %s", want, n)
 	}
 }
 
-// TestBuildNarrative_NotInternetFacingAndNotReachable is the control case: no
-// must-fix reachability evidence at all, so the plain "not internet-facing"
-// framing is accurate and must still be produced.
 func TestBuildNarrative_NotInternetFacingAndNotReachable(t *testing.T) {
 	pack := respond.ContextPack{
 		Finding:  finding.Finding{Title: "Misconfigured bucket policy", ResourceType: "s3_bucket", Score: 30},
@@ -113,8 +102,8 @@ func TestBuildNarrative_NotInternetFacingAndNotReachable(t *testing.T) {
 		Blast:    respond.BlastSummary{Count: 0},
 	}
 	n := buildNarrative(pack)
-	if !strings.Contains(n, "is not internet-facing") {
-		t.Errorf("expected plain not-internet-facing framing when there is no reachability evidence\ngot: %s", n)
+	if !strings.Contains(n, "evidence for direct public access is incomplete") {
+		t.Errorf("expected an incomplete measurement\ngot: %s", n)
 	}
 }
 
@@ -129,8 +118,26 @@ func TestBuildNarrative_IncludesFixHint(t *testing.T) {
 	if !strings.Contains(n, "Fix: block public access on assets-bucket") {
 		t.Errorf("narrative missing fix hint\ngot: %s", n)
 	}
-	// Exposed but no blast → "contained" framing, not a false "real attack path".
-	if !strings.Contains(n, "no onward blast radius") {
-		t.Errorf("expected contained framing\ngot: %s", n)
+	// The unset known bit leaves blast radius unmeasured.
+	if !strings.Contains(n, "blast radius is unmeasured") {
+		t.Errorf("expected unmeasured blast radius\ngot: %s", n)
+	}
+}
+
+func TestNarrativeKeepsModeledArrivalSeparateFromOnwardBlast(t *testing.T) {
+	pack := respond.ContextPack{
+		Finding: finding.Finding{Score: 90, MustFixClass: "elevated", MustFixReason: "modeled internet path (weighted distance 1)"},
+		Blast:   respond.BlastSummary{Known: true},
+	}
+	n := buildNarrative(pack)
+	for _, want := range []string{"Verify the modeled entry point", "no reachable assets", "evidence for direct public access is incomplete"} {
+		if !strings.Contains(n, want) {
+			t.Errorf("missing %q in %s", want, n)
+		}
+	}
+	for _, unsupported := range []string{"Isolated", "limited real risk", "real attack path"} {
+		if strings.Contains(n, unsupported) {
+			t.Errorf("unsupported %q in %s", unsupported, n)
+		}
 	}
 }

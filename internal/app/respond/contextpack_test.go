@@ -337,3 +337,45 @@ func TestContext_PeersPanicLeavesPeersUnknown(t *testing.T) {
 	require.NoError(t, err, "a panic in the peers goroutine must not propagate out of Context")
 	require.False(t, pack.Exposure.PeersKnown, "a panicked peer query must leave PeersKnown false, not a successful-empty result")
 }
+
+func TestFindingContextRequiresCurrentPublicAccessEvidence(t *testing.T) {
+	svc := &Service{now: func() time.Time { return provNow }}
+	subject := finding.Finding{ID: "subject", ResourceID: "bucket"}
+	witness := finding.Finding{ID: "peer", ResourceID: subject.ResourceID, Source: "cspm",
+		Type: "exposure", CheckID: "aws-s3-public-bucket", Severity: finding.SeverityHigh}
+	possible, moved, closed := witness, witness, witness
+	possible.Severity = finding.SeverityMedium
+	moved.ResourceID = "elsewhere"
+	closed.ResolvedAt = time.Now()
+	for _, tc := range []struct {
+		name             string
+		subject          finding.Finding
+		peers            []finding.Finding
+		facing, complete bool
+	}{
+		{"missing guardrail", subject, []finding.Finding{possible}, false, true},
+		{"confirmed access", subject, []finding.Finding{witness}, true, true},
+		{"moved or closed", subject, []finding.Finding{moved, closed}, false, true},
+		{"subject is the witness", witness, []finding.Finding{witness}, true, true},
+		{"page boundary", subject, make([]finding.Finding, finding.DefaultLimit), false, false},
+		{"positive in incomplete page", subject, append([]finding.Finding{witness}, make([]finding.Finding, finding.DefaultLimit-1)...), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pack := svc.buildContextPack(t.Context(), tc.subject, asset.BlastRadius{}, false, tc.peers, true)
+			require.Equal(t, tc.facing, pack.Exposure.InternetFacing)
+			require.Equal(t, tc.complete, pack.Exposure.PeersKnown)
+		})
+	}
+}
+
+func TestContextNoPeerReaderCannotClearObservedAccess(t *testing.T) {
+	svc := NewReadService(fakeBlast{n: 0}, nil, nil)
+	f := finding.Finding{ID: "bucket-check", ResourceID: "bucket", Source: "cspm",
+		Type: "exposure", CheckID: "aws-s3-public-bucket", Severity: finding.SeverityHigh}
+	pack, err := svc.Context(t.Context(), f)
+	require.NoError(t, err)
+	facing, privileged := pack.Exposure.Observations()
+	require.Equal(t, "true", facing)
+	require.Equal(t, "unknown", privileged)
+	require.False(t, pack.Exposure.PeersKnown)
+}

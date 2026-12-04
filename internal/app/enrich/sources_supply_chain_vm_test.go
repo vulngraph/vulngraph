@@ -33,7 +33,7 @@ func TestAssessMustFix_VMFleetCVE(t *testing.T) {
 
 	class, reason := assessMustFix(ctx, vmFleetFinding(true), seed, fakeReach{hops: 0, ok: true}, blast, nil, nil, nil, time.Now())
 	require.Equal(t, MustFix, class)
-	require.Contains(t, reason, "internet-exposed")
+	require.Contains(t, reason, modeledReachDetail(0))
 	require.Contains(t, reason, "KEV")
 
 	class, reason = assessMustFix(ctx, vmFleetFinding(true), seed, fakeReach{hops: reachNone, ok: true}, blast, nil, nil, nil, time.Now())

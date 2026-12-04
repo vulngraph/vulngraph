@@ -142,7 +142,7 @@ func ReachabilityEvidenced(class, reason string) bool {
 	if class != MustFix && class != MustFixElevated {
 		return false
 	}
-	return strings.Contains(reason, "internet-exposed") || strings.Contains(reason, "internet-reachable")
+	return strings.Contains(reason, modeledInternetPath) || strings.Contains(reason, "internet-exposed") || strings.Contains(reason, "internet-reachable")
 }
 
 // assessMustFix gathers the evidence (cheap, cached graph reads) and classifies a
@@ -329,9 +329,9 @@ func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach Su
 		// The package node inherits the hop count of whatever runs it — an image's
 		// pod or, since VMs have an inventory, the VM itself — so the reason
 		// must not claim which.
-		return MustFixElevated, "vulnerable package runs on an internet-reachable workload — container image or VM (runtime reachability)"
+		return MustFixElevated, "vulnerable package runs on a workload with a modeled internet path (container image or VM)"
 	case repoExposed:
-		return MustFixElevated, "vulnerable package deployed to an internet-exposed workload (supply-chain reachability)"
+		return MustFixElevated, "vulnerable package deployed to a workload with a modeled internet path (supply-chain lineage)"
 	case f.KnownExploited && (imageKnown || repoKnown):
 		// Same rule classifyMustFix applies: no internet path says how an
 		// attacker would get in, and for a KEV one already can from any foothold.
@@ -514,7 +514,7 @@ func assessGHASCodeScanningMustFix(ctx context.Context, f finding.Finding, scRea
 		return "", ""
 	}
 	if exposed {
-		return MustFixElevated, "vulnerable code deployed to an internet-exposed workload (repository deployment lineage)"
+		return MustFixElevated, "vulnerable code deployed to a workload with a modeled internet path (repository deployment lineage)"
 	}
 	if truncated {
 		return "", "" // a capped sample found no exposure; the rest is unmeasured
@@ -619,20 +619,11 @@ func mustFixReason(in mustFixInputs) string {
 		parts = append(parts, "not reachable from the internet (exploitable from any internal foothold)")
 	}
 	if in.reachKnown && in.reachable {
-		switch {
-		case in.identity:
-			// A principal is not itself internet-facing — frame the path accurately
-			// as reachability FROM an exposed asset, never the false "internet-exposed".
-			if in.hops <= 0 {
-				parts = append(parts, "assumable from an internet-exposed asset")
-			} else {
-				parts = append(parts, fmt.Sprintf("reachable from an internet-exposed asset (%d hops)", in.hops))
-			}
-		case in.hops == 0:
-			parts = append(parts, "internet-exposed")
-		default:
-			parts = append(parts, fmt.Sprintf("internet-reachable (%d hops)", in.hops))
+		path := modeledReachDetail(in.hops)
+		if in.identity {
+			path += " to this principal through its trust relationships"
 		}
+		parts = append(parts, path)
 	}
 	if in.kev {
 		parts = append(parts, "known-exploited (KEV)")

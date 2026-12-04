@@ -160,15 +160,25 @@ type PeerSummary struct {
 type ExposureFlags struct {
 	InternetFacing bool
 	Privileged     bool
-	// PeersKnown is false when the peer-findings query these flags are
-	// derived from failed — as opposed to succeeding and finding no exposure
-	// peer. Without this, a failed query and a genuinely clean resource were
-	// indistinguishable: InternetFacing stayed at its zero value either way,
-	// and the belief adjudicator's corroboration gate (GroundingFacts.
-	// ExposureConfirmed, sourced from this field) would silently agree a
-	// demotion has no conflicting witness when the truth is it never
-	// checked.
+	// PeersKnown means the peer read completed below its result cap, or
+	// the finding has no resource to query. Positive flags still stand when
+	// another peer might have gone unobserved.
 	PeersKnown bool
+}
+
+// Observations renders affirmative evidence even if the peer sample was
+// incomplete. A missing flag in an incomplete sample has no measured value.
+func (e ExposureFlags) Observations() (internetFacing, privileged string) {
+	render := func(found bool) string {
+		if found {
+			return "true"
+		}
+		if e.PeersKnown {
+			return "false"
+		}
+		return "unknown"
+	}
+	return render(e.InternetFacing), render(e.Privileged)
 }
 
 // CVEContext carries CVE-specific intel for findings whose CheckID is a CVE.
@@ -287,41 +297,34 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 	// prefetchedPeers == nil means "fetch now" (Decide path); non-nil means the
 	// caller already fetched them concurrently (Context read path).
 	//
-	// peersKnown distinguishes "the query failed" from "the query succeeded and
-	// found nothing" — both look like an empty/nil peer slice, but only the
-	// latter is real evidence that InternetFacing/Privileged are genuinely
-	// false. Without this, a failed peer query silently agreed with "no
-	// exposure peer" — the same zero-value-as-measurement class as the
-	// blast-radius fix, and it feeds the belief adjudicator's corroboration
-	// gate (ExposureFlags.PeersKnown -> GroundingFacts) the same way.
-	// s.peers == nil / no ResourceID is a deliberate, permanent no-op (the
-	// feature isn't wired, or there's nothing to query), not a failure — that
-	// stays known=true, same as always.
-	// Defaults to the caller's own known-ness when peers were prefetched
-	// (prefetchedPeers != nil); only the fetch-it-ourselves branch below
-	// computes its own.
+	// Only a successful, non-full page supports an unqualified negative about
+	// matching findings. Positive evidence on a partial page still counts.
 	peersKnown := prefetchedPeersKnown
 	getPeers := func() []finding.Finding {
 		if prefetchedPeers != nil {
 			return prefetchedPeers
 		}
-		peersKnown = true
+		peersKnown = s.peers != nil || f.ResourceID == ""
 		if s.peers == nil || f.ResourceID == "" {
 			return nil
 		}
-		peers, err := s.peers.List(ctx, finding.Filter{ResourceID: f.ResourceID, Limit: 200})
+		peers, err := s.peers.List(ctx, finding.Filter{ResourceID: f.ResourceID, Limit: finding.DefaultLimit})
 		if err != nil {
 			peersKnown = false
 			return nil
 		}
 		return peers
 	}
+	pack.Exposure.InternetFacing = enrich.ConfirmsResourceExposure(f, f.ResourceID)
 	if peers := getPeers(); len(peers) > 0 {
+		if len(peers) >= finding.DefaultLimit {
+			peersKnown = false
+		}
 		// Collect all peers (excluding self), sort by score descending so the
 		// highest-risk co-located findings land in the capped slice.
 		all := make([]finding.Finding, 0, len(peers))
 		for _, p := range peers {
-			if p.ID != f.ID {
+			if p.ID != f.ID && p.ResourceID == f.ResourceID && f.ResourceID != "" && !p.Resolved() {
 				all = append(all, p)
 			}
 		}
@@ -336,10 +339,10 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 					Title:     truncate(p.Title, 60),
 				})
 			}
-			switch p.Type {
-			case "exposure":
+			switch {
+			case enrich.ConfirmsResourceExposure(p, f.ResourceID):
 				pack.Exposure.InternetFacing = true
-			case "ciem_privesc":
+			case p.Type == "ciem_privesc":
 				pack.Exposure.Privileged = true
 			}
 		}

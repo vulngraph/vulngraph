@@ -19,6 +19,9 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- Finding explanations distinguish modeled internet paths from confirmed direct public access.
+  Context responses expose incomplete peer evidence, and adjudication labels unavailable graph witnesses.
+
 - Exposure-based enrichment uses reviewed public grants and public endpoint checks. Missing
   public-access guardrails no longer corroborate a privilege-escalation finding on their own.
 

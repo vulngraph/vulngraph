@@ -212,10 +212,12 @@ func (w *AdjudicateWorker) Work(ctx context.Context, _ *river.Job[AdjudicateArgs
 		// reachability signal. This is what makes a reachability veto trustworthy —
 		// a genuinely exposed network resource has a live edge; an identity never
 		// does, so the gate never defends a false 0-hop reach claim on a principal.
+		var observedEdge *bool
 		facts.ExposedEdgeKnown = true
 		if w.exposedEdge != nil && f.ResourceID != "" {
 			if present, err := w.exposedEdge.IsExposedEdge(ctx, f.ResourceID); err == nil {
 				facts.ExposedEdgePresent = present
+				observedEdge = &present
 			} else {
 				facts.ExposedEdgeKnown = false
 				logger.Warn().Err(err).Str("finding_id", f.ID).
@@ -229,7 +231,7 @@ func (w *AdjudicateWorker) Work(ctx context.Context, _ *river.Job[AdjudicateArgs
 				Title:      f.Title,
 				RawScore:   f.Score,
 				RawBand:    f.ScoreBand,
-				Context:    renderAdjudicationContext(f, pack, facts.ExposedEdgePresent),
+				Context:    renderAdjudicationContext(f, pack, observedEdge),
 			},
 			DeterministicSeverity: belief.Reconcile(si, now).Severity,
 			Facts:                 facts,
@@ -280,7 +282,7 @@ func (w *AdjudicateWorker) Work(ctx context.Context, _ *river.Job[AdjudicateArgs
 // renderAdjudicationContext renders the grounding the adjudicator reasons over:
 // the concrete graph/enrich signals behind the raw score. Plain text (the sampler
 // fences the whole block as untrusted), compact, and factual — no interpretation.
-func renderAdjudicationContext(f finding.Finding, pack respond.ContextPack, exposedEdgePresent bool) string {
+func renderAdjudicationContext(f finding.Finding, pack respond.ContextPack, exposedEdgePresent *bool) string {
 	var b strings.Builder
 	identity := enrich.IsIdentityResource(f.ResourceType)
 	fmt.Fprintf(&b, "Enriched score: %d (%s)\n", f.Score, f.ScoreBand)
@@ -295,28 +297,33 @@ func renderAdjudicationContext(f finding.Finding, pack respond.ContextPack, expo
 			if identity && enrich.ReachabilityEvidenced(f.MustFixClass, f.MustFixReason) {
 				// Scope the reachability claim so it cannot be "refuted" by the
 				// identity's own exposure facts: it is about the SOURCE asset.
-				fmt.Fprintf(&b, " — reachability claim (scope: the internet-exposed SOURCE asset in the trust path, NOT this identity): %s", f.MustFixReason)
+				fmt.Fprintf(&b, " — reachability claim (scope: the modeled entry and trust path to this identity): %s", f.MustFixReason)
 			} else {
 				fmt.Fprintf(&b, " — %s", f.MustFixReason)
 			}
 		}
 		b.WriteByte('\n')
 	}
+	facing, privileged := pack.Exposure.Observations()
 	if identity {
 		// An identity's own internet_facing=false must not be read as refuting
 		// "assumable from an internet-exposed asset" — that claim is about the
 		// source asset, not the identity.
-		fmt.Fprintf(&b, "Exposure: identity_itself_internet_facing=%t (identities are never network endpoints — this does NOT contradict reachability via a trust path), privileged=%t\n",
-			pack.Exposure.InternetFacing, pack.Exposure.Privileged)
+		fmt.Fprintf(&b, "Exposure: identity_itself_internet_facing=%s (identities are never network endpoints — this does NOT contradict reachability via a trust path), privileged=%s\n",
+			facing, privileged)
 	} else {
-		fmt.Fprintf(&b, "Exposure: internet_facing=%t, privileged=%t\n", pack.Exposure.InternetFacing, pack.Exposure.Privileged)
+		fmt.Fprintf(&b, "Exposure: internet_facing=%s, privileged=%s\n", facing, privileged)
 	}
 	// Independent exposed-edge witness (fresh graph re-query, different lineage than
 	// the cached reachability signal). A must-fix reachability claim with NO live
 	// exposed edge and no other exposure witness is a STRUCTURAL CONTRADICTION the
 	// verdict may act on — this is the signal that lets the model refute a poisoned
 	// 0-hop reach label, per the MUST-FIX CLASS RULE.
-	fmt.Fprintf(&b, "Exposed_to_internet edge (fresh graph re-query): present=%t\n", exposedEdgePresent)
+	if exposedEdgePresent == nil {
+		b.WriteString("Exposed_to_internet edge: unknown (no successful independent observation)\n")
+	} else {
+		fmt.Fprintf(&b, "Exposed_to_internet edge (fresh graph re-query): present=%t\n", *exposedEdgePresent)
+	}
 	switch {
 	case pack.Blast.Known:
 		fmt.Fprintf(&b, "Blast radius: %d reachable asset(s)", pack.Blast.Count)

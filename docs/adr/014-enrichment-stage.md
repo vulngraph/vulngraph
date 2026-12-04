@@ -63,3 +63,14 @@ A first-class **enrichment stage** (`internal/app/enrich`), run as River jobs.
 - River, not Temporal: enrichment and reasoning are plain fan-out jobs with no long-running
   waits (approval/parking/verify belong to *execution*, which runs synchronously through the
   executor after a person's approval — ADR 087 — so none of that machinery is needed here).
+
+
+### Reading internet reach evidence
+
+A weighted internet distance can start at one for a possible entry point.
+A workload or principal can also inherit a distance from another node. The
+distance supplies a prioritization signal. Direct public access requires
+separate evidence, such as a confirmed public grant or an observed public
+endpoint. Scoring version v5 refreshes the stored explanation on the ordinary
+version backfill. Finding context reports whether its peer evidence was complete;
+a full page can establish a positive match while leaving other peers unmeasured.

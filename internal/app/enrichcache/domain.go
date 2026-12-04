@@ -45,7 +45,8 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // check's predicate without renaming it never triggers its backfill — the same
 // blind spot, one layer up. Logic changes are exactly what a name hash cannot see.
 // v4 requires evidence of a public endpoint or grant for exposure scoring.
-const LogicVersion = "v4"
+// v5 refreshes stored explanations for weighted and inherited internet reach.
+const LogicVersion = "v5"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

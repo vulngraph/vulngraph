@@ -123,8 +123,8 @@ type fixLocationResp struct {
 }
 
 type exposureResp struct {
-	// InternetFacing is the DIRECT signal: this resource itself carries an
-	// ExposedToInternet edge.
+	// InternetFacing reports confirmed public-access finding evidence on this resource.
+	PeersKnown     bool `json:"peers_known"`
 	InternetFacing bool `json:"internet_facing"`
 	Privileged     bool `json:"privileged"`
 	// InternetReachable is the TRANSITIVE signal: the enrich pipeline's
@@ -239,6 +239,7 @@ func toResponse(fc FindingContext) response {
 		IsSuppressed:     fc.Suppression.Suppressed,
 		ExceptionExpired: fc.Suppression.Expired,
 		Exposure: exposureResp{
+			PeersKnown:     fc.Exposure.PeersKnown,
 			InternetFacing: fc.Exposure.InternetFacing,
 			Privileged:     fc.Exposure.Privileged,
 			// Direct facing already implies reachable; only worth asserting the

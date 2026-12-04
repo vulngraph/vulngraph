@@ -159,7 +159,7 @@ func (t ToxicCombo) Evaluate(ctx context.Context, f finding.Finding) (Factor, bo
 	}
 	if !exposed && hopsOK && hops >= 0 && hops <= 2 {
 		exposed = true
-		detail = fmt.Sprintf("privilege-escalation path %d hop(s) from an internet-exposed asset", hops)
+		detail = "privilege escalation on a " + modeledReachDetail(hops)
 	}
 	if !exposed {
 		return Factor{}, false, nil
@@ -194,6 +194,12 @@ func internetReachCovers(f finding.Finding, hops int, hopsOK bool) bool {
 		return false
 	}
 	return hops >= 0 && hops <= 3
+}
+
+// ConfirmsResourceExposure reports whether a current finding provides direct
+// public-access evidence for the resource whose context is being assembled.
+func ConfirmsResourceExposure(f finding.Finding, resourceID string) bool {
+	return resourceID != "" && f.ResourceID == resourceID && !f.Resolved() && isExposure(f)
 }
 
 // isExposure identifies CSPM checks whose observed configuration establishes a

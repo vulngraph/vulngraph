@@ -488,8 +488,14 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		// CompletedEnumerations) is an ADDITIONAL narrowing on top of it, not a
 		// replacement — see findDeletedAssets' doc comment.
 		covered := coveredScopes(res.CompletedEnumerations)
+		if c.Type == connector.TypeKubernetes && !res.Partial && currentHashes != nil {
+			if err := w.addQuarantinedPods(ctx, c, res, currentHashes); err != nil {
+				logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: quarantined pod recovery deferred until the next complete enumeration")
+				deletionWork = true
+			}
+		}
 		decision := findDeletedAssets(currentHashes, res.Assets, covered)
-		deletionWork = len(decision.Candidates) > 0
+		deletionWork = deletionWork || len(decision.Candidates) > 0
 		deletedIDs, confirmationErr := confirmedDeletionBatch(ctx, w.connectors, c.ID, decision, !res.Partial && currentHashes != nil, start)
 		if confirmationErr != nil {
 			deletionWork = true

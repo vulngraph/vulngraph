@@ -56,8 +56,8 @@ func newGraphAPI(base, token string) *graphAPI {
 	return &graphAPI{base: base, token: token, hc: safenet.NewInternal(15 * time.Second)}
 }
 
-// createConnector POSTs a connector. A 409 (already exists) is reported as an
-// error the caller logs-and-continues, keeping bootstrap idempotent.
+// createConnector preserves the API error, including the distinction between
+// an existing connector name and a conflicting Kubernetes inventory scope.
 func (g *graphAPI) createConnector(ctx context.Context, p connectorPayload) error {
 	body, err := json.Marshal(p)
 	if err != nil {
@@ -77,11 +77,8 @@ func (g *graphAPI) createConnector(ctx context.Context, p connectorPayload) erro
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode == http.StatusConflict {
-		return fmt.Errorf("already exists")
-	}
 	if resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(resp.Body)
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(b))
 	}
 	return nil

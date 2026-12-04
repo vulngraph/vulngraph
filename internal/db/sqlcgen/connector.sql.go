@@ -220,6 +220,17 @@ func (q *Queries) GetConnectorAssetHashes(ctx context.Context, connectorID strin
 	return items, nil
 }
 
+const hasKubernetesInventoryScope = `-- name: HasKubernetesInventoryScope :one
+SELECT EXISTS(SELECT 1 FROM kubernetes_inventory_scopes WHERE connector_id = $1::uuid)
+`
+
+func (q *Queries) HasKubernetesInventoryScope(ctx context.Context, connectorID string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasKubernetesInventoryScope, connectorID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const kubernetesScopeOwner = `-- name: KubernetesScopeOwner :one
 SELECT COALESCE(connector_id::text, '')::text AS owner FROM kubernetes_inventory_scopes WHERE scope = $1
 `
@@ -497,6 +508,42 @@ func (q *Queries) PruneAssetDeletions(ctx context.Context, cutoff time.Time) (in
 	return result.RowsAffected(), nil
 }
 
+const quarantinedKubernetesPods = `-- name: QuarantinedKubernetesPods :many
+SELECT d.asset_id FROM kubernetes_inventory_scopes k
+JOIN asset_deletions d ON d.connector_id = k.connector_id::text
+WHERE k.connector_id = $1::uuid AND k.scope = $2 AND k.kube_system_uid <> ''
+  AND d.retired_at IS NULL AND d.kubernetes_scope_unverified
+  AND starts_with(d.asset_id, k.scope || '/pod/')
+  AND substring(d.asset_id FROM length(k.scope) + 6) ~ '^[^/]+/[^/]+$'
+`
+
+type QuarantinedKubernetesPodsParams struct {
+	ConnectorID string
+	Scope       string
+}
+
+// The original connector must still own the verified scope. Treat its prefix
+// literally (cluster names can contain slashes or LIKE metacharacters).
+func (q *Queries) QuarantinedKubernetesPods(ctx context.Context, arg QuarantinedKubernetesPodsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, quarantinedKubernetesPods, arg.ConnectorID, arg.Scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var asset_id string
+		if err := rows.Scan(&asset_id); err != nil {
+			return nil, err
+		}
+		items = append(items, asset_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recordAssetDeletions = `-- name: RecordAssetDeletions :many
 INSERT INTO asset_deletions (asset_id, connector_id, deleted_at)
 SELECT candidate.asset_id, $1, $2
@@ -507,6 +554,15 @@ WHERE NOT EXISTS (
 )
 ON CONFLICT (asset_id) DO UPDATE
     SET connector_id = EXCLUDED.connector_id, deleted_at = EXCLUDED.deleted_at, retired_at = NULL, kubernetes_scope_unverified = false
+WHERE NOT asset_deletions.kubernetes_scope_unverified OR EXISTS (
+    SELECT 1 FROM connector_asset_hashes h
+    WHERE h.asset_id = EXCLUDED.asset_id AND h.connector_id::text = EXCLUDED.connector_id
+) OR (asset_deletions.connector_id = EXCLUDED.connector_id AND EXISTS (
+    SELECT 1 FROM kubernetes_inventory_scopes k
+    WHERE k.connector_id::text = EXCLUDED.connector_id AND k.kube_system_uid <> ''
+      AND starts_with(EXCLUDED.asset_id, k.scope || '/pod/')
+      AND substring(EXCLUDED.asset_id FROM length(k.scope) + 6) ~ '^[^/]+/[^/]+$'
+))
 RETURNING asset_id
 `
 
@@ -518,6 +574,8 @@ type RecordAssetDeletionsParams struct {
 
 // Records the sync's proven deletions. Called with exactly
 // the ids whose hashes the same complete sweep deleted.
+// Recheck authority when replacing an old proof: the ordinary difference
+// owns an asset hash, whereas hashless recovery requires the same live owner.
 func (q *Queries) RecordAssetDeletions(ctx context.Context, arg RecordAssetDeletionsParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, recordAssetDeletions, arg.ConnectorID, arg.DeletedAt, arg.AssetIds)
 	if err != nil {

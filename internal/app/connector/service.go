@@ -20,6 +20,8 @@ const assetDeletionRetention = 180 * 24 * time.Hour
 
 // Repo is the connector storage the service needs. It deals only in ciphertext.
 type Repo interface {
+	HasKubernetesInventoryScope(context.Context, string) (bool, error)
+	QuarantinedKubernetesPods(context.Context, string, string) ([]string, error)
 	UnclaimedKubernetes(context.Context) ([]storedConnector, error)
 	ReserveKubernetesScope(context.Context, string, string) error
 	VerifyKubernetesCluster(context.Context, string, string, string) error
@@ -298,11 +300,17 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if stored.Type == TypeKubernetes {
 		// Preserve an unclaimed legacy prefix even if this connector is deleted
 		// before its first upgraded sync. Another owner already protects it.
-		if err := s.decryptInto(&stored); err != nil {
-			return fmt.Errorf("Delete: %w", err)
+		hasScope, err := s.repo.HasKubernetesInventoryScope(ctx, id)
+		if err != nil {
+			return fmt.Errorf("Delete: read Kubernetes inventory reservation: %w", err)
 		}
-		if err := s.repo.ReserveKubernetesScope(ctx, id, KubernetesScope(stored.Config)); err != nil && !errors.Is(err, ErrKubernetesScopeConflict) {
-			return fmt.Errorf("Delete: %w", err)
+		if !hasScope {
+			if err := s.decryptInto(&stored); err != nil {
+				return fmt.Errorf("Delete: restore the encryption key to reserve this legacy Kubernetes scope before removal: %w", err)
+			}
+			if err := s.repo.ReserveKubernetesScope(ctx, id, KubernetesScope(stored.Config)); err != nil && !errors.Is(err, ErrKubernetesScopeConflict) {
+				return fmt.Errorf("Delete: %w", err)
+			}
 		}
 	}
 	if stored.Type == TypeAWSOrg {

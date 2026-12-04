@@ -223,3 +223,38 @@ func findDeletedAssets(storedHashes map[string]connector.StoredAssetHash, collec
 		Refused:           refused,
 	}
 }
+
+// A pre-upgrade proof can survive deletion of its connector hash. Reintroduce
+// those IDs only into this sweep's absence comparison, never as observations.
+func (w *SyncWorker) addQuarantinedPods(ctx context.Context, c connector.Connector, res collect.Result, hashes map[string]connector.StoredAssetHash) error {
+	scope := connector.KubernetesScope(c.Config)
+	for _, se := range res.CompletedEnumerations {
+		if se.Scope != scope+"/kubernetes:pods" || len(se.Types) != 1 || se.Types[0] != "k8s_pod" {
+			continue
+		}
+		ids, err := w.connectors.QuarantinedKubernetesPods(ctx, c.ID, scope)
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		// Count only the claimed family; no estate-sized delivery map is needed.
+		delivered := 0
+		for _, a := range res.Assets {
+			if a.Type == "k8s_pod" && a.Region == scope {
+				delivered++
+			}
+		}
+		if delivered != se.Count {
+			return nil
+		}
+		for _, id := range ids {
+			if _, exists := hashes[id]; !exists {
+				hashes[id] = connector.StoredAssetHash{AssetType: "k8s_pod", Region: scope}
+			}
+		}
+		break
+	}
+	return nil
+}

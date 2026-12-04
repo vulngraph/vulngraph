@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -117,4 +119,13 @@ func TestOrgConnectorPayload_HubProfileRequiresHubRole(t *testing.T) {
 		"AWS_ORG_HUB_PROFILE":         "hub",
 	}), map[string]string{"hub": "AKIAHUB", "__secret__hub": "s"})
 	require.ErrorContains(t, err, "AWS_ORG_HUB_ROLE_ARN")
+}
+
+func TestBootstrapPreservesConnectorConflictReason(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "cluster_name already reserved by another connector", http.StatusConflict)
+	}))
+	defer server.Close()
+	api := graphAPI{base: server.URL, hc: server.Client()}
+	require.ErrorContains(t, api.createConnector(t.Context(), connectorPayload{}), "HTTP 409: cluster_name already reserved by another connector")
 }

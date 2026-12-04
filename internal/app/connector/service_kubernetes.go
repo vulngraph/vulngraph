@@ -58,3 +58,9 @@ func (s *Service) VerifyKubernetesInventory(ctx context.Context, c Connector, sc
 	}
 	return s.repo.VerifyKubernetesCluster(ctx, c.ID, scope, uid)
 }
+
+// QuarantinedKubernetesPods returns historical IDs for a fresh absence check.
+// Their old proof alone cannot authorize any action.
+func (s *Service) QuarantinedKubernetesPods(ctx context.Context, id, scope string) ([]string, error) {
+	return s.repo.QuarantinedKubernetesPods(ctx, id, scope)
+}

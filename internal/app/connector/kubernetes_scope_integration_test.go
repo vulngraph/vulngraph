@@ -74,6 +74,9 @@ func TestKubernetesScopePostgres(t *testing.T) {
 	}
 	a := race()
 	require.NoError(t, svc.VerifyKubernetesInventory(ctx, a, scope, "physical-a"))
+	// Removing an already reserved connector only needs the durable scope row.
+	_, err = pool.Exec(ctx, "UPDATE connectors SET config_enc=$2 WHERE id=$1", a.ID, []byte("corrupt"))
+	require.NoError(t, err)
 	require.NoError(t, svc.Delete(ctx, a.ID))
 	replacement := race()
 	require.ErrorIs(t, svc.VerifyKubernetesInventory(ctx, replacement, scope, "physical-b"), ErrKubernetesScopeConflict)
@@ -99,11 +102,27 @@ func TestQuarantinedKubernetesDeletionRequiresNewProof(t *testing.T) {
 		_, err := pool.Exec(context.Background(), "DELETE FROM asset_deletions WHERE asset_id=$1", pod)
 		require.NoError(t, err)
 	})
+	// A disappeared original owner cannot revalidate its own orphan, even
+	// if a worker retained a candidate across connector removal.
+	got, err := r.RecordAssetDeletions(ctx, owner, []string{pod}, time.Now().UTC())
+	require.NoError(t, err)
+	require.Empty(t, got)
+	cipher, err := NewCipher(testKey(t))
+	require.NoError(t, err)
+	svc := NewService(r, cipher)
+	current, err := svc.Create(ctx, TypeKubernetes, "recovery-"+owner, map[string]string{"cluster_name": owner}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM connectors WHERE id=$1", current.ID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM kubernetes_inventory_scopes WHERE scope=$1", owner)
+	})
 	for _, want := range []bool{false, true} {
 		if want {
-			confirmed, err := r.RecordAssetDeletions(ctx, owner, []string{pod}, time.Now().UTC())
+			require.NoError(t, r.UpsertAssetHashEntries(ctx, current.ID, []AssetHashEntry{{AssetID: pod, Hash: "fresh"}}))
+			confirmed, err := r.RecordAssetDeletions(ctx, current.ID, []string{pod}, time.Now().UTC())
 			require.NoError(t, err)
 			require.Equal(t, []string{pod}, confirmed)
+			require.NoError(t, r.DeleteAssetHashes(ctx, current.ID, []string{pod}))
 		}
 		evidence, err := r.AssetDeletions(ctx, []string{pod})
 		require.NoError(t, err)

@@ -132,10 +132,16 @@ its asset IDs. Legacy connectors sharing a prefix report an error before writing
 proofs. Register each affected cluster under a distinct new prefix and verify inventory before removing the
 old registrations. Historical rows with ambiguous ownership require operator reconciliation. The upgrade
 preserves and quarantines pending deletion proofs from Kubernetes connectors and all pending proofs whose
-connector has already been deleted, since the former provider cannot be established. Only a
-new verified proof for the same asset can authorize retirement. Stop old workers before applying this
-migration so they cannot issue fresh unverified proofs. If an old connector config cannot be decrypted,
-restore its encryption key before registering or syncing Kubernetes inventory. Prefixes and ownership
+connector has already been deleted, since the former provider cannot be established. The original connector can recover an already-absent pod even after its hash was pruned. A successful
+UID-verified, complete listing of its exact cluster checks the old pod ID against the pods it saw. A pod
+still present, a partial listing, or a different connector cannot release the old proof. The normal
+deletion limits and multi-connector ownership checks still apply. Other resource types and orphan
+proofs stay quarantined until a new attributable observation and subsequent proven departure, or the
+proof expires under normal retention. A prefix alone cannot establish a deleted owner's identity.
+
+Stop old workers before applying the migration. A registered scope survives connector removal even
+when its config cannot be decrypted. For an unregistered legacy connector with unreadable config,
+restore the encryption key before removing it or registering or syncing Kubernetes inventory. Prefixes and ownership
 for connectors deleted before this upgrade cannot be reconstructed from their missing config. Review
 those historical rows and pending proofs before reusing a prefix.
 

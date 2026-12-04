@@ -83,5 +83,20 @@ func TestAmbiguousLegacyKubernetesScopesFailClosed(t *testing.T) {
 	b.ConfigCiphertext = []byte("unreadable")
 	repo.rows[b.ID] = b
 	require.ErrorContains(t, svc.ReserveKubernetesInventory(ctx, a.Connector), "cannot verify")
+	require.ErrorContains(t, svc.Delete(ctx, b.ID), "restore the encryption key")
+	require.Contains(t, repo.rows, b.ID)
 	require.Empty(t, repo.k8sOwners)
+}
+
+func (f *fakeRepo) HasKubernetesInventoryScope(_ context.Context, id string) (bool, error) {
+	for _, owner := range f.k8sOwners {
+		if owner == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeRepo) QuarantinedKubernetesPods(context.Context, string, string) ([]string, error) {
+	return nil, nil
 }

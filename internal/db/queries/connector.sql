@@ -82,6 +82,17 @@ WHERE NOT EXISTS (
 )
 ON CONFLICT (asset_id) DO UPDATE
     SET connector_id = EXCLUDED.connector_id, deleted_at = EXCLUDED.deleted_at, retired_at = NULL, kubernetes_scope_unverified = false
+-- Recheck authority when replacing an old proof: the ordinary difference
+-- owns an asset hash, whereas hashless recovery requires the same live owner.
+WHERE NOT asset_deletions.kubernetes_scope_unverified OR EXISTS (
+    SELECT 1 FROM connector_asset_hashes h
+    WHERE h.asset_id = EXCLUDED.asset_id AND h.connector_id::text = EXCLUDED.connector_id
+) OR (asset_deletions.connector_id = EXCLUDED.connector_id AND EXISTS (
+    SELECT 1 FROM kubernetes_inventory_scopes k
+    WHERE k.connector_id::text = EXCLUDED.connector_id AND k.kube_system_uid <> ''
+      AND starts_with(EXCLUDED.asset_id, k.scope || '/pod/')
+      AND substring(EXCLUDED.asset_id FROM length(k.scope) + 6) ~ '^[^/]+/[^/]+$'
+))
 RETURNING asset_id;
 
 -- name: PruneAssetDeletions :execrows
@@ -219,3 +230,16 @@ OR (kubernetes_inventory_scopes.connector_id IS NULL AND
 UPDATE kubernetes_inventory_scopes SET kube_system_uid = @uid
 WHERE scope = @scope AND connector_id = @connector_id::uuid
 AND (kube_system_uid = '' OR kube_system_uid = @uid);
+
+-- name: HasKubernetesInventoryScope :one
+SELECT EXISTS(SELECT 1 FROM kubernetes_inventory_scopes WHERE connector_id = @connector_id::uuid);
+
+-- name: QuarantinedKubernetesPods :many
+-- The original connector must still own the verified scope. Treat its prefix
+-- literally (cluster names can contain slashes or LIKE metacharacters).
+SELECT d.asset_id FROM kubernetes_inventory_scopes k
+JOIN asset_deletions d ON d.connector_id = k.connector_id::text
+WHERE k.connector_id = @connector_id::uuid AND k.scope = @scope AND k.kube_system_uid <> ''
+  AND d.retired_at IS NULL AND d.kubernetes_scope_unverified
+  AND starts_with(d.asset_id, k.scope || '/pod/')
+  AND substring(d.asset_id FROM length(k.scope) + 6) ~ '^[^/]+/[^/]+$';

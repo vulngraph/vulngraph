@@ -56,3 +56,11 @@ func (r *PGRepo) VerifyKubernetesCluster(ctx context.Context, id, scope, uid str
 	}
 	return nil
 }
+
+func (r *PGRepo) HasKubernetesInventoryScope(ctx context.Context, id string) (bool, error) {
+	return r.q.HasKubernetesInventoryScope(ctx, id)
+}
+
+func (r *PGRepo) QuarantinedKubernetesPods(ctx context.Context, id, scope string) ([]string, error) {
+	return r.q.QuarantinedKubernetesPods(ctx, sqlcgen.QuarantinedKubernetesPodsParams{ConnectorID: id, Scope: scope})
+}

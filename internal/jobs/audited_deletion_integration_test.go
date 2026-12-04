@@ -81,7 +81,17 @@ func TestAuditedFamiliesRetireOnlyProvenAbsence(t *testing.T) {
 				_, _ = pool.Exec(ctx, "DELETE FROM connectors WHERE id=$1", c.ID)
 			})
 			keep, gone, unknown := c.ID+"-keep", c.ID+"-gone", c.ID+"-uncovered"
+			recovered, orphan, sibling := tc.region+"/pod/default/preupgrade-"+c.ID, tc.region+"/pod/default/orphan-"+c.ID, tc.region+"-other/pod/default/sibling-"+c.ID
+			if tc.kind == connector.TypeKubernetes {
+				keep = tc.region + "/pod/default/present-" + c.ID
+			}
 			ids := []string{keep, gone, unknown}
+			if tc.kind == connector.TypeKubernetes {
+				ids = append(ids, recovered, orphan, sibling)
+				// The old worker had already pruned the missing pod's hash.
+				// A stale CH asset and a quarantined PG proof are all that remain.
+				require.NoError(t, inv.IngestAssets(ctx, []asset.Asset{{ID: recovered, Name: "old", Type: tc.typ, Provider: asset.Provider(tc.kind), Region: tc.region, LastSeen: time.Now().Add(-time.Hour), DiscoveredAt: time.Now().Add(-time.Hour)}}))
+			}
 			t.Cleanup(func() {
 				for _, id := range ids {
 					_ = ch.Exec(ctx, "DELETE FROM assets WHERE id=? SETTINGS mutations_sync=1", id)
@@ -104,6 +114,14 @@ func TestAuditedFamiliesRetireOnlyProvenAbsence(t *testing.T) {
 			}))
 			producer.assets = producer.assets[:1]
 			if tc.kind == connector.TypeKubernetes {
+				for _, fixture := range []struct{ id, owner string }{{recovered, c.ID}, {orphan, uuid.NewString()}, {sibling, c.ID}, {keep, c.ID}} {
+					_, err := pool.Exec(ctx, "INSERT INTO asset_deletions(asset_id,connector_id,deleted_at,kubernetes_scope_unverified) VALUES ($1,$2,now()-interval '1 hour',true)", fixture.id, fixture.owner)
+					require.NoError(t, err)
+				}
+				t.Cleanup(func() {
+					_, _ = pool.Exec(context.Background(), "DELETE FROM asset_deletions WHERE asset_id=$1", orphan)
+				})
+
 				prior, err := conns.Get(ctx, c.ID)
 				require.NoError(t, err)
 				producer.clusterUID = "different-physical-cluster"
@@ -140,6 +158,12 @@ func TestAuditedFamiliesRetireOnlyProvenAbsence(t *testing.T) {
 			require.Contains(t, proofs, gone)
 			require.NotContains(t, proofs, unknown)
 			require.NotContains(t, proofs, keep)
+			if tc.kind == connector.TypeKubernetes {
+				require.Contains(t, proofs, recovered)
+				require.NotContains(t, proofs, orphan)
+				require.NotContains(t, proofs, sibling)
+			}
+
 			resolved, err := findings.Get(ctx, gone)
 			require.NoError(t, err)
 			require.Equal(t, finding.ReasonResourceGone, resolved.ResolutionReason)
@@ -151,6 +175,9 @@ func TestAuditedFamiliesRetireOnlyProvenAbsence(t *testing.T) {
 			live, err := inv.LiveIDs(ctx, ids)
 			require.NoError(t, err)
 			require.NotContains(t, live, gone)
+			if tc.kind == connector.TypeKubernetes {
+				require.NotContains(t, live, recovered)
+			}
 			require.Contains(t, live, keep)
 			require.Contains(t, live, unknown)
 		})

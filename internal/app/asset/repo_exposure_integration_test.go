@@ -58,13 +58,14 @@ func TestRetractExposureRemovesOnlyOlderExposureVersions(t *testing.T) {
 	insert("untouched", "internet", "exposed_to_internet", before)
 	insert("aged-out", "internet", "exposed_to_internet", sweep.Add(-50*time.Hour))
 	insert("fresh-only", "internet", "exposed_to_internet", after)
+	insert("at-cutoff", "internet", "exposed_to_internet", sweep)
 
-	stale, err := repo.StaleExposureSources(ctx, sweep, []string{"withdrawn", "reexposed", "untouched", "aged-out", "fresh-only", "never-public"})
+	stale, err := repo.StaleExposureSources(ctx, sweep, []string{"withdrawn", "reexposed", "untouched", "aged-out", "fresh-only", "at-cutoff", "never-public"})
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"withdrawn", "reexposed", "untouched"}, stale)
 
 	require.NoError(t, admin.Exec(ctx, "SYSTEM START MERGES "+database+".graph_edges"))
-	require.NoError(t, repo.RetractExposure(ctx, []string{"withdrawn", "reexposed"}, sweep))
+	require.NoError(t, repo.RetractExposure(ctx, []string{"withdrawn", "reexposed", "at-cutoff"}, sweep))
 
 	type row struct {
 		src, dst string
@@ -84,6 +85,7 @@ func TestRetractExposureRemovesOnlyOlderExposureVersions(t *testing.T) {
 	}, "SELECT src_id, dst_id, toUInt64(max(synced_at) > ?) FROM graph_edges GROUP BY src_id, dst_id ORDER BY src_id, dst_id", sweep))
 	require.Equal(t, []row{
 		{"aged-out", "internet", 0},
+		{"at-cutoff", "internet", 0},
 		{"fresh-only", "internet", 1},
 		{"reexposed", "internet", 1},
 		{"untouched", "internet", 0},

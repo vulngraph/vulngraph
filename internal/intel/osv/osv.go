@@ -73,37 +73,6 @@ func (v Vuln) CVE() string {
 	return ""
 }
 
-// FixedVersion returns the first version that fixes this advisory for the
-// given package, or "" when no fix is published. Only entries for the package's
-// own release count (see targetFor): Red Hat and SUSE advisories list every
-// stream's fix, and a RHEL 10 build is not the RHEL 9 host's remediation.
-func (v Vuln) FixedVersion(p Package) string {
-	t := targetFor(p.Ecosystem)
-	fallback := ""
-	for _, a := range v.affected {
-		if !t.match(a.Package.Ecosystem) || a.Package.Name != p.Name {
-			continue
-		}
-		for _, r := range a.Ranges {
-			for _, e := range r.Events {
-				if e.Fixed == "" {
-					continue
-				}
-				// A re-checked family can list one package under several
-				// streams of the release (baseos, appstream): prefer the entry
-				// that actually holds the installed version.
-				if !t.recheck || a.contains(p.Version) {
-					return e.Fixed
-				}
-				if fallback == "" {
-					fallback = e.Fixed
-				}
-			}
-		}
-	}
-	return fallback
-}
-
 type affectedPkg struct {
 	Package struct {
 		Ecosystem string `json:"ecosystem"`
@@ -120,6 +89,7 @@ type rangeEvent struct {
 	Introduced   string `json:"introduced"`
 	Fixed        string `json:"fixed"`
 	LastAffected string `json:"last_affected"`
+	Limit        string `json:"limit"`
 }
 
 func (e rangeEvent) version() string {

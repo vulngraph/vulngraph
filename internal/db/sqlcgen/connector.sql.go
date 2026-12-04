@@ -120,7 +120,7 @@ func (q *Queries) DisableAWSOrgChildren(ctx context.Context, orgConnectorID stri
 
 const getAssetDeletions = `-- name: GetAssetDeletions :many
 SELECT d.asset_id, d.deleted_at FROM asset_deletions AS d
-WHERE d.asset_id = ANY($1::text[])
+WHERE NOT d.kubernetes_scope_unverified AND d.asset_id = ANY($1::text[])
 AND NOT EXISTS (
     SELECT 1 FROM connector_asset_hashes AS owner
     WHERE owner.asset_id = d.asset_id AND owner.connector_id::text <> d.connector_id
@@ -218,6 +218,17 @@ func (q *Queries) GetConnectorAssetHashes(ctx context.Context, connectorID strin
 		return nil, err
 	}
 	return items, nil
+}
+
+const kubernetesScopeOwner = `-- name: KubernetesScopeOwner :one
+SELECT COALESCE(connector_id::text, '')::text AS owner FROM kubernetes_inventory_scopes WHERE scope = $1
+`
+
+func (q *Queries) KubernetesScopeOwner(ctx context.Context, scope string) (string, error) {
+	row := q.db.QueryRow(ctx, kubernetesScopeOwner, scope)
+	var owner string
+	err := row.Scan(&owner)
+	return owner, err
 }
 
 const listAWSOrgAccounts = `-- name: ListAWSOrgAccounts :many
@@ -439,7 +450,7 @@ func (q *Queries) ListProvenCapabilities(ctx context.Context, connectorID string
 
 const pendingAssetRetirements = `-- name: PendingAssetRetirements :many
 SELECT d.asset_id, d.deleted_at FROM asset_deletions AS d
-WHERE d.retired_at IS NULL
+WHERE d.retired_at IS NULL AND NOT d.kubernetes_scope_unverified
 AND NOT EXISTS (
     SELECT 1 FROM connector_asset_hashes AS owner WHERE owner.asset_id = d.asset_id
 )
@@ -495,7 +506,7 @@ WHERE NOT EXISTS (
     WHERE owner.asset_id = candidate.asset_id AND owner.connector_id::text <> $1
 )
 ON CONFLICT (asset_id) DO UPDATE
-    SET connector_id = EXCLUDED.connector_id, deleted_at = EXCLUDED.deleted_at, retired_at = NULL
+    SET connector_id = EXCLUDED.connector_id, deleted_at = EXCLUDED.deleted_at, retired_at = NULL, kubernetes_scope_unverified = false
 RETURNING asset_id
 `
 
@@ -560,6 +571,29 @@ type ResealConnectorConfigParams struct {
 
 func (q *Queries) ResealConnectorConfig(ctx context.Context, arg ResealConnectorConfigParams) (int64, error) {
 	result, err := q.db.Exec(ctx, resealConnectorConfig, arg.NewConfigEnc, arg.ID, arg.OldConfigEnc)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const reserveKubernetesScope = `-- name: ReserveKubernetesScope :execrows
+INSERT INTO kubernetes_inventory_scopes(scope, connector_id, legacy_unverified)
+SELECT $1::text, c.id, $2::boolean FROM connectors c WHERE c.id = $3 AND c.type = 'kubernetes'
+ON CONFLICT(scope) DO UPDATE SET connector_id = EXCLUDED.connector_id
+WHERE kubernetes_inventory_scopes.connector_id = EXCLUDED.connector_id
+OR (kubernetes_inventory_scopes.connector_id IS NULL AND
+    (kubernetes_inventory_scopes.kube_system_uid <> '' OR NOT kubernetes_inventory_scopes.legacy_unverified))
+`
+
+type ReserveKubernetesScopeParams struct {
+	Scope            string
+	LegacyUnverified bool
+	ConnectorID      string
+}
+
+func (q *Queries) ReserveKubernetesScope(ctx context.Context, arg ReserveKubernetesScopeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reserveKubernetesScope, arg.Scope, arg.LegacyUnverified, arg.ConnectorID)
 	if err != nil {
 		return 0, err
 	}
@@ -664,6 +698,38 @@ func (q *Queries) SetConnectorSyncResult(ctx context.Context, arg SetConnectorSy
 		arg.Partial,
 	)
 	return err
+}
+
+const unclaimedKubernetesConnectors = `-- name: UnclaimedKubernetesConnectors :many
+SELECT c.id, c.config_enc FROM connectors c
+WHERE c.type = 'kubernetes' AND NOT EXISTS (
+    SELECT 1 FROM kubernetes_inventory_scopes k WHERE k.connector_id = c.id
+)
+`
+
+type UnclaimedKubernetesConnectorsRow struct {
+	ID        string
+	ConfigEnc []byte
+}
+
+func (q *Queries) UnclaimedKubernetesConnectors(ctx context.Context) ([]UnclaimedKubernetesConnectorsRow, error) {
+	rows, err := q.db.Query(ctx, unclaimedKubernetesConnectors)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnclaimedKubernetesConnectorsRow
+	for rows.Next() {
+		var i UnclaimedKubernetesConnectorsRow
+		if err := rows.Scan(&i.ID, &i.ConfigEnc); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateConnectorConfig = `-- name: UpdateConnectorConfig :exec
@@ -785,4 +851,24 @@ func (q *Queries) UpsertAWSOrgAccounts(ctx context.Context, arg UpsertAWSOrgAcco
 		arg.LastSeenAts,
 	)
 	return err
+}
+
+const verifyKubernetesCluster = `-- name: VerifyKubernetesCluster :execrows
+UPDATE kubernetes_inventory_scopes SET kube_system_uid = $1
+WHERE scope = $2 AND connector_id = $3::uuid
+AND (kube_system_uid = '' OR kube_system_uid = $1)
+`
+
+type VerifyKubernetesClusterParams struct {
+	Uid         string
+	Scope       string
+	ConnectorID string
+}
+
+func (q *Queries) VerifyKubernetesCluster(ctx context.Context, arg VerifyKubernetesClusterParams) (int64, error) {
+	result, err := q.db.Exec(ctx, verifyKubernetesCluster, arg.Uid, arg.Scope, arg.ConnectorID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -36,6 +36,11 @@ func (m mixedCollector) Collect(ctx context.Context, cfg map[string]string) (col
 	if m.kind == connector.TypeAWS && cfg["mixed"] != "true" {
 		return m.background.Collect(ctx, cfg)
 	}
+	if m.kind == connector.TypeKubernetes {
+		if err := collect.ObserveKubernetesIdentity(ctx, "mixed", "fixture-mixed-uid"); err != nil {
+			return collect.Result{}, err
+		}
+	}
 	var result collect.Result
 	b, err := os.ReadFile(filepath.Join(os.Getenv("PERF_ENVELOPE_DIR"), string(m.kind)+".json"))
 	if err != nil {
@@ -66,7 +71,7 @@ func verifyMixedSecurity(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 	var ids []int64
 	for _, kind := range []connector.Type{connector.TypeAWS, connector.TypeGitHub, connector.TypeKubernetes} {
 		id := uuid.NewString()
-		encrypted, err := cipher.EncryptWithAAD([]byte(`{"mixed":"true"}`), []byte("connector:"+id))
+		encrypted, err := cipher.EncryptWithAAD([]byte(`{"mixed":"true","cluster_name":"mixed"}`), []byte("connector:"+id))
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, "INSERT INTO connectors(id,type,name,config_enc) VALUES($1,$2,$3,$4)", id, kind, "mixed-"+string(kind), encrypted)
 		require.NoError(t, err)

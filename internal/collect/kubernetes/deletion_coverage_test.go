@@ -5,6 +5,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/vulngraph/vulngraph/internal/collect"
+	"k8s.io/apimachinery/pkg/types"
+
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/forget"
 	corev1 "k8s.io/api/core/v1"
@@ -68,4 +71,45 @@ func TestPodDeletionCoverageIncludesRemovedNamespaces(t *testing.T) {
 		}
 	}
 	require.True(t, found, "a complete namespace walk covers pods in namespaces that disappeared")
+}
+
+func TestSameNamedKubernetesInventoryRequiresItsPhysicalCluster(t *testing.T) {
+	var firstIDs []string
+	var firstScope string
+	for _, uid := range []string{"cluster-a-uid", "cluster-b-uid"} {
+		api := &fakeK8s{namespaces: []corev1.Namespace{{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: types.UID(uid)}}, {ObjectMeta: metav1.ObjectMeta{Name: "apps"}}}, pods: map[string][]corev1.Pod{"apps": {{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "api"}}}}}
+		c := &Collector{newClient: func(context.Context, map[string]string) (k8sAPI, string, error) { return api, "prod", nil }}
+		baseline, err := c.Collect(t.Context(), nil)
+		require.NoError(t, err)
+		var ids []string
+		for _, a := range baseline.Assets {
+			ids = append(ids, a.ID)
+		}
+		require.NotEmpty(t, ids)
+		if firstIDs == nil {
+			firstIDs = ids
+			firstScope = baseline.CompletedEnumerations[0].Scope
+		} else {
+			require.Equal(t, firstIDs, ids, "two clusters with identical object names emit identical persisted IDs")
+			require.Equal(t, firstScope, baseline.CompletedEnumerations[0].Scope)
+		}
+		ctx := collect.WithKubernetesIdentityGate(t.Context(), func(_ context.Context, scope, observed string) error {
+			require.Equal(t, "prod", scope)
+			if observed != "cluster-a-uid" {
+				return errors.New("wrong kube-system UID")
+			}
+			return nil
+		})
+		got, err := c.Collect(ctx, nil)
+		if uid == "cluster-b-uid" {
+			require.ErrorContains(t, err, "wrong kube-system UID")
+			require.Empty(t, got.Assets)
+			require.Empty(t, got.Edges)
+			require.Empty(t, got.CompletedEnumerations)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, len(firstIDs), len(got.Assets))
+		require.Equal(t, firstScope, got.CompletedEnumerations[0].Scope)
+	}
 }

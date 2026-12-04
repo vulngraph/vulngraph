@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -19,6 +20,9 @@ const assetDeletionRetention = 180 * 24 * time.Hour
 
 // Repo is the connector storage the service needs. It deals only in ciphertext.
 type Repo interface {
+	UnclaimedKubernetes(context.Context) ([]storedConnector, error)
+	ReserveKubernetesScope(context.Context, string, string) error
+	VerifyKubernetesCluster(context.Context, string, string, string) error
 	// Create inserts the connector and seals its config in ONE transaction.
 	// encrypt receives the id the row was assigned, because the ciphertext is
 	// bound to that id (AAD) and the id does not exist until the insert has
@@ -173,8 +177,15 @@ func (s *Service) Create(ctx context.Context, typ Type, name string, config map[
 		}
 	}
 
+	var scope string
+	if typ == TypeKubernetes {
+		scope = KubernetesScope(config)
+		if err := s.checkLegacyKubernetesScopes(ctx, "", scope); err != nil {
+			return Connector{}, fmt.Errorf("Create: %w", err)
+		}
+	}
 	stored, err := s.repo.Create(ctx, Connector{
-		Type: typ, Name: name, Enabled: true, EventSource: eventSource,
+		inventoryScope: scope, Type: typ, Name: name, Enabled: true, EventSource: eventSource,
 	}, func(id string) ([]byte, error) { return s.encryptConfig(id, config) })
 	if err != nil {
 		return Connector{}, fmt.Errorf("Create: %w", err)
@@ -283,6 +294,16 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	stored, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return fmt.Errorf("Delete: %w", err)
+	}
+	if stored.Type == TypeKubernetes {
+		// Preserve an unclaimed legacy prefix even if this connector is deleted
+		// before its first upgraded sync. Another owner already protects it.
+		if err := s.decryptInto(&stored); err != nil {
+			return fmt.Errorf("Delete: %w", err)
+		}
+		if err := s.repo.ReserveKubernetesScope(ctx, id, KubernetesScope(stored.Config)); err != nil && !errors.Is(err, ErrKubernetesScopeConflict) {
+			return fmt.Errorf("Delete: %w", err)
+		}
 	}
 	if stored.Type == TypeAWSOrg {
 		err = s.repo.DeleteOrg(ctx, id)

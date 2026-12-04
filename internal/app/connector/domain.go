@@ -93,6 +93,8 @@ func (m Mode) Valid() bool { return m == ModeReadOnly || m == ModeReadWrite }
 // Connector is one configured source. Config holds provider-specific
 // credentials/settings and is never serialized to API responses.
 type Connector struct {
+	inventoryScope string // Kubernetes create-time reservation, in the same transaction as the connector
+
 	ID           string
 	Type         Type
 	Name         string
@@ -200,6 +202,8 @@ var (
 	ErrMissingConfig = errors.New("connector: missing required config key")
 	ErrReadOnly      = errors.New("connector: connector is read_only — upgrade to read_write to enable executor actions")
 )
+
+var ErrKubernetesScopeConflict = errors.New("connector: Kubernetes inventory scope conflict")
 
 // AssetHashEntry carries the full context for a richer hash upsert that tracks
 // per-asset change history in connector_asset_hashes.

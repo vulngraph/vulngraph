@@ -15,6 +15,8 @@ import (
 // fakeRepo stores connectors with their config still encrypted, like the real
 // repo — so tests exercise the true encrypt-on-write / decrypt-on-read path.
 type fakeRepo struct {
+	k8sOwners     map[string]string
+	k8sUIDs       map[string]string
 	rows          map[string]storedConnector
 	nextID        int
 	getCalls      int
@@ -33,7 +35,7 @@ type fakeRepo struct {
 }
 
 func newFakeRepo() *fakeRepo {
-	return &fakeRepo{rows: map[string]storedConnector{}, provenCapabilities: map[string]map[ProvenCapability]time.Time{}}
+	return &fakeRepo{k8sOwners: map[string]string{}, k8sUIDs: map[string]string{}, rows: map[string]storedConnector{}, provenCapabilities: map[string]map[ProvenCapability]time.Time{}}
 }
 
 func (f *fakeRepo) Create(_ context.Context, c Connector, encrypt func(id string) ([]byte, error)) (storedConnector, error) {
@@ -54,6 +56,11 @@ func (f *fakeRepo) Create(_ context.Context, c Connector, encrypt func(id string
 		return storedConnector{}, err
 	}
 	sc := storedConnector{Connector: c, ConfigCiphertext: configEnc}
+	if c.inventoryScope != "" {
+		if err := f.ReserveKubernetesScope(context.Background(), c.ID, c.inventoryScope); err != nil {
+			return storedConnector{}, err
+		}
+	}
 	f.rows[c.ID] = sc
 	return sc, nil
 }

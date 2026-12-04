@@ -82,6 +82,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		errors.Is(err, ErrInvalidConfig), errors.Is(err, ErrManagedChild):
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
+	case errors.Is(err, ErrKubernetesScopeConflict):
+		errs.WriteHTTPError(w, errs.Conflict(err.Error()))
+		return
 	case errors.Is(err, ErrNameTaken):
 		errs.WriteHTTPError(w, errs.Conflict("a connector of this type already uses that name"))
 		return

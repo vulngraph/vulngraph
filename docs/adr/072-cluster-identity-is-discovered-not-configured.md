@@ -63,3 +63,7 @@ this codebase is a knob nobody sets and nothing checks (METRICS_PORT, IMAGE_SCAN
   deletion reconciliation for the whole connector.
 - New asset type `k8s_cluster` (one row per cluster). It is not in `asset.NeverSyncTypes`, so it
   becomes one generic Ladybug `Asset` node per cluster; add it there if that node is unwanted.
+
+### Inventory ownership
+
+The configured prefix stays stable. Connector creation reserves it transactionally and syncs verify the kube-system namespace UID before publishing inventory. Existing duplicate registrations stop before collection. See [connecting a Kubernetes cluster](../connecting.md#kubernetes) for recovery and shared-worker configuration.

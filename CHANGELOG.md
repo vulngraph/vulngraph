@@ -40,6 +40,8 @@ contain breaking changes; they are called out in its entry.
 - Update the pinned Go toolchain to 1.26.11 and patched OpenAPI, compression,
   WebSocket, HTML parsing and OpenTelemetry dependencies. Keep the existing
   deprecated OpenPGP exception explicit; moving it to a separate module is not a fix.
+- Finding context reports repository deployment links, distinct workloads, and incomplete
+  lookups. Runtime package use requires separate evidence.
 - Track AWS organization applicability and per-level SCP completeness, including management
   account and service-linked-role exemptions. Missing organization evidence cannot prove
   unrestricted authority or resolve privilege findings. Posture checks use the observed

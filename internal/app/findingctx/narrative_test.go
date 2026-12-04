@@ -37,10 +37,10 @@ func TestBuildNarrative_SBOMEvidenceAndUnmeasuredRuntime(t *testing.T) {
 		Exposure:    respond.ExposureFlags{InternetFacing: false, Privileged: false},
 		Blast:       respond.BlastSummary{Count: 0},
 		CVE:         &respond.CVEContext{CVEID: "CVE-2023-1111", KEV: true},
-		SupplyChain: &respond.SupplyChainPath{RepoIDs: []string{"org/app"}},
+		SupplyChain: &respond.SupplyChainPath{RepoIDs: []string{"org/app"}, RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete},
 	}
 	n := buildNarrative(pack)
-	for _, want := range []string{"evidence for direct public access is incomplete", "blast radius is unmeasured", "No deployment was returned", "exploited in the wild"} {
+	for _, want := range []string{"evidence for direct public access is incomplete", "blast radius is unmeasured", "No workload deployment link was found for the repositories checked", "exploited in the wild"} {
 		if !strings.Contains(n, want) {
 			t.Errorf("narrative missing %q\ngot: %s", want, n)
 		}

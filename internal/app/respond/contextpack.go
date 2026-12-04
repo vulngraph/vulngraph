@@ -208,14 +208,6 @@ type WorkloadSummary struct {
 	Type string // from edge DstType
 }
 
-// SupplyChainPath shows the "this package → these repos → these workloads" blast
-// path for supply_chain findings. Lets the reasoner distinguish "unused internal
-// package" from "deployed to internet-facing prod service".
-type SupplyChainPath struct {
-	RepoIDs   []string          // repos that include this package (depends_on edges)
-	Workloads []WorkloadSummary // workloads deployed from those repos (deploys_to edges)
-}
-
 // ── Interfaces ────────────────────────────────────────────────────────────────
 
 // Peers lists the other findings on a resource. finding.Service implements it.
@@ -231,15 +223,6 @@ type Lineage interface {
 	// EdgesIntoTypes fetches inbound edges across several edge types in one query —
 	// used to size dependents (what relies on this resource) without N round-trips.
 	EdgesIntoTypes(ctx context.Context, dstID string, edgeTypes []string) ([]asset.Edge, error)
-}
-
-// OutEdger looks up outgoing edges from a source asset filtered by edge type.
-// asset.Service implements it (EdgesOut/EdgesOutBatch). Used for identity chain
-// and supply-chain blast path resolution. Optional: nil skips it entirely.
-type OutEdger interface {
-	EdgesOut(ctx context.Context, srcID, edgeType string) ([]asset.Edge, error)
-	// EdgesOutBatch is the batched variant — replaces N EdgesOut calls with one query.
-	EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error)
 }
 
 // FactorsReader reads the per-source score breakdown for a finding from the
@@ -288,8 +271,6 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 		pack.Provenance = s.provenanceOf(seed)
 		if isWorkload(seed.Type) {
 			s.addSourceRepo(ctx, f, &pack.Provenance)
-		} else if seed.Type == "package" {
-			s.addPackageRepo(ctx, f, &pack.Provenance)
 		}
 	}
 
@@ -379,7 +360,7 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 	}
 
 	// ── Supply-chain blast path (supply_chain findings only) ───────────────────
-	if s.outEdger != nil && f.Source == "supply_chain" && f.ResourceID != "" && s.lineage != nil {
+	if f.Source == "supply_chain" {
 		pack.SupplyChain = s.buildSupplyChainPath(ctx, f.ResourceID)
 	}
 
@@ -459,45 +440,6 @@ func (s *Service) buildIdentityLinks(ctx context.Context, assetID string, br ass
 	return links
 }
 
-// buildSupplyChainPath traces the blast path for a vulnerable package:
-// package ← depends_on ← repos → deploys_to → workloads.
-// Best-effort: errors return nil.
-func (s *Service) buildSupplyChainPath(ctx context.Context, packageID string) *SupplyChainPath {
-	// Which repos include this package?
-	repoEdges, err := s.lineage.EdgesInto(ctx, packageID, "depends_on")
-	if err != nil || len(repoEdges) == 0 {
-		return nil
-	}
-
-	path := &SupplyChainPath{}
-	seen := map[string]bool{}
-	for _, e := range repoEdges {
-		if len(path.RepoIDs) >= maxRepos {
-			break
-		}
-		if !seen[e.SrcID] {
-			seen[e.SrcID] = true
-			path.RepoIDs = append(path.RepoIDs, e.SrcID)
-		}
-	}
-
-	// Which workloads do those repos deploy to? One batched CH query replaces N.
-	deployEdges, err := s.outEdger.EdgesOutBatch(ctx, path.RepoIDs, "deploys_to")
-	if err == nil {
-		for _, e := range deployEdges {
-			if len(path.Workloads) >= maxWorkloads {
-				break
-			}
-			if e.DstID == "" {
-				continue
-			}
-			path.Workloads = append(path.Workloads, WorkloadSummary{ID: e.DstID, Type: e.DstType})
-		}
-	}
-
-	return path
-}
-
 // ownerTag is the raw owner label, read through the shared tag tier of owner
 // resolution (asset.TagOwner) so the reasoner and the finding's routed owner
 // consult the same keys. Raw, not normalised: the value feeds the reason
@@ -558,20 +500,6 @@ func (s *Service) addSourceRepo(ctx context.Context, f finding.Finding, p *Prove
 }
 
 func deployingRepo(e asset.Edge) string { return e.SrcID }
-
-// addPackageRepo fills in the source repo for a package finding by following
-// depends_on edges inbound to the package — the GitHub SBOM collector writes
-// repo→package depends_on edges so we can trace back to the owning repo(s).
-func (s *Service) addPackageRepo(ctx context.Context, f finding.Finding, p *Provenance) {
-	if s.lineage == nil || f.ResourceID == "" {
-		return
-	}
-	edges, err := s.lineage.EdgesInto(ctx, f.ResourceID, "depends_on")
-	if err != nil || len(edges) == 0 {
-		return
-	}
-	p.SourceRepo = edges[0].SrcID
-}
 
 // ageBucket classifies a resource by its lifecycle timestamps. Stale (we've
 // stopped seeing it) takes priority over new, since a vanishing resource is the
@@ -736,12 +664,16 @@ func (p ContextPack) fingerprintExtra() []string {
 	if p.Identity != nil {
 		extra = append(extra, "identity:executes_as="+p.Identity.ExecutesAsID)
 	}
-	// Supply-chain path change must re-reason: use sorted repo IDs so a swap
-	// (same count, different repos) correctly busts the fingerprint.
-	if p.SupplyChain != nil && len(p.SupplyChain.RepoIDs) > 0 {
-		sorted := append([]string(nil), p.SupplyChain.RepoIDs...)
-		sort.Strings(sorted)
-		extra = append(extra, "sc:repos="+strings.Join(sorted, ","))
+	// Repository identities, distinct workload witnesses and read coverage all
+	// change the evidence presented to the reasoner. extra is sorted below.
+	if sc := p.SupplyChain; sc != nil {
+		extra = append(extra, "sc:repo_read="+string(sc.RepoRead), "sc:workload_read="+string(sc.WorkloadRead))
+		for _, id := range sc.RepoIDs {
+			extra = append(extra, fmt.Sprintf("sc:repo=%q", id))
+		}
+		for _, w := range sc.Workloads {
+			extra = append(extra, fmt.Sprintf("sc:workload=%q %q", w.ID, w.Type))
+		}
 	}
 	sort.Strings(extra)
 	return extra

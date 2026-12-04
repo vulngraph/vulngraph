@@ -118,9 +118,9 @@ type Service struct {
 	repeatTracker RepeatTracker
 
 	// Optional enrichment seams — nil = skip that section of the context pack.
-	factors  FactorsReader // per-source score breakdown from signals table
-	epss     EPSSScorer    // live EPSS probability from in-memory cache
-	outEdger OutEdger      // outgoing edge lookups for identity chain + supply-chain path
+	factors     FactorsReader     // per-source score breakdown from signals table
+	epss        EPSSScorer        // live EPSS probability from in-memory cache
+	repoLineage RepositoryLineage // bounded repository dependency and deployment endpoints
 
 	// notifier receives each audited decision; the receivers filter (webhook and
 	// Slack take Notifiable decisions, email only parked ones). Nil = disabled.
@@ -164,9 +164,8 @@ func (s *Service) WithFactors(f FactorsReader) *Service { s.factors = f; return 
 // context" block for CVE-keyed findings. Call before Decide/Context.
 func (s *Service) WithEPSS(e EPSSScorer) *Service { s.epss = e; return s }
 
-// WithOutEdger wires the outgoing-edge resolver used for identity-chain and
-// supply-chain blast-path enrichment. Call before Decide/Context.
-func (s *Service) WithOutEdger(o OutEdger) *Service { s.outEdger = o; return s }
+// WithRepositoryLineage wires bounded endpoint reads for supply-chain findings.
+func (s *Service) WithRepositoryLineage(r RepositoryLineage) *Service { s.repoLineage = r; return s }
 
 // WithDecisionWebhook wires the decision notification. When set, every
 // decision Decision.Notifiable accepts (a non-observe plan, or an observe plan

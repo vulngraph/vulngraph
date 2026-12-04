@@ -95,16 +95,9 @@ func buildNarrative(pack respond.ContextPack) string {
 		s = append(s, clause+".")
 	}
 
-	// 5. Supply-chain deployed-vs-installed.
-	if sc := pack.SupplyChain; sc != nil {
-		switch {
-		case len(sc.Workloads) > 0:
-			s = append(s, fmt.Sprintf("The package is included by %d repo%s and deployed to %d workload%s.",
-				len(sc.RepoIDs), plural(len(sc.RepoIDs)), len(sc.Workloads), plural(len(sc.Workloads))))
-		case len(sc.RepoIDs) > 0:
-			s = append(s, fmt.Sprintf("The package appears in the SBOM of %d repo%s. No deployment was returned by the repository lookup.",
-				len(sc.RepoIDs), plural(len(sc.RepoIDs))))
-		}
+	// Repository lineage identifies workloads to investigate for this package.
+	if sc := pack.SupplyChain; sc != nil || f.Source == "supply_chain" {
+		s = append(s, sc.Summary())
 	}
 
 	// 6. Verdict — the graph-grounded "so what".

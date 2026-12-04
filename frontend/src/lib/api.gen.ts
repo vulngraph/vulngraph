@@ -2649,6 +2649,15 @@ export interface components {
                     edge_type?: string;
                 }[];
             };
+            /** @description Supply-chain findings only. Counts cover distinct repository dependency and deployment endpoints observed in the graph. The workload read covers the returned repositories. A truncated read can omit further links. Runtime package presence needs independent evidence. */
+            repository_lineage?: {
+                /** @enum {string} */
+                repo_read: "complete" | "truncated" | "unavailable";
+                /** @enum {string} */
+                workload_read: "complete" | "truncated" | "unavailable";
+                repositories_observed: number;
+                workloads_observed: number;
+            };
             provenance: {
                 connector?: string;
                 account_id?: string;

@@ -73,3 +73,18 @@ func TestExposureJSONKeepsIncompleteEvidenceAndModeledReach(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privileged":false,"internet_reachable":true}`, string(data))
 }
+
+func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
+	pack := respond.ContextPack{
+		Finding:     finding.Finding{Source: "supply_chain"},
+		SupplyChain: &respond.SupplyChainPath{RepoIDs: []string{"org/repo"}, RepoRead: respond.LineageTruncated, WorkloadRead: respond.LineageUnavailable},
+	}
+	out := toResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
+	require.Contains(t, out.Narrative, "repository lookup was truncated")
+	require.Contains(t, out.Narrative, "Workload deployment evidence is unavailable")
+	require.NotContains(t, out.Narrative, "No workload")
+	encoded, err := json.Marshal(out.RepositoryLineage)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0}`, string(encoded))
+	require.Nil(t, toResponse(FindingContext{}).RepositoryLineage)
+}

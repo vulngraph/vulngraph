@@ -545,20 +545,15 @@ const distinctCheckIDs = openFindingsCTE + `
 	SELECT DISTINCT check_id FROM open_findings
 	WHERE resource_id = '' OR ` + notVerifiedDead
 
-// openFindingsCTE is the open (check_id, resource_id) set distinctCheckIDs and
-// openResourcesByCheck share, so "open" has one definition. The %s is the
-// inner WHERE prefix (an optional source or check_id filter ending in AND).
+// Filter candidate identities before grouping, then apply mutable check and
+// lifecycle conditions to the winning version of each (source, id).
 const openFindingsCTE = `WITH open_findings AS (
-		SELECT check_id, resource_id FROM (
-			SELECT
-				argMax(check_id, synced_at) AS check_id,
-				argMax(resolved_at, synced_at) AS resolved_at,
-				argMax(resource_id, synced_at) AS resource_id
-			FROM findings
-			%s findings.check_id != ''
+		SELECT v.1 AS check_id, v.2 AS resource_id FROM (
+			SELECT argMax(tuple(check_id,resource_id,resolved_at), synced_at) AS v
+			FROM findings %s
 			GROUP BY source, id
 		)
-		WHERE resolved_at < toDateTime('2000-01-01 00:00:00')
+		WHERE v.3 < toDateTime('2000-01-01 00:00:00') AND %s
 	)`
 
 // notVerifiedDead keeps a resource unless a matched assets row proves it
@@ -580,13 +575,13 @@ func (r *CHRepo) DistinctCheckIDs(ctx context.Context, source string) ([]string,
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	innerWhere := "WHERE"
+	innerWhere := ""
 	var args []any
 	if source != "" {
-		innerWhere = "WHERE source = ? AND"
+		innerWhere = "WHERE source = ?"
 		args = append(args, source)
 	}
-	query := fmt.Sprintf(distinctCheckIDs, innerWhere)
+	query := fmt.Sprintf(distinctCheckIDs, innerWhere, "v.1 != ''")
 
 	var ids []string
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
@@ -605,21 +600,11 @@ func (r *CHRepo) DistinctCheckIDs(ctx context.Context, source string) ([]string,
 	return ids, nil
 }
 
-// countByCheckID counts the distinct resources with an OPEN finding for a
-// specific check_id within a source — the CrossCluster enrichment score
-// denominator. Inner GROUP BY on (source, id) collapses RMT versions without
-// FINAL and keeps only ids whose latest version is unresolved (a fixed finding
-// is not evidence the issue is systemic); outer counts distinct non-empty
-// resource_ids. res_at, not resolved_at: aliasing an aggregate to its own
-// argument's column name is ClickHouse's ILLEGAL_AGGREGATION hazard.
-const countByCheckID = `SELECT count(DISTINCT resource_id)
-	FROM (
-		SELECT resource_id, argMax(resolved_at, synced_at) AS res_at
-		FROM findings
-		WHERE source = ? AND check_id = ? AND resource_id != ''
-		GROUP BY source, id, resource_id
-		HAVING res_at < toDateTime('2000-01-01 00:00:00')
-	)`
+// A former check match identifies a candidate, but only its current version
+// can contribute a resource to the systemic score.
+var countByCheckID = fmt.Sprintf(openFindingsCTE,
+	"WHERE source = ? AND id IN (SELECT id FROM findings WHERE source = ? AND check_id = ?)",
+	"v.1 = ?") + ` SELECT uniqExact(resource_id) FROM open_findings WHERE resource_id != ''`
 
 // CountByCheckID returns the number of distinct resources that currently have
 // a finding with the given check_id and source. Used by the CrossCluster enrich
@@ -637,7 +622,7 @@ func (r *CHRepo) CountByCheckID(ctx context.Context, source, checkID string) (in
 			return rows.Scan(&n)
 		}
 		return nil
-	}, countByCheckID, source, checkID)
+	}, countByCheckID, source, source, checkID, checkID)
 	if err != nil {
 		return 0, fmt.Errorf("CountByCheckID: %w", err)
 	}

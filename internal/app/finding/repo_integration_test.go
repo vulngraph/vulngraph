@@ -875,3 +875,42 @@ func TestCHRepo_CountByCheckID_ExcludesResolved(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, n, "a resolved finding no longer counts")
 }
+
+// A finding can move resource, change its check, or lose its check entirely.
+// Keep both versions in one insert to exercise reads before background merges.
+func TestCHRepo_CurrentCheckMembership(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	repo := NewCHRepo(ch)
+	src := fmt.Sprintf("membership-%d", time.Now().UnixNano())
+	check := src + "-check"
+	oldCheck := src + "-old"
+	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE source = ?", src) })
+	err = ch.Exec(ctx, `INSERT INTO findings (source,id,check_id,resource_id,synced_at)
+		SELECT ?, v.1, v.2, v.3, now64(9) - toIntervalSecond(v.4)
+		FROM (SELECT arrayJoin([
+			('moving', ?, 'old-host', 10), ('moving', ?, 'new-host', 1),
+			('reclassified', ?, 'unrelated-host', 10), ('reclassified', ?, 'unrelated-host', 1),
+			('cleared', ?, 'cleared-host', 10), ('cleared', '', 'cleared-host', 1),
+			('unattributed', ?, 'formerly-known', 10), ('unattributed', ?, '', 1)
+		]) AS v) SETTINGS optimize_on_insert=0`, src, check, check, check, src+"-other", oldCheck, check, check)
+	require.NoError(t, err)
+
+	t.Run("systemic count", func(t *testing.T) {
+		n, err := repo.CountByCheckID(ctx, src, check)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+	})
+	t.Run("compliance export", func(t *testing.T) {
+		resources, err := repo.OpenResourcesByCheck(ctx, []string{check, oldCheck})
+		require.NoError(t, err)
+		require.Equal(t, map[string][]string{check: {"new-host"}}, resources)
+	})
+	t.Run("compliance rollup", func(t *testing.T) {
+		checks, err := repo.DistinctCheckIDs(ctx, src)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{check, src + "-other"}, checks)
+	})
+}

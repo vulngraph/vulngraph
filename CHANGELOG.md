@@ -19,9 +19,6 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
-- Direct-exposure graph investigations and package-host queries now distinguish confirmed
-  public entry points from possible public access and downstream reachability.
-
 - Enrichment uses open peer findings for threat corroboration and distinct escalation techniques across graph modes. Missing graph seeds no longer establish a zero blast radius or verified isolation. Existing scores are refreshed through the scoring-version backfill.
 
 - The runtime image now installs the Debian security fixes published since its pinned base
@@ -34,6 +31,8 @@ contain breaking changes; they are called out in its entry.
   stop issuing the obsolete size warning, and invalidate old graph snapshots so they
   rebuild from ClickHouse. Retain legacy status fields and metrics for existing clients.
 
+- Direct-exposure graph investigations and package-host queries now distinguish confirmed
+  public entry points from possible public access and downstream reachability.
 - Update the pinned Go toolchain to 1.26.11 and patched OpenAPI, compression,
   WebSocket, HTML parsing and OpenTelemetry dependencies. Keep the existing
   deprecated OpenPGP exception explicit; moving it to a separate module is not a fix.

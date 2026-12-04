@@ -11,6 +11,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/db"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // batchReadTimeout bounds List/ByIDs/ByResourceIDs — sweep/batch reads that can
@@ -180,6 +181,7 @@ func (r *CHRepo) Upsert(ctx context.Context, findings []Finding) error {
 	}
 	ctx, cancel := db.WithWriteBudget(ctx, findingWriteBudget)
 	defer cancel()
+	findings = lastPerIdentity(ctx, findings)
 	now := r.now()
 	for start := 0; start < len(findings); {
 		end := dbutil.CHWriteBatchEnd(findings, start, findingWriteBytes)
@@ -204,6 +206,34 @@ func (r *CHRepo) Upsert(ctx context.Context, findings []Finding) error {
 		start = end
 	}
 	return nil
+}
+
+// lastPerIdentity keeps the last row of each (source, id) in the call.
+//
+// Every row of one Upsert carries the same version. Two rows for one identity
+// in the same insert block collapse to the last; split across two chunks they
+// are stored as two versions with an equal synced_at, and then readers
+// disagree: ByIDs returns the first written, the open-findings reads the
+// second, and a merge keeps the second. Keeping the last row here gives every
+// chunking the single-block answer.
+func lastPerIdentity(ctx context.Context, findings []Finding) []Finding {
+	type identity struct{ source, id string }
+	last := make(map[identity]int, len(findings))
+	for i, f := range findings {
+		last[identity{f.Source, f.ID}] = i
+	}
+	if len(last) == len(findings) {
+		return findings
+	}
+	kept := make([]Finding, 0, len(last))
+	for i, f := range findings {
+		if last[identity{f.Source, f.ID}] == i {
+			kept = append(kept, f)
+		}
+	}
+	log.FromContext(ctx).Warn().Int("rows", len(findings)).Int("dropped", len(findings)-len(kept)).
+		Msg("finding: one write carried several rows for the same finding — kept the last of each")
+	return kept
 }
 
 // List returns one page of findings, newest-first by default.

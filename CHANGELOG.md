@@ -58,6 +58,8 @@ contain breaking changes; they are called out in its entry.
   Missing or unknown evidence still leaves the edge to age out.
 - The exposure catalog counts an open GKE control plane and unauthenticated public MSK brokers.
 - Systemic-score and compliance reads of open findings use less memory on a widely matched check.
+- A finding write that carries several rows for the same finding stores only the last. Split
+  across write chunks, they were stored as equal versions that readers resolved differently.
 - Track AWS organization applicability and per-level SCP completeness, including management
   account and service-linked-role exemptions. Missing organization evidence cannot prove
   unrestricted authority or resolve privilege findings. Posture checks use the observed

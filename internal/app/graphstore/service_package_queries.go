@@ -8,6 +8,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 )
 
 const inventorySeedLimit = 100
@@ -63,14 +64,11 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 		if name == "high_risk_package_dependents" {
 			threshold = 61
 		}
-		query := fmt.Sprintf("MATCH (app:Asset) WHERE app.score >= %d AND app.exposed = 1 RETURN app ORDER BY app.score DESC, app.id LIMIT %d", threshold, inventorySeedLimit+1)
-		result, err := s.RunCypher(ctx, query, inventorySeedLimit+1, 1)
+		var err error
+		seeds, truncated, err = s.exposedPackageHosts(ctx, threshold)
 		if err != nil {
 			return explore.Result{}, err
 		}
-		seeds = result.Nodes
-		truncated = result.Truncated || len(seeds) > inventorySeedLimit
-		seeds = seeds[:min(len(seeds), inventorySeedLimit)]
 		steps = []explore.Traverse{{EdgeTypes: []string{"runs_package"}, Direction: explore.DirectionOut}}
 		if name == "high_risk_package_dependents" {
 			steps = append(steps, explore.Traverse{EdgeTypes: []string{"depends_on"}, Direction: explore.DirectionIn})
@@ -100,6 +98,14 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 	}
 	result.Truncated = result.Truncated || truncated
 	if name == "kev_packages_on_exposed_assets" {
+		hosts := make([]string, 0, len(result.Edges))
+		for _, e := range result.Edges {
+			hosts = append(hosts, e.SrcID)
+		}
+		inherited, err := s.imagesOfExposedWorkloads(ctx, hosts)
+		if err != nil {
+			return explore.Result{}, fmt.Errorf("runtime exposure: %w", err)
+		}
 		kept := result.Edges[:0]
 		for _, e := range result.Edges {
 			sig, err := s.NodeSignals(ctx, e.SrcID)
@@ -109,7 +115,7 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 			if sig.InternetHops == ReachUnknown {
 				result.Truncated = true
 			}
-			if sig.Exposed {
+			if sig.Exposed || inherited[e.SrcID] {
 				kept = append(kept, e)
 			}
 		}
@@ -162,6 +168,110 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 	}
 	result.Nodes = kept
 	return result.NonNil(), nil
+}
+
+// Packages are recorded on what ships them. For a container that is the image,
+// which never holds an exposure edge of its own: the workload running it does
+// (runs_image is Inherit in graphschema). A package host is therefore exposed
+// when it has confirmed direct exposure itself, or is an image run by a
+// workload that has. Downstream reachability does not qualify.
+var exposedPackageHostQueries = []string{
+	"MATCH (app:Asset) WHERE app.score >= %d AND app.exposed = 1 RETURN app ORDER BY app.score DESC, app.id LIMIT %d",
+	"MATCH (w:K8sWorkload)-[:RunsImage]->(app:Asset) WHERE app.score >= %d AND w.exposed = 1 RETURN DISTINCT app ORDER BY app.score DESC, app.id LIMIT %d",
+	"MATCH (w:Asset)-[:RunsImageAsset]->(app:Asset) WHERE app.score >= %d AND w.exposed = 1 RETURN DISTINCT app ORDER BY app.score DESC, app.id LIMIT %d",
+}
+
+// exposedPackageHosts returns the highest-scoring exposed package hosts at or
+// above threshold, and whether more existed than the seed limit.
+func (s *Service) exposedPackageHosts(ctx context.Context, threshold int) ([]explore.Node, bool, error) {
+	var hosts []explore.Node
+	seen := map[string]bool{}
+	truncated := false
+	for _, q := range exposedPackageHostQueries {
+		result, err := s.RunCypher(ctx, fmt.Sprintf(q, threshold, inventorySeedLimit+1), inventorySeedLimit+1, 1)
+		if err != nil {
+			return nil, false, err
+		}
+		truncated = truncated || result.Truncated || len(result.Nodes) > inventorySeedLimit
+		for _, n := range result.Nodes {
+			if !seen[n.ID] {
+				seen[n.ID] = true
+				hosts = append(hosts, n)
+			}
+		}
+	}
+	slices.SortFunc(hosts, func(a, b explore.Node) int {
+		if a.Score != b.Score {
+			return b.Score - a.Score
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	if len(hosts) > inventorySeedLimit {
+		hosts, truncated = hosts[:inventorySeedLimit], true
+	}
+	return hosts, truncated, nil
+}
+
+// imagesOfExposedWorkloads reports which of ids are images run by a workload
+// with confirmed direct exposure.
+func (s *Service) imagesOfExposedWorkloads(ctx context.Context, ids []string) (map[string]bool, error) {
+	exposed := map[string]bool{}
+	if len(ids) == 0 {
+		return exposed, nil
+	}
+	idList := make([]any, len(ids))
+	for i, id := range ids {
+		idList[i] = id
+	}
+	err := s.withRead(ctx, defaultQueryTimeout, func(conn *ladybug.Connection) error {
+		for _, q := range []string{
+			"MATCH (w:K8sWorkload)-[:RunsImage]->(img:Asset) WHERE img.id IN $ids AND w.exposed = 1 RETURN DISTINCT img.id AS id",
+			"MATCH (w:Asset)-[:RunsImageAsset]->(img:Asset) WHERE img.id IN $ids AND w.exposed = 1 RETURN DISTINCT img.id AS id",
+		} {
+			if err := scanIDs(conn, q, idList, exposed); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("imagesOfExposedWorkloads: %w", err)
+	}
+	return exposed, nil
+}
+
+func scanIDs(conn *ladybug.Connection, query string, ids []any, into map[string]bool) error {
+	prepared, err := conn.Prepare(query)
+	if err != nil {
+		if prepared != nil {
+			prepared.Close()
+		}
+		return fmt.Errorf("prepare: %w", err)
+	}
+	defer prepared.Close()
+	res, err := conn.Execute(prepared, map[string]any{"ids": ids})
+	if err != nil {
+		if res != nil {
+			res.Close()
+		}
+		return fmt.Errorf("execute: %w", err)
+	}
+	defer res.Close()
+	for res.HasNext() {
+		row, err := res.Next()
+		if err != nil {
+			return fmt.Errorf("next row: %w", err)
+		}
+		m, err := row.GetAsMap()
+		row.Close()
+		if err != nil {
+			return fmt.Errorf("read row: %w", err)
+		}
+		if id := strVal(m["id"]); id != "" {
+			into[id] = true
+		}
+	}
+	return nil
 }
 
 type packageSeedSet struct {

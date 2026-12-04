@@ -85,3 +85,65 @@ func TestPackageInventory_ResidentCoreAndOnDemandQueries(t *testing.T) {
 	require.True(t, slices.ContainsFunc(combined, func(e explore.Edge) bool { return e.EdgeType == "runs_package" }))
 	require.True(t, slices.ContainsFunc(combined, func(e explore.Edge) bool { return e.EdgeType == "RunsImage" }))
 }
+
+// A package is recorded on its image, and exposure on the pod running it. The
+// exposed-host queries must follow that one hop for confirmed exposure only.
+func TestPackageInventory_ExposedHostIsTheImageOfAConfirmedWorkload(t *testing.T) {
+	dsn := os.Getenv("TEST_CLICKHOUSE_URL")
+	if dsn == "" {
+		t.Skip("TEST_CLICKHOUSE_URL must point to an isolated migrated test database")
+	}
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, dsn, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	inv := asset.NewService(asset.NewCHRepo(ch))
+
+	var assets []asset.Asset
+	var edges []asset.Edge
+	signals := map[string]NodeSignals{}
+	pkgOf := func(kind string) string { return "pkg:npm/exposed-host-" + kind + "@1.0.0" }
+	for _, kind := range []string{"confirmed", "possible", "private"} {
+		pod, image, pkg := "exposed-host/pod/"+kind, "exposed-host/image/"+kind, pkgOf(kind)
+		assets = append(assets,
+			asset.Asset{ID: pod, Name: pod, Type: "k8s_pod", Provider: "kubernetes", LastSeen: time.Now()},
+			asset.Asset{ID: image, Name: image, Type: "container_image", Provider: "kubernetes", LastSeen: time.Now()},
+			asset.Asset{ID: pkg, Name: "exposed-host-" + kind, Type: "package", RiskScore: 80, LastSeen: time.Now(),
+				Metadata: map[string]string{"ecosystem": "npm", "version": "1.0.0"}})
+		edges = append(edges,
+			asset.Edge{SrcID: pod, SrcType: "k8s_pod", DstID: image, DstType: "container_image", EdgeType: "runs_image"},
+			asset.Edge{SrcID: image, SrcType: "container_image", DstID: pkg, DstType: "package", EdgeType: "runs_package"})
+		signals[pkg] = NodeSignals{HasKEV: true, MaxScore: 90}
+	}
+	exposure := func(kind string, properties map[string]string) asset.Edge {
+		return asset.Edge{SrcID: "exposed-host/pod/" + kind, SrcType: "k8s_pod", DstID: InternetNodeID, DstType: "internet",
+			EdgeType: "exposed_to_internet", Properties: properties}
+	}
+	edges = append(edges,
+		exposure("confirmed", map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}),
+		exposure("possible", map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessPossible}))
+	t.Cleanup(func() {
+		for _, a := range assets {
+			_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id=? SETTINGS mutations_sync=1", a.ID)
+			_ = ch.Exec(ctx, "ALTER TABLE graph_edges DELETE WHERE src_id=? SETTINGS mutations_sync=1", a.ID)
+		}
+	})
+	require.NoError(t, inv.Ingest(ctx, assets, edges))
+
+	svc, err := Open("", 64, 0, 0, "")
+	require.NoError(t, err)
+	defer svc.Close()
+	svc.WithPackageInventory(explore.NewCHRepo(ch), inv)
+	require.NoError(t, svc.SyncFromSources(ctx, 0, inv, inv, stubSignals{signals}))
+
+	for _, name := range []string{"supply_chain_exposure", "kev_packages_on_exposed_assets"} {
+		t.Run(name, func(t *testing.T) {
+			result, err := svc.RunNamedQuery(ctx, name, nil)
+			require.NoError(t, err)
+			ids := nodeIDs(result.Nodes)
+			require.Contains(t, ids, pkgOf("confirmed"))
+			require.NotContains(t, ids, pkgOf("possible"), "possible public access is not a confirmed entry point")
+			require.NotContains(t, ids, pkgOf("private"))
+		})
+	}
+}

@@ -33,6 +33,9 @@ func TestExposureScoringUsesCatalogEvidence(t *testing.T) {
 		{"confirmed S3 grant", "aws-s3-public-bucket", bucket(asset.ProviderAWS, "s3_bucket", map[string]string{"public": "true", "public_access": "confirmed"}), true},
 		{"regional guardrail disabled", "aws-vpc-block-public-access-off", bucket(asset.ProviderAWS, "aws_region_settings", map[string]string{"vpc_block_public_access": "off"}), false},
 		{"internet-facing endpoint", "aws-alb-internet-facing", bucket(asset.ProviderAWS, "load_balancer", map[string]string{"scheme": "internet-facing"}), true},
+		{"assumed load balancer", "k8s-service-public-loadbalancer", asset.Asset{ID: "subject", Provider: asset.ProviderKubernetes, Type: "k8s_service", PublicIP: "203.0.113.1", Metadata: map[string]string{"type": "LoadBalancer", "scheme_assumed": "true"}}, false},
+		{"restricted load balancer", "k8s-service-public-loadbalancer", asset.Asset{ID: "subject", Provider: asset.ProviderKubernetes, Type: "k8s_service", PublicIP: "203.0.113.1", Metadata: map[string]string{"type": "LoadBalancer", "source_restricted": "true"}}, false},
+		{"public load balancer", "k8s-service-public-loadbalancer", asset.Asset{ID: "subject", Provider: asset.ProviderKubernetes, Type: "k8s_service", PublicIP: "203.0.113.1", Metadata: map[string]string{"type": "LoadBalancer"}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows := registry.Run([]asset.Asset{tc.asset}, now)

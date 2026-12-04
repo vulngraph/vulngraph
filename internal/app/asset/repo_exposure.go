@@ -14,7 +14,7 @@ import (
 // version written before the cutoff.
 const staleExposureSources = `SELECT DISTINCT src_id FROM graph_edges
  WHERE edge_type = 'exposed_to_internet' AND dst_id = 'internet'
- AND ` + graphschema.EdgeFreshnessCond + ` AND synced_at < ?`
+ AND src_id IN (%s) AND ` + graphschema.EdgeFreshnessCond + ` AND synced_at < ?`
 
 // retractExposureVersions removes only versions older than the cutoff: an
 // exposure written during or after the withdrawing sweep is newer evidence.
@@ -25,7 +25,21 @@ const retractExposureVersions = `DELETE FROM graph_edges
 
 // StaleExposureSources returns the assets whose internet exposure edge has a
 // live version older than before.
-func (r *CHRepo) StaleExposureSources(ctx context.Context, before time.Time) ([]string, error) {
+func (r *CHRepo) StaleExposureSources(ctx context.Context, before time.Time, candidates []string) ([]string, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	if len(candidates) > ExposureLookupRows {
+		return nil, fmt.Errorf("StaleExposureSources: too many candidates")
+	}
+	bytes := 0
+	for _, id := range candidates {
+		bytes += len(id)
+		if bytes > ExposureLookupBytes {
+			return nil, fmt.Errorf("StaleExposureSources: candidate IDs exceed byte budget")
+		}
+	}
+	in, args := dbutil.CHIn(candidates)
 	qCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var ids []string
@@ -38,7 +52,7 @@ func (r *CHRepo) StaleExposureSources(ctx context.Context, before time.Time) ([]
 			ids = append(ids, id)
 		}
 		return rows.Err()
-	}, staleExposureSources, before)
+	}, fmt.Sprintf(staleExposureSources, in), append(args, before)...)
 	if err != nil {
 		return nil, fmt.Errorf("StaleExposureSources: %w", err)
 	}

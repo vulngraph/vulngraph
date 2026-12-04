@@ -23,7 +23,7 @@ type viewLoader interface {
 // methods cannot write an inventory observation, even after a concurrent sync.
 type assetStore interface {
 	IngestEdges(ctx context.Context, edges []asset.Edge) error
-	StaleExposureSources(ctx context.Context, before time.Time) ([]string, error)
+	StaleExposureSources(ctx context.Context, before time.Time, candidates []string) ([]string, error)
 	RetractExposure(ctx context.Context, ids []string, before time.Time) error
 	BeginDerivedUpdate(context.Context) (time.Time, error)
 	WriteAnnotations(context.Context, time.Time, []asset.Annotation) error
@@ -103,7 +103,7 @@ func (s *Service) Correlate(ctx context.Context) (int, error) {
 	if s.staged != nil {
 		return s.correlateStaged(ctx, s.rules, version, nil)
 	}
-	withdrawn := s.beginWithdrawals(ctx)
+	withdrawn := beginWithdrawals()
 	logger := log.FromContext(ctx)
 
 	assets, truncated, err := s.repo.LoadView(ctx)
@@ -138,6 +138,7 @@ func (s *Service) Correlate(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return 0, fmt.Errorf("Correlate: %w", err)
 		}
+		withdrawn.observe(ctx, s.assets, r, g)
 		found := r.Correlate(g)
 		logger.Info().Str("rule", r.Name()).Int("edges", len(found)).Msg("correlation rule complete")
 		edges = append(edges, found...)
@@ -147,7 +148,9 @@ func (s *Service) Correlate(ctx context.Context) (int, error) {
 		if d, ok := r.(DemotionReporter); ok {
 			logDemotions(logger, r.Name(), d.Demotions(g))
 		}
-		withdrawn.observe(r, g, found)
+		for _, e := range found {
+			withdrawn.emitted(e)
+		}
 	}
 
 	if err := ctx.Err(); err != nil {

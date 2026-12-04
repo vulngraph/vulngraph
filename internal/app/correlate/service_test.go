@@ -3,6 +3,7 @@ package correlate
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -41,8 +42,14 @@ type fakeWriter struct {
 	retracted [][]string
 }
 
-func (f *fakeWriter) StaleExposureSources(context.Context, time.Time) ([]string, error) {
-	return f.stale, f.staleErr
+func (f *fakeWriter) StaleExposureSources(_ context.Context, _ time.Time, candidates []string) ([]string, error) {
+	var ids []string
+	for _, id := range candidates {
+		if slices.Contains(f.stale, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, f.staleErr
 }
 
 func (f *fakeWriter) RetractExposure(_ context.Context, ids []string, _ time.Time) error {

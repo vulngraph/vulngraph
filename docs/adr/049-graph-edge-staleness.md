@@ -168,8 +168,14 @@ that must all hold:
    read before the view loads. An edge a concurrent partial sweep writes from
    newer evidence survives.
 
-A partial sweep never retracts. More than 200 withdrawals in one sweep are left
-to age out and logged, and so is a failed delete: the sweep's own edges are
+The sweep probes ClickHouse by source ID only for explicit withdrawal observations.
+Candidates are sorted in windows of at most 16,384 IDs or 1 MiB of ID text,
+then probed in batches of at most 1,024. The pending deletion set has its own
+200-ID and 1 MiB ceilings. If the pending set crosses that ceiling,
+a candidate exceeds the byte limit, or any probe fails, the whole retraction
+is skipped even when a later rule could have reduced the set. Edges keep their
+normal freshness window. A partial sweep never retracts. Delete failures are
+also logged: the sweep's own edges are
 already published. The delete runs under the load-set marker, so the graph
 rebuild sees it.
 

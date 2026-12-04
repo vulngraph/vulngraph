@@ -59,7 +59,7 @@ func TestRetractExposureRemovesOnlyOlderExposureVersions(t *testing.T) {
 	insert("aged-out", "internet", "exposed_to_internet", sweep.Add(-50*time.Hour))
 	insert("fresh-only", "internet", "exposed_to_internet", after)
 
-	stale, err := repo.StaleExposureSources(ctx, sweep)
+	stale, err := repo.StaleExposureSources(ctx, sweep, []string{"withdrawn", "reexposed", "untouched", "aged-out", "fresh-only", "never-public"})
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"withdrawn", "reexposed", "untouched"}, stale)
 

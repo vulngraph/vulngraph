@@ -83,8 +83,8 @@ func (r InternetReachability) DemotionEvents(g Graph) iter.Seq[Demotion] {
 // through another path is the caller's to exclude.
 func (r InternetReachability) Withdrawals(g Graph) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		for _, id := range g.noPublicAccess {
-			if !yield(id) {
+		for id, a := range g.assetsByID {
+			if a.Metadata["public_access"] == asset.PublicAccessNone && !yield(id) {
 				return
 			}
 		}

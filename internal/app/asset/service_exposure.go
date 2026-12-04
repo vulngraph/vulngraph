@@ -10,19 +10,23 @@ import (
 // to the edge freshness window, like every other edge.
 const ExposureRetractionLimit = 200
 
+// ExposureLookupRows and ExposureLookupBytes bound one source-ID probe.
+const ExposureLookupRows = 1024
+const ExposureLookupBytes = 1 << 20
+
 type exposureRepo interface {
-	StaleExposureSources(context.Context, time.Time) ([]string, error)
+	StaleExposureSources(context.Context, time.Time, []string) ([]string, error)
 	RetractExposure(context.Context, []string, time.Time) error
 }
 
 // StaleExposureSources returns the assets whose internet exposure edge has a
 // live version written before the cutoff.
-func (s *Service) StaleExposureSources(ctx context.Context, before time.Time) ([]string, error) {
+func (s *Service) StaleExposureSources(ctx context.Context, before time.Time, candidates []string) ([]string, error) {
 	r, ok := s.repo.(exposureRepo)
 	if !ok {
 		return nil, fmt.Errorf("StaleExposureSources: repository does not support exposure retraction")
 	}
-	ids, err := r.StaleExposureSources(ctx, before)
+	ids, err := r.StaleExposureSources(ctx, before, candidates)
 	if err != nil {
 		return nil, fmt.Errorf("StaleExposureSources: %w", err)
 	}

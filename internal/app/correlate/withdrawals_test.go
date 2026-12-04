@@ -1,9 +1,14 @@
 package correlate
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"iter"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -94,7 +99,98 @@ func TestDemotedExposureIsRetracted(t *testing.T) {
 	g := NewGraph([]asset.Asset{publicRDS("db-private", "false")})
 	demoted := InternetReachability{}.Demotions(g)
 	require.Len(t, demoted, 1, "fixture must be a demotion")
-	w := &withdrawals{stale: map[string]bool{"db-private": false}}
-	w.observe(InternetReachability{}, g, nil)
-	require.True(t, w.stale["db-private"])
+	w := beginWithdrawals()
+	w.observe(t.Context(), &fakeWriter{stale: []string{"db-private"}}, InternetReachability{}, g)
+	require.True(t, w.matched["db-private"])
+}
+
+type concurrentExposureLoader struct {
+	stagedFakeLoader
+	newEdge time.Time
+}
+
+func (l *concurrentExposureLoader) StageView(ctx context.Context, types []string, limits StagedViewLimits) (stagedView, error) {
+	snapshot, err := l.stagedFakeLoader.StageView(ctx, types, limits)
+	// A second writer publishes the public edge after private inventory was captured.
+	l.newEdge = time.Now()
+	return snapshot, err
+}
+
+type concurrentExposureWriter struct {
+	fakeWriter
+	loader *concurrentExposureLoader
+}
+
+func (w *concurrentExposureWriter) StaleExposureSources(_ context.Context, before time.Time, _ []string) ([]string, error) {
+	if !w.loader.newEdge.IsZero() && w.loader.newEdge.Before(before) {
+		return []string{"fn-withdrawn"}, nil
+	}
+	return nil, nil
+}
+
+func TestStagedWithdrawalsPreserveEdgePublishedAfterSnapshot(t *testing.T) {
+	l := &concurrentExposureLoader{stagedFakeLoader: stagedFakeLoader{fakeLoader: fakeLoader{assets: withdrawalFixture()}}}
+	w := &concurrentExposureWriter{loader: l}
+	s := NewService(l, w, []Rule{InternetReachability{}}).WithStagedViews(DefaultStagedViewLimits())
+	_, e := s.Correlate(t.Context())
+	require.NoError(t, e)
+	require.Empty(t, w.retracted)
+}
+
+type privateObservations struct {
+	InternetReachability
+	ids []string
+}
+
+func (p privateObservations) Withdrawals(Graph) iter.Seq[string] { return slices.Values(p.ids) }
+
+type withdrawalProbeStore struct {
+	fakeWriter
+	calls  int
+	failOn int
+}
+
+func (s *withdrawalProbeStore) StaleExposureSources(ctx context.Context, before time.Time, ids []string) ([]string, error) {
+	s.calls++
+	if len(ids) > asset.ExposureLookupRows {
+		return nil, fmt.Errorf("oversized test probe: %d IDs", len(ids))
+	}
+	if s.calls == s.failOn {
+		return nil, errors.New("failed after a successful probe")
+	}
+	return s.fakeWriter.StaleExposureSources(ctx, before, ids)
+}
+
+func TestWithdrawalPagesAreBoundedAndFailClosed(t *testing.T) {
+	ids := make([]string, 2*asset.ExposureLookupRows+1)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("private-%d", i)
+	}
+	for _, failOn := range []int{0, 2} {
+		store := &withdrawalProbeStore{fakeWriter: fakeWriter{stale: []string{ids[0], ids[len(ids)-1]}}, failOn: failOn}
+		w := beginWithdrawals()
+		w.observe(t.Context(), store, privateObservations{ids: ids}, Graph{})
+		w.retract(t.Context(), store)
+		if failOn == 0 {
+			require.Equal(t, 3, store.calls)
+			require.Len(t, store.retracted, 1)
+			require.ElementsMatch(t, []string{ids[0], ids[len(ids)-1]}, store.retracted[0])
+		} else {
+			require.Equal(t, 2, store.calls)
+			require.Empty(t, store.retracted)
+		}
+	}
+}
+
+func TestWithdrawalsRefuseOversizedInputOrRetainedMatches(t *testing.T) {
+	wide := strings.Repeat("x", asset.ExposureLookupBytes/2)
+	for _, ids := range [][]string{{wide + wide + "1"}, {wide + "1", wide + "2"}} {
+		store := &withdrawalProbeStore{fakeWriter: fakeWriter{stale: ids}}
+		w := beginWithdrawals()
+		w.observe(t.Context(), store, privateObservations{ids: ids}, Graph{})
+		w.retract(t.Context(), store)
+		require.True(t, w.refused)
+		require.Empty(t, store.retracted)
+		require.LessOrEqual(t, w.matchedBytes, asset.ExposureLookupBytes)
+	}
 }

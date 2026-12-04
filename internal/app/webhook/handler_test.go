@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 
@@ -162,6 +163,49 @@ func TestGitHub_EnqueueError_500(t *testing.T) {
 	rec := post(t, h, "push", body, sign(secret, []byte(body)))
 
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestGitHub_RedeliveryAfterQueueFailure(t *testing.T) {
+	syncer := &fakeSyncer{err: errors.New("queue unavailable")}
+	h := NewHandler(fakeConnectors{conn: ghConnector()}, syncer)
+	body := `{"ref":"refs/heads/main"}`
+	deliver := func() int {
+		return postWithDelivery(t, h, "push", body, sign(secret, []byte(body)), "retry-1").Code
+	}
+	require.Equal(t, http.StatusInternalServerError, deliver())
+	syncer.err = nil
+	require.Equal(t, http.StatusAccepted, deliver())
+	require.Equal(t, http.StatusOK, deliver())
+	require.Equal(t, []string{"c1"}, syncer.enqueued)
+}
+
+type unavailableQueue struct {
+	release chan struct{}
+}
+
+func (q unavailableQueue) EnqueueSync(context.Context, string) error {
+	<-q.release
+	return errors.New("queue unavailable")
+}
+
+func TestGitHub_ConcurrentRedeliveryWaitsForQueueOutcome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := unavailableQueue{release: make(chan struct{})}
+		h := NewHandler(fakeConnectors{conn: ghConnector()}, q)
+		codes := make(chan int, 2)
+		for range 2 {
+			go func() {
+				const body = `{"ref":"refs/heads/main"}`
+				codes <- postWithDelivery(t, h, "push", body, sign(secret, []byte(body)), "duplicate").Code
+			}()
+		}
+		synctest.Wait()
+		require.Empty(t, codes, "neither request may acknowledge a pending enqueue")
+		close(q.release)
+		for range 2 {
+			require.Equal(t, http.StatusInternalServerError, <-codes)
+		}
+	})
 }
 
 // --- replay protection (defect 2) ---

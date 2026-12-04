@@ -96,9 +96,11 @@ through a GitHub App you own.
    end of the installation's URL.
 4. **Create the connector.** Provider **github**, with `app_id`, `installation_id` and the contents of the
    `.pem` as `private_key_pem`.
-5. **Optional, sync on every change.** Set a `webhook_secret` on the connector and add a GitHub webhook to
+5. **Optional, trigger sync from GitHub events.** Set a `webhook_secret` on the connector and add a GitHub webhook to
    `https://<your-host>/api/webhooks/github/<connector-id>` with the same secret
-   ([details](getting-started.md#5-keep-the-data-fresh)).
+   ([details](getting-started.md#5-keep-the-data-fresh)). A verified delivery requests a sync of this connector.
+   Pushes to other branches are ignored because the collector reads the default branch. If queueing fails,
+   redeliver the failed webhook after the queue recovers. Scheduled syncs continue independently.
 
 ## Okta
 

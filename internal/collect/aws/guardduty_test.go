@@ -535,3 +535,26 @@ func TestGuardDutyEKSContainersRequireScopedIdentity(t *testing.T) {
 	require.NotEqual(t, first.ResourceID, second.ResourceID)
 	require.NotEqual(t, first.ID, second.ID)
 }
+
+func TestGuardDutyIncompletePrincipalAllowsResourceAttribution(t *testing.T) {
+	cases := []struct {
+		name, id, typ string
+		resource      gdtypes.Resource
+	}{
+		{"s3", "bucket", "s3_bucket", gdtypes.Resource{S3BucketDetails: []gdtypes.S3BucketDetail{{Name: awssdk.String("bucket")}}}},
+		{"rds", "arn:aws:rds:eu-west-1:111111111111:db:postgres", "rds_instance", gdtypes.Resource{RdsDbInstanceDetails: &gdtypes.RdsDbInstanceDetails{DbInstanceIdentifier: awssdk.String("postgres")}}},
+		{"eks", "arn:aws:eks:eu-west-1:111111111111:cluster/test", "eks_cluster", gdtypes.Resource{EksClusterDetails: &gdtypes.EksClusterDetails{Arn: awssdk.String("arn:aws:eks:eu-west-1:111111111111:cluster/test")}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.resource.AccessKeyDetails = &gdtypes.AccessKeyDetails{UserType: awssdk.String("IAMUser")}
+			id, typ := guardDutyResource(&tc.resource, "111111111111", "eu-west-1")
+			require.Equal(t, tc.id, id)
+			require.Equal(t, tc.typ, typ)
+			tc.resource.AccessKeyDetails.UserName = awssdk.String("deployer")
+			id, typ = guardDutyResource(&tc.resource, "111111111111", "eu-west-1")
+			require.Equal(t, "arn:aws:iam::111111111111:user/deployer", id)
+			require.Equal(t, "iam_user", typ)
+		})
+	}
+}

@@ -26,6 +26,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/collect/aws"
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/worklimit"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
 func TestAWSProtocolEstatePipeline(t *testing.T) {
@@ -198,4 +199,48 @@ func runAWSProtocolEstate(t *testing.T, mode string) {
 		product.observe(t, ctx, pool, ch, client, cipher, findings, inv, graph)
 	}
 
+}
+
+func TestGuardDutyLegacyFindingClosureAfterIdentityUpgrade(t *testing.T) {
+	ctx := t.Context()
+	url := os.Getenv("TEST_CLICKHOUSE_URL")
+	if url == "" {
+		url = chDSN
+	}
+	ch, err := db.NewCH(ctx, url, 2)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	connectorID := uuid.NewString()
+	check := "Recon:IAMUser/" + connectorID
+	makeRow := func(id, owner string) finding.Finding {
+		return finding.Finding{ID: id, Source: guardDutySource, Type: guardDutyThreatType, Region: "eu-west-1", CheckID: check, Severity: finding.SeverityLow, DetectedAt: time.Now(), Metadata: map[string]string{finding.ProvenanceConnectorKey: owner}}
+	}
+	legacy := makeRow(dbutil.DeterministicID(guardDutySource, "AccessKey", check), connectorID)
+	current := makeRow(dbutil.DeterministicID("aws_guardduty_event", "eu-west-1", "detector", "account", connectorID), connectorID)
+	other := makeRow(uuid.NewString(), "other-"+connectorID)
+	untagged := makeRow(uuid.NewString(), "")
+	svc := finding.NewService(finding.NewCHRepo(ch))
+	rows := []finding.Finding{legacy, current, other, untagged}
+	ids := []string{legacy.ID, current.ID, other.ID, untagged.ID}
+	t.Cleanup(func() {
+		require.NoError(t, ch.Exec(context.Background(), "ALTER TABLE findings DELETE WHERE id IN (?)", ids))
+	})
+	require.NoError(t, svc.RecordObserved(ctx, rows))
+	emitted := map[string]bool{current.ID: true}
+	verify := func(complete bool) {
+		t.Helper()
+		stored, err := svc.ByIDs(ctx, ids)
+		require.NoError(t, err)
+		require.Len(t, stored, len(rows))
+		for _, f := range stored {
+			require.Equal(t, complete && f.ID == legacy.ID, f.Resolved(), f.ID)
+			if f.Resolved() {
+				require.Equal(t, finding.ReasonProviderClosed, f.ResolutionReason)
+			}
+		}
+	}
+	reconcileGuardDutyFindings(ctx, svc, connectorID, nil, emitted)
+	verify(false)
+	reconcileGuardDutyFindings(ctx, svc, connectorID, []collect.ScopeEnumeration{gdScope("eu-west-1")}, emitted)
+	verify(true)
 }

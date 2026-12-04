@@ -367,8 +367,15 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 		return awssdk.ToString(r.ContainerDetails.Id), "container"
 	case r.InstanceDetails != nil && r.InstanceDetails.InstanceId != nil:
 		return awssdk.ToString(r.InstanceDetails.InstanceId), "ec2_instance"
-	case r.AccessKeyDetails != nil:
-		return accessKeyPrincipal(r.AccessKeyDetails, accountID, region)
+	}
+	// An incomplete principal can accompany a fully identified bucket, DB, or cluster.
+	if r.AccessKeyDetails != nil {
+		id, typ = accessKeyPrincipal(r.AccessKeyDetails, accountID, region)
+		if id != "" {
+			return id, typ
+		}
+	}
+	switch {
 	case len(r.S3BucketDetails) > 0 && r.S3BucketDetails[0].Name != nil:
 		return awssdk.ToString(r.S3BucketDetails[0].Name), "s3_bucket"
 	case r.RdsDbInstanceDetails != nil && r.RdsDbInstanceDetails.DbInstanceArn != nil:
@@ -390,6 +397,9 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 		return awssdk.ToString(r.EcsClusterDetails.Arn), "ecs_cluster"
 	case r.LambdaDetails != nil && r.LambdaDetails.FunctionArn != nil:
 		return awssdk.ToString(r.LambdaDetails.FunctionArn), "lambda_function"
+	}
+	if typ != "" {
+		return "", typ
 	}
 	return "", awssdk.ToString(r.ResourceType)
 }

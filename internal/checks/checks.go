@@ -118,7 +118,8 @@ func (c Check) Evaluable(a asset.Asset) bool {
 			return true
 		} // Internal ingress excludes this check.
 		if a.Metadata["public_access"] == asset.PublicAccessPossible && a.Metadata["invoker_public"] != "false" {
-			// Public ingress was observed, but IAM was unread or conditional.
+			// Public ingress was observed, but a binding was unread or conditional,
+			// or service-level IAP gates invocation.
 			// Silence cannot close an earlier confirmed grant.
 			return false
 		}

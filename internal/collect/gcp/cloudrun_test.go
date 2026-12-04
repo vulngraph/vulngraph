@@ -9,6 +9,7 @@ import (
 	run "google.golang.org/api/run/v1"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
@@ -341,5 +342,51 @@ func TestUnknownInvokerAccess(t *testing.T) {
 		public, err := invokerIsPublic(policy)
 		require.Error(t, err)
 		require.False(t, public)
+	}
+}
+
+func TestCloudRunInvokerIAMAndIAP(t *testing.T) {
+	check, ok := checks.Default().ByID("gcp-cloudrun-unauthenticated")
+	require.True(t, ok)
+	for _, tc := range []struct {
+		name, ingress, disabled, iap string
+		binding                      bool
+		wantTier                     string
+		wantEvaluable                bool
+		wantIAMCalls                 int
+	}{
+		{"prior public binding", "all", "false", "", true, asset.PublicAccessConfirmed, true, 1},
+		{"binding removed after disabling check", "all", "true", "", false, asset.PublicAccessConfirmed, true, 0},
+		{"default public ingress with disabled check", "", "true", "false", false, asset.PublicAccessConfirmed, true, 0},
+		{"disabled check behind service IAP", "all", "true", "true", false, asset.PublicAccessPossible, false, 0},
+		{"public binding behind service IAP", "all", "false", "true", true, asset.PublicAccessPossible, false, 0},
+		{"disabled check with internal ingress", "internal", "true", "", false, "", true, 0},
+		{"check reenabled without binding", "all", "false", "", false, asset.PublicAccessPossible, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			annotations := map[string]string{"run.googleapis.com/invoker-iam-disabled": tc.disabled}
+			if tc.ingress != "" {
+				annotations["run.googleapis.com/ingress"] = tc.ingress
+			}
+			if tc.iap != "" {
+				annotations["run.googleapis.com/iap-enabled"] = tc.iap
+			}
+			s := toCloudRunService(&run.Service{Metadata: &run.ObjectMeta{Name: "svc", Labels: map[string]string{cloudRunLocationLabel: "region"}, Annotations: annotations}})
+			client := &fakeCloudRun{services: []cloudRunService{s}, invoker: map[string]bool{"svc": tc.binding}}
+			assets, _, err := collectCloudRun(t.Context(), client, "project", now)
+			require.NoError(t, err)
+			require.Len(t, assets, 1)
+			a := assets[0]
+			require.Equal(t, tc.wantTier, a.Metadata["public_access"])
+			require.Equal(t, tc.disabled == "true" && tc.ingress != "internal", a.Metadata["invoker_iam_disabled"] == "true")
+			require.Equal(t, tc.iap == "true", a.Metadata["iap_enabled"] == "true")
+
+			require.Equal(t, tc.wantTier == asset.PublicAccessConfirmed, check.Violates(a))
+			require.Equal(t, tc.wantEvaluable, check.Evaluable(a))
+			require.Len(t, client.iamCalls, tc.wantIAMCalls)
+			if tc.wantIAMCalls == 0 {
+				require.NotContains(t, a.Metadata, "invoker_public", "a skipped binding read has no measured IAM result")
+			}
+		})
 	}
 }

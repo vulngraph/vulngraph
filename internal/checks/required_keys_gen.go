@@ -2344,7 +2344,7 @@ var derivedLogicDigests = map[string]string{
 	"gcp-cloud-asset-inventory-disabled":                              "d7e7dcd0aa3e4b6e",
 	"gcp-cloudrun-env-plaintext-secret":                               "220bd1b183b841d9",
 	"gcp-cloudrun-public":                                             "cad7d2df0f90d4c7",
-	"gcp-cloudrun-unauthenticated":                                    "74943228b4a8207d",
+	"gcp-cloudrun-unauthenticated":                                    "77646ddc6ab004d7",
 	"gcp-cloudsql-binary-log-disabled":                                "6ac76400164ad11d",
 	"gcp-cloudsql-iam-auth-disabled":                                  "919d8faa20711e9a",
 	"gcp-cloudsql-mysql-local-infile":                                 "877d30bdfc94591c",

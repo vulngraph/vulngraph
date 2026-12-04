@@ -889,13 +889,13 @@ func TestCHRepo_CurrentCheckMembership(t *testing.T) {
 	oldCheck := src + "-old"
 	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE source = ?", src) })
 	err = ch.Exec(ctx, `INSERT INTO findings (source,id,check_id,resource_id,synced_at)
-		SELECT ?, v.1, v.2, v.3, now64(9) - toIntervalSecond(v.4)
+		SELECT ?, concat(?, '/', v.1), v.2, v.3, now64(9) - toIntervalSecond(v.4)
 		FROM (SELECT arrayJoin([
 			('moving', ?, 'old-host', 10), ('moving', ?, 'new-host', 1),
 			('reclassified', ?, 'unrelated-host', 10), ('reclassified', ?, 'unrelated-host', 1),
 			('cleared', ?, 'cleared-host', 10), ('cleared', '', 'cleared-host', 1),
 			('unattributed', ?, 'formerly-known', 10), ('unattributed', ?, '', 1)
-		]) AS v) SETTINGS optimize_on_insert=0`, src, check, check, check, src+"-other", oldCheck, check, check)
+		]) AS v) SETTINGS optimize_on_insert=0`, src, src, check, check, check, src+"-other", oldCheck, check, check)
 	require.NoError(t, err)
 
 	t.Run("systemic count", func(t *testing.T) {

@@ -107,18 +107,25 @@ func TestObservationHistoryUsesNarrowReads(t *testing.T) {
 			}, "SELECT id,argMax("+column+",synced_at) FROM "+table+" WHERE startsWith(id,?) GROUP BY id", prefix))
 			require.Equal(t, len(ids), count)
 			require.NoError(t, ch.Exec(ctx, "SYSTEM FLUSH LOGS"))
-			var fullBytes, historyBytes, historyQueries uint64
+			fullTag, historyTag := prefix+"-full", prefix+"-history"
+			var fullBytes, historyBytes, fullRows, historyRows, fullMarks, historyMarks, historyQueries uint64
 			require.NoError(t, ch.Select(ctx, func(rows driver.Rows) error {
 				if !rows.Next() {
 					return fmt.Errorf("missing history-read telemetry")
 				}
-				return rows.Scan(&fullBytes, &historyBytes, &historyQueries)
-			}, `SELECT sumIf(read_bytes,log_comment=?),sumIf(read_bytes,log_comment=?),countIf(log_comment=?) FROM system.query_log WHERE type='QueryFinish' AND startsWith(query,'SELECT') AND log_comment IN (?,?)`, prefix+"-full", prefix+"-history", prefix+"-history", prefix+"-full", prefix+"-history"))
+				return rows.Scan(&fullBytes, &historyBytes, &fullRows, &historyRows, &fullMarks, &historyMarks, &historyQueries)
+			}, `SELECT sumIf(read_bytes,log_comment=?), sumIf(read_bytes,log_comment=?),
+                sumIf(read_rows,log_comment=?), sumIf(read_rows,log_comment=?),
+                sumIf(ProfileEvents['SelectedMarks'],log_comment=?), sumIf(ProfileEvents['SelectedMarks'],log_comment=?),
+                countIf(log_comment=?) FROM system.query_log WHERE type='QueryFinish'
+                AND startsWith(query,'SELECT') AND log_comment IN (?,?)`,
+				fullTag, historyTag, fullTag, historyTag, fullTag, historyTag, historyTag, fullTag, historyTag))
+			t.Logf("full_read_bytes=%d history_read_bytes=%d queries=%d full_read_rows=%d history_read_rows=%d full_selected_marks=%d history_selected_marks=%d",
+				fullBytes, historyBytes, historyQueries, fullRows, historyRows, fullMarks, historyMarks)
 			require.Positive(t, fullBytes)
 			require.Positive(t, historyBytes)
 			require.EqualValues(t, 1, historyQueries)
 			require.Less(t, historyBytes, fullBytes/4, "preserving observation dates must not reload full payloads or enrichment joins")
-			t.Logf("full_read_bytes=%d history_read_bytes=%d queries=%d", fullBytes, historyBytes, historyQueries)
 		})
 	}
 }

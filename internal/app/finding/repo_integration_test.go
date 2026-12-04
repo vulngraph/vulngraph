@@ -880,14 +880,18 @@ func TestCHRepo_CountByCheckID_ExcludesResolved(t *testing.T) {
 // Keep both versions in one insert to exercise reads before background merges.
 func TestCHRepo_CurrentCheckMembership(t *testing.T) {
 	ctx := context.Background()
-	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	ch, err := db.NewCH(ctx, raceTestClickHouseURL(), 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ch.Close() })
 	repo := NewCHRepo(ch)
 	src := fmt.Sprintf("membership-%d", time.Now().UnixNano())
 	check := src + "-check"
 	oldCheck := src + "-old"
-	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE source = ?", src) })
+
+	other := src + "-second"
+	t.Cleanup(func() {
+		require.NoError(t, ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE source IN (?, ?) SETTINGS mutations_sync=1", src, other))
+	})
 	err = ch.Exec(ctx, `INSERT INTO findings (source,id,check_id,resource_id,synced_at)
 		SELECT ?, concat(?, '/', v.1), v.2, v.3, now64(9) - toIntervalSecond(v.4)
 		FROM (SELECT arrayJoin([
@@ -898,6 +902,11 @@ func TestCHRepo_CurrentCheckMembership(t *testing.T) {
 		]) AS v) SETTINGS optimize_on_insert=0`, src, src, check, check, check, src+"-other", oldCheck, check, check)
 	require.NoError(t, err)
 
+	// The same id under another source is a distinct finding. FINAL must
+	// retain its current resource even when the first source moved or cleared.
+	require.NoError(t, ch.Exec(ctx, `INSERT INTO findings (source,id,check_id,resource_id,synced_at)
+	    VALUES (?, ?, ?, 'other-host', now64(9))`, other, src+"/moving", check))
+
 	t.Run("systemic count", func(t *testing.T) {
 		n, err := repo.CountByCheckID(ctx, src, check)
 		require.NoError(t, err)
@@ -906,7 +915,8 @@ func TestCHRepo_CurrentCheckMembership(t *testing.T) {
 	t.Run("compliance export", func(t *testing.T) {
 		resources, err := repo.OpenResourcesByCheck(ctx, []string{check, oldCheck})
 		require.NoError(t, err)
-		require.Equal(t, map[string][]string{check: {"new-host"}}, resources)
+		require.Len(t, resources, 1)
+		require.ElementsMatch(t, []string{"new-host", "other-host"}, resources[check])
 	})
 	t.Run("compliance rollup", func(t *testing.T) {
 		checks, err := repo.DistinctCheckIDs(ctx, src)

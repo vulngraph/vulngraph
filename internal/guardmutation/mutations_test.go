@@ -3471,8 +3471,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestResolve_NotifiesTheResolveObserver", Pkg: "./internal/app/finding",
 		File: "internal/app/finding/service.go",
-		Old:  "\tif s.resolved != nil && len(fresh) > 0 {\n",
-		New:  "\tif false && s.resolved != nil && len(fresh) > 0 {\n",
+		Old:  "\tif s.resolved != nil {\n",
+		New:  "\tif false && s.resolved != nil {\n",
 		Why:  "a resolve never ends the alert episode, so a finding that paged once never pages on regression",
 	},
 	{

@@ -205,11 +205,16 @@ func earliest(ts ...time.Time) time.Time {
 // cloud churn would produce identical data (see resolution.go). An invalid or
 // empty reason is an error, not a silent default.
 func (s *Service) Resolve(ctx context.Context, findings []Finding, reason ResolutionReason) error {
+	_, err := s.resolve(ctx, findings, reason)
+	return err
+}
+
+func (s *Service) resolve(ctx context.Context, findings []Finding, reason ResolutionReason) (int, error) {
 	if len(findings) == 0 {
-		return nil
+		return 0, nil
 	}
 	if !reason.Valid() {
-		return fmt.Errorf("Resolve: %w: %q is not one of fixed/resource_gone/manual/provider_closed",
+		return 0, fmt.Errorf("Resolve: %w: %q is not one of fixed/resource_gone/manual/provider_closed",
 			ErrInvalidResolution, reason)
 	}
 	now := time.Now()
@@ -235,10 +240,14 @@ func (s *Service) Resolve(ctx context.Context, findings []Finding, reason Resolu
 		}
 		stored, err := s.repo.ByIDs(ctx, ids)
 		if err != nil {
-			return fmt.Errorf("Resolve: re-read: %w", err)
+			return 0, fmt.Errorf("Resolve: re-read: %w", err)
 		}
 		for _, st := range stored {
 			caller := byID[st.ID]
+			// Retirement evidence belongs to the resource observed by the caller.
+			if reason == ReasonResourceGone && (caller.ResourceID != st.ResourceID || st.Resolved()) {
+				continue
+			}
 			st.ResolvedAt, st.ResolutionReason = now, reason
 			for _, k := range resolutionMetaKeys {
 				if v, ok := caller.Metadata[k]; ok {
@@ -251,14 +260,17 @@ func (s *Service) Resolve(ctx context.Context, findings []Finding, reason Resolu
 			fresh = append(fresh, st)
 		}
 	}
-	if missing := len(findings) - len(fresh); missing > 0 {
-		log.FromContext(ctx).Warn().Int("missing", missing).Int("requested", len(findings)).Str("reason", string(reason)).
-			Msg("finding: resolve skipped findings the re-read no longer finds")
+	if skipped := len(findings) - len(fresh); skipped > 0 {
+		log.FromContext(ctx).Warn().Int("skipped", skipped).Int("requested", len(findings)).Str("reason", string(reason)).
+			Msg("finding: resolve skipped missing or ineligible findings")
+	}
+	if len(fresh) == 0 {
+		return 0, nil
 	}
 	if err := s.repo.Upsert(ctx, fresh); err != nil {
-		return fmt.Errorf("Resolve: %w", err)
+		return 0, fmt.Errorf("Resolve: %w", err)
 	}
-	if s.resolved != nil && len(fresh) > 0 {
+	if s.resolved != nil {
 		ids := make([]string, len(fresh))
 		for i, f := range fresh {
 			ids[i] = f.ID
@@ -271,10 +283,10 @@ func (s *Service) Resolve(ctx context.Context, findings []Finding, reason Resolu
 				Msg("finding: resolve observer failed; a regression of these findings may not re-alert")
 		}
 	}
-	if s.resolvedRows != nil && len(fresh) > 0 {
+	if s.resolvedRows != nil {
 		s.resolvedRows(ctx, fresh)
 	}
-	return nil
+	return len(fresh), nil
 }
 
 // resolutionMetaKeys are the metadata a resolver records about the resolution
@@ -311,10 +323,11 @@ func (s *Service) ResolveGoneByResourceIDs(ctx context.Context, ids []string) (i
 		if len(open) == 0 {
 			continue
 		}
-		if err := s.Resolve(ctx, open, ReasonResourceGone); err != nil {
+		n, err := s.resolve(ctx, open, ReasonResourceGone)
+		if err != nil {
 			return resolved, fmt.Errorf("ResolveGoneByResourceIDs: %w", err)
 		}
-		resolved += len(open)
+		resolved += n
 	}
 	return resolved, nil
 }

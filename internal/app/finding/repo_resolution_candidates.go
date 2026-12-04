@@ -18,9 +18,8 @@ const resolutionCandidatesByResources = `SELECT id,
  argMax(resolved_at,synced_at) AS current_resolved
  FROM findings
  WHERE id IN (SELECT id FROM findings WHERE source IN ('cspm','iac_terraform') AND resource_id IN (%s))
- AND resource_id IN (%s)
  GROUP BY id
- HAVING current_source IN ('cspm','iac_terraform') AND toYear(current_resolved)<=2000
+ HAVING argMax(resource_id,synced_at) IN (%s) AND current_source IN ('cspm','iac_terraform') AND toYear(current_resolved)<=2000
  LIMIT %d`
 
 func (r *CHRepo) ResolutionCandidatesByResourceIDs(ctx context.Context, ids []string) ([]ResolutionCandidate, error) {

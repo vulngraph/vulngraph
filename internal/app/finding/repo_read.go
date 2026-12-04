@@ -3,6 +3,7 @@ package finding
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -46,19 +47,8 @@ const (
 	// identical to a FINAL read's result but without FINAL's whole-table merge
 	// (mirrors selectFindingByID; skip indexes don't apply under FINAL, so a
 	// filtered FINAL would full-scan the table instead of pruning to the
-	// matching granules). Each caller splits its filters two ways: a
-	// pre-aggregation WHERE for columns baked into the finding's deterministic
-	// ID (source, resource_id, check_id, id itself) that cannot differ across
-	// versions of the same id, and a post-aggregation HAVING (referencing these
-	// SELECT aliases) for every enrichment/lifecycle column that can: score,
-	// severity, enriched_at, safety_class, must_fix_class, resolved_at and
-	// detected_at all change on re-enrich/re-observe. source/resource_id/
-	// check_id are deliberately left unaliased (bare argMax(...), no "AS"):
-	// ClickHouse resolves a bare identifier against a SELECT-list alias of the
-	// same name even inside WHERE, so aliasing them would make a
-	// pre-aggregation `resource_id = ?` predicate resolve to the aggregate
-	// expression instead of the raw column and fail with "Aggregate function
-	// ... is found in WHERE".
+	// matching granules). Resource membership must be checked
+	// after selecting the current observation for candidate IDs.
 	//
 	// Mirrors selectFindingByID's flip to finding_enrichment (see its comment
 	// for the aliasing/GROUP BY rationale, unrepeated here). Unlike
@@ -280,25 +270,9 @@ func (r *CHRepo) byIDsBatch(ctx context.Context, ids []string) ([]Finding, error
 }
 
 // ByResourceIDs returns findings whose resource_id is in the given list.
-// resource_id is baked into the finding's deterministic id (dbutil.DeterministicID)
-// so, like id itself, it's identical across every version of a row — a
-// pre-aggregation `resource_id IN (...)` WHERE is correct and, unlike a
-// filtered FINAL, can use the resource_id bloom index instead of a full-table
-// scan. Used by the post-correlate invalidation path to find findings on
-// assets whose exposure edges changed.
-//
-// Returns ErrResultTooLarge past byResourceIDsMaxRows — see that const.
-//
-// fe's subquery is scoped by `id IN (SELECT id FROM findings WHERE
-// resource_id IN (...))` — the same nested-subquery scoping pattern
-// costAtRiskFrom established, since finding_enrichment carries no
-// resource_id column of its own to filter on directly. The resource_id
-// placeholder list therefore appears TWICE in the query text (fe's nested
-// subquery, then the outer WHERE), binding [ids..., ids...]. This does mean
-// findings gets scanned twice for the same resource_id predicate, but both
-// scans use the resource_id bloom index, so it's index-probe cost, not a
-// full scan. Revisit if byResourceIDsMaxRows batches grow large enough for
-// that doubling to matter.
+// A resource predicate discovers candidate IDs. Provider-native IDs can move
+// between resources, so only their latest observation establishes membership.
+// Returns ErrResultTooLarge past byResourceIDsMaxRows.
 func (r *CHRepo) ByResourceIDs(ctx context.Context, ids []string) ([]Finding, error) {
 	batches, err := dbutil.CHStringBatches(ids)
 	if err != nil {
@@ -326,12 +300,8 @@ func (r *CHRepo) byResourceIDsBatch(ctx context.Context, ids []string) ([]Findin
 	defer cancel()
 
 	placeholders, idArgs := dbutil.CHIn(ids)
-	args := append(append([]any{}, idArgs...), idArgs...)
-	// +1 so exceeding the guard is detectable rather than indistinguishable from
-	// a result that happens to land exactly on it.
-	query := fmt.Sprintf(selectFindingsArgMax, "id IN (SELECT id FROM findings WHERE resource_id IN ("+placeholders+"))") +
-		" WHERE f.resource_id IN (" + placeholders + ") GROUP BY " + findingEnrichmentGroupBy +
-		fmt.Sprintf(" LIMIT %d", byResourceIDsMaxRows+1)
+	args := slices.Concat(idArgs, idArgs, idArgs)
+	query := byResourceIDsQuery(placeholders)
 
 	var out []Finding
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
@@ -357,6 +327,13 @@ func (r *CHRepo) byResourceIDsBatch(ctx context.Context, ids []string) ([]Findin
 			ErrResultTooLarge, len(ids), byResourceIDsMaxRows)
 	}
 	return out, nil
+}
+
+func byResourceIDsQuery(keys string) string {
+	candidates := "id IN (SELECT id FROM findings WHERE resource_id IN (" + keys + "))"
+	return fmt.Sprintf(selectFindingsArgMax, candidates) + " WHERE f." + candidates +
+		" GROUP BY " + findingEnrichmentGroupBy + " HAVING argMax(f.resource_id,f.synced_at) IN (" + keys + ")" +
+		fmt.Sprintf(" LIMIT %d", byResourceIDsMaxRows+1)
 }
 
 // Get returns one finding by ID (argMax collapses ReplacingMergeTree versions

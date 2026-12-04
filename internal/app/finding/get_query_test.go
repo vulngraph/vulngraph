@@ -112,16 +112,9 @@ func TestByIDsQuery_ScopesJoinAndBindsIDsTwice(t *testing.T) {
 // unscoped.
 func TestByResourceIDsQuery_ScopesJoinViaNestedSubquery(t *testing.T) {
 	placeholders := "?,?"
-	feScope := "id IN (SELECT id FROM findings WHERE resource_id IN (" + placeholders + "))"
-	query := fmt.Sprintf(selectFindingsArgMax, feScope) +
-		" WHERE f.resource_id IN (" + placeholders + ") GROUP BY " + findingEnrichmentGroupBy +
-		fmt.Sprintf(" LIMIT %d", byResourceIDsMaxRows+1)
-
+	query := byResourceIDsQuery(placeholders)
 	require.Contains(t, query, "FROM finding_enrichment WHERE id IN (SELECT id FROM findings WHERE resource_id IN (")
-	require.Equal(t, 2, strings.Count(query, "resource_id IN ("),
-		"the resource_id list must appear exactly twice: fe's nested subquery, then the outer WHERE")
-	feIdx := strings.Index(query, "FROM finding_enrichment")
-	outerIdx := strings.Index(query, "WHERE f.resource_id IN (")
-	require.Less(t, feIdx, outerIdx,
-		"fe's nested-subquery scope must bind textually BEFORE the outer WHERE's resource_id list")
+	require.Contains(t, query, "WHERE f.id IN (SELECT id FROM findings WHERE resource_id IN (")
+	require.Contains(t, query, "HAVING argMax(f.resource_id,f.synced_at) IN (?,?) LIMIT")
+	require.Equal(t, 6, strings.Count(query, "?"))
 }

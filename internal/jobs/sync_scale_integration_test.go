@@ -29,14 +29,15 @@ import (
 )
 
 type scaleCollector struct {
+	kind             connector.Type
 	data             []byte
 	changed, partial bool
 }
 
-func (s *scaleCollector) Collect(context.Context, map[string]string) (collect.Result, error) {
-	var r collect.Result
-	if err := json.Unmarshal(s.data, &r); err != nil {
-		return r, err
+func (s *scaleCollector) Collect(ctx context.Context, _ map[string]string) (collect.Result, error) {
+	r, err := readRecordedCollection(ctx, s.kind, s.data)
+	if err != nil {
+		return collect.Result{}, err
 	}
 	if s.changed {
 		for i := 0; i < len(r.Assets); i += 100 {
@@ -58,6 +59,68 @@ func (s *scaleCollector) Collect(context.Context, map[string]string) (collect.Re
 		r.Partial = true
 	}
 	return r, nil
+}
+
+// The recorded Kubernetes collector uses the prod cluster prefix for IDs. Its replay
+// must verify the physical UID observed from the original namespace listing.
+func recordedConnectorConfig(kind connector.Type) []byte {
+	if kind == connector.TypeKubernetes {
+		return []byte(`{"cluster_name":"prod"}`)
+	}
+	return []byte(`{}`)
+}
+
+func readRecordedCollection(ctx context.Context, kind connector.Type, data []byte) (collect.Result, error) {
+	var r collect.Result
+	if err := json.Unmarshal(data, &r); err != nil {
+		return collect.Result{}, err
+	}
+	if kind != connector.TypeKubernetes {
+		return r, nil
+	}
+	for _, a := range r.Assets {
+		if a.Type != "k8s_cluster" {
+			continue
+		}
+		scope, uid := a.Metadata["configured_name"], a.Metadata["kube_system_uid"]
+		if scope == "" || uid == "" {
+			return collect.Result{}, fmt.Errorf("missing cluster name or kube-system UID in Kubernetes fixture")
+		}
+		if err := collect.ObserveKubernetesIdentity(ctx, scope, uid); err != nil {
+			return collect.Result{}, err
+		}
+		return r, nil
+	}
+	return collect.Result{}, fmt.Errorf("missing cluster asset in Kubernetes fixture")
+}
+
+// A recorded collection cannot manufacture the UID from its connector config.
+func TestRecordedKubernetesCollectorsCheckPhysicalUID(t *testing.T) {
+	for _, tc := range []struct {
+		uid   string
+		valid bool
+	}{{"original", true}, {"other", false}, {"", false}} {
+		raw, err := json.Marshal(collect.Result{Assets: []asset.Asset{{Type: "k8s_cluster", Metadata: map[string]string{"configured_name": "prod", "kube_system_uid": tc.uid}}}})
+		require.NoError(t, err)
+		for _, c := range []collect.Collector{&scaleCollector{kind: connector.TypeKubernetes, data: raw}, &soakCollector{kind: connector.TypeKubernetes, data: raw}} {
+			ctx := collect.WithKubernetesIdentityGate(t.Context(), func(_ context.Context, scope, uid string) error {
+				if scope != "prod" || uid != "original" {
+					return connector.ErrKubernetesScopeConflict
+				}
+				return nil
+			})
+			result, err := c.Collect(ctx, map[string]string{"cluster_name": "prod", "kube_system_uid": "original"})
+			if tc.valid {
+				require.NoError(t, err)
+				require.NoError(t, collect.RequireKubernetesIdentity(ctx))
+				require.Len(t, result.Assets, 1)
+			} else {
+				require.Error(t, err)
+				require.Error(t, collect.RequireKubernetesIdentity(ctx))
+				require.Empty(t, result.Assets)
+			}
+		}
+	}
 }
 
 type connectorSyncMeasurement struct {
@@ -105,7 +168,7 @@ func TestConnectorSyncThroughput(t *testing.T) {
 			require.Len(t, files, 1, "each connector needs a measured fixture")
 			data, err := os.ReadFile(files[0])
 			require.NoError(t, err)
-			producer := &scaleCollector{data: data}
+			producer := &scaleCollector{kind: connector.Type(name), data: data}
 			fixture, err := producer.Collect(ctx, nil)
 			require.NoError(t, err)
 			want := map[string]bool{}
@@ -113,7 +176,7 @@ func TestConnectorSyncThroughput(t *testing.T) {
 				want[a.ID] = true
 			}
 			id := uuid.NewString()
-			enc, err := cipher.EncryptWithAAD([]byte(`{}`), []byte("connector:"+id))
+			enc, err := cipher.EncryptWithAAD(recordedConnectorConfig(connector.Type(name)), []byte("connector:"+id))
 			require.NoError(t, err)
 			_, err = pool.Exec(ctx, `INSERT INTO connectors(id,type,name,config_enc) VALUES($1,$2,$3,$4)`, id, name, "benchmark-"+name, enc)
 			require.NoError(t, err)

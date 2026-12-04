@@ -89,11 +89,11 @@ func TestPipelineSoak(t *testing.T) {
 		require.Len(t, files, 1)
 		data, err := os.ReadFile(files[0])
 		require.NoError(t, err)
-		p := &soakCollector{data: data, entered: make(chan struct{})}
+		p := &soakCollector{kind: connector.Type(kind), data: data, entered: make(chan struct{})}
 		producers[kind] = p
 		registry.Register(connector.Type(kind), p)
 		id := uuid.NewString()
-		enc, err := cipher.EncryptWithAAD([]byte(`{}`), []byte("connector:"+id))
+		enc, err := cipher.EncryptWithAAD(recordedConnectorConfig(connector.Type(kind)), []byte("connector:"+id))
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, "INSERT INTO connectors(id,type,name,config_enc) VALUES($1,$2,$3,$4)", id, kind, "soak-"+kind, enc)
 		require.NoError(t, err)

@@ -3911,6 +3911,7 @@
         "job:refresh_osv_malfeed",
         "module:internal/intel/osv/cvss.go",
         "module:internal/intel/osv/distro.go",
+        "module:internal/intel/osv/fixed_version.go",
         "module:internal/intel/osv/fixture_integration.go",
         "module:internal/intel/osv/hits.go",
         "module:internal/intel/osv/malfeed.go",

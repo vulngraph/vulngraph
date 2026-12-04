@@ -483,9 +483,9 @@ func OSVScanStaleness(ctx context.Context, pool *pgxpool.Pool) (scannedCount int
 // it pairs the binary's name with another package's version.
 func upgradeRemediation(binary, source, fixed string) string {
 	if binary == "" || binary == source {
-		return fmt.Sprintf("Upgrade %s to %s or later.", source, fixed)
+		return fmt.Sprintf("Upgrade %s to %s.", source, fixed)
 	}
-	return fmt.Sprintf("Upgrade %s to the build from source package %s %s or later.", binary, source, fixed)
+	return fmt.Sprintf("Upgrade %s to the build from source package %s %s.", binary, source, fixed)
 }
 
 // supplyChainFinding shapes one hit into a finding on the binary package purl
@@ -510,7 +510,7 @@ func supplyChainFinding(p osv.Package, purl, name string, h osv.Hit, now time.Ti
 	title, description := h.Describe(p.Name)
 	meta := map[string]string{"advisory": h.Advisory()}
 	remediation := "No fixed version identified for this package release; review the advisory."
-	if fixed := v.FixedVersion(p); !malicious && fixed != "" {
+	if fixed := h.FixedVersion(p); !malicious && fixed != "" {
 		meta["fixed_package"] = p.Name
 		meta["fixed_version"] = fixed
 		remediation = upgradeRemediation(name, p.Name, fixed)

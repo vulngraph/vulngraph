@@ -344,8 +344,8 @@ func TestSupplyChainFinding_Remediation(t *testing.T) {
 // remediation must not pair a binary's name with it as if it were the
 // binary's own version.
 func TestUpgradeRemediation(t *testing.T) {
-	require.Equal(t, "Upgrade lodash to 4.17.21 or later.", upgradeRemediation("lodash", "lodash", "4.17.21"))
-	require.Equal(t, "Upgrade libssl3 to the build from source package openssl 3.0.11-1~deb12u2 or later.",
+	require.Equal(t, "Upgrade lodash to 4.17.21.", upgradeRemediation("lodash", "lodash", "4.17.21"))
+	require.Equal(t, "Upgrade libssl3 to the build from source package openssl 3.0.11-1~deb12u2.",
 		upgradeRemediation("libssl3", "openssl", "3.0.11-1~deb12u2"))
 }
 

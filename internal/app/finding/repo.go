@@ -559,14 +559,23 @@ const distinctCheckIDs = openFindingsCTE + `
 
 // Filter candidate identities before grouping, then apply mutable check and
 // lifecycle conditions to the winning version of each (source, id).
+//
+// LIMIT 1 BY reads the winning row in table order (source, id) and keeps no
+// per-finding aggregate state, unlike argMax over a tuple of strings, which
+// is the larger part of this read's memory on a popular check.
 const openFindingsCTE = `WITH open_findings AS (
-		SELECT v.1 AS check_id, v.2 AS resource_id FROM (
-			SELECT argMax(tuple(check_id,resource_id,resolved_at), synced_at) AS v
-			FROM findings %s
-			GROUP BY source, id
+		SELECT check_id, resource_id FROM (
+			SELECT check_id, resource_id, resolved_at FROM findings %s
+			ORDER BY source, id, synced_at DESC LIMIT 1 BY source, id
 		)
-		WHERE v.3 < toDateTime('2000-01-01 00:00:00') AND %s
+		WHERE resolved_at < toDateTime('2000-01-01 00:00:00') AND %s
 	)`
+
+// checkCandidates narrows the read to findings that have ever carried one of
+// the checks. The hash set costs 8 bytes per finding where the (source, id)
+// strings cost several times that; a collision only admits one more candidate,
+// which the current-version condition then rejects.
+const checkCandidates = "WHERE cityHash64(source,id) IN (SELECT cityHash64(source,id) FROM findings WHERE %s)"
 
 // notVerifiedDead keeps a resource unless a matched assets row proves it
 // gone (state 2 above); an unmatched resource stays evidence (state 3).
@@ -593,7 +602,7 @@ func (r *CHRepo) DistinctCheckIDs(ctx context.Context, source string) ([]string,
 		innerWhere = "WHERE source = ?"
 		args = append(args, source)
 	}
-	query := fmt.Sprintf(distinctCheckIDs, innerWhere, "v.1 != ''")
+	query := fmt.Sprintf(distinctCheckIDs, innerWhere, "check_id != ''")
 
 	var ids []string
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
@@ -615,8 +624,8 @@ func (r *CHRepo) DistinctCheckIDs(ctx context.Context, source string) ([]string,
 // A former check match identifies a candidate, but only its current version
 // can contribute a resource to the systemic score.
 var countByCheckID = fmt.Sprintf(openFindingsCTE,
-	"WHERE source = ? AND id IN (SELECT id FROM findings WHERE source = ? AND check_id = ?)",
-	"v.1 = ?") + ` SELECT uniqExact(resource_id) FROM open_findings WHERE resource_id != ''`
+	"WHERE source = ? AND cityHash64(id) IN (SELECT cityHash64(id) FROM findings WHERE source = ? AND check_id = ?)",
+	"check_id = ?") + ` SELECT uniqExact(resource_id) FROM open_findings WHERE resource_id != ''`
 
 // CountByCheckID returns the number of distinct resources that currently have
 // a finding with the given check_id and source. Used by the CrossCluster enrich

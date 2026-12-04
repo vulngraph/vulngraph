@@ -35,8 +35,8 @@ func (r *CHRepo) OpenResourcesByCheck(ctx context.Context, checkIDs []string) (m
 	qCtx, cancel := context.WithTimeout(ctx, openResourcesTimeout)
 	defer cancel()
 	ph, args := dbutil.CHIn(checkIDs)
-	candidates := "WHERE (source,id) IN (SELECT source,id FROM findings WHERE check_id IN (" + ph + "))"
-	query := fmt.Sprintf(openResourcesByCheck, candidates, "v.1 IN ("+ph+")")
+	candidates := fmt.Sprintf(checkCandidates, "check_id IN ("+ph+")")
+	query := fmt.Sprintf(openResourcesByCheck, candidates, "check_id IN ("+ph+")")
 	args = append(args, args...)
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {

@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -39,7 +41,8 @@ type Handler struct {
 	// replay dedups on a hash of the signed body so a captured, validly-signed
 	// payload can't be replayed to force repeated syncs. See GitHub's doc
 	// comment for the threat model this does and does not cover.
-	replay *replayGuard
+	replay     *replayGuard
+	deliveries singleflight.Group
 }
 
 func NewHandler(connectors ConnectorLookup, syncer Syncer) *Handler {
@@ -117,17 +120,6 @@ func (h *Handler) GitHub(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("missing X-GitHub-Delivery header"))
 		return
 	}
-	sum := sha256.Sum256(body)
-	if h.replay.seenBefore(id + ":" + hex.EncodeToString(sum[:])) {
-		log.FromContext(r.Context()).Warn().Str("connector_id", id).Str("delivery_id", deliveryID).
-			Msg("webhook: replayed delivery rejected")
-		// 2xx, not an error status: this is a valid, already-processed
-		// delivery from GitHub's point of view, and a non-2xx here would
-		// make GitHub's own retry logic redeliver it again.
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-
 	switch r.Header.Get("X-GitHub-Event") {
 	case "":
 		errs.WriteHTTPError(w, errs.InvalidInput("missing X-GitHub-Event header"))
@@ -145,14 +137,28 @@ func (h *Handler) GitHub(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := h.syncer.EnqueueSync(r.Context(), id); err != nil {
+	sum := sha256.Sum256(body)
+	key := id + ":" + hex.EncodeToString(sum[:])
+	// Concurrent redeliveries share the outcome of the queue insert. Remember
+	// only successful inserts so a transient failure can be retried.
+	status, err, _ := h.deliveries.Do(key, func() (any, error) {
+		if h.replay.contains(key) {
+			return http.StatusOK, nil
+		}
+		if err := h.syncer.EnqueueSync(r.Context(), id); err != nil {
+			return nil, err
+		}
+		h.replay.seenBefore(key)
+		return http.StatusAccepted, nil
+	})
+	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Str("connector_id", id).Msg("webhook: enqueue sync failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to enqueue sync"))
 		return
 	}
 	log.FromContext(r.Context()).Info().Str("connector_id", id).
-		Str("event", r.Header.Get("X-GitHub-Event")).Msg("webhook: targeted sync enqueued")
-	w.WriteHeader(http.StatusAccepted)
+		Str("event", r.Header.Get("X-GitHub-Event")).Int("status", status.(int)).Msg("webhook: delivery handled")
+	w.WriteHeader(status.(int))
 }
 
 // pushOffDefaultBranch reports whether a push payload names a ref other than

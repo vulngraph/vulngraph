@@ -129,7 +129,7 @@ if [[ -n "${PERF_ENVELOPE_DOCKER_SUBNET:-}" ]]; then network_args+=(--subnet "$P
 bounded 10 docker network create "${network_args[@]+"${network_args[@]}"}" "$suffix" >/dev/null
 if [[ "$localstack_sync" = 1 ]]; then
  bounded 180 docker run -d --name "$suffix-localstack" --network "$suffix" --network-alias vg-sync-localstack \
-  --cpus 2 --memory 2g -e SERVICES=route53,ec2 -p 127.0.0.1::4566 localstack/localstack:4.8 >/dev/null
+  --cpus 2 --memory 2g -e SERVICES=route53,ec2,sqs -e SQS_ENDPOINT_STRATEGY=dynamic -p 127.0.0.1::4566 localstack/localstack:4.8 >/dev/null
  bounded 60 docker run -d --name "$suffix-ecs" --network "$suffix" --network-alias vg-sync-ecs --cpus 1 --memory 512m -e MOTO_ACCOUNT_ID=000000000000 -p 127.0.0.1::5000 motoserver/moto@sha256:344e076f31ad1f5ff1ec4492f741e7d42911d1c7a1ef9b1590f56c340b968513 >/dev/null
  bounded 300 bash "$root/scripts/prepare-localstack-sync.sh" "$output" "$suffix-localstack" "$suffix-ecs" > "$output/prepare-localstack.log" 2>&1
 fi

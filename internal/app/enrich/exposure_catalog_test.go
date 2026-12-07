@@ -29,6 +29,8 @@ func TestExposureScoringUsesCatalogEvidence(t *testing.T) {
 	}{
 		{"missing block", "gcp-gcs-public-access-not-prevented", bucket(asset.ProviderGCP, "gcs_bucket", map[string]string{"public_access_prevention_effective": "not_enforced"}), false},
 		{"public grant", "gcp-gcs-public-bucket", bucket(asset.ProviderGCP, "gcs_bucket", map[string]string{"public": "true"}), true},
+		{"anonymous OCI reads", "oci-bucket-public-read", bucket(asset.ProviderOCI, "oci_bucket", map[string]string{"public_access_type": "ObjectRead"}), true},
+		{"anonymous OCI reads by name", "oci-bucket-public-read", bucket(asset.ProviderOCI, "oci_bucket", map[string]string{"public_access_type": "ObjectReadWithoutList"}), true},
 		{"possible S3 grant", "aws-s3-public-bucket", bucket(asset.ProviderAWS, "s3_bucket", map[string]string{"public": "true", "public_access": "possible"}), false},
 		{"confirmed S3 grant", "aws-s3-public-bucket", bucket(asset.ProviderAWS, "s3_bucket", map[string]string{"public": "true", "public_access": "confirmed"}), true},
 		{"open vault grant", "aws-backup-vault-policy-public", bucket(asset.ProviderAWS, "backup_vault", map[string]string{"public_access": "confirmed"}), true},

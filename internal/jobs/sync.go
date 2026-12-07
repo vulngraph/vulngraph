@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -18,6 +19,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/forget"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/internal/collect/aws"
 	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/internal/worklimit"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -25,7 +27,8 @@ import (
 
 // SyncConnectorArgs runs a full sync of one connector.
 type SyncConnectorArgs struct {
-	ConnectorID string `json:"connector_id" river:"unique"`
+	ConnectorID         string                   `json:"connector_id" river:"unique"`
+	SecurityGroupChange *aws.SecurityGroupChange `json:"security_group_change,omitempty" river:"unique"`
 }
 
 func (SyncConnectorArgs) Kind() string { return "sync_connector" }
@@ -64,6 +67,7 @@ type scopeForgetter interface {
 // recorded on the connector, success or failure.
 type SyncWorker struct {
 	river.WorkerDefaults[SyncConnectorArgs]
+	pool       *pgxpool.Pool
 	connectors *connector.Service
 	registry   *collect.Registry
 	assets     *asset.Service
@@ -107,6 +111,37 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		return river.JobCancel(fmt.Errorf("Work: connector %s is an aws_org connector; discovery syncs it", c.ID))
 	}
 
+	// Full inventories and distinct rule hints have separate durable jobs. Serialize
+	// reads and writes for event-enabled connectors so an older observation cannot
+	// publish after a newer one. A contending job leaves its River slot on snooze.
+	if c.Type == connector.TypeAWS && (c.Config["event_queue_name"] != "" || job.Args.SecurityGroupChange != nil) {
+		if w.pool == nil {
+			return errors.New("AWS event sync requires a database pool")
+		}
+		tx, err := w.pool.Begin(ctx)
+		if err != nil {
+			return fmt.Errorf("start AWS sync guard: %w", err)
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = tx.Rollback(cleanup)
+		}()
+		var acquired bool
+		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", "aws-rule-sync:"+c.ID).Scan(&acquired); err != nil {
+			return fmt.Errorf("acquire AWS sync guard: %w", err)
+		}
+		if !acquired {
+			return river.JobSnooze(5 * time.Second)
+		}
+		c, err = w.connectors.Get(ctx, c.ID)
+		if err != nil {
+			return fmt.Errorf("reload guarded AWS connector: %w", err)
+		}
+		if !c.Enabled || (job.Args.SecurityGroupChange != nil && c.Config["event_queue_name"] == "") {
+			return river.JobCancel(errors.New("AWS event connector disabled"))
+		}
+	}
 	collector, err := w.registry.For(c.Type)
 	if err != nil {
 		// No collector for this type yet — record it and stop. Retrying won't help.
@@ -119,6 +154,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		return river.JobCancel(err)
 	}
 
+	if job.Args.SecurityGroupChange != nil {
+		return w.refreshSecurityGroup(ctx, c, collector, *job.Args.SecurityGroupChange)
+	}
 	if c.Type == connector.TypeKubernetes {
 		if err := w.connectors.ReserveKubernetesInventory(ctx, c); err != nil {
 			if recErr := recordSync(ctx, w.connectors, c.ID, err, false, false); recErr != nil {

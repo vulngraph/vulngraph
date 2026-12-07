@@ -191,6 +191,7 @@ func TestBestEffort_OtherFourOhThreeStillPartial(t *testing.T) {
 }
 
 func TestServiceDisabledErr(t *testing.T) {
+	disabled := &googleapi.Error{Code: 403, Message: "SERVICE_DISABLED"}
 	tests := []struct {
 		name string
 		err  error
@@ -204,6 +205,9 @@ func TestServiceDisabledErr(t *testing.T) {
 		{"403 permission denied", &googleapi.Error{Code: 403, Message: "The caller does not have permission"}, false},
 		{"404", &googleapi.Error{Code: 404, Message: "not found"}, false},
 		{"429 quota", &googleapi.Error{Code: 429, Message: "Quota exceeded"}, false},
+		{"joined disabled errors", fmt.Errorf("collection: %w", errors.Join(disabled, disabled)), true},
+		{"nested mixed errors", errors.Join(disabled, fmt.Errorf("partial: %w", errors.Join(disabled, errors.New("unreachable")))), false},
+		{"mixed errors reversed", errors.Join(errors.New("unreachable"), disabled), false},
 		{"wrapped", fmt.Errorf("ListInstances: %w", &googleapi.Error{Code: 403, Errors: []googleapi.ErrorItem{{Reason: "SERVICE_DISABLED"}}}), true},
 	}
 	for _, tt := range tests {

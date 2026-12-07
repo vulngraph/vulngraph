@@ -11,7 +11,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 	compute "google.golang.org/api/compute/v1"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
+
+	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
 type fakeLB struct {
@@ -23,16 +26,18 @@ type fakeLB struct {
 	groups     map[string][]string
 	groupErr   error
 	httpsUnrch []string
+	httpsErr   error
+	sslErr     error
 }
 
 func (f fakeLB) BackendServices(context.Context, string) ([]*compute.BackendService, []string, error) {
 	return f.backends, nil, nil
 }
 func (f fakeLB) TargetHTTPSProxies(context.Context, string) ([]*compute.TargetHttpsProxy, []string, error) {
-	return f.https, f.httpsUnrch, nil
+	return f.https, f.httpsUnrch, f.httpsErr
 }
 func (f fakeLB) TargetSSLProxies(context.Context, string) ([]*compute.TargetSslProxy, error) {
-	return f.ssl, nil
+	return f.ssl, f.sslErr
 }
 func (f fakeLB) SSLPolicies(context.Context, string) ([]*compute.SslPolicy, []string, error) {
 	return f.policies, nil, f.policyErr
@@ -207,4 +212,104 @@ func TestTargetProxyRegionalPolicyFromComputeAPI(t *testing.T) {
 	require.ErrorContains(t, err, "SSLPolicies:")
 	require.ErrorContains(t, err, "TargetHTTPSProxies:")
 	require.Equal(t, "DEFERRED", byID(got)["p/target-proxy/r/web"]["post_quantum_key_exchange_policy"])
+}
+
+func TestGlobalProxyIdentitiesOnCompleteAndPartialListings(t *testing.T) {
+	denied := errors.New("list denied")
+	disabled := &googleapi.Error{Code: 403, Errors: []googleapi.ErrorItem{{Reason: "SERVICE_DISABLED"}}}
+	for _, tc := range []struct {
+		name             string
+		collide          bool
+		httpsErr, sslErr error
+		unreachable      []string
+		wantGlobal       []string
+		wantPartial      bool
+	}{
+		{name: "distinct", wantGlobal: []string{"web", "tcp"}},
+		{name: "collision", collide: true, wantPartial: true, wantGlobal: []string{"web", "tcp"}},
+		{name: "partial HTTPS page with collision", collide: true, httpsErr: denied, wantPartial: true, wantGlobal: []string{"web"}},
+		{name: "partial SSL page with collision", collide: true, sslErr: denied, wantPartial: true, wantGlobal: []string{"tcp"}},
+		{name: "both partial", httpsErr: denied, sslErr: denied, wantPartial: true},
+		{name: "HTTPS global unreachable", unreachable: []string{"global"}, wantPartial: true, wantGlobal: []string{"web"}},
+		{name: "HTTPS regional warning only", unreachable: []string{"regions/us-east1"}, wantPartial: true, wantGlobal: []string{"web", "tcp"}},
+		{name: "disabled sibling cannot mask ambiguity", sslErr: disabled, wantPartial: true, wantGlobal: []string{"tcp"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fakeLB{
+				backends: []*compute.BackendService{{Name: "backend"}},
+				https:    []*compute.TargetHttpsProxy{{Name: "web"}, {Name: "tcp", Region: "regions/r"}},
+				ssl:      []*compute.TargetSslProxy{{Name: "tcp"}},
+				httpsErr: tc.httpsErr, sslErr: tc.sslErr, httpsUnrch: tc.unreachable,
+			}
+			if tc.collide {
+				f.https = append(f.https, &compute.TargetHttpsProxy{Name: "shared", SslPolicy: modernLink})
+				f.ssl = append(f.ssl, &compute.TargetSslProxy{Name: "shared", SslPolicy: weakLink})
+			}
+			var res collect.Result
+			bestEffort(t.Context(), &res, "gcp load balancing", func() error {
+				assets, err := collectLoadBalancing(t.Context(), f, "p", time.Now())
+				res.Assets = append(res.Assets, assets...)
+				return err
+			})
+			require.Equal(t, tc.wantPartial, res.Partial)
+			require.Empty(t, res.CompletedEnumerations)
+			want := []string{"p/backend-service/global/backend", "p/target-proxy/r/tcp"}
+			for _, name := range tc.wantGlobal {
+				want = append(want, "p/target-proxy/global/"+name)
+			}
+			var ids []string
+			for _, a := range res.Assets {
+				ids = append(ids, a.ID)
+			}
+			require.ElementsMatch(t, want, ids)
+		})
+	}
+}
+
+func TestGlobalProxyAPIScopeWarnings(t *testing.T) {
+	for _, tc := range []struct {
+		name, https, ssl   string
+		wantSSL, wantHTTPS bool
+		wantError          bool
+	}{
+		{"regional HTTPS warning", `"items":{"regions/r":{"warning":{"code":"UNREACHABLE"}}}`, "", true, true, true},
+		{"global HTTPS warning", `"items":{"global":{"warning":{"code":"UNREACHABLE"}}}`, "", false, true, true},
+		{"unscoped HTTPS warning", `"warning":{"code":"UNREACHABLE"}`, "", false, true, true},
+		{"unscoped SSL warning", "", `"warning":{"code":"UNREACHABLE"}`, true, false, true},
+		{"empty page warnings", `"warning":{"code":"NO_RESULTS_ON_PAGE"}`, `"warning":{"code":"NO_RESULTS_ON_PAGE"}`, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				var page string
+				switch r.URL.Path {
+				case "/projects/p/aggregated/targetHttpsProxies":
+					page = `"items":{"global":{"targetHttpsProxies":[{"name":"web"}]}},"nextPageToken":"next"`
+					if r.URL.Query().Get("pageToken") != "" {
+						page = tc.https
+					}
+				case "/projects/p/global/targetSslProxies":
+					page = `"items":[{"name":"tcp"}],"nextPageToken":"next"`
+					if r.URL.Query().Get("pageToken") != "" {
+						page = tc.ssl
+					}
+				case "/projects/p/aggregated/backendServices", "/projects/p/aggregated/sslPolicies":
+				default:
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = io.WriteString(w, "{"+page+"}")
+			}))
+			defer srv.Close()
+			svc, err := compute.NewService(t.Context(), option.WithHTTPClient(srv.Client()), option.WithEndpoint(srv.URL+"/"))
+			require.NoError(t, err)
+			assets, err := collectLoadBalancing(t.Context(), &realLB{svc: svc}, "p", time.Now())
+			require.Equal(t, tc.wantError, err != nil)
+			md := byID(assets)
+			_, web := md["p/target-proxy/global/web"]
+			_, tcp := md["p/target-proxy/global/tcp"]
+			require.Equal(t, tc.wantHTTPS, web)
+			require.Equal(t, tc.wantSSL, tcp)
+		})
+	}
 }

@@ -405,6 +405,18 @@ func bestEffort(ctx context.Context, result *collect.Result, what string, fn fun
 // The project the error names must be the swept one (target.go): an API
 // disabled on the caller's own quota project is a failed sweep.
 func serviceDisabledErr(ctx context.Context, err error) bool {
+	// A joined partial read can contain both a disabled API and independent
+	// failures. Only downgrade it when every constituent is a disabled API.
+	var joined interface{ Unwrap() []error }
+	if errors.As(err, &joined) {
+		children := joined.Unwrap()
+		for _, child := range children {
+			if !serviceDisabledErr(ctx, child) {
+				return false
+			}
+		}
+		return len(children) > 0
+	}
 	var apiErr *googleapi.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != 403 {
 		return false

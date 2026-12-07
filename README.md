@@ -122,6 +122,9 @@ Vulngraph holds read access to your cloud, so it is built to be a safe thing to 
 
 ## Project status
 
+We evaluate the optional reasoning features by hand with two small golden sets (10 and 8 cases).
+[Evaluation scope and pass criteria](https://docs.vulngraph.ai/capabilities/#reasoning-and-governance).
+
 Pre-1.0: APIs, the graph schema and config keys may change ([`CHANGELOG.md`](CHANGELOG.md)).
 The graph, checks, MCP tools and optional model features ship today, and the [roadmap](ROADMAP.md)
 shows what is next. Support is best effort ([`SUPPORT.md`](SUPPORT.md)), and known limitations are

@@ -312,4 +312,5 @@ export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]
     "aws_access_key_id",
     "aws_secret_access_key",
   ],
+  cloudflare: ["include_access_apps"],
 };

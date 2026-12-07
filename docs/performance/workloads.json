@@ -4793,6 +4793,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "http:POST /api/webhooks/connectors/{id}",
         "http:POST /api/webhooks/github/{id}"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6166,6 +6167,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/app/webhook/domain.go",
+        "module:internal/app/webhook/change.go",
         "module:internal/app/webhook/handler.go",
         "module:internal/app/webhook/replay.go",
         "module:internal/app/webhook/verify.go"

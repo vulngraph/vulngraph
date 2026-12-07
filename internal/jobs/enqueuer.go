@@ -3,11 +3,13 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 )
 
 // InsertClient builds a River client that can only insert jobs (no queues, no
@@ -40,4 +42,21 @@ func (e *Enqueuer) EnqueueOrgDiscovery(ctx context.Context) error {
 		return fmt.Errorf("EnqueueOrgDiscovery: %w", err)
 	}
 	return nil
+}
+
+// ScheduleChange acknowledges a notification only if a future sync will read
+// the provider. Insert returns the state of the conflicting River row under
+// its conflict lock. A running sync may already have passed the changed item.
+// A notBefore in the future schedules the sync for then; a scheduled sync
+// still covers every later notification, so they coalesce into it.
+func (e *Enqueuer) ScheduleChange(ctx context.Context, id string, notBefore time.Time) (bool, error) {
+	var opts *river.InsertOpts
+	if notBefore.After(time.Now()) {
+		opts = &river.InsertOpts{ScheduledAt: notBefore}
+	}
+	r, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: id}, opts)
+	if err != nil {
+		return false, fmt.Errorf("schedule connector change: %w", err)
+	}
+	return !r.UniqueSkippedAsDuplicate || r.Job.State == rivertype.JobStateAvailable || r.Job.State == rivertype.JobStateScheduled || r.Job.State == rivertype.JobStateRetryable, nil
 }

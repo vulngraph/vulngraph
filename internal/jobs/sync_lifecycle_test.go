@@ -140,47 +140,63 @@ func TestCloudFrontViewerPolicyResolution(t *testing.T) {
 }
 
 func TestELBListenerPolicyResolution(t *testing.T) {
-	const checkID = "aws-elbv2-listener-no-pqc-tls"
-	const classical = "HTTPS:443=ELBSecurityPolicy-2016-08"
-	const capable = "HTTPS:443=ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+	const plain = "HTTPS:443=ELBSecurityPolicy-2016-08"
+	const fips = "HTTPS:443=ELBSecurityPolicy-TLS13-1-2-FIPS-2023-04"
+	const pq = "HTTPS:443=ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+	const both = "HTTPS:8443=ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09"
+	const future = "HTTPS:9443=ELBSecurityPolicy-Future"
 	reg := checks.Default()
-	lb := asset.Asset{ID: "test-alb", Provider: asset.ProviderAWS, Type: "load_balancer",
-		Metadata: map[string]string{"type": "application", "tls_listener_policies": classical}}
-	var open []finding.Finding
-	for _, f := range reg.Run([]asset.Asset{lb}, time.Now()) {
-		if f.CheckID == checkID {
-			open = append(open, f)
-		}
-	}
-	require.Len(t, open, 1)
-	for _, tc := range []struct {
-		name, policies    string
-		missing, resolved bool
+	for _, check := range []struct {
+		id, compliant, violating string
 	}{
-		{name: "classical remains", policies: classical},
-		{name: "future policy", policies: "HTTPS:443=ELBSecurityPolicy-Future"},
-		{name: "one unknown among two", policies: capable + ",HTTPS:8443=ELBSecurityPolicy-Future"},
-		{name: "listener observed without policy", policies: "HTTPS:443="},
-		{name: "unread listing", missing: true},
-		{name: "all capable", policies: capable, resolved: true},
-		{name: "no TLS listeners observed", resolved: true},
+		{"aws-elbv2-listener-no-pqc-tls", pq, fips},
+		{"aws-elbv2-listener-no-fips-tls", fips, pq},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			lb.Metadata["tls_listener_policies"] = tc.policies
-			if tc.missing {
-				delete(lb.Metadata, "tls_listener_policies")
+		t.Run(check.id, func(t *testing.T) {
+			lb := asset.Asset{ID: "test-alb", Provider: asset.ProviderAWS, Type: "load_balancer",
+				Metadata: map[string]string{"type": "application", "tls_listener_policies": plain}}
+			var open []finding.Finding
+			for _, f := range reg.Run([]asset.Asset{lb}, time.Now()) {
+				if f.CheckID == check.id {
+					open = append(open, f)
+				}
 			}
-			targets := []asset.Asset{lb}
-			svc := &fakeLifecycler{stored: open}
-			emitted := findingIDs(reg.Run(targets, time.Now()))
-			_, emittedAgain := emitted[open[0].ID]
-			require.Equal(t, tc.policies == classical, emittedAgain)
-			reconcileResolvedFindings(t.Context(), svc, reg, targets, emitted, false)
-			if tc.resolved {
-				require.Equal(t, open, svc.resolved)
-				require.Equal(t, []finding.ResolutionReason{finding.ReasonFixed}, svc.reasons)
-			} else {
-				require.Empty(t, svc.resolved)
+			require.Len(t, open, 1)
+			for _, tc := range []struct {
+				name, policies           string
+				missing, emits, resolves bool
+			}{
+				{name: "known violation remains", policies: plain, emits: true},
+				{name: "other property alone", policies: check.violating, emits: true},
+				{name: "known compliant", policies: check.compliant, resolves: true},
+				{name: "future policy", policies: future},
+				{name: "future name mentions FIPS and PQ", policies: future + "-FIPS-PQ"},
+				{name: "unknown and known good", policies: future + "," + both},
+				{name: "known good and unknown", policies: both + "," + future},
+				{name: "unknown and known bad", policies: future + "," + plain, emits: true},
+				{name: "listener observed without policy", policies: "HTTPS:443="},
+				{name: "unread listing", missing: true},
+				{name: "all compliant", policies: both, resolves: true},
+				{name: "no TLS listeners observed", resolves: true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					lb.Metadata["tls_listener_policies"] = tc.policies
+					if tc.missing {
+						delete(lb.Metadata, "tls_listener_policies")
+					}
+					targets := []asset.Asset{lb}
+					svc := &fakeLifecycler{stored: open}
+					emitted := findingIDs(reg.Run(targets, time.Now()))
+					_, emittedAgain := emitted[open[0].ID]
+					require.Equal(t, tc.emits, emittedAgain)
+					reconcileResolvedFindings(t.Context(), svc, reg, targets, emitted, false)
+					if tc.resolves {
+						require.Equal(t, open, svc.resolved)
+						require.Equal(t, []finding.ResolutionReason{finding.ReasonFixed}, svc.reasons)
+					} else {
+						require.Empty(t, svc.resolved)
+					}
+				})
 			}
 		})
 	}

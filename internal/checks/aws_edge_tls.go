@@ -138,30 +138,19 @@ var awsCloudFrontNoPQCTLS = Check{
 	},
 }
 
-// elbv2NonMatchingTLS returns the HTTPS/TLS listeners of an ALB or NLB
-// whose policy fails ok. Classic balancers record the same key in a different
-// vocabulary and are out of scope.
-func elbv2NonMatchingTLS(a asset.Asset, ok func(policy string) bool) []string {
-	if !lbType(a, lbTypeApplication, lbTypeNetwork) {
-		return nil
-	}
-	var out []string
-	for _, entry := range listedValues(a, "tls_listener_policies") {
-		listener, policy, _ := strings.Cut(entry, "=")
-		if !ok(policy) {
-			out = append(out, listener+"="+policy)
-		}
-	}
-	return out
+func elbv2FIPSPolicy(policy string) (supported, known bool) {
+	_, known = elbv2PolicySupportsMLKEM[policy]
+	return known && slices.Contains(strings.Split(policy, "-"), "FIPS"), known
 }
 
-func isFIPSPolicy(policy string) bool {
-	return slices.Contains(strings.Split(policy, "-"), "FIPS")
+func elbv2PQCPolicy(policy string) (supported, known bool) {
+	supported, known = elbv2PolicySupportsMLKEM[policy]
+	return supported, known
 }
 
-// One confirmed classical listener establishes the finding. Clearing it requires
-// every TLS listener to have a recognized ML-KEM policy, or an observed empty list.
-func elbv2PQCPosture(a asset.Asset) (violates, conclusive bool) {
+// One confirmed violation establishes the finding. Clearing it requires every
+// observed TLS listener to meet the policy requirement, or an observed empty list.
+func elbv2ListenerPolicyPosture(a asset.Asset, classify func(string) (bool, bool)) (violates, conclusive bool) {
 	switch a.Metadata["type"] {
 	case lbTypeClassic, lbTypeGateway:
 		return false, true
@@ -176,8 +165,8 @@ func elbv2PQCPosture(a asset.Asset) (violates, conclusive bool) {
 	conclusive = true
 	for entry := range strings.SplitSeq(policies, ",") {
 		_, policy, _ := strings.Cut(entry, "=")
-		supportsMLKEM, known := elbv2PolicySupportsMLKEM[policy]
-		if known && !supportsMLKEM {
+		supported, known := classify(policy)
+		if known && !supported {
 			return true, true
 		}
 		if !known {
@@ -194,14 +183,15 @@ func tlsPolicyEvidence(a asset.Asset) map[string]string {
 var awsELBv2ListenerNoFIPS = Check{
 	ID:          "aws-elbv2-listener-no-fips-tls",
 	Title:       "Load balancer TLS listener does not use a FIPS security policy",
-	Description: "An HTTPS (ALB) or TLS (NLB) listener uses a security policy whose name has no FIPS component, so TLS is terminated with cipher suites not restricted to FIPS 140 approved algorithms. Required wherever a FIPS-validated posture is a compliance obligation. Balancers with no TLS listener are not flagged. Graded Low.",
+	Description: "An HTTPS (ALB) or TLS (NLB) listener uses a documented AWS security policy outside the FIPS policy set. Review this listener if your workloads require a FIPS security policy.",
 	Remediation: "Console: EC2 → Load Balancers → the balancer → Listeners → the listener → Edit → Security policy, pick a FIPS policy such as ELBSecurityPolicy-TLS13-1-2-FIPS-2023-04. CLI: `aws elbv2 modify-listener --listener-arn ARN --ssl-policy ELBSecurityPolicy-TLS13-1-2-FIPS-2023-04`. Check client compatibility first.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderAWS,
 	AssetType:   "load_balancer",
 	Violates: func(a asset.Asset) bool {
-		return len(elbv2NonMatchingTLS(a, isFIPSPolicy)) > 0
+		violates, _ := elbv2ListenerPolicyPosture(a, elbv2FIPSPolicy)
+		return violates
 	},
 	TableProbes: []string{"HTTPS:443=ELBSecurityPolicy-2016-08"},
 	EvidenceFor: tlsPolicyEvidence,
@@ -217,7 +207,7 @@ var awsELBv2ListenerNoPQC = Check{
 	Provider:    asset.ProviderAWS,
 	AssetType:   "load_balancer",
 	Violates: func(a asset.Asset) bool {
-		violates, _ := elbv2PQCPosture(a)
+		violates, _ := elbv2ListenerPolicyPosture(a, elbv2PQCPolicy)
 		return violates
 	},
 	TableProbes: []string{"HTTPS:443=ELBSecurityPolicy-2016-08"},

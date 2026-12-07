@@ -113,8 +113,12 @@ const probeCombinationCap = 4096
 // A required key that is present but unreadable (malformed JSON rules) is no
 // better than an absent one: the predicate never saw the data.
 func (c Check) Evaluable(a asset.Asset) bool {
+	if c.ID == "aws-elbv2-listener-no-fips-tls" {
+		_, conclusive := elbv2ListenerPolicyPosture(a, elbv2FIPSPolicy)
+		return conclusive
+	}
 	if c.ID == "aws-elbv2-listener-no-pqc-tls" {
-		_, conclusive := elbv2PQCPosture(a)
+		_, conclusive := elbv2ListenerPolicyPosture(a, elbv2PQCPolicy)
 		return conclusive
 	}
 	if c.ID == "aws-cloudfront-no-pqc-tls" {

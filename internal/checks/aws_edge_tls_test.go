@@ -43,7 +43,7 @@ func TestAWSEdgeTLSChecks(t *testing.T) {
 		{"alb non-FIPS policy", awsELBv2ListenerNoFIPS, lbAsset(map[string]string{"type": "application", "tls_listener_policies": "HTTPS:443=" + plain}), true},
 		{"alb one of two listeners non-FIPS", awsELBv2ListenerNoFIPS, lbAsset(map[string]string{"type": "application", "tls_listener_policies": "HTTPS:443=" + fips + ",HTTPS:8443=" + plain}), true},
 		{"alb FIPS policy", awsELBv2ListenerNoFIPS, lbAsset(map[string]string{"type": "application", "tls_listener_policies": "HTTPS:443=" + fips}), false},
-		{"nlb listener with no policy", awsELBv2ListenerNoFIPS, lbAsset(map[string]string{"type": "network", "tls_listener_policies": "TLS:443="}), true},
+		{"nlb listener with no policy", awsELBv2ListenerNoFIPS, lbAsset(map[string]string{"type": "network", "tls_listener_policies": "TLS:443="}), false},
 		{"alb no TLS listener", awsELBv2ListenerNoFIPS, lbAsset(map[string]string{"type": "application", "tls_listener_policies": ""}), false},
 		{"classic balancer out of scope", awsELBv2ListenerNoFIPS, lbAsset(map[string]string{"type": "classic", "tls_listener_policies": "HTTPS:443=" + plain}), false},
 		{"fips key unread", awsELBv2ListenerNoFIPS, lbAsset(map[string]string{"type": "application"}), false},
@@ -68,11 +68,21 @@ func TestAWSEdgeTLSChecks(t *testing.T) {
 	}
 }
 
-func TestIsFIPSPolicyMatchesWholeToken(t *testing.T) {
-	require.True(t, isFIPSPolicy("ELBSecurityPolicy-TLS13-1-3-FIPS-PQ-2025-09"))
-	require.False(t, isFIPSPolicy("ELBSecurityPolicy-TLS13-1-2-Res-2021-06"))
-	require.False(t, isFIPSPolicy("ELBSecurityPolicy-NOTFIPSY-2021"))
-	require.False(t, isFIPSPolicy(""))
+func TestELBv2FIPSPolicyEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		policy           string
+		supported, known bool
+	}{
+		{"ELBSecurityPolicy-TLS13-1-3-FIPS-PQ-2025-09", true, true},
+		{"ELBSecurityPolicy-TLS13-1-2-Res-2021-06", false, true},
+		{"ELBSecurityPolicy-Future-FIPS-2028-01", false, false},
+		{"ELBSecurityPolicy-NOTFIPSY-2021", false, false},
+		{"", false, false},
+	} {
+		supported, known := elbv2FIPSPolicy(tc.policy)
+		require.Equal(t, tc.known, known, tc.policy)
+		require.Equal(t, tc.supported, supported, tc.policy)
+	}
 }
 
 func TestLambdaFunctionURLNoIAMClosesWhenURLRemoved(t *testing.T) {

@@ -9,6 +9,8 @@ sync remains the backstop for lost notifications and failed collection.
 
 1. Set a random `change_event_secret` in the connector config. The Add connector
    form masks the optional field. Give each connector a distinct secret.
+   A connector's config cannot be edited after it is created, so the secret
+   has to be set then and cannot be rotated on an existing connector.
 2. Run the sender in the environment that already receives authenticated provider
    events. Set `VG_ORIGIN` to the HTTPS origin of Vulngraph, `VG_CONNECTOR_ID`
    to the connector UUID and `VG_CHANGE_SECRET` from your secret manager. Keep
@@ -114,7 +116,10 @@ The receiver allows five minutes of clock skew. Use TLS and keep clocks in sync.
 A queued sync can cover multiple deliveries. If an existing sync is already
 running, the receiver returns 503 with `Retry-After: 15` because that sync
 might already have read the changed resource. Retry a 503 with a fresh
-signature. Invalid signatures, disabled connectors and connectors without a
+signature. A sync of a large account can run for several minutes, so a sender
+whose retries end sooner loses that notification, and the change is picked up
+by the next periodic sync instead. Put a durable queue with a long retry
+window in front of such a sender. Invalid signatures, disabled connectors and connectors without a
 secret return 401. Fix the sender configuration on persistent 4xx responses.
 
 Each accepted delivery asks for a full connector sync, so the receiver keeps a

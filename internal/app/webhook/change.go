@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/pkg/errs"
+	"github.com/vulngraph/vulngraph/pkg/log"
 	"github.com/vulngraph/vulngraph/pkg/webhooksig"
 )
 
@@ -78,6 +79,9 @@ func (h *ChangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		notBefore = c.LastSyncedAt.Add(changeSyncMinInterval)
 	}
 	covered, err := h.jobs.ScheduleChange(r.Context(), id, notBefore)
+	if err != nil {
+		log.FromContext(r.Context()).Error().Err(err).Str("connector_id", id).Msg("webhook: scheduling a connector change failed")
+	}
 	if err != nil || !covered {
 		w.Header().Set("Retry-After", "15")
 		errs.WriteHTTPErrorCtx(r.Context(), w, "retry connector change delivery", http.StatusServiceUnavailable)

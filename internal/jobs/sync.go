@@ -481,6 +481,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		// best-effort skip or partial listing (res.Partial) means an absent asset
 		// may just be un-fetched this sweep, not deleted — pruning/resolving on
 		// that would wrongly churn hashes and auto-resolve live findings.
+		// OCI is the exception in both directions: absence is never evidence
+		// there, and a resource the provider explicitly reports as terminated
+		// is retired even when a sibling scope made the sweep partial.
 		//
 		// res.Partial is the outer guard; scope-awareness
 		// (findDeletedAssets narrowing to (region, type) pairs a completed scope

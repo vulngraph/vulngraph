@@ -117,6 +117,14 @@ checks every 15 minutes, so about 15 minutes is the fastest cadence, and quiet c
 to `https://<your-host>/api/webhooks/github/<connector-id>` with the same secret. A verified event syncs that
 connector immediately, and a burst of events coalesces into one sync.
 
+**Provider change notifications.** Set a `change_event_secret` when you create a connector and run one
+of the small relay functions next to the provider's own event service. A signed notification asks for a
+sync of that connector, no sooner than five minutes after its last one.
+[Connector change events](connector-change-events.md) has the setup for each provider and the limits.
+
+**EC2 security-group rules.** An AWS connector can read rule changes from an SQS queue and refresh only
+the group that changed ([setup](connecting.md#refresh-an-ec2-security-group-after-a-rule-change)).
+
 **Any other event.** Anything that can make an HTTP call can trigger a sync:
 
 ```sh
@@ -126,8 +134,7 @@ curl -X POST https://<your-host>/api/connectors/<connector-id>/sync \
 
 The call returns 202 and queues one sync, however many events arrive. For example, an EventBridge rule on
 security-group or bucket-policy changes can call it through an API destination. The key needs the `admin`
-scope, so store it as a secret. Native AWS and GCP event sources are not built; without a trigger like this,
-cloud connectors run on the schedule.
+scope, so store it as a secret. Without one of these triggers, cloud connectors run on the schedule.
 
 **Right now.** An agent can ask the cloud directly whether a finding is still true: **Verify live** on a
 finding, or the `live_aws_describe` and `get_cloudtrail_events` MCP tools. Calls assume the connector's

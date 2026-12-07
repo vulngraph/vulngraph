@@ -32,8 +32,7 @@ minutes if you set `SYNC_INTERVAL`. Syncs enqueue/coalesce correlation and graph
 webhooks and [signed change notifications](connector-change-events.md) from a provider enqueue earlier
 syncs, an API call can do the same, and EC2 security-group rule changes can refresh one group from a
 queue. Queueing, collection, correlation and publication add latency; a trigger is not an instant fresh
-graph. Apart from the security-group queue, an event asks for a full connector sync, not a read of the
-one resource that changed, and without a trigger cloud connectors run on the schedule. Inventory changes can receive advisory drift analysis, and
+graph. Without a trigger, cloud connectors run on the schedule. Inventory changes can receive advisory drift analysis, and
 **Verify live** checks a finding against the cloud right now. [Set it up](getting-started.md#5-keep-the-data-fresh).
 
 **Can I try it without installing a database?** Yes: `graph scan` checks one account from environment

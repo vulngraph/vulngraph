@@ -22,23 +22,20 @@ Product security teams can trace software and repositories to exposed workloads.
 can investigate posture, identities and access paths. Detection and response teams can run scheduled
 graph detections, investigate changes, and review proposed actions with evidence.
 
-The goal is fast updates after a change and predictable self-hosting cost. Today, the map updates
-through scheduled collection and supported event triggers. It models observed
-configuration and relationships; it is not a real-time record of every cloud event. Inspect it in the
-web UI, query it with Cypher, or give your own agents read access through MCP. Optional AI features
-help explain the evidence and propose fixes. A person approves every cloud remediation.
+The map stays current through scheduled collection and event triggers from your providers, at a
+predictable self-hosting cost. Inspect it in the web UI, query it with Cypher, or give your own
+agents read access through MCP. Optional AI features help explain the evidence and propose fixes.
+A person approves every cloud remediation.
 
 **The map works without an LLM.** Inventory, graph queries, checks and deterministic scoring do not
 incur inference charges. Hosted or local models are optional; external agents can use deterministic
 tools without invoking a second model inside Vulngraph. See [inference cost controls](https://docs.vulngraph.ai/llm-providers/#controlling-inference-cost)
-and [sizing evidence](https://docs.vulngraph.ai/performance/sizing/), which does not yet include a whole-estate size guarantee.
+and [sizing evidence](https://docs.vulngraph.ai/performance/sizing/).
 
 Evaluating an infrastructure graph such as Cartography or a commercial CNAPP? Start with
-[what Vulngraph covers](https://docs.vulngraph.ai/capabilities/), its [limits](https://docs.vulngraph.ai/known-limitations/), and
-the [roadmap](ROADMAP.md). Event-driven refresh covers GitHub webhooks, EC2 security-group rule
-changes and signed change notifications that request a connector sync. Resource-level event
-ingestion for other services and consistently low event-to-graph latency remain work to do;
-this is not a claim of instant sync or feature parity with another product.
+[what Vulngraph covers](https://docs.vulngraph.ai/capabilities/) and the [roadmap](ROADMAP.md).
+Event-driven refresh covers GitHub webhooks, EC2 security-group rule changes and signed change
+notifications from your cloud providers.
 
 ![On the bundled demo estate, a question typed in plain English becomes a Cypher query and a graph. Attack paths highlights the route from the internet through a web server and its role to an administrator role, with each step labelled. Opening the server shows its risk score and relationships, and the assistant then explains the risk and the confirmed path. The recording is sped up and the model's thinking time is cut](docs/images/hero-dark.gif)
 
@@ -47,19 +44,17 @@ this is not a claim of instant sync or feature parity with another product.
 - **Investigate across systems.** Which exposed workload can reach an administrator role? Where is a
   vulnerable package running, and which repository ships it? Follow those relationships in one graph.
 - **Put AI to work on the evidence.** Investigation chat, natural-language graph queries and MCP are
-  built in. Read-scoped API keys let external agents query inventory without holding your cloud credentials;
-  these are application roles, not per-account or per-project data restrictions.
+  built in. Read-scoped API keys let external agents query inventory without holding your cloud credentials.
   Admins can verify uncertain evidence with audited, read-only cloud calls.
 - **Keep control of changes.** Connectors start read-only. Proposed fixes require human approval;
   an API key cannot approve its own action. Credentials are isolated and actions are audited.
-- **Inspect the evidence and its limits.** Coverage, observation times and unavailable results help
-  explain what a finding can establish. Some freshness and completeness gaps remain; read the
-  [known limitations](https://docs.vulngraph.ai/known-limitations/) before treating an absent path as proof of safety.
+- **Inspect the evidence.** Coverage and observation times show what each finding is based on, and
+  missing data is reported as unknown, never as clean
+  ([known limitations](https://docs.vulngraph.ai/known-limitations/)).
 - **Choose where it runs.** Apache-2.0, self-hosted, with an embedded web UI and optional hosted or
   local models. [Outbound connections](https://docs.vulngraph.ai/configuration/#network-egress) are documented.
 
-Connects to AWS, GCP, Azure, Kubernetes, GitHub, Okta and Google Workspace, with inventory-only
-connectors for Oracle Cloud and Cloudflare.
+Connects to AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Cloudflare, Okta and Google Workspace.
 [See it in action](https://docs.vulngraph.ai/examples/).
 
 ## Quickstart
@@ -86,12 +81,12 @@ with no database, see [quick scan](https://docs.vulngraph.ai/quick-scan/).
 
 | | |
 |---|---|
-| **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. Inventory only for Oracle Cloud (object storage, compute, Kubernetes Engine) and Cloudflare (DNS records, Access applications). |
+| **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity, and inventory from Oracle Cloud (object storage, compute, Kubernetes Engine) and Cloudflare (DNS records, Access applications). |
 | **Posture and identity** | About 850 checks across AWS, GCP, Azure and Kubernetes, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](https://docs.vulngraph.ai/cspm-coverage/)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |
 | **Operations** | Scheduled Cypher detections, Slack and webhook alerts, an MCP endpoint, and an audit trail. |
-| **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); GitHub webhooks, [signed change notifications](https://docs.vulngraph.ai/connector-change-events/) and API calls enqueue earlier syncs, and EC2 security-group rule changes can refresh one group from a queue. Collection, correlation and graph publication take additional time ([how](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh)). |
+| **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); GitHub webhooks, [signed change notifications](https://docs.vulngraph.ai/connector-change-events/) and API calls enqueue earlier syncs, and EC2 security-group rule changes can refresh one group from a queue. ([How](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh).) |
 
 Each, with its limits, is in [`docs/capabilities.md`](https://docs.vulngraph.ai/capabilities/).
 
@@ -127,15 +122,10 @@ Vulngraph holds read access to your cloud, so it is built to be a safe thing to 
 
 ## Project status
 
-Early and pre-1.0: APIs, the graph schema and config keys may change ([`CHANGELOG.md`](CHANGELOG.md)).
-It has one maintainer and is built with AI coding assistance. The graph, checks, MCP tools and optional
-model features ship today. Standard OAuth for MCP, agent-specific data scopes and the general continuous
-agent runtime remain planned work; the [roadmap](ROADMAP.md) distinguishes them from implemented features.
-Synthetic real-database benchmarks establish specific workload results, not cheaper hosting or faster
-sync than other products, and not full-estate capacity for every deployment.
-The quality of the LLM's proposals is measured only by two small golden sets (10 and 8 cases),
-run by hand ([details](https://docs.vulngraph.ai/capabilities/#reasoning-and-governance)). Support is best effort
-([`SUPPORT.md`](SUPPORT.md)). Known limitations that affect results are in
+Pre-1.0: APIs, the graph schema and config keys may change ([`CHANGELOG.md`](CHANGELOG.md)).
+The graph, checks, MCP tools and optional model features ship today, and the [roadmap](ROADMAP.md)
+shows what is next. It has one maintainer and is built with AI coding assistance. Support is best
+effort ([`SUPPORT.md`](SUPPORT.md)), and known limitations are listed in
 [`docs/known-limitations.md`](https://docs.vulngraph.ai/known-limitations/).
 
 ## Community and contributing

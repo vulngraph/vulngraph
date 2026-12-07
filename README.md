@@ -124,9 +124,8 @@ Vulngraph holds read access to your cloud, so it is built to be a safe thing to 
 
 Pre-1.0: APIs, the graph schema and config keys may change ([`CHANGELOG.md`](CHANGELOG.md)).
 The graph, checks, MCP tools and optional model features ship today, and the [roadmap](ROADMAP.md)
-shows what is next. It has one maintainer and is built with AI coding assistance. Support is best
-effort ([`SUPPORT.md`](SUPPORT.md)), and known limitations are listed in
-[`docs/known-limitations.md`](https://docs.vulngraph.ai/known-limitations/).
+shows what is next. Support is best effort ([`SUPPORT.md`](SUPPORT.md)), and known limitations are
+listed in [`docs/known-limitations.md`](https://docs.vulngraph.ai/known-limitations/).
 
 ## Community and contributing
 

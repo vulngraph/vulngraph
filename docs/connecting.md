@@ -176,23 +176,64 @@ deleted before its first collection can release its unused prefix.
 
 ## Oracle Cloud Infrastructure
 
-Select **oci** to inventory Object Storage buckets, Compute instances and OKE clusters in one region and
-compartment. Use the tenancy OCID, compartment OCID, full region identifier
-(such as `eu-frankfurt-1`), Object Storage namespace, user OCID, API key
-fingerprint and matching unencrypted RSA private key PEM. Connector
-credentials use the existing encrypted connector store. Give the signing user
-a dedicated group with `Allow group <group> to read buckets in compartment
-<compartment>`. Supply the tenancy's own namespace. Configure another connector
-for another compartment or region. Add `inspect instances` and `inspect clusters` policies for the same group and compartment.
+One OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and Kubernetes Engine (OKE) clusters. For example, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
 
-The Oracle Go SDK signs GetNamespace, ListBuckets and GetBucket requests.
-Each bucket retains its OCID and observed access mode. ObjectRead and
-ObjectReadWithoutList raise the public-read check. Unknown access mode,
-incomplete pagination or a denied detail read fails the sync before publication.
-Compute and OKE reads follow every list page in the configured compartment. A stopped VM remains in inventory. Terminated instances and deleted clusters are excluded. A denied or inconsistent listing marks the sync partial and discards that family’s pages. Other successful families remain available. OKE records the observed Kubernetes version and the endpoint public-IP setting when supplied. Workload inventory requires a Kubernetes connector. These listings do not authorize retirement of missing resources.
+### 1. Grant the inventory reader access
 
-For Object Storage the collector reads bucket metadata only. Object contents, pre-authenticated
-requests, IAM policy evaluation and tenancy-wide discovery are outside its scope.
-The finding describes bucket configuration and carries no benchmark compliance credit.
+Create a dedicated OCI IAM user and group, add the user to the group, and register an RSA API signing public key on the user. Save the API key configuration snippet. It contains the tenancy OCID, user OCID and fingerprint. Keep the matching private key for the Vulngraph connector. [Oracle API signing key setup](https://docs.oracle.com/en-us/iaas/Content/API/Concepts/apisigningkey.htm)
 
-[Oracle bucket inventory](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/managingbuckets_topic-To_get_a_list_of_buckets_concept.htm)
+For a target child compartment, create the following policy in the tenancy or an ancestor of that compartment. Replace both placeholders with OCIDs. Repeat for each compartment you intend to inventory.
+
+```text
+Allow group id <group_ocid> to read buckets in compartment id <compartment_ocid>
+Allow group id <group_ocid> to read instances in compartment id <compartment_ocid>
+Allow group id <group_ocid> to inspect clusters in compartment id <compartment_ocid>
+```
+
+The bucket reader calls both ListBuckets and GetBucket. Compute ListInstances requires INSTANCE_READ. OKE ListClusters requires CLUSTER_INSPECT. Looking up the signing tenancy’s own Object Storage namespace needs no additional grant. [Object Storage permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/objectstoragepolicyreference.htm) · [Compute permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/corepolicyreference.htm) · [OKE permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/contengpolicyreference.htm)
+
+### 2. Verify the reader and region
+
+With the OCI CLI configured for **that API signing user**, run the following in a shell. Replace the profile, region and compartment. The namespace command checks the signing identity. The next three commands list bucket names and Compute and OKE resource IDs that you can compare with Vulngraph after its first sync.
+
+```sh
+export OCI_CLI_PROFILE=VULNGRAPH
+export OCI_CLI_REGION=eu-frankfurt-1
+export COMPARTMENT_ID='<compartment_ocid>'
+
+NAMESPACE=$(oci os ns get --query data --raw-output)
+echo "$NAMESPACE"
+oci os bucket list --namespace-name "$NAMESPACE" --compartment-id "$COMPARTMENT_ID" --all --query 'data[].name'
+oci compute instance list --compartment-id "$COMPARTMENT_ID" --all --query 'data[].id'
+oci ce cluster list --compartment-id "$COMPARTMENT_ID" --all --query 'data[].id'
+```
+
+If there is a bucket, verify the detail read too. An empty listing alone cannot exercise this permission.
+
+```sh
+oci os bucket get --namespace-name "$NAMESPACE" --bucket-name '<listed_bucket_name>' --query 'data.id'
+```
+
+### 3. Add the connector and verify the first sync
+
+In **Connectors → Add connector**, select **oci**. Name it for its compartment and region and enter these values.
+
+| Field | Value |
+|---|---|
+| `tenancy_id` | `tenancy` from the API key configuration snippet |
+| `user_id` | `user` from that snippet |
+| `fingerprint` | `fingerprint` from the same registered API key |
+| `private_key_pem` | Complete matching unencrypted RSA private key PEM, including the header, footer and line breaks. Paste its contents into the encrypted connector configuration. |
+| `region` | Full region identifier used in the CLI commands, such as `eu-frankfurt-1` |
+| `compartment_id` | Target compartment OCID used in the CLI commands |
+| `namespace` | Exact string returned by `oci os ns get` |
+
+Save the connector, click **Sync now**, and check the run status. Look up a known resource by OCID. A bucket with observed `ObjectRead` or `ObjectReadWithoutList` should have the public-read finding. A stopped VM remains in inventory. Terminated VMs and deleted clusters are excluded from new listings. For OKE, an absent endpoint public-IP field means unknown. These listings do not authorize retirement of previously stored assets.
+
+If the sync **fails**, check the signing key, namespace and bucket detail read first. Bucket collection runs before Compute and OKE. If the sync is **partial**, inspect the worker log for `OCI inventory incomplete` and the affected family, then repeat its CLI call. A failed family discards its incomplete pages while successful families remain available.
+
+### Optional event-driven refresh
+
+Periodic inventory works without an Oracle Function. On a build with the connector change-event receiver and OCI relay, configure an OCI Events rule in the same region and compartment and route it to the relay Function. Set `VG_OCI_COMPARTMENT` to the compartment OCID, `VG_ORIGIN` to your Vulngraph HTTPS origin, `VG_CONNECTOR_ID` to this connector’s UUID and `VG_CHANGE_SECRET` to its configured `change_event_secret`. Each connector needs its own destination mapping. Follow the [relay setup and event selection guide](https://github.com/vulngraph/vulngraph/blob/2794060/docs/connector-change-events.md#oracle-cloud-infrastructure) for deployment.
+
+To verify delivery, make an authorized, reversible change to a test resource, such as renaming a test VM. Check the Function invocation, then the connector’s subsequent successful sync and the VM’s new name under the same OCID. An HTTP 202 acknowledges queue acceptance. Keep periodic reconciliation enabled for missed events.

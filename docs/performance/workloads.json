@@ -2783,6 +2783,24 @@
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
     {
+      "id": "collect.cloudflare.pipeline",
+      "title": "collect / cloudflare / pipeline",
+      "owner": "performance-assurance (#19)",
+      "weight": 5,
+      "rationale": "Availability, ingestion completeness, freshness or recovery depends on this path.",
+      "budget": "connector",
+      "scenarios": [
+        "connector"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "collection:internal/collect/cloudflare:Collect",
+        "collector:TypeCloudflare",
+        "module:internal/collect/cloudflare/cloudflare.go"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
       "id": "collect.okta.pipeline",
       "title": "collect / okta / pipeline",
       "owner": "performance-assurance (#19)",
@@ -5939,6 +5957,7 @@
         "migration:migrations/postgres/00016_load_set_written_at.sql",
         "migration:migrations/postgres/00017_kubernetes_inventory_scopes.sql",
         "migration:migrations/postgres/00018_quarantined_pod_candidates.sql",
+        "migration:migrations/postgres/00019_cloudflare_connector.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

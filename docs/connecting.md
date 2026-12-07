@@ -218,18 +218,6 @@ A cluster recreated with a new UID needs a new prefix. When a legacy connector w
 could be verified, its prefix stays reserved because historical assets can still carry it. A new connector
 deleted before its first collection can release its unused prefix.
 
-## Refresh on change
-
-For GCP Pub/Sub, Azure Event Grid or another trusted event consumer, see the [connector change-event guide](connector-change-events.md).
-
-## Check it worked
-
-- The connector shows a recent sync time and no error. Assets appear within a few minutes, and the graph
-  follows shortly after.
-- A missing permission is reported as **unknown**, never as passing, so a thin result usually means a missing
-  grant. Compare the connector's error against the permission reference for that provider.
-- To check an account from the command line before you install anything, use [quick scan](quick-scan.md).
-
 ## Oracle Cloud Infrastructure
 
 By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and Kubernetes Engine (OKE) clusters. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
@@ -299,3 +287,15 @@ The connector reads ready region subscriptions and all pages of the active compa
 Periodic inventory works without an Oracle Function. On a build with the connector change-event receiver and OCI relay, configure an OCI Events rule in the same region and compartment and route it to the relay Function. Set `VG_OCI_COMPARTMENT` to the compartment OCID, `VG_ORIGIN` to your Vulngraph HTTPS origin, `VG_CONNECTOR_ID` to this connector’s UUID and `VG_CHANGE_SECRET` to its configured `change_event_secret`. Each connector needs its own destination mapping. Follow the [relay setup and event selection guide](https://github.com/vulngraph/vulngraph/blob/2794060/docs/connector-change-events.md#oracle-cloud-infrastructure) for deployment.
 
 To verify delivery, make an authorized, reversible change to a test resource, such as renaming a test VM. Check the Function invocation, then the connector’s subsequent successful sync and the VM’s new name under the same OCID. An HTTP 202 acknowledges queue acceptance. Keep periodic reconciliation enabled for missed events.
+
+## Refresh on change
+
+For GCP Pub/Sub, Azure Event Grid or another trusted event consumer, see the [connector change-event guide](connector-change-events.md).
+
+## Check it worked
+
+- The connector shows a recent sync time and no error. Assets appear within a few minutes, and the graph
+  follows shortly after.
+- A missing permission is reported as **unknown**, never as passing, so a thin result usually means a missing
+  grant. Compare the connector's error against the permission reference for that provider.
+- To check an account from the command line before you install anything, use [quick scan](quick-scan.md).

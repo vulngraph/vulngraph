@@ -212,7 +212,7 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
   );
 }
 
-const connectorTypes: ConnectorType[] = ["aws", "aws_org", "gcp", "azure", "github", "okta", "google_workspace", "demo"];
+const connectorTypes: ConnectorType[] = ["aws", "aws_org", "gcp", "azure", "cloudflare", "github", "okta", "google_workspace", "demo"];
 
 // initialConfig pre-fills what the form can choose for the operator: an
 // aws_org connector gets a fresh random ExternalId to paste into the StackSet.

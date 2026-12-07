@@ -94,6 +94,22 @@ deleted. Keep periodic inventory enabled for missed notifications, groups
 without a baseline and graph reconciliation. This intake supports one
 configured connector per worker process. See the [EC2 event reference](https://docs.aws.amazon.com/eventbridge/latest/ref/events-ref-ec2.html).
 
+## Cloudflare DNS
+
+Create a custom API token with **Zone Read** and **DNS Read**, restricted to
+the zone you want to collect. In **Connectors → Add connector**, select
+**cloudflare**, then enter the account ID, zone ID and token. Run **Sync now**.
+A successful sync records the zone, its DNS records and a `member_of_zone`
+edge per record. The collector checks that Cloudflare returns the configured
+account before reading any records.
+
+For a CNAME, inspect the target and the reported `proxied` flag. These
+describe DNS configuration. Determining who can reach the application also
+requires its Access policy, tunnel routes and origin configuration. This
+connector currently covers DNS only. TXT payloads are omitted because they
+can contain verification secrets. DNS removal is subject to existing asset
+freshness expiry. The connector does not issue retirement proofs.
+
 ## GCP
 
 1. **Grant the collector service account** `roles/viewer` and `roles/iam.securityReviewer` on each target

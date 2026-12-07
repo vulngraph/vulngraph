@@ -17,6 +17,7 @@ import (
 type Provider string
 
 const (
+	ProviderCloudflare Provider = "cloudflare"
 	ProviderAWS        Provider = "aws"
 	ProviderGCP        Provider = "gcp"
 	ProviderGitHub     Provider = "github"

@@ -3467,7 +3467,7 @@ export interface components {
             caveat: string;
         };
         /** @enum {string} */
-        ConnectorType: "aws" | "aws_org" | "gcp" | "github" | "kubernetes" | "okta" | "google_workspace" | "azure" | "demo";
+        ConnectorType: "aws" | "aws_org" | "gcp" | "github" | "kubernetes" | "okta" | "google_workspace" | "azure" | "cloudflare" | "demo";
         /** @enum {string} */
         SyncStatus: "pending" | "ok" | "error";
         /** @enum {string} */

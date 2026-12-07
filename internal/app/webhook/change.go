@@ -54,7 +54,7 @@ func (h *ChangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("connector lookup failed"))
 		return
 	}
-	if !c.Enabled || c.Type == connector.TypeAWSOrg || c.Type == connector.TypeDemo || webhooksig.Verify(r.Header, c.Config["change_event_secret"], body, time.Now(), webhooksig.DefaultWindow) != nil {
+	if !c.Enabled || !c.Type.Valid() || c.Type == connector.TypeAWSOrg || c.Type == connector.TypeDemo || webhooksig.Verify(r.Header, c.Config["change_event_secret"], body, time.Now(), webhooksig.DefaultWindow) != nil {
 		unauthorized()
 		return
 	}

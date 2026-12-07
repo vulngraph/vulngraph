@@ -39,6 +39,9 @@ func deliver(h *ChangeHandler, body, key string, at time.Time) *httptest.Respons
 func TestConnectorChangeDelivery(t *testing.T) {
 	for _, provider := range []connector.Type{connector.TypeAWS, connector.TypeGCP, connector.TypeAzure, connector.TypeGitHub, connector.TypeKubernetes, connector.TypeOkta, connector.TypeGoogleWorkspace, "cloudflare"} {
 		t.Run(string(provider), func(t *testing.T) {
+			if provider == "cloudflare" && !provider.Valid() {
+				t.Skip("requires Cloudflare DNS connector")
+			}
 			c := connector.Connector{ID: changeID, Type: provider, Enabled: true, Config: map[string]string{"change_event_secret": "relay-secret"}}
 			q := &changeQueue{}
 			h := NewChangeHandler(fakeConnectors{conn: c}, q)
@@ -52,7 +55,7 @@ func TestConnectorChangeDelivery(t *testing.T) {
 				require.Equal(t, tc.code, deliver(h, tc.body, tc.key, tc.at).Code)
 			}
 			require.Empty(t, q.calls)
-			for _, state := range []connector.Connector{{ID: changeID, Type: provider, Enabled: false, Config: c.Config}, {ID: changeID, Type: provider, Enabled: true}, {ID: changeID, Type: connector.TypeAWSOrg, Enabled: true, Config: c.Config}, {ID: changeID, Type: connector.TypeDemo, Enabled: true, Config: c.Config}} {
+			for _, state := range []connector.Connector{{ID: changeID, Type: provider, Enabled: false, Config: c.Config}, {ID: changeID, Type: provider, Enabled: true}, {ID: changeID, Type: connector.TypeAWSOrg, Enabled: true, Config: c.Config}, {ID: changeID, Type: connector.TypeDemo, Enabled: true, Config: c.Config}, {ID: changeID, Type: "unknown", Enabled: true, Config: c.Config}} {
 				require.Equal(t, 401, deliver(NewChangeHandler(fakeConnectors{conn: state}, q), changeBody, "relay-secret", time.Now()).Code)
 			}
 			require.Empty(t, q.calls)

@@ -107,3 +107,47 @@ secret return 401. Fix the sender configuration on persistent 4xx responses.
 Delivery is at least once. Redelivery after a job finishes can trigger another
 read. Constrain high-volume sources to security-relevant changes and coalesce
 bursts before forwarding. The receiver has no durable event-ID ledger.
+
+## Adding a provider
+
+Keep provider message parsing in `deploy/change-events/`, inventory reads and
+normalization in `internal/collect/<provider>/`, posture checks in
+`internal/checks/`, and versioned control mappings in
+`internal/checks/benchmarks/`. Event-triggered and periodic sync use the same
+collector and check registry. A sender supplies only the connector and delivery IDs.
+
+The shared integration fixture in `internal/jobs/change_finding_integration_test.go`
+compares its provider list with the public connector schema. Each inventory
+connector must demonstrate that a signed event persists the current observation,
+a second event updates it, and replaying the first leaves the current value
+intact. For a finding, it also asserts open and fixed states. Where the
+repository maps that check to CIS, the fixture verifies the provider, benchmark,
+control and check ID against the embedded matrix.
+
+| Connector | Observation exercised | Mapped CIS control exercised |
+|---|---|---|
+| AWS | IPv4 TCP 22 ingress on a security group | AWS Foundations 7.0.0, 6.3 |
+| GCP | Internet SSH ingress on a firewall | GCP Foundation 5.0.0, 3.6 |
+| Azure | Internet SSH ingress on a network security group | Azure Foundations 6.0.0, 7.2 |
+| Kubernetes | Privileged container on a running pod | Kubernetes 2.0.1, 5.2.2 (workload evidence) |
+| Google Workspace | Active user's two-step enrollment | GCP Foundation 5.0.0, 1.3 |
+| GitHub | Public repository becomes private | Product check |
+| Okta | Observed MFA enrollment changes | Inventory only |
+| Cloudflare | CNAME target changes | Inventory only, requires the DNS connector |
+
+Run these tests against disposable migrated stores with both
+`TEST_DATABASE_URL` and `TEST_CLICKHOUSE_URL` set:
+
+```sh
+python3 -m unittest discover -s deploy/change-events
+go test ./internal/app/webhook ./internal/checks/...
+go test -tags integration ./internal/jobs -count=1 -v \
+  -run 'TestChangeCasesCoverInventoryConnectors|TestConnectorChangeInventoryLifecycle|TestSignedChangeAcrossRiverFetch'
+```
+
+These fixtures substitute normalized provider observations. Provider API
+decoding, actual subscription delivery, graph publication and latency need
+their own evidence. For a live canary, mutate a disposable resource, observe
+its finding or attribute through the public query API, reverse the change and
+repeat the query. Record provider change time, event receipt, sync completion
+and graph visibility separately.

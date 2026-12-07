@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strconv"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,36 +23,144 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
 	"github.com/vulngraph/vulngraph/internal/checks"
+	"github.com/vulngraph/vulngraph/internal/checks/benchmarks"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/pkg/webhooksig"
+	"gopkg.in/yaml.v3"
 )
 
-// The controlled source returns the collector's normalized firewall observation.
-// The signed hint contains no posture data, so replay can only read current state.
-type changeFirewall struct {
-	provider asset.Provider
-	id       string
-	open     atomic.Bool
+// Each case supplies two normalized observations of the same provider resource.
+// The worker, checks, finding resolution and both databases use the production path.
+type changeCase struct {
+	kind                            connector.Type
+	provider                        asset.Provider
+	assetType, field, before, after string
+	config                          map[string]string
+	check, benchmark, control       string
 }
 
-func (f *changeFirewall) Collect(context.Context, map[string]string) (collect.Result, error) {
-	now := time.Now()
-	a := asset.Asset{Provider: f.provider, ID: f.id, Name: "test-firewall", Region: "global", DiscoveredAt: now, LastSeen: now}
-	if f.provider == asset.ProviderGCP {
-		a.Type = "gcp_firewall"
-		a.Metadata = map[string]string{"ssh_open_to_internet": strconv.FormatBool(f.open.Load())}
-	} else {
-		a.Type = "security_group"
-		ingress := "[]"
-		if f.open.Load() {
-			ingress = `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["*"],"access":"allow","priority":100}]`
+var changeCases = []changeCase{
+	{
+		kind: connector.TypeAWS, provider: "aws", assetType: "security_group",
+		field: "ingress", before: `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"]}]`, after: "[]",
+		config:    map[string]string{"region": "us-east-1", "role_arn": "arn:aws:iam::123456789012:role/test"},
+		check:     "aws-security-group-world-open-admin-port",
+		benchmark: "cis-aws-foundations", control: "6.3",
+	},
+	{
+		kind: connector.TypeGCP, provider: "gcp", assetType: "gcp_firewall",
+		field: "ssh_open_to_internet", before: "true", after: "false",
+		config:    map[string]string{"project_id": "test-project"},
+		check:     "gcp-firewall-ssh-open-internet",
+		benchmark: "cis-gcp-foundation", control: "3.6",
+	},
+	{
+		kind: connector.TypeAzure, provider: "azure", assetType: "security_group",
+		field: "ingress", before: `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["*"],"access":"allow","priority":100}]`, after: "[]",
+		config:    map[string]string{"subscription_id": "test-subscription"},
+		check:     "azure-nsg-ssh-not-open-internet",
+		benchmark: "cis-azure-foundations", control: "7.2",
+	},
+	{
+		kind: connector.TypeKubernetes, provider: "kubernetes", assetType: "k8s_pod",
+		field: "privileged", before: "true", after: "false",
+		check:     "k8s-privileged-container",
+		benchmark: "cis-kubernetes", control: "5.2.2",
+	},
+	{
+		kind: connector.TypeGitHub, provider: "github", assetType: "github_repo",
+		field: "visibility", before: "public", after: "private",
+		config: map[string]string{"app_id": "1", "installation_id": "1", "private_key_pem": "fixture"},
+		check:  "github-public-repo",
+	},
+	{
+		kind: connector.TypeGoogleWorkspace, provider: "google", assetType: "human_identity",
+		field: "two_step_enrolled", before: "false", after: "true",
+		config: map[string]string{"admin_email": "test@example.org", "service_account_json": "{}"},
+		check:  "google-user-no-2sv", benchmark: "cis-gcp-foundation", control: "1.3",
+	},
+	{
+		kind: connector.TypeOkta, provider: "okta", assetType: "human_identity",
+		field: "mfa_enabled", before: "false", after: "true",
+		config: map[string]string{"domain": "example.okta.com", "api_token": "fixture"},
+	},
+	{
+		kind: "cloudflare", provider: "cloudflare", assetType: "dns_record",
+		field: "values", before: "old.example.org", after: "new.example.org",
+		config: map[string]string{"zone_id": "0123456789abcdef0123456789abcdef", "account_id": "0123456789abcdef0123456789abcdef", "api_token": "fixture"},
+	},
+}
+
+func TestChangeCasesCoverInventoryConnectors(t *testing.T) {
+	raw, err := os.ReadFile("../../openapi/domains/connector.yaml")
+	require.NoError(t, err)
+	var spec struct {
+		Components struct {
+			Schemas map[string]struct{ Enum []connector.Type }
 		}
-		a.Metadata = map[string]string{"ingress": ingress}
 	}
+	require.NoError(t, yaml.Unmarshal(raw, &spec))
+	inventory := []connector.Type{}
+	for _, kind := range spec.Components.Schemas["ConnectorType"].Enum {
+		if kind != connector.TypeAWSOrg && kind != connector.TypeDemo {
+			inventory = append(inventory, kind)
+		}
+	}
+	var covered []connector.Type
+	matrices, err := benchmarks.Load()
+	require.NoError(t, err)
+	for _, tc := range changeCases {
+		// Include the Cloudflare fixture as soon as the DNS connector is registered.
+		if tc.kind == "cloudflare" && !tc.kind.Valid() {
+			continue
+		}
+		covered = append(covered, tc.kind)
+		if tc.benchmark == "" {
+			continue
+		}
+		mapped := false
+		for _, b := range matrices {
+			if b.Family != benchmarks.FamilyCIS || b.ID != tc.benchmark || !slices.Contains(b.Providers, string(tc.provider)) {
+				continue
+			}
+			for _, c := range b.Controls {
+				if c.ID == tc.control && slices.Contains(c.CheckIDs, tc.check) {
+					mapped = true
+				}
+			}
+		}
+		require.True(t, mapped, "%s %s must map to %s", tc.benchmark, tc.control, tc.check)
+	}
+	require.ElementsMatch(t, inventory, covered)
+}
+
+type changeObservation struct {
+	tc   changeCase
+	id   string
+	open atomic.Bool
+}
+
+func (f *changeObservation) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
+	if f.tc.kind == connector.TypeKubernetes {
+		if err := collect.ObserveKubernetesIdentity(ctx, cfg["cluster_name"], f.id); err != nil {
+			return collect.Result{}, err
+		}
+	}
+	value := f.tc.after
+	if f.open.Load() {
+		value = f.tc.before
+	}
+	meta := map[string]string{f.tc.field: value}
+	if f.tc.kind == connector.TypeGoogleWorkspace {
+		meta["suspended"] = "false"
+	}
+	now := time.Now()
+	a := asset.Asset{Provider: f.tc.provider, ID: f.id, Name: "test-resource", Region: "global", Type: f.tc.assetType, Metadata: meta, DiscoveredAt: now, LastSeen: now}
 	return collect.Result{Assets: []asset.Asset{a}}, nil
 }
-func TestChangeRefreshFirewallFinding(t *testing.T) {
+
+func TestConnectorChangeInventoryLifecycle(t *testing.T) {
 	if os.Getenv("TEST_DATABASE_URL") == "" || os.Getenv("TEST_CLICKHOUSE_URL") == "" {
 		t.Skip("requires migrated Postgres and ClickHouse")
 	}
@@ -67,15 +175,22 @@ func TestChangeRefreshFirewallFinding(t *testing.T) {
 	require.NoError(t, err)
 	conns := connector.NewService(connector.NewPGRepo(pool), cipher)
 	fs := finding.NewService(finding.NewCHRepo(ch))
-	for _, tc := range []struct {
-		provider        connector.Type
-		scopeKey, check string
-	}{{connector.TypeGCP, "project_id", "gcp-firewall-ssh-open-internet"}, {connector.TypeAzure, "subscription_id", "azure-nsg-ssh-not-open-internet"}} {
-		t.Run(string(tc.provider), func(t *testing.T) {
+	assets := asset.NewService(asset.NewCHRepo(ch))
+	for _, tc := range changeCases {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			if tc.kind == "cloudflare" && !tc.kind.Valid() {
+				t.Skip("requires Cloudflare DNS connector")
+			}
 			id := uuid.NewString()
-			source := &changeFirewall{provider: asset.Provider(tc.provider), id: "event-firewall-" + id}
-			cfg := map[string]string{tc.scopeKey: id, "change_event_secret": "relay-test-secret"}
-			c, err := conns.Create(ctx, tc.provider, "event-"+id, cfg, "")
+			source := &changeObservation{tc: tc, id: "event-resource-" + id}
+			cfg := map[string]string{"change_event_secret": "relay-test-secret"}
+			for k, v := range tc.config {
+				cfg[k] = v
+			}
+			if tc.kind == connector.TypeKubernetes {
+				cfg["cluster_name"] = id
+			}
+			c, err := conns.Create(ctx, tc.kind, "event-"+id, cfg, "")
 			require.NoError(t, err)
 			t.Cleanup(func() {
 				_, err := pool.Exec(ctx, "DELETE FROM connectors WHERE id=$1", c.ID)
@@ -84,9 +199,9 @@ func TestChangeRefreshFirewallFinding(t *testing.T) {
 				require.NoError(t, ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE resource_id = ?", source.id))
 			})
 			reg := collect.NewRegistry()
-			reg.Register(tc.provider, source)
+			reg.Register(tc.kind, source)
 			workers := river.NewWorkers()
-			river.AddWorker(workers, &SyncWorker{connectors: conns, registry: reg, assets: asset.NewService(asset.NewCHRepo(ch)), findings: fs, checks: checks.Default()})
+			river.AddWorker(workers, &SyncWorker{connectors: conns, registry: reg, assets: assets, findings: fs, checks: checks.Default()})
 			addRescueOnlyWorkers(workers)
 			jobPool, schema := capacityFairnessPool(t, ctx)
 			client, err := river.NewClient(riverpgxv5.New(jobPool), &river.Config{Schema: schema, Workers: workers, Queues: map[string]river.QueueConfig{queueSync: {MaxWorkers: 1}}})
@@ -115,6 +230,16 @@ func TestChangeRefreshFirewallFinding(t *testing.T) {
 					var n int
 					return jobPool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind='sync_connector' AND state='completed'").Scan(&n) == nil && n == i+1
 				}, 20*time.Second, 100*time.Millisecond)
+				observed, err := assets.Get(ctx, source.id)
+				require.NoError(t, err)
+				want := tc.after
+				if step.open {
+					want = tc.before
+				}
+				require.Equal(t, want, observed.Metadata[tc.field])
+				if tc.check == "" {
+					continue
+				}
 				rows, err := fs.List(ctx, finding.Filter{ResourceID: source.id, CheckID: tc.check, IncludeResolved: true})
 				require.NoError(t, err)
 				require.Len(t, rows, 1)

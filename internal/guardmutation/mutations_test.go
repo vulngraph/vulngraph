@@ -4612,6 +4612,13 @@ var mutations = []Mutation{
 	},
 	// ── Kubernetes control plane and node posture (ADR 094) ─────────────
 	{
+		Guard: "TestAPIServerTLSCurvePreferenceEvidence", Pkg: "./internal/collect/kubernetes",
+		File: "internal/collect/kubernetes/controlplane.go",
+		Old:  `value = previous + "," + value`,
+		New:  `value = previous`,
+		Why:  "an API server with repeated TLS group flags loses later configured groups from its inventory",
+	},
+	{
 		Guard: "TestControlPlaneSignals_DefaultKubeadm", Pkg: "./internal/collect/kubernetes",
 		File: "internal/collect/kubernetes/controlplane.go",
 		Old:  "r.boolean(\"anonymous_auth\", \"anonymous-auth\", true)",

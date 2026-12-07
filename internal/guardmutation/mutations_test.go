@@ -175,6 +175,12 @@ var mutations = []Mutation{
 		Why: "registers a slice-only producer that cannot stop before accumulating its output", MutatesTest: true,
 	},
 	{
+		Guard: "TestEveryConnectorTypeIsDocumented", Pkg: "./internal/app/connector",
+		File: "docs/connecting.md",
+		Old:  "## Oracle Cloud Infrastructure\n", New: "## Another provider\n",
+		Why: "a connector a user can create has no section in the connecting guide, so it ships with no setup instructions",
+	},
+	{
 		Guard: "TestInventoryReconcilesShippedWorkloads", Pkg: "./internal/perfassurance",
 		File: "docs/performance/workloads.json",
 		Old:  `"mcp:get_disk_scan_status"`, New: `"mcp:missing_disk_scan_status"`,

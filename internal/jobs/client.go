@@ -395,7 +395,7 @@ func newWorkerRegistry(pool *pgxpool.Pool, deps Deps) (*river.Workers, map[strin
 // queue_registration_test.go).
 func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) {
 	river.AddWorker(workers, &SyncWorker{
-		connectors: deps.Connectors, registry: deps.Registry, assets: deps.Assets,
+		pool: pool, connectors: deps.Connectors, registry: deps.Registry, assets: deps.Assets,
 		findings: deps.Findings, checks: deps.Checks, metrics: deps.Metrics,
 		forget: deps.Forget, suppressions: suppressionCarrier(deps.Suppress),
 		inventory: deps.inventoryOverlay(),

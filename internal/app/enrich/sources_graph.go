@@ -236,7 +236,8 @@ func isExposure(f finding.Finding) bool {
 		"aws-sns-topic-policy-public", "aws-ecr-repository-policy-public",
 		"aws-secretsmanager-resource-policy-public", "gcp-cloudrun-unauthenticated",
 		"gcp-kms-key-public", "gcp-artifact-registry-public", "gcp-bigquery-dataset-public",
-		"gcp-image-public", "gcp-snapshot-public", "azure-aks-api-unrestricted":
+		"gcp-image-public", "gcp-snapshot-public", "azure-aks-api-unrestricted",
+		"oci-bucket-public-read":
 		return true
 	default:
 		return false

@@ -14,9 +14,10 @@
 
 </div>
 
-Vulngraph is an **self-hosted security graph for your cloud**
-that you host yourself. It connects resources, identities, repositories and software with their
-security findings and change history to maintain a living map of your cloud architecture.
+Vulngraph is a **self-hosted security graph for your cloud**: a map of how your servers,
+accounts, permissions, code repositories and software connect, together with their security
+findings and change history. It shows which problems an attacker could actually reach, so
+you fix those first.
 Product security teams can trace software and repositories to exposed workloads. Cloud security teams
 can investigate posture, identities and access paths. Detection and response teams can run scheduled
 graph detections, investigate changes, and review proposed actions with evidence.
@@ -34,8 +35,10 @@ and [sizing evidence](https://docs.vulngraph.ai/performance/sizing/), which does
 
 Evaluating an infrastructure graph such as Cartography or a commercial CNAPP? Start with
 [what Vulngraph covers](https://docs.vulngraph.ai/capabilities/), its [limits](https://docs.vulngraph.ai/known-limitations/), and
-the [roadmap](ROADMAP.md). Native AWS/GCP event ingestion and consistently low event-to-graph
-latency remain work to do; this is not a claim of instant sync or feature parity with another product.
+the [roadmap](ROADMAP.md). Event-driven refresh covers GitHub webhooks, EC2 security-group rule
+changes and signed change notifications that request a connector sync. Resource-level event
+ingestion for other services and consistently low event-to-graph latency remain work to do;
+this is not a claim of instant sync or feature parity with another product.
 
 ![On the bundled demo estate, a question typed in plain English becomes a Cypher query and a graph. Attack paths highlights the route from the internet through a web server and its role to an administrator role, with each step labelled. Opening the server shows its risk score and relationships, and the assistant then explains the risk and the confirmed path. The recording is sped up and the model's thinking time is cut](docs/images/hero-dark.gif)
 
@@ -55,7 +58,8 @@ latency remain work to do; this is not a claim of instant sync or feature parity
 - **Choose where it runs.** Apache-2.0, self-hosted, with an embedded web UI and optional hosted or
   local models. [Outbound connections](https://docs.vulngraph.ai/configuration/#network-egress) are documented.
 
-Connects to AWS, GCP, Azure, Kubernetes, GitHub, Okta and Google Workspace.
+Connects to AWS, GCP, Azure, Kubernetes, GitHub, Okta and Google Workspace, with inventory-only
+connectors for Oracle Cloud and Cloudflare.
 [See it in action](https://docs.vulngraph.ai/examples/).
 
 ## Quickstart
@@ -82,12 +86,12 @@ with no database, see [quick scan](https://docs.vulngraph.ai/quick-scan/).
 
 | | |
 |---|---|
-| **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. |
+| **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. Inventory only for Oracle Cloud (object storage, compute, Kubernetes Engine) and Cloudflare (DNS records, Access applications). |
 | **Posture and identity** | About 850 checks across AWS, GCP, Azure and Kubernetes, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](https://docs.vulngraph.ai/cspm-coverage/)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |
 | **Operations** | Scheduled Cypher detections, Slack and webhook alerts, an MCP endpoint, and an audit trail. |
-| **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); supported GitHub webhooks and API calls enqueue earlier syncs. Collection, correlation and graph publication take additional time ([how](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh)). |
+| **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); GitHub webhooks, [signed change notifications](https://docs.vulngraph.ai/connector-change-events/) and API calls enqueue earlier syncs, and EC2 security-group rule changes can refresh one group from a queue. Collection, correlation and graph publication take additional time ([how](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh)). |
 
 Each, with its limits, is in [`docs/capabilities.md`](https://docs.vulngraph.ai/capabilities/).
 
@@ -156,7 +160,7 @@ for querying cloud APIs as SQL. Vulngraph's code is its own; the inspiration is 
 ## License and trademarks
 
 Apache License 2.0 ([`LICENSE`](LICENSE)). Vulngraph is an independent project, not affiliated with or
-endorsed by any vendor named here. AWS, Google Cloud, Azure, GitHub, Kubernetes, Okta, CIS
+endorsed by any vendor named here. AWS, Google Cloud, Azure, Oracle Cloud, Cloudflare, GitHub, Kubernetes, Okta, CIS
 Benchmarks and other names are trademarks of their owners, used only to describe
 integrations. Check IDs prefixed `CIS-` are Vulngraph's own labels, not official CIS
 recommendation numbers. See [`NOTICE`](NOTICE).

@@ -281,6 +281,7 @@ export const connectorConfigKeys: Record<ConnectorType, string[]> = {
   github: ["app_id", "installation_id", "private_key_pem"],
   kubernetes: [],
   azure: ["subscription_id"],
+  oci: ["tenancy_id", "compartment_id", "region", "namespace", "user_id", "fingerprint", "private_key_pem"],
   cloudflare: ["account_id", "zone_id", "api_token"],
   okta: ["domain", "api_token"],
   google_workspace: ["service_account_json", "admin_email"],
@@ -291,6 +292,7 @@ export const connectorConfigKeys: Record<ConnectorType, string[]> = {
 // require. webhook_secret opts a GitHub connector into event-driven sync:
 // set it here and point a GitHub webhook at /api/webhooks/github/{id}.
 export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]>> = {
+  oci: ["discovery_mode"],
   github: ["webhook_secret"],
   aws: ["event_queue_name"],
   // hub_auth defaults to Vulngraph's own ambient identity; access_key (with the two
@@ -311,4 +313,5 @@ export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]
     "aws_access_key_id",
     "aws_secret_access_key",
   ],
+  cloudflare: ["include_access_apps"],
 };

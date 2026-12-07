@@ -51,7 +51,7 @@ reviewed it or the code ([evaluating](evaluating.md#what-to-know-before-relying-
 flowchart LR
   subgraph EXT["Outside your cluster: untrusted or third party"]
     LLM["LLM provider"]
-    CLOUD["Cloud APIs: AWS, GCP, Azure, GitHub, Okta, Kubernetes"]
+    CLOUD["Cloud APIs: AWS, GCP, Azure, Oracle Cloud, Cloudflare, GitHub, Okta, Kubernetes"]
     FEEDS["OSV, CISA KEV, EPSS, crt.sh, registries, GitHub (templates)"]
     IDP["SSO provider or auth proxy"]
   end

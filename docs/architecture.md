@@ -14,7 +14,8 @@ Optional model features explain evidence and propose actions; cloud remediation 
 a person's approval (ADR 087).
 
 ```
-AWS + GCP + Azure + GitHub + Kubernetes (+ Okta / Google Workspace identity)
+AWS + GCP + Azure + GitHub + Kubernetes (+ Okta / Google Workspace identity,
+  + Oracle Cloud / Cloudflare inventory)
   → asset inventory → ClickHouse + LadybugDB graph (Cypher)
     → posture checks + CIEM techniques + CISA-KEV/EPSS/OSV intel
       → UI / REST / read-only Cypher / MCP investigation tools
@@ -66,8 +67,10 @@ graph serves feed proposals a person approves (`graphstore/fidelity.go`, ADR 077
 ## 1. Collect: inventory and change history
 
 Collectors cover AWS most deeply, with narrower GCP, Azure, GitHub and Kubernetes coverage,
-plus Okta and Google Workspace identity. Sync combines periodic full reconciliation with
-optional event/webhook freshness. Every sync collects and re-stamps every asset; a content-hash
+plus Okta and Google Workspace identity and inventory-only Oracle Cloud and Cloudflare
+connectors. Sync combines periodic full reconciliation with optional event freshness: GitHub
+webhooks, [signed change notifications](connector-change-events.md) that request a connector
+sync, and a queue of EC2 security-group rule changes that refreshes one group. Every sync collects and re-stamps every asset; a content-hash
 diff skips re-checking and re-enriching the ones that did not change.
 
 Every per-field change is written to an append-only `graph.asset_change_log`

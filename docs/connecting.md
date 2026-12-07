@@ -110,6 +110,24 @@ connector currently covers DNS only. TXT payloads are omitted because they
 can contain verification secrets. DNS removal is subject to existing asset
 freshness expiry. The connector does not issue retirement proofs.
 
+### Cloudflare Access applications
+
+Set the optional connector field `include_access_apps` to `true` and grant an
+accepted read permission such as **Access: Apps and Policies Read** for the
+selected zone. The collector reads the zone's Access applications on each sync.
+A denied or incomplete Access list fails that sync. Leave the field empty to
+run the DNS-only collector with its existing permissions.
+
+Query assets of type `cloudflare_access_app` for the application ID, name, zone
+and configured public destinations. Each destination retains its URI and
+explicit path overrides, such as a public `/health/*` exception. Current
+destination configuration takes precedence over deprecated domain fields.
+These observations describe routing configuration. Establishing effective user
+access also requires policy evaluation and origin-side evidence. Tunnel routes
+and private destinations are outside this collection scope.
+
+[Cloudflare Access applications API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/list/)
+
 ## GCP
 
 1. **Grant the collector service account** `roles/viewer` and `roles/iam.securityReviewer` on each target
@@ -200,6 +218,10 @@ A cluster recreated with a new UID needs a new prefix. When a legacy connector w
 could be verified, its prefix stays reserved because historical assets can still carry it. A new connector
 deleted before its first collection can release its unused prefix.
 
+## Refresh on change
+
+For GCP Pub/Sub, Azure Event Grid or another trusted event consumer, see the [connector change-event guide](connector-change-events.md).
+
 ## Check it worked
 
 - The connector shows a recent sync time and no error. Assets appear within a few minutes, and the graph
@@ -207,3 +229,73 @@ deleted before its first collection can release its unused prefix.
 - A missing permission is reported as **unknown**, never as passing, so a thin result usually means a missing
   grant. Compare the connector's error against the permission reference for that provider.
 - To check an account from the command line before you install anything, use [quick scan](quick-scan.md).
+
+## Oracle Cloud Infrastructure
+
+By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and Kubernetes Engine (OKE) clusters. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
+
+### 1. Grant the inventory reader access
+
+Create a dedicated OCI IAM user and group, add the user to the group, and register an RSA API signing public key on the user. Save the API key configuration snippet. It contains the tenancy OCID, user OCID and fingerprint. Keep the matching private key for the Vulngraph connector. [Oracle API signing key setup](https://docs.oracle.com/en-us/iaas/Content/API/Concepts/apisigningkey.htm)
+
+For a target child compartment, create the following policy in the tenancy or an ancestor of that compartment. Replace both placeholders with OCIDs. Repeat for each compartment you intend to inventory.
+
+```text
+Allow group id <group_ocid> to read buckets in compartment id <compartment_ocid>
+Allow group id <group_ocid> to read instances in compartment id <compartment_ocid>
+Allow group id <group_ocid> to inspect clusters in compartment id <compartment_ocid>
+```
+
+The bucket reader calls both ListBuckets and GetBucket. Compute ListInstances requires INSTANCE_READ. OKE ListClusters requires CLUSTER_INSPECT. Looking up the signing tenancy’s own Object Storage namespace needs no additional grant. [Object Storage permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/objectstoragepolicyreference.htm) · [Compute permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/corepolicyreference.htm) · [OKE permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/contengpolicyreference.htm)
+
+### 2. Verify the reader and region
+
+With the OCI CLI configured for **that API signing user**, run the following in a shell. Replace the profile, region and compartment. The namespace command checks the signing identity. The next three commands list bucket names and Compute and OKE resource IDs that you can compare with Vulngraph after its first sync.
+
+```sh
+export OCI_CLI_PROFILE=VULNGRAPH
+export OCI_CLI_REGION=eu-frankfurt-1
+export COMPARTMENT_ID='<compartment_ocid>'
+
+NAMESPACE=$(oci os ns get --query data --raw-output)
+echo "$NAMESPACE"
+oci os bucket list --namespace-name "$NAMESPACE" --compartment-id "$COMPARTMENT_ID" --all --query 'data[].name'
+oci compute instance list --compartment-id "$COMPARTMENT_ID" --all --query 'data[].id'
+oci ce cluster list --compartment-id "$COMPARTMENT_ID" --all --query 'data[].id'
+```
+
+If there is a bucket, verify the detail read too. An empty listing alone cannot exercise this permission.
+
+```sh
+oci os bucket get --namespace-name "$NAMESPACE" --bucket-name '<listed_bucket_name>' --query 'data.id'
+```
+
+### 3. Add the connector and verify the first sync
+
+In **Connectors → Add connector**, select **oci**. Name it for its compartment and region and enter these values.
+
+| Field | Value |
+|---|---|
+| `tenancy_id` | `tenancy` from the API key configuration snippet |
+| `user_id` | `user` from that snippet |
+| `fingerprint` | `fingerprint` from the same registered API key |
+| `private_key_pem` | Complete matching unencrypted RSA private key PEM, including the header, footer and line breaks. Paste its contents into the encrypted connector configuration. |
+| `region` | Full region identifier used in the CLI commands, such as `eu-frankfurt-1` |
+| `compartment_id` | Target compartment OCID used in the CLI commands |
+| `namespace` | Exact string returned by `oci os ns get` |
+
+Save the connector, click **Sync now**, and check the run status. Look up a known resource by OCID. A bucket with observed `ObjectRead` or `ObjectReadWithoutList` should have the public-read finding. A stopped VM remains in inventory. Terminated VMs and deleted clusters are excluded from new listings. For OKE, an absent endpoint public-IP field means unknown. A previously observed VM or OKE cluster can be retired when its fully paginated family explicitly reports TERMINATED or DELETED for the same OCID and region. An unavailable compartment, a missing bucket or a moved resource supplies no such proof. Such a resource and its open findings stay in inventory until the asset freshness expiry removes them, and the sync does not log or count them as deletion candidates.
+
+If the sync **fails**, check the signing key, namespace and bucket detail read first. Bucket collection runs before Compute and OKE. If the sync is **partial**, inspect the worker log for `OCI inventory incomplete` and the affected family, then repeat its CLI call. A failed family discards its incomplete pages while successful families remain available.
+
+### Optional tenancy discovery
+
+For one connector to cover the tenancy, set `discovery_mode` to `tenancy` and set `compartment_id` equal to `tenancy_id`. Use a subscribed region for the initial Identity API calls. Leave the mode empty for the default single-scope setup. The API signing user needs tenancy inspection and compartment inspection for discovery. A tenancy-wide reader also needs the three inventory grants above scoped to `in tenancy` to read resources throughout the discovered scopes. Choose the single-scope setup when the reader should only see specific compartments. [OCI IAM permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/iampolicyreference.htm)
+
+The connector reads ready region subscriptions and all pages of the active compartment subtree, including the root in its inventory plan. It visits region/compartment pairs sequentially. A discovery error fails the sync. An inaccessible inventory scope makes the run partial if another scope succeeds. Check the worker log for the affected scope or family. More compartments and regions increase collection time; tenancy-scale latency has not been measured. Discovery runs on ordinary refreshes. Each Oracle Events relay still filters one configured compartment; deploy rules in the intended regions and compartments for event coverage.
+
+### Optional event-driven refresh
+
+Periodic inventory works without an Oracle Function. On a build with the connector change-event receiver and OCI relay, configure an OCI Events rule in the same region and compartment and route it to the relay Function. Set `VG_OCI_COMPARTMENT` to the compartment OCID, `VG_ORIGIN` to your Vulngraph HTTPS origin, `VG_CONNECTOR_ID` to this connector’s UUID and `VG_CHANGE_SECRET` to its configured `change_event_secret`. Each connector needs its own destination mapping. Follow the [relay setup and event selection guide](https://github.com/vulngraph/vulngraph/blob/2794060/docs/connector-change-events.md#oracle-cloud-infrastructure) for deployment.
+
+To verify delivery, make an authorized, reversible change to a test resource, such as renaming a test VM. Check the Function invocation, then the connector’s subsequent successful sync and the VM’s new name under the same OCID. An HTTP 202 acknowledges queue acceptance. Keep periodic reconciliation enabled for missed events.

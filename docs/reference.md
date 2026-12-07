@@ -35,8 +35,10 @@ To understand the code, start here, in this order:
   detail, with its limits (the README has the summary).
 - [`examples.md`](examples.md) — what it looks like: real screenshots and recordings from the
   bundled demo account, with the queries behind them. [`demo.md`](demo.md) describes that account.
-- [`connecting.md`](connecting.md) — step by step for AWS, GCP, Azure, GitHub, Okta, Google Workspace and
-  Kubernetes, including workload identity.
+- [`connecting.md`](connecting.md) — step by step for AWS, GCP, Azure, GitHub, Okta, Google Workspace,
+  Kubernetes, Oracle Cloud and Cloudflare, including workload identity.
+- [`connector-change-events.md`](connector-change-events.md) — refresh a connector from signed provider
+  change notifications.
 - [`../ROADMAP.md`](../ROADMAP.md) — where the project is heading, and what it will not do.
 - [`faq.md`](faq.md) — short answers on write access, LLMs, egress, freshness and what it is not.
 - [`known-limitations.md`](known-limitations.md) — gaps that affect what

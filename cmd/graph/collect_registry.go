@@ -11,6 +11,7 @@ import (
 	collectgithub "github.com/vulngraph/vulngraph/internal/collect/github"
 	collectgoogle "github.com/vulngraph/vulngraph/internal/collect/google"
 	collectk8s "github.com/vulngraph/vulngraph/internal/collect/kubernetes"
+	collectoci "github.com/vulngraph/vulngraph/internal/collect/oci"
 	collectokta "github.com/vulngraph/vulngraph/internal/collect/okta"
 	"github.com/vulngraph/vulngraph/internal/jobs"
 )
@@ -27,6 +28,7 @@ func newCollectRegistry(feeds jobs.Feeds) *collect.Registry {
 	registry.Register(connector.TypeGCP, collectgcp.New(feeds.AdvisorySources()))
 	registry.Register(connector.TypeKubernetes, collectk8s.New())
 	registry.Register(connector.TypeAzure, collectazure.New())
+	registry.Register(connector.TypeOCI, collectoci.New())
 	registry.Register(connector.TypeCloudflare, collectcloudflare.New())
 	registry.Register(connector.TypeOkta, collectokta.New())
 	registry.Register(connector.TypeGoogleWorkspace, collectgoogle.New())

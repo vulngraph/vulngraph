@@ -332,3 +332,15 @@ func TestAuditedPodScopeCannotCoverSiblingCluster(t *testing.T) {
 		require.False(t, isCovered(covered, cluster, "container"))
 	}
 }
+
+func TestOCITerminalProofSurvivesSiblingDenial(t *testing.T) {
+	vm := connector.StoredAssetHash{AssetType: "oci_instance", Region: "east"}
+	stored := map[string]connector.StoredAssetHash{"ended": vm, "denied": vm, "moved": vm, "live": vm, "wrong-region": vm, "wrong-type": vm}
+	res := collect.Result{Partial: true, Assets: []asset.Asset{{ID: "live"}}, OCITerminal: []collect.TerminalAsset{
+		{ID: "ended", AssetType: "oci_instance", Region: "east"},
+		{ID: "live", AssetType: "oci_instance", Region: "east"},
+		{ID: "wrong-region", AssetType: "oci_instance", Region: "west"},
+		{ID: "wrong-type", AssetType: "oci_oke_cluster", Region: "east"},
+	}}
+	require.Equal(t, []string{"ended"}, ociTerminalDecision(stored, res).Deleted)
+}

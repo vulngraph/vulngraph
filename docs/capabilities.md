@@ -8,7 +8,11 @@ code wins.
 ## Asset graph
 
 Collectors cover AWS most deeply, with narrower coverage of GCP, Azure, GitHub
-and Kubernetes, plus Okta and Google Workspace identity. Inventory lands in ClickHouse, and a
+and Kubernetes, plus Okta and Google Workspace identity. Oracle Cloud (Object Storage buckets,
+compute instances and Kubernetes Engine clusters) and Cloudflare (DNS records and, when enabled,
+Access applications) are inventory connectors: their assets are listed and searchable, one check
+covers public Oracle buckets, and they do not yet take part in reachability or attack paths.
+Inventory lands in ClickHouse, and a
 correlation sweep turns it into a property graph of typed edges (`graphschema.EdgeTypes`:
 `ExposedToInternet`, `CanAssume`, `RunsPackage`, `DeploysTo`, `ConnectedViaSG`, …). Internet
 exposure is derived from observed network rules and public-access configuration, re-computed

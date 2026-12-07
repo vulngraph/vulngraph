@@ -96,6 +96,7 @@ var ProviderScopes = []ProviderScope{
 	{Provider: "gcp", Weighted: true, Reason: "core cloud provider"},
 	{Provider: "kubernetes", Weighted: true, Reason: "the workload layer where services run"},
 	{Provider: "github", Weighted: true, Reason: "the source of the supply-chain lineage"},
+	{Provider: "oci", Weighted: false, Reason: "Object Storage, compute and Kubernetes Engine inventory; network, identity and reachability are not collected"},
 	{Provider: "cloudflare", Weighted: false, Reason: "DNS inventory describes names and routing targets; application exposure requires additional evidence"},
 	{Provider: "azure", Weighted: false, Reason: "collector coverage is narrower; treating it as a gap would distort priority lists, so it is reported and not weighted"},
 }

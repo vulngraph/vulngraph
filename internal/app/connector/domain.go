@@ -21,6 +21,7 @@ const (
 	TypeGitHub          Type = "github"
 	TypeKubernetes      Type = "kubernetes"
 	TypeAzure           Type = "azure"
+	TypeOCI             Type = "oci"
 	TypeCloudflare      Type = "cloudflare"
 	TypeOkta            Type = "okta"             // Okta identity provider — human identities
 	TypeGoogleWorkspace Type = "google_workspace" // Google Workspace Admin SDK — human identities
@@ -29,7 +30,7 @@ const (
 
 func (t Type) Valid() bool {
 	return t == TypeAWS || t == TypeAWSOrg || t == TypeGCP || t == TypeGitHub || t == TypeKubernetes ||
-		t == TypeCloudflare || t == TypeAzure || t == TypeOkta || t == TypeGoogleWorkspace || t == TypeDemo
+		t == TypeOCI || t == TypeCloudflare || t == TypeAzure || t == TypeOkta || t == TypeGoogleWorkspace || t == TypeDemo
 }
 
 // requiredKeys lists the Config keys each provider must supply. Validation is
@@ -44,6 +45,7 @@ var requiredKeys = map[Type][]string{
 	// (aws_access_key_id) as a migration path from an existing asset-inventory
 	// tool. region is always needed.
 	TypeAWS:        {"region"},
+	TypeOCI:        {"tenancy_id", "compartment_id", "region", "namespace", "user_id", "fingerprint", "private_key_pem"},
 	TypeCloudflare: {"account_id", "zone_id", "api_token"},
 	TypeAWSOrg:     {OrgKeyManagementRoleARN, OrgKeyExternalID},
 	TypeGCP:        {"project_id"},

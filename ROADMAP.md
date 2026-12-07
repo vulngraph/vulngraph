@@ -113,3 +113,27 @@ linked to observations, not permission grants or authoritative current-state fac
 - **A host agent or runtime sensor of our own.** It reads cloud APIs and, where you opt in, disk snapshots.
   It does not watch syscalls.
 - **Autonomous remediation.** Fixes stay proposals that a person approves.
+
+## Connector sequence after OCI
+
+OCI acceptance starts with a two-compartment lifecycle check. Observe a VM in each, retire a provider-confirmed terminated VM in the first, deny the second listing, and verify its VM survives. Repeat through the public graph API in a disposable tenancy. Record collection, correlation and graph visibility times separately. Remaining OCI work includes VCN routes and security rules, identity policies and their effective scope, bucket departures, and provider-specific CIS mappings backed by positive and negative fixtures.
+
+| Connector | First question and implementation | Acceptance |
+|---|---|---|
+| Vercel | Which commit is serving this production domain? Collect team-scoped projects, deployments and domain aliases. Join to a repository using provider IDs and verified commit evidence. On a signed promotion event, reread the current deployment and alias. | A preview leaves the production answer unchanged. Promotion changes the answer. Rollback restores the prior commit. Missing Git metadata stays unknown. |
+| Cloudflare | Which hostname routes to this deployment, and which Access application and policy apply? Build on the DNS and Access application PRs. Collect policy precedence and selectors with separate zone and account permissions. Retain the source of each relationship. | Cover overlapping host/path applications, a bypass exception and a denied policy read. DNS alone cannot establish that an origin is reachable. Verify the result again after the policy changes. |
+| Scaleway | Which instances have a public address and a security-group rule permitting ingress? Start with project and zone scope, instances, public IP attachments and effective rule ordering. Inventory periodically. Evaluate Audit Trail coverage and available delivery mechanisms before promising event latency. | Two projects and two zones; duplicate names remain distinct, denial preserves the sibling inventory, removing the allow rule clears the exposure. Measure change-to-graph time in a live project. |
+
+Each connector begins with a read-only identity, a paginated initial sync and a periodic reconciliation. Measure observed change through public query results, including the negative case. [Vercel promotion events](https://vercel.com/docs/webhooks/webhooks-api) · [Cloudflare Access applications](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/) · [Scaleway Audit Trail API](https://www.scaleway.com/en/developers/api/audit-trail/)
+
+### Additional security data in the provider SDKs
+
+| Provider | Read surfaces to evaluate after the first connector slice | Question they can help answer |
+|---|---|---|
+| Vercel | Access groups, group members and assigned projects; deployment checks and check runs; project firewall configuration and IP bypasses; integration installations, log drains and Secure Compute project connections. | Which groups have access to the project serving a domain? Which checks ran for the deployed version? Where is project telemetry forwarded? |
+| Cloudflare | Access application policies and service tokens; tunnel ingress configuration and connections; Worker routes, deployments and versions; R2 managed and custom domains; account members, roles, API token policies and zone rulesets. | Does a hostname route to a Worker or tunnel origin, and which Access policy covers its path? Which principals have permission to change that configuration? |
+| Scaleway | IAM users, groups, applications, API-key metadata, policies and rules; load-balancer ACLs, VPCs, Kapsule clusters and registry images; managed database ACLs and privileges; serverless function/container domains and triggers; key and secret metadata; Audit Trail events. | Which automation identity can change an exposed workload? Which database ACL admits a client, and which registry artifact can be tied to the deployed workload? |
+
+Vercel publishes a TypeScript SDK and an OpenAPI document. The Go worker can use the documented read endpoints directly. Cloudflare and Scaleway publish Go clients. Evaluate permissions, plan entitlements, pagination, API version stability and usable relationship IDs per endpoint. Use field allowlists for metadata such as token scope, key ID and drain destination host. Keep credential values and drain URL credentials out of inventory. Audit-event availability and latency need live evidence for each service before enabling change-triggered collection.
+
+Inspected sources: [Vercel OpenAPI operations](https://github.com/vercel/sdk/blob/b20af696767420829166ab01f4dd8407bd5cb6c3/vercel-spec.json), [Cloudflare Go SDK services](https://github.com/cloudflare/cloudflare-go/tree/08b721e253f34fed956bfad978b71f0eed919377), [Scaleway Go SDK services](https://github.com/scaleway/scaleway-sdk-go/tree/f22896319815dc74d3aafdcaa78ff89099015463/api).

@@ -66,6 +66,19 @@ limits are in [capabilities](capabilities.md).
   or on an OS with no enabled advisory source is shown as unknown, never clean), the UI names the scanner
   that made the claim, and the effect stops at the one VM the key named
   ([bring your own agent](iam/byoa-inventory.md), [threat 16](threat-model.md)).
+- **A change made while a sync is running can wait for the next scheduled sync.** A signed change
+  notification that arrives during a connector's sync is answered with "retry later", because
+  that sync may already have read the changed resource. A sender whose retries end before the
+  sync does loses the notification. Put a durable queue in front of such a sender; the periodic
+  sync is the backstop ([connector change events](connector-change-events.md)).
+- **Oracle Cloud and Cloudflare are inventory only.** Their assets are collected and searchable.
+  One check reports Oracle buckets that allow anonymous reads. Oracle networks, identity policies
+  and CIS mappings are not collected, Oracle instances and clusters are not in the graph, and
+  Cloudflare DNS records do not get the dangling-record checks that Route 53 and Cloud DNS
+  records get. A Cloudflare Access application records its routes, not who its policies admit.
+- **An Oracle Cloud resource is retired only when Oracle reports it terminated.** A deleted
+  bucket, a removed compartment or a resource Vulngraph can no longer read stays in inventory,
+  with its open findings, until the asset freshness expiry removes it.
 
 ## Resolved engine limitation
 

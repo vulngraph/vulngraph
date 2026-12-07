@@ -24,8 +24,9 @@ const specPath = "../../openapi/openapi.yaml"
 // bodies, path params, error statuses and security posture are all contract,
 // and the frontend client is generated from this spec.
 var specExemptRoutes = map[string]string{
-	"POST /api/mcp":                  "JSON-RPC 2.0 seam, out of contract scope by design",
-	"POST /api/webhooks/github/{id}": "provider webhook, HMAC-authed, caller is GitHub not the API client",
+	"POST /api/mcp":                      "JSON-RPC 2.0 seam, out of contract scope by design",
+	"POST /api/webhooks/connectors/{id}": "relay webhook authenticated by connector-specific timestamped HMAC",
+	"POST /api/webhooks/github/{id}":     "provider webhook, HMAC-authed, caller is GitHub not the API client",
 
 	// Browser navigation steps in an IdP redirect dance, not API operations:
 	// no request/response body, an opaque provider-defined query string in and

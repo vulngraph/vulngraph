@@ -864,6 +864,7 @@ var derivedRequiredKeys = map[string][]string{
 	"k8s-service-public-loadbalancer":                                 {"type"},
 	"k8s-windows-host-process":                                        {"namespace", "ns_psa_enforce", "phase", "windows_host_process"},
 	"k8s-workload-default-namespace":                                  {"namespace", "phase"},
+	"oci-bucket-public-read":                                          {"public_access_type"},
 }
 
 // derivedProbeValues maps a check ID to the values tried for an ABSENT required
@@ -1724,6 +1725,7 @@ var derivedProbeValues = map[string][]string{
 	"k8s-service-public-loadbalancer":                                 {"", "LoadBalancer", "type"},
 	"k8s-windows-host-process":                                        {"", "Failed", "Succeeded", "namespace", "ns_psa_enforce", "phase", "privileged", "true", "windows_host_process"},
 	"k8s-workload-default-namespace":                                  {"", "Failed", "Succeeded", "default", "namespace", "phase"},
+	"oci-bucket-public-read":                                          {"", "ObjectRead", "ObjectReadWithoutList", "public_access_type"},
 }
 
 // dynamicPredicateChecks are check IDs whose predicate the scanner could not
@@ -2589,6 +2591,7 @@ var derivedLogicDigests = map[string]string{
 	"k8s-service-public-loadbalancer":                                 "253ea5850e0f07fb",
 	"k8s-windows-host-process":                                        "ad50619eb6a15801",
 	"k8s-workload-default-namespace":                                  "59a941c36debe471",
+	"oci-bucket-public-read":                                          "7f59627564a9597f",
 }
 
 // derivedTimeDependent are the check IDs that read the wall clock. Their answer

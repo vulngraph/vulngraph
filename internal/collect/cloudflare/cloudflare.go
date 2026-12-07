@@ -81,6 +81,15 @@ func read[T any](ctx context.Context, c *Collector, path, token string) (T, *pag
 	return *envelope.Result, envelope.Info, nil
 }
 
+func validPage(info *pagination, page, count, total int) bool {
+	if info == nil || info.Page == nil || info.Pages == nil || info.Count == nil || info.Total == nil {
+		return false
+	}
+	return *info.Page == page && *info.Count == count && count <= 100 &&
+		*info.Total >= count && *info.Pages >= 0 && (page <= *info.Pages || *info.Total == 0) &&
+		(total < 0 || total == *info.Total)
+}
+
 func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
 	account, zoneID, token := cfg["account_id"], cfg["zone_id"], cfg["api_token"]
 	if !identifier.MatchString(account) || !identifier.MatchString(zoneID) || token == "" {
@@ -105,7 +114,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		if err != nil {
 			return collect.Result{}, err
 		}
-		if info == nil || info.Page == nil || info.Pages == nil || info.Count == nil || info.Total == nil || *info.Page != page || *info.Count != len(rows) || *info.Total < len(rows) || *info.Pages < 0 || (page > *info.Pages && *info.Total != 0) || len(rows) > 100 || (total >= 0 && total != *info.Total) {
+		if !validPage(info, page, len(rows), total) {
 			return collect.Result{}, fmt.Errorf("inconsistent Cloudflare DNS pagination on page %d", page)
 		}
 		total = *info.Total
@@ -129,6 +138,17 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		if page >= *info.Pages {
 			if len(seen) != total {
 				return collect.Result{}, fmt.Errorf("cloudflare: DNS enumeration ended after %d of %d records", len(seen), total)
+			}
+			switch cfg["include_access_apps"] {
+			case "", "false":
+			case "true":
+				apps, err := c.accessApplications(ctx, account, zoneID, token, now)
+				if err != nil {
+					return collect.Result{}, err
+				}
+				res.Assets = append(res.Assets, apps...)
+			default:
+				return collect.Result{}, fmt.Errorf("cloudflare: include_access_apps must be true or false")
 			}
 			return res, nil
 		}

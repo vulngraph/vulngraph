@@ -113,3 +113,15 @@ linked to observations, not permission grants or authoritative current-state fac
 - **A host agent or runtime sensor of our own.** It reads cloud APIs and, where you opt in, disk snapshots.
   It does not watch syscalls.
 - **Autonomous remediation.** Fixes stay proposals that a person approves.
+
+## Connector sequence after OCI
+
+OCI acceptance starts with a two-compartment lifecycle check. Observe a VM in each, retire a provider-confirmed terminated VM in the first, deny the second listing, and verify its VM survives. Repeat through the public graph API in a disposable tenancy. Record collection, correlation and graph visibility times separately. Remaining OCI work includes VCN routes and security rules, identity policies and their effective scope, bucket departures, and provider-specific CIS mappings backed by positive and negative fixtures.
+
+| Connector | First question and implementation | Acceptance |
+|---|---|---|
+| Vercel | Which commit is serving this production domain? Collect team-scoped projects, deployments and domain aliases. Join to a repository using provider IDs and verified commit evidence. On a signed promotion event, reread the current deployment and alias. | A preview leaves the production answer unchanged. Promotion changes the answer. Rollback restores the prior commit. Missing Git metadata stays unknown. |
+| Cloudflare | Which hostname routes to this deployment, and which Access application and policy apply? Build on the DNS and Access application PRs. Collect policy precedence and selectors with separate zone and account permissions. Retain the source of each relationship. | Cover overlapping host/path applications, a bypass exception and a denied policy read. DNS alone cannot establish that an origin is reachable. Verify the result again after the policy changes. |
+| Scaleway | Which instances have a public address and a security-group rule permitting ingress? Start with project and zone scope, instances, public IP attachments and effective rule ordering. Inventory periodically. Evaluate Audit Trail coverage and available delivery mechanisms before promising event latency. | Two projects and two zones; duplicate names remain distinct, denial preserves the sibling inventory, removing the allow rule clears the exposure. Measure change-to-graph time in a live project. |
+
+Each connector begins with a read-only identity, a paginated initial sync and a periodic reconciliation. Measure observed change through public query results, including the negative case. [Vercel promotion events](https://vercel.com/docs/webhooks/webhooks-api) · [Cloudflare Access applications](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/) · [Scaleway Audit Trail API](https://www.scaleway.com/en/developers/api/audit-trail/)

@@ -119,6 +119,7 @@ test("okta's api_token renders masked, github's private_key_pem renders as a tex
 
   fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "oci" } });
   expect(screen.getByLabelText("compartment_id")).toBeRequired();
+  expect(screen.getByLabelText("discovery_mode (optional)")).not.toBeRequired();
   expect(screen.getByLabelText("namespace")).toBeRequired();
   expect(screen.getByLabelText("private_key_pem").tagName).toBe("TEXTAREA");
 

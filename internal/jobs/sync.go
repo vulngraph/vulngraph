@@ -495,8 +495,15 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			}
 		}
 		decision := findDeletedAssets(currentHashes, res.Assets, covered)
+		absentCount := decision.Considered
+		canReconcile := !res.Partial
+		if c.Type == connector.TypeOCI {
+			decision = ociTerminalDecision(currentHashes, res)
+			// An explicit terminal state remains evidence when a sibling scope fails.
+			canReconcile = !res.Partial || len(decision.Candidates) > 0
+		}
 		deletionWork = deletionWork || len(decision.Candidates) > 0
-		deletedIDs, confirmationErr := confirmedDeletionBatch(ctx, w.connectors, c.ID, decision, !res.Partial && currentHashes != nil, start)
+		deletedIDs, confirmationErr := confirmedDeletionBatch(ctx, w.connectors, c.ID, decision, canReconcile && currentHashes != nil, start)
 		if confirmationErr != nil {
 			deletionWork = true
 			logger.Warn().Err(confirmationErr).Msg("sync: deletion confirmation failed; no hashes pruned")
@@ -513,9 +520,15 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		//     left alone (untyped, uncovered, or over-cap-refused), so
 		//     publishing it into the "complete"/acted bucket would overstate
 		//     what happened. len(deletedIDs) is the attempted volume.
-		deletionCandidates, candidatesKnown = decision.Considered, currentHashes != nil
-		if !res.Partial {
+		deletionCandidates, candidatesKnown = absentCount, currentHashes != nil
+		if canReconcile {
 			deletionCandidates = len(deletedIDs)
+			if res.Partial {
+				// Partial-sweep telemetry counts refused absences. OCI terminal proofs
+				// are positive observations and handled separately from those absences.
+				deletionCandidates = absentCount - len(deletedIDs)
+				logger.Info().Int("terminal_proofs", len(deletedIDs)).Msg("sync: OCI reported terminal resources during partial collection")
+			}
 			for offset := 0; offset < len(deletedIDs); offset += deletionCap {
 				applyDeletions(ctx, w.connectors, w.findings, c.ID, deletedIDs[offset:min(offset+deletionCap, len(deletedIDs))], start)
 			}

@@ -225,6 +225,26 @@ func findDeletedAssets(storedHashes map[string]connector.StoredAssetHash, collec
 	}
 }
 
+// ociTerminalDecision requires a positive provider tombstone for a previously
+// observed OCID of the same kind and region. Compartment moves and permissions
+// can both hide a live resource from a listing.
+func ociTerminalDecision(stored map[string]connector.StoredAssetHash, res collect.Result) deletionDecision {
+	proven := make(map[string]connector.StoredAssetHash, len(res.OCITerminal))
+	scopes := map[coverageKey]bool{}
+	for _, terminal := range res.OCITerminal {
+		h, ok := stored[terminal.ID]
+		if !ok || terminal.ID == "" || terminal.Region == "" || h.Region != terminal.Region || h.AssetType != terminal.AssetType {
+			continue
+		}
+		if h.AssetType != "oci_instance" && h.AssetType != "oci_oke_cluster" {
+			continue
+		}
+		proven[terminal.ID] = h
+		scopes[coverageKey{region: h.Region, typ: h.AssetType}] = true
+	}
+	return findDeletedAssets(proven, res.Assets, scopes)
+}
+
 // A pre-upgrade proof can survive deletion of its connector hash. Reintroduce
 // those IDs only into this sweep's absence comparison, never as observations.
 func (w *SyncWorker) addQuarantinedPods(ctx context.Context, c connector.Connector, res collect.Result, hashes map[string]connector.StoredAssetHash) error {

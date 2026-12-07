@@ -176,7 +176,7 @@ deleted before its first collection can release its unused prefix.
 
 ## Oracle Cloud Infrastructure
 
-One OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and Kubernetes Engine (OKE) clusters. For example, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
+By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and Kubernetes Engine (OKE) clusters. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
 
 ### 1. Grant the inventory reader access
 
@@ -228,9 +228,15 @@ In **Connectors → Add connector**, select **oci**. Name it for its compartment
 | `compartment_id` | Target compartment OCID used in the CLI commands |
 | `namespace` | Exact string returned by `oci os ns get` |
 
-Save the connector, click **Sync now**, and check the run status. Look up a known resource by OCID. A bucket with observed `ObjectRead` or `ObjectReadWithoutList` should have the public-read finding. A stopped VM remains in inventory. Terminated VMs and deleted clusters are excluded from new listings. For OKE, an absent endpoint public-IP field means unknown. These listings do not authorize retirement of previously stored assets.
+Save the connector, click **Sync now**, and check the run status. Look up a known resource by OCID. A bucket with observed `ObjectRead` or `ObjectReadWithoutList` should have the public-read finding. A stopped VM remains in inventory. Terminated VMs and deleted clusters are excluded from new listings. For OKE, an absent endpoint public-IP field means unknown. A previously observed VM or OKE cluster can be retired when its fully paginated family explicitly reports TERMINATED or DELETED for the same OCID and region. An unavailable compartment, a missing bucket or a moved resource supplies no such proof.
 
 If the sync **fails**, check the signing key, namespace and bucket detail read first. Bucket collection runs before Compute and OKE. If the sync is **partial**, inspect the worker log for `OCI inventory incomplete` and the affected family, then repeat its CLI call. A failed family discards its incomplete pages while successful families remain available.
+
+### Optional tenancy discovery
+
+For one connector to cover the tenancy, set `discovery_mode` to `tenancy` and set `compartment_id` equal to `tenancy_id`. Use a subscribed region for the initial Identity API calls. Leave the mode empty for the default single-scope setup. The API signing user needs tenancy inspection and compartment inspection for discovery. A tenancy-wide reader also needs the three inventory grants above scoped to `in tenancy` to read resources throughout the discovered scopes. Choose the single-scope setup when the reader should only see specific compartments. [OCI IAM permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/iampolicyreference.htm)
+
+The connector reads ready region subscriptions and all pages of the active compartment subtree, including the root in its inventory plan. It visits region/compartment pairs sequentially. A discovery error fails the sync. An inaccessible inventory scope makes the run partial if another scope succeeds. Check the worker log for the affected scope or family. More compartments and regions increase collection time; tenancy-scale latency has not been measured. Discovery runs on ordinary refreshes. Each Oracle Events relay still filters one configured compartment; deploy rules in the intended regions and compartments for event coverage.
 
 ### Optional event-driven refresh
 

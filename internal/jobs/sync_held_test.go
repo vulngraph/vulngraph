@@ -34,11 +34,12 @@ func TestHeldKeyNamesOnlyConnectorSyncs(t *testing.T) {
 
 func TestSyncHeldBytesCountsEveryCollectedRow(t *testing.T) {
 	res := collect.Result{
-		Assets:   make([]asset.Asset, 3),
-		Edges:    make([]asset.Edge, 2),
-		Findings: make([]finding.Finding, 5),
+		Assets:      make([]asset.Asset, 3),
+		Edges:       make([]asset.Edge, 2),
+		Findings:    make([]finding.Finding, 5),
+		OCITerminal: make([]collect.TerminalAsset, 1),
 	}
-	assert.Equal(t, int64(10*syncHeldBytesPerRow), syncHeldBytes(res, streamedFindings{}))
+	assert.Equal(t, int64(11*syncHeldBytesPerRow), syncHeldBytes(res, streamedFindings{}))
 	assert.Zero(t, syncHeldBytes(collect.Result{}, streamedFindings{}))
 }
 

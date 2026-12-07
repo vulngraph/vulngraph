@@ -1,4 +1,4 @@
-// Package oci reads cloud inventory for a single OCI compartment and region.
+// Package oci reads compartment-scoped cloud inventory.
 package oci
 
 import (
@@ -16,7 +16,6 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/log"
-	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
 
 type Collector struct{}
@@ -33,7 +32,7 @@ func providerFor(cfg map[string]string) (common.ConfigurationProvider, error) {
 	return common.NewRawConfigurationProvider(cfg["tenancy_id"], cfg["user_id"], region, cfg["fingerprint"], cfg["private_key_pem"], nil), nil
 }
 
-func clientFor(cfg map[string]string) (objectstorage.ObjectStorageClient, error) {
+func clientFor(cfg map[string]string, h *http.Client) (objectstorage.ObjectStorageClient, error) {
 	p, err := providerFor(cfg)
 	if err != nil {
 		return objectstorage.ObjectStorageClient{}, err
@@ -42,14 +41,12 @@ func clientFor(cfg map[string]string) (objectstorage.ObjectStorageClient, error)
 	if err != nil {
 		return c, fmt.Errorf("oci: cannot initialize API signing credentials")
 	}
-	h := safenet.New(30 * time.Second)
-	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	c.HTTPClient = h
 	return c, nil
 }
 
-func (*Collector) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
-	c, err := clientFor(cfg)
+func readScope(ctx context.Context, cfg map[string]string, h *http.Client) (collect.Result, error) {
+	c, err := clientFor(cfg, h)
 	if err != nil {
 		return collect.Result{}, err
 	}
@@ -155,7 +152,14 @@ func collectRegional(ctx context.Context, cfg map[string]string, vm core.Compute
 			res.Partial = true
 			continue
 		}
-		res.Assets = append(res.Assets, rows...)
+		for _, row := range rows {
+			state := row.Metadata["lifecycle_state"]
+			if (row.Type == "oci_instance" && state == string(core.InstanceLifecycleStateTerminated)) || (row.Type == "oci_oke_cluster" && state == string(containerengine.ClusterLifecycleStateDeleted)) {
+				res.OCITerminal = append(res.OCITerminal, collect.TerminalAsset{ID: row.ID, AssetType: row.Type, Region: row.Region})
+				continue
+			}
+			res.Assets = append(res.Assets, row)
+		}
 	}
 	return res, nil
 }
@@ -174,9 +178,6 @@ func instancePage(ctx context.Context, cfg map[string]string, vm core.ComputeCli
 		state, ok := core.GetMappingInstanceLifecycleStateEnum(string(v.LifecycleState))
 		if !ok || !same(v.CompartmentId, compartment) || v.Id == nil || *v.Id == "" {
 			return nil, nil, fmt.Errorf("invalid instance identity or state")
-		}
-		if state == core.InstanceLifecycleStateTerminated {
-			continue
 		}
 		a := regionalAsset(cfg, "oci_instance", *v.Id, v.DisplayName, string(state))
 		if v.Shape != nil {
@@ -204,9 +205,6 @@ func clusterPage(ctx context.Context, cfg map[string]string, oke containerengine
 		state, ok := containerengine.GetMappingClusterLifecycleStateEnum(string(v.LifecycleState))
 		if !ok || !same(v.CompartmentId, compartment) || v.Id == nil || *v.Id == "" {
 			return nil, nil, fmt.Errorf("invalid cluster identity or state")
-		}
-		if state == containerengine.ClusterLifecycleStateDeleted {
-			continue
 		}
 		a := regionalAsset(cfg, "oci_oke_cluster", *v.Id, v.Name, string(state))
 		if v.KubernetesVersion != nil {

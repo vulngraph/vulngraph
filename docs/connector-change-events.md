@@ -54,17 +54,16 @@ longest expected sync.
 
 ## Oracle Cloud Infrastructure
 
-With the OCI Object Storage collector installed, create an OCI Events rule
-in the connector's region and compartment for bucket create, update and delete.
+Create an OCI Events rule in the connector's region and compartment. Select bucket create, update and delete. For connectors collecting Compute and OKE, also select instance launch, action and terminate end events, instance updates, and cluster create, update and delete end events.
 Route it to an Oracle Function with invoke permission scoped to Events.
 In a Python Fn FDK application, copy `oci_function.py` and `relay.py` alongside
 the generated handler and export `from oci_function import handler` in
 `func.py`. Set `VG_OCI_COMPARTMENT` and the three sender settings above.
 The function verifies the compartment and event type before forwarding the
-event ID. Sync rereads bucket configuration with the connector credentials.
+event ID. Sync rereads the configured inventory with the connector credentials.
 Keep periodic reconciliation enabled for missed delivery and retention.
 
-[Oracle bucket event types](https://docs.oracle.com/en-us/iaas/Content/Events/Reference/eventsproducers.htm)
+[Oracle event types and example envelopes](https://docs.oracle.com/en-us/iaas/Content/Events/Reference/eventsproducers.htm)
 
 ## AWS and GitHub
 

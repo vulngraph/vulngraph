@@ -31,3 +31,28 @@ class BucketEvents(unittest.TestCase):
         send.side_effect = RuntimeError("sync already running")
         with self.assertRaises(RuntimeError):
             deliver("updatebucket")
+
+    @patch.dict(os.environ, {"VG_OCI_COMPARTMENT": "my-compartment"})
+    @patch.object(oci_function, "forward")
+    def test_compute_and_cluster_events(self, send):
+        for source, operation, id_key in (
+            ("ComputeApi", "launchinstance.end", "eventID"),
+            ("ComputeApi", "instanceaction.end", "eventID"),
+            ("ComputeApi", "updateinstance", "eventID"),
+            ("ComputeApi", "terminateinstance.end", "eventID"),
+            ("ClustersAPI", "createcluster.end", "eventId"),
+            ("ClustersAPI", "updatecluster.end", "eventId"),
+            ("ClustersAPI", "deletecluster.end", "eventId"),
+        ):
+            body = {id_key: "delivery", "data": {"compartmentId": "my-compartment"},
+                    "source": source, "eventType": f"com.oraclecloud.{source.lower()}.{operation}"}
+            invoke = lambda: oci_function.handler(None, io.BytesIO(json.dumps(body).encode()))
+            invoke()
+            send.assert_called_once_with("delivery")
+            send.reset_mock()
+            body["eventId"] = "conflicting" if id_key == "eventID" else ""
+            with self.assertRaises(ValueError):
+                invoke()
+            body["eventType"] = "com.oraclecloud.clustersapi.createcluster.begin"
+            invoke()
+            send.assert_not_called()

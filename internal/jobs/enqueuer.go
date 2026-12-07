@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 )
 
 // InsertClient builds a River client that can only insert jobs (no queues, no
@@ -40,4 +41,15 @@ func (e *Enqueuer) EnqueueOrgDiscovery(ctx context.Context) error {
 		return fmt.Errorf("EnqueueOrgDiscovery: %w", err)
 	}
 	return nil
+}
+
+// ScheduleChange acknowledges a notification only if a future sync will read
+// the provider. Insert returns the state of the conflicting River row under
+// its conflict lock. A running sync may already have passed the changed item.
+func (e *Enqueuer) ScheduleChange(ctx context.Context, id string) (bool, error) {
+	r, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: id}, nil)
+	if err != nil {
+		return false, fmt.Errorf("schedule connector change: %w", err)
+	}
+	return !r.UniqueSkippedAsDuplicate || r.Job.State == rivertype.JobStateAvailable || r.Job.State == rivertype.JobStateScheduled || r.Job.State == rivertype.JobStateRetryable, nil
 }

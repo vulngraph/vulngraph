@@ -47,27 +47,28 @@ import (
 // Handlers carries the per-domain HTTP handlers New wires together. A struct
 // (rather than positional args) keeps the signature stable as domains are added.
 type Handlers struct {
-	Auth       *auth.Handler
-	Asset      *asset.Handler
-	Connector  *connector.Handler
-	Finding    *finding.Handler
-	FindingCtx *findingctx.Handler
-	AlertCtx   *alertctx.Handler // POST /api/context/alert; nil skips registration
-	Belief     *belief.Handler
-	Suppress   *suppress.Handler
-	Respond    *respond.Handler
-	Refine     *respond.RefineHandler
-	Compliance *compliance.Handler
-	Govern     *govern.Handler
-	MCP        *mcp.Handler
-	Explore    *explore.Handler
-	Webhook    *webhook.Handler
-	Executor   *executor.Handler
-	Policy     *policy.Handler
-	APIKey     *apikey.Handler
-	Chat       *chat.Handler
-	CostData   *costdata.Handler
-	DriftData  *asset.DriftHandler
+	Auth          *auth.Handler
+	Asset         *asset.Handler
+	Connector     *connector.Handler
+	Finding       *finding.Handler
+	FindingCtx    *findingctx.Handler
+	AlertCtx      *alertctx.Handler // POST /api/context/alert; nil skips registration
+	Belief        *belief.Handler
+	Suppress      *suppress.Handler
+	Respond       *respond.Handler
+	Refine        *respond.RefineHandler
+	Compliance    *compliance.Handler
+	Govern        *govern.Handler
+	MCP           *mcp.Handler
+	Explore       *explore.Handler
+	ChangeWebhook *webhook.ChangeHandler
+	Webhook       *webhook.Handler
+	Executor      *executor.Handler
+	Policy        *policy.Handler
+	APIKey        *apikey.Handler
+	Chat          *chat.Handler
+	CostData      *costdata.Handler
+	DriftData     *asset.DriftHandler
 	// DriftAnalysis serves the advisory drift verdicts; read-only, nil skips registration.
 	DriftAnalysis *driftanalysis.Handler
 	// PkgInv takes package inventories from a customer's own agent
@@ -303,6 +304,7 @@ func New(addr string, h Handlers) *http.Server {
 	// Provider webhooks (event-driven freshness). NOT session-authed —
 	// the caller is the provider; authenticity is the HMAC signature verified in
 	// the handler against the connector's stored webhook secret.
+	mux.HandleFunc("POST /api/webhooks/connectors/{id}", h.ChangeWebhook.ServeHTTP)
 	mux.HandleFunc("POST /api/webhooks/github/{id}", h.Webhook.GitHub)
 
 	// Auth required: graph readiness and replica health are estate details; the

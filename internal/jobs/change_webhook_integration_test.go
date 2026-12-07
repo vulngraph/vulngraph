@@ -1,0 +1,72 @@
+//go:build integration
+
+package jobs
+
+import (
+	"context"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/stretchr/testify/require"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/webhook"
+)
+
+type changeFixtureConnector struct{ c connector.Connector }
+
+func (f changeFixtureConnector) Get(context.Context, string) (connector.Connector, error) {
+	return f.c, nil
+}
+
+// Run the distributed sender against the TLS receiver and a real isolated River
+// schema. Model a fetch between two deliveries, when acknowledging the already
+// running job would lose the second change.
+func TestSignedChangeAcrossRiverFetch(t *testing.T) {
+	ctx := t.Context()
+	pool, schema := capacityFairnessPool(t, ctx)
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema})
+	require.NoError(t, err)
+	c := connector.Connector{ID: uuid.NewString(), Enabled: true, Type: connector.TypeGCP, Config: map[string]string{"change_event_secret": "connector-local-key"}}
+	receiver := webhook.NewChangeHandler(changeFixtureConnector{c}, NewEnqueuer(client))
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/webhooks/connectors/{id}", receiver)
+	server := httptest.NewTLSServer(mux)
+	defer server.Close()
+	cert := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600))
+	send := func(id string) (string, error) {
+		p := exec.CommandContext(ctx, "python3", "../../deploy/change-events/relay.py", id)
+		p.Env = append(os.Environ(), "VG_CONNECTOR_ID="+c.ID, "VG_ORIGIN="+server.URL, "VG_CHANGE_SECRET=connector-local-key", "SSL_CERT_FILE="+cert, "NO_PROXY=127.0.0.1")
+		out, err := p.CombinedOutput()
+		return string(out), err
+	}
+	success := func(id string) { t.Helper(); out, err := send(id); require.NoError(t, err, out) }
+	success("opened")
+	success("duplicate")
+	var n int
+	count := func(want int) {
+		t.Helper()
+		require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind='sync_connector' AND args->>'connector_id'=$1", c.ID).Scan(&n))
+		require.Equal(t, want, n)
+	}
+	count(1)
+	_, err = pool.Exec(ctx, "UPDATE river_job SET state='running', attempted_at=now(),attempt=1")
+	require.NoError(t, err)
+	out, err := send("closed")
+	require.Error(t, err)
+	require.Contains(t, out, "503")
+	count(1)
+	_, err = pool.Exec(ctx, "UPDATE river_job SET state='completed', finalized_at=$1", time.Now())
+	require.NoError(t, err)
+	success("closed")
+	count(2)
+}

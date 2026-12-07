@@ -5596,6 +5596,7 @@ var exempt = map[string]string{
 	"TestCatalogueHasNoStaleEntries":            "read-only catalogue check of this harness; its failure mode (a stale row) is what it reports",
 	"TestEveryDiscoveredGuardIsMutatedOrExempt": "the inventory check itself; it is what makes this catalogue demand a decision for every guard",
 	"TestServerRouting_AllWritesRequireAdmin":   "integration-tagged (needs Postgres), and the harness runs untagged; the router parse it shares is mutated through TestAdminGatedRoutes_ParsesTheRouter",
+	"TestChangeCasesCoverInventoryConnectors":   "integration-tagged (its change cases live beside the Postgres and ClickHouse fixtures they drive), and the harness runs untagged",
 
 	// Structural, but the bug cannot be reintroduced by a text substitution.
 	"TestOptimizeAgainstRealTableShapes":       "asserts policy against realistic TableStats fixtures; the mutation is a change of belief about table shapes, not of source text",

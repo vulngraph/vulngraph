@@ -110,6 +110,10 @@ func TestConnectorChangeInventoryLifecycle(t *testing.T) {
 				open  bool
 			}{{"open", true}, {"closed", false}, {"open", false}} {
 				source.open.Store(step.open)
+				// The receiver holds a sync back until five minutes after the
+				// connector's last one. Age the stamp so each step syncs now.
+				_, err := pool.Exec(ctx, "UPDATE connectors SET last_synced_at = now() - interval '10 minutes' WHERE id=$1", c.ID)
+				require.NoError(t, err)
 				body, err := json.Marshal(map[string]string{"connector_id": c.ID, "delivery_id": step.event})
 				require.NoError(t, err)
 				r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(body)))

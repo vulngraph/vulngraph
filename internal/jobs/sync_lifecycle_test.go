@@ -139,6 +139,53 @@ func TestCloudFrontViewerPolicyResolution(t *testing.T) {
 	}
 }
 
+func TestELBListenerPolicyResolution(t *testing.T) {
+	const checkID = "aws-elbv2-listener-no-pqc-tls"
+	const classical = "HTTPS:443=ELBSecurityPolicy-2016-08"
+	const capable = "HTTPS:443=ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+	reg := checks.Default()
+	lb := asset.Asset{ID: "test-alb", Provider: asset.ProviderAWS, Type: "load_balancer",
+		Metadata: map[string]string{"type": "application", "tls_listener_policies": classical}}
+	var open []finding.Finding
+	for _, f := range reg.Run([]asset.Asset{lb}, time.Now()) {
+		if f.CheckID == checkID {
+			open = append(open, f)
+		}
+	}
+	require.Len(t, open, 1)
+	for _, tc := range []struct {
+		name, policies    string
+		missing, resolved bool
+	}{
+		{name: "classical remains", policies: classical},
+		{name: "future policy", policies: "HTTPS:443=ELBSecurityPolicy-Future"},
+		{name: "one unknown among two", policies: capable + ",HTTPS:8443=ELBSecurityPolicy-Future"},
+		{name: "listener observed without policy", policies: "HTTPS:443="},
+		{name: "unread listing", missing: true},
+		{name: "all capable", policies: capable, resolved: true},
+		{name: "no TLS listeners observed", resolved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lb.Metadata["tls_listener_policies"] = tc.policies
+			if tc.missing {
+				delete(lb.Metadata, "tls_listener_policies")
+			}
+			targets := []asset.Asset{lb}
+			svc := &fakeLifecycler{stored: open}
+			emitted := findingIDs(reg.Run(targets, time.Now()))
+			_, emittedAgain := emitted[open[0].ID]
+			require.Equal(t, tc.policies == classical, emittedAgain)
+			reconcileResolvedFindings(t.Context(), svc, reg, targets, emitted, false)
+			if tc.resolved {
+				require.Equal(t, open, svc.resolved)
+				require.Equal(t, []finding.ResolutionReason{finding.ReasonFixed}, svc.reasons)
+			} else {
+				require.Empty(t, svc.resolved)
+			}
+		})
+	}
+}
+
 // TestReconcileResolvedFindings_IaCTerraformReconciled proves the
 // unreadable_tf_state coverage finding (Source "iac_terraform") follows the
 // same re-emit/absence contract as cspm findings: gone when the bucket

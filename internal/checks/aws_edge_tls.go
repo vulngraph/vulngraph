@@ -24,20 +24,59 @@ func awsEdgeTLSChecks() []Check {
 	}
 }
 
-// elbv2PQCPolicies are the ALB/NLB security policies that negotiate hybrid
-// ML-KEM key exchange.
-var elbv2PQCPolicies = []string{
-	"ELBSecurityPolicy-TLS13-1-2-PQ-2025-09",
-	"ELBSecurityPolicy-TLS13-1-2-Ext1-PQ-2025-09",
-	"ELBSecurityPolicy-TLS13-1-2-Ext2-PQ-2025-09",
-	"ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09",
-	"ELBSecurityPolicy-TLS13-1-3-PQ-2025-09",
-	"ELBSecurityPolicy-TLS13-1-2-FIPS-PQ-2025-09",
-	"ELBSecurityPolicy-TLS13-1-2-Ext0-FIPS-PQ-2025-09",
-	"ELBSecurityPolicy-TLS13-1-2-Ext1-FIPS-PQ-2025-09",
-	"ELBSecurityPolicy-TLS13-1-2-Ext2-FIPS-PQ-2025-09",
-	"ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09",
-	"ELBSecurityPolicy-TLS13-1-3-FIPS-PQ-2025-09",
+// AWS publishes front-end policy names and key-exchange groups for both types:
+// https://docs.aws.amazon.com/elasticloadbalancing/latest/application/describe-ssl-policies.html
+// https://docs.aws.amazon.com/elasticloadbalancing/latest/network/describe-ssl-policies.html
+// Unrecognized policy names have no entry. CNSA2 INTEROP1/2 offer pure ML-KEM-1024;
+// other documented PQ listener policies offer hybrid key exchange.
+var elbv2PolicySupportsMLKEM = map[string]bool{
+	"ELBSecurityPolicy-2015-05":                                  false,
+	"ELBSecurityPolicy-2016-08":                                  false,
+	"ELBSecurityPolicy-FS-1-1-2019-08":                           false,
+	"ELBSecurityPolicy-FS-1-2-2019-08":                           false,
+	"ELBSecurityPolicy-FS-1-2-Res-2019-08":                       false,
+	"ELBSecurityPolicy-FS-1-2-Res-2020-10":                       false,
+	"ELBSecurityPolicy-FS-2018-06":                               false,
+	"ELBSecurityPolicy-TLS-1-1-2017-01":                          false,
+	"ELBSecurityPolicy-TLS-1-2-2017-01":                          false,
+	"ELBSecurityPolicy-TLS-1-2-Ext-2018-06":                      false,
+	"ELBSecurityPolicy-TLS13-1-0-2021-06":                        false,
+	"ELBSecurityPolicy-TLS13-1-0-FIPS-2023-04":                   false,
+	"ELBSecurityPolicy-TLS13-1-0-FIPS-PQ-2025-09":                true,
+	"ELBSecurityPolicy-TLS13-1-0-PQ-2025-09":                     true,
+	"ELBSecurityPolicy-TLS13-1-1-2021-06":                        false,
+	"ELBSecurityPolicy-TLS13-1-1-FIPS-2023-04":                   false,
+	"ELBSecurityPolicy-TLS13-1-2-2021-06":                        false,
+	"ELBSecurityPolicy-TLS13-1-2-CNSA2-INTEROP2-FIPS-PQ-2026-07": true,
+	"ELBSecurityPolicy-TLS13-1-2-Ext0-FIPS-2023-04":              false,
+	"ELBSecurityPolicy-TLS13-1-2-Ext0-FIPS-PQ-2025-09":           true,
+	"ELBSecurityPolicy-TLS13-1-2-Ext0-RFC9151-FIPS-2023-07":      false,
+	"ELBSecurityPolicy-TLS13-1-2-Ext1-2021-06":                   false,
+	"ELBSecurityPolicy-TLS13-1-2-Ext1-FIPS-2023-04":              false,
+	"ELBSecurityPolicy-TLS13-1-2-Ext1-FIPS-PQ-2025-09":           true,
+	"ELBSecurityPolicy-TLS13-1-2-Ext1-PQ-2025-09":                true,
+	"ELBSecurityPolicy-TLS13-1-2-Ext2-2021-06":                   false,
+	"ELBSecurityPolicy-TLS13-1-2-Ext2-FIPS-2023-04":              false,
+	"ELBSecurityPolicy-TLS13-1-2-Ext2-FIPS-PQ-2025-09":           true,
+	"ELBSecurityPolicy-TLS13-1-2-Ext2-PQ-2025-09":                true,
+	"ELBSecurityPolicy-TLS13-1-2-FIPS-2023-04":                   false,
+	"ELBSecurityPolicy-TLS13-1-2-FIPS-PQ-2025-09":                true,
+	"ELBSecurityPolicy-TLS13-1-2-PQ-2025-09":                     true,
+	"ELBSecurityPolicy-TLS13-1-2-RFC9151-FIPS-2023-07":           false,
+	"ELBSecurityPolicy-TLS13-1-2-RFC9151-INTEROP1-FIPS-2023-07":  false,
+	"ELBSecurityPolicy-TLS13-1-2-RFC9151-INTEROP2-FIPS-2023-07":  false,
+	"ELBSecurityPolicy-TLS13-1-2-RFC9151-INTEROP3-FIPS-2023-07":  false,
+	"ELBSecurityPolicy-TLS13-1-2-RFC9151-INTEROP4-FIPS-2023-07":  false,
+	"ELBSecurityPolicy-TLS13-1-2-Res-2021-06":                    false,
+	"ELBSecurityPolicy-TLS13-1-2-Res-FIPS-2023-04":               false,
+	"ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09":            true,
+	"ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09":                 true,
+	"ELBSecurityPolicy-TLS13-1-3-2021-06":                        false,
+	"ELBSecurityPolicy-TLS13-1-3-CNSA2-INTEROP1-FIPS-PQ-2026-07": true,
+	"ELBSecurityPolicy-TLS13-1-3-FIPS-2023-04":                   false,
+	"ELBSecurityPolicy-TLS13-1-3-FIPS-PQ-2025-09":                true,
+	"ELBSecurityPolicy-TLS13-1-3-PQ-2025-09":                     true,
+	"ELBSecurityPolicy-TLS13-1-3-RFC9151-FIPS-2023-07":           false,
 }
 
 var awsLambdaFunctionURLNoIAM = Check{
@@ -120,7 +159,33 @@ func isFIPSPolicy(policy string) bool {
 	return slices.Contains(strings.Split(policy, "-"), "FIPS")
 }
 
-func isPQCPolicy(policy string) bool { return slices.Contains(elbv2PQCPolicies, policy) }
+// One confirmed classical listener establishes the finding. Clearing it requires
+// every TLS listener to have a recognized ML-KEM policy, or an observed empty list.
+func elbv2PQCPosture(a asset.Asset) (violates, conclusive bool) {
+	switch a.Metadata["type"] {
+	case lbTypeClassic, lbTypeGateway:
+		return false, true
+	case lbTypeApplication, lbTypeNetwork:
+	default:
+		return false, false
+	}
+	policies, observed := a.Metadata["tls_listener_policies"]
+	if !observed || policies == "" {
+		return false, observed
+	}
+	conclusive = true
+	for entry := range strings.SplitSeq(policies, ",") {
+		_, policy, _ := strings.Cut(entry, "=")
+		supportsMLKEM, known := elbv2PolicySupportsMLKEM[policy]
+		if known && !supportsMLKEM {
+			return true, true
+		}
+		if !known {
+			conclusive = false
+		}
+	}
+	return false, conclusive
+}
 
 func tlsPolicyEvidence(a asset.Asset) map[string]string {
 	return map[string]string{"tls_listener_policies": a.Metadata["tls_listener_policies"]}
@@ -144,15 +209,16 @@ var awsELBv2ListenerNoFIPS = Check{
 
 var awsELBv2ListenerNoPQC = Check{
 	ID:          "aws-elbv2-listener-no-pqc-tls",
-	Title:       "Load balancer TLS listener does not use a post-quantum security policy",
-	Description: "An HTTPS (ALB) or TLS (NLB) listener uses a security policy outside the AWS post-quantum set (the PQ-2025-09 policies with hybrid ML-KEM key exchange), so recorded traffic stays open to harvest-now-decrypt-later attacks. Balancers with no TLS listener are not flagged. Graded Low.",
+	Title:       "Load balancer TLS listener policy offers only classical key exchange",
+	Description: "An HTTPS (ALB) or TLS (NLB) listener uses a documented policy that offers only classical key exchange. Clients need a policy supporting hybrid or pure ML-KEM to negotiate post-quantum key exchange on this hop.",
 	Remediation: "Console: EC2 → Load Balancers → the balancer → Listeners → the listener → Edit → Security policy ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09 (or a FIPS-PQ variant). CLI: `aws elbv2 modify-listener --listener-arn ARN --ssl-policy ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`. Check client compatibility first.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderAWS,
 	AssetType:   "load_balancer",
 	Violates: func(a asset.Asset) bool {
-		return len(elbv2NonMatchingTLS(a, isPQCPolicy)) > 0
+		violates, _ := elbv2PQCPosture(a)
+		return violates
 	},
 	TableProbes: []string{"HTTPS:443=ELBSecurityPolicy-2016-08"},
 	EvidenceFor: tlsPolicyEvidence,

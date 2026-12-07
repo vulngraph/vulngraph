@@ -250,7 +250,7 @@ var awsSageMakerMonitoringScheduleNoEncryption = Check{
 var awsSageMakerNotebookNoCMK = Check{
 	ID:          "aws-sagemaker-notebook-no-customer-managed-key",
 	Title:       "SageMaker notebook storage volume is not encrypted with a customer managed key",
-	Description: "The notebook instance sets no KmsKeyId, so its ML storage volume — notebooks, datasets, model artifacts — is encrypted with the AWS managed key, with no key policy you control and no CloudTrail record of each use (FSBP SageMaker.21).",
+	Description: "The notebook instance has no configured KMS key for its ML storage volume. Its notebooks, datasets, and model artifacts rely on SageMaker's default encryption. A customer managed key gives you control over the key policy.",
 	Remediation: "KmsKeyId is set only at creation: create a new notebook instance with `aws sagemaker create-notebook-instance ... --kms-key-id KEY_ARN`, move the data across, then delete the old instance.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityLow,

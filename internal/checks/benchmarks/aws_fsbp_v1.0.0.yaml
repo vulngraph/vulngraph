@@ -159,12 +159,6 @@ controls:
     check_ids: [aws-backup-recovery-points-unencrypted]
     reason: "backup:ListRecoveryPointsByBackupVault per vault (skipped for vaults ListBackupVaults reports empty), counting recovery points with IsEncrypted=false; one finding per vault with the count as evidence. A partially read listing leaves the count absent."
     severity: medium
-  - id: "Bedrock.1"
-    title: "Bedrock data sources encrypted with a customer managed KMS key"
-    service: bedrock
-    status: missing
-    reason: "No Bedrock knowledge-base collector: needs bedrock-agent:ListKnowledgeBases, ListDataSources and GetDataSource (serverSideEncryptionConfiguration.kmsKeyArn) per region. Not collected, so not graded."
-    severity: medium
   - id: "BedrockAgentCore.1"
     title: "AgentCore runtimes use VPC network mode"
     service: bedrockagentcore
@@ -2375,31 +2369,12 @@ controls:
     check_ids: [aws-sagemaker-monitoring-job-no-network-isolation]
     reason: "DescribeModelExplainabilityJobDefinition NetworkConfig.EnableNetworkIsolation false or unset (the check covers all four Model Monitor job types)."
     severity: high
-  - id: "SageMaker.21"
-    title: "SageMaker notebooks use a customer managed KMS key"
-    service: sagemaker
-    status: covered
-    check_ids: [aws-sagemaker-notebook-no-customer-managed-key]
-    reason: "DescribeNotebookInstance KmsKeyId empty: the storage volume uses the AWS managed key. A failed describe leaves kms_key_id absent."
-    severity: medium
   - id: "SageMaker.22"
     title: "Monitoring schedules encrypt inter-container traffic"
     service: sagemaker
     status: covered
     check_ids: [aws-sagemaker-monitoring-schedule-no-inter-container-encryption, aws-sagemaker-monitoring-job-no-inter-container-encryption]
     reason: "DescribeMonitoringSchedule: an inline MonitoringJobDefinition with NetworkConfig.EnableInterContainerTrafficEncryption false or unset. A schedule that names a separate job definition is graded on that definition (aws-sagemaker-monitoring-job-no-inter-container-encryption), one finding per root cause."
-    severity: medium
-  - id: "SageMaker.23"
-    title: "Inference experiments encrypt instance storage with a customer managed key"
-    service: sagemaker
-    status: missing
-    reason: "Inference experiments are not collected: needs sagemaker:ListInferenceExperiments + DescribeInferenceExperiment (KmsKey)."
-    severity: medium
-  - id: "SageMaker.24"
-    title: "Inference experiments encrypt captured data with a customer managed key"
-    service: sagemaker
-    status: missing
-    reason: "Inference experiments are not collected: needs sagemaker:ListInferenceExperiments + DescribeInferenceExperiment (DataStorageConfig.KmsKey)."
     severity: medium
   - id: "SageMaker.25"
     title: "Model quality jobs enable network isolation"

@@ -1,9 +1,10 @@
 package checks
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
-	"testing"
 )
 
 func TestOCIBucketAccessModes(t *testing.T) {

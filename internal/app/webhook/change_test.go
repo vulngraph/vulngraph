@@ -15,14 +15,38 @@ import (
 )
 
 type changeQueue struct {
-	calls   []string
-	covered bool
-	err     error
+	calls     []string
+	notBefore []time.Time
+	covered   bool
+	err       error
 }
 
-func (q *changeQueue) ScheduleChange(_ context.Context, id string) (bool, error) {
+func (q *changeQueue) ScheduleChange(_ context.Context, id string, notBefore time.Time) (bool, error) {
 	q.calls = append(q.calls, id)
+	q.notBefore = append(q.notBefore, notBefore)
 	return q.covered, q.err
+}
+
+// A notification asks for a full sync, so the sync it schedules keeps a floor
+// after the connector's last attempt. A connector that never synced has none.
+func TestConnectorChangeKeepsAFloorAfterTheLastSync(t *testing.T) {
+	last := time.Now().Add(-time.Minute)
+	for _, tc := range []struct {
+		name string
+		last *time.Time
+		want time.Time
+	}{
+		{"never synced", nil, time.Time{}},
+		{"synced a minute ago", &last, last.Add(changeSyncMinInterval)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := connector.Connector{ID: changeID, Type: connector.TypeAWS, Enabled: true, LastSyncedAt: tc.last,
+				Config: map[string]string{"change_event_secret": "relay-secret"}}
+			q := &changeQueue{covered: true}
+			require.Equal(t, 202, deliver(NewChangeHandler(fakeConnectors{conn: c}, q), changeBody, "relay-secret", time.Now()).Code)
+			require.Equal(t, []time.Time{tc.want}, q.notBefore)
+		})
+	}
 }
 
 const changeID = "4d63fcff-6ecb-4eab-aa42-ec8b23b62b4b"

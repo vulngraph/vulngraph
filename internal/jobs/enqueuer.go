@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -46,8 +47,14 @@ func (e *Enqueuer) EnqueueOrgDiscovery(ctx context.Context) error {
 // ScheduleChange acknowledges a notification only if a future sync will read
 // the provider. Insert returns the state of the conflicting River row under
 // its conflict lock. A running sync may already have passed the changed item.
-func (e *Enqueuer) ScheduleChange(ctx context.Context, id string) (bool, error) {
-	r, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: id}, nil)
+// A notBefore in the future schedules the sync for then; a scheduled sync
+// still covers every later notification, so they coalesce into it.
+func (e *Enqueuer) ScheduleChange(ctx context.Context, id string, notBefore time.Time) (bool, error) {
+	var opts *river.InsertOpts
+	if notBefore.After(time.Now()) {
+		opts = &river.InsertOpts{ScheduledAt: notBefore}
+	}
+	r, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: id}, opts)
 	if err != nil {
 		return false, fmt.Errorf("schedule connector change: %w", err)
 	}

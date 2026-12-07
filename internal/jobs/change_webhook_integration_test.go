@@ -21,10 +21,10 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
 )
 
-type changeFixtureConnector struct{ c connector.Connector }
+type changeFixtureConnector struct{ c *connector.Connector }
 
 func (f changeFixtureConnector) Get(context.Context, string) (connector.Connector, error) {
-	return f.c, nil
+	return *f.c, nil
 }
 
 // Run the distributed sender against the TLS receiver and a real isolated River
@@ -36,7 +36,7 @@ func TestSignedChangeAcrossRiverFetch(t *testing.T) {
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema})
 	require.NoError(t, err)
 	c := connector.Connector{ID: uuid.NewString(), Enabled: true, Type: connector.TypeGCP, Config: map[string]string{"change_event_secret": "connector-local-key"}}
-	receiver := webhook.NewChangeHandler(changeFixtureConnector{c}, NewEnqueuer(client))
+	receiver := webhook.NewChangeHandler(changeFixtureConnector{&c}, NewEnqueuer(client))
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/webhooks/connectors/{id}", receiver)
 	server := httptest.NewTLSServer(mux)
@@ -67,6 +67,17 @@ func TestSignedChangeAcrossRiverFetch(t *testing.T) {
 	count(1)
 	_, err = pool.Exec(ctx, "UPDATE river_job SET state='completed', finalized_at=$1", time.Now())
 	require.NoError(t, err)
+	// The sync that just finished stamps the connector. The next notification
+	// is covered by a sync held back to the floor, and later ones join it.
+	finished := time.Now()
+	c.LastSyncedAt = &finished
 	success("closed")
 	count(2)
+	success("closed again")
+	count(2)
+	var state string
+	var scheduledAt time.Time
+	require.NoError(t, pool.QueryRow(ctx, "SELECT state, scheduled_at FROM river_job WHERE kind='sync_connector' AND args->>'connector_id'=$1 AND state<>'completed'", c.ID).Scan(&state, &scheduledAt))
+	require.Equal(t, "scheduled", state)
+	require.WithinDuration(t, finished.Add(5*time.Minute), scheduledAt, time.Second)
 }

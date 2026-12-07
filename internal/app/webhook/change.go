@@ -14,10 +14,17 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/webhooksig"
 )
 
+// changeSyncMinInterval is the shortest gap between a connector's last sync
+// attempt and a sync a change notification asks for. Each notification asks
+// for a full connector sync, so without a floor a busy account would sync
+// back to back for as long as it keeps changing.
+const changeSyncMinInterval = 5 * time.Minute
+
 // ChangeScheduler returns true when a future inventory read covers this hint.
-// A running job might have already read the changed resource.
+// A running job might have already read the changed resource. The sync runs
+// no earlier than notBefore; the zero time means now.
 type ChangeScheduler interface {
-	ScheduleChange(context.Context, string) (bool, error)
+	ScheduleChange(ctx context.Context, connectorID string, notBefore time.Time) (bool, error)
 }
 
 type ChangeHandler struct {
@@ -66,7 +73,11 @@ func (h *ChangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("invalid connector or delivery ID"))
 		return
 	}
-	covered, err := h.jobs.ScheduleChange(r.Context(), id)
+	var notBefore time.Time
+	if c.LastSyncedAt != nil {
+		notBefore = c.LastSyncedAt.Add(changeSyncMinInterval)
+	}
+	covered, err := h.jobs.ScheduleChange(r.Context(), id, notBefore)
 	if err != nil || !covered {
 		w.Header().Set("Retry-After", "15")
 		errs.WriteHTTPErrorCtx(r.Context(), w, "retry connector change delivery", http.StatusServiceUnavailable)

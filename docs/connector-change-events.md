@@ -117,6 +117,13 @@ might already have read the changed resource. Retry a 503 with a fresh
 signature. Invalid signatures, disabled connectors and connectors without a
 secret return 401. Fix the sender configuration on persistent 4xx responses.
 
+Each accepted delivery asks for a full connector sync, so the receiver keeps a
+floor of five minutes after the connector's last sync attempt. A delivery that
+arrives sooner is accepted and its sync is scheduled for the end of that
+window. Later deliveries join the scheduled sync. While one is scheduled,
+**Sync now** and the periodic sweep join it as well, so they also wait for the
+window to end.
+
 Delivery is at least once. Redelivery after a job finishes can trigger another
 read. Constrain high-volume sources to security-relevant changes and coalesce
 bursts before forwarding. The receiver has no durable event-ID ledger.

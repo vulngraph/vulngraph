@@ -105,6 +105,20 @@ func (f *fetcher) get(ctx context.Context, u string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get: %w", err)
 	}
+	// All GitHub API URLs returned by remote are public Contents listings.
+	// A workflow token can be forbidden on another repository even when the
+	// same URL is readable anonymously. Honor explicit throttling responses.
+	if resp.StatusCode == http.StatusForbidden && req.Header.Get("Authorization") != "" &&
+		resp.Header.Get("X-RateLimit-Remaining") != "0" && resp.Header.Get("Retry-After") == "" {
+		_ = resp.Body.Close()
+		public := req.Clone(ctx)
+		public.Header.Del("Authorization")
+		_, _ = fmt.Fprintf(f.log, "get %s: token forbidden; retrying the public listing anonymously\n", u)
+		resp, err = f.client.Do(public)
+		if err != nil {
+			return nil, fmt.Errorf("get public listing %s: %w", u, err)
+		}
+	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("get %s: HTTP %d", u, resp.StatusCode)

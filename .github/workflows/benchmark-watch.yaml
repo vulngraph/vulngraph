@@ -43,10 +43,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          set +e
-          go run ./cmd/benchmark-watch -frameworks -fail-on-drift -securityhub-api=false > report.txt
-          code=$?
-          set -e
+          go build -o "$RUNNER_TEMP/benchmark-watch" ./cmd/benchmark-watch
+          code=0
+          "$RUNNER_TEMP/benchmark-watch" -frameworks -fail-on-drift -securityhub-api=false > report.txt || code=$?
           cat report.txt
           if [ "$code" -eq 3 ]; then
             echo "drift=true" >> "$GITHUB_OUTPUT"

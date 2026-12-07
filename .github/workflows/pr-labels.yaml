@@ -1,12 +1,11 @@
 name: PR labels
 
 on:
-  # Labels a PR when it opens or changes. This trigger carries a write token, so
-  # the job must never check out, build or run anything from the PR: it reads
-  # the title, branch name and changed paths through the API as data only.
-  pull_request_target: # zizmor: ignore[dangerous-triggers] no PR code is checked out or executed
-    types: [opened, reopened, edited, synchronize, ready_for_review]
-    branches: [main]
+  # Default-branch code reads PR metadata from the API; no checkout, cache,
+  # artifact, or code from the triggering workflow enters this write job.
+  workflow_run: # zizmor: ignore[dangerous-triggers] metadata-only, pinned actions
+    workflows: [CI]
+    types: [requested]
   # Backstop for a missed event. GitHub runs this far less often than written.
   schedule:
     - cron: '7,22,37,52 * * * *'
@@ -19,15 +18,16 @@ on:
 
 permissions: {}
 
-# One queue per PR: a shared queue keeps only its newest waiting run, which
-# would drop the event for another PR.
+# Distinct CI requests must not displace unrelated waiting label runs.
 concurrency:
-  group: pr-labels-${{ github.event.pull_request.number || 'sweep' }}
+  group: pr-labels-${{ github.event.workflow_run.id || github.event.inputs.pr_number || 'sweep' }}
   cancel-in-progress: false
 
 jobs:
   label:
-    if: github.repository == 'vulngraph/vulngraph' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'vulngraph/vulngraph' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -41,7 +41,23 @@ jobs:
         with:
           result-encoding: string
           script: |
-            const number = Number(context.payload.pull_request?.number ?? context.payload.inputs?.pr_number ?? 0);
+            if (context.eventName === 'workflow_run') {
+              const run = context.payload.workflow_run;
+              if (run?.event !== 'pull_request' || run.path !== '.github/workflows/ci.yaml') return '';
+              const head = run.head_repository;
+              if (!head?.id || !head.owner?.login || !run.head_branch || !run.head_sha) return '';
+              // Fork runs can have an empty pull_requests array. Ask the base
+              // repository for this head and verify its current repository, ref
+              // and SHA so an old run or same-named fork branch cannot match.
+              const prs = await github.paginate(github.rest.pulls.list, {
+                ...context.repo, state: 'open', base: 'main', per_page: 100,
+                head: head.owner.login + ':' + run.head_branch,
+              });
+              return prs.filter(pr => pr.state === 'open' && pr.base.ref === 'main' &&
+                pr.head.repo?.id === head.id && pr.head.ref === run.head_branch &&
+                pr.head.sha === run.head_sha).map(pr => pr.number).join('\n');
+            }
+            const number = Number(context.payload.inputs?.pr_number ?? 0);
             if (!Number.isSafeInteger(number) || number < 0) {
               throw new Error('pr_number must be zero or a positive integer');
             }

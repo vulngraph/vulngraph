@@ -173,3 +173,21 @@ deleted before its first collection can release its unused prefix.
 - A missing permission is reported as **unknown**, never as passing, so a thin result usually means a missing
   grant. Compare the connector's error against the permission reference for that provider.
 - To check an account from the command line before you install anything, use [quick scan](quick-scan.md).
+
+### Cloudflare Access applications
+
+Set the optional connector field `include_access_apps` to `true` and grant an
+accepted read permission such as **Access: Apps and Policies Read** for the
+selected zone. The collector reads the zone's Access applications on each sync.
+A denied or incomplete Access list fails that sync. Leave the field empty to
+run the DNS-only collector with its existing permissions.
+
+Query assets of type `cloudflare_access_app` for the application ID, name, zone
+and configured public destinations. Each destination retains its URI and
+explicit path overrides, such as a public `/health/*` exception. Current
+destination configuration takes precedence over deprecated domain fields.
+These observations describe routing configuration. Establishing effective user
+access also requires policy evaluation and origin-side evidence. Tunnel routes
+and private destinations are outside this collection scope.
+
+[Cloudflare Access applications API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/list/)

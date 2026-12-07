@@ -130,6 +130,7 @@ test("okta's api_token renders masked, github's private_key_pem renders as a tex
 
   fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "github" } });
   expect(screen.getByLabelText("private_key_pem").tagName).toBe("TEXTAREA");
+  expect(screen.getByLabelText("change_event_secret (optional)")).toHaveAttribute("type", "password");
   // github's optional webhook_secret is also a sensitive field, masked like the token.
   expect(screen.getByLabelText("webhook_secret (optional)")).toHaveAttribute("type", "password");
 

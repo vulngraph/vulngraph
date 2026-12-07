@@ -73,6 +73,7 @@ nav:
       - Install and run: getting-started.md
       - Demo environment: demo.md
       - Connect your environment: connecting.md
+      - Refresh on change: connector-change-events.md
       - AWS organization onboarding: onboarding-aws-org.md
       - Quick scan: quick-scan.md
       - Configuration: configuration.md

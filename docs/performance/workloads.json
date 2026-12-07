@@ -2797,6 +2797,7 @@
       "entries": [
         "collection:internal/collect/cloudflare:Collect",
         "collector:TypeCloudflare",
+        "module:internal/collect/cloudflare/access.go",
         "module:internal/collect/cloudflare/cloudflare.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

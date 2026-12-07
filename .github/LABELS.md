@@ -12,15 +12,16 @@ labels from [changed paths](labeler.yml), and a change type from the title or
 branch prefix. It handles fork PRs without checking out or executing their code.
 PR text is read as data, never interpolated into a script.
 
-The workflow runs when a PR targeting `main` is opened, retitled or updated, so
-labels appear within about a minute. It uses `pull_request_target`, which runs
-the workflow file from `main` with a write token. That is safe only while the
-job never checks out, builds or runs anything from the PR; keep it that way.
+GitHub runs the label workflow from `main` when CI is requested for a pull
+request. The labeler queries the base repository for an open PR targeting
+`main` whose current head repository, branch and commit match the CI request.
+This also works for forks. The job reads PR metadata through the API and
+executes only the pinned actions in the default-branch workflow.
 
-A scheduled sweep of open PRs is the backstop for a missed event. GitHub runs
-it far less often than its 15-minute cron, so do not rely on it. To label by
-hand, run **Actions → PR labels → Run workflow** on `main`, entering a PR
-number (or 0 for all open PRs).
+Title-only edits and ready-for-review transitions can go through the scheduled
+sweep. It also picks up PRs without a matching CI request. GitHub may delay
+the 15-minute schedule. To label immediately, run **Actions → PR labels → Run
+workflow** on `main`, entering a PR number (or 0 for all open PRs).
 
 | Title or branch prefix | Change type | Meaning |
 | ---------------------- | ----------- | ------- |

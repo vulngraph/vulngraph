@@ -43,7 +43,7 @@ async function classify(title, {
   return added;
 }
 
-async function selected(inputs, prs, pullRequest) {
+async function selected(inputs, prs, { run, headFilter, eventName = inputs ? 'workflow_dispatch' : 'schedule' } = {}) {
   const github = {
     rest: { pulls: {
       list: 'pulls',
@@ -51,11 +51,12 @@ async function selected(inputs, prs, pullRequest) {
     } },
     paginate: async (route, request) => {
       assert.equal(route, 'pulls');
-      assert.deepEqual(request, { ...repo, state: 'open', base: 'main', per_page: 100 });
+      assert.deepEqual(request, { ...repo, state: 'open', base: 'main', per_page: 100,
+        ...(headFilter ? { head: headFilter } : {}) });
       return prs;
     },
   };
-  return select(github, { repo, payload: { inputs, pull_request: pullRequest } });
+  return select(github, { repo, eventName, payload: { inputs, workflow_run: run } });
 }
 
 const pr = (number, state = 'open', base = 'main') => ({ number, state, base: { ref: base } });
@@ -63,13 +64,11 @@ const pr = (number, state = 'open', base = 'main') => ({ number, state, base: { 
 test('only the trusted main-branch workflow can write labels, and it never runs PR code', () => {
   assert.match(workflow, /  schedule:/);
   assert.match(workflow, /  workflow_dispatch:/);
-  // pull_request_target runs this file from main with a write token. The
-  // checkout/run/secrets/interpolation bans below are what keep that safe.
-  assert.match(workflow, /^  pull_request_target:.*\n    types: \[[a-z_, ]+\]\n    branches: \[main\]\n/m);
-  assert.doesNotMatch(workflow, /^  (pull_request|workflow_run|issue_comment):/m);
-  assert.doesNotMatch(workflow, /\$\{\{\s*github\.event\.pull_request\.(?!number\b)/);
-  assert.match(workflow, /if: github.repository == 'vulngraph\/vulngraph' && github.ref == 'refs\/heads\/main'/);
-  assert.doesNotMatch(workflow, /actions\/checkout|\brun:|\bsecrets\./);
+  assert.match(workflow, /^  workflow_run:.*\n    workflows: \[CI\]\n    types: \[requested\]\n/m);
+  assert.doesNotMatch(workflow, /^  (pull_request|pull_request_target|issue_comment):/m);
+  assert.match(workflow, /github.repository == 'vulngraph\/vulngraph' && github.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /github.event_name != 'workflow_run' \|\| github.event.workflow_run.event == 'pull_request'/);
+  assert.doesNotMatch(workflow, /actions\/checkout|actions\/download-artifact|actions\/cache|\brun:|\bsecrets\./);
   for (const script of scripts) assert.doesNotMatch(script, /\$\{\{/);
   assert.match(workflow, /permissions: \{\}/);
   assert.match(workflow, /permissions:\n      contents: read\n      pull-requests: write\n    steps:/);
@@ -84,10 +83,35 @@ test('scheduled selection paginates and filters open PRs targeting main', async 
   assert.equal(await selected(undefined, []), '');
 });
 
-test('a PR event selects only that PR, and only while open and targeting main', async () => {
-  assert.equal(await selected(undefined, [pr(53), pr(54)], { number: 54 }), '54');
-  assert.equal(await selected(undefined, [pr(54, 'closed')], { number: 54 }), '');
-  assert.equal(await selected(undefined, [pr(54, 'open', 'release')], { number: 54 }), '');
+const ci = {
+  event: 'pull_request', path: '.github/workflows/ci.yaml', head_branch: 'fix/labels', head_sha: 'abc',
+  head_repository: { id: 8, owner: { login: 'contributor' } }, pull_requests: [],
+};
+const fromCI = (run, prs, headFilter = 'contributor:fix/labels') =>
+  selected(undefined, prs, { run, headFilter, eventName: 'workflow_run' });
+
+test('CI requests match the current fork repository, branch and SHA even without PR associations', async () => {
+  const match = { ...pr(53), head: { repo: { id: 8 }, ref: 'fix/labels', sha: 'abc' } };
+  const prs = [
+    { ...match, head: { ...match.head, repo: { id: 9 } } },
+    { ...match, head: { ...match.head, repo: null } },
+    { ...match, head: { ...match.head, ref: 'other' } },
+    { ...match, head: { ...match.head, sha: 'superseded' } },
+    { ...match, state: 'closed' },
+    { ...match, base: { ref: 'release' } },
+    match,
+  ];
+  assert.equal(await fromCI(ci, prs), '53');
+  assert.equal(await fromCI({ ...ci, pull_requests: [{ number: 42 }] }, [match]), '53');
+  assert.equal(await fromCI(ci, []), '');
+});
+
+test('pushes to main, merge groups, other workflow paths, and incomplete CI metadata select nothing', async () => {
+  for (const run of [undefined, { ...ci, event: 'push' }, { ...ci, event: 'merge_group' },
+    { ...ci, path: '.github/workflows/other.yaml' }, { ...ci, head_repository: null },
+    { ...ci, head_sha: '' }, { ...ci, head_branch: '' }]) {
+    assert.equal(await fromCI(run, [pr(53)]), '');
+  }
 });
 
 test('manual selection is scoped to one open PR targeting main', async () => {

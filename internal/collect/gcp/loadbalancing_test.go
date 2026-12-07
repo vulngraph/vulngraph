@@ -3,11 +3,15 @@ package gcp
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	compute "google.golang.org/api/compute/v1"
+	"google.golang.org/api/option"
 )
 
 type fakeLB struct {
@@ -130,20 +134,77 @@ func TestSSLPolicyWeakness(t *testing.T) {
 func TestTargetProxyPostQuantumPolicyEvidence(t *testing.T) {
 	for _, mode := range []string{"ENABLED", "DEFERRED", "DEFAULT", "", "FUTURE"} {
 		f := fakeLB{policies: []*compute.SslPolicy{{SelfLink: modernLink, PostQuantumKeyExchange: mode}},
-			https: []*compute.TargetHttpsProxy{{Name: "web", SslPolicy: modernLink}, {Name: "implicit"}, {Name: "missing", SslPolicy: weakLink}},
+			https: []*compute.TargetHttpsProxy{{Name: "web", SslPolicy: modernLink}, {Name: "implicit", CertificateMap: "certificateMaps/example"}, {Name: "missing", SslPolicy: weakLink}},
 			ssl:   []*compute.TargetSslProxy{{Name: "tcp", SslPolicy: modernLink}}}
 		assets, err := collectLoadBalancing(context.Background(), f, "p", time.Now())
 		require.NoError(t, err)
 		md := byID(assets)
 		for _, name := range []string{"web", "tcp"} {
 			observed := md["p/target-proxy/global/"+name]
-			if mode == "" {
-				require.NotContains(t, observed, "post_quantum_key_exchange_policy")
-			} else {
-				require.Equal(t, mode, observed["post_quantum_key_exchange_policy"])
+			want := mode
+			if want == "" {
+				want = "DEFAULT"
 			}
+			require.Equal(t, want, observed["post_quantum_key_exchange_policy"])
 		}
 		require.Equal(t, "DEFAULT", md["p/target-proxy/global/implicit"]["post_quantum_key_exchange_policy"])
 		require.NotContains(t, md["p/target-proxy/global/missing"], "post_quantum_key_exchange_policy")
 	}
+}
+
+func TestTargetHTTPSProxyDefaultRequiresManagedFrontend(t *testing.T) {
+	f := fakeLB{
+		https: []*compute.TargetHttpsProxy{
+			{Name: "ambiguous"},
+			{Name: "envoy-gateway", ProxyBind: true},
+			{Name: "envoy-sidecar", AuthorizationPolicy: "authorizationPolicies/mesh"},
+			{Name: "managed-cert", SslCertificates: []string{"certificates/one"}},
+			{Name: "regional", Region: "regions/europe-west4"},
+		},
+		ssl: []*compute.TargetSslProxy{{Name: "tcp"}},
+	}
+	got, err := collectLoadBalancing(t.Context(), f, "p", time.Now())
+	require.NoError(t, err)
+	md := byID(got)
+	for _, id := range []string{"global/ambiguous", "global/envoy-gateway", "global/envoy-sidecar"} {
+		require.Contains(t, md, "p/target-proxy/"+id)
+		require.NotContains(t, md["p/target-proxy/"+id], "post_quantum_key_exchange_policy")
+	}
+	for _, id := range []string{"global/managed-cert", "europe-west4/regional", "global/tcp"} {
+		require.Equal(t, "DEFAULT", md["p/target-proxy/"+id]["post_quantum_key_exchange_policy"])
+	}
+}
+
+func TestTargetProxyRegionalPolicyFromComputeAPI(t *testing.T) {
+	const policy = "https://www.googleapis.com/compute/v1/projects/p/regions/r/sslPolicies/web"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/projects/p/aggregated/targetHttpsProxies", "/projects/p/aggregated/sslPolicies":
+			if r.URL.Query().Get("includeAllScopes") != "true" {
+				http.Error(w, "incomplete scope request", http.StatusBadRequest)
+				return
+			}
+			if r.URL.Query().Get("pageToken") != "" {
+				http.Error(w, "denied on next page", http.StatusForbidden)
+				return
+			}
+			if r.URL.Path == "/projects/p/aggregated/sslPolicies" {
+				_, _ = io.WriteString(w, `{"nextPageToken":"next","items":{"regions/r":{"sslPolicies":[{"selfLink":"`+policy+`","postQuantumKeyExchange":"DEFERRED"}]}}}`)
+			} else {
+				_, _ = io.WriteString(w, `{"nextPageToken":"next","items":{"regions/r":{"targetHttpsProxies":[{"region":"regions/r","name":"web","sslPolicy":"`+policy+`"}]}}}`)
+			}
+		case "/projects/p/aggregated/backendServices", "/projects/p/global/targetSslProxies":
+			_, _ = io.WriteString(w, "{}")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	svc, err := compute.NewService(t.Context(), option.WithHTTPClient(srv.Client()), option.WithEndpoint(srv.URL+"/"))
+	require.NoError(t, err)
+	got, err := collectLoadBalancing(t.Context(), &realLB{svc: svc}, "p", time.Now())
+	require.ErrorContains(t, err, "SSLPolicies:")
+	require.ErrorContains(t, err, "TargetHTTPSProxies:")
+	require.Equal(t, "DEFERRED", byID(got)["p/target-proxy/r/web"]["post_quantum_key_exchange_policy"])
 }

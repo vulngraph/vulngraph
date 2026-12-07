@@ -102,6 +102,43 @@ func TestReconcileResolvedFindings(t *testing.T) {
 	require.Equal(t, []finding.ResolutionReason{finding.ReasonFixed}, svc.reasons)
 }
 
+func TestCloudFrontViewerPolicyResolution(t *testing.T) {
+	reg := checks.Default()
+	distribution := asset.Asset{
+		ID: "arn:aws:cloudfront::123456789012:distribution/TEST", Provider: asset.ProviderAWS,
+		Type: "cloudfront_distribution", Metadata: map[string]string{"default_certificate": "false", "minimum_protocol_version": "TLSv1.2_2025"},
+	}
+	var open []finding.Finding
+	for _, f := range reg.Run([]asset.Asset{distribution}, time.Now()) {
+		if f.CheckID == "aws-cloudfront-no-pqc-tls" {
+			open = append(open, f)
+		}
+	}
+	require.Len(t, open, 1)
+	for _, tc := range []struct {
+		policy   string
+		resolved bool
+	}{
+		{"TLSv1.2_2025", false},
+		{"future", false},
+		{"", false},
+		{"TLSv1.3_2025", true},
+	} {
+		t.Run(tc.policy, func(t *testing.T) {
+			distribution.Metadata["minimum_protocol_version"] = tc.policy
+			svc := &fakeLifecycler{stored: open}
+			targets := []asset.Asset{distribution}
+			reconcileResolvedFindings(context.Background(), svc, reg, targets, findingIDs(reg.Run(targets, time.Now())), false)
+			if tc.resolved {
+				require.Equal(t, open, svc.resolved)
+				require.Equal(t, []finding.ResolutionReason{finding.ReasonFixed}, svc.reasons)
+			} else {
+				require.Empty(t, svc.resolved)
+			}
+		})
+	}
+}
+
 // TestReconcileResolvedFindings_IaCTerraformReconciled proves the
 // unreadable_tf_state coverage finding (Source "iac_terraform") follows the
 // same re-emit/absence contract as cspm findings: gone when the bucket

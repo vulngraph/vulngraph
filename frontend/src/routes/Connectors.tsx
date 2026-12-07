@@ -228,7 +228,8 @@ function CreateConnectorForm() {
   const [config, setConfig] = useState<Record<string, string>>({});
 
   const keys = connectorConfigKeys[type];
-  const optionalKeys = connectorOptionalConfigKeys[type] ?? [];
+  const optionalKeys = [...(connectorOptionalConfigKeys[type] ?? [])];
+  if (type !== "demo" && type !== "aws_org") optionalKeys.push("change_event_secret");
 
   function reset() {
     setName("");

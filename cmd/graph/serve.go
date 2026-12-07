@@ -712,13 +712,14 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			}
 			return h.WithNamedQueries(qs).WithNodeStats(graphStats)
 		}(),
-		Webhook:   webhook.NewHandler(connectorSvc, enqueuer),
-		Executor:  executor.NewHandler(executorSvc),
-		Policy:    policy.NewHandler(policySvc),
-		APIKey:    apikey.NewHandler(apiKeySvc),
-		Chat:      chatHandler,
-		CostData:  costdata.NewHandler(costdataSvc),
-		DriftData: asset.NewDriftHandlerWithPool(assetCHRepo, pool),
+		ChangeWebhook: webhook.NewChangeHandler(connectorSvc, enqueuer),
+		Webhook:       webhook.NewHandler(connectorSvc, enqueuer),
+		Executor:      executor.NewHandler(executorSvc),
+		Policy:        policy.NewHandler(policySvc),
+		APIKey:        apikey.NewHandler(apiKeySvc),
+		Chat:          chatHandler,
+		CostData:      costdata.NewHandler(costdataSvc),
+		DriftData:     asset.NewDriftHandlerWithPool(assetCHRepo, pool),
 		Intel: intel.NewHandler(
 			intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).
 				WithNotifier(notifySvc),

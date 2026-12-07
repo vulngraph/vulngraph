@@ -218,6 +218,10 @@ A cluster recreated with a new UID needs a new prefix. When a legacy connector w
 could be verified, its prefix stays reserved because historical assets can still carry it. A new connector
 deleted before its first collection can release its unused prefix.
 
+## Refresh on change
+
+For GCP Pub/Sub, Azure Event Grid or another trusted event consumer, see the [connector change-event guide](connector-change-events.md).
+
 ## Check it worked
 
 - The connector shows a recent sync time and no error. Assets appear within a few minutes, and the graph

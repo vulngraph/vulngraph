@@ -330,6 +330,9 @@ jobs:
       - name: Verify CI event policy and aggregate gate
         run: python3 -m unittest discover -s scripts -p ci_policy_test.py
 
+      - name: Verify connector event relays
+        run: python3 -m unittest discover -s deploy/change-events
+
       - name: Verify PR labeling and fork safety
         run: node --test scripts/pr_labels.test.mjs
 

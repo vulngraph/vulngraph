@@ -24,6 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	ec2api "github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -70,7 +71,7 @@ func TestLocalStackPackageSync(t *testing.T) {
 	inv := asset.NewService(asset.NewCHRepo(ch))
 	findings := finding.NewService(finding.NewCHRepo(ch))
 	reg := collect.NewRegistry()
-	worker := &SyncWorker{connectors: conns, registry: reg, assets: inv, findings: findings, checks: checks.Default()}
+	worker := &SyncWorker{pool: pool, connectors: conns, registry: reg, assets: inv, findings: findings, checks: checks.Default()}
 	started := time.Now()
 	var awsJob *river.Job[SyncConnectorArgs]
 	for _, kind := range []connector.Type{connector.TypeAWS, connector.TypeGitHub} {
@@ -80,7 +81,11 @@ func TestLocalStackPackageSync(t *testing.T) {
 		}
 		reg.Register(kind, producer)
 		id := uuid.NewString()
-		enc, err := cipher.EncryptWithAAD([]byte("{}"), []byte("connector:"+id))
+		config := "{}"
+		if kind == connector.TypeAWS {
+			config = `{"event_queue_name":"rule-events"}`
+		}
+		enc, err := cipher.EncryptWithAAD([]byte(config), []byte("connector:"+id))
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, "INSERT INTO connectors(id,type,name,config_enc) VALUES($1,$2,$3,$4)", id, kind, "fixture-"+string(kind), enc)
 		require.NoError(t, err)
@@ -171,6 +176,77 @@ func TestLocalStackPackageSync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, history, 1)
 	require.Equal(t, finding.ReasonFixed, history[0].ResolutionReason)
+	// The message body is a synthetic EventBridge notification. EC2, SQS,
+	// River, ClickHouse and the finding HTTP handler exercise their normal paths.
+	sq := sqs.NewFromConfig(sdk.Config{Region: "us-east-1", BaseEndpoint: sdk.String("http://vg-sync-localstack:4566"), Credentials: credentials.NewStaticCredentialsProvider("test", "test", "")})
+	address, err := sq.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: sdk.String("rule-events")})
+	require.NoError(t, err)
+	workers := river.NewWorkers()
+	river.AddWorker(workers, worker)
+ addRescueOnlyWorkers(workers)
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: map[string]river.QueueConfig{queueSync: {MaxWorkers: 2}}})
+	require.NoError(t, err)
+	require.NoError(t, client.Start(ctx))
+	defer func() {
+		stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		require.NoError(t, client.Stop(stop))
+	}()
+	statusBefore, err := conns.Get(ctx, awsJob.Args.ConnectorID)
+	require.NoError(t, err)
+	send := func(name string, want int) {
+		t.Helper()
+		start := time.Now()
+		body := fmt.Sprintf(`{"source":"aws.ec2","detail-type":"AWS API Call via CloudTrail","account":"000000000000","region":"us-east-1","detail":{"eventSource":"ec2.amazonaws.com","eventName":%q,"requestParameters":{"groupId":%q}}}`, name, sg)
+		_, err := sq.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: address.QueueUrl, MessageBody: &body})
+		require.NoError(t, err)
+		var before int
+		count := func() int {
+			var n int
+			require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind='sync_connector' AND args ? 'security_group_change' AND state='completed'").Scan(&n))
+			return n
+		}
+		before = count()
+		n, err := ReceiveAWSRuleEvent(ctx, sq, address.QueueUrl, "us-east-1", awsJob.Args.ConnectorID, client)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		require.Eventually(t, func() bool { return count() > before }, 30*time.Second, 100*time.Millisecond)
+		w := httptest.NewRecorder()
+		finding.NewHandler(findings, nil).List(w, httptest.NewRequest(http.MethodGet, "/findings?source=cspm&resource_id="+sg+"&check_id="+filter.CheckID, nil).WithContext(ctx))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var page struct {
+			Items []struct {
+				ResourceID string `json:"resource_id"`
+			}
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+		require.Len(t, page.Items, want)
+		for _, row := range page.Items {
+			require.Equal(t, sg, row.ResourceID)
+		}
+		t.Logf("%s -> %d open admin-port findings in %s", name, want, time.Since(start))
+	}
+	_, err = ec.AuthorizeSecurityGroupIngress(ctx, &ec2api.AuthorizeSecurityGroupIngressInput{GroupId: &sg, IpPermissions: ssh("0.0.0.0/0")})
+	require.NoError(t, err)
+	send("AuthorizeSecurityGroupIngress", 1)
+	send("AuthorizeSecurityGroupIngress", 1)
+	_, err = ec.RevokeSecurityGroupIngress(ctx, &ec2api.RevokeSecurityGroupIngressInput{GroupId: &sg, IpPermissions: ssh("0.0.0.0/0")})
+	require.NoError(t, err)
+	send("RevokeSecurityGroupIngress", 0)
+	send("AuthorizeSecurityGroupIngress", 0)
+	statusAfter, err := conns.Get(ctx, awsJob.Args.ConnectorID)
+	require.NoError(t, err)
+	require.Equal(t, statusBefore.LastSuccessAt, statusAfter.LastSuccessAt)
+	_, err = ec.AuthorizeSecurityGroupIngress(ctx, &ec2api.AuthorizeSecurityGroupIngressInput{GroupId: &sg, IpPermissions: ssh("0.0.0.0/0")})
+	require.NoError(t, err)
+	require.NoError(t, worker.Work(ctx, awsJob))
+	filter.IncludeResolved = false
+	open, err = findings.List(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, open, 1, "missed notification repaired by full sync")
+	_, err = ec.RevokeSecurityGroupIngress(ctx, &ec2api.RevokeSecurityGroupIngressInput{GroupId: &sg, IpPermissions: ssh("0.0.0.0/0")})
+	require.NoError(t, err)
+	require.NoError(t, worker.Work(ctx, awsJob))
 	verifyMixedGraph(t, ctx, pool, ch, inv, findings, started)
 
 }

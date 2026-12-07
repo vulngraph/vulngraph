@@ -46,44 +46,10 @@ func collectSecurityGroups(ctx context.Context, client ec2API, region, accountID
 			return nil, nil, fmt.Errorf("collectSecurityGroups: %w", err)
 		}
 		for _, sg := range out.SecurityGroups {
-			id := awssdk.ToString(sg.GroupId)
-			meta := map[string]string{
-				"vpc_id":      awssdk.ToString(sg.VpcId),
-				"description": awssdk.ToString(sg.Description),
-				// Rule counts are written on every described group, unlike
-				// ingress/egress which are omitted when empty: a check asking
-				// "does this group allow anything at all" (the default-group
-				// rule) needs "zero rules" as an observation, and an absent JSON
-				// key cannot say that.
-				"ingress_rules": strconv.Itoa(len(sg.IpPermissions)),
-				"egress_rules":  strconv.Itoa(len(sg.IpPermissionsEgress)),
-			}
-			if ingress := sgIngress(sg.IpPermissions); ingress != "" {
-				meta["ingress"] = ingress
-			}
-			// Egress rules — same serialization. Unrestricted egress (0.0.0.0/0)
-			// is a data-exfil path the egress check flags.
-			if egress := sgIngress(sg.IpPermissionsEgress); egress != "" {
-				meta["egress"] = egress
-			}
-			assets = append(assets, asset.Asset{
-				ID:           id,
-				Name:         awssdk.ToString(sg.GroupName),
-				Type:         "security_group",
-				Provider:     asset.ProviderAWS,
-				Region:       region,
-				AccountID:    accountID,
-				Tags:         tagMap(sg.Tags),
-				Metadata:     meta,
-				DiscoveredAt: now,
-				LastSeen:     now,
-			})
-			if vpc := awssdk.ToString(sg.VpcId); vpc != "" {
-				edges = append(edges, asset.Edge{
-					SrcID: id, SrcType: "security_group",
-					DstID: vpc, DstType: "vpc",
-					EdgeType: "in_vpc",
-				})
+			a, edge := securityGroupObservation(sg, region, accountID, now)
+			assets = append(assets, a)
+			if edge != nil {
+				edges = append(edges, *edge)
 			}
 		}
 		if out.NextToken == nil {
@@ -93,11 +59,53 @@ func collectSecurityGroups(ctx context.Context, client ec2API, region, accountID
 	}
 }
 
+func securityGroupObservation(sg ec2types.SecurityGroup, region, accountID string, now time.Time) (asset.Asset, *asset.Edge) {
+	id := awssdk.ToString(sg.GroupId)
+	meta := map[string]string{
+		"vpc_id":      awssdk.ToString(sg.VpcId),
+		"description": awssdk.ToString(sg.Description),
+		// Rule counts are written on every described group: a check asking
+		// "does this group allow anything at all" (the default-group
+		// rule) needs "zero rules" as an observation, and an absent JSON
+		// key cannot say that.
+		"ingress_rules": strconv.Itoa(len(sg.IpPermissions)),
+		"egress_rules":  strconv.Itoa(len(sg.IpPermissionsEgress)),
+	}
+	if ingress := sgIngress(sg.IpPermissions); ingress != "" {
+		meta["ingress"] = ingress
+	}
+	// Egress rules — same serialization. Unrestricted egress (0.0.0.0/0)
+	// is a data-exfil path the egress check flags.
+	if egress := sgIngress(sg.IpPermissionsEgress); egress != "" {
+		meta["egress"] = egress
+	}
+	a := asset.Asset{
+		ID:           id,
+		Name:         awssdk.ToString(sg.GroupName),
+		Type:         "security_group",
+		Provider:     asset.ProviderAWS,
+		Region:       region,
+		AccountID:    accountID,
+		Tags:         tagMap(sg.Tags),
+		Metadata:     meta,
+		DiscoveredAt: now,
+		LastSeen:     now,
+	}
+	if vpc := awssdk.ToString(sg.VpcId); vpc != "" {
+		return a, &asset.Edge{
+			SrcID: id, SrcType: "security_group",
+			DstID: vpc, DstType: "vpc",
+			EdgeType: "in_vpc",
+		}
+	}
+	return a, nil
+}
+
 // sgIngress serializes a security group's inbound rules into the JSON shape the
-// reachability rules consume. Returns "" when there are no rules.
+// reachability rules consume. An observed empty set is encoded as [].
 func sgIngress(perms []ec2types.IpPermission) string {
 	if len(perms) == 0 {
-		return ""
+		return "[]"
 	}
 	rules := make([]sgIngressRule, 0, len(perms))
 	for _, p := range perms {

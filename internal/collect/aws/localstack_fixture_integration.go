@@ -64,3 +64,8 @@ func (LocalStackSyncFixture) Collect(ctx context.Context, _ map[string]string) (
 	result.Partial = result.Partial || ecsPartial
 	return result, nil
 }
+
+func (LocalStackSyncFixture) ReadSecurityGroupChange(ctx context.Context, _ map[string]string, change SecurityGroupChange) (collect.Result, error) {
+	cfg := sdk.Config{BaseEndpoint: sdk.String("http://vg-sync-localstack:4566"), Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider("test", "test", "")}
+	return readSecurityGroupChange(ctx, ec2.NewFromConfig(cfg), "000000000000", cfg.Region, change, time.Now())
+}

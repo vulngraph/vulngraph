@@ -37,6 +37,13 @@ func newReplayGuard(capacity int) *replayGuard {
 	}
 }
 
+func (g *replayGuard) contains(key string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, ok := g.seen[key]
+	return ok
+}
+
 // seenBefore records key if it is new, and reports whether it was already
 // present. Safe for concurrent use.
 func (g *replayGuard) seenBefore(key string) bool {

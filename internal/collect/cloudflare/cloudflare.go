@@ -1,0 +1,140 @@
+// Package cloudflare reads DNS inventory for an explicitly configured zone.
+package cloudflare
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/pkg/safenet"
+)
+
+const apiOrigin = "https://api.cloudflare.com/client/v4"
+
+var identifier = regexp.MustCompile("^[a-f0-9]{32}$")
+
+type Collector struct{ client *http.Client }
+
+func New() *Collector {
+	c := safenet.New(30 * time.Second)
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Collector{client: c}
+}
+
+type zone struct {
+	ID, Name string
+	Account  struct{ ID string }
+}
+type record struct {
+	ID, Name, Type, Content string
+	Proxied                 *bool
+	TTL                     int
+}
+type pagination struct {
+	Page, Count *int
+	Total       *int `json:"total_count"`
+	Pages       *int `json:"total_pages"`
+}
+
+func read[T any](ctx context.Context, c *Collector, path, token string) (T, *pagination, error) {
+	var empty T
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiOrigin+path, nil)
+	if err != nil {
+		return empty, nil, fmt.Errorf("Cloudflare request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return empty, nil, fmt.Errorf("Cloudflare API read: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return empty, nil, fmt.Errorf("Cloudflare API returned HTTP %d", resp.StatusCode)
+	}
+	const maxBytes = 8 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return empty, nil, fmt.Errorf("read Cloudflare response: %w", err)
+	}
+	if len(body) > maxBytes {
+		return empty, nil, fmt.Errorf("Cloudflare response exceeds %d bytes", maxBytes)
+	}
+	var envelope struct {
+		Success bool
+		Result  *T
+		Info    *pagination `json:"result_info"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return empty, nil, fmt.Errorf("decode Cloudflare response: %w", err)
+	}
+	if !envelope.Success || envelope.Result == nil {
+		return empty, nil, fmt.Errorf("Cloudflare returned incomplete result")
+	}
+	return *envelope.Result, envelope.Info, nil
+}
+
+func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
+	account, zoneID, token := cfg["account_id"], cfg["zone_id"], cfg["api_token"]
+	if !identifier.MatchString(account) || !identifier.MatchString(zoneID) || token == "" {
+		return collect.Result{}, fmt.Errorf("Cloudflare requires account_id, zone_id and api_token")
+	}
+	path := "/zones/" + zoneID
+	z, _, err := read[zone](ctx, c, path, token)
+	if err != nil {
+		return collect.Result{}, err
+	}
+	if z.ID != zoneID || z.Account.ID != account || z.Name == "" {
+		return collect.Result{}, fmt.Errorf("Cloudflare zone identity differs from connector scope")
+	}
+	now := time.Now()
+	zoneAsset := asset.Asset{ID: "cloudflare:zone:" + zoneID, Type: "dns_zone", Name: z.Name, Domain: z.Name, Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", LastSeen: now, DiscoveredAt: now}
+	res := collect.Result{Assets: []asset.Asset{zoneAsset}}
+	seen := map[string]bool{}
+	total := -1
+	for page := 1; page <= 10000; page++ {
+		args := url.Values{"page": {strconv.Itoa(page)}, "per_page": {"100"}, "order": {"name"}}
+		rows, info, err := read[[]record](ctx, c, path+"/dns_records?"+args.Encode(), token)
+		if err != nil {
+			return collect.Result{}, err
+		}
+		if info == nil || info.Page == nil || info.Pages == nil || info.Count == nil || info.Total == nil || *info.Page != page || *info.Count != len(rows) || *info.Total < len(rows) || *info.Pages < 0 || (page > *info.Pages && *info.Total != 0) || len(rows) > 100 || (total >= 0 && total != *info.Total) {
+			return collect.Result{}, fmt.Errorf("inconsistent Cloudflare DNS pagination on page %d", page)
+		}
+		total = *info.Total
+		for _, r := range rows {
+			if !identifier.MatchString(r.ID) || r.Name == "" || r.Type == "" || r.TTL <= 0 || seen[r.ID] {
+				return collect.Result{}, fmt.Errorf("invalid or duplicate Cloudflare DNS record on page %d", page)
+			}
+			seen[r.ID] = true
+			id := "cloudflare:record:" + zoneID + ":" + r.ID
+			m := map[string]string{"zone_id": zoneID, "zone_name": z.Name, "type": r.Type, "ttl": strconv.Itoa(r.TTL)}
+			if r.Proxied != nil {
+				m["proxied"] = strconv.FormatBool(*r.Proxied)
+			}
+			switch r.Type {
+			case "A", "AAAA", "CNAME", "NS", "MX":
+				m["values"] = r.Content
+			}
+			res.Assets = append(res.Assets, asset.Asset{ID: id, Name: r.Name, Domain: r.Name, Type: "dns_record", Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", Metadata: m, LastSeen: now, DiscoveredAt: now})
+			res.Edges = append(res.Edges, asset.Edge{SrcID: id, SrcType: "dns_record", DstID: zoneAsset.ID, DstType: "dns_zone", EdgeType: "member_of_zone"})
+		}
+		if page >= *info.Pages {
+			if len(seen) != total {
+				return collect.Result{}, fmt.Errorf("Cloudflare DNS enumeration ended after %d of %d records", len(seen), total)
+			}
+			return res, nil
+		}
+		if len(rows) == 0 {
+			return collect.Result{}, fmt.Errorf("empty intermediate Cloudflare DNS page %d", page)
+		}
+	}
+	return collect.Result{}, fmt.Errorf("Cloudflare DNS page limit exceeded")
+}

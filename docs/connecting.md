@@ -62,6 +62,22 @@ worker and serve pods federate their service account, so no cloud secret is stor
 Many accounts? Use [AWS Organization onboarding](onboarding-aws-org.md) instead: one StackSet, no key copied
 into any account, new accounts picked up automatically.
 
+## Cloudflare DNS
+
+Create a custom API token with **Zone Read** and **DNS Read**, restricted to
+the zone you want to collect. In **Connectors → Add connector**, select
+**cloudflare**, then enter the account ID, zone ID and token. Run **Sync now**.
+A successful sync records the zone, its DNS records and a `member_of_zone`
+edge per record. The collector checks that Cloudflare returns the configured
+account before reading any records.
+
+For a CNAME, inspect the target and the reported `proxied` flag. These
+describe DNS configuration. Determining who can reach the application also
+requires its Access policy, tunnel routes and origin configuration. This
+connector currently covers DNS only. TXT payloads are omitted because they
+can contain verification secrets. DNS removal is subject to existing asset
+freshness expiry. The connector does not issue retirement proofs.
+
 ## GCP
 
 1. **Grant the collector service account** `roles/viewer` and `roles/iam.securityReviewer` on each target

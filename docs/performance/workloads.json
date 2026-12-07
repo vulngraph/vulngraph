@@ -1263,6 +1263,7 @@
         "module:internal/collect/aws/network.go",
         "module:internal/collect/aws/peering.go",
         "module:internal/collect/aws/secgroups.go",
+        "module:internal/collect/aws/security_group_event.go",
         "module:internal/collect/aws/vpc_flowlogs.go",
         "module:internal/collect/aws/vpn.go"
       ],
@@ -4946,6 +4947,8 @@
       "entries": [
         "job:sync_connector",
         "module:internal/jobs/sync.go",
+        "module:internal/jobs/security_group_event.go",
+        "module:internal/jobs/security_group_queue.go",
         "module:internal/jobs/sync_capabilities.go",
         "module:internal/jobs/sync_ciem.go",
         "module:internal/jobs/sync_correlate.go",
@@ -5985,7 +5988,8 @@
         "module:cmd/graph/migrate_wait.go",
         "module:cmd/graph/safego.go",
         "module:cmd/graph/serve.go",
-        "module:cmd/graph/worker.go"
+        "module:cmd/graph/worker.go",
+        "module:cmd/graph/worker_aws_events.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

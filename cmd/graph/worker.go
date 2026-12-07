@@ -611,6 +611,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	if err := client.Start(ctx); err != nil {
 		return fmt.Errorf("worker: start: %w", err)
 	}
+	if id := getenv("AWS_RULE_EVENT_CONNECTOR_ID"); id != "" {
+		safego(ctx, "aws-rule-events", func() { runAWSRuleEvents(ctx, id, connectorSvc, client) })
+	}
+
 	log.FromContext(ctx).Info().Msg("graph worker started")
 
 	// Coalesce partial-correlate enqueues from bursty sync completions into a

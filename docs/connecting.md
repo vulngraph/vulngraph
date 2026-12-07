@@ -62,6 +62,38 @@ worker and serve pods federate their service account, so no cloud secret is stor
 Many accounts? Use [AWS Organization onboarding](onboarding-aws-org.md) instead: one StackSet, no key copied
 into any account, new accounts picked up automatically.
 
+### Refresh an EC2 security group after a rule change
+
+Run one full sync first. Set `event_queue_name` on the AWS connector and
+`AWS_RULE_EVENT_CONNECTOR_ID` on the worker to that connector's UUID.
+Use a dedicated standard SQS queue in the connector's home region. Grant the
+connector role `sqs:GetQueueUrl`, `sqs:ReceiveMessage` and `sqs:DeleteMessage`
+on that queue. Limit the queue's send policy to the EventBridge rule ARN and
+configure a dead-letter queue for deliveries that repeatedly fail.
+
+Enable CloudTrail management write events and target the queue from an
+EventBridge rule in the same account and region using this pattern:
+
+```json
+{
+  "source": ["aws.ec2"],
+  "detail-type": ["AWS API Call via CloudTrail"],
+  "detail": {
+    "eventSource": ["ec2.amazonaws.com"],
+    "eventName": ["AuthorizeSecurityGroupIngress", "RevokeSecurityGroupIngress",
+                  "AuthorizeSecurityGroupEgress", "RevokeSecurityGroupEgress",
+                  "ModifySecurityGroupRules"]
+  }
+}
+```
+
+The worker reads the current rules for the named group, checks ownership,
+updates its CSPM findings and requests partial correlation. A targeted read
+does not advance the full inventory timestamp or prove any other asset was
+deleted. Keep periodic inventory enabled for missed notifications, groups
+without a baseline and graph reconciliation. This intake supports one
+configured connector per worker process. See the [EC2 event reference](https://docs.aws.amazon.com/eventbridge/latest/ref/events-ref-ec2.html).
+
 ## GCP
 
 1. **Grant the collector service account** `roles/viewer` and `roles/iam.securityReviewer` on each target

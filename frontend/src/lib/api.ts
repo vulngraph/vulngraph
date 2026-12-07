@@ -291,6 +291,7 @@ export const connectorConfigKeys: Record<ConnectorType, string[]> = {
 // set it here and point a GitHub webhook at /api/webhooks/github/{id}.
 export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]>> = {
   github: ["webhook_secret"],
+  aws: ["event_queue_name"],
   // hub_auth defaults to Vulngraph's own ambient identity; access_key (with the two
   // key fields) is the fallback. hub_role_arn is the hub role to assume first when
   // it trusts a principal (TrustType=principal), required with access_key.

@@ -23,6 +23,6 @@ const syncHeldBytesPerRecordedFinding = 200
 // streamed finding as a held row would have admission keep room for memory the
 // sync does not use.
 func syncHeldBytes(res collect.Result, streamed streamedFindings) int64 {
-	rows := len(res.Assets) + len(res.Edges) + len(res.Findings) + streamed.largestBatch
+	rows := len(res.Assets) + len(res.Edges) + len(res.Findings) + len(res.OCITerminal) + streamed.largestBatch
 	return int64(rows)*syncHeldBytesPerRow + int64(streamed.recorded)*syncHeldBytesPerRecordedFinding
 }

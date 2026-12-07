@@ -246,7 +246,7 @@ components:
         edges_deleted: { type: integer }
     ConnectorType:
       type: string
-      enum: [aws, aws_org, gcp, github, kubernetes, okta, google_workspace, azure, demo]
+      enum: [aws, aws_org, gcp, github, kubernetes, okta, google_workspace, azure, cloudflare, oci, demo]
     SyncStatus:
       type: string
       enum: [pending, ok, error]

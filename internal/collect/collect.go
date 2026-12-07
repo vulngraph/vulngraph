@@ -20,14 +20,24 @@ import (
 // one unreachable connector never starves the shared worker pool.
 var ErrPermanent = errors.New("collect: permanent failure")
 
+// TerminalAsset identifies a resource with an explicitly observed terminal lifecycle state.
+type TerminalAsset struct {
+	ID        string
+	AssetType string
+	Region    string
+}
+
 // Result is what a collector discovered in one run. Findings carries provider-
 // native findings (e.g. AWS GuardDuty, GCP SCC) that the provider already
 // computed — distinct from the CSPM findings the sync worker derives from
 // Assets via the check registry. The sync worker records both.
 type Result struct {
-	Assets   []asset.Asset
-	Edges    []asset.Edge
-	Findings []finding.Finding
+	// OCITerminal records only explicit TERMINATED instances and DELETED clusters
+	// from successfully paginated families. A missing resource never enters it.
+	OCITerminal []TerminalAsset
+	Assets      []asset.Asset
+	Edges       []asset.Edge
+	Findings    []finding.Finding
 
 	// Partial reports that collection was incomplete this sweep — a best-effort
 	// collector was skipped on error, or a paginated listing returned early.

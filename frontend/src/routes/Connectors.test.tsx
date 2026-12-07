@@ -117,6 +117,11 @@ test("okta's api_token renders masked, github's private_key_pem renders as a tex
   fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "okta" } });
   expect(screen.getByLabelText("api_token")).toHaveAttribute("type", "password");
 
+  fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "oci" } });
+  expect(screen.getByLabelText("compartment_id")).toBeRequired();
+  expect(screen.getByLabelText("namespace")).toBeRequired();
+  expect(screen.getByLabelText("private_key_pem").tagName).toBe("TEXTAREA");
+
   fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "cloudflare" } });
   expect(screen.getByLabelText("account_id")).toBeRequired();
   expect(screen.getByLabelText("zone_id")).toBeRequired();

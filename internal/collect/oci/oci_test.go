@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vulngraph/vulngraph/internal/checks"
 )
 
 // Use Oracle's production request signer, serializers, SDK paths and pagination headers.
@@ -108,6 +109,10 @@ func TestSignedSDKBucketReads(t *testing.T) {
 			case "pages":
 				require.NoError(t, err)
 				require.Len(t, res.Assets, 2)
+				check, ok := checks.Default().ByID("oci-bucket-public-read")
+				require.True(t, ok)
+				require.True(t, check.Violates(res.Assets[0]))
+				require.False(t, check.Violates(res.Assets[1]))
 				require.Equal(t, "ocid1.bucket.oc1.region.one", res.Assets[0].ID)
 				require.Equal(t, "ObjectReadWithoutList", res.Assets[0].Metadata["public_access_type"])
 				require.Equal(t, "NoPublicAccess", res.Assets[1].Metadata["public_access_type"])

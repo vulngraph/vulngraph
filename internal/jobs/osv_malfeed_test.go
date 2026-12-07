@@ -53,6 +53,34 @@ func TestMalFeedWorker_Work_CreatesFindingForMatchedPackage(t *testing.T) {
 	require.Equal(t, "pkg:npm/keyv@6.0.0", got.ResourceID)
 }
 
+// A newly published malicious-package advisory must match the installed
+// version without another connector sync or per-package OSV query.
+func TestNewMalFeedAdvisoryMatchesPreviouslyCleanInventory(t *testing.T) {
+	affected := osv.Package{Ecosystem: "npm", Name: "fixture", Version: "1.0.0"}
+	const purl = "pkg:npm/fixture@1.0.0"
+	inventory := &fakePackageStore{assets: []asset.Asset{
+		pkgAsset(purl, "npm", "fixture", "1.0.0"),
+		pkgAsset("pkg:npm/fixture@1.0.1", "npm", "fixture", "1.0.1"),
+	}}
+	findings := &fakeFindingStore{}
+	clean := &fakeOSVQuerier{}
+	initial := &OSVWorker{assets: inventory, findings: findings, querier: clean}
+	require.NoError(t, initial.Work(t.Context(), &river.Job[RefreshOSVArgs]{}))
+	require.Len(t, clean.queried, 2)
+	require.Empty(t, findings.recorded)
+
+	feed := &fakeMalFeedQuerier{}
+	refresh := &MalFeedWorker{assets: inventory, findings: findings, querier: feed}
+	require.NoError(t, refresh.Work(t.Context(), &river.Job[RefreshMalFeedArgs]{}))
+	require.Empty(t, findings.recorded)
+	feed.records = []osv.MalRecord{{Affected: []osv.Package{affected}, Vuln: osv.Vuln{ID: "MAL-2099-1"}}}
+	require.NoError(t, refresh.Work(t.Context(), &river.Job[RefreshMalFeedArgs]{}))
+	require.Len(t, findings.recorded, 1)
+	require.Equal(t, "MAL-2099-1", findings.recorded[0].CheckID)
+	require.Equal(t, purl, findings.recorded[0].ResourceID)
+	require.Len(t, clean.queried, 2)
+}
+
 func TestMalFeedWorker_Work_NoMatchIsNoop(t *testing.T) {
 	store := &fakeFindingStore{}
 	w := &MalFeedWorker{

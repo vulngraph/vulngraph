@@ -2156,7 +2156,7 @@ var derivedLogicDigests = map[string]string{
 	"aws-sagemaker-monitoring-schedule-no-inter-container-encryption": "89dcd3bd6d15404a",
 	"aws-sagemaker-monitoring-schedule-no-network-isolation":          "954703589ca1a632",
 	"aws-sagemaker-notebook-direct-internet-access":                   "5e0e3869dc78ed8f",
-	"aws-sagemaker-notebook-no-customer-managed-key":                  "186c9fe98d0bcec5",
+	"aws-sagemaker-notebook-no-customer-managed-key":                  "6db24cf72398bca5",
 	"aws-sagemaker-notebook-not-in-custom-vpc":                        "41007f10062763a6",
 	"aws-sagemaker-notebook-root-access":                              "69cc6ee9c8ad61b1",
 	"aws-sagemaker-notebook-unsupported-platform":                     "332c05a2edcd958a",

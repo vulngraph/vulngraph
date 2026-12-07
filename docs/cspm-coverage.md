@@ -8,7 +8,7 @@ Vulngraph's posture checks mapped against public cloud benchmarks, control by co
 
 | Benchmark | Version | Controls | Covered | Partial | Missing | N/A | Manual | Checked against upstream |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| AWS Foundational Security Best Practices | 1.0.0 | 375 | 368 | 3 | 4 | 0 | 0 | 2026-10-12 (securityhub controls reference, FSBP rows) |
+| AWS Foundational Security Best Practices | 1.0.0 | 371 | 367 | 3 | 1 | 0 | 0 | 2026-12-07 (securityhub controls reference, FSBP rows) |
 | CIS Azure Kubernetes Service (AKS) Benchmark | 1.8.0 | 51 | 36 | 7 | 3 | 1 | 4 | 2026-10-12 (kube-bench cfg/aks-1.8) |
 | CIS Amazon Web Services Foundations Benchmark | 7.0.0 | 70 | 63 | 1 | 0 | 0 | 6 | 2026-10-10 (prowler aws/cis_7.0_aws.json) |
 | CIS Microsoft Azure Foundations Benchmark | 6.0.0 | 127 | 107 | 0 | 2 | 0 | 18 | 2026-10-10 (prowler azure/cis_6.0_azure.json) |
@@ -41,18 +41,9 @@ These Kubernetes checks skip fixed namespace lists, set in code and not configur
 
 ### Missing
 
-**bedrock**
-
-- `Bedrock.1` Bedrock data sources encrypted with a customer managed KMS key — No Bedrock knowledge-base collector: needs bedrock-agent:ListKnowledgeBases, ListDataSources and GetDataSource (serverSideEncryptionConfiguration.kmsKeyArn) per region. Not collected, so not graded.
-
 **bedrock-agentcore**
 
 - `BedrockAgentCore.7` AgentCore custom code interpreters use a private network — The AgentCore collector lists runtimes, gateways and custom browsers only; custom code interpreters (bedrock-agentcore-control:ListCodeInterpreters + GetCodeInterpreter networkConfiguration.networkMode, PUBLIC or SANDBOX fails) are not collected yet.
-
-**sagemaker**
-
-- `SageMaker.23` Inference experiments encrypt instance storage with a customer managed key — Inference experiments are not collected: needs sagemaker:ListInferenceExperiments + DescribeInferenceExperiment (KmsKey).
-- `SageMaker.24` Inference experiments encrypt captured data with a customer managed key — Inference experiments are not collected: needs sagemaker:ListInferenceExperiments + DescribeInferenceExperiment (DataStorageConfig.KmsKey).
 
 ### Partial
 

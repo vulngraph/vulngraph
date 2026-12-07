@@ -176,20 +176,22 @@ deleted before its first collection can release its unused prefix.
 
 ## Oracle Cloud Infrastructure
 
-Select **oci** to read Object Storage bucket configuration in one region and
+Select **oci** to inventory Object Storage buckets, Compute instances and OKE clusters in one region and
 compartment. Use the tenancy OCID, compartment OCID, full region identifier
 (such as `eu-frankfurt-1`), Object Storage namespace, user OCID, API key
 fingerprint and matching unencrypted RSA private key PEM. Connector
 credentials use the existing encrypted connector store. Give the signing user
 a dedicated group with `Allow group <group> to read buckets in compartment
 <compartment>`. Supply the tenancy's own namespace. Configure another connector
-for another compartment or region.
+for another compartment or region. Add `inspect instances` and `inspect clusters` policies for the same group and compartment.
 
 The Oracle Go SDK signs GetNamespace, ListBuckets and GetBucket requests.
 Each bucket retains its OCID and observed access mode. ObjectRead and
 ObjectReadWithoutList raise the public-read check. Unknown access mode,
 incomplete pagination or a denied detail read fails the sync before publication.
-The collector reads bucket metadata only. Object contents, pre-authenticated
+Compute and OKE reads follow every list page in the configured compartment. A stopped VM remains in inventory. Terminated instances and deleted clusters are excluded. A denied or inconsistent listing marks the sync partial and discards that family’s pages. Other successful families remain available. OKE records the observed Kubernetes version and the endpoint public-IP setting when supplied. Workload inventory requires a Kubernetes connector. These listings do not authorize retirement of missing resources.
+
+For Object Storage the collector reads bucket metadata only. Object contents, pre-authenticated
 requests, IAM policy evaluation and tenancy-wide discovery are outside its scope.
 The finding describes bucket configuration and carries no benchmark compliance credit.
 

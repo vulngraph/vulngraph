@@ -1,4 +1,4 @@
-// Package oci reads Object Storage bucket configuration for a single OCI compartment and region.
+// Package oci reads cloud inventory for a single OCI compartment and region.
 package oci
 
 import (
@@ -6,12 +6,16 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/oracle/oci-go-sdk/v65/common"
+	"github.com/oracle/oci-go-sdk/v65/containerengine"
+	"github.com/oracle/oci-go-sdk/v65/core"
 	"github.com/oracle/oci-go-sdk/v65/objectstorage"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/pkg/log"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
 
@@ -21,12 +25,19 @@ func New() *Collector { return &Collector{} }
 
 var regionName = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-[0-9]+$`)
 
-func clientFor(cfg map[string]string) (objectstorage.ObjectStorageClient, error) {
+func providerFor(cfg map[string]string) (common.ConfigurationProvider, error) {
 	region := cfg["region"]
 	if !regionName.MatchString(region) {
-		return objectstorage.ObjectStorageClient{}, fmt.Errorf("oci: invalid region identifier")
+		return nil, fmt.Errorf("oci: invalid region identifier")
 	}
-	p := common.NewRawConfigurationProvider(cfg["tenancy_id"], cfg["user_id"], region, cfg["fingerprint"], cfg["private_key_pem"], nil)
+	return common.NewRawConfigurationProvider(cfg["tenancy_id"], cfg["user_id"], region, cfg["fingerprint"], cfg["private_key_pem"], nil), nil
+}
+
+func clientFor(cfg map[string]string) (objectstorage.ObjectStorageClient, error) {
+	p, err := providerFor(cfg)
+	if err != nil {
+		return objectstorage.ObjectStorageClient{}, err
+	}
 	c, err := objectstorage.NewObjectStorageClientWithConfigurationProvider(p)
 	if err != nil {
 		return c, fmt.Errorf("oci: cannot initialize API signing credentials")
@@ -42,7 +53,25 @@ func (*Collector) Collect(ctx context.Context, cfg map[string]string) (collect.R
 	if err != nil {
 		return collect.Result{}, err
 	}
-	return readBuckets(ctx, c, cfg)
+	res, err := readBuckets(ctx, c, cfg)
+	if err != nil {
+		return collect.Result{}, err
+	}
+	p, err := providerFor(cfg)
+	if err != nil {
+		return collect.Result{}, err
+	}
+	vm, err := core.NewComputeClientWithConfigurationProvider(p)
+	if err != nil {
+		return collect.Result{}, fmt.Errorf("oci: cannot initialize compute client")
+	}
+	oke, err := containerengine.NewContainerEngineClientWithConfigurationProvider(p)
+	if err != nil {
+		return collect.Result{}, fmt.Errorf("oci: cannot initialize OKE client")
+	}
+	vm.HTTPClient = c.HTTPClient
+	oke.HTTPClient = c.HTTPClient
+	return collectRegional(ctx, cfg, vm, oke, res)
 }
 
 func same(s *string, v string) bool { return s != nil && *s == v }
@@ -105,5 +134,125 @@ func readBuckets(ctx context.Context, c objectstorage.ObjectStorageClient, cfg m
 		}
 		pages[token] = true
 		req.Page = list.OpcNextPage
+	}
+}
+
+func collectRegional(ctx context.Context, cfg map[string]string, vm core.ComputeClient, oke containerengine.ContainerEngineClient, res collect.Result) (collect.Result, error) {
+	families := []struct {
+		name string
+		read func(*string) ([]asset.Asset, *string, error)
+	}{
+		{"instances", func(page *string) ([]asset.Asset, *string, error) { return instancePage(ctx, cfg, vm, page) }},
+		{"OKE clusters", func(page *string) ([]asset.Asset, *string, error) { return clusterPage(ctx, cfg, oke, page) }},
+	}
+	for _, family := range families {
+		rows, err := readRegionalPages(family.read)
+		if ctx.Err() != nil {
+			return collect.Result{}, ctx.Err()
+		}
+		if err != nil {
+			log.FromContext(ctx).Warn().Str("family", family.name).Err(err).Msg("OCI inventory incomplete")
+			res.Partial = true
+			continue
+		}
+		res.Assets = append(res.Assets, rows...)
+	}
+	return res, nil
+}
+
+func instancePage(ctx context.Context, cfg map[string]string, vm core.ComputeClient, page *string) ([]asset.Asset, *string, error) {
+	compartment := cfg["compartment_id"]
+	r, err := vm.ListInstances(ctx, core.ListInstancesRequest{CompartmentId: &compartment, Page: page})
+	if err != nil {
+		return nil, nil, err
+	}
+	if r.Items == nil {
+		return nil, nil, fmt.Errorf("missing instances")
+	}
+	rows := make([]asset.Asset, 0, len(r.Items))
+	for _, v := range r.Items {
+		state, ok := core.GetMappingInstanceLifecycleStateEnum(string(v.LifecycleState))
+		if !ok || !same(v.CompartmentId, compartment) || v.Id == nil || *v.Id == "" {
+			return nil, nil, fmt.Errorf("invalid instance identity or state")
+		}
+		if state == core.InstanceLifecycleStateTerminated {
+			continue
+		}
+		a := regionalAsset(cfg, "oci_instance", *v.Id, v.DisplayName, string(state))
+		if v.Shape != nil {
+			a.Metadata["shape"] = *v.Shape
+		}
+		if v.AvailabilityDomain != nil {
+			a.Metadata["availability_domain"] = *v.AvailabilityDomain
+		}
+		rows = append(rows, a)
+	}
+	return rows, r.OpcNextPage, nil
+}
+
+func clusterPage(ctx context.Context, cfg map[string]string, oke containerengine.ContainerEngineClient, page *string) ([]asset.Asset, *string, error) {
+	compartment := cfg["compartment_id"]
+	r, err := oke.ListClusters(ctx, containerengine.ListClustersRequest{CompartmentId: &compartment, Page: page})
+	if err != nil {
+		return nil, nil, err
+	}
+	if r.Items == nil {
+		return nil, nil, fmt.Errorf("missing clusters")
+	}
+	rows := make([]asset.Asset, 0, len(r.Items))
+	for _, v := range r.Items {
+		state, ok := containerengine.GetMappingClusterLifecycleStateEnum(string(v.LifecycleState))
+		if !ok || !same(v.CompartmentId, compartment) || v.Id == nil || *v.Id == "" {
+			return nil, nil, fmt.Errorf("invalid cluster identity or state")
+		}
+		if state == containerengine.ClusterLifecycleStateDeleted {
+			continue
+		}
+		a := regionalAsset(cfg, "oci_oke_cluster", *v.Id, v.Name, string(state))
+		if v.KubernetesVersion != nil {
+			a.Metadata["kubernetes_version"] = *v.KubernetesVersion
+		}
+		if v.EndpointConfig != nil && v.EndpointConfig.IsPublicIpEnabled != nil {
+			a.Metadata["endpoint_public_ip_enabled"] = strconv.FormatBool(*v.EndpointConfig.IsPublicIpEnabled)
+		}
+		rows = append(rows, a)
+	}
+	return rows, r.OpcNextPage, nil
+}
+
+func regionalAsset(cfg map[string]string, typ, id string, name *string, state string) asset.Asset {
+	display := id
+	if name != nil && *name != "" {
+		display = *name
+	}
+	now := time.Now()
+	return asset.Asset{ID: id, Name: display, Type: typ, Provider: asset.ProviderOCI, AccountID: cfg["tenancy_id"], Region: cfg["region"], Metadata: map[string]string{"compartment_id": cfg["compartment_id"], "lifecycle_state": state}, LastSeen: now, DiscoveredAt: now}
+}
+
+func readRegionalPages(load func(*string) ([]asset.Asset, *string, error)) ([]asset.Asset, error) {
+	var all []asset.Asset
+	seenIDs := map[string]bool{}
+	tokens := map[string]bool{}
+	var page *string
+	for {
+		rows, next, err := load(page)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if seenIDs[row.ID] {
+				return nil, fmt.Errorf("duplicate resource identity")
+			}
+			seenIDs[row.ID] = true
+			all = append(all, row)
+		}
+		if next == nil {
+			return all, nil
+		}
+		if *next == "" || tokens[*next] {
+			return nil, fmt.Errorf("invalid or repeated page token")
+		}
+		tokens[*next] = true
+		page = next
 	}
 }

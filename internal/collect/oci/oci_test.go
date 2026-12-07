@@ -12,8 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oracle/oci-go-sdk/v65/containerengine"
+	"github.com/oracle/oci-go-sdk/v65/core"
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/checks"
+	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
 // Use Oracle's production request signer, serializers, SDK paths and pagination headers.
@@ -122,6 +125,98 @@ func TestSignedSDKBucketReads(t *testing.T) {
 			default:
 				require.Error(t, err)
 				require.Empty(t, res.Assets)
+			}
+		})
+	}
+}
+
+func TestComputeAndOKERegionalInventory(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	cfg := map[string]string{"region": "eu-frankfurt-1", "compartment_id": "comp", "tenancy_id": "tenant", "user_id": "user", "fingerprint": "aa:bb", "private_key_pem": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))}
+	p, err := providerFor(cfg)
+	require.NoError(t, err)
+	for _, mode := range []string{"complete", "empty", "denied", "foreign", "loop", "unknown", "null", "duplicate"} {
+		t.Run(mode, func(t *testing.T) {
+			vm, err := core.NewComputeClientWithConfigurationProvider(p)
+			require.NoError(t, err)
+			oke, err := containerengine.NewContainerEngineClientWithConfigurationProvider(p)
+			require.NoError(t, err)
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || !strings.Contains(r.Header.Get("Authorization"), "tenant/user/aa:bb") || r.URL.Query().Get("compartmentId") != "comp" {
+					t.Error("wrong request scope or signer")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				second := r.URL.Query().Get("page") == "cursor"
+				if !second && mode != "empty" {
+					w.Header().Set("opc-next-page", "cursor")
+				}
+				row := map[string]any{"compartmentId": "comp"}
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/instances"):
+					row["id"], row["lifecycleState"], row["displayName"] = "vm", "STOPPED", "web"
+					if second {
+						row["id"], row["lifecycleState"] = "gone", "TERMINATED"
+					}
+				case strings.HasSuffix(r.URL.Path, "/clusters"):
+					row["id"], row["name"], row["lifecycleState"] = "oke", "cluster", "ACTIVE"
+					if second {
+						row["id"] = "oke2"
+						row["endpointConfig"] = map[string]bool{"isPublicIpEnabled": false}
+						switch mode {
+						case "denied":
+							w.WriteHeader(403)
+							_, _ = w.Write([]byte(`{"code":"NotAuthorized","message":"denied"}`))
+							return
+						case "foreign":
+							row["compartmentId"] = "sibling"
+						case "loop":
+							w.Header().Set("opc-next-page", "cursor")
+						case "unknown":
+							row["lifecycleState"] = "NEW_UNRECOGNIZED"
+						case "duplicate":
+							row["id"] = "oke"
+						case "null":
+							_, _ = w.Write([]byte("null"))
+							return
+						}
+					}
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+				if mode == "empty" {
+					_, _ = w.Write([]byte("[]"))
+					return
+				}
+				_ = json.NewEncoder(w).Encode([]any{row})
+			}))
+			defer srv.Close()
+			vm.Host, oke.Host = srv.URL, srv.URL
+			vm.HTTPClient, oke.HTTPClient = srv.Client(), srv.Client()
+			res, err := collectRegional(context.Background(), cfg, vm, oke, collect.Result{})
+			require.NoError(t, err)
+			require.Empty(t, res.CompletedEnumerations)
+			switch mode {
+			case "empty":
+				require.False(t, res.Partial)
+				require.Empty(t, res.Assets)
+			case "complete":
+				require.False(t, res.Partial)
+				require.Len(t, res.Assets, 3)
+				require.Equal(t, "oci_instance", res.Assets[0].Type)
+				require.Equal(t, "STOPPED", res.Assets[0].Metadata["lifecycle_state"])
+				require.Equal(t, "oci_oke_cluster", res.Assets[1].Type)
+				require.NotContains(t, res.Assets[1].Metadata, "endpoint_public_ip_enabled")
+				require.Equal(t, "false", res.Assets[2].Metadata["endpoint_public_ip_enabled"])
+				for _, a := range res.Assets {
+					require.Equal(t, "tenant", a.AccountID)
+					require.Equal(t, "eu-frankfurt-1", a.Region)
+					require.Equal(t, "comp", a.Metadata["compartment_id"])
+				}
+			default:
+				require.True(t, res.Partial)
+				require.Len(t, res.Assets, 1)
+				require.Equal(t, "vm", res.Assets[0].ID)
 			}
 		})
 	}

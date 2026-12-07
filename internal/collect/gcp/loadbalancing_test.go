@@ -126,3 +126,24 @@ func TestSSLPolicyWeakness(t *testing.T) {
 		require.Equal(t, tc.weak, weak, tc.name)
 	}
 }
+
+func TestTargetProxyPostQuantumPolicyEvidence(t *testing.T) {
+	for _, mode := range []string{"ENABLED", "DEFERRED", "DEFAULT", "", "FUTURE"} {
+		f := fakeLB{policies: []*compute.SslPolicy{{SelfLink: modernLink, PostQuantumKeyExchange: mode}},
+			https: []*compute.TargetHttpsProxy{{Name: "web", SslPolicy: modernLink}, {Name: "implicit"}, {Name: "missing", SslPolicy: weakLink}},
+			ssl:   []*compute.TargetSslProxy{{Name: "tcp", SslPolicy: modernLink}}}
+		assets, err := collectLoadBalancing(context.Background(), f, "p", time.Now())
+		require.NoError(t, err)
+		md := byID(assets)
+		for _, name := range []string{"web", "tcp"} {
+			observed := md["p/target-proxy/global/"+name]
+			if mode == "" {
+				require.NotContains(t, observed, "post_quantum_key_exchange_policy")
+			} else {
+				require.Equal(t, mode, observed["post_quantum_key_exchange_policy"])
+			}
+		}
+		require.Equal(t, "DEFAULT", md["p/target-proxy/global/implicit"]["post_quantum_key_exchange_policy"])
+		require.NotContains(t, md["p/target-proxy/global/missing"], "post_quantum_key_exchange_policy")
+	}
+}

@@ -85,6 +85,13 @@ func collectLoadBalancing(ctx context.Context, client lbAPI, projectID string, n
 			// (and k8s-tps-… before ingress v2).
 			"gke_ingress": strconv.FormatBool(strings.HasPrefix(name, "k8s2-ts-") || strings.HasPrefix(name, "k8s-tps-")),
 		}
+		// Keep the provider's policy mode, since its defaults change over time.
+		// An unread referenced policy cannot be treated as the default.
+		if policy == "" {
+			md["post_quantum_key_exchange_policy"] = "DEFAULT"
+		} else if p := byLink[policy]; p != nil && p.PostQuantumKeyExchange != "" {
+			md["post_quantum_key_exchange_policy"] = p.PostQuantumKeyExchange
+		}
 		if weak, why, ok := sslPolicyWeakness(policy, byLink); ok {
 			md["ssl_policy_weak"] = strconv.FormatBool(weak)
 			md["ssl_policy_weakness"] = why

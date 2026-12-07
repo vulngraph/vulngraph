@@ -34,6 +34,8 @@ func TestAWSEdgeTLSChecks(t *testing.T) {
 
 		{"cloudfront default certificate", awsCloudFrontNoPQCTLS, edgeAsset(cloudfrontAsset, map[string]string{"default_certificate": "true"}), true},
 		{"cloudfront TLS 1.2 policy", awsCloudFrontNoPQCTLS, edgeAsset(cloudfrontAsset, map[string]string{"default_certificate": "false", "minimum_protocol_version": "TLSv1.2_2021"}), true},
+		{"mixed protocol policy", awsCloudFrontNoPQCTLS, edgeAsset(cloudfrontAsset, map[string]string{"minimum_protocol_version": "TLSv1.2_2025"}), true},
+		{"unknown future viewer policy", awsCloudFrontNoPQCTLS, edgeAsset(cloudfrontAsset, map[string]string{"minimum_protocol_version": "future"}), false},
 		{"cloudfront TLS 1.3 policy", awsCloudFrontNoPQCTLS, edgeAsset(cloudfrontAsset, map[string]string{"default_certificate": "false", "minimum_protocol_version": "TLSv1.3_2025"}), false},
 		{"cloudfront custom certificate with no policy read", awsCloudFrontNoPQCTLS, edgeAsset(cloudfrontAsset, map[string]string{"default_certificate": "false"}), false},
 		{"cloudfront nothing read", awsCloudFrontNoPQCTLS, edgeAsset(cloudfrontAsset, map[string]string{}), false},

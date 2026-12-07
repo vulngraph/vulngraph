@@ -24,10 +24,6 @@ func awsEdgeTLSChecks() []Check {
 	}
 }
 
-// cloudFrontPQCPolicies are the viewer security policies that allow TLS 1.3
-// only, the one place CloudFront offers hybrid post-quantum key exchange.
-var cloudFrontPQCPolicies = []string{"TLSv1.3_2025"}
-
 // elbv2PQCPolicies are the ALB/NLB security policies that negotiate hybrid
 // ML-KEM key exchange.
 var elbv2PQCPolicies = []string{
@@ -75,22 +71,22 @@ var awsEKSNoPrivateEndpoint = Check{
 	Violates:    func(a asset.Asset) bool { return a.Metadata["endpoint_private_access"] == "false" },
 }
 
-// cloudFrontNoPQC reports a distribution whose viewer policy cannot offer
-// post-quantum key exchange: the default CloudFront certificate (pinned to
-// TLSv1) or any policy outside the TLS 1.3-only list. A custom certificate
-// with no recorded policy is unknown, not a violation.
+// These known minimum policies allow viewers to negotiate TLS 1.2 or earlier.
 func cloudFrontNoPQC(a asset.Asset) bool {
 	if a.Metadata["default_certificate"] == "true" {
 		return true
 	}
-	policy := a.Metadata["minimum_protocol_version"]
-	return policy != "" && !slices.Contains(cloudFrontPQCPolicies, policy)
+	switch a.Metadata["minimum_protocol_version"] {
+	case "SSLv3", "TLSv1", "TLSv1_2016", "TLSv1.1_2016", "TLSv1.2_2018", "TLSv1.2_2019", "TLSv1.2_2021", "TLSv1.2_2025":
+		return true
+	}
+	return false
 }
 
 var awsCloudFrontNoPQCTLS = Check{
 	ID:          "aws-cloudfront-no-pqc-tls",
-	Title:       "CloudFront distribution does not use a post-quantum TLS policy",
-	Description: "The viewer security policy is not TLSv1.3_2025, or the distribution uses the default CloudFront certificate, which pins the policy to TLSv1. Hybrid post-quantum key exchange is only offered on TLS 1.3, so recorded viewer traffic stays open to harvest-now-decrypt-later attacks. Graded Low.",
+	Title:       "CloudFront viewer policy permits TLS versions without hybrid key exchange",
+	Description: "This viewer policy permits TLS 1.2 or earlier connections, which cannot use CloudFront hybrid key exchange. A compatible client can still negotiate TLS 1.3 when the policy supports it. The policy does not identify the group negotiated by individual viewers.",
 	Remediation: "Console: CloudFront → the distribution → General → Settings → Edit → Security policy TLSv1.3_2025 (this needs a custom certificate; attach an ACM certificate and alternate domain name first). CLI: fetch the config with `aws cloudfront get-distribution-config --id ID`, set ViewerCertificate.MinimumProtocolVersion to TLSv1.3_2025, then `aws cloudfront update-distribution --id ID --if-match ETAG --distribution-config file://config.json`.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityLow,

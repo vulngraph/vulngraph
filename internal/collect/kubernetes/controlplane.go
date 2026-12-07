@@ -125,16 +125,19 @@ func componentFlags(pod corev1.Pod, component string) (map[string]string, bool) 
 		if !found {
 			return nil, false // a positional argument: not a shape we understand
 		}
-		if k, v, eq := strings.Cut(name, "="); eq {
-			flags[k] = v
-			continue
+		key, value, inline := strings.Cut(name, "=")
+		if !inline {
+			value = "true"
+			if i+1 < len(rest) && (!strings.HasPrefix(rest[i+1], "-") || rest[i+1] == "-") {
+				i++
+				value = rest[i]
+			}
 		}
-		if i+1 < len(rest) && (!strings.HasPrefix(rest[i+1], "-") || rest[i+1] == "-") {
-			flags[name] = rest[i+1]
-			i++
-			continue
+		// pflag appends repeated int32Slice occurrences in command-line order.
+		if previous, exists := flags[key]; key == "tls-curve-preferences" && exists {
+			value = previous + "," + value
 		}
-		flags[name] = "true"
+		flags[key] = value
 	}
 	return flags, true
 }
@@ -286,6 +289,18 @@ func apiserverSettings(r settingReader) {
 	r.set("etcd_ca_set", "etcd-cafile")
 	r.set("encryption_provider_config_set", "encryption-provider-config")
 	r.value("tls_cipher_suites", "tls-cipher-suites", "")
+	if value, ok := flags["tls-curve-preferences"]; ok && value != "" {
+		valid := true
+		for _, id := range strings.Split(value, ",") {
+			if _, err := strconv.ParseUint(id, 10, 16); err != nil {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			r.out["tls_curve_preferences"] = value
+		}
+	}
 	r.boolean("service_account_extend_token_expiration", "service-account-extend-token-expiration", true)
 }
 

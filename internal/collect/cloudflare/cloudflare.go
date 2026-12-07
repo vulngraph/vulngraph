@@ -48,16 +48,16 @@ func read[T any](ctx context.Context, c *Collector, path, token string) (T, *pag
 	var empty T
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiOrigin+path, nil)
 	if err != nil {
-		return empty, nil, fmt.Errorf("Cloudflare request: %w", err)
+		return empty, nil, fmt.Errorf("cloudflare: request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return empty, nil, fmt.Errorf("Cloudflare API read: %w", err)
+		return empty, nil, fmt.Errorf("cloudflare: API read: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return empty, nil, fmt.Errorf("Cloudflare API returned HTTP %d", resp.StatusCode)
+		return empty, nil, fmt.Errorf("cloudflare: API returned HTTP %d", resp.StatusCode)
 	}
 	const maxBytes = 8 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
@@ -65,7 +65,7 @@ func read[T any](ctx context.Context, c *Collector, path, token string) (T, *pag
 		return empty, nil, fmt.Errorf("read Cloudflare response: %w", err)
 	}
 	if len(body) > maxBytes {
-		return empty, nil, fmt.Errorf("Cloudflare response exceeds %d bytes", maxBytes)
+		return empty, nil, fmt.Errorf("cloudflare: response exceeds %d bytes", maxBytes)
 	}
 	var envelope struct {
 		Success bool
@@ -76,7 +76,7 @@ func read[T any](ctx context.Context, c *Collector, path, token string) (T, *pag
 		return empty, nil, fmt.Errorf("decode Cloudflare response: %w", err)
 	}
 	if !envelope.Success || envelope.Result == nil {
-		return empty, nil, fmt.Errorf("Cloudflare returned incomplete result")
+		return empty, nil, fmt.Errorf("cloudflare: returned incomplete result")
 	}
 	return *envelope.Result, envelope.Info, nil
 }
@@ -84,7 +84,7 @@ func read[T any](ctx context.Context, c *Collector, path, token string) (T, *pag
 func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
 	account, zoneID, token := cfg["account_id"], cfg["zone_id"], cfg["api_token"]
 	if !identifier.MatchString(account) || !identifier.MatchString(zoneID) || token == "" {
-		return collect.Result{}, fmt.Errorf("Cloudflare requires account_id, zone_id and api_token")
+		return collect.Result{}, fmt.Errorf("cloudflare: requires account_id, zone_id and api_token")
 	}
 	path := "/zones/" + zoneID
 	z, _, err := read[zone](ctx, c, path, token)
@@ -92,7 +92,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		return collect.Result{}, err
 	}
 	if z.ID != zoneID || z.Account.ID != account || z.Name == "" {
-		return collect.Result{}, fmt.Errorf("Cloudflare zone identity differs from connector scope")
+		return collect.Result{}, fmt.Errorf("cloudflare: zone identity differs from connector scope")
 	}
 	now := time.Now()
 	zoneAsset := asset.Asset{ID: "cloudflare:zone:" + zoneID, Type: "dns_zone", Name: z.Name, Domain: z.Name, Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", LastSeen: now, DiscoveredAt: now}
@@ -128,7 +128,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		}
 		if page >= *info.Pages {
 			if len(seen) != total {
-				return collect.Result{}, fmt.Errorf("Cloudflare DNS enumeration ended after %d of %d records", len(seen), total)
+				return collect.Result{}, fmt.Errorf("cloudflare: DNS enumeration ended after %d of %d records", len(seen), total)
 			}
 			return res, nil
 		}
@@ -136,5 +136,5 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 			return collect.Result{}, fmt.Errorf("empty intermediate Cloudflare DNS page %d", page)
 		}
 	}
-	return collect.Result{}, fmt.Errorf("Cloudflare DNS page limit exceeded")
+	return collect.Result{}, fmt.Errorf("cloudflare: DNS page limit exceeded")
 }

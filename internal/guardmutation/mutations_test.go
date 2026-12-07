@@ -42,6 +42,7 @@ type Mutation struct {
 // mutation when the same defect is what both exist to catch, and each row is
 // still applied and verified independently.
 var mutations = []Mutation{
+	{Guard: "TestChangeCasesCoverInventoryConnectors", Pkg: "./internal/jobs", File: "internal/jobs/change_cases_test.go", Old: "\t{\n\t\tkind: connector.TypeAzure, provider: \"azure\", assetType: \"security_group\",\n\t\tfield: \"ingress\", before: `[{\"protocol\":\"tcp\",\"from_port\":22,\"to_port\":22,\"cidrs\":[\"*\"],\"access\":\"allow\",\"priority\":100}]`, after: \"[]\",\n\t\tconfig:    map[string]string{\"subscription_id\": \"test-subscription\"},\n\t\tcheck:     \"azure-nsg-ssh-not-open-internet\",\n\t\tbenchmark: \"cis-azure-foundations\", control: \"7.2\",\n\t},", New: "", Why: "removing Azure from the exercised cases leaves a public inventory connector without lifecycle coverage", MutatesTest: true},
 	{
 		Guard: "TestFetch_IntegrityAndSemanticValidationAreSeparate", Pkg: "./internal/intel/updateinfo",
 		File: "internal/intel/updateinfo/updateinfo.go",
@@ -5596,7 +5597,6 @@ var exempt = map[string]string{
 	"TestCatalogueHasNoStaleEntries":            "read-only catalogue check of this harness; its failure mode (a stale row) is what it reports",
 	"TestEveryDiscoveredGuardIsMutatedOrExempt": "the inventory check itself; it is what makes this catalogue demand a decision for every guard",
 	"TestServerRouting_AllWritesRequireAdmin":   "integration-tagged (needs Postgres), and the harness runs untagged; the router parse it shares is mutated through TestAdminGatedRoutes_ParsesTheRouter",
-	"TestChangeCasesCoverInventoryConnectors":   "integration-tagged (its change cases live beside the Postgres and ClickHouse fixtures they drive), and the harness runs untagged",
 
 	// Structural, but the bug cannot be reintroduced by a text substitution.
 	"TestOptimizeAgainstRealTableShapes":       "asserts policy against realistic TableStats fixtures; the mutation is a change of belief about table shapes, not of source text",

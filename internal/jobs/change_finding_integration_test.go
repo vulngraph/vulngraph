@@ -86,6 +86,11 @@ var changeCases = []changeCase{
 		config: map[string]string{"domain": "example.okta.com", "api_token": "fixture"},
 	},
 	{
+		kind: "oci", provider: "oci", assetType: "oci_bucket",
+		field: "public_access_type", before: "ObjectRead", after: "NoPublicAccess",
+		config: map[string]string{"tenancy_id": "tenant", "user_id": "user", "compartment_id": "compartment", "namespace": "testns", "region": "eu-frankfurt-1", "fingerprint": "aa:bb", "private_key_pem": "fixture"}, check: "oci-bucket-public-read",
+	},
+	{
 		kind: "cloudflare", provider: "cloudflare", assetType: "dns_record",
 		field: "values", before: "old.example.org", after: "new.example.org",
 		config: map[string]string{"zone_id": "0123456789abcdef0123456789abcdef", "account_id": "0123456789abcdef0123456789abcdef", "api_token": "fixture"},
@@ -111,8 +116,8 @@ func TestChangeCasesCoverInventoryConnectors(t *testing.T) {
 	matrices, err := benchmarks.Load()
 	require.NoError(t, err)
 	for _, tc := range changeCases {
-		// Include the Cloudflare fixture as soon as the DNS connector is registered.
-		if tc.kind == "cloudflare" && !tc.kind.Valid() {
+		// The DNS and OCI collector PRs can land independently.
+		if (tc.kind == "cloudflare" || tc.kind == "oci") && !tc.kind.Valid() {
 			continue
 		}
 		covered = append(covered, tc.kind)
@@ -178,8 +183,8 @@ func TestConnectorChangeInventoryLifecycle(t *testing.T) {
 	assets := asset.NewService(asset.NewCHRepo(ch))
 	for _, tc := range changeCases {
 		t.Run(string(tc.kind), func(t *testing.T) {
-			if tc.kind == "cloudflare" && !tc.kind.Valid() {
-				t.Skip("requires Cloudflare DNS connector")
+			if (tc.kind == "cloudflare" || tc.kind == "oci") && !tc.kind.Valid() {
+				t.Skip("requires inventory connector registration")
 			}
 			id := uuid.NewString()
 			source := &changeObservation{tc: tc, id: "event-resource-" + id}

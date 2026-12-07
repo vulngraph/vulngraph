@@ -52,6 +52,20 @@ longest expected sync.
 
 [Azure resource events](https://learn.microsoft.com/en-us/azure/event-grid/event-schema-resource-groups)
 
+## Oracle Cloud Infrastructure
+
+With the OCI Object Storage collector installed, create an OCI Events rule
+in the connector's region and compartment for bucket create, update and delete.
+Route it to an Oracle Function with invoke permission scoped to Events.
+In a Python Fn FDK application, copy `oci_function.py` and `relay.py` alongside
+the generated handler and export `from oci_function import handler` in
+`func.py`. Set `VG_OCI_COMPARTMENT` and the three sender settings above.
+The function verifies the compartment and event type before forwarding the
+event ID. Sync rereads bucket configuration with the connector credentials.
+Keep periodic reconciliation enabled for missed delivery and retention.
+
+[Oracle bucket event types](https://docs.oracle.com/en-us/iaas/Content/Events/Reference/eventsproducers.htm)
+
 ## AWS and GitHub
 
 For an AWS account, deploy `aws_lambda.handler` with `relay.py` in the same Lambda
@@ -83,7 +97,7 @@ forwards only a delivery ID. Its inbound body limit is 5 MiB per batch.
 The HTTP relays surface downstream failures to the provider. Actual retry limits
 and timeouts depend on the source. Providers without durable redelivery rely on
 the periodic sync to repair gaps. AWS organization discovery and the demo
-connector do not accept hints. OCI requires an inventory connector.
+connector do not accept hints.
 
 [Kubernetes auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
 · [Okta event hooks](https://developer.okta.com/docs/concepts/event-hooks/)
@@ -133,6 +147,7 @@ control and check ID against the embedded matrix.
 | Google Workspace | Active user's two-step enrollment | GCP Foundation 5.0.0, 1.3 |
 | GitHub | Public repository becomes private | Product check |
 | Okta | Observed MFA enrollment changes | Inventory only |
+| OCI | Anonymous bucket reads enabled then disabled | Product check, requires the OCI collector |
 | Cloudflare | CNAME target changes | Inventory only, requires the DNS connector |
 
 Run these tests against disposable migrated stores with both

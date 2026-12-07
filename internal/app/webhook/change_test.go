@@ -37,10 +37,10 @@ func deliver(h *ChangeHandler, body, key string, at time.Time) *httptest.Respons
 	return w
 }
 func TestConnectorChangeDelivery(t *testing.T) {
-	for _, provider := range []connector.Type{connector.TypeAWS, connector.TypeGCP, connector.TypeAzure, connector.TypeGitHub, connector.TypeKubernetes, connector.TypeOkta, connector.TypeGoogleWorkspace, "cloudflare"} {
+	for _, provider := range []connector.Type{connector.TypeAWS, connector.TypeGCP, connector.TypeAzure, connector.TypeGitHub, connector.TypeKubernetes, connector.TypeOkta, connector.TypeGoogleWorkspace, "cloudflare", "oci"} {
 		t.Run(string(provider), func(t *testing.T) {
-			if provider == "cloudflare" && !provider.Valid() {
-				t.Skip("requires Cloudflare DNS connector")
+			if (provider == "oci" || provider == "cloudflare") && !provider.Valid() {
+				t.Skip("requires inventory connector registration")
 			}
 			c := connector.Connector{ID: changeID, Type: provider, Enabled: true, Config: map[string]string{"change_event_secret": "relay-secret"}}
 			q := &changeQueue{}

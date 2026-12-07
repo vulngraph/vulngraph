@@ -11,7 +11,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/oracle/oci-go-sdk/v65/containerengine"
 	"github.com/oracle/oci-go-sdk/v65/core"
@@ -283,11 +286,14 @@ func TestTenancyDiscovery(t *testing.T) {
 }
 
 func TestTenancyReadScopesIsolatesDeniedCompartment(t *testing.T) {
+	var mu sync.Mutex
 	var calls []string
 	cfg := map[string]string{"region": "home", "compartment_id": "tenant"}
 	r, err := readScopes(context.Background(), cfg, []string{"east", "west"}, []string{"A", "B"}, func(_ context.Context, c map[string]string) (collect.Result, error) {
 		key := c["region"] + "/" + c["compartment_id"]
+		mu.Lock()
 		calls = append(calls, key)
+		mu.Unlock()
 		if key == "east/B" {
 			return collect.Result{}, fmt.Errorf("denied")
 		}
@@ -295,7 +301,51 @@ func TestTenancyReadScopesIsolatesDeniedCompartment(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, r.Partial)
-	require.Len(t, r.Assets, 3)
-	require.Equal(t, []string{"east/A", "east/B", "west/A", "west/B"}, calls)
+	require.ElementsMatch(t, []string{"east/A", "east/B", "west/A", "west/B"}, calls)
+	// Scopes are read concurrently and merged in scope order.
+	ids := make([]string, 0, len(r.Assets))
+	for _, a := range r.Assets {
+		ids = append(ids, a.ID)
+	}
+	require.Equal(t, []string{"east/A", "west/A", "west/B"}, ids)
 	require.Equal(t, "tenant", cfg["compartment_id"])
+}
+
+// Scopes are read at most scopeConcurrency at a time, and a read that panics
+// is one incomplete scope, not a crashed sync.
+func TestTenancyReadScopesBoundsConcurrencyAndSurvivesAPanic(t *testing.T) {
+	var running, peak atomic.Int32
+	compartments := make([]string, 20)
+	for i := range compartments {
+		compartments[i] = fmt.Sprintf("c%02d", i)
+	}
+	r, err := readScopes(context.Background(), map[string]string{}, []string{"east"}, compartments, func(_ context.Context, c map[string]string) (collect.Result, error) {
+		now := running.Add(1)
+		defer running.Add(-1)
+		for {
+			old := peak.Load()
+			if now <= old || peak.CompareAndSwap(old, now) {
+				break
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+		if c["compartment_id"] == "c07" {
+			panic("boom")
+		}
+		return collect.Result{Assets: []asset.Asset{{ID: c["compartment_id"]}}}, nil
+	})
+	require.NoError(t, err)
+	require.True(t, r.Partial)
+	require.Len(t, r.Assets, 19)
+	require.LessOrEqual(t, peak.Load(), int32(scopeConcurrency))
+	require.Greater(t, peak.Load(), int32(1))
+}
+
+func TestTenancyReadScopesStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err := readScopes(ctx, map[string]string{}, []string{"east"}, []string{"A", "B", "C"}, func(context.Context, map[string]string) (collect.Result, error) {
+		cancel()
+		return collect.Result{}, nil
+	})
+	require.ErrorIs(t, err, context.Canceled)
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/oracle/oci-go-sdk/v65/common"
@@ -101,45 +102,81 @@ func discover(ctx context.Context, c identity.IdentityClient, tenancy string) ([
 	}
 }
 
+// scopeConcurrency bounds how many region and compartment pairs are read at
+// once. A tenancy has regions times compartments scopes, and each is several
+// calls, so reading them one at a time scales poorly with tenancy size.
+const scopeConcurrency = 4
+
+type scopeRead struct {
+	region, compartment string
+	result              collect.Result
+	err                 error
+}
+
+// readScopes reads every region and compartment pair, at most scopeConcurrency
+// at a time, and merges the results in scope order. A scope that fails marks
+// the result partial; the others are still collected.
 func readScopes(ctx context.Context, cfg map[string]string, regions, compartments []string, read func(context.Context, map[string]string) (collect.Result, error)) (collect.Result, error) {
+	scopes := make([]scopeRead, 0, len(regions)*len(compartments))
+	for _, region := range regions {
+		for _, compartment := range compartments {
+			scopes = append(scopes, scopeRead{region: region, compartment: compartment})
+		}
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, scopeConcurrency)
+	for i := range scopes {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(s *scopeRead) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer func() {
+				if rec := recover(); rec != nil {
+					s.err = fmt.Errorf("panic: %v", rec)
+				}
+			}()
+			scoped := maps.Clone(cfg)
+			scoped["region"], scoped["compartment_id"] = s.region, s.compartment
+			s.result, s.err = read(ctx, scoped)
+		}(&scopes[i])
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return collect.Result{}, err
+	}
+
 	var result collect.Result
 	successful := 0
 	seen := map[string]bool{}
-	for _, region := range regions {
-		for _, compartment := range compartments {
-			if err := ctx.Err(); err != nil {
-				return collect.Result{}, err
-			}
-			scoped := maps.Clone(cfg)
-			scoped["region"], scoped["compartment_id"] = region, compartment
-			r, err := read(ctx, scoped)
-			if ctx.Err() != nil {
-				return collect.Result{}, ctx.Err()
-			}
-			if err != nil {
-				log.FromContext(ctx).Warn().Err(err).Str("region", region).Str("compartment", compartment).Msg("OCI scope incomplete")
-				result.Partial = true
-				continue
-			}
-			successful++
-			result.Partial = result.Partial || r.Partial
-			for _, a := range r.Assets {
-				if seen[a.ID] {
-					return collect.Result{}, fmt.Errorf("oci: resource appeared in multiple discovery scopes")
-				}
-				seen[a.ID] = true
-			}
-			for _, terminal := range r.OCITerminal {
-				if seen[terminal.ID] {
-					return collect.Result{}, fmt.Errorf("oci: conflicting resource observations")
-				}
-				seen[terminal.ID] = true
-			}
-			result.OCITerminal = append(result.OCITerminal, r.OCITerminal...)
-			result.Assets = append(result.Assets, r.Assets...)
-			result.Findings = append(result.Findings, r.Findings...)
-			result.Edges = append(result.Edges, r.Edges...)
+	for _, s := range scopes {
+		if s.err != nil {
+			log.FromContext(ctx).Warn().Err(s.err).Str("region", s.region).Str("compartment", s.compartment).Msg("OCI scope incomplete")
+			result.Partial = true
+			continue
 		}
+		r := s.result
+		successful++
+		result.Partial = result.Partial || r.Partial
+		for _, a := range r.Assets {
+			if seen[a.ID] {
+				return collect.Result{}, fmt.Errorf("oci: resource appeared in multiple discovery scopes")
+			}
+			seen[a.ID] = true
+		}
+		for _, terminal := range r.OCITerminal {
+			if seen[terminal.ID] {
+				return collect.Result{}, fmt.Errorf("oci: conflicting resource observations")
+			}
+			seen[terminal.ID] = true
+		}
+		result.OCITerminal = append(result.OCITerminal, r.OCITerminal...)
+		result.Assets = append(result.Assets, r.Assets...)
+		result.Findings = append(result.Findings, r.Findings...)
+		result.Edges = append(result.Edges, r.Edges...)
 	}
 	if successful == 0 {
 		return collect.Result{}, fmt.Errorf("oci: no inventory scopes readable")

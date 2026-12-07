@@ -281,6 +281,7 @@ export const connectorConfigKeys: Record<ConnectorType, string[]> = {
   github: ["app_id", "installation_id", "private_key_pem"],
   kubernetes: [],
   azure: ["subscription_id"],
+  oci: ["tenancy_id", "compartment_id", "region", "namespace", "user_id", "fingerprint", "private_key_pem"],
   cloudflare: ["account_id", "zone_id", "api_token"],
   okta: ["domain", "api_token"],
   google_workspace: ["service_account_json", "admin_email"],

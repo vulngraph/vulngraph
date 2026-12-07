@@ -462,6 +462,7 @@
         "module:internal/checks/breadth.go",
         "module:internal/checks/checks.go",
         "module:internal/checks/cis.go",
+        "module:internal/checks/oci.go",
         "module:internal/checks/container_image_eol.go",
         "module:internal/checks/coveragedoc/coveragedoc.go",
         "module:internal/checks/cspm_aws_sso.go",
@@ -2796,6 +2797,24 @@
         "collection:internal/collect/cloudflare:Collect",
         "collector:TypeCloudflare",
         "module:internal/collect/cloudflare/cloudflare.go"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
+      "id": "collect.oci.pipeline",
+      "title": "collect / oci / pipeline",
+      "owner": "performance-assurance (#19)",
+      "weight": 5,
+      "rationale": "Availability, ingestion completeness, freshness or recovery depends on this path.",
+      "budget": "connector",
+      "scenarios": [
+        "connector"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "collection:internal/collect/oci:Collect",
+        "collector:TypeOCI",
+        "module:internal/collect/oci/oci.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -5955,6 +5974,7 @@
         "migration:migrations/postgres/00017_kubernetes_inventory_scopes.sql",
         "migration:migrations/postgres/00018_quarantined_pod_candidates.sql",
         "migration:migrations/postgres/00019_cloudflare_connector.sql",
+        "migration:migrations/postgres/00020_oci_connector.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

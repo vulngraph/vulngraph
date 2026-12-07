@@ -69,6 +69,7 @@ var alwaysKeepTypes = map[string]bool{
 	"gcp_secret":          true,
 	"s3_bucket":           true,
 	"gcs_bucket":          true,
+	"oci_bucket":          true,
 	"rds_instance":        true,
 	"cloud_sql_instance":  true,
 	"cloudsql_instance":   true,

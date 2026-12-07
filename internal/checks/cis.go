@@ -18,6 +18,7 @@ func Default() *Registry {
 		gcpGCEPublicIP,
 		githubPublicRepo,
 		awsS3PublicBucket,
+		ociBucketPublicRead,
 		gcpGCSPublicBucket,
 		gcpFirewallOpenIngress,
 		// Hygiene: dangling/orphaned resources

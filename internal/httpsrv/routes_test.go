@@ -178,6 +178,7 @@ var ungatedWriteRoutes = map[string]string{
 	"POST /api/mcp":                        "JSON-RPC seam behind RequireAuth; its admin-gated tools self-check the session role",
 	"POST /api/queue/approve-link/{token}": "HMAC bearer token minted by the email notifier IS the credential; no session exists (security: [] in openapi/domains/govern.yaml)",
 	"POST /api/queue/deny-link/{token}":    "HMAC bearer token, same contract as approve-link",
+	"POST /api/webhooks/connectors/{id}":   "relay webhook authenticated by connector-specific timestamped HMAC",
 	"POST /api/webhooks/github/{id}":       "unauthenticated by design — GitHub cannot hold a session; authenticity is the HMAC signature check in Webhook.GitHub",
 }
 

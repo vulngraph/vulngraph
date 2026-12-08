@@ -6,6 +6,7 @@
 package overview
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -105,3 +106,45 @@ const (
 	// topBuckets caps the owner and environment lists.
 	topBuckets = 3
 )
+
+// An unmeasured section serialises as {"known":false} and nothing else: its
+// zero values are not measurements and must not appear as "open":0 or
+// "ready":false. The plain types shed the method so the marshal does not
+// recurse.
+
+// MarshalJSON implements json.Marshaler.
+func (s FindingsSection) MarshalJSON() ([]byte, error) {
+	type plain FindingsSection
+	return marshalSection(s.Known, plain(s))
+}
+
+// MarshalJSON implements json.Marshaler.
+func (s GraphSection) MarshalJSON() ([]byte, error) {
+	type plain GraphSection
+	return marshalSection(s.Known, plain(s))
+}
+
+// MarshalJSON implements json.Marshaler.
+func (s ConnectorsSection) MarshalJSON() ([]byte, error) {
+	type plain ConnectorsSection
+	return marshalSection(s.Known, plain(s))
+}
+
+// MarshalJSON implements json.Marshaler.
+func (s ChangesSection) MarshalJSON() ([]byte, error) {
+	type plain ChangesSection
+	return marshalSection(s.Known, plain(s))
+}
+
+// MarshalJSON implements json.Marshaler.
+func (s SuppressionsSection) MarshalJSON() ([]byte, error) {
+	type plain SuppressionsSection
+	return marshalSection(s.Known, plain(s))
+}
+
+func marshalSection(known bool, measured any) ([]byte, error) {
+	if !known {
+		return []byte(`{"known":false}`), nil
+	}
+	return json.Marshal(measured)
+}

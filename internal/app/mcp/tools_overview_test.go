@@ -42,7 +42,7 @@ func TestGetEstateOverview_ReturnsKnownFlagsAndNoNumbersForUnknownSections(t *te
 	require.EqualValues(t, 7, findings["open"])
 	for _, name := range []string{"graph", "connectors", "changes"} {
 		sec := out[name].(map[string]any)
-		require.Equal(t, false, sec["known"], name)
+		require.Equal(t, map[string]any{"known": false}, sec, "%s carries no value keys when not measured", name)
 	}
 	require.Equal(t, true, out["suppressions"].(map[string]any)["known"])
 }

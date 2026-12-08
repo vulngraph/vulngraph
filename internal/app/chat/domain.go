@@ -1,11 +1,13 @@
 // Package chat serves a streaming LLM chat endpoint (provider chosen via
-// internal/llm). Read-only tools: list_findings, get_asset, get_compliance,
-// and, with WithCypher, run_cypher (graphquery.IsReadOnly-validated). With
-// WithConnectors it adds list_connectors, and with WithLiveCaller
-// live_aws_describe and get_cloudtrail_events, which make live, read-only AWS
-// calls with connector credentials; these live tools are offered only at or
-// above the live role and each call is audited (see live_gate.go and
-// internal/app/mcp/live_aws.go).
+// internal/llm). Read-only tools: list_findings (compact rows carrying each
+// finding's suppression standing), get_asset, get_compliance, and, with
+// WithCypher, run_cypher (graphquery.IsReadOnly-validated). WithInvestigation
+// adds investigate_resource, WithAssetSearch search_assets and
+// WithFindingContext get_finding_context. With WithConnectors it adds
+// list_connectors, and with WithLiveCaller live_aws_describe and
+// get_cloudtrail_events, which make live, read-only AWS calls with connector
+// credentials; these live tools are offered only at or above the live role and
+// each call is audited (see live_gate.go and internal/app/mcp/live_aws.go).
 package chat
 
 import (

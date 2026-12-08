@@ -1,0 +1,312 @@
+package chat
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/alertctx"
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/assetctx"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/findingctx"
+	"github.com/vulngraph/vulngraph/internal/app/suppress"
+)
+
+type fakeResolver struct {
+	a   asset.Asset
+	err error
+	got string
+}
+
+func (f *fakeResolver) ResolveOne(_ context.Context, identifier string) (asset.Asset, alertctx.Match, error) {
+	f.got = identifier
+	return f.a, alertctx.Match{AssetID: f.a.ID, MatchType: alertctx.MatchID, Confidence: alertctx.ConfExact}, f.err
+}
+
+type fakeInvestigator struct{ gotMaxBR int }
+
+func (f *fakeInvestigator) Investigate(_ context.Context, a asset.Asset, _ alertctx.Match, maxBR int) map[string]any {
+	f.gotMaxBR = maxBR
+	return map[string]any{"asset": a, "findings_known": true}
+}
+
+type fakeSearcher struct {
+	rows []asset.Asset
+	err  error
+	got  asset.Filter
+}
+
+func (f *fakeSearcher) List(_ context.Context, flt asset.Filter) ([]asset.Asset, error) {
+	f.got = flt
+	return f.rows, f.err
+}
+
+type fakeFindingCtx struct {
+	err error
+	got string
+}
+
+func (f *fakeFindingCtx) Context(_ context.Context, id string) (findingctx.FindingContext, error) {
+	f.got = id
+	return findingctx.FindingContext{}, f.err
+}
+
+// recordingFindings records the filter and serves fixed rows.
+type recordingFindings struct {
+	rows []finding.Finding
+	err  error
+	got  finding.Filter
+}
+
+func (f *recordingFindings) List(_ context.Context, flt finding.Filter) ([]finding.Finding, error) {
+	f.got = flt
+	return f.rows, f.err
+}
+
+type fakeSuppressions struct {
+	rows []suppress.Suppression
+	err  error
+}
+
+func (f fakeSuppressions) List(context.Context) ([]suppress.Suppression, error) { return f.rows, f.err }
+func (fakeSuppressions) ExpiredNow(s suppress.Suppression) bool                 { return s.Expired(time.Now()) }
+
+func toolNames(s *Service) map[string]bool {
+	names := map[string]bool{}
+	for _, tool := range s.toolDefs() {
+		names[tool.Name] = true
+	}
+	return names
+}
+
+func TestAssetTools_OfferedOnlyWhenWired(t *testing.T) {
+	bare := NewService(nil, fakeDeps{}, fakeDeps{}, fakeDeps{})
+	for _, name := range []string{"investigate_resource", "search_assets", "get_finding_context"} {
+		require.False(t, toolNames(bare)[name], name)
+		out, isErr := bare.callTool(context.Background(), name, `{"identifier":"x","query":"x","finding_id":"x"}`)
+		require.True(t, isErr, "%s must refuse without its dependency: %s", name, out)
+		require.Contains(t, out, "not available")
+	}
+
+	// A resolver alone, or an investigator alone, is not enough.
+	require.False(t, toolNames(bare.WithInvestigation(&fakeResolver{}, nil))["investigate_resource"])
+
+	full := NewService(nil, fakeDeps{}, fakeDeps{}, fakeDeps{}).
+		WithInvestigation(&fakeResolver{}, &fakeInvestigator{}).
+		WithAssetSearch(&fakeSearcher{}).
+		WithFindingContext(&fakeFindingCtx{})
+	names := toolNames(full)
+	for _, name := range []string{"investigate_resource", "search_assets", "get_finding_context"} {
+		require.True(t, names[name], name)
+		require.True(t, readOnlyTools[name], "%s must be on the read-only allowlist", name)
+	}
+}
+
+func TestInvestigateResourceTool(t *testing.T) {
+	a := asset.Asset{ID: "i-1", Name: "web"}
+	call := func(r *fakeResolver, inv *fakeInvestigator, input string) (string, bool) {
+		return NewService(nil, fakeDeps{}, fakeDeps{}, fakeDeps{}).WithInvestigation(r, inv).
+			callTool(context.Background(), "investigate_resource", input)
+	}
+
+	t.Run("success", func(t *testing.T) {
+		r, inv := &fakeResolver{a: a}, &fakeInvestigator{}
+		out, isErr := call(r, inv, `{"identifier":"i-1"}`)
+		require.False(t, isErr, out)
+		require.Equal(t, "i-1", r.got)
+		require.Equal(t, defaultInvestigateBlast, inv.gotMaxBR)
+		require.Contains(t, out, `"findings_known":true`)
+	})
+	t.Run("blast cap is passed through", func(t *testing.T) {
+		inv := &fakeInvestigator{}
+		_, isErr := call(&fakeResolver{a: a}, inv, `{"identifier":"i-1","max_blast_radius":5}`)
+		require.False(t, isErr)
+		require.Equal(t, 5, inv.gotMaxBR)
+	})
+	t.Run("bad input", func(t *testing.T) {
+		for _, input := range []string{`{`, `{}`, `{"identifier":""}`} {
+			out, isErr := call(&fakeResolver{}, &fakeInvestigator{}, input)
+			require.True(t, isErr, input)
+			require.NotEmpty(t, out)
+		}
+	})
+	t.Run("ambiguous or unknown tells the model to search", func(t *testing.T) {
+		for _, err := range []error{
+			errors.Join(alertctx.ErrAmbiguous, errors.New("3 assets")),
+			alertctx.ErrUnresolved,
+		} {
+			inv := &fakeInvestigator{}
+			out, isErr := call(&fakeResolver{err: err}, inv, `{"identifier":"prod"}`)
+			require.True(t, isErr)
+			require.Contains(t, out, "search_assets")
+			require.Zero(t, inv.gotMaxBR, "no investigation of an unresolved identifier")
+		}
+	})
+	t.Run("lookup failure is not reported as not found", func(t *testing.T) {
+		out, isErr := call(&fakeResolver{err: alertctx.ErrLookupFailed}, &fakeInvestigator{}, `{"identifier":"x"}`)
+		require.True(t, isErr)
+		require.NotContains(t, out, "search_assets")
+	})
+}
+
+func TestSearchAssetsTool(t *testing.T) {
+	svc := func(s *fakeSearcher) *Service {
+		return NewService(nil, fakeDeps{}, fakeDeps{}, fakeDeps{}).WithAssetSearch(s)
+	}
+	rows := []asset.Asset{{ID: "i-1", Name: "web", Type: "ec2_instance", RiskScore: 7, PublicIP: "1.2.3.4"}}
+
+	for _, tc := range []struct {
+		name, input string
+		wantLimit   int
+	}{
+		{"default limit", `{"query":"web"}`, 10},
+		{"capped limit", `{"query":"web","limit":500}`, 50},
+		{"explicit limit", `{"query":"web","limit":3}`, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeSearcher{rows: rows}
+			out, isErr := svc(f).callTool(context.Background(), "search_assets", tc.input)
+			require.False(t, isErr, out)
+			require.Equal(t, tc.wantLimit, f.got.Limit)
+			require.Equal(t, "web", f.got.Search)
+			var got struct {
+				Assets []map[string]any `json:"assets"`
+				Count  int              `json:"count"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(out), &got))
+			require.Equal(t, 1, got.Count)
+			require.Equal(t, "i-1", got.Assets[0]["id"])
+			require.Equal(t, "1.2.3.4", got.Assets[0]["public_ip"])
+			require.NotContains(t, got.Assets[0], "metadata", "rows are lightweight")
+		})
+	}
+
+	out, isErr := svc(&fakeSearcher{}).callTool(context.Background(), "search_assets", `{"query":""}`)
+	require.True(t, isErr, out)
+	out, isErr = svc(&fakeSearcher{err: errors.New("boom")}).callTool(context.Background(), "search_assets", `{"query":"x"}`)
+	require.True(t, isErr)
+	require.Contains(t, out, "boom")
+	out, isErr = svc(&fakeSearcher{}).callTool(context.Background(), "search_assets", `{"query":"x"}`)
+	require.False(t, isErr)
+	require.Contains(t, out, `"assets":[]`, "no match encodes as an empty list")
+}
+
+func TestGetFindingContextTool(t *testing.T) {
+	svc := func(f *fakeFindingCtx) *Service {
+		return NewService(nil, fakeDeps{}, fakeDeps{}, fakeDeps{}).WithFindingContext(f)
+	}
+	f := &fakeFindingCtx{}
+	out, isErr := svc(f).callTool(context.Background(), "get_finding_context", `{"finding_id":"f1"}`)
+	require.False(t, isErr, out)
+	require.Equal(t, "f1", f.got)
+
+	for _, input := range []string{`{`, `{}`} {
+		_, isErr = svc(&fakeFindingCtx{}).callTool(context.Background(), "get_finding_context", input)
+		require.True(t, isErr, input)
+	}
+	out, isErr = svc(&fakeFindingCtx{err: finding.ErrNotFound}).callTool(context.Background(), "get_finding_context", `{"finding_id":"nope"}`)
+	require.True(t, isErr)
+	require.Contains(t, out, "no finding")
+	_, isErr = svc(&fakeFindingCtx{err: errors.New("down")}).callTool(context.Background(), "get_finding_context", `{"finding_id":"f1"}`)
+	require.True(t, isErr)
+}
+
+func TestListFindingsTool_CompactRowsWithSuppression(t *testing.T) {
+	detected := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	rows := []finding.Finding{
+		{
+			ID: "open", Source: "cspm", Title: "Public bucket", Severity: finding.SeverityHigh, Score: 80, ScoreBand: "high",
+			ResourceType: "s3_bucket", ResourceID: "b-1", ResourceName: "logs",
+			MustFixClass: "must_fix", MustFixReason: "internet-reachable", OwnerTeam: "platform", Environment: "prod",
+			KnownExploited: true, FirstDetectedAt: detected,
+			Description: "LONG DESCRIPTION", Remediation: "LONG REMEDIATION", Metadata: map[string]string{"k": "v"},
+		},
+		{ID: "silenced"},
+		{ID: "lapsed"},
+	}
+	now := time.Now()
+	sup := fakeSuppressions{rows: []suppress.Suppression{
+		{FindingID: "silenced", ExpiresAt: now.Add(time.Hour)},
+		{FindingID: "lapsed", ExpiresAt: now.Add(-time.Hour)},
+	}}
+	run := func(annotator FindingAnnotator, input string) ([]map[string]any, *recordingFindings) {
+		t.Helper()
+		f := &recordingFindings{rows: rows}
+		svc := NewService(nil, f, fakeDeps{}, fakeDeps{})
+		if annotator != nil {
+			svc = svc.WithFindingAnnotator(annotator)
+		}
+		out, isErr := svc.callTool(context.Background(), "list_findings", input)
+		require.False(t, isErr, out)
+		var got []map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out), &got))
+		return got, f
+	}
+
+	got, f := run(assetctx.NewService(nil, nil).WithSuppressions(sup), `{"resource_id":"b-1","severity":"high","source":"cspm"}`)
+	require.Equal(t, "b-1", f.got.ResourceID, "resource_id reaches the finding filter")
+	require.Equal(t, finding.SeverityHigh, f.got.Severity)
+	require.Equal(t, "cspm", f.got.Source)
+	require.Equal(t, 20, f.got.Limit)
+
+	require.Len(t, got, 3)
+	row := got[0]
+	for _, key := range []string{
+		"id", "source", "title", "severity", "score", "score_band", "resource_type", "resource_id", "resource_name",
+		"must_fix_class", "must_fix_reason", "owner_team", "environment", "known_exploited", "first_detected_at",
+		"is_suppressed", "suppression_known", "exception_expired",
+	} {
+		require.Contains(t, row, key)
+	}
+	require.NotContains(t, row, "Description")
+	require.NotContains(t, row, "description")
+	require.NotContains(t, row, "remediation")
+	require.NotContains(t, row, "metadata")
+	require.Len(t, row, 18, "no fields beyond the compact set")
+	require.Equal(t, "high", row["severity"])
+	require.Equal(t, true, row["known_exploited"])
+	require.Equal(t, true, row["suppression_known"])
+	require.Equal(t, false, row["is_suppressed"])
+	require.Equal(t, true, got[1]["is_suppressed"])
+	require.Equal(t, false, got[1]["exception_expired"])
+	require.Equal(t, false, got[2]["is_suppressed"], "an expired suppression is not a suppression")
+	require.Equal(t, true, got[2]["exception_expired"])
+
+	t.Run("failed suppression read asserts nothing", func(t *testing.T) {
+		got, _ := run(assetctx.NewService(nil, nil).WithSuppressions(fakeSuppressions{err: errors.New("pg down")}), `{}`)
+		require.Len(t, got, 3, "the list still comes back")
+		for _, row := range got {
+			require.Equal(t, false, row["suppression_known"])
+			require.NotContains(t, row, "is_suppressed")
+			require.NotContains(t, row, "exception_expired")
+		}
+	})
+	t.Run("no annotator wired", func(t *testing.T) {
+		got, _ := run(nil, `{}`)
+		require.Equal(t, false, got[0]["suppression_known"])
+		require.NotContains(t, got[0], "is_suppressed")
+	})
+	t.Run("limit is capped", func(t *testing.T) {
+		_, f := run(nil, `{"limit":100000}`)
+		require.Equal(t, maxToolFindings, f.got.Limit)
+	})
+	t.Run("read error", func(t *testing.T) {
+		svc := NewService(nil, &recordingFindings{err: errors.New("ch down")}, fakeDeps{}, fakeDeps{})
+		out, isErr := svc.callTool(context.Background(), "list_findings", `{}`)
+		require.True(t, isErr)
+		require.True(t, strings.Contains(out, "ch down"))
+	})
+}
+
+func TestSystemPromptStartsOneResourceQuestionsWithInvestigateResource(t *testing.T) {
+	i := strings.Index(systemPrompt, "investigate_resource")
+	require.Positive(t, i)
+	require.Contains(t, systemPrompt, "search_assets")
+	require.Less(t, i, strings.Index(systemPrompt, "run_cypher"), "the one-resource tool comes before the graph tools")
+}

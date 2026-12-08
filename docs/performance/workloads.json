@@ -3923,6 +3923,7 @@
         "module:internal/app/chat/limits.go",
         "module:internal/app/chat/live_gate.go",
         "module:internal/app/chat/service.go",
+        "module:internal/app/chat/tools_assetctx.go",
         "module:internal/app/respond/contextpack.go",
         "module:internal/app/respond/cove.go",
         "module:internal/app/respond/domain.go",

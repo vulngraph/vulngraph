@@ -648,7 +648,11 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			return fmt.Errorf("serve: %w", err)
 		}
 		chatSvc := chat.NewService(llmUsage.Client(llmClient, llmusage.PurposeChat), findingSvc, assetSvc, complianceSvc).
-			WithLimits(chatLimits)
+			WithLimits(chatLimits).
+			WithInvestigation(alertCtxSvc, assetCtxSvc).
+			WithAssetSearch(assetSvc).
+			WithFindingContext(findingCtxSvc).
+			WithFindingAnnotator(assetCtxSvc)
 		// Graph: run Cypher queries against Ladybug.
 		if cypherRunner != nil {
 			chatSvc = chatSvc.WithCypher(chatCypherAdapter{cypherRunner})

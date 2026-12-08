@@ -33,6 +33,9 @@ var readOnlyTools = map[string]bool{
 	"live_aws_describe":     true, // AWS Describe/Get/List only — see internal/app/mcp/live_aws.go
 	"get_cloudtrail_events": true, // CloudTrail LookupEvents — read-only
 	"run_cypher":            true, // graphquery.IsReadOnly-validated, read-only Cypher
+	"investigate_resource":  true, // exact-match resolution, then read-only asset + finding + blast reads
+	"search_assets":         true, // asset inventory search
+	"get_finding_context":   true, // one finding's context, read-only
 }
 
 const (
@@ -55,12 +58,18 @@ const (
 var systemPrompt = "You are a cloud security analyst for a single-tenant security graph platform. " +
 	"You investigate security issues using a combination of graph data and live cloud APIs.\n\n" +
 	"Investigation strategy:\n" +
-	"1. Start with the graph (run_cypher, list_findings, get_asset) — fast historical context.\n" +
-	"2. If a Cypher query returns 0 results, retry with a simpler formulation: drop WHERE filters, " +
+	"1. For a question about one named resource, start with investigate_resource (an exact asset id, ARN, IP, " +
+	"   instance id or hostname): it returns the asset, its findings with their suppression standing, and its blast radius. " +
+	"   If you do not have an exact identifier, find it with search_assets first. Use get_finding_context for one finding in depth.\n" +
+	"2. Otherwise start with the graph (run_cypher, list_findings, get_asset) — fast historical context.\n" +
+	"3. If a Cypher query returns 0 results, retry with a simpler formulation: drop WHERE filters, " +
 	"   try alternate node labels (e.g. K8sWorkload instead of Asset for k8s pods), or split into two queries.\n" +
-	"3. If the graph is inconclusive or you need current state, use live_aws_describe or get_cloudtrail_events.\n" +
-	"4. If you need a connector_id and don't have one, call list_connectors first.\n" +
-	"5. Conclude with a clear risk assessment and specific remediation steps.\n\n" +
+	"4. If the graph is inconclusive or you need current state, use live_aws_describe or get_cloudtrail_events.\n" +
+	"5. If you need a connector_id and don't have one, call list_connectors first.\n" +
+	"6. Conclude with a clear risk assessment and specific remediation steps.\n\n" +
+	"Suppression: a finding with is_suppressed true was silenced by a person for a stated reason until a stated date — " +
+	"do not present it as an open problem. exception_expired true means the exception lapsed and the finding is open again. " +
+	"suppression_known false means the standing was not measured: say so, never read it as not suppressed.\n\n" +
 	"## Ladybug graph schema\n\n" +
 	reason.NodeLabelBlock() + "\n" +
 	"Special sentinel: Asset {id:'internet'} — the target of confirmed and possible exposure edges. For confirmed direct exposure, require exposed = 1 on the source node.\n\n" +
@@ -111,6 +120,7 @@ type Service struct {
 	liveRole   auth.Role       // minimum role for the live tools (live_gate.go)
 	audit      Auditor         // live-read audit sink; nil disables auditing (tests)
 	limits     Limits          // per-turn caps (limits.go)
+	assetTools assetTools      // optional asset-context tools (tools_assetctx.go)
 }
 
 // NewService constructs a Service on the configured LLM client.
@@ -147,8 +157,10 @@ func (s *Service) WithConnectors(c ConnectorLister) *Service {
 // toolDefs returns the tool definitions the model uses to query security context.
 func (s *Service) toolDefs() []llm.Tool {
 	listFindingsTool := llm.Tool{
-		Name:        "list_findings",
-		Description: "List security findings. Filter by severity and source. Returns findings with their details.",
+		Name: "list_findings",
+		Description: "List security findings, optionally for one resource. Returns compact rows (id, source, title, severity, score, " +
+			"resource, must_fix_class, owner, environment, known_exploited, first_detected_at) plus each row's suppression standing " +
+			"(is_suppressed, exception_expired, suppression_known). Call get_finding_context with a finding id for depth.",
 		InputSchema: toolSchema{
 			Properties: map[string]any{
 				"severity": map[string]any{
@@ -159,6 +171,10 @@ func (s *Service) toolDefs() []llm.Tool {
 				"source": map[string]any{
 					"type":        "string",
 					"description": "Filter by source (e.g. cspm, supply_chain, vm_vuln). Empty for all.",
+				},
+				"resource_id": map[string]any{
+					"type":        "string",
+					"description": "Only findings on this exact resource id as stored on the finding. Empty for all. For everything about one asset use investigate_resource.",
 				},
 				"limit": map[string]any{
 					"type":        "integer",
@@ -190,6 +206,7 @@ func (s *Service) toolDefs() []llm.Tool {
 	}
 
 	tools := []llm.Tool{listFindingsTool, getAssetTool, getComplianceTool}
+	tools = append(tools, s.assetToolDefs()...)
 
 	// List connectors — needed to find connector_id for live tools.
 	if s.connectors != nil {
@@ -449,6 +466,12 @@ func (s *Service) callTool(ctx context.Context, name, inputJSON string) (string,
 		return s.toolRunCypher(ctx, inputJSON)
 	case "list_connectors":
 		return s.toolListConnectors(ctx)
+	case "investigate_resource":
+		return s.toolInvestigateResource(ctx, inputJSON)
+	case "search_assets":
+		return s.toolSearchAssets(ctx, inputJSON)
+	case "get_finding_context":
+		return s.toolGetFindingContext(ctx, inputJSON)
 	case "live_aws_describe":
 		return s.toolLiveAWSDescribe(ctx, inputJSON)
 	case "get_cloudtrail_events":
@@ -514,9 +537,10 @@ const multiHopWarning = "A graph node table is above one engine node group (lady
 
 func (s *Service) toolListFindings(ctx context.Context, inputJSON string) (string, bool) {
 	var in struct {
-		Severity string `json:"severity"`
-		Source   string `json:"source"`
-		Limit    int    `json:"limit"`
+		Severity   string `json:"severity"`
+		Source     string `json:"source"`
+		ResourceID string `json:"resource_id"`
+		Limit      int    `json:"limit"`
 	}
 	if err := json.Unmarshal([]byte(inputJSON), &in); err != nil {
 		return fmt.Sprintf("invalid input: %v", err), true
@@ -529,16 +553,17 @@ func (s *Service) toolListFindings(ctx context.Context, inputJSON string) (strin
 	}
 
 	filter := finding.Filter{
-		Source:   in.Source,
-		Severity: finding.Severity(in.Severity),
-		Limit:    in.Limit,
+		Source:     in.Source,
+		Severity:   finding.Severity(in.Severity),
+		ResourceID: in.ResourceID,
+		Limit:      in.Limit,
 	}
 	findings, err := s.findings.List(ctx, filter)
 	if err != nil {
 		return fmt.Sprintf("list_findings error: %v", err), true
 	}
 
-	out, _ := json.Marshal(findings)
+	out, _ := json.Marshal(s.compactFindings(ctx, findings))
 	return string(out), false
 }
 

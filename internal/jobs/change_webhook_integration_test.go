@@ -27,6 +27,17 @@ func (f changeFixtureConnector) Get(context.Context, string) (connector.Connecto
 	return *f.c, nil
 }
 
+func changeTestEndpoint(t *testing.T, receiver http.Handler) (origin, cert string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/webhooks/connectors/{id}", receiver)
+	server := httptest.NewTLSServer(mux)
+	t.Cleanup(server.Close)
+	cert = filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600))
+	return server.URL, cert
+}
+
 // Run the distributed sender against the TLS receiver and a real isolated River
 // schema. Model a fetch between two deliveries, when acknowledging the already
 // running job would lose the second change.
@@ -37,15 +48,10 @@ func TestSignedChangeAcrossRiverFetch(t *testing.T) {
 	require.NoError(t, err)
 	c := connector.Connector{ID: uuid.NewString(), Enabled: true, Type: connector.TypeGCP, Config: map[string]string{"change_event_secret": "connector-local-key"}}
 	receiver := webhook.NewChangeHandler(changeFixtureConnector{&c}, NewEnqueuer(client))
-	mux := http.NewServeMux()
-	mux.Handle("POST /api/webhooks/connectors/{id}", receiver)
-	server := httptest.NewTLSServer(mux)
-	defer server.Close()
-	cert := filepath.Join(t.TempDir(), "ca.pem")
-	require.NoError(t, os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600))
+	origin, cert := changeTestEndpoint(t, receiver)
 	send := func(id string) (string, error) {
 		p := exec.CommandContext(ctx, "python3", "../../deploy/change-events/relay.py", id)
-		p.Env = append(os.Environ(), "VG_CONNECTOR_ID="+c.ID, "VG_ORIGIN="+server.URL, "VG_CHANGE_SECRET=connector-local-key", "SSL_CERT_FILE="+cert, "NO_PROXY=127.0.0.1")
+		p.Env = append(os.Environ(), "VG_CONNECTOR_ID="+c.ID, "VG_ORIGIN="+origin, "VG_CHANGE_SECRET=connector-local-key", "SSL_CERT_FILE="+cert, "NO_PROXY=127.0.0.1")
 		out, err := p.CombinedOutput()
 		return string(out), err
 	}
@@ -80,4 +86,36 @@ func TestSignedChangeAcrossRiverFetch(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, "SELECT state, scheduled_at FROM river_job WHERE kind='sync_connector' AND args->>'connector_id'=$1 AND state<>'completed'", c.ID).Scan(&state, &scheduledAt))
 	require.Equal(t, "scheduled", state)
 	require.WithinDuration(t, finished.Add(5*time.Minute), scheduledAt, time.Second)
+}
+
+// A second notification for the same EC2 group can share a future provider
+// read. After fetch, the original job may already have observed the old rules.
+func TestAWSRuleEventQueueAcrossRiverFetch(t *testing.T) {
+	ctx := t.Context()
+	pool, schema := capacityFairnessPool(t, ctx)
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema})
+	require.NoError(t, err)
+	q := &testRuleDelivery{msg: ruleEventBody}
+	id := uuid.NewString()
+	url := "fixture"
+	poll := func(wantAck bool) {
+		t.Helper()
+		q.deleted = false
+		_, err := ReceiveAWSRuleEvent(ctx, q, &url, "us-east-1", id, client)
+		require.NoError(t, err)
+		require.Equal(t, wantAck, q.deleted)
+	}
+	poll(true)
+	poll(true)
+	var n int
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM river_job").Scan(&n))
+	require.Equal(t, 1, n)
+	_, err = pool.Exec(ctx, "UPDATE river_job SET state='running', attempted_at=now(), attempt=1")
+	require.NoError(t, err)
+	poll(false)
+	_, err = pool.Exec(ctx, "UPDATE river_job SET state='completed', finalized_at=now()")
+	require.NoError(t, err)
+	poll(true)
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE state='available'").Scan(&n))
+	require.Equal(t, 1, n)
 }

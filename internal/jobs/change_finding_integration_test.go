@@ -4,11 +4,8 @@ package jobs
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"strings"
+	"os/exec"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,7 +21,6 @@ import (
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/db"
-	"github.com/vulngraph/vulngraph/pkg/webhooksig"
 )
 
 type changeObservation struct {
@@ -70,9 +66,6 @@ func TestConnectorChangeInventoryLifecycle(t *testing.T) {
 	assets := asset.NewService(asset.NewCHRepo(ch))
 	for _, tc := range changeCases {
 		t.Run(string(tc.kind), func(t *testing.T) {
-			if (tc.kind == "cloudflare" || tc.kind == "oci") && !tc.kind.Valid() {
-				t.Skip("requires inventory connector registration")
-			}
 			id := uuid.NewString()
 			source := &changeObservation{tc: tc, id: "event-resource-" + id}
 			cfg := map[string]string{"change_event_secret": "relay-test-secret"}
@@ -94,8 +87,18 @@ func TestConnectorChangeInventoryLifecycle(t *testing.T) {
 			reg.Register(tc.kind, source)
 			workers := river.NewWorkers()
 			river.AddWorker(workers, &SyncWorker{connectors: conns, registry: reg, assets: assets, findings: fs, checks: checks.Default()})
-			addRescueOnlyWorkers(workers)
 			jobPool, schema := capacityFairnessPool(t, ctx)
+			// Expose just this connector to the real periodic listing in the
+			// isolated River schema, even when other fixtures share Postgres.
+			_, err = jobPool.Exec(ctx, "CREATE TABLE sweep_target (id uuid PRIMARY KEY)")
+			require.NoError(t, err)
+			_, err = jobPool.Exec(ctx, "INSERT INTO sweep_target VALUES ($1)", c.ID)
+			require.NoError(t, err)
+			_, err = jobPool.Exec(ctx, "CREATE VIEW connectors AS SELECT c.* FROM public.connectors c JOIN sweep_target t USING (id)")
+			require.NoError(t, err)
+			listing := connector.NewService(connector.NewPGRepo(jobPool), cipher)
+			river.AddWorker(workers, &EnqueueWorker{connectors: listing})
+			addRescueOnlyWorkers(workers)
 			client, err := river.NewClient(riverpgxv5.New(jobPool), &river.Config{Schema: schema, Workers: workers, Queues: map[string]river.QueueConfig{queueSync: {MaxWorkers: 1}}})
 			require.NoError(t, err)
 			require.NoError(t, client.Start(ctx))
@@ -104,24 +107,29 @@ func TestConnectorChangeInventoryLifecycle(t *testing.T) {
 				defer cancel()
 				require.NoError(t, client.Stop(stop))
 			}()
-			h := webhook.NewChangeHandler(conns, NewEnqueuer(client))
+			origin, cert := changeTestEndpoint(t, webhook.NewChangeHandler(conns, NewEnqueuer(client)))
 			for i, step := range []struct {
 				event string
 				open  bool
-			}{{"open", true}, {"closed", false}, {"open", false}} {
+			}{{"open", true}, {"closed", false}, {"open", false}, {"", true}} {
 				source.open.Store(step.open)
 				// The receiver holds a sync back until five minutes after the
 				// connector's last one. Age the stamp so each step syncs now.
-				_, err := pool.Exec(ctx, "UPDATE connectors SET last_synced_at = now() - interval '10 minutes' WHERE id=$1", c.ID)
+				_, err := pool.Exec(ctx, "UPDATE connectors SET last_synced_at = now() - interval '13 hours' WHERE id=$1", c.ID)
 				require.NoError(t, err)
-				body, err := json.Marshal(map[string]string{"connector_id": c.ID, "delivery_id": step.event})
-				require.NoError(t, err)
-				r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(body)))
-				r.SetPathValue("id", c.ID)
-				webhooksig.SetHeaders(r.Header, cfg["change_event_secret"], time.Now(), body)
-				w := httptest.NewRecorder()
-				h.ServeHTTP(w, r)
-				require.Equal(t, 202, w.Code, w.Body.String())
+				if step.event == "" {
+					// The provider changed again but its notification was lost.
+					_, err = client.Insert(ctx, EnqueueSyncsArgs{}, nil)
+					require.NoError(t, err)
+				} else {
+					sender := exec.CommandContext(ctx, "python3", "testdata/send_change.py", string(tc.kind), step.event)
+					sender.Env = append(os.Environ(), "PYTHONPATH=../../deploy/change-events", "PYTHONDONTWRITEBYTECODE=1", "VG_CONNECTOR_ID="+c.ID, "VG_ORIGIN="+origin,
+						"VG_CHANGE_SECRET="+cfg["change_event_secret"], "SSL_CERT_FILE="+cert, "NO_PROXY=127.0.0.1",
+						"VG_AWS_ACCOUNT=123456789012", "VG_AWS_REGION=us-east-1", "VG_PUBSUB_SOURCE=//pubsub.googleapis.com/projects/test-project/topics/feed",
+						"VG_AZURE_TOPIC=/subscriptions/test-subscription", "VG_OCI_COMPARTMENT=compartment")
+					output, err := sender.CombinedOutput()
+					require.NoError(t, err, string(output))
+				}
 				require.Eventually(t, func() bool {
 					var n int
 					return jobPool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind='sync_connector' AND state='completed'").Scan(&n) == nil && n == i+1

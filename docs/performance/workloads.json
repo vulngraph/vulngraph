@@ -5211,6 +5211,7 @@
         "mcp:list_connectors",
         "mcp:list_drift_analyses",
         "mcp:list_findings",
+        "mcp:mark_runtime_event_expected",
         "mcp:search_assets",
         "mcp:submit_package_inventory",
         "mcp:suppress_finding"
@@ -5830,6 +5831,7 @@
         "module:internal/app/mcp/tools_investigate.go",
         "module:internal/app/mcp/tools_note.go",
         "module:internal/app/mcp/tools_overview.go",
+        "module:internal/app/mcp/tools_runtime_expected.go",
         "module:internal/app/mcp/tools_suppress.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

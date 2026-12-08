@@ -44,7 +44,8 @@ type expectRequest struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-func toExpectedResponse(e Expectation) ExpectedResponse {
+// ExpectedResponseOf is the surfaced shape of a mark, for the routes and the MCP tool.
+func ExpectedResponseOf(e Expectation) ExpectedResponse {
 	return ExpectedResponse{AssetID: e.AssetID, Source: e.Source, Rule: e.Rule, ExpectedView: *expectedView(&e)}
 }
 
@@ -64,7 +65,7 @@ func (h *Handler) SetExpected(w http.ResponseWriter, r *http.Request) {
 	if writeExpectError(w, r, "set expected mark", err) {
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toExpectedResponse(saved))
+	writeJSON(r.Context(), w, http.StatusOK, ExpectedResponseOf(saved))
 }
 
 // ConfirmExpected serves POST /api/assets/{id}/runtime-events/expected/confirm.
@@ -79,7 +80,7 @@ func (h *Handler) ConfirmExpected(w http.ResponseWriter, r *http.Request) {
 	if writeExpectError(w, r, "confirm expected mark", err) {
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toExpectedResponse(saved))
+	writeJSON(r.Context(), w, http.StatusOK, ExpectedResponseOf(saved))
 }
 
 // ClearExpected serves DELETE /api/assets/{id}/runtime-events/expected with

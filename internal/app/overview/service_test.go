@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -526,4 +527,33 @@ func TestGet_ServesTheRecentOverviewWhileARefreshRuns(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first, got, "the older overview, not a hang")
 	require.EqualValues(t, 2, gate.calls.Load())
+}
+
+// A cache hit must read the overview under the lock: a refresh replaces it
+// concurrently. Fails under -race if the hit path reads it after unlocking.
+func TestGet_CacheHitsDoNotRaceWithRefreshes(t *testing.T) {
+	src, _ := goodSources()
+	var offset atomic.Int64
+	svc := NewService(src)
+	svc.now = func() time.Time { return t0.Add(time.Duration(offset.Load())) }
+	_, err := svc.Get(context.Background())
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 2000; j++ {
+				_, err := svc.Get(context.Background())
+				require.NoError(t, err)
+			}
+		}()
+	}
+	for j := 0; j < 500; j++ {
+		offset.Add(int64(goodTTL))
+		_, err := svc.Get(context.Background())
+		require.NoError(t, err)
+	}
+	wg.Wait()
 }

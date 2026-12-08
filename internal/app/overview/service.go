@@ -117,7 +117,7 @@ func (s *Service) Get(ctx context.Context) (Overview, error) {
 	stale, haveStale := s.cached, s.ttl > 0 && now.Sub(s.cachedAt) < maxStale
 	if s.ttl > 0 && now.Sub(s.cachedAt) < s.ttl {
 		s.mu.Unlock()
-		return s.cached, nil
+		return stale, nil
 	}
 	if !s.failedAt.IsZero() && now.Sub(s.failedAt) < degradedTTL {
 		s.mu.Unlock()

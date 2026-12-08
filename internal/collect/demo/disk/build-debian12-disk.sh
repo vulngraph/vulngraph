@@ -46,13 +46,18 @@ Version: 1:1.2.13.dfsg-1
 Description: compression library - runtime
 STATUS
 
+# Pin every file time so the image does not depend on when it is built.
+epoch=1700000000
+find "$root" -exec touch -h -d "@$epoch" {} +
+
 # Partition 1 starts at sector 2048 (1 MiB) and runs to the end of the disk.
 truncate -s 8M disk.img
 echo 'label: dos
+label-id: 0x5ca1ab1e
 start=2048, type=83' | sfdisk --quiet disk.img
 
 # Fixed UUID, hash seed and clock so the output is reproducible.
-E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -t ext4 -b 1024 -L root \
+SOURCE_DATE_EPOCH=$epoch E2FSPROGS_FAKE_TIME=$epoch mke2fs -q -t ext4 -b 1024 -L root \
   -U 11111111-2222-3333-4444-555555555555 \
   -E offset=1048576,hash_seed=66666666-7777-8888-9999-000000000000 \
   -d "$root" disk.img 7168k

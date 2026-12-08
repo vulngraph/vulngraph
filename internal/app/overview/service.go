@@ -55,56 +55,136 @@ type Sources struct {
 }
 
 const (
-	// sectionTimeout bounds each section read, so one slow store cannot hold
-	// up a chat turn.
-	sectionTimeout = 3 * time.Second
+	// defaultSectionTimeout bounds each section read, so one slow store cannot
+	// hold up a chat turn.
+	defaultSectionTimeout = 3 * time.Second
 	// goodTTL is how long a fully measured overview is served from memory.
 	goodTTL = 60 * time.Second
-	// degradedTTL is how long an overview with a failed section is served: long
-	// enough that a failing store is not hit by every turn, short enough that a
-	// recovery shows within seconds. A section whose source is not wired is not
-	// a failure.
+	// degradedTTL is how long an overview with a failed section, or a total
+	// failure, is remembered: long enough that a failing store is not hit by
+	// every turn, short enough that a recovery shows within seconds. A section
+	// whose source is not wired is not a failure.
 	degradedTTL = 5 * time.Second
+	// staleWait is how long a caller waits for a running refresh before it
+	// accepts an older overview.
+	staleWait = time.Second
+	// maxStale is the oldest overview a caller may be given in place of a
+	// refresh.
+	maxStale = 5 * time.Minute
 	// driftFetchLimit bounds the drift read; when the read reports it hit its
 	// limit, the per-kind counts are a lower bound.
 	driftFetchLimit = 200
 )
 
 // Service assembles the estate overview. Safe for concurrent use.
+//
+// One refresh runs at a time and every caller shares it. The refresh is
+// detached from the caller that started it, so that caller going away does not
+// fail the others, and each caller stops waiting when its own context ends.
 type Service struct {
-	src Sources
-	now func() time.Time
+	src            Sources
+	now            func() time.Time
+	sectionTimeout time.Duration
 
-	mu       sync.Mutex // held across a refresh, so concurrent callers share one read
-	cached   Overview
+	mu       sync.Mutex
+	cached   Overview // the last overview with a measured section
 	cachedAt time.Time
-	ttl      time.Duration
+	ttl      time.Duration // how long cached is fresh; 0 = never read
+	failedAt time.Time     // when the last refresh measured nothing; zero = it did not
+	inflight *flight
+}
+
+// flight is one running read; done closes when ov and err are set.
+type flight struct {
+	done chan struct{}
+	ov   Overview
+	err  error
 }
 
 // NewService constructs a Service over src.
 func NewService(src Sources) *Service {
-	return &Service{src: src, now: time.Now}
+	return &Service{src: src, now: time.Now, sectionTimeout: defaultSectionTimeout}
 }
 
 // Get returns the overview, from memory when a recent one is held. It returns
-// ErrUnavailable when no section could be measured.
+// ErrUnavailable when no section could be measured; that failure is remembered
+// for degradedTTL, so concurrent and back-to-back turns do not each repeat a
+// slow read. While a refresh runs, a caller that holds an overview younger than
+// maxStale is given it after staleWait.
 func (s *Service) Get(ctx context.Context) (Overview, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ttl > 0 && s.now().Sub(s.cachedAt) < s.ttl {
+	now := s.now()
+	stale, haveStale := s.cached, s.ttl > 0 && now.Sub(s.cachedAt) < maxStale
+	if s.ttl > 0 && now.Sub(s.cachedAt) < s.ttl {
+		s.mu.Unlock()
 		return s.cached, nil
 	}
-	ov, failed := s.read(ctx)
-	if !ov.anyKnown() {
+	if !s.failedAt.IsZero() && now.Sub(s.failedAt) < degradedTTL {
+		s.mu.Unlock()
+		if haveStale {
+			return stale, nil
+		}
 		return Overview{}, fmt.Errorf("Get: %w", ErrUnavailable)
 	}
-	if ctx.Err() == nil {
-		s.cached, s.cachedAt, s.ttl = ov, ov.GeneratedAt, goodTTL
-		if failed {
-			s.ttl = degradedTTL
-		}
+	r := s.inflight
+	if r == nil {
+		r = &flight{done: make(chan struct{})}
+		s.inflight = r
+		go s.load(context.WithoutCancel(ctx), r)
 	}
-	return ov, nil
+	s.mu.Unlock()
+
+	var fallback <-chan time.Time
+	if haveStale {
+		timer := time.NewTimer(staleWait)
+		defer timer.Stop()
+		fallback = timer.C
+	}
+	select {
+	case <-r.done:
+		if r.err != nil && haveStale {
+			return stale, nil
+		}
+		return r.ov, r.err
+	case <-fallback:
+		return stale, nil
+	case <-ctx.Done():
+		if haveStale {
+			return stale, nil
+		}
+		return Overview{}, fmt.Errorf("Get: %w", ctx.Err())
+	}
+}
+
+// load reads the overview once for every waiter and records the outcome. The
+// cache time is the moment the read finished, so a slow read is not served
+// as older than it is.
+func (s *Service) load(ctx context.Context, r *flight) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.FromContext(ctx).Error().Interface("panic", p).Msg("overview: refresh panicked")
+			r.err = fmt.Errorf("Get: %w", ErrUnavailable)
+		}
+		s.mu.Lock()
+		s.inflight = nil
+		s.mu.Unlock()
+		close(r.done)
+	}()
+	ov, failed := s.read(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	done := s.now()
+	if !ov.anyKnown() {
+		s.failedAt = done
+		r.err = fmt.Errorf("Get: %w", ErrUnavailable)
+		return
+	}
+	s.failedAt = time.Time{}
+	s.cached, s.cachedAt, s.ttl = ov, done, goodTTL
+	if failed {
+		s.ttl = degradedTTL
+	}
+	r.ov = ov
 }
 
 func (o Overview) anyKnown() bool {
@@ -132,7 +212,7 @@ func (s *Service) read(ctx context.Context) (ov Overview, failed bool) {
 					log.FromContext(ctx).Error().Interface("panic", r).Str("section", name).Msg("overview: section panicked")
 				}
 			}()
-			sctx, cancel := context.WithTimeout(ctx, sectionTimeout)
+			sctx, cancel := context.WithTimeout(ctx, s.sectionTimeout)
 			defer cancel()
 			if err := read(sctx); err != nil {
 				failure.Store(true)

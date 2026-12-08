@@ -269,31 +269,34 @@ func TestGet_DegradedOverviewIsRetriedSoon(t *testing.T) {
 	require.True(t, ov.Findings.Known, "the recovered section shows without waiting a minute")
 }
 
-func TestGet_CancelledCallerIsNotCached(t *testing.T) {
+// A caller that gives up does not take the shared read down with it: the read
+// finishes and the next caller is served from what it stored.
+func TestGet_CancelledCallerDoesNotSpoilTheSharedRead(t *testing.T) {
 	src, ff := goodSources()
-	now := t0
-	svc := newTestService(src, &now)
+	svc := NewService(src)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, _ = svc.Get(ctx)
 
-	_, err := svc.Get(context.Background())
+	ov, err := svc.Get(context.Background())
 	require.NoError(t, err)
-	require.EqualValues(t, 2, ff.calls.Load())
+	require.True(t, ov.Findings.Known)
+	require.EqualValues(t, 1, ff.calls.Load(), "the second caller shared the first read")
 }
 
 func TestGet_ReadsAreBoundedByTheSectionTimeout(t *testing.T) {
 	src, _ := goodSources()
 	src.Connectors = blockingConnectors{}
-	now := t0
+	svc := NewService(src)
+	svc.sectionTimeout = 50 * time.Millisecond
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	start := time.Now()
-	ov, err := newTestService(src, &now).Get(ctx)
+	ov, err := svc.Get(ctx)
 	require.NoError(t, err)
 	require.False(t, ov.Connectors.Known)
 	require.True(t, ov.Findings.Known)
-	require.Less(t, time.Since(start), 2*sectionTimeout)
+	require.Less(t, time.Since(start), 5*time.Second)
 }
 
 type blockingConnectors struct{}
@@ -340,4 +343,187 @@ func TestGet_ChangesErrorIsWrappedOnce(t *testing.T) {
 	svc := newTestService(src, &now)
 	_, err := svc.changes(context.Background())
 	require.Equal(t, "read changes: store down", err.Error())
+}
+
+// gatedFindings blocks every Summary call until release closes, and counts the
+// calls that reached it.
+type gatedFindings struct {
+	release chan struct{}
+	started chan struct{}
+	calls   atomic.Int32
+	err     error
+}
+
+func newGatedFindings(err error) *gatedFindings {
+	return &gatedFindings{release: make(chan struct{}), started: make(chan struct{}, 64), err: err}
+}
+
+func (g *gatedFindings) Summary(ctx context.Context, _ finding.Filter) (finding.Summary, error) {
+	g.calls.Add(1)
+	g.started <- struct{}{}
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+		return finding.Summary{}, ctx.Err()
+	}
+	return finding.Summary{Total: 1}, g.err
+}
+
+type getResult struct {
+	ov  Overview
+	err error
+}
+
+func getConcurrently(svc *Service, n int, ctx context.Context) <-chan getResult {
+	out := make(chan getResult, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			ov, err := svc.Get(ctx)
+			out <- getResult{ov, err}
+		}()
+	}
+	return out
+}
+
+func TestGet_ConcurrentCallersShareOneRead(t *testing.T) {
+	gate := newGatedFindings(nil)
+	svc := NewService(Sources{Findings: gate})
+	const callers = 40
+	results := getConcurrently(svc, callers, context.Background())
+
+	<-gate.started
+	close(gate.release)
+	for i := 0; i < callers; i++ {
+		res := <-results
+		require.NoError(t, res.err)
+		require.True(t, res.ov.Findings.Known)
+	}
+	require.EqualValues(t, 1, gate.calls.Load(), "one underlying read for every caller")
+
+	_, err := svc.Get(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, gate.calls.Load(), "the result is cached")
+}
+
+func TestGet_CancelledWaiterReturnsPromptlyAndOthersAreServed(t *testing.T) {
+	gate := newGatedFindings(nil)
+	svc := NewService(Sources{Findings: gate})
+	patient := getConcurrently(svc, 5, context.Background())
+	<-gate.started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	impatient := getConcurrently(svc, 1, ctx)
+	cancel()
+	select {
+	case res := <-impatient:
+		require.ErrorIs(t, res.err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("a cancelled caller kept waiting for the shared read")
+	}
+
+	close(gate.release)
+	for i := 0; i < 5; i++ {
+		res := <-patient
+		require.NoError(t, res.err)
+		require.True(t, res.ov.Findings.Known)
+	}
+	require.EqualValues(t, 1, gate.calls.Load())
+}
+
+func TestGet_CancelledStarterDoesNotCancelTheRead(t *testing.T) {
+	gate := newGatedFindings(nil)
+	svc := NewService(Sources{Findings: gate})
+	ctx, cancel := context.WithCancel(context.Background())
+	starter := getConcurrently(svc, 1, ctx)
+	<-gate.started
+	cancel()
+	require.ErrorIs(t, (<-starter).err, context.Canceled)
+
+	other := getConcurrently(svc, 1, context.Background())
+	close(gate.release)
+	res := <-other
+	require.NoError(t, res.err)
+	require.True(t, res.ov.Findings.Known, "the read outlived the caller that started it")
+}
+
+func TestGet_TotalFailureIsNotRereadWithinTheRetryWindow(t *testing.T) {
+	gate := newGatedFindings(errors.New("store down"))
+	svc := NewService(Sources{Findings: gate})
+	const callers = 20
+	results := getConcurrently(svc, callers, context.Background())
+	<-gate.started
+	close(gate.release)
+	for i := 0; i < callers; i++ {
+		require.ErrorIs(t, (<-results).err, ErrUnavailable)
+	}
+	for i := 0; i < callers; i++ {
+		_, err := svc.Get(context.Background())
+		require.ErrorIs(t, err, ErrUnavailable)
+	}
+	require.EqualValues(t, 1, gate.calls.Load(), "the failure is remembered")
+}
+
+func TestGet_TotalFailureIsRetriedAfterTheRetryWindow(t *testing.T) {
+	ff := &fakeFindings{err: errors.New("store down")}
+	now := t0
+	svc := newTestService(Sources{Findings: ff}, &now)
+	_, err := svc.Get(context.Background())
+	require.ErrorIs(t, err, ErrUnavailable)
+
+	now = t0.Add(degradedTTL - time.Second)
+	_, err = svc.Get(context.Background())
+	require.ErrorIs(t, err, ErrUnavailable)
+	require.EqualValues(t, 1, ff.calls.Load())
+
+	ff.err = nil
+	now = t0.Add(degradedTTL)
+	ov, err := svc.Get(context.Background())
+	require.NoError(t, err)
+	require.True(t, ov.Findings.Known)
+	require.EqualValues(t, 2, ff.calls.Load())
+}
+
+// The cache time is when the read finished, not when it started: a read that
+// took longer than the TTL still serves its result for the full TTL.
+func TestGet_TTLCountsFromWhenTheReadCompletes(t *testing.T) {
+	ff := &fakeFindings{sum: finding.Summary{Total: 1}}
+	now := t0
+	svc := newTestService(Sources{Findings: slowClockFindings{inner: ff, now: &now, advance: 2 * goodTTL}}, &now)
+	ov, err := svc.Get(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, t0, ov.GeneratedAt)
+
+	_, err = svc.Get(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, ff.calls.Load(), "served from the cache stamped at completion")
+}
+
+type slowClockFindings struct {
+	inner   *fakeFindings
+	now     *time.Time
+	advance time.Duration
+}
+
+func (s slowClockFindings) Summary(ctx context.Context, f finding.Filter) (finding.Summary, error) {
+	sum, err := s.inner.Summary(ctx, f)
+	*s.now = s.now.Add(s.advance)
+	return sum, err
+}
+
+// While a refresh is running, a caller holding a recent overview is given it
+// after a short wait instead of waiting out the read.
+func TestGet_ServesTheRecentOverviewWhileARefreshRuns(t *testing.T) {
+	gate := newGatedFindings(nil)
+	close(gate.release)
+	now := t0
+	svc := newTestService(Sources{Findings: gate}, &now)
+	first, err := svc.Get(context.Background())
+	require.NoError(t, err)
+
+	gate.release = make(chan struct{})
+	now = t0.Add(goodTTL)
+	got, err := svc.Get(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, first, got, "the older overview, not a hang")
+	require.EqualValues(t, 2, gate.calls.Load())
 }

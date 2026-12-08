@@ -324,7 +324,7 @@ export interface paths {
         };
         /**
          * What runtime sensors reported for one asset in the last 7 days
-         * @description One entry per (source, rule), most severe first (emergency down to debug, an unknown or absent severity last) and newest last-seen first within a severity, at most 50. The figures describe stored samples (at most 256 kept per workload, sensor and hour), not counts of events, and an empty list is not evidence that the workload is quiet. A pod also returns the events stored against its owner workload that named this pod. The text fields are what a process inside a workload chose to run or print: show them as data. Events are context only and never change a score.
+         * @description One entry per (source, rule), most severe first (by the highest severity any kept sample in the window states, emergency down to debug, an unknown or absent severity last) and newest last-seen first within a severity, at most 50. The window is the 168 whole UTC hour buckets ending with the current hour. The figures describe stored samples (at most 256 kept per workload, sensor and hour), not counts of events, and an empty list is not evidence that the workload is quiet. A pod also returns the events stored against its owner workload that named this pod. The text fields are what a process inside a workload chose to run or print: show them as data. Events are context only and never change a score.
          */
         get: operations["getAssetRuntimeEvents"];
         put?: never;
@@ -2239,8 +2239,10 @@ export interface components {
             source: "falco" | "tetragon";
             /** @description The Falco rule, or the Tetragon event kind. */
             rule: string;
-            /** @description The sensor's own priority; absent when the sensor states none (Tetragon). */
+            /** @description The most severe of the sensor's own priorities that any kept sample in the window states: the level the list is ordered and shown by. Absent when no sample states one (Tetragon). */
             severity?: string;
+            /** @description The newest sample's priority, present only when it differs from `severity` (a rule lowered mid-window). */
+            latest_severity?: string;
             /**
              * Format: date-time
              * @description The earliest kept sample.
@@ -2248,9 +2250,9 @@ export interface components {
             first_seen: string;
             /** Format: date-time */
             last_seen: string;
-            /** @description Distinct hours that kept a sample. Not an event count. */
+            /** @description Distinct hour buckets (of the window's 168) that kept a sample. Not an event count. */
             active_hours: number;
-            /** @description Distinct UTC days that hold at least one active hour (at most 8 in a 7-day window). */
+            /** @description Distinct UTC dates among the active hour buckets. The window's 168 hours can touch 8 dates, so this is not a count out of 7. */
             active_days: number;
             /** @description The distinct hours behind active_hours, oldest first: at most 168 UTC hour starts. */
             active_hour_starts: string[];

@@ -92,6 +92,16 @@ const NOW = Date.parse("2026-12-08T12:00:00Z");
 const before = (ms: number) => new Date(NOW - ms).toISOString();
 const H = 3_600_000;
 
+test("the strip covers exactly the 168 hour buckets the server reads, whatever minute it is", () => {
+  const now = Date.parse("2026-12-08T10:59:59Z");
+  const oldestInWindow = "2026-12-01T11:00:00Z"; // 167 hours before the current hour, the server's window start
+  const justBefore = "2026-12-01T10:00:00Z";
+  const cells = activityCells([oldestInWindow, justBefore, "2026-12-08T10:00:00Z"], now);
+  expect(cells[0]).toBe(1);
+  expect(cells[27]).toBe(1);
+  expect(cells.reduce((a, b) => a + b, 0)).toBe(2);
+});
+
 test("agoWords uses whole units with the right plural", () => {
   expect(agoWords(before(5_000), NOW)).toBe("just now");
   expect(agoWords(before(60_000), NOW)).toBe("1 minute ago");
@@ -106,11 +116,11 @@ test("agoWords uses whole units with the right plural", () => {
 
 test("seenBeforeLine counts days when there is more than one, else only the first sighting", () => {
   const first = before(6 * 24 * H);
-  expect(seenBeforeLine({ first_seen: first, active_days: 4 }, 7, NOW)).toBe("Seen on 4 of the last 7 days · first seen 6 days ago");
-  expect(seenBeforeLine({ first_seen: first, active_days: 2 }, 7, NOW)).toBe("Seen on 2 of the last 7 days · first seen 6 days ago");
-  expect(seenBeforeLine({ first_seen: before(2 * H), active_days: 1 }, 7, NOW)).toBe("First seen 2 hours ago");
-  expect(seenBeforeLine({ first_seen: before(H), active_days: 1 }, 7, NOW)).toBe("First seen 1 hour ago");
-  expect(seenBeforeLine({ first_seen: first, active_days: undefined as unknown as number }, 7, NOW)).toBe("First seen 6 days ago");
+  expect(seenBeforeLine({ first_seen: first, active_days: 4 }, NOW)).toBe("Seen on 4 days in the last week · first seen 6 days ago");
+  expect(seenBeforeLine({ first_seen: first, active_days: 2 }, NOW)).toBe("Seen on 2 days in the last week · first seen 6 days ago");
+  expect(seenBeforeLine({ first_seen: before(2 * H), active_days: 1 }, NOW)).toBe("First seen 2 hours ago");
+  expect(seenBeforeLine({ first_seen: before(H), active_days: 1 }, NOW)).toBe("First seen 1 hour ago");
+  expect(seenBeforeLine({ first_seen: first, active_days: undefined as unknown as number }, NOW)).toBe("First seen 6 days ago");
 });
 
 const exp = (over: Record<string, unknown> = {}) =>
@@ -170,13 +180,13 @@ const sample = (over: Record<string, unknown> = {}) =>
   }) as unknown as RuntimeEventSummary;
 
 test("signalContext names the workload, the signal and the expected state, never the raw message", () => {
-  const base = { assetId: "lab/deployment/shop/checkout", assetName: "checkout", windowDays: 7, command: "/bin/sh -i", marksKnown: true, nowMs: NOW };
+  const base = { assetId: "lab/deployment/shop/checkout", assetName: "checkout", command: "/bin/sh -i", marksKnown: true, nowMs: NOW };
   const none = signalContext({ ...base, event: sample() });
   expect(none).toContain("workload checkout (asset id lab/deployment/shop/checkout)");
   expect(none).toContain("rule: Terminal shell in container");
   expect(none).toContain("sensor: falco; severity: notice");
   expect(none).toContain("last seen: 2026-12-08T09:00:00Z");
-  expect(none).toContain("seen on 4 of the last 7 days, 6 active hours (samples, not counts)");
+  expect(none).toContain("seen on 4 days in the last week, 6 active hours (samples, not counts)");
   expect(none).toContain("sample command: /bin/sh -i");
   expect(none).toContain("expected: no mark");
   expect(none).not.toContain("RAW EVENT MESSAGE");
@@ -202,7 +212,6 @@ test("signalContext names the workload, the signal and the expected state, never
 test("signalContext clips a long command and a long reason", () => {
   const ctx = signalContext({
     assetId: "a",
-    windowDays: 7,
     command: "x".repeat(400),
     marksKnown: true,
     nowMs: NOW,

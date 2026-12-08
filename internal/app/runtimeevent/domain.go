@@ -183,7 +183,11 @@ type RuleSummary struct {
 	ActiveHours int
 	// ActiveHourStarts are the distinct hour starts behind ActiveHours.
 	ActiveHourStarts []time.Time
-	Latest           Event
+	// Severity is the most severe level any sample in the window states, empty
+	// when none states one: the level a rule is ordered and shown by. The newest
+	// sample's own level is Latest.Severity, which can be lower.
+	Severity string
+	Latest   Event
 	// Expected is the person's or agent's mark on this rule, nil when there is
 	// none or the marks were not read (SummaryPage.ExpectationsKnown).
 	Expected *Expectation

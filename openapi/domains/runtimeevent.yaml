@@ -16,9 +16,11 @@ components:
         tags: [runtimeevent]
         summary: What runtime sensors reported for one asset in the last 7 days
         description: >
-          One entry per (source, rule), most severe first (emergency down to debug,
-          an unknown or absent severity last) and newest last-seen first within
-          a severity, at most 50. The
+          One entry per (source, rule), most severe first (by the highest severity
+          any kept sample in the window states, emergency down to debug, an unknown
+          or absent severity last) and newest last-seen first within a severity,
+          at most 50. The window is the 168 whole UTC hour buckets ending with the
+          current hour. The
           figures describe stored samples (at most 256 kept per workload, sensor
           and hour), not counts of events, and an empty list is not evidence that the
           workload is quiet. A pod also returns the events stored against its
@@ -272,11 +274,12 @@ components:
       properties:
         source: { type: string, enum: [falco, tetragon] }
         rule: { type: string, description: 'The Falco rule, or the Tetragon event kind.' }
-        severity: { type: string, description: 'The sensor''s own priority; absent when the sensor states none (Tetragon).' }
+        severity: { type: string, description: 'The most severe of the sensor''s own priorities that any kept sample in the window states: the level the list is ordered and shown by. Absent when no sample states one (Tetragon).' }
+        latest_severity: { type: string, description: 'The newest sample''s priority, present only when it differs from `severity` (a rule lowered mid-window).' }
         first_seen: { type: string, format: date-time, description: 'The earliest kept sample.' }
         last_seen: { type: string, format: date-time }
-        active_hours: { type: integer, description: 'Distinct hours that kept a sample. Not an event count.' }
-        active_days: { type: integer, description: 'Distinct UTC days that hold at least one active hour (at most 8 in a 7-day window).' }
+        active_hours: { type: integer, description: 'Distinct hour buckets (of the window''s 168) that kept a sample. Not an event count.' }
+        active_days: { type: integer, description: 'Distinct UTC dates among the active hour buckets. The window''s 168 hours can touch 8 dates, so this is not a count out of 7.' }
         active_hour_starts:
           type: array
           description: 'The distinct hours behind active_hours, oldest first: at most 168 UTC hour starts.'

@@ -116,16 +116,17 @@ export function agoWords(iso: string, nowMs: number = Date.now()): string {
 }
 
 // seenBeforeLine says how often and since when a rule was seen. The figures
-// come from stored samples, so the line makes no claim about event counts.
+// come from stored samples, so the line makes no claim about event counts. The
+// window holds 168 hour buckets, which can touch 8 UTC dates, so days are not
+// given against a total.
 export function seenBeforeLine(
   e: Pick<RuntimeEventSummary, "first_seen" | "active_days">,
-  windowDays: number,
   nowMs: number = Date.now(),
 ): string {
   const first = agoWords(e.first_seen, nowMs);
   const days = e.active_days ?? 0;
   if (days <= 1) return `First seen ${first}`;
-  return `Seen on ${days} of the last ${windowDays} days · first seen ${first}`;
+  return `Seen on ${days} days in the last week · first seen ${first}`;
 }
 
 // "expected" is a person's confirmed mark that has not lapsed; "suggested" an
@@ -173,12 +174,11 @@ export function signalContext(args: {
   assetId: string;
   assetName?: string;
   event: RuntimeEventSummary;
-  windowDays: number;
   command?: string;
   marksKnown: boolean;
   nowMs: number;
 }): string {
-  const { assetId, assetName, event: e, windowDays, command, marksKnown, nowMs } = args;
+  const { assetId, assetName, event: e, command, marksKnown, nowMs } = args;
   const parts = [
     `Runtime signal on workload ${assetName ? `${assetName} ` : ""}(asset id ${assetId})`,
     `rule: ${e.rule}`,
@@ -186,7 +186,7 @@ export function signalContext(args: {
     `severity: ${e.severity || "none stated"}`,
     `last seen: ${e.last_seen}`,
     `first seen: ${e.first_seen}`,
-    `seen on ${e.active_days ?? 0} of the last ${windowDays} days, ${e.active_hours} active hours (samples, not counts)`,
+    `seen on ${e.active_days ?? 0} days in the last week, ${e.active_hours} active hours (samples, not counts)`,
   ];
   if (command) parts.push(`sample command: ${clip(command, 300)}`);
   parts.push(`expected: ${expectedPhrase(e, marksKnown, nowMs)}`);

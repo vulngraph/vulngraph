@@ -26,8 +26,6 @@ const EVENT_TYPES = ["k8s_deployment", "k8s_statefulset", "k8s_daemonset", "k8s_
 // Rules shown before "Show all".
 const COLLAPSED_RULES = 3;
 
-const WINDOW_HOURS = 168;
-
 export function canReceiveRuntimeEvents(type?: string): boolean {
   return !!type && EVENT_TYPES.includes(type);
 }
@@ -131,7 +129,6 @@ function RuntimeEventsPanel({ assetId, assetName }: { assetId: string; assetName
                 assetId={assetId}
                 markAssetId={q.data?.mark_asset_id || assetId}
                 assetName={assetName}
-                windowDays={q.data?.window_days ?? 7}
                 isAdmin={isAdmin && marksKnown}
                 marksKnown={marksKnown}
                 nowMs={now}
@@ -225,7 +222,6 @@ function EventCard({
   assetId,
   markAssetId,
   assetName,
-  windowDays,
   isAdmin,
   marksKnown,
   nowMs,
@@ -234,7 +230,6 @@ function EventCard({
   assetId: string;
   markAssetId: string;
   assetName?: string;
-  windowDays: number;
   isAdmin: boolean;
   marksKnown: boolean;
   nowMs: number;
@@ -259,7 +254,7 @@ function EventCard({
   const askAI = () =>
     openAssistant({
       question: "Explain this runtime signal and tell me what to do next.",
-      context: signalContext({ assetId, assetName, event: e, windowDays, command: cmd, marksKnown, nowMs }),
+      context: signalContext({ assetId, assetName, event: e, command: cmd, marksKnown, nowMs }),
     });
   return (
     <li
@@ -277,7 +272,7 @@ function EventCard({
               {tone && <SeverityBadge severity={tone} label={e.severity} />}
               {quiet && <ExpectedChip />}
             </div>
-            <p className="mt-0.5 text-[11px] text-text-3">{seenBeforeLine(e, windowDays)}</p>
+            <p className="mt-0.5 text-[11px] text-text-3">{seenBeforeLine(e)}</p>
             {what && what !== title && <p className="mt-1 break-words text-[12px] text-text-2">{what}</p>}
           </div>
           <div className="flex shrink-0 flex-row flex-wrap items-center gap-x-3 gap-y-1 sm:flex-col sm:items-end sm:gap-1.5">
@@ -367,7 +362,7 @@ function Details({ id, event: e }: { id: string; event: RuntimeEventSummary }) {
   const rows: [string, string | undefined][] = [
     ["Sensor", SOURCE_LABEL[e.source] ?? e.source],
     ["Rule", e.rule],
-    ["Severity", e.severity],
+    ["Severity", e.latest_severity ? `${e.severity ?? "none stated"} (latest: ${e.latest_severity})` : e.severity],
     ["Namespace", l.namespace],
     ["Pod", l.pod],
     ["Container", l.container],
@@ -400,7 +395,7 @@ function Details({ id, event: e }: { id: string; event: RuntimeEventSummary }) {
 function ActivityStrip({ hours, activeHours, tone }: { hours?: string[]; activeHours: number; tone?: SeverityTone }) {
   const cells = activityCells(hours);
   const accent = ACCENT[tone ?? "none"];
-  const label = `Active in ${activeHours} of the last ${WINDOW_HOURS} hours`;
+  const label = `Active in ${activeHours} ${activeHours === 1 ? "hour" : "hours"} of the last 7 days`;
   return (
     <span role="img" aria-label={label} title={label} className="flex h-5 w-[140px] items-stretch gap-px">
       {cells.map((n, i) => (

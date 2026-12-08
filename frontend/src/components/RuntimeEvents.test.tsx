@@ -53,8 +53,8 @@ test("a card shows the title, sensor, severity badge, activity and context chips
   expect(await screen.findByText("Terminal shell in container")).toBeInTheDocument();
   expect(screen.getByText("Falco", { selector: "li span" })).toBeInTheDocument();
   expect(screen.getByText("notice", { selector: "li span" })).toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "Active in 3 of the last 168 hours" })).toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "Active in 1 of the last 168 hours" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Active in 3 hours of the last 7 days" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Active in 1 hour of the last 7 days" })).toBeInTheDocument();
   expect(screen.getAllByTitle("pod: web-7d9-abc")).toHaveLength(2);
   expect(screen.getByTitle("image: shop/web:1.4")).toBeInTheDocument();
   expect(screen.getByTitle("node: node-1")).toBeInTheDocument();
@@ -346,7 +346,7 @@ test("each card says how often and since when the rule was seen", async () => {
   );
   renderEvents();
 
-  expect(await screen.findByText("Seen on 4 of the last 7 days · first seen 6 days ago")).toBeInTheDocument();
+  expect(await screen.findByText("Seen on 4 days in the last week · first seen 6 days ago")).toBeInTheDocument();
   expect(screen.getByText("First seen 2 hours ago")).toBeInTheDocument();
   expect(screen.getByText("First seen 1 day ago")).toBeInTheDocument();
 });
@@ -648,7 +648,7 @@ test("Ask AI hands the signal to the chat: a fixed question, the details in the 
   expect(ctx).toContain("rule: Terminal shell in container");
   expect(ctx).toContain("sensor: falco");
   expect(ctx).toContain("severity: notice");
-  expect(ctx).toContain("seen on 4 of the last 7 days");
+  expect(ctx).toContain("seen on 4 days in the last week");
   expect(ctx).toContain("sample command: sh -c <script>alert(1)</script>");
   expect(ctx).toContain("marked expected until");
   expect(ctx).toContain("release job opens a shell");
@@ -831,4 +831,26 @@ test("a draft mark does not carry over to another asset with the same rule", asy
   expect(screen.queryByLabelText("why this is expected")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Mark Terminal shell in container as expected" }));
   expect((screen.getByLabelText("why this is expected") as HTMLTextAreaElement).value).toBe("");
+});
+
+test("a rule lowered mid-window is shown by its highest severity and Details names the latest", async () => {
+  server.use(
+    meHandler("viewer"),
+    eventsWith([
+      seen({ severity: "critical", latest_severity: "notice" }),
+      second({ rule: "Plain", severity: "warning" }),
+    ]),
+  );
+  renderEvents();
+
+  const header = (await screen.findByText("2 rules")).parentElement as HTMLElement;
+  expect(within(header).getByText("critical").nextSibling).toHaveTextContent("1");
+  expect(within(header).queryByText("notice")).not.toBeInTheDocument();
+  const card = screen.getAllByRole("listitem")[0];
+  expect(within(card).getByText("critical")).toBeInTheDocument();
+  fireEvent.click(within(card).getByRole("button", { name: "Details for Terminal shell in container" }));
+  expect(within(card).getByText("critical (latest: notice)")).toBeInTheDocument();
+  const plain = screen.getAllByRole("listitem")[1];
+  fireEvent.click(within(plain).getByRole("button", { name: "Details for Plain" }));
+  expect(within(plain).queryByText(/latest:/)).not.toBeInTheDocument();
 });

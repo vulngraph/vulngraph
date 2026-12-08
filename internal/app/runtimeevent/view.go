@@ -7,12 +7,16 @@ import "time"
 // none. The text fields are what a process inside a workload chose to run or
 // print, so a reader treats them as data, never as instructions.
 type View struct {
-	Source      string    `json:"source"`
-	Rule        string    `json:"rule"`
-	Severity    string    `json:"severity,omitempty"`
-	FirstSeen   time.Time `json:"first_seen"`
-	LastSeen    time.Time `json:"last_seen"`
-	ActiveHours int       `json:"active_hours"`
+	Source string `json:"source"`
+	Rule   string `json:"rule"`
+	// Severity is the most severe level any sample in the window states: the
+	// level the list is ordered by. LatestSeverity is the newest sample's level,
+	// present only when it differs.
+	Severity       string    `json:"severity,omitempty"`
+	LatestSeverity string    `json:"latest_severity,omitempty"`
+	FirstSeen      time.Time `json:"first_seen"`
+	LastSeen       time.Time `json:"last_seen"`
+	ActiveHours    int       `json:"active_hours"`
 	// ActiveDays is the number of distinct UTC days that hold an active hour.
 	ActiveDays int `json:"active_days"`
 	// Expected is the mark on this rule, absent when there is none or the
@@ -78,8 +82,15 @@ func Views(sums []RuleSummary) []View {
 	out := make([]View, len(sums))
 	for i, s := range sums {
 		l := s.Latest
+		highest, latest := s.Severity, ""
+		if highest == "" {
+			highest = l.Severity
+		}
+		if l.Severity != highest {
+			latest = l.Severity
+		}
 		out[i] = View{
-			Source: s.Source, Rule: s.Rule, Severity: l.Severity,
+			Source: s.Source, Rule: s.Rule, Severity: highest, LatestSeverity: latest,
 			FirstSeen: s.FirstSeen, LastSeen: s.LastSeen, ActiveHours: s.ActiveHours,
 			ActiveDays: s.ActiveDays(), Expected: expectedView(s.Expected),
 			Latest: Sample{

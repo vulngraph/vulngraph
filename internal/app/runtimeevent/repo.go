@@ -37,12 +37,19 @@ const (
 	whereUnmatched = `asset_id = '' AND cluster = ? AND observed_at >= ?`
 )
 
-// severityRankSQL is SeverityRank over the severity column. A group's rank is
-// the max over its rows, a cheap numeric aggregate the key step can order by
-// without reading sample text; unknown ranks 0, after every known level.
-const severityRankSQL = `max(multiIf(severity = 'emergency', 8, severity = 'alert', 7, severity = 'critical', 6,
+// severityRowRankSQL is SeverityRank over the severity column of one row.
+const severityRowRankSQL = `multiIf(severity = 'emergency', 8, severity = 'alert', 7, severity = 'critical', 6,
 	severity = 'error', 5, severity = 'warning', 4, severity = 'notice', 3,
-	severity = 'informational', 2, severity = 'debug', 1, 0))`
+	severity = 'informational', 2, severity = 'debug', 1, 0)`
+
+// severityRankSQL is a group's rank: the max over its rows, a cheap numeric
+// aggregate the key step can order by without reading sample text; unknown ranks
+// 0, after every known level. The summary shows the severity that has this rank
+// (highestSeveritySQL), so what a card shows is what the list was ordered by.
+const severityRankSQL = `max(` + severityRowRankSQL + `)`
+
+// highestSeveritySQL is the most severe level any row of the group states.
+const highestSeveritySQL = `argMax(severity, ` + severityRowRankSQL + `)`
 
 // selectRuleKeys names the page's (source, rule) pairs, most severe first and
 // newest last-seen first within a severity, one past the page to detect more.
@@ -63,7 +70,7 @@ const selectRuleSummaries = `SELECT
 	argMax(binary, observed_at), argMax(args, observed_at), argMax(message, observed_at),
 	argMax(probe, observed_at), argMax(dest_addr, observed_at), argMax(dest_port, observed_at),
 	argMax(protocol, observed_at), argMax(path, observed_at),
-	argMax(cluster, observed_at)
+	argMax(cluster, observed_at), ` + highestSeveritySQL + `
 FROM runtime_events
 WHERE %s AND (source, rule) IN (%s)
 GROUP BY source, rule
@@ -87,7 +94,7 @@ const selectUnmatchedSummaries = `SELECT
 	argMax(binary, observed_at), argMax(args, observed_at), argMax(message, observed_at),
 	argMax(probe, observed_at), argMax(dest_addr, observed_at), argMax(dest_port, observed_at),
 	argMax(protocol, observed_at), argMax(path, observed_at),
-	cluster
+	cluster, ` + highestSeveritySQL + `
 FROM runtime_events
 WHERE ` + whereUnmatched + ` AND (namespace, pod, source, rule) IN (%s)
 GROUP BY namespace, pod, source, rule, cluster
@@ -270,7 +277,7 @@ func (r *CHRepo) hydrate(ctx context.Context, query string, args []any) ([]RuleS
 			l := &s.Latest
 			if err := rows.Scan(&s.Source, &s.Rule, &s.FirstSeen, &s.LastSeen, &hours, &starts,
 				&l.Severity, &l.Namespace, &l.Pod, &l.Container, &l.Image, &l.Node,
-				&l.Binary, &l.Args, &l.Message, &l.Probe, &l.DestAddr, &port, &l.Protocol, &l.Path, &l.Cluster); err != nil {
+				&l.Binary, &l.Args, &l.Message, &l.Probe, &l.DestAddr, &port, &l.Protocol, &l.Path, &l.Cluster, &s.Severity); err != nil {
 				return err
 			}
 			l.DestPort = port

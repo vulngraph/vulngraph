@@ -117,8 +117,18 @@ limits are in [capabilities](capabilities.md).
   cannot be read leave every rule unmarked and the page says so. A list holds at most 50 rules, and
   an investigation carries the first 20 and the chat the first five, with expected rules last, so
   a marked rule can fall outside what the assistant sees.
-- **`active_days` counts sampled days.** It is the number of UTC days in the last 7 that kept at
-  least one sampled hour, so it is not a count of events and a quiet-looking rule is not a rare one.
+- **`active_days` counts sampled days.** It is the number of distinct UTC dates among the window's
+  168 hour buckets that kept at least one sampled hour. The window can touch 8 dates, and it is not
+  a count of events, so a quiet-looking rule is not a rare one.
+- **A mark on a workload covers all its pods.** A pod's page sets new marks on its workload. A
+  person who needs a pod-only mark sets it on the pod through the API. A pod whose workload is not
+  in the inventory takes only its own marks.
+- **An agent can suggest a mark only for a rule that has produced an event on that asset**, and not
+  for a pod that belongs to a workload. An asset holds at most 200 marks.
+- **Expired confirmed marks are kept.** Only unconfirmed suggestions that expired more than 30 days
+  ago are deleted, and only when that asset's marks are next written.
+- **Typed probe facts exist for Tetragon probe events only.** A Falco card shows the sensor's
+  message.
 - **The assistant's runtime-signal answer is a model's.** It is told what to report and never to
   recommend marking a critical, alert or emergency rule expected on recurrence alone, but a model can
   ignore its instructions or misread the data; a person decides.

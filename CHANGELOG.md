@@ -82,6 +82,14 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- Expected marks: confirm, dismiss and clear name the mark's revision and are refused with 409 if it
+  changed since it was read. Marks carry their own asset id, and a pod's page sets new marks on its
+  workload. An agent may suggest a mark only for a rule that has events on the asset, and not for a
+  pod that belongs to a workload. An asset holds at most 200 marks.
+- A runtime rule shows and sorts by its highest severity in the window. A probe card states only
+  typed destination and path fields, so text inside an argument cannot pose as one. A delayed event
+  whose pod id, owner or creation time conflicts with the inventory stays unmatched, and a rule name
+  over 200 bytes is rejected.
 - The asset page's Blast radius panel on a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job)
   showed "Isolated" because the workload row has no outgoing edges. "Can reach" now shows what the
   workload's pods reach, says "Through its N pods", and shows an error when the pods cannot be read

@@ -1684,7 +1684,7 @@ export interface paths {
         put?: never;
         /**
          * Create a new API key
-         * @description A key may not carry more privilege than its creator's role, and the scope must be one of read/write/admin/inventory. An inventory key may only submit package inventory (PUT /api/assets/{id}/package-inventory, PUT /api/package-inventory, MCP submit_package_inventory) and only an admin can create one. Every key expires: omit `expires_at` to get the maximum lifetime (API_KEY_MAX_LIFETIME_DAYS, default 90 days); an `expires_at` in the past or beyond the maximum is 400. Creating a key needs a session: a request authenticated with an API key gets 403, so a leaked key cannot mint successors. Requests made with a key act as the key's owner (audit identity is the owning user), with the key's scope capped at the owner's current role; a disabled owner's keys stop working.
+         * @description A key may not carry more privilege than its creator's role, and the scope must be one of read/write/admin/inventory/runtime_events. An inventory key may only submit package inventory (PUT /api/assets/{id}/package-inventory, PUT /api/package-inventory, MCP submit_package_inventory) and only an admin can create one. A runtime_events key may only deliver runtime sensor events (POST /api/runtime-events/{cluster}), reads nothing, and only an admin can create one. Every key expires: omit `expires_at` to get the maximum lifetime (API_KEY_MAX_LIFETIME_DAYS, default 90 days); an `expires_at` in the past or beyond the maximum is 400. Creating a key needs a session: a request authenticated with an API key gets 403, so a leaked key cannot mint successors. Requests made with a key act as the key's owner (audit identity is the owning user), with the key's scope capped at the owner's current role; a disabled owner's keys stop working.
          */
         post: operations["createAPIKey"];
         delete?: never;
@@ -3950,7 +3950,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        APIKeyScope: "read" | "write" | "admin" | "inventory";
+        APIKeyScope: "read" | "write" | "admin" | "inventory" | "runtime_events";
         APIKey: {
             id: string;
             name: string;

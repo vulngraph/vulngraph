@@ -168,17 +168,36 @@ func (h *Handler) WithAPIKeys(v apiKeyVerifier) *Handler {
 }
 
 // ScopeInventory is the API key scope that may only submit package inventory.
-// It reads as viewer everywhere else; RequireAuth additionally refuses it on
-// every route outside inventoryKeyRoutes.
-const ScopeInventory = "inventory"
+// ScopeRuntimeEvents is the one that may only deliver runtime sensor events.
+// Both read as viewer everywhere else; RequireAuth additionally refuses them on
+// every route outside their entry in restrictedKeyScopes.
+const (
+	ScopeInventory     = "inventory"
+	ScopeRuntimeEvents = "runtime_events"
+)
 
-// inventoryKeyRoutes are the only routes an inventory-scoped key may reach, as
-// the mux reports them in r.Pattern. The role such a key maps to (viewer) would
-// otherwise let it read everything a viewer can.
-var inventoryKeyRoutes = map[string]bool{
-	"PUT /api/assets/{id}/package-inventory": true,
-	"PUT /api/package-inventory":             true,
-	"POST /api/mcp":                          true,
+// restrictedScope is what a restricted key scope may reach: the routes as the
+// mux reports them in r.Pattern, and the refusal text for anything else. The
+// role such a key maps to (viewer) would otherwise let it read everything a
+// viewer can.
+type restrictedScope struct {
+	routes  map[string]bool
+	refusal string
+}
+
+var restrictedKeyScopes = map[string]restrictedScope{
+	ScopeInventory: {
+		routes: map[string]bool{
+			"PUT /api/assets/{id}/package-inventory": true,
+			"PUT /api/package-inventory":             true,
+			"POST /api/mcp":                          true,
+		},
+		refusal: "an inventory API key may only submit package inventory",
+	},
+	ScopeRuntimeEvents: {
+		routes:  map[string]bool{"POST /api/runtime-events/{cluster}": true},
+		refusal: "a runtime_events API key may only deliver runtime events",
+	},
 }
 
 // APIKeyScopeToRole converts an API key scope string to the corresponding Role.
@@ -191,7 +210,7 @@ func APIKeyScopeToRole(scope string) Role {
 		return RoleAdmin
 	case "write":
 		return RoleAnalyst
-	case ScopeInventory:
+	case ScopeInventory, ScopeRuntimeEvents:
 		return RoleViewer
 	default:
 		return RoleViewer
@@ -397,10 +416,10 @@ func (h *Handler) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 				errs.WriteHTTPErrorCtx(r.Context(), w, "invalid api key", http.StatusUnauthorized)
 				return
 			}
-			if key.Scope == ScopeInventory && !inventoryKeyRoutes[r.Pattern] {
-				log.FromContext(r.Context()).Warn().Str("api_key_id", key.ID).Str("route", r.Pattern).
-					Msg("SECURITY: inventory-scoped API key refused outside the package-inventory routes")
-				errs.WriteHTTPError(w, errs.Forbidden("an inventory API key may only submit package inventory"))
+			if restricted, ok := restrictedKeyScopes[key.Scope]; ok && !restricted.routes[r.Pattern] {
+				log.FromContext(r.Context()).Warn().Str("api_key_id", key.ID).Str("scope", key.Scope).Str("route", r.Pattern).
+					Msg("SECURITY: restricted-scope API key refused outside its routes")
+				errs.WriteHTTPError(w, errs.Forbidden(restricted.refusal))
 				return
 			}
 			// The principal is the owning user — id and email — so audit rows

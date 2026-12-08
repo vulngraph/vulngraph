@@ -110,3 +110,36 @@ func TestRequireAuth_InventoryKeyIsConfinedToInventoryRoutes(t *testing.T) {
 	code, _ := run("gph_ro", "GET /api/assets", http.MethodGet, "/api/assets")
 	require.Equal(t, http.StatusOK, code, "other scopes are unaffected")
 }
+
+// A runtime_events key reads as viewer too, so it is confined to its one route
+// and the inventory routes stay closed to it (and the reverse).
+func TestRequireAuth_RuntimeEventsKeyIsConfinedToItsRoute(t *testing.T) {
+	exp := time.Now().Add(time.Hour)
+	h := NewHandler(NewService(newFakeRepo())).WithAPIKeys(fakeKeys{
+		"gph_rt":  {ID: "k1", UserID: "u1", Scope: ScopeRuntimeEvents, OwnerEmail: "a@corp.example", OwnerRole: RoleAdmin, ExpiresAt: exp},
+		"gph_inv": {ID: "k2", UserID: "u1", Scope: ScopeInventory, OwnerEmail: "a@corp.example", OwnerRole: RoleAdmin, ExpiresAt: exp},
+	})
+	run := func(key, pattern, method, path string) int {
+		mux := http.NewServeMux()
+		mux.HandleFunc(pattern, h.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	require.Equal(t, http.StatusOK, run("gph_rt", "POST /api/runtime-events/{cluster}", http.MethodPost, "/api/runtime-events/prod"))
+	for _, rt := range []struct{ pattern, method, path string }{
+		{"POST /api/mcp", http.MethodPost, "/api/mcp"},
+		{"PUT /api/package-inventory", http.MethodPut, "/api/package-inventory"},
+		{"GET /api/assets", http.MethodGet, "/api/assets"},
+		{"GET /api/auth/me", http.MethodGet, "/api/auth/me"},
+	} {
+		require.Equal(t, http.StatusForbidden, run("gph_rt", rt.pattern, rt.method, rt.path), rt.pattern)
+	}
+	require.Equal(t, http.StatusForbidden, run("gph_inv", "POST /api/runtime-events/{cluster}", http.MethodPost, "/api/runtime-events/prod"),
+		"an inventory key cannot deliver runtime events")
+	require.Equal(t, RoleViewer, APIKeyScopeToRole(ScopeRuntimeEvents))
+}

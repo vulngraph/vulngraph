@@ -17,11 +17,15 @@ const (
 	// MCP) for a customer's own scanning agent. It maps to viewer for every
 	// other route, and only an admin may mint one.
 	ScopeInventory Scope = "inventory"
+	// ScopeRuntimeEvents grants only delivery of runtime sensor events
+	// (POST /api/runtime-events/{cluster}). It maps to viewer for every other
+	// route, and only an admin may mint one.
+	ScopeRuntimeEvents Scope = "runtime_events"
 )
 
 // Valid reports whether s is one of the known scopes.
 func (s Scope) Valid() bool {
-	return s == ScopeRead || s == ScopeWrite || s == ScopeAdmin || s == ScopeInventory
+	return s == ScopeRead || s == ScopeWrite || s == ScopeAdmin || s == ScopeInventory || s == ScopeRuntimeEvents
 }
 
 // APIKey is the domain representation of an API key.

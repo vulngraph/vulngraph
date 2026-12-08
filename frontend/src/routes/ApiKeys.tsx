@@ -6,18 +6,18 @@ import { timeAgo as timeAgoBase } from "../lib/format";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
-const API_SCOPES = ["read", "write", "admin", "inventory"] as const;
+const API_SCOPES = ["read", "write", "admin", "inventory", "runtime_events"] as const;
 type APIScope = (typeof API_SCOPES)[number];
 
 // Mirrors auth.Role.Privilege() (internal/app/auth/domain.go) and
 // auth.APIKeyScopeToRole (internal/app/auth/handler.go): a scope maps to the
 // role it grants, and the backend clamps Create to scopes at or below the
 // caller's own role privilege. Kept in lockstep with those so the options
-// shown here never include a scope the backend would reject. "inventory" maps to
-// viewer but only an admin may create one (apikey/handler.go), so it ranks
-// with admin here.
+// shown here never include a scope the backend would reject. "inventory" and
+// "runtime_events" map to viewer but only an admin may create one
+// (apikey/handler.go), so they rank with admin here.
 const ROLE_PRIVILEGE: Record<string, number> = { admin: 3, analyst: 2, viewer: 1 };
-const SCOPE_PRIVILEGE: Record<APIScope, number> = { admin: 3, inventory: 3, write: 2, read: 1 };
+const SCOPE_PRIVILEGE: Record<APIScope, number> = { admin: 3, inventory: 3, runtime_events: 3, write: 2, read: 1 };
 
 function allowedScopes(role: string | undefined): APIScope[] {
   const privilege = ROLE_PRIVILEGE[role ?? ""] ?? 0;
@@ -227,6 +227,12 @@ export function APIKeysSection() {
               <p className="text-xs text-text-3">
                 For a bring-your-own scanning agent: it may only submit package inventory
                 (PUT /api/package-inventory) and reads nothing else.
+              </p>
+            )}
+            {scope === "runtime_events" && (
+              <p className="text-xs text-text-3">
+                For a Falco or Tetragon forwarder: it may only deliver runtime events
+                (POST /api/runtime-events/{"{cluster}"}) and reads nothing else.
               </p>
             )}
             {createKey.isError && <ErrorNote message={(createKey.error as Error).message} />}

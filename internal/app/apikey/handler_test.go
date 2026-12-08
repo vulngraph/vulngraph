@@ -166,15 +166,31 @@ func TestAPIKeyCreate_InventoryScopeIsAdminOnly(t *testing.T) {
 	require.Equal(t, http.StatusCreated, rec.Code)
 }
 
+func TestAPIKeyCreate_RuntimeEventsScopeIsAdminOnly(t *testing.T) {
+	h := newTestHandler()
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleAnalyst} {
+		rec := httptest.NewRecorder()
+		h.Create(rec, createReq(role, "runtime_events"))
+		require.Equal(t, http.StatusForbidden, rec.Code, "%s must not mint a runtime_events key", role)
+	}
+	rec := httptest.NewRecorder()
+	h.Create(rec, createReq(auth.RoleAdmin, "runtime_events"))
+	require.Equal(t, http.StatusCreated, rec.Code)
+}
+
 func TestScope_Valid(t *testing.T) {
-	for _, s := range []Scope{ScopeRead, ScopeWrite, ScopeAdmin, ScopeInventory} {
+	for _, s := range []Scope{ScopeRead, ScopeWrite, ScopeAdmin, ScopeInventory, ScopeRuntimeEvents} {
 		require.True(t, s.Valid(), s)
 	}
-	for _, s := range []Scope{"", "inventory ", "Inventory", "root"} {
+	for _, s := range []Scope{"", "inventory ", "Inventory", "root", "runtime_events ", "Runtime_Events"} {
 		require.False(t, s.Valid(), s)
 	}
 }
 
 func TestScopeInventoryMatchesAuth(t *testing.T) {
 	require.Equal(t, auth.ScopeInventory, string(ScopeInventory))
+}
+
+func TestScopeRuntimeEventsMatchesAuth(t *testing.T) {
+	require.Equal(t, auth.ScopeRuntimeEvents, string(ScopeRuntimeEvents))
 }

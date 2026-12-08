@@ -25,7 +25,7 @@ components:
         summary: Create a new API key
         description: >
           A key may not carry more privilege than its creator's role, and the
-          scope must be one of read/write/admin/inventory. An inventory key may only submit package inventory (PUT /api/assets/{id}/package-inventory, PUT /api/package-inventory, MCP submit_package_inventory) and only an admin can create one. Every key expires: omit
+          scope must be one of read/write/admin/inventory/runtime_events. An inventory key may only submit package inventory (PUT /api/assets/{id}/package-inventory, PUT /api/package-inventory, MCP submit_package_inventory) and only an admin can create one. A runtime_events key may only deliver runtime sensor events (POST /api/runtime-events/{cluster}), reads nothing, and only an admin can create one. Every key expires: omit
           `expires_at` to get the maximum lifetime (API_KEY_MAX_LIFETIME_DAYS,
           default 90 days); an `expires_at` in the past or beyond the maximum is
           400. Creating a key needs a session: a request authenticated with an
@@ -67,7 +67,7 @@ components:
   schemas:
     APIKeyScope:
       type: string
-      enum: [read, write, admin, inventory]
+      enum: [read, write, admin, inventory, runtime_events]
     APIKey:
       type: object
       required: [id, name, prefix, scopes, last_used_at, expires_at, created_at]

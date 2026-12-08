@@ -53,6 +53,13 @@ func NewKeyedLimiter(perMinute float64, burst int) *KeyedLimiter {
 // Allow takes one token from key's bucket. When none is left it returns false
 // and how long until one will be.
 func (l *KeyedLimiter) Allow(key string) (bool, time.Duration) {
+	return l.AllowN(key, 1)
+}
+
+// AllowN takes n tokens from key's bucket, all or nothing: when fewer than n
+// are left it takes none and returns false with how long until n will be. An n
+// above the burst can never be allowed.
+func (l *KeyedLimiter) AllowN(key string, n int) (bool, time.Duration) {
 	if l == nil || l.perSec <= 0 {
 		return true, 0
 	}
@@ -67,11 +74,12 @@ func (l *KeyedLimiter) Allow(key string) (bool, time.Duration) {
 	}
 	b.tokens = math.Min(l.burst, b.tokens+now.Sub(b.last).Seconds()*l.perSec)
 	b.last = now
-	if b.tokens >= 1 {
-		b.tokens--
+	need := float64(n)
+	if b.tokens >= need {
+		b.tokens -= need
 		return true, 0
 	}
-	wait := time.Duration((1 - b.tokens) / l.perSec * float64(time.Second))
+	wait := time.Duration((need - b.tokens) / l.perSec * float64(time.Second))
 	return false, wait
 }
 

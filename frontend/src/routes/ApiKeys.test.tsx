@@ -177,3 +177,14 @@ test("only an admin is offered the inventory scope, with what it can do", async 
   fireEvent.change(option.closest("select")!, { target: { value: "inventory" } });
   expect(screen.getByText(/bring-your-own scanning agent/)).toBeInTheDocument();
 });
+
+test("only an admin is offered the runtime_events scope, with what it can do", async () => {
+  server.use(meHandler("admin"), http.get("/api/keys", () => HttpResponse.json([])));
+
+  renderApp("/settings?sub=apikeys");
+
+  const option = await screen.findByRole("option", { name: "runtime_events" });
+  expect(screen.queryByText(/Falco or Tetragon forwarder/)).not.toBeInTheDocument();
+  fireEvent.change(option.closest("select")!, { target: { value: "runtime_events" } });
+  expect(screen.getByText(/Falco or Tetragon forwarder/)).toBeInTheDocument();
+});

@@ -226,3 +226,18 @@ func TestRateLimitPerUser(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, run(nil))
 	require.Equal(t, 2, calls)
 }
+
+func TestKeyedLimiter_AllowNIsAllOrNothing(t *testing.T) {
+	l := NewKeyedLimiter(60, 10)
+	now := time.Unix(0, 0)
+	l.now = func() time.Time { return now }
+	ok, _ := l.AllowN("k", 8)
+	require.True(t, ok)
+	ok, wait := l.AllowN("k", 5)
+	require.False(t, ok, "2 tokens left")
+	require.Equal(t, 3*time.Second, wait, "3 more tokens at 1 per second")
+	ok, _ = l.AllowN("k", 2)
+	require.True(t, ok, "a refused request took nothing")
+	ok, _ = l.AllowN("fresh", 11)
+	require.False(t, ok, "above the burst can never pass")
+}

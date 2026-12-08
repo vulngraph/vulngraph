@@ -286,7 +286,7 @@ export interface paths {
         put?: never;
         /**
          * Deliver runtime sensor events for one cluster
-         * @description The path names the cluster exactly as the Kubernetes connector stores it (asset ids are `<cluster>/...`); a cluster with no live `<cluster>/cluster` asset is 404, with one body for every not-found reason. The body is the sensors' native JSON in any of three framings: one JSON object, a JSON array of objects, or newline-delimited JSON objects. Each object is recognised by shape: a Falco alert (`rule`, `output`, `priority`, `time` strings, optional `hostname` and `output_fields`) or a Tetragon event (exactly one of `process_exec`, `process_kprobe`, `process_tracepoint`, `process_uprobe`, `process_loader`, `process_lsm`, `process_usdt` holding an object with a `process`, plus `time` and `node_name`). `process_exit`, `process_throttle`, `rate_limit_info` and `test` are accepted and not stored (counted as ignored). A Falco priority outside Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`, `notice`, `informational`, `debug`, any case) is stored with no severity. Unknown fields are ignored; an object matching neither shape makes the whole request a 400 naming its index. Each event is attached by exact asset id to its pod's owning workload, else the pod, else (for a host-level event) the cluster; an event that finds no asset is stored as unmatched, never attached to a similar name. Nothing is truncated: over 1,000 objects (ignored ones included) is 400, over 1 MiB is 413. Free text is clipped and an event time more than 5 minutes ahead or more than 7 days old is rejected. Stored data is a bounded sample (at most 256 rows per workload, sensor and hour, 8 per rule slot, kept 7 days), not a count. Two rate limits per key, each 600 a minute with a burst of 1200: requests, charged before the body is read, and stored events (ignored ones are not charged). A request over either is refused whole with 429 and Retry-After, and nothing is stored.
+         * @description The path names the cluster exactly as the Kubernetes connector stores it (asset ids are `<cluster>/...`); a cluster with no live `<cluster>/cluster` asset is 404, with one body for every not-found reason. The body is the sensors' native JSON in any of three framings: one JSON object, a JSON array of objects, or newline-delimited JSON objects. Each object is recognised by shape: a Falco alert (`rule`, `output`, `priority`, `time` strings, optional `hostname` and `output_fields`) or a Tetragon event (exactly one of `process_exec`, `process_kprobe`, `process_tracepoint`, `process_uprobe`, `process_loader`, `process_lsm`, `process_usdt` holding an object with a `process`, plus `time` and `node_name`). `process_exit`, `process_throttle`, `rate_limit_info` and `test` are accepted and not stored (counted as ignored). A Falco priority outside Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`, `notice`, `informational`, `debug`, any case) is stored with no severity. Unknown fields are ignored; an object matching neither shape makes the whole request a 400 naming its index, as does a namespace, pod or Tetragon workload name that is not a valid Kubernetes name (these build asset ids, so they are never clipped). Each event is attached by exact asset id to its pod's owning workload, else the pod, else (for a host-level event) the cluster; the asset found at the id must be of the expected type and record this cluster as its region, and be live. A pod's own owner metadata is used only while the pod is live; for a pod gone from the inventory, Tetragon's workload fields name the owner. An event that finds no asset is stored as unmatched, never attached to a similar name. Nothing is truncated: over 1,000 objects (ignored ones included) is 400, over 1 MiB is 413. Free text is clipped and an event time more than 5 minutes ahead or more than 7 days old is rejected. Stored data is a bounded sample (at most 256 rows per workload, sensor and hour, 8 per rule slot, kept 7 days), not a count. Two rate limits per key, each 600 a minute with a burst of 1200: requests, charged before the body is read, and stored events (ignored ones are not charged). A request over either is refused whole with 429 and Retry-After, and nothing is stored.
          */
         post: operations["postRuntimeEvents"];
         delete?: never;
@@ -4789,7 +4789,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The cluster name as the Kubernetes connector stores it. */
+                /** @description The cluster name as the Kubernetes connector stores it: 1 to 253 bytes of printable UTF-8 (a name containing `/` is sent as `%2F`). */
                 cluster: string;
             };
             cookie?: never;
@@ -4829,7 +4829,7 @@ export interface operations {
     getUnmatchedRuntimeEvents: {
         parameters: {
             query: {
-                /** @description The cluster name as the Kubernetes connector stores it. */
+                /** @description The cluster name as the Kubernetes connector stores it: 1 to 253 bytes of printable UTF-8 (a name containing `/` is sent as `%2F`). */
                 cluster: string;
             };
             header?: never;

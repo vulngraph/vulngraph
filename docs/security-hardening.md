@@ -291,7 +291,8 @@ the one MCP tool, and it stops working if its owner is no longer an admin
 ([bring your own agent](iam/byoa-inventory.md)). The `runtime_events` scope is the same shape: only an
 admin can create one, it is refused on every route but `POST /api/runtime-events/{cluster}` (so it
 reads nothing, including the runtime-event read routes), and it stops working if its owner is no
-longer an admin ([runtime events](runtime-events.md)). An admin key may be held by an agent, so these routes take a
+longer an admin ([runtime events](runtime-events.md)). Its refusals are audited only where the
+runtime-events service makes them, and rate-bounded ([what is recorded](#what-is-recorded)). An admin key may be held by an agent, so these routes take a
 signed-in session and answer 403 to a key, whatever its scope, before the
 request body is read; each refusal is an `auth.api_key_refused` row naming the
 key and the route:
@@ -846,7 +847,7 @@ Remediation and review, written by their own domains:
 | `suppress.suppress` / `suppress.unsuppress` / `suppress.review` / `suppress.carry` | a finding is suppressed, unsuppressed, reviewed, or its suppression carried to a superseding finding |
 | `suppress.refused` | an API key asked to suppress or renew a finding only a person may (details: `reason`, `operation`) |
 | `note.add` / `note.confirm` / `note.delete` | a note is added, confirmed or deleted (target: the asset or finding it is on; details: `note_id`, and for an add its `status`, `author_kind` and `expires_at`; a delete also records the note's `author`, `status` and full `body`, so a deleted note's text stays in the audit trail for the audit retention period) |
-| `runtime_events.refused` | a runtime-events delivery was refused (target: the cluster named in the path, or `unknown` for an invalid name; details: `reason`, one of `forbidden`, `rate_limited`, `cluster_not_found`, `invalid`, `too_large` or `error`, the `events` in the request, and `runtime_events_key_id` when a key was presented). Accepted deliveries are not audited; each is one log line with its counts |
+| `runtime_events.refused` | the runtime-events service refused a delivery (target: the cluster named in the path, or `unknown` for an invalid name; details: `reason`, one of `forbidden`, `rate_limited`, `cluster_not_found`, `invalid`, `too_large` or `error`, the `events` in the request, and `runtime_events_key_id` when a key was presented). At most three rows, then one a minute, are written per caller and reason; a refusal over that budget is a warning log line with its reason and caller, not a row. Accepted deliveries are not audited; each is one log line with its counts. Refusals before the service are not recorded by it: a key of another restricted scope is refused by `RequireAuth` with a `SECURITY: restricted-scope API key refused outside its routes` warning log and no audit row (`auth.api_key_refused` belongs to the session-only routes), a role below viewer is a plain 403 from `RequireRole` with no row, and a body whose declared length is over 1 MiB is a 413 from the body-limit middleware with no row |
 | `governor_verdict` | a queue verdict, signed in or by email link |
 | `governor_execution` | a decision's fix ran through approve-and-run |
 | `decision` | the agent's remediation decision for a finding |

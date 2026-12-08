@@ -84,10 +84,13 @@ limits are in [capabilities](capabilities.md).
   with that id exists.
 - **Expired notes stay in the database until an admin deletes them.** Reads skip them, so they
   are invisible and do not count toward the 20-note limit, but nothing purges them.
-- **Runtime events are samples, not counts.** At most 8 sample rows are kept per asset, rule and
-  hour, so a summary gives first and last sampled and the distinct hours sampled, never how often a
-  rule fired, and an asset with no events is not evidence that its workload is quiet
-  ([runtime events](runtime-events.md)).
+- **Runtime events are samples, not counts.** At most 256 sample rows are kept per workload,
+  sensor and hour (8 per rule slot, 32 slots), for 7 days, so a summary gives first and last sampled
+  and the distinct hours sampled, never how often a rule fired, and an asset with no events is not
+  evidence that its workload is quiet ([runtime events](runtime-events.md)).
+- **A runtime events list is capped at 50 rules.** When more exist the REST response says
+  `has_more` and the page says so; an investigation carries the 20 most recently seen rules and
+  `runtime_events_count_at_least`. The count is then a lower bound, never a total.
 - **Host-level runtime events attach to the cluster asset, not to a node.** Vulngraph has no node
   asset for them to attach to.
 - **A runtime event for a pod the graph does not hold is unmatched.** It is stored with no asset and

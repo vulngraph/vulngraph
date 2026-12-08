@@ -108,3 +108,32 @@ test("disk scan panel: a gap is explained in plain English with the volume marke
   expect(within(panel).getByText(/Not read\./)).toBeInTheDocument();
   expect(within(panel).queryByText(/0 packages/)).not.toBeInTheDocument();
 });
+
+function runtimeAsset(type: string) {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/k-1", () => HttpResponse.json({ ...asset, id: "k-1", name: "web", type, provider: "kubernetes", region: "prod" })),
+    http.get("/api/assets/k-1/blast-radius", () =>
+      HttpResponse.json({ seed_id: "k-1", max_depth: 2, truncated: false, assets: [], edges: [] }),
+    ),
+    http.get("/api/assets/k-1/runtime-events", () =>
+      HttpResponse.json({ asset_id: "k-1", window_days: 7, events: [] }),
+    ),
+  );
+}
+
+test("runtime events panel shows on a Kubernetes workload", async () => {
+  runtimeAsset("k8s_deployment");
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByText("Runtime events")).toBeInTheDocument();
+  expect(await screen.findByText(/No runtime events in the last 7 days/)).toBeInTheDocument();
+});
+
+test("runtime events panel does not show on an asset that cannot receive events", async () => {
+  runtimeAsset("s3_bucket");
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
+  expect(screen.queryByText("Runtime events")).not.toBeInTheDocument();
+});

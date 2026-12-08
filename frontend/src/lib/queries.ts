@@ -11,6 +11,7 @@ import {
   type RemediationPolicy,
   type UpdatePolicyPayload,
   type AssetDiskScan,
+  type AssetRuntimeEvents,
   type AssetPage,
   type AssetSummary,
   type BlastRadius,
@@ -776,6 +777,16 @@ export function useAssetDiskScan(id: string, enabled: boolean) {
     queryKey: ["asset", id, "disk-scan"],
     queryFn: () => api.get<AssetDiskScan>(`/api/assets/${encodeURIComponent(id)}/disk-scan`),
     enabled: enabled && !!id,
+  });
+}
+
+// useAssetRuntimeEvents reads what a runtime sensor reported for an asset over
+// the last 7 days. The rows are samples, not counts, and never change a score.
+export function useAssetRuntimeEvents(id: string) {
+  return useQuery({
+    queryKey: ["asset", id, "runtime-events"],
+    queryFn: () => api.get<AssetRuntimeEvents>(`/api/assets/${encodeURIComponent(id)}/runtime-events`),
+    enabled: !!id,
   });
 }
 

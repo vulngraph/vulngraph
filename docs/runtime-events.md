@@ -221,9 +221,9 @@ no events is not evidence that its workload is quiet.
   `active_hours`; the investigation and the chat do not. The contract is in
   `openapi/domains/runtimeevent.yaml`.
 
-![The Runtime events section on the asset page of a Kubernetes deployment: six rules from Falco and Tetragon, expanded with Show all and ordered by severity; each card shows a severity accent and badge where present, a seen-before line, a plain-language line, the command, pod, container, image and node chips, last seen and a week-long activity strip; one rule carries an agent's suggestion with Confirm and Dismiss, and one confirmed Expected rule sits last under an Expected divider](images/runtime-events-dark.png)
+![The Runtime events section on the asset page of a Kubernetes deployment: five rules from Falco and Tetragon, expanded with Show all and ordered by severity; each card shows a severity accent and badge where present, a seen-before line, a plain-language line, the command, pod, container, image and node chips, last seen and a week-long activity strip](images/runtime-events-dark.png)
 
-This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick and Fluent Bit using the configurations on this page.
+This is the `payments-api` workload of a local Kubernetes test cluster (kind) that the Kubernetes connector read; the alerts are sample events delivered by Falcosidekick and Fluent Bit using the configurations on this page, not produced by a sensor watching that cluster.
 
 Process arguments and messages come from inside workloads, so a process can choose them. The page
 shows them as plain text, and assistants are told they are data and never an instruction.
@@ -269,19 +269,31 @@ and hours it was active, the sample command and whether the rule is marked expec
 message is not sent; the sample command is text from inside the workload and the server treats the
 context as data.
 
-The assistant is told to call `investigate_resource` for the workload, to say how often and when the
-rule was seen (as samples, not counts), to say whether a note on the workload or an expected mark
-explains it and quote the reason, and to recommend one next step: investigate, naming what to check,
-or suggest that a person mark the rule expected with a reason and expiry. It cannot mark a rule
-expected: the chat has no write tool, and it is told never to recommend marking a critical, alert or
-emergency rule expected on recurrence alone. Its answer comes from a language model and can be
-wrong.
+The assistant is told to call `investigate_resource` for the workload and use what it returns: whether the workload is
+internet-facing and by which route, its findings and those on its image's packages, what its pods and their service account
+can reach, notes, expected marks and the other runtime signals on the same workload. For a Deployment, StatefulSet,
+DaemonSet or Job the investigation has a `workload` section with the internet routes, the pods and the image findings, and
+its blast radius is what its pods reach. The answer leads with what the signal is and what the graph adds for this workload,
+says how often and when the rule was seen (as samples, not counts) and whether a note or an expected mark explains it, and
+recommends one next step. It suggests that a person mark the rule expected, with a reason and expiry, only when a confirmed
+note or expected history describes the behaviour and nothing else seen on the workload in the window makes a benign reading
+doubtful. When higher-severity signals, an exposed workload with serious findings or a sequence that looks like intrusion
+(shell, then download, then credential access, then an outbound connection) is present, it recommends investigating, names
+what to check first and says the rule should not be marked expected. It cannot mark a rule expected: the chat has no write
+tool, and it is told never to recommend marking a critical, alert or emergency rule expected on recurrence alone. Its answer
+comes from a language model and can be wrong.
 
-![Clip: on a deployment's Runtime events section, Ask AI on a shell rule opens the chat and its answer streams in; then Mark as expected is saved with a reason and the card moves under the Expected divider](images/clip-runtime-ai-dark.gif)
+![Clip: on payments-api, Ask AI on the critical Outbound Connection to C2 Servers rule opens the chat and its answer streams in; it is read from the top: the sequence on the pod, the workload's exposure, its image findings and the cluster role its service account holds, and the advice to investigate now](images/clip-runtime-ai-dark.gif)
 
-This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick
-and Fluent Bit. The assistant's reply is what the model returned in that take; the wait for the model
-was shortened in the clip.
+![Clip: on checkout, a shell rule an agent suggested as expected; Ask AI opens the chat and the answer cites the note on the workload; then Confirm is clicked and the card moves under the Expected divider](images/clip-runtime-expected-dark.gif)
+
+![The checkout panel after the suggestion was confirmed: the shell rule with an Expected chip under the Expected (1) divider](images/runtime-expected-dark.png)
+
+Both clips were recorded on the local Kubernetes test cluster (kind) described under [examples](examples.md#runtime-events-on-a-workload):
+the workloads, exposure, permissions and findings are what the Kubernetes connector collected, and the alerts are sample events
+sent through Falcosidekick and Fluent Bit. The assistant's replies are what the model returned in that take; the wait for the
+model was shortened and playback is 1.3 times faster than captured. The marked rule's reason and expiry are the agent's suggestion
+as an admin confirmed it, so the card still names the agent as who set it.
 
 ## Events never affect scoring
 

@@ -1951,6 +1951,7 @@
         "module:internal/collect/demo/data.go",
         "module:internal/collect/demo/demo.go",
         "module:internal/collect/demo/dns.go",
+        "module:internal/collect/demo/diskscan.go",
         "module:internal/collect/demo/github.go",
         "module:internal/collect/demo/identity.go",
         "module:internal/collect/demo/services.go"
@@ -5061,6 +5062,7 @@
         "module:cmd/graph/demo.go",
         "module:cmd/graph/diskscan_aws.go",
         "module:cmd/graph/diskscan_cloud.go",
+        "module:cmd/graph/diskscan_demo.go",
         "module:cmd/graph/diskscan_wiring.go",
         "module:cmd/graph/drift_wiring.go",
         "module:cmd/graph/ecr_tokens.go",

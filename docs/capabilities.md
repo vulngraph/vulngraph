@@ -159,6 +159,10 @@ and is audited as `connector.disk_scan_change`.
 - **Bring your own agent** keeps snapshot permissions out of Vulngraph: your scanner submits the
   package list ([bring your own agent](iam/byoa-inventory.md)).
 
+With the demo connector, disk scanning reads a bundled disk image with the same scanner and pipeline used for cloud snapshots; no cloud snapshot is read. Setting `DISK_SCAN_ENABLED` and opting the demo connector in
+(existing snapshots only) gives the web server a readable Debian disk and the batch worker an encrypted one that
+reads as a gap; see [examples](examples.md#disk-scan-results).
+
 Per-cloud grants: [AWS](iam/disk-scan-aws.md), [Azure](iam/disk-scan-azure.md). GCP can only be
 set to `existing_snapshots`, and nothing reads GCP disks yet.
 
@@ -175,6 +179,27 @@ What it reads: Linux boot volumes on ext2/3/4 or XFS, under an MBR or GPT partit
 the package databases and OS release files; the filesystem readers are Vulngraph's own, written
 for untrusted input. Limits are in [known limitations](known-limitations.md) and the risks in
 [threats 17 to 19](threat-model.md).
+
+**Verify it.** After an admin opts a connector in and a scan has run, open the VM's asset page and read
+the Disk scan panel, or call `GET /api/assets/{id}/disk-scan`, or ask an MCP client for
+`get_disk_scan_status` with the asset id (without an id it lists the latest runs). `scanned` means a
+package database was read from the boot disk: the volume shows `inventory_known: true`, the package count, the
+snapshot it came from and when it was captured, and the VM's vulnerabilities come from those packages.
+`not_enabled` means the connector has not opted in. `none` means it is enabled and the disk produced no package list;
+the volume's `gap` says why. Neither of the last two says the VM is clean. To check the whole path without a
+cloud account, run the end-to-end tests. They read a disk image whose ext4 filesystem a real `mke2fs` wrote
+(`internal/collect/demo/disk/build-debian12-disk.sh` regenerates it) through the same
+snapshot-reading interface the cloud readers implement, then run the real scanner, the volume job, the
+sync stamp, the OSV job and the `refresh_vm_vuln` job, and assert the stored packages, the `scanned` state and a fleet finding for the
+vulnerable package. A second case feeds an encrypted disk and an unsupported filesystem and asserts state
+`none` with `encrypted_no_key` or `unsupported_fs`, and no findings. The advisory database is a fixture, so the
+tests need no network.
+
+```sh
+go test ./internal/scanner/diskscan/ ./internal/jobs/ -run 'RealMke2fs|UnreadableDisks|DiskScanImageEndToEnd'
+# the same path with results stored in Postgres (TEST_DATABASE_URL set, migrations applied)
+go test -tags=integration ./internal/jobs/ -run 'DiskScanImageEndToEnd_Postgres'
+```
 
 ## Prioritisation
 

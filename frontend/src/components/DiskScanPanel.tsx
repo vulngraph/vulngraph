@@ -28,10 +28,19 @@ export function gapText(gap?: string): string {
 }
 
 const SOURCE_LABEL: Record<string, string> = {
-  reused: "existing snapshot",
-  created: "snapshot created by Vulngraph",
-  image_baseline: "machine image baseline",
+  reused: "an existing snapshot",
+  created: "a snapshot created by Vulngraph",
+  image_baseline: "a machine image baseline",
 };
+
+// The demo connector reads a bundled disk image, not a cloud snapshot; its
+// volumes carry this prefix, so the panel never claims a snapshot was read.
+const DEMO_VOLUME_PREFIX = "demo-image-";
+
+function sourceSuffix(volumeRef: string, source?: string): string {
+  if (volumeRef.startsWith(DEMO_VOLUME_PREFIX)) return " from a bundled demo disk image";
+  return source ? ` from ${SOURCE_LABEL[source] ?? source}` : "";
+}
 
 const STATE_BADGE: Record<string, { label: string; cls: string }> = {
   scanned: { label: "Scanned", cls: "bg-emerald/10 text-emerald" },
@@ -77,7 +86,7 @@ export function DiskScanPanel({ assetId }: { assetId: string }) {
                 {v.inventory_known ? (
                   <p className="mt-0.5 text-text-2">
                     {v.package_count} packages read
-                    {v.snapshot_source ? ` from an ${SOURCE_LABEL[v.snapshot_source] ?? v.snapshot_source}` : ""}.
+                    {sourceSuffix(v.volume_ref, v.snapshot_source)}.
                     {v.encrypted ? " The volume is encrypted." : ""}
                   </p>
                 ) : (

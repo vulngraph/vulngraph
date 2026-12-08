@@ -25,7 +25,7 @@ const (
 	TypeCloudflare      Type = "cloudflare"
 	TypeOkta            Type = "okta"             // Okta identity provider — human identities
 	TypeGoogleWorkspace Type = "google_workspace" // Google Workspace Admin SDK — human identities
-	TypeDemo            Type = "demo"             // Acme, a fictional AWS account: no credentials, no cloud calls
+	TypeDemo            Type = "demo"             // Acme, a fictional AWS account: no credentials, no cloud calls; disk scanning reads a bundled disk image
 )
 
 func (t Type) Valid() bool {

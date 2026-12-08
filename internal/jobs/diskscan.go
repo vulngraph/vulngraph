@@ -274,6 +274,7 @@ func (riverDiskInserter) insertTx(ctx context.Context, tx pgx.Tx, params []river
 var diskVMTypes = map[string]struct{ assetType, volumeKey string }{
 	string(connector.TypeAWS):   {"ec2_instance", "root_volume_id"},
 	string(connector.TypeAzure): {"azure_vm", "os_disk_id"},
+	string(connector.TypeDemo):  {"ec2_instance", "root_volume_id"},
 }
 
 const maxPlanAssets = 200000

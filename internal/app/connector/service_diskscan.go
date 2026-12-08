@@ -30,7 +30,7 @@ func (s *Service) SetDiskScanMode(ctx context.Context, id string, mode diskscan.
 	if err != nil {
 		return fmt.Errorf("SetDiskScanMode: %w", err)
 	}
-	if !DiskScanSupported(c.Type) {
+	if !DiskScanModeSupported(c.Type, mode) {
 		return fmt.Errorf("SetDiskScanMode: %w: %s", ErrDiskScanUnsupported, c.Type)
 	}
 	role, others := DiskScanRoles(c.Type, c.Config)
@@ -93,7 +93,7 @@ func (s *Service) DiskScanEnabled(ctx context.Context) ([]DiskScanSettings, erro
 	}
 	var out []DiskScanSettings
 	for _, sc := range list {
-		if !sc.DiskScanMode.Enabled() || !DiskScanSupported(sc.Type) {
+		if !sc.DiskScanMode.Enabled() || !DiskScanModeSupported(sc.Type, sc.DiskScanMode) {
 			continue
 		}
 		c, err := s.Get(ctx, sc.ID)

@@ -85,6 +85,18 @@ test("disk scan panel: a scanned volume shows its source, time and package count
   expect(within(panel).getByText(/observed/)).toBeInTheDocument();
 });
 
+test("disk scan panel: a demo volume says a bundled image was read, never a snapshot", async () => {
+  diskScanAsset({
+    asset_id: "i-1", state: "scanned",
+    volumes: [{ volume_ref: "demo-image-debian12", snapshot_source: "reused", encrypted: false, inventory_known: true, cve_matchable_known: true, package_count: 4, observed_at: "2026-06-10T00:00:00Z" }],
+  });
+  renderApp("/investigate/assets/i-1");
+
+  const panel = await screen.findByRole("region", { name: "Disk scan" });
+  expect(within(panel).getByText(/4 packages read from a bundled demo disk image/)).toBeInTheDocument();
+  expect(within(panel).queryByText(/snapshot/)).not.toBeInTheDocument();
+});
+
 test("disk scan panel: not enabled reads as unknown, never as clean", async () => {
   diskScanAsset({ asset_id: "i-1", state: "not_enabled", gap: "not_enabled", volumes: [] });
   renderApp("/investigate/assets/i-1");

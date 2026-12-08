@@ -278,6 +278,24 @@ volumes carry a `gap` and no package count:
 `not_enabled` and `none` are unknown, never "no vulnerabilities". The asset page shows the same thing in a
 Disk scan panel. Setup is in [capabilities](capabilities.md#vm-disk-scanning).
 
+### Try it on the demo estate
+
+With the demo connector, disk scanning reads a bundled disk image with the same scanner and pipeline used for
+cloud snapshots; no cloud snapshot is read. The web server `acme-web-1` has a readable Debian 12 disk and the batch
+worker `acme-batch-1` an encrypted one, so one shows packages and the other shows a gap.
+
+1. Set `DISK_SCAN_ENABLED=true` and `DISK_SCAN_ENVELOPE_KEY` (for example `openssl rand -base64 32`) on the worker
+   and the scanner, and restart them ([configuration](configuration.md)).
+2. Sign in as an admin, open **Settings → Connectors**, click **Configure disk scan** on the demo connector, choose
+   **Existing snapshots (read only)**, type the confirmation sentence and save. The demo never offers snapshot
+   creation. Nothing is turned on until you do this.
+3. Wait for the next disk-scan plan (the worker plans once an hour), then click **Sync now** on the connector so
+   the sync stamps the two VMs.
+4. Open **Investigate → Assets → acme-web-1**. The Disk scan panel reads `Scanned`, 4 packages from a bundled demo
+   disk image. `acme-batch-1` reads `Not scanned` with the `encrypted_no_key` gap, which is unknown, not clean. The
+   web server's `libssl3` goes through the same OSV job as the demo's LiteLLM packages, which asks osv.dev, so
+   its vulnerability findings appear after the next OSV sweep and need internet access.
+
 ## Bring your own scanner: submit a VM's packages
 
 If your own agent scans the disk (so Vulngraph needs no snapshot permission), it submits the package list

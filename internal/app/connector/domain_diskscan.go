@@ -70,12 +70,20 @@ var diskScanRoleKeys = map[Type]struct {
 	TypeAWS:   {ConfigDiskScanRoleARN, []string{"role_arn", "readonly_role_arn", "execute_role_arn"}},
 	TypeAzure: {ConfigDiskScanClientID, []string{"client_id", "execute_client_id"}},
 	TypeGCP:   {ConfigDiskScanServiceAccount, []string{"execute_service_account"}},
+	// The demo connector has no principal: it reads a bundled disk image.
+	TypeDemo: {},
 }
 
 // DiskScanSupported reports whether the connector type can have disk scanning.
 func DiskScanSupported(t Type) bool {
 	_, ok := diskScanRoleKeys[t]
 	return ok
+}
+
+// DiskScanModeSupported reports whether the connector type can be set to mode.
+// The demo connector reads a bundled image, so it never creates snapshots.
+func DiskScanModeSupported(t Type, mode diskscan.DiskScanMode) bool {
+	return DiskScanSupported(t) && (t != TypeDemo || mode != diskscan.DiskScanModeCreateSnapshots)
 }
 
 // DiskScanRoles returns the disk-scan role identifier from a connector's

@@ -11,7 +11,7 @@ graph scan demo -format json     # full records
 
 Acme is one AWS account with a public web server, a private batch worker, two container
 services, a database, a bucket of customer exports and GitHub repositories with a
-fictional release App and workflow.
+fictional release App and workflow. With the demo connector, disk scanning reads a bundled disk image with the same scanner and pipeline used for cloud snapshots; no cloud snapshot is read.
 
 ## The story it tells
 

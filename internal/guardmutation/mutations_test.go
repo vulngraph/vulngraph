@@ -5585,6 +5585,10 @@ var exempt = map[string]string{
 	"TestGitHubVisibilityFixtureReplay":                               "reads measured collector fixture JSON to exercise correlation and native graph loading, not repository source; behavioral performance replay",
 	"TestPipelineSoak":                                                "reads collected API fixture JSON to exercise real workers, queues and databases, not repository source; behavioral integration test",
 	"TestConnectorSyncThroughput":                                     "reads measured API fixture JSON to exercise real storage, not repository source; behavioral database test",
+
+	"TestScanDisk_RealMke2fsImage":                                       "reads a committed disk image to run the scanner over, not repository source; behavioral test",
+	"TestDiskScanImageEndToEnd_ReadableDiskBecomesFleetFinding":          "reads a committed disk image to run the scanner and jobs over, not repository source; behavioral test",
+	"TestDiskScanImageEndToEnd_Postgres_ReadableDiskBecomesFleetFinding": "reads a committed disk image to run the scanner and jobs over, not repository source; behavioral database test",
 	// Asserts go.mod text. The only mutation that would make it fail is deleting
 	// the ldapserver replace, which changes module resolution for the whole build
 	// (go.sum carries no hash for the upstream GPL module), so the harness would

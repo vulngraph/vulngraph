@@ -206,9 +206,10 @@ func (h *Handler) GetAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 // ModesFor lists the modes a connector type can be set to. GCP can read
-// existing snapshots only; creating one is not available there yet.
+// existing snapshots only; creating one is not available there yet. The demo
+// connector reads a bundled disk image and never creates a snapshot.
 func ModesFor(connectorType string) []DiskScanMode {
-	if connectorType == "gcp" {
+	if connectorType == "gcp" || connectorType == "demo" {
 		return []DiskScanMode{DiskScanModeOff, DiskScanModeExistingSnapshots}
 	}
 	return []DiskScanMode{DiskScanModeOff, DiskScanModeExistingSnapshots, DiskScanModeCreateSnapshots}

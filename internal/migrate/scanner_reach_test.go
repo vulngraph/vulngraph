@@ -52,6 +52,7 @@ var scannerOpaquePkgs = map[string]string{
 	"internal/scanner/diskscan/snapshotter": "the only tagged-snapshot writer",
 	"internal/scanner/pkginventory":         "package-database parsers and the CVE-gap rule",
 	"internal/collect/aws":                  "AWS credential chain (BaseConfig)",
+	"internal/collect/demo":                 "the demo connector's bundled disk images, served as snapshots",
 	"internal/intel/updateinfo":             "the advisory feeds' static source list, for the periodic schedule",
 	"pkg/egress":                            "the egress switches",
 	"pkg/envswitch":                         "environment flag parsing",

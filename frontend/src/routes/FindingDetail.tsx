@@ -12,6 +12,7 @@ import {
   askAIAboutFinding, ResolveControl, SafeToFixSection, ScoreFactors, SuppressControl,
   ExposureEvidence,
 } from "../components/FindingDetailPanel";
+import { Notes } from "../components/Notes";
 import { openVerify } from "../lib/verify";
 import { bandLabel, scoreToBand, shortenId } from "../lib/format";
 import type { FindingContext } from "../lib/api";
@@ -244,6 +245,11 @@ export function FindingDetail() {
           </div>
         </details>
       )}
+
+      <Card className="mt-3">
+        <SectionTitle>Notes</SectionTitle>
+        <Notes subjectKind="finding" subjectId={f.id} />
+      </Card>
 
       {/* reasoning trace */}
       {f.reasoning && (

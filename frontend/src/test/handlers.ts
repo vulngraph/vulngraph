@@ -20,6 +20,7 @@ export const defaultHandlers = [
       multi_hop_may_be_incomplete: false, oversized_node_tables: [],
     }),
   ),
+  http.get("/api/notes", () => HttpResponse.json([])),
   http.get("/api/drift/analyses", () => HttpResponse.json({ enabled: false, analyses: [] })),
   http.get("/api/assets/:id/disk-scan", ({ params }) =>
     HttpResponse.json({ asset_id: params.id, state: "none", volumes: [] }),

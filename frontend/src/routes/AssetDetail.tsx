@@ -9,6 +9,7 @@ import { timeAgo as timeAgoBase, stripVersionSuffix } from "../lib/format";
 import { environmentLabel } from "../lib/environment";
 import { openAssistant } from "../lib/assistant";
 import { useAssetClassification, ClassificationBadges } from "../components/DataClassification";
+import { Notes } from "../components/Notes";
 import { AssetChangeRows } from "../components/AssetChangeRows";
 import { DiskScanPanel, isDiskScanVM } from "../components/DiskScanPanel";
 
@@ -158,6 +159,10 @@ export function AssetDetail() {
                 <ClassificationBadges row={classification.data} />
               </Card>
             )}
+            <Card className="md:col-span-2">
+              <span className="mb-2 block text-[11px] uppercase text-text-3">Notes</span>
+              <Notes subjectKind="asset" subjectId={id} />
+            </Card>
           </div>
 
           {isDiskScanVM(asset.data.type) && <DiskScanPanel assetId={id} />}

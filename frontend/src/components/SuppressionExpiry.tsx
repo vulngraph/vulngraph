@@ -3,10 +3,11 @@ import { expiryBounds, expiryStatus } from "../lib/expiry";
 // ExpiryPicker is the "suppress until" date input shared by every suppress and
 // renew control. Bounded to tomorrow…a year out, matching the server's limits;
 // callers seed it with expiryBounds().initial (90 days).
-export function ExpiryPicker({ value, onChange, label = "until" }: {
+export function ExpiryPicker({ value, onChange, label = "until", ariaLabel = "suppression expiry" }: {
   value: string;
   onChange: (date: string) => void;
   label?: string;
+  ariaLabel?: string;
 }) {
   const { min, max } = expiryBounds();
   return (
@@ -14,7 +15,7 @@ export function ExpiryPicker({ value, onChange, label = "until" }: {
       {label}
       <input
         type="date"
-        aria-label="suppression expiry"
+        aria-label={ariaLabel}
         required
         value={value}
         min={min}

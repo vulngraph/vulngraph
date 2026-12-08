@@ -13,6 +13,7 @@ const MCP_TOOLS = [
   { name: "get_compliance",       description: "Current CIS control coverage." },
   { name: "get_graph_stats",      description: "Node counts (assets, IAM roles, repos) in the security knowledge graph and whether the graph engine is ready." },
   { name: "get_estate_overview", description: "A small precomputed picture of the estate for orientation: open findings, graph readiness, connectors, last day's changes and suppressions. Each section says whether it was measured; a section that was not is unknown, never zero." },
+  { name: "add_note",            description: "Record a short note (1–2000 characters) on an asset or a finding, expiring in 1–30 days. It is shown as unconfirmed until a person confirms it, and it is context only: it never changes a score or suppresses a finding. Admin only." },
   { name: "suppress_finding",     description: "Suppress a low-urgency finding with a reason and an expiry (1–30 days), after which it is triaged again. Refused for critical, must-fix, urgent or unscored findings. Admin only." },
   {
     name: "execute_action",

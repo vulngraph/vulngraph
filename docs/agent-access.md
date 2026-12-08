@@ -52,7 +52,8 @@ Every tool the endpoint registers:
 | `add_note` | Admin only. Leaves a [note](notes.md) on an asset or a finding. |
 | `suppress_finding` | Admin only. Suppresses a low-urgency finding with a reason and an expiry. |
 | `request_security_group_refresh` | Admin only. Requests an audited AWS reread of one inventoried EC2 security group and returns a refresh ID. It never submits replacement rules. |
-| `get_resource_refresh_status` | Admin only. The progress of a security group refresh. |
+| `request_connector_refresh` | Admin only. Requests an audited full inventory of one enabled cloud or Kubernetes connector, followed by correlation and a graph sync, and returns a refresh ID. |
+| `get_resource_refresh_status` | Admin only. The progress of a refresh requested with either tool above. |
 | `execute_action` | Admin only. Runs a cloud action on a read-write connector. Every real execution needs an approval token minted by a different admin; without one only a dry run is accepted. |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
 

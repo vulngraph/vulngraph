@@ -77,8 +77,12 @@ func TestSignedVCNPathEvidence(t *testing.T) {
 					rules := []any{}
 					if r.URL.Query().Get("page") == "" || mode == "repeat" {
 						w.Header().Set("opc-next-page", "next")
-					} else if phase == "missing-source-type" {
-						rules = append(rules, map[string]string{"direction": "INGRESS", "protocol": "6", "source": "0.0.0.0/0"})
+					} else if phase == "missing-source-type" || phase == "unknown-source-type" {
+						rule := map[string]string{"direction": "INGRESS", "protocol": "6", "source": "0.0.0.0/0"}
+						if phase == "unknown-source-type" {
+							rule["sourceType"] = "FUTURE_SELECTOR"
+						}
+						rules = append(rules, rule)
 					} else if phase == "group" {
 						rules = append(rules, map[string]any{"direction": "INGRESS", "protocol": "6", "source": "0.0.0.0/0", "sourceType": "CIDR_BLOCK", "isValid": true})
 					}
@@ -95,11 +99,11 @@ func TestSignedVCNPathEvidence(t *testing.T) {
 			res := collect.Result{Assets: []asset.Asset{{ID: "vm", Type: "oci_instance", Metadata: map[string]string{}}}}
 			if mode == "history" {
 				exposed := false
-				for _, step := range []string{"group", "missing-source-type", "missing-route-target", "neither"} {
+				for _, step := range []string{"group", "missing-source-type", "unknown-source-type", "missing-route-target", "neither"} {
 					phase = step
 					res.Assets[0].Metadata = map[string]string{}
 					err := observeNetwork(t.Context(), cfg, vm, net, &res)
-					if strings.HasPrefix(step, "missing-") {
+					if step != "group" && step != "neither" {
 						require.Error(t, err, step)
 					} else {
 						require.NoError(t, err, step)

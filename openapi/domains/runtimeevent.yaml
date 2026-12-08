@@ -133,23 +133,25 @@ components:
 
     AssetRuntimeEvents:
       type: object
-      required: [asset_id, window_days, events]
+      required: [asset_id, window_days, events, has_more]
       properties:
         asset_id: { type: string }
         window_days: { type: integer, description: 'How far back the summaries look.' }
         events:
           type: array
           items: { $ref: '#/components/schemas/RuntimeEventSummary' }
+        has_more: { type: boolean, description: 'True when more rules exist than the 50 returned: the list is a lower bound.' }
 
     UnmatchedRuntimeEvents:
       type: object
-      required: [cluster, window_days, events]
+      required: [cluster, window_days, events, has_more]
       properties:
         cluster: { type: string }
         window_days: { type: integer }
         events:
           type: array
           items: { $ref: '#/components/schemas/RuntimeEventSummary' }
+        has_more: { type: boolean, description: 'True when more groups exist than the 50 returned: the list is a lower bound.' }
 
     RuntimeEventSummary:
       type: object

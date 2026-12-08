@@ -363,20 +363,21 @@ func TestInvestigateResourceTool_BoundedResult(t *testing.T) {
 		})
 	}
 	bundle := map[string]any{
-		"asset":                   seed,
-		"notes":                   notes,
-		"runtime_events":          events,
-		"runtime_events_known":    true,
-		"findings_count_at_least": true,
-		"findings":                views,
-		"findings_known":          true,
-		"suppression_known":       true,
-		"notes_known":             false,
-		"blast_radius_known":      true,
-		"blast_radius_count":      len(blast),
-		"blast_radius_assets":     blast,
-		"blast_radius_edges":      edges,
-		"resolution":              map[string]any{"match_type": "id"},
+		"asset":                         seed,
+		"notes":                         notes,
+		"runtime_events":                events,
+		"runtime_events_known":          true,
+		"runtime_events_count_at_least": true,
+		"findings_count_at_least":       true,
+		"findings":                      views,
+		"findings_known":                true,
+		"suppression_known":             true,
+		"notes_known":                   false,
+		"blast_radius_known":            true,
+		"blast_radius_count":            len(blast),
+		"blast_radius_assets":           blast,
+		"blast_radius_edges":            edges,
+		"resolution":                    map[string]any{"match_type": "id"},
 	}
 
 	out, err := json.Marshal(compactInvestigation(bundle))
@@ -399,6 +400,7 @@ func TestInvestigateResourceTool_BoundedResult(t *testing.T) {
 	require.Equal(t, maxInvestigateNoteChars, utf8.RuneCountInString(gotNotes[0].(map[string]any)["body"].(string)))
 	require.Equal(t, true, got["runtime_events_known"])
 	require.Equal(t, float64(50), got["runtime_events_total"])
+	require.Equal(t, true, got["runtime_events_count_at_least"], "the total is a lower bound and says so")
 	require.Equal(t, true, got["runtime_events_truncated"])
 	gotEvents := got["runtime_events"].([]any)
 	require.Len(t, gotEvents, maxInvestigateEvents)

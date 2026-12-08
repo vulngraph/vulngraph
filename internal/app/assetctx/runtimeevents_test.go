@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,6 +100,67 @@ func TestInvestigate_RuntimeEvents(t *testing.T) {
 		require.NotContains(t, out, "runtime_events")
 		require.NotEmpty(t, out["runtime_events_reason"])
 	})
+}
+
+func TestInvestigate_RuntimeEventsAreCappedAndSayAtLeast(t *testing.T) {
+	invest := func(e *fakeEvents) map[string]any {
+		return NewService(fakeBlast{a: testAsset}, assetFindingsByID()).WithRuntimeEvents(e).
+			Investigate(context.Background(), testAsset, match, 20)
+	}
+	rules := func(n int) []runtimeevent.RuleSummary {
+		var out []runtimeevent.RuleSummary
+		for i := range n {
+			out = append(out, summary(fmt.Sprintf("rule-%02d", i)))
+		}
+		return out
+	}
+
+	t.Run("a page beyond the cap is cut to the newest rules and flagged", func(t *testing.T) {
+		out := invest(&fakeEvents{sums: rules(50), more: true})
+		require.Len(t, out["runtime_events"], maxBundleRuntimeRules)
+		require.Equal(t, true, out["runtime_events_count_at_least"])
+		require.Contains(t, out["investigation_summary"], "runtime events seen for at least 20 rules in 7 days")
+	})
+	t.Run("a complete short list is exact", func(t *testing.T) {
+		out := invest(&fakeEvents{sums: rules(3)})
+		require.NotContains(t, out, "runtime_events_count_at_least")
+		require.Contains(t, out["investigation_summary"], "runtime events seen for 3 rules in 7 days")
+		require.NotContains(t, out["investigation_summary"], "at least 3 rules")
+	})
+	t.Run("exactly the cap with nothing more is exact", func(t *testing.T) {
+		out := invest(&fakeEvents{sums: rules(maxBundleRuntimeRules)})
+		require.NotContains(t, out, "runtime_events_count_at_least")
+	})
+	t.Run("more rules exist than a short page holds", func(t *testing.T) {
+		out := invest(&fakeEvents{sums: rules(2), more: true})
+		require.Equal(t, true, out["runtime_events_count_at_least"])
+		require.Contains(t, out["investigation_summary"], "at least 2 rules")
+	})
+}
+
+// The bundle reaches assistants whole, so its runtime-events section has a
+// stated size: 20 rules, each with every free-text field at the longest ingest
+// allows and made of characters that JSON escapes to six bytes.
+func TestInvestigate_RuntimeEventsSectionStaysUnderItsByteBound(t *testing.T) {
+	const maxRuntimeEventsBytes = 400 << 10
+	name := strings.Repeat("<", 253)
+	var sums []runtimeevent.RuleSummary
+	for range 50 {
+		sums = append(sums, runtimeevent.RuleSummary{
+			Source: runtimeevent.SourceFalco, Rule: strings.Repeat("<", 200), ActiveHours: 168,
+			FirstSeen: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), LastSeen: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC),
+			Latest: runtimeevent.Event{
+				Severity: "informational", Namespace: name, Pod: name, Container: name, Image: name, Node: name,
+				Binary: strings.Repeat("<", 256), Args: strings.Repeat("<", 512), Message: strings.Repeat("<", 1024),
+			},
+		})
+	}
+	out := NewService(fakeBlast{a: testAsset}, assetFindingsByID()).WithRuntimeEvents(&fakeEvents{sums: sums, more: true}).
+		Investigate(context.Background(), testAsset, match, 20)
+	b, err := json.Marshal(out["runtime_events"])
+	require.NoError(t, err)
+	require.Less(t, len(b), maxRuntimeEventsBytes)
+	require.Greater(t, len(b), 200<<10, "the fixture really is the worst case")
 }
 
 // memStore answers the Summaries reads over fixed rows the way the table does:

@@ -40,6 +40,11 @@ export function RuntimeEvents({ assetId }: { assetId: string }) {
           ))}
         </ul>
       )}
+      {q.data?.has_more && (
+        <span className="text-[11px] text-text-3">
+          Showing the {q.data.events.length} most recently seen rules. More exist, so this list is not complete.
+        </span>
+      )}
     </div>
   );
 }

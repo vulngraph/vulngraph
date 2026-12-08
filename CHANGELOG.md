@@ -9,6 +9,13 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- `investigate_resource` on a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job) returns a
+  `workload` section: whether an ingress or service with an internet path leads to it, its pods, and the
+  findings on its images' packages; its blast radius is what its pods reach, including their service
+  account's permissions. Before, a workload's own row had no outgoing edges, so its blast radius read as a
+  known zero. The assistant's guidance for a runtime signal uses these to say what the graph adds for the
+  workload, and recommends marking a rule expected only when a confirmed note or history explains it and
+  no other signal on the workload in the window makes a benign reading doubtful.
 - Runtime events from sensors you already run. A `runtime_events` API key scope (admin-only,
   refused everywhere else) lets a forwarder POST Falco alerts or Tetragon events, as one object,
   an array or newline-delimited JSON, to `POST /api/runtime-events/{cluster}`. Each event attaches

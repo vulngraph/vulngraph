@@ -1,36 +1,37 @@
-// The runtime-ai clip: a workload's Runtime events panel, "Ask AI" on one rule
-// with the assistant's answer, then "Mark as expected" on the same rule. See
-// README.md for what it needs and what the recording changes.
+// The runtime-ai clips: "Ask AI" on a signal in a workload's Runtime events panel, with the assistant's answer.
+// SCENE=critical asks about the critical rule on the exposed workload and ends on the answer. SCENE=expected asks about
+// the recurring shell on the internal workload, where an agent has suggested the rule as expected, and then a person confirms it
+// it. See README.md for what each needs and what the recording changes.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { open, record, encode, glide } from './lib.mjs';
 
 const base = process.env.BASE ?? 'http://localhost:8080';
 const cookie = readFileSync(process.env.COOKIE, 'utf8').trim();
-const ASSET = process.env.RUNTIME_ASSET ?? 'lab/deployment/shop/checkout';
-const SHELL = { source: 'falco', rule: 'Terminal shell in container' };
-// The rule an agent has already suggested as expected, put there through MCP.
-const SUGGESTED = { source: 'tetragon', rule: 'network-egress-watch' };
-const REASON = 'The release job opens a shell in checkout during rollouts.';
+const scene = process.env.SCENE ?? 'critical';
+const SCENES = {
+  critical: { asset: 'shop-prod/deployment/shop/payments-api', rule: 'Outbound Connection to C2 Servers', source: 'falco' },
+  expected: { asset: 'shop-prod/deployment/shop/checkout', rule: 'Terminal shell in container', source: 'falco' },
+};
+const { rule: RULE, source: SOURCE } = SCENES[scene];
+const ASSET = process.env.RUNTIME_ASSET ?? SCENES[scene].asset;
 
 const api = `${base}/api/assets/${encodeURIComponent(ASSET)}/runtime-events/expected`;
 const withSession = { Cookie: cookie };
 
-// The recording changes state, so every take starts from the same marks: the
-// shell rule unmarked, and the other rule proposed by an agent. AGENT_KEY is a
-// file holding an admin API key; without it the proposal must already exist.
+// The expected scene changes state, so every take starts from the same marks: the shell rule cleared, then proposed by
+// an agent. AGENT_KEY is a file holding an admin API key; without it the proposal must already exist.
 async function reset() {
-  const q = ({ source, rule }) => `?source=${source}&rule=${encodeURIComponent(rule)}`;
-  await fetch(api + q(SHELL), { method: 'DELETE', headers: withSession });
+  if (scene !== 'expected') return;
+  await fetch(`${api}?source=${SOURCE}&rule=${encodeURIComponent(RULE)}`, { method: 'DELETE', headers: withSession });
   if (!process.env.AGENT_KEY) return;
   const key = readFileSync(process.env.AGENT_KEY, 'utf8').trim();
-  await fetch(api + q(SUGGESTED), { method: 'DELETE', headers: withSession });
   const res = await fetch(`${base}/api/mcp`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mark_runtime_event_expected', arguments: {
-      asset_id: ASSET, ...SUGGESTED, reason: 'Outbound calls to the payments API repeat every day at the same time', expires_in_days: 14 } } }),
+      asset_id: ASSET, source: SOURCE, rule: RULE, reason: 'Release job opens a shell during rollouts, as the note on this workload describes.', expires_in_days: 30 } } }),
   });
-  if (!res.ok || JSON.parse(await res.text()).error) throw new Error('could not propose the second mark');
+  if (!res.ok || JSON.parse(await res.text()).error) throw new Error('could not propose the mark');
 }
 
 // Shows at most `shown` seconds of a slow wait, then stops the clock until it ends.
@@ -42,7 +43,7 @@ async function slow(rec, shown, wait) {
 const { browser, page } = await open({ base, cookie });
 const probe = !!process.env.PROBE;
 let shot = 0;
-const still = async name => { if (probe) await page.screenshot({ path: `probe-runtime-ai-${shot++}-${name}.jpg`, type: 'jpeg', quality: 70 }); };
+const still = async name => { if (probe) await page.screenshot({ path: `probe-runtime-ai-${scene}-${shot++}-${name}.jpg`, type: 'jpeg', quality: 70 }); };
 
 let frames, answer = '';
 for (let take = 1; ; take++) {
@@ -52,20 +53,21 @@ for (let take = 1; ; take++) {
     await page.goto(`${base}/investigate/assets/${encodeURIComponent(ASSET)}`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(1200);
     frames = await record(page, async rec => {
-      // 1. The panel: seen-before lines, and a rule an agent suggested as expected.
+      // 1. The panel. The expected scene shows the agent's suggestion and the seen-before line.
       const show = page.getByRole('button', { name: /^Show all \d+$/ });
-      await show.waitFor({ timeout: 8000 });
-      await show.evaluate(el => el.scrollIntoView({ block: 'center' }));
-      await page.waitForTimeout(700);
-      await glide(page, show);
-      await show.click();
-      await page.getByText('Suggested as expected by an agent').waitFor({ timeout: 5000 });
+      if (await show.count()) {
+        await show.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        await page.waitForTimeout(700);
+        await glide(page, show);
+        await show.click();
+      }
+      if (scene === 'expected') await page.getByText('Suggested as expected by an agent').waitFor({ timeout: 5000 });
       await page.evaluate(() => window.scrollBy({ top: -120, behavior: 'smooth' }));
-      await page.waitForTimeout(1800);
+      await page.waitForTimeout(2200);
       await still('panel');
 
       // 2. Ask AI on the shell rule: the chat opens and answers.
-      const ask = page.getByRole('button', { name: `Ask AI about ${SHELL.rule}` });
+      const ask = page.getByRole('button', { name: `Ask AI about ${RULE}` });
       await ask.evaluate(el => el.scrollIntoView({ block: 'center' }));
       await glide(page, ask);
       await ask.click();
@@ -87,27 +89,37 @@ for (let take = 1; ; take++) {
       });
       answer = await panelText();
       await still('answer');
-      await page.waitForTimeout(4500);
+      // The chat follows the stream to the end of the answer, so read it from the top.
+      const chatScroll = to => page.getByText('Explain this runtime signal and tell me what to do next.').first().evaluate((el, to) => {
+        let p = el;
+        while (p && !(p.scrollHeight > p.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(p).overflowY))) p = p.parentElement;
+        if (!p) return;
+        if (to === 'top') p.scrollTo({ top: 0, behavior: 'smooth' });
+        else if (to === 'end') p.scrollTo({ top: p.scrollHeight, behavior: 'smooth' });
+        else p.scrollBy({ top: to, behavior: 'smooth' });
+      }, to);
+      await page.mouse.move(420, 760, { steps: 12 });
+      await chatScroll('top');
+      await page.waitForTimeout(7000);
+      if (scene === 'critical') {
+        await chatScroll(520);
+        await page.waitForTimeout(5500);
+      }
+      await chatScroll('end');
+      await page.waitForTimeout(5000);
+      if (scene === 'critical') return;
 
-      // 3. Close the chat, and mark the rule expected.
+      // 3. Close the chat, and a person confirms the agent's suggestion.
       const close = page.getByRole('button', { name: 'Close', exact: true });
       await glide(page, close);
       await close.click();
       await page.waitForTimeout(900);
-      const mark = page.getByRole('button', { name: `Mark ${SHELL.rule} as expected` });
-      await mark.evaluate(el => el.scrollIntoView({ block: 'center' }));
-      await page.waitForTimeout(500);
-      await glide(page, mark);
-      await mark.click();
-      const reason = page.getByLabel('why this is expected');
-      await glide(page, reason);
-      await reason.click();
-      await reason.pressSequentially(REASON, { delay: 14 });
-      await page.waitForTimeout(900);
+      const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
+      await confirm.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await page.waitForTimeout(1800);
+      await glide(page, confirm);
       await still('form');
-      const save = page.getByRole('button', { name: 'Save' });
-      await glide(page, save);
-      await save.click();
+      await confirm.click();
       await page.getByRole('separator').waitFor({ timeout: 6000 });
       const chip = page.getByText('Expected', { exact: true }).first();
       await chip.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'smooth' }));
@@ -118,9 +130,9 @@ for (let take = 1; ; take++) {
     break;
   } catch (e) {
     console.log('take', take, 'failed:', e.message.split('\n')[0]);
-    if (probe || take === 6) throw e;
+    if (probe || take === 3) throw e;
   }
 }
 if (process.env.ANSWER_OUT) writeFileSync(process.env.ANSWER_OUT, answer);
-if (!probe) console.log(encode(frames, process.env.OUT ?? 'clip-runtime-ai-dark.gif', { fps: 10, width: 1280, speed: 1.3 }));
+if (!probe) console.log(encode(frames, process.env.OUT ?? `clip-runtime-${scene}-dark.gif`, { fps: 10, width: 1280, speed: 1.3 }));
 await browser.close();

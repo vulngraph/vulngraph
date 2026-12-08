@@ -35,7 +35,7 @@ export const SCENES = {
   // Needs a cluster with delivered runtime events; the bundled demo estate has none. The panel shows three rules until
   // "Show all" is clicked: the scene opens one card's Details first, then expands the list and scrolls through it.
   // RUNTIME_ASSET is the workload's asset id.
-  runtime: [`/investigate/assets/${encodeURIComponent(process.env.RUNTIME_ASSET ?? 'lab/deployment/shop/checkout')}`, ['hold', 1200],
+  runtime: [`/investigate/assets/${encodeURIComponent(process.env.RUNTIME_ASSET ?? 'shop-prod/deployment/shop/payments-api')}`, ['hold', 2600],
     ['scroll', 640], ['hold', 2000],
     ['click', role('button', /^Details for/)], ['hold', 2400],
     ['click', role('button', /^Show all \d+$/)], ['hold', 1200], ['scroll', 520], ['hold', 2400], ['scroll', 420], ['hold', 1800]],

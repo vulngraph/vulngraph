@@ -58,31 +58,40 @@ synced estate, and that the demo is the only connector (the first "Configure dis
 start the stack with `DISK_SCAN_ENABLED` and `DISK_SCAN_ENVELOPE_KEY` set, opt the demo connector in on the
 Connectors page, then sync once the scan has run.
 
-The `runtime` scene opens a Kubernetes workload's asset page (`RUNTIME_ASSET`) at its Runtime events panel; it needs a
-cluster with delivered events, which the bundled demo estate does not have.
+The `runtime` scene opens a Kubernetes workload's asset page (`RUNTIME_ASSET`, default
+`shop-prod/deployment/shop/payments-api`) and its Runtime events panel. It needs a cluster read by the Kubernetes connector
+(the bundled demo estate has none) and delivered Falco and Tetragon events.
 
 `PROBE=1 node clips.mjs <scene>` saves a still after each step instead of
 recording, which is the quick way to check a scene after the UI changes.
 
-## The runtime-ai clip
+## The runtime-ai clips
 
-`runtime-ai.mjs` records `docs/images/clip-runtime-ai-dark.gif`: a workload's Runtime events panel with one rule an agent
-suggested as expected, "Ask AI" on "Terminal shell in container" with the assistant's answer, and "Mark as expected" saved
-on that rule. It needs a cluster with delivered Falco and Tetragon events (the `runtime` scene's), a note on the workload
-that describes the shell, and an LLM provider for the chat. `RUNTIME_ASSET` names the workload.
+`runtime-ai.mjs` records the two clips with the assistant, chosen with `SCENE`:
+
+- `critical` (`docs/images/clip-runtime-ai-dark.gif`): "Ask AI" on the critical rule of an internet-facing workload
+  (`shop-prod/deployment/shop/payments-api`). After the answer it scrolls the chat to the top and reads down.
+- `expected` (`docs/images/clip-runtime-expected-dark.gif`): on an internal workload with a note
+  (`shop-prod/deployment/shop/checkout`), "Ask AI" on the shell rule an agent suggested as expected, then Confirm.
+
+Both need a cluster collected by the Kubernetes connector (so the answer has exposure, permissions and findings to cite),
+delivered Falco and Tetragon events, a note on the `expected` workload that describes its shell, and an LLM provider for the
+chat. `RUNTIME_ASSET` names another workload.
 
 ```sh
-COOKIE=/tmp/vulngraph-cookie AGENT_KEY=/tmp/vulngraph-agent-key OUT=../../docs/images/clip-runtime-ai-dark.gif node runtime-ai.mjs
+COOKIE=/tmp/vulngraph-cookie AGENT_KEY=/tmp/vulngraph-agent-key SCENE=expected \
+  OUT=../../docs/images/clip-runtime-expected-dark.gif node runtime-ai.mjs
 ```
 
-The recording changes state, so each take first clears the shell rule's mark and has the admin API key in `AGENT_KEY`
-propose the other rule through the MCP `mark_runtime_event_expected` tool. Say so wherever the clip is used:
+The `expected` scene changes state, so each take first clears the shell rule's mark and has the admin API key in `AGENT_KEY`
+propose it again through the MCP `mark_runtime_event_expected` tool. Say so wherever the clips are used:
 
-- **The wait for the model is cut to about a second**, and playback is 1.3 times faster than captured. The reply is what
-  the model returned in that take.
-- **A take is repeated, up to six times,** when a step fails. Two recordings never match word for word.
+- **The wait for the model is cut to about a second**, and playback is 1.3 times faster than captured. The reply is what the
+  model returned in that take.
+- **A take is repeated, up to three times,** when a step fails. Two recordings never match word for word.
 
-`ANSWER_OUT` saves the panel's text, and `PROBE=1` saves a still after each step.
+`ANSWER_OUT` saves the panel's text, and `PROBE=1` saves a still after each step. Oversized output can be shrunk with
+`gifsicle -O3 --lossy=40`.
 
 ## What the hero recording changes
 

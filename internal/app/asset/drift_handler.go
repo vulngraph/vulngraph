@@ -22,14 +22,13 @@ type DriftRepo interface {
 // surfaces changed assets (IP/name drift) in addition to new assets. Without a
 // pool it falls back to the ClickHouse-only query.
 type DriftHandler struct {
-	repo DriftRepo
-	pool pgDriftPool // nil = ClickHouse-only fallback
+	source *DriftSource
 }
 
 // NewDriftHandlerWithPool constructs a DriftHandler that queries Postgres for
 // new/changed assets and enriches them from ClickHouse.
 func NewDriftHandlerWithPool(repo *CHRepo, pool pgDriftPool) *DriftHandler {
-	return &DriftHandler{repo: repo, pool: pool}
+	return &DriftHandler{source: NewDriftSource(repo, pool)}
 }
 
 // Events handles GET /api/drift/events?since=24h&limit=100
@@ -54,12 +53,7 @@ func (h *DriftHandler) Events(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var events []DriftEvent
-	if h.pool != nil {
-		events, err = h.repo.PGDriftEvents(r.Context(), h.pool, since, limit)
-	} else {
-		events, err = h.repo.DriftEvents(r.Context(), since, limit)
-	}
+	events, err := h.source.Events(r.Context(), since, limit)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("drift events query failed")
 		errs.WriteHTTPError(w, errs.Internal("drift query failed"))

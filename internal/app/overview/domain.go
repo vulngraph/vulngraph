@@ -1,0 +1,107 @@
+// Package overview assembles a small, read-only picture of the estate (open
+// findings, graph readiness, connectors, last day's changes, suppressions) for
+// the chat's per-turn context and the MCP get_estate_overview tool. Every
+// section carries its own Known flag: a section whose read failed, or whose
+// source is not wired, is left zero and must never be shown as numbers.
+package overview
+
+import (
+	"errors"
+	"time"
+)
+
+// ErrUnavailable means no section could be measured at all.
+var ErrUnavailable = errors.New("overview: no section could be measured")
+
+// NameCount is one named bucket and its size.
+type NameCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// Overview is the assembled estate picture. GeneratedAt is when the sections
+// were read; a cached overview keeps its original time.
+type Overview struct {
+	GeneratedAt  time.Time           `json:"generated_at"`
+	Findings     FindingsSection     `json:"findings"`
+	Graph        GraphSection        `json:"graph"`
+	Connectors   ConnectorsSection   `json:"connectors"`
+	Changes      ChangesSection      `json:"changes"`
+	Suppressions SuppressionsSection `json:"suppressions"`
+}
+
+// FindingsSection counts current open findings. TopOwners and TopEnvironments
+// are the largest few buckets, biggest first; the empty owner or environment
+// (not resolved yet) is named "unresolved".
+type FindingsSection struct {
+	Known           bool           `json:"known"`
+	Open            int            `json:"open"`
+	BySeverity      map[string]int `json:"by_severity"`
+	ByBand          map[string]int `json:"by_band"`
+	TopOwners       []NameCount    `json:"top_owners"`
+	TopEnvironments []NameCount    `json:"top_environments"`
+}
+
+// GraphSection is the graph engine's size and build state. LastBuiltAt is nil
+// when the graph was never built. The node counts mean nothing while Ready is
+// false. MultiHopKnown is false until a build recorded its table sizes.
+type GraphSection struct {
+	Known                   bool       `json:"known"`
+	Ready                   bool       `json:"ready"`
+	Assets                  int64      `json:"assets"`
+	Roles                   int64      `json:"roles"`
+	Repos                   int64      `json:"repos"`
+	LastBuiltAt             *time.Time `json:"last_built_at"`
+	MultiHopKnown           bool       `json:"multi_hop_known"`
+	MultiHopMayBeIncomplete bool       `json:"multi_hop_may_be_incomplete"`
+}
+
+// ConnectorsSection summarises configured connectors. SyncOK and NeverSucceeded
+// count enabled connectors only; OldestSuccessAt is the oldest last successful
+// sync among enabled connectors that have one (nil when none has).
+type ConnectorsSection struct {
+	Known           bool           `json:"known"`
+	Total           int            `json:"total"`
+	Enabled         int            `json:"enabled"`
+	ByType          map[string]int `json:"by_type"`
+	SyncOK          int            `json:"sync_ok"`
+	NeverSucceeded  int            `json:"never_succeeded"`
+	OldestSuccessAt *time.Time     `json:"oldest_success_at"`
+}
+
+// ChangeEvent is one recent inventory change.
+type ChangeEvent struct {
+	Kind       string    `json:"kind"`
+	Asset      string    `json:"asset"`
+	AssetType  string    `json:"asset_type"`
+	DetectedAt time.Time `json:"detected_at"`
+}
+
+// ChangesSection counts inventory changes in the last ChangesWindow. ByKind is
+// a lower bound when CountsAtLeast is true: the read returns a bounded number
+// of events and hit that bound. Events holds at most MaxChangeEvents, new
+// exposures first.
+type ChangesSection struct {
+	Known         bool           `json:"known"`
+	ByKind        map[string]int `json:"by_kind"`
+	CountsAtLeast bool           `json:"counts_at_least"`
+	Events        []ChangeEvent  `json:"events"`
+}
+
+// SuppressionsSection counts suppressions. ExpiringSoon is the subset of Active
+// that lapses within the expiry notice window.
+type SuppressionsSection struct {
+	Known        bool `json:"known"`
+	Active       int  `json:"active"`
+	ExpiringSoon int  `json:"expiring_soon"`
+	Expired      int  `json:"expired"`
+}
+
+const (
+	// ChangesWindow is how far back the changes section looks.
+	ChangesWindow = 24 * time.Hour
+	// MaxChangeEvents caps the events listed in the changes section.
+	MaxChangeEvents = 5
+	// topBuckets caps the owner and environment lists.
+	topBuckets = 3
+)

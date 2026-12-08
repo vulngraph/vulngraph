@@ -66,7 +66,8 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"   try alternate node labels (e.g. K8sWorkload instead of Asset for k8s pods), or split into two queries.\n" +
 	"4. If the graph is inconclusive or you need current state, use live_aws_describe or get_cloudtrail_events.\n" +
 	"5. If you need a connector_id and don't have one, call list_connectors first.\n" +
-	"6. Conclude with a clear risk assessment and specific remediation steps.\n\n" +
+	"6. Conclude with a clear risk assessment and specific remediation steps.\n" +
+	"7. When an estate overview is provided, use it for orientation only: it is a snapshot, so still verify specifics with tools.\n\n" +
 	"Suppression: a finding with is_suppressed true was silenced by a person for a stated reason until a stated date — " +
 	"do not present it as an open problem. exception_expired true means the exception lapsed and the finding is open again. " +
 	"suppression_known false means the standing was not measured: say so, never read it as not suppressed.\n\n" +
@@ -121,6 +122,7 @@ type Service struct {
 	audit      Auditor         // live-read audit sink; nil disables auditing (tests)
 	limits     Limits          // per-turn caps (limits.go)
 	assetTools assetTools      // optional asset-context tools (tools_assetctx.go)
+	overview   OverviewReader  // optional; nil omits the estate overview block (overview.go)
 }
 
 // NewService constructs a Service on the configured LLM client.
@@ -337,8 +339,12 @@ func (s *Service) Stream(ctx context.Context, msgs []Message, pageContext string
 	// so keeping it separate preserves the prompt-cache hit on the first block.
 	// Caching the first block also caches the tool schemas ahead of it: identical
 	// across every turn of every request for a deploy, saving ~1k input tokens per
-	// iteration on providers that cache.
+	// iteration on providers that cache. The estate overview, read once per turn,
+	// follows it uncached, then the page context.
 	system := []llm.SystemBlock{{Text: systemPrompt, Cache: true}}
+	if block, ok := s.turnOverview(ctx); ok {
+		system = append(system, block)
+	}
 	if pageContext != "" {
 		system = append(system, pageContextBlock(pageContext))
 	}

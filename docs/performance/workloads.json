@@ -3922,6 +3922,7 @@
         "module:internal/app/chat/handler.go",
         "module:internal/app/chat/limits.go",
         "module:internal/app/chat/live_gate.go",
+        "module:internal/app/chat/overview.go",
         "module:internal/app/chat/service.go",
         "module:internal/app/chat/tools_assetctx.go",
         "module:internal/app/respond/contextpack.go",
@@ -5162,6 +5163,7 @@
         "mcp:get_compliance",
         "mcp:get_disk_scan_status",
         "mcp:get_drift_analysis",
+        "mcp:get_estate_overview",
         "mcp:get_finding_context",
         "mcp:investigate_resource",
         "mcp:list_connectors",
@@ -5782,6 +5784,7 @@
         "module:internal/app/mcp/tools_drift.go",
         "module:internal/app/mcp/tools_inventory.go",
         "module:internal/app/mcp/tools_investigate.go",
+        "module:internal/app/mcp/tools_overview.go",
         "module:internal/app/mcp/tools_suppress.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -5822,6 +5825,24 @@
         "module:internal/app/notify/service.go",
         "module:internal/app/notify/slack.go",
         "module:internal/app/notify/webhook.go"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
+      "id": "read.overview",
+      "title": "read / overview",
+      "owner": "performance-assurance (#19)",
+      "weight": 3,
+      "rationale": "Frequent user work or substantial estate-wide query, API or processing cost.",
+      "budget": "interactive",
+      "scenarios": [
+        "interactive"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "module:internal/app/overview/domain.go",
+        "module:internal/app/overview/service.go",
+        "module:internal/app/overview/text.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

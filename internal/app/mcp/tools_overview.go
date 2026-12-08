@@ -1,0 +1,33 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/vulngraph/vulngraph/internal/app/overview"
+)
+
+// EstateOverview assembles the estate overview. *overview.Service implements it.
+type EstateOverview interface {
+	Get(ctx context.Context) (overview.Overview, error)
+}
+
+// WithEstateOverview registers the read-only get_estate_overview tool.
+func (h *Handler) WithEstateOverview(o EstateOverview) *Handler {
+	h.register(tool{
+		Name: "get_estate_overview",
+		Description: "A small precomputed picture of the estate for orientation: open findings (by severity, score band, top owners and environments), " +
+			"graph size and readiness, connectors and their last sync, inventory changes in the last 24 hours, and suppressions. " +
+			"Each section has its own known flag: known false means NOT MEASURED, never zero or none, and its values must be ignored. " +
+			"The snapshot may be up to a minute old (see generated_at); verify specifics with the other tools.",
+		InputSchema: objSchema(nil),
+		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			ov, err := o.Get(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("get_estate_overview: %w", err)
+			}
+			return ov, nil
+		},
+	})
+	return h
+}

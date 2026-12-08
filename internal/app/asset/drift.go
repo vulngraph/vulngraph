@@ -13,6 +13,36 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
+// DriftSource reads drift events from Postgres when a pool is wired (it
+// surfaces changed assets as well as new ones) and from ClickHouse alone
+// otherwise. The HTTP handler and the estate overview share it.
+type DriftSource struct {
+	repo DriftRepo
+	pool pgDriftPool // nil = ClickHouse-only fallback
+}
+
+// NewDriftSource constructs a DriftSource over repo and an optional pool.
+func NewDriftSource(repo *CHRepo, pool pgDriftPool) *DriftSource {
+	return &DriftSource{repo: repo, pool: pool}
+}
+
+// Events returns inventory changes within since, newest first, at most limit.
+func (s *DriftSource) Events(ctx context.Context, since time.Duration, limit int) ([]DriftEvent, error) {
+	var (
+		events []DriftEvent
+		err    error
+	)
+	if s.pool != nil {
+		events, err = s.repo.PGDriftEvents(ctx, s.pool, since, limit)
+	} else {
+		events, err = s.repo.DriftEvents(ctx, since, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("drift events: %w", err)
+	}
+	return events, nil
+}
+
 // DriftKind describes what changed.
 type DriftKind string
 

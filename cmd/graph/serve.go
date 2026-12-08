@@ -36,6 +36,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/mcp"
 	"github.com/vulngraph/vulngraph/internal/app/memory"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
+	"github.com/vulngraph/vulngraph/internal/app/overview"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/policy"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
@@ -641,6 +642,15 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	liveAudit := executor.NewCHAuditRepo(ch)
 
+	graphStats := graphStatsSource(serveLadybug, ladybugRepo)
+	overviewSvc := overview.NewService(overview.Sources{
+		Findings:     findingSvc,
+		Graph:        graphStats,
+		Connectors:   connectorSvc,
+		Drift:        asset.NewDriftSource(assetCHRepo, pool),
+		Suppressions: suppressSvc,
+	})
+
 	var chatHandler *chat.Handler
 	if llmClient != nil {
 		chatLimits, err := chatLimitsFromEnv(getenv)
@@ -652,7 +662,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithInvestigation(alertCtxSvc, assetCtxSvc).
 			WithAssetSearch(assetSvc).
 			WithFindingContext(findingCtxSvc).
-			WithFindingAnnotator(assetCtxSvc)
+			WithFindingAnnotator(assetCtxSvc).
+			WithOverview(overviewSvc)
 		// Graph: run Cypher queries against Ladybug.
 		if cypherRunner != nil {
 			chatSvc = chatSvc.WithCypher(chatCypherAdapter{cypherRunner})
@@ -668,8 +679,6 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	if approvalTokenSecret != "" {
 		governHandler.WithTokenSecret(approvalTokenSecret)
 	}
-
-	graphStats := graphStatsSource(serveLadybug, ladybugRepo)
 
 	addr := envOr(getenv, "ADDR", ":8080")
 	security, err := securityConfigFromEnv(ctx, getenv, addr, bypassAuth)
@@ -706,7 +715,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		MCP: mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
 			WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
 			WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).
-			WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).
+			WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
 			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),

@@ -1,0 +1,318 @@
+package overview
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/suppress"
+)
+
+var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+type fakeFindings struct {
+	sum   finding.Summary
+	err   error
+	calls atomic.Int32
+	boom  bool
+}
+
+func (f *fakeFindings) Summary(context.Context, finding.Filter) (finding.Summary, error) {
+	f.calls.Add(1)
+	if f.boom {
+		panic("findings exploded")
+	}
+	return f.sum, f.err
+}
+
+type fakeGraph struct {
+	health explore.GraphHealth
+	err    error
+}
+
+func (f fakeGraph) NodeCounts(context.Context) (int64, int64, int64, error) {
+	return 700, 20, 10, f.err
+}
+
+func (f fakeGraph) GraphHealth(context.Context) (explore.GraphHealth, error) {
+	return f.health, nil
+}
+
+type fakeConnectors struct {
+	list []connector.Connector
+	err  error
+}
+
+func (f fakeConnectors) List(_ context.Context, enabledOnly bool) ([]connector.Connector, error) {
+	return f.list, f.err
+}
+
+type fakeDrift struct {
+	events []asset.DriftEvent
+	err    error
+}
+
+func (f fakeDrift) Events(_ context.Context, since time.Duration, limit int) ([]asset.DriftEvent, error) {
+	return f.events, f.err
+}
+
+type fakeSuppressions struct {
+	list []suppress.Suppression
+	err  error
+	now  time.Time
+}
+
+func (f fakeSuppressions) List(context.Context) ([]suppress.Suppression, error) { return f.list, f.err }
+func (f fakeSuppressions) ExpiredNow(s suppress.Suppression) bool               { return s.Expired(f.now) }
+
+func goodSources() (Sources, *fakeFindings) {
+	ff := &fakeFindings{sum: finding.Summary{
+		Total:         12,
+		BySeverity:    map[finding.Severity]int{"critical": 2, "high": 10},
+		ByBand:        map[string]int{"urgent": 3},
+		ByOwner:       map[string]int{"payments": 7, "": 4, "platform": 1},
+		ByEnvironment: map[string]int{"prod": 9, "dev": 3},
+	}}
+	done := t0.Add(-3 * time.Hour)
+	older := t0.Add(-30 * time.Hour)
+	return Sources{
+		Findings: ff,
+		Graph:    fakeGraph{health: explore.GraphHealth{Ready: true, NodeCount: 730, LastBuiltAt: t0.Add(-time.Hour), NodeTablesMeasured: true}},
+		Connectors: fakeConnectors{list: []connector.Connector{
+			{Type: "aws", Enabled: true, SyncStatus: connector.SyncOK, LastSuccessAt: &done},
+			{Type: "aws", Enabled: true, SyncStatus: connector.SyncError, LastSuccessAt: &older},
+			{Type: "github", Enabled: true, SyncStatus: connector.SyncPending},
+			{Type: "github", Enabled: false, SyncStatus: connector.SyncOK},
+		}},
+		Drift: fakeDrift{events: []asset.DriftEvent{
+			{Kind: asset.DriftKindNewAsset, AssetName: "vm-1", AssetType: "ec2_instance", DetectedAt: t0.Add(-time.Hour)},
+			{Kind: asset.DriftKindNewExposure, AssetName: "lb-1", AssetType: "load_balancer", DetectedAt: t0.Add(-2 * time.Hour)},
+		}},
+		Suppressions: fakeSuppressions{now: t0, list: []suppress.Suppression{
+			{ExpiresAt: t0.Add(24 * time.Hour)},
+			{ExpiresAt: t0.Add(60 * 24 * time.Hour)},
+			{ExpiresAt: t0.Add(-time.Hour)},
+		}},
+	}, ff
+}
+
+func newTestService(src Sources, now *time.Time) *Service {
+	s := NewService(src)
+	s.now = func() time.Time { return *now }
+	return s
+}
+
+func TestGet_AssemblesEverySection(t *testing.T) {
+	src, _ := goodSources()
+	now := t0
+	ov, err := newTestService(src, &now).Get(context.Background())
+	require.NoError(t, err)
+
+	require.Equal(t, t0, ov.GeneratedAt)
+	require.True(t, ov.Findings.Known)
+	require.Equal(t, 12, ov.Findings.Open)
+	require.Equal(t, map[string]int{"critical": 2, "high": 10}, ov.Findings.BySeverity)
+	require.Equal(t, []NameCount{{"payments", 7}, {"unresolved", 4}, {"platform", 1}}, ov.Findings.TopOwners)
+	require.Equal(t, []NameCount{{"prod", 9}, {"dev", 3}}, ov.Findings.TopEnvironments)
+
+	require.True(t, ov.Graph.Known)
+	require.True(t, ov.Graph.Ready)
+	require.EqualValues(t, 700, ov.Graph.Assets)
+	require.NotNil(t, ov.Graph.LastBuiltAt)
+	require.True(t, ov.Graph.MultiHopKnown)
+	require.False(t, ov.Graph.MultiHopMayBeIncomplete)
+
+	c := ov.Connectors
+	require.Equal(t, ConnectorsSection{
+		Known: true, Total: 4, Enabled: 3, ByType: map[string]int{"aws": 2, "github": 2},
+		SyncOK: 1, NeverSucceeded: 1, OldestSuccessAt: c.OldestSuccessAt,
+	}, c)
+	require.Equal(t, t0.Add(-30*time.Hour), *c.OldestSuccessAt)
+
+	require.True(t, ov.Changes.Known)
+	require.Equal(t, map[string]int{"new_asset": 1, "new_exposure": 1}, ov.Changes.ByKind)
+	require.Equal(t, "new_exposure", ov.Changes.Events[0].Kind, "new exposures come first")
+	require.Equal(t, SuppressionsSection{Known: true, Active: 2, ExpiringSoon: 1, Expired: 1}, ov.Suppressions)
+}
+
+// Each section can fail alone: it reads as not known, its values stay zero,
+// the other sections are intact, and the text says "not measured" for it.
+func TestGet_EachSectionFailsIndependently(t *testing.T) {
+	boom := errors.New("store down")
+	cases := []struct {
+		name   string
+		break_ func(*Sources)
+		known  func(Overview) bool
+		line   string
+		absent []string
+	}{
+		{"findings", func(s *Sources) { s.Findings = &fakeFindings{err: boom} }, func(o Overview) bool { return o.Findings.Known }, "findings: not measured", []string{"open", "payments"}},
+		{"graph", func(s *Sources) { s.Graph = fakeGraph{err: boom} }, func(o Overview) bool { return o.Graph.Known }, "graph: not measured", []string{"700"}},
+		{"connectors", func(s *Sources) { s.Connectors = fakeConnectors{err: boom} }, func(o Overview) bool { return o.Connectors.Known }, "connectors: not measured", []string{"enabled"}},
+		{"changes", func(s *Sources) { s.Drift = fakeDrift{err: boom} }, func(o Overview) bool { return o.Changes.Known }, "changes (24h): not measured", []string{"lb-1"}},
+		{"suppressions", func(s *Sources) { s.Suppressions = fakeSuppressions{err: boom} }, func(o Overview) bool { return o.Suppressions.Known }, "suppressions: not measured", []string{"active"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src, _ := goodSources()
+			tc.break_(&src)
+			now := t0
+			ov, err := newTestService(src, &now).Get(context.Background())
+			require.NoError(t, err)
+			require.False(t, tc.known(ov))
+
+			text := ov.Text()
+			require.Contains(t, text, tc.line)
+			for _, line := range strings.Split(text, "\n") {
+				if strings.HasPrefix(line, tc.line) {
+					for _, bad := range tc.absent {
+						require.NotContains(t, line, bad)
+					}
+				}
+			}
+			known := 0
+			for _, k := range []bool{ov.Findings.Known, ov.Graph.Known, ov.Connectors.Known, ov.Changes.Known, ov.Suppressions.Known} {
+				if k {
+					known++
+				}
+			}
+			require.Equal(t, 4, known, "the other sections are intact")
+		})
+	}
+}
+
+func TestGet_UnwiredSectionIsNotMeasured(t *testing.T) {
+	src, _ := goodSources()
+	src.Graph, src.Drift = nil, nil
+	now := t0
+	ov, err := newTestService(src, &now).Get(context.Background())
+	require.NoError(t, err)
+	require.False(t, ov.Graph.Known)
+	require.False(t, ov.Changes.Known)
+	require.Contains(t, ov.Text(), "graph: not measured")
+	require.True(t, ov.Findings.Known)
+}
+
+func TestGet_NothingMeasuredIsUnavailable(t *testing.T) {
+	now := t0
+	_, err := newTestService(Sources{}, &now).Get(context.Background())
+	require.ErrorIs(t, err, ErrUnavailable)
+
+	_, err = newTestService(Sources{Findings: &fakeFindings{err: errors.New("down")}}, &now).Get(context.Background())
+	require.ErrorIs(t, err, ErrUnavailable)
+}
+
+func TestGet_APanickingSourceDoesNotCrash(t *testing.T) {
+	src, _ := goodSources()
+	src.Findings = &fakeFindings{boom: true}
+	now := t0
+	ov, err := newTestService(src, &now).Get(context.Background())
+	require.NoError(t, err)
+	require.False(t, ov.Findings.Known)
+	require.True(t, ov.Suppressions.Known)
+}
+
+func TestGet_ServesFromCacheWithinTheWindow(t *testing.T) {
+	src, ff := goodSources()
+	now := t0
+	svc := newTestService(src, &now)
+
+	first, err := svc.Get(context.Background())
+	require.NoError(t, err)
+	now = t0.Add(goodTTL - time.Second)
+	second, err := svc.Get(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, first, second)
+	require.EqualValues(t, 1, ff.calls.Load())
+
+	now = t0.Add(goodTTL)
+	third, err := svc.Get(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 2, ff.calls.Load(), "a stale cache is refreshed")
+	require.Equal(t, now, third.GeneratedAt)
+}
+
+// An overview with a failed section is held only briefly, so recovery shows
+// within seconds and a failing store is still not hit by every call.
+func TestGet_DegradedOverviewIsRetriedSoon(t *testing.T) {
+	src, _ := goodSources()
+	ff := &fakeFindings{err: errors.New("store down")}
+	src.Findings = ff
+	now := t0
+	svc := newTestService(src, &now)
+
+	ov, err := svc.Get(context.Background())
+	require.NoError(t, err)
+	require.False(t, ov.Findings.Known)
+
+	now = t0.Add(degradedTTL - time.Second)
+	_, err = svc.Get(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, ff.calls.Load(), "served from the short cache")
+
+	ff.err = nil
+	ff.sum = finding.Summary{Total: 5}
+	now = t0.Add(degradedTTL)
+	ov, err = svc.Get(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 2, ff.calls.Load())
+	require.True(t, ov.Findings.Known, "the recovered section shows without waiting a minute")
+}
+
+func TestGet_CancelledCallerIsNotCached(t *testing.T) {
+	src, ff := goodSources()
+	now := t0
+	svc := newTestService(src, &now)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _ = svc.Get(ctx)
+
+	_, err := svc.Get(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 2, ff.calls.Load())
+}
+
+func TestGet_ReadsAreBoundedByTheSectionTimeout(t *testing.T) {
+	src, _ := goodSources()
+	src.Connectors = blockingConnectors{}
+	now := t0
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	ov, err := newTestService(src, &now).Get(ctx)
+	require.NoError(t, err)
+	require.False(t, ov.Connectors.Known)
+	require.True(t, ov.Findings.Known)
+	require.Less(t, time.Since(start), 2*sectionTimeout)
+}
+
+type blockingConnectors struct{}
+
+func (blockingConnectors) List(ctx context.Context, _ bool) ([]connector.Connector, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestGet_ManyEventsAreCountedAsALowerBound(t *testing.T) {
+	src, _ := goodSources()
+	events := make([]asset.DriftEvent, driftFetchLimit)
+	for i := range events {
+		events[i] = asset.DriftEvent{Kind: asset.DriftKindNewAsset, AssetID: "id", DetectedAt: t0}
+	}
+	src.Drift = fakeDrift{events: events}
+	now := t0
+	ov, err := newTestService(src, &now).Get(context.Background())
+	require.NoError(t, err)
+	require.True(t, ov.Changes.CountsAtLeast)
+	require.Len(t, ov.Changes.Events, MaxChangeEvents)
+	require.Contains(t, ov.Text(), "lower bounds")
+}

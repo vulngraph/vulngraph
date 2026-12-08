@@ -12,6 +12,7 @@ const MCP_TOOLS = [
   { name: "get_finding_context",  description: "Full context for one finding: the reasoning decision (action + rationale), blast radius, provenance, score-factor breakdown, and peer findings on the same resource." },
   { name: "get_compliance",       description: "Current CIS control coverage." },
   { name: "get_graph_stats",      description: "Node counts (assets, IAM roles, repos) in the security knowledge graph and whether the graph engine is ready." },
+  { name: "get_estate_overview", description: "A small precomputed picture of the estate for orientation: open findings, graph readiness, connectors, last day's changes and suppressions. Each section says whether it was measured; a section that was not is unknown, never zero." },
   { name: "suppress_finding",     description: "Suppress a low-urgency finding with a reason and an expiry (1–30 days), after which it is triaged again. Refused for critical, must-fix, urgent or unscored findings. Admin only." },
   {
     name: "execute_action",

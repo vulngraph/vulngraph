@@ -190,14 +190,23 @@ no events is not evidence that its workload is quiet.
 
 ## Where events appear
 
-- **The asset page** of a Kubernetes workload, pod or cluster has a Runtime events section: per
-  rule, the source, the sensor's severity when it gave one (Tetragon gives none, and none is shown),
-  when it was last seen, the active hours, and the newest sample's pod, container, command line
-  (the binary followed by its arguments) and message. Rules are ordered by severity (`emergency`
-  first, down to `debug`; a rule with no severity comes after every rule that has one), then by
-  last seen, newest first. The section shows the first three rules and a "Show all N" button for
-  the rest; a message longer than four lines is clamped with a "Show more" button. It covers the
-  last 7 days and lists at most 50 rules; when more exist it says so, and the list is not complete.
+- **The asset page** of a Kubernetes workload, pod or cluster has a Runtime events section. Its
+  header counts the rules, counts them by severity (a rule with no severity is counted as "no
+  severity"), names the sensors and gives the most recent last seen. Each rule is a card with a
+  severity colour on its left edge and the severity badge (Tetragon gives none, so its cards have no
+  badge), the sensor, when it was last seen, and an activity strip. The strip draws the 7 days as 28
+  six-hour cells, oldest first, with a gap between days; a cell is darker the more of its six hours
+  kept a sample, and its text alternative reads "Active in N of the last 168 hours". Under the title
+  a line says what happened in words: a Tetragon connection probe reads "Connection to
+  203.0.113.9:80 (TCP)", a file probe "File access: /etc/shadow", and a Falco rule shows its message
+  without the time and priority Falco prepends, and without its trailing field list. A Tetragon event
+  kind such as `process_exec` is titled "Process started", with the raw name beside it. Below are the
+  command line (the binary followed by its arguments) and chips for the newest sample's pod,
+  container, image and node. A card's "Details" button lists every field of the sample and the
+  message exactly as the sensor sent it. Rules are ordered by severity (`emergency` first, down to
+  `debug`; a rule with no severity comes after every rule that has one), then by last seen, newest
+  first. The section shows the first three rules and a "Show all N" button for the rest. It covers
+  the last 7 days and lists at most 50 rules; when more exist it says so, and the list is not complete.
 - **The investigation** for chat and MCP (`investigate_resource`) carries `runtime_events` and
   `runtime_events_known` for the same 7 days, plus a note that they are samples. `runtime_events_known`
   false means the events could not be read, which is different from an asset that has none. It
@@ -206,10 +215,11 @@ no events is not evidence that its workload is quiet.
   arguments clipped to 200 and messages to 300 characters, and says how many there were in total
   (a lower bound when `runtime_events_count_at_least` is set).
 - **REST:** `GET /api/assets/{id}/runtime-events` for any signed-in user (`has_more` is true when
-  the 50 returned are not all). The contract is in
+  the 50 returned are not all). Each rule carries `active_hour_starts`, the UTC hours behind
+  `active_hours`; the investigation and the chat do not. The contract is in
   `openapi/domains/runtimeevent.yaml`.
 
-![The Runtime events section on the asset page of a Kubernetes deployment: six rules from Falco and Tetragon, expanded with Show all and ordered by severity, each with its source, severity where present, last seen, active hours and the newest sample's pod, container, command line and message](images/runtime-events-dark.png)
+![The Runtime events section on the asset page of a Kubernetes deployment: six rules from Falco and Tetragon, expanded with Show all and ordered by severity; a summary line counts them by severity, and each card shows a severity accent and badge where present, a plain-language line, the command, pod, container, image and node chips, last seen and a week-long activity strip](images/runtime-events-dark.png)
 
 This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick and Fluent Bit using the configurations on this page.
 

@@ -33,10 +33,12 @@ export const SCENES = {
     ['goto', '/investigate/assets/i-0acme00000000web1'], ['hold', 1400], ['reveal', diskPanel], ['hold', 3400],
     ['goto', '/investigate/assets/i-0acme0000000batch1'], ['hold', 1400], ['reveal', diskPanel], ['hold', 3200]],
   // Needs a cluster with delivered runtime events; the bundled demo estate has none. The panel shows three rules until
-  // "Show all" is clicked, then the scene scrolls through the rest. RUNTIME_ASSET is the workload's asset id.
-  runtime: [`/investigate/assets/${encodeURIComponent(process.env.RUNTIME_ASSET ?? 'lab/deployment/shop/checkout')}`, ['hold', 2000],
-    ['scroll', 640], ['hold', 4200],
-    ['click', role('button', /^Show all \d+$/)], ['hold', 2200], ['scroll', 420], ['hold', 3800], ['scroll', 360], ['hold', 3000]],
+  // "Show all" is clicked: the scene opens one card's Details first, then expands the list and scrolls through it.
+  // RUNTIME_ASSET is the workload's asset id.
+  runtime: [`/investigate/assets/${encodeURIComponent(process.env.RUNTIME_ASSET ?? 'lab/deployment/shop/checkout')}`, ['hold', 1200],
+    ['scroll', 640], ['hold', 2000],
+    ['click', role('button', /^Details for/)], ['hold', 2400],
+    ['click', role('button', /^Show all \d+$/)], ['hold', 1200], ['scroll', 520], ['hold', 2400], ['scroll', 420], ['hold', 1800]],
   github: ['/investigate/graph', ['hold', 800], ['cypher', GITHUB_Q], ['hold', 1200], ['click', role('button', 'Fullscreen')], ['hold', 3800]],
 };
 

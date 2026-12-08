@@ -21,7 +21,11 @@ contain breaking changes; they are called out in its entry.
   (emergency down to debug, no severity last), then by last seen, in the page, the API, the
   investigation and the chat. A Tetragon probe event's message says what the probe saw, such as
   `tcp_connect daddr=203.0.113.9 dport=80`. The page shows the first three rules with a "Show all"
-  button, a command line of binary and arguments, and long messages clamped to four lines.
+  button. Each rule is a card with a severity accent and badge, what happened in words (a Tetragon
+  connection or file probe, a Falco message without its time and priority prefix), the command line,
+  pod, container, image and node chips, last seen, and a strip of the hours it was active over the
+  7 days (`active_hour_starts` in the asset's `runtime-events` response). A "Details" button lists
+  every field of the sample and the raw message. The header counts rules by severity.
 - Notes: short free-text context on an asset or a finding, such as "this bucket is public on
   purpose". Every note expires (at most 365 days; an agent's at most 30), a subject holds at most
   20, and an agent's note is stored proposed and shown as unconfirmed until an admin confirms it.

@@ -306,12 +306,14 @@ worker `acme-batch-1` an encrypted one, so one shows packages and the other show
 
 ## Runtime events on a workload
 
-The asset page of a Kubernetes workload lists what Falco and Tetragon reported for it: per rule the sensor, the
-severity when the sensor gave one, when it was last seen, and the newest sample's pod, container, command line and
-message, most severe rule first; the section shows three rules until "Show all" is clicked. These are context for the person reading; they never change a score. The bundled demo estate has no
+The asset page of a Kubernetes workload lists what Falco and Tetragon reported for it: a summary of the rules by severity,
+then per rule a card with the sensor, the severity when the sensor gave one, what happened in words, when it was last
+seen, a strip of the hours it was active over the week and the newest sample's command line, pod, container, image and
+node, most severe rule first. A card's "Details" button lists every field of the sample; the section shows three
+rules until "Show all" is clicked. These are context for the person reading; they never change a score. The bundled demo estate has no
 Kubernetes cluster, so this clip is not of the demo estate.
 
-![Clip: the Runtime events section on a deployment's asset page, three rules at first, with the critical Falco rule on top, then expanded with Show all to six rules from Falco and Tetragon](images/clip-runtime-dark.gif)
+![Clip: the Runtime events section on a deployment's asset page, three rules at first, with the critical Falco rule on top, one card's Details opened, then expanded with Show all to six rules from Falco and Tetragon](images/clip-runtime-dark.gif)
 
 This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick and Fluent Bit
 using the configurations on the [runtime events](runtime-events.md) page.

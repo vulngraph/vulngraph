@@ -70,20 +70,24 @@ events and 1 MiB or less.
 
 ### Falco through Falcosidekick
 
-Falcosidekick's webhook output takes the address in `host`, a path in `endpoint` and request
-headers under `headers`. Put the header value, `Bearer <your key>`, in a file and point the
-`Authorization` header at it:
+Falcosidekick's webhook output takes the full URL in `address` and request headers under
+`customHeaders`. It reads its config file only when started with `-c`, and it has no way to read a
+header from a separate file, so keep the file itself in a Kubernetes Secret or a mode-0600 file:
 
 ```yaml
-outputs:
-  webhook:
-    host: https://vulngraph.example.com
-    endpoint: /api/runtime-events/prod-eu
-    headers:
-      Authorization:
-        files:
-          - /etc/falcosidekick/secrets/webhook/authorization
+# /etc/falcosidekick/config.yaml
+webhook:
+  address: https://vulngraph.example.com/api/runtime-events/prod-eu
+  customHeaders:
+    Authorization: "Bearer gph_..."
 ```
+
+```sh
+falcosidekick -c /etc/falcosidekick/config.yaml
+```
+
+The log line `Webhook - POST OK (202)` means Vulngraph accepted the alert. Tested with Falcosidekick
+2.35.1 against a Falco alert for a pod in a Deployment: the rule appeared on the workload's page.
 
 ### Tetragon through a log shipper
 
@@ -93,6 +97,48 @@ newline-delimited JSON, with an `Authorization: Bearer <key>` header, at most 1,
 per request. Filter exit events out at the source with Tetragon's export allow and deny lists rather
 than sending them: they are accepted and not stored, but they still count toward the 1,000 objects
 and the request budget. Check a first delivery's `202` counts before relying on it.
+
+With Fluent Bit, the `tail` input needs a JSON parser: without one it wraps each line as
+`{"log": "..."}`, and Vulngraph answers 400 `matches neither the Falco nor the Tetragon event shape`.
+The parser sets no `time_key`, so Tetragon's own `time` stays in the event. The `http` output sends
+`json_lines` and `json_date_key false` so it adds no field of its own. Put the key in the
+`RUNTIME_EVENTS_KEY` environment variable:
+
+```yaml
+# fluent-bit.yaml
+service:
+  flush: 1
+  parsers_file: parsers.yaml
+
+pipeline:
+  inputs:
+    - name: tail
+      path: /var/log/tetragon/tetragon.log
+      read_from_head: true
+      parser: tetragon
+
+  outputs:
+    - name: http
+      match: '*'
+      host: vulngraph.example.com
+      port: 443
+      tls: on
+      uri: /api/runtime-events/prod-eu
+      format: json_lines
+      json_date_key: false
+      header: Authorization Bearer ${RUNTIME_EVENTS_KEY}
+```
+
+```yaml
+# parsers.yaml
+parsers:
+  - name: tetragon
+    format: json
+```
+
+Tested with Fluent Bit 4.2.8: a `process_exec`, a `process_kprobe` with a `policy_name` and a
+`process_exit` were delivered in one request, answered `202` with `{"accepted":3,"matched":2,"unmatched":0,"ignored":1}`,
+and both rules appeared on the workload's page with Tetragon's original timestamps.
 
 ## How an event finds its asset
 

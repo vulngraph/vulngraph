@@ -10,7 +10,7 @@ import (
 )
 
 // mergeDriftEvents is what stops the two-query (new + changed) merge in
-// DriftEvents/PGDriftEvents from returning up to 2x the requested limit,
+// ReadDrift/ReadPGDrift from returning up to 2x the requested limit,
 // ordered as "all new-asset events, then all changed/exposure events"
 // instead of one true newest-first feed.
 func TestMergeDriftEvents(t *testing.T) {

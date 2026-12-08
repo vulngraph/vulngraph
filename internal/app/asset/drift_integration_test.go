@@ -102,7 +102,7 @@ func TestCHRepo_EnrichAssetContext(t *testing.T) {
 // The three drift queries embed inventoryReadCond, whose bare `type` column a
 // same-named aggregate alias would shadow (ClickHouse error 184). A textual
 // guard cannot prove the SQL runs, so this executes each one: new assets and
-// new exposures through DriftEvents, and the Postgres-feed context lookup
+// new exposures through ReadDrift, and the Postgres-feed context lookup
 // through enrichAssetContext. An IaC declaration row must stay out of all three.
 func TestCHRepo_DriftQueriesRunAndApplyInventoryGate(t *testing.T) {
 	ctx := context.Background()
@@ -132,8 +132,10 @@ func TestCHRepo_DriftQueriesRunAndApplyInventoryGate(t *testing.T) {
 			return b.Append(declared, "declared_tf_resource", "internet", "internet", "exposed_to_internet", "{}", now)
 		}))
 
-	events, err := repo.DriftEvents(ctx, time.Hour, 5000)
+	read, err := repo.ReadDrift(ctx, time.Hour, 5000, true)
 	require.NoError(t, err)
+	events := read.Events
+	require.False(t, read.Truncated, "a limit above the row count is not truncation")
 	kinds := map[DriftKind]bool{}
 	for _, e := range events {
 		require.NotEqual(t, declared, e.AssetID, "an IaC declaration is not an inventory asset")
@@ -144,6 +146,10 @@ func TestCHRepo_DriftQueriesRunAndApplyInventoryGate(t *testing.T) {
 	}
 	require.True(t, kinds[DriftKindNewAsset], "new asset missing: %v", kinds)
 	require.True(t, kinds[DriftKindNewExposure], "new exposure missing: %v", kinds)
+
+	one, err := repo.ReadDrift(ctx, time.Hour, 1, false)
+	require.NoError(t, err)
+	require.True(t, one.Truncated, "a query that returns as many rows as its limit is truncated")
 
 	enriched := repo.enrichAssetContext(ctx, []DriftEvent{{Kind: DriftKindChanged, AssetID: live}, {Kind: DriftKindChanged, AssetID: declared}})
 	require.Len(t, enriched, 1, "the declaration row is dropped from the Postgres-sourced feed")

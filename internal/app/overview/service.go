@@ -34,7 +34,7 @@ type (
 	}
 	// DriftReader reads inventory changes. asset.DriftSource implements it.
 	DriftReader interface {
-		Events(ctx context.Context, since time.Duration, limit int) ([]asset.DriftEvent, error)
+		Recent(ctx context.Context, since time.Duration, limit int) (asset.DriftRead, error)
 	}
 	// Suppressions lists every suppression and judges expiry on the service
 	// clock. suppress.Service implements it.
@@ -65,8 +65,8 @@ const (
 	// recovery shows within seconds. A section whose source is not wired is not
 	// a failure.
 	degradedTTL = 5 * time.Second
-	// driftFetchLimit bounds the drift read; a result of exactly this size
-	// means the per-kind counts are a lower bound.
+	// driftFetchLimit bounds the drift read; when the read reports it hit its
+	// limit, the per-kind counts are a lower bound.
 	driftFetchLimit = 200
 )
 
@@ -263,11 +263,12 @@ var changeKindRank = map[asset.DriftKind]int{
 }
 
 func (s *Service) changes(ctx context.Context) (ChangesSection, error) {
-	events, err := s.src.Drift.Events(ctx, ChangesWindow, driftFetchLimit)
+	read, err := s.src.Drift.Recent(ctx, ChangesWindow, driftFetchLimit)
 	if err != nil {
-		return ChangesSection{}, fmt.Errorf("drift events: %w", err)
+		return ChangesSection{}, fmt.Errorf("read changes: %w", err)
 	}
-	sec := ChangesSection{Known: true, ByKind: map[string]int{}, CountsAtLeast: len(events) >= driftFetchLimit}
+	events := read.Events
+	sec := ChangesSection{Known: true, ByKind: map[string]int{}, CountsAtLeast: read.Truncated}
 	for _, e := range events {
 		sec.ByKind[string(e.Kind)]++
 	}

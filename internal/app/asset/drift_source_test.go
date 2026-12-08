@@ -12,17 +12,21 @@ import (
 
 type recordingDriftRepo struct {
 	viaPG, viaCH int
+	truncated    bool
+	withFindings []bool
 	err          error
 }
 
-func (r *recordingDriftRepo) DriftEvents(context.Context, time.Duration, int) ([]DriftEvent, error) {
+func (r *recordingDriftRepo) ReadDrift(_ context.Context, _ time.Duration, _ int, withFindings bool) (DriftRead, error) {
 	r.viaCH++
-	return []DriftEvent{{AssetID: "ch"}}, r.err
+	r.withFindings = append(r.withFindings, withFindings)
+	return DriftRead{Events: []DriftEvent{{AssetID: "ch"}}, Truncated: r.truncated}, r.err
 }
 
-func (r *recordingDriftRepo) PGDriftEvents(context.Context, pgDriftPool, time.Duration, int) ([]DriftEvent, error) {
+func (r *recordingDriftRepo) ReadPGDrift(_ context.Context, _ pgDriftPool, _ time.Duration, _ int, withFindings bool) (DriftRead, error) {
 	r.viaPG++
-	return []DriftEvent{{AssetID: "pg"}}, r.err
+	r.withFindings = append(r.withFindings, withFindings)
+	return DriftRead{Events: []DriftEvent{{AssetID: "pg"}}, Truncated: r.truncated}, r.err
 }
 
 type nopDriftPool struct{}
@@ -47,4 +51,18 @@ func TestDriftSource_WrapsRepoErrors(t *testing.T) {
 	ev, err := (&DriftSource{repo: &recordingDriftRepo{err: boom}}).Events(context.Background(), time.Hour, 10)
 	require.ErrorIs(t, err, boom)
 	require.Nil(t, ev)
+}
+
+func TestDriftSource_RecentSkipsFindingsAndReportsTruncation(t *testing.T) {
+	repo := &recordingDriftRepo{truncated: true}
+	src := &DriftSource{repo: repo}
+
+	read, err := src.Recent(context.Background(), time.Hour, 10)
+	require.NoError(t, err)
+	require.True(t, read.Truncated)
+	require.Equal(t, "ch", read.Events[0].AssetID)
+
+	_, err = src.Events(context.Background(), time.Hour, 10)
+	require.NoError(t, err)
+	require.Equal(t, []bool{false, true}, repo.withFindings, "only the REST feed pays for the findings lookup")
 }

@@ -13,8 +13,8 @@ import (
 
 // DriftRepo is the narrow interface the handler needs.
 type DriftRepo interface {
-	DriftEvents(ctx context.Context, since time.Duration, limit int) ([]DriftEvent, error)
-	PGDriftEvents(ctx context.Context, pool pgDriftPool, since time.Duration, limit int) ([]DriftEvent, error)
+	ReadDrift(ctx context.Context, since time.Duration, limit int, withFindings bool) (DriftRead, error)
+	ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.Duration, limit int, withFindings bool) (DriftRead, error)
 }
 
 // DriftHandler serves GET /api/drift/events.

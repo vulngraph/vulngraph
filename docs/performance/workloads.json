@@ -5641,6 +5641,7 @@
         "module:internal/app/asset/domain_derivations.go",
         "module:internal/app/asset/drift.go",
         "module:internal/app/asset/drift_handler.go",
+        "module:internal/app/asset/drift_source.go",
         "module:internal/app/asset/environment.go",
         "module:internal/app/asset/handler.go",
         "module:internal/app/asset/hash.go",

@@ -57,12 +57,13 @@ func (f fakeConnectors) List(_ context.Context, enabledOnly bool) ([]connector.C
 }
 
 type fakeDrift struct {
-	events []asset.DriftEvent
-	err    error
+	events    []asset.DriftEvent
+	truncated bool
+	err       error
 }
 
-func (f fakeDrift) Events(_ context.Context, since time.Duration, limit int) ([]asset.DriftEvent, error) {
-	return f.events, f.err
+func (f fakeDrift) Recent(context.Context, time.Duration, int) (asset.DriftRead, error) {
+	return asset.DriftRead{Events: f.events, Truncated: f.truncated}, f.err
 }
 
 type fakeSuppressions struct {
@@ -302,17 +303,41 @@ func (blockingConnectors) List(ctx context.Context, _ bool) ([]connector.Connect
 	return nil, ctx.Err()
 }
 
-func TestGet_ManyEventsAreCountedAsALowerBound(t *testing.T) {
-	src, _ := goodSources()
-	events := make([]asset.DriftEvent, driftFetchLimit)
-	for i := range events {
-		events[i] = asset.DriftEvent{Kind: asset.DriftKindNewAsset, AssetID: "id", DetectedAt: t0}
+// The source says when it hit its limit; the overview does not guess from the
+// number of events, which can be smaller than the limit after the source drops
+// non-inventory rows.
+func TestGet_TruncatedDriftReadIsALowerBound(t *testing.T) {
+	cases := []struct {
+		name      string
+		events    int
+		truncated bool
+	}{
+		{"few events, truncated by the source", 3, true},
+		{"limit-sized, not truncated", driftFetchLimit, false},
 	}
-	src.Drift = fakeDrift{events: events}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src, _ := goodSources()
+			events := make([]asset.DriftEvent, tc.events)
+			for i := range events {
+				events[i] = asset.DriftEvent{Kind: asset.DriftKindNewAsset, AssetID: "id", DetectedAt: t0}
+			}
+			src.Drift = fakeDrift{events: events, truncated: tc.truncated}
+			now := t0
+			ov, err := newTestService(src, &now).Get(context.Background())
+			require.NoError(t, err)
+			require.Equal(t, tc.truncated, ov.Changes.CountsAtLeast)
+			require.Equal(t, tc.truncated, strings.Contains(ov.Text(), "lower bounds"))
+			require.LessOrEqual(t, len(ov.Changes.Events), MaxChangeEvents)
+		})
+	}
+}
+
+func TestGet_ChangesErrorIsWrappedOnce(t *testing.T) {
+	src, _ := goodSources()
+	src.Drift = fakeDrift{err: errors.New("store down")}
 	now := t0
-	ov, err := newTestService(src, &now).Get(context.Background())
-	require.NoError(t, err)
-	require.True(t, ov.Changes.CountsAtLeast)
-	require.Len(t, ov.Changes.Events, MaxChangeEvents)
-	require.Contains(t, ov.Text(), "lower bounds")
+	svc := newTestService(src, &now)
+	_, err := svc.changes(context.Background())
+	require.Equal(t, "read changes: store down", err.Error())
 }

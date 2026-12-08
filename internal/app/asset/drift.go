@@ -13,36 +13,6 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// DriftSource reads drift events from Postgres when a pool is wired (it
-// surfaces changed assets as well as new ones) and from ClickHouse alone
-// otherwise. The HTTP handler and the estate overview share it.
-type DriftSource struct {
-	repo DriftRepo
-	pool pgDriftPool // nil = ClickHouse-only fallback
-}
-
-// NewDriftSource constructs a DriftSource over repo and an optional pool.
-func NewDriftSource(repo *CHRepo, pool pgDriftPool) *DriftSource {
-	return &DriftSource{repo: repo, pool: pool}
-}
-
-// Events returns inventory changes within since, newest first, at most limit.
-func (s *DriftSource) Events(ctx context.Context, since time.Duration, limit int) ([]DriftEvent, error) {
-	var (
-		events []DriftEvent
-		err    error
-	)
-	if s.pool != nil {
-		events, err = s.repo.PGDriftEvents(ctx, s.pool, since, limit)
-	} else {
-		events, err = s.repo.DriftEvents(ctx, since, limit)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("drift events: %w", err)
-	}
-	return events, nil
-}
-
 // DriftKind describes what changed.
 type DriftKind string
 
@@ -159,9 +129,18 @@ func mergeDriftEvents(events []DriftEvent, limit int) []DriftEvent {
 	return events
 }
 
-// DriftEvents returns recent inventory changes within the lookback window,
-// newest-first, truncated to limit.
-func (r *CHRepo) DriftEvents(ctx context.Context, since time.Duration, limit int) ([]DriftEvent, error) {
+// DriftRead is one bounded drift read. Truncated is true when any underlying
+// query returned as many rows as its limit, so the feed may hold more than the
+// events returned and counts taken from it are lower bounds.
+type DriftRead struct {
+	Events    []DriftEvent
+	Truncated bool
+}
+
+// ReadDrift returns recent inventory changes within the lookback window,
+// newest-first, truncated to limit. withFindings adds each event's open-finding
+// count and explanation; a caller that does not show them skips that query.
+func (r *CHRepo) ReadDrift(ctx context.Context, since time.Duration, limit int, withFindings bool) (DriftRead, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -191,19 +170,25 @@ func (r *CHRepo) DriftEvents(ctx context.Context, since time.Duration, limit int
 		return scanRow(rows, DriftKindNewAsset)
 	}, driftNewAssets, secs, limit)
 	if err != nil {
-		return nil, fmt.Errorf("DriftEvents new_asset: %w", err)
+		return DriftRead{}, fmt.Errorf("ReadDrift new_asset: %w", err)
 	}
+	truncated := len(events) >= limit
+	newAssets := len(events)
 
 	// New exposures
 	err = r.ch.Select(ctx, func(rows driver.Rows) error {
 		return scanRow(rows, DriftKindNewExposure)
 	}, driftNewExposures, secs, limit)
 	if err != nil {
-		return nil, fmt.Errorf("DriftEvents new_exposure: %w", err)
+		return DriftRead{}, fmt.Errorf("ReadDrift new_exposure: %w", err)
 	}
+	truncated = truncated || len(events)-newAssets >= limit
 
 	events = mergeDriftEvents(events, limit)
-	return r.enrichWithFindings(ctx, events), nil
+	if withFindings {
+		events = r.enrichWithFindings(ctx, events)
+	}
+	return DriftRead{Events: events, Truncated: truncated}, nil
 }
 
 // findingsForAssets returns finding counts and worst score per resource_id.
@@ -467,11 +452,12 @@ type assetCtx struct {
 	privateIP string
 }
 
-// PGDriftEvents queries connector_asset_hashes (Postgres) for new and changed
+// ReadPGDrift queries connector_asset_hashes (Postgres) for new and changed
 // assets, then enriches each event with type/provider context from ClickHouse.
-// The /api/drift/events handler uses it in place of the ClickHouse-only
-// DriftEvents when a Postgres pool is wired.
-func (r *CHRepo) PGDriftEvents(ctx context.Context, pool pgDriftPool, since time.Duration, limit int) ([]DriftEvent, error) {
+// DriftSource uses it in place of the ClickHouse-only ReadDrift when a
+// Postgres pool is wired. Truncated reflects the Postgres row counts, taken
+// before events of non-inventory assets are dropped.
+func (r *CHRepo) ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.Duration, limit int, withFindings bool) (DriftRead, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -482,14 +468,14 @@ func (r *CHRepo) PGDriftEvents(ctx context.Context, pool pgDriftPool, since time
 	// New assets from Postgres.
 	rows, err := pool.Query(ctx, pgDriftNew, secs, limit)
 	if err != nil {
-		return nil, fmt.Errorf("PGDriftEvents new: %w", err)
+		return DriftRead{}, fmt.Errorf("ReadPGDrift new: %w", err)
 	}
 	for rows.Next() {
 		var ev DriftEvent
 		var detectedAt time.Time
 		if err := rows.Scan(&ev.AssetID, &ev.AssetName, &ev.PublicIP, &detectedAt); err != nil {
 			rows.Close()
-			return nil, fmt.Errorf("PGDriftEvents new scan: %w", err)
+			return DriftRead{}, fmt.Errorf("ReadPGDrift new scan: %w", err)
 		}
 		ev.Kind = DriftKindNewAsset
 		ev.DetectedAt = detectedAt
@@ -497,13 +483,15 @@ func (r *CHRepo) PGDriftEvents(ctx context.Context, pool pgDriftPool, since time
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("PGDriftEvents new rows: %w", err)
+		return DriftRead{}, fmt.Errorf("ReadPGDrift new rows: %w", err)
 	}
+	truncated := len(events) >= limit
+	newAssets := len(events)
 
 	// Changed assets from Postgres.
 	rows, err = pool.Query(ctx, pgDriftChanged, secs, limit)
 	if err != nil {
-		return nil, fmt.Errorf("PGDriftEvents changed: %w", err)
+		return DriftRead{}, fmt.Errorf("ReadPGDrift changed: %w", err)
 	}
 	for rows.Next() {
 		ev := DriftEvent{Kind: DriftKindChanged}
@@ -512,23 +500,27 @@ func (r *CHRepo) PGDriftEvents(ctx context.Context, pool pgDriftPool, since time
 			&ev.AssetID, &ev.AssetName, &ev.PublicIP, &prevName, &prevIP, &ev.DetectedAt,
 		); err != nil {
 			rows.Close()
-			return nil, fmt.Errorf("PGDriftEvents changed scan: %w", err)
+			return DriftRead{}, fmt.Errorf("ReadPGDrift changed scan: %w", err)
 		}
 		classifyHashChange(&ev, prevName, prevIP)
 		events = append(events, ev)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("PGDriftEvents changed rows: %w", err)
+		return DriftRead{}, fmt.Errorf("ReadPGDrift changed rows: %w", err)
 	}
+	truncated = truncated || len(events)-newAssets >= limit
 
 	if len(events) == 0 {
-		return events, nil
+		return DriftRead{}, nil
 	}
 
 	events = r.enrichAssetContext(ctx, events)
 	events = mergeDriftEvents(events, limit)
-	return r.enrichWithFindings(ctx, events), nil
+	if withFindings {
+		events = r.enrichWithFindings(ctx, events)
+	}
+	return DriftRead{Events: events, Truncated: truncated}, nil
 }
 
 // enrichAssetContext fills in each event's type/provider/region/account/domain/
@@ -600,14 +592,9 @@ func applyAssetContext(events []DriftEvent, ctxMap map[string]assetCtx) []DriftE
 	return kept
 }
 
-// pgDriftPool is the narrow pool interface PGDriftEvents needs.
+// pgDriftPool is the narrow pool interface ReadPGDrift needs.
 // *pgxpool.Pool satisfies it; the interface keeps the asset package free of a
 // hard dependency on pgxpool in non-integration paths.
 type pgDriftPool interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
-
-// compile-time check: CHRepo satisfies the drift interface.
-var _ interface {
-	DriftEvents(context.Context, time.Duration, int) ([]DriftEvent, error)
-} = (*CHRepo)(nil)

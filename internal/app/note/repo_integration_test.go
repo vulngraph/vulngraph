@@ -1,0 +1,92 @@
+//go:build integration
+
+package note
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/db"
+)
+
+const pgDSN = "postgres://graph:graph@localhost:5432/graph?sslmode=disable"
+
+// Requires `docker compose up` and applied migrations (graph migrate).
+func TestPGRepo_NoteLifecycle(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	svc := NewService(NewPGRepo(pool))
+	subject := "it-" + time.Now().Format("150405.000000")
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, "DELETE FROM notes WHERE subject_id = $1", subject)
+		require.NoError(t, err)
+	})
+	add := func(body string, agent bool, expiry time.Duration) (Note, error) {
+		return svc.Add(ctx, NewNote{
+			SubjectKind: SubjectFinding, SubjectID: subject, Body: body, Author: "admin@b.example",
+			ExpiresAt: time.Now().Add(expiry), Agent: agent,
+		})
+	}
+
+	none, err := svc.ForSubject(ctx, SubjectFinding, subject)
+	require.NoError(t, err)
+	require.Empty(t, none)
+
+	first, err := add("public on purpose", false, 24*time.Hour)
+	require.NoError(t, err)
+	require.NotEmpty(t, first.ID)
+	require.False(t, first.CreatedAt.IsZero(), "DB default now() populates the timestamp")
+	require.Equal(t, StatusConfirmed, first.Status)
+
+	proposed, err := add("owned by the data team", true, 24*time.Hour)
+	require.NoError(t, err)
+	require.Equal(t, StatusProposed, proposed.Status)
+	require.Equal(t, AuthorAgent, proposed.AuthorKind)
+	require.True(t, proposed.ConfirmedAt.IsZero())
+
+	list, err := svc.ForSubject(ctx, SubjectFinding, subject)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	require.Equal(t, proposed.ID, list[0].ID, "newest first")
+
+	other, err := svc.ForSubject(ctx, SubjectAsset, subject)
+	require.NoError(t, err)
+	require.Empty(t, other, "kind is part of the subject")
+
+	confirmed, err := svc.Confirm(ctx, proposed.ID, "boss@b.example")
+	require.NoError(t, err)
+	require.Equal(t, StatusConfirmed, confirmed.Status)
+	require.Equal(t, "boss@b.example", confirmed.ConfirmedBy)
+	require.False(t, confirmed.ConfirmedAt.IsZero())
+	require.WithinDuration(t, proposed.ExpiresAt, confirmed.ExpiresAt, time.Millisecond, "confirming does not move the expiry")
+
+	// An expired row is kept in the table but never returned, nor confirmable.
+	var expiredID string
+	require.NoError(t, pool.QueryRow(ctx,
+		`INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at)
+		 VALUES ('finding', $1, 'old', 'x', 'agent', 'proposed', now() - interval '1 hour') RETURNING id`, subject).Scan(&expiredID))
+	list, err = svc.ForSubject(ctx, SubjectFinding, subject)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	_, err = svc.Confirm(ctx, expiredID, "boss@b.example")
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// The cap counts unexpired notes only, and holds at the database.
+	for i := len(list); i < MaxActivePerSubject; i++ {
+		_, err := add("filler", false, 24*time.Hour)
+		require.NoError(t, err)
+	}
+	_, err = add("one too many", false, 24*time.Hour)
+	require.ErrorIs(t, err, ErrTooManyNotes)
+
+	require.NoError(t, svc.Delete(ctx, first.ID, "boss@b.example"))
+	require.ErrorIs(t, svc.Delete(ctx, first.ID, "boss@b.example"), ErrNotFound)
+	_, err = add("fits again", false, 24*time.Hour)
+	require.NoError(t, err)
+}

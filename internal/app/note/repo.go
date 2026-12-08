@@ -1,0 +1,128 @@
+package note
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/vulngraph/vulngraph/internal/db"
+	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
+)
+
+// PGRepo implements Repo on Postgres.
+type PGRepo struct {
+	q *sqlcgen.Queries
+}
+
+func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{q: sqlcgen.New(pool)} }
+
+func (r *PGRepo) InsertIfRoom(ctx context.Context, n Note, now time.Time, maxActive int) (Note, error) {
+	row, err := r.q.InsertNoteIfRoom(ctx, sqlcgen.InsertNoteIfRoomParams{
+		SubjectKind: n.SubjectKind, SubjectID: n.SubjectID, Body: n.Body,
+		Author: n.Author, AuthorKind: n.AuthorKind, Status: n.Status,
+		ExpiresAt: n.ExpiresAt, Now: now, MaxActive: int64(maxActive),
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Note{}, ErrTooManyNotes
+		}
+		return Note{}, fmt.Errorf("InsertIfRoom: %w", err)
+	}
+	return toNote(row), nil
+}
+
+func (r *PGRepo) ListActive(ctx context.Context, kind, subjectID string, now time.Time) ([]Note, error) {
+	rows, err := r.q.ListActiveNotes(ctx, sqlcgen.ListActiveNotesParams{
+		SubjectKind: kind, SubjectID: subjectID, ExpiresAt: now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ListActive: %w", err)
+	}
+	out := make([]Note, len(rows))
+	for i, row := range rows {
+		out[i] = toNote(row)
+	}
+	return out, nil
+}
+
+func (r *PGRepo) Get(ctx context.Context, id string) (Note, error) {
+	row, err := r.q.GetNote(ctx, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Note{}, ErrNotFound
+		}
+		return Note{}, fmt.Errorf("Get: %w", err)
+	}
+	return toNote(row), nil
+}
+
+func (r *PGRepo) Confirm(ctx context.Context, id, by string, now time.Time) (Note, error) {
+	row, err := r.q.ConfirmNote(ctx, sqlcgen.ConfirmNoteParams{ID: id, ConfirmedBy: by, Now: now})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Note{}, ErrNotFound
+		}
+		return Note{}, fmt.Errorf("Confirm: %w", err)
+	}
+	return toNote(row), nil
+}
+
+func (r *PGRepo) Delete(ctx context.Context, id string) error {
+	n, err := r.q.DeleteNote(ctx, id)
+	if err != nil {
+		return fmt.Errorf("Delete: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// insertAudit appends to the shared audit trail. Same table and column order as
+// respond's decision trail — one table, one shape.
+const insertAudit = `INSERT INTO audit_events (id, ts, actor, action, target_type, target_id, details)`
+
+const auditWriteTimeout = 5 * time.Second
+
+// CHAuditRepo persists note audit events in ClickHouse. Note state lives in
+// Postgres; the audit trail lives with every other audit row.
+type CHAuditRepo struct {
+	ch *db.CH
+}
+
+func NewCHAuditRepo(ch *db.CH) *CHAuditRepo { return &CHAuditRepo{ch: ch} }
+
+// RecordAudit appends one audit event.
+func (r *CHAuditRepo) RecordAudit(ctx context.Context, e AuditEvent) error {
+	id := dbutil.DeterministicID(e.TargetID, e.Action, e.Actor, e.TS.Format(time.RFC3339Nano), e.Details)
+
+	// Bounded independently of the caller: the state change is already committed
+	// to Postgres, so a cancelled request must not drop the audit row.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditWriteTimeout)
+	defer cancel()
+
+	err := r.ch.Batch(writeCtx, insertAudit, func(b driver.Batch) error {
+		return b.Append(id, e.TS, e.Actor, e.Action, e.TargetType, e.TargetID, e.Details)
+	})
+	if err != nil {
+		return fmt.Errorf("RecordAudit: %w", err)
+	}
+	return nil
+}
+
+func toNote(row sqlcgen.Note) Note {
+	return Note{
+		ID: row.ID, SubjectKind: row.SubjectKind, SubjectID: row.SubjectID, Body: row.Body,
+		Author: row.Author, AuthorKind: row.AuthorKind, Status: row.Status,
+		CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt,
+		ConfirmedBy: row.ConfirmedBy,
+		// NULL confirmed_at = never confirmed → zero time.
+		ConfirmedAt: row.ConfirmedAt.Time,
+	}
+}

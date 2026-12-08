@@ -1,0 +1,162 @@
+// Package note owns notes: short free-text context a person (or an agent, until
+// a person confirms it) attaches to an asset or a finding, such as "this bucket
+// is public on purpose; owned by the data team". Notes are shown wherever an
+// assistant or a person looks at the subject. They are context only: nothing
+// that scores, decides or suppresses may read them.
+package note
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Subject kinds a note can attach to.
+const (
+	SubjectAsset   = "asset"
+	SubjectFinding = "finding"
+)
+
+// Who wrote a note, and whether a person has vouched for it.
+const (
+	AuthorPerson = "person"
+	AuthorAgent  = "agent"
+
+	StatusConfirmed = "confirmed"
+	StatusProposed  = "proposed"
+)
+
+// Limits.
+const (
+	MaxBodyRunes = 2000
+	// MaxActivePerSubject caps unexpired notes on one asset or finding, so a
+	// subject's notes stay readable in an assistant's context window.
+	MaxActivePerSubject = 20
+	// MaxExpiry caps how far out a person's note may expire.
+	MaxExpiry = 365 * 24 * time.Hour
+	// maxExpiryGrace absorbs a date picker's day granularity and the client's
+	// timezone, as for suppressions.
+	maxExpiryGrace = 24 * time.Hour
+	// AgentMaxExpiry caps a note written by a caller that may be an agent: the
+	// MCP add_note tool, and REST on an API key.
+	AgentMaxExpiry = 30 * 24 * time.Hour
+)
+
+// Note is one piece of context about an asset or a finding. Every note
+// expires; an expired note is not returned by reads.
+type Note struct {
+	ID          string
+	SubjectKind string
+	SubjectID   string
+	Body        string
+	Author      string
+	AuthorKind  string
+	Status      string
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+	// ConfirmedBy and ConfirmedAt are empty/zero until a person confirms a
+	// proposed note.
+	ConfirmedBy string
+	ConfirmedAt time.Time
+}
+
+// Expired reports whether the note has stopped being returned at now.
+func (n Note) Expired(now time.Time) bool { return !now.Before(n.ExpiresAt) }
+
+// NewNote is a request to add a note. Agent is true for a caller that is
+// known to be an agent (the MCP tool); the service also treats any request on
+// an API key as an agent's.
+type NewNote struct {
+	SubjectKind string
+	SubjectID   string
+	Body        string
+	Author      string
+	ExpiresAt   time.Time
+	Agent       bool
+}
+
+// AuditEvent is one row of the shared insert-only `audit_events` trail
+// (ClickHouse). Deleting a note is a hard DELETE and confirming overwrites the
+// row, so each add, confirm and delete appends one.
+type AuditEvent struct {
+	TS         time.Time
+	Actor      string
+	Action     string // one of the AuditAction* values below
+	TargetType string // the note's subject kind
+	TargetID   string // the note's subject id
+	Details    string // JSON: note id, and the fields that identify what changed
+}
+
+// Audit action values written to audit_events.
+const (
+	AuditActionAdd     = "note.add"
+	AuditActionConfirm = "note.confirm"
+	AuditActionDelete  = "note.delete"
+	// AuditActorUnknown is recorded when the caller supplied no actor.
+	AuditActorUnknown = "unknown"
+)
+
+var (
+	ErrNotFound           = errors.New("note: not found")
+	ErrInvalidSubjectKind = errors.New("note: subject_kind must be asset or finding")
+	ErrMissingSubjectID   = errors.New("note: subject_id is required")
+	ErrEmptyBody          = errors.New("note: body is required")
+	ErrBodyTooLong        = errors.New("note: body is too long")
+	ErrMissingExpiry      = errors.New("note: expires_at is required")
+	ErrExpiryInPast       = errors.New("note: expires_at must be in the future")
+	ErrExpiryTooFar       = errors.New("note: expires_at exceeds the maximum note lifetime")
+	// ErrAgentExpiryTooFar: a note from a caller that may be an agent asked for
+	// an expiry past AgentMaxExpiry.
+	ErrAgentExpiryTooFar = errors.New("note: a note from an API key or agent may last at most 30 days")
+	// ErrTooManyNotes: the subject already has MaxActivePerSubject unexpired notes.
+	ErrTooManyNotes = errors.New("note: this subject already has the maximum number of notes")
+	// ErrNeedsPerson: an API key tried to confirm a note; only a person on a
+	// signed-in session may.
+	ErrNeedsPerson = errors.New("note: a note can only be confirmed from a signed-in session")
+)
+
+// ValidSubjectKind reports whether kind is a subject a note can attach to.
+func ValidSubjectKind(kind string) bool { return kind == SubjectAsset || kind == SubjectFinding }
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// validID reports whether id has the shape of a note id, so a malformed id is
+// "not found" rather than a storage error.
+func validID(id string) bool { return uuidPattern.MatchString(id) }
+
+// normalize trims and validates a request's subject and body. The returned
+// request carries the trimmed values.
+func normalize(in NewNote) (NewNote, error) {
+	in.SubjectID = strings.TrimSpace(in.SubjectID)
+	in.Body = strings.TrimSpace(in.Body)
+	switch {
+	case !ValidSubjectKind(in.SubjectKind):
+		return in, ErrInvalidSubjectKind
+	case in.SubjectID == "":
+		return in, ErrMissingSubjectID
+	case in.Body == "":
+		return in, ErrEmptyBody
+	case utf8.RuneCountInString(in.Body) > MaxBodyRunes:
+		return in, fmt.Errorf("%w: at most %d characters", ErrBodyTooLong, MaxBodyRunes)
+	}
+	return in, nil
+}
+
+// validateExpiry checks a requested expiry against now: required, in the
+// future, and no further out than MaxExpiry, or AgentMaxExpiry for an agent.
+func validateExpiry(now, expiresAt time.Time, agent bool) error {
+	switch {
+	case expiresAt.IsZero():
+		return ErrMissingExpiry
+	case !expiresAt.After(now):
+		return ErrExpiryInPast
+	case expiresAt.After(now.Add(MaxExpiry + maxExpiryGrace)):
+		return ErrExpiryTooFar
+	case agent && expiresAt.After(now.Add(AgentMaxExpiry+maxExpiryGrace)):
+		return ErrAgentExpiryTooFar
+	}
+	return nil
+}

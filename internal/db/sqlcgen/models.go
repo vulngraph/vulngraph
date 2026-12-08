@@ -442,6 +442,20 @@ type LoadSetWrite struct {
 	WrittenAt  pgtype.Timestamptz
 }
 
+type Note struct {
+	ID          string
+	SubjectKind string
+	SubjectID   string
+	Body        string
+	Author      string
+	AuthorKind  string
+	Status      string
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+	ConfirmedBy string
+	ConfirmedAt pgtype.Timestamptz
+}
+
 type OsvMalfeedWatermark struct {
 	ID        int16
 	LastSha   string

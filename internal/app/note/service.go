@@ -1,0 +1,168 @@
+package note
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/pkg/log"
+)
+
+// Repo persists notes. PGRepo implements it.
+type Repo interface {
+	// InsertIfRoom stores n unless the subject already has maxActive unexpired
+	// notes at now (ErrTooManyNotes). The count and the insert are one statement.
+	InsertIfRoom(ctx context.Context, n Note, now time.Time, maxActive int) (Note, error)
+	// ListActive returns the subject's notes that expire after now, newest first.
+	ListActive(ctx context.Context, kind, subjectID string, now time.Time) ([]Note, error)
+	// Get returns a note whether or not it has expired (ErrNotFound if absent).
+	Get(ctx context.Context, id string) (Note, error)
+	// Confirm marks an unexpired note confirmed (ErrNotFound if absent or expired).
+	Confirm(ctx context.Context, id, by string, now time.Time) (Note, error)
+	Delete(ctx context.Context, id string) error
+}
+
+// Auditor appends to the insert-only audit trail. *CHAuditRepo implements it.
+type Auditor interface {
+	RecordAudit(ctx context.Context, e AuditEvent) error
+}
+
+type Service struct {
+	repo  Repo
+	audit Auditor // nil = auditing disabled (unit tests)
+	now   func() time.Time
+}
+
+func NewService(repo Repo) *Service { return &Service{repo: repo, now: time.Now} }
+
+// WithAudit attaches the audit sink. Every wiring that serves HTTP must set it.
+func (s *Service) WithAudit(a Auditor) *Service {
+	s.audit = a
+	return s
+}
+
+// viaAPIKey reports whether the request authenticated with an API key, which
+// an agent may hold.
+func viaAPIKey(ctx context.Context) bool {
+	_, ok := auth.APIKeyFromContext(ctx)
+	return ok
+}
+
+// Add stores a note. A note from a caller that may be an agent (in.Agent, or
+// any request on an API key) is stored proposed and capped at AgentMaxExpiry;
+// a person's note is stored confirmed. ErrTooManyNotes when the subject is full.
+func (s *Service) Add(ctx context.Context, in NewNote) (Note, error) {
+	in, err := normalize(in)
+	if err != nil {
+		return Note{}, fmt.Errorf("Add: %w", err)
+	}
+	now := s.now()
+	agent := in.Agent || viaAPIKey(ctx)
+	if err := validateExpiry(now, in.ExpiresAt, agent); err != nil {
+		return Note{}, fmt.Errorf("Add: %w", err)
+	}
+	n := Note{
+		SubjectKind: in.SubjectKind, SubjectID: in.SubjectID, Body: in.Body, Author: in.Author,
+		AuthorKind: AuthorPerson, Status: StatusConfirmed, ExpiresAt: in.ExpiresAt,
+	}
+	if agent {
+		n.AuthorKind, n.Status = AuthorAgent, StatusProposed
+	}
+	saved, err := s.repo.InsertIfRoom(ctx, n, now, MaxActivePerSubject)
+	if err != nil {
+		return Note{}, fmt.Errorf("Add: %w", err)
+	}
+	s.recordAudit(ctx, AuditActionAdd, saved, in.Author, map[string]any{
+		"status": saved.Status, "author_kind": saved.AuthorKind,
+		"expires_at": saved.ExpiresAt.UTC().Format(time.RFC3339),
+	})
+	return saved, nil
+}
+
+// Confirm records that a person vouches for a note. It does not extend the
+// expiry. Confirming an already confirmed note changes nothing. ErrNotFound for
+// an unknown or expired note; ErrNeedsPerson on an API key.
+func (s *Service) Confirm(ctx context.Context, id, by string) (Note, error) {
+	if viaAPIKey(ctx) {
+		return Note{}, fmt.Errorf("Confirm: %w", ErrNeedsPerson)
+	}
+	if !validID(id) {
+		return Note{}, fmt.Errorf("Confirm: %w", ErrNotFound)
+	}
+	now := s.now()
+	cur, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return Note{}, fmt.Errorf("Confirm: %w", err)
+	}
+	if cur.Expired(now) {
+		return Note{}, fmt.Errorf("Confirm: %w", ErrNotFound)
+	}
+	if cur.Status == StatusConfirmed {
+		return cur, nil
+	}
+	n, err := s.repo.Confirm(ctx, id, by, now)
+	if err != nil {
+		return Note{}, fmt.Errorf("Confirm: %w", err)
+	}
+	s.recordAudit(ctx, AuditActionConfirm, n, by, map[string]any{"author": n.Author, "author_kind": n.AuthorKind})
+	return n, nil
+}
+
+// Delete removes a note, expired or not. ErrNotFound if there is none.
+func (s *Service) Delete(ctx context.Context, id, by string) error {
+	if !validID(id) {
+		return fmt.Errorf("Delete: %w", ErrNotFound)
+	}
+	n, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return fmt.Errorf("Delete: %w", err)
+	}
+	if err := s.repo.Delete(ctx, id); err != nil {
+		return fmt.Errorf("Delete: %w", err)
+	}
+	s.recordAudit(ctx, AuditActionDelete, n, by, map[string]any{"author": n.Author, "status": n.Status})
+	return nil
+}
+
+// ForSubject returns the subject's unexpired notes, newest first. A failed
+// read is an error, never an empty list: no notes and unreadable notes differ.
+func (s *Service) ForSubject(ctx context.Context, kind, subjectID string) ([]Note, error) {
+	if !ValidSubjectKind(kind) {
+		return nil, fmt.Errorf("ForSubject: %w", ErrInvalidSubjectKind)
+	}
+	if subjectID == "" {
+		return nil, fmt.Errorf("ForSubject: %w", ErrMissingSubjectID)
+	}
+	out, err := s.repo.ListActive(ctx, kind, subjectID, s.now())
+	if err != nil {
+		return nil, fmt.Errorf("ForSubject: %w", err)
+	}
+	return out, nil
+}
+
+// recordAudit appends one row. A failed audit write is logged, never fatal: the
+// state change is already committed.
+func (s *Service) recordAudit(ctx context.Context, action string, n Note, actor string, details map[string]any) {
+	if s.audit == nil {
+		return
+	}
+	if actor == "" {
+		actor = AuditActorUnknown
+	}
+	details["note_id"] = n.ID
+	encoded := []byte("{}")
+	if b, err := json.Marshal(details); err == nil {
+		encoded = b
+	}
+	event := AuditEvent{
+		TS: s.now().UTC(), Actor: actor, Action: action,
+		TargetType: n.SubjectKind, TargetID: n.SubjectID, Details: string(encoded),
+	}
+	if err := s.audit.RecordAudit(ctx, event); err != nil {
+		log.FromContext(ctx).Error().Err(err).
+			Str("actor", actor).Str("audit_action", action).Str("note_id", n.ID).
+			Msg("note: AUDIT WRITE FAILED — a note change has no audit row")
+	}
+}

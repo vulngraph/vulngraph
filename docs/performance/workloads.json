@@ -5808,6 +5808,25 @@
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
     {
+      "id": "read.note",
+      "title": "read / note",
+      "owner": "performance-assurance (#19)",
+      "weight": 3,
+      "rationale": "Frequent user work or substantial estate-wide query, API or processing cost.",
+      "budget": "interactive",
+      "scenarios": [
+        "interactive"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "module:internal/app/note/domain.go",
+        "module:internal/app/note/handler.go",
+        "module:internal/app/note/repo.go",
+        "module:internal/app/note/service.go"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
       "id": "read.notify",
       "title": "read / notify",
       "owner": "performance-assurance (#19)",
@@ -5977,6 +5996,7 @@
         "module:internal/db/sqlcgen/load_set.sql.go",
         "module:internal/db/sqlcgen/memory.sql.go",
         "module:internal/db/sqlcgen/models.go",
+        "module:internal/db/sqlcgen/note.sql.go",
         "module:internal/db/sqlcgen/osv_malfeed_watermark.sql.go",
         "module:internal/db/sqlcgen/osv_scanned.sql.go",
         "module:internal/db/sqlcgen/pattern_verdicts.sql.go",
@@ -6024,6 +6044,7 @@
         "migration:migrations/postgres/00018_quarantined_pod_candidates.sql",
         "migration:migrations/postgres/00019_cloudflare_connector.sql",
         "migration:migrations/postgres/00020_oci_connector.sql",
+        "migration:migrations/postgres/00021_notes.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

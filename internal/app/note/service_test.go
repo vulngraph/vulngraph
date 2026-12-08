@@ -1,0 +1,409 @@
+package note
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+)
+
+var testNow = time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+
+const day = 24 * time.Hour
+
+// fakeRepo is an in-memory Repo that enforces the same contract as PGRepo.
+type fakeRepo struct {
+	rows    map[string]Note
+	seq     int
+	listErr error
+}
+
+func newFakeRepo() *fakeRepo { return &fakeRepo{rows: map[string]Note{}} }
+
+func (f *fakeRepo) InsertIfRoom(_ context.Context, n Note, now time.Time, maxActive int) (Note, error) {
+	active := 0
+	for _, r := range f.rows {
+		if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID && !r.Expired(now) {
+			active++
+		}
+	}
+	if active >= maxActive {
+		return Note{}, ErrTooManyNotes
+	}
+	f.seq++
+	n.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", f.seq)
+	n.CreatedAt = now.Add(time.Duration(f.seq) * time.Second)
+	f.rows[n.ID] = n
+	return n, nil
+}
+
+func (f *fakeRepo) ListActive(_ context.Context, kind, id string, now time.Time) ([]Note, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []Note
+	for _, r := range f.rows {
+		if r.SubjectKind == kind && r.SubjectID == id && !r.Expired(now) {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (f *fakeRepo) Get(_ context.Context, id string) (Note, error) {
+	n, ok := f.rows[id]
+	if !ok {
+		return Note{}, ErrNotFound
+	}
+	return n, nil
+}
+
+func (f *fakeRepo) Confirm(_ context.Context, id, by string, now time.Time) (Note, error) {
+	n, ok := f.rows[id]
+	if !ok || n.Expired(now) {
+		return Note{}, ErrNotFound
+	}
+	n.Status, n.ConfirmedBy, n.ConfirmedAt = StatusConfirmed, by, now
+	f.rows[id] = n
+	return n, nil
+}
+
+func (f *fakeRepo) Delete(_ context.Context, id string) error {
+	if _, ok := f.rows[id]; !ok {
+		return ErrNotFound
+	}
+	delete(f.rows, id)
+	return nil
+}
+
+type fakeAuditor struct {
+	events []AuditEvent
+	err    error
+}
+
+func (f *fakeAuditor) RecordAudit(_ context.Context, e AuditEvent) error {
+	f.events = append(f.events, e)
+	return f.err
+}
+
+func clockedService(repo Repo) (*Service, *fakeAuditor) {
+	audit := &fakeAuditor{}
+	svc := NewService(repo).WithAudit(audit)
+	svc.now = func() time.Time { return testNow }
+	return svc, audit
+}
+
+func keyCtx() context.Context {
+	ctx := auth.ContextWithUser(context.Background(), auth.User{ID: "u1", Email: "admin@b.example", Role: auth.RoleAdmin})
+	return auth.ContextWithAPIKey(ctx, auth.APIKeyRecord{ID: "k1", UserID: "u1", Scope: "admin"})
+}
+
+func newReq(body string, expiry time.Duration) NewNote {
+	return NewNote{SubjectKind: SubjectAsset, SubjectID: "a-1", Body: body, Author: "alice@example.com", ExpiresAt: testNow.Add(expiry)}
+}
+
+func TestAdd_BodyBounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		body    string
+		wantErr error
+		want    string
+	}{
+		{"empty", "", ErrEmptyBody, ""},
+		{"whitespace only", " \n\t ", ErrEmptyBody, ""},
+		{"one character", "x", nil, "x"},
+		{"trimmed", "  public on purpose \n", nil, "public on purpose"},
+		{"exactly the limit", strings.Repeat("é", MaxBodyRunes), nil, strings.Repeat("é", MaxBodyRunes)},
+		{"one over the limit", strings.Repeat("é", MaxBodyRunes+1), ErrBodyTooLong, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := clockedService(newFakeRepo())
+			n, err := svc.Add(context.Background(), newReq(tc.body, 10*day))
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, n.Body)
+		})
+	}
+}
+
+func TestAdd_SubjectValidation(t *testing.T) {
+	svc, _ := clockedService(newFakeRepo())
+	req := newReq("ok", 10*day)
+
+	req.SubjectKind = "connector"
+	_, err := svc.Add(context.Background(), req)
+	require.ErrorIs(t, err, ErrInvalidSubjectKind)
+
+	req.SubjectKind, req.SubjectID = SubjectFinding, "  "
+	_, err = svc.Add(context.Background(), req)
+	require.ErrorIs(t, err, ErrMissingSubjectID)
+}
+
+func TestAdd_ExpiryBounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		ctx     context.Context
+		expiry  time.Duration
+		zero    bool
+		wantErr error
+	}{
+		{"person: missing", context.Background(), 0, true, ErrMissingExpiry},
+		{"person: now", context.Background(), 0, false, ErrExpiryInPast},
+		{"person: past", context.Background(), -day, false, ErrExpiryInPast},
+		{"person: one second out", context.Background(), time.Second, false, nil},
+		{"person: 365 days", context.Background(), 365 * day, false, nil},
+		{"person: 366 days is inside the picker grace", context.Background(), 366 * day, false, nil},
+		{"person: 367 days", context.Background(), 367 * day, false, ErrExpiryTooFar},
+		{"person may go past 30 days", context.Background(), 90 * day, false, nil},
+		{"api key: 30 days", keyCtx(), 30 * day, false, nil},
+		{"api key: 32 days", keyCtx(), 32 * day, false, ErrAgentExpiryTooFar},
+		{"api key: 90 days", keyCtx(), 90 * day, false, ErrAgentExpiryTooFar},
+		{"api key: past", keyCtx(), -day, false, ErrExpiryInPast},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := clockedService(newFakeRepo())
+			req := newReq("body", tc.expiry)
+			if tc.zero {
+				req.ExpiresAt = time.Time{}
+			}
+			_, err := svc.Add(tc.ctx, req)
+			if tc.wantErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestAdd_AgentExpiryCapIsEnforcedForTheMCPFlag(t *testing.T) {
+	svc, _ := clockedService(newFakeRepo())
+	req := newReq("body", 90*day)
+	req.Agent = true
+	_, err := svc.Add(context.Background(), req)
+	require.ErrorIs(t, err, ErrAgentExpiryTooFar)
+}
+
+func TestAdd_PersonIsConfirmed_AgentIsProposed(t *testing.T) {
+	t.Run("person on a session", func(t *testing.T) {
+		svc, _ := clockedService(newFakeRepo())
+		n, err := svc.Add(context.Background(), newReq("owned by data", 10*day))
+		require.NoError(t, err)
+		require.Equal(t, AuthorPerson, n.AuthorKind)
+		require.Equal(t, StatusConfirmed, n.Status)
+	})
+	t.Run("API key", func(t *testing.T) {
+		svc, _ := clockedService(newFakeRepo())
+		n, err := svc.Add(keyCtx(), newReq("owned by data", 10*day))
+		require.NoError(t, err)
+		require.Equal(t, AuthorAgent, n.AuthorKind)
+		require.Equal(t, StatusProposed, n.Status)
+	})
+	t.Run("agent flag on a session", func(t *testing.T) {
+		svc, _ := clockedService(newFakeRepo())
+		req := newReq("owned by data", 10*day)
+		req.Agent = true
+		n, err := svc.Add(context.Background(), req)
+		require.NoError(t, err)
+		require.Equal(t, AuthorAgent, n.AuthorKind)
+		require.Equal(t, StatusProposed, n.Status)
+	})
+}
+
+func TestAdd_CapsUnexpiredNotesPerSubject(t *testing.T) {
+	repo := newFakeRepo()
+	svc, _ := clockedService(repo)
+	ctx := context.Background()
+
+	for i := 0; i < MaxActivePerSubject; i++ {
+		_, err := svc.Add(ctx, newReq(fmt.Sprintf("note %d", i), 10*day))
+		require.NoError(t, err)
+	}
+	_, err := svc.Add(ctx, newReq("one too many", 10*day))
+	require.ErrorIs(t, err, ErrTooManyNotes)
+
+	other := newReq("other subject", 10*day)
+	other.SubjectID = "a-2"
+	_, err = svc.Add(ctx, other)
+	require.NoError(t, err, "the cap is per subject")
+
+	// An expired note frees its place.
+	for id, n := range repo.rows {
+		if n.SubjectID == "a-1" {
+			n.ExpiresAt = testNow.Add(-time.Hour)
+			repo.rows[id] = n
+			break
+		}
+	}
+	_, err = svc.Add(ctx, newReq("fits now", 10*day))
+	require.NoError(t, err)
+}
+
+func TestForSubject_NewestFirstAndSkipsExpired(t *testing.T) {
+	repo := newFakeRepo()
+	svc, _ := clockedService(repo)
+	ctx := context.Background()
+
+	first, err := svc.Add(ctx, newReq("first", 10*day))
+	require.NoError(t, err)
+	stale, err := svc.Add(ctx, newReq("stale", 10*day))
+	require.NoError(t, err)
+	third, err := svc.Add(ctx, newReq("third", 10*day))
+	require.NoError(t, err)
+	stale.ExpiresAt = testNow.Add(-time.Second)
+	repo.rows[stale.ID] = stale
+
+	got, err := svc.ForSubject(ctx, SubjectAsset, "a-1")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, third.ID, got[0].ID)
+	require.Equal(t, first.ID, got[1].ID)
+
+	none, err := svc.ForSubject(ctx, SubjectFinding, "a-1")
+	require.NoError(t, err)
+	require.Empty(t, none, "kind is part of the subject")
+}
+
+func TestForSubject_ErrorsAreNotEmptyLists(t *testing.T) {
+	repo := newFakeRepo()
+	repo.listErr = errors.New("pg down")
+	svc, _ := clockedService(repo)
+
+	got, err := svc.ForSubject(context.Background(), SubjectAsset, "a-1")
+	require.Error(t, err)
+	require.Nil(t, got)
+
+	_, err = svc.ForSubject(context.Background(), "nope", "a-1")
+	require.ErrorIs(t, err, ErrInvalidSubjectKind)
+	_, err = svc.ForSubject(context.Background(), SubjectAsset, "")
+	require.ErrorIs(t, err, ErrMissingSubjectID)
+}
+
+func TestConfirm(t *testing.T) {
+	setup := func(t *testing.T) (*Service, *fakeRepo, *fakeAuditor, Note) {
+		repo := newFakeRepo()
+		svc, audit := clockedService(repo)
+		n, err := svc.Add(keyCtx(), newReq("proposed", 10*day))
+		require.NoError(t, err)
+		audit.events = nil
+		return svc, repo, audit, n
+	}
+
+	t.Run("proposed becomes confirmed without extending expiry", func(t *testing.T) {
+		svc, _, audit, n := setup(t)
+		got, err := svc.Confirm(context.Background(), n.ID, "boss@example.com")
+		require.NoError(t, err)
+		require.Equal(t, StatusConfirmed, got.Status)
+		require.Equal(t, "boss@example.com", got.ConfirmedBy)
+		require.Equal(t, testNow, got.ConfirmedAt)
+		require.Equal(t, n.ExpiresAt, got.ExpiresAt)
+		require.Equal(t, AuthorAgent, got.AuthorKind, "confirming does not change who wrote it")
+		require.Len(t, audit.events, 1)
+		require.Equal(t, AuditActionConfirm, audit.events[0].Action)
+	})
+	t.Run("already confirmed is a no-op", func(t *testing.T) {
+		svc, _, audit, n := setup(t)
+		_, err := svc.Confirm(context.Background(), n.ID, "boss@example.com")
+		require.NoError(t, err)
+		got, err := svc.Confirm(context.Background(), n.ID, "other@example.com")
+		require.NoError(t, err)
+		require.Equal(t, "boss@example.com", got.ConfirmedBy)
+		require.Len(t, audit.events, 1)
+	})
+	t.Run("an API key may not confirm", func(t *testing.T) {
+		svc, repo, _, n := setup(t)
+		_, err := svc.Confirm(keyCtx(), n.ID, "agent")
+		require.ErrorIs(t, err, ErrNeedsPerson)
+		require.Equal(t, StatusProposed, repo.rows[n.ID].Status)
+	})
+	t.Run("expired", func(t *testing.T) {
+		svc, repo, _, n := setup(t)
+		n.ExpiresAt = testNow.Add(-time.Second)
+		repo.rows[n.ID] = n
+		_, err := svc.Confirm(context.Background(), n.ID, "boss@example.com")
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+	t.Run("unknown and malformed ids", func(t *testing.T) {
+		svc, _, _, _ := setup(t)
+		_, err := svc.Confirm(context.Background(), "00000000-0000-0000-0000-999999999999", "x")
+		require.ErrorIs(t, err, ErrNotFound)
+		_, err = svc.Confirm(context.Background(), "not-a-uuid", "x")
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+}
+
+func TestDelete(t *testing.T) {
+	repo := newFakeRepo()
+	svc, audit := clockedService(repo)
+	n, err := svc.Add(context.Background(), newReq("gone soon", 10*day))
+	require.NoError(t, err)
+	audit.events = nil
+
+	require.NoError(t, svc.Delete(context.Background(), n.ID, "boss@example.com"))
+	require.Empty(t, repo.rows)
+	require.Len(t, audit.events, 1)
+	require.Equal(t, AuditActionDelete, audit.events[0].Action)
+
+	require.ErrorIs(t, svc.Delete(context.Background(), n.ID, "boss@example.com"), ErrNotFound)
+	require.ErrorIs(t, svc.Delete(context.Background(), "not-a-uuid", "boss@example.com"), ErrNotFound)
+	require.Len(t, audit.events, 1, "a failed delete leaves no audit row")
+}
+
+func TestAudit_AddConfirmDeleteEachRecordAnEvent(t *testing.T) {
+	repo := newFakeRepo()
+	svc, audit := clockedService(repo)
+	ctx := context.Background()
+
+	n, err := svc.Add(keyCtx(), newReq("secret-free text", 10*day))
+	require.NoError(t, err)
+	_, err = svc.Confirm(ctx, n.ID, "boss@example.com")
+	require.NoError(t, err)
+	require.NoError(t, svc.Delete(ctx, n.ID, "boss@example.com"))
+
+	require.Len(t, audit.events, 3)
+	for i, want := range []string{AuditActionAdd, AuditActionConfirm, AuditActionDelete} {
+		e := audit.events[i]
+		require.Equal(t, want, e.Action)
+		require.Equal(t, SubjectAsset, e.TargetType)
+		require.Equal(t, "a-1", e.TargetID)
+		var d map[string]any
+		require.NoError(t, json.Unmarshal([]byte(e.Details), &d))
+		require.Equal(t, n.ID, d["note_id"])
+	}
+	require.Equal(t, "alice@example.com", audit.events[0].Actor)
+	require.Equal(t, "boss@example.com", audit.events[1].Actor)
+	require.NotContains(t, audit.events[0].Details, "secret-free text", "the body stays out of the audit trail")
+}
+
+func TestAudit_FailureDoesNotFailTheWrite(t *testing.T) {
+	repo := newFakeRepo()
+	svc, audit := clockedService(repo)
+	audit.err = errors.New("clickhouse down")
+
+	_, err := svc.Add(context.Background(), newReq("body", 10*day))
+	require.NoError(t, err)
+	require.Len(t, repo.rows, 1)
+}
+
+func TestAudit_BlankActorIsRecordedAsUnknown(t *testing.T) {
+	svc, audit := clockedService(newFakeRepo())
+	req := newReq("body", 10*day)
+	req.Author = ""
+	_, err := svc.Add(context.Background(), req)
+	require.NoError(t, err)
+	require.Equal(t, AuditActorUnknown, audit.events[0].Actor)
+}

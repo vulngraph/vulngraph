@@ -167,7 +167,7 @@ export function AssetDetail() {
             {canReceiveRuntimeEvents(asset.data.type) && (
               <Card className="md:col-span-2">
                 <span className="mb-2 block text-[11px] uppercase text-text-3">Runtime events</span>
-                <RuntimeEvents assetId={id} />
+                <RuntimeEvents assetId={id} assetName={asset.data.name} />
               </Card>
             )}
           </div>

@@ -1,5 +1,17 @@
 import { expect, test } from "vitest";
-import { activityCells, ruleTitle, severityTone, stripFalcoPrefix, whatHappened } from "./runtimeEvents";
+import {
+  activityCells,
+  agoWords,
+  expectedKind,
+  expectedLast,
+  ruleTitle,
+  seenBeforeLine,
+  severityTone,
+  signalContext,
+  stripFalcoPrefix,
+  whatHappened,
+} from "./runtimeEvents";
+import type { RuntimeEventSummary } from "./api";
 
 test("severityTone maps Falco priorities onto the app's severity colours", () => {
   expect(severityTone("critical")).toBe("critical");
@@ -69,4 +81,111 @@ test("activityCells buckets a week of hours into 28 six-hour cells, oldest first
   expect(cells[26]).toBe(1);
   expect(cells[0]).toBe(1);
   expect(cells.reduce((a, b) => a + b, 0)).toBe(4);
+});
+
+const NOW = Date.parse("2026-12-08T12:00:00Z");
+const before = (ms: number) => new Date(NOW - ms).toISOString();
+const H = 3_600_000;
+
+test("agoWords uses whole units with the right plural", () => {
+  expect(agoWords(before(5_000), NOW)).toBe("just now");
+  expect(agoWords(before(60_000), NOW)).toBe("1 minute ago");
+  expect(agoWords(before(59 * 60_000), NOW)).toBe("59 minutes ago");
+  expect(agoWords(before(H), NOW)).toBe("1 hour ago");
+  expect(agoWords(before(23 * H), NOW)).toBe("23 hours ago");
+  expect(agoWords(before(24 * H), NOW)).toBe("1 day ago");
+  expect(agoWords(before(6 * 24 * H + H), NOW)).toBe("6 days ago");
+  expect(agoWords(before(-H), NOW)).toBe("just now");
+  expect(agoWords("not a date", NOW)).toBe("at an unknown time");
+});
+
+test("seenBeforeLine counts days when there is more than one, else only the first sighting", () => {
+  const first = before(6 * 24 * H);
+  expect(seenBeforeLine({ first_seen: first, active_days: 4 }, 7, NOW)).toBe("Seen on 4 of the last 7 days · first seen 6 days ago");
+  expect(seenBeforeLine({ first_seen: first, active_days: 2 }, 7, NOW)).toBe("Seen on 2 of the last 7 days · first seen 6 days ago");
+  expect(seenBeforeLine({ first_seen: before(2 * H), active_days: 1 }, 7, NOW)).toBe("First seen 2 hours ago");
+  expect(seenBeforeLine({ first_seen: before(H), active_days: 1 }, 7, NOW)).toBe("First seen 1 hour ago");
+  expect(seenBeforeLine({ first_seen: first, active_days: undefined as unknown as number }, 7, NOW)).toBe("First seen 6 days ago");
+});
+
+const exp = (over: Record<string, unknown> = {}) =>
+  ({
+    status: "confirmed",
+    reason: "r",
+    set_by: "a@x.example",
+    author_kind: "person",
+    set_at: "2026-12-01T00:00:00Z",
+    expires_at: "2026-12-20T00:00:00Z",
+    expired: false,
+    ...over,
+  }) as NonNullable<RuntimeEventSummary["expected"]>;
+
+test("expectedKind: only a confirmed, unlapsed mark is expected", () => {
+  expect(expectedKind({})).toBeUndefined();
+  expect(expectedKind({ expected: exp() })).toBe("expected");
+  expect(expectedKind({ expected: exp({ status: "proposed" }) })).toBe("suggested");
+  expect(expectedKind({ expected: exp({ expired: true }) })).toBe("lapsed");
+  expect(expectedKind({ expected: exp({ status: "proposed", expired: true }) })).toBe("lapsed");
+});
+
+test("expectedLast moves expected rules after the rest and keeps each group's order", () => {
+  const rows: { id: string; expected?: ReturnType<typeof exp> }[] = [
+    { id: "a", expected: exp() },
+    { id: "b" },
+    { id: "c", expected: exp({ status: "proposed" }) },
+    { id: "d", expected: exp() },
+    { id: "e", expected: exp({ expired: true }) },
+  ];
+  expect(expectedLast(rows).map((r) => r.id)).toEqual(["b", "c", "e", "a", "d"]);
+  expect(rows.map((r) => r.id)).toEqual(["a", "b", "c", "d", "e"]);
+});
+
+const sample = (over: Record<string, unknown> = {}) =>
+  ({
+    source: "falco",
+    rule: "Terminal shell in container",
+    severity: "notice",
+    first_seen: "2026-12-02T10:00:00Z",
+    last_seen: "2026-12-08T09:00:00Z",
+    active_hours: 6,
+    active_days: 4,
+    active_hour_starts: [],
+    latest: { message: "RAW EVENT MESSAGE" },
+    ...over,
+  }) as unknown as RuntimeEventSummary;
+
+test("signalContext names the workload, the signal and the expected state, never the raw message", () => {
+  const base = { assetId: "lab/deployment/shop/checkout", assetName: "checkout", windowDays: 7, command: "/bin/sh -i", marksKnown: true };
+  const none = signalContext({ ...base, event: sample() });
+  expect(none).toContain("workload checkout (asset id lab/deployment/shop/checkout)");
+  expect(none).toContain("rule: Terminal shell in container");
+  expect(none).toContain("sensor: falco; severity: notice");
+  expect(none).toContain("last seen: 2026-12-08T09:00:00Z");
+  expect(none).toContain("seen on 4 of the last 7 days, 6 active hours (samples, not counts)");
+  expect(none).toContain("sample command: /bin/sh -i");
+  expect(none).toContain("expected: no mark");
+  expect(none).not.toContain("RAW EVENT MESSAGE");
+
+  expect(signalContext({ ...base, event: sample({ expected: exp({ reason: "release job" }) }) })).toMatch(
+    /expected: marked expected until .* by a@x\.example: release job/,
+  );
+  expect(signalContext({ ...base, event: sample({ expected: exp({ status: "proposed" }) }) })).toContain(
+    "expected: suggested as expected by an agent, not confirmed by a person: r",
+  );
+  expect(signalContext({ ...base, event: sample({ expected: exp({ expired: true }) }) })).toMatch(/expected: was marked expected until .* \(lapsed, so not expected now\)/);
+  expect(signalContext({ ...base, marksKnown: false, event: sample() })).toContain("expected: not known");
+  expect(signalContext({ ...base, event: sample({ severity: undefined }) })).toContain("severity: none stated");
+});
+
+test("signalContext clips a long command and a long reason", () => {
+  const ctx = signalContext({
+    assetId: "a",
+    windowDays: 7,
+    command: "x".repeat(400),
+    marksKnown: true,
+    event: sample({ expected: exp({ reason: "y".repeat(300) }) }),
+  });
+  expect(ctx).toContain(`sample command: ${"x".repeat(300)}…`);
+  expect(ctx).toContain(`${"y".repeat(200)}…`);
+  expect(ctx).not.toContain("y".repeat(201));
 });

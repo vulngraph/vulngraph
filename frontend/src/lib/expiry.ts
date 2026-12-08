@@ -19,6 +19,11 @@ function addDays(now: Date, days: number): Date {
   return d;
 }
 
+// expiryAfterDays is the picker value n days from now.
+export function expiryAfterDays(days: number, now: Date = new Date()): string {
+  return localDate(addDays(now, days));
+}
+
 // expiryBounds are the picker's default, min (tomorrow) and max (a year out).
 export function expiryBounds(now: Date = new Date()) {
   return {

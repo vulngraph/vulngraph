@@ -12,6 +12,7 @@ import {
   type UpdatePolicyPayload,
   type AssetDiskScan,
   type AssetRuntimeEvents,
+  type RuntimeEventExpected,
   type AssetPage,
   type AssetSummary,
   type BlastRadius,
@@ -787,6 +788,48 @@ export function useAssetRuntimeEvents(id: string) {
     queryKey: ["asset", id, "runtime-events"],
     queryFn: () => api.get<AssetRuntimeEvents>(`/api/assets/${encodeURIComponent(id)}/runtime-events`),
     enabled: !!id,
+  });
+}
+
+function invalidateRuntimeEvents(qc: ReturnType<typeof useQueryClient>, assetId: string) {
+  return qc.invalidateQueries({ queryKey: ["asset", assetId, "runtime-events"] });
+}
+
+const expectedPath = (assetId: string) => `/api/assets/${encodeURIComponent(assetId)}/runtime-events/expected`;
+
+// useSetRuntimeExpected marks one runtime rule on a workload expected. expiresAt
+// (RFC 3339) is required by the API.
+export function useSetRuntimeExpected(assetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (m: { source: string; rule: string; reason: string; expiresAt: string }) =>
+      api.put<RuntimeEventExpected>(expectedPath(assetId), {
+        source: m.source,
+        rule: m.rule,
+        reason: m.reason,
+        expires_at: m.expiresAt,
+      }),
+    onSuccess: () => invalidateRuntimeEvents(qc, assetId),
+  });
+}
+
+// useConfirmRuntimeExpected confirms an agent's proposed mark.
+export function useConfirmRuntimeExpected(assetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (m: { source: string; rule: string }) =>
+      api.post<RuntimeEventExpected>(`${expectedPath(assetId)}/confirm`, m),
+    onSuccess: () => invalidateRuntimeEvents(qc, assetId),
+  });
+}
+
+// useClearRuntimeExpected removes a mark, whether confirmed, proposed or lapsed.
+export function useClearRuntimeExpected(assetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (m: { source: string; rule: string }) =>
+      api.del<void>(`${expectedPath(assetId)}?source=${encodeURIComponent(m.source)}&rule=${encodeURIComponent(m.rule)}`),
+    onSuccess: () => invalidateRuntimeEvents(qc, assetId),
   });
 }
 

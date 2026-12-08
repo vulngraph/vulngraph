@@ -1,16 +1,22 @@
-import { useEffect, useId, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { RuntimeEventSummary } from "../lib/api";
-import { useAssetRuntimeEvents } from "../lib/queries";
+import { openAssistant } from "../lib/assistant";
+import { useAssetRuntimeEvents, useIsAdmin } from "../lib/queries";
 import { timeAgo } from "../lib/format";
 import {
   FALCO_ORDER,
   activityCells,
+  expectedKind,
+  expectedLast,
   ruleTitle,
+  seenBeforeLine,
   severityTone,
+  signalContext,
   whatHappened,
   type SeverityTone,
 } from "../lib/runtimeEvents";
+import { ClearExpectedButton, ExpectedChip, ExpectedLine, MarkExpectedForm } from "./RuntimeExpected";
 import { SeverityBadge } from "./ui";
 
 // Kubernetes asset types a sensor event can be attached to: workloads, pods and
@@ -40,12 +46,16 @@ const ACCENT: Record<SeverityTone | "none", { edge: string; cell: string; cellFu
 // reported for an asset in the last 7 days. The rows are samples, never counts,
 // and are context only: they do not change a score. Their text comes from
 // inside the workload, so it is rendered as plain text.
-export function RuntimeEvents({ assetId }: { assetId: string }) {
+export function RuntimeEvents({ assetId, assetName }: { assetId: string; assetName?: string }) {
   const q = useAssetRuntimeEvents(assetId);
+  const isAdmin = useIsAdmin();
   const [expanded, setExpanded] = useState(false);
   useEffect(() => setExpanded(false), [assetId]);
-  const events = q.data?.events ?? [];
+  const events = expectedLast(q.data?.events ?? []);
   const shown = expanded ? events : events.slice(0, COLLAPSED_RULES);
+  const marksKnown = q.data?.expectations_known !== false;
+  const expectedCount = events.filter((e) => expectedKind(e) === "expected").length;
+  const firstExpected = events.findIndex((e) => expectedKind(e) === "expected");
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -59,6 +69,11 @@ export function RuntimeEvents({ assetId }: { assetId: string }) {
           Could not load runtime events: {(q.error as Error).message}
         </span>
       )}
+      {q.data && !marksKnown && (
+        <span role="status" className="text-[11px] text-amber">
+          Expected marks could not be loaded, so no rule is shown as expected.
+        </span>
+      )}
       {q.data && q.data.events.length === 0 && (
         <span className="text-[11px] text-text-3">
           No runtime events in the last {q.data.window_days} days. That does not show the workload was quiet.
@@ -66,8 +81,22 @@ export function RuntimeEvents({ assetId }: { assetId: string }) {
       )}
       {events.length > 0 && (
         <ul className="flex flex-col gap-2">
-          {shown.map((e) => (
-            <EventCard key={`${e.source}/${e.rule}`} event={e} />
+          {shown.map((e, i) => (
+            <Fragment key={`${e.source}/${e.rule}`}>
+              {i === firstExpected && (
+                <li role="separator" className="pt-1 text-[11px] font-medium uppercase text-text-3">
+                  Expected ({expectedCount})
+                </li>
+              )}
+              <EventCard
+                event={e}
+                assetId={assetId}
+                assetName={assetName}
+                windowDays={q.data?.window_days ?? 7}
+                isAdmin={isAdmin && marksKnown}
+                marksKnown={marksKnown}
+              />
+            </Fragment>
           ))}
         </ul>
       )}
@@ -151,8 +180,24 @@ export function commandLine(binary?: string, args?: string): string {
   return [binary, a].filter(Boolean).join(" ");
 }
 
-function EventCard({ event: e }: { event: RuntimeEventSummary }) {
+function EventCard({
+  event: e,
+  assetId,
+  assetName,
+  windowDays,
+  isAdmin,
+  marksKnown,
+}: {
+  event: RuntimeEventSummary;
+  assetId: string;
+  assetName?: string;
+  windowDays: number;
+  isAdmin: boolean;
+  marksKnown: boolean;
+}) {
   const l = e.latest;
+  const kind = expectedKind(e);
+  const quiet = kind === "expected";
   const tone = severityTone(e.severity);
   const accent = ACCENT[tone ?? "none"];
   const { title, raw } = ruleTitle(e.source, e.rule);
@@ -166,63 +211,100 @@ function EventCard({ event: e }: { event: RuntimeEventSummary }) {
   ];
   const detailsId = useId();
   const [open, setOpen] = useState(false);
+  const [marking, setMarking] = useState(false);
+  const askAI = () =>
+    openAssistant({
+      question: "Explain this runtime signal and tell me what to do next.",
+      context: signalContext({ assetId, assetName, event: e, windowDays, command: cmd, marksKnown }),
+    });
   return (
-    <li className={`rounded-lg border border-l-[3px] border-border-subtle bg-surface p-3 ${accent.edge}`}>
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1 basis-56">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="break-words text-[13px] font-medium text-text">{title}</span>
-            {raw && <span className="font-mono text-[11px] text-text-3">{raw}</span>}
-            <SourceBadge source={e.source} />
-            {tone && <SeverityBadge severity={tone} label={e.severity} />}
+    <li
+      className={`rounded-lg border border-l-[3px] border-border-subtle p-3 ${accent.edge} ${
+        quiet ? "bg-surface-2/60" : "bg-surface"
+      }`}
+    >
+      <div className={quiet ? "opacity-80 transition-opacity focus-within:opacity-100 hover:opacity-100" : ""}>
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-1 basis-56">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="break-words text-[13px] font-medium text-text">{title}</span>
+              {raw && <span className="font-mono text-[11px] text-text-3">{raw}</span>}
+              <SourceBadge source={e.source} />
+              {tone && <SeverityBadge severity={tone} label={e.severity} />}
+              {quiet && <ExpectedChip />}
+            </div>
+            <p className="mt-0.5 text-[11px] text-text-3">{seenBeforeLine(e, windowDays)}</p>
+            {what && what !== title && <p className="mt-1 break-words text-[12px] text-text-2">{what}</p>}
           </div>
-          {what && what !== title && <p className="mt-1 break-words text-[12px] text-text-2">{what}</p>}
-        </div>
-        <div className="flex shrink-0 flex-row flex-wrap items-center gap-x-3 gap-y-1 sm:flex-col sm:items-end sm:gap-1.5">
-          <time
-            dateTime={e.last_seen}
-            className="text-[11px] text-text-3"
-            title={`last seen ${new Date(e.last_seen).toLocaleString()}, first sampled ${new Date(e.first_seen).toLocaleString()}`}
-          >
-            last seen {timeAgo(e.last_seen)}
-          </time>
-          <ActivityStrip hours={e.active_hour_starts} activeHours={e.active_hours} tone={tone} />
-        </div>
-      </div>
-      {cmd && (
-        <pre
-          title={cmd}
-          className="mt-1.5 truncate rounded border border-border-subtle bg-surface-2 px-2 py-1 font-mono text-[11px] text-text-2"
-        >
-          {cmd}
-        </pre>
-      )}
-      <div className="mt-2 flex flex-wrap items-center gap-1">
-        {chips.map(([k, v]) =>
-          v ? (
-            <span
-              key={k}
-              title={`${k}: ${v}`}
-              className="inline-flex max-w-full items-baseline gap-1 rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-text-2"
+          <div className="flex shrink-0 flex-row flex-wrap items-center gap-x-3 gap-y-1 sm:flex-col sm:items-end sm:gap-1.5">
+            <time
+              dateTime={e.last_seen}
+              className="text-[11px] text-text-3"
+              title={`last seen ${new Date(e.last_seen).toLocaleString()}, first sampled ${new Date(e.first_seen).toLocaleString()}`}
             >
-              <span className="shrink-0 text-text-3">{k}</span>
-              <span className="min-w-0 max-w-[16rem] truncate">{v}</span>
-            </span>
-          ) : null,
+              last seen {timeAgo(e.last_seen)}
+            </time>
+            <ActivityStrip hours={e.active_hour_starts} activeHours={e.active_hours} tone={tone} />
+          </div>
+        </div>
+        <ExpectedLine assetId={assetId} event={e} isAdmin={isAdmin} />
+        {cmd && (
+          <pre
+            title={cmd}
+            className="mt-1.5 truncate rounded border border-border-subtle bg-surface-2 px-2 py-1 font-mono text-[11px] text-text-2"
+          >
+            {cmd}
+          </pre>
         )}
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          aria-controls={detailsId}
-          aria-label={`Details for ${title}`}
-          className="ml-auto inline-flex items-center gap-0.5 text-[11px] text-teal hover:underline"
-        >
-          <ChevronRight aria-hidden className={`h-3 w-3 transition-transform ${open ? "rotate-90" : ""}`} />
-          Details
-        </button>
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          {chips.map(([k, v]) =>
+            v ? (
+              <span
+                key={k}
+                title={`${k}: ${v}`}
+                className="inline-flex max-w-full items-baseline gap-1 rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-text-2"
+              >
+                <span className="shrink-0 text-text-3">{k}</span>
+                <span className="min-w-0 max-w-[16rem] truncate">{v}</span>
+              </span>
+            ) : null,
+          )}
+          <span className="ml-auto flex items-center gap-3">
+            <button
+              type="button"
+              onClick={askAI}
+              aria-label={`Ask AI about ${title}`}
+              className="text-[11px] text-teal hover:underline"
+            >
+              Ask AI →
+            </button>
+            {isAdmin && kind === "expected" && <ClearExpectedButton assetId={assetId} event={e} />}
+            {isAdmin && kind !== "expected" && kind !== "suggested" && !marking && (
+              <button
+                type="button"
+                onClick={() => setMarking(true)}
+                aria-label={`Mark ${title} as expected`}
+                className="text-[11px] text-text-2 hover:underline"
+              >
+                Mark as expected
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              aria-controls={detailsId}
+              aria-label={`Details for ${title}`}
+              className="inline-flex items-center gap-0.5 text-[11px] text-teal hover:underline"
+            >
+              <ChevronRight aria-hidden className={`h-3 w-3 transition-transform ${open ? "rotate-90" : ""}`} />
+              Details
+            </button>
+          </span>
+        </div>
+        {marking && <MarkExpectedForm assetId={assetId} event={e} onDone={() => setMarking(false)} />}
+        {open && <Details id={detailsId} event={e} />}
       </div>
-      {open && <Details id={detailsId} event={e} />}
     </li>
   );
 }
@@ -244,6 +326,7 @@ function Details({ id, event: e }: { id: string; event: RuntimeEventSummary }) {
     ["Arguments", l.args],
     ["First sampled", new Date(e.first_seen).toLocaleString()],
     ["Last seen", new Date(e.last_seen).toLocaleString()],
+    ["Active days", e.active_days === undefined ? undefined : String(e.active_days)],
     ["Active hours", String(e.active_hours)],
     ["Message", l.message],
   ];

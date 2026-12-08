@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -264,4 +264,293 @@ test("the command line is the binary then its arguments, without repeating the b
   expect(commandLine("/usr/bin/cat", "")).toBe("/usr/bin/cat");
   expect(commandLine(undefined, "-x")).toBe("-x");
   expect(commandLine(undefined, undefined)).toBe("");
+});
+
+// ── Seen before, expected marks and Ask AI ───────────────────────────────────
+
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const ahead = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+const seen = (over: Record<string, unknown> = {}) => ({
+  ...falco,
+  first_seen: ago(6 * DAY),
+  last_seen: ago(2 * HOUR),
+  active_days: 4,
+  active_hour_starts: [ago(2 * HOUR)],
+  ...over,
+});
+
+const mark = (over: Record<string, unknown> = {}) => ({
+  status: "confirmed",
+  reason: "release job opens a shell",
+  set_by: "alice@example.com",
+  author_kind: "person",
+  set_at: ago(DAY),
+  expires_at: ahead(20),
+  expired: false,
+  ...over,
+});
+
+const eventsWith = (rows: unknown[], known = true) =>
+  http.get("/api/assets/k-1/runtime-events", () =>
+    HttpResponse.json({ asset_id: "k-1", window_days: 7, events: rows, has_more: false, expectations_known: known }),
+  );
+
+const second = (over: Record<string, unknown> = {}) => ({ ...seen(), rule: "Read sensitive file", severity: "warning", ...over });
+
+test("each card says how often and since when the rule was seen", async () => {
+  server.use(
+    meHandler("viewer"),
+    eventsWith([
+      seen(),
+      second({ rule: "Once", active_days: 1, first_seen: ago(2 * HOUR) }),
+      second({ rule: "Yesterday", active_days: 1, first_seen: ago(DAY + HOUR) }),
+    ]),
+  );
+  renderEvents();
+
+  expect(await screen.findByText("Seen on 4 of the last 7 days · first seen 6 days ago")).toBeInTheDocument();
+  expect(screen.getByText("First seen 2 hours ago")).toBeInTheDocument();
+  expect(screen.getByText("First seen 1 day ago")).toBeInTheDocument();
+});
+
+test("a confirmed mark shows the chip and the reason, keeps the severity, and sorts last under a divider", async () => {
+  server.use(
+    meHandler("viewer"),
+    eventsWith([seen({ expected: mark() }), second({ rule: "Plain" }), second({ rule: "Other" })]),
+  );
+  renderEvents();
+
+  expect(await screen.findByText("Plain")).toBeInTheDocument();
+  const cards = screen.getAllByRole("listitem").filter((li) => li.tagName === "LI" && !li.getAttribute("role"));
+  expect(cards.map((c) => within(c).getByText(/^(Terminal shell in container|Plain|Other)$/).textContent)).toEqual([
+    "Plain",
+    "Other",
+    "Terminal shell in container",
+  ]);
+  expect(screen.getByRole("separator")).toHaveTextContent("Expected (1)");
+  const card = cards[2];
+  expect(within(card).getByText("Expected")).toBeInTheDocument();
+  expect(within(card).getByText("notice")).toBeInTheDocument();
+  expect(card.className).toContain("border-l-sky");
+  expect(within(card).getByText(/^Expected until .* — release job opens a shell · set by alice@example\.com$/)).toBeInTheDocument();
+  expect(within(cards[0]).queryByText("Expected")).not.toBeInTheDocument();
+});
+
+test("a marked rule is sorted last even if the server sent it first", async () => {
+  server.use(meHandler("viewer"), eventsWith([seen({ expected: mark() }), second()]));
+  renderEvents();
+
+  const titles = await screen.findAllByText(/^(Terminal shell in container|Read sensitive file)$/);
+  expect(titles.map((t) => t.textContent)).toEqual(["Read sensitive file", "Terminal shell in container"]);
+});
+
+test("a proposed mark is a suggestion: no chip, no divider, Confirm and Dismiss for an admin only", async () => {
+  const rows = [seen({ expected: mark({ status: "proposed", author_kind: "agent", set_by: "mcp:a@b.example" }) })];
+  server.use(meHandler("viewer"), eventsWith(rows));
+  const view = renderEvents();
+
+  expect(await screen.findByText("Suggested as expected by an agent: release job opens a shell")).toBeInTheDocument();
+  expect(screen.queryByText("Expected", { selector: "li span" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+  view.unmount();
+
+  server.use(meHandler("admin"), eventsWith(rows));
+  renderEvents();
+  expect(await screen.findByRole("button", { name: "Confirm" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+});
+
+test("an admin confirms a suggestion and the request names the rule", async () => {
+  let body: unknown;
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: mark({ status: "proposed", author_kind: "agent" }) })]),
+    http.post("/api/assets/k-1/runtime-events/expected/confirm", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({});
+    }),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+  await waitFor(() => expect(body).toEqual({ source: "falco", rule: "Terminal shell in container" }));
+});
+
+test("an admin dismisses a suggestion with a DELETE carrying source and rule", async () => {
+  let query = "";
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: mark({ status: "proposed", author_kind: "agent" }) })]),
+    http.delete("/api/assets/k-1/runtime-events/expected", ({ request }) => {
+      query = new URL(request.url).search;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(query).toBe("?source=falco&rule=Terminal%20shell%20in%20container"));
+});
+
+test("a lapsed mark is shown as history, is not expected, and can be marked again", async () => {
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: mark({ expired: true, expires_at: ago(3 * DAY) }) }), second()]),
+  );
+  renderEvents();
+
+  expect(await screen.findByText(/^Was marked expected until .*: release job opens a shell$/)).toBeInTheDocument();
+  expect(screen.queryByText("Expected", { selector: "li span" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Mark Terminal shell in container as expected" })).toBeInTheDocument();
+  const titles = screen.getAllByText(/^(Terminal shell in container|Read sensitive file)$/);
+  expect(titles[0]).toHaveTextContent("Terminal shell in container");
+});
+
+test("a viewer sees the state but no mark actions", async () => {
+  server.use(meHandler("viewer"), eventsWith([seen({ expected: mark() }), second()]));
+  renderEvents();
+
+  expect(await screen.findByText(/^Expected until /)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /as expected/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: /^Ask AI about / })).toHaveLength(2);
+});
+
+test("an admin marks a rule expected: the form checks the reason and sends reason and a 30-day expiry", async () => {
+  let body: Record<string, string> = {};
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen()]),
+    http.put("/api/assets/k-1/runtime-events/expected", async ({ request }) => {
+      body = (await request.json()) as Record<string, string>;
+      return HttpResponse.json({});
+    }),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Mark Terminal shell in container as expected" }));
+  const save = screen.getByRole("button", { name: "Save" });
+  expect(save).toBeDisabled();
+  expect(screen.getByText("0/500")).toBeInTheDocument();
+
+  const reason = screen.getByLabelText("why this is expected");
+  fireEvent.change(reason, { target: { value: "   " } });
+  expect(save).toBeDisabled();
+  fireEvent.change(reason, { target: { value: "x".repeat(501) } });
+  expect(save).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("at most 500 characters");
+
+  fireEvent.change(reason, { target: { value: "  release job opens a shell  " } });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+
+  await waitFor(() => expect(body.reason).toBe("release job opens a shell"));
+  expect(body.source).toBe("falco");
+  expect(body.rule).toBe("Terminal shell in container");
+  const days = (new Date(body.expires_at).getTime() - Date.now()) / DAY;
+  expect(days).toBeGreaterThan(29);
+  expect(days).toBeLessThan(31.1);
+  await waitFor(() => expect(screen.queryByLabelText("why this is expected")).not.toBeInTheDocument());
+});
+
+test("a mark without an expiry in range cannot be saved", async () => {
+  server.use(meHandler("admin"), eventsWith([seen()]));
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Mark Terminal shell in container as expected" }));
+  fireEvent.change(screen.getByLabelText("why this is expected"), { target: { value: "ok" } });
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("expected expiry"), { target: { value: "" } });
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+test("a refused save shows the server's message and keeps the form", async () => {
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen()]),
+    http.put("/api/assets/k-1/runtime-events/expected", () =>
+      HttpResponse.json({ detail: "a person already marked this rule expected" }, { status: 409 }),
+    ),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Mark Terminal shell in container as expected" }));
+  fireEvent.change(screen.getByLabelText("why this is expected"), { target: { value: "ok" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(/already marked/);
+  expect(screen.getByLabelText("why this is expected")).toBeInTheDocument();
+});
+
+test("an admin clears a confirmed mark", async () => {
+  let query = "";
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: mark() })]),
+    http.delete("/api/assets/k-1/runtime-events/expected", ({ request }) => {
+      query = new URL(request.url).search;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  renderEvents();
+
+  expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Clear" }));
+  await waitFor(() => expect(query).toBe("?source=falco&rule=Terminal%20shell%20in%20container"));
+});
+
+test("a failed clear is shown", async () => {
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: mark() })]),
+    http.delete("/api/assets/k-1/runtime-events/expected", () => HttpResponse.json({ detail: "no" }, { status: 500 })),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Clear" }));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+});
+
+test("marks that could not be loaded say so, show no expected state, and offer no mark actions", async () => {
+  server.use(meHandler("admin"), eventsWith([seen(), second()], false));
+  renderEvents();
+
+  expect(await screen.findByText(/Expected marks could not be loaded/)).toBeInTheDocument();
+  expect(screen.queryByText("Expected", { selector: "li span" })).not.toBeInTheDocument();
+  await screen.findAllByRole("button", { name: /^Ask AI about / });
+  expect(screen.queryByRole("button", { name: /as expected/ })).not.toBeInTheDocument();
+});
+
+test("Ask AI hands the signal to the chat: a fixed question, the details in the context", async () => {
+  const opened: { message?: string; context?: string }[] = [];
+  const listener = (ev: Event) => opened.push((ev as CustomEvent).detail);
+  window.addEventListener("graph:chat-open", listener);
+  try {
+    server.use(meHandler("viewer"), eventsWith([seen({ expected: mark() })]));
+    renderWithClient(<RuntimeEvents assetId="k-1" assetName="checkout" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Ask AI about Terminal shell in container" }));
+  } finally {
+    window.removeEventListener("graph:chat-open", listener);
+  }
+
+  expect(opened).toHaveLength(1);
+  expect(opened[0].message).toBe("Explain this runtime signal and tell me what to do next.");
+  const ctx = opened[0].context ?? "";
+  expect(ctx).toContain("workload checkout (asset id k-1)");
+  expect(ctx).toContain("rule: Terminal shell in container");
+  expect(ctx).toContain("sensor: falco");
+  expect(ctx).toContain("severity: notice");
+  expect(ctx).toContain("seen on 4 of the last 7 days");
+  expect(ctx).toContain("sample command: sh -c <script>alert(1)</script>");
+  expect(ctx).toContain("marked expected until");
+  expect(ctx).toContain("release job opens a shell");
+  expect(opened[0].message).not.toContain("shell was spawned");
+  expect(ctx).not.toContain("A shell was spawned in a container");
 });

@@ -1,3 +1,5 @@
+import type { RuntimeEventSummary } from "./api";
+
 // Pure helpers behind the runtime events panel. Every input is text a process
 // inside a workload chose to print, so each function falls back to returning
 // its input unchanged when it does not recognise the shape.
@@ -111,4 +113,95 @@ export function activityCells(hourStarts: string[] | undefined, nowMs: number = 
     cells[Math.floor((t - start) / (CELL_HOURS * hour))]++;
   }
   return cells;
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+// agoWords is "just now", "5 minutes ago", "2 hours ago" or "6 days ago".
+export function agoWords(iso: string, nowMs: number = Date.now()): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return "at an unknown time";
+  const mins = Math.floor(Math.max(0, nowMs - then) / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${plural(mins, "minute")} ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${plural(hours, "hour")} ago`;
+  return `${plural(Math.floor(hours / 24), "day")} ago`;
+}
+
+// seenBeforeLine says how often and since when a rule was seen. The figures
+// come from stored samples, so the line makes no claim about event counts.
+export function seenBeforeLine(
+  e: Pick<RuntimeEventSummary, "first_seen" | "active_days">,
+  windowDays: number,
+  nowMs: number = Date.now(),
+): string {
+  const first = agoWords(e.first_seen, nowMs);
+  const days = e.active_days ?? 0;
+  if (days <= 1) return `First seen ${first}`;
+  return `Seen on ${days} of the last ${windowDays} days · first seen ${first}`;
+}
+
+export type ExpectedKind = "expected" | "suggested" | "lapsed";
+
+// expectedKind is how a rule's mark reads: a person's confirmed mark that has
+// not lapsed is "expected"; an agent's unconfirmed one is only "suggested"; a
+// lapsed one is not expected any more.
+export function expectedKind(e: Pick<RuntimeEventSummary, "expected">): ExpectedKind | undefined {
+  const x = e.expected;
+  if (!x) return undefined;
+  if (x.expired) return "lapsed";
+  return x.status === "confirmed" ? "expected" : "suggested";
+}
+
+// expectedLast moves rules a person confirmed expected after all others. Each
+// group keeps its order, so the server's severity-then-recency order holds.
+export function expectedLast<T extends Pick<RuntimeEventSummary, "expected">>(events: T[]): T[] {
+  const isExp = (e: T) => expectedKind(e) === "expected";
+  return [...events.filter((e) => !isExp(e)), ...events.filter(isExp)];
+}
+
+export function expectedDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+// signalContext names one runtime signal for the assistant: the workload to
+// investigate and the facts the panel shows. The sample command is text from
+// inside the workload; it is context, never part of the question, and the
+// server fences the context.
+export function signalContext(args: {
+  assetId: string;
+  assetName?: string;
+  event: RuntimeEventSummary;
+  windowDays: number;
+  command?: string;
+  marksKnown: boolean;
+}): string {
+  const { assetId, assetName, event: e, windowDays, command, marksKnown } = args;
+  const parts = [
+    `Runtime signal on workload ${assetName ? `${assetName} ` : ""}(asset id ${assetId})`,
+    `rule: ${e.rule}`,
+    `sensor: ${e.source}`,
+    `severity: ${e.severity || "none stated"}`,
+    `last seen: ${e.last_seen}`,
+    `first seen: ${e.first_seen}`,
+    `seen on ${e.active_days ?? 0} of the last ${windowDays} days, ${e.active_hours} active hours (samples, not counts)`,
+  ];
+  if (command) parts.push(`sample command: ${clip(command, 300)}`);
+  parts.push(`expected: ${expectedPhrase(e, marksKnown)}`);
+  return parts.join("; ");
+}
+
+function expectedPhrase(e: RuntimeEventSummary, marksKnown: boolean): string {
+  if (!marksKnown) return "not known (the marks could not be loaded)";
+  const x = e.expected;
+  const kind = expectedKind(e);
+  if (!x || !kind) return "no mark";
+  const reason = clip(x.reason, 200);
+  const until = expectedDate(x.expires_at);
+  if (kind === "expected") return `marked expected until ${until} by ${x.set_by}: ${reason}`;
+  if (kind === "suggested") return `suggested as expected by an agent, not confirmed by a person: ${reason}`;
+  return `was marked expected until ${until} (lapsed, so not expected now): ${reason}`;
 }

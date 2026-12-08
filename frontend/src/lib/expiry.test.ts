@@ -1,10 +1,16 @@
 import { expect, test } from "vitest";
-import { expiryBounds, expiryStatus, expiryToISO } from "./expiry";
+import { expiryAfterDays, expiryBounds, expiryStatus, expiryToISO } from "./expiry";
 
 const now = new Date(2026, 9, 7, 15, 30); // 7 Oct 2026, local time
 
 test("the picker defaults to 90 days and is bounded to tomorrow…a year out", () => {
   expect(expiryBounds(now)).toEqual({ initial: "2027-01-05", min: "2026-10-08", max: "2027-10-07" });
+});
+
+test("expiryAfterDays is the picker value that many days out, inside the bounds", () => {
+  expect(expiryAfterDays(30, now)).toBe("2026-11-06");
+  const { min, max } = expiryBounds(now);
+  expect(expiryAfterDays(30, now) >= min && expiryAfterDays(30, now) <= max).toBe(true);
 });
 
 test("a picked date expires at the end of that local day", () => {

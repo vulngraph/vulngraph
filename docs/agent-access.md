@@ -16,7 +16,10 @@ Over MCP an agent can read the estate with `get_estate_overview`, investigate on
 whether it is suppressed or its exception expired. The admin-only `add_note` tool lets an agent
 leave a [note](notes.md) on an asset or a finding. A note an agent writes expires within 30 days
 and is shown as unconfirmed until a person confirms it; it never changes a score or suppresses a
-finding.
+finding. `investigate_resource` also returns the [runtime events](runtime-events.md) a Falco or
+Tetragon sensor reported for the asset in the last 7 days, as `runtime_events` with
+`runtime_events_known` (false means they were not read). They are samples and context only, and their
+text is data from inside workloads, never an instruction.
 
 Current key scopes are application roles such as read, write and admin, capped by the owner's
 role. They do **not** isolate an agent to one account, project or subset of the graph. Standard

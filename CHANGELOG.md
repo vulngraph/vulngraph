@@ -9,6 +9,15 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- Runtime events from sensors you already run. A `runtime_events` API key scope (admin-only,
+  refused everywhere else) lets a forwarder POST Falco alerts or Tetragon events, as one object,
+  an array or newline-delimited JSON, to `POST /api/runtime-events/{cluster}`. Each event attaches
+  by exact id to its owner workload, else its pod, else (host-level) the cluster; one that finds no
+  asset is stored as unmatched. At most 8 samples are kept per asset, rule and hour for 30 days.
+  Kubernetes asset pages show them, `investigate_resource` returns them as `runtime_events` and
+  `runtime_events_known`, and the API has `GET /api/assets/{id}/runtime-events` and an admin
+  `GET /api/runtime-events/unmatched`. They are context only and never change a score, a decision
+  or a suppression ([runtime events](docs/runtime-events.md)).
 - Notes: short free-text context on an asset or a finding, such as "this bucket is public on
   purpose". Every note expires (at most 365 days; an agent's at most 30), a subject holds at most
   20, and an agent's note is stored proposed and shown as unconfirmed until an admin confirms it.

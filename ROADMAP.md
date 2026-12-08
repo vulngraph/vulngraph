@@ -29,6 +29,7 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 | Data (DSPM) | Sensitive-store ranking by exposure | Deeper classification |
 | Code to cloud | Repository to service to image to package | More deployment sources |
 | Freshness | Scheduled, GitHub webhook, API-triggered sync, drift analysis of what changed | Native AWS and GCP event sources |
+| Runtime context | Falco and Tetragon events from your own forwarder, attached to Kubernetes workloads, pods and clusters, shown on asset pages and to assistants as sampled context ([docs](docs/runtime-events.md)) | Tracee, and using runtime evidence in scoring (below) |
 | Agents | MCP endpoint, application-role API keys, live verification, advisory drift analysis | Current MCP interoperability, OAuth, agent/tool/estate permissions and durable investigation runs; general runtime remains [proposed](docs/adr/085-agent-runtime.md) |
 | AI | Optional providers, plain-English queries, chat, fix proposals, reasoning cache and usage budgets | Validate cheaper models by task, measure quality beyond small golden sets, and keep agent memory separate from current observations |
 | Performance | Measured query/source improvements and a bounded production correlator, with scoped million-asset evidence | Lower unchanged-sync write cost, bound retained collector/graph inputs and validate sustained mixed workloads |
@@ -62,8 +63,8 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 
 ## Later
 
-- **Runtime context from sensors you already run.** Accept events from Falco, Tetragon or Tracee through a
-  signed webhook and use "this package is actually loaded" as a reachability signal in scoring.
+- **Runtime evidence in scoring.** Use "this package is actually loaded" from the Falco and Tetragon
+  events Vulngraph already receives as a reachability signal. Events are context only today.
 - **Agents that propose.** An MCP tool that lets an agent submit a proposed fix into the approval queue, so a
   person still decides.
 - **More identity sources** beyond Okta and Google Workspace.

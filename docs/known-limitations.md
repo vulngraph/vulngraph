@@ -84,6 +84,20 @@ limits are in [capabilities](capabilities.md).
   with that id exists.
 - **Expired notes stay in the database until an admin deletes them.** Reads skip them, so they
   are invisible and do not count toward the 20-note limit, but nothing purges them.
+- **Runtime events are samples, not counts.** At most 8 sample rows are kept per asset, rule and
+  hour, so a summary gives first and last sampled and the distinct hours sampled, never how often a
+  rule fired, and an asset with no events is not evidence that its workload is quiet
+  ([runtime events](runtime-events.md)).
+- **Host-level runtime events attach to the cluster asset, not to a node.** Vulngraph has no node
+  asset for them to attach to.
+- **A runtime event for a pod the graph does not hold is unmatched.** It is stored with no asset and
+  listed for an admin at `GET /api/runtime-events/unmatched`, not shown on any asset page. A pod
+  deleted before its event arrives is unmatched unless Tetragon names its workload.
+- **Falco's own HTTP output cannot deliver events directly.** It cannot send an `Authorization`
+  header, and Tetragon cannot push over HTTP, so both need a forwarder that can POST JSON with a
+  bearer token.
+- **Runtime events do not feed scoring.** They never change a risk score, a decision or a
+  suppression; Vulngraph does not use "this process ran" as evidence.
 
 ## Resolved engine limitation
 

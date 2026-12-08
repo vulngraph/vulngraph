@@ -266,7 +266,9 @@ it is suppressed, whether its exception expired, or that its suppression status 
 read, and `get_finding_context` carries the finding's own suppression, so a silenced finding is
 not described as an open problem. On the Anthropic provider the
 conversation so far is cached between the steps of a tool loop. MCP `add_note` and the
-[notes](notes.md) on an asset or finding give assistants the context people recorded.
+[notes](notes.md) on an asset or finding give assistants the context people recorded, and
+`investigate_resource` carries the [runtime events](runtime-events.md) your Falco or Tetragon sensor
+reported for the asset (samples, context only, never used for scoring).
 
 ## Observability
 

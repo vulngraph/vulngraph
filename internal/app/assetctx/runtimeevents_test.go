@@ -15,13 +15,14 @@ import (
 
 type fakeEvents struct {
 	sums []runtimeevent.RuleSummary
+	more bool
 	err  error
 	got  asset.Asset
 }
 
-func (f *fakeEvents) ForAsset(_ context.Context, a asset.Asset) ([]runtimeevent.RuleSummary, error) {
+func (f *fakeEvents) ForAsset(_ context.Context, a asset.Asset) (runtimeevent.SummaryPage, error) {
 	f.got = a
-	return f.sums, f.err
+	return runtimeevent.SummaryPage{Rules: f.sums, More: f.more}, f.err
 }
 
 func summary(rule string) runtimeevent.RuleSummary {
@@ -103,28 +104,28 @@ func TestInvestigate_RuntimeEvents(t *testing.T) {
 // a pod read matches either id and the pod's own namespace and name.
 type memStore struct{ rows []runtimeevent.Row }
 
-func (m memStore) ForAsset(_ context.Context, id string, _ time.Time) ([]runtimeevent.RuleSummary, error) {
+func (m memStore) ForAsset(_ context.Context, id string, _ time.Time) (runtimeevent.SummaryPage, error) {
 	var out []runtimeevent.RuleSummary
 	for _, r := range m.rows {
 		if r.AssetID == id {
 			out = append(out, summarise(r))
 		}
 	}
-	return out, nil
+	return runtimeevent.SummaryPage{Rules: out}, nil
 }
 
-func (m memStore) ForPod(_ context.Context, podID, ownerID, ns, pod string, _ time.Time) ([]runtimeevent.RuleSummary, error) {
+func (m memStore) ForPod(_ context.Context, podID, ownerID, ns, pod string, _ time.Time) (runtimeevent.SummaryPage, error) {
 	var out []runtimeevent.RuleSummary
 	for _, r := range m.rows {
 		if (r.AssetID == podID || r.AssetID == ownerID) && r.Namespace == ns && r.Pod == pod {
 			out = append(out, summarise(r))
 		}
 	}
-	return out, nil
+	return runtimeevent.SummaryPage{Rules: out}, nil
 }
 
-func (m memStore) Unmatched(context.Context, string, time.Time) ([]runtimeevent.RuleSummary, error) {
-	return nil, nil
+func (m memStore) Unmatched(context.Context, string, time.Time) (runtimeevent.SummaryPage, error) {
+	return runtimeevent.SummaryPage{}, nil
 }
 
 func summarise(r runtimeevent.Row) runtimeevent.RuleSummary {

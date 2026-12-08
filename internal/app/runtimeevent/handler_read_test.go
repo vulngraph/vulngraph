@@ -17,21 +17,22 @@ import (
 
 type fakeReads struct {
 	sums     []RuleSummary
+	more     bool
 	err      error
 	gotID    string
 	gotCtx   string
 	unmatchN int
 }
 
-func (f *fakeReads) ForAssetID(_ context.Context, id string) ([]RuleSummary, error) {
+func (f *fakeReads) ForAssetID(_ context.Context, id string) (SummaryPage, error) {
 	f.gotID = id
-	return f.sums, f.err
+	return SummaryPage{Rules: f.sums, More: f.more}, f.err
 }
 
-func (f *fakeReads) Unmatched(_ context.Context, cluster string) ([]RuleSummary, error) {
+func (f *fakeReads) Unmatched(_ context.Context, cluster string) (SummaryPage, error) {
 	f.gotCtx = cluster
 	f.unmatchN++
-	return f.sums, f.err
+	return SummaryPage{Rules: f.sums, More: f.more}, f.err
 }
 
 func getRead(h *Handler, path string) *httptest.ResponseRecorder {
@@ -70,12 +71,24 @@ func TestGetAsset_Shape(t *testing.T) {
 	require.Equal(t, 2.0, ev["active_hours"])
 	require.Equal(t, "2026-12-08T10:00:00Z", ev["last_seen"])
 	require.Equal(t, "-c id", ev["latest"].(map[string]any)["args"])
+	require.Equal(t, false, got["has_more"])
+}
+
+func TestReads_HasMoreIsPassedThrough(t *testing.T) {
+	reads := &fakeReads{sums: oneSummary(), more: true}
+	h := NewHandler(nil, reads)
+	var asset AssetEventsResponse
+	require.NoError(t, json.Unmarshal(getRead(h, "/api/assets/x/runtime-events").Body.Bytes(), &asset))
+	require.True(t, asset.HasMore)
+	var unmatched UnmatchedResponse
+	require.NoError(t, json.Unmarshal(getRead(h, "/api/runtime-events/unmatched?cluster=prod").Body.Bytes(), &unmatched))
+	require.True(t, unmatched.HasMore)
 }
 
 func TestGetAsset_NoEventsIsAnEmptyList(t *testing.T) {
 	rec := getRead(NewHandler(nil, &fakeReads{}), "/api/assets/x/runtime-events")
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.JSONEq(t, `{"asset_id":"x","window_days":7,"events":[]}`, rec.Body.String())
+	require.JSONEq(t, `{"asset_id":"x","window_days":7,"events":[],"has_more":false}`, rec.Body.String())
 }
 
 func TestGetAsset_Failures(t *testing.T) {

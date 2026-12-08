@@ -35,15 +35,19 @@ type (
 		ForSubject(ctx context.Context, kind, subjectID string) ([]note.Note, error)
 	}
 	// RuntimeEvents reads the sensor events reported for an asset over the last
-	// runtimeevent.ReadWindow. runtimeevent.Reader implements it.
+	// runtimeevent.Retention. runtimeevent.Reader implements it.
 	RuntimeEvents interface {
-		ForAsset(ctx context.Context, a asset.Asset) ([]runtimeevent.RuleSummary, error)
+		ForAsset(ctx context.Context, a asset.Asset) (runtimeevent.SummaryPage, error)
 	}
 )
 
 // RuntimeEventsNote is attached to every bundle that carries runtime events.
-const RuntimeEventsNote = "Runtime events are samples (at most 8 kept per rule per hour), not counts; " +
+const RuntimeEventsNote = "Runtime events are samples (at most 256 kept per workload, sensor and hour), not counts; " +
 	"an asset with no events is not evidence that its workload is quiet."
+
+// maxBundleRuntimeRules is how many of the most recently seen rules a bundle
+// carries; the investigation reaches assistants whole, so it is bounded here.
+const maxBundleRuntimeRules = 20
 
 // Service assembles asset context.
 type Service struct {
@@ -249,21 +253,30 @@ func (s *Service) addRuntimeEvents(ctx context.Context, out map[string]any, a as
 		out["runtime_events_reason"] = "no runtime event source is configured"
 		return ""
 	}
-	sums, err := s.events.ForAsset(ctx, a)
+	page, err := s.events.ForAsset(ctx, a)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: runtime events read failed; runtime_events_known=false")
 		out["runtime_events_reason"] = "the runtime events read failed"
 		return ""
 	}
+	sums, more := page.Rules, page.More
+	if len(sums) > maxBundleRuntimeRules {
+		sums, more = sums[:maxBundleRuntimeRules], true
+	}
 	out["runtime_events"], out["runtime_events_known"] = runtimeevent.Views(sums), true
 	out["runtime_events_note"] = RuntimeEventsNote
-	switch len(sums) {
-	case 0:
+	atLeast := ""
+	if more {
+		out["runtime_events_count_at_least"] = true
+		atLeast = "at least "
+	}
+	switch {
+	case len(sums) == 0:
 		return ""
-	case 1:
+	case len(sums) == 1 && !more:
 		return "; runtime events seen for 1 rule in 7 days"
 	}
-	return fmt.Sprintf("; runtime events seen for %d rules in 7 days", len(sums))
+	return fmt.Sprintf("; runtime events seen for %s%d rules in 7 days", atLeast, len(sums))
 }
 
 // ReachableFrom is the blast radius without its seed: the walk returns the

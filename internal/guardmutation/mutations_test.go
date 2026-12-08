@@ -181,6 +181,12 @@ var mutations = []Mutation{
 		Why: "a connector a user can create has no section in the connecting guide, so it ships with no setup instructions",
 	},
 	{
+		Guard: "TestEveryMCPToolIsDocumented", Pkg: "./internal/app/mcp",
+		File: "frontend/src/routes/Mcp.tsx",
+		Old:  `name: "get_drift_analysis"`, New: `name: "get_drift_analysis_removed"`,
+		Why: "a registered MCP tool is missing from the in-app MCP page, so users are never told it exists",
+	},
+	{
 		Guard: "TestInventoryReconcilesShippedWorkloads", Pkg: "./internal/perfassurance",
 		File: "docs/performance/workloads.json",
 		Old:  `"mcp:get_disk_scan_status"`, New: `"mcp:missing_disk_scan_status"`,

@@ -38,6 +38,8 @@ import {
   type GraphStatus,
   type IdentityCensus,
   type LLMUsageSummary,
+  type Note,
+  type NoteSubjectKind,
   type Suppression,
   type User,
   type UserList,
@@ -275,6 +277,55 @@ export function useBulkUnsuppress() {
     mutationFn: (ids: string[]) =>
       api.post<{ applied: number }>("/api/suppressions/bulk-remove", { finding_ids: ids }),
     onSuccess: () => invalidateFindings(qc),
+  });
+}
+
+// Notes: short expiring context on an asset or a finding. Reads are open to any
+// signed-in user; add, confirm and delete are admin-only. Every write refetches
+// the subject's list, and the finding detail, which embeds its notes too.
+export function useNotes(subjectKind: NoteSubjectKind, subjectId: string) {
+  return useQuery({
+    queryKey: ["notes", subjectKind, subjectId],
+    queryFn: () =>
+      api.get<Note[]>(
+        `/api/notes?subject_kind=${subjectKind}&subject_id=${encodeURIComponent(subjectId)}`,
+      ),
+    enabled: !!subjectId,
+  });
+}
+
+function invalidateNotes(qc: ReturnType<typeof useQueryClient>) {
+  return Promise.all(["notes", "finding"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+}
+
+// expiresAt (RFC 3339) is required by the API.
+export function useAddNote() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (n: { subjectKind: NoteSubjectKind; subjectId: string; body: string; expiresAt: string }) =>
+      api.post<Note>("/api/notes", {
+        subject_kind: n.subjectKind,
+        subject_id: n.subjectId,
+        body: n.body,
+        expires_at: n.expiresAt,
+      }),
+    onSuccess: () => invalidateNotes(qc),
+  });
+}
+
+export function useConfirmNote() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.post<Note>(`/api/notes/${encodeURIComponent(id)}/confirm`, {}),
+    onSuccess: () => invalidateNotes(qc),
+  });
+}
+
+export function useDeleteNote() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del<void>(`/api/notes/${encodeURIComponent(id)}`),
+    onSuccess: () => invalidateNotes(qc),
   });
 }
 

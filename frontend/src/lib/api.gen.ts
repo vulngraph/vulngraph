@@ -633,6 +633,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a subject's unexpired notes, newest first
+         * @description Expired notes are not returned.
+         */
+        get: operations["listNotes"];
+        put?: never;
+        /**
+         * Add a note to an asset or a finding (admin only)
+         * @description The author is taken from the session. On an API key (which an agent may hold) the note is stored as proposed with author_kind agent and expires_at may be at most 30 days away (400); a person's note is stored confirmed and may last up to 365 days. A subject holds at most 20 unexpired notes (409 beyond that).
+         */
+        post: operations["addNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a note (admin only) */
+        delete: operations["deleteNote"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notes/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a proposed note (admin only)
+         * @description Records that the signed-in admin vouches for the note. Does not extend its expiry. Confirming a confirmed note changes nothing. An API key cannot confirm (403): only a person on a signed-in session may. An expired note is a 404.
+         */
+        post: operations["confirmNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/decisions": {
         parameters: {
             query?: never;
@@ -2533,6 +2594,23 @@ export interface components {
             cost_bearing_types: string[];
             items: components["schemas"]["CostAtRiskResource"][];
         };
+        /** @description A note attached to a finding, as shown beside it. Context only. */
+        FindingNote: {
+            id: string;
+            body: string;
+            author: string;
+            /** @enum {string} */
+            author_kind: "person" | "agent";
+            /**
+             * @description A proposed note was written by an agent and no person has confirmed it yet.
+             * @enum {string}
+             */
+            status: "confirmed" | "proposed";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         /** @description Full assembled detail for one finding — the connected-graph context plus reasoning and score factors. */
         FindingContext: {
             id: string;
@@ -2589,6 +2667,10 @@ export interface components {
             suppression_expires_at?: string;
             suppression_reason?: string;
             suppressed_by?: string;
+            /** @description False when the finding's notes could not be read. notes is then absent, which is not the same as the finding having no notes. */
+            notes_known: boolean;
+            /** @description Unexpired notes people (or agents, until confirmed) attached to the finding, newest first. Context only: they never change the score or the suppression. Absent when notes_known is false or there are none. */
+            notes?: components["schemas"]["FindingNote"][];
             /** @description Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing. */
             narrative?: string;
             /** @description Scanner-native: the exact URL/endpoint the check matched (including historical external-scanner evidence). */
@@ -2786,6 +2868,44 @@ export interface components {
         };
         BulkUnsuppressRequest: {
             finding_ids: string[];
+        };
+        /** @enum {string} */
+        NoteSubjectKind: "asset" | "finding";
+        Note: {
+            id: string;
+            subject_kind: components["schemas"]["NoteSubjectKind"];
+            subject_id: string;
+            body: string;
+            author: string;
+            /** @enum {string} */
+            author_kind: "person" | "agent";
+            /**
+             * @description A proposed note was written by an agent and no person has confirmed it yet.
+             * @enum {string}
+             */
+            status: "confirmed" | "proposed";
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the note stops being returned.
+             */
+            expires_at: string;
+            /** @description Empty until a person confirms the note. */
+            confirmed_by: string;
+            /** Format: date-time */
+            confirmed_at: string | null;
+        };
+        AddNoteRequest: {
+            subject_kind: components["schemas"]["NoteSubjectKind"];
+            subject_id: string;
+            /** @description Trimmed before it is stored; 1 to 2000 characters. */
+            body: string;
+            /**
+             * Format: date-time
+             * @description Required. Must be in the future and at most 365 days away (one day of slack for date pickers), or 30 days on an API key.
+             */
+            expires_at: string;
         };
         /**
          * @description The executor action that would carry out the decision's plan, for the
@@ -5088,6 +5208,108 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listNotes: {
+        parameters: {
+            query: {
+                subject_kind: components["schemas"]["NoteSubjectKind"];
+                /** @description The asset id or finding id the notes are attached to. */
+                subject_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Notes, newest first. An empty array means the subject has none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    addNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddNoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Note added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Note deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    confirmNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Note confirmed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listDecisions: {

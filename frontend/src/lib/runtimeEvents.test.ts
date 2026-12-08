@@ -60,6 +60,13 @@ test.each([
   ["falco", "r", { message: "14:06:03.5: Critical Outbound connection to C2 server (c2_domain=a.example command=curl -s x)" }, "Outbound connection to C2 server"],
   ["falco", "r", { message: "Warning Shell spawned (user=root)" }, "Warning Shell spawned"],
   ["falco", "r", { message: "A shell was spawned" }, "A shell was spawned"],
+  ["falco", "r", { message: "Shell spawned (user=root cmd=sh) and the attacker then deleted /var/log (really)" }, "Shell spawned (user=root cmd=sh) and the attacker then deleted /var/log (really)"],
+  ["falco", "r", { message: "Shell spawned (user=root cmd=sh) and the attacker then deleted /var/log" }, "Shell spawned (user=root cmd=sh) and the attacker then deleted /var/log"],
+  ["falco", "r", { message: "Shell spawned (user=root) (pid=4 cmd=sh -c ls)" }, "Shell spawned (user=root)"],
+  ["falco", "r", { message: "Shell spawned (really)" }, "Shell spawned (really)"],
+  ["falco", "r", { message: "Shell spawned (user=root (nested))" }, "Shell spawned (user=root (nested))"],
+  ["falco", "r", { message: "(user=root)" }, "(user=root)"],
+  ["falco", "r", { message: "Opened /etc/x (no such file)" }, "Opened /etc/x (no such file)"],
   ["falco", "r", undefined, ""],
 ])("whatHappened(%s, %s, %j)", (source, rule, latest, want) => {
   expect(whatHappened(source as string, rule as string, latest as RuntimeEventSummary["latest"] | undefined)).toBe(want);

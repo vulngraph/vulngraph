@@ -77,9 +77,21 @@ export function whatHappened(source: string, rule: string, latest?: RuntimeEvent
     if (rule === "process_exit" && text === "") return "Process exited";
     return text;
   }
-  const stripped = stripFalcoPrefix(text);
-  const m = /^(.*?) \(\w+=.*\)$/s.exec(stripped);
-  return m && m[1] ? m[1] : stripped;
+  return stripFieldList(stripFalcoPrefix(text));
+}
+
+// A key=value list: a key, "=", and no parentheses.
+const FIELD_LIST = /^[A-Za-z_][\w.]*=[^()]*$/;
+
+// stripFieldList drops the one parenthesised field list Falco ends a message
+// with. Only the last " (" counts and only when the message ends in ")" and the
+// group is a key=value list; anything else, including text after an earlier
+// "(k=v", is shown whole.
+function stripFieldList(text: string): string {
+  if (!text.endsWith(")")) return text;
+  const at = text.lastIndexOf(" (");
+  if (at <= 0 || !FIELD_LIST.test(text.slice(at + 2, -1))) return text;
+  return text.slice(0, at);
 }
 
 const CELL_HOURS = 6;

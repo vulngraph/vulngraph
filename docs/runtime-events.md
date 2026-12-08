@@ -48,6 +48,17 @@ others 253). These names build asset ids, so they are refused rather than clippe
 stored when it is one of Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`,
 `notice`, `informational`, `debug`, in any case) and left empty otherwise; Tetragon has none.
 
+For a Tetragon `process_kprobe`, `process_lsm`, `process_tracepoint`, `process_uprobe` or
+`process_usdt` event, the stored message says what the probe saw: the probe's name (the function
+name, `subsystem:event`, the symbol, or `provider:name`), then its arguments in the order the event
+lists them. A socket argument shows `daddr`, `dport`, `protocol` and `family`; a socket address
+shows `addr`, `port` and `family`; a file or path argument shows `path`; string and integer
+arguments show their value, keyed by the argument's label or its position (`arg0`). For example,
+`tcp_connect daddr=203.0.113.9 dport=80 protocol=IPPROTO_TCP family=AF_INET`. If the event has its own
+`message`, it comes first, followed by `; ` and the rendering. At most 16 arguments are read, each
+value is cut at 128 bytes, an argument of any other kind is left out, and the whole message is
+cut at 1024 bytes.
+
 ```sh
 curl -sS -X POST "https://vulngraph.example.com/api/runtime-events/prod-eu" \
   -H "Authorization: Bearer $RUNTIME_EVENTS_KEY" \
@@ -181,21 +192,24 @@ no events is not evidence that its workload is quiet.
 
 - **The asset page** of a Kubernetes workload, pod or cluster has a Runtime events section: per
   rule, the source, the sensor's severity when it gave one (Tetragon gives none, and none is shown),
-  when it was last seen, the active hours, and the newest sample's pod, container, binary, arguments
-  and message. It covers the last 7 days and lists at most 50 rules; when more exist it says so,
-  and the list is not complete.
+  when it was last seen, the active hours, and the newest sample's pod, container, command line
+  (the binary followed by its arguments) and message. Rules are ordered by severity (`emergency`
+  first, down to `debug`; a rule with no severity comes after every rule that has one), then by
+  last seen, newest first. The section shows the first three rules and a "Show all N" button for
+  the rest; a message longer than four lines is clamped with a "Show more" button. It covers the
+  last 7 days and lists at most 50 rules; when more exist it says so, and the list is not complete.
 - **The investigation** for chat and MCP (`investigate_resource`) carries `runtime_events` and
   `runtime_events_known` for the same 7 days, plus a note that they are samples. `runtime_events_known`
   false means the events could not be read, which is different from an asset that has none. It
-  carries at most the 20 most recently seen rules; `runtime_events_count_at_least` is true when more
-  exist, and the summary then says "at least". The chat shows the five most recently seen rules with
+  carries at most the first 20 rules in that order; `runtime_events_count_at_least` is true when more
+  exist, and the summary then says "at least". The chat shows the first five rules in that order with
   arguments clipped to 200 and messages to 300 characters, and says how many there were in total
   (a lower bound when `runtime_events_count_at_least` is set).
 - **REST:** `GET /api/assets/{id}/runtime-events` for any signed-in user (`has_more` is true when
   the 50 returned are not all). The contract is in
   `openapi/domains/runtimeevent.yaml`.
 
-![The Runtime events section on the asset page of a Kubernetes deployment: six rules from Falco and Tetragon, each with its source, severity where present, last seen, active hours and the newest sample's pod, container, binary, arguments and message](images/runtime-events-dark.png)
+![The Runtime events section on the asset page of a Kubernetes deployment: six rules from Falco and Tetragon, expanded with Show all and ordered by severity, each with its source, severity where present, last seen, active hours and the newest sample's pod, container, command line and message](images/runtime-events-dark.png)
 
 This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick and Fluent Bit using the configurations on this page.
 

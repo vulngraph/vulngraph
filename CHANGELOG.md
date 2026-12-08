@@ -17,7 +17,11 @@ contain breaking changes; they are called out in its entry.
   Kubernetes asset pages show them, `investigate_resource` returns them as `runtime_events` and
   `runtime_events_known`, and the API has `GET /api/assets/{id}/runtime-events` and an admin
   `GET /api/runtime-events/unmatched`. They are context only and never change a score, a decision
-  or a suppression ([runtime events](docs/runtime-events.md)).
+  or a suppression ([runtime events](docs/runtime-events.md)). Rules are ordered by severity
+  (emergency down to debug, no severity last), then by last seen, in the page, the API, the
+  investigation and the chat. A Tetragon probe event's message says what the probe saw, such as
+  `tcp_connect daddr=203.0.113.9 dport=80`. The page shows the first three rules with a "Show all"
+  button, a command line of binary and arguments, and long messages clamped to four lines.
 - Notes: short free-text context on an asset or a finding, such as "this bucket is public on
   purpose". Every note expires (at most 365 days; an agent's at most 30), a subject holds at most
   20, and an agent's note is stored proposed and shown as unconfirmed until an admin confirms it.
@@ -57,6 +61,8 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- The asset page header names Kubernetes types in full (Deployment, StatefulSet, DaemonSet, Job, Pod,
+  Cluster, Namespace, Service account) instead of "Deploy" or the raw type id.
 - Finding explanations distinguish modeled internet paths from confirmed direct public access.
   Context responses expose incomplete peer evidence, and adjudication labels unavailable graph witnesses.
 

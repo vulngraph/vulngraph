@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/assetctx"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 )
 
@@ -331,17 +334,30 @@ func TestInvestigateResourceTool_BoundedResult(t *testing.T) {
 		blast = append(blast, asset.Asset{ID: "a", Name: "n", Type: "ec2_instance", Metadata: map[string]string{"k": long}})
 	}
 	edges := make([]asset.Edge, 5000)
+	seed := asset.Asset{ID: "i-1", Name: "web", Tags: map[string]string{}, Metadata: map[string]string{"blob": strings.Repeat("<é", 15000)}}
+	for i := 0; i < 400; i++ {
+		seed.Tags[fmt.Sprintf("tag-%03d", i)] = strings.Repeat("<", 2000)
+	}
+	var notes []note.View
+	for i := 0; i < 20; i++ {
+		notes = append(notes, note.View{
+			ID: fmt.Sprintf("n%02d", i), Body: strings.Repeat("<日本", 700), Status: "proposed",
+			CreatedAt: time.Date(2026, 12, 8, 10, i, 0, 0, time.UTC),
+		})
+	}
 	bundle := map[string]any{
-		"asset":               asset.Asset{ID: "i-1"},
-		"findings":            views,
-		"findings_known":      true,
-		"suppression_known":   true,
-		"notes_known":         false,
-		"blast_radius_known":  true,
-		"blast_radius_count":  len(blast),
-		"blast_radius_assets": blast,
-		"blast_radius_edges":  edges,
-		"resolution":          map[string]any{"match_type": "id"},
+		"asset":                   seed,
+		"notes":                   notes,
+		"findings_count_at_least": true,
+		"findings":                views,
+		"findings_known":          true,
+		"suppression_known":       true,
+		"notes_known":             false,
+		"blast_radius_known":      true,
+		"blast_radius_count":      len(blast),
+		"blast_radius_assets":     blast,
+		"blast_radius_edges":      edges,
+		"resolution":              map[string]any{"match_type": "id"},
 	}
 
 	out, err := json.Marshal(compactInvestigation(bundle))
@@ -354,7 +370,18 @@ func TestInvestigateResourceTool_BoundedResult(t *testing.T) {
 		require.Equal(t, true, got[k], k)
 	}
 	require.Equal(t, false, got["notes_known"])
+	require.Equal(t, true, got["findings_count_at_least"])
 	require.Contains(t, got, "resolution")
+	require.Equal(t, float64(20), got["notes_total"])
+	require.Equal(t, true, got["notes_truncated"])
+	gotNotes := got["notes"].([]any)
+	require.Len(t, gotNotes, maxInvestigateNotes)
+	require.Equal(t, "n19", gotNotes[0].(map[string]any)["id"], "the newest notes are kept")
+	require.Equal(t, maxInvestigateNoteChars, utf8.RuneCountInString(gotNotes[0].(map[string]any)["body"].(string)))
+	require.Equal(t, true, got["asset_truncated"])
+	gotAsset := got["asset"].(map[string]any)
+	require.Equal(t, "web", gotAsset["Name"])
+	require.Len(t, gotAsset["Tags"], maxInvestigateMapKVs)
 	require.Equal(t, float64(300), got["findings_total"])
 	require.Equal(t, true, got["findings_truncated"])
 	require.Len(t, got["findings"], maxInvestigateFindings)

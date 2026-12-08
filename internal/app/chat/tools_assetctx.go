@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"sort"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/assetctx"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/llm"
 )
 
@@ -307,8 +309,10 @@ type compactBlastAsset struct {
 // highest-scoring findings as list_findings rows with the number read (a lower
 // bound when findings_count_at_least is set, which passes through), the
 // blast-radius assets as compact rows, and an edge count in place of the edge
-// list. Every other key (the *_known flags and reasons, notes, resolution,
-// summary) passes through unchanged.
+// list. The seed asset is reduced to its scalar fields plus a capped tags and
+// metadata, and notes to the newest few with clipped bodies. Every other key
+// (the *_known flags and reasons, resolution, summary) passes through
+// unchanged.
 func compactInvestigation(bundle map[string]any) map[string]any {
 	out := make(map[string]any, len(bundle)+3)
 	for k, v := range bundle {
@@ -324,6 +328,16 @@ func compactInvestigation(bundle map[string]any) map[string]any {
 		}
 		out["findings"] = compactViews(ranked)
 	}
+	if a, ok := bundle["asset"].(asset.Asset); ok {
+		c, cut := compactSeedAsset(a)
+		out["asset"] = c
+		if cut {
+			out["asset_truncated"] = true
+		}
+	}
+	if notes, ok := bundle["notes"].([]note.View); ok {
+		out["notes"], out["notes_total"], out["notes_truncated"] = compactNotes(notes)
+	}
 	if assets, ok := bundle["blast_radius_assets"].([]asset.Asset); ok {
 		rows := make([]compactBlastAsset, len(assets))
 		for i, a := range assets {
@@ -336,4 +350,131 @@ func compactInvestigation(bundle map[string]any) map[string]any {
 		out["blast_radius_edge_count"] = len(edges)
 	}
 	return out
+}
+
+const (
+	maxInvestigateNotes     = 5
+	maxInvestigateNoteChars = 500
+	maxInvestigateMapKVs    = 40
+	maxInvestigateKeyBytes  = 64
+	maxInvestigateValBytes  = 256
+)
+
+// compactNote is a note as the chat reads it: the body is clipped.
+type compactNote struct {
+	ID         string    `json:"id"`
+	Body       string    `json:"body"`
+	Author     string    `json:"author"`
+	AuthorKind string    `json:"author_kind"`
+	Status     string    `json:"status"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+// compactNotes keeps the newest maxInvestigateNotes notes with bodies clipped
+// to maxInvestigateNoteChars characters. truncated is true when a note was
+// dropped or a body clipped.
+func compactNotes(notes []note.View) (rows []compactNote, total int, truncated bool) {
+	ranked := append([]note.View(nil), notes...)
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].CreatedAt.After(ranked[j].CreatedAt) })
+	truncated = len(ranked) > maxInvestigateNotes
+	if truncated {
+		ranked = ranked[:maxInvestigateNotes]
+	}
+	rows = make([]compactNote, len(ranked))
+	for i, n := range ranked {
+		body := n.Body
+		if utf8.RuneCountInString(body) > maxInvestigateNoteChars {
+			body = string([]rune(body)[:maxInvestigateNoteChars])
+			truncated = true
+		}
+		rows[i] = compactNote{
+			ID: n.ID, Body: body, Author: n.Author, AuthorKind: n.AuthorKind,
+			Status: n.Status, CreatedAt: n.CreatedAt, ExpiresAt: n.ExpiresAt,
+		}
+	}
+	return rows, len(notes), truncated
+}
+
+// compactAsset is the seed asset without its unbounded maps' full content.
+// Field names match asset.Asset's JSON.
+type compactAsset struct {
+	ID                string
+	Name              string
+	Type              string
+	Provider          asset.Provider
+	Region            string
+	AccountID         string
+	Endpoint          string
+	PublicIP          string
+	PrivateIP         string
+	Domain            string
+	Tags              map[string]string
+	Metadata          map[string]string
+	RiskScore         uint8
+	DiscoveredAt      time.Time
+	LastSeen          time.Time
+	FirstDiscoveredAt time.Time
+}
+
+// compactSeedAsset caps tags and metadata at maxInvestigateMapKVs entries
+// (keys in sorted order, so the choice is deterministic) and clips each key
+// and value. truncated is true when anything was dropped or clipped.
+func compactSeedAsset(a asset.Asset) (c compactAsset, truncated bool) {
+	c = compactAsset{
+		ID: a.ID, Name: a.Name, Type: a.Type, Provider: a.Provider, Region: a.Region,
+		AccountID: a.AccountID, Endpoint: a.Endpoint, PublicIP: a.PublicIP, PrivateIP: a.PrivateIP,
+		Domain: a.Domain, RiskScore: a.RiskScore,
+		DiscoveredAt: a.DiscoveredAt, LastSeen: a.LastSeen, FirstDiscoveredAt: a.FirstDiscoveredAt,
+	}
+	var tagsCut, metaCut bool
+	c.Tags, tagsCut = capStringMap(a.Tags)
+	c.Metadata, metaCut = capStringMap(a.Metadata)
+	return c, tagsCut || metaCut
+}
+
+func capStringMap(m map[string]string) (map[string]string, bool) {
+	if m == nil {
+		return nil, false
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	cut := len(keys) > maxInvestigateMapKVs
+	if cut {
+		keys = keys[:maxInvestigateMapKVs]
+	}
+	out := make(map[string]string, len(keys))
+	for _, k := range keys {
+		ck, kc := clipEncoded(k, maxInvestigateKeyBytes)
+		cv, vc := clipEncoded(m[k], maxInvestigateValBytes)
+		out[ck] = cv
+		cut = cut || kc || vc
+	}
+	return out, cut
+}
+
+// clipEncoded cuts s at a character boundary so that its JSON encoding takes
+// at most budget bytes, counting the characters json.Marshal expands (<, >, &
+// and control characters become six bytes).
+func clipEncoded(s string, budget int) (string, bool) {
+	used := 0
+	for i, r := range s {
+		w := utf8.RuneLen(r)
+		switch {
+		case r == utf8.RuneError:
+			w = 3
+		case r < 0x20, r == '<', r == '>', r == '&', r == 0x2028, r == 0x2029:
+			w = 6
+		case r == '"', r == '\\':
+			w = 2
+		}
+		if used+w > budget {
+			return s[:i], true
+		}
+		used += w
+	}
+	return s, false
 }

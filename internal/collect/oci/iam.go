@@ -39,7 +39,7 @@ func adminGroupID(ctx context.Context, c identity.IdentityClient, tenancy string
 		return "", fmt.Errorf("list groups: %w", err)
 	}
 	if id == "" {
-		return "", fmt.Errorf("Administrators group not found")
+		return "", fmt.Errorf("the Administrators group was not found")
 	}
 	return id, nil
 }

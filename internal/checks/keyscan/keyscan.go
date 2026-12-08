@@ -136,10 +136,24 @@ func Scan(dir string) (map[string]Result, error) {
 	}
 
 	out := map[string]Result{}
+	// gofmt -s drops the element type inside a []Check literal, so those
+	// elements are recognised through their parent.
+	elided := map[*ast.CompositeLit]bool{}
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			cl, ok := n.(*ast.CompositeLit)
-			if !ok || !isCheckType(cl.Type) {
+			if !ok {
+				return true
+			}
+			if arr, isArr := cl.Type.(*ast.ArrayType); isArr && isCheckType(arr.Elt) {
+				for _, el := range cl.Elts {
+					if inner, isLit := el.(*ast.CompositeLit); isLit && inner.Type == nil {
+						elided[inner] = true
+					}
+				}
+				return true
+			}
+			if !isCheckType(cl.Type) && !elided[cl] {
 				return true
 			}
 			id, violates := checkFields(cl)

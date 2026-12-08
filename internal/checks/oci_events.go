@@ -238,7 +238,7 @@ const (
 
 func ociEventChecks() []Check {
 	return []Check{
-		Check{
+		{
 			ID: "oci-no-idp-change-notification", Title: "No Events rule notifies on identity provider changes",
 			Description: "No rule watches the identity provider create, update and delete events (CIS OCI 4.3). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,
@@ -246,7 +246,7 @@ func ociEventChecks() []Check {
 			Violates:   func(a asset.Asset) bool { return ociEventMissing(a, "4.3") },
 			Conclusive: ociEventConclusive("4.3"),
 		},
-		Check{
+		{
 			ID: "oci-no-idp-group-mapping-notification", Title: "No Events rule notifies on IdP group mapping changes",
 			Description: "No rule watches the IdP group mapping events: add, remove and update, or the older create, delete and update names (CIS OCI 4.4). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,
@@ -254,7 +254,7 @@ func ociEventChecks() []Check {
 			Violates:   func(a asset.Asset) bool { return ociEventMissing(a, "4.4") },
 			Conclusive: ociEventConclusive("4.4"),
 		},
-		Check{
+		{
 			ID: "oci-no-group-change-notification", Title: "No Events rule notifies on IAM group changes",
 			Description: "No rule watches the group create, update and delete events (CIS OCI 4.5). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,
@@ -262,7 +262,7 @@ func ociEventChecks() []Check {
 			Violates:   func(a asset.Asset) bool { return ociEventMissing(a, "4.5") },
 			Conclusive: ociEventConclusive("4.5"),
 		},
-		Check{
+		{
 			ID: "oci-no-policy-change-notification", Title: "No Events rule notifies on IAM policy changes",
 			Description: "No rule watches the policy create, update and delete events (CIS OCI 4.6). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,
@@ -270,7 +270,7 @@ func ociEventChecks() []Check {
 			Violates:   func(a asset.Asset) bool { return ociEventMissing(a, "4.6") },
 			Conclusive: ociEventConclusive("4.6"),
 		},
-		Check{
+		{
 			ID: "oci-no-user-change-notification", Title: "No Events rule notifies on user changes",
 			Description: "No rule watches the user create, update, delete, capability and state change events (CIS OCI 4.7). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,
@@ -278,7 +278,7 @@ func ociEventChecks() []Check {
 			Violates:   func(a asset.Asset) bool { return ociEventMissing(a, "4.7") },
 			Conclusive: ociEventConclusive("4.7"),
 		},
-		Check{
+		{
 			ID: "oci-no-vcn-change-notification", Title: "No Events rule notifies on VCN changes",
 			Description: "No rule watches the VCN create, update and delete events (CIS OCI 4.8). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,
@@ -286,7 +286,7 @@ func ociEventChecks() []Check {
 			Violates:   func(a asset.Asset) bool { return ociEventMissing(a, "4.8") },
 			Conclusive: ociEventConclusive("4.8"),
 		},
-		Check{
+		{
 			ID: "oci-no-route-table-change-notification", Title: "No Events rule notifies on route table changes",
 			Description: "No rule watches the route table create, update, delete and change-compartment events (CIS OCI 4.9). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,
@@ -294,7 +294,7 @@ func ociEventChecks() []Check {
 			Violates:   func(a asset.Asset) bool { return ociEventMissing(a, "4.9") },
 			Conclusive: ociEventConclusive("4.9"),
 		},
-		Check{
+		{
 			ID: "oci-no-security-list-change-notification", Title: "No Events rule notifies on security list changes",
 			Description: "No rule watches the security list create, update, delete and change-compartment events (CIS OCI 4.10). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,
@@ -302,7 +302,7 @@ func ociEventChecks() []Check {
 			Violates:   func(a asset.Asset) bool { return ociEventMissing(a, "4.10") },
 			Conclusive: ociEventConclusive("4.10"),
 		},
-		Check{
+		{
 			ID: "oci-no-nsg-change-notification", Title: "No Events rule notifies on network security group changes",
 			Description: "No rule watches the network security group create, update, delete and change-compartment events (CIS OCI 4.11). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,
@@ -310,7 +310,7 @@ func ociEventChecks() []Check {
 			Violates:   func(a asset.Asset) bool { return ociEventMissing(a, "4.11") },
 			Conclusive: ociEventConclusive("4.11"),
 		},
-		Check{
+		{
 			ID: "oci-no-network-gateway-change-notification", Title: "No Events rule notifies on network gateway changes",
 			Description: "No rule watches the DRG, DRG attachment, internet, local peering, NAT and service gateway events, including service gateway attach and detach (CIS OCI 4.12). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,
@@ -318,7 +318,7 @@ func ociEventChecks() []Check {
 			Violates:   func(a asset.Asset) bool { return ociEventMissing(a, "4.12") },
 			Conclusive: ociEventConclusive("4.12"),
 		},
-		Check{
+		{
 			ID: "oci-cloud-guard-problem-events-missing", Title: "No Events rule notifies on every Cloud Guard problem event",
 			Description: "No rule in the root compartment of the Cloud Guard reporting region watches problem detected, dismissed and remediated events together (CIS OCI 4.15). Rules in other regions do not receive Cloud Guard events. Apart from the region, a rule qualifies as for the other event controls: enabled, no condition beyond the event type, and sending to a topic with an active subscription.",
 			Remediation: "In the Cloud Guard reporting region, create an Events rule in the root compartment for the Cloud Guard problem detected, dismissed and remediated events with a Notifications action pointing at a topic that has an active subscription.",
@@ -326,7 +326,7 @@ func ociEventChecks() []Check {
 			Violates:   ociCloudGuardEventsMissing,
 			Conclusive: ociCloudGuardEventsConclusive,
 		},
-		Check{
+		{
 			ID: "oci-no-local-login-notification", Title: "No Events rule notifies on local user sign-ins",
 			Description: "No rule watches the interactive login event (CIS OCI 4.18). " + ociEventRuleQualifier,
 			Remediation: ociEventRemediation,

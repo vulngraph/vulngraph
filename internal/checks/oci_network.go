@@ -115,7 +115,7 @@ func ociDefaultListOpen(a asset.Asset) bool {
 func ociNetworkChecks() []Check {
 	const remediation = "Remove the rule or narrow its source to the addresses that need access, and reach administrative ports through a bastion or a VPN."
 	return []Check{
-		Check{
+		{
 			ID: "oci-security-list-ssh-open-internet", Title: "OCI security list allows SSH (22) from the internet",
 			Description: "An ingress rule admits TCP port 22 from 0.0.0.0/0 or ::/0 (CIS OCI 2.1), exposing SSH on every subnet that uses the list.",
 			Remediation: remediation,
@@ -123,7 +123,7 @@ func ociNetworkChecks() []Check {
 			Violates:    func(a asset.Asset) bool { return ociWorldIngress(a, 22) },
 			TableProbes: []string{ociProbeWorldOpen},
 		},
-		Check{
+		{
 			ID: "oci-security-list-rdp-open-internet", Title: "OCI security list allows RDP (3389) from the internet",
 			Description: "An ingress rule admits TCP port 3389 from 0.0.0.0/0 or ::/0 (CIS OCI 2.2), exposing RDP on every subnet that uses the list.",
 			Remediation: remediation,
@@ -131,7 +131,7 @@ func ociNetworkChecks() []Check {
 			Violates:    func(a asset.Asset) bool { return ociWorldIngress(a, 3389) },
 			TableProbes: []string{ociProbeWorldOpen},
 		},
-		Check{
+		{
 			ID: "oci-nsg-ssh-open-internet", Title: "OCI network security group allows SSH (22) from the internet",
 			Description: "A valid ingress rule admits TCP port 22 from 0.0.0.0/0 or ::/0 (CIS OCI 2.3), exposing SSH on every VNIC in the group.",
 			Remediation: remediation,
@@ -139,7 +139,7 @@ func ociNetworkChecks() []Check {
 			Violates:    func(a asset.Asset) bool { return ociWorldIngress(a, 22) },
 			TableProbes: []string{ociProbeWorldOpen},
 		},
-		Check{
+		{
 			ID: "oci-nsg-rdp-open-internet", Title: "OCI network security group allows RDP (3389) from the internet",
 			Description: "A valid ingress rule admits TCP port 3389 from 0.0.0.0/0 or ::/0 (CIS OCI 2.4), exposing RDP on every VNIC in the group.",
 			Remediation: remediation,
@@ -147,7 +147,7 @@ func ociNetworkChecks() []Check {
 			Violates:    func(a asset.Asset) bool { return ociWorldIngress(a, 3389) },
 			TableProbes: []string{ociProbeWorldOpen},
 		},
-		Check{
+		{
 			ID: "oci-default-security-list-open", Title: "OCI default security list admits traffic from the internet",
 			Description: "The default security list of a VCN has an ingress rule from 0.0.0.0/0 or ::/0 for a protocol other than ICMP, or an egress rule that sends all protocols to 0.0.0.0/0 or ::/0 (CIS OCI 2.5). Every subnet created without an explicit list inherits it. Ingress from other sources and egress for a single protocol are not evaluated.",
 			Remediation: "Remove the non-ICMP internet ingress rules and the all-protocol internet egress rule from the default security list, and attach purpose-built security lists or network security groups to subnets.",

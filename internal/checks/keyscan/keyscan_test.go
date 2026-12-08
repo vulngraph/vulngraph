@@ -155,3 +155,19 @@ func isTier(a Asset) bool {
 	require.Equal(t, []string{"asset.High"}, got["sw"].Unresolved)
 	require.Empty(t, got["structural"].Unresolved)
 }
+
+// A check declared as an element of a []Check literal is found whether or
+// not the element repeats the type, which gofmt -s removes.
+func TestScan_FindsChecksInsideSliceLiterals(t *testing.T) {
+	src := baseSrc + `
+func more() []Check {
+	return []Check{
+		{ID: "elided", Violates: func(a Asset) bool { return a.Metadata["e"] == "" }},
+		Check{ID: "typed", Violates: func(a Asset) bool { return a.Metadata["t"] == "" }},
+	}
+}
+`
+	out := scanSrc(t, src)
+	require.Equal(t, []string{"e"}, out["elided"].Keys)
+	require.Equal(t, []string{"t"}, out["typed"].Keys)
+}

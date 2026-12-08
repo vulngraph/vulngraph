@@ -23,6 +23,36 @@ role. They do **not** isolate an agent to one account, project or subset of the 
 MCP OAuth and finer agent-specific data access are planned. Do not treat stored observations
 of cloud permissions as authorization for an agent to exercise them.
 
+## MCP tools
+
+Every tool the endpoint registers:
+
+| Tool | What it does |
+| --- | --- |
+| `get_estate_overview` | A precomputed picture of the estate: open findings, graph readiness, connectors, recent changes and suppressions. A section that was not measured is reported as unknown, never zero. |
+| `graph_query` | Answers a natural-language question about the graph with matching assets and relationships, using the configured server-side model. |
+| `run_cypher` | Runs a read-only Cypher query against the graph. Write statements are rejected. |
+| `get_graph_stats` | Node counts and whether the graph engine is ready. |
+| `search_assets` | Finds assets by IP, hostname, instance ID, ARN, resource type or free text. |
+| `get_asset_context` | Asset details and blast radius. |
+| `investigate_resource` | Full context for a resource given as an asset ID, IP, instance ID, ARN or hostname: details, findings, blast radius and graph neighborhood. |
+| `get_alert_context` | Graph context for a SIEM alert from IPs, ARNs, instance IDs, hostnames, emails or namespace/name identifiers. Unresolved identifiers are reported. |
+| `list_findings` | Lists findings by source and severity, each with its suppression state. |
+| `get_finding_context` | One finding with its reasoning decision, blast radius, provenance, score factors and peer findings. |
+| `get_compliance` | Current CIS control coverage. |
+| `list_connectors` | Every connector with its type, enabled flag and sync status. |
+| `get_disk_scan_status` | How a VM's disk was read by [disk scanning](capabilities.md), or the latest runs. `not_enabled` and `none` mean the disk was not read. |
+| `list_drift_analyses` | The advisory LLM analyses of inventory drift batches, newest first. |
+| `get_drift_analysis` | One drift batch analysis: summary, per-asset changes, exposure judgement and scan recommendation. |
+| `live_aws_describe` | Reads an AWS resource live through a connector's credentials. Audited. |
+| `get_cloudtrail_events` | Recent CloudTrail events for a resource or principal. Audited. |
+| `add_note` | Admin only. Leaves a [note](notes.md) on an asset or a finding. |
+| `suppress_finding` | Admin only. Suppresses a low-urgency finding with a reason and an expiry. |
+| `request_security_group_refresh` | Admin only. Requests an audited AWS reread of one inventoried EC2 security group and returns a refresh ID. It never submits replacement rules. |
+| `get_resource_refresh_status` | Admin only. The progress of a security group refresh. |
+| `execute_action` | Admin only. Runs a cloud action on a read-write connector. Every real execution needs an approval token minted by a different admin; without one only a dry run is accepted. |
+| `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
+
 ## Choose where inference runs
 
 | Approach | Use it for | Cost and access boundary |

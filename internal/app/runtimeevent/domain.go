@@ -175,14 +175,24 @@ type RuleSummary struct {
 	// ActiveHourStarts are the distinct hour starts behind ActiveHours.
 	ActiveHourStarts []time.Time
 	Latest           Event
+	// Expected is the person's or agent's mark on this rule, nil when there is
+	// none or the marks were not read (SummaryPage.ExpectationsKnown).
+	Expected *Expectation
 }
+
+// ActiveDays is how many distinct UTC days hold at least one active hour.
+func (s RuleSummary) ActiveDays() int { return activeDays(s.ActiveHourStarts) }
 
 // SummaryPage is a page of rule summaries, most severe first and newest
 // last-seen first within a severity. More is true when the
 // store held rules beyond the page, so the page is a lower bound, not a total.
+//
+// ExpectationsKnown is false when the expected marks were not read: Rules then
+// carry none, which is not the same as nobody having marked a rule.
 type SummaryPage struct {
-	Rules []RuleSummary
-	More  bool
+	Rules             []RuleSummary
+	More              bool
+	ExpectationsKnown bool
 }
 
 // Principal is the authenticated API key a delivery arrives with.

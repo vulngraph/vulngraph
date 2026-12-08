@@ -6043,6 +6043,7 @@
         "module:internal/db/sqlcgen/pattern_verdicts.sql.go",
         "module:internal/db/sqlcgen/pkginv.sql.go",
         "module:internal/db/sqlcgen/reasoncache.sql.go",
+        "module:internal/db/sqlcgen/runtime_event_expectation.sql.go",
         "module:internal/db/sqlcgen/suppress.sql.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6088,6 +6089,7 @@
         "migration:migrations/postgres/00020_oci_connector.sql",
         "migration:migrations/postgres/00021_notes.sql",
         "migration:migrations/postgres/00022_disk_scan_bundled_image_source.sql",
+        "migration:migrations/postgres/00023_runtime_event_expectations.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"
@@ -6276,6 +6278,9 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/app/runtimeevent/domain.go",
+        "module:internal/app/runtimeevent/expect.go",
+        "module:internal/app/runtimeevent/expect_repo.go",
+        "module:internal/app/runtimeevent/expect_service.go",
         "module:internal/app/runtimeevent/handler.go",
         "module:internal/app/runtimeevent/parse.go",
         "module:internal/app/runtimeevent/probe.go",

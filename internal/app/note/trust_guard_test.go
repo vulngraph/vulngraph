@@ -16,9 +16,9 @@ import (
 
 // Notes are context, never evidence: a person's or an agent's free text must
 // not move a score, a decision or a suppression. The packages that compute
-// those are kept from importing the note domain, or assetctx (which carries a
-// resource's notes to the assistants), so a note cannot reach them even by
-// accident.
+// those are kept from importing the note domain, or assetctx and findingctx
+// (which carry a resource's or finding's notes to the assistants), so a note
+// cannot reach them even by accident.
 var noteFreePackages = []string{
 	"internal/app/enrich",
 	"internal/app/respond",
@@ -33,6 +33,7 @@ var noteFreePackages = []string{
 var noteCarrierImports = []string{
 	"github.com/vulngraph/vulngraph/internal/app/note",
 	"github.com/vulngraph/vulngraph/internal/app/assetctx",
+	"github.com/vulngraph/vulngraph/internal/app/findingctx",
 }
 
 func TestScoringAndDecisionPackagesDoNotImportNotes(t *testing.T) {

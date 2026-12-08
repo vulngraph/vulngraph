@@ -6039,6 +6039,7 @@
         "migration:migrations/clickhouse/00004_precise_observations.sql",
         "migration:migrations/clickhouse/00005_asset_derivations.sql",
         "migration:migrations/clickhouse/00006_finding_changes.sql",
+        "migration:migrations/clickhouse/00007_runtime_events.sql",
         "migration:migrations/postgres/00001_init.sql",
         "migration:migrations/postgres/00002_drift_analysis.sql",
         "migration:migrations/postgres/00003_disk_scan.sql",
@@ -6232,6 +6233,24 @@
         "module:internal/app/pkginv/service.go",
         "module:internal/app/pkginv/validate.go",
         "module:internal/app/pkginv/verdict.go"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
+      "id": "service.runtimeevent",
+      "title": "service / runtimeevent",
+      "owner": "performance-assurance (#19)",
+      "weight": 5,
+      "rationale": "Availability, ingestion completeness, freshness or recovery depends on this path.",
+      "budget": "pipeline",
+      "scenarios": [
+        "pipeline"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "module:internal/app/runtimeevent/domain.go",
+        "module:internal/app/runtimeevent/parse.go",
+        "module:internal/app/runtimeevent/repo.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

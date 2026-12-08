@@ -1,0 +1,157 @@
+//go:build integration
+
+package runtimeevent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/db"
+)
+
+func testRepo(t *testing.T) (*CHRepo, *db.CH, string) {
+	t.Helper()
+	dsn := os.Getenv("TEST_CLICKHOUSE_URL")
+	if dsn == "" {
+		t.Skip("requires isolated migrated ClickHouse")
+	}
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, dsn, 4)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	cluster := fmt.Sprintf("it-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		require.NoError(t, ch.Exec(ctx, "ALTER TABLE runtime_events DELETE WHERE cluster = ? SETTINGS mutations_sync=1", cluster))
+	})
+	return NewCHRepo(ch), ch, cluster
+}
+
+func sample(cluster string, at time.Time, msg string) Row {
+	return Row{
+		AssetID: cluster + "/deployment/shop/web",
+		Event: Event{
+			Source: SourceFalco, Cluster: cluster, ObservedAt: at, Rule: "Terminal shell in container",
+			Severity: "warning", Namespace: "shop", Pod: "web-1", Container: "web", Image: "img:1",
+			Node: "n1", Binary: "/bin/sh", Args: "sh -i", Message: msg,
+		},
+		IngestedAt: at,
+	}
+}
+
+func rowCount(t *testing.T, ch *db.CH, where string, args ...any) uint64 {
+	t.Helper()
+	var n uint64
+	require.NoError(t, ch.Select(context.Background(), func(rows driver.Rows) error {
+		require.True(t, rows.Next())
+		return rows.Scan(&n)
+	}, "SELECT count() FROM runtime_events WHERE "+where, args...))
+	return n
+}
+
+func TestCHRepo_InsertIsIdempotentPerSlot(t *testing.T) {
+	repo, ch, cluster := testRepo(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(time.Millisecond).Add(-time.Minute)
+	row := sample(cluster, at, "once")
+	require.NoError(t, repo.Insert(ctx, []Row{row}))
+	row.IngestedAt = row.IngestedAt.Add(time.Second)
+	require.NoError(t, repo.Insert(ctx, []Row{row}))
+	require.NoError(t, ch.Exec(ctx, "OPTIMIZE TABLE runtime_events FINAL"))
+	require.EqualValues(t, 1, rowCount(t, ch, "cluster = ?", cluster), "the same event replaces itself")
+}
+
+func TestCHRepo_OneRuleOneHourKeepsAtMostEightSamples(t *testing.T) {
+	repo, ch, cluster := testRepo(t)
+	ctx := context.Background()
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	var rows []Row
+	for i := range 50 {
+		rows = append(rows, sample(cluster, hour.Add(time.Duration(i)*time.Minute), fmt.Sprintf("event %d", i)))
+	}
+	require.NoError(t, repo.Insert(ctx, rows))
+
+	got, err := repo.ForAsset(ctx, rows[0].AssetID, hour.Add(-time.Hour))
+	require.NoError(t, err)
+	require.Len(t, got, 1, "one summary however many rows are unmerged")
+	require.Equal(t, 1, got[0].ActiveHours)
+	require.False(t, got[0].FirstSeen.Before(hour), "first seen is the earliest kept sample")
+	require.True(t, got[0].LastSeen.Equal(hour.Add(49*time.Minute)))
+	require.Equal(t, "event 49", got[0].Latest.Message, "the latest sample speaks")
+
+	require.NoError(t, ch.Exec(ctx, "OPTIMIZE TABLE runtime_events FINAL"))
+	n := rowCount(t, ch, "cluster = ?", cluster)
+	require.LessOrEqual(t, n, uint64(SlotsPerHour))
+	require.Greater(t, n, uint64(1))
+}
+
+func TestCHRepo_ForAsset(t *testing.T) {
+	repo, _, cluster := testRepo(t)
+	ctx := context.Background()
+	h := time.Now().UTC().Truncate(time.Hour)
+	a := sample(cluster, h.Add(-5*time.Hour).Add(time.Minute), "old")
+	b := sample(cluster, h.Add(-3*time.Hour).Add(time.Minute), "newer")
+	other := sample(cluster, h.Add(-2*time.Hour), "other rule")
+	other.Rule = "Read sensitive file"
+	other.Source = SourceTetragon
+	other.Severity = ""
+	elsewhere := sample(cluster, h.Add(-time.Hour), "other asset")
+	elsewhere.AssetID = cluster + "/deployment/shop/db"
+	tooOld := sample(cluster, h.Add(-30*time.Hour), "before since")
+	require.NoError(t, repo.Insert(ctx, []Row{a, b, other, elsewhere, tooOld}))
+
+	got, err := repo.ForAsset(ctx, a.AssetID, h.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, "Read sensitive file", got[0].Rule, "newest last-seen first")
+	require.Equal(t, SourceTetragon, got[0].Source)
+	require.Empty(t, got[0].Latest.Severity)
+	s := got[1]
+	require.Equal(t, 2, s.ActiveHours)
+	require.True(t, s.FirstSeen.Equal(a.ObservedAt))
+	require.True(t, s.LastSeen.Equal(b.ObservedAt))
+	require.Equal(t, "newer", s.Latest.Message)
+	require.Equal(t, "web-1", s.Latest.Pod)
+	require.Equal(t, "warning", s.Latest.Severity)
+
+	none, err := repo.ForAsset(ctx, cluster+"/deployment/none", h.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.Empty(t, none)
+}
+
+func TestCHRepo_Unmatched(t *testing.T) {
+	repo, _, cluster := testRepo(t)
+	ctx := context.Background()
+	h := time.Now().UTC().Truncate(time.Hour)
+	u1 := sample(cluster, h.Add(-3*time.Hour), "gone pod")
+	u1.AssetID = ""
+	u1.Pod = "ghost-1"
+	u2 := u1
+	u2.ObservedAt = h.Add(-time.Hour)
+	u2.IngestedAt = u2.ObservedAt
+	u2.Message = "gone pod again"
+	u3 := u1
+	u3.Pod = "ghost-2"
+	u3.Rule = "Read sensitive file"
+	u3.Message = "second pod"
+	matched := sample(cluster, h.Add(-time.Hour), "matched")
+	otherCluster := sample(cluster+"-b", h.Add(-time.Hour), "other cluster")
+	otherCluster.AssetID = ""
+	require.NoError(t, repo.Insert(ctx, []Row{u1, u2, u3, matched, otherCluster}))
+	t.Cleanup(func() {
+		_ = repo.ch.Exec(ctx, "ALTER TABLE runtime_events DELETE WHERE cluster = ? SETTINGS mutations_sync=1", cluster+"-b")
+	})
+
+	got, err := repo.Unmatched(ctx, cluster, h.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.Len(t, got, 2, "one group per pod and rule; matched and other-cluster rows excluded")
+	require.Equal(t, "ghost-1", got[0].Latest.Pod, "newest last-seen first")
+	require.Equal(t, 2, got[0].ActiveHours)
+	require.Equal(t, "gone pod again", got[0].Latest.Message)
+	require.Equal(t, "ghost-2", got[1].Latest.Pod)
+}

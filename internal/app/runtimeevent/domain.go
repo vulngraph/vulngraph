@@ -38,7 +38,9 @@ const (
 // (asset, cluster, source, rule, hour): the slot is a stable hash of the
 // event's identifying fields modulo SlotsPerHour and is part of the table's
 // sorting key, so a redelivered event replaces itself and a flood of one rule
-// on one workload cannot grow the table. Rows expire after Retention.
+// on one workload cannot grow the table. Events that matched no asset share
+// the same budget per (cluster, source, rule, hour) whatever pod they name.
+// Rows expire after Retention.
 const (
 	SlotsPerHour = 8
 	Retention    = 30 * 24 * time.Hour

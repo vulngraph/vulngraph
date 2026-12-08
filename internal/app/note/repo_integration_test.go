@@ -5,6 +5,7 @@ package note
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -137,4 +138,49 @@ func TestPGRepo_NoteCapHoldsUnderConcurrentAdds(t *testing.T) {
 	list, err := svc.ForSubject(ctx, SubjectAsset, subject)
 	require.NoError(t, err)
 	require.Len(t, list, MaxActivePerSubject)
+}
+
+func TestPGRepo_ConcurrentConfirmsHaveOneWinner(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	svc := NewService(NewPGRepo(pool))
+	subject := "it-confirm-" + time.Now().Format("150405.000000")
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, "DELETE FROM notes WHERE subject_id = $1", subject)
+		require.NoError(t, err)
+	})
+	proposed, err := svc.Add(ctx, NewNote{
+		SubjectKind: SubjectAsset, SubjectID: subject, Body: "proposed", Author: "agent", Agent: true,
+		ExpiresAt: time.Now().Add(24 * time.Hour),
+	})
+	require.NoError(t, err)
+	require.Equal(t, StatusProposed, proposed.Status)
+
+	const attempts = 20
+	got := make([]Note, attempts)
+	errs := make([]error, attempts)
+	var wg sync.WaitGroup
+	for i := range attempts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i], errs[i] = svc.Confirm(ctx, proposed.ID, fmt.Sprintf("person-%02d@b.example", i))
+		}()
+	}
+	wg.Wait()
+
+	stored, err := NewPGRepo(pool).Get(ctx, proposed.ID)
+	require.NoError(t, err)
+	require.Equal(t, StatusConfirmed, stored.Status)
+	require.NotEmpty(t, stored.ConfirmedBy)
+	for i := range attempts {
+		require.NoError(t, errs[i])
+		require.Equal(t, stored.ConfirmedBy, got[i].ConfirmedBy, "every caller sees the one winner")
+	}
+	again, err := NewPGRepo(pool).Get(ctx, proposed.ID)
+	require.NoError(t, err)
+	require.Equal(t, stored.ConfirmedBy, again.ConfirmedBy, "a later confirm does not change who confirmed")
 }

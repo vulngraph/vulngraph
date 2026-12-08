@@ -21,7 +21,7 @@ SELECT * FROM notes WHERE id = $1;
 -- name: ConfirmNote :one
 UPDATE notes
 SET status = 'confirmed', confirmed_by = @confirmed_by::text, confirmed_at = @now::timestamptz
-WHERE id = @id::uuid AND expires_at > @now::timestamptz
+WHERE id = @id::uuid AND status = 'proposed' AND expires_at > @now::timestamptz
 RETURNING *;
 
 -- name: DeleteNote :execrows

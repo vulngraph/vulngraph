@@ -69,7 +69,7 @@ func (f *fakeRepo) Get(_ context.Context, id string) (Note, error) {
 
 func (f *fakeRepo) Confirm(_ context.Context, id, by string, now time.Time) (Note, error) {
 	n, ok := f.rows[id]
-	if !ok || n.Expired(now) {
+	if !ok || n.Expired(now) || n.Status != StatusProposed {
 		return Note{}, ErrNotFound
 	}
 	n.Status, n.ConfirmedBy, n.ConfirmedAt = StatusConfirmed, by, now
@@ -347,6 +347,22 @@ func TestConfirm(t *testing.T) {
 		require.Equal(t, "boss@example.com", got.ConfirmedBy)
 		require.Len(t, audit.events, 1)
 	})
+	t.Run("losing the race to another confirmation returns the winner unchanged", func(t *testing.T) {
+		svc, repo, audit, n := setup(t)
+		svc.repo = confirmedFirstRepo{fakeRepo: repo, id: n.ID, by: "first@example.com"}
+		got, err := svc.Confirm(context.Background(), n.ID, "second@example.com")
+		require.NoError(t, err)
+		require.Equal(t, "first@example.com", got.ConfirmedBy)
+		require.Equal(t, "first@example.com", repo.rows[n.ID].ConfirmedBy)
+		require.Empty(t, audit.events, "the loser records no confirmation")
+	})
+	t.Run("losing the race to a delete is not found", func(t *testing.T) {
+		svc, repo, audit, n := setup(t)
+		svc.repo = confirmedFirstRepo{fakeRepo: repo, id: n.ID, remove: true}
+		_, err := svc.Confirm(context.Background(), n.ID, "second@example.com")
+		require.ErrorIs(t, err, ErrNotFound)
+		require.Empty(t, audit.events)
+	})
 	t.Run("an API key may not confirm", func(t *testing.T) {
 		svc, repo, _, n := setup(t)
 		_, err := svc.Confirm(keyCtx(), n.ID, "agent")
@@ -367,6 +383,24 @@ func TestConfirm(t *testing.T) {
 		_, err = svc.Confirm(context.Background(), "not-a-uuid", "x")
 		require.ErrorIs(t, err, ErrNotFound)
 	})
+}
+
+// confirmedFirstRepo changes the note just before Confirm runs, as a concurrent
+// request would: another person confirms it, or it is deleted.
+type confirmedFirstRepo struct {
+	*fakeRepo
+	id     string
+	by     string
+	remove bool
+}
+
+func (r confirmedFirstRepo) Confirm(ctx context.Context, id, by string, now time.Time) (Note, error) {
+	if r.remove {
+		delete(r.rows, r.id)
+	} else if _, err := r.fakeRepo.Confirm(ctx, r.id, r.by, now); err != nil {
+		return Note{}, err
+	}
+	return r.fakeRepo.Confirm(ctx, id, by, now)
 }
 
 func TestDelete(t *testing.T) {
@@ -409,6 +443,8 @@ func TestAudit_AddConfirmDeleteEachRecordAnEvent(t *testing.T) {
 	}
 	require.Equal(t, "alice@example.com", audit.events[0].Actor)
 	require.Equal(t, "boss@example.com", audit.events[1].Actor)
+	require.NotContains(t, audit.events[0].Details, "secret-free text", "the add row does not carry the body")
+	require.NotContains(t, audit.events[1].Details, "secret-free text", "the confirm row does not carry the body")
 	require.Contains(t, audit.events[2].Details, "secret-free text", "a deleted note stays reconstructable from the trail")
 }
 

@@ -3,6 +3,7 @@ package note
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -104,11 +105,28 @@ func (s *Service) Confirm(ctx context.Context, id, by string) (Note, error) {
 		return cur, nil
 	}
 	n, err := s.repo.Confirm(ctx, id, by, now)
+	if errors.Is(err, ErrNotFound) {
+		return s.confirmedMeanwhile(ctx, id, now)
+	}
 	if err != nil {
 		return Note{}, fmt.Errorf("Confirm: %w", err)
 	}
 	s.recordAudit(ctx, AuditActionConfirm, n, by, map[string]any{"author": n.Author, "author_kind": n.AuthorKind})
 	return n, nil
+}
+
+// confirmedMeanwhile settles a confirm that updated no row: the note was
+// confirmed by someone else, deleted or expired since it was read. A note that
+// is now confirmed is returned unchanged and unaudited; anything else is gone.
+func (s *Service) confirmedMeanwhile(ctx context.Context, id string, now time.Time) (Note, error) {
+	cur, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return Note{}, fmt.Errorf("Confirm: %w", err)
+	}
+	if cur.Expired(now) || cur.Status != StatusConfirmed {
+		return Note{}, fmt.Errorf("Confirm: %w", ErrNotFound)
+	}
+	return cur, nil
 }
 
 // Delete removes a note, expired or not. ErrNotFound if there is none.

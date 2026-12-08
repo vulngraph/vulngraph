@@ -13,7 +13,7 @@ import (
 const confirmNote = `-- name: ConfirmNote :one
 UPDATE notes
 SET status = 'confirmed', confirmed_by = $1::text, confirmed_at = $2::timestamptz
-WHERE id = $3::uuid AND expires_at > $2::timestamptz
+WHERE id = $3::uuid AND status = 'proposed' AND expires_at > $2::timestamptz
 RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at
 `
 

@@ -99,3 +99,11 @@ func TestEffectiveRulesRefusesAmbiguousHierarchyAndOversize(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, rows)
 }
+
+func TestEffectiveRulesRefusesMissingClassicAction(t *testing.T) {
+	key := effectiveNetworkKey{owner: "owner", region: "us-west1", network: "default"}
+	response := &compute.RegionNetworkFirewallPoliciesGetEffectiveFirewallsResponse{Firewalls: []*compute.Firewall{{Name: "incomplete", Network: "projects/owner/global/networks/default", Direction: "INGRESS"}}}
+	_, rows, err := effectiveRules(response, key, "AFTER_CLASSIC_FIREWALL")
+	require.NoError(t, err)
+	require.Nil(t, rows)
+}

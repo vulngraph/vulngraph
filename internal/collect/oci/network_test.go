@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,8 +25,9 @@ func TestSignedVCNPathEvidence(t *testing.T) {
 	cfg := map[string]string{"region": "eu-frankfurt-1", "compartment_id": "comp", "tenancy_id": "ten", "user_id": "user", "fingerprint": "aa:bb", "private_key_pem": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))}
 	provider, err := providerFor(cfg)
 	require.NoError(t, err)
-	for _, mode := range []string{"list", "group", "neither", "private", "disabled", "foreign", "denied", "repeat"} {
+	for _, mode := range []string{"list", "group", "neither", "private", "disabled", "foreign", "denied", "repeat", "history"} {
 		t.Run(mode, func(t *testing.T) {
+			phase := mode
 			vm, err := core.NewComputeClientWithConfigurationProvider(provider)
 			require.NoError(t, err)
 			net, err := core.NewVirtualNetworkClientWithConfigurationProvider(provider)
@@ -53,7 +55,11 @@ func TestSignedVCNPathEvidence(t *testing.T) {
 					if mode == "foreign" {
 						vcn = "other"
 					}
-					body = map[string]any{"id": "rt", "vcnId": vcn, "lifecycleState": "AVAILABLE", "routeRules": []any{map[string]string{"destination": "0.0.0.0/0", "networkEntityId": gw, "destinationType": "CIDR_BLOCK"}}}
+					target := gw
+					if phase == "missing-route-target" {
+						target = ""
+					}
+					body = map[string]any{"id": "rt", "vcnId": vcn, "lifecycleState": "AVAILABLE", "routeRules": []any{map[string]string{"destination": "0.0.0.0/0", "networkEntityId": target, "destinationType": "CIDR_BLOCK"}}}
 				case "internetGateways/" + gw:
 					body = map[string]any{"id": gw, "vcnId": "vcn", "isEnabled": mode != "disabled", "lifecycleState": "AVAILABLE"}
 				case "securityLists/list":
@@ -71,7 +77,9 @@ func TestSignedVCNPathEvidence(t *testing.T) {
 					rules := []any{}
 					if r.URL.Query().Get("page") == "" || mode == "repeat" {
 						w.Header().Set("opc-next-page", "next")
-					} else if mode == "group" {
+					} else if phase == "missing-source-type" {
+						rules = append(rules, map[string]string{"direction": "INGRESS", "protocol": "6", "source": "0.0.0.0/0"})
+					} else if phase == "group" {
 						rules = append(rules, map[string]any{"direction": "INGRESS", "protocol": "6", "source": "0.0.0.0/0", "sourceType": "CIDR_BLOCK", "isValid": true})
 					}
 					body = rules
@@ -85,6 +93,29 @@ func TestSignedVCNPathEvidence(t *testing.T) {
 			vm.Host, net.Host = srv.URL, srv.URL
 			vm.HTTPClient, net.HTTPClient = srv.Client(), srv.Client()
 			res := collect.Result{Assets: []asset.Asset{{ID: "vm", Type: "oci_instance", Metadata: map[string]string{}}}}
+			if mode == "history" {
+				exposed := false
+				for _, step := range []string{"group", "missing-source-type", "missing-route-target", "neither"} {
+					phase = step
+					res.Assets[0].Metadata = map[string]string{}
+					err := observeNetwork(t.Context(), cfg, vm, net, &res)
+					if strings.HasPrefix(step, "missing-") {
+						require.Error(t, err, step)
+					} else {
+						require.NoError(t, err, step)
+					}
+					graph := correlate.NewGraph(res.Assets)
+					rule := correlate.InternetReachability{}
+					if len(rule.Correlate(graph)) > 0 {
+						exposed = true
+					}
+					if slices.Contains(slices.Collect(rule.Withdrawals(graph)), "vm") {
+						exposed = false
+					}
+					require.Equal(t, step != "neither", exposed, step)
+				}
+				return
+			}
 			err = observeNetwork(t.Context(), cfg, vm, net, &res)
 			if mode == "foreign" || mode == "denied" || mode == "repeat" {
 				require.Error(t, err)

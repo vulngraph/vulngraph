@@ -196,7 +196,16 @@ func (r *networkReads) ipv4Path(ctx context.Context, id string) (*ipv4Path, erro
 		if dst == nil {
 			dst = rule.CidrBlock
 		}
-		if !same(dst, "0.0.0.0/0") || rule.NetworkEntityId == nil || !strings.HasPrefix(*rule.NetworkEntityId, "ocid1.internetgateway.") {
+		if dst == nil || *dst == "" {
+			return nil, fmt.Errorf("missing route destination")
+		}
+		if !same(dst, "0.0.0.0/0") {
+			continue
+		}
+		if rule.NetworkEntityId == nil || *rule.NetworkEntityId == "" {
+			return nil, fmt.Errorf("missing default route target")
+		}
+		if !strings.HasPrefix(*rule.NetworkEntityId, "ocid1.internetgateway.") {
 			continue
 		}
 		gid := *rule.NetworkEntityId
@@ -275,11 +284,21 @@ func (r *networkReads) ingressOwners(ctx context.Context, sub core.Subnet, v cor
 					return nil, fmt.Errorf("missing NSG rule inventory")
 				}
 				for _, rule := range res.Items {
-					if rule.Direction == "" || (rule.Direction == core.SecurityRuleDirectionIngress && (rule.Source == nil || rule.Protocol == nil)) {
+					if rule.Direction == core.SecurityRuleDirectionEgress {
+						continue
+					}
+					if rule.Direction != core.SecurityRuleDirectionIngress || rule.Source == nil || *rule.Source == "" || rule.Protocol == nil || *rule.Protocol == "" {
 						return nil, fmt.Errorf("incomplete NSG ingress rule")
 					}
-					if rule.Direction == core.SecurityRuleDirectionIngress && (rule.IsValid == nil || *rule.IsValid) && rule.SourceType == core.SecurityRuleSourceTypeCidrBlock && same(rule.Source, "0.0.0.0/0") && rule.Protocol != nil && *rule.Protocol != "" {
-						allowed = true
+					switch rule.SourceType {
+					case core.SecurityRuleSourceTypeServiceCidrBlock, core.SecurityRuleSourceTypeNetworkSecurityGroup:
+						continue
+					case core.SecurityRuleSourceTypeCidrBlock:
+						if (rule.IsValid == nil || *rule.IsValid) && same(rule.Source, "0.0.0.0/0") {
+							allowed = true
+						}
+					default:
+						return nil, fmt.Errorf("unrecognized NSG ingress source type %q", rule.SourceType)
 					}
 				}
 				return res.OpcNextPage, nil

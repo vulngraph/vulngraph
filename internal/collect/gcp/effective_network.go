@@ -147,7 +147,13 @@ func effectiveRules(response *compute.RegionNetworkFirewallPoliciesGetEffectiveF
 		if raw.Disabled || raw.Direction == "EGRESS" {
 			continue
 		}
-		if raw.Name == "" || raw.Direction != "INGRESS" || raw.Priority < 0 || raw.Priority > 65535 || len(raw.Allowed) > 0 && len(raw.Denied) > 0 {
+		if raw.Name == "" || raw.Direction != "INGRESS" || raw.Priority < 0 || raw.Priority > 65535 {
+			return "", nil, nil
+		}
+		// A classic rule has exactly one action. Ignoring a missing action
+		// would let the implied deny withdraw earlier exposure evidence.
+		hasAllow, hasDeny := len(raw.Allowed) > 0, len(raw.Denied) > 0
+		if hasAllow == hasDeny {
 			return "", nil, nil
 		}
 		for _, v := range raw.Allowed {

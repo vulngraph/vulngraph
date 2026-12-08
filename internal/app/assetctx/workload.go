@@ -137,6 +137,11 @@ func (w *workloadReader) pods(ctx context.Context, a asset.Asset) ([]asset.Asset
 	if err != nil {
 		return nil, fmt.Errorf("pods: %w", err)
 	}
+	if len(list) >= podSearchLimit {
+		// The search matches by name, so a full page may have crowded this
+		// workload's pods out: an empty result would read as "reaches nothing".
+		return nil, errors.New("pods: the pod search hit its limit")
+	}
 	var pods []asset.Asset
 	for _, p := range list {
 		if id, ok := checks.WorkloadOwnerID(p); ok && id == a.ID {

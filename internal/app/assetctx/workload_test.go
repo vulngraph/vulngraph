@@ -185,3 +185,16 @@ func TestInvestigateWorkload_ImageFindings(t *testing.T) {
 		require.NotContains(t, info, "image_findings")
 	})
 }
+
+// A pod search that fills its page may have crowded the workload's own pods
+// out, so the reach is unknown, never "reaches nothing".
+func TestInvestigateWorkload_FullPodPageIsUnknownReach(t *testing.T) {
+	crowd := make([]asset.Asset, podSearchLimit)
+	for i := range crowd {
+		crowd[i] = otherPod
+	}
+	out := investigateWorkload(fakeGraph{pods: crowd}, &fakeImageFindings{})
+	require.Equal(t, false, out["blast_radius_known"])
+	require.NotContains(t, out, "blast_radius_count")
+	require.Equal(t, false, out["workload"].(map[string]any)["pods_known"])
+}

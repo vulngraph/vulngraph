@@ -249,34 +249,41 @@ A control that cannot be assessed because the data is missing is shown as unknow
 
 ## Disk scan results
 
-Illustrative, not a recording. With disk scanning on for a connector, an EC2 instance that has no SSM inventory
-reports what its boot disk gave:
+This is a recording of the bundled demo estate, where the scanner reads a disk image bundled with Vulngraph and no
+cloud snapshot. With disk scanning on for a connector, an EC2 instance that has no SSM inventory reports what its
+boot disk gave:
 
 ```jsonc
-// GET /api/assets/i-0abc123def456/disk-scan
+// GET /api/assets/i-0acme00000000web1/disk-scan
 {
-  "asset_id": "i-0abc123def456",
+  "asset_id": "i-0acme00000000web1",
   "state": "scanned",
   "volumes": [{
-    "volume_ref": "vol-0123456789abcdef0", "snapshot_source": "reused",
+    "volume_ref": "demo-image-debian12", "snapshot_source": "bundled_image",
     "encrypted": false, "inventory_known": true, "cve_matchable_known": true,
-    "package_count": 312, "observed_at": "2026-11-25T08:40:00Z"
+    "package_count": 4, "observed_at": "2026-12-08T12:32:00Z"
   }]
 }
 ```
 
+![The Disk scan panel on acme-web-1: Scanned, 4 packages read from a bundled demo disk image](images/disk-scan-dark.png)
+
 An instance whose connector has not opted in, or whose disk could not be read, says so instead, and its
-volumes carry a `gap` and no package count:
+volumes carry a `gap` and no package count. This is the demo's encrypted batch worker:
 
 ```jsonc
-{ "asset_id": "i-0fedcba987654", "state": "none", "gap": "encrypted_no_key",
-  "volumes": [{ "volume_ref": "vol-0aaaa", "encrypted": true, "inventory_known": false,
+// GET /api/assets/i-0acme0000000batch1/disk-scan
+{ "asset_id": "i-0acme0000000batch1", "state": "none", "gap": "encrypted_no_key",
+  "volumes": [{ "volume_ref": "demo-image-encrypted", "snapshot_source": "bundled_image",
+                "encrypted": true, "inventory_known": false,
                 "cve_matchable_known": false, "gap": "encrypted_no_key", "package_count": 0,
-                "observed_at": "2026-11-25T08:41:00Z" }] }
+                "observed_at": "2026-12-08T12:32:01Z" }] }
 ```
 
 `not_enabled` and `none` are unknown, never "no vulnerabilities". The asset page shows the same thing in a
 Disk scan panel. Setup is in [capabilities](capabilities.md#vm-disk-scanning).
+
+![Clip: the demo connector's disk scan control, then the Disk scan panel of the scanned web server and of the encrypted batch worker](images/clip-diskscan-dark.gif)
 
 ### Try it on the demo estate
 
@@ -294,7 +301,8 @@ worker `acme-batch-1` an encrypted one, so one shows packages and the other show
 4. Open **Investigate → Assets → acme-web-1**. The Disk scan panel reads `Scanned`, 4 packages from a bundled demo
    disk image. `acme-batch-1` reads `Not scanned` with the `encrypted_no_key` gap, which is unknown, not clean. The
    web server's `libssl3` goes through the same OSV job as the demo's LiteLLM packages, which asks osv.dev, so
-   its vulnerability findings appear after the next OSV sweep and need internet access.
+   its vulnerability findings appear after the next OSV sweep and need internet access. In this recording they
+   appeared within a minute of the sync, for example `CVE-2024-4741 in libssl3 3.0.11-1~deb12u2`.
 
 ## Bring your own scanner: submit a VM's packages
 

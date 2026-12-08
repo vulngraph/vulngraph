@@ -30,16 +30,27 @@ export const SCENES = {
   // Assumes the demo connector is already opted in to disk scanning (DISK_SCAN_ENABLED
   // on, mode existing snapshots) and its scan has finished: the web server reads, the batch worker is encrypted.
   diskscan: ['/settings', ['hold', 1800], ['click', role('button', 'Configure disk scan')], ['hold', 3200],
-    ['goto', '/investigate/assets/i-0acme00000000web1'], ['hold', 1400], ['click', diskPanel], ['hold', 3400],
-    ['goto', '/investigate/assets/i-0acme0000000batch1'], ['hold', 1400], ['click', diskPanel], ['hold', 3200]],
+    ['goto', '/investigate/assets/i-0acme00000000web1'], ['hold', 1400], ['reveal', diskPanel], ['hold', 3400],
+    ['goto', '/investigate/assets/i-0acme0000000batch1'], ['hold', 1400], ['reveal', diskPanel], ['hold', 3200]],
   github: ['/investigate/graph', ['hold', 800], ['cypher', GITHUB_Q], ['hold', 1200], ['click', role('button', 'Fullscreen')], ['hold', 3800]],
 };
 
 async function step(page, s, rec) {
   const [kind, arg] = s;
   if (kind === 'hold') return page.waitForTimeout(arg);
-  if (kind === 'goto') { await page.goto(base + arg, { waitUntil: 'networkidle' }); return page.waitForTimeout(800); }
+  if (kind === 'goto') {
+    // A full page load stalls the screenshot loop, so move within the single-page app.
+    await page.evaluate(path => { history.pushState({}, '', path); dispatchEvent(new PopStateEvent('popstate')); }, arg);
+    await page.waitForLoadState('networkidle');
+    return page.waitForTimeout(800);
+  }
   if (kind === 'scroll') { await page.evaluate(y => window.scrollBy({ top: y, behavior: 'smooth' }), arg); return page.waitForTimeout(900); }
+  if (kind === 'reveal') {
+    const target = arg(page);
+    await target.waitFor({ timeout: 6000 });
+    await target.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    return page.waitForTimeout(1200);
+  }
   if (kind === 'cypher') {
     const ed = page.locator('textarea').first();
     await glide(page, ed); await ed.fill(''); await ed.pressSequentially(arg, { delay: 3 });

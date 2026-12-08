@@ -114,3 +114,28 @@ func TestSystemPromptTellsTheModelToVerifyTheOverview(t *testing.T) {
 	require.Contains(t, systemPrompt, "estate overview")
 	require.Contains(t, systemPrompt, "verify specifics with tools")
 }
+
+func TestStream_InvalidRequestsReadNoOverview(t *testing.T) {
+	cases := []struct {
+		name        string
+		msgs        []Message
+		pageContext string
+		want        error
+	}{
+		{"empty messages", nil, "", ErrEmptyMessages},
+		{"only unusable messages", []Message{{Role: "system", Content: "x"}}, "", ErrEmptyMessages},
+		{"oversized last message", []Message{{Role: "user", Content: strings.Repeat("x", DefaultLimits.MaxHistoryBytes+1)}}, "", ErrMessageTooLarge},
+		{"oversized page context", []Message{{Role: "user", Content: "q"}}, strings.Repeat("x", DefaultLimits.MaxContextBytes+1), ErrContextTooLarge},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ov := &fakeOverviewReader{ov: sampleOverview()}
+			client := &fakeLLM{turns: []fakeTurn{okTurn()}}
+			svc := NewService(client, fakeDeps{}, fakeDeps{}, fakeDeps{}).WithOverview(ov)
+			err := svc.Stream(context.Background(), tc.msgs, tc.pageContext, func(string) {})
+			require.ErrorIs(t, err, tc.want)
+			require.Zero(t, ov.calls, "no overview read for a request that is rejected")
+			require.Empty(t, client.reqs)
+		})
+	}
+}

@@ -337,7 +337,20 @@ func (s *Service) Stream(ctx context.Context, msgs []Message, pageContext string
 		return ErrContextTooLarge
 	}
 
-	// System blocks: the shared prompt (cached, stable across every request) first,
+	history := toHistory(msgs)
+	if len(history) == 0 {
+		return ErrEmptyMessages
+	}
+	history, trimmed, err := trimHistory(history, s.limits)
+	if err != nil {
+		return fmt.Errorf("Stream: %w", err)
+	}
+	if trimmed {
+		logger.Info().Int("sent", len(history)).Int("received", len(msgs)).Msg("chat: older turns dropped to fit the history caps")
+	}
+
+	// System blocks, built after validation so a rejected request reads no
+	// overview: the shared prompt (cached, stable across every request) first,
 	// then an optional per-request context block describing what the user is
 	// looking at. The context block is NOT cached — it varies per request —
 	// so keeping it separate preserves the prompt-cache hit on the first block.
@@ -351,18 +364,6 @@ func (s *Service) Stream(ctx context.Context, msgs []Message, pageContext string
 	}
 	if pageContext != "" {
 		system = append(system, pageContextBlock(pageContext))
-	}
-
-	history := toHistory(msgs)
-	if len(history) == 0 {
-		return ErrEmptyMessages
-	}
-	history, trimmed, err := trimHistory(history, s.limits)
-	if err != nil {
-		return fmt.Errorf("Stream: %w", err)
-	}
-	if trimmed {
-		logger.Info().Int("sent", len(history)).Int("received", len(msgs)).Msg("chat: older turns dropped to fit the history caps")
 	}
 
 	emitted := false

@@ -110,6 +110,11 @@ LLM_PRICES='{"claude-opus":{"input":10,"output":50,"cache_read":1},"claude-haiku
 
 (Illustrative numbers showing the format and prefix matching; take real ones from your provider.)
 
+Each entry can also carry `"cache_write"`, the price per million tokens your provider charges to
+write a prompt to its cache. Chat now writes its conversation to the provider's cache, so set it
+from your provider's price list to keep recorded spend accurate: without it, cache writes are
+charged at twice the input price.
+
 ## Controlling inference cost
 
 Keep infrastructure cost and inference cost separate. The usage ledger covers model calls

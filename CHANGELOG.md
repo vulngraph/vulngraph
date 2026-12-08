@@ -30,6 +30,10 @@ contain breaking changes; they are called out in its entry.
 
 ### Changed
 
+- Chat now writes its conversation to the provider's prompt cache, so recorded chat spend
+  includes cache writes. A price entry without `cache_write` charges them at twice the input
+  price; set `cache_write` in `LLM_PRICES` from your provider's price list to keep the
+  estimate accurate.
 - GuardDuty keeps detections with unidentified resources separate by provider event. EKS pod
   container detections use the cluster ARN. Legacy grouped findings can coexist until a
   complete connector and region listing reconciles them.

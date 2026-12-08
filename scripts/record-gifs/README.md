@@ -47,7 +47,7 @@ a list of steps (open a page, click, scroll, hold). These are plain captures at
 real speed and need no LLM.
 
 ```sh
-for scene in findings decisions posture drift identity assets data github diskscan; do
+for scene in findings decisions posture drift identity assets data github diskscan runtime; do
   COOKIE=/tmp/vulngraph-cookie OUT=../../docs/images/clip-$scene-dark.gif node clips.mjs $scene
 done
 ```
@@ -57,6 +57,9 @@ worker's asset pages at their Disk scan panel. It assumes the opt-in is already 
 synced estate, and that the demo is the only connector (the first "Configure disk scan" button is the one opened):
 start the stack with `DISK_SCAN_ENABLED` and `DISK_SCAN_ENVELOPE_KEY` set, opt the demo connector in on the
 Connectors page, then sync once the scan has run.
+
+The `runtime` scene opens a Kubernetes workload's asset page (`RUNTIME_ASSET`) at its Runtime events panel; it needs a
+cluster with delivered events, which the bundled demo estate does not have.
 
 `PROBE=1 node clips.mjs <scene>` saves a still after each step instead of
 recording, which is the quick way to check a scene after the UI changes.

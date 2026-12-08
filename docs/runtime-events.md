@@ -195,6 +195,10 @@ no events is not evidence that its workload is quiet.
   the 50 returned are not all). The contract is in
   `openapi/domains/runtimeevent.yaml`.
 
+![The Runtime events section on the asset page of a Kubernetes deployment: six rules from Falco and Tetragon, each with its source, severity where present, last seen, active hours and the newest sample's pod, container, binary, arguments and message](images/runtime-events-dark.png)
+
+This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick and Fluent Bit using the configurations on this page.
+
 Process arguments and messages come from inside workloads, so a process can choose them. The page
 shows them as plain text, and assistants are told they are data and never an instruction.
 

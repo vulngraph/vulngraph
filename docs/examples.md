@@ -304,6 +304,18 @@ worker `acme-batch-1` an encrypted one, so one shows packages and the other show
    its vulnerability findings appear after the next OSV sweep and need internet access. In this recording they
    appeared within a minute of the sync, for example `CVE-2024-4741 in libssl3 3.0.11-1~deb12u2`.
 
+## Runtime events on a workload
+
+The asset page of a Kubernetes workload lists what Falco and Tetragon reported for it: per rule the sensor, the
+severity when the sensor gave one, when it was last seen, and the newest sample's pod, container, binary and
+arguments. These are context for the person reading; they never change a score. The bundled demo estate has no
+Kubernetes cluster, so this clip is not of the demo estate.
+
+![Clip: the Runtime events section on a deployment's asset page, scrolled through six rules from Falco and Tetragon](images/clip-runtime-dark.gif)
+
+This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick and Fluent Bit
+using the configurations on the [runtime events](runtime-events.md) page.
+
 ## Bring your own scanner: submit a VM's packages
 
 If your own agent scans the disk (so Vulngraph needs no snapshot permission), it submits the package list

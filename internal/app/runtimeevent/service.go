@@ -263,6 +263,10 @@ func (s *Service) attach(ctx context.Context, cluster, clusterID string, events 
 			continue
 		}
 		if live[pid] {
+			pod := known[pid]
+			if !matchesPodObservation(ev, pod) {
+				continue
+			}
 			targets[i] = pid
 			if id, _, ok := metadataOwner(known[pid]); ok && live[id] {
 				targets[i] = id
@@ -274,6 +278,22 @@ func (s *Service) attach(ctx context.Context, cluster, clusterID string, events 
 		}
 	}
 	return targets, nil
+}
+
+// Delayed deliveries can name an older incarnation of a live pod.
+func matchesPodObservation(ev Event, pod asset.Asset) bool {
+	m := pod.Metadata
+	if ev.PodUID != "" && m["pod_uid"] != "" && ev.PodUID != m["pod_uid"] {
+		return false
+	}
+	if created := m["pod_created_at"]; created != "" {
+		at, err := time.Parse(time.RFC3339Nano, created)
+		if err != nil || ev.ObservedAt.Before(at) {
+			return false
+		}
+	}
+	return (ev.Workload == "" || ev.Workload == m["owner_name"]) &&
+		(ev.WorkloadKind == "" || strings.EqualFold(ev.WorkloadKind, m["owner_kind"]))
 }
 
 // podID is the pod asset id an event names. It needs both namespace and pod.

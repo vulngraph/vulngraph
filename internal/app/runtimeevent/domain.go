@@ -109,6 +109,7 @@ type Event struct {
 	Rule       string
 	Severity   string
 	Namespace  string
+	PodUID     string
 	Pod        string
 	Container  string
 	Image      string

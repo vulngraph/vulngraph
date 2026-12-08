@@ -198,6 +198,9 @@ func (f *fakeExpectRepo) Confirm(_ context.Context, k MarkKey, by string, now ti
 	defer f.mu.Unlock()
 	rk := expectKey{k.AssetID, k.Source, k.Rule}
 	e, ok := f.rows[rk]
+	if ok && e.Revision == k.Revision && e.Status == StatusConfirmed && now.Before(e.ExpiresAt) {
+		return e, nil
+	}
 	if !ok || e.Revision != k.Revision || e.Status != StatusProposed || !now.Before(e.ExpiresAt) {
 		return Expectation{}, f.whyNoRow(k)
 	}
@@ -557,6 +560,17 @@ func TestExpectService_Confirm(t *testing.T) {
 		require.Equal(t, StatusProposed, stored.Status, "nothing was confirmed")
 		require.Empty(t, stored.ConfirmedBy)
 		require.Len(t, r.audit.rows, 2, "a refused confirm is not audited as one")
+	})
+
+	t.Run("confirming a mark already confirmed at the revision read changes and audits nothing", func(t *testing.T) {
+		r := newExpectRig()
+		set, err := r.svc.Set(ctx, newMark(10))
+		require.NoError(t, err)
+		got, err := r.svc.Confirm(ctx, keyOf(set), "boss@x.example")
+		require.NoError(t, err)
+		require.Equal(t, set.Revision, got.Revision)
+		require.Equal(t, "admin@x.example", got.ConfirmedBy)
+		require.Len(t, r.audit.rows, 1)
 	})
 
 	t.Run("an API key cannot confirm", func(t *testing.T) {

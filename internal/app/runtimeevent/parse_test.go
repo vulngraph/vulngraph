@@ -299,7 +299,7 @@ func TestDecode_RejectsNULAndInvalidUTF8(t *testing.T) {
 func TestDecode_ClipsMultiByteTextRuneSafely(t *testing.T) {
 	long := strings.Repeat("é", 2000) // 2 bytes each
 	body := fmt.Sprintf(`{"rule":%q,"output":%q,"priority":"Notice","time":"2026-12-08T10:00:00Z","hostname":%q,
-	  "output_fields":{"proc.exepath":%q,"proc.cmdline":%q,"container.name":%q}}`, long, long, long, long, long, long)
+	  "output_fields":{"proc.exepath":%q,"proc.cmdline":%q,"container.name":%q}}`, strings.Repeat("x", maxRule), long, long, long, long, long)
 	b, err := decode(t, body)
 	require.NoError(t, err)
 	ev := b.Events[0]

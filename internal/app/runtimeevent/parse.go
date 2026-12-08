@@ -177,12 +177,12 @@ func falcoEvent(raw json.RawMessage) (Event, error) {
 		Source: SourceFalco, ObservedAt: at, Rule: *a.Rule,
 		Severity:  falcoSeverity(*a.Priority),
 		Namespace: field(f, "k8s.ns.name"), Pod: field(f, "k8s.pod.name"),
-		Container: field(f, "container.name"),
-		Image:     field(f, "container.image.repository"),
-		Node:      first(a.Hostname, field(f, "evt.hostname")),
-		Binary:    first(field(f, "proc.exepath"), field(f, "proc.name")),
-		Args:      field(f, "proc.cmdline"),
-		Message:   *a.Output,
+		PodUID: field(f, "k8s.pod.uid"), Container: field(f, "container.name"),
+		Image:   field(f, "container.image.repository"),
+		Node:    first(a.Hostname, field(f, "evt.hostname")),
+		Binary:  first(field(f, "proc.exepath"), field(f, "proc.name")),
+		Args:    field(f, "proc.cmdline"),
+		Message: *a.Output,
 	}
 	if tag := field(f, "container.image.tag"); ev.Image != "" && tag != "" {
 		ev.Image += ":" + tag
@@ -232,6 +232,7 @@ type tetragonProcess struct {
 		Pod       *struct {
 			Namespace    string `json:"namespace"`
 			Name         string `json:"name"`
+			UID          string `json:"uid"`
 			Workload     string `json:"workload"`
 			WorkloadKind string `json:"workload_kind"`
 			Container    *struct {
@@ -281,7 +282,7 @@ func tetragonEvent(raw json.RawMessage, kind string) (Event, bool, error) {
 	facts := probeStructured(kind, inner.probeFields)
 	ev.Probe, ev.DestAddr, ev.DestPort, ev.Protocol, ev.Path = facts.Probe, facts.DestAddr, facts.DestPort, facts.Protocol, facts.Path
 	if pod := p.Pod; pod != nil {
-		ev.Namespace, ev.Pod = pod.Namespace, pod.Name
+		ev.Namespace, ev.Pod, ev.PodUID = pod.Namespace, pod.Name, pod.UID
 		ev.Workload, ev.WorkloadKind = pod.Workload, pod.WorkloadKind
 		if c := pod.Container; c != nil {
 			ev.Container = c.Name
@@ -300,7 +301,7 @@ var kubeName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 // finish checks every string, clips the free text and applies the time rules.
 func finish(ev *Event, now time.Time) error {
 	for _, f := range []struct{ name, value string }{
-		{"rule", ev.Rule}, {"severity", ev.Severity}, {"namespace", ev.Namespace}, {"pod", ev.Pod},
+		{"rule", ev.Rule}, {"severity", ev.Severity}, {"namespace", ev.Namespace}, {"pod", ev.Pod}, {"pod_uid", ev.PodUID},
 		{"container", ev.Container}, {"image", ev.Image}, {"node", ev.Node}, {"binary", ev.Binary},
 		{"args", ev.Args}, {"message", ev.Message}, {"workload", ev.Workload}, {"workload_kind", ev.WorkloadKind},
 	} {
@@ -316,7 +317,9 @@ func finish(ev *Event, now time.Time) error {
 			return fmt.Errorf("%s: not a valid Kubernetes name", n.name)
 		}
 	}
-	ev.Rule = clip(ev.Rule, maxRule)
+	if len(ev.Rule) > maxRule {
+		return ErrInvalidRule
+	}
 	ev.Binary = clip(ev.Binary, maxBinary)
 	ev.Args = clip(ev.Args, maxArgs)
 	ev.Message = clip(ev.Message, maxMessage)

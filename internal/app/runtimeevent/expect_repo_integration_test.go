@@ -131,6 +131,13 @@ func TestExpectationPGRepo_Lifecycle(t *testing.T) {
 		proposed = confirmed
 	})
 
+	t.Run("confirming a mark already confirmed at that revision returns it unchanged", func(t *testing.T) {
+		again, err := repo.Confirm(ctx, key(proposed), "someone.else@x.example", now)
+		require.NoError(t, err)
+		require.Equal(t, proposed.Revision, again.Revision)
+		require.Equal(t, "boss@x.example", again.ConfirmedBy)
+	})
+
 	t.Run("a proposed mark never replaces a live confirmed one", func(t *testing.T) {
 		_, _, err := repo.Put(ctx, itMark(owner, itRule, StatusProposed, now, 24*time.Hour), now)
 		require.ErrorIs(t, err, ErrConfirmedMarkExists)

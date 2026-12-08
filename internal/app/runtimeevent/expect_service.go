@@ -131,7 +131,8 @@ func (s *ExpectService) agentMayPropose(ctx context.Context, a asset.Asset, in N
 
 // Confirm records that a person vouches for the proposed mark they read: k names
 // its revision, and ErrStaleRevision means the mark changed since. It does not
-// extend the expiry. ErrExpectationNotFound for a missing or lapsed mark;
+// extend the expiry. Confirming a mark that is already confirmed at that
+// revision changes and audits nothing. ErrExpectationNotFound for a missing or lapsed mark;
 // ErrNeedsPerson on an API key.
 func (s *ExpectService) Confirm(ctx context.Context, k MarkKey, by string) (Expectation, error) {
 	if viaAPIKey(ctx) {
@@ -144,6 +145,9 @@ func (s *ExpectService) Confirm(ctx context.Context, k MarkKey, by string) (Expe
 	saved, err := s.repo.Confirm(ctx, k, by, s.now())
 	if err != nil {
 		return Expectation{}, fmt.Errorf("Confirm: %w", err)
+	}
+	if saved.Revision == k.Revision {
+		return saved, nil // already confirmed at the revision read: nothing changed
 	}
 	s.audit.Record(ctx, AuditActionExpectedConfirm, AuditTargetAsset, saved.AssetID, map[string]any{
 		"source": saved.Source, "rule": saved.Rule, "set_by": clip(saved.SetBy, maxAuditSetBy), "author_kind": saved.AuthorKind,

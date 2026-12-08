@@ -124,6 +124,9 @@ func podAsset(pod corev1.Pod, cluster string, now time.Time) (asset.Asset, []ass
 		// the collector resolves automount_sa_token from it (resolveAutomount).
 		"automount_sa_token_set_on_pod": fmt.Sprintf("%t", pod.Spec.AutomountServiceAccountToken != nil),
 	}
+	if !pod.CreationTimestamp.IsZero() {
+		meta["pod_created_at"] = pod.CreationTimestamp.UTC().Format(time.RFC3339Nano)
+	}
 	if pod.Spec.AutomountServiceAccountToken != nil {
 		meta["automount_sa_token"] = fmt.Sprintf("%t", *pod.Spec.AutomountServiceAccountToken)
 	}

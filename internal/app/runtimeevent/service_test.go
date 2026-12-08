@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -239,31 +240,33 @@ type countingReader struct{ reads int }
 func (c *countingReader) Read([]byte) (int, error) { c.reads++; return 0, fmt.Errorf("read") }
 
 func TestDeliver_RateLimitIsPerEventAndPerKey(t *testing.T) {
-	r := newRig()
-	hundred := "[" + strings.TrimSuffix(strings.Repeat(falcoBody("", "")+",", 100), ",") + "]"
-	for i := range 12 {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig()
+		hundred := "[" + strings.TrimSuffix(strings.Repeat(falcoBody("", "")+",", 100), ",") + "]"
+		for i := range 12 {
+			_, err := r.deliver("prod", hundred)
+			require.NoError(t, err, "request %d", i)
+		}
 		_, err := r.deliver("prod", hundred)
-		require.NoError(t, err, "request %d", i)
-	}
-	_, err := r.deliver("prod", hundred)
-	var limited *RateLimitError
-	require.ErrorAs(t, err, &limited)
-	require.ErrorIs(t, err, ErrRateLimited)
-	require.GreaterOrEqual(t, limited.RetryAfterSeconds(), 1)
-	require.Len(t, r.store.rows, 1200, "a refused request stores nothing")
-	require.Equal(t, "rate_limited", r.audit.rows[len(r.audit.rows)-1].details["reason"])
+		var limited *RateLimitError
+		require.ErrorAs(t, err, &limited)
+		require.ErrorIs(t, err, ErrRateLimited)
+		require.GreaterOrEqual(t, limited.RetryAfterSeconds(), 1)
+		require.Len(t, r.store.rows, 1200, "a refused request stores nothing")
+		require.Equal(t, "rate_limited", r.audit.rows[len(r.audit.rows)-1].details["reason"])
 
-	other := Principal{KeyID: "key-b", Scope: "runtime_events", OwnerRole: "admin"}
-	_, err = r.svc.Deliver(context.Background(), other, "prod", strings.NewReader(hundred))
-	require.NoError(t, err, "another key has its own bucket")
+		other := Principal{KeyID: "key-b", Scope: "runtime_events", OwnerRole: "admin"}
+		_, err = r.svc.Deliver(context.Background(), other, "prod", strings.NewReader(hundred))
+		require.NoError(t, err, "another key has its own bucket")
 
-	r2 := newRig()
-	_, err = r2.deliver("prod", `{"hello":1}`)
-	require.ErrorIs(t, err, ErrInvalid)
-	for range 12 {
-		_, err = r2.deliver("prod", hundred)
-		require.NoError(t, err, "a malformed request took no tokens")
-	}
+		r2 := newRig()
+		_, err = r2.deliver("prod", `{"hello":1}`)
+		require.ErrorIs(t, err, ErrInvalid)
+		for range 12 {
+			_, err = r2.deliver("prod", hundred)
+			require.NoError(t, err, "a malformed request took no tokens")
+		}
+	})
 }
 
 func TestRateLimitError_RetryAfterRoundsUp(t *testing.T) {
@@ -272,22 +275,24 @@ func TestRateLimitError_RetryAfterRoundsUp(t *testing.T) {
 }
 
 func TestDeliver_RequestBudgetIsChargedBeforeTheBodyIsRead(t *testing.T) {
-	r := newRig()
-	for i := range 1200 {
-		_, err := r.deliver("prod", falcoBody("", ""))
-		require.NoError(t, err, "request %d", i)
-	}
-	body := &countingReader{}
-	lookups := r.assets.calls
-	_, err := r.svc.Deliver(context.Background(), admin, "prod", body)
-	var limited *RateLimitError
-	require.ErrorAs(t, err, &limited)
-	require.Zero(t, body.reads, "an over-budget key's body is never read")
-	require.Equal(t, lookups, r.assets.calls, "and nothing is looked up")
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig()
+		for i := range 1200 {
+			_, err := r.deliver("prod", falcoBody("", ""))
+			require.NoError(t, err, "request %d", i)
+		}
+		body := &countingReader{}
+		lookups := r.assets.calls
+		_, err := r.svc.Deliver(context.Background(), admin, "prod", body)
+		var limited *RateLimitError
+		require.ErrorAs(t, err, &limited)
+		require.Zero(t, body.reads, "an over-budget key's body is never read")
+		require.Equal(t, lookups, r.assets.calls, "and nothing is looked up")
 
-	other := Principal{KeyID: "key-b", Scope: "runtime_events", OwnerRole: "admin"}
-	_, err = r.svc.Deliver(context.Background(), other, "prod", strings.NewReader(falcoBody("", "")))
-	require.NoError(t, err, "another key has its own request budget")
+		other := Principal{KeyID: "key-b", Scope: "runtime_events", OwnerRole: "admin"}
+		_, err = r.svc.Deliver(context.Background(), other, "prod", strings.NewReader(falcoBody("", "")))
+		require.NoError(t, err, "another key has its own request budget")
+	})
 }
 
 func TestDeliver_IgnoredEventsAreNotChargedToTheEventBudget(t *testing.T) {
@@ -423,5 +428,35 @@ func TestDeliver_PodMetadataIsTrustedOnlyFromALivePod(t *testing.T) {
 	r.assets.live[stale.ID] = true
 	_, err = r.deliver("prod", tetragonBody("shop", "api-old-1", "web", "Deployment"))
 	require.NoError(t, err)
-	require.Equal(t, "prod/deployment/shop/api", r.store.rows[2].AssetID, "a live pod's owner metadata wins")
+	require.Empty(t, r.store.rows[2].AssetID, "the live pod and the event disagree on its owner")
+}
+
+func TestDelayedPodDelivery(t *testing.T) {
+	const pod = "web-5d8f7c9b6-x2k4q"
+	r := newRig()
+	meta := r.assets.assets["prod/pod/shop/"+pod].Metadata
+	meta["pod_uid"] = "new"
+	for _, body := range []string{tetragonBody("shop", pod, "former", "Deployment"), strings.Replace(tetragonBody("shop", pod, "web", "Deployment"), `"namespace"`, `"uid":"old","namespace"`, 1), strings.Replace(falcoBody("shop", pod), `"k8s.ns.name"`, `"k8s.pod.uid":"old","k8s.ns.name"`, 1)} {
+		counts, err := r.deliver("prod", body)
+		require.NoError(t, err)
+		require.Equal(t, 1, counts.Unmatched)
+	}
+	meta["pod_created_at"] = "2026-12-08T10:01:00Z"
+	counts, err := r.deliver("prod", falcoBody("shop", pod))
+	require.NoError(t, err)
+	require.Equal(t, 1, counts.Unmatched)
+}
+
+func TestOverlengthRuleCannotInheritExpectedIdentity(t *testing.T) {
+	r := newRig()
+	prefix := strings.Repeat("x", maxRule)
+	for _, suffix := range []string{"", "-unexpected"} {
+		_, err := r.deliver("prod", strings.Replace(falcoBody("", ""), `"rule":"r"`, `"rule":"`+prefix+suffix+`"`, 1))
+		if suffix == "" {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, ErrInvalid)
+		}
+	}
+	require.Len(t, r.store.rows, 1)
 }

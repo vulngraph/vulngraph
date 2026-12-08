@@ -779,3 +779,14 @@ func TestCollect_LaterPermissionCarveOutDoesNotClobberEarlierPartial(t *testing.
 		"an earlier family's Partial=true must survive a later family's permission-carve-out site — "+
 			"that site must OR into the accumulator, never assign over it")
 }
+
+func TestPodObservationCarriesKubernetesCreationTime(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "shop", UID: "current", CreationTimestamp: metav1.NewTime(created)}}
+	a, _, _ := podAsset(pod, "prod", created.Add(24*time.Hour))
+	require.Equal(t, created.Format(time.RFC3339Nano), a.Metadata["pod_created_at"])
+	require.Equal(t, "current", a.Metadata["pod_uid"])
+	pod.CreationTimestamp = metav1.Time{}
+	a, _, _ = podAsset(pod, "prod", created.Add(24*time.Hour))
+	require.NotContains(t, a.Metadata, "pod_created_at")
+}

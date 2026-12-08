@@ -44,7 +44,7 @@ accepted and not stored: they are counted as `ignored`. Unknown fields are ignor
 matches neither shape makes the whole request a 400 that names the event's position, and so does a
 namespace, pod or Tetragon workload name that is not a valid Kubernetes name (lowercase letters,
 digits, `-` and `.`, starting and ending with a letter or digit; a namespace is at most 63 bytes, the
-others 253). These names build asset ids, so they are refused rather than clipped. Falco's priority is
+others 253). These names build asset ids, so they are refused rather than clipped. Rule names longer than 200 bytes are refused to preserve their identity. Falco's priority is
 stored when it is one of Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`,
 `notice`, `informational`, `debug`, in any case) and left empty otherwise; Tetragon has none.
 
@@ -164,7 +164,7 @@ and both rules appeared on the workload's page with Tetragon's original timestam
 
 Vulngraph reads the event's namespace and pod and looks for assets by exact id. It never matches by
 similar name, and it uses an asset only when the asset at that id is of the expected type, records
-this cluster as its region and is live.
+this cluster as its region and is live. A delayed event stays unmatched if its reported owner or pod UID conflicts with the inventory, or if it predates the current pod’s Kubernetes creation time.
 
 1. If the pod is in the inventory and live, and its owner is a Deployment, StatefulSet, DaemonSet or
    Job that is live, the event attaches to that **workload**, which outlives the pod.

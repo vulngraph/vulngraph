@@ -112,18 +112,36 @@ func (r *ExpectationPGRepo) ForAssets(ctx context.Context, assetIDs []string, ru
 
 // Confirm marks an unlapsed proposed mark confirmed, but only the revision the
 // person read: ErrStaleRevision when the mark was replaced since,
-// ErrExpectationNotFound when there is none or it lapsed.
+// ErrExpectationNotFound when there is none or it lapsed. A mark already
+// confirmed at that very revision is returned as it is.
 func (r *ExpectationPGRepo) Confirm(ctx context.Context, k MarkKey, by string, now time.Time) (Expectation, error) {
 	row, err := r.q.ConfirmRuntimeEventExpectation(ctx, sqlcgen.ConfirmRuntimeEventExpectationParams{
 		AssetID: k.AssetID, Source: k.Source, Rule: k.Rule, Revision: k.Revision, ConfirmedBy: by, Now: now,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Expectation{}, r.whyNoRow(ctx, k)
+		return r.confirmedMeanwhile(ctx, k, now)
 	}
 	if err != nil {
 		return Expectation{}, fmt.Errorf("Confirm: %w", err)
 	}
 	return toExpectation(row), nil
+}
+
+// confirmedMeanwhile settles a confirm that updated no row: the mark the person
+// read is still there confirmed and unlapsed (returned unchanged), changed since
+// (ErrStaleRevision), or gone or lapsed (ErrExpectationNotFound).
+func (r *ExpectationPGRepo) confirmedMeanwhile(ctx context.Context, k MarkKey, now time.Time) (Expectation, error) {
+	cur, err := r.Get(ctx, k.AssetID, k.Source, k.Rule)
+	if err != nil {
+		return Expectation{}, err
+	}
+	switch {
+	case cur.Revision != k.Revision:
+		return Expectation{}, ErrStaleRevision
+	case cur.Status == StatusConfirmed && now.Before(cur.ExpiresAt):
+		return cur, nil
+	}
+	return Expectation{}, ErrExpectationNotFound
 }
 
 // Remove deletes the revision of the mark the person read, lapsed or not, and

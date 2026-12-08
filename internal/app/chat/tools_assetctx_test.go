@@ -506,6 +506,15 @@ func TestCompactInvestigation_RuntimeEventsUnknownHasNoKey(t *testing.T) {
 	require.NotContains(t, out, "runtime_events_truncated")
 }
 
+func TestCompactInvestigation_WorkloadSectionKeepsItsFlags(t *testing.T) {
+	workload := map[string]any{
+		"exposure_known": false, "internet_exposure": "possible", "pods_truncated": true,
+		"image_findings_known": true, "image_findings_count_at_least": true,
+	}
+	out := compactInvestigation(map[string]any{"workload": workload})
+	require.Equal(t, workload, out["workload"])
+}
+
 func TestSystemPromptGuidesRuntimeSignalQuestions(t *testing.T) {
 	// The principles, not the prose: the guidance may be reworded, but each of
 	// these must stay, and the steering toward "expected" must not come back.

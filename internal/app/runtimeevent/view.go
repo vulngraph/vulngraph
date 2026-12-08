@@ -25,13 +25,15 @@ type View struct {
 // lapsed: a lapsed mark is not expected, and is shown so people know the rule
 // was once judged so. A proposed mark is a suggestion until a person confirms it.
 type ExpectedView struct {
-	Status     string    `json:"status"`
-	Reason     string    `json:"reason"`
-	SetBy      string    `json:"set_by"`
-	AuthorKind string    `json:"author_kind"`
-	SetAt      time.Time `json:"set_at"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	Expired    bool      `json:"expired"`
+	Status     string `json:"status"`
+	Reason     string `json:"reason"`
+	SetBy      string `json:"set_by"`
+	AuthorKind string `json:"author_kind"`
+	// ConfirmedBy is who confirmed the mark; empty while it is only proposed.
+	ConfirmedBy string    `json:"confirmed_by,omitempty"`
+	SetAt       time.Time `json:"set_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	Expired     bool      `json:"expired"`
 }
 
 func expectedView(e *Expectation) *ExpectedView {
@@ -39,7 +41,7 @@ func expectedView(e *Expectation) *ExpectedView {
 		return nil
 	}
 	return &ExpectedView{
-		Status: e.Status, Reason: e.Reason, SetBy: e.SetBy, AuthorKind: e.AuthorKind,
+		Status: e.Status, Reason: e.Reason, SetBy: e.SetBy, AuthorKind: e.AuthorKind, ConfirmedBy: e.ConfirmedBy,
 		SetAt: e.SetAt, ExpiresAt: e.ExpiresAt, Expired: e.Lapsed,
 	}
 }

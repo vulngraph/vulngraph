@@ -294,9 +294,17 @@ func TestExpectService_Set(t *testing.T) {
 		in.Agent = true
 		_, err := r.svc.Set(ctx, in)
 		require.NoError(t, err)
-		got, err := r.svc.Set(ctx, newMark(20))
+		edited := newMark(20)
+		edited.Reason = "the person's own words"
+		edited.SetBy = "boss@x.example"
+		got, err := r.svc.Set(ctx, edited)
 		require.NoError(t, err)
 		require.Equal(t, StatusConfirmed, got.Status)
+		require.Equal(t, AuthorPerson, got.AuthorKind, "the agent is no longer the author")
+		require.Equal(t, "the person's own words", got.Reason)
+		require.Equal(t, "boss@x.example", got.SetBy)
+		require.Equal(t, "boss@x.example", got.ConfirmedBy)
+		require.Equal(t, edited.ExpiresAt, got.ExpiresAt)
 		require.Len(t, r.repo.rows, 1)
 	})
 

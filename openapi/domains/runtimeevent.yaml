@@ -274,6 +274,7 @@ components:
         reason: { type: string }
         set_by: { type: string }
         author_kind: { type: string, enum: [person, agent] }
+        confirmed_by: { type: string, description: 'Who confirmed the mark. Absent while it is only proposed. For a mark a person set, the same person as set_by.' }
         set_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         expired: { type: boolean, description: 'True when expires_at has passed.' }

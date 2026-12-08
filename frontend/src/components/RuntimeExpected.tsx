@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { RuntimeEventSummary } from "../lib/api";
-import { expiryAfterDays, expiryBounds, expiryToISO } from "../lib/expiry";
+import { expiryAfterDays, expiryBounds, expiryFromISO, expiryToISO } from "../lib/expiry";
 import { useClearRuntimeExpected, useConfirmRuntimeExpected, useSetRuntimeExpected } from "../lib/queries";
 import { expectedDate, expectedKind } from "../lib/runtimeEvents";
 import { ExpiryPicker } from "./SuppressionExpiry";
@@ -30,6 +30,15 @@ export function ExpectedChip() {
   );
 }
 
+// whoDecided names who is behind a confirmed mark: the person who set it, or
+// the agent that suggested it and the person who confirmed.
+function whoDecided(x: NonNullable<RuntimeEventSummary["expected"]>): string {
+  if (x.author_kind !== "agent") return `· set by ${x.set_by}`;
+  return x.confirmed_by
+    ? `· suggested by ${x.set_by}, confirmed by ${x.confirmed_by}`
+    : `· suggested by ${x.set_by}`;
+}
+
 // ExpectedLine says what is recorded about a rule: a person's mark, an agent's
 // unconfirmed suggestion, or a lapsed mark. Admins can confirm or dismiss a
 // suggestion. Marks are context only; the rule's events stay listed.
@@ -44,6 +53,7 @@ export function ExpectedLine({
 }) {
   const confirm = useConfirmRuntimeExpected(assetId);
   const clear = useClearRuntimeExpected(assetId);
+  const [editing, setEditing] = useState(false);
   const kind = expectedKind(e);
   const x = e.expected;
   if (!x || !kind) return null;
@@ -54,7 +64,7 @@ export function ExpectedLine({
       <p className="break-words text-[12px] text-text-2">
         {kind === "expected" && (
           <>
-            Expected until {expectedDate(x.expires_at)} — {x.reason} · set by {x.set_by}
+            Expected until {expectedDate(x.expires_at)} — {x.reason} {whoDecided(x)}
           </>
         )}
         {kind === "suggested" && <>Suggested as expected by an agent: {x.reason}</>}
@@ -69,10 +79,23 @@ export function ExpectedLine({
           <button type="button" disabled={busy} onClick={() => confirm.mutate(key)} className={BUTTON}>
             Confirm
           </button>
+          {!editing && (
+            <button type="button" disabled={busy} onClick={() => setEditing(true)} className={BUTTON}>
+              Edit and mark expected
+            </button>
+          )}
           <button type="button" disabled={busy} onClick={() => clear.mutate(key)} className={BUTTON}>
             Dismiss
           </button>
         </div>
+      )}
+      {kind === "suggested" && isAdmin && editing && (
+        <MarkExpectedForm
+          assetId={assetId}
+          event={e}
+          initial={{ reason: x.reason, expiresAt: x.expires_at }}
+          onDone={() => setEditing(false)}
+        />
       )}
       <ErrorText error={confirm.error ?? clear.error} />
     </div>
@@ -97,21 +120,25 @@ export function ClearExpectedButton({ assetId, event: e }: { assetId: string; ev
   );
 }
 
-// MarkExpectedForm records a person's judgement that this rule is expected on
+// MarkExpectedForm records a person's judgement (pre-filled from an agent's suggestion when initial is given) that this rule is expected on
 // this workload: a reason and an expiry (30 days by default). It never hides
 // events or changes a score.
 export function MarkExpectedForm({
   assetId,
   event: e,
+  initial,
   onDone,
 }: {
   assetId: string;
   event: RuntimeEventSummary;
+  initial?: { reason: string; expiresAt: string };
   onDone: () => void;
 }) {
   const set = useSetRuntimeExpected(assetId);
-  const [reason, setReason] = useState("");
-  const [expiry, setExpiry] = useState(() => expiryAfterDays(DEFAULT_EXPECTED_DAYS));
+  const [reason, setReason] = useState(initial?.reason ?? "");
+  const [expiry, setExpiry] = useState(() =>
+    initial ? expiryFromISO(initial.expiresAt) : expiryAfterDays(DEFAULT_EXPECTED_DAYS),
+  );
   const trimmed = reason.trim();
   const tooLong = [...reason].length > MAX_EXPECTED_REASON;
   const { min, max } = expiryBounds();

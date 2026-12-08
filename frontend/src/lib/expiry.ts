@@ -33,6 +33,14 @@ export function expiryBounds(now: Date = new Date()) {
   };
 }
 
+// expiryFromISO is the picker value for an existing expiry, moved into the
+// picker's range (tomorrow to a year out) so it can be saved as it stands.
+export function expiryFromISO(iso: string, now: Date = new Date()): string {
+  const { min, max } = expiryBounds(now);
+  const date = localDate(new Date(iso));
+  return date < min ? min : date > max ? max : date;
+}
+
 // expiryToISO turns a picked date into the end of that day in the browser's
 // timezone, so "expires on the 3rd" means it still holds all of the 3rd. The
 // server allows a day of slack past 365 days for exactly this.

@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { expiryAfterDays, expiryFromISO } from "../lib/expiry";
 import { renderWithClient, testClient } from "../test/render";
 import { RuntimeEvents, canReceiveRuntimeEvents, commandLine } from "./RuntimeEvents";
 
@@ -379,6 +380,72 @@ test("an admin confirms a suggestion and the request names the rule", async () =
 
   fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
   await waitFor(() => expect(body).toEqual({ source: "falco", rule: "Terminal shell in container" }));
+});
+
+const proposed = (over: Record<string, unknown> = {}) =>
+  mark({ status: "proposed", author_kind: "agent", set_by: "mcp:a@b.example", expires_at: ahead(10), ...over });
+
+test("a suggestion offers Edit and mark expected to admins only", async () => {
+  const rows = [seen({ expected: proposed() })];
+  server.use(meHandler("viewer"), eventsWith(rows));
+  const view = renderEvents();
+  await screen.findByText(/^Suggested as expected by an agent/);
+  expect(screen.queryByRole("button", { name: "Edit and mark expected" })).not.toBeInTheDocument();
+  view.unmount();
+
+  server.use(meHandler("admin"), eventsWith(rows));
+  renderEvents();
+  expect(await screen.findByRole("button", { name: "Edit and mark expected" })).toBeInTheDocument();
+});
+
+test("no Edit and mark expected on a card without a suggestion", async () => {
+  server.use(meHandler("admin"), eventsWith([seen(), second({ expected: mark() })]));
+  renderEvents();
+  await screen.findByText(/^Expected until /);
+  expect(screen.queryByRole("button", { name: "Edit and mark expected" })).not.toBeInTheDocument();
+});
+
+test("Edit and mark expected opens the form with the agent's reason and expiry and saves the person's words", async () => {
+  let body: Record<string, string> = {};
+  const expires = ahead(10);
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: proposed({ expires_at: expires }) })]),
+    http.put("/api/assets/k-1/runtime-events/expected", async ({ request }) => {
+      body = (await request.json()) as Record<string, string>;
+      return HttpResponse.json({});
+    }),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit and mark expected" }));
+  const reason = screen.getByLabelText("why this is expected") as HTMLTextAreaElement;
+  expect(reason.value).toBe("release job opens a shell");
+  expect((screen.getByLabelText("expected expiry") as HTMLInputElement).value).toBe(expiryFromISO(expires));
+
+  fireEvent.change(reason, { target: { value: "  our own reason  " } });
+  fireEvent.change(screen.getByLabelText("expected expiry"), { target: { value: expiryAfterDays(45) } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(body.reason).toBe("our own reason"));
+  expect(body.source).toBe("falco");
+  expect(body.rule).toBe("Terminal shell in container");
+  const days = (new Date(body.expires_at).getTime() - Date.now()) / DAY;
+  expect(days).toBeGreaterThan(44);
+  expect(days).toBeLessThan(46.1);
+});
+
+test("a confirmed suggestion names who suggested and who confirmed", async () => {
+  server.use(
+    meHandler("viewer"),
+    eventsWith([seen({ expected: mark({ author_kind: "agent", set_by: "mcp:a@b.example", confirmed_by: "boss@example.com" }) })]),
+  );
+  renderEvents();
+  expect(
+    await screen.findByText(
+      /^Expected until .* — release job opens a shell · suggested by mcp:a@b\.example, confirmed by boss@example\.com$/,
+    ),
+  ).toBeInTheDocument();
 });
 
 test("an admin dismisses a suggestion with a DELETE carrying source and rule", async () => {

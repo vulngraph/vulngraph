@@ -2194,6 +2194,8 @@ export interface components {
             set_by: string;
             /** @enum {string} */
             author_kind: "person" | "agent";
+            /** @description Who confirmed the mark. Absent while it is only proposed. For a mark a person set, the same person as set_by. */
+            confirmed_by?: string;
             /** Format: date-time */
             set_at: string;
             /** Format: date-time */

@@ -201,7 +201,13 @@ function expectedPhrase(e: RuntimeEventSummary, marksKnown: boolean): string {
   if (!x || !kind) return "no mark";
   const reason = clip(x.reason, 200);
   const until = expectedDate(x.expires_at);
-  if (kind === "expected") return `marked expected until ${until} by ${x.set_by}: ${reason}`;
+  if (kind === "expected") {
+    const by =
+      x.author_kind === "agent" && x.confirmed_by
+        ? `suggested by ${x.set_by}, confirmed by ${x.confirmed_by}`
+        : `by ${x.set_by}`;
+    return `marked expected until ${until} ${by}: ${reason}`;
+  }
   if (kind === "suggested") return `suggested as expected by an agent, not confirmed by a person: ${reason}`;
   return `was marked expected until ${until} (lapsed, so not expected now): ${reason}`;
 }

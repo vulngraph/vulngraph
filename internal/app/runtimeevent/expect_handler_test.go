@@ -32,6 +32,7 @@ func (f *fakeExpecter) Set(_ context.Context, in NewExpectation) (Expectation, e
 	return Expectation{
 		AssetID: in.AssetID, Source: in.Source, Rule: in.Rule, Reason: in.Reason, SetBy: in.SetBy,
 		AuthorKind: AuthorPerson, Status: StatusConfirmed, SetAt: expectNow, ExpiresAt: in.ExpiresAt,
+		ConfirmedBy: in.SetBy,
 	}, nil
 }
 
@@ -75,6 +76,7 @@ func TestSetExpected(t *testing.T) {
 	require.Equal(t, "falco", got["source"])
 	require.Equal(t, "Terminal shell in container", got["rule"])
 	require.Equal(t, "confirmed", got["status"])
+	require.Equal(t, "u@x.example", got["confirmed_by"])
 	require.Equal(t, "2027-01-01T00:00:00Z", got["expires_at"])
 	require.Equal(t, false, got["expired"])
 }

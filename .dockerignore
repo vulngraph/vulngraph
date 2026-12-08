@@ -5,6 +5,7 @@
 # must stay in the context.
 .git
 .github
+website
 .claude
 .idea
 .vscode

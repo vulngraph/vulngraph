@@ -1,0 +1,42 @@
+name: Website published
+
+# website/ is the source of vulngraph.ai. The vulngraph.github.io repository
+# publishes it on a schedule and writes the commit it published to
+# /version.txt. This fails when the live site is behind main for more than six
+# hours, so a stopped publisher is noticed instead of the site going stale.
+
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: vulngraph.ai matches main
+    if: github.repository == 'vulngraph/vulngraph'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Compare the published commit with main
+        run: |
+          want="$(git log -1 --format=%H -- website)"
+          changed="$(git log -1 --format=%ct -- website)"
+          live="$(curl -fsS --max-time 30 https://vulngraph.ai/version.txt | tr -d '[:space:]')"
+          if [ "$live" = "$want" ]; then
+            echo "vulngraph.ai is at $want"
+            exit 0
+          fi
+          age=$(( $(date +%s) - changed ))
+          if [ "$age" -lt 21600 ]; then
+            echo "website/ changed $age seconds ago; the publisher has six hours"
+            exit 0
+          fi
+          echo "::error::vulngraph.ai serves '$live' but website/ on main is at $want. Run the Website workflow in vulngraph/vulngraph.github.io."
+          exit 1

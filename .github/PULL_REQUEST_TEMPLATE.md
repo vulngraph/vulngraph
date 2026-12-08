@@ -18,6 +18,8 @@
       new ADR that supersedes it if the decision changed
 - [ ] Larger change? Linked the ADR or spec it follows (see `CONTRIBUTING.md`)
 - [ ] Every commit is signed off (`git commit -s`, see `CONTRIBUTING.md`)
+- [ ] Adds or changes something a user can see? Updated the README, the affected
+      `docs/` pages and `website/index.html` (published as vulngraph.ai) in the same PR
 - [ ] Changes an API request or response shape? Updated the matching
       `openapi/domains/*.yaml` in the same PR and ran `cd frontend && bun run gen:api`
 - [ ] Regenerated any generated file whose source changed (table in `CONTRIBUTING.md`)

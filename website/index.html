@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Vulngraph is an open-source, self-hosted security graph for your cloud. Map assets, identities and vulnerabilities, then query access, exposure and software dependencies for product security, cloud security, and detection and response.">
+  <meta name="theme-color" content="#0b1012">
+  <title>Vulngraph — Open-source security graph for your cloud</title>
+  <link rel="canonical" href="https://vulngraph.ai/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Vulngraph — Open-source security graph for your cloud">
+  <meta property="og:description" content="Self-hosted cloud inventory, relationship queries and security posture checks. Inspect access, exposure and software dependencies.">
+  <meta property="og:url" content="https://vulngraph.ai/">
+  <meta property="og:image" content="https://vulngraph.ai/assets/social-preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="header wrap">
+    <a class="brand" href="./" aria-label="Vulngraph home"><img src="assets/mark.svg" width="34" height="34" alt="">vulngraph</a>
+    <nav aria-label="Main navigation">
+      <a class="nav-use-cases" href="#architecture">Architecture</a>
+      <a href="https://docs.vulngraph.ai/">Docs</a>
+      <a class="github-link" href="https://github.com/vulngraph/vulngraph"><span>GitHub</span><img src="https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&amp;label=stars&amp;color=6ce3ca&amp;labelColor=172326" width="66" height="20" alt="Vulngraph repository star count" referrerpolicy="no-referrer"></a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="project-meta">Open source, Apache-2.0</p>
+        <h1 id="hero-title">Security graph<br>for your cloud</h1>
+        <p class="intro">Vulngraph collects cloud resources, identities, repositories and security findings, then links them in a queryable graph. Use it to inspect access, exposure and software dependencies.</p>
+        <div class="actions"><a class="button primary" href="https://docs.vulngraph.ai/getting-started/">Installation guide</a><a class="button secondary" href="#explorer">Query examples</a></div>
+        <p class="hero-note">Self-hosted. No LLM required.</p>
+      </div>
+      <figure class="relationship-map">
+        <div class="map-heading"><span>Example resource relationships</span></div>
+        <svg class="map" viewBox="0 0 580 470" role="img" aria-labelledby="map-title map-description">
+          <title id="map-title">Example resource relationships</title>
+          <desc id="map-description">Illustrative relationships: a repository deploys a service. The service runs a package, uses an identity, and accesses a data store. A finding is attached to the package.</desc>
+          <defs><pattern id="map-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".75" fill="#2b3e41"/></pattern></defs>
+          <rect width="580" height="470" fill="url(#map-grid)"/>
+          <g class="map-lines" fill="none" stroke="#456361" stroke-width="1.4"><path d="M126 116 V151 Q126 168 144 168 H268 V194"/><path d="M408 116 V151 Q408 168 390 168 H313 V194"/><path class="risk-path" d="M268 267 V295 Q268 312 250 312 H126 V347"/><path d="M313 267 V295 Q313 312 331 312 H438 V347"/></g>
+          <g class="edge-labels"><text x="125" y="148">deploys</text><text x="412" y="148">executes as</text><text x="128" y="321">runs package</text><text x="441" y="336">accesses</text></g>
+          <g class="map-node" transform="translate(39 44)"><rect width="178" height="72" rx="9"/><g class="node-symbol" transform="translate(16 24)"><path d="m8 0-7 7 7 7m7-14 7 7-7 7M13-3l-4 20"/></g><text class="node-kind" x="51" y="27">Repository</text><text class="node-name" x="51" y="49">api-service</text></g>
+          <g class="map-node" transform="translate(340 44)"><rect width="200" height="72" rx="9"/><g class="node-symbol" transform="translate(17 22)"><circle cx="9" cy="4" r="4"/><path d="M1 21v-3a8 8 0 0 1 16 0v3"/></g><text class="node-kind" x="51" y="27">Identity</text><text class="node-name" x="51" y="49">workload-role</text></g>
+          <g class="map-node central" transform="translate(183 194)"><rect class="node-halo" x="-6" y="-6" width="230" height="85" rx="14"/><rect width="218" height="73" rx="9"/><g class="node-symbol" transform="translate(17 23)"><path d="m10 0 10 6v13l-10 6-10-6V6Zm0 12 10-6M10 12 0 6m10 6v13"/></g><text class="node-kind" x="54" y="28">Running service</text><text class="node-name" x="54" y="51">api-gateway</text></g>
+          <g class="map-node risk-node" transform="translate(28 347)"><rect width="200" height="72" rx="9"/><g class="node-symbol" transform="translate(17 23)"><path d="m10 0 10 6v13l-10 6-10-6V6Zm0 12 10-6M10 12 0 6m10 6v13"/></g><text class="node-kind" x="51" y="27">Package</text><text class="node-name" x="51" y="49">dependency</text><rect class="finding-tag" x="109" y="-12" width="82" height="24" rx="5"/><text class="finding-text" x="150" y="4">Finding</text></g>
+          <g class="map-node" transform="translate(350 347)"><rect width="200" height="72" rx="9"/><g class="node-symbol" transform="translate(17 21)"><ellipse cx="9" cy="4" rx="9" ry="4"/><path d="M0 4v17c0 6 18 6 18 0V4M0 12c0 6 18 6 18 0"/></g><text class="node-kind" x="51" y="27">Data store</text><text class="node-name" x="51" y="49">customer-data</text></g>
+        </svg>
+        <div class="mobile-map">
+          <div class="mobile-node"><span>Repository</span><strong>api-service</strong><small>deploys the service</small></div>
+          <div class="mobile-node"><span>Identity</span><strong>workload-role</strong><small>used by the service</small></div>
+          <div class="mobile-service"><span>Running service</span><strong>api-gateway</strong></div>
+          <div class="mobile-node mobile-risk"><span>Package · Finding</span><strong>dependency</strong><small>runs in the service</small></div>
+          <div class="mobile-node"><span>Data store</span><strong>customer-data</strong><small>accessed by the service</small></div>
+        </div>
+        <figcaption>Illustration. Relationships depend on collected data and correlation rules.</figcaption>
+      </figure>
+    </section>
+    <div class="audiences wrap" aria-label="Who Vulngraph is for"><span>Use cases</span><a href="#product-security">Product security</a><a href="#cloud-security">Cloud security</a><a href="#detection-response">Detection &amp; response</a></div>
+    <section class="wrap section explorer" id="explorer" aria-labelledby="explorer-title">
+      <div class="section-heading"><div><h2 id="explorer-title">Graph explorer</h2></div><p>Query relationships with read-only Cypher or use the built-in queries. This example finds the service running a package, its source repository and its internet exposure.</p></div>
+      <figure class="product">
+        <div class="product-bar"><div class="product-title"><img src="assets/mark.svg" alt="" width="22" height="22"><span>Graph explorer</span></div><span class="demo-label">Synthetic demo</span></div>
+        <a class="product-image" href="assets/supply-chain.png" aria-label="Open the full-size graph explorer screenshot"><img src="assets/supply-chain.png" width="2000" height="1432" loading="lazy" alt="Actual Vulngraph graph explorer: a repository connects to the api-gateway service, its container image, the litellm package and internet exposure."></a>
+        <figcaption><span>Actual product UI. Synthetic data.</span><a href="https://docs.vulngraph.ai/examples/">Query examples</a></figcaption>
+      </figure>
+    </section>
+    <section class="wrap section runtime" id="runtime" aria-labelledby="runtime-title">
+      <div class="section-heading"><div><h2 id="runtime-title">Runtime context</h2></div><p>Send the events your Falco or Tetragon sensor already produces. Each one lands on the workload it happened on, next to that workload's exposure, findings and blast radius. Ask the assistant about a rule, and mark the ones a person has confirmed as expected.</p></div>
+      <figure class="product">
+        <div class="product-bar"><div class="product-title"><img src="assets/mark.svg" alt="" width="22" height="22"><span>Runtime events on a workload</span></div><span class="demo-label">Local test cluster</span></div>
+        <a class="product-image product-image-top" href="assets/runtime-expected-dark.png" aria-label="Open the full-size runtime events screenshot"><img src="assets/runtime-expected-dark.png" width="1920" height="958" loading="lazy" alt="Actual Vulngraph runtime events panel for a checkout workload: a Falco warning for a terminal shell in a container, and a Tetragon interactive-shell rule that an admin marked as expected with a reason and an expiry date."></a>
+        <figcaption><span>Actual product UI. Sample alerts sent through the real forwarders. Events are context and never change a score.</span><a href="https://docs.vulngraph.ai/runtime-events/">Runtime events guide</a></figcaption>
+      </figure>
+    </section>
+    <section class="wrap section use-cases" id="use-cases" aria-labelledby="use-cases-title">
+      <div class="section-heading"><div><h2 id="use-cases-title">Security analysis</h2></div><p>Posture checks and relationship queries support product security, cloud security, and detection and response.</p></div>
+      <div class="workflows">
+        <article id="product-security"><svg class="workflow-icon" viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><path d="m10 7-8 9 8 9m12-18 8 9-8 9M19 3l-6 26"/></svg><p class="label">Product security</p><h3>Software dependencies</h3><p>Find workloads using a package. Follow available links to source repositories, container images and workload identities.</p><a href="https://docs.vulngraph.ai/use-cases/product-security/">Product security guide</a></article>
+        <article id="cloud-security"><svg class="workflow-icon" viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><path d="M9 25H8a6 6 0 0 1-1-12 9 9 0 0 1 17-3 7.5 7.5 0 0 1 1 15h-2M16 19v11m-4-4 4 4 4-4"/></svg><p class="label">Cloud security</p><h3>Access and exposure</h3><p>Review posture findings and inspect network and identity relationships derived from collected configuration.</p><a href="https://docs.vulngraph.ai/use-cases/cloud-security/">Cloud security guide</a></article>
+        <article id="detection-response"><svg class="workflow-icon" viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><path d="M16 2 28 7v9c0 7-12 14-12 14S4 23 4 16V7ZM8 16h5l2-5 3 10 2-5h5"/></svg><p class="label">Detection &amp; response</p><h3>Detections and response</h3><p>Schedule graph queries as detections, send alerts and inspect configuration changes. Supported responses require human approval.</p><a href="https://docs.vulngraph.ai/use-cases/detection-response/">Detection and response guide</a></article>
+      </div>
+    </section>
+    <section class="control-section architecture" id="architecture" aria-labelledby="arch-title">
+      <div class="wrap">
+        <div class="arch-heading"><h2 id="arch-title">Architecture</h2><p>One Go binary with Postgres and ClickHouse. Collection, correlation, checks and scoring are deterministic and need no model. A model, if you add one, can propose; a person approves.</p></div>
+        <figure class="arch" aria-labelledby="arch-caption">
+          <div class="arch-grid">
+            <div class="zone-in">
+              <p class="zone-label">1 · Sources</p>
+              <ul class="sources" aria-label="Supported sources">
+                <li><b>AWS</b><span>Cloud</span></li>
+                <li><b>GCP</b><span>Cloud</span></li>
+                <li><b>Azure</b><span>Cloud</span></li>
+                <li><b>Kubernetes</b><span>Clusters</span></li>
+                <li><b>GitHub</b><span>Repositories</span></li>
+                <li><b>Okta</b><span>Identity</span></li>
+                <li><b>Google Workspace</b><span>Identity</span></li>
+                <li><b>Oracle Cloud</b><span>Inventory</span></li>
+                <li><b>Cloudflare</b><span>DNS and Access</span></li>
+                <li><b>Falco, Tetragon</b><span>Runtime events</span></li>
+              </ul>
+              <p class="zone-note">Read-only API calls with the grants you give each connector. Runtime sensors you already run post their events with a key that can read nothing.</p>
+            </div>
+            <div class="boundary">
+              <p class="zone-label accent">Your infrastructure · self-hosted</p>
+              <div class="b-grid">
+                <ol class="core" aria-label="Deterministic pipeline, no LLM required">
+                  <li class="band"><span class="num">2</span><div><h3>Collectors <em>worker pod</em></h3><p>Scheduled full syncs plus supported webhook triggers. Every field change is written to an append-only change log.</p></div></li>
+                  <li class="band truth"><span class="num">3</span><div><h3>ClickHouse <em>source of truth</em></h3><p>Assets, every graph edge, findings, change history and audit events. Postgres holds users, connectors and jobs.</p></div><span class="wire" aria-hidden="true">fallback</span></li>
+                  <li class="band"><span class="num">4</span><div><h3>Correlate and score <em>worker pod</em></h3><p>Rules derive internet exposure, role assumption, package use and other relationships. Each finding gets a 0&ndash;100 score from blast radius, exploitability and graph context.</p></div></li>
+                  <li class="band"><span class="num">5</span><div><h3>LadybugDB graph <em>in memory, worker pod</em></h3><p>A disposable projection, rebuilt from ClickHouse on every correlation sweep. Multi-hop traversal runs here.</p><ul class="trace" aria-label="Illustrative graph path"><li>internet</li><li>web server</li><li>IAM role</li><li>admin role</li></ul><p class="trace-note">Illustrative path, not live data.</p></div><span class="wire" aria-hidden="true">RPC</span></li>
+                </ol>
+                <div class="outs">
+                  <p class="zone-label">6 · Interfaces <em>serve pod</em></p>
+                  <ul aria-label="Interfaces">
+                    <li><b>Web UI</b><span>Embedded in the binary. Graph views read LadybugDB over RPC, with a ClickHouse traversal fallback.</span></li>
+                    <li><b>REST and OpenAPI</b><span>The same surface the UI uses. Writes are role-gated.</span></li>
+                    <li><b>Read-only Cypher</b><span>Runs on LadybugDB. Write queries are rejected, and it returns an error if the graph is unavailable.</span></li>
+                    <li><b>MCP endpoint</b><span>For your own agents. Scoped <code>gph_</code> API keys, no cloud credentials.</span></li>
+                  </ul>
+                </div>
+              </div>
+              <div class="optional">
+                <p class="zone-label dim">Optional &middot; only when you configure a model</p>
+                <ol class="path" aria-label="Optional model, approval and execution path">
+                  <li class="llm"><h3>Model, hosted or local</h3><p><strong>Can</strong> explain a finding, turn a question into read-only Cypher and propose an action.</p><p><strong>Cannot</strong> run an action or approve its own proposal.</p></li>
+                  <li class="gate"><h3>Human approval gate</h3><p>A person approves every state-changing action. API keys cannot approve. Destructive actions also need a second admin&rsquo;s grant.</p></li>
+                  <li class="exec"><h3>Executor</h3><p>Admin only. Runs the approved fix synchronously and writes it to the audit log. Only read-only <code>observe</code> actions run without a person.</p></li>
+                </ol>
+              </div>
+            </div>
+            <div class="outside">
+              <p class="zone-label dim">Outside the box</p>
+              <ul aria-label="Outbound connections">
+                <li><b>api.osv.dev</b><span>Package ecosystem, name, version (default)</span></li>
+                <li><b>crt.sh</b><span>Monitored domains (default)</span></li>
+                <li><b>CISA KEV, EPSS</b><span>Plain GETs, no data sent</span></li>
+                <li class="opt"><b>LLM provider</b><span>Finding, asset and graph context; only if configured</span></li>
+              </ul>
+              <p class="zone-note">No usage telemetry. <code>OFFLINE_MODE</code> turns off every call with a switch. <a href="https://docs.vulngraph.ai/configuration/#network-egress">Full egress list</a></p>
+            </div>
+          </div>
+          <figcaption id="arch-caption">Data flow, simplified. Coverage depends on the connector; see <a href="https://docs.vulngraph.ai/capabilities/">capabilities</a> and <a href="https://docs.vulngraph.ai/known-limitations/">limitations</a>.</figcaption>
+        </figure>
+        <h3 class="band-title" id="arch-measured">Measured performance and freshness</h3>
+        <p class="measured-lead">Measurements from the project&rsquo;s own benchmark pages. They use synthetic data and fixed resource limits, and they describe the database layer, not a whole estate. There is no validated whole-estate sizing guarantee yet.</p>
+        <div class="measured" aria-labelledby="arch-measured">
+          <div class="panel fast">
+            <h4>How fast</h4>
+            <p class="panel-sub">ClickHouse read latency on synthetic fixtures. Each row names its write load.</p>
+            <div class="table-wrap"><table>
+              <caption class="sr-only">Measured ClickHouse workloads</caption>
+              <thead><tr><th scope="col">Workload</th><th scope="col">ClickHouse limits</th><th scope="col">Result</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">860k assets, 1m findings, 5m enrichment IDs, 20m package memberships</th><td data-label="ClickHouse limits">2 CPUs, 4&nbsp;GiB container, 3&nbsp;GiB server cap</td><td data-label="Result">Three catch-up runs: 90/90 reads, 18/18 update windows. Read p95 2.540&ndash;2.745&nbsp;s, which misses the 1.5&nbsp;s reference.</td></tr>
+                <tr><th scope="row">1m assets, 5m findings, 25m enrichment IDs, 100m package memberships, settled parts</th><td data-label="ClickHouse limits">8 CPUs, 16&nbsp;GiB container, 12&nbsp;GiB server cap</td><td data-label="Result">One diagnostic run: 30/30 reads, p95 1.579&nbsp;s. Catch-up under writes fails with these limits.</td></tr>
+                <tr><th scope="row">Same corpus during merge catch-up: 1 dashboard read/s and 200 observations/s for 30&nbsp;s</th><td data-label="ClickHouse limits">16 CPUs, 32&nbsp;GiB container, 24&nbsp;GiB server cap</td><td data-label="Result">Three runs: 90/90 reads, 18/18 update windows, 18/18 package reads, no errors. Read p95 3.814&ndash;4.222&nbsp;s. Verified write freshness p95 6.205&ndash;6.316&nbsp;s.</td></tr>
+              </tbody>
+            </table></div>
+            <p class="panel-links"><a href="https://docs.vulngraph.ai/performance/sizing/">Sizing guide</a><a href="https://docs.vulngraph.ai/performance/catchup-capacity/">Catch-up capacity</a><a href="https://docs.vulngraph.ai/performance/large-join-measurements/">Large-join measurements</a></p>
+          </div>
+          <div class="panel fresh">
+            <h4>How current</h4>
+            <p class="panel-sub">What triggers a refresh, with the documented defaults.</p>
+            <dl>
+              <div><dt>Schedule</dt><dd>Each connector fully re-syncs every 2 hours by default. The scheduler checks every 15 minutes, so about 15 minutes is the fastest cadence; quiet connectors back off, up to 12 hours.</dd></div>
+              <div><dt>GitHub webhook</dt><dd>A verified event syncs that connector immediately. A burst of events coalesces into one sync.</dd></div>
+              <div><dt>Cloud change events</dt><dd>Signed change notifications from your cloud queue an earlier sync, and an EC2 security-group rule change can refresh that one group. One admin API call queues a sync for anything else.</dd></div>
+              <div><dt>After a sync</dt><dd>The graph is re-correlated and rebuilt. Freshness depends on source coverage and job completion.</dd></div>
+              <div><dt>Measured</dt><dd>In one synthetic million-asset run, all 10,392 static severity factors were current 745.78&nbsp;s after the changed wave. That run used modeled collectors, so cloud API latency is not included.</dd></div>
+              <div><dt>Not measured yet</dt><dd>Source-to-visible latency for a real cloud change. See the <a href="https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md">roadmap</a>.</dd></div>
+            </dl>
+            <p class="panel-links"><a href="https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh">Keeping data fresh</a><a href="https://docs.vulngraph.ai/connector-change-events/">Change notifications</a><a href="https://docs.vulngraph.ai/specs/bounded-correlation/">Million-asset run</a></p>
+          </div>
+        </div>
+        <div class="boundaries">
+          <article><h3>Read-only by default</h3><p>Connectors start read-only. Live cloud reads and every state-changing action are admin-gated.</p></article>
+          <article><h3>Isolated disk reads</h3><p>Opt-in per connector. The Helm chart runs the reader in its own pod, without the master key, LLM key or cloud identity. The bundled demo scans a real disk image, so you can watch it work without a cloud account.</p></article>
+          <article><h3>Compose or Helm</h3><p>Compose for evaluation: about 6&nbsp;GB and 4 CPUs for Docker, no disk-reader pod. Helm for Kubernetes: serve and worker pods, a graph snapshot volume, amd64 and arm64 images.</p></article>
+        </div>
+        <nav class="arch-links" aria-label="Architecture documentation"><a href="https://docs.vulngraph.ai/architecture/">Architecture documentation</a><a href="https://docs.vulngraph.ai/security-hardening/">Security model</a><a href="https://docs.vulngraph.ai/agent-access/">Agent access and AI</a><a href="https://docs.vulngraph.ai/performance/sizing/">Benchmarks and sizing</a></nav>
+      </div>
+    </section>
+    <section class="wrap section start" aria-labelledby="start-title">
+      <div><h2 id="start-title">Run the demo</h2><p>The evaluation stack requires Docker Compose, about 6 GB of memory and 4 CPUs available to Docker. Create a user, open localhost:8080, then add the bundled demo connector. No cloud credentials are needed for the demo.</p><a class="button primary" href="https://docs.vulngraph.ai/getting-started/">Installation guide</a></div>
+      <div class="terminal"><div class="terminal-header"><span>Run locally</span><span>Docker Compose</span></div><pre tabindex="0" aria-label="Docker Compose quickstart commands"><code><span class="code-comment"># Get the source</span>
+git clone https://github.com/vulngraph/vulngraph
+cd vulngraph/deploy/docker-compose
+
+<span class="code-comment"># Start Vulngraph and create your user</span>
+docker compose up -d
+docker compose exec serve /graph user create \
+  --email you@example.com --role admin</code></pre></div>
+    </section>
+    <section class="wrap project" aria-labelledby="project-title">
+      <div><h2 id="project-title">Project status</h2><p>Vulngraph is pre-1.0 and maintainer-led. Bugs and proposals are tracked in GitHub issues; changes go through pull requests. Contributions to code, documentation, connectors and reproducible benchmarks are welcome.</p></div>
+      <nav aria-label="Project development">
+        <a href="https://github.com/vulngraph/vulngraph/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/vulngraph/vulngraph/blob/main/GOVERNANCE.md">Governance</a>
+        <a href="https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md">Roadmap</a>
+        <a href="https://github.com/vulngraph/vulngraph/releases">Releases</a>
+        <a href="https://github.com/vulngraph/vulngraph/issues">Issues</a>
+        <a href="https://github.com/vulngraph/vulngraph/blob/main/SECURITY.md">Reporting vulnerabilities</a>
+      </nav>
+    </section>
+    <aside class="wrap scope"><span class="scope-label">Current scope</span><p>The graph models collected configuration. It is not a runtime sensor: it shows the events your Falco or Tetragon sensor reports, on the workload they happened on. Scheduled collection, change notifications and webhooks keep it current; see the <a href="https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md">roadmap</a> for what is next. Read the <a href="https://docs.vulngraph.ai/capabilities/">capabilities</a> and <a href="https://docs.vulngraph.ai/known-limitations/">current limitations</a>.</p></aside>
+  </main>
+  <footer class="wrap footer"><div><a class="brand" href="./"><img src="assets/mark.svg" width="28" height="28" alt="">vulngraph</a><p>Apache-2.0 · Self-hosted security graph</p></div><nav aria-label="Project links"><a href="https://docs.vulngraph.ai/">Documentation</a><a href="https://github.com/vulngraph/vulngraph/blob/main/CONTRIBUTING.md">Contribute</a><a href="https://github.com/vulngraph/vulngraph/blob/main/SECURITY.md">Security</a><a href="https://github.com/vulngraph/vulngraph/discussions">Discussions</a></nav></footer>
+</body>
+</html>

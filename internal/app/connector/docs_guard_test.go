@@ -9,7 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// docNames is how the README and the connecting guide name each connector
+// docNames is how the README, the website and the connecting guide name each connector
 // type. A new type needs an entry here, which is the prompt to document it.
 var docNames = map[Type]string{
 	TypeAWS:             "AWS",
@@ -25,9 +25,10 @@ var docNames = map[Type]string{
 	TypeDemo:            "demo",
 }
 
-// A connector a user can create is named in the README and has a heading in
-// the connecting guide. Both pages list providers by hand, so a connector
-// added without them ships undocumented and nothing else fails.
+// A connector a user can create is named in the README and on the website
+// (website/index.html, published as vulngraph.ai) and has a heading in the
+// connecting guide. All three list providers by hand, so a connector added
+// without them ships undocumented and nothing else fails.
 func TestEveryConnectorTypeIsDocumented(t *testing.T) {
 	raw, err := os.ReadFile("../../../openapi/domains/connector.yaml")
 	require.NoError(t, err)
@@ -43,6 +44,8 @@ func TestEveryConnectorTypeIsDocumented(t *testing.T) {
 	readme, err := os.ReadFile("../../../README.md")
 	require.NoError(t, err)
 	guide, err := os.ReadFile("../../../docs/connecting.md")
+	require.NoError(t, err)
+	website, err := os.ReadFile("../../../website/index.html")
 	require.NoError(t, err)
 	var headings []string
 	for line := range strings.SplitSeq(string(guide), "\n") {
@@ -60,6 +63,7 @@ func TestEveryConnectorTypeIsDocumented(t *testing.T) {
 			continue
 		}
 		require.Truef(t, strings.Contains(string(readme), name), "README.md does not mention %s (connector type %q)", name, typ)
+		require.Truef(t, strings.Contains(string(website), name), "website/index.html does not mention %s (connector type %q)", name, typ)
 		if typ == TypeDemo {
 			// The demo needs no setup, so the guide has no section for it.
 			continue

@@ -1224,6 +1224,8 @@ jobs:
         run: |
           python -m unittest discover -s scripts -p docs_links_test.py
           python -m mkdocs build --strict
+      - name: Check the website
+        run: python scripts/check-site.py
 
   # Fails a pull request that adds or moves to a dependency version with a known
   # high or critical advisory (Go modules, package.json, workflow actions). It

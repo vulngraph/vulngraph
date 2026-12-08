@@ -57,6 +57,7 @@ area/docs:
       - any-glob-to-any-file:
           - '**/*.md'
           - docs/**
+          - website/**
           - mkdocs.y*ml
 provider/aws:
   - changed-files:

@@ -79,7 +79,7 @@ func ociComputeStorageChecks() []Check {
 		},
 		Check{
 			ID: "oci-resources-in-root-compartment", Title: "Resources exist in the root compartment",
-			Description: "The root compartment holds buckets, instances, clusters, volumes, file systems, subnets, security lists, security groups or keys (CIS OCI 6.2). Only those resource families are counted; others are not enumerated.",
+			Description: "The root compartment holds a VCN, instance, boot volume, volume, file system or bucket (CIS OCI 6.2). Databases, DB systems and autonomous databases are not inventoried, so they are not counted.",
 			Remediation: "Move the resources into dedicated compartments and keep the root compartment for policies and compartment structure.",
 			Type:        "hygiene", Severity: finding.SeverityLow, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
 			Violates: func(a asset.Asset) bool {

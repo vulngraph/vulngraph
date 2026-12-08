@@ -93,14 +93,84 @@ func TestSinkTenancyMeta(t *testing.T) {
 }
 
 func TestRootResourceCount(t *testing.T) {
+	root := map[string]string{"compartment_id": "tenant"}
 	assets := []asset.Asset{
-		{Type: "oci_bucket", Metadata: map[string]string{"compartment_id": "tenant"}},
+		{Type: "oci_bucket", Metadata: root},
 		{Type: "oci_instance", Metadata: map[string]string{"compartment_id": "child"}},
 		{Type: "oci_user", Metadata: map[string]string{}},
-		{Type: "oci_subnet", Metadata: map[string]string{"compartment_id": "tenant"}},
+		{Type: "oci_boot_volume", Metadata: root}, {Type: "oci_block_volume", Metadata: root}, {Type: "oci_file_system", Metadata: root},
+		// Families CIS 6.2 does not count.
+		{Type: "oci_subnet", Metadata: root}, {Type: "oci_security_list", Metadata: root}, {Type: "oci_network_security_group", Metadata: root},
+		{Type: "oci_kms_key", Metadata: root}, {Type: "oci_oke_cluster", Metadata: root},
 	}
-	require.Equal(t, 2, rootResourceCount(assets, "tenant"))
-	require.Zero(t, rootResourceCount(nil, "tenant"))
+	t.Run("counts the CIS families and the VCNs of the root scopes", func(t *testing.T) {
+		sink := newEvidenceSink("tenant", 2, 2, true)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{vcnsRead: true, vcns: 2}, nil)
+		sink.add("r2", "tenant", collect.Result{}, scopeEvidence{vcnsRead: true, vcns: 1}, nil)
+		sink.add("r1", "child", collect.Result{}, scopeEvidence{vcnsRead: true, vcns: 5}, nil)
+		require.Equal(t, 4+3, sink.rootResourceCount(assets))
+	})
+	t.Run("nothing", func(t *testing.T) {
+		require.Zero(t, newEvidenceSink("tenant", 1, 1, true).rootResourceCount(nil))
+	})
+}
+
+func TestSinkAnnotatesSubnetFlowLogsByVCN(t *testing.T) {
+	subnet := func() []asset.Asset {
+		return []asset.Asset{{ID: "s1", Type: "oci_subnet", Region: "r1", Metadata: map[string]string{"vcn_id": "v1"}}}
+	}
+	tests := []struct {
+		name string
+		logs []string
+		want string
+	}{
+		{"log on the subnet, category all", []string{logKey("r1", "flowlogs", "all", "s1")}, "true"},
+		{"log on the subnet, category subnet", []string{logKey("r1", "flowlogs", "subnet", "s1")}, "true"},
+		{"log on the VCN, category vcn", []string{logKey("r1", "flowlogs", "vcn", "v1")}, "true"},
+		{"log on the VCN, category all", []string{logKey("r1", "flowlogs", "all", "v1")}, "true"},
+		{"log on another VCN", []string{logKey("r1", "flowlogs", "vcn", "v2")}, "false"},
+		{"VNIC-level log does not cover the subnet", []string{logKey("r1", "flowlogs", "vnic", "s1"), logKey("r1", "flowlogs", "vnic", "v1")}, "false"},
+		{"VCN log in another region", []string{logKey("r2", "flowlogs", "vcn", "v1")}, "false"},
+		{"another service log on the VCN", []string{logKey("r1", "objectstorage", "vcn", "v1")}, "false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sink := newEvidenceSink("tenant", 1, 1, true)
+			sink.add("r1", "tenant", collect.Result{}, scopeEvidence{logsRead: true, logs: tt.logs}, nil)
+			assets := subnet()
+			sink.annotate(assets)
+			require.Equal(t, tt.want, assets[0].Metadata["flow_logs_enabled"])
+		})
+	}
+	t.Run("an unread log scope leaves absence unknown", func(t *testing.T) {
+		sink := newEvidenceSink("tenant", 1, 2, true)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{logsRead: true}, nil)
+		assets := subnet()
+		sink.annotate(assets)
+		require.NotContains(t, assets[0].Metadata, "flow_logs_enabled")
+	})
+}
+
+func TestSinkSubscriptionsNeedEveryScope(t *testing.T) {
+	t.Run("a subscription in a child compartment counts", func(t *testing.T) {
+		sink := newEvidenceSink("tenant", 1, 2, true)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{subsRead: true}, nil)
+		sink.add("r1", "child", collect.Result{}, scopeEvidence{subsRead: true, subscriptions: 1}, nil)
+		require.Equal(t, "1", sink.tenancyMeta()["active_subscription_count"])
+	})
+	t.Run("none anywhere is written only when every scope was read", func(t *testing.T) {
+		sink := newEvidenceSink("tenant", 1, 2, true)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{subsRead: true}, nil)
+		require.NotContains(t, sink.tenancyMeta(), "active_subscription_count")
+		sink.add("r1", "child", collect.Result{}, scopeEvidence{subsRead: true}, nil)
+		require.Equal(t, "0", sink.tenancyMeta()["active_subscription_count"])
+	})
+	t.Run("an unreadable child compartment leaves none unknown", func(t *testing.T) {
+		sink := newEvidenceSink("tenant", 1, 2, true)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{subsRead: true}, nil)
+		sink.add("r1", "child", collect.Result{}, scopeEvidence{}, nil)
+		require.NotContains(t, sink.tenancyMeta(), "active_subscription_count")
+	})
 }
 
 func TestReadTenancy(t *testing.T) {
@@ -111,11 +181,11 @@ func TestReadTenancy(t *testing.T) {
 		ok("/groups", `[{"id":"g-admin","name":"Administrators","lifecycleState":"ACTIVE"}]`),
 		ok("/policies", `[{"lifecycleState":"ACTIVE","statements":["Allow group Ops to manage all-resources in tenancy"]}]`),
 		ok("/authenticationPolicies", `{"passwordPolicy":{"minimumPasswordLength":14}}`),
-		ok("/tagDefaults", `[{"id":"t"}]`),
+		ok("/tagDefaults", `[{"id":"t","lifecycleState":"ACTIVE","value":"${iam.principal.name}"}]`),
 		ok("/userGroupMemberships", `[{"userId":"u1","lifecycleState":"ACTIVE"}]`),
 		ok("/users/u1/apiKeys", "[]"), ok("/users/u1/customerSecretKeys", "[]"), ok("/users/u1/authTokens", "[]"),
 		ok("/users", `[{"id":"u1","name":"root","lifecycleState":"ACTIVE","isMfaActivated":true,"capabilities":{"canUseConsolePassword":true}}]`),
-		ok("/configuration", `{"status":"ENABLED"}`),
+		ok("/configuration", `{"status":"ENABLED","reportingRegion":"eu-frankfurt-1"}`),
 	}
 	sinkFor := func() *evidenceSink {
 		s := newEvidenceSink("tenant", 1, 3, true)
@@ -146,8 +216,8 @@ func TestReadTenancy(t *testing.T) {
 		meta := tenancy(t, res).Metadata
 		require.Equal(t, "oci_tenancy", tenancy(t, res).Type)
 		for k, v := range map[string]string{"non_root_compartment_count": "2", "all_resources_manage_principals": "Ops", "admin_group_update_principals": "Ops",
-			"password_min_length": "14", "tag_default_count": "1", "cloud_guard_status": "ENABLED", "event_notification_types": "x",
-			"active_subscription_count": "1", "root_compartment_resource_count": "1"} {
+			"password_min_length": "14", "tag_default_principal_name_count": "1", "cloud_guard_status": "ENABLED", "event_notification_types": "x",
+			"cloud_guard_event_types": "x", "active_subscription_count": "1", "root_compartment_resource_count": "1"} {
 			require.Equal(t, v, meta[k], k)
 		}
 		user := byID(t, res.Assets, "u1")
@@ -157,10 +227,40 @@ func TestReadTenancy(t *testing.T) {
 		res := read(t, []route{denied("/groups"), denied("/policies"), denied("/authenticationPolicies"), denied("/tagDefaults"), denied("/configuration"), denied("/userGroupMemberships"), denied("/users")})
 		require.True(t, res.Partial)
 		meta := tenancy(t, res).Metadata
-		for _, k := range []string{"all_resources_manage_principals", "admin_group_update_principals", "password_min_length", "tag_default_count", "cloud_guard_status"} {
+		for _, k := range []string{"all_resources_manage_principals", "admin_group_update_principals", "password_min_length", "tag_default_principal_name_count", "cloud_guard_status", "cloud_guard_event_types"} {
 			require.NotContains(t, meta, k)
 		}
 		require.Equal(t, "2", meta["non_root_compartment_count"])
+	})
+	t.Run("Cloud Guard evidence", func(t *testing.T) {
+		notFound := route{contains: "/configuration", status: 404, body: `{"code":"NotAuthorizedOrNotFound","message":"missing"}`}
+		tests := []struct {
+			name          string
+			cg            route
+			status        string
+			eventTypes    string
+			eventsPresent bool
+			partial       bool
+		}{
+			{name: "read in the reporting region", cg: ok("/configuration", `{"status":"ENABLED","reportingRegion":"eu-frankfurt-1"}`), status: "ENABLED", eventTypes: "x", eventsPresent: true},
+			{name: "403 leaves status and events unknown", cg: denied("/configuration"), partial: true},
+			{name: "404 leaves status and events unknown", cg: notFound, partial: true},
+			{name: "reporting region whose rules were not read", cg: ok("/configuration", `{"status":"ENABLED","reportingRegion":"us-ashburn-1"}`), status: "ENABLED"},
+			{name: "no reporting region", cg: ok("/configuration", `{"status":"DISABLED"}`), status: "DISABLED"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				res := read(t, append([]route{tt.cg}, identityRoutes...))
+				require.Equal(t, tt.partial, res.Partial)
+				meta := tenancy(t, res).Metadata
+				got, present := meta["cloud_guard_status"]
+				require.Equal(t, tt.status != "", present)
+				require.Equal(t, tt.status, got)
+				types, present := meta["cloud_guard_event_types"]
+				require.Equal(t, tt.eventsPresent, present)
+				require.Equal(t, tt.eventTypes, types)
+			})
+		}
 	})
 	t.Run("a failed membership read leaves tenancy_admin unknown", func(t *testing.T) {
 		routes := append([]route{denied("/userGroupMemberships")}, identityRoutes...)

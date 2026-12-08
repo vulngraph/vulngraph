@@ -54,8 +54,8 @@ if the engine is unavailable; raw Cypher, saved queries and NL-to-Cypher do not.
 
 ## Posture checks and CIEM
 
-About 885 posture checks, mostly AWS (roughly AWS 470, GCP 130, Kubernetes 130, Azure 120,
-Oracle Cloud 30, GitHub and Google Workspace a handful, at time of writing). They cover CIS Benchmark controls and other common misconfigurations. Oracle Cloud checks map to the CIS Oracle Cloud Infrastructure Foundations Benchmark 3.1.2: IAM policies, user MFA and credential age, security lists and network security groups, Compute instance settings, Events notification rules, flow and bucket logs, Cloud Guard, Vault key rotation, customer-managed encryption keys, bucket versioning and compartment structure. Per-benchmark coverage is in
+About 887 posture checks, mostly AWS (roughly AWS 470, GCP 130, Kubernetes 130, Azure 120,
+Oracle Cloud 34, GitHub and Google Workspace a handful, at time of writing). They cover CIS Benchmark controls and other common misconfigurations. Oracle Cloud checks map to the CIS Oracle Cloud Infrastructure Foundations Benchmark 3.1.2: IAM policies, user MFA and credential age, security lists and network security groups, Compute instance settings, Events notification rules, flow and bucket logs, Cloud Guard, Vault key rotation, customer-managed encryption keys, bucket versioning and compartment structure. Per-benchmark coverage is in
 [`docs/cspm-coverage.md`](cspm-coverage.md). There are also 66 documented CIEM
 privilege-escalation techniques across AWS, GCP and Azure. AWS evaluation applies unconditional
 explicit Deny statements, permission boundaries and SCPs, and Azure honours role NotActions.

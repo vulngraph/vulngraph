@@ -26,6 +26,8 @@ type scopeEvidence struct {
 	eventsRead    bool
 	subscriptions int
 	subsRead      bool
+	vcns          int
+	vcnsRead      bool
 	logs          []string
 	logsRead      bool
 }
@@ -40,7 +42,9 @@ type evidenceSink struct {
 	complete     bool
 
 	eventTypes     map[string]bool
+	eventsByRegion map[string][]string
 	eventsRead     int
+	rootVCNs       int
 	subscriptions  int
 	subsRead       int
 	logs           map[string]bool
@@ -52,7 +56,7 @@ type evidenceSink struct {
 
 func newEvidenceSink(tenancy string, regions, compartments int, complete bool) *evidenceSink {
 	return &evidenceSink{tenancy: tenancy, regions: regions, compartments: compartments, complete: complete,
-		eventTypes: map[string]bool{}, logs: map[string]bool{}, logsRead: map[string]int{}, scopeFailed: map[string]bool{}}
+		eventTypes: map[string]bool{}, eventsByRegion: map[string][]string{}, logs: map[string]bool{}, logsRead: map[string]int{}, scopeFailed: map[string]bool{}}
 }
 
 func logKey(region, service, category, resource string) string {
@@ -79,6 +83,10 @@ func (s *evidenceSink) add(region, compartment string, res collect.Result, ev sc
 		for _, t := range ev.eventTypes {
 			s.eventTypes[t] = true
 		}
+		s.eventsByRegion[region] = ev.eventTypes
+	}
+	if ev.vcnsRead && compartment == s.tenancy {
+		s.rootVCNs += ev.vcns
 	}
 	if ev.subsRead {
 		s.subsRead++
@@ -90,6 +98,26 @@ func (s *evidenceSink) add(region, compartment string, res collect.Result, ev sc
 	for _, k := range ev.logs {
 		s.logs[k] = true
 	}
+}
+
+// subnetFlowLogKeys lists the flow logs that capture a subnet's traffic: a log
+// on the subnet itself (category all or subnet) or on its VCN (category all or
+// vcn). A VNIC-level log covers one interface and never counts.
+func subnetFlowLogKeys(a asset.Asset) []string {
+	keys := []string{logKey(a.Region, "flowlogs", "all", a.ID), logKey(a.Region, "flowlogs", "subnet", a.ID)}
+	if vcn := a.Metadata["vcn_id"]; vcn != "" {
+		keys = append(keys, logKey(a.Region, "flowlogs", "all", vcn), logKey(a.Region, "flowlogs", "vcn", vcn))
+	}
+	return keys
+}
+
+func anyLog(logs map[string]bool, keys []string) bool {
+	for _, k := range keys {
+		if logs[k] {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *evidenceSink) logsComplete(region string) bool {
@@ -104,17 +132,18 @@ func (s *evidenceSink) annotate(assets []asset.Asset) {
 	defer s.mu.Unlock()
 	for i := range assets {
 		a := &assets[i]
-		var key, field string
+		var keys []string
+		var field string
 		switch a.Type {
 		case "oci_bucket":
-			key, field = logKey(a.Region, "objectstorage", "write", a.Name), "write_logging_enabled"
+			keys, field = []string{logKey(a.Region, "objectstorage", "write", a.Name)}, "write_logging_enabled"
 		case "oci_subnet":
-			key, field = logKey(a.Region, "flowlogs", "all", a.ID), "flow_logs_enabled"
+			keys, field = subnetFlowLogKeys(*a), "flow_logs_enabled"
 		default:
 			continue
 		}
 		switch {
-		case s.logs[key]:
+		case anyLog(s.logs, keys):
 			a.Metadata[field] = "true"
 		case s.logsComplete(a.Region):
 			a.Metadata[field] = "false"
@@ -123,8 +152,9 @@ func (s *evidenceSink) annotate(assets []asset.Asset) {
 }
 
 // tenancyMeta is the tenancy-wide evidence collected by monitoring reads in
-// every scope. Event and subscription facts are written only when every
-// region's root compartment was read.
+// every scope. Event facts are written only when every region's root
+// compartment was read, and the subscription count of zero only when every
+// region and compartment was read.
 func (s *evidenceSink) tenancyMeta() map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -137,7 +167,7 @@ func (s *evidenceSink) tenancyMeta() map[string]string {
 		slices.Sort(types)
 		meta["event_notification_types"] = strings.Join(types, ",")
 	}
-	if s.subscriptions > 0 || s.subsRead == s.regions {
+	if s.subscriptions > 0 || s.subsRead == s.regions*s.compartments {
 		meta["active_subscription_count"] = strconv.Itoa(s.subscriptions)
 	}
 	return meta
@@ -149,18 +179,30 @@ func (s *evidenceSink) rootClean() bool {
 	return s.rootScopeCount == s.regions && s.rootScopesOK == s.regions && !s.scopeFailed[s.tenancy]
 }
 
-// rootResourceTypes are the asset types a scope read enumerates, used to count
-// resources in the root compartment.
-var rootResourceTypes = []string{"oci_bucket", "oci_instance", "oci_oke_cluster", "oci_block_volume", "oci_boot_volume", "oci_file_system", "oci_subnet", "oci_security_list", "oci_network_security_group", "oci_kms_key"}
+// rootResourceTypes are the asset types of the resource families CIS 6.2
+// counts that the collector inventories. VCNs are counted from the VCN read of
+// each root scope; databases, DB systems and autonomous databases are not read.
+var rootResourceTypes = []string{"oci_instance", "oci_boot_volume", "oci_block_volume", "oci_file_system", "oci_bucket"}
 
-func rootResourceCount(assets []asset.Asset, tenancy string) int {
-	n := 0
+func (s *evidenceSink) rootResourceCount(assets []asset.Asset) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.rootVCNs
 	for _, a := range assets {
-		if a.Metadata["compartment_id"] == tenancy && slices.Contains(rootResourceTypes, a.Type) {
+		if a.Metadata["compartment_id"] == s.tenancy && slices.Contains(rootResourceTypes, a.Type) {
 			n++
 		}
 	}
 	return n
+}
+
+// cloudGuardEvents returns the event types watched by rules in the root
+// compartment of one region. It is false when that region's rules were not read.
+func (s *evidenceSink) cloudGuardEvents(region string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	types, ok := s.eventsByRegion[region]
+	return strings.Join(types, ","), ok
 }
 
 // readTenancy reads the identity and Cloud Guard settings of the whole tenancy
@@ -191,12 +233,19 @@ func readTenancy(ctx context.Context, cfg map[string]string, c identity.Identity
 	}
 	kv, err := passwordPolicy(ctx, c, tenancy)
 	merge("password policy", kv, err)
-	kv, err = tagDefaultCount(ctx, c, tenancy)
+	kv, err = tagDefaultEvidence(ctx, c, tenancy)
 	merge("tag defaults", kv, err)
 	if r, err := cg.GetConfiguration(ctx, cloudguard.GetConfigurationRequest{CompartmentId: common.String(tenancy)}); err != nil {
 		warn("Cloud Guard", err)
-	} else if r.Status != "" {
-		meta["cloud_guard_status"] = string(r.Status)
+	} else {
+		if r.Status != "" {
+			meta["cloud_guard_status"] = string(r.Status)
+		}
+		if r.ReportingRegion != nil && *r.ReportingRegion != "" {
+			if types, ok := sink.cloudGuardEvents(*r.ReportingRegion); ok {
+				meta["cloud_guard_event_types"] = types
+			}
+		}
 	}
 	for k, v := range sink.tenancyMeta() {
 		meta[k] = v
@@ -216,7 +265,7 @@ func readTenancy(ctx context.Context, cfg map[string]string, c identity.Identity
 	}
 	res.Assets = append(res.Assets, users...)
 	if sink.rootClean() {
-		meta["root_compartment_resource_count"] = strconv.Itoa(rootResourceCount(res.Assets, tenancy))
+		meta["root_compartment_resource_count"] = strconv.Itoa(sink.rootResourceCount(res.Assets))
 	}
 	res.Assets = append(res.Assets, asset.Asset{ID: tenancy, Name: "OCI tenancy settings", Type: tenancyType, Provider: asset.ProviderOCI, AccountID: tenancy, Region: "global", Metadata: meta, LastSeen: now, DiscoveredAt: now})
 }

@@ -78,25 +78,30 @@ func TestNetworkPosture(t *testing.T) {
 		ok("/networkSecurityGroups", `[{"id":"nsg1","compartmentId":"comp","lifecycleState":"AVAILABLE"}]`),
 		ok("/securityLists", `[{"id":"sl-default","compartmentId":"comp","lifecycleState":"AVAILABLE","ingressSecurityRules":[
 			{"protocol":"6","source":"0.0.0.0/0","sourceType":"CIDR_BLOCK","tcpOptions":{"destinationPortRange":{"min":22,"max":22}}},
-			{"protocol":"1","source":"10.0.0.0/16","sourceType":"CIDR_BLOCK"}]},
-			{"id":"sl-other","compartmentId":"comp","lifecycleState":"AVAILABLE","ingressSecurityRules":[]},
-			{"id":"sl-gone","compartmentId":"comp","lifecycleState":"TERMINATED","ingressSecurityRules":[]}]`),
-		ok("/vcns", `[{"id":"vcn1","defaultSecurityListId":"sl-default"}]`),
-		ok("/subnets", `[{"id":"sub1","compartmentId":"comp","lifecycleState":"AVAILABLE","displayName":"web"}]`))
+			{"protocol":"1","source":"10.0.0.0/16","sourceType":"CIDR_BLOCK"}],"egressSecurityRules":[
+			{"protocol":"all","destination":"0.0.0.0/0","destinationType":"CIDR_BLOCK"},
+			{"protocol":"6","destination":"all-fra-services-in-oracle-services-network","destinationType":"SERVICE_CIDR_BLOCK"}]},
+			{"id":"sl-other","compartmentId":"comp","lifecycleState":"AVAILABLE","ingressSecurityRules":[],"egressSecurityRules":[]},
+			{"id":"sl-gone","compartmentId":"comp","lifecycleState":"TERMINATED","ingressSecurityRules":[],"egressSecurityRules":[]}]`),
+		ok("/vcns", `[{"id":"vcn1","defaultSecurityListId":"sl-default","lifecycleState":"AVAILABLE"},{"id":"vcn2","defaultSecurityListId":"sl-d2","lifecycleState":"TERMINATED"}]`),
+		ok("/subnets", `[{"id":"sub1","compartmentId":"comp","vcnId":"vcn1","lifecycleState":"AVAILABLE","displayName":"web"}]`))
 	c := fakeClients(t, cfg, srv)
 	ctx := context.Background()
 
-	defaults, err := defaultSecurityLists(ctx, cfg, c.net)
+	inv, err := readVCNs(ctx, cfg, c.net)
 	require.NoError(t, err)
-	require.Equal(t, map[string]bool{"sl-default": true}, defaults)
+	require.Equal(t, map[string]bool{"sl-default": true, "sl-d2": true}, inv.defaultLists)
+	require.Equal(t, 1, inv.count, "a terminated VCN is not counted")
 
-	lists, _, err := securityListPage(ctx, cfg, c.net, defaults, nil)
+	lists, _, err := securityListPage(ctx, cfg, c.net, inv.defaultLists, nil)
 	require.NoError(t, err)
 	require.Len(t, lists, 2)
 	require.Equal(t, "true", lists[0].Metadata["is_default"])
 	require.JSONEq(t, `[{"protocol":"6","source":"0.0.0.0/0","source_type":"CIDR_BLOCK","min":22,"max":22,"valid":true},{"protocol":"1","source":"10.0.0.0/16","source_type":"CIDR_BLOCK","min":1,"max":65535,"valid":true}]`, lists[0].Metadata["ingress"])
+	require.JSONEq(t, `[{"protocol":"all","destination":"0.0.0.0/0","destination_type":"CIDR_BLOCK"},{"protocol":"6","destination":"all-fra-services-in-oracle-services-network","destination_type":"SERVICE_CIDR_BLOCK"}]`, lists[0].Metadata["egress"])
 	require.Equal(t, "false", lists[1].Metadata["is_default"])
 	require.JSONEq(t, `[]`, lists[1].Metadata["ingress"])
+	require.JSONEq(t, `[]`, lists[1].Metadata["egress"])
 
 	unknownDefault, _, err := securityListPage(ctx, cfg, c.net, nil, nil)
 	require.NoError(t, err)
@@ -110,13 +115,25 @@ func TestNetworkPosture(t *testing.T) {
 	subnets, _, err := subnetPage(ctx, cfg, c.net, nil)
 	require.NoError(t, err)
 	require.Equal(t, "oci_subnet", subnets[0].Type)
+	require.Equal(t, "vcn1", subnets[0].Metadata["vcn_id"])
+
+	t.Run("a security list without egress rules is not a list with none", func(t *testing.T) {
+		c := fakeClients(t, cfg, serve(t, ok("/securityLists", `[{"id":"sl","compartmentId":"comp","lifecycleState":"AVAILABLE","ingressSecurityRules":[]}]`)))
+		_, _, err := securityListPage(ctx, cfg, c.net, nil, nil)
+		require.Error(t, err)
+	})
+	t.Run("a subnet without a VCN fails the family", func(t *testing.T) {
+		c := fakeClients(t, cfg, serve(t, ok("/subnets", `[{"id":"sub1","compartmentId":"comp","lifecycleState":"AVAILABLE"}]`)))
+		_, _, err := subnetPage(ctx, cfg, c.net, nil)
+		require.Error(t, err)
+	})
 }
 
 func TestNetworkPostureFailures(t *testing.T) {
 	cfg := testConfig(t)
 	ctx := context.Background()
 	c := fakeClients(t, cfg, serve(t, denied("/vcns"), denied("/securityLists"), denied("/subnets"), denied("/networkSecurityGroups")))
-	_, err := defaultSecurityLists(ctx, cfg, c.net)
+	_, err := readVCNs(ctx, cfg, c.net)
 	require.Error(t, err)
 	_, _, err = securityListPage(ctx, cfg, c.net, nil, nil)
 	require.Error(t, err)
@@ -136,9 +153,10 @@ func TestNetworkPostureFailures(t *testing.T) {
 	groups, _, err := groupPage(ctx, cfg, c.net, nil)
 	require.NoError(t, err)
 	require.Empty(t, groups)
-	defaults, err := defaultSecurityLists(ctx, cfg, c.net)
+	inv, err := readVCNs(ctx, cfg, c.net)
 	require.NoError(t, err)
-	require.Empty(t, defaults)
+	require.Empty(t, inv.defaultLists)
+	require.Zero(t, inv.count)
 }
 
 func TestKeyRotationEvidence(t *testing.T) {
@@ -146,8 +164,9 @@ func TestKeyRotationEvidence(t *testing.T) {
 	ctx := context.Background()
 	routes := func(extra ...route) []route {
 		return append(extra,
-			ok("/keyVersions", `[{"id":"v","timeCreated":"2026-01-01T00:00:00Z"}]`),
-			ok("/keys/key1", `{"id":"key1","lifecycleState":"ENABLED","isAutoRotationEnabled":true,"autoKeyRotationDetails":{"rotationIntervalInDays":90}}`),
+			ok("/keys/key1/keyVersions/v-current", `{"id":"v-current","timeCreated":"2026-01-01T00:00:00Z"}`),
+			ok("/keys/key1/keyVersions", `[{"id":"v-newer","timeCreated":"2026-05-01T00:00:00Z"}]`),
+			ok("/keys/key1", `{"id":"key1","lifecycleState":"ENABLED","currentKeyVersion":"v-current","isAutoRotationEnabled":true,"autoKeyRotationDetails":{"rotationIntervalInDays":90}}`),
 			ok("/keys", `[{"id":"key1","lifecycleState":"ENABLED","protectionMode":"HSM"},{"id":"key2","lifecycleState":"DISABLED"},{"id":"key3","lifecycleState":"ENABLED","protectionMode":"EXTERNAL"}]`),
 			ok("/vaults", `[{"id":"v1","lifecycleState":"ACTIVE","managementEndpoint":"https://vault"},{"id":"v2","lifecycleState":"DELETED"}]`))
 	}
@@ -156,13 +175,14 @@ func TestKeyRotationEvidence(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, keys, 1, "disabled and externally protected keys are not read")
 	require.Equal(t, "90", keys[0].Metadata["auto_rotation_interval_days"])
-	require.Equal(t, "151", keys[0].Metadata["current_version_age_days"])
+	require.Equal(t, "151", keys[0].Metadata["current_version_age_days"], "ages the version the key is using, not the newest listed one")
 
 	for name, rs := range map[string][]route{
 		"vault list denied":   {denied("/vaults")},
 		"key list denied":     {denied("/keys"), ok("/vaults", `[{"id":"v1","lifecycleState":"ACTIVE","managementEndpoint":"https://vault"}]`)},
-		"versions denied":     routes(denied("/keyVersions")),
-		"no versions":         routes(ok("/keyVersions", "[]")),
+		"version denied":      routes(denied("/keyVersions/v-current")),
+		"no current version":  routes(ok("/keys/key1", `{"id":"key1","lifecycleState":"ENABLED"}`)),
+		"undated version":     routes(ok("/keyVersions/v-current", `{"id":"v-current"}`)),
 		"no management point": {ok("/vaults", `[{"id":"v1","lifecycleState":"ACTIVE"}]`)},
 	} {
 		t.Run(name, func(t *testing.T) {

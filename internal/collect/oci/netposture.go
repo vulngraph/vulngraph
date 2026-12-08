@@ -22,6 +22,25 @@ type ingressRule struct {
 	Valid      bool   `json:"valid"`
 }
 
+// egressRule is one entry of the "egress" metadata of a security list.
+type egressRule struct {
+	Protocol        string `json:"protocol"`
+	Destination     string `json:"destination"`
+	DestinationType string `json:"destination_type"`
+}
+
+func listEgress(rules []core.EgressSecurityRule) (string, error) {
+	out := make([]egressRule, 0, len(rules))
+	for _, r := range rules {
+		if r.Protocol == nil || r.Destination == nil {
+			return "", fmt.Errorf("incomplete security list egress rule")
+		}
+		out = append(out, egressRule{Protocol: *r.Protocol, Destination: *r.Destination, DestinationType: string(r.DestinationType)})
+	}
+	raw, err := json.Marshal(out)
+	return string(raw), err
+}
+
 func destinationPorts(protocol string, tcp *core.TcpOptions) (lo, hi int) {
 	lo, hi = 1, 65535
 	if protocol == "6" && tcp != nil && tcp.DestinationPortRange != nil && tcp.DestinationPortRange.Min != nil && tcp.DestinationPortRange.Max != nil {
@@ -59,11 +78,16 @@ func groupIngress(rules []core.SecurityRule) (string, error) {
 	return string(raw), err
 }
 
-// defaultSecurityLists returns the OCIDs of the default security lists of the
-// VCNs in the scope.
-func defaultSecurityLists(ctx context.Context, cfg map[string]string, net core.VirtualNetworkClient) (map[string]bool, error) {
+// vcnInventory is what the VCN list of one scope yields: the OCIDs of the
+// default security lists and the number of live VCNs.
+type vcnInventory struct {
+	defaultLists map[string]bool
+	count        int
+}
+
+func readVCNs(ctx context.Context, cfg map[string]string, net core.VirtualNetworkClient) (vcnInventory, error) {
 	compartment := cfg["compartment_id"]
-	defaults := map[string]bool{}
+	inv := vcnInventory{defaultLists: map[string]bool{}}
 	req := core.ListVcnsRequest{CompartmentId: &compartment}
 	err := networkPages(func(page *string) (*string, error) {
 		req.Page = page
@@ -78,14 +102,17 @@ func defaultSecurityLists(ctx context.Context, cfg map[string]string, net core.V
 			if v.DefaultSecurityListId == nil || *v.DefaultSecurityListId == "" {
 				return nil, fmt.Errorf("VCN without default security list")
 			}
-			defaults[*v.DefaultSecurityListId] = true
+			inv.defaultLists[*v.DefaultSecurityListId] = true
+			if v.LifecycleState != core.VcnLifecycleStateTerminating && v.LifecycleState != core.VcnLifecycleStateTerminated {
+				inv.count++
+			}
 		}
 		return r.OpcNextPage, nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list VCNs: %w", err)
+		return vcnInventory{}, fmt.Errorf("list VCNs: %w", err)
 	}
-	return defaults, nil
+	return inv, nil
 }
 
 func subnetPage(ctx context.Context, cfg map[string]string, net core.VirtualNetworkClient, page *string) ([]asset.Asset, *string, error) {
@@ -99,13 +126,15 @@ func subnetPage(ctx context.Context, cfg map[string]string, net core.VirtualNetw
 	}
 	rows := make([]asset.Asset, 0, len(r.Items))
 	for _, s := range r.Items {
-		if !same(s.CompartmentId, compartment) || s.Id == nil || *s.Id == "" {
+		if !same(s.CompartmentId, compartment) || s.Id == nil || *s.Id == "" || s.VcnId == nil || *s.VcnId == "" {
 			return nil, nil, fmt.Errorf("invalid subnet identity")
 		}
 		if s.LifecycleState == core.SubnetLifecycleStateTerminating || s.LifecycleState == core.SubnetLifecycleStateTerminated {
 			continue
 		}
-		rows = append(rows, regionalAsset(cfg, "oci_subnet", *s.Id, s.DisplayName, string(s.LifecycleState)))
+		a := regionalAsset(cfg, "oci_subnet", *s.Id, s.DisplayName, string(s.LifecycleState))
+		a.Metadata["vcn_id"] = *s.VcnId
+		rows = append(rows, a)
 	}
 	return rows, r.OpcNextPage, nil
 }
@@ -124,7 +153,7 @@ func securityListPage(ctx context.Context, cfg map[string]string, net core.Virtu
 	}
 	rows := make([]asset.Asset, 0, len(r.Items))
 	for _, s := range r.Items {
-		if !same(s.CompartmentId, compartment) || s.Id == nil || *s.Id == "" || s.IngressSecurityRules == nil {
+		if !same(s.CompartmentId, compartment) || s.Id == nil || *s.Id == "" || s.IngressSecurityRules == nil || s.EgressSecurityRules == nil {
 			return nil, nil, fmt.Errorf("invalid security list")
 		}
 		if s.LifecycleState == core.SecurityListLifecycleStateTerminating || s.LifecycleState == core.SecurityListLifecycleStateTerminated {
@@ -134,8 +163,12 @@ func securityListPage(ctx context.Context, cfg map[string]string, net core.Virtu
 		if err != nil {
 			return nil, nil, err
 		}
+		egress, err := listEgress(s.EgressSecurityRules)
+		if err != nil {
+			return nil, nil, err
+		}
 		a := regionalAsset(cfg, "oci_security_list", *s.Id, s.DisplayName, string(s.LifecycleState))
-		a.Metadata["ingress"] = ingress
+		a.Metadata["ingress"], a.Metadata["egress"] = ingress, egress
 		if defaults != nil {
 			a.Metadata["is_default"] = strconv.FormatBool(defaults[*s.Id])
 		}

@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/oracle/oci-go-sdk/v65/common"
 	"github.com/oracle/oci-go-sdk/v65/keymanagement"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -95,14 +94,14 @@ func keyAsset(ctx context.Context, cfg map[string]string, c keymanagement.KmsMan
 	if got.IsAutoRotationEnabled != nil && *got.IsAutoRotationEnabled && got.AutoKeyRotationDetails != nil && got.AutoKeyRotationDetails.RotationIntervalInDays != nil {
 		interval = *got.AutoKeyRotationDetails.RotationIntervalInDays
 	}
-	versions, err := c.ListKeyVersions(ctx, keymanagement.ListKeyVersionsRequest{KeyId: k.Id, Limit: common.Int(1), SortBy: keymanagement.ListKeyVersionsSortByTimecreated, SortOrder: keymanagement.ListKeyVersionsSortOrderDesc})
+	if got.CurrentKeyVersion == nil || *got.CurrentKeyVersion == "" {
+		return asset.Asset{}, fmt.Errorf("key without a current version")
+	}
+	version, err := c.GetKeyVersion(ctx, keymanagement.GetKeyVersionRequest{KeyId: k.Id, KeyVersionId: got.CurrentKeyVersion})
 	if err != nil {
 		return asset.Asset{}, err
 	}
-	if len(versions.Items) == 0 {
-		return asset.Asset{}, fmt.Errorf("key without versions")
-	}
-	age, ok := ageDays(versions.Items[0].TimeCreated, now)
+	age, ok := ageDays(version.TimeCreated, now)
 	if !ok {
 		return asset.Asset{}, fmt.Errorf("undated key version")
 	}

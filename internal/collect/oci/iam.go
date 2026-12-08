@@ -75,18 +75,36 @@ func policyEvidence(ctx context.Context, c identity.IdentityClient, tenancy, adm
 	}, nil
 }
 
+// passwordPolicy reads the tenancy authentication policy. The complexity key is
+// written only when the policy states both character requirements, or one of
+// them is true.
 func passwordPolicy(ctx context.Context, c identity.IdentityClient, tenancy string) (map[string]string, error) {
 	r, err := c.GetAuthenticationPolicy(ctx, identity.GetAuthenticationPolicyRequest{CompartmentId: &tenancy})
 	if err != nil {
 		return nil, fmt.Errorf("get authentication policy: %w", err)
 	}
-	if r.PasswordPolicy == nil || r.PasswordPolicy.MinimumPasswordLength == nil {
+	p := r.PasswordPolicy
+	if p == nil || p.MinimumPasswordLength == nil {
 		return nil, fmt.Errorf("authentication policy has no minimum password length")
 	}
-	return map[string]string{"password_min_length": strconv.Itoa(*r.PasswordPolicy.MinimumPasswordLength)}, nil
+	meta := map[string]string{"password_min_length": strconv.Itoa(*p.MinimumPasswordLength)}
+	numeric, special := p.IsNumericCharactersRequired, p.IsSpecialCharactersRequired
+	switch {
+	case (numeric != nil && *numeric) || (special != nil && *special):
+		meta["password_numeric_or_special_required"] = "true"
+	case numeric != nil && special != nil:
+		meta["password_numeric_or_special_required"] = "false"
+	}
+	return meta, nil
 }
 
-func tagDefaultCount(ctx context.Context, c identity.IdentityClient, tenancy string) (map[string]string, error) {
+// principalNameTagValue is the tag default value that records the creating
+// principal on new resources.
+const principalNameTagValue = "${iam.principal.name}"
+
+// tagDefaultEvidence counts the active tag defaults of the root compartment
+// whose value is the principal name variable.
+func tagDefaultEvidence(ctx context.Context, c identity.IdentityClient, tenancy string) (map[string]string, error) {
 	n := 0
 	req := identity.ListTagDefaultsRequest{CompartmentId: &tenancy, LifecycleState: identity.TagDefaultSummaryLifecycleStateActive}
 	err := networkPages(func(page *string) (*string, error) {
@@ -98,13 +116,17 @@ func tagDefaultCount(ctx context.Context, c identity.IdentityClient, tenancy str
 		if r.Items == nil {
 			return nil, fmt.Errorf("missing tag default list")
 		}
-		n += len(r.Items)
+		for _, d := range r.Items {
+			if d.LifecycleState == identity.TagDefaultSummaryLifecycleStateActive && d.Value != nil && strings.TrimSpace(*d.Value) == principalNameTagValue {
+				n++
+			}
+		}
 		return r.OpcNextPage, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list tag defaults: %w", err)
 	}
-	return map[string]string{"tag_default_count": strconv.Itoa(n)}, nil
+	return map[string]string{"tag_default_principal_name_count": strconv.Itoa(n)}, nil
 }
 
 func adminMembers(ctx context.Context, c identity.IdentityClient, tenancy, groupID string) (map[string]bool, error) {

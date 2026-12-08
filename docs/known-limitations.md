@@ -86,12 +86,15 @@ limits are in [capabilities](capabilities.md).
   comes from a primary public IPv4, an enabled internet gateway route and an observed
   world-ingress security list or NSG. Secondary addresses, IPv6, ZPR, host firewalls and OKE
   workload exposure remain outside that path. Of the CIS Oracle Cloud Infrastructure
-  Foundations 3.1.2 controls, 1.16 (unused credentials) and 4.18 (local sign-in
-  notification) have no check, and the controls CIS marks manual are not evaluated.
+  Foundations 3.1.2 controls, 1.16 (unused credentials) has no check, because the IAM API
+  has no last-use time and CIS derives use from audit-log searches that Vulngraph does not
+  run, and the controls CIS marks manual are not evaluated.
   Identity domain password policies are not read, so 1.4 reads only the tenancy
-  authentication policy; users are listed through the IAM API. Event-rule controls count a
-  rule in any connected region, 4.15 requires only the problem-detected event, and 2.5 and
-  6.2 are partial ([coverage](cspm-coverage.md)). Tenancy-wide checks, flow-log and
+  authentication policy; users are listed through the IAM API, and 1.7 cannot see MFA that
+  an identity provider or sign-on policy enforces. Network event-rule controls count a rule
+  in any connected region, 4.1 does not read the status of the tag definition behind a tag
+  default, and 6.2 does not count databases, DB systems or autonomous databases because they
+  are not inventoried ([coverage](cspm-coverage.md)). Tenancy-wide checks, flow-log and
   bucket-logging absence, and root-compartment resources need tenancy discovery mode; a
   single-scope connector reports a log as present but never as missing. Listing network
   security group rules needs `use network-security-groups`. Cloudflare DNS records do not get the dangling-record checks that Route 53 and Cloud DNS

@@ -13,7 +13,7 @@ type statement struct {
 	verb     string
 	resource string
 	tenancy  bool
-	where    bool
+	where    string
 }
 
 type subject struct {
@@ -32,7 +32,7 @@ func parseStatement(text string) (statement, bool) {
 		return statement{}, false
 	}
 	kind := strings.ToLower(m[1])
-	s := statement{verb: strings.ToLower(m[3]), resource: strings.ToLower(m[4]), where: strings.TrimSpace(m[6]) != ""}
+	s := statement{verb: strings.ToLower(m[3]), resource: strings.ToLower(m[4]), where: whereClause(m[6])}
 	s.tenancy = strings.EqualFold(strings.TrimSpace(m[5]), "tenancy")
 	if kind == "any-user" {
 		s.subjects = []subject{{kind: kind, name: kind}}
@@ -56,6 +56,15 @@ func parseStatement(text string) (statement, bool) {
 	return s, true
 }
 
+// whereClause returns the condition text after the "where" keyword, or "".
+func whereClause(tail string) string {
+	tail = strings.TrimSpace(tail)
+	if tail == "" {
+		return ""
+	}
+	return strings.TrimSpace(tail[len("where"):])
+}
+
 func (s subject) isAdmin(adminGroupID string) bool {
 	if s.kind != "group" {
 		return false
@@ -73,16 +82,32 @@ func (s subject) label() string {
 	return s.name
 }
 
+// excludeAdminsPattern matches a where-clause condition that rules out the
+// Administrators group as the target, in any case, quote style and spacing.
+var excludeAdminsPattern = regexp.MustCompile(`(?i)target\.group\.name\s*!=\s*['"]administrators['"]`)
+
+// anyWrapperPattern matches an "any" condition list, inside which one
+// exclusion no longer excludes anything.
+var anyWrapperPattern = regexp.MustCompile(`(?i)\bany\s*\{`)
+
+// excludesAdmins reports whether a where-clause provably keeps the statement
+// away from the Administrators group. A clause that merely mentions the target
+// group, compares it with =, or sits inside an "any" list does not.
+func excludesAdmins(where string) bool {
+	return excludeAdminsPattern.MatchString(where) && !anyWrapperPattern.MatchString(where)
+}
+
 // policyGrants lists the principals other than the tenancy Administrators
-// group that hold a tenancy-wide, unconditioned grant: unrestricted is manage
-// on all-resources, adminUpdate is manage on anything that can change the
-// Administrators group (groups, users, identity-family or all-resources)
-// without a where-clause naming a target group.
+// group that hold a tenancy-wide grant: unrestricted is manage on
+// all-resources without a where-clause, adminUpdate is use or manage on
+// anything that can change the Administrators group (groups, users,
+// identity-family or all-resources) without a where-clause that excludes the
+// Administrators group.
 func policyGrants(statements []string, adminGroupID string) (unrestricted, adminUpdate []string) {
 	seenU, seenA := map[string]bool{}, map[string]bool{}
 	for _, text := range statements {
 		s, ok := parseStatement(text)
-		if !ok || !s.tenancy || s.verb != "manage" {
+		if !ok || !s.tenancy || (s.verb != "manage" && s.verb != "use") {
 			continue
 		}
 		for _, sub := range s.subjects {
@@ -90,12 +115,11 @@ func policyGrants(statements []string, adminGroupID string) (unrestricted, admin
 				continue
 			}
 			l := sub.label()
-			if s.resource == "all-resources" && !s.where && !seenU[l] {
+			if s.verb == "manage" && s.resource == "all-resources" && s.where == "" && !seenU[l] {
 				seenU[l] = true
 				unrestricted = append(unrestricted, l)
 			}
-			if !seenA[l] && !(s.where && strings.Contains(strings.ToLower(text), "target.group.name")) &&
-				slices.Contains([]string{"all-resources", "groups", "users", "identity-family"}, s.resource) {
+			if !seenA[l] && !excludesAdmins(s.where) && slices.Contains([]string{"all-resources", "groups", "users", "identity-family"}, s.resource) {
 				seenA[l] = true
 				adminUpdate = append(adminUpdate, l)
 			}

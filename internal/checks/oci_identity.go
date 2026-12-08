@@ -14,12 +14,6 @@ func ociNumber(a asset.Asset, key string) (int, bool) {
 	return n, err == nil
 }
 
-// ociLocalConsoleUser reports a local IAM user with a console password. A
-// federated user's second factor belongs to its identity provider.
-func ociLocalConsoleUser(a asset.Asset) bool {
-	return a.Metadata["local"] == "true" && a.Metadata["console_password"] == "true"
-}
-
 func ociIdentityChecks() []Check {
 	return []Check{
 		Check{
@@ -34,7 +28,7 @@ func ociIdentityChecks() []Check {
 		},
 		Check{
 			ID: "oci-iam-admins-can-modify-tenancy-admins", Title: "IAM administrators can change the Administrators group",
-			Description: "A tenancy-wide policy statement lets a principal other than Administrators manage groups, users, identity-family or all-resources without a where-clause that excludes the Administrators group, so it can add itself to that group (CIS OCI 1.3).",
+			Description: "A tenancy-wide policy statement lets a principal other than Administrators use or manage groups, users, identity-family or all-resources without a where-clause that excludes the Administrators group by name (target.group.name != 'Administrators'), so it can add itself to that group (CIS OCI 1.3). A clause that only mentions the target group, compares it with =, or sits inside an any list does not exclude it.",
 			Remediation: "Add a condition such as `where target.group.name != 'Administrators'` to the statement, or narrow it to the identity resources the group must manage.",
 			Type:        "misconfiguration", Severity: finding.SeverityHigh, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
 			Violates: func(a asset.Asset) bool { return a.Metadata["admin_group_update_principals"] != "" },
@@ -56,11 +50,20 @@ func ociIdentityChecks() []Check {
 			},
 		},
 		Check{
-			ID: "oci-user-no-mfa", Title: "Local IAM user with a console password has no MFA",
-			Description: "A local user can sign in to the console with a password and has not activated multi-factor authentication (CIS OCI 1.7). Federated users are excluded; their provider enforces the second factor.",
+			ID: "oci-iam-password-no-numeric-or-special", Title: "IAM password policy requires neither a number nor a special character",
+			Description: "The tenancy authentication policy requires neither a numeric nor a special character in passwords (CIS OCI 1.4). Identity domain password policies are not read.",
+			Remediation: "Require at least one numeric or special character in the tenancy authentication policy, and in each identity domain's password policy.",
+			Type:        "misconfiguration", Severity: finding.SeverityMedium, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
+			Violates: func(a asset.Asset) bool { return a.Metadata["password_numeric_or_special_required"] == "false" },
+		},
+		Check{
+			ID: "oci-user-no-mfa", Title: "IAM user with a console password has no MFA",
+			Description: "A user can sign in to the console with a password and has not activated multi-factor authentication (CIS OCI 1.7). Federated users are not excluded: the user object does not show that a federated user has no local console password, so the console password capability decides.",
 			Remediation: "Have the user enroll an MFA device in the console (My profile, Multi-factor authentication), or remove the console password capability from service accounts.",
 			Type:        "misconfiguration", Severity: finding.SeverityHigh, Provider: asset.ProviderOCI, AssetType: ociUserType,
-			Violates: func(a asset.Asset) bool { return ociLocalConsoleUser(a) && a.Metadata["mfa_activated"] == "false" },
+			Violates: func(a asset.Asset) bool {
+				return a.Metadata["console_password"] == "true" && a.Metadata["mfa_activated"] == "false"
+			},
 		},
 		Check{
 			ID: "oci-user-api-key-old", Title: "IAM user API key is older than 90 days",

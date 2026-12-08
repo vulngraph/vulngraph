@@ -12,14 +12,14 @@ func TestParseStatement(t *testing.T) {
 		ok         bool
 		verb, res  string
 		tenancy    bool
-		where      bool
+		where      string
 		subjects   []subject
 	}{
 		{name: "group by name", text: "Allow group Admins to manage all-resources in tenancy", ok: true, verb: "manage", res: "all-resources", tenancy: true, subjects: []subject{{kind: "group", name: "Admins"}}},
 		{name: "several groups with ids", text: "allow group id ocid1.group.a, Ops to manage users in tenancy", ok: true, verb: "manage", res: "users", tenancy: true, subjects: []subject{{kind: "group", id: "ocid1.group.a"}, {kind: "group", name: "Ops"}}},
 		{name: "default domain qualifier is dropped", text: "Allow group 'Default'/'Administrators' to manage all-resources in tenancy", ok: true, verb: "manage", res: "all-resources", tenancy: true, subjects: []subject{{kind: "group", name: "Administrators"}}},
 		{name: "other domain qualifier is kept", text: "Allow group 'Other'/'Administrators' to manage all-resources in tenancy", ok: true, verb: "manage", res: "all-resources", tenancy: true, subjects: []subject{{kind: "group", name: "Other/Administrators"}}},
-		{name: "where clause", text: "Allow group G to manage groups in tenancy where target.group.name != 'Administrators'", ok: true, verb: "manage", res: "groups", tenancy: true, where: true, subjects: []subject{{kind: "group", name: "G"}}},
+		{name: "where clause", text: "Allow group G to manage groups in tenancy where target.group.name != 'Administrators'", ok: true, verb: "manage", res: "groups", tenancy: true, where: "target.group.name != 'Administrators'", subjects: []subject{{kind: "group", name: "G"}}},
 		{name: "compartment location", text: "Allow group G to manage all-resources in compartment dev", ok: true, verb: "manage", res: "all-resources", subjects: []subject{{kind: "group", name: "G"}}},
 		{name: "any-user", text: "Allow any-user to manage all-resources in tenancy", ok: true, verb: "manage", res: "all-resources", tenancy: true, subjects: []subject{{kind: "any-user", name: "any-user"}}},
 		{name: "service principals are not parsed", text: "Allow service blockstorage to use keys in tenancy"},
@@ -59,7 +59,18 @@ func TestPolicyGrants(t *testing.T) {
 		{name: "identity manager restricted by target group", statements: []string{"Allow group IAM to manage groups in tenancy where target.group.name != 'Administrators'"}},
 		{name: "unrelated where clause does not restrict group updates", statements: []string{"Allow group IAM to manage groups in tenancy where request.region = 'fra'"}, adminUpdate: []string{"IAM"}},
 		{name: "compartment grants are out of scope", statements: []string{"Allow group Dev to manage all-resources in compartment dev"}},
-		{name: "use and read verbs are out of scope", statements: []string{"Allow group Aud to read all-resources in tenancy", "Allow group IAM to use users in tenancy"}},
+		{name: "read and inspect verbs are out of scope", statements: []string{"Allow group Aud to read all-resources in tenancy", "Allow group Aud to inspect users in tenancy"}},
+		{name: "use users is a grant", statements: []string{"Allow group IAM to use users in tenancy"}, adminUpdate: []string{"IAM"}},
+		{name: "use groups is a grant", statements: []string{"Allow group IAM to use groups in tenancy"}, adminUpdate: []string{"IAM"}},
+		{name: "use all-resources is not unrestricted manage", statements: []string{"Allow group Ops to use all-resources in tenancy"}, adminUpdate: []string{"Ops"}},
+		{name: "use users excluding administrators", statements: []string{"Allow group IAM to use users in tenancy where target.group.name != 'Administrators'"}},
+		{name: "equality with Administrators targets exactly the group", statements: []string{"Allow group IAM to manage groups in tenancy where target.group.name = 'Administrators'"}, adminUpdate: []string{"IAM"}},
+		{name: "equality with another group is no exclusion", statements: []string{"Allow group IAM to manage groups in tenancy where target.group.name = 'Devs'"}, adminUpdate: []string{"IAM"}},
+		{name: "exclusion of another group is no exclusion", statements: []string{"Allow group IAM to manage groups in tenancy where target.group.name != 'Devs'"}, adminUpdate: []string{"IAM"}},
+		{name: "double quotes, case and spacing", statements: []string{`Allow group IAM to manage users in tenancy WHERE Target.Group.Name!="administrators"`}},
+		{name: "exclusion inside an all list", statements: []string{"Allow group IAM to manage groups in tenancy where all {target.group.name != 'Administrators', request.region = 'fra'}"}},
+		{name: "exclusion inside an any list excludes nothing", statements: []string{"Allow group IAM to manage groups in tenancy where any {target.group.name != 'Administrators', request.region = 'fra'}"}, adminUpdate: []string{"IAM"}},
+		{name: "a where clause hides manage all-resources from the unrestricted list", statements: []string{"Allow group Ops to manage all-resources in tenancy where target.group.name != 'Administrators'"}},
 		{name: "duplicates collapse", statements: []string{"Allow group Ops to manage all-resources in tenancy", "Allow group Ops to manage all-resources in tenancy"},
 			unrestricted: []string{"Ops"}, adminUpdate: []string{"Ops"}},
 	}

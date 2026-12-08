@@ -12,30 +12,43 @@ import (
 	"github.com/oracle/oci-go-sdk/v65/ons"
 )
 
-// conditionEventTypes returns the event types an Events rule condition selects, or
-// false when the condition narrows events by their data (a rule for one
-// resource does not watch the tenancy).
+// maxEventPattern bounds the event type patterns a rule may carry; a longer
+// value is ignored rather than stored.
+const maxEventPattern = 256
+
+// conditionEventTypes returns the event types an Events rule condition selects.
+// A condition without an eventType matches every event, which is reported as
+// the single pattern "*". It returns false when the condition narrows events by
+// their data (a rule for one resource does not watch the tenancy) or cannot be
+// read.
 func conditionEventTypes(condition string) ([]string, bool) {
-	var c struct {
-		EventType json.RawMessage `json:"eventType"`
-		Data      json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(condition), &c); err != nil || len(c.EventType) == 0 {
+	var c map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(condition), &c); err != nil || c == nil {
 		return nil, false
 	}
-	if d := strings.TrimSpace(string(c.Data)); d != "" && d != "null" && d != "{}" {
+	if d := strings.TrimSpace(string(c["data"])); d != "" && d != "null" && d != "{}" {
 		return nil, false
+	}
+	raw, present := c["eventType"]
+	if !present {
+		return []string{"*"}, true
 	}
 	var many []string
-	if err := json.Unmarshal(c.EventType, &many); err != nil {
+	if err := json.Unmarshal(raw, &many); err != nil {
 		var one string
-		if err := json.Unmarshal(c.EventType, &one); err != nil {
+		if err := json.Unmarshal(raw, &one); err != nil {
 			return nil, false
 		}
 		many = []string{one}
 	}
+	if len(many) == 0 {
+		return nil, false
+	}
 	for i, t := range many {
 		many[i] = strings.ToLower(strings.TrimSuffix(strings.TrimSuffix(t, ".begin"), ".end"))
+		if len(many[i]) > maxEventPattern {
+			return nil, false
+		}
 	}
 	return many, true
 }

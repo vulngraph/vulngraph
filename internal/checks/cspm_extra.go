@@ -74,10 +74,10 @@ func decodeSGRules(raw string) ([]sgIngressRule, error) {
 // decodes as structured JSON is present on a but undecodable — the predicate
 // then never saw the data. Today that is an AWS security group's ingress and
 // egress rule lists, and an OCI security list's or network security group's
-// ingress rules; other providers' "ingress" keys have their own shapes.
+// ingress and egress rule lists; other providers' "ingress" keys have their own shapes.
 func structuredMetadataUnreadable(a asset.Asset, keys []string) bool {
 	if a.Provider == asset.ProviderOCI {
-		return ociIngressUnreadable(a, keys)
+		return ociRuleListUnreadable(a, keys)
 	}
 	if a.Provider != asset.ProviderAWS || a.Type != "security_group" {
 		return false

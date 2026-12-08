@@ -3,6 +3,7 @@ package oci
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,8 +20,15 @@ func TestConditionEventTypes(t *testing.T) {
 		{name: "single string", condition: `{"eventType":"com.oraclecloud.cloudguard.problemdetected"}`, want: []string{"com.oraclecloud.cloudguard.problemdetected"}, ok: true},
 		{name: "empty data filter", condition: `{"eventType":["a"],"data":{}}`, want: []string{"a"}, ok: true},
 		{name: "data filter narrows the rule", condition: `{"eventType":["a"],"data":{"compartmentId":"c"}}`},
-		{name: "no event type", condition: `{}`},
+		{name: "no event type matches every event", condition: `{}`, want: []string{"*"}, ok: true},
+		{name: "no event type and an empty data filter", condition: `{"data":{}}`, want: []string{"*"}, ok: true},
+		{name: "no event type but a data filter", condition: `{"data":{"compartmentId":"c"}}`},
+		{name: "wildcards are kept for the matcher", condition: `{"eventType":["com.oraclecloud.*.createvcn","*vcn","com.oraclecloud.virtualnetwork.*"]}`,
+			want: []string{"com.oraclecloud.*.createvcn", "*vcn", "com.oraclecloud.virtualnetwork.*"}, ok: true},
+		{name: "empty list", condition: `{"eventType":[]}`},
+		{name: "oversized pattern", condition: `{"eventType":["` + strings.Repeat("a", maxEventPattern+1) + `"]}`},
 		{name: "not json", condition: `nope`},
+		{name: "json null", condition: `null`},
 		{name: "wrong type", condition: `{"eventType":5}`},
 	}
 	for _, tt := range tests {
@@ -123,4 +131,48 @@ func TestReadLogs(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestReadEventRulesWithoutEventType(t *testing.T) {
+	cfg := testConfig(t)
+	ons := `{"actions":{"actions":[{"actionType":"ONS","isEnabled":true,"lifecycleState":"ACTIVE","topicId":"t"}]}}`
+	c := fakeClients(t, cfg, serve(t,
+		ok("/rules/all", ons),
+		ok("/rules", "["+ruleRow(t, "all", "ACTIVE", true, `{}`)+","+ruleRow(t, "filtered", "ACTIVE", true, `{"data":{"resourceName":"r"}}`)+"]")))
+	types, err := readEventRules(context.Background(), c.events, "tenant")
+	require.NoError(t, err)
+	require.Equal(t, []string{"*"}, types, "a rule with no event type notifies on every event; a data filter does not count")
+}
+
+func TestReadMonitoringScopes(t *testing.T) {
+	cfg := testConfig(t)
+	cfg["discovery_mode"] = "tenancy"
+	ons := `{"actions":{"actions":[{"actionType":"ONS","isEnabled":true,"lifecycleState":"ACTIVE","topicId":"t"}]}}`
+	routes := []route{
+		ok("/logGroups", "[]"), ok("/rules/r1", ons),
+		ok("/rules", "["+ruleRow(t, "r1", "ACTIVE", true, `{"eventType":["a"]}`)+"]"),
+		ok("/subscriptions", `[{"lifecycleState":"ACTIVE"}]`)}
+	noFail := func(string, error) error { return nil }
+	for name, tt := range map[string]struct {
+		compartment string
+		events      bool
+	}{"root reads rules and subscriptions": {"tenant", true}, "a child reads subscriptions only": {"child", false}} {
+		t.Run(name, func(t *testing.T) {
+			scoped := map[string]string{"discovery_mode": "tenancy", "tenancy_id": "tenant", "region": "r1", "compartment_id": tt.compartment}
+			var ev scopeEvidence
+			require.NoError(t, readMonitoring(context.Background(), scoped, fakeClients(t, cfg, serve(t, routes...)), noFail, &ev))
+			require.True(t, ev.subsRead)
+			require.Equal(t, 1, ev.subscriptions)
+			require.Equal(t, tt.events, ev.eventsRead)
+		})
+	}
+	t.Run("a denied subscription read in a child is not a count of zero", func(t *testing.T) {
+		scoped := map[string]string{"discovery_mode": "tenancy", "tenancy_id": "tenant", "region": "r1", "compartment_id": "child"}
+		var ev scopeEvidence
+		failed := false
+		fail := func(string, error) error { failed = true; return nil }
+		require.NoError(t, readMonitoring(context.Background(), scoped, fakeClients(t, cfg, serve(t, ok("/logGroups", "[]"), denied("/subscriptions"))), fail, &ev))
+		require.True(t, failed)
+		require.False(t, ev.subsRead)
+	})
 }

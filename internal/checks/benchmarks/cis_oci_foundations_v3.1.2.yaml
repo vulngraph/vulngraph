@@ -24,14 +24,14 @@ controls:
     service: iam
     status: covered
     check_ids: [oci-iam-admins-can-modify-tenancy-admins]
-    reason: "Flags a non-Administrators principal that can manage groups, users, identity-family or all-resources in the tenancy without a where-clause naming a target group."
+    reason: "Flags a non-Administrators principal that can use or manage groups, users, identity-family or all-resources in the tenancy unless a where-clause excludes the Administrators group by name (target.group.name != 'Administrators'). A clause that only mentions the target group, or uses =, does not exclude it."
     severity: high
   - id: "1.4"
     title: Password policy requires 14 characters or more
     service: iam
     status: partial
-    check_ids: [oci-iam-password-too-short]
-    reason: "Reads the tenancy authentication policy's minimum length. Identity domain password policies, which the identity domains API serves per domain, are not read."
+    check_ids: [oci-iam-password-too-short, oci-iam-password-no-numeric-or-special]
+    reason: "Reads the tenancy authentication policy: a minimum length below 14, and a policy that requires neither a numeric nor a special character, each raise a finding. Identity domain password policies, which the identity domains API serves per domain, are not read."
     severity: medium
   - id: "1.5"
     title: Password policy expires passwords within 365 days
@@ -50,7 +50,7 @@ controls:
     service: iam
     status: partial
     check_ids: [oci-user-no-mfa]
-    reason: "Evaluates local IAM users that can sign in with a console password. Federated users are excluded because their identity provider enforces the second factor, and it is not readable here."
+    reason: "Evaluates every IAM user whose console password capability is on and whose MFA is not activated, federated users included: the user object does not show that a federated user has no local console password. MFA enforced in an identity provider or identity domain sign-on policy is not readable here."
     severity: high
   - id: "1.8"
     title: User API keys rotate within 90 days
@@ -108,7 +108,7 @@ controls:
     title: Credentials unused for 45 days are disabled
     service: iam
     status: missing
-    reason: "The IAM API reports no last-use time for API keys, auth tokens or secret keys. Only console sign-in times exist, which would miss programmatic use."
+    reason: "The IAM API reports no last-use time for API keys, auth tokens or secret keys. CIS derives programmatic use from audit-log searches, which Vulngraph does not run, and the console sign-in times that exist would miss that use."
     severity: medium
   - id: "1.17"
     title: Each user has at most one active API key
@@ -151,7 +151,7 @@ controls:
     service: network
     status: partial
     check_ids: [oci-default-security-list-open]
-    reason: "Flags non-ICMP ingress from 0.0.0.0/0 or ::/0 on a VCN's default security list. Other non-VCN sources are not evaluated."
+    reason: "Flags non-ICMP ingress from 0.0.0.0/0 or ::/0 on a VCN's default security list, and egress of all protocols to 0.0.0.0/0 or ::/0. Ingress from other non-VCN sources and egress for a single protocol are not evaluated."
     severity: medium
   - id: "2.6"
     title: Integration Cloud access is restricted to allowed sources
@@ -197,30 +197,30 @@ controls:
   - id: "4.1"
     title: Default tags are used on resources
     service: logging
-    status: covered
+    status: partial
     check_ids: [oci-no-default-tags]
-    reason: "Counts active tag defaults in the root compartment."
+    reason: "Looks for an active tag default in the root compartment whose value is the principal name variable. The status of the tag definition behind the default, which the console view shows, is not read."
     severity: low
   - id: "4.2"
     title: A notification topic with a subscription exists
     service: logging
     status: covered
     check_ids: [oci-no-notification-subscription]
-    reason: "Counts active subscriptions in the root compartment of each connected region."
+    reason: "Counts active subscriptions in every compartment and connected region the connector read; none is reported only when every one of them was read."
     severity: low
   - id: "4.3"
     title: Notification for identity provider changes
     service: logging
     status: covered
     check_ids: [oci-event-notifications-missing]
-    reason: "One check lists every missing event control. A rule counts when it is enabled, has no data filter and a notification action."
+    reason: "One check lists every missing event control. A rule counts when it is enabled, in the root compartment, has no data filter and an active notification action; a rule with no event type counts for every type, and an event type may use * anywhere. The types of a control may be spread over several rules, each of which must qualify on its own, because every such rule still sends its notifications."
     severity: low
   - id: "4.4"
     title: Notification for IdP group mapping changes
     service: logging
     status: covered
     check_ids: [oci-event-notifications-missing]
-    reason: "See 4.3."
+    reason: "See 4.3. Accepts the add, remove and update IdP group mapping events, or the older create, delete and update names."
     severity: low
   - id: "4.5"
     title: Notification for IAM group changes
@@ -276,14 +276,14 @@ controls:
     service: logging
     status: partial
     check_ids: [oci-event-notifications-missing]
-    reason: "A rule in any connected region satisfies it; per-region coverage is not required."
+    reason: "A rule in any connected region satisfies it; per-region coverage is not required. Covers DRG, DRG attachment, internet, local peering, NAT and service gateway events, including service gateway attach and detach."
     severity: low
   - id: "4.13"
     title: VCN flow logging is enabled for all subnets
     service: logging
     status: covered
     check_ids: [oci-subnet-no-flow-logs]
-    reason: "Looks for an enabled flow log on each subnet across every log group of the region; unknown unless all log groups were read."
+    reason: "Looks for an enabled flow log on each subnet or on its VCN across every log group of the region; a VNIC-level log does not count. Unknown unless all log groups were read."
     severity: low
   - id: "4.14"
     title: Cloud Guard is enabled in the root compartment
@@ -295,16 +295,16 @@ controls:
   - id: "4.15"
     title: Notification for Cloud Guard problems detected
     service: logging
-    status: partial
-    check_ids: [oci-event-notifications-missing]
-    reason: "Requires a rule for the problem-detected event type only; other Cloud Guard problem events are not required."
+    status: covered
+    check_ids: [oci-cloud-guard-problem-events-missing]
+    reason: "Requires one rule with the problem detected, dismissed and remediated events, enabled, in the root compartment of the Cloud Guard reporting region, without a data filter and with an active notification action. Unknown when Cloud Guard is not readable or the reporting region's rules were not read."
     severity: low
   - id: "4.16"
     title: Customer-managed keys rotate at least annually
     service: logging
     status: covered
     check_ids: [oci-kms-key-not-rotated]
-    reason: "Passes a key with auto-rotation of 365 days or less, or a current key version younger than 365 days. Enabled keys of active vaults only."
+    reason: "Passes a key with auto-rotation of 365 days or less, or a current key version younger than 365 days; the age is that of the version the key is using. Enabled keys of active vaults only."
     severity: medium
   - id: "4.17"
     title: Write-level Object Storage logging is enabled for buckets
@@ -316,8 +316,9 @@ controls:
   - id: "4.18"
     title: Notification for local user authentication
     service: logging
-    status: missing
-    reason: "The rule's event filter for local sign-ins could not be confirmed, so no check evaluates it; Events rules with a data filter are deliberately not counted."
+    status: covered
+    check_ids: [oci-event-notifications-missing]
+    reason: "See 4.3. Requires the interactive login event in a rule in the root compartment with no data filter."
     severity: low
   # ── 5 Storage ──
   - id: "5.1.1"
@@ -375,5 +376,5 @@ controls:
     service: asset-management
     status: partial
     check_ids: [oci-resources-in-root-compartment]
-    reason: "Counts only the resource families the collector reads: buckets, instances, clusters, volumes, file systems, subnets, security lists, security groups and keys."
+    reason: "Counts the CIS families the collector reads: VCNs, instances, boot volumes, volumes, file systems and buckets. Autonomous databases, databases and DB systems are not inventoried, so a root compartment holding only those reads as clean."
     severity: low

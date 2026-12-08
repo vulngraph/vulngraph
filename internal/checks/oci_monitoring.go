@@ -1,96 +1,179 @@
 package checks
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
-// ociRequiredEvents are the event types an Events rule must notify on for the
-// CIS OCI 4.3-4.12 and 4.15 controls, as the collector normalizes them (lower
-// case, without a .begin or .end suffix). One evaluator matches the collected
-// types against it, so a new control is a row here, not a new check.
-var ociRequiredEvents = []struct {
-	control string
-	types   []string
-}{
-	{"4.3", []string{"com.oraclecloud.identitycontrolplane.createidentityprovider", "com.oraclecloud.identitycontrolplane.deleteidentityprovider", "com.oraclecloud.identitycontrolplane.updateidentityprovider"}},
-	{"4.4", []string{"com.oraclecloud.identitycontrolplane.createidpgroupmapping", "com.oraclecloud.identitycontrolplane.deleteidpgroupmapping", "com.oraclecloud.identitycontrolplane.updateidpgroupmapping"}},
-	{"4.5", []string{"com.oraclecloud.identitycontrolplane.creategroup", "com.oraclecloud.identitycontrolplane.deletegroup", "com.oraclecloud.identitycontrolplane.updategroup"}},
-	{"4.6", []string{"com.oraclecloud.identitycontrolplane.createpolicy", "com.oraclecloud.identitycontrolplane.deletepolicy", "com.oraclecloud.identitycontrolplane.updatepolicy"}},
-	{"4.7", []string{"com.oraclecloud.identitycontrolplane.createuser", "com.oraclecloud.identitycontrolplane.deleteuser", "com.oraclecloud.identitycontrolplane.updateuser", "com.oraclecloud.identitycontrolplane.updateusercapabilities", "com.oraclecloud.identitycontrolplane.updateuserstate"}},
-	{"4.8", []string{"com.oraclecloud.virtualnetwork.createvcn", "com.oraclecloud.virtualnetwork.deletevcn", "com.oraclecloud.virtualnetwork.updatevcn"}},
-	{"4.9", []string{"com.oraclecloud.virtualnetwork.changeroutetablecompartment", "com.oraclecloud.virtualnetwork.createroutetable", "com.oraclecloud.virtualnetwork.deleteroutetable", "com.oraclecloud.virtualnetwork.updateroutetable"}},
-	{"4.10", []string{"com.oraclecloud.virtualnetwork.changesecuritylistcompartment", "com.oraclecloud.virtualnetwork.createsecuritylist", "com.oraclecloud.virtualnetwork.deletesecuritylist", "com.oraclecloud.virtualnetwork.updatesecuritylist"}},
-	{"4.11", []string{"com.oraclecloud.virtualnetwork.changenetworksecuritygroupcompartment", "com.oraclecloud.virtualnetwork.createnetworksecuritygroup", "com.oraclecloud.virtualnetwork.deletenetworksecuritygroup", "com.oraclecloud.virtualnetwork.updatenetworksecuritygroup"}},
-	{"4.12", []string{
-		"com.oraclecloud.virtualnetwork.createdrg", "com.oraclecloud.virtualnetwork.deletedrg", "com.oraclecloud.virtualnetwork.updatedrg",
-		"com.oraclecloud.virtualnetwork.createdrgattachment", "com.oraclecloud.virtualnetwork.deletedrgattachment", "com.oraclecloud.virtualnetwork.updatedrgattachment",
-		"com.oraclecloud.virtualnetwork.changeinternetgatewaycompartment", "com.oraclecloud.virtualnetwork.createinternetgateway", "com.oraclecloud.virtualnetwork.deleteinternetgateway", "com.oraclecloud.virtualnetwork.updateinternetgateway",
-		"com.oraclecloud.virtualnetwork.changelocalpeeringgatewaycompartment", "com.oraclecloud.virtualnetwork.createlocalpeeringgateway", "com.oraclecloud.virtualnetwork.deletelocalpeeringgateway", "com.oraclecloud.virtualnetwork.updatelocalpeeringgateway",
-		"com.oraclecloud.virtualnetwork.changenatgatewaycompartment", "com.oraclecloud.virtualnetwork.createnatgateway", "com.oraclecloud.virtualnetwork.deletenatgateway", "com.oraclecloud.virtualnetwork.updatenatgateway",
-		"com.oraclecloud.virtualnetwork.changeservicegatewaycompartment", "com.oraclecloud.virtualnetwork.createservicegateway", "com.oraclecloud.virtualnetwork.deleteservicegateway", "com.oraclecloud.virtualnetwork.updateservicegateway"}},
-	{"4.15", []string{"com.oraclecloud.cloudguard.problemdetected"}},
+// ociEventControl is one CIS Events-rule control. A control is met when every
+// type of any one alternative is watched.
+type ociEventControl struct {
+	control      string
+	alternatives [][]string
 }
 
-// ociEventWatched reports whether a collected event type covers want. A
-// trailing * in a collected type covers every type with that prefix.
+func ociControl(control string, types ...string) ociEventControl {
+	return ociEventControl{control: control, alternatives: [][]string{types}}
+}
+
+const (
+	ociIdentityEvents = "com.oraclecloud.identitycontrolplane."
+	ociNetworkEvents  = "com.oraclecloud.virtualnetwork."
+	ociNATEvents      = "com.oraclecloud.natgateway."
+	ociServiceGWEvent = "com.oraclecloud.servicegateway."
+)
+
+// ociCloudGuardEvents are the Cloud Guard problem events CIS 4.15 expects a
+// rule in the Cloud Guard reporting region to watch.
+var ociCloudGuardEvents = []string{"com.oraclecloud.cloudguard.problemdetected", "com.oraclecloud.cloudguard.problemdismissed", "com.oraclecloud.cloudguard.problemremediated"}
+
+// ociRequiredEvents are the event types an Events rule must notify on for the
+// CIS OCI 4.3-4.12 and 4.18 controls, as the collector normalizes them (lower
+// case, without a .begin or .end suffix). One evaluator matches the collected
+// types against it, so a new control is a row here, not a new check. Control
+// 4.4 accepts the current add/remove names or the legacy create/delete names.
+var ociRequiredEvents = []ociEventControl{
+	ociControl("4.3", ociIdentityEvents+"createidentityprovider", ociIdentityEvents+"deleteidentityprovider", ociIdentityEvents+"updateidentityprovider"),
+	{control: "4.4", alternatives: [][]string{
+		{ociIdentityEvents + "addidpgroupmapping", ociIdentityEvents + "removeidpgroupmapping", ociIdentityEvents + "updateidpgroupmapping"},
+		{ociIdentityEvents + "createidpgroupmapping", ociIdentityEvents + "deleteidpgroupmapping", ociIdentityEvents + "updateidpgroupmapping"},
+	}},
+	ociControl("4.5", ociIdentityEvents+"creategroup", ociIdentityEvents+"deletegroup", ociIdentityEvents+"updategroup"),
+	ociControl("4.6", ociIdentityEvents+"createpolicy", ociIdentityEvents+"deletepolicy", ociIdentityEvents+"updatepolicy"),
+	ociControl("4.7", ociIdentityEvents+"createuser", ociIdentityEvents+"deleteuser", ociIdentityEvents+"updateuser", ociIdentityEvents+"updateusercapabilities", ociIdentityEvents+"updateuserstate"),
+	ociControl("4.8", ociNetworkEvents+"createvcn", ociNetworkEvents+"deletevcn", ociNetworkEvents+"updatevcn"),
+	ociControl("4.9", ociNetworkEvents+"changeroutetablecompartment", ociNetworkEvents+"createroutetable", ociNetworkEvents+"deleteroutetable", ociNetworkEvents+"updateroutetable"),
+	ociControl("4.10", ociNetworkEvents+"changesecuritylistcompartment", ociNetworkEvents+"createsecuritylist", ociNetworkEvents+"deletesecuritylist", ociNetworkEvents+"updatesecuritylist"),
+	ociControl("4.11", ociNetworkEvents+"changenetworksecuritygroupcompartment", ociNetworkEvents+"createnetworksecuritygroup", ociNetworkEvents+"deletenetworksecuritygroup", ociNetworkEvents+"updatenetworksecuritygroup"),
+	ociControl("4.12",
+		ociNetworkEvents+"createdrg", ociNetworkEvents+"deletedrg", ociNetworkEvents+"updatedrg",
+		ociNetworkEvents+"createdrgattachment", ociNetworkEvents+"deletedrgattachment", ociNetworkEvents+"updatedrgattachment",
+		ociNetworkEvents+"changeinternetgatewaycompartment", ociNetworkEvents+"createinternetgateway", ociNetworkEvents+"deleteinternetgateway", ociNetworkEvents+"updateinternetgateway",
+		ociNetworkEvents+"changelocalpeeringgatewaycompartment", ociNetworkEvents+"createlocalpeeringgateway", ociNetworkEvents+"deletelocalpeeringgateway", ociNetworkEvents+"updatelocalpeeringgateway",
+		ociNATEvents+"changenatgatewaycompartment", ociNATEvents+"createnatgateway", ociNATEvents+"deletenatgateway", ociNATEvents+"updatenatgateway",
+		ociServiceGWEvent+"attachserviceid", ociServiceGWEvent+"changeservicegatewaycompartment", ociServiceGWEvent+"createservicegateway", ociServiceGWEvent+"deleteservicegateway", ociServiceGWEvent+"detachserviceid", ociServiceGWEvent+"updateservicegateway"),
+	ociControl("4.18", "com.oraclecloud.identitysignon.interactivelogin"),
+}
+
+// maxEventPattern bounds the length of a collected event type pattern that the
+// matcher honours.
+const maxEventPattern = 256
+
+// ociGlobMatch reports whether s matches pattern, where * stands for any run
+// of characters (including none) at any position. It never backtracks beyond
+// the last star, so its cost is bounded by len(pattern)*len(s).
+func ociGlobMatch(pattern, s string) bool {
+	p, i, star, mark := 0, 0, -1, 0
+	for i < len(s) {
+		switch {
+		case p < len(pattern) && pattern[p] == '*':
+			star, mark = p, i
+			p++
+		case p < len(pattern) && pattern[p] == s[i]:
+			p++
+			i++
+		case star >= 0:
+			mark++
+			i, p = mark, star+1
+		default:
+			return false
+		}
+	}
+	for p < len(pattern) && pattern[p] == '*' {
+		p++
+	}
+	return p == len(pattern)
+}
+
+// ociEventWatched reports whether a collected event type covers want. A *
+// anywhere in a collected type matches any run of characters. The collector
+// strips a .begin or .end suffix from what a rule lists, so a pattern is also
+// tried against want with either suffix put back.
 func ociEventWatched(collected map[string]bool, want string) bool {
 	if collected[want] {
 		return true
 	}
+	forms := [...]string{want, want + ".begin", want + ".end"}
 	for t := range collected {
-		if p, ok := strings.CutSuffix(t, "*"); ok && strings.HasPrefix(want, p) {
-			return true
+		if !strings.Contains(t, "*") || len(t) > maxEventPattern {
+			continue
+		}
+		for _, f := range forms {
+			if ociGlobMatch(t, f) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
+func ociAllWatched(collected map[string]bool, types []string) bool {
+	for _, t := range types {
+		if !ociEventWatched(collected, t) {
+			return false
+		}
+	}
+	return true
+}
+
+func ociCollectedTypes(raw string) map[string]bool {
+	collected := map[string]bool{}
+	for _, t := range strings.Split(raw, ",") {
+		collected[t] = true
+	}
+	return collected
+}
+
 // ociMissingEventControls lists the controls whose event types are not all
-// watched by an enabled rule that notifies a topic. Nil when the rules were
-// not read.
+// watched. The types may come from several rules, because each rule the
+// collector keeps is enabled, in the root compartment, free of a data filter
+// and has an active notification action: any one of them delivers its events.
+// Nil when the rules were not read.
 func ociMissingEventControls(a asset.Asset) []string {
 	raw, ok := a.Metadata["event_notification_types"]
 	if !ok {
 		return nil
 	}
-	collected := map[string]bool{}
-	for _, t := range strings.Split(raw, ",") {
-		collected[t] = true
-	}
+	collected := ociCollectedTypes(raw)
 	var missing []string
 	for _, row := range ociRequiredEvents {
-		for _, t := range row.types {
-			if !ociEventWatched(collected, t) {
-				missing = append(missing, row.control)
-				break
-			}
+		if !slices.ContainsFunc(row.alternatives, func(types []string) bool { return ociAllWatched(collected, types) }) {
+			missing = append(missing, row.control)
 		}
 	}
 	return missing
 }
 
+// ociCloudGuardEventsMissing reports that the rules of the Cloud Guard
+// reporting region do not watch every problem event. It is false when those
+// rules were not read.
+func ociCloudGuardEventsMissing(a asset.Asset) bool {
+	raw, ok := a.Metadata["cloud_guard_event_types"]
+	return ok && !ociAllWatched(ociCollectedTypes(raw), ociCloudGuardEvents)
+}
+
 func ociMonitoringChecks() []Check {
 	return []Check{
 		Check{
-			ID: "oci-no-default-tags", Title: "Tenancy has no default tags",
-			Description: "No tag default is defined in the root compartment (CIS OCI 4.1), so new resources are not stamped with owner or cost-center tags.",
-			Remediation: "Create a tag namespace and add tag defaults in the root compartment so every new resource is tagged with its creator.",
+			ID: "oci-no-default-tags", Title: "Tenancy has no default tag that records the creating principal",
+			Description: "No active tag default in the root compartment has the value ${iam.principal.name} (CIS OCI 4.1), so new resources are not stamped with the user or service that created them.",
+			Remediation: "Create a tag namespace with a tag such as CreatedBy, then add a tag default for it in the root compartment with the value ${iam.principal.name}.",
 			Type:        "hygiene", Severity: finding.SeverityInfo, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
-			Violates: func(a asset.Asset) bool { return a.Metadata["tag_default_count"] == "0" },
+			Violates: func(a asset.Asset) bool { return a.Metadata["tag_default_principal_name_count"] == "0" },
 		},
 		Check{
 			ID: "oci-no-notification-subscription", Title: "No active notification subscription exists",
-			Description: "No Notifications topic in the root compartment has an active subscription in the connected regions (CIS OCI 4.2), so alerts from Events rules and alarms reach nobody.",
-			Remediation: "Create a Notifications topic in the root compartment and subscribe an email address, Slack channel or paging endpoint to it.",
+			Description: "No active subscription exists in any compartment and connected region the connector read (CIS OCI 4.2), so alerts from Events rules and alarms reach nobody.",
+			Remediation: "Create a Notifications topic and subscribe an email address, Slack channel or paging endpoint to it.",
 			Type:        "logging", Severity: finding.SeverityLow, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
 			Violates: func(a asset.Asset) bool { return a.Metadata["active_subscription_count"] == "0" },
 		},
 		Check{
 			ID: "oci-event-notifications-missing", Title: "Events rules do not notify on security-relevant changes",
-			Description: "No enabled Events rule in the root compartment, without a data filter, sends a notification for every event type of some CIS controls: identity provider, IdP group mapping, group, policy and user changes, VCN, route table, security list, network security group and network gateway changes, and Cloud Guard problems. A rule in any connected region counts. One finding lists every missing control.",
+			Description: "Some CIS controls have event types that no Events rule notifies on: identity provider, IdP group mapping, group, policy and user changes, VCN, route table, security list, network security group and network gateway changes, and local user sign-ins. A rule counts when it is enabled, in the root compartment, has no data filter and has an active Notifications action; a rule with no event type counts for every type. A control may be met by several such rules together. A rule in any connected region counts. One finding lists every missing control.",
 			Remediation: "Create Events rules in the root compartment for the listed event types with a Notifications action pointing at a subscribed topic.",
 			Type:        "logging", Severity: finding.SeverityLow, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
 			Violates: func(a asset.Asset) bool { return len(ociMissingEventControls(a)) > 0 },
@@ -99,9 +182,16 @@ func ociMonitoringChecks() []Check {
 			},
 		},
 		Check{
+			ID: "oci-cloud-guard-problem-events-missing", Title: "No Events rule notifies on every Cloud Guard problem event",
+			Description: "No enabled Events rule in the root compartment of the Cloud Guard reporting region, without a data filter and with an active Notifications action, watches problem detected, dismissed and remediated events together (CIS OCI 4.15). Rules in other regions do not receive Cloud Guard events.",
+			Remediation: "In the Cloud Guard reporting region, create an Events rule in the root compartment for the Cloud Guard problem detected, dismissed and remediated events with a Notifications action pointing at a subscribed topic.",
+			Type:        "logging", Severity: finding.SeverityLow, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
+			Violates: ociCloudGuardEventsMissing,
+		},
+		Check{
 			ID: "oci-subnet-no-flow-logs", Title: "Subnet has no VCN flow logs",
-			Description: "No enabled flow log is attached to the subnet (CIS OCI 4.13), so its traffic cannot be reconstructed during an investigation.",
-			Remediation: "Enable a flow log for the subnet in the Logging service (Logs, Enable service log, Flow Logs).",
+			Description: "No enabled flow log covers the subnet (CIS OCI 4.13), neither on the subnet itself nor on its VCN, so its traffic cannot be reconstructed during an investigation.",
+			Remediation: "Enable a flow log for the subnet or its VCN in the Logging service (Logs, Enable service log, Flow Logs).",
 			Type:        "logging", Severity: finding.SeverityLow, Provider: asset.ProviderOCI, AssetType: "oci_subnet",
 			Violates: func(a asset.Asset) bool { return a.Metadata["flow_logs_enabled"] == "false" },
 		},
@@ -120,7 +210,7 @@ func ociMonitoringChecks() []Check {
 		},
 		Check{
 			ID: "oci-kms-key-not-rotated", Title: "Vault key has not been rotated in a year",
-			Description: "An enabled key neither rotates automatically at least once a year nor has a key version younger than 365 days (CIS OCI 4.16).",
+			Description: "An enabled key neither rotates automatically at least once a year nor has a current key version younger than 365 days (CIS OCI 4.16). The age is that of the version the key is using now.",
 			Remediation: "Enable automatic rotation with an interval of 365 days or less on the key, or rotate it manually.",
 			Type:        "hygiene", Severity: finding.SeverityMedium, Provider: asset.ProviderOCI, AssetType: "oci_kms_key",
 			Violates: func(a asset.Asset) bool {

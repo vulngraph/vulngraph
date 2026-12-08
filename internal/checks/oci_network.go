@@ -31,25 +31,38 @@ func ociIngress(a asset.Asset) ([]ociIngressRule, bool) {
 	return rules, true
 }
 
-// ociIngressUnreadable reports an "ingress" value present but not decodable.
-func ociIngressUnreadable(a asset.Asset, keys []string) bool {
-	if !slices.Contains(keys, "ingress") {
-		return false
+// ociEgressRule is one entry of the collector's "egress" metadata.
+type ociEgressRule struct {
+	Protocol        string `json:"protocol"`
+	Destination     string `json:"destination"`
+	DestinationType string `json:"destination_type"`
+}
+
+// ociRuleListUnreadable reports a required "ingress" or "egress" value that is
+// present but not decodable.
+func ociRuleListUnreadable(a asset.Asset, keys []string) bool {
+	for _, k := range []string{"ingress", "egress"} {
+		raw, present := a.Metadata[k]
+		if !present || !slices.Contains(keys, k) {
+			continue
+		}
+		var rules []json.RawMessage
+		if json.Unmarshal([]byte(raw), &rules) != nil {
+			return true
+		}
 	}
-	raw, present := a.Metadata["ingress"]
-	if !present {
-		return false
-	}
-	var rules []ociIngressRule
-	return json.Unmarshal([]byte(raw), &rules) != nil
+	return false
 }
 
 // ociProbeWorldOpen is an ingress value that admits every port from anywhere:
 // the probe that tells Evaluable an absent "ingress" could have fired.
 const ociProbeWorldOpen = `[{"protocol":"all","source":"0.0.0.0/0","source_type":"CIDR_BLOCK","min":1,"max":65535,"valid":true}]`
 
+// ociProbeWorldEgress is the egress counterpart: all protocols to the internet.
+const ociProbeWorldEgress = `[{"protocol":"all","destination":"0.0.0.0/0","destination_type":"CIDR_BLOCK"}]`
+
 func (r ociIngressRule) fromInternet() bool {
-	return r.Valid && (r.SourceType == "" || r.SourceType == "CIDR_BLOCK") && (r.Source == "0.0.0.0/0" || r.Source == "::/0")
+	return r.Valid && ociAnywhere(r.Source, r.SourceType)
 }
 
 // ociWorldIngress reports an ingress rule open to the internet on a TCP port.
@@ -66,19 +79,33 @@ func ociWorldIngress(a asset.Asset, port int) bool {
 	return false
 }
 
+func ociAnywhere(cidr, kind string) bool {
+	return (kind == "" || kind == "CIDR_BLOCK") && (cidr == "0.0.0.0/0" || cidr == "::/0")
+}
+
 // ociDefaultListOpen reports a default security list that admits non-ICMP
-// traffic from the internet. It stays silent until both the rules and the
-// default flag were read.
+// traffic from the internet, or sends all protocols to it. Each direction is
+// judged only from rules that were read.
 func ociDefaultListOpen(a asset.Asset) bool {
 	if a.Metadata["is_default"] != "true" {
 		return false
 	}
-	rules, ok := ociIngress(a)
-	if !ok {
+	ingress, _ := ociIngress(a)
+	for _, r := range ingress {
+		if r.fromInternet() && r.Protocol != "1" && r.Protocol != "58" {
+			return true
+		}
+	}
+	raw, present := a.Metadata["egress"]
+	if !present {
 		return false
 	}
-	for _, r := range rules {
-		if r.fromInternet() && r.Protocol != "1" && r.Protocol != "58" {
+	var egress []ociEgressRule
+	if json.Unmarshal([]byte(raw), &egress) != nil {
+		return false
+	}
+	for _, r := range egress {
+		if r.Protocol == "all" && ociAnywhere(r.Destination, r.DestinationType) {
 			return true
 		}
 	}
@@ -122,11 +149,11 @@ func ociNetworkChecks() []Check {
 		},
 		Check{
 			ID: "oci-default-security-list-open", Title: "OCI default security list admits traffic from the internet",
-			Description: "The default security list of a VCN has an ingress rule from 0.0.0.0/0 or ::/0 for a protocol other than ICMP (CIS OCI 2.5). Every subnet created without an explicit list inherits it. Traffic restricted to other sources is not evaluated.",
-			Remediation: "Remove the non-ICMP internet ingress rules from the default security list and attach purpose-built security lists or network security groups to subnets.",
+			Description: "The default security list of a VCN has an ingress rule from 0.0.0.0/0 or ::/0 for a protocol other than ICMP, or an egress rule that sends all protocols to 0.0.0.0/0 or ::/0 (CIS OCI 2.5). Every subnet created without an explicit list inherits it. Ingress from other sources and egress for a single protocol are not evaluated.",
+			Remediation: "Remove the non-ICMP internet ingress rules and the all-protocol internet egress rule from the default security list, and attach purpose-built security lists or network security groups to subnets.",
 			Type:        "exposure", Severity: finding.SeverityMedium, Provider: asset.ProviderOCI, AssetType: "oci_security_list",
 			Violates:    ociDefaultListOpen,
-			TableProbes: []string{ociProbeWorldOpen},
+			TableProbes: []string{ociProbeWorldOpen, ociProbeWorldEgress},
 		},
 	}
 }

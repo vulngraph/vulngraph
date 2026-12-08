@@ -120,7 +120,7 @@ func TestTenancyIdentityReads(t *testing.T) {
 		require.Error(t, err)
 		_, err = passwordPolicy(context.Background(), c.identity, "tenant")
 		require.Error(t, err)
-		_, err = tagDefaultCount(context.Background(), c.identity, "tenant")
+		_, err = tagDefaultEvidence(context.Background(), c.identity, "tenant")
 		require.Error(t, err)
 		_, err = adminMembers(context.Background(), c.identity, "tenant", "g")
 		require.Error(t, err)
@@ -131,6 +131,28 @@ func TestTenancyIdentityReads(t *testing.T) {
 		require.Error(t, err)
 	})
 	t.Run("password policy", func(t *testing.T) {
+		for name, tt := range map[string]struct {
+			policy     string
+			complexity string
+			stated     bool
+		}{
+			"neither required":      {`"isNumericCharactersRequired":false,"isSpecialCharactersRequired":false`, "false", true},
+			"numeric required":      {`"isNumericCharactersRequired":true,"isSpecialCharactersRequired":false`, "true", true},
+			"special required":      {`"isNumericCharactersRequired":false,"isSpecialCharactersRequired":true`, "true", true},
+			"special only stated":   {`"isSpecialCharactersRequired":true`, "true", true},
+			"one false, one absent": {`"isNumericCharactersRequired":false`, "", false},
+			"neither stated":        {`"minimumPasswordLength":12`, "", false},
+		} {
+			t.Run(name, func(t *testing.T) {
+				c := fakeClients(t, cfg, serve(t, ok("/authenticationPolicies", `{"compartmentId":"tenant","passwordPolicy":{"minimumPasswordLength":12,`+tt.policy+`}}`)))
+				kv, err := passwordPolicy(context.Background(), c.identity, "tenant")
+				require.NoError(t, err)
+				require.Equal(t, "12", kv["password_min_length"])
+				got, present := kv["password_numeric_or_special_required"]
+				require.Equal(t, tt.stated, present)
+				require.Equal(t, tt.complexity, got)
+			})
+		}
 		c := fakeClients(t, cfg, serve(t, ok("/authenticationPolicies", `{"compartmentId":"tenant","passwordPolicy":{"minimumPasswordLength":12}}`)))
 		kv, err := passwordPolicy(context.Background(), c.identity, "tenant")
 		require.NoError(t, err)
@@ -139,15 +161,24 @@ func TestTenancyIdentityReads(t *testing.T) {
 		_, err = passwordPolicy(context.Background(), c.identity, "tenant")
 		require.Error(t, err)
 	})
-	t.Run("tag defaults, none and some", func(t *testing.T) {
-		c := fakeClients(t, cfg, serve(t, ok("/tagDefaults", "[]")))
-		kv, err := tagDefaultCount(context.Background(), c.identity, "tenant")
-		require.NoError(t, err)
-		require.Equal(t, "0", kv["tag_default_count"])
-		c = fakeClients(t, cfg, serve(t, ok("/tagDefaults", `[{"id":"t1"},{"id":"t2"}]`)))
-		kv, err = tagDefaultCount(context.Background(), c.identity, "tenant")
-		require.NoError(t, err)
-		require.Equal(t, "2", kv["tag_default_count"])
+	t.Run("tag defaults count only the principal name value", func(t *testing.T) {
+		for name, tt := range map[string]struct{ body, want string }{
+			"none":                  {"[]", "0"},
+			"another value":         {`[{"id":"t1","lifecycleState":"ACTIVE","value":"finance"}]`, "0"},
+			"principal name":        {`[{"id":"t1","lifecycleState":"ACTIVE","value":"${iam.principal.name}"}]`, "1"},
+			"surrounding space":     {`[{"id":"t1","lifecycleState":"ACTIVE","value":" ${iam.principal.name} "}]`, "1"},
+			"inactive default":      {`[{"id":"t1","lifecycleState":"INACTIVE","value":"${iam.principal.name}"}]`, "0"},
+			"mixed":                 {`[{"id":"t1","lifecycleState":"ACTIVE","value":"x"},{"id":"t2","lifecycleState":"ACTIVE","value":"${iam.principal.name}"}]`, "1"},
+			"value not returned":    {`[{"id":"t1","lifecycleState":"ACTIVE"}]`, "0"},
+			"principal id variable": {`[{"id":"t1","lifecycleState":"ACTIVE","value":"${iam.principal.id}"}]`, "0"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				c := fakeClients(t, cfg, serve(t, ok("/tagDefaults", tt.body)))
+				kv, err := tagDefaultEvidence(context.Background(), c.identity, "tenant")
+				require.NoError(t, err)
+				require.Equal(t, tt.want, kv["tag_default_principal_name_count"])
+			})
+		}
 	})
 	t.Run("administrator members", func(t *testing.T) {
 		c := fakeClients(t, cfg, serve(t, ok("/userGroupMemberships", `[{"userId":"u1","lifecycleState":"ACTIVE"},{"userId":"u2","lifecycleState":"INACTIVE"}]`)))

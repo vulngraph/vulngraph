@@ -110,12 +110,13 @@ func readPosture(ctx context.Context, cfg map[string]string, c postureClients, r
 		return all, nil
 	}
 	var defaults map[string]bool
-	if d, err := defaultSecurityLists(ctx, cfg, c.net); err != nil {
-		if err := fail("VCN default security lists", err); err != nil {
+	if inv, err := readVCNs(ctx, cfg, c.net); err != nil {
+		if err := fail("VCNs", err); err != nil {
 			return err
 		}
 	} else {
-		defaults = d
+		defaults = inv.defaultLists
+		ev.vcns, ev.vcnsRead = inv.count, true
 	}
 	reads := []struct {
 		name string
@@ -153,8 +154,9 @@ func readPosture(ctx context.Context, cfg map[string]string, c postureClients, r
 	return readMonitoring(ctx, cfg, c, fail, ev)
 }
 
-// readMonitoring reads the service logs of the scope and, for the root
-// compartment of a tenancy-wide connector, its event rules and subscriptions.
+// readMonitoring reads the service logs of the scope and, for a tenancy-wide
+// connector, its notification subscriptions and, in the root compartment, its
+// event rules.
 func readMonitoring(ctx context.Context, cfg map[string]string, c postureClients, fail func(string, error) error, ev *scopeEvidence) error {
 	region, compartment := cfg["region"], cfg["compartment_id"]
 	if keys, err := readLogs(ctx, c.logs, region, compartment); err != nil {
@@ -164,20 +166,23 @@ func readMonitoring(ctx context.Context, cfg map[string]string, c postureClients
 	} else {
 		ev.logs, ev.logsRead = keys, true
 	}
-	if cfg["discovery_mode"] != "tenancy" || compartment != cfg["tenancy_id"] {
+	if cfg["discovery_mode"] != "tenancy" {
 		return nil
 	}
-	if types, err := readEventRules(ctx, c.events, compartment); err != nil {
-		if err := fail("event rules", err); err != nil {
+	if n, err := countSubscriptions(ctx, c.subs, compartment); err != nil {
+		if err := fail("notification subscriptions", err); err != nil {
 			return err
 		}
 	} else {
-		ev.eventTypes, ev.eventsRead = types, true
+		ev.subscriptions, ev.subsRead = n, true
 	}
-	n, err := countSubscriptions(ctx, c.subs, compartment)
+	if compartment != cfg["tenancy_id"] {
+		return nil
+	}
+	types, err := readEventRules(ctx, c.events, compartment)
 	if err != nil {
-		return fail("notification subscriptions", err)
+		return fail("event rules", err)
 	}
-	ev.subscriptions, ev.subsRead = n, true
+	ev.eventTypes, ev.eventsRead = types, true
 	return nil
 }

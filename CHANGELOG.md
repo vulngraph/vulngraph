@@ -10,11 +10,17 @@ contain breaking changes; they are called out in its entry.
 ### Added
 
 - Oracle Cloud posture checks mapped control by control to the CIS Oracle Cloud Infrastructure
-  Foundations Benchmark 3.1.2: 31 checks across IAM policies, local-user MFA, API key, secret
+  Foundations Benchmark 3.1.2: 33 checks across IAM policies, local-user MFA, API key, secret
   key and auth token age, security list and network security group exposure, the default security
   list, Compute instance metadata, Secure Boot and in-transit encryption, Events notification
   rules, subscriptions, flow and bucket write logs, Cloud Guard, Vault key rotation, customer-managed
-  keys on buckets and volumes, bucket versioning, default tags and compartment structure. The
+  keys on buckets and volumes, bucket versioning, default tags and compartment structure. Event-rule
+  controls match `*` anywhere in an event type, treat a rule with no event type as watching every
+  event, accept the legacy IdP group mapping names, and check the Cloud Guard problem events in the
+  Cloud Guard reporting region. IAM checks consider `use` grants on users and groups and require a
+  where-clause that excludes the Administrators group, check password complexity, and flag every user
+  with a console password and no MFA. The default security list check covers egress, flow logs count
+  when set on the subnet or its VCN, and key rotation ages the key's current version. The
   collector now also reads block and boot volumes, file systems, subnets, security lists, network
   security groups, Vault keys, service logs, and, with tenancy discovery, IAM users and policies and
   tenancy settings. A denied read leaves its setting unknown and the sync partial, never compliant. The

@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,6 +25,13 @@ const (
 	worldAll  = `[{"protocol":"all","source":"0.0.0.0/0","source_type":"CIDR_BLOCK","min":1,"max":65535,"valid":true}]`
 	vcnOnly   = `[{"protocol":"6","source":"10.0.0.0/16","source_type":"CIDR_BLOCK","min":22,"max":22,"valid":true}]`
 	worldICMP = `[{"protocol":"1","source":"0.0.0.0/0","source_type":"CIDR_BLOCK","min":1,"max":65535,"valid":true}]`
+
+	egressAll    = `[{"protocol":"all","destination":"0.0.0.0/0","destination_type":"CIDR_BLOCK"}]`
+	egressAll6   = `[{"protocol":"all","destination":"::/0","destination_type":"CIDR_BLOCK"}]`
+	egressTCP    = `[{"protocol":"6","destination":"0.0.0.0/0","destination_type":"CIDR_BLOCK"}]`
+	egressICMP   = `[{"protocol":"1","destination":"0.0.0.0/0","destination_type":"CIDR_BLOCK"}]`
+	egressVCN    = `[{"protocol":"all","destination":"10.0.0.0/16","destination_type":"CIDR_BLOCK"}]`
+	egressOracle = `[{"protocol":"all","destination":"all-fra-services-in-oracle-services-network","destination_type":"SERVICE_CIDR_BLOCK"}]`
 )
 
 // Every OCI check states the three cases: the observed violation fires, the
@@ -37,6 +45,8 @@ func TestOCIChecksNeverFireOnAbsentData(t *testing.T) {
 			violating: map[string]string{"admin_group_update_principals": "IAM"}, compliant: map[string]string{"admin_group_update_principals": ""}, unknown: none},
 		{name: "oci-iam-password-too-short", check: mustCheck(t, "oci-iam-password-too-short"),
 			violating: map[string]string{"password_min_length": "13"}, compliant: map[string]string{"password_min_length": "14"}, unknown: map[string]string{"password_min_length": "n/a"}},
+		{name: "oci-iam-password-no-numeric-or-special", check: mustCheck(t, "oci-iam-password-no-numeric-or-special"),
+			violating: map[string]string{"password_numeric_or_special_required": "false"}, compliant: map[string]string{"password_numeric_or_special_required": "true"}, unknown: none},
 		{name: "oci-user-no-mfa", check: mustCheck(t, "oci-user-no-mfa"),
 			violating: map[string]string{"local": "true", "console_password": "true", "mfa_activated": "false"},
 			compliant: map[string]string{"local": "true", "console_password": "true", "mfa_activated": "true"}, unknown: map[string]string{"local": "true", "console_password": "true"}},
@@ -60,8 +70,8 @@ func TestOCIChecksNeverFireOnAbsentData(t *testing.T) {
 		{name: "oci-nsg-rdp-open-internet", check: mustCheck(t, "oci-nsg-rdp-open-internet"),
 			violating: map[string]string{"ingress": worldAll}, compliant: map[string]string{"ingress": worldICMP}, unknown: none},
 		{name: "oci-default-security-list-open", check: mustCheck(t, "oci-default-security-list-open"),
-			violating: map[string]string{"is_default": "true", "ingress": worldSSH}, compliant: map[string]string{"is_default": "true", "ingress": worldICMP},
-			unknown: map[string]string{"ingress": worldSSH}},
+			violating: map[string]string{"is_default": "true", "ingress": worldSSH, "egress": egressTCP}, compliant: map[string]string{"is_default": "true", "ingress": worldICMP, "egress": egressTCP},
+			unknown: map[string]string{"ingress": worldSSH, "egress": egressTCP}},
 		{name: "oci-instance-legacy-imds", check: mustCheck(t, "oci-instance-legacy-imds"),
 			violating: map[string]string{"legacy_imds_disabled": "false"}, compliant: map[string]string{"legacy_imds_disabled": "true"}, unknown: none},
 		{name: "oci-instance-secure-boot-disabled", check: mustCheck(t, "oci-instance-secure-boot-disabled"),
@@ -83,7 +93,10 @@ func TestOCIChecksNeverFireOnAbsentData(t *testing.T) {
 		{name: "oci-resources-in-root-compartment", check: mustCheck(t, "oci-resources-in-root-compartment"),
 			violating: map[string]string{"root_compartment_resource_count": "3"}, compliant: map[string]string{"root_compartment_resource_count": "0"}, unknown: none},
 		{name: "oci-no-default-tags", check: mustCheck(t, "oci-no-default-tags"),
-			violating: map[string]string{"tag_default_count": "0"}, compliant: map[string]string{"tag_default_count": "2"}, unknown: none},
+			violating: map[string]string{"tag_default_principal_name_count": "0"}, compliant: map[string]string{"tag_default_principal_name_count": "2"}, unknown: none},
+		{name: "oci-cloud-guard-problem-events-missing", check: mustCheck(t, "oci-cloud-guard-problem-events-missing"),
+			violating: map[string]string{"cloud_guard_event_types": "com.oraclecloud.cloudguard.problemdetected"},
+			compliant: map[string]string{"cloud_guard_event_types": strings.Join(ociCloudGuardEvents, ",")}, unknown: none},
 		{name: "oci-no-notification-subscription", check: mustCheck(t, "oci-no-notification-subscription"),
 			violating: map[string]string{"active_subscription_count": "0"}, compliant: map[string]string{"active_subscription_count": "1"}, unknown: none},
 		{name: "oci-event-notifications-missing", check: mustCheck(t, "oci-event-notifications-missing"),
@@ -122,7 +135,7 @@ func TestOCIChecksAreNotEvaluableWithoutEvidence(t *testing.T) {
 func allOCIEventTypes() string {
 	var all []string
 	for _, row := range ociRequiredEvents {
-		all = append(all, row.types...)
+		all = append(all, row.alternatives[0]...)
 	}
 	return strings.Join(all, ",")
 }
@@ -170,9 +183,27 @@ func TestOCIMissingEventControls(t *testing.T) {
 		for _, row := range ociRequiredEvents {
 			for _, c := range controls {
 				if row.control == c {
-					types = append(types, row.types...)
+					types = append(types, row.alternatives[0]...)
 				}
 			}
+		}
+		return strings.Join(types, ",")
+	}
+	all := []string{"4.3", "4.4", "4.5", "4.6", "4.7", "4.8", "4.9", "4.10", "4.11", "4.12", "4.18"}
+	without := func(controls ...string) []string {
+		var out []string
+		for _, c := range all {
+			if !slices.Contains(controls, c) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	const identity = "com.oraclecloud.identitycontrolplane."
+	idp := func(names ...string) string {
+		var types []string
+		for _, n := range names {
+			types = append(types, identity+n+"idpgroupmapping")
 		}
 		return strings.Join(types, ",")
 	}
@@ -184,11 +215,24 @@ func TestOCIMissingEventControls(t *testing.T) {
 	}{
 		{name: "not read", present: false},
 		{name: "everything watched", types: allOCIEventTypes(), present: true},
-		{name: "nothing watched", types: "", present: true, want: []string{"4.3", "4.4", "4.5", "4.6", "4.7", "4.8", "4.9", "4.10", "4.11", "4.12", "4.15"}},
-		{name: "partial coverage of a control is missing", types: "com.oraclecloud.identitycontrolplane.creategroup", present: true,
-			want: []string{"4.3", "4.4", "4.5", "4.6", "4.7", "4.8", "4.9", "4.10", "4.11", "4.12", "4.15"}},
-		{name: "one control watched", types: watching("4.6"), present: true, want: []string{"4.3", "4.4", "4.5", "4.7", "4.8", "4.9", "4.10", "4.11", "4.12", "4.15"}},
-		{name: "wildcards cover their prefix", types: "com.oraclecloud.virtualnetwork.*," + watching("4.3", "4.4", "4.5", "4.6", "4.7", "4.15"), present: true},
+		{name: "nothing watched", types: "", present: true, want: all},
+		{name: "partial coverage of a control is missing", types: identity + "creategroup", present: true, want: all},
+		{name: "one control watched", types: watching("4.6"), present: true, want: without("4.6")},
+		{name: "wildcards cover their prefix", types: "com.oraclecloud.virtualnetwork.*," + watching("4.3", "4.4", "4.5", "4.6", "4.7", "4.18") + ",com.oraclecloud.natgateway.*,com.oraclecloud.servicegateway.*", present: true},
+		{name: "a rule with no event type covers everything", types: "*", present: true},
+		{name: "wildcard in the middle", types: "com.oraclecloud.*.createvcn,com.oraclecloud.*.deletevcn,com.oraclecloud.*.updatevcn", present: true, want: without("4.8")},
+		{name: "wildcard at the start", types: "*.createvcn,*.deletevcn,*.updatevcn", present: true, want: without("4.8")},
+		{name: "wildcard on the verb", types: "com.oraclecloud.virtualnetwork.*vcn", present: true, want: without("4.8")},
+		{name: "wildcard that matches nothing", types: "com.oraclecloud.dns.*", present: true, want: all},
+		{name: "wildcard before a dot-suffix form", types: "com.oraclecloud.virtualnetwork.createvcn.*,com.oraclecloud.virtualnetwork.deletevcn.*,com.oraclecloud.virtualnetwork.updatevcn.*", present: true, want: without("4.8")},
+		{name: "idp mapping with the current names", types: idp("add", "remove", "update"), present: true, want: without("4.4")},
+		{name: "idp mapping with the legacy names", types: idp("create", "delete", "update"), present: true, want: without("4.4")},
+		{name: "idp mapping needs update", types: idp("add", "remove"), present: true, want: all},
+		{name: "idp mapping does not mix add with delete", types: idp("add", "delete"), present: true, want: all},
+		{name: "network gateways in their own namespaces", types: watching("4.12"), present: true, want: without("4.12")},
+		{name: "nat events under the virtualnetwork namespace do not count", types: strings.ReplaceAll(watching("4.12"), "com.oraclecloud.natgateway.", "com.oraclecloud.virtualnetwork."), present: true, want: all},
+		{name: "service gateway attach and detach are required", types: strings.NewReplacer("com.oraclecloud.servicegateway.attachserviceid", "x", "com.oraclecloud.servicegateway.detachserviceid", "y").Replace(watching("4.12")), present: true, want: all},
+		{name: "local user sign-in", types: watching("4.18"), present: true, want: without("4.18")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,6 +247,76 @@ func TestOCIMissingEventControls(t *testing.T) {
 	a := asset.Asset{Metadata: map[string]string{"event_notification_types": watching("4.3")}}
 	require.True(t, c.Violates(a))
 	require.Contains(t, c.EvidenceFor(a)["missing_controls"], "4.4")
+}
+
+func TestOCIGlobMatch(t *testing.T) {
+	tests := []struct {
+		pattern, s string
+		want       bool
+	}{
+		{"abc", "abc", true},
+		{"abc", "abd", false},
+		{"*", "", true},
+		{"*", "anything.at.all", true},
+		{"a*", "abc", true},
+		{"*c", "abc", true},
+		{"a*c", "abc", true},
+		{"a*c", "ac", true},
+		{"a*c", "abd", false},
+		{"a*b*c", "aXbYc", true},
+		{"a*b*c", "aXcYb", false},
+		{"**", "x", true},
+		{"a**c", "abc", true},
+		{"*a", "ba", true},
+		{"*a", "ab", false},
+		{"a*", "", false},
+		{"", "", true},
+		{"", "a", false},
+		{"*ab*ab*", "xxabxxab", true},
+		{"*aab", "aaab", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.pattern+"~"+tt.s, func(t *testing.T) {
+			require.Equal(t, tt.want, ociGlobMatch(tt.pattern, tt.s))
+		})
+	}
+	t.Run("a hostile pattern stays linear", func(t *testing.T) {
+		require.False(t, ociGlobMatch(strings.Repeat("a*", 120)+"b", strings.Repeat("a", 4000)))
+	})
+	t.Run("an oversized pattern is ignored", func(t *testing.T) {
+		long := strings.Repeat("a", maxEventPattern) + "*"
+		require.False(t, ociEventWatched(map[string]bool{long: true}, "com.oraclecloud.x"))
+		require.True(t, ociEventWatched(map[string]bool{"*": true}, "com.oraclecloud.x"))
+	})
+}
+
+func TestOCICloudGuardEventsMissing(t *testing.T) {
+	const prefix = "com.oraclecloud.cloudguard."
+	tests := []struct {
+		name  string
+		types string
+		set   bool
+		want  bool
+	}{
+		{"reporting region rules not read", "", false, false},
+		{"all three events", prefix + "problemdetected," + prefix + "problemdismissed," + prefix + "problemremediated", true, false},
+		{"detected only", prefix + "problemdetected", true, true},
+		{"detected and dismissed", prefix + "problemdetected," + prefix + "problemdismissed", true, true},
+		{"no rules in the reporting region", "", true, true},
+		{"wildcard for the service", prefix + "*", true, false},
+		{"rule with no event type", "*", true, false},
+		{"middle wildcard", "com.oraclecloud.cloudguard.problem*ted", true, true},
+		{"wildcard over the three names", prefix + "problem*", true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			md := map[string]string{}
+			if tt.set {
+				md["cloud_guard_event_types"] = tt.types
+			}
+			require.Equal(t, tt.want, ociCloudGuardEventsMissing(asset.Asset{Metadata: md}))
+		})
+	}
 }
 
 func TestOCIKeyRotation(t *testing.T) {
@@ -236,8 +350,67 @@ func TestOCIKeyRotation(t *testing.T) {
 	}
 }
 
-func TestOCIUserChecksSkipFederatedUsers(t *testing.T) {
+func TestOCIUserMFA(t *testing.T) {
 	c := mustCheck(t, "oci-user-no-mfa")
-	require.False(t, c.Violates(asset.Asset{Metadata: map[string]string{"local": "false", "console_password": "true", "mfa_activated": "false"}}))
-	require.False(t, c.Violates(asset.Asset{Metadata: map[string]string{"local": "true", "console_password": "false", "mfa_activated": "false"}}))
+	tests := []struct {
+		name string
+		md   map[string]string
+		want bool
+	}{
+		{"local user without MFA", map[string]string{"local": "true", "console_password": "true", "mfa_activated": "false"}, true},
+		{"federated user with the console capability and no MFA", map[string]string{"local": "false", "console_password": "true", "mfa_activated": "false"}, true},
+		{"no console password", map[string]string{"local": "true", "console_password": "false", "mfa_activated": "false"}, false},
+		{"MFA active", map[string]string{"local": "true", "console_password": "true", "mfa_activated": "true"}, false},
+		{"console capability unread", map[string]string{"mfa_activated": "false"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, c.Violates(asset.Asset{Metadata: tt.md}))
+		})
+	}
+	require.False(t, c.Evaluable(asset.Asset{Provider: asset.ProviderOCI, Type: "oci_user", Metadata: map[string]string{"mfa_activated": "false"}}))
+}
+
+func TestOCIDefaultSecurityListEgress(t *testing.T) {
+	c := mustCheck(t, "oci-default-security-list-open")
+	list := func(ingress, egress string) asset.Asset {
+		md := map[string]string{"is_default": "true"}
+		if ingress != "" {
+			md["ingress"] = ingress
+		}
+		if egress != "" {
+			md["egress"] = egress
+		}
+		return asset.Asset{Provider: asset.ProviderOCI, Type: "oci_security_list", Metadata: md}
+	}
+	tests := []struct {
+		name              string
+		ingress, egress   string
+		violates, evaluab bool
+	}{
+		{"all-protocol egress to the internet", "[]", egressAll, true, true},
+		{"all-protocol egress to the IPv6 internet", "[]", egressAll6, true, true},
+		{"single-protocol egress is not evaluated", "[]", egressTCP, false, true},
+		{"icmp egress", "[]", egressICMP, false, true},
+		{"egress inside the VCN", "[]", egressVCN, false, true},
+		{"egress to Oracle services", "[]", egressOracle, false, true},
+		{"no egress rules", "[]", "[]", false, true},
+		{"clean ingress and clean egress", worldICMP, egressVCN, false, true},
+		{"world ingress with unread egress still fires", worldSSH, "", true, false},
+		{"clean ingress with unread egress is unknown", "[]", "", false, false},
+		{"unread ingress with world egress still fires", "", egressAll, true, false},
+		{"unreadable egress is unknown", "[]", "{broken", false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := list(tt.ingress, tt.egress)
+			require.Equal(t, tt.violates, c.Violates(a))
+			require.Equal(t, tt.evaluab, c.Evaluable(a))
+		})
+	}
+	t.Run("a non-default list's egress is never evaluated", func(t *testing.T) {
+		a := list("[]", egressAll)
+		a.Metadata["is_default"] = "false"
+		require.False(t, c.Violates(a))
+	})
 }

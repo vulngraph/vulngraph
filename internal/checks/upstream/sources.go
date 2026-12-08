@@ -53,6 +53,7 @@ var Sources = []Source{
 	{Benchmark: "aws-fsbp", Kind: KindSecurityHub},
 	{Benchmark: "cis-aws-foundations", Kind: KindProwler, Provider: "aws"},
 	{Benchmark: "cis-azure-foundations", Kind: KindProwler, Provider: "azure", AzurePolicy: true},
+	{Benchmark: "cis-oci-foundations", Kind: KindProwler, Provider: "oraclecloud"},
 	{Benchmark: "cis-aks", Kind: KindKubeBench, KubeBenchPrefix: "aks-"},
 	{Benchmark: "cis-eks", Kind: KindKubeBench, KubeBenchPrefix: "eks-"},
 	{Benchmark: "cis-gcp-foundation", Kind: KindProwler, Provider: "gcp"},
@@ -70,7 +71,7 @@ func SourceFor(benchmark string) (Source, bool) {
 }
 
 // ProwlerProviders are the Prowler compliance directories read.
-var ProwlerProviders = []string{"aws", "azure", "gcp", "kubernetes"}
+var ProwlerProviders = []string{"aws", "azure", "gcp", "kubernetes", "oraclecloud"}
 
 // Bundle paths. Each holds the raw HTTP body of one upstream URL; the
 // command maps a path to its URL.

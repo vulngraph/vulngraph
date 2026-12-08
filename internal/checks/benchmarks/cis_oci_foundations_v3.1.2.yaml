@@ -1,0 +1,379 @@
+benchmark: cis-oci-foundations
+name: CIS Oracle Cloud Infrastructure Foundations Benchmark
+version: "3.1.2"
+family: cis
+providers: [oci]
+source: https://www.cisecurity.org/benchmark/oracle_cloud
+controls:
+  # ── 1 Identity and Access Management ──
+  - id: "1.1"
+    title: Service-level administrators exist for each service
+    service: iam
+    status: manual
+    reason: "Judging whether administrator groups are scoped per service needs a human reading of the tenancy's policy design."
+    severity: low
+  - id: "1.2"
+    title: Only the Administrators group can manage all resources
+    service: iam
+    status: covered
+    check_ids: [oci-iam-non-admin-manage-all-resources]
+    reason: "Reads tenancy-level policy statements and flags a non-Administrators principal with an unconditioned manage all-resources grant. Statements with a where-clause are not counted."
+    severity: high
+  - id: "1.3"
+    title: IAM administrators cannot update the Administrators group
+    service: iam
+    status: covered
+    check_ids: [oci-iam-admins-can-modify-tenancy-admins]
+    reason: "Flags a non-Administrators principal that can manage groups, users, identity-family or all-resources in the tenancy without a where-clause naming a target group."
+    severity: high
+  - id: "1.4"
+    title: Password policy requires 14 characters or more
+    service: iam
+    status: partial
+    check_ids: [oci-iam-password-too-short]
+    reason: "Reads the tenancy authentication policy's minimum length. Identity domain password policies, which the identity domains API serves per domain, are not read."
+    severity: medium
+  - id: "1.5"
+    title: Password policy expires passwords within 365 days
+    service: iam
+    status: manual
+    reason: "CIS lists this as a manual check; password expiry lives in the identity domain password policy, which is not read."
+    severity: low
+  - id: "1.6"
+    title: Password policy prevents password reuse
+    service: iam
+    status: manual
+    reason: "CIS lists this as a manual check; password history lives in the identity domain password policy, which is not read."
+    severity: low
+  - id: "1.7"
+    title: MFA is enabled for users with a console password
+    service: iam
+    status: partial
+    check_ids: [oci-user-no-mfa]
+    reason: "Evaluates local IAM users that can sign in with a console password. Federated users are excluded because their identity provider enforces the second factor, and it is not readable here."
+    severity: high
+  - id: "1.8"
+    title: User API keys rotate within 90 days
+    service: iam
+    status: covered
+    check_ids: [oci-user-api-key-old]
+    reason: "Ages each active API key from its creation time."
+    severity: medium
+  - id: "1.9"
+    title: User customer secret keys rotate within 90 days
+    service: iam
+    status: covered
+    check_ids: [oci-user-secret-key-old]
+    reason: "Ages each active customer secret key from its creation time."
+    severity: medium
+  - id: "1.10"
+    title: User auth tokens rotate within 90 days
+    service: iam
+    status: covered
+    check_ids: [oci-user-auth-token-old]
+    reason: "Ages each active auth token from its creation time."
+    severity: medium
+  - id: "1.11"
+    title: Database passwords rotate within 90 days
+    service: iam
+    status: manual
+    reason: "CIS lists this as a manual check; the IAM API exposes no creation time for database passwords in the read the collector makes."
+    severity: low
+  - id: "1.12"
+    title: Tenancy administrators have no API keys
+    service: iam
+    status: covered
+    check_ids: [oci-admin-user-api-key]
+    reason: "Joins members of the Administrators group to their active API keys."
+    severity: high
+  - id: "1.13"
+    title: Local users have a valid current email address
+    service: iam
+    status: manual
+    reason: "CIS lists this as a manual check; address validity needs out-of-band confirmation."
+    severity: low
+  - id: "1.14"
+    title: Instance principals authenticate instances and functions
+    service: iam
+    status: manual
+    reason: "CIS lists this as a manual check; how workloads authenticate is not visible to the control plane APIs."
+    severity: low
+  - id: "1.15"
+    title: Storage administrators cannot delete resources they manage
+    service: iam
+    status: manual
+    reason: "CIS lists this as a manual check; it needs a reading of the storage policy design."
+    severity: low
+  - id: "1.16"
+    title: Credentials unused for 45 days are disabled
+    service: iam
+    status: missing
+    reason: "The IAM API reports no last-use time for API keys, auth tokens or secret keys. Only console sign-in times exist, which would miss programmatic use."
+    severity: medium
+  - id: "1.17"
+    title: Each user has at most one active API key
+    service: iam
+    status: covered
+    check_ids: [oci-user-multiple-api-keys]
+    reason: "Counts the active API keys of each user."
+    severity: low
+  # ── 2 Networking ──
+  - id: "2.1"
+    title: No security list allows SSH from the internet
+    service: network
+    status: covered
+    check_ids: [oci-security-list-ssh-open-internet]
+    reason: "Reads every ingress rule of each security list; TCP and all-protocol rules from 0.0.0.0/0 or ::/0 covering port 22 fire."
+    severity: high
+  - id: "2.2"
+    title: No security list allows RDP from the internet
+    service: network
+    status: covered
+    check_ids: [oci-security-list-rdp-open-internet]
+    reason: "As 2.1 for port 3389."
+    severity: high
+  - id: "2.3"
+    title: No network security group allows SSH from the internet
+    service: network
+    status: covered
+    check_ids: [oci-nsg-ssh-open-internet]
+    reason: "Reads the ingress rules of each network security group; invalid rules are ignored."
+    severity: high
+  - id: "2.4"
+    title: No network security group allows RDP from the internet
+    service: network
+    status: covered
+    check_ids: [oci-nsg-rdp-open-internet]
+    reason: "As 2.3 for port 3389."
+    severity: high
+  - id: "2.5"
+    title: Default security lists restrict traffic except ICMP
+    service: network
+    status: partial
+    check_ids: [oci-default-security-list-open]
+    reason: "Flags non-ICMP ingress from 0.0.0.0/0 or ::/0 on a VCN's default security list. Other non-VCN sources are not evaluated."
+    severity: medium
+  - id: "2.6"
+    title: Integration Cloud access is restricted to allowed sources
+    service: network
+    status: manual
+    reason: "CIS lists this as a manual check; Oracle Integration instances are not inventoried."
+    severity: low
+  - id: "2.7"
+    title: Analytics Cloud access is restricted or placed in a VCN
+    service: network
+    status: manual
+    reason: "CIS lists this as a manual check; Analytics Cloud instances are not inventoried."
+    severity: low
+  - id: "2.8"
+    title: Autonomous Database access is restricted or placed in a VCN
+    service: network
+    status: manual
+    reason: "CIS lists this as a manual check; Autonomous Database instances are not inventoried."
+    severity: low
+  # ── 3 Compute ──
+  - id: "3.1"
+    title: Instance legacy metadata endpoint is disabled
+    service: compute
+    status: covered
+    check_ids: [oci-instance-legacy-imds]
+    reason: "Reads the instance options flag for legacy IMDS endpoints."
+    severity: medium
+  - id: "3.2"
+    title: Instances have Secure Boot enabled
+    service: compute
+    status: covered
+    check_ids: [oci-instance-secure-boot-disabled]
+    reason: "Reads the platform configuration; a shape without one is not evaluated."
+    severity: low
+  - id: "3.3"
+    title: Instances encrypt block volume traffic in transit
+    service: compute
+    status: covered
+    check_ids: [oci-instance-no-in-transit-encryption]
+    reason: "Reads the launch option for paravirtualized in-transit encryption."
+    severity: low
+  # ── 4 Logging and Monitoring ──
+  - id: "4.1"
+    title: Default tags are used on resources
+    service: logging
+    status: covered
+    check_ids: [oci-no-default-tags]
+    reason: "Counts active tag defaults in the root compartment."
+    severity: low
+  - id: "4.2"
+    title: A notification topic with a subscription exists
+    service: logging
+    status: covered
+    check_ids: [oci-no-notification-subscription]
+    reason: "Counts active subscriptions in the root compartment of each connected region."
+    severity: low
+  - id: "4.3"
+    title: Notification for identity provider changes
+    service: logging
+    status: covered
+    check_ids: [oci-event-notifications-missing]
+    reason: "One check lists every missing event control. A rule counts when it is enabled, has no data filter and a notification action."
+    severity: low
+  - id: "4.4"
+    title: Notification for IdP group mapping changes
+    service: logging
+    status: covered
+    check_ids: [oci-event-notifications-missing]
+    reason: "See 4.3."
+    severity: low
+  - id: "4.5"
+    title: Notification for IAM group changes
+    service: logging
+    status: covered
+    check_ids: [oci-event-notifications-missing]
+    reason: "See 4.3."
+    severity: low
+  - id: "4.6"
+    title: Notification for IAM policy changes
+    service: logging
+    status: covered
+    check_ids: [oci-event-notifications-missing]
+    reason: "See 4.3."
+    severity: low
+  - id: "4.7"
+    title: Notification for user changes
+    service: logging
+    status: covered
+    check_ids: [oci-event-notifications-missing]
+    reason: "See 4.3."
+    severity: low
+  - id: "4.8"
+    title: Notification for VCN changes
+    service: logging
+    status: partial
+    check_ids: [oci-event-notifications-missing]
+    reason: "A rule in any connected region satisfies it; per-region coverage is not required."
+    severity: low
+  - id: "4.9"
+    title: Notification for route table changes
+    service: logging
+    status: partial
+    check_ids: [oci-event-notifications-missing]
+    reason: "A rule in any connected region satisfies it; per-region coverage is not required."
+    severity: low
+  - id: "4.10"
+    title: Notification for security list changes
+    service: logging
+    status: partial
+    check_ids: [oci-event-notifications-missing]
+    reason: "A rule in any connected region satisfies it; per-region coverage is not required."
+    severity: low
+  - id: "4.11"
+    title: Notification for network security group changes
+    service: logging
+    status: partial
+    check_ids: [oci-event-notifications-missing]
+    reason: "A rule in any connected region satisfies it; per-region coverage is not required."
+    severity: low
+  - id: "4.12"
+    title: Notification for network gateway changes
+    service: logging
+    status: partial
+    check_ids: [oci-event-notifications-missing]
+    reason: "A rule in any connected region satisfies it; per-region coverage is not required."
+    severity: low
+  - id: "4.13"
+    title: VCN flow logging is enabled for all subnets
+    service: logging
+    status: covered
+    check_ids: [oci-subnet-no-flow-logs]
+    reason: "Looks for an enabled flow log on each subnet across every log group of the region; unknown unless all log groups were read."
+    severity: low
+  - id: "4.14"
+    title: Cloud Guard is enabled in the root compartment
+    service: logging
+    status: covered
+    check_ids: [oci-cloud-guard-disabled]
+    reason: "Reads the Cloud Guard configuration status of the tenancy."
+    severity: medium
+  - id: "4.15"
+    title: Notification for Cloud Guard problems detected
+    service: logging
+    status: partial
+    check_ids: [oci-event-notifications-missing]
+    reason: "Requires a rule for the problem-detected event type only; other Cloud Guard problem events are not required."
+    severity: low
+  - id: "4.16"
+    title: Customer-managed keys rotate at least annually
+    service: logging
+    status: covered
+    check_ids: [oci-kms-key-not-rotated]
+    reason: "Passes a key with auto-rotation of 365 days or less, or a current key version younger than 365 days. Enabled keys of active vaults only."
+    severity: medium
+  - id: "4.17"
+    title: Write-level Object Storage logging is enabled for buckets
+    service: logging
+    status: covered
+    check_ids: [oci-bucket-no-write-logging]
+    reason: "Looks for an enabled write log naming the bucket across every log group of the region; unknown unless all log groups were read."
+    severity: low
+  - id: "4.18"
+    title: Notification for local user authentication
+    service: logging
+    status: missing
+    reason: "The rule's event filter for local sign-ins could not be confirmed, so no check evaluates it; Events rules with a data filter are deliberately not counted."
+    severity: low
+  # ── 5 Storage ──
+  - id: "5.1.1"
+    title: No Object Storage buckets are publicly visible
+    service: storage
+    status: covered
+    check_ids: [oci-bucket-public-read]
+    reason: "Fires on a bucket whose public access type is ObjectRead or ObjectReadWithoutList."
+    severity: high
+  - id: "5.1.2"
+    title: Buckets are encrypted with a customer-managed key
+    service: storage
+    status: covered
+    check_ids: [oci-bucket-no-cmk]
+    reason: "Fires when the bucket names no Vault key. Graded Info: Oracle-managed keys already encrypt the data."
+    severity: low
+  - id: "5.1.3"
+    title: Versioning is enabled for buckets
+    service: storage
+    status: covered
+    check_ids: [oci-bucket-versioning-disabled]
+    reason: "Fires on Disabled or Suspended versioning."
+    severity: low
+  - id: "5.2.1"
+    title: Block volumes use customer-managed keys
+    service: storage
+    status: covered
+    check_ids: [oci-block-volume-no-cmk]
+    reason: "Fires when the volume names no Vault key. Graded Info."
+    severity: low
+  - id: "5.2.2"
+    title: Boot volumes use customer-managed keys
+    service: storage
+    status: covered
+    check_ids: [oci-boot-volume-no-cmk]
+    reason: "Fires when the boot volume names no Vault key. Graded Info."
+    severity: low
+  - id: "5.3.1"
+    title: File systems use customer-managed keys
+    service: storage
+    status: covered
+    check_ids: [oci-file-system-no-cmk]
+    reason: "Fires when the file system names no Vault key. Graded Info."
+    severity: low
+  # ── 6 Asset Management ──
+  - id: "6.1"
+    title: At least one compartment besides the root exists
+    service: asset-management
+    status: covered
+    check_ids: [oci-no-non-root-compartment]
+    reason: "Counts active compartments in the tenancy subtree."
+    severity: low
+  - id: "6.2"
+    title: No resources are created in the root compartment
+    service: asset-management
+    status: partial
+    check_ids: [oci-resources-in-root-compartment]
+    reason: "Counts only the resource families the collector reads: buckets, instances, clusters, volumes, file systems, subnets, security lists, security groups and keys."
+    severity: low

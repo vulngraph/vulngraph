@@ -16,6 +16,7 @@ Vulngraph's posture checks mapped against public cloud benchmarks, control by co
 | CIS Google Cloud Platform Foundation Benchmark | 5.0.0 | 93 | 83 | 0 | 0 | 0 | 10 | 2026-10-10 (prowler gcp/cis_5.0_gcp.json) |
 | CIS Google Kubernetes Engine (GKE) Benchmark | 2.0.0 | 54 | 44 | 5 | 2 | 0 | 3 | 2026-10-10 (kube-bench cfg/gke-1.9.0, nearest published version 1.9.0) |
 | CIS Kubernetes Benchmark | 2.0.1 | 131 | 119 | 2 | 0 | 0 | 10 | 2026-10-10 (prowler kubernetes/cis_2.0.1_kubernetes.json) |
+| CIS Oracle Cloud Infrastructure Foundations Benchmark | 3.1.2 | 54 | 32 | 10 | 2 | 0 | 10 | 2026-12-08 (prowler oraclecloud/cis_3.1_oraclecloud.json) |
 
 ## Requirement frameworks
 
@@ -203,4 +204,41 @@ These Kubernetes checks skip fixed namespace lists, set in code and not configur
 **rbac**
 
 - `5.1.7` No subjects in the system:masters group — Flags RBAC bindings naming Group/system:masters (the bootstrap binding exempt). Membership itself is carried in client certificates: CSRs requesting O=system:masters need a certificates.k8s.io/v1 certificatesigningrequests list (not collected), and certificates minted offline from the CA stay invisible.
+
+
+## CIS Oracle Cloud Infrastructure Foundations Benchmark 3.1.2
+
+### Missing
+
+**iam**
+
+- `1.16` Credentials unused for 45 days are disabled — The IAM API reports no last-use time for API keys, auth tokens or secret keys. Only console sign-in times exist, which would miss programmatic use.
+
+**logging**
+
+- `4.18` Notification for local user authentication — The rule's event filter for local sign-ins could not be confirmed, so no check evaluates it; Events rules with a data filter are deliberately not counted.
+
+### Partial
+
+**asset-management**
+
+- `6.2` No resources are created in the root compartment — Counts only the resource families the collector reads: buckets, instances, clusters, volumes, file systems, subnets, security lists, security groups and keys.
+
+**iam**
+
+- `1.4` Password policy requires 14 characters or more — Reads the tenancy authentication policy's minimum length. Identity domain password policies, which the identity domains API serves per domain, are not read.
+- `1.7` MFA is enabled for users with a console password — Evaluates local IAM users that can sign in with a console password. Federated users are excluded because their identity provider enforces the second factor, and it is not readable here.
+
+**logging**
+
+- `4.8` Notification for VCN changes — A rule in any connected region satisfies it; per-region coverage is not required.
+- `4.9` Notification for route table changes — A rule in any connected region satisfies it; per-region coverage is not required.
+- `4.10` Notification for security list changes — A rule in any connected region satisfies it; per-region coverage is not required.
+- `4.11` Notification for network security group changes — A rule in any connected region satisfies it; per-region coverage is not required.
+- `4.12` Notification for network gateway changes — A rule in any connected region satisfies it; per-region coverage is not required.
+- `4.15` Notification for Cloud Guard problems detected — Requires a rule for the problem-detected event type only; other Cloud Guard problem events are not required.
+
+**network**
+
+- `2.5` Default security lists restrict traffic except ICMP — Flags non-ICMP ingress from 0.0.0.0/0 or ::/0 on a VCN's default security list. Other non-VCN sources are not evaluated.
 

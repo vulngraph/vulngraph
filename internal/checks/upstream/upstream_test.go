@@ -31,6 +31,7 @@ func fixtureBenchmarks() []benchmarks.Benchmark {
 		m("cis-gcp-foundation", "5.0.0", "3.1"),
 		m("cis-gke", "2.0.0", "5.10.1"),
 		m("cis-kubernetes", "2.0.1", "1.1.1"),
+		m("cis-oci-foundations", "3.1.2", "1.1"),
 	}
 }
 

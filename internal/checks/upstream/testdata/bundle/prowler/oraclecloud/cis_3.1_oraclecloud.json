@@ -1,0 +1,19 @@
+{
+ "Framework": "CIS",
+ "Name": "CIS Oracle Cloud Infrastructure Foundations Benchmark v3.1.2",
+ "Version": "3.1",
+ "Provider": "OracleCloud",
+ "Description": "fixture",
+ "Requirements": [
+  {
+   "Id": "1.1",
+   "Description": "",
+   "Attributes": [
+    {
+     "Section": "s"
+    }
+   ],
+   "Checks": []
+  }
+ ]
+}

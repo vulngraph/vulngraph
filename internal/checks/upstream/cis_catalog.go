@@ -18,6 +18,7 @@ var cisListings = map[string]cisListing{
 	"cis-azure-foundations": {"azure", "Microsoft Azure Foundations"},
 	"cis-gcp-foundation":    {"google_cloud_computing_platform", "Google Cloud Platform Foundation"},
 	"cis-kubernetes":        {"kubernetes", "Kubernetes"},
+	"cis-oci-foundations":   {"oracle_cloud", "Oracle Cloud Infrastructure Foundations"},
 	"cis-aks":               {"kubernetes", "Azure Kubernetes Service (AKS)"},
 	"cis-eks":               {"kubernetes", "Amazon Elastic Kubernetes Service (EKS)"},
 	"cis-gke":               {"kubernetes", "Google Kubernetes Engine (GKE)"},

@@ -10,8 +10,10 @@ contain breaking changes; they are called out in its entry.
 ### Added
 
 - `investigate_resource` on a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job) returns a
-  `workload` section: whether an ingress or service with an internet path leads to it, its pods, and the
-  findings on its images' packages; its blast radius is what its pods reach, including their service
+  `workload` section: its internet exposure (`confirmed`, `possible` or `none`, with the routes and their
+  tier, read from the edges on the workload, its pods and the ingresses and services leading to it; not
+  measured when a read was cut short), its pods (`pods_total`, `pods_truncated`), and the findings on its
+  images' packages (a lower bound when pods or the reach were cut); its blast radius is what its pods reach, including their service
   account's permissions. Before, a workload's own row had no outgoing edges, so its blast radius read as a
   known zero. The assistant's guidance for a runtime signal uses these to say what the graph adds for the
   workload, and recommends marking a rule expected only when a confirmed note or history explains it and

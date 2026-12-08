@@ -35,6 +35,18 @@ limits are in [capabilities](capabilities.md).
   for up to 48 hours beside the new claim. The claim is stored in ClickHouse only
   (`graph_edges`, with its `basis` and `confidence`): it is not loaded into the graph
   engine, so graph exploration, Cypher and the asset page do not show it.
+- **A Kubernetes workload's investigation walks at most 5 of its pods.** Its blast radius is the union
+  of what those pods reach (the 5 lowest pod ids), and `pods_total` and `pods_truncated` say when more
+  exist; the reach and the image findings are then a lower bound. Pods are found by owner in the
+  workload's namespace, up to 1,000 pods read; a larger namespace leaves the reach unknown.
+- **A workload's internet exposure checks the edges of the workload, its walked pods and up to 10
+  ingresses and services leading to it.** Only `exposed_to_internet` edges count, graded
+  `confirmed` or `possible`; NetworkPolicy, mesh policy, and routes through other kinds (a gateway or
+  an unselected Service) are not considered. A cut walk, unwalked pods or unchecked routes leave
+  `exposure_known` false, and `none` is stated only when every read completed.
+- **A workload's image findings read at most 500 packages.** A larger set is reported not measured;
+  a partial reach makes the count a lower bound (`image_findings_count_at_least`). The bundle lists
+  the 5 highest scored, each with its suppression standing, and the total counts suppressed findings.
 - **Graph capacity depends on the workload.** The production correlator uses bounded
   source replay and output rather than the former 600,000-asset refusal. A million-asset
   mixed/native run passes its recorded checks, but uses swap and does not establish every

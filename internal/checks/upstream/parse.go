@@ -84,6 +84,7 @@ func azurePolicyCISVersions(names []string) []string {
 
 // ProwlerFramework is the subset of a Prowler compliance JSON graph reads.
 type ProwlerFramework struct {
+	Name         string               `json:"Name"`
 	Framework    string               `json:"Framework"`
 	Version      string               `json:"Version"`
 	Provider     string               `json:"Provider"`
@@ -109,6 +110,10 @@ func decodeProwler(raw []byte) (ProwlerFramework, error) {
 	}
 	return f, nil
 }
+
+// Prowler retains its compliance filename and Version for stored scan IDs when
+// it upgrades a CIS benchmark in place. The edition is in the benchmark name.
+var cisEditionSuffix = regexp.MustCompile(`(?i)^CIS .+ Benchmark v([0-9]+(?:\.[0-9]+)+)$`)
 
 func prowlerIDs(f ProwlerFramework) []string {
 	out := make([]string, 0, len(f.Requirements))

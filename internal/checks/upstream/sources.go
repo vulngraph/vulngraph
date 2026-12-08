@@ -95,6 +95,10 @@ func ProwlerIndexPath(provider string) string { return "prowler/" + provider + "
 // ProwlerFilePath is one Prowler compliance JSON.
 func ProwlerFilePath(provider, file string) string { return "prowler/" + provider + "/" + file }
 
+// ProwlerPre554 is the commit for 5.53.0, the last release before Prowler
+// replaced these pinned editions in place under their old compatibility names.
+const ProwlerPre554 = "4e3e5b3ae31df7f6cd6d7e0c7eba0ae09c1d0b21"
+
 // KubeBenchDirIndexPath lists one kube-bench cfg directory.
 func KubeBenchDirIndexPath(dir string) string { return "kube-bench/" + dir + "/index.json" }
 

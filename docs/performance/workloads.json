@@ -479,11 +479,13 @@
         "module:internal/checks/keyscan/keyscan.go",
         "module:internal/checks/parity_other.go",
         "module:internal/checks/required_keys_gen.go",
+        "module:internal/checks/upstream/cis_catalog.go",
         "module:internal/checks/upstream/diff.go",
         "module:internal/checks/upstream/framework_sources.go",
         "module:internal/checks/upstream/generate.go",
         "module:internal/checks/upstream/observe.go",
         "module:internal/checks/upstream/parse.go",
+        "module:internal/checks/upstream/prowler_cis.go",
         "module:internal/checks/upstream/sources.go",
         "module:internal/checks/vm_eol.go"
       ],

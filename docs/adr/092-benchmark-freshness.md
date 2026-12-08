@@ -14,6 +14,7 @@ added has no row, so it never shows as `missing`, and a retired control keeps it
 
 - **`cmd/benchmark-watch` is the only place the upstreams are fetched.** It reads, over
   HTTPS:
+  - the CIS publisher’s AWS, Azure, Google Cloud and Kubernetes catalogue pages for edition numbers;
   - Prowler's compliance directories (`prowler/compliance/{aws,azure,gcp,kubernetes}`,
     Apache-2.0);
   - kube-bench's `cfg/` tree (Apache-2.0);
@@ -32,9 +33,13 @@ added has no row, so it never shows as `missing`, and a retired control keeps it
   | Matrix | IDs read from | Also checked for a newer version |
   |---|---|---|
   | AWS FSBP | Security Hub API, else the reference page's FSBP rows | — (FSBP is versionless; controls are added in place) |
-  | CIS AWS / GCP / Azure Foundations | Prowler `cis_<v>_<provider>.json` | Azure Policy CIS Azure initiatives (they lag; they only signal a version) |
-  | CIS Kubernetes | Prowler `cis_2.0.1_kubernetes.json` | kube-bench `cis-*` |
-  | CIS EKS / GKE | kube-bench `eks-*` / `gke-*` | — |
+  | CIS AWS / GCP / Azure Foundations | Prowler `cis_<v>_<provider>.json` | CIS catalogue; Azure Policy initiatives for Azure |
+  | CIS Kubernetes | Prowler `cis_2.0.1_kubernetes.json` | CIS catalogue; kube-bench `cis-*` |
+  | CIS AKS / EKS / GKE | kube-bench `aks-*` / `eks-*` / `gke-*` | CIS Kubernetes catalogue, exact product name |
+
+  A newer publisher edition opens a review. Coverage stays on the edition named by each matrix.
+  When a mapping publisher replaces an edition under a compatibility filename, the watcher
+  reads a verified, commit-pinned copy for existing control IDs and framework links.
 
   The reference page, not the FSBP standard page, is the FSBP source. As of 2026-10 the
   reference marks 11 more controls as FSBP than the standard page lists.

@@ -4,7 +4,7 @@
 
 Vulngraph's posture checks mapped against public cloud benchmarks, control by control. Statuses are a maintainer-declared mapping: `covered` means the listed registry check(s) are judged to evaluate the control's condition; `partial` evaluates part of it; `missing` is evaluable from cloud APIs but has no check yet; `not_applicable` is outside what an API-driven scanner can see; `manual` needs human evidence. Tests check that every cited check exists for the benchmark's provider, and a scheduled job compares control IDs with the pinned upstream list (ADR 092); nothing checks that each check is equivalent to its control. Control IDs and paraphrased titles only — no benchmark text is reproduced.
 
-"Checked against upstream" is when `go run ./cmd/benchmark-watch -update` last compared the matrix's control IDs with the public list it is pinned to (ADR 092).
+"Checked against upstream" is when `go run ./cmd/benchmark-watch -update` last compared the matrix's control IDs with the public list it is pinned to (ADR 092). The weekly watcher also checks the CIS publisher’s catalogue for newer editions. Coverage below applies to the version shown.
 
 | Benchmark | Version | Controls | Covered | Partial | Missing | N/A | Manual | Checked against upstream |
 |---|---|---:|---:|---:|---:|---:|---:|---|

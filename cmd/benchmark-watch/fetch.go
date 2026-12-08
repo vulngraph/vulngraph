@@ -141,6 +141,9 @@ func remote(p string) (string, error) {
 			return "", fmt.Errorf("remote: unsafe path %q", p)
 		}
 	}
+	if u, ok := upstream.CISCatalogueURL(p); ok {
+		return u, nil
+	}
 	switch {
 	case p == upstream.PathSecurityHubReference:
 		return shDocs + "securityhub-controls-reference.html", nil
@@ -155,6 +158,8 @@ func remote(p string) (string, error) {
 		return shDocs + seg[2], nil
 	case len(seg) == 3 && seg[0] == "prowler" && seg[2] == "index.json":
 		return githubAPI + "prowler-cloud/prowler/contents/prowler/compliance/" + seg[1], nil
+	case len(seg) == 4 && seg[0] == "prowler" && seg[1] == upstream.ProwlerPre554:
+		return githubRaw + "prowler-cloud/prowler/" + seg[1] + "/prowler/compliance/" + seg[2] + "/" + seg[3], nil
 	case len(seg) == 3 && seg[0] == "prowler":
 		return githubRaw + "prowler-cloud/prowler/master/prowler/compliance/" + seg[1] + "/" + seg[2], nil
 	case len(seg) == 3 && seg[0] == "kube-bench" && seg[2] == "index.json":

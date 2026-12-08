@@ -22,7 +22,7 @@ func RenderSummary(bs []Benchmark, snaps map[string]SourceSnapshot) string {
 	w.WriteString("control IDs with the pinned upstream list (ADR 092); nothing checks that each check is equivalent to its control. ")
 	w.WriteString("Control IDs and paraphrased titles only — no benchmark text is reproduced.\n\n")
 	w.WriteString("\"Checked against upstream\" is when `go run ./cmd/benchmark-watch -update` last compared the matrix's ")
-	w.WriteString("control IDs with the public list it is pinned to (ADR 092).\n\n")
+	w.WriteString("control IDs with the public list it is pinned to (ADR 092). The weekly watcher also checks the CIS publisher’s catalogue for newer editions. Coverage below applies to the version shown.\n\n")
 
 	w.WriteString("| Benchmark | Version | Controls | Covered | Partial | Missing | N/A | Manual | Checked against upstream |\n")
 	w.WriteString("|---|---|---:|---:|---:|---:|---:|---:|---|\n")

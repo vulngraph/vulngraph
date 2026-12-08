@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"sort"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/checks/benchmarks"
 )
@@ -20,8 +21,9 @@ type Observation struct {
 	SourceVersion string
 	Exact         bool
 	// Latest is the newest version any upstream of this benchmark publishes.
-	Latest   string
-	Controls []Control
+	PublisherEdition string
+	Latest           string
+	Controls         []Control
 }
 
 // IDs returns the observed control IDs.
@@ -62,6 +64,13 @@ func Wanted(b fs.FS, bs []benchmarks.Benchmark, frameworks bool) ([]string, erro
 			want = append(want, p)
 		}
 	}
+	pages := map[string]bool{}
+	for _, bm := range bs {
+		if l, ok := cisListings[bm.ID]; ok && !pages[l.path()] {
+			add(l.path())
+			pages[l.path()] = true
+		}
+	}
 	for _, provider := range ProwlerProviders {
 		idx := ProwlerIndexPath(provider)
 		if !has(b, idx) {
@@ -72,8 +81,12 @@ func Wanted(b fs.FS, bs []benchmarks.Benchmark, frameworks bool) ([]string, erro
 		if err != nil {
 			return nil, fmt.Errorf("Wanted: %w", err)
 		}
-		for _, f := range prowlerFilesWanted(provider, names, bs, frameworks) {
-			add(ProwlerFilePath(provider, f))
+		paths, err := prowlerFilesWanted(b, provider, names, bs, frameworks)
+		if err != nil {
+			return nil, fmt.Errorf("Wanted: %w", err)
+		}
+		for _, p := range paths {
+			add(p)
 		}
 	}
 	if !has(b, PathSecurityHubAPI) || frameworks {
@@ -105,7 +118,7 @@ func Wanted(b fs.FS, bs []benchmarks.Benchmark, frameworks bool) ([]string, erro
 
 // prowlerFilesWanted: the pinned (or nearest) CIS file per matrix, plus,
 // for framework generation, the FSBP JSON and every framework file mapped.
-func prowlerFilesWanted(provider string, names []string, bs []benchmarks.Benchmark, frameworks bool) []string {
+func prowlerFilesWanted(b fs.FS, provider string, names []string, bs []benchmarks.Benchmark, frameworks bool) ([]string, error) {
 	var out []string
 	for _, src := range Sources {
 		if src.Kind != KindProwler || src.Provider != provider {
@@ -117,20 +130,26 @@ func prowlerFilesWanted(provider string, names []string, bs []benchmarks.Benchma
 		}
 		vs := versionsMatching(names, prowlerCISPattern(provider))
 		if v := nearestAtMost(keys(vs), bm.Version); v != "" {
-			out = append(out, vs[v])
+			m, err := loadCISMapping(b, provider, vs[v], v, bm.Version)
+			if err != nil {
+				if !errors.Is(err, fs.ErrNotExist) {
+					return nil, err
+				}
+				out = append(out, m.path)
+			}
 		}
 	}
 	if frameworks {
 		for _, fw := range FrameworkSources {
 			if f, ok := fw.Prowler[provider]; ok && contains(names, f) {
-				out = append(out, f)
+				out = append(out, ProwlerFilePath(provider, f))
 			}
 		}
 		if provider == "aws" && contains(names, prowlerFSBPFile) {
-			out = append(out, prowlerFSBPFile)
+			out = append(out, ProwlerFilePath(provider, prowlerFSBPFile))
 		}
 	}
-	return out
+	return out, nil
 }
 
 func kubeBenchWanted(b fs.FS, bs []benchmarks.Benchmark) ([]string, error) {
@@ -196,6 +215,14 @@ func Observe(b fs.FS, bs []benchmarks.Benchmark) ([]Observation, error) {
 			errs = append(errs, fmt.Errorf("%s: %w", bm.ID, err))
 			continue
 		}
+		if l, ok := cisListings[bm.ID]; ok && has(b, "cis") {
+			o.PublisherEdition, err = l.edition(b)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			o.Latest = newest([]string{o.Latest, o.PublisherEdition})
+		}
 		out = append(out, o)
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -231,18 +258,14 @@ func observeProwler(b fs.FS, src Source, bm benchmarks.Benchmark) (Observation, 
 	if v == "" {
 		return Observation{}, fmt.Errorf("prowler %s publishes no CIS version at or below %s", src.Provider, bm.Version)
 	}
-	file := ProwlerFilePath(src.Provider, vs[v])
-	raw, err := fs.ReadFile(b, file)
+	m, err := loadCISMapping(b, src.Provider, vs[v], v, bm.Version)
 	if err != nil {
 		return Observation{}, err
 	}
-	f, err := decodeProwler(raw)
-	if err != nil {
-		return Observation{}, fmt.Errorf("%s: %w", file, err)
-	}
-	o.Source = "prowler " + src.Provider + "/" + vs[v]
-	o.SourceVersion, o.Exact = v, sameVersion(v, bm.Version)
-	for _, id := range prowlerIDs(f) {
+	o.Source = strings.Replace(m.path, "/", " ", 1)
+	o.Latest = newest([]string{o.Latest, m.liveVersion})
+	o.SourceVersion, o.Exact = m.version, sameVersion(m.version, bm.Version)
+	for _, id := range prowlerIDs(m.data) {
 		o.Controls = append(o.Controls, Control{ID: id})
 	}
 	return o, nil

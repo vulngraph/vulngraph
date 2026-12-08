@@ -206,13 +206,6 @@ func prowlerCheckRefs(b fs.FS, bs []benchmarks.Benchmark, ix frameworks.Index) (
 		}
 		out[provider][chk] = append(out[provider][chk], ref)
 	}
-	read := func(provider, file string) (ProwlerFramework, error) {
-		raw, err := fs.ReadFile(b, ProwlerFilePath(provider, file))
-		if err != nil {
-			return ProwlerFramework{}, err
-		}
-		return decodeProwler(raw)
-	}
 	for _, src := range Sources {
 		if src.Kind != KindProwler {
 			continue
@@ -227,20 +220,23 @@ func prowlerCheckRefs(b fs.FS, bs []benchmarks.Benchmark, ix frameworks.Index) (
 		}
 		vs := versionsMatching(names, prowlerCISPattern(src.Provider))
 		v := nearestAtMost(keys(vs), bm.Version)
-		if v == "" || !sameVersion(v, bm.Version) {
+		if v == "" {
 			continue
 		}
-		pf, err := read(src.Provider, vs[v])
+		m, err := loadCISMapping(b, src.Provider, vs[v], v, bm.Version)
 		if err != nil {
 			return nil, fmt.Errorf("prowlerCheckRefs: %w", err)
 		}
-		for _, r := range pf.Requirements {
+		if !sameVersion(m.version, bm.Version) {
+			continue
+		}
+		for _, r := range m.data.Requirements {
 			for _, chk := range r.Checks {
 				add(src.Provider, chk, bm.ID+"/"+r.ID)
 			}
 		}
 	}
-	pf, err := read("aws", prowlerFSBPFile)
+	pf, err := readProwlerMapping(b, ProwlerFilePath("aws", prowlerFSBPFile))
 	if err != nil {
 		return nil, fmt.Errorf("prowlerCheckRefs: %w", err)
 	}

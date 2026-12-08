@@ -11,11 +11,12 @@ import (
 
 // BenchmarkReport is one matrix against its upstream.
 type BenchmarkReport struct {
-	Benchmark     string `json:"benchmark"`
-	Name          string `json:"name"`
-	Pinned        string `json:"pinned"`
-	Source        string `json:"source"`
-	SourceVersion string `json:"source_version"`
+	PublisherEdition string `json:"publisher_edition,omitempty"`
+	Benchmark        string `json:"benchmark"`
+	Name             string `json:"name"`
+	Pinned           string `json:"pinned"`
+	Source           string `json:"source"`
+	SourceVersion    string `json:"source_version"`
 	// Exact: the upstream publishes the pinned version. When false, the ID
 	// lists below are the delta to the nearest older version and are
 	// informational only.
@@ -64,6 +65,7 @@ func Diff(bs []benchmarks.Benchmark, obs []Observation, snaps map[string]benchma
 			continue
 		}
 		o := obs[i]
+		r.PublisherEdition = o.PublisherEdition
 		r.Source, r.SourceVersion, r.Exact, r.Latest = o.Source, o.SourceVersion, o.Exact, o.Latest
 		if lv, err := parseVersion(o.Latest); err == nil {
 			if pv, err := parseVersion(bm.Version); err == nil && lv.compare(pv) > 0 {
@@ -136,6 +138,14 @@ func (rep Report) Text() string {
 			fmt.Fprintf(&w, " (pinned version not published; nearest is %s)", r.SourceVersion)
 		}
 		w.WriteString("\n")
+		if listing, ok := cisListings[r.Benchmark]; ok {
+			if r.PublisherEdition == "" {
+				w.WriteString("    CIS publisher edition unavailable in recorded bundle\n")
+			} else {
+				u, _ := CISCatalogueURL(listing.path())
+				fmt.Fprintf(&w, "    CIS publisher edition: %s (%s)\n", r.PublisherEdition, u)
+			}
+		}
 		if r.NewerVersion {
 			fmt.Fprintf(&w, "    newer version available: %s\n", r.Latest)
 		}

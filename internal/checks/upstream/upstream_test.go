@@ -215,3 +215,34 @@ func TestEveryMatrixHasAnUpstream(t *testing.T) {
 		require.True(t, ok, "%s declares no upstream in upstream.Sources", b.ID)
 	}
 }
+
+func TestPublisherCanLeadMappings(t *testing.T) {
+	mem := fstest.MapFS{}
+	require.NoError(t, fs.WalkDir(bundle(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(bundle(), p)
+		mem[p] = &fstest.MapFile{Data: data}
+		return err
+	}))
+	path := cisListings["cis-azure-foundations"].path()
+	row := func(title string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(`<div class="benchmark"> ` + title + ` (7.0.0) </div>`)}
+	}
+	mem[path] = row("Microsoft Azure Foundations")
+	bs := fixtureBenchmarks()
+	obs, err := Observe(mem, bs)
+	require.NoError(t, err)
+	r := reportFor(t, Diff(bs, obs, snapshotsOf(obs), nil, "today"), "cis-azure-foundations")
+	require.True(t, r.NewerVersion)
+	require.Equal(t, "7.0.0", r.PublisherEdition)
+	require.Empty(t, r.Added)
+	require.Empty(t, r.Removed)
+	mem[path] = row("Microsoft Azure Storage Services")
+	_, err = Observe(mem, bs)
+	require.ErrorContains(t, err, "no published edition")
+	delete(mem, path)
+	_, err = Observe(mem, bs)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+}

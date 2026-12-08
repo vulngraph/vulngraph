@@ -5233,6 +5233,24 @@
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
     {
+      "id": "read.assetctx",
+      "title": "read / assetctx",
+      "owner": "performance-assurance (#19)",
+      "weight": 3,
+      "rationale": "Frequent user work or substantial estate-wide query, API or processing cost.",
+      "budget": "interactive",
+      "scenarios": [
+        "interactive"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "module:internal/app/assetctx/domain.go",
+        "module:internal/app/assetctx/findings.go",
+        "module:internal/app/assetctx/service.go"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
       "id": "read.audit",
       "title": "read / audit",
       "owner": "performance-assurance (#19)",

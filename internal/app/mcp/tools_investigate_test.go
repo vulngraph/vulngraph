@@ -2,15 +2,20 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/assetctx"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/suppress"
+	"github.com/vulngraph/vulngraph/pkg/promptfence"
 )
 
 // fakeResolver resolves one known identifier and fails the rest with err.
@@ -66,7 +71,7 @@ func (f *filterAwareFindings) List(_ context.Context, flt finding.Filter) ([]fin
 }
 
 func investigateHandler(r ResourceResolver, assets AssetReader, findings FindingLister) *Handler {
-	return newHandler().WithResourceResolver(r, assets, findings)
+	return newHandler().WithResourceResolver(r, assetctx.NewService(assets, findings))
 }
 
 func investigateText(t *testing.T, h *Handler, identifier string) string {
@@ -113,58 +118,46 @@ func TestInvestigateResource_AmbiguousOrUnresolvedIsAnError(t *testing.T) {
 
 func fmtErr(err error) error { return errors.Join(err, errors.New("detail")) }
 
-// A failed findings read or blast walk is NOT MEASURED, never "0 findings" or
-// "reaches 0 assets".
-func TestInvestigateResource_FailedSectionsAreUnknownNotZero(t *testing.T) {
-	a := asset.Asset{ID: "i-abc123", Name: "web", Type: "ec2_instance"}
-	h := investigateHandler(fakeResolver{a: a, id: a.ID}, fixedAsset{a: a, blastErr: errors.New("walk failed")},
-		&filterAwareFindings{errFor: ""})
-	text := investigateText(t, h, a.ID)
-	require.Contains(t, text, `"blast_radius_known":false`)
-	require.NotContains(t, text, "blast_radius_count")
-	require.Contains(t, text, "blast radius unavailable")
-
-	role := asset.Asset{ID: "arn:aws:iam::1:role/ops", Name: "ops", Type: "iam_role"}
-	h = investigateHandler(fakeResolver{a: role, id: role.ID}, fixedAsset{a: role},
-		&filterAwareFindings{errFor: "aws_guardduty"})
-	text = investigateText(t, h, role.ID)
-	require.Contains(t, text, `"findings_known":false`, "a failed name-keyed read makes the list partial")
-	require.NotContains(t, text, "0 findings")
-	require.Contains(t, text, "findings unavailable")
-}
-
-// An aws_guardduty iam_user finding is keyed by the role NAME while the asset is
-// keyed by ARN, so an ID-only join reports "0 findings" for a role with an active
-// detection. The merge must find it — and must sort it to the front.
-func TestInvestigateResource_MergesNameKeyedGuardDutyFinding(t *testing.T) {
-	const (
-		roleName = "orders-app-Task"
-		roleARN  = "arn:aws:iam::111122223333:role/" + roleName
-	)
-	findings := &filterAwareFindings{byKey: map[string][]finding.Finding{
-		roleARN + "|": {{ID: "low-1", Score: 10, ResourceID: roleARN}},
-		roleName + "|aws_guardduty": {{
-			ID: "gd-1", Score: 61, Source: "aws_guardduty",
-			ResourceType: "iam_user", ResourceID: roleName,
-		}},
-	}}
-	a := asset.Asset{ID: roleARN, Name: roleName, Type: "iam_role"}
-	text := investigateText(t, investigateHandler(fakeResolver{a: a, id: roleARN}, fixedAsset{a: a}, findings), roleARN)
-	require.Contains(t, text, "gd-1", "the name-keyed GuardDuty finding must be joined")
-	require.Contains(t, text, "2 findings", "summary counts both")
-	require.Less(t, strings.Index(text, "gd-1"), strings.Index(text, "low-1"),
-		"the higher-scoring detection must sort ahead of the routine finding")
-}
-
-// Asset names are not unique — every VPC has a security group called "default".
-// Only the verified name-keyed types may take the name path.
-func TestInvestigateResource_DoesNotJoinByNameForNonIAMAssets(t *testing.T) {
-	findings := &filterAwareFindings{byKey: map[string][]finding.Finding{
-		"sg-123|": {{ID: "own-1", Score: 5, ResourceID: "sg-123"}},
-	}}
-	a := asset.Asset{ID: "sg-123", Name: "default", Type: "security_group"}
-	investigateText(t, investigateHandler(fakeResolver{a: a, id: "sg-123"}, fixedAsset{a: a}, findings), "sg-123")
-	for _, flt := range findings.called {
-		require.NotEqual(t, "default", flt.ResourceID, "must never query findings by a non-unique asset name")
+// list_findings rows keep every key a finding already had and gain the
+// suppression fields; without a suppression source they are marked unmeasured.
+func TestToolsCall_ListFindingsKeepsOldKeysAndAddsSuppressionFields(t *testing.T) {
+	call := func(h *Handler) map[string]any {
+		t.Helper()
+		resp := rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_findings","arguments":{}}}`)
+		require.Nil(t, resp.Error)
+		text := resp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		var rows []map[string]any
+		require.NoError(t, json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(text, promptfence.Open), promptfence.Close)), &rows))
+		require.Len(t, rows, 1)
+		return rows[0]
 	}
+
+	unwired := call(newHandler())
+	require.Equal(t, "f1", unwired["ID"])
+	require.Equal(t, "aws-ec2-public-ip", unwired["CheckID"])
+	require.Equal(t, false, unwired["suppression_known"])
+	require.NotContains(t, unwired, "is_suppressed", "an unmeasured standing is not asserted")
+	require.NotContains(t, unwired, "exception_expired")
+
+	until := time.Now().Add(time.Hour)
+	svc := assetctx.NewService(fixedAsset{}, &filterAwareFindings{}).WithSuppressions(fakeSuppressions{
+		rows: []suppress.Suppression{{FindingID: "f1", Reason: "accepted", SuppressedBy: "ana", ExpiresAt: until}},
+	})
+	wired := call(newHandler().WithFindingAnnotator(svc))
+	require.Equal(t, "f1", wired["ID"])
+	require.Equal(t, "aws-ec2-public-ip", wired["CheckID"])
+	require.Equal(t, true, wired["suppression_known"])
+	require.Equal(t, true, wired["is_suppressed"])
+	require.Equal(t, false, wired["exception_expired"])
+	require.Equal(t, "accepted", wired["suppression"].(map[string]any)["reason"])
 }
+
+// fakeSuppressions serves fixed suppression rows; a row is expired when its
+// expiry has passed.
+type fakeSuppressions struct {
+	rows []suppress.Suppression
+	err  error
+}
+
+func (f fakeSuppressions) List(context.Context) ([]suppress.Suppression, error) { return f.rows, f.err }
+func (fakeSuppressions) ExpiredNow(s suppress.Suppression) bool                 { return s.Expired(time.Now()) }

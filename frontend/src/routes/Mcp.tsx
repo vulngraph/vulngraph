@@ -8,7 +8,7 @@ import { copyText } from "../lib/clipboard";
 const MCP_TOOLS = [
   { name: "graph_query",          description: "Answer a natural-language question about the asset graph: translates it to a query and runs it, returning matching assets + relationships." },
   { name: "get_asset_context",    description: "Asset details plus its blast radius (reachable assets), for triaging an asset's vulnerabilities." },
-  { name: "list_findings",        description: "List security findings, optionally filtered by source and severity." },
+  { name: "list_findings",        description: "List security findings, optionally filtered by source and severity. Each row says whether it is suppressed or its exception expired." },
   { name: "get_finding_context",  description: "Full context for one finding: the reasoning decision (action + rationale), blast radius, provenance, score-factor breakdown, and peer findings on the same resource." },
   { name: "get_compliance",       description: "Current CIS control coverage." },
   { name: "get_graph_stats",      description: "Node counts (assets, IAM roles, repos) in the security knowledge graph and whether the graph engine is ready." },
@@ -18,7 +18,7 @@ const MCP_TOOLS = [
     description: "Execute a cloud remediation action on a read_write connector (sg_rule_remove, iam_key_disable, ec2_stop/start, s3_block_public, gcp_sa_key_disable, gcp_firewall_remove, azure_nsg_rule_remove). Admin only. Every real execution needs an approval_token minted by a different admin (POST /api/executor/approvals); without one only dry_run=true is accepted.",
   },
   { name: "run_cypher",           description: "Execute a read-only Ladybug Cypher query against the security asset graph — precise graph pattern queries (privilege escalation paths, supply-chain exposure, blast radius, DNS chains)." },
-  { name: "investigate_resource", description: "Full investigation context for a resource (asset ID, IP, EC2 instance ID, ARN, or hostname): asset details, findings with signal scores, blast radius, graph neighborhood, and a summary. Use this first for a GuardDuty alert or any security alert." },
+  { name: "investigate_resource", description: "Full investigation context for a resource (asset ID, IP, EC2 instance ID, ARN, or hostname): asset details, findings with signal scores and suppression standing, blast radius, graph neighborhood, and a summary. Use this first for a GuardDuty alert or any security alert." },
   { name: "get_alert_context",   description: "Graph context for a SIEM alert: pass any mix of IPs, ARNs (incl. assumed-role sessions), instance IDs, hostnames, emails, or namespace/name; each resolves to assets with a match type and confidence, plus exposure, blast radius, open findings (must-fix called out) and privilege-escalation evidence. Unresolved identifiers are reported, and known=false means not measured." },
   { name: "search_assets",       description: "Search for assets by IP, hostname, instance ID, ARN, resource type, or free text — returns matching assets with risk scores and finding counts." },
   { name: "live_aws_describe",    description: "Query AWS live in real-time using a connector's credentials (describe_instance, describe_security_group, list_role_policies, list_attached_role_policies, describe_bucket). Returns fresh data, not cached scan results." },

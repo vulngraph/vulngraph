@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/assetctx"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/llm"
@@ -46,7 +47,7 @@ func TestAlertContext_IsLimitedPerUser(t *testing.T) {
 // spends from the same bucket.
 func TestInvestigateResource_SharesTheAlertContextLimit(t *testing.T) {
 	h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
-		WithAlertContext(&fakeAlertCtx{}).WithResourceResolver(fakeResolver{id: "i-1"}, fixedAsset{}, &filterAwareFindings{}).
+		WithAlertContext(&fakeAlertCtx{}).WithResourceResolver(fakeResolver{id: "i-1"}, assetctx.NewService(fixedAsset{}, &filterAwareFindings{})).
 		WithLimits(unlimited{}, auth.NewKeyedLimiter(1, 1))
 	require.Nil(t, rpc(t, h, toolCall(t, "get_alert_context", map[string]any{"identifiers": []string{"i-1"}})).Error)
 	resp := rpc(t, h, toolCall(t, "investigate_resource", map[string]any{"identifier": "i-1"}))

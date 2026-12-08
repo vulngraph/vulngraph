@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"golang.org/x/sync/singleflight"
 
@@ -29,15 +30,9 @@ type ConnectorLookup interface {
 	Get(ctx context.Context, id string) (connector.Connector, error)
 }
 
-// Syncer enqueues an immediate sync for a connector. jobs.Enqueuer implements it
-// (the same seam the connector handler uses), keeping River out of this package.
-type Syncer interface {
-	EnqueueSync(ctx context.Context, connectorID string) error
-}
-
 type Handler struct {
 	connectors ConnectorLookup
-	syncer     Syncer
+	syncer     ChangeScheduler
 	// replay dedups on a hash of the signed body so a captured, validly-signed
 	// payload can't be replayed to force repeated syncs. See GitHub's doc
 	// comment for the threat model this does and does not cover.
@@ -45,7 +40,7 @@ type Handler struct {
 	deliveries singleflight.Group
 }
 
-func NewHandler(connectors ConnectorLookup, syncer Syncer) *Handler {
+func NewHandler(connectors ConnectorLookup, syncer ChangeScheduler) *Handler {
 	return &Handler{connectors: connectors, syncer: syncer, replay: newReplayGuard(replayGuardCapacity)}
 }
 
@@ -110,7 +105,7 @@ func (h *Handler) GitHub(w http.ResponseWriter, r *http.Request) {
 	// Authenticity is the signature. An unknown connector, a missing/wrong
 	// secret and a forged payload are reported identically, so the endpoint
 	// reveals nothing about any of them.
-	if !verifyGitHubSignature(c.Config[webhookSecretKey], body, r.Header.Get("X-Hub-Signature-256")) {
+	if !c.Enabled || c.Type != connector.TypeGitHub || !verifyGitHubSignature(c.Config[webhookSecretKey], body, r.Header.Get("X-Hub-Signature-256")) {
 		errs.WriteHTTPErrorCtx(r.Context(), w, "signature verification failed", http.StatusUnauthorized)
 		return
 	}
@@ -145,8 +140,12 @@ func (h *Handler) GitHub(w http.ResponseWriter, r *http.Request) {
 		if h.replay.contains(key) {
 			return http.StatusOK, nil
 		}
-		if err := h.syncer.EnqueueSync(r.Context(), id); err != nil {
+		covered, err := h.syncer.ScheduleChange(r.Context(), id, time.Time{})
+		if err != nil {
 			return nil, err
+		}
+		if !covered {
+			return http.StatusServiceUnavailable, nil
 		}
 		h.replay.seenBefore(key)
 		return http.StatusAccepted, nil
@@ -154,6 +153,11 @@ func (h *Handler) GitHub(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Str("connector_id", id).Msg("webhook: enqueue sync failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to enqueue sync"))
+		return
+	}
+	if status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "15")
+		errs.WriteHTTPErrorCtx(r.Context(), w, "redeliver after the running sync completes", http.StatusServiceUnavailable)
 		return
 	}
 	log.FromContext(r.Context()).Info().Str("connector_id", id).

@@ -152,8 +152,8 @@ through the shipped relay and TLS webhook. It then drops a notification and runs
 the periodic sweep against a due connector. It verifies the asset in storage and,
 where the fixture has a finding, the transition from open to fixed and back to open.
 The fixture uses real River, PostgreSQL and ClickHouse with controlled inventory
-responses. Check provider delivery permissions separately when deploying the relay. Where the
-repository maps that check to CIS, the fixture verifies the provider, benchmark,
+responses. Check provider delivery permissions separately when deploying the relay.
+Where the repository maps that check to CIS, the fixture verifies the provider, benchmark,
 control and check ID against the embedded matrix.
 
 | Connector | Observation exercised | Mapped CIS control exercised |
@@ -175,7 +175,7 @@ Run these tests against disposable migrated stores with both
 python3 -m unittest discover -s deploy/change-events
 go test ./internal/app/webhook ./internal/checks/...
 go test -tags integration ./internal/jobs -count=1 -v \
-  -run 'TestChangeCasesCoverInventoryConnectors|TestConnectorChangeInventoryLifecycle|TestSignedChangeAcrossRiverFetch'
+  -run 'TestChangeCasesCoverInventoryConnectors|TestConnectorChangeInventoryLifecycle|TestSignedChangeAcrossRiverFetch|TestAWSRuleEventQueueAcrossRiverFetch'
 ```
 
 These fixtures substitute normalized provider observations. Provider API

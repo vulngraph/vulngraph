@@ -47,10 +47,16 @@ a list of steps (open a page, click, scroll, hold). These are plain captures at
 real speed and need no LLM.
 
 ```sh
-for scene in findings decisions posture drift identity assets data github; do
+for scene in findings decisions posture drift identity assets data github diskscan; do
   COOKIE=/tmp/vulngraph-cookie OUT=../../docs/images/clip-$scene-dark.gif node clips.mjs $scene
 done
 ```
+
+The `diskscan` scene opens the demo connector's disk scan control, then the web server's and the batch
+worker's asset pages at their Disk scan panel. It assumes the opt-in is already done, like the other scenes assume a
+synced estate, and that the demo is the only connector (the first "Configure disk scan" button is the one opened):
+start the stack with `DISK_SCAN_ENABLED` and `DISK_SCAN_ENVELOPE_KEY` set, opt the demo connector in on the
+Connectors page, then sync once the scan has run.
 
 `PROBE=1 node clips.mjs <scene>` saves a still after each step instead of
 recording, which is the quick way to check a scene after the UI changes.

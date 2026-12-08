@@ -16,6 +16,9 @@ OPTIONAL MATCH (role)-[e:CanEscalateTo]->(adm:IamRole)
 OPTIONAL MATCH (wf)-[t:GitHubWorkflowToken]->(scope:Asset)
 RETURN repo, w, wf, f, role, e, adm, t, scope`;
 
+// The Disk scan panel on a VM's asset page.
+const diskPanel = p => p.getByRole('region', { name: 'Disk scan' });
+
 export const SCENES = {
   findings: ['/investigate/findings?view=all', ['hold', 2600], ['click', text('known exploited vulnerability (CISA KEV)')], ['hold', 2800], ['scroll', 420], ['hold', 2400]],
   decisions: ['/decisions', ['hold', 2200], ['click', text('Review', { exact: false })], ['hold', 3000], ['scroll', 360], ['hold', 2400]],
@@ -24,12 +27,18 @@ export const SCENES = {
   identity: ['/investigate/identity', ['hold', 2000], ['click', role('button', 'Fullscreen')], ['hold', 3200], ['click', role('button', 'Exit')], ['click', text('People', { exact: false })], ['hold', 2600]],
   assets: ['/investigate/assets', ['hold', 1600], ['click', text('Internet-facing only')], ['hold', 1600], ['click', text('acme-web-1', { exact: true })], ['hold', 1600], ['click', last(/^findings$/i)], ['hold', 2000], ['click', last(/^blast radius$/i)], ['hold', 2800]],
   data: ['/investigate/dspm', ['hold', 2000], ['click', text('acme-customer-exports')], ['hold', 1600], ['click', last(/^findings$/i)], ['hold', 2800]],
+  // Assumes the demo connector is already opted in to disk scanning (DISK_SCAN_ENABLED
+  // on, mode existing snapshots) and its scan has finished: the web server reads, the batch worker is encrypted.
+  diskscan: ['/settings', ['hold', 1800], ['click', role('button', 'Configure disk scan')], ['hold', 3200],
+    ['goto', '/investigate/assets/i-0acme00000000web1'], ['hold', 1400], ['click', diskPanel], ['hold', 3400],
+    ['goto', '/investigate/assets/i-0acme0000000batch1'], ['hold', 1400], ['click', diskPanel], ['hold', 3200]],
   github: ['/investigate/graph', ['hold', 800], ['cypher', GITHUB_Q], ['hold', 1200], ['click', role('button', 'Fullscreen')], ['hold', 3800]],
 };
 
 async function step(page, s, rec) {
   const [kind, arg] = s;
   if (kind === 'hold') return page.waitForTimeout(arg);
+  if (kind === 'goto') { await page.goto(base + arg, { waitUntil: 'networkidle' }); return page.waitForTimeout(800); }
   if (kind === 'scroll') { await page.evaluate(y => window.scrollBy({ top: y, behavior: 'smooth' }), arg); return page.waitForTimeout(900); }
   if (kind === 'cypher') {
     const ed = page.locator('textarea').first();

@@ -134,3 +134,15 @@ required expiry, kept in Postgres beside notes and suppressions.
   read of the marks is `expectations_known=false`, never "not expected".
 - The chat has no write tool. Its prompt says only a person can mark a rule expected and not to
   recommend it for a critical, alert or emergency rule on recurrence alone.
+- Hardening after review: each mark has a `revision` that every write replaces, and a person's
+  confirm, dismiss or clear names the revision they read (409 if it changed), so a click cannot
+  confirm a proposal that replaced the one on screen. A mark carries its own `asset_id`; marks live
+  on the workload, a pod's page writes new marks to its owner, and a mark that counts wins over one
+  that does not. An agent may only suggest a rule observed on the asset and not for an owned pod; an
+  asset holds at most 200 marks and its proposals expired over 30 days are deleted on write
+  (confirmed marks are not). A lapsed mark keeps whether a person had confirmed it, and only a
+  person's confirmed mark counts as expected history for the assistant.
+- Sample facts are typed: a probe's destination, protocol, path and name are stored from typed
+  arguments only and the message is display text with quoted values, so text inside a workload
+  cannot forge a connection or a path. A rule's severity is the highest in the window, with the
+  latest named when it differs, and the read window is 168 whole hour buckets.

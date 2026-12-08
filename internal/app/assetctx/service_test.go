@@ -3,6 +3,7 @@ package assetctx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -271,4 +272,27 @@ func TestAnnotate_NoFindingsSkipsSuppressionRead(t *testing.T) {
 
 	_ = NewService(nil, nil).WithSuppressions(sp).Annotate(context.Background(), []finding.Finding{{ID: "f1"}, {ID: "f2"}})
 	require.Equal(t, []int{2}, calls)
+}
+
+func TestInvestigate_FindingsCountIsALowerBoundWhenTheReadHitsItsLimit(t *testing.T) {
+	rows := func(n int) []finding.Finding {
+		fs := make([]finding.Finding, n)
+		for i := range fs {
+			fs[i] = finding.Finding{ID: fmt.Sprintf("f%d", i)}
+		}
+		return fs
+	}
+	t.Run("a full read is a lower bound", func(t *testing.T) {
+		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(rows(findingsReadLimit)...)).
+			Investigate(context.Background(), testAsset, match, 20)
+		require.Equal(t, true, out["findings_count_at_least"])
+		require.Contains(t, out["investigation_summary"], "at least 100 findings")
+	})
+	t.Run("a short read is the whole list", func(t *testing.T) {
+		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(rows(findingsReadLimit-1)...)).
+			Investigate(context.Background(), testAsset, match, 20)
+		require.NotContains(t, out, "findings_count_at_least")
+		require.NotContains(t, out["investigation_summary"], "at least 99")
+		require.Contains(t, out["investigation_summary"], "99 findings")
+	})
 }

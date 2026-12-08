@@ -12,22 +12,27 @@ import (
 
 // assetFindings reads the asset's findings: keyed by asset ID, plus the
 // verified name-keyed sources (nameKeyedSources) for IAM principals. Any read
-// failing fails the whole list — a partial list would undercount.
-func (s *Service) assetFindings(ctx context.Context, a asset.Asset) ([]finding.Finding, error) {
-	byID, err := s.findings.List(ctx, finding.Filter{ResourceID: a.ID, SortByScore: true, Limit: 100})
+// failing fails the whole list — a partial list would undercount. atLeast is
+// true when any read returned as many rows as its limit, so the list may be
+// missing findings and its length is a lower bound.
+func (s *Service) assetFindings(ctx context.Context, a asset.Asset) (list []finding.Finding, atLeast bool, err error) {
+	byID, err := s.findings.List(ctx, finding.Filter{ResourceID: a.ID, SortByScore: true, Limit: findingsReadLimit})
 	if err != nil {
-		return nil, fmt.Errorf("by id: %w", err)
+		return nil, false, fmt.Errorf("by id: %w", err)
 	}
-	byName, err := s.nameKeyedFindings(ctx, a, byID)
+	byName, nameAtLeast, err := s.nameKeyedFindings(ctx, a, byID)
 	if err != nil {
-		return nil, fmt.Errorf("by name: %w", err)
+		return nil, false, fmt.Errorf("by name: %w", err)
 	}
 	all := append(byID, byName...)
 	// The name-keyed rows are appended after the ID-keyed ones; a high-score
 	// threat detection must not land behind lower-scoring findings.
 	sort.SliceStable(all, func(i, j int) bool { return all[i].Score > all[j].Score })
-	return all, nil
+	return all, len(byID) >= findingsReadLimit || nameAtLeast, nil
 }
+
+// findingsReadLimit bounds each findings read.
+const findingsReadLimit = 100
 
 // nameKeyedSources lists the (finding source, resource type) pairs whose
 // ResourceID is the resource NAME rather than its asset ID. Deliberately as
@@ -46,27 +51,27 @@ var nameKeyedSources = map[string][]string{
 // asset types outside nameKeyedSources, so the unique-name assumption is only
 // ever made where it has been verified. A failed read is returned, never
 // skipped: the skipped source is the one carrying the threat detection.
-func (s *Service) nameKeyedFindings(ctx context.Context, a asset.Asset, have []finding.Finding) ([]finding.Finding, error) {
+func (s *Service) nameKeyedFindings(ctx context.Context, a asset.Asset, have []finding.Finding) (out []finding.Finding, atLeast bool, err error) {
 	if a.Name == "" || a.Name == a.ID {
-		return nil, nil
+		return nil, false, nil
 	}
 	// Only IAM principals: the name-keyed case is a role/user, and an ARN-keyed
 	// asset of any other type must not pick up a same-named resource's findings.
 	if a.Type != "iam_role" && a.Type != "iam_user" {
-		return nil, nil
+		return nil, false, nil
 	}
 	seen := make(map[string]bool, len(have))
 	for _, f := range have {
 		seen[f.ID] = true
 	}
-	var out []finding.Finding
 	for source, types := range nameKeyedSources {
 		matched, err := s.findings.List(ctx, finding.Filter{
-			ResourceID: a.Name, Source: source, SortByScore: true, Limit: 100,
+			ResourceID: a.Name, Source: source, SortByScore: true, Limit: findingsReadLimit,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("nameKeyedFindings %s: %w", source, err)
+			return nil, false, fmt.Errorf("nameKeyedFindings %s: %w", source, err)
 		}
+		atLeast = atLeast || len(matched) >= findingsReadLimit
 		for _, f := range matched {
 			if seen[f.ID] || !slices.Contains(types, f.ResourceType) {
 				continue
@@ -75,5 +80,5 @@ func (s *Service) nameKeyedFindings(ctx context.Context, a asset.Asset, have []f
 			out = append(out, f)
 		}
 	}
-	return out, nil
+	return out, atLeast, nil
 }

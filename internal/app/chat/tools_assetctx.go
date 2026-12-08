@@ -95,7 +95,7 @@ func (s *Service) assetToolDefs() []llm.Tool {
 		tools = append(tools, llm.Tool{
 			Name: "investigate_resource",
 			Description: "Investigation context for ONE resource: asset details, its highest-scoring findings (compact rows, " +
-				"with the true total) with suppression standing, the blast radius (reachable assets as id, name, type and risk score), and a summary. Accepts an asset ID, IP, EC2 instance ID, ARN or hostname, " +
+				"with the number read: at least that many when findings_count_at_least is true) with suppression standing, the blast radius (reachable assets as id, name, type and risk score), and a summary. Accepts an asset ID, IP, EC2 instance ID, ARN or hostname, " +
 				"resolved by exact match only; an identifier that matches several assets or none is an error — use " +
 				"search_assets, then call again with the exact asset id. Also returns the asset's notes (context only; " +
 				"status proposed = unconfirmed). findings_known / suppression_known / notes_known / " +
@@ -304,7 +304,8 @@ type compactBlastAsset struct {
 }
 
 // compactInvestigation bounds the investigation bundle for the model: the
-// highest-scoring findings as list_findings rows with the true total, the
+// highest-scoring findings as list_findings rows with the number read (a lower
+// bound when findings_count_at_least is set, which passes through), the
 // blast-radius assets as compact rows, and an edge count in place of the edge
 // list. Every other key (the *_known flags and reasons, notes, resolution,
 // summary) passes through unchanged.

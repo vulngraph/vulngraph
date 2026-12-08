@@ -35,7 +35,8 @@ func (h *Handler) WithResourceResolver(r ResourceResolver, inv Investigator) *Ha
 			"signal scores (KEV/EPSS/exploitable) and each finding's suppression standing, blast radius, and an " +
 			"investigation summary, and the asset's notes (context only; status proposed means no person has confirmed it). " +
 			"findings_known / suppression_known / notes_known / blast_radius_known false means NOT MEASURED, " +
-			"never 'none' or 'not suppressed'. Use this first when you receive a GuardDuty " +
+			"never 'none' or 'not suppressed'. findings_count_at_least true means the findings read hit its limit, so " +
+			"the count is a lower bound. Use this first when you receive a GuardDuty " +
 			"alert or any security alert.",
 		InputSchema: objSchema(map[string]any{
 			"identifier":       strProp("IP, instance ID, ARN, hostname, or internal asset ID"),

@@ -134,7 +134,7 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 	}
 
 	findingsPart := "findings unavailable"
-	raw, findingsErr := s.assetFindings(ctx, a)
+	raw, atLeast, findingsErr := s.assetFindings(ctx, a)
 	if findingsErr != nil {
 		log.FromContext(ctx).Warn().Err(findingsErr).Str("asset_id", a.ID).Msg("assetctx: investigate findings unavailable")
 		out["findings_known"], out["findings_reason"] = false, "the findings read failed"
@@ -157,7 +157,12 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 		}
 		out["findings"], out["findings_known"] = views, true
 		out["suppression_known"] = suppressionKnown
-		findingsPart = fmt.Sprintf("%d findings (%d critical, %d KEV", len(views), critCount, kevCount)
+		lowerBound := ""
+		if atLeast {
+			out["findings_count_at_least"] = true
+			lowerBound = "at least "
+		}
+		findingsPart = fmt.Sprintf("%s%d findings (%d critical, %d KEV", lowerBound, len(views), critCount, kevCount)
 		if suppressionKnown {
 			findingsPart += fmt.Sprintf(", %d suppressed, %d expired exceptions", suppressedCount, expiredCount)
 		} else {

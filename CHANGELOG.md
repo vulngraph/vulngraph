@@ -17,7 +17,7 @@ contain breaking changes; they are called out in its entry.
   suppression. The MCP `add_note` tool records a proposed note; the chat cannot write notes.
   The asset and finding pages show a Notes section, with add, confirm and delete for admins.
 - The investigation chat can `investigate_resource` (the asset, its 25 highest-scoring findings as
-  compact rows with the true total, and the blast radius as id, name, type and risk score),
+  compact rows with the number of findings read, a lower bound when `findings_count_at_least` is true, and the blast radius as id, name, type and risk score),
   `search_assets` and `get_finding_context`, and `list_findings` takes a `resource_id` and
   returns compact rows.
 - Each chat turn starts with an estate overview (open findings, graph readiness, connectors,

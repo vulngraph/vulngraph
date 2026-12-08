@@ -249,7 +249,7 @@ func TestNetworkSemanticsGCPNarrowDenyPreservesUncertainty(t *testing.T) {
 func TestNetworkSemanticsGCPWorkLimitStaysPossible(t *testing.T) {
 	rules := []worldFirewallRule{{id: "allow", v4: true, ranges: []fwPortRange{{proto: "tcp", from: 22, to: 22}}}}
 	budget := 0
-	ports, _ := gceInstanceExposure(prepareGCEFirewallRules(rules), netip.MustParseAddr("10.0.0.1"), false, &budget)
+	ports, _, _ := gceInstanceExposure(prepareGCEFirewallRules(rules), netip.MustParseAddr("10.0.0.1"), false, &budget)
 	require.Equal(t, "all", ports.possible)
 	require.Empty(t, ports.confirmed)
 }

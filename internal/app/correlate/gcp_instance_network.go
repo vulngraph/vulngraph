@@ -12,11 +12,12 @@ import (
 // This is the collector's per-interface evidence. An absent legacy value does
 // not establish that a VM lacks another interface or an external IPv6 address.
 type gceNIC struct {
-	Network      string   `json:"network"`
-	PrivateIPv4  string   `json:"private_ipv4"`
-	PublicIPv4   string   `json:"public_ipv4"`
-	ExternalIPv6 []string `json:"external_ipv6"`
-	Unknown      bool     `json:"unknown"`
+	NetworkProject string   `json:"network_project"`
+	Network        string   `json:"network"`
+	PrivateIPv4    string   `json:"private_ipv4"`
+	PublicIPv4     string   `json:"public_ipv4"`
+	ExternalIPv6   []string `json:"external_ipv6"`
+	Unknown        bool     `json:"unknown"`
 }
 
 type gceDestination struct {
@@ -50,11 +51,11 @@ func gceNICs(inst asset.Asset) []gceNIC {
 // any of its interfaces. The top-level network is only the first interface's,
 // and a firewall rule governs every interface on its network.
 func gceOnNetwork(inst asset.Asset, network string) bool {
-	if inst.Metadata["network"] == network {
+	if _, present := inst.Metadata["network_interfaces"]; !present && inst.Metadata["network"] == network {
 		return true
 	}
 	for _, n := range gceNICs(inst) {
-		if n.Network != "" && n.Network == network {
+		if n.Network != "" && n.Network == network && (n.NetworkProject == "" || n.NetworkProject == inst.AccountID) {
 			return true
 		}
 	}
@@ -85,10 +86,20 @@ func gceDestinations(n gceNIC) []gceDestination {
 	return out
 }
 
-func gceExposure(g Graph, inst asset.Asset) (asset.Edge, bool) {
+func gceExposure(g Graph, inst asset.Asset) (asset.Edge, bool, bool) {
 	var possible asset.Edge
 	budget := 100_000
+	allDenied := inst.AccountID != "" && inst.Metadata["firewall_rules_complete"] == "true"
+	sawDestination := false
 	for _, n := range gceNICs(inst) {
+		if n.NetworkProject != "" && n.NetworkProject != inst.AccountID {
+			allDenied = false
+			if len(gceDestinations(n)) > 0 {
+				possible = exposureEdge(inst, "gcp_firewall_unknown", asset.PublicAccessPossible, map[string]string{"ports": "all"})
+			}
+			continue
+		}
+		allDenied = allDenied && !n.Unknown && n.Network != "" && n.NetworkProject == inst.AccountID
 		var rules []worldFirewallRule
 		var destinations []string
 		for _, fw := range g.GCPFirewalls() {
@@ -118,7 +129,9 @@ func gceExposure(g Graph, inst asset.Asset) (asset.Edge, bool) {
 				continue
 			}
 			for _, ip := range ips {
-				p, fws := gceInstanceExposure(set, ip, dst.v6, &budget)
+				sawDestination = true
+				p, fws, denied := gceInstanceExposure(set, ip, dst.v6, &budget)
+				allDenied = allDenied && !dst.unknown && denied
 				observed := inst.Metadata["firewall_rules_complete"] == "true"
 				if !observed && p.all == "" {
 					p = networkPorts{all: "all", possible: "all"}
@@ -133,13 +146,13 @@ func gceExposure(g Graph, inst asset.Asset) (asset.Edge, bool) {
 				}
 				edge := exposureEdge(inst, "gcp_firewall_open", tier, props)
 				if tier == asset.PublicAccessConfirmed {
-					return edge, true
+					return edge, true, false
 				}
 				possible = edge
 			}
 		}
 	}
-	return possible, possible.SrcID != ""
+	return possible, possible.SrcID != "", possible.SrcID == "" && sawDestination && allDenied
 }
 
 // Unknown destination families are partitioned against the entire family only

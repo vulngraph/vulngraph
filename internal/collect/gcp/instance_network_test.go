@@ -32,7 +32,7 @@ func TestNetworkSemanticsGCECollectorKeepsEveryNIC(t *testing.T) {
 	require.Equal(t, "34.1.2.3", n.PublicIP)
 	require.Equal(t, "private", n.Network)
 	require.Len(t, n.NetworkInterfaces, 2)
-	require.Equal(t, gceNetworkInterface{Network: "public", PrivateIPv4: "10.1.0.1", PublicIPv4: "34.1.2.3", ExternalIPv6: []string{"2600:1234::/96"}}, n.NetworkInterfaces[1])
+	require.Equal(t, gceNetworkInterface{NetworkProject: "p", Network: "public", PrivateIPv4: "10.1.0.1", PublicIPv4: "34.1.2.3", ExternalIPv6: []string{"2600:1234::/96"}}, n.NetworkInterfaces[1])
 	require.Contains(t, gceMetadata(n, nil, false), "network_interfaces")
 	n = toNeutral(&compute.Instance{NetworkInterfaces: []*compute.NetworkInterface{nil}})
 	require.True(t, n.NetworkInterfaces[0].Unknown)

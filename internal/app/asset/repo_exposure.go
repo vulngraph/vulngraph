@@ -14,13 +14,13 @@ import (
 // version written before the cutoff.
 const staleExposureSources = `SELECT DISTINCT src_id FROM graph_edges
  WHERE edge_type = 'exposed_to_internet' AND dst_id = 'internet'
- AND src_id IN (%s) AND ` + graphschema.EdgeFreshnessCond + ` AND synced_at < ?`
+ AND src_id IN (%s) AND ` + graphschema.EdgeFreshnessCond + ` AND synced_at < fromUnixTimestamp64Nano(toInt64(?))`
 
 // retractExposureVersions removes only versions older than the cutoff: an
 // exposure written during or after the withdrawing sweep is newer evidence.
 const retractExposureVersions = `DELETE FROM graph_edges
  WHERE edge_type = 'exposed_to_internet' AND dst_id = 'internet'
- AND src_id IN (%s) AND synced_at < ?
+ AND src_id IN (%s) AND synced_at < fromUnixTimestamp64Nano(toInt64(?))
  SETTINGS lightweight_deletes_sync = 1`
 
 // StaleExposureSources returns the assets whose internet exposure edge has a
@@ -52,7 +52,7 @@ func (r *CHRepo) StaleExposureSources(ctx context.Context, before time.Time, can
 			ids = append(ids, id)
 		}
 		return rows.Err()
-	}, fmt.Sprintf(staleExposureSources, in), append(args, before)...)
+	}, fmt.Sprintf(staleExposureSources, in), append(args, before.UnixNano())...)
 	if err != nil {
 		return nil, fmt.Errorf("StaleExposureSources: %w", err)
 	}
@@ -71,7 +71,7 @@ func (r *CHRepo) RetractExposure(ctx context.Context, ids []string, before time.
 	in, args := dbutil.CHIn(ids)
 	qCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if err := r.ch.Exec(qCtx, fmt.Sprintf(retractExposureVersions, in), append(args, before)...); err != nil {
+	if err := r.ch.Exec(qCtx, fmt.Sprintf(retractExposureVersions, in), append(args, before.UnixNano())...); err != nil {
 		return fmt.Errorf("RetractExposure: %w", err)
 	}
 	return nil

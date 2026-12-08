@@ -1,0 +1,173 @@
+//go:build integration
+
+package jobs
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/stretchr/testify/require"
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/correlate"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/graphstore"
+	"github.com/vulngraph/vulngraph/internal/checks"
+	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/internal/db"
+)
+
+// Normalized provider observations; TestProjectFirewallRefreshPages separately
+// exercises SDK pagination and the collector's priority calculation.
+type projectFirewallFixture struct{ deny, partial atomic.Bool }
+
+func (f *projectFirewallFixture) Collect(context.Context, map[string]string) (collect.Result, error) {
+	now := time.Now()
+	res := collect.Result{Partial: f.partial.Load()}
+	// A single legitimate retirement stays within the production graph's 85% fidelity floor.
+	networks := []string{"target", "control"}
+	for i := range 6 {
+		networks = append(networks, fmt.Sprintf("stable-%d", i))
+	}
+	for _, net := range networks {
+		changed := net == "target" && f.deny.Load()
+		numeric := map[bool]string{true: "true", false: "false"}
+		meta := map[string]string{"network": net, "direction": "INGRESS", "disabled": "false", "priority": "200", "source_ranges": "0.0.0.0/0", "allowed": "tcp:22", "open_to_internet": "true", "ssh_open_to_internet": numeric[!changed], "shadowed_by_deny": numeric[changed], "rdp_open_to_internet": "false", "all_ports_open_to_internet": "false", "open_ports": "tcp:22"}
+		if changed {
+			meta["open_ports"] = ""
+		}
+		fw := asset.Asset{ID: "project/firewall/" + net, Name: net, Type: "gcp_firewall", AccountID: "project", Provider: asset.ProviderGCP, Metadata: meta, DiscoveredAt: now, LastSeen: now}
+		vm := asset.Asset{ID: "project/vm/" + net, Type: "gce_instance", Name: net, AccountID: "project", Provider: asset.ProviderGCP, PublicIP: "203.0.113.4", Metadata: map[string]string{"firewall_rules_complete": "true", "network": net, "network_interfaces": fmt.Sprintf(`[{"network_project":"project","network":"%s","private_ipv4":"10.0.0.2","public_ipv4":"203.0.113.4"}]`, net)}, DiscoveredAt: now, LastSeen: now}
+		res.Assets = append(res.Assets, fw, vm)
+		if changed {
+			fw.ID += "-deny"
+			fw.Name += "-deny"
+			fw.Metadata = map[string]string{"direction": "INGRESS", "priority": "100", "network": net, "disabled": "false", "denied": "tcp:22", "source_ranges": "0.0.0.0/0", "deny_world": "true"}
+			res.Assets = append(res.Assets, fw)
+		}
+	}
+	return res, nil
+}
+
+func TestTrackedProjectFirewallLifecycle(t *testing.T) {
+	if os.Getenv("PERF_ENVELOPE_ISOLATED") != "1" || os.Getenv("PERF_POSTGRES_URL") == "" {
+		t.Skip("requires isolated migrated envelope stores")
+	}
+	ctx := t.Context()
+	pool, err := db.NewPool(ctx, os.Getenv("PERF_POSTGRES_URL"), db.MaxConnsWorker)
+	require.NoError(t, err)
+	defer pool.Close()
+	ch, err := db.NewCH(ctx, os.Getenv("PERF_APP_CLICKHOUSE_URL"), 4)
+	require.NoError(t, err)
+	defer ch.Close()
+	cipher, err := connector.NewCipher(testKey(t))
+	require.NoError(t, err)
+	conns := connector.NewService(connector.NewPGRepo(pool), cipher)
+	c, err := conns.Create(ctx, connector.TypeGCP, "project", map[string]string{"project_id": "project"}, "")
+	require.NoError(t, err)
+	inv := asset.NewService(asset.NewCHRepo(ch))
+	fs := finding.NewService(finding.NewCHRepo(ch))
+	graph, err := graphstore.Open("", 512, 2, 2, "")
+	require.NoError(t, err)
+	defer graph.Close()
+	graph.SetLoadThreads(2)
+	sample := new(projectFirewallFixture)
+	reg := collect.NewRegistry()
+	reg.Register(connector.TypeGCP, sample)
+	sources := make(map[connector.Type]*changeObservation)
+	for _, tc := range changeCases {
+		switch tc.kind {
+		case connector.TypeAWS, connector.TypeAzure, connector.TypeKubernetes, connector.TypeCloudflare, connector.TypeOCI:
+			source := &changeObservation{tc: tc, id: "refresh-" + string(tc.kind)}
+			sources[tc.kind] = source
+			reg.Register(tc.kind, source)
+		}
+	}
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &SyncWorker{pool: pool, connectors: conns, assets: inv, findings: fs, registry: reg, checks: checks.Default()})
+	rule := correlate.NewService(correlate.NewCHRepo(ch), inv, []correlate.Rule{correlate.InternetReachability{}}).WithStagedViews(correlate.DefaultStagedViewLimits())
+	river.AddWorker(workers, &CorrelateWorker{correlate: rule})
+	river.AddWorker(workers, &LadybugRebuildWorker{ladybug: LadybugSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{fs}) })})
+	addRescueOnlyWorkers(workers)
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: map[string]river.QueueConfig{queueSync: {MaxWorkers: 1}, queueCorrelate: {MaxWorkers: 1}, queueGraph: {MaxWorkers: 1}}})
+	require.NoError(t, err)
+	q := NewEnqueuer(client)
+	// A scheduled ordinary sync cannot issue an agent receipt.
+	require.NoError(t, q.EnqueueSync(ctx, c.ID))
+	busy, err := q.RequestConnectorRefresh(ctx, c.ID)
+	require.NoError(t, err)
+	require.Zero(t, busy)
+	require.NoError(t, client.Start(ctx))
+	defer func() {
+		stop, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		require.NoError(t, client.StopAndCancel(stop))
+	}()
+	request := func(connectorID, expected string) {
+		t.Helper()
+		var id int64
+		require.Eventually(t, func() bool {
+			var err error
+			id, err = q.RequestConnectorRefresh(ctx, connectorID)
+			require.NoError(t, err)
+			return id > 0
+		}, time.Minute, 100*time.Millisecond)
+		require.Eventually(t, func() bool {
+			_, state, err := q.GroupRefreshStatus(ctx, id)
+			require.NoError(t, err)
+			return state == expected
+		}, time.Minute, 100*time.Millisecond)
+	}
+	for _, blocked := range []bool{false, true} {
+		sample.deny.Store(blocked)
+		request(c.ID, "worker_graph_ready")
+		for _, net := range []string{"target", "control"} {
+			want := int64(1)
+			if net == "target" && blocked {
+				want = 0
+			}
+			open, err := fs.List(ctx, finding.Filter{ResourceID: "project/firewall/" + net, CheckID: "gcp-firewall-ssh-open-internet"})
+			require.NoError(t, err)
+			require.Len(t, open, int(want))
+			n := envelopeNativeCount(t, ctx, graph, "MATCH (v:Asset)-[:ExposedToInternet]->(i:Asset) WHERE v.id='project/vm/"+net+"' AND i.id='internet' RETURN count(*) AS n")
+			require.Equal(t, want, n, net)
+		}
+	}
+	sample.partial.Store(true)
+	request(c.ID, "partial_inventory")
+	require.Len(t, sources, 5)
+	for kind, source := range sources {
+		cfg := make(map[string]string)
+		for k, v := range source.tc.config {
+			cfg[k] = v
+		}
+		if kind == connector.TypeKubernetes {
+			cfg["cluster_name"] = source.id
+		}
+		conn, err := conns.Create(ctx, kind, source.id, cfg, "")
+		require.NoError(t, err)
+		for _, open := range []bool{true, false} {
+			source.open.Store(open)
+			request(conn.ID, "worker_graph_ready")
+			a, err := inv.Get(ctx, source.id)
+			require.NoError(t, err)
+			want := source.tc.after
+			if open {
+				want = source.tc.before
+			}
+			require.Equal(t, want, a.Metadata[source.tc.field], kind)
+			if source.tc.check != "" {
+				rows, err := fs.List(ctx, finding.Filter{ResourceID: source.id, CheckID: source.tc.check, IncludeResolved: true})
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Equal(t, !open, rows[0].Resolved(), kind)
+			}
+		}
+	}
+}

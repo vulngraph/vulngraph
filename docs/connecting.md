@@ -127,6 +127,42 @@ already running, retry the request for a newer discrepancy. A targeted read
 leaves full inventory success and deletion evidence untouched. A live describe
 on its own continues to be read-only.
 
+### Refresh one cloud connector and follow it to the worker graph
+
+When a live check disagrees with inventory, an admin can call
+`request_connector_refresh` with `{"connector_id":"<connector UUID>"}`.
+The worker rereads the configured scope using the connector's credentials.
+The request does not accept replacement resource data. Choose the connector
+that owns the observation:
+
+| Connector | Example discrepancy to investigate |
+| --- | --- |
+| AWS account | A changed security group affects several attached resources. For a single home-region group, the targeted tool above costs less. |
+| GCP project | A higher-priority VPC firewall deny overrides an SSH allow on one network. Recheck both the finding on the firewall and the VM's exposure edge. |
+| Azure subscription | An NSG rule or its NIC/subnet attachment changed. Inspect the affected VM and both attachment levels. |
+| OCI | A bucket's public access changed in a configured compartment and region. |
+| Kubernetes | A workload's pod security settings changed in the configured cluster. |
+| Cloudflare | A DNS record's target or proxy flag changed in the configured zone. |
+
+Poll `get_resource_refresh_status` with the returned `refresh_id`. The stages
+are `connector_inventory`, `full_correlation`, then `worker_graph`. A full
+correlation reads across the estate, so use this path for investigated
+discrepancies. A `busy` response means retry later for a tracked observation.
+If the collector reports incomplete inventory, the receipt ends at
+`partial_inventory`. Check connector health and permissions before retrying.
+A graph-disabled deployment ends at `graph_disabled`. At `worker_graph_ready`,
+query the finding and relationship again. A separate serving replica can lag.
+A graph rebuild that rejects an unexpected drop in inventory retains the previous
+graph and the receipt stays at the graph stage for retry or investigation.
+
+Coverage follows the resources and permissions of the selected connector.
+For GCP, the classic VPC firewall model can withdraw an older exposure when
+the complete project-local interface and rule evidence shows a deny and no
+remaining open path. Missing interface ownership and Shared VPC host-project
+policy leave that inference unresolved. Organization firewall policies, Azure
+effective-path verification and OCI network reachability require evidence
+beyond a completed refresh. Cloudflare DNS answers describe DNS configuration.
+
 ## Cloudflare DNS
 
 Create a custom API token with **Zone Read** and **DNS Read**, restricted to

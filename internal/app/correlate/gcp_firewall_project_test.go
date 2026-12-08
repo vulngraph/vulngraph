@@ -214,3 +214,10 @@ func TestGCPFirewall_MultiNICInstanceIsOnEveryInterfaceNetwork(t *testing.T) {
 		require.Equal(t, multiNIC.ID, reach[0].DstID)
 	})
 }
+
+func TestFirewallAppliesDoesNotJoinSharedVPCByName(t *testing.T) {
+	inst := asset.Asset{AccountID: "service", Metadata: map[string]string{"network": "default", "network_interfaces": `[{"network":"default","network_project":"host"}]`}}
+	require.False(t, gceOnNetwork(inst, "default"))
+	inst.Metadata["network_interfaces"] = `[{"network":"default","network_project":"host"},{"network":"app","network_project":"service"}]`
+	require.True(t, gceOnNetwork(inst, "app"))
+}

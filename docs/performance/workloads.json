@@ -5133,6 +5133,7 @@
         "mcp:execute_action",
         "mcp:get_cloudtrail_events",
         "mcp:get_resource_refresh_status",
+        "mcp:request_connector_refresh",
         "mcp:request_security_group_refresh",
         "mcp:live_aws_describe"
       ],

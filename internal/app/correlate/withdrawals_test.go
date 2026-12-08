@@ -79,6 +79,8 @@ func TestSweepPublishesWhenStoredExposureIsUnreadable(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, n)
 	require.Empty(t, w.retracted)
+	_, err = svc.CorrelateForRefresh(t.Context())
+	require.ErrorContains(t, err, "withdrawal lookup incomplete")
 }
 
 func TestMassWithdrawalIsLeftToAgeOut(t *testing.T) {
@@ -192,5 +194,43 @@ func TestWithdrawalsRefuseOversizedInputOrRetainedMatches(t *testing.T) {
 		require.True(t, w.refused)
 		require.Empty(t, store.retracted)
 		require.LessOrEqual(t, w.matchedBytes, asset.ExposureLookupBytes)
+	}
+}
+
+func TestGCPDenyRetractsOnlyCompleteAffectedNetwork(t *testing.T) {
+	allow := worldFW("ssh", "200", "0.0.0.0/0", "tcp:22", "")
+	deny := worldFW("deny", "100", "0.0.0.0/0", "", "tcp:22")
+	const nic = `[{"network_project":"proj","network":"default","private_ipv4":"10.0.0.2","public_ipv4":"203.0.113.4"}]`
+	vm := publicGCE("network_interfaces", nic, "firewall_rules_complete", "true")
+	for _, test := range []struct {
+		name, nics, complete string
+		rules                []asset.Asset
+		withdraw             bool
+	}{
+		{"initial", nic, "true", []asset.Asset{allow}, false},
+		{"matching deny", nic, "true", []asset.Asset{allow, deny}, true},
+		{"other port still open", nic, "true", []asset.Asset{allow, deny, worldFW("https", "200", "0.0.0.0/0", "tcp:443", "")}, false},
+		{"missing rules", nic, "false", []asset.Asset{allow, deny}, false},
+		{"unread interface", strings.Replace(nic, `"network":"default"`, `"network":"default","unknown":true`, 1), "true", []asset.Asset{allow, deny}, false},
+		{"shared network", strings.Replace(nic, `"proj"`, `"host-project"`, 1), "true", []asset.Asset{allow, deny}, false},
+		{"legacy network owner", strings.Replace(nic, `"network_project":"proj",`, "", 1), "true", []asset.Asset{allow, deny}, false},
+		{"empty read", nic, "true", nil, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			other := publicGCE("network_interfaces", strings.Replace(nic, "default", "other", 1), "firewall_rules_complete", "true")
+			other.ID = "other-vm"
+			otherAllow := worldFW("other-ssh", "200", "0.0.0.0/0", "tcp:22", "", "network", "other")
+			vm.Metadata["network_interfaces"] = test.nics
+			vm.Metadata["firewall_rules_complete"] = test.complete
+			w := &fakeWriter{stale: []string{vm.ID, other.ID}}
+			svc := NewService(fakeLoader{assets: append([]asset.Asset{vm, other, otherAllow}, test.rules...)}, w, []Rule{InternetReachability{}})
+			_, err := svc.Correlate(t.Context())
+			require.NoError(t, err)
+			if test.withdraw {
+				require.Equal(t, [][]string{{vm.ID}}, w.retracted)
+			} else {
+				require.Empty(t, w.retracted)
+			}
+		})
 	}
 }

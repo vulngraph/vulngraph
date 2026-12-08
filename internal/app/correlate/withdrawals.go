@@ -2,6 +2,8 @@ package correlate
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -92,15 +94,19 @@ func (w *withdrawals) probe(ctx context.Context, store assetStore, candidates []
 	return true
 }
 
-func (w *withdrawals) retract(ctx context.Context, store assetStore) {
-	if w == nil || w.refused || len(w.matched) == 0 {
-		return
+func (w *withdrawals) retract(ctx context.Context, store assetStore) error {
+	if w != nil && w.refused {
+		return errors.New("correlate: exposure withdrawal lookup incomplete")
+	}
+	if w == nil || len(w.matched) == 0 {
+		return nil
 	}
 	ids := slices.Sorted(maps.Keys(w.matched))
 	logger := log.FromContext(ctx)
 	if err := store.RetractExposure(ctx, ids, w.start); err != nil {
 		logger.Warn().Err(err).Msg("correlate: retracting withdrawn exposures failed — they age out instead")
-		return
+		return fmt.Errorf("correlate: retract exposure: %w", err)
 	}
 	logger.Info().Int("retracted", len(ids)).Strs("sample_asset_ids", ids[:min(len(ids), demotionLogSample)]).Msg("correlate: retracted exposure edges of assets observed without public access")
+	return nil
 }

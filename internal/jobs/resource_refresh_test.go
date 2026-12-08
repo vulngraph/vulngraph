@@ -55,4 +55,16 @@ func TestRefreshStatusRequiresCompletedLinkedStages(t *testing.T) {
 	require.Error(t, err)
 	_, _, err = groupRefreshStatus(t.Context(), jobs, 2)
 	require.Error(t, err)
+
+	jobs[1] = row(1, SyncConnectorArgs{ConnectorID: "project", ConnectorReceipt: true}, 2)
+	_, _, err = groupRefreshStatus(t.Context(), jobs, 1)
+	require.Error(t, err, "a partial correlate cannot complete a full inventory receipt")
+	jobs[2] = row(2, CorrelateArgs{RefreshID: 1}, 3)
+	jobs[2].State = rivertype.JobStateRetryable
+	status("full_correlation", "retryable")
+	jobs[2].State = rivertype.JobStateCompleted
+	jobs[3] = row(3, LadybugRebuildArgs{RefreshID: 1}, "worker_graph_ready")
+	status("worker_graph", "worker_graph_ready")
+	jobs[1] = row(1, SyncConnectorArgs{ConnectorID: "project", ConnectorReceipt: true}, "partial_inventory")
+	status("connector_inventory", "partial_inventory")
 }

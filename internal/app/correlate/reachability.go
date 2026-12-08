@@ -122,10 +122,12 @@ func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitD
 	// governing the instance leave open, evaluated per port, protocol and IP
 	// family in priority order (gcp_firewall_exposure.go).
 	for _, inst := range g.GCEInstances() {
-		if edge, ok := gceExposure(g, inst); ok {
+		if edge, ok, denied := gceExposure(g, inst); ok {
 			if !emitEdge(edge) {
 				return
 			}
+		} else if denied && !emitDemotion(Demotion{AssetID: inst.ID, AssetType: inst.Type, Reason: "gcp_firewall_deny"}) {
+			return
 		}
 	}
 

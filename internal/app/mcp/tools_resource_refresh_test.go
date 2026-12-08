@@ -30,6 +30,10 @@ func (q *refreshStub) RequestGroupRefresh(_ context.Context, id, account, region
 	q.requested = []string{id, account, region, group}
 	return 42, nil
 }
+func (q *refreshStub) RequestConnectorRefresh(_ context.Context, id string) (int64, error) {
+	q.requested = []string{id}
+	return 43, nil
+}
 func (q *refreshStub) GroupRefreshStatus(_ context.Context, id int64) (string, string, error) {
 	q.statusID = id
 	return "worker_graph", "worker_graph_ready", nil
@@ -63,4 +67,25 @@ func TestAgentRefreshAuthorizesAndUsesInventoryIdentity(t *testing.T) {
 	require.Zero(t, q.statusID)
 	require.Nil(t, rpcCtx(t, adminCtx(), h, status).Error)
 	require.EqualValues(t, 42, q.statusID)
+}
+
+func TestConnectorRefreshCoverageAndAuthorization(t *testing.T) {
+	for _, kind := range []connector.Type{connector.TypeAWS, connector.TypeGCP, connector.TypeAzure, connector.TypeOCI, connector.TypeKubernetes, connector.TypeCloudflare, connector.TypeAWSOrg, connector.TypeDemo} {
+		t.Run(string(kind), func(t *testing.T) {
+			q := new(refreshStub)
+			audit := new(fakeAuditSink)
+			h := newHandler().WithAudit(audit).WithResourceRefresh(q, refreshAssets{}, refreshConnector{connector.Connector{ID: "scope", Enabled: true, Type: kind}}, unlimited{})
+			call := toolCall(t, "request_connector_refresh", map[string]any{"connector_id": "scope"})
+			require.NotNil(t, rpcCtx(t, analystCtx(), h, call).Error)
+			result := rpcCtx(t, adminCtx(), h, call)
+			if kind == connector.TypeAWSOrg || kind == connector.TypeDemo {
+				require.NotNil(t, result.Error)
+				require.Empty(t, q.requested)
+				return
+			}
+			require.Nil(t, result.Error)
+			require.Equal(t, []string{"scope"}, q.requested)
+			require.Len(t, audit.events, 1)
+		})
+	}
 }

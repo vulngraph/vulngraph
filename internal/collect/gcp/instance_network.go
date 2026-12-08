@@ -2,6 +2,7 @@ package gcp
 
 import (
 	"fmt"
+	"strings"
 
 	compute "google.golang.org/api/compute/v1"
 )
@@ -9,11 +10,12 @@ import (
 // Each public address stays with its own network and destination. Combining
 // the primary NIC's network with another NIC's public IP invents a path.
 type gceNetworkInterface struct {
-	Network      string   `json:"network"`
-	PrivateIPv4  string   `json:"private_ipv4"`
-	PublicIPv4   string   `json:"public_ipv4"`
-	ExternalIPv6 []string `json:"external_ipv6"`
-	Unknown      bool     `json:"unknown,omitempty"`
+	NetworkProject string   `json:"network_project,omitempty"`
+	Network        string   `json:"network"`
+	PrivateIPv4    string   `json:"private_ipv4"`
+	PublicIPv4     string   `json:"public_ipv4"`
+	ExternalIPv6   []string `json:"external_ipv6"`
+	Unknown        bool     `json:"unknown,omitempty"`
 }
 
 func applyGCENetworkInterfaces(g *gceInstance, interfaces []*compute.NetworkInterface) {
@@ -27,7 +29,7 @@ func applyGCENetworkInterfaces(g *gceInstance, interfaces []*compute.NetworkInte
 			g.NetworkInterfaces = append(g.NetworkInterfaces, gceNetworkInterface{Unknown: true})
 			continue
 		}
-		n := gceNetworkInterface{Network: lastSegment(ni.Network), PrivateIPv4: ni.NetworkIP}
+		n := gceNetworkInterface{NetworkProject: networkOwner(ni.Network), Network: lastSegment(ni.Network), PrivateIPv4: ni.NetworkIP}
 		if g.Network == "" {
 			g.Network, g.PrivateIP = n.Network, n.PrivateIPv4
 		}
@@ -70,4 +72,15 @@ func gceExternalIPObserved(interfaces []gceNetworkInterface) bool {
 		}
 	}
 	return true
+}
+
+// Compute returns a network self-link. A service project's VM can use a
+// same-named Shared VPC owned by a different project.
+func networkOwner(link string) string {
+	p := strings.Split(strings.Trim(link, "/"), "/")
+	n := len(p)
+	if n < 5 || p[n-5] != "projects" || p[n-3] != "global" || p[n-2] != "networks" || p[n-1] == "" {
+		return ""
+	}
+	return p[n-4]
 }

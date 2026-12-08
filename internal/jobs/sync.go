@@ -27,6 +27,8 @@ import (
 
 // SyncConnectorArgs runs a full sync of one connector.
 type SyncConnectorArgs struct {
+	// Receipt is excluded from the River unique key: an agent must contend with scheduled full syncs.
+	ConnectorReceipt    bool                     `json:"connector_receipt,omitempty"`
 	ConnectorID         string                   `json:"connector_id" river:"unique"`
 	TrackRefresh        bool                     `json:"track_refresh,omitempty" river:"unique"`
 	SecurityGroupChange *aws.SecurityGroupChange `json:"security_group_change,omitempty" river:"unique"`
@@ -649,6 +651,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	runErr = syncOutcome(ctx, runErr)
 	if recErr := recordSync(ctx, w.connectors, c.ID, runErr, cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")
+		if job.Args.ConnectorReceipt {
+			return errors.Join(runErr, recErr)
+		}
 	}
 	if runErr != nil {
 		// A permanent failure (e.g. the hub can't assume this account's role)
@@ -664,6 +669,12 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		Bool("skipped", skipped).
 		Dur("elapsed", time.Since(start)).
 		Msg("connector synced")
+	if job.Args.ConnectorReceipt {
+		if partial {
+			return river.RecordOutput(ctx, "partial_inventory")
+		}
+		return queueRefreshStage(ctx, CorrelateArgs{RefreshID: job.ID})
+	}
 	return nil
 }
 

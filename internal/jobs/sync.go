@@ -28,6 +28,7 @@ import (
 // SyncConnectorArgs runs a full sync of one connector.
 type SyncConnectorArgs struct {
 	ConnectorID         string                   `json:"connector_id" river:"unique"`
+	TrackRefresh        bool                     `json:"track_refresh,omitempty" river:"unique"`
 	SecurityGroupChange *aws.SecurityGroupChange `json:"security_group_change,omitempty" river:"unique"`
 }
 
@@ -112,9 +113,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	// Full inventories and distinct rule hints have separate durable jobs. Serialize
-	// reads and writes for event-enabled connectors so an older observation cannot
+	// reads and writes for AWS connectors so an older observation cannot
 	// publish after a newer one. A contending job leaves its River slot on snooze.
-	if c.Type == connector.TypeAWS && (c.Config["event_queue_name"] != "" || job.Args.SecurityGroupChange != nil) {
+	if c.Type == connector.TypeAWS && (w.pool != nil || c.Config["event_queue_name"] != "" || job.Args.SecurityGroupChange != nil) {
 		if w.pool == nil {
 			return errors.New("AWS event sync requires a database pool")
 		}
@@ -127,6 +128,15 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			defer cancel()
 			_ = tx.Rollback(cleanup)
 		}()
+		// The guarded sync uses other pool connections for its writes. Leave
+		// at least one free of long-lived guards even on small worker pools.
+		stats := w.pool.Stat()
+		if stats.MaxConns() < 2 {
+			return errors.New("AWS sync requires at least two worker pool connections")
+		}
+		if stats.AcquiredConns() >= stats.MaxConns() {
+			return river.JobSnooze(5 * time.Second)
+		}
 		var acquired bool
 		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", "aws-rule-sync:"+c.ID).Scan(&acquired); err != nil {
 			return fmt.Errorf("acquire AWS sync guard: %w", err)
@@ -138,7 +148,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if err != nil {
 			return fmt.Errorf("reload guarded AWS connector: %w", err)
 		}
-		if !c.Enabled || (job.Args.SecurityGroupChange != nil && c.Config["event_queue_name"] == "") {
+		if !c.Enabled || (job.Args.SecurityGroupChange != nil && !job.Args.TrackRefresh && c.Config["event_queue_name"] == "") {
 			return river.JobCancel(errors.New("AWS event connector disabled"))
 		}
 	}
@@ -155,7 +165,15 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	if job.Args.SecurityGroupChange != nil {
-		return w.refreshSecurityGroup(ctx, c, collector, *job.Args.SecurityGroupChange)
+		if err := w.refreshSecurityGroup(ctx, c, collector, *job.Args.SecurityGroupChange); err != nil {
+			return err
+		}
+		ids := []string{job.Args.SecurityGroupChange.GroupID}
+		if job.Args.TrackRefresh {
+			return queueRefreshStage(ctx, CorrelateArgs{ChangedIDs: ids, RefreshID: job.ID})
+		}
+		enqueuePartialCorrelate(ids)
+		return nil
 	}
 	if c.Type == connector.TypeKubernetes {
 		if err := w.connectors.ReserveKubernetesInventory(ctx, c); err != nil {

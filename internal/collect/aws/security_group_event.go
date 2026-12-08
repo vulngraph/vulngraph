@@ -27,6 +27,11 @@ var accountIdentifier = regexp.MustCompile("^[0-9]{12}$")
 
 var groupIdentifier = regexp.MustCompile("^sg-([0-9a-f]{8}|[0-9a-f]{17})$")
 
+// Valid reports whether the hint identifies one EC2 group in an account and region.
+func (c SecurityGroupChange) Valid() bool {
+	return groupIdentifier.MatchString(c.GroupID) && accountIdentifier.MatchString(c.Account) && c.Region != ""
+}
+
 // ParseSecurityGroupChange accepts the direct EventBridge envelope or the
 // envelope in an SNS notification delivered via a configured SQS queue.
 func ParseSecurityGroupChange(body []byte) (SecurityGroupChange, bool, error) {
@@ -61,10 +66,11 @@ func ParseSecurityGroupChange(body []byte) (SecurityGroupChange, bool, error) {
 		return SecurityGroupChange{}, false, nil
 	}
 	id := msg.Detail.RequestParameters.GroupID
-	if !groupIdentifier.MatchString(id) || !accountIdentifier.MatchString(msg.Account) || msg.Region == "" {
+	change := SecurityGroupChange{Account: msg.Account, Region: msg.Region, GroupID: id}
+	if !change.Valid() {
 		return SecurityGroupChange{}, false, errors.New("EC2 rule change lacks a valid account, region or group ID")
 	}
-	return SecurityGroupChange{Account: msg.Account, Region: msg.Region, GroupID: id}, true, nil
+	return change, true, nil
 }
 
 // ReadSecurityGroupChange verifies the connector identity before issuing a

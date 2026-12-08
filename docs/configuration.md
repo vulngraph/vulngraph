@@ -56,7 +56,7 @@ ClickHouse and refuses to run without it. The `user` command also reads
 | `ADDR` | serve | `:8080` | `host:port` | No | Listen address of the HTTP server. |
 | `FRAMEWORKS_DIR` | serve | unset (NIST SP 800-53 only) | directory path | No | Directory of your own requirement-framework files (`*.yaml`), listed in the Framework requirements section next to NIST with the file name as their source. `serve` refuses to start if a file cannot be parsed, maps a control that does not exist, or reuses a framework id; the error names the file. Read at startup, so a change needs a restart. Format and examples: [`docs/frameworks`](frameworks/README.md). Helm: `config.frameworksConfigMap`. |
 | `PG_MAX_CONNS_SERVE` | serve | `10` | int | No | Postgres pool size for the serve pod. Its `/readyz` check holds one more connection outside the pool. |
-| `PG_MAX_CONNS_WORKER` | worker | `30` | int | No | Postgres pool size for the worker pod. |
+| `PG_MAX_CONNS_WORKER` | worker | `30` | int | No | Postgres pool size for the worker pod. AWS account syncs require at least two connections: one guards the connector while another remains available for repository operations. |
 | `PG_MAX_CONNS_SCANNER` | scanner | `10` | int | No | Postgres pool size for the scanner pod. Keep the sum across pods comfortably under Postgres's `max_connections`. |
 | `CH_MAX_CONCURRENT` | all | `8` | int | No | Per-pod cap on concurrent ClickHouse queries. The connection pool is sized to this plus 4. The ClickHouse server's `max_concurrent_queries` must stay above the sum across every pod (serve replicas + worker + scanner), or queries are refused with `TOO_MANY_SIMULTANEOUS_QUERIES` under load; the chart derives it from the replica counts unless `clickhouse.tuning.maxConcurrentQueries` is set. |
 

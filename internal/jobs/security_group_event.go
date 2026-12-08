@@ -93,6 +93,5 @@ func (w *SyncWorker) refreshSecurityGroup(ctx context.Context, c connector.Conne
 	if err := w.connectors.UpdateSyncFingerprint(ctx, c.ID, combineSyncFingerprint(fp)); err != nil {
 		return fmt.Errorf("record pending full comparison: %w", err)
 	}
-	enqueuePartialCorrelate(ids)
 	return nil
 }

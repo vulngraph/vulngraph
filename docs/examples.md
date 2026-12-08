@@ -82,6 +82,11 @@ An illustrative exchange (the demo account has no live cloud behind it, so this 
 The graph can be read by anyone with access. A live call costs an audited cloud API call and needs an admin,
 so use it when the graph says it is not sure.
 
+If the live check instead shows that port 22 was closed, an admin MCP client can
+request a reread of that group and follow its refresh ID through correlation.
+Query the finding and its graph path again when the worker reports ready.
+[Reconcile a discrepancy reported by an agent](connecting.md#reconcile-a-discrepancy-reported-by-an-agent).
+
 ## Ask the graph
 
 Everything is a node or an edge, so a question that spans tools is one query. The Graph page ships 46

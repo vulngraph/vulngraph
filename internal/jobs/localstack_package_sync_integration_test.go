@@ -17,8 +17,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/correlate"
+	"github.com/vulngraph/vulngraph/internal/app/executor"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
+	"github.com/vulngraph/vulngraph/internal/app/mcp"
+	"github.com/vulngraph/vulngraph/pkg/promptfence"
 
 	sdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -247,12 +251,78 @@ func TestLocalStackPackageSync(t *testing.T) {
 	_, err = ec.RevokeSecurityGroupIngress(ctx, &ec2api.RevokeSecurityGroupIngressInput{GroupId: &sg, IpPermissions: ssh("0.0.0.0/0")})
 	require.NoError(t, err)
 	require.NoError(t, worker.Work(ctx, awsJob))
-	verifyMixedGraph(t, ctx, pool, ch, inv, findings, started)
+	verifyMixedGraph(t, ctx, pool, ch, inv, findings, started, func(graph *graphstore.Service) {
+		// Remove the event queue configuration. The agent can refresh this
+		// resource on demand independently of EventBridge delivery.
+		id := awsJob.Args.ConnectorID
+		cfg, err := cipher.EncryptWithAAD([]byte(`{"region":"us-east-1"}`), []byte("connector:"+id))
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, "UPDATE connectors SET config_enc=$2 WHERE id=$1", id, cfg)
+		require.NoError(t, err)
+		before, err := conns.Get(ctx, id)
+		require.NoError(t, err)
+		// With SQS switched off, a full sync and a targeted read still share
+		// the connector lock. Neither can publish across an older read.
+		func() {
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, tx.Rollback(ctx)) }()
+			_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "aws-rule-sync:"+id)
+			require.NoError(t, err)
+			var snooze *river.JobSnoozeError
+			require.ErrorAs(t, worker.Work(ctx, awsJob), &snooze)
+			args := SyncConnectorArgs{ConnectorID: id, TrackRefresh: true, SecurityGroupChange: &aws.SecurityGroupChange{Account: "000000000000", Region: "us-east-1", GroupID: sg}}
+			require.ErrorAs(t, worker.Work(ctx, &river.Job[SyncConnectorArgs]{Args: args}), &snooze)
+		}()
+		peer := strings.TrimSpace(string(input("private-sg.txt")))
+		pathQuery := fmt.Sprintf("MATCH (a:Asset)-[:AllowsFrom]->(b:Asset) WHERE a.id='%s' AND b.id='%s' RETURN count(*) AS n", sg, peer)
+		require.Zero(t, envelopeNativeCount(t, ctx, graph, pathQuery))
+		perms := append(ssh("0.0.0.0/0"), types.IpPermission{IpProtocol: sdk.String("tcp"), FromPort: sdk.Int32(443), ToPort: sdk.Int32(443), UserIdGroupPairs: []types.UserIdGroupPair{{GroupId: &peer}}})
+		_, err = ec.AuthorizeSecurityGroupIngress(ctx, &ec2api.AuthorizeSecurityGroupIngressInput{GroupId: &sg, IpPermissions: perms})
+		require.NoError(t, err)
+		h := mcp.NewHandler(inv, findings, nil, nil, nil, nil, nil, nil, nil, nil, nil).
+			WithAudit(executor.NewCHAuditRepo(ch)).
+			WithResourceRefresh(NewEnqueuer(queue), inv, conns, auth.NewKeyedLimiter(1, 2))
+		call := func(name string, args map[string]string) map[string]string {
+			t.Helper()
+			payload, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+			require.NoError(t, err)
+			r := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(string(payload))).WithContext(auth.ContextWithUser(ctx, auth.User{ID: "operator", Email: "operator@example.org", Role: auth.RoleAdmin}))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			require.Equal(t, http.StatusOK, w.Code)
+			var rpc struct {
+				Result struct{ Content []struct{ Text string } }
+				Error  json.RawMessage
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rpc))
+			require.Empty(t, rpc.Error, w.Body.String())
+			require.Len(t, rpc.Result.Content, 1)
+			var result map[string]string
+			raw := strings.TrimSuffix(strings.TrimPrefix(rpc.Result.Content[0].Text, promptfence.Open), promptfence.Close)
+			require.NoError(t, json.Unmarshal([]byte(raw), &result))
+			return result
+		}
+		accepted := call("request_security_group_refresh", map[string]string{"connector_id": id, "resource_id": sg})
+		require.Equal(t, "accepted", accepted["state"])
+		require.NotEmpty(t, accepted["refresh_id"])
+		require.Eventually(t, func() bool {
+			status := call("get_resource_refresh_status", map[string]string{"refresh_id": accepted["refresh_id"]})
+			return status["stage"] == "worker_graph" && status["state"] == "worker_graph_ready"
+		}, 2*time.Minute, 100*time.Millisecond)
+		open, err := findings.List(ctx, filter)
+		require.NoError(t, err)
+		require.Len(t, open, 1, "targeted read reopens the SSH finding")
+		after, err := conns.Get(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, before.LastSuccessAt, after.LastSuccessAt)
+		require.EqualValues(t, 1, envelopeNativeCount(t, ctx, graph, pathQuery))
+	})
 
 }
 
 // Drive the real correlate-to-rebuild queue handoff. Other periodic queues are outside this timing.
-func verifyMixedGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch *db.CH, inv *asset.Service, findings *finding.Service, started time.Time) {
+func verifyMixedGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch *db.CH, inv *asset.Service, findings *finding.Service, started time.Time, checkRefresh func(*graphstore.Service)) {
 	t.Helper()
 	graph, err := graphstore.Open("", 512, 2, 2, "")
 	require.NoError(t, err)
@@ -290,6 +360,10 @@ func verifyMixedGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch 
 	require.NoError(t, syncGraph.Sync(ctx))
 	require.EqualValues(t, 1000, envelopeNativeCount(t, ctx, graph, "MATCH (a:Asset)-[:ConnectedViaSG]->(:Asset) WHERE a.type='ec2_instance' RETURN count(*) AS n"))
 	t.Logf("scoring drained and final graph verified %.3fs from first sync", time.Since(started).Seconds())
+	startedRefresh := time.Now()
+	checkRefresh(graph)
+	require.EqualValues(t, 1000, envelopeNativeCount(t, ctx, graph, "MATCH (a:Asset)-[:ProtectedBy]->(:Asset) WHERE a.type='ec2_instance' RETURN count(*) AS n"))
+	t.Logf("agent request to confirmed worker graph and native query: %s", time.Since(startedRefresh))
 }
 
 // Drain the local scoring inputs after first graph publication. The offline

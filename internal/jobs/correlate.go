@@ -64,6 +64,7 @@ type EnrichCacheInvalidator interface {
 // a partial sweep (only rules relevant to the changed asset types, only the
 // needed asset types loaded). When empty it runs the full whole-graph sweep.
 type CorrelateArgs struct {
+	RefreshID  int64    `json:"refresh_id,omitempty"`
 	ChangedIDs []string `json:"changed_ids,omitempty"`
 }
 
@@ -188,7 +189,13 @@ func (w *CorrelateWorker) Work(ctx context.Context, job *river.Job[CorrelateArgs
 		if err := validateCorrelateIDs(job.Args.ChangedIDs); err != nil {
 			return err
 		}
-		return w.workPartial(ctx, job.Args.ChangedIDs)
+		if err := w.workPartial(ctx, job.Args.ChangedIDs); err != nil {
+			return err
+		}
+		if job.Args.RefreshID != 0 {
+			return queueRefreshStage(ctx, LadybugRebuildArgs{RefreshID: job.Args.RefreshID})
+		}
+		return nil
 	}
 	return w.workFull(ctx)
 }

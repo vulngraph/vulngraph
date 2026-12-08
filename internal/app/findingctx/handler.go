@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -62,6 +63,13 @@ type response struct {
 	SuppressionExpiresAt *time.Time `json:"suppression_expires_at,omitempty"`
 	SuppressionReason    string     `json:"suppression_reason,omitempty"`
 	SuppressedBy         string     `json:"suppressed_by,omitempty"`
+
+	// Notes are context people (or agents, until confirmed) attached to the
+	// finding; they never change the score or the suppression. notes_known=false
+	// means the read failed: notes is then absent and is not "no notes". notes
+	// is also absent when known and empty.
+	NotesKnown bool        `json:"notes_known"`
+	Notes      []note.View `json:"notes,omitempty"`
 
 	// Narrative is the deterministic plain-English risk story (see narrative.go).
 	Narrative         string                 `json:"narrative,omitempty"`
@@ -248,6 +256,8 @@ func toResponse(fc FindingContext) response {
 		SuppressionKnown: fc.SuppressionKnown,
 		IsSuppressed:     fc.Suppression.Suppressed,
 		ExceptionExpired: fc.Suppression.Expired,
+		NotesKnown:       fc.NotesKnown,
+		Notes:            fc.Notes,
 		Exposure: exposureResp{
 			PeersKnown:     fc.Exposure.PeersKnown,
 			InternetFacing: fc.Exposure.InternetFacing,

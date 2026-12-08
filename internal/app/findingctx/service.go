@@ -7,6 +7,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
@@ -40,12 +41,18 @@ type Suppressions interface {
 	State(ctx context.Context, findingID string) (suppress.State, error)
 }
 
+// Notes reads one finding's unexpired notes. note.Service implements it.
+type Notes interface {
+	ForSubject(ctx context.Context, kind, subjectID string) ([]note.Note, error)
+}
+
 type Service struct {
 	findings     Findings
 	context      ContextBuilder
 	reason       Reasoner
 	factors      FactorReader
 	suppressions Suppressions // nil => suppression standing unknown
+	notes        Notes        // nil => notes unknown
 }
 
 func NewService(f Findings, c ContextBuilder, r Reasoner, fr FactorReader) *Service {
@@ -55,6 +62,9 @@ func NewService(f Findings, c ContextBuilder, r Reasoner, fr FactorReader) *Serv
 // WithSuppressions wires the suppression read, so the detail view's
 // Suppress/Unsuppress toggle reflects the finding's real standing.
 func (s *Service) WithSuppressions(sp Suppressions) *Service { s.suppressions = sp; return s }
+
+// WithNotes wires the notes read. Without it NotesKnown is false.
+func (s *Service) WithNotes(n Notes) *Service { s.notes = n; return s }
 
 // Context assembles the full detail for one finding. The finding must exist
 // (propagates finding.ErrNotFound); reasoning and factors degrade gracefully —
@@ -78,12 +88,15 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		suppression      suppress.State
 		suppressionKnown bool
 
+		notes      []note.View
+		notesKnown bool
+
 		wg sync.WaitGroup
 	)
 
 	logger := log.FromContext(ctx)
 
-	wg.Add(4)
+	wg.Add(5)
 	go func() {
 		defer wg.Done()
 		// Critical path: a panic here must fail the request, not crash the pod.
@@ -131,6 +144,24 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		}
 		suppression, suppressionKnown = st, true
 	}()
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: notes read panicked; notes unknown")
+			}
+		}()
+		if s.notes == nil {
+			return
+		}
+		ns, err := s.notes.ForSubject(ctx, note.SubjectFinding, id)
+		if err != nil {
+			// Unknown, not "no notes": the response says so (notes_known).
+			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: notes read failed; notes unknown")
+			return
+		}
+		notes, notesKnown = note.Views(ns), true
+	}()
 	wg.Wait()
 
 	if packErr != nil {
@@ -140,6 +171,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 	out := FindingContext{
 		ContextPack: pack, Factors: factors, Narrative: buildNarrative(pack),
 		Suppression: suppression, SuppressionKnown: suppressionKnown,
+		Notes: notes, NotesKnown: notesKnown,
 	}
 	if reasonEntry.ActionClass != "" {
 		out.Reasoning = &Reasoning{

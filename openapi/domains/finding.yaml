@@ -421,10 +421,25 @@ components:
         owner_source: { $ref: '#/components/schemas/FindingOwnerSource' }
         owner_confidence: { type: string, enum: [high, medium, low] }
         environment: { $ref: '#/components/schemas/FindingEnvironment' }
+    FindingNote:
+      type: object
+      description: A note attached to a finding, as shown beside it. Context only.
+      required: [id, body, author, author_kind, status, created_at, expires_at]
+      properties:
+        id: { type: string }
+        body: { type: string }
+        author: { type: string }
+        author_kind: { type: string, enum: [person, agent] }
+        status:
+          type: string
+          enum: [confirmed, proposed]
+          description: A proposed note was written by an agent and no person has confirmed it yet.
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
     FindingContext:
       type: object
       description: Full assembled detail for one finding — the connected-graph context plus reasoning and score factors.
-      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired]
+      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known]
       properties:
         id: { type: string }
         source: { type: string }
@@ -470,6 +485,18 @@ components:
         suppression_expires_at: { type: string, format: date-time, description: 'When the current (or lapsed) suppression expires/expired. Absent when the finding was never suppressed.' }
         suppression_reason: { type: string }
         suppressed_by: { type: string }
+        notes_known:
+          type: boolean
+          description: >
+            False when the finding's notes could not be read. notes is then
+            absent, which is not the same as the finding having no notes.
+        notes:
+          type: array
+          description: >
+            Unexpired notes people (or agents, until confirmed) attached to the
+            finding, newest first. Context only: they never change the score or
+            the suppression. Absent when notes_known is false or there are none.
+          items: { $ref: '#/components/schemas/FindingNote' }
         narrative: { type: string, description: "Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing." }
         matched_url: { type: string, description: "Scanner-native: the exact URL/endpoint the check matched (including historical external-scanner evidence)." }
         evidence: { type: string, description: "Scanner-native: matched or extracted values that triggered the result." }

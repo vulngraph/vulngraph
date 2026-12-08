@@ -33,7 +33,8 @@ func (h *Handler) WithResourceResolver(r ResourceResolver, inv Investigator) *Ha
 			"ARN, or hostname, resolved by exact match only: an identifier that matches several assets (or none) is an " +
 			"error — use search_assets, then call again with the exact asset id. Returns: asset details, findings with " +
 			"signal scores (KEV/EPSS/exploitable) and each finding's suppression standing, blast radius, and an " +
-			"investigation summary. findings_known / suppression_known / blast_radius_known false means NOT MEASURED, " +
+			"investigation summary, and the asset's notes (context only; status proposed means no person has confirmed it). " +
+			"findings_known / suppression_known / notes_known / blast_radius_known false means NOT MEASURED, " +
 			"never 'none' or 'not suppressed'. Use this first when you receive a GuardDuty " +
 			"alert or any security alert.",
 		InputSchema: objSchema(map[string]any{

@@ -7,6 +7,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -27,6 +28,10 @@ type (
 		List(ctx context.Context) ([]suppress.Suppression, error)
 		ExpiredNow(sup suppress.Suppression) bool
 	}
+	// Notes reads a subject's unexpired notes. note.Service implements it.
+	Notes interface {
+		ForSubject(ctx context.Context, kind, subjectID string) ([]note.Note, error)
+	}
 )
 
 // Service assembles asset context.
@@ -34,6 +39,7 @@ type Service struct {
 	assets       BlastReader
 	findings     FindingLister
 	suppressions Suppressions // nil => suppression standing unknown
+	notes        Notes        // nil => notes unknown
 }
 
 func NewService(assets BlastReader, findings FindingLister) *Service {
@@ -44,6 +50,13 @@ func NewService(assets BlastReader, findings FindingLister) *Service {
 // reports suppression_known=false.
 func (s *Service) WithSuppressions(sp Suppressions) *Service {
 	s.suppressions = sp
+	return s
+}
+
+// WithNotes wires the notes read. Without it every investigation reports
+// notes_known=false.
+func (s *Service) WithNotes(n Notes) *Service {
+	s.notes = n
 	return s
 }
 
@@ -145,6 +158,8 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 		findingsPart += ")"
 	}
 
+	s.addNotes(ctx, out, a.ID)
+
 	blastPart := "blast radius unavailable"
 	br, err := s.assets.BlastRadius(ctx, a.ID, 3)
 	if err != nil {
@@ -171,6 +186,24 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 	out["investigation_summary"] = fmt.Sprintf("%s %s (risk score %d/100) — %s, %s",
 		a.Type, a.Name, a.RiskScore, findingsPart, blastPart)
 	return out
+}
+
+// addNotes sets the asset's notes on the bundle. A failed or unwired read is
+// notes_known=false with no notes key: an empty list would read as "nobody
+// has said anything about this asset". Notes are context only and never
+// enter the summary or any count.
+func (s *Service) addNotes(ctx context.Context, out map[string]any, assetID string) {
+	out["notes_known"] = false
+	if s.notes == nil {
+		return
+	}
+	notes, err := s.notes.ForSubject(ctx, note.SubjectAsset, assetID)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", assetID).Msg("assetctx: notes read failed; notes_known=false")
+		out["notes_reason"] = "the notes read failed"
+		return
+	}
+	out["notes"], out["notes_known"] = note.Views(notes), true
 }
 
 // ReachableFrom is the blast radius without its seed: the walk returns the

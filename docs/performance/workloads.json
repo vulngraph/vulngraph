@@ -5829,7 +5829,8 @@
         "module:internal/app/note/domain.go",
         "module:internal/app/note/handler.go",
         "module:internal/app/note/repo.go",
-        "module:internal/app/note/service.go"
+        "module:internal/app/note/service.go",
+        "module:internal/app/note/view.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

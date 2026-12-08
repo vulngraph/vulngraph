@@ -94,7 +94,8 @@ func (s *Service) assetToolDefs() []llm.Tool {
 			Description: "Full investigation context for ONE resource: asset details, its findings with signal scores and " +
 				"suppression standing, blast radius, and a summary. Accepts an asset ID, IP, EC2 instance ID, ARN or hostname, " +
 				"resolved by exact match only; an identifier that matches several assets or none is an error — use " +
-				"search_assets, then call again with the exact asset id. findings_known / suppression_known / " +
+				"search_assets, then call again with the exact asset id. Also returns the asset's notes (context only; " +
+				"status proposed = unconfirmed). findings_known / suppression_known / notes_known / " +
 				"blast_radius_known false means NOT MEASURED, never 'none' or 'not suppressed'. Start here for a question " +
 				"about one named resource.",
 			InputSchema: toolSchema{
@@ -125,7 +126,7 @@ func (s *Service) assetToolDefs() []llm.Tool {
 		tools = append(tools, llm.Tool{
 			Name: "get_finding_context",
 			Description: "Full context for one finding: the reasoning decision, blast radius, provenance (who owns it, where it was " +
-				"deployed from), the score-factor breakdown, its suppression standing, and peer findings on the same resource. " +
+				"deployed from), the score-factor breakdown, its suppression standing, its notes (context only; status proposed = unconfirmed; NotesKnown false = not read), and peer findings on the same resource. " +
 				"Use it to judge whether a finding is real and what it can reach.",
 			InputSchema: toolSchema{
 				Properties: map[string]any{

@@ -59,7 +59,7 @@ func TestOpenAPIContract(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM finding_suppressions WHERE finding_id = 'contract-suppressed'")
 		_, _ = pool.Exec(context.Background(), "DELETE FROM finding_suppressions WHERE finding_id = $1", routedFinding)
 		_, _ = pool.Exec(context.Background(), "DELETE FROM alert_channels WHERE name = $1", channelName)
-		_, _ = pool.Exec(context.Background(), "DELETE FROM notes WHERE subject_id = 'contract-note-subject'")
+		_, _ = pool.Exec(context.Background(), "DELETE FROM notes WHERE subject_id IN ('contract-note-subject', $1)", routedFinding)
 	})
 	suppressBody := `{"reason":"contract","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
 	noteBody := `{"subject_kind":"asset","subject_id":"contract-note-subject","body":"public on purpose","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
@@ -82,6 +82,8 @@ func TestOpenAPIContract(t *testing.T) {
 		{"list findings bad environment", http.MethodGet, "/api/findings?environment=production", admin, "", http.StatusBadRequest},
 		{"finding detail unsuppressed", http.MethodGet, "/api/findings/" + routedFinding, admin, "", http.StatusOK},
 		{"suppress routed finding", http.MethodPost, "/api/findings/" + routedFinding + "/suppress", admin, suppressBody, http.StatusCreated},
+		{"note on routed finding", http.MethodPost, "/api/notes", admin,
+			`{"subject_kind":"finding","subject_id":"` + routedFinding + `","body":"accepted by the owning team","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`, http.StatusCreated},
 		{"finding detail suppressed", http.MethodGet, "/api/findings/" + routedFinding, admin, "", http.StatusOK},
 		{"asset detail with owner", http.MethodGet, "/api/assets/" + routedAsset, admin, "", http.StatusOK},
 		{"create scoped channel", http.MethodPost, "/api/alerts/channels", admin, channelBody, http.StatusCreated},

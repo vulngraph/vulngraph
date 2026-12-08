@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 )
@@ -31,6 +32,12 @@ type FindingContext struct {
 	// Suppression is the zero value and must not be read as "not suppressed".
 	Suppression      suppress.State
 	SuppressionKnown bool
+	// Notes are the finding's unexpired notes, context only: they never change
+	// the score, the decision or the suppression above. NotesKnown is false
+	// when they could not be read (or no reader is wired), in which case Notes
+	// is nil and must not be read as "no notes".
+	Notes      []note.View
+	NotesKnown bool
 }
 
 // Reasoning is the cached 7-step layered decision for a finding:

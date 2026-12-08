@@ -502,13 +502,14 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		reasonCacheSvc,
 		signalRepo,
 	).WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
+	findingCtxSvc.WithNotes(noteSvc)
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
 	// graph context. Same blast provider as finding detail (Ladybug when available).
 	// Risk score is the Ladybug-served post-BFS one where a Ladybug tier holds the asset.
 	alertCtxSvc := alertctx.NewService(alertctx.NewCHRepo(ch), assetSvc, findingCtxBlast, findingSvc)
 	// Asset context for the assistants (MCP and chat): findings with their
 	// suppression standing, plus the blast radius.
-	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc)
+	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc)
 	var riskTiers []explore.Repo
 	if serveLadybug != nil {
 		riskTiers = append(riskTiers, serveLadybug)

@@ -92,3 +92,8 @@ func TestText_StaysUnderTheByteCapForALargeEstate(t *testing.T) {
 	require.Less(t, len(text), 2000, text)
 	require.Equal(t, text, ov.Text())
 }
+
+func TestText_EmptyChangesAreNoneOnlyWhenTheReadWasComplete(t *testing.T) {
+	require.Equal(t, "changes (24h): none\n", ChangesSection{Known: true}.line())
+	require.Equal(t, "changes (24h): incomplete read, none listed\n", ChangesSection{Known: true, CountsAtLeast: true}.line())
+}

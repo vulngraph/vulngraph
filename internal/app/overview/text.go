@@ -109,6 +109,9 @@ func (c ChangesSection) line() string {
 		total += n
 	}
 	if total == 0 {
+		if c.CountsAtLeast {
+			return "changes (24h): incomplete read, none listed\n"
+		}
 		return "changes (24h): none\n"
 	}
 	head := "changes (24h)"

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 )
 
@@ -137,6 +138,33 @@ func TestRuntimeEvents_RateLimited_429WithRetryAfter(t *testing.T) {
 		require.Equal(t, http.StatusAccepted, serve(t, h, ctx, "prod", hundred).Code)
 	}
 	rec := serve(t, h, ctx, "prod", hundred)
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	require.NotEmpty(t, rec.Header().Get("Retry-After"))
+}
+
+// A cluster name with a slash reaches the handler through the real pattern as
+// one path segment when the client escapes it.
+func TestRuntimeEvents_ClusterNameWithASlashIsOnePathSegment(t *testing.T) {
+	h, r := handlerRig()
+	r.assets.assets["region/prod/cluster"] = asset.Asset{ID: "region/prod/cluster", Type: "k8s_cluster", Region: "region/prod"}
+	r.assets.live["region/prod/cluster"] = true
+	ctx := keyCtx("runtime_events", auth.RoleAdmin)
+
+	require.Equal(t, http.StatusAccepted, serve(t, h, ctx, "region%2Fprod", falcoBody("", "")).Code)
+	require.Equal(t, "region/prod/cluster", r.store.rows[0].AssetID)
+	require.Equal(t, "region/prod", r.store.rows[0].Cluster)
+	require.Equal(t, http.StatusNotFound, serve(t, h, ctx, "region%2Fnope", falcoBody("", "")).Code)
+	require.Equal(t, http.StatusNotFound, serve(t, h, ctx, "region/prod", falcoBody("", "")).Code,
+		"an unescaped slash is a different path, which no route matches")
+}
+
+func TestRuntimeEvents_RequestBudget_429WithRetryAfter(t *testing.T) {
+	h, _ := handlerRig()
+	ctx := keyCtx("runtime_events", auth.RoleAdmin)
+	for range 1200 {
+		require.Equal(t, http.StatusAccepted, serve(t, h, ctx, "prod", falcoBody("", "")).Code)
+	}
+	rec := serve(t, h, ctx, "prod", falcoBody("", ""))
 	require.Equal(t, http.StatusTooManyRequests, rec.Code)
 	require.NotEmpty(t, rec.Header().Get("Retry-After"))
 }

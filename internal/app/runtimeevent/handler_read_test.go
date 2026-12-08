@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,11 +117,17 @@ func TestGetUnmatched(t *testing.T) {
 	for _, path := range []string{
 		"/api/runtime-events/unmatched",
 		"/api/runtime-events/unmatched?cluster=",
-		"/api/runtime-events/unmatched?cluster=a%2Fb",
+		"/api/runtime-events/unmatched?cluster=a%0Ab",
+		"/api/runtime-events/unmatched?cluster=a%00b",
+		"/api/runtime-events/unmatched?cluster=" + strings.Repeat("a", 254),
 	} {
 		require.Equal(t, http.StatusBadRequest, getRead(h, path).Code, path)
 	}
 	require.Equal(t, 1, reads.unmatchN, "a bad cluster never reaches the store")
+
+	slash := getRead(h, "/api/runtime-events/unmatched?cluster=region%2Fprod")
+	require.Equal(t, http.StatusOK, slash.Code, "a cluster name may contain a slash")
+	require.Equal(t, "region/prod", reads.gotCtx)
 
 	reads.err = errors.New("down")
 	require.Equal(t, http.StatusInternalServerError, getRead(h, "/api/runtime-events/unmatched?cluster=prod").Code)

@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
-	"regexp"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -51,9 +54,16 @@ func (e *RateLimitError) RetryAfterSeconds() int {
 	return max(1, int(math.Ceil(e.RetryAfter.Seconds())))
 }
 
-// clusterName is the shape a cluster name must have to be looked up. It has no
-// "/", so "<cluster>/cluster" can name only the cluster asset of that cluster.
-var clusterName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+=,-]{0,252}$`)
+// validClusterName reports whether s can name a cluster in a lookup: any
+// connector can store the operator's own text, so the rule is only that it is
+// printable UTF-8 of 1 to 253 bytes. Whether such a cluster exists is the exact
+// asset check's to decide.
+func validClusterName(s string) bool {
+	if s == "" || len(s) > maxName || !utf8.ValidString(s) {
+		return false
+	}
+	return !strings.ContainsFunc(s, unicode.IsControl)
+}
 
 // Refusal audit budget: per (caller, reason), one row a minute after a burst of
 // three. A suppressed refusal is logged, not audited.
@@ -142,74 +152,125 @@ func (s *Service) deliver(ctx context.Context, p Principal, cluster string, body
 	return counts, total, nil
 }
 
+// liveCluster returns the id of the cluster's own asset when it exists in the
+// inventory as a Kubernetes cluster of exactly this name and is live. The id is
+// "<cluster>/cluster", which another cluster's pod can also be named; the type
+// and region of what is found decide.
 func (s *Service) liveCluster(ctx context.Context, cluster string) (string, error) {
-	if !clusterName.MatchString(cluster) {
+	if !validClusterName(cluster) {
 		return "", ErrClusterNotFound
 	}
 	id := cluster + "/cluster"
-	live, err := s.assets.LiveIDs(ctx, []string{id})
+	found, err := s.read(ctx, cluster, map[string]string{id: typeCluster})
 	if err != nil {
 		return "", fmt.Errorf("liveCluster: %w", err)
 	}
-	if !slices.Contains(live, id) {
+	live, err := s.live(ctx, found)
+	if err != nil {
+		return "", fmt.Errorf("liveCluster: %w", err)
+	}
+	if !live[id] {
 		return "", ErrClusterNotFound
 	}
 	return id, nil
 }
 
+const (
+	typeCluster = "k8s_cluster"
+	typePod     = "k8s_pod"
+)
+
+// read returns, for each wanted id (mapped to the asset type it must have), the
+// asset found there, only when it is of that type and records this cluster as
+// its region: an id built from request text is evidence of nothing until the
+// asset it names says it is the right kind of thing in the right cluster.
+func (s *Service) read(ctx context.Context, cluster string, want map[string]string) (map[string]asset.Asset, error) {
+	out := map[string]asset.Asset{}
+	if len(want) == 0 {
+		return out, nil
+	}
+	ids := slices.Sorted(maps.Keys(want))
+	found, err := s.assets.ByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read: %w", err)
+	}
+	for _, a := range found {
+		if want[a.ID] == a.Type && a.Region == cluster {
+			out[a.ID] = a
+		}
+	}
+	return out, nil
+}
+
+// live reports which of the assets are live.
+func (s *Service) live(ctx context.Context, assets map[string]asset.Asset) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(assets) == 0 {
+		return out, nil
+	}
+	ids, err := s.assets.LiveIDs(ctx, slices.Sorted(maps.Keys(assets)))
+	if err != nil {
+		return nil, fmt.Errorf("live: %w", err)
+	}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
 // attach returns, per event, the id of the asset it is about, or "" when none
-// is found. It never guesses: only exact ids that exist and are live are used.
+// is found. It never guesses: only assets that exist at the exact id, are of the
+// expected type, belong to this cluster and are live are used. A pod's owner
+// metadata is trusted only from a live pod; otherwise Tetragon's own workload
+// fields name the owner, if that workload exists and is live.
 func (s *Service) attach(ctx context.Context, cluster, clusterID string, events []Event) ([]string, error) {
-	podIDs := make([]string, 0, len(events))
+	want := map[string]string{}
 	for _, ev := range events {
 		if id, ok := podID(cluster, ev); ok {
-			podIDs = append(podIDs, id)
+			want[id] = typePod
+		}
+		if id, typ, ok := tetragonWorkload(cluster, ev); ok {
+			want[id] = typ
 		}
 	}
-	slices.Sort(podIDs)
-	podIDs = slices.Compact(podIDs)
-	pods := map[string]asset.Asset{}
-	if len(podIDs) > 0 {
-		found, err := s.assets.ByIDs(ctx, podIDs)
-		if err != nil {
-			return nil, fmt.Errorf("attach: %w", err)
-		}
-		for _, a := range found {
-			if a.Type == "k8s_pod" {
-				pods[a.ID] = a
-			}
+	known, err := s.read(ctx, cluster, want)
+	if err != nil {
+		return nil, fmt.Errorf("attach: %w", err)
+	}
+	owners := map[string]string{}
+	for _, a := range known {
+		if id, typ, ok := metadataOwner(a); ok && known[id].ID == "" {
+			owners[id] = typ
 		}
 	}
-
-	candidates := slices.Clone(podIDs)
-	owners := make([]string, len(events))
-	for i, ev := range events {
-		owners[i] = ownerID(cluster, ev, pods)
-		if owners[i] != "" {
-			candidates = append(candidates, owners[i])
-		}
+	more, err := s.read(ctx, cluster, owners)
+	if err != nil {
+		return nil, fmt.Errorf("attach: %w", err)
 	}
-	live := map[string]bool{}
-	if len(candidates) > 0 {
-		ids, err := s.assets.LiveIDs(ctx, candidates)
-		if err != nil {
-			return nil, fmt.Errorf("attach: %w", err)
-		}
-		for _, id := range ids {
-			live[id] = true
-		}
+	maps.Copy(known, more)
+	live, err := s.live(ctx, known)
+	if err != nil {
+		return nil, fmt.Errorf("attach: %w", err)
 	}
 
 	targets := make([]string, len(events))
 	for i, ev := range events {
 		pid, hasPod := podID(cluster, ev)
-		switch {
-		case hasPod && live[owners[i]]:
-			targets[i] = owners[i]
-		case hasPod && live[pid] && pods[pid].ID != "":
+		if !hasPod {
+			if ev.Namespace == "" && ev.Pod == "" {
+				targets[i] = clusterID
+			}
+			continue
+		}
+		if live[pid] {
 			targets[i] = pid
-		case !hasPod && ev.Namespace == "" && ev.Pod == "":
-			targets[i] = clusterID
+			if id, _, ok := metadataOwner(known[pid]); ok && live[id] {
+				targets[i] = id
+			}
+			continue
+		}
+		if id, _, ok := tetragonWorkload(cluster, ev); ok && live[id] {
+			targets[i] = id
 		}
 	}
 	return targets, nil
@@ -223,27 +284,26 @@ func podID(cluster string, ev Event) (string, bool) {
 	return fmt.Sprintf("%s/pod/%s/%s", cluster, ev.Namespace, ev.Pod), true
 }
 
-// ownerID is the id of the workload that owns the event's pod: from the pod
-// asset's own owner metadata when the pod is known, else, for Tetragon, from
-// the workload the sensor names. The caller still checks the asset is live.
-func ownerID(cluster string, ev Event, pods map[string]asset.Asset) string {
-	pid, ok := podID(cluster, ev)
+// metadataOwner is the id and asset type of the workload a pod's own metadata
+// names as its owner.
+func metadataOwner(pod asset.Asset) (string, string, bool) {
+	id, ok := checks.WorkloadOwnerID(pod)
 	if !ok {
-		return ""
+		return "", "", false
 	}
-	if pod, found := pods[pid]; found {
-		id, _ := checks.WorkloadOwnerID(pod)
-		return id
+	return id, "k8s_" + strings.ToLower(pod.Metadata["owner_kind"]), true
+}
+
+// tetragonWorkload is the workload a Tetragon event names as the pod's owner:
+// the fallback for a pod that is gone from the inventory.
+func tetragonWorkload(cluster string, ev Event) (string, string, bool) {
+	if ev.Source != SourceTetragon || ev.Workload == "" || ev.Namespace == "" {
+		return "", "", false
 	}
-	if ev.Source != SourceTetragon || ev.Workload == "" {
-		return ""
-	}
-	owner := asset.Asset{
-		Type: "k8s_pod", Region: cluster,
+	return metadataOwner(asset.Asset{
+		Type: typePod, Region: cluster,
 		Metadata: map[string]string{"owner_kind": ev.WorkloadKind, "owner_name": ev.Workload, "namespace": ev.Namespace},
-	}
-	id, _ := checks.WorkloadOwnerID(owner)
-	return id
+	})
 }
 
 func (s *Service) recordRefusal(ctx context.Context, p Principal, cluster string, events int, err error) {
@@ -254,7 +314,7 @@ func (s *Service) recordRefusal(ctx context.Context, p Principal, cluster string
 		return
 	}
 	target := cluster
-	if !clusterName.MatchString(target) {
+	if !validClusterName(target) {
 		target = "unknown"
 	}
 	d := map[string]any{"reason": reason, "events": events}

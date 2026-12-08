@@ -46,8 +46,8 @@ components:
           - name: cluster
             in: query
             required: true
-            description: The cluster name as the Kubernetes connector stores it.
-            schema: { type: string }
+            description: The cluster name as the Kubernetes connector stores it: 1 to 253 bytes of printable UTF-8 (a name containing `/` is sent as `%2F`).
+            schema: { type: string, minLength: 1 }
         responses:
           '200':
             description: The cluster's unmatched event summaries.
@@ -81,10 +81,16 @@ components:
           `notice`, `informational`, `debug`, any case) is stored with no
           severity.
           Unknown fields are ignored; an object matching neither shape makes the
-          whole request a 400 naming its index. Each event is attached by exact
+          whole request a 400 naming its index, as does a namespace, pod or
+          Tetragon workload name that is not a valid Kubernetes name (these build
+          asset ids, so they are never clipped). Each event is attached by exact
           asset id to its pod's owning workload, else the pod, else (for a
-          host-level event) the cluster; an event that finds no asset is stored
-          as unmatched, never attached to a similar name. Nothing is truncated:
+          host-level event) the cluster; the asset found at the id must be of the
+          expected type and record this cluster as its region, and be live. A
+          pod's own owner metadata is used only while the pod is live; for a pod
+          gone from the inventory, Tetragon's workload fields name the owner. An
+          event that finds no asset is stored as unmatched, never attached to a
+          similar name. Nothing is truncated:
           over 1,000 objects (ignored ones included) is 400, over 1 MiB is 413.
           Free text is clipped and an event time more than 5 minutes ahead or
           more than 7 days old is rejected. Stored data is a bounded sample (at
@@ -97,8 +103,8 @@ components:
           - name: cluster
             in: path
             required: true
-            description: The cluster name as the Kubernetes connector stores it.
-            schema: { type: string }
+            description: The cluster name as the Kubernetes connector stores it: 1 to 253 bytes of printable UTF-8 (a name containing `/` is sent as `%2F`).
+            schema: { type: string, minLength: 1 }
         requestBody:
           required: true
           content:

@@ -32,6 +32,8 @@ const (
 	maxArgs    = 512
 	maxMessage = 1024
 	maxName    = 253
+	// maxNamespace is a Kubernetes namespace's own limit (an RFC 1123 label).
+	maxNamespace = 63
 )
 
 // Storage bound. The table's sorting key is

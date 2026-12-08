@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -288,6 +289,10 @@ func tetragonEvent(raw json.RawMessage, kind string) (Event, bool, error) {
 	return ev, false, nil
 }
 
+// kubeName is an RFC 1123 subdomain: the shape of a namespace, pod or workload
+// name. These build asset ids, so they are checked, never clipped.
+var kubeName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+
 // finish checks every string, clips the free text and applies the time rules.
 func finish(ev *Event, now time.Time) error {
 	for _, f := range []struct{ name, value string }{
@@ -299,11 +304,19 @@ func finish(ev *Event, now time.Time) error {
 			return fmt.Errorf("%s: invalid UTF-8 or NUL byte", f.name)
 		}
 	}
+	for _, n := range []struct {
+		name, value string
+		limit       int
+	}{{"namespace", ev.Namespace, maxNamespace}, {"pod", ev.Pod, maxName}, {"workload", ev.Workload, maxName}} {
+		if n.value != "" && (len(n.value) > n.limit || !kubeName.MatchString(n.value)) {
+			return fmt.Errorf("%s: not a valid Kubernetes name", n.name)
+		}
+	}
 	ev.Rule = clip(ev.Rule, maxRule)
 	ev.Binary = clip(ev.Binary, maxBinary)
 	ev.Args = clip(ev.Args, maxArgs)
 	ev.Message = clip(ev.Message, maxMessage)
-	for _, p := range []*string{&ev.Severity, &ev.Namespace, &ev.Pod, &ev.Container, &ev.Image, &ev.Node, &ev.Workload, &ev.WorkloadKind} {
+	for _, p := range []*string{&ev.Severity, &ev.Container, &ev.Image, &ev.Node, &ev.WorkloadKind} {
 		*p = clip(*p, maxName)
 	}
 	ev.ObservedAt = ev.ObservedAt.UTC()

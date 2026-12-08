@@ -101,8 +101,8 @@ func (h *Handler) GetAsset(w http.ResponseWriter, r *http.Request) {
 // GetUnmatched serves GET /api/runtime-events/unmatched?cluster=...
 func (h *Handler) GetUnmatched(w http.ResponseWriter, r *http.Request) {
 	cluster := r.URL.Query().Get("cluster")
-	if !clusterName.MatchString(cluster) {
-		errs.WriteHTTPError(w, errs.InvalidInput("cluster is required and must be a cluster name"))
+	if !validClusterName(cluster) {
+		errs.WriteHTTPError(w, errs.InvalidInput("cluster is required: 1 to 253 bytes of printable text"))
 		return
 	}
 	page, err := h.reads.Unmatched(r.Context(), cluster)

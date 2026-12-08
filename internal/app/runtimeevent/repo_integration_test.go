@@ -76,8 +76,10 @@ func TestCHRepo_OneRuleOneHourKeepsAtMostEightSamples(t *testing.T) {
 	}
 	require.NoError(t, repo.Insert(ctx, rows))
 
-	got, err := repo.ForAsset(ctx, rows[0].AssetID, hour.Add(-time.Hour))
+	page, err := repo.ForAsset(ctx, rows[0].AssetID, hour.Add(-time.Hour))
 	require.NoError(t, err)
+	got := page.Rules
+	require.False(t, page.More)
 	require.Len(t, got, 1, "one summary however many rows are unmerged")
 	require.Equal(t, 1, got[0].ActiveHours)
 	require.False(t, got[0].FirstSeen.Before(hour), "first seen is the earliest kept sample")
@@ -86,7 +88,7 @@ func TestCHRepo_OneRuleOneHourKeepsAtMostEightSamples(t *testing.T) {
 
 	require.NoError(t, ch.Exec(ctx, "OPTIMIZE TABLE runtime_events FINAL"))
 	n := rowCount(t, ch, "cluster = ?", cluster)
-	require.LessOrEqual(t, n, uint64(SlotsPerHour))
+	require.LessOrEqual(t, n, uint64(SlotsPerHour), "one rule is one rule slot")
 	require.Greater(t, n, uint64(1))
 }
 
@@ -105,8 +107,9 @@ func TestCHRepo_ForAsset(t *testing.T) {
 	tooOld := sample(cluster, h.Add(-30*time.Hour), "before since")
 	require.NoError(t, repo.Insert(ctx, []Row{a, b, other, elsewhere, tooOld}))
 
-	got, err := repo.ForAsset(ctx, a.AssetID, h.Add(-24*time.Hour))
+	page, err := repo.ForAsset(ctx, a.AssetID, h.Add(-24*time.Hour))
 	require.NoError(t, err)
+	got := page.Rules
 	require.Len(t, got, 2)
 	require.Equal(t, "Read sensitive file", got[0].Rule, "newest last-seen first")
 	require.Equal(t, SourceTetragon, got[0].Source)
@@ -121,7 +124,8 @@ func TestCHRepo_ForAsset(t *testing.T) {
 
 	none, err := repo.ForAsset(ctx, cluster+"/deployment/none", h.Add(-24*time.Hour))
 	require.NoError(t, err)
-	require.Empty(t, none)
+	require.Empty(t, none.Rules)
+	require.False(t, none.More)
 }
 
 func TestCHRepo_Unmatched(t *testing.T) {
@@ -139,6 +143,9 @@ func TestCHRepo_Unmatched(t *testing.T) {
 	u3.Pod = "ghost-2"
 	u3.Rule = "Read sensitive file"
 	u3.Message = "second pod"
+	// Another hour, so the two groups cannot share a sample slot.
+	u3.ObservedAt = h.Add(-2 * time.Hour)
+	u3.IngestedAt = u3.ObservedAt
 	matched := sample(cluster, h.Add(-time.Hour), "matched")
 	otherCluster := sample(cluster+"-b", h.Add(-time.Hour), "other cluster")
 	otherCluster.AssetID = ""
@@ -147,8 +154,9 @@ func TestCHRepo_Unmatched(t *testing.T) {
 		_ = repo.ch.Exec(ctx, "ALTER TABLE runtime_events DELETE WHERE cluster = ? SETTINGS mutations_sync=1", cluster+"-b")
 	})
 
-	got, err := repo.Unmatched(ctx, cluster, h.Add(-24*time.Hour))
+	page, err := repo.Unmatched(ctx, cluster, h.Add(-24*time.Hour))
 	require.NoError(t, err)
+	got := page.Rules
 	require.Len(t, got, 2, "one group per pod and rule; matched and other-cluster rows excluded")
 	require.Equal(t, "ghost-1", got[0].Latest.Pod, "newest last-seen first")
 	require.Equal(t, 2, got[0].ActiveHours)
@@ -179,15 +187,72 @@ func TestCHRepo_ForPod(t *testing.T) {
 	tooOld.Rule = "Old rule"
 	require.NoError(t, repo.Insert(ctx, []Row{onOwner, onPod, sibling, otherNamespace, tooOld}))
 
-	got, err := repo.ForPod(ctx, podID, ownerID, "shop", "web-1", h.Add(-24*time.Hour))
+	podPage, err := repo.ForPod(ctx, podID, ownerID, "shop", "web-1", h.Add(-24*time.Hour))
 	require.NoError(t, err)
+	got := podPage.Rules
 	require.Len(t, got, 2, "the pod's own rows and its owner's rows for this pod only")
 	require.Equal(t, "Read sensitive file", got[0].Rule, "newest last-seen first")
 	require.Equal(t, "Terminal shell in container", got[1].Rule)
 	require.Equal(t, "on owner", got[1].Latest.Message)
 
-	bare, err := repo.ForPod(ctx, podID, podID, "shop", "web-1", h.Add(-24*time.Hour))
+	barePage, err := repo.ForPod(ctx, podID, podID, "shop", "web-1", h.Add(-24*time.Hour))
 	require.NoError(t, err)
+	bare := barePage.Rules
 	require.Len(t, bare, 1, "with no owner only the pod's own rows are read")
 	require.Equal(t, "on pod", bare[0].Latest.Message)
+}
+
+// A sender that invents a rule name per event cannot grow the table past its
+// per-hour budget, and the reads stay correct and bounded before and after the
+// rows merge.
+func TestCHRepo_DistinctRulesAreBoundedAndReadable(t *testing.T) {
+	repo, ch, cluster := testRepo(t)
+	ctx := context.Background()
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	const events = 3000
+	ownerID := cluster + "/deployment/shop/web"
+	var rows []Row
+	for i := range events {
+		at := hour.Add(time.Duration(i) * time.Second)
+		r := sample(cluster, at, fmt.Sprintf("event %d", i))
+		r.Rule = fmt.Sprintf("rule-%04d", i)
+		r.AssetID = ownerID
+		rows = append(rows, r)
+		u := r
+		u.AssetID = ""
+		u.Pod = fmt.Sprintf("ghost-%04d", i)
+		rows = append(rows, u)
+	}
+	require.NoError(t, repo.Insert(ctx, rows))
+	since := hour.Add(-time.Hour)
+
+	newest := func(t *testing.T, page SummaryPage, latest int) {
+		t.Helper()
+		require.Len(t, page.Rules, PageRules)
+		require.True(t, page.More, "more rules exist than a page holds")
+		require.Equal(t, fmt.Sprintf("rule-%04d", latest), page.Rules[0].Rule, "the newest rule leads")
+		for i := 1; i < len(page.Rules); i++ {
+			require.False(t, page.Rules[i].LastSeen.After(page.Rules[i-1].LastSeen), "newest last-seen first")
+		}
+	}
+	reads := func(t *testing.T, latest int) {
+		t.Helper()
+		asset, err := repo.ForAsset(ctx, ownerID, since)
+		require.NoError(t, err)
+		newest(t, asset, latest)
+		pod, err := repo.ForPod(ctx, cluster+"/pod/shop/x", ownerID, "shop", "web-1", since)
+		require.NoError(t, err)
+		newest(t, pod, latest)
+		unmatched, err := repo.Unmatched(ctx, cluster, since)
+		require.NoError(t, err)
+		newest(t, unmatched, latest)
+	}
+
+	reads(t, events-1)
+	require.NoError(t, ch.Exec(ctx, "OPTIMIZE TABLE runtime_events FINAL"))
+	budget := uint64(RuleSlots * SlotsPerHour)
+	require.LessOrEqual(t, rowCount(t, ch, "cluster = ? AND asset_id = ? AND source = ? AND bucket_hour = ?", cluster, ownerID, SourceFalco, hour), budget)
+	require.LessOrEqual(t, rowCount(t, ch, "cluster = ? AND asset_id = '' AND source = ? AND bucket_hour = ?", cluster, SourceFalco, hour), budget)
+	require.Greater(t, rowCount(t, ch, "cluster = ? AND asset_id = ?", cluster, ownerID), uint64(1))
+	reads(t, events-1)
 }

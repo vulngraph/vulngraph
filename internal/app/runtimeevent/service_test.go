@@ -32,8 +32,11 @@ func (f *fakeStore) Insert(_ context.Context, rows []Row) error {
 
 type fakeAssets struct {
 	assets map[string]asset.Asset
-	live   map[string]bool
-	calls  int
+	// also holds a second asset under an id another asset already has: the
+	// inventory keys rows by (type, id), so one id can carry two types.
+	also  []asset.Asset
+	live  map[string]bool
+	calls int
 }
 
 func (f *fakeAssets) ByIDs(_ context.Context, ids []string) ([]asset.Asset, error) {
@@ -42,6 +45,11 @@ func (f *fakeAssets) ByIDs(_ context.Context, ids []string) ([]asset.Asset, erro
 	for _, id := range ids {
 		if a, ok := f.assets[id]; ok {
 			out = append(out, a)
+		}
+		for _, a := range f.also {
+			if a.ID == id {
+				out = append(out, a)
+			}
 		}
 	}
 	return out, nil
@@ -90,15 +98,15 @@ func newRig() *rig {
 	as := &fakeAssets{assets: map[string]asset.Asset{}, live: map[string]bool{}}
 	add := func(a asset.Asset) { as.assets[a.ID], as.live[a.ID] = a, true }
 	for _, cluster := range []string{"prod", "staging"} {
-		add(asset.Asset{ID: cluster + "/cluster", Type: "k8s_cluster"})
-		add(asset.Asset{ID: cluster + "/deployment/shop/web", Type: "k8s_deployment"})
+		add(asset.Asset{ID: cluster + "/cluster", Type: "k8s_cluster", Region: cluster})
+		add(asset.Asset{ID: cluster + "/deployment/shop/web", Type: "k8s_deployment", Region: cluster})
 	}
 	add(podAsset("prod", "shop", "web-5d8f7c9b6-x2k4q", "Deployment", "web"))
 	add(podAsset("prod", "shop", "bare", "", ""))
 	// Same pod name in another cluster, owned by a workload that does not exist there.
 	add(podAsset("staging", "shop", "db-0", "StatefulSet", "db"))
 	r := &rig{store: &fakeStore{}, assets: as, audit: &fakeAudit{}}
-	r.svc = NewService(r.store, as, r.audit, auth.NewKeyedLimiter(600, 1200))
+	r.svc = NewService(r.store, as, r.audit, auth.NewKeyedLimiter(600, 1200), auth.NewKeyedLimiter(600, 1200))
 	r.svc.now = func() time.Time { return now }
 	return r
 }
@@ -175,7 +183,7 @@ func TestDeliver_CountsAndLookupsPerRequest(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, Counts{Accepted: 5, Matched: 3, Unmatched: 1, Ignored: 1}, counts)
 	require.Len(t, r.store.rows, 4, "ignored events are not stored")
-	require.LessOrEqual(t, r.assets.calls, 3, "one cluster check, one pod read, one liveness check")
+	require.LessOrEqual(t, r.assets.calls, 5, "cluster read and liveness, pod read, owner read, one liveness check")
 }
 
 func TestDeliver_UnknownClusterIsNotFound(t *testing.T) {
@@ -261,4 +269,159 @@ func TestDeliver_RateLimitIsPerEventAndPerKey(t *testing.T) {
 func TestRateLimitError_RetryAfterRoundsUp(t *testing.T) {
 	require.Equal(t, 1, (&RateLimitError{RetryAfter: time.Millisecond}).RetryAfterSeconds())
 	require.Equal(t, 3, (&RateLimitError{RetryAfter: 2100 * time.Millisecond}).RetryAfterSeconds())
+}
+
+func TestDeliver_RequestBudgetIsChargedBeforeTheBodyIsRead(t *testing.T) {
+	r := newRig()
+	for i := range 1200 {
+		_, err := r.deliver("prod", falcoBody("", ""))
+		require.NoError(t, err, "request %d", i)
+	}
+	body := &countingReader{}
+	lookups := r.assets.calls
+	_, err := r.svc.Deliver(context.Background(), admin, "prod", body)
+	var limited *RateLimitError
+	require.ErrorAs(t, err, &limited)
+	require.Zero(t, body.reads, "an over-budget key's body is never read")
+	require.Equal(t, lookups, r.assets.calls, "and nothing is looked up")
+
+	other := Principal{KeyID: "key-b", Scope: "runtime_events", OwnerRole: "admin"}
+	_, err = r.svc.Deliver(context.Background(), other, "prod", strings.NewReader(falcoBody("", "")))
+	require.NoError(t, err, "another key has its own request budget")
+}
+
+func TestDeliver_IgnoredEventsAreNotChargedToTheEventBudget(t *testing.T) {
+	r := newRig()
+	exit := `{"process_exit":{"process":{}},"node_name":"n","time":"2026-12-08T10:00:00Z"}`
+	thousand := "[" + strings.TrimSuffix(strings.Repeat(exit+",", MaxEvents), ",") + "]"
+	for i := range 5 {
+		counts, err := r.deliver("prod", thousand)
+		require.NoError(t, err, "request %d", i)
+		require.Equal(t, Counts{Accepted: MaxEvents, Ignored: MaxEvents}, counts)
+	}
+	require.Empty(t, r.store.rows)
+	hundred := "[" + strings.TrimSuffix(strings.Repeat(falcoBody("", "")+",", 100), ",") + "]"
+	for i := range 12 {
+		_, err := r.deliver("prod", hundred)
+		require.NoError(t, err, "the whole event budget is still there: request %d", i)
+	}
+}
+
+func TestDeliver_ARefusalFloodWritesAFewAuditRows(t *testing.T) {
+	r := newRig()
+	for range 1000 {
+		_, err := r.deliver("prod", `{"hello":"world"}`)
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+	require.LessOrEqual(t, len(r.audit.rows), 3, "1,000 malformed requests from one key")
+	require.NotEmpty(t, r.audit.rows, "but refusals are still audited")
+
+	_, err := r.deliver("nowhere", falcoBody("", ""))
+	require.ErrorIs(t, err, ErrClusterNotFound)
+	last := r.audit.rows[len(r.audit.rows)-1]
+	require.Equal(t, "cluster_not_found", last.details["reason"], "another reason is audited")
+
+	other := Principal{KeyID: "key-b", Scope: "runtime_events", OwnerRole: "admin"}
+	before := len(r.audit.rows)
+	_, err = r.svc.Deliver(context.Background(), other, "prod", strings.NewReader(`{"hello":"world"}`))
+	require.ErrorIs(t, err, ErrInvalid)
+	require.Len(t, r.audit.rows, before+1, "another caller is audited")
+	require.Equal(t, "key-b", r.audit.rows[before].details["runtime_events_key_id"])
+}
+
+func TestDeliver_ClusterNamesAreAnyPrintableText(t *testing.T) {
+	r := newRig()
+	r.assets.assets["region/prod/cluster"] = asset.Asset{ID: "region/prod/cluster", Type: "k8s_cluster", Region: "region/prod"}
+	r.assets.live["region/prod/cluster"] = true
+	counts, err := r.deliver("region/prod", falcoBody("", ""))
+	require.NoError(t, err)
+	require.Equal(t, Counts{Accepted: 1, Matched: 1}, counts)
+	require.Equal(t, "region/prod/cluster", r.store.rows[0].AssetID)
+
+	for name, cluster := range map[string]string{
+		"empty": "", "newline": "a\nb", "NUL": "a\x00b", "tab": "a\tb", "invalid UTF-8": "a\xffb", "too long": strings.Repeat("a", 254),
+	} {
+		_, err := r.deliver(cluster, falcoBody("", ""))
+		require.ErrorIs(t, err, ErrClusterNotFound, name)
+	}
+	_, err = r.deliver(strings.Repeat("é", 126), falcoBody("", "")) // 252 bytes
+	require.ErrorIs(t, err, ErrClusterNotFound, "a valid name with no cluster asset is the same not-found")
+}
+
+// An id is built from request text, so it can be the id of something else: the
+// asset found there must be the right type, in this cluster.
+func TestDeliver_AnIdThatNamesAnotherClustersAssetIsNotUsed(t *testing.T) {
+	t.Run("a namespace that spells another cluster's pod id", func(t *testing.T) {
+		r := newRig()
+		victim := podAsset("prod/pod/team", "shop", "victim", "", "")
+		r.assets.assets[victim.ID], r.assets.live[victim.ID] = victim, true
+		require.Equal(t, "prod/pod/team/pod/shop/victim", victim.ID)
+		targets, err := r.svc.attach(context.Background(), "prod", "prod/cluster",
+			[]Event{{Source: SourceFalco, Namespace: "team/pod/shop", Pod: "victim"}})
+		require.NoError(t, err)
+		require.Equal(t, []string{""}, targets, "the asset at that id belongs to cluster prod/pod/team")
+	})
+	t.Run("a pod named cluster against a cluster named like its path", func(t *testing.T) {
+		r := newRig()
+		pod := podAsset("prod", "a", "cluster", "", "")
+		other := asset.Asset{ID: "prod/pod/a/cluster", Type: "k8s_cluster", Region: "prod/pod/a"}
+		r.assets.assets[pod.ID], r.assets.live[pod.ID] = pod, true
+
+		_, err := r.deliver("prod/pod/a", falcoBody("", ""))
+		require.ErrorIs(t, err, ErrClusterNotFound, "that id holds a pod of cluster prod, not a cluster")
+
+		r.assets.also = append(r.assets.also, other)
+		counts, err := r.deliver("prod/pod/a", falcoBody("", ""))
+		require.NoError(t, err)
+		require.Equal(t, 1, counts.Matched, "with the real cluster asset present it is the cluster")
+		counts, err = r.deliver("prod", falcoBody("a", "cluster"))
+		require.NoError(t, err)
+		require.Equal(t, 1, counts.Matched)
+		require.Equal(t, "prod/pod/a/cluster", r.store.rows[1].AssetID, "the pod named cluster of cluster prod")
+	})
+	t.Run("a pod or workload recording another region", func(t *testing.T) {
+		r := newRig()
+		pod := r.assets.assets["prod/pod/shop/bare"]
+		pod.Region = "staging"
+		r.assets.assets[pod.ID] = pod
+		wl := r.assets.assets["prod/deployment/shop/web"]
+		wl.Region = "staging"
+		r.assets.assets[wl.ID] = wl
+		counts, err := r.deliver("prod", falcoBody("shop", "bare")+"\n"+tetragonBody("shop", "gone", "web", "Deployment"))
+		require.NoError(t, err)
+		require.Equal(t, Counts{Accepted: 2, Unmatched: 2}, counts)
+	})
+	t.Run("an asset of the wrong type at the id", func(t *testing.T) {
+		r := newRig()
+		wl := r.assets.assets["prod/deployment/shop/web"]
+		wl.Type = "k8s_statefulset"
+		r.assets.assets[wl.ID] = wl
+		counts, err := r.deliver("prod", tetragonBody("shop", "gone", "web", "Deployment"))
+		require.NoError(t, err)
+		require.Equal(t, 1, counts.Unmatched)
+	})
+}
+
+func TestDeliver_PodMetadataIsTrustedOnlyFromALivePod(t *testing.T) {
+	r := newRig()
+	r.assets.assets["prod/deployment/shop/api"] = asset.Asset{ID: "prod/deployment/shop/api", Type: "k8s_deployment", Region: "prod"}
+	r.assets.live["prod/deployment/shop/api"] = true
+	stale := podAsset("prod", "shop", "api-old-1", "Deployment", "api")
+	r.assets.assets[stale.ID] = stale
+	r.assets.live[stale.ID] = false
+
+	counts, err := r.deliver("prod", tetragonBody("shop", "api-old-1", "web", "Deployment"))
+	require.NoError(t, err)
+	require.Equal(t, 1, counts.Matched)
+	require.Equal(t, "prod/deployment/shop/web", r.store.rows[0].AssetID,
+		"a retained dead pod's stale owner is not used: the sensor's workload is")
+
+	_, err = r.deliver("prod", falcoBody("shop", "api-old-1"))
+	require.NoError(t, err)
+	require.Empty(t, r.store.rows[1].AssetID, "and with no workload named the event is unmatched")
+
+	r.assets.live[stale.ID] = true
+	_, err = r.deliver("prod", tetragonBody("shop", "api-old-1", "web", "Deployment"))
+	require.NoError(t, err)
+	require.Equal(t, "prod/deployment/shop/api", r.store.rows[2].AssetID, "a live pod's owner metadata wins")
 }

@@ -107,6 +107,12 @@ func middleware(mux http.Handler, sec SecurityConfig) http.Handler {
 
 // New wires all routes and returns a server ready to ListenAndServe.
 func New(addr string, h Handlers) *http.Server {
+	return newServer(addr, middleware(newMux(h), h.Security))
+}
+
+// newMux registers every route. It is separate from New so a test can ask the
+// route table which pattern serves a request.
+func newMux(h Handlers) *http.ServeMux {
 	authH := h.Auth
 	mux := http.NewServeMux()
 
@@ -126,7 +132,7 @@ func New(addr string, h Handlers) *http.Server {
 	// Guard all handler registrations so New() works with a zero-value Handlers
 	// (used by TestHealthz and other tests that only exercise /healthz).
 	if authH == nil {
-		return newServer(addr, middleware(mux, h.Security))
+		return mux
 	}
 
 	// LLM-backed routes spend model tokens on every call; budget them per user.
@@ -393,7 +399,7 @@ func New(addr string, h Handlers) *http.Server {
 		mux.HandleFunc("GET /api/cost/status", authH.RequireAuth(h.CostData.Status))
 	}
 
-	return newServer(addr, middleware(mux, h.Security))
+	return mux
 }
 
 func newServer(addr string, h http.Handler) *http.Server {

@@ -16,8 +16,8 @@ assistants; this ADR covers ingest and storage only.
 **Events are context, never evidence.** Nothing that scores, decides or
 suppresses may read them. The trust guard in `internal/app/note` forbids those
 packages from importing `internal/app/runtimeevent`, the same rule that keeps
-notes out of scoring (an import cannot be added by accident, so a new reader is
-a reviewed decision). Using runtime evidence in scoring remains a separate
+notes out of scoring. The guard checks imports only: it does not see data
+handed to a package by a caller, so a new reader is a reviewed decision. Using runtime evidence in scoring remains a separate
 future decision with its own ADR.
 
 **A restricted API key scope, `runtime_events`, not request signing.** Neither
@@ -43,32 +43,60 @@ alert, or Tetragon event with one process event key). No customer-side
 transformation is needed. Decoding is lenient about unknown fields, because
 sensor formats evolve, and strict about shape: an object matching neither makes
 the whole request a 400 naming its index. Tetragon `process_exit` (and the
-sensor's own throttle notice) is accepted and not stored: it adds volume and no
-signal. Limits: 1 MiB, 100 events a request, over either is refused, never
-truncated.
+sensor's own notices: `process_throttle`, `rate_limit_info`, `test`) is accepted
+and not stored: it adds volume and no signal. Limits: 1 MiB and 1,000 JSON
+objects a request, ignored ones included; over either is refused, never
+truncated. Arrays and streams decode through a token decoder that stops at the
+limit. Namespace, pod and Tetragon workload names build asset ids, so they must
+be Kubernetes names (RFC 1123, namespace at most 63 bytes) or the request is a
+400; they are never clipped. Falco's priority is stored when it is one of
+Falco's eight levels and left empty otherwise.
 
 **Exact-id mapping; unmatched events stay visible.** An event with a pod is
-read by exact asset id (`<cluster>/pod/<ns>/<pod>`). If that pod's metadata
-names a Deployment, StatefulSet, DaemonSet or Job owner, the target is the owner
-workload, which outlives the pod; otherwise the pod. For Tetragon, a pod that is
-gone but whose event names its workload attaches to that workload only if the
-asset exists. A host-level event attaches to the cluster. Nothing is matched by
+read by exact asset id (`<cluster>/pod/<ns>/<pod>`), and the asset found there
+is used only if it is of the expected type, records the request's cluster as
+its region and is live: ids are built from request text and, because cluster
+names may contain `/`, can spell another cluster's assets. If a live pod's
+metadata names a Deployment, StatefulSet, DaemonSet or Job owner that is live,
+the target is the owner workload, which outlives the pod; otherwise the pod. A
+pod that is gone or not live is not trusted for its owner; for Tetragon, an
+event that names its workload attaches to that workload only if the asset
+exists, is of that type, belongs to the cluster and is live. Any printable
+cluster name of 1 to 253 bytes is accepted (a `/` is sent as `%2F`); whether a
+cluster exists is the asset check's to decide. A host-level event attaches to the cluster. Nothing is matched by
 similar name, and an event that finds no asset is stored as unmatched (empty
 asset id) rather than dropped or attached to a guess.
 
 **A bounded sample, not a log.** The `runtime_events` table is a
-ReplacingMergeTree whose sorting key ends in `(bucket_hour, slot)`, where
-`slot` is a stable hash of the event's identifying fields modulo 8. At most 8
-sample rows are kept per (asset, cluster, source, rule, hour); a redelivered
-event lands in the same slot and replaces itself; a flood of one rule on one
-workload replaces samples and cannot grow the table. Rows expire after 30 days.
-The write is one batched insert per request. Per key, a token bucket charged per
-event (600 a minute, burst 1200) refuses an over-budget request whole with 429
-and `Retry-After`, because forwarders retry.
+ReplacingMergeTree with sorting key
+`(asset_id, cluster, source, bucket_hour, rule_slot, slot)`. `rule_slot` is a
+stable hash of the rule name modulo 32 and `slot` a stable hash of the event's
+identifying fields modulo 8. The rule name is a plain column, not a key column,
+because it is sender-supplied text: after merges at most 32 x 8 = 256 sample
+rows remain per (asset, cluster, source, hour) whatever rule names are sent, and
+two rules that share a rule slot share its 8 slots. Events that matched no asset
+share one such budget per (cluster, source, hour). A redelivered event lands in
+the same slots and replaces itself. Rows expire after 7 days, which is also how
+far the readers look back (`runtimeevent.Retention`). A key's total is bounded
+by its rate limits and the retention. Reads select the page's (source, rule)
+keys first and hydrate only those, one past the page of 50 so that a capped
+list is reported as a lower bound (`has_more`). The write is one batched insert
+per request. Per key there are two token buckets, each 600 a minute with a burst
+of 1200: requests, charged before the body is read, and stored events (ignored
+objects are not charged). A request over either is refused whole with 429 and
+`Retry-After`, because forwarders retry.
 
-**Audit refusals, not volume.** Each refused request (wrong scope, unknown
-cluster, rate limited, malformed) is audited; accepted requests are not, and
-produce one log line with their counts.
+**Audit refusals, not volume.** A refusal the runtime-events service makes
+(forbidden, unknown cluster, rate limited, malformed, too large, store failure)
+is audited as `runtime_events.refused`, at most three rows and then one a minute
+per caller and reason; a refusal over that budget is a warning log line with its
+reason, so a flood of bad requests cannot grow the seven-year audit table.
+Accepted requests are not audited and produce one log line with their counts.
+Refusals before the service follow those middlewares' own behaviour and are not
+audited by it: `RequireAuth` refuses a key of another restricted scope with a
+warning log line and no audit row, `RequireRole` refuses a role below viewer
+with a plain 403, and the body-limit middleware answers a declared-oversize body
+with 413 before the handler runs.
 
 ## Consequences and limits
 
@@ -77,8 +105,12 @@ produce one log line with their counts.
 - Host-level events attach to the cluster, not to a node: Vulngraph has no node
   asset for them to attach to.
 - A pod that is gone from the inventory before its event arrives is unmatched
-  unless the sensor names its workload (Tetragon). Unmatched events of one rule
-  share one sample budget per cluster and hour, whatever pod they name.
+  unless the sensor names its workload (Tetragon). Unmatched events of one
+  cluster, sensor and hour share one 256-row budget, whatever pod or rule they
+  name.
+- Reads list at most 50 rules; a longer list is flagged, and an investigation
+  carries the 20 most recently seen rules, so a count shown with the flag is "at
+  least".
 - Falco's HTTP output does not retry, so a 429 or a failed delivery loses those
   events unless a forwarder sits in between.
 - A stolen key can plant misleading context for the clusters of its deployment,

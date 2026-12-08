@@ -33,8 +33,10 @@ const tetragon = {
   latest: { pod: "web-7d9-abc", binary: "/usr/bin/curl", args: "http://x.example" },
 };
 
-const events = (rows: unknown[]) =>
-  http.get("/api/assets/k-1/runtime-events", () => HttpResponse.json({ asset_id: "k-1", window_days: 7, events: rows }));
+const events = (rows: unknown[], hasMore = false) =>
+  http.get("/api/assets/k-1/runtime-events", () =>
+    HttpResponse.json({ asset_id: "k-1", window_days: 7, events: rows, has_more: hasMore }),
+  );
 
 function renderEvents() {
   return renderWithClient(<RuntimeEvents assetId="k-1" />);
@@ -70,6 +72,21 @@ test("a sensor that gave no severity shows none", async () => {
 
   expect(await screen.findByText("process_exec")).toBeInTheDocument();
   expect(screen.queryByText("Notice")).not.toBeInTheDocument();
+});
+
+test("says so when more rules exist than are listed", async () => {
+  server.use(meHandler("viewer"), events([falco, tetragon], true));
+  renderEvents();
+
+  expect(await screen.findByText(/Showing the 2 most recently seen rules\. More exist/)).toBeInTheDocument();
+});
+
+test("a complete list makes no such claim", async () => {
+  server.use(meHandler("viewer"), events([falco, tetragon]));
+  renderEvents();
+
+  expect(await screen.findByText("process_exec")).toBeInTheDocument();
+  expect(screen.queryByText(/More exist/)).not.toBeInTheDocument();
 });
 
 test("an empty list says so without claiming the workload is quiet", async () => {

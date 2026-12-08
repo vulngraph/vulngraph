@@ -64,7 +64,7 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 ## Later
 
 - **Runtime evidence in scoring.** Use "this package is actually loaded" from the Falco and Tetragon
-  events Vulngraph already receives as a reachability signal. Events are context only today.
+  events Vulngraph already receives as a reachability signal. Events are context only.
 - **Agents that propose.** An MCP tool that lets an agent submit a proposed fix into the approval queue, so a
   person still decides.
 - **More identity sources** beyond Okta and Google Workspace.

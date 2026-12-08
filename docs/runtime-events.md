@@ -7,7 +7,8 @@ investigation chat and MCP clients. Vulngraph does not run a sensor of its own.
 
 Runtime events are context for people and assistants. They never change a risk score, a decision or
 a suppression, and they do not start any action. A source test fails the build if the scoring,
-enrichment, reasoning or suppression code imports the runtime-events domain.
+enrichment, reasoning or suppression packages import the runtime-events domain; it checks imports,
+not what the other packages do with the data they are handed.
 
 ## Create the key
 
@@ -25,7 +26,8 @@ Authorization: Bearer gph_...
 
 `{cluster}` is the cluster name exactly as the Kubernetes connector stores it: asset ids look like
 `<cluster>/pod/<namespace>/<pod>`, and the cluster must have a live `<cluster>/cluster` asset. Any
-other name is a 404 with one body for every not-found reason.
+other name is a 404 with one body for every not-found reason. A name may be any printable text of 1
+to 253 bytes; send a `/` in it as `%2F`.
 
 The body is the sensor's native JSON in any of three framings:
 
@@ -36,9 +38,14 @@ The body is the sensor's native JSON in any of three framings:
 Each object is recognised by its shape: a Falco alert (`rule`, `output`, `priority`, `time`) or a
 Tetragon event (one of the `process_exec`, `process_kprobe`, `process_tracepoint`,
 `process_uprobe`, `process_loader`, `process_lsm` or `process_usdt` keys, with `time` and
-`node_name`). Tetragon `process_exit` and `process_throttle` are accepted and not stored. Unknown
-fields are ignored. An object that matches neither shape makes the whole request a 400 that names
-the event's position.
+`node_name`). Tetragon's `process_exit`, `process_throttle`, `rate_limit_info` and `test` objects are
+accepted and not stored: they are counted as `ignored`. Unknown fields are ignored. An object that
+matches neither shape makes the whole request a 400 that names the event's position, and so does a
+namespace, pod or Tetragon workload name that is not a valid Kubernetes name (lowercase letters,
+digits, `-` and `.`, starting and ending with a letter or digit; a namespace is at most 63 bytes, the
+others 253). These names build asset ids, so they are refused rather than clipped. Falco's priority is
+stored when it is one of Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`,
+`notice`, `informational`, `debug`, in any case) and left empty otherwise; Tetragon has none.
 
 ```sh
 curl -sS -X POST "https://vulngraph.example.com/api/runtime-events/prod-eu" \
@@ -47,17 +54,19 @@ curl -sS -X POST "https://vulngraph.example.com/api/runtime-events/prod-eu" \
   --data-binary @falco-alert.json
 ```
 
-A request carries at most 100 events and 1 MiB; a larger one is refused whole, never truncated. Free
-text is clipped, and an event time more than 5 minutes ahead or more than 7 days old is rejected.
-A key may send 600 events a minute (burst 1200); a request over that is refused whole with 429 and
-a `Retry-After` header, and nothing from it is stored. The answer to an accepted request is `202`
-with the counts `accepted`, `matched`, `unmatched` and `ignored`.
+A request carries at most 1,000 JSON objects (ignored ones included) and 1 MiB; a larger one is
+refused whole, never truncated. Free text is clipped, and an event time more than 5 minutes ahead or
+more than 7 days old is rejected. Each key has two budgets of 600 a minute with a burst of 1,200:
+requests, charged before the body is read (a forwarder that sends one event per request is bounded
+by this one), and events that are stored (ignored objects are not charged). A request over either
+is refused whole with 429 and a `Retry-After` header, and nothing from it is stored. The answer to an
+accepted request is `202` with the counts `accepted`, `matched`, `unmatched` and `ignored`.
 
 ## Deliver from Falco and Tetragon
 
 Falco's built-in HTTP output cannot set an `Authorization` header, and Tetragon has no HTTP push,
-so both go through a forwarder that can POST JSON with a bearer token. Keep each request to 100
-events or fewer.
+so both go through a forwarder that can POST JSON with a bearer token. Keep each request to 1,000
+events and 1 MiB or less.
 
 ### Falco through Falcosidekick
 
@@ -76,44 +85,27 @@ outputs:
           - /etc/falcosidekick/secrets/webhook/authorization
 ```
 
-### Tetragon through Fluent Bit
+### Tetragon through a log shipper
 
-Tetragon writes its events as JSON, by default to `/var/log/tetragon/tetragon.log`. Fluent Bit can
-tail that file and POST it with its `http` output. The `header` setting takes a name and a value
-separated by a space; `format json_lines` sends newline-delimited objects; `json_date_key false`
-leaves out the extra time key Fluent Bit would add.
-
-```yaml
-pipeline:
-  inputs:
-    - name: tail
-      path: /var/log/tetragon/tetragon.log
-      parser: json
-  outputs:
-    - name: http
-      match: '*'
-      host: vulngraph.example.com
-      port: 443
-      uri: /api/runtime-events/prod-eu
-      format: json_lines
-      json_date_key: false
-      header:
-        - Authorization Bearer <your key>
-```
-
-Enable TLS on the output as Fluent Bit's TLS documentation describes, and keep Fluent Bit's batch
-size at or below 100 events per request. Check a first delivery's `202` counts before relying on it.
+Tetragon writes its events as JSON, by default to `/var/log/tetragon/tetragon.log`. Any log shipper
+that tails that file can deliver it: it POSTs the lines unchanged, as a JSON array or as
+newline-delimited JSON, with an `Authorization: Bearer <key>` header, at most 1,000 events and 1 MiB
+per request. Filter exit events out at the source with Tetragon's export allow and deny lists rather
+than sending them: they are accepted and not stored, but they still count toward the 1,000 objects
+and the request budget. Check a first delivery's `202` counts before relying on it.
 
 ## How an event finds its asset
 
 Vulngraph reads the event's namespace and pod and looks for assets by exact id. It never matches by
-similar name.
+similar name, and it uses an asset only when the asset at that id is of the expected type, records
+this cluster as its region and is live.
 
-1. If the pod is in the inventory and its owner is a Deployment, StatefulSet, DaemonSet or Job, the
-   event attaches to that **workload**, which outlives the pod.
-2. Otherwise, if the pod is in the inventory, it attaches to the **pod**.
-3. For Tetragon, when the pod is gone but the event names its workload and that workload is in the
-   inventory, it attaches to the workload.
+1. If the pod is in the inventory and live, and its owner is a Deployment, StatefulSet, DaemonSet or
+   Job that is live, the event attaches to that **workload**, which outlives the pod.
+2. Otherwise, if the pod is live, it attaches to the **pod**.
+3. For Tetragon, when the pod is gone or no longer live but the event names its workload and that
+   workload is in the inventory and live, it attaches to the workload. A retained pod that is no
+   longer live is not trusted for its owner.
 4. An event that names no pod and no namespace, a host-level event, attaches to the **cluster**.
 5. Anything else is **unmatched**: stored with no asset, never dropped and never attached to a guess.
 
@@ -124,28 +116,36 @@ An unmatched event means the sensor named a pod or workload the graph does not h
 a pod created and deleted between syncs, or a namespace the Kubernetes connector does not read. An
 admin can list them with `GET /api/runtime-events/unmatched?cluster=<cluster>` (admin session or
 admin key), which returns one entry per namespace, pod, source and rule for the last 7 days.
-Refused requests are in the [audit trail](security-hardening.md#what-is-recorded).
+Refusals the service makes are in the [audit trail](security-hardening.md#what-is-recorded), at most
+a few rows a minute per caller and reason.
 
 ## What is stored
 
-Vulngraph stores samples, not a log. At most 8 sample rows are kept per asset, source, rule and hour,
-and rows expire after 30 days. A redelivered event replaces itself, and a flood of one rule cannot
-grow the table. So a summary says when a rule was first and last sampled and in how many distinct
-hours it was sampled, and never how often it fired. An asset with no events is not evidence that its
-workload is quiet.
+Vulngraph stores samples, not a log. After merges at most 256 sample rows are kept per workload (or
+pod, or cluster), sensor and hour: each rule name falls into one of 32 rule slots and each rule slot
+keeps 8 samples, so two rules that share a slot share its 8. Events that matched no asset share one
+256-row budget per cluster, sensor and hour, whatever pod or rule they name. Rows expire after 7
+days. A redelivered event replaces itself. A key's total is bounded by its rate limits and the
+7-day retention, not by the rule names it sends. So a summary says when a rule was first and last
+sampled and in how many distinct hours it was sampled, and never how often it fired. An asset with
+no events is not evidence that its workload is quiet.
 
 ## Where events appear
 
 - **The asset page** of a Kubernetes workload, pod or cluster has a Runtime events section: per
   rule, the source, the sensor's severity when it gave one (Tetragon gives none, and none is shown),
   when it was last seen, the active hours, and the newest sample's pod, container, binary, arguments
-  and message. It covers the last 7 days.
+  and message. It covers the last 7 days and lists at most 50 rules; when more exist it says so,
+  and the list is not complete.
 - **The investigation** for chat and MCP (`investigate_resource`) carries `runtime_events` and
   `runtime_events_known` for the same 7 days, plus a note that they are samples. `runtime_events_known`
-  false means the events could not be read, which is different from an asset that has none. The chat
-  shows the five most recently seen rules with arguments clipped to 200 and messages to 300
-  characters, and says how many there were in total.
-- **REST:** `GET /api/assets/{id}/runtime-events` for any signed-in user. The contract is in
+  false means the events could not be read, which is different from an asset that has none. It
+  carries at most the 20 most recently seen rules; `runtime_events_count_at_least` is true when more
+  exist, and the summary then says "at least". The chat shows the five most recently seen rules with
+  arguments clipped to 200 and messages to 300 characters, and says how many there were in total
+  (a lower bound when `runtime_events_count_at_least` is set).
+- **REST:** `GET /api/assets/{id}/runtime-events` for any signed-in user (`has_more` is true when
+  the 50 returned are not all). The contract is in
   `openapi/domains/runtimeevent.yaml`.
 
 Process arguments and messages come from inside workloads, so a process can choose them. The page

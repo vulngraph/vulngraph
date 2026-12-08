@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -198,6 +200,16 @@ var restrictedKeyScopes = map[string]restrictedScope{
 		routes:  map[string]bool{"POST /api/runtime-events/{cluster}": true},
 		refusal: "a runtime_events API key may only deliver runtime events",
 	},
+}
+
+// RestrictedScopeRoutes lists, per restricted key scope, the route patterns it
+// may reach, so a test can check each is registered in the server's mux.
+func RestrictedScopeRoutes() map[string][]string {
+	out := make(map[string][]string, len(restrictedKeyScopes))
+	for scope, r := range restrictedKeyScopes {
+		out[scope] = slices.Sorted(maps.Keys(r.routes))
+	}
+	return out
 }
 
 // APIKeyScopeToRole converts an API key scope string to the corresponding Role.

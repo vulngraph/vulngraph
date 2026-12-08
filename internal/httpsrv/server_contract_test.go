@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/getkin/kin-openapi/routers/gorillamux"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/db"
@@ -148,6 +150,41 @@ func TestOpenAPIContract(t *testing.T) {
 		})
 	}
 
+	t.Run("runtime events delivery", func(t *testing.T) {
+		cluster := "contract-rt-" + time.Now().Format("150405.000000")
+		seedCluster(t, cluster)
+		deliver := "/api/runtime-events/" + cluster
+		host := `{"rule":"Contract rule","output":"o","priority":"Notice","time":"` + time.Now().UTC().Format(time.RFC3339) + `"}`
+		rtKey := mintKey(t, apikey.ScopeRuntimeEvents)
+
+		for _, tc := range []struct {
+			name, path string
+			rec        *httptest.ResponseRecorder
+			status     int
+		}{
+			{"accepted", deliver, doKey(srv, http.MethodPost, deliver, rtKey, host), http.StatusAccepted},
+			{"not an event", deliver, doKey(srv, http.MethodPost, deliver, rtKey, `{"hello":1}`), http.StatusBadRequest},
+			{"a session is refused", deliver, do(srv, http.MethodPost, deliver, admin, host), http.StatusForbidden},
+			{"another scope is refused", deliver, doKey(srv, http.MethodPost, deliver, mintKey(t, apikey.ScopeInventory), host), http.StatusForbidden},
+			{"unknown cluster", "/api/runtime-events/nowhere", doKey(srv, http.MethodPost, "/api/runtime-events/nowhere", rtKey, host), http.StatusNotFound},
+			{"declared oversize", deliver, doKey(srv, http.MethodPost, deliver, rtKey, strings.Repeat("x", 1<<20+1)), http.StatusRequestEntityTooLarge},
+		} {
+			require.Equalf(t, tc.status, tc.rec.Code, "%s: %s", tc.name, tc.rec.Body.String())
+			conformsToSpec(t, router, http.MethodPost, tc.path, tc.rec)
+		}
+
+		limited := mintKey(t, apikey.ScopeRuntimeEvents)
+		var rec *httptest.ResponseRecorder
+		for range 40 {
+			if rec = doKey(srv, http.MethodPost, "/api/runtime-events/nowhere", limited, host); rec.Code == http.StatusTooManyRequests {
+				break
+			}
+		}
+		require.Equal(t, http.StatusTooManyRequests, rec.Code, "the request budget runs out: %s", rec.Body.String())
+		require.NotEmpty(t, rec.Header().Get("Retry-After"))
+		conformsToSpec(t, router, http.MethodPost, deliver, rec)
+	})
+
 	// The note created above, so confirm and delete validate their populated
 	// responses, not only the 404s.
 	t.Run("note confirm and delete", func(t *testing.T) {
@@ -216,6 +253,26 @@ func conformsToSpec(t *testing.T, router routers.Router, method, path string, re
 	err = openapi3filter.ValidateResponse(context.Background(), in)
 	require.NoErrorf(t, err, "%s %s: status %d response does not conform to the spec\nbody: %s",
 		method, path, rec.Code, rec.Body.String())
+}
+
+// seedCluster ingests a live Kubernetes cluster asset named cluster, so a
+// delivery to it is accepted, and removes it and the events stored for it when
+// the test ends.
+func seedCluster(t *testing.T, cluster string) {
+	t.Helper()
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, chDSN, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	now := time.Now().Truncate(time.Second)
+	require.NoError(t, asset.NewService(asset.NewCHRepo(ch)).Ingest(ctx, []asset.Asset{{
+		ID: cluster + "/cluster", Name: cluster, Type: "k8s_cluster", Provider: asset.ProviderKubernetes, Region: cluster,
+		DiscoveredAt: now, LastSeen: now,
+	}}, nil))
+	t.Cleanup(func() {
+		_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id = ?", cluster+"/cluster")
+		_ = ch.Exec(ctx, "ALTER TABLE runtime_events DELETE WHERE cluster = ?", cluster)
+	})
 }
 
 // seedAlertContextAsset ingests one ec2 instance reachable by a unique public IP

@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,19 @@ func TestDecode_FalcoPriorityIsLowerCased(t *testing.T) {
 	}
 }
 
+func TestDecode_FalcoSeverityIsOneOfEightLevelsOrUnknown(t *testing.T) {
+	for in, want := range map[string]string{
+		"EMERGENCY": "emergency", "alert": "alert", "Critical": "critical", "eRRor": "error",
+		"Warning": "warning", "NOTICE": "notice", "Informational": "informational", "debug": "debug",
+		"Info": "", "": "", "bogus": "", "warning ": "", "<script>": "", "Warn": "",
+	} {
+		body := fmt.Sprintf(`{"rule":"r","output":"o","priority":%q,"time":"2026-12-08T10:00:00Z"}`, in)
+		b, err := decode(t, body)
+		require.NoError(t, err, in)
+		require.Equal(t, want, b.Events[0].Severity, in)
+	}
+}
+
 func TestDecode_Tetragon(t *testing.T) {
 	exec := mustDecodeOne(t, "tetragon_exec.json")
 	require.Equal(t, Event{
@@ -108,9 +122,17 @@ func TestDecode_TetragonExitAndThrottleAreAcceptedAndNotStored(t *testing.T) {
 	require.Empty(t, b.Events)
 	require.Equal(t, 1, b.Ignored)
 
-	b, err = decode(t, `{"process_throttle":{"type":"THROTTLE_START"},"node_name":"n","time":"2026-12-08T10:00:00Z"}`)
-	require.NoError(t, err)
-	require.Equal(t, 1, b.Ignored)
+	for name, body := range map[string]string{
+		"throttle":        `{"process_throttle":{"type":"THROTTLE_START"},"node_name":"n","time":"2026-12-08T10:00:00Z"}`,
+		"rate limit info": `{"rate_limit_info":{"number_of_dropped_process_events":3},"node_name":"n","time":"2026-12-08T10:00:00Z"}`,
+		"test":            `{"test":{"arr":[1],"int32":2},"node_name":"n","time":"2026-12-08T10:00:00Z"}`,
+		"no time":         `{"rate_limit_info":{},"node_name":"n"}`,
+	} {
+		b, err = decode(t, body)
+		require.NoError(t, err, name)
+		require.Empty(t, b.Events, name)
+		require.Equal(t, 1, b.Ignored, name)
+	}
 }
 
 func TestDecode_Framings(t *testing.T) {
@@ -149,10 +171,39 @@ func TestDecode_EventCountLimit(t *testing.T) {
 	}
 	_, err := decode(t, "["+strings.Repeat(ev+",", MaxEvents)+ev+"]")
 	require.ErrorIs(t, err, ErrInvalid)
-	require.Contains(t, err.Error(), "more than 100 events")
+	require.Contains(t, err.Error(), "more than 1000 objects")
 	_, err = decode(t, strings.Repeat(ev+"\n", MaxEvents+1))
 	require.ErrorIs(t, err, ErrInvalid)
-	require.Contains(t, err.Error(), "more than 100 events")
+	require.Contains(t, err.Error(), "more than 1000 objects")
+}
+
+// A 1 MiB array of one-byte values must not allocate an element per value: the
+// frame stops at the limit.
+func TestFrame_ArrayStopsAtTheLimit(t *testing.T) {
+	body := []byte("[" + strings.Repeat("0,", MaxBodyBytes/2-2) + "0]")
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	raws, err := frame(body)
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	require.Len(t, raws, MaxEvents+1, "one past the limit is enough to refuse")
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(256<<10))
+
+	_, err = decode(t, string(body))
+	require.ErrorIs(t, err, ErrInvalid)
+	require.Contains(t, err.Error(), "more than 1000 objects")
+}
+
+func TestFrame_MalformedArrays(t *testing.T) {
+	for name, body := range map[string]string{
+		"unterminated":  `[{"a":1},`,
+		"no close":      `[{"a":1}`,
+		"trailing data": `[{"a":1}] {"b":2}`,
+		"bad element":   `[{"a":1}, nope]`,
+	} {
+		_, err := frame([]byte(body))
+		require.ErrorIs(t, err, ErrInvalid, name)
+	}
 }
 
 func TestDecode_OversizedBodyIsTooLarge(t *testing.T) {
@@ -160,6 +211,9 @@ func TestDecode_OversizedBodyIsTooLarge(t *testing.T) {
 	_, err := Decode(rec, "prod", now)
 	require.ErrorIs(t, err, ErrTooLarge)
 	require.NotErrorIs(t, err, ErrInvalid)
+
+	_, err = Decode(strings.NewReader(strings.Repeat("x", MaxBodyBytes+1)), "prod", now)
+	require.ErrorIs(t, err, ErrTooLarge, "a reader with no limit of its own is capped too")
 }
 
 type readCloser struct{ *strings.Reader }
@@ -242,7 +296,7 @@ func TestDecode_RejectsNULAndInvalidUTF8(t *testing.T) {
 func TestDecode_ClipsMultiByteTextRuneSafely(t *testing.T) {
 	long := strings.Repeat("é", 2000) // 2 bytes each
 	body := fmt.Sprintf(`{"rule":%q,"output":%q,"priority":"Notice","time":"2026-12-08T10:00:00Z","hostname":%q,
-	  "output_fields":{"proc.exepath":%q,"proc.cmdline":%q,"k8s.pod.name":%q}}`, long, long, long, long, long, long)
+	  "output_fields":{"proc.exepath":%q,"proc.cmdline":%q,"container.name":%q}}`, long, long, long, long, long, long)
 	b, err := decode(t, body)
 	require.NoError(t, err)
 	ev := b.Events[0]
@@ -251,7 +305,7 @@ func TestDecode_ClipsMultiByteTextRuneSafely(t *testing.T) {
 		limit int
 	}{
 		"rule": {ev.Rule, 200}, "message": {ev.Message, 1024}, "binary": {ev.Binary, 256},
-		"args": {ev.Args, 512}, "node": {ev.Node, 253}, "pod": {ev.Pod, 253},
+		"args": {ev.Args, 512}, "node": {ev.Node, 253}, "container": {ev.Container, 253},
 	} {
 		require.LessOrEqual(t, len(tc.got), tc.limit, name)
 		require.Greater(t, len(tc.got), tc.limit-2, name, "clipped at the limit, not shorter")
@@ -259,6 +313,49 @@ func TestDecode_ClipsMultiByteTextRuneSafely(t *testing.T) {
 	}
 	require.Equal(t, "abc", clip("abc", 5))
 	require.Equal(t, "é", clip("éé", 3), "cut at a rune boundary")
+}
+
+// Names build asset ids, so a name that is not a Kubernetes name is refused,
+// never clipped into a different one.
+func TestDecode_NamesThatBuildAssetIdsMustBeKubernetesNames(t *testing.T) {
+	falco := func(ns, pod string) string {
+		return fmt.Sprintf(`{"rule":"r","output":"o","priority":"Notice","time":"2026-12-08T10:00:00Z","output_fields":{"k8s.ns.name":%q,"k8s.pod.name":%q}}`, ns, pod)
+	}
+	tetragon := func(ns, pod, workload string) string {
+		return fmt.Sprintf(`{"process_exec":{"process":{"pod":{"namespace":%q,"name":%q,"workload":%q,"workload_kind":"Deployment"}}},"node_name":"n","time":"2026-12-08T10:00:00Z"}`, ns, pod, workload)
+	}
+	good := falco("shop", "web-1")
+	for name, body := range map[string]string{
+		"namespace with slashes":  falco("team/pod/shop", "victim"),
+		"namespace upper case":    falco("Shop", "web"),
+		"namespace over 63":       falco(strings.Repeat("a", 64), "web"),
+		"pod with a slash":        falco("shop", "a/b"),
+		"pod leading dash":        falco("shop", "-web"),
+		"pod trailing dot":        falco("shop", "web."),
+		"pod over 253":            falco("shop", strings.Repeat("a", 254)),
+		"pod with a space":        falco("shop", "web 1"),
+		"tetragon workload slash": tetragon("shop", "web-1", "a/b"),
+		"tetragon namespace":      tetragon("a/b", "web-1", "web"),
+		"tetragon pod":            tetragon("shop", "Web", "web"),
+	} {
+		_, err := decode(t, "["+good+","+body+"]")
+		require.ErrorIs(t, err, ErrInvalid, name)
+		require.Contains(t, err.Error(), "event 1:", name)
+		require.Contains(t, err.Error(), "not a valid Kubernetes name", name)
+		require.NotContains(t, err.Error(), "victim", "the message never carries the submitted value")
+	}
+	for name, body := range map[string]string{
+		"dotted pod name": falco("shop", "web.v1.example"),
+		"253-byte pod":    falco("shop", strings.Repeat("a", 253)),
+		"63-byte ns":      falco(strings.Repeat("a", 63), "web"),
+		"digits":          falco("1", "2"),
+		"no pod":          falco("", ""),
+		"tetragon":        tetragon("shop", "web-1", "web"),
+		"tetragon bare":   tetragon("", "", ""),
+	} {
+		_, err := decode(t, body)
+		require.NoError(t, err, name)
+	}
 }
 
 func TestEvent_SlotIsStableAndBounded(t *testing.T) {

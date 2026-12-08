@@ -22,8 +22,8 @@ type Deliverer interface {
 
 // Reads is what the read routes call. *Reader implements it.
 type Reads interface {
-	ForAssetID(ctx context.Context, id string) ([]RuleSummary, error)
-	Unmatched(ctx context.Context, cluster string) ([]RuleSummary, error)
+	ForAssetID(ctx context.Context, id string) (SummaryPage, error)
+	Unmatched(ctx context.Context, cluster string) (SummaryPage, error)
 }
 
 // Handler serves POST /api/runtime-events/{cluster} and the two read routes.
@@ -34,14 +34,16 @@ type Handler struct {
 
 func NewHandler(svc Deliverer, reads Reads) *Handler { return &Handler{svc: svc, reads: reads} }
 
-// readWindowDays is ReadWindow as the responses state it.
-const readWindowDays = int(ReadWindow / (24 * time.Hour))
+// readWindowDays is Retention as the responses state it.
+const readWindowDays = int(Retention / (24 * time.Hour))
 
 // AssetEventsResponse is one asset's per-rule summaries over the read window.
 type AssetEventsResponse struct {
 	AssetID    string `json:"asset_id"`
 	WindowDays int    `json:"window_days"`
 	Events     []View `json:"events"`
+	// HasMore is true when rules beyond Events exist: Events is then a lower bound.
+	HasMore bool `json:"has_more"`
 }
 
 // UnmatchedResponse is a cluster's per-pod, per-rule summaries for events that
@@ -50,6 +52,7 @@ type UnmatchedResponse struct {
 	Cluster    string `json:"cluster"`
 	WindowDays int    `json:"window_days"`
 	Events     []View `json:"events"`
+	HasMore    bool   `json:"has_more"`
 }
 
 // DeliverResponse reports what a delivery did.
@@ -63,11 +66,15 @@ type DeliverResponse struct {
 // PrincipalFromContext reads the API key RequireAuth attached. A session user
 // yields a zero Principal, which MaySubmit refuses.
 func PrincipalFromContext(ctx context.Context) Principal {
+	var userID string
+	if u, ok := auth.UserFromContext(ctx); ok {
+		userID = u.ID
+	}
 	k, ok := auth.APIKeyFromContext(ctx)
 	if !ok {
-		return Principal{}
+		return Principal{UserID: userID}
 	}
-	return Principal{KeyID: k.ID, Scope: k.Scope, OwnerRole: string(k.OwnerRole)}
+	return Principal{KeyID: k.ID, Scope: k.Scope, OwnerRole: string(k.OwnerRole), UserID: userID}
 }
 
 // Post takes a delivery of sensor events for the cluster named in the path.
@@ -83,27 +90,27 @@ func (h *Handler) Post(w http.ResponseWriter, r *http.Request) {
 // GetAsset serves GET /api/assets/{id}/runtime-events.
 func (h *Handler) GetAsset(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	sums, err := h.reads.ForAssetID(r.Context(), id)
+	page, err := h.reads.ForAssetID(r.Context(), id)
 	if err != nil {
 		writeReadError(w, r, err)
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: Views(sums)})
+	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: Views(page.Rules), HasMore: page.More})
 }
 
 // GetUnmatched serves GET /api/runtime-events/unmatched?cluster=...
 func (h *Handler) GetUnmatched(w http.ResponseWriter, r *http.Request) {
 	cluster := r.URL.Query().Get("cluster")
-	if !clusterName.MatchString(cluster) {
-		errs.WriteHTTPError(w, errs.InvalidInput("cluster is required and must be a cluster name"))
+	if !validClusterName(cluster) {
+		errs.WriteHTTPError(w, errs.InvalidInput("cluster is required: 1 to 253 bytes of printable text"))
 		return
 	}
-	sums, err := h.reads.Unmatched(r.Context(), cluster)
+	page, err := h.reads.Unmatched(r.Context(), cluster)
 	if err != nil {
 		writeReadError(w, r, err)
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, UnmatchedResponse{Cluster: cluster, WindowDays: readWindowDays, Events: Views(sums)})
+	writeJSON(r.Context(), w, http.StatusOK, UnmatchedResponse{Cluster: cluster, WindowDays: readWindowDays, Events: Views(page.Rules), HasMore: page.More})
 }
 
 func writeReadError(w http.ResponseWriter, r *http.Request, err error) {

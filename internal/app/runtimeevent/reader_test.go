@@ -14,6 +14,7 @@ import (
 // fakeSummaries records the read it was asked for.
 type fakeSummaries struct {
 	sums  []RuleSummary
+	more  bool
 	err   error
 	calls []string
 	since time.Time
@@ -22,19 +23,19 @@ type fakeSummaries struct {
 	pod   string
 }
 
-func (f *fakeSummaries) ForAsset(_ context.Context, id string, since time.Time) ([]RuleSummary, error) {
+func (f *fakeSummaries) ForAsset(_ context.Context, id string, since time.Time) (SummaryPage, error) {
 	f.calls, f.ids, f.since = append(f.calls, "asset"), []string{id}, since
-	return f.sums, f.err
+	return SummaryPage{Rules: f.sums, More: f.more}, f.err
 }
 
-func (f *fakeSummaries) ForPod(_ context.Context, podID, ownerID, ns, pod string, since time.Time) ([]RuleSummary, error) {
+func (f *fakeSummaries) ForPod(_ context.Context, podID, ownerID, ns, pod string, since time.Time) (SummaryPage, error) {
 	f.calls, f.ids, f.ns, f.pod, f.since = append(f.calls, "pod"), []string{podID, ownerID}, ns, pod, since
-	return f.sums, f.err
+	return SummaryPage{Rules: f.sums, More: f.more}, f.err
 }
 
-func (f *fakeSummaries) Unmatched(_ context.Context, cluster string, since time.Time) ([]RuleSummary, error) {
+func (f *fakeSummaries) Unmatched(_ context.Context, cluster string, since time.Time) (SummaryPage, error) {
 	f.calls, f.ids, f.since = append(f.calls, "unmatched"), []string{cluster}, since
-	return f.sums, f.err
+	return SummaryPage{Rules: f.sums, More: f.more}, f.err
 }
 
 type fakeGetter map[string]asset.Asset
@@ -71,7 +72,7 @@ func TestReader_ForAsset(t *testing.T) {
 		r, now := readerAt(store, nil)
 		got, err := r.ForAsset(context.Background(), deployment)
 		require.NoError(t, err)
-		require.Len(t, got, 1)
+		require.Len(t, got.Rules, 1)
 		require.Equal(t, []string{"asset"}, store.calls)
 		require.Equal(t, []string{deployment.ID}, store.ids)
 		require.Equal(t, now.Add(-7*24*time.Hour), store.since)
@@ -83,6 +84,12 @@ func TestReader_ForAsset(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"asset"}, store.calls)
 		require.Equal(t, []string{"prod/cluster"}, store.ids)
+	})
+	t.Run("the more flag reaches the caller", func(t *testing.T) {
+		r, _ := readerAt(&fakeSummaries{sums: []RuleSummary{{Rule: "r"}}, more: true}, nil)
+		got, err := r.ForAsset(context.Background(), deployment)
+		require.NoError(t, err)
+		require.True(t, got.More)
 	})
 	t.Run("a pod reads its own id and its owner's, narrowed to the pod", func(t *testing.T) {
 		store := &fakeSummaries{}
@@ -106,7 +113,7 @@ func TestReader_ForAsset(t *testing.T) {
 		r, _ := readerAt(store, nil)
 		got, err := r.ForAsset(context.Background(), deployment)
 		require.Error(t, err)
-		require.Nil(t, got)
+		require.Empty(t, got.Rules)
 	})
 	t.Run("by id: unknown asset is asset.ErrNotFound", func(t *testing.T) {
 		r, _ := readerAt(&fakeSummaries{}, fakeGetter{})
@@ -127,9 +134,9 @@ func TestReader_Unmatched(t *testing.T) {
 	r, now := readerAt(store, nil)
 	got, err := r.Unmatched(context.Background(), "prod")
 	require.NoError(t, err)
-	require.Len(t, got, 1)
+	require.Len(t, got.Rules, 1)
 	require.Equal(t, []string{"prod"}, store.ids)
-	require.Equal(t, now.Add(-ReadWindow), store.since)
+	require.Equal(t, now.Add(-Retention), store.since)
 
 	store.err = errors.New("down")
 	_, err = r.Unmatched(context.Background(), "prod")

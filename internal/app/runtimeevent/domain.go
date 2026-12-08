@@ -16,13 +16,13 @@ import (
 const (
 	// MaxBodyBytes caps the request body.
 	MaxBodyBytes = 1 << 20
-	// MaxEvents caps the events in one request: a larger delivery is refused,
-	// never truncated.
-	MaxEvents = 100
+	// MaxEvents caps the JSON objects in one request, ignored ones included: a
+	// larger delivery is refused, never truncated.
+	MaxEvents = 1000
 	// MaxFutureSkew is how far observed_at may lead the server clock.
 	MaxFutureSkew = 5 * time.Minute
 	// MaxAge is how old observed_at may be at delivery.
-	MaxAge = 7 * 24 * time.Hour
+	MaxAge = Retention
 )
 
 // Clip limits, in bytes, applied rune-safely to free text.
@@ -32,19 +32,29 @@ const (
 	maxArgs    = 512
 	maxMessage = 1024
 	maxName    = 253
+	// maxNamespace is a Kubernetes namespace's own limit (an RFC 1123 label).
+	maxNamespace = 63
 )
 
-// Storage bound. At most SlotsPerHour sample rows are kept per
-// (asset, cluster, source, rule, hour): the slot is a stable hash of the
-// event's identifying fields modulo SlotsPerHour and is part of the table's
-// sorting key, so a redelivered event replaces itself and a flood of one rule
-// on one workload cannot grow the table. Events that matched no asset share
-// the same budget per (cluster, source, rule, hour) whatever pod they name.
-// Rows expire after Retention.
+// Storage bound. The table's sorting key is
+// (asset_id, cluster, source, bucket_hour, rule_slot, slot). RuleSlot is a
+// stable hash of the rule name modulo RuleSlots and Slot a stable hash of the
+// event's identifying fields modulo SlotsPerHour, so after merges at most
+// RuleSlots * SlotsPerHour = 256 sample rows remain per (asset, cluster,
+// source, hour), whatever rule names a sender invents: two rules that share a
+// rule slot share its SlotsPerHour slots. Events that matched no asset share one
+// such budget per (cluster, source, hour). A redelivered event lands in the
+// same slot and replaces itself. Over time a key's volume is bounded by its
+// rate limit and by Retention, which is also how far the readers look back.
 const (
 	SlotsPerHour = 8
-	Retention    = 30 * 24 * time.Hour
+	RuleSlots    = 32
+	Retention    = 7 * 24 * time.Hour
 )
+
+// PageRules is how many rule summaries a read returns. A read fetches one more
+// to learn whether others exist.
+const PageRules = 50
 
 // Sensors.
 const (
@@ -69,7 +79,7 @@ var (
 	ErrForbidden = errors.New("runtimeevent: a runtime_events-scoped API key is required")
 	// ErrClusterNotFound covers a cluster with no live asset, however it is named.
 	ErrClusterNotFound = errors.New("runtimeevent: cluster not found")
-	// ErrRateLimited is a key over its event budget.
+	// ErrRateLimited is a key over its request or event budget.
 	ErrRateLimited = errors.New("runtimeevent: rate limited")
 )
 
@@ -105,6 +115,14 @@ type Batch struct {
 // BucketHour is the UTC hour the event falls in.
 func (e Event) BucketHour() time.Time { return e.ObservedAt.UTC().Truncate(time.Hour) }
 
+// RuleSlot is the event's rule slot, always below RuleSlots: a stable hash of
+// the rule name alone.
+func (e Event) RuleSlot() uint8 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(e.Rule))
+	return uint8(h.Sum64() % RuleSlots)
+}
+
 // Slot is the event's sample slot, always below SlotsPerHour. The same event
 // delivered twice has the same slot.
 func (e Event) Slot() uint8 {
@@ -139,11 +157,32 @@ type RuleSummary struct {
 	Latest      Event
 }
 
+// SummaryPage is a newest-first page of rule summaries. More is true when the
+// store held rules beyond the page, so the page is a lower bound, not a total.
+type SummaryPage struct {
+	Rules []RuleSummary
+	More  bool
+}
+
 // Principal is the authenticated API key a delivery arrives with.
 type Principal struct {
 	KeyID     string
 	Scope     string
 	OwnerRole string
+	// UserID is the signed-in user, set for a session and for a key's owner.
+	UserID string
+}
+
+// caller names who a refusal is attributed to: the key, else the user, else
+// nobody.
+func (p Principal) caller() string {
+	switch {
+	case p.KeyID != "":
+		return "key:" + p.KeyID
+	case p.UserID != "":
+		return "user:" + p.UserID
+	}
+	return "anonymous"
 }
 
 // scopeRuntimeEvents and roleAdmin mirror apikey.ScopeRuntimeEvents and

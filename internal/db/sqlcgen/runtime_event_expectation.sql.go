@@ -16,7 +16,7 @@ const confirmRuntimeEventExpectation = `-- name: ConfirmRuntimeEventExpectation 
 UPDATE runtime_event_expectations
 SET status = 'confirmed', confirmed_by = $1::text, confirmed_at = $2::timestamptz
 WHERE asset_id = $3::text AND source = $4::text AND rule = $5::text
-  AND status = 'proposed' AND expires_at > $2::timestamptz
+  AND set_at = $6::timestamptz AND status = 'proposed' AND expires_at > $2::timestamptz
 RETURNING asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at
 `
 
@@ -26,6 +26,7 @@ type ConfirmRuntimeEventExpectationParams struct {
 	AssetID     string
 	Source      string
 	Rule        string
+	Reviewed    time.Time
 }
 
 func (q *Queries) ConfirmRuntimeEventExpectation(ctx context.Context, arg ConfirmRuntimeEventExpectationParams) (RuntimeEventExpectation, error) {
@@ -35,6 +36,7 @@ func (q *Queries) ConfirmRuntimeEventExpectation(ctx context.Context, arg Confir
 		arg.AssetID,
 		arg.Source,
 		arg.Rule,
+		arg.Reviewed,
 	)
 	var i RuntimeEventExpectation
 	err := row.Scan(
@@ -146,7 +148,7 @@ VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8
         $10::text, $11::timestamptz)
 ON CONFLICT (asset_id, source, rule) DO UPDATE
 SET reason = EXCLUDED.reason, set_by = EXCLUDED.set_by, author_kind = EXCLUDED.author_kind, status = EXCLUDED.status,
-    set_at = EXCLUDED.set_at, expires_at = EXCLUDED.expires_at, confirmed_by = EXCLUDED.confirmed_by, confirmed_at = EXCLUDED.confirmed_at
+    set_at = GREATEST(EXCLUDED.set_at, runtime_event_expectations.set_at + interval '1 microsecond'), expires_at = EXCLUDED.expires_at, confirmed_by = EXCLUDED.confirmed_by, confirmed_at = EXCLUDED.confirmed_at
 WHERE EXCLUDED.status = 'confirmed'
    OR runtime_event_expectations.status <> 'confirmed'
    OR runtime_event_expectations.expires_at <= $8::timestamptz

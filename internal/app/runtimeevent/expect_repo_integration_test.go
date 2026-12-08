@@ -67,15 +67,18 @@ func TestExpectationPGRepo_Lifecycle(t *testing.T) {
 	})
 
 	t.Run("a proposed mark can be re-proposed, and confirmed once", func(t *testing.T) {
-		_, err := repo.Put(ctx, mark(owner, StatusProposed, 48*time.Hour), now)
+		replacement, err := repo.Put(ctx, mark(owner, StatusProposed, 48*time.Hour), now)
 		require.NoError(t, err)
-		confirmed, err := repo.Confirm(ctx, owner, SourceFalco, "Terminal shell in container", "boss@x.example", now)
+		require.True(t, replacement.SetAt.After(proposed.SetAt))
+		_, err = repo.Confirm(ctx, owner, SourceFalco, proposed.Rule, "boss@x.example", proposed.SetAt, now)
+		require.ErrorIs(t, err, ErrExpectationNotFound)
+		confirmed, err := repo.Confirm(ctx, owner, SourceFalco, "Terminal shell in container", "boss@x.example", replacement.SetAt, now)
 		require.NoError(t, err)
 		require.Equal(t, StatusConfirmed, confirmed.Status)
 		require.Equal(t, "boss@x.example", confirmed.ConfirmedBy)
 		require.Equal(t, AuthorAgent, confirmed.AuthorKind)
 		require.WithinDuration(t, now.Add(48*time.Hour), confirmed.ExpiresAt, time.Second, "confirming does not extend the expiry")
-		_, err = repo.Confirm(ctx, owner, SourceFalco, "Terminal shell in container", "boss@x.example", now)
+		_, err = repo.Confirm(ctx, owner, SourceFalco, "Terminal shell in container", "boss@x.example", replacement.SetAt, now)
 		require.ErrorIs(t, err, ErrExpectationNotFound, "nothing proposed is left to confirm")
 	})
 
@@ -104,7 +107,7 @@ func TestExpectationPGRepo_Lifecycle(t *testing.T) {
 	t.Run("an expired proposal cannot be confirmed", func(t *testing.T) {
 		_, err := repo.Put(ctx, mark(other, StatusProposed, time.Hour), now.Add(2*time.Hour))
 		require.NoError(t, err)
-		_, err = repo.Confirm(ctx, other, SourceFalco, "Terminal shell in container", "boss@x.example", now.Add(3*time.Hour))
+		_, err = repo.Confirm(ctx, other, SourceFalco, "Terminal shell in container", "boss@x.example", now, now.Add(3*time.Hour))
 		require.ErrorIs(t, err, ErrExpectationNotFound)
 	})
 

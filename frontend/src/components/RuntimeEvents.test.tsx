@@ -369,7 +369,7 @@ test("an admin confirms a suggestion and the request names the rule", async () =
   let body: unknown;
   server.use(
     meHandler("admin"),
-    eventsWith([seen({ expected: mark({ status: "proposed", author_kind: "agent" }) })]),
+    eventsWith([seen({ expected: mark({ status: "proposed", author_kind: "agent", set_at: "2026-12-01T09:00:00.123456Z" }) })]),
     http.post("/api/assets/k-1/runtime-events/expected/confirm", async ({ request }) => {
       body = await request.json();
       return HttpResponse.json({});
@@ -378,7 +378,7 @@ test("an admin confirms a suggestion and the request names the rule", async () =
   renderEvents();
 
   fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
-  await waitFor(() => expect(body).toEqual({ source: "falco", rule: "Terminal shell in container" }));
+  await waitFor(() => expect(body).toEqual({ source: "falco", rule: "Terminal shell in container", set_at: "2026-12-01T09:00:00.123456Z" }));
 });
 
 test("an admin dismisses a suggestion with a DELETE carrying source and rule", async () => {

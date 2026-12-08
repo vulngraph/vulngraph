@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 
@@ -159,12 +160,14 @@ func TestRuntimeEvents_ClusterNameWithASlashIsOnePathSegment(t *testing.T) {
 }
 
 func TestRuntimeEvents_RequestBudget_429WithRetryAfter(t *testing.T) {
-	h, _ := handlerRig()
-	ctx := keyCtx("runtime_events", auth.RoleAdmin)
-	for range 1200 {
-		require.Equal(t, http.StatusAccepted, serve(t, h, ctx, "prod", falcoBody("", "")).Code)
-	}
-	rec := serve(t, h, ctx, "prod", falcoBody("", ""))
-	require.Equal(t, http.StatusTooManyRequests, rec.Code)
-	require.NotEmpty(t, rec.Header().Get("Retry-After"))
+	synctest.Test(t, func(t *testing.T) {
+		h, _ := handlerRig()
+		ctx := keyCtx("runtime_events", auth.RoleAdmin)
+		for range 1200 {
+			require.Equal(t, http.StatusAccepted, serve(t, h, ctx, "prod", falcoBody("", "")).Code)
+		}
+		rec := serve(t, h, ctx, "prod", falcoBody("", ""))
+		require.Equal(t, http.StatusTooManyRequests, rec.Code)
+		require.NotEmpty(t, rec.Header().Get("Retry-After"))
+	})
 }

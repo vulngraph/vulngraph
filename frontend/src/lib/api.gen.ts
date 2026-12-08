@@ -5032,7 +5032,13 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RuntimeEventExpectedKey"];
+                "application/json": components["schemas"]["RuntimeEventExpectedKey"] & {
+                    /**
+                     * Format: date-time
+                     * @description Timestamp of the proposal reviewed by the caller.
+                     */
+                    set_at: string;
+                };
             };
         };
         responses: {
@@ -5049,6 +5055,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getAssetDiskScan: {

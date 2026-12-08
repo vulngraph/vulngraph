@@ -14,7 +14,7 @@ import (
 type ExpectationRepo interface {
 	Put(ctx context.Context, e Expectation, now time.Time) (Expectation, error)
 	ForAssets(ctx context.Context, assetIDs []string) ([]Expectation, error)
-	Confirm(ctx context.Context, assetID, source, rule, by string, now time.Time) (Expectation, error)
+	Confirm(ctx context.Context, assetID, source, rule, by string, reviewed, now time.Time) (Expectation, error)
 	Get(ctx context.Context, assetID, source, rule string) (Expectation, error)
 	Delete(ctx context.Context, assetID, source, rule string) error
 }
@@ -86,7 +86,7 @@ func (s *ExpectService) Set(ctx context.Context, in NewExpectation) (Expectation
 // Confirm records that a person vouches for a proposed mark. It does not extend
 // the expiry. Confirming a confirmed mark changes nothing. ErrExpectationNotFound
 // for a missing or lapsed mark; ErrNeedsPerson on an API key.
-func (s *ExpectService) Confirm(ctx context.Context, assetID, source, rule, by string) (Expectation, error) {
+func (s *ExpectService) Confirm(ctx context.Context, assetID, source, rule, by string, reviewed time.Time) (Expectation, error) {
 	if viaAPIKey(ctx) {
 		return Expectation{}, fmt.Errorf("Confirm: %w", ErrNeedsPerson)
 	}
@@ -94,9 +94,9 @@ func (s *ExpectService) Confirm(ctx context.Context, assetID, source, rule, by s
 		return Expectation{}, fmt.Errorf("Confirm: %w", err)
 	}
 	now := s.now()
-	saved, err := s.repo.Confirm(ctx, assetID, source, rule, by, now)
+	saved, err := s.repo.Confirm(ctx, assetID, source, rule, by, reviewed, now)
 	if errors.Is(err, ErrExpectationNotFound) {
-		return s.confirmedMeanwhile(ctx, assetID, source, rule, now)
+		return s.confirmedMeanwhile(ctx, assetID, source, rule, reviewed, now)
 	}
 	if err != nil {
 		return Expectation{}, fmt.Errorf("Confirm: %w", err)
@@ -110,10 +110,13 @@ func (s *ExpectService) Confirm(ctx context.Context, assetID, source, rule, by s
 // confirmedMeanwhile settles a confirm that updated no row: the mark was
 // already confirmed, or is gone or lapsed. A confirmed, unlapsed mark is
 // returned unchanged and unaudited.
-func (s *ExpectService) confirmedMeanwhile(ctx context.Context, assetID, source, rule string, now time.Time) (Expectation, error) {
+func (s *ExpectService) confirmedMeanwhile(ctx context.Context, assetID, source, rule string, reviewed, now time.Time) (Expectation, error) {
 	cur, err := s.repo.Get(ctx, assetID, source, rule)
 	if err != nil {
 		return Expectation{}, fmt.Errorf("Confirm: %w", err)
+	}
+	if now.Before(cur.ExpiresAt) && !cur.SetAt.Equal(reviewed) {
+		return Expectation{}, ErrProposalChanged
 	}
 	if !now.Before(cur.ExpiresAt) || cur.Status != StatusConfirmed {
 		return Expectation{}, fmt.Errorf("Confirm: %w", ErrExpectationNotFound)

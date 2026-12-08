@@ -112,8 +112,10 @@ func TestOpenAPIContract(t *testing.T) {
 		{"mark runtime rule expected bad source", http.MethodPut, expectedPath, admin, `{"source":"x","rule":"r","reason":"x","expires_at":"2099-01-01T00:00:00Z"}`, http.StatusBadRequest},
 		{"mark runtime rule expected unknown asset", http.MethodPut, "/api/assets/nope/runtime-events/expected", admin, expectedBody, http.StatusNotFound},
 		{"asset runtime events with a mark", http.MethodGet, "/api/assets/" + routedAsset + "/runtime-events", viewer, "", http.StatusOK},
-		{"confirm runtime rule expected", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"Contract rule"}`, http.StatusOK},
-		{"confirm unknown runtime rule expected", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"No such rule"}`, http.StatusNotFound},
+		{"confirm runtime rule expected", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"Contract rule","set_at":"REVIEWED"}`, http.StatusOK},
+		{"confirm superseded runtime rule revision", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"Contract rule","set_at":"2020-01-01T00:00:00Z"}`, http.StatusConflict},
+		{"confirm without reviewed runtime rule revision", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"Contract rule"}`, http.StatusBadRequest},
+		{"confirm unknown runtime rule expected", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"No such rule","set_at":"2026-01-01T00:00:00Z"}`, http.StatusNotFound},
 		{"confirm runtime rule expected viewer", http.MethodPost, expectedPath + "/confirm", viewer, `{"source":"falco","rule":"Contract rule"}`, http.StatusForbidden},
 		{"clear runtime rule expected viewer", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule", viewer, "", http.StatusForbidden},
 		{"clear runtime rule expected", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule", admin, "", http.StatusNoContent},
@@ -155,9 +157,16 @@ func TestOpenAPIContract(t *testing.T) {
 		{"forbidden", http.MethodPost, "/api/connectors", viewer, createBody, http.StatusForbidden},
 		{"bad request", http.MethodPost, "/api/graph/translate", admin, `not json`, http.StatusBadRequest},
 	}
+	var marked struct {
+		SetAt string `json:"set_at"`
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := do(srv, tc.method, tc.path, tc.cookie, tc.body)
+			rec := do(srv, tc.method, tc.path, tc.cookie, strings.ReplaceAll(tc.body, "REVIEWED", marked.SetAt))
+			if tc.name == "mark runtime rule expected" {
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &marked))
+				require.NotEmpty(t, marked.SetAt)
+			}
 			if tc.status != 0 {
 				require.Equalf(t, tc.status, rec.Code, "body: %s", rec.Body.String())
 			}

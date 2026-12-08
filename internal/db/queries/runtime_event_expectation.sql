@@ -6,7 +6,7 @@ VALUES (@asset_id::text, @source::text, @rule::text, @reason::text, @set_by::tex
         @confirmed_by::text, sqlc.narg('confirmed_at')::timestamptz)
 ON CONFLICT (asset_id, source, rule) DO UPDATE
 SET reason = EXCLUDED.reason, set_by = EXCLUDED.set_by, author_kind = EXCLUDED.author_kind, status = EXCLUDED.status,
-    set_at = EXCLUDED.set_at, expires_at = EXCLUDED.expires_at, confirmed_by = EXCLUDED.confirmed_by, confirmed_at = EXCLUDED.confirmed_at
+    set_at = GREATEST(EXCLUDED.set_at, runtime_event_expectations.set_at + interval '1 microsecond'), expires_at = EXCLUDED.expires_at, confirmed_by = EXCLUDED.confirmed_by, confirmed_at = EXCLUDED.confirmed_at
 WHERE EXCLUDED.status = 'confirmed'
    OR runtime_event_expectations.status <> 'confirmed'
    OR runtime_event_expectations.expires_at <= @now::timestamptz
@@ -25,7 +25,7 @@ ORDER BY asset_id, source, rule;
 UPDATE runtime_event_expectations
 SET status = 'confirmed', confirmed_by = @confirmed_by::text, confirmed_at = @now::timestamptz
 WHERE asset_id = @asset_id::text AND source = @source::text AND rule = @rule::text
-  AND status = 'proposed' AND expires_at > @now::timestamptz
+  AND set_at = @reviewed::timestamptz AND status = 'proposed' AND expires_at > @now::timestamptz
 RETURNING *;
 
 -- name: DeleteRuntimeEventExpectation :execrows

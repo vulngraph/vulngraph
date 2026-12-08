@@ -17,7 +17,7 @@ import (
 // *ExpectService implements it.
 type Expecter interface {
 	Set(ctx context.Context, in NewExpectation) (Expectation, error)
-	Confirm(ctx context.Context, assetID, source, rule, by string) (Expectation, error)
+	Confirm(ctx context.Context, assetID, source, rule, by string, reviewed time.Time) (Expectation, error)
 	Clear(ctx context.Context, assetID, source, rule string) error
 }
 
@@ -40,6 +40,7 @@ type ExpectedResponse struct {
 type expectRequest struct {
 	Source    string    `json:"source"`
 	Rule      string    `json:"rule"`
+	Reviewed  time.Time `json:"set_at"`
 	Reason    string    `json:"reason"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
@@ -76,7 +77,11 @@ func (h *Handler) ConfirmExpected(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with source and rule"))
 		return
 	}
-	saved, err := h.expect.Confirm(r.Context(), r.PathValue("id"), req.Source, req.Rule, actor(r))
+	if req.Reviewed.IsZero() {
+		errs.WriteHTTPError(w, errs.InvalidInput("set_at of the reviewed proposal is required"))
+		return
+	}
+	saved, err := h.expect.Confirm(r.Context(), r.PathValue("id"), req.Source, req.Rule, actor(r), req.Reviewed)
 	if writeExpectError(w, r, "confirm expected mark", err) {
 		return
 	}
@@ -108,6 +113,8 @@ func writeExpectError(w http.ResponseWriter, r *http.Request, what string, err e
 		out = errs.NotFound("no expected mark for that rule")
 	case errors.Is(err, ErrNeedsPerson):
 		out = errs.Forbidden("an expected mark can only be confirmed or cleared from a signed-in session, not an API key")
+	case errors.Is(err, ErrProposalChanged):
+		out = errs.Conflict("proposal changed; review the current mark before confirming")
 	case errors.Is(err, ErrConfirmedMarkExists):
 		out = errs.Conflict("a person already marked this rule expected; only a person can replace it")
 	case errors.Is(err, ErrInvalidSource):

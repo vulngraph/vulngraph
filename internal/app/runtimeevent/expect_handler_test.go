@@ -35,7 +35,7 @@ func (f *fakeExpecter) Set(_ context.Context, in NewExpectation) (Expectation, e
 	}, nil
 }
 
-func (f *fakeExpecter) Confirm(_ context.Context, assetID, source, rule, by string) (Expectation, error) {
+func (f *fakeExpecter) Confirm(_ context.Context, assetID, source, rule, by string, reviewed time.Time) (Expectation, error) {
 	f.gotKey, f.gotBy = [3]string{assetID, source, rule}, by
 	if f.confErr != nil {
 		return Expectation{}, f.confErr
@@ -112,7 +112,7 @@ func TestSetExpected_Errors(t *testing.T) {
 func TestConfirmExpected(t *testing.T) {
 	f := &fakeExpecter{}
 	h := NewHandler(nil, nil).WithExpectations(f)
-	rec := doExpect(h, http.MethodPost, expectedPath+"/confirm", `{"source":"tetragon","rule":"egress"}`)
+	rec := doExpect(h, http.MethodPost, expectedPath+"/confirm", `{"source":"tetragon","rule":"egress","set_at":"2026-12-08T12:00:00Z"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, [3]string{"prod/deployment/shop/web", "tetragon", "egress"}, f.gotKey)
 	require.Equal(t, "u@x.example", f.gotBy)
@@ -122,9 +122,11 @@ func TestConfirmExpected(t *testing.T) {
 		body string
 		want int
 	}{
-		"api key":      {ErrNeedsPerson, `{"source":"falco","rule":"r"}`, http.StatusForbidden},
-		"no such mark": {ErrExpectationNotFound, `{"source":"falco","rule":"r"}`, http.StatusNotFound},
-		"bad body":     {nil, `[`, http.StatusBadRequest},
+		"api key":          {ErrNeedsPerson, `{"source":"falco","rule":"r","set_at":"2026-12-08T12:00:00Z"}`, http.StatusForbidden},
+		"no such mark":     {ErrExpectationNotFound, `{"source":"falco","rule":"r","set_at":"2026-12-08T12:00:00Z"}`, http.StatusNotFound},
+		"changed":          {ErrProposalChanged, `{"source":"falco","rule":"r","set_at":"2026-12-08T12:00:00Z"}`, http.StatusConflict},
+		"missing revision": {nil, `{"source":"falco","rule":"r"}`, http.StatusBadRequest},
+		"bad body":         {nil, `[`, http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := NewHandler(nil, nil).WithExpectations(&fakeExpecter{confErr: tc.err})

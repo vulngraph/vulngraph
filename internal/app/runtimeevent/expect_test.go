@@ -164,12 +164,12 @@ func (f *fakeExpectRepo) ForAssets(_ context.Context, ids []string) ([]Expectati
 	return out, nil
 }
 
-func (f *fakeExpectRepo) Confirm(_ context.Context, assetID, source, rule, by string, now time.Time) (Expectation, error) {
+func (f *fakeExpectRepo) Confirm(_ context.Context, assetID, source, rule, by string, reviewed, now time.Time) (Expectation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	k := expectKey{assetID, source, rule}
 	e, ok := f.rows[k]
-	if !ok || e.Status != StatusProposed || !now.Before(e.ExpiresAt) {
+	if !ok || e.Status != StatusProposed || !e.SetAt.Equal(reviewed) || !now.Before(e.ExpiresAt) {
 		return Expectation{}, ErrExpectationNotFound
 	}
 	e.Status, e.ConfirmedBy, e.ConfirmedAt = StatusConfirmed, by, now
@@ -341,7 +341,7 @@ func TestExpectService_Confirm(t *testing.T) {
 		r := newExpectRig()
 		proposed, err := r.svc.Set(ctx, in)
 		require.NoError(t, err)
-		got, err := r.svc.Confirm(ctx, in.AssetID, in.Source, in.Rule, "boss@x.example")
+		got, err := r.svc.Confirm(ctx, in.AssetID, in.Source, in.Rule, "boss@x.example", expectNow)
 		require.NoError(t, err)
 		require.Equal(t, StatusConfirmed, got.Status)
 		require.Equal(t, AuthorAgent, got.AuthorKind, "who wrote it does not change")
@@ -350,11 +350,26 @@ func TestExpectService_Confirm(t *testing.T) {
 		require.Equal(t, AuditActionExpectedConfirm, r.audit.rows[len(r.audit.rows)-1].action)
 	})
 
+	t.Run("a replacement proposal must be reviewed again", func(t *testing.T) {
+		r := newExpectRig()
+		first, err := r.svc.Set(ctx, in)
+		require.NoError(t, err)
+		r.svc.now = func() time.Time { return expectNow.Add(time.Second) }
+		changed := in
+		changed.Reason = "different reason"
+		second, err := r.svc.Set(ctx, changed)
+		require.NoError(t, err)
+		_, err = r.svc.Confirm(ctx, in.AssetID, in.Source, in.Rule, "reviewer", first.SetAt)
+		require.ErrorIs(t, err, ErrProposalChanged)
+		saved, err := r.svc.Confirm(ctx, in.AssetID, in.Source, in.Rule, "reviewer", second.SetAt)
+		require.NoError(t, err)
+		require.Equal(t, changed.Reason, saved.Reason)
+	})
 	t.Run("an API key cannot confirm", func(t *testing.T) {
 		r := newExpectRig()
 		_, err := r.svc.Set(ctx, in)
 		require.NoError(t, err)
-		_, err = r.svc.Confirm(apiKeyCtx(), in.AssetID, in.Source, in.Rule, "x")
+		_, err = r.svc.Confirm(apiKeyCtx(), in.AssetID, in.Source, in.Rule, "x", expectNow)
 		require.ErrorIs(t, err, ErrNeedsPerson)
 	})
 
@@ -362,7 +377,7 @@ func TestExpectService_Confirm(t *testing.T) {
 		r := newExpectRig()
 		_, err := r.svc.Set(ctx, newMark(10))
 		require.NoError(t, err)
-		_, err = r.svc.Confirm(ctx, in.AssetID, in.Source, in.Rule, "boss@x.example")
+		_, err = r.svc.Confirm(ctx, in.AssetID, in.Source, in.Rule, "boss@x.example", expectNow)
 		require.NoError(t, err)
 		require.Len(t, r.audit.rows, 1)
 	})
@@ -372,17 +387,17 @@ func TestExpectService_Confirm(t *testing.T) {
 		_, err := r.svc.Set(ctx, in)
 		require.NoError(t, err)
 		r.svc.now = func() time.Time { return expectNow.Add(11 * 24 * time.Hour) }
-		_, err = r.svc.Confirm(ctx, in.AssetID, in.Source, in.Rule, "boss@x.example")
+		_, err = r.svc.Confirm(ctx, in.AssetID, in.Source, in.Rule, "boss@x.example", expectNow)
 		require.ErrorIs(t, err, ErrExpectationNotFound)
 	})
 
 	t.Run("no mark is not found", func(t *testing.T) {
-		_, err := newExpectRig().svc.Confirm(ctx, in.AssetID, in.Source, in.Rule, "x")
+		_, err := newExpectRig().svc.Confirm(ctx, in.AssetID, in.Source, in.Rule, "x", expectNow)
 		require.ErrorIs(t, err, ErrExpectationNotFound)
 	})
 
 	t.Run("a bad key is invalid", func(t *testing.T) {
-		_, err := newExpectRig().svc.Confirm(ctx, in.AssetID, "nope", in.Rule, "x")
+		_, err := newExpectRig().svc.Confirm(ctx, in.AssetID, "nope", in.Rule, "x", expectNow)
 		require.ErrorIs(t, err, ErrInvalidSource)
 	})
 }

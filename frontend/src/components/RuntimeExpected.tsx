@@ -66,7 +66,7 @@ export function ExpectedLine({
       </p>
       {kind === "suggested" && isAdmin && (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={busy} onClick={() => confirm.mutate(key)} className={BUTTON}>
+          <button type="button" disabled={busy} onClick={() => confirm.mutate({ ...key, set_at: x.set_at })} className={BUTTON}>
             Confirm
           </button>
           <button type="button" disabled={busy} onClick={() => clear.mutate(key)} className={BUTTON}>

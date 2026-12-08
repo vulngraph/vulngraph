@@ -72,9 +72,9 @@ func (r *ExpectationPGRepo) ForAssets(ctx context.Context, assetIDs []string) ([
 
 // Confirm marks an unlapsed proposed mark confirmed (ErrExpectationNotFound if
 // there is none to confirm).
-func (r *ExpectationPGRepo) Confirm(ctx context.Context, assetID, source, rule, by string, now time.Time) (Expectation, error) {
+func (r *ExpectationPGRepo) Confirm(ctx context.Context, assetID, source, rule, by string, reviewed, now time.Time) (Expectation, error) {
 	row, err := r.q.ConfirmRuntimeEventExpectation(ctx, sqlcgen.ConfirmRuntimeEventExpectationParams{
-		AssetID: assetID, Source: source, Rule: rule, ConfirmedBy: by, Now: now,
+		AssetID: assetID, Source: source, Rule: rule, ConfirmedBy: by, Now: now, Reviewed: reviewed,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Expectation{}, ErrExpectationNotFound

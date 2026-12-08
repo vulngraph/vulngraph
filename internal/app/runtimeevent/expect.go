@@ -39,6 +39,7 @@ const (
 )
 
 var (
+	ErrProposalChanged     = errors.New("runtimeevent: proposal changed since review")
 	ErrExpectationNotFound = errors.New("runtimeevent: no expected mark for that rule")
 	ErrInvalidSource       = errors.New("runtimeevent: source must be falco or tetragon")
 	ErrInvalidRule         = errors.New("runtimeevent: rule must be 1 to 200 bytes of valid text")

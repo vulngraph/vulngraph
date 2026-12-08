@@ -44,7 +44,7 @@ accepted and not stored: they are counted as `ignored`. Unknown fields are ignor
 matches neither shape makes the whole request a 400 that names the event's position, and so does a
 namespace, pod or Tetragon workload name that is not a valid Kubernetes name (lowercase letters,
 digits, `-` and `.`, starting and ending with a letter or digit; a namespace is at most 63 bytes, the
-others 253). These names build asset ids, so they are refused rather than clipped. Falco's priority is
+others 253). These names build asset ids, so they are refused rather than clipped. Rule names longer than 200 bytes are refused to preserve their identity. Falco's priority is
 stored when it is one of Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`,
 `notice`, `informational`, `debug`, in any case) and left empty otherwise; Tetragon has none.
 
@@ -156,7 +156,7 @@ and both rules appeared on the workload's page with Tetragon's original timestam
 
 Vulngraph reads the event's namespace and pod and looks for assets by exact id. It never matches by
 similar name, and it uses an asset only when the asset at that id is of the expected type, records
-this cluster as its region and is live.
+this cluster as its region and is live. A delayed event stays unmatched if its reported owner or pod UID conflicts with the inventory, or if it predates the current pod’s Kubernetes creation time.
 
 1. If the pod is in the inventory and live, and its owner is a Deployment, StatefulSet, DaemonSet or
    Job that is live, the event attaches to that **workload**, which outlives the pod.
@@ -239,6 +239,7 @@ so the rule is looked at again.
   to 500 characters and an expiry, 30 days by default and at most 365) or with
   `PUT /api/assets/{id}/runtime-events/expected`. Only a person on a session confirms
   (`POST .../expected/confirm`) or clears (`DELETE .../expected`) a mark; an API key cannot.
+  Confirming a proposed expected mark requires the exact `set_at` returned with the reviewed proposal. If it has been replaced, the server returns HTTP 409. Refresh the mark and review the new reason and expiry before confirming it.
 - **Proposed marks.** A mark written through an API key, or by the MCP `mark_runtime_event_expected`
   tool, is stored as *proposed* and lasts at most 30 days. It is shown as "Suggested as expected by
   an agent" with Confirm and Dismiss buttons for admins, and it does not count as expected until a

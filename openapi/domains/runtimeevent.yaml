@@ -194,7 +194,13 @@ components:
           required: true
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RuntimeEventExpectedKey' }
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/RuntimeEventExpectedKey'
+                  - type: object
+                    required: [set_at]
+                    properties:
+                      set_at: { type: string, format: date-time, description: Timestamp of the proposal reviewed by the caller. }
         responses:
           '200':
             description: The confirmed mark.
@@ -205,6 +211,8 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
 
   schemas:
     RuntimeEventsResult:

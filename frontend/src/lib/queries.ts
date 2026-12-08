@@ -817,7 +817,7 @@ export function useSetRuntimeExpected(assetId: string) {
 export function useConfirmRuntimeExpected(assetId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (m: { source: string; rule: string }) =>
+    mutationFn: (m: { source: string; rule: string; set_at: string }) =>
       api.post<RuntimeEventExpected>(`${expectedPath(assetId)}/confirm`, m),
     onSuccess: () => invalidateRuntimeEvents(qc, assetId),
   });

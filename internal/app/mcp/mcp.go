@@ -1,8 +1,8 @@
 // Package mcp serves a Model Context Protocol surface over HTTP — the seam
 // external triage tools and Claude use to query the asset graph and
 // investigate alerts. It speaks JSON-RPC 2.0:
-// initialize, tools/list, tools/call. Mostly read tools, plus two admin-gated
-// writes: suppress_finding and execute_action (the latter executes cloud
+// initialize, tools/list, tools/call. Mostly read tools, plus three admin-gated
+// writes: suppress_finding, add_note and execute_action (the latter executes cloud
 // mutations — sg_rule_remove, iam_key_disable, ec2_stop, s3_block_public, etc.
 // — and only with a grant from a human admin). Every result is fenced as
 // untrusted data.

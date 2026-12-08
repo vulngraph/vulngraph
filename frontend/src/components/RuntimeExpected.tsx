@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { RuntimeEventSummary } from "../lib/api";
+import { APIError, type RuntimeEventSummary } from "../lib/api";
 import { expiryAfterDays, expiryBounds, expiryFromISO, expiryToISO } from "../lib/expiry";
 import { useClearRuntimeExpected, useConfirmRuntimeExpected, useSetRuntimeExpected } from "../lib/queries";
 import { expectedDate, expectedKind } from "../lib/runtimeEvents";
@@ -11,8 +11,18 @@ const DEFAULT_EXPECTED_DAYS = 30;
 const BUTTON =
   "rounded border border-border-subtle px-1.5 py-0.5 text-[11px] text-text-2 transition-colors hover:bg-surface-2 disabled:opacity-40";
 
-function ErrorText({ error }: { error: unknown }) {
+// ErrorText shows a failed mark action. changed names what a 409 means for a
+// confirm or clear: it changed after it was read, the page has refetched, and
+// the person is told to review what is shown now.
+function ErrorText({ error, changed }: { error: unknown; changed?: string }) {
   if (!error) return null;
+  if (changed && error instanceof APIError && error.status === 409) {
+    return (
+      <span role="status" className="text-[11px] text-amber">
+        This {changed} changed, review it again.
+      </span>
+    );
+  }
   return (
     <span role="alert" className="text-[11px] text-red">
       {(error as Error).message}
@@ -43,21 +53,21 @@ function whoDecided(x: NonNullable<RuntimeEventSummary["expected"]>): string {
 // unconfirmed suggestion, or a lapsed mark. Admins can confirm or dismiss a
 // suggestion. Marks are context only; the rule's events stay listed.
 export function ExpectedLine({
-  assetId,
+  viewedAssetId,
   event: e,
   isAdmin,
 }: {
-  assetId: string;
+  viewedAssetId: string;
   event: RuntimeEventSummary;
   isAdmin: boolean;
 }) {
-  const confirm = useConfirmRuntimeExpected(assetId);
-  const clear = useClearRuntimeExpected(assetId);
+  const confirm = useConfirmRuntimeExpected();
+  const clear = useClearRuntimeExpected();
   const [editing, setEditing] = useState(false);
   const kind = expectedKind(e);
   const x = e.expected;
   if (!x || !kind) return null;
-  const key = { source: e.source, rule: e.rule };
+  const key = { assetId: x.asset_id, source: e.source, rule: e.rule, revision: x.revision };
   const busy = confirm.isPending || clear.isPending;
   return (
     <div className="mt-1.5 flex flex-col gap-1">
@@ -67,7 +77,11 @@ export function ExpectedLine({
             Expected until {expectedDate(x.expires_at)} — {x.reason} {whoDecided(x)}
           </>
         )}
-        {kind === "suggested" && <>Suggested as expected by an agent: {x.reason}</>}
+        {kind === "suggested" && (
+          <>
+            Suggested as expected by an agent ({x.set_by}) until {expectedDate(x.expires_at)}: {x.reason}
+          </>
+        )}
         {kind === "lapsed" && (
           <span className="text-text-3">
             Was marked expected until {expectedDate(x.expires_at)}: {x.reason}
@@ -91,50 +105,56 @@ export function ExpectedLine({
       )}
       {kind === "suggested" && isAdmin && editing && (
         <MarkExpectedForm
-          assetId={assetId}
+          viewedAssetId={viewedAssetId}
+          markAssetId={x.asset_id}
           event={e}
           initial={{ reason: x.reason, expiresAt: x.expires_at }}
           onDone={() => setEditing(false)}
         />
       )}
-      <ErrorText error={confirm.error ?? clear.error} />
+      <ErrorText error={confirm.error ?? clear.error} changed="suggestion" />
     </div>
   );
 }
 
 // ClearExpectedButton removes a confirmed mark from the action row.
-export function ClearExpectedButton({ assetId, event: e }: { assetId: string; event: RuntimeEventSummary }) {
-  const clear = useClearRuntimeExpected(assetId);
+export function ClearExpectedButton({ event: e }: { event: RuntimeEventSummary }) {
+  const clear = useClearRuntimeExpected();
+  const x = e.expected;
+  if (!x) return null;
   return (
     <>
       <button
         type="button"
         disabled={clear.isPending}
-        onClick={() => clear.mutate({ source: e.source, rule: e.rule })}
+        onClick={() => clear.mutate({ assetId: x.asset_id, source: e.source, rule: e.rule, revision: x.revision })}
         className="text-[11px] text-text-2 hover:underline disabled:opacity-40"
       >
         Clear
       </button>
-      <ErrorText error={clear.error} />
+      <ErrorText error={clear.error} changed="mark" />
     </>
   );
 }
 
 // MarkExpectedForm records a person's judgement (pre-filled from an agent's suggestion when initial is given) that this rule is expected on
 // this workload: a reason and an expiry (30 days by default). It never hides
-// events or changes a score.
+// events or changes a score. markAssetId is where the mark is stored: on a pod's
+// page, the workload that owns the pod.
 export function MarkExpectedForm({
-  assetId,
+  viewedAssetId,
+  markAssetId,
   event: e,
   initial,
   onDone,
 }: {
-  assetId: string;
+  viewedAssetId: string;
+  markAssetId: string;
   event: RuntimeEventSummary;
   initial?: { reason: string; expiresAt: string };
   onDone: () => void;
 }) {
-  const set = useSetRuntimeExpected(assetId);
+  const set = useSetRuntimeExpected();
   const [reason, setReason] = useState(initial?.reason ?? "");
   const [expiry, setExpiry] = useState(() =>
     initial ? expiryFromISO(initial.expiresAt) : expiryAfterDays(DEFAULT_EXPECTED_DAYS),
@@ -148,7 +168,7 @@ export function MarkExpectedForm({
   const submit = () => {
     if (invalid || set.isPending) return;
     set.mutate(
-      { source: e.source, rule: e.rule, reason: trimmed, expiresAt: expiryToISO(expiry) },
+      { assetId: markAssetId, source: e.source, rule: e.rule, reason: trimmed, expiresAt: expiryToISO(expiry) },
       { onSuccess: onDone },
     );
   };
@@ -182,6 +202,11 @@ export function MarkExpectedForm({
           </button>
         </span>
       </div>
+      {markAssetId !== viewedAssetId && (
+        <p className="text-[11px] text-text-3">
+          This applies to the workload {markAssetId}, so it covers all its pods, not only this one.
+        </p>
+      )}
       <p className="text-[11px] text-text-3">
         This records your judgement and lapses on the date above. The events stay listed and no score changes.
       </p>

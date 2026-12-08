@@ -89,6 +89,10 @@ WHERE ` + whereUnmatched + ` AND (namespace, pod, source, rule) IN (%s)
 GROUP BY namespace, pod, source, rule, cluster
 ORDER BY ` + severityRankSQL + ` DESC, max(observed_at) DESC, namespace, pod, source, rule`
 
+// selectRuleSeen asks whether any sample of the rule is stored against the asset
+// since a time; the asset id leads the sorting key, so it reads one asset's parts.
+const selectRuleSeen = `SELECT 1 FROM runtime_events WHERE asset_id = ? AND source = ? AND rule = ? AND observed_at >= ? LIMIT 1`
+
 // CHRepo stores runtime events in ClickHouse.
 type CHRepo struct {
 	ch *db.CH
@@ -120,6 +124,28 @@ func (r *CHRepo) Insert(ctx context.Context, rows []Row) error {
 		return fmt.Errorf("Insert: %w", err)
 	}
 	return nil
+}
+
+// RuleSeen reports whether a sample of the rule is stored against the asset
+// since the given time.
+func (r *CHRepo) RuleSeen(ctx context.Context, assetID, source, rule string, since time.Time) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	seen := false
+	err := r.ch.Select(ctx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var one uint8
+			if err := rows.Scan(&one); err != nil {
+				return err
+			}
+			seen = true
+		}
+		return rows.Err()
+	}, selectRuleSeen, assetID, source, rule, since)
+	if err != nil {
+		return false, fmt.Errorf("RuleSeen: %w", err)
+	}
+	return seen, nil
 }
 
 // ForAsset summarises one asset's samples since the given time, most severe

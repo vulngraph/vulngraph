@@ -67,7 +67,7 @@ func TestReader_ForAsset(t *testing.T) {
 	}
 	cluster := asset.Asset{ID: "prod/cluster", Type: "k8s_cluster", Region: "prod"}
 
-	t.Run("a workload reads its own id for the last 7 days", func(t *testing.T) {
+	t.Run("a workload reads its own id from the start of the oldest of the 168 hour buckets", func(t *testing.T) {
 		store := &fakeSummaries{sums: []RuleSummary{{Rule: "r"}}}
 		r, now := readerAt(store, nil)
 		got, err := r.ForAsset(context.Background(), deployment)
@@ -75,7 +75,8 @@ func TestReader_ForAsset(t *testing.T) {
 		require.Len(t, got.Rules, 1)
 		require.Equal(t, []string{"asset"}, store.calls)
 		require.Equal(t, []string{deployment.ID}, store.ids)
-		require.Equal(t, now.Add(-7*24*time.Hour), store.since)
+		require.Equal(t, now.Add(-167*time.Hour), store.since, "12:00 now: the window begins 167 whole hours earlier")
+		require.Equal(t, deployment.ID, got.MarkAssetID)
 	})
 	t.Run("the cluster asset reads its own id", func(t *testing.T) {
 		store := &fakeSummaries{}
@@ -93,9 +94,10 @@ func TestReader_ForAsset(t *testing.T) {
 	})
 	t.Run("a pod reads its own id and its owner's, narrowed to the pod", func(t *testing.T) {
 		store := &fakeSummaries{}
-		r, _ := readerAt(store, nil)
-		_, err := r.ForAsset(context.Background(), ownedPod)
+		r, _ := readerAt(store, fakeGetter{deployment.ID: deployment})
+		got, err := r.ForAsset(context.Background(), ownedPod)
 		require.NoError(t, err)
+		require.Equal(t, deployment.ID, got.MarkAssetID, "new marks from the pod's page go on its workload")
 		require.Equal(t, []string{"pod"}, store.calls)
 		require.Equal(t, []string{ownedPod.ID, deployment.ID}, store.ids)
 		require.Equal(t, "shop", store.ns)
@@ -103,10 +105,30 @@ func TestReader_ForAsset(t *testing.T) {
 	})
 	t.Run("a pod with no owner workload reads its own id twice", func(t *testing.T) {
 		store := &fakeSummaries{}
-		r, _ := readerAt(store, nil)
-		_, err := r.ForAsset(context.Background(), barePod)
+		r, _ := readerAt(store, fakeGetter{})
+		got, err := r.ForAsset(context.Background(), barePod)
 		require.NoError(t, err)
 		require.Equal(t, []string{barePod.ID, barePod.ID}, store.ids)
+		require.Equal(t, barePod.ID, got.MarkAssetID)
+	})
+	t.Run("a pod whose owner is not in the inventory takes its own marks", func(t *testing.T) {
+		r, _ := readerAt(&fakeSummaries{}, fakeGetter{})
+		got, err := r.ForAsset(context.Background(), ownedPod)
+		require.NoError(t, err)
+		require.Equal(t, ownedPod.ID, got.MarkAssetID)
+	})
+	t.Run("the window is hour aligned wherever now falls in the hour", func(t *testing.T) {
+		for _, now := range []time.Time{
+			time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
+			time.Date(2026, 12, 8, 12, 59, 59, 999, time.UTC),
+			time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC),
+			time.Date(2026, 12, 8, 23, 30, 0, 0, time.FixedZone("x", 5*3600)),
+		} {
+			since := windowStart(now)
+			require.Zero(t, since.Minute()+since.Second()+since.Nanosecond())
+			end := now.UTC().Truncate(time.Hour).Add(time.Hour)
+			require.Equal(t, 168*time.Hour, end.Sub(since), "168 hour buckets end with the current hour")
+		}
 	})
 	t.Run("a failed read is an error, never an empty list", func(t *testing.T) {
 		store := &fakeSummaries{err: errors.New("clickhouse down")}
@@ -136,7 +158,7 @@ func TestReader_Unmatched(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.Rules, 1)
 	require.Equal(t, []string{"prod"}, store.ids)
-	require.Equal(t, now.Add(-Retention), store.since)
+	require.Equal(t, windowStart(now), store.since)
 
 	store.err = errors.New("down")
 	_, err = r.Unmatched(context.Background(), "prod")
@@ -155,10 +177,11 @@ type fakeExpectations struct {
 	marks []Expectation
 	err   error
 	ids   []string
+	rules []RuleKey
 }
 
-func (f *fakeExpectations) ForAssets(_ context.Context, ids []string) ([]Expectation, error) {
-	f.ids = ids
+func (f *fakeExpectations) ForAssets(_ context.Context, ids []string, rules []RuleKey) ([]Expectation, error) {
+	f.ids, f.rules = ids, rules
 	return f.marks, f.err
 }
 
@@ -243,8 +266,45 @@ func TestReader_ExpectedMarks(t *testing.T) {
 		page, err := rd.ForAsset(context.Background(), pod)
 		require.NoError(t, err)
 		require.Equal(t, []string{pod.ID, deployment.ID}, exp.ids)
-		require.Equal(t, StatusProposed, page.Rules[0].Expected.Status, "the pod's own mark wins")
-		require.Equal(t, []string{"shell", "write below etc", "curl"}, rules(page))
+		require.Equal(t, []string{"write below etc", "shell", "curl"}, rules(page))
+		require.Equal(t, deployment.ID, page.Rules[1].Expected.AssetID, "the workload's confirmed mark counts; the pod's proposal does not shadow it")
+	})
+
+	t.Run("a pod's own mark wins when neither counts", func(t *testing.T) {
+		rd, _ := readerAt(store(), fakeGetter{})
+		rd.WithExpectations(&fakeExpectations{marks: []Expectation{
+			mark(deployment.ID, "shell", StatusProposed, live), mark(pod.ID, "shell", StatusProposed, live),
+		}})
+		page, err := rd.ForAsset(context.Background(), pod)
+		require.NoError(t, err)
+		require.Equal(t, pod.ID, page.Rules[0].Expected.AssetID)
+	})
+
+	t.Run("an agent's proposal or a lapsed mark on the pod does not hide the workload's confirmed mark", func(t *testing.T) {
+		for name, podMark := range map[string]Expectation{
+			"proposed": mark(pod.ID, "shell", StatusProposed, live),
+			"lapsed":   mark(pod.ID, "shell", StatusConfirmed, lapsed),
+		} {
+			t.Run(name, func(t *testing.T) {
+				rd, _ := readerAt(store(), fakeGetter{})
+				rd.WithExpectations(&fakeExpectations{marks: []Expectation{podMark, mark(deployment.ID, "shell", StatusConfirmed, live)}})
+				page, err := rd.ForAsset(context.Background(), pod)
+				require.NoError(t, err)
+				shell := page.Rules[len(page.Rules)-1]
+				require.Equal(t, "shell", shell.Rule, "a mark that counts sorts last")
+				require.True(t, shell.Expected.Counts())
+				require.Equal(t, deployment.ID, shell.Expected.AssetID)
+			})
+		}
+	})
+
+	t.Run("only the page's rules are read", func(t *testing.T) {
+		rd, _ := readerAt(store(), fakeGetter{})
+		exp := &fakeExpectations{}
+		rd.WithExpectations(exp)
+		_, err := rd.ForAsset(context.Background(), deployment)
+		require.NoError(t, err)
+		require.Equal(t, []RuleKey{{SourceFalco, "shell"}, {SourceFalco, "write below etc"}, {SourceFalco, "curl"}}, exp.rules)
 	})
 
 	t.Run("a mark exactly at its expiry has lapsed", func(t *testing.T) {

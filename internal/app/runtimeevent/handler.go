@@ -49,6 +49,9 @@ type AssetEventsResponse struct {
 	// ExpectationsKnown is false when the expected marks could not be read: no
 	// event then carries one, which does not mean nobody marked it.
 	ExpectationsKnown bool `json:"expectations_known"`
+	// MarkAssetID is the asset a new expected mark set from this page belongs
+	// on: the asset itself, or for a pod the workload that owns it.
+	MarkAssetID string `json:"mark_asset_id"`
 }
 
 // UnmatchedResponse is a cluster's per-pod, per-rule summaries for events that
@@ -100,7 +103,7 @@ func (h *Handler) GetAsset(w http.ResponseWriter, r *http.Request) {
 		writeReadError(w, r, err)
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: AssetViews(page.Rules), HasMore: page.More, ExpectationsKnown: page.ExpectationsKnown})
+	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: AssetViews(page.Rules), HasMore: page.More, ExpectationsKnown: page.ExpectationsKnown, MarkAssetID: page.MarkAssetID})
 }
 
 // GetUnmatched serves GET /api/runtime-events/unmatched?cluster=...

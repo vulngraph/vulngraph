@@ -25,6 +25,11 @@ type View struct {
 // lapsed: a lapsed mark is not expected, and is shown so people know the rule
 // was once judged so. A proposed mark is a suggestion until a person confirms it.
 type ExpectedView struct {
+	// AssetID is the asset the mark is stored on: the workload for a mark a pod
+	// inherits. Every action on the mark names it.
+	AssetID string `json:"asset_id"`
+	// Revision changes on every write; a confirm or clear names the one it read.
+	Revision   string `json:"revision"`
 	Status     string `json:"status"`
 	Reason     string `json:"reason"`
 	SetBy      string `json:"set_by"`
@@ -41,7 +46,7 @@ func expectedView(e *Expectation) *ExpectedView {
 		return nil
 	}
 	return &ExpectedView{
-		Status: e.Status, Reason: e.Reason, SetBy: e.SetBy, AuthorKind: e.AuthorKind, ConfirmedBy: e.ConfirmedBy,
+		AssetID: e.AssetID, Revision: e.Revision, Status: e.Status, Reason: e.Reason, SetBy: e.SetBy, AuthorKind: e.AuthorKind, ConfirmedBy: e.ConfirmedBy,
 		SetAt: e.SetAt, ExpiresAt: e.ExpiresAt, Expired: e.Lapsed,
 	}
 }

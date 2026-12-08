@@ -138,7 +138,7 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		RuntimeEvents: runtimeevent.NewHandler(runtimeevent.NewService(runtimeevent.NewCHRepo(ch), assetSvc,
 			audit.NewService(audit.NewCHRepo(ch)), auth.NewKeyedLimiter(1, 25), auth.NewKeyedLimiter(600, 1200)),
 			runtimeevent.NewReader(runtimeevent.NewCHRepo(ch), assetSvc).WithExpectations(runtimeevent.NewExpectationPGRepo(pool))).
-			WithExpectations(runtimeevent.NewExpectService(runtimeevent.NewExpectationPGRepo(pool), assetSvc, audit.NewService(audit.NewCHRepo(ch)))),
+			WithExpectations(runtimeevent.NewExpectService(runtimeevent.NewExpectationPGRepo(pool), assetSvc, runtimeevent.NewCHRepo(ch), audit.NewService(audit.NewCHRepo(ch)))),
 	})
 
 	login := func(email string) *http.Cookie {

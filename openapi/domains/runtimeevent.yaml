@@ -143,8 +143,15 @@ components:
           confirmed and replaces any mark on the same rule. On an API key the
           mark is stored proposed, lasts at most 30 days, and does not count as
           expected until a person confirms it; it cannot replace a person's
-          mark that has not lapsed (409). The author is taken from the session.
-          Audited.
+          mark that has not lapsed (409). An API key may only propose a mark for
+          a rule that has events on this asset in the last 7 days (400
+          otherwise), and not for a pod that belongs to a workload in the
+          inventory: the 400 names the workload to mark. An asset holds at most
+          200 marks (409 beyond). A write also deletes the asset's unconfirmed
+          proposals that lapsed more than 30 days ago; confirmed marks are never
+          deleted that way. Every write gives the mark a new `revision`. The
+          author is taken from the session. Audited, with the reason and, when
+          it replaced a mark, that mark's status, author kind and author.
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         requestBody:
           required: true
@@ -167,18 +174,22 @@ components:
         tags: [runtimeevent]
         summary: Clear an expected mark (admin only, session only)
         description: >
-          Removes the mark on the rule, lapsed or not. An API key cannot clear
-          (403): only a person on a signed-in session may. Audited.
+          Removes the mark on the rule, lapsed or not, but only the `revision`
+          the caller read: a mark replaced since is a 409 and stays. An API key
+          cannot clear (403): only a person on a signed-in session may. Audited
+          from the row actually removed.
         parameters:
           - { $ref: '../openapi.yaml#/components/parameters/IdPath' }
           - { name: source, in: query, required: true, schema: { type: string, enum: [falco, tetragon] } }
           - { name: rule, in: query, required: true, schema: { type: string, minLength: 1 } }
+          - { name: revision, in: query, required: true, description: 'The `expected.revision` of the mark as read.', schema: { type: string, format: uuid } }
         responses:
           '204': { description: Cleared. }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
 
     confirmRuntimeEventExpected:
       post:
@@ -186,15 +197,18 @@ components:
         tags: [runtimeevent]
         summary: Confirm a proposed expected mark (admin only, session only)
         description: >
-          Records that the signed-in admin vouches for a proposed mark. Does not
-          extend its expiry. Confirming a confirmed mark changes nothing. An API
-          key cannot confirm (403). A lapsed or missing mark is a 404. Audited.
+          Records that the signed-in admin vouches for the proposed mark they
+          read. The request names its `revision`; if an agent replaced the
+          proposal since (a different reason or expiry), nothing is confirmed
+          and the answer is 409, so the person reviews the new one. Does not
+          extend the expiry. An API key cannot confirm (403). A lapsed or missing
+          mark is a 404. Audited, with the revision confirmed.
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         requestBody:
           required: true
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RuntimeEventExpectedKey' }
+              schema: { $ref: '#/components/schemas/ConfirmRuntimeEventExpectedRequest' }
         responses:
           '200':
             description: The confirmed mark.
@@ -205,6 +219,7 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
 
   schemas:
     RuntimeEventsResult:
@@ -218,9 +233,16 @@ components:
 
     AssetRuntimeEvents:
       type: object
-      required: [asset_id, window_days, events, has_more, expectations_known]
+      required: [asset_id, mark_asset_id, window_days, events, has_more, expectations_known]
       properties:
         asset_id: { type: string }
+        mark_asset_id:
+          type: string
+          description: >
+            The asset a new expected mark set from this page belongs on: this
+            asset, or for a pod the workload that owns it when that workload is
+            in the inventory. A mark on a pod's workload shows on the pod's page
+            and each mark's own `asset_id` names where it is stored.
         window_days: { type: integer, description: 'How far back the summaries look.' }
         events:
           type: array
@@ -268,8 +290,10 @@ components:
         The mark on this rule. Only a confirmed mark that has not lapsed makes the
         rule expected; a proposed mark is a suggestion, and a lapsed one is shown
         so people know the rule was once judged expected.
-      required: [status, reason, set_by, author_kind, set_at, expires_at, expired]
+      required: [asset_id, revision, status, reason, set_by, author_kind, set_at, expires_at, expired]
       properties:
+        asset_id: { type: string, description: 'The asset the mark is stored on: the workload, for a mark a pod page inherits. Confirm, clear and edit act on this asset.' }
+        revision: { type: string, format: uuid, description: 'Changes on every write to the mark. Confirm and clear name the revision they read and get 409 if it changed.' }
         status: { type: string, enum: [confirmed, proposed] }
         reason: { type: string }
         set_by: { type: string }
@@ -286,6 +310,14 @@ components:
         source: { type: string, enum: [falco, tetragon] }
         rule: { type: string, minLength: 1, maxLength: 200 }
 
+    ConfirmRuntimeEventExpectedRequest:
+      type: object
+      required: [source, rule, revision]
+      properties:
+        source: { type: string, enum: [falco, tetragon] }
+        rule: { type: string, minLength: 1, maxLength: 200 }
+        revision: { type: string, format: uuid, description: 'The `expected.revision` of the proposal as read.' }
+
     SetRuntimeEventExpectedRequest:
       type: object
       required: [source, rule, reason, expires_at]
@@ -299,10 +331,6 @@ components:
       allOf:
         - $ref: '#/components/schemas/RuntimeEventExpectedKey'
         - $ref: '#/components/schemas/RuntimeEventExpectedState'
-        - type: object
-          required: [asset_id]
-          properties:
-            asset_id: { type: string }
 
     RuntimeEventSample:
       type: object

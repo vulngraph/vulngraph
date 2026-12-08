@@ -2,21 +2,22 @@ package runtimeevent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/checks"
 )
 
 // ExpectationRepo persists expected marks. *ExpectationPGRepo implements it.
 type ExpectationRepo interface {
-	Put(ctx context.Context, e Expectation, now time.Time) (Expectation, error)
-	ForAssets(ctx context.Context, assetIDs []string) ([]Expectation, error)
-	Confirm(ctx context.Context, assetID, source, rule, by string, now time.Time) (Expectation, error)
-	Get(ctx context.Context, assetID, source, rule string) (Expectation, error)
-	Delete(ctx context.Context, assetID, source, rule string) error
+	// Put stores e and returns the mark it replaced, nil if none.
+	Put(ctx context.Context, e Expectation, now time.Time) (Expectation, *Expectation, error)
+	ForAssets(ctx context.Context, assetIDs []string, rules []RuleKey) ([]Expectation, error)
+	Confirm(ctx context.Context, k MarkKey, by string, now time.Time) (Expectation, error)
+	// Remove deletes the named revision and returns the row it removed.
+	Remove(ctx context.Context, k MarkKey) (Expectation, error)
 }
 
 // ExpectAssets reads assets by exact id. asset.Service implements it.
@@ -24,16 +25,23 @@ type ExpectAssets interface {
 	ByIDs(ctx context.Context, ids []string) ([]asset.Asset, error)
 }
 
-// ExpectService sets, confirms and clears expected marks.
-type ExpectService struct {
-	repo   ExpectationRepo
-	assets ExpectAssets
-	audit  Auditor
-	now    func() time.Time
+// RuleObserver says whether a rule has events stored against an asset since a
+// time. *CHRepo implements it.
+type RuleObserver interface {
+	RuleSeen(ctx context.Context, assetID, source, rule string, since time.Time) (bool, error)
 }
 
-func NewExpectService(repo ExpectationRepo, assets ExpectAssets, audit Auditor) *ExpectService {
-	return &ExpectService{repo: repo, assets: assets, audit: audit, now: time.Now}
+// ExpectService sets, confirms and clears expected marks.
+type ExpectService struct {
+	repo     ExpectationRepo
+	assets   ExpectAssets
+	observed RuleObserver
+	audit    Auditor
+	now      func() time.Time
+}
+
+func NewExpectService(repo ExpectationRepo, assets ExpectAssets, observed RuleObserver, audit Auditor) *ExpectService {
+	return &ExpectService{repo: repo, assets: assets, observed: observed, audit: audit, now: time.Now}
 }
 
 // viaAPIKey reports whether the request authenticated with an API key, which an
@@ -45,7 +53,9 @@ func viaAPIKey(ctx context.Context) bool {
 
 // Set marks a rule on an asset expected. A mark from a caller that may be an
 // agent (in.Agent, or any request on an API key) is stored proposed and capped
-// at AgentMaxExpiry; it never replaces a person's mark that has not lapsed. A
+// at AgentMaxExpiry; it never replaces a person's mark that has not lapsed. It
+// is refused for a pod that belongs to a workload (the workload is marked
+// instead) and for a rule with no events on the asset in the read window. A
 // person's mark is stored confirmed and replaces whatever was there.
 func (s *ExpectService) Set(ctx context.Context, in NewExpectation) (Expectation, error) {
 	in, err := in.normalize()
@@ -64,6 +74,11 @@ func (s *ExpectService) Set(ctx context.Context, in NewExpectation) (Expectation
 	if len(found) == 0 {
 		return Expectation{}, fmt.Errorf("Set: %w", asset.ErrNotFound)
 	}
+	if agent {
+		if err := s.agentMayPropose(ctx, found[0], in, now); err != nil {
+			return Expectation{}, fmt.Errorf("Set: %w", err)
+		}
+	}
 	e := Expectation{
 		AssetID: in.AssetID, Source: in.Source, Rule: in.Rule, Reason: in.Reason, SetBy: in.SetBy,
 		AuthorKind: AuthorPerson, Status: StatusConfirmed, SetAt: now, ExpiresAt: in.ExpiresAt,
@@ -72,74 +87,90 @@ func (s *ExpectService) Set(ctx context.Context, in NewExpectation) (Expectation
 	if agent {
 		e.AuthorKind, e.Status, e.ConfirmedBy, e.ConfirmedAt = AuthorAgent, StatusProposed, "", time.Time{}
 	}
-	saved, err := s.repo.Put(ctx, e, now)
+	saved, replaced, err := s.repo.Put(ctx, e, now)
 	if err != nil {
 		return Expectation{}, fmt.Errorf("Set: %w", err)
 	}
-	s.audit.Record(ctx, AuditActionExpectedSet, AuditTargetAsset, saved.AssetID, map[string]any{
+	details := map[string]any{
 		"source": saved.Source, "rule": saved.Rule, "status": saved.Status, "author_kind": saved.AuthorKind,
-		"expires_at": saved.ExpiresAt.UTC().Format(time.RFC3339),
-	})
+		"reason": saved.Reason, "expires_at": saved.ExpiresAt.UTC().Format(time.RFC3339), "revision": saved.Revision,
+	}
+	if replaced != nil {
+		details["replaced_status"], details["replaced_author_kind"] = replaced.Status, replaced.AuthorKind
+		details["replaced_set_by"] = clip(replaced.SetBy, maxAuditSetBy)
+	}
+	s.audit.Record(ctx, AuditActionExpectedSet, AuditTargetAsset, saved.AssetID, details)
 	return saved, nil
 }
 
-// Confirm records that a person vouches for a proposed mark. It does not extend
-// the expiry. Confirming a confirmed mark changes nothing. ErrExpectationNotFound
-// for a missing or lapsed mark; ErrNeedsPerson on an API key.
-func (s *ExpectService) Confirm(ctx context.Context, assetID, source, rule, by string) (Expectation, error) {
+// agentMayPropose applies the limits on a suggestion: a pod with an owner
+// workload in the inventory is marked through that workload, and the rule must
+// have events on the asset in the read window, so an agent cannot fill the
+// table with names nobody observed.
+func (s *ExpectService) agentMayPropose(ctx context.Context, a asset.Asset, in NewExpectation, now time.Time) error {
+	if a.Type == "k8s_pod" {
+		if owner, ok := checks.WorkloadOwnerID(a); ok {
+			found, err := s.assets.ByIDs(ctx, []string{owner})
+			if err != nil {
+				return err
+			}
+			if len(found) > 0 {
+				return &PodOwnerError{Owner: owner}
+			}
+		}
+	}
+	seen, err := s.observed.RuleSeen(ctx, in.AssetID, in.Source, in.Rule, windowStart(now))
+	if err != nil {
+		return fmt.Errorf("check events: %w", err)
+	}
+	if !seen {
+		return ErrRuleNotObserved
+	}
+	return nil
+}
+
+// Confirm records that a person vouches for the proposed mark they read: k names
+// its revision, and ErrStaleRevision means the mark changed since. It does not
+// extend the expiry. ErrExpectationNotFound for a missing or lapsed mark;
+// ErrNeedsPerson on an API key.
+func (s *ExpectService) Confirm(ctx context.Context, k MarkKey, by string) (Expectation, error) {
 	if viaAPIKey(ctx) {
 		return Expectation{}, fmt.Errorf("Confirm: %w", ErrNeedsPerson)
 	}
-	if err := normalizeKey(source, rule); err != nil {
+	k, err := k.normalize()
+	if err != nil {
 		return Expectation{}, fmt.Errorf("Confirm: %w", err)
 	}
-	now := s.now()
-	saved, err := s.repo.Confirm(ctx, assetID, source, rule, by, now)
-	if errors.Is(err, ErrExpectationNotFound) {
-		return s.confirmedMeanwhile(ctx, assetID, source, rule, now)
-	}
+	saved, err := s.repo.Confirm(ctx, k, by, s.now())
 	if err != nil {
 		return Expectation{}, fmt.Errorf("Confirm: %w", err)
 	}
 	s.audit.Record(ctx, AuditActionExpectedConfirm, AuditTargetAsset, saved.AssetID, map[string]any{
-		"source": saved.Source, "rule": saved.Rule, "set_by": saved.SetBy, "author_kind": saved.AuthorKind,
+		"source": saved.Source, "rule": saved.Rule, "set_by": clip(saved.SetBy, maxAuditSetBy), "author_kind": saved.AuthorKind,
+		"reason": saved.Reason, "expires_at": saved.ExpiresAt.UTC().Format(time.RFC3339),
+		"confirmed_revision": k.Revision, "revision": saved.Revision,
 	})
 	return saved, nil
 }
 
-// confirmedMeanwhile settles a confirm that updated no row: the mark was
-// already confirmed, or is gone or lapsed. A confirmed, unlapsed mark is
-// returned unchanged and unaudited.
-func (s *ExpectService) confirmedMeanwhile(ctx context.Context, assetID, source, rule string, now time.Time) (Expectation, error) {
-	cur, err := s.repo.Get(ctx, assetID, source, rule)
-	if err != nil {
-		return Expectation{}, fmt.Errorf("Confirm: %w", err)
-	}
-	if !now.Before(cur.ExpiresAt) || cur.Status != StatusConfirmed {
-		return Expectation{}, fmt.Errorf("Confirm: %w", ErrExpectationNotFound)
-	}
-	return cur, nil
-}
-
-// Clear removes a mark, lapsed or not. ErrExpectationNotFound if there is
-// none; ErrNeedsPerson on an API key.
-func (s *ExpectService) Clear(ctx context.Context, assetID, source, rule string) error {
+// Clear removes the mark the person read, lapsed or not; k names its revision
+// and ErrStaleRevision means it changed since. ErrExpectationNotFound if there
+// is none; ErrNeedsPerson on an API key. The audit row describes the row removed.
+func (s *ExpectService) Clear(ctx context.Context, k MarkKey) error {
 	if viaAPIKey(ctx) {
 		return fmt.Errorf("Clear: %w", ErrNeedsPerson)
 	}
-	if err := normalizeKey(source, rule); err != nil {
-		return fmt.Errorf("Clear: %w", err)
-	}
-	prior, err := s.repo.Get(ctx, assetID, source, rule)
+	k, err := k.normalize()
 	if err != nil {
 		return fmt.Errorf("Clear: %w", err)
 	}
-	if err := s.repo.Delete(ctx, assetID, source, rule); err != nil {
+	removed, err := s.repo.Remove(ctx, k)
+	if err != nil {
 		return fmt.Errorf("Clear: %w", err)
 	}
-	s.audit.Record(ctx, AuditActionExpectedClear, AuditTargetAsset, assetID, map[string]any{
-		"source": source, "rule": rule, "status": prior.Status, "author_kind": prior.AuthorKind,
-		"reason": prior.Reason,
+	s.audit.Record(ctx, AuditActionExpectedClear, AuditTargetAsset, removed.AssetID, map[string]any{
+		"source": removed.Source, "rule": removed.Rule, "status": removed.Status, "author_kind": removed.AuthorKind,
+		"set_by": clip(removed.SetBy, maxAuditSetBy), "reason": removed.Reason, "revision": removed.Revision,
 	})
 	return nil
 }

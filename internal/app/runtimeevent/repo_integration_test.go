@@ -131,6 +131,30 @@ func TestCHRepo_ForAsset(t *testing.T) {
 	require.False(t, none.More)
 }
 
+func TestCHRepo_RuleSeen(t *testing.T) {
+	repo, _, cluster := testRepo(t)
+	ctx := context.Background()
+	h := time.Now().UTC().Truncate(time.Hour)
+	row := sample(cluster, h.Add(-3*time.Hour).Add(time.Minute), "seen")
+	require.NoError(t, repo.Insert(ctx, []Row{row}))
+
+	seen, err := repo.RuleSeen(ctx, row.AssetID, SourceFalco, row.Rule, h.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.True(t, seen)
+	for name, args := range map[string][3]string{
+		"another rule":   {row.AssetID, SourceFalco, "never seen"},
+		"another sensor": {row.AssetID, SourceTetragon, row.Rule},
+		"another asset":  {row.AssetID + "-x", SourceFalco, row.Rule},
+	} {
+		seen, err = repo.RuleSeen(ctx, args[0], args[1], args[2], h.Add(-24*time.Hour))
+		require.NoError(t, err, name)
+		require.False(t, seen, name)
+	}
+	seen, err = repo.RuleSeen(ctx, row.AssetID, SourceFalco, row.Rule, h.Add(-time.Hour))
+	require.NoError(t, err)
+	require.False(t, seen, "an older sample is outside the window")
+}
+
 func TestCHRepo_Unmatched(t *testing.T) {
 	repo, _, cluster := testRepo(t)
 	ctx := context.Background()

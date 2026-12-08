@@ -91,6 +91,7 @@ export function RuntimeEvents({ assetId, assetName }: { assetId: string; assetNa
               <EventCard
                 event={e}
                 assetId={assetId}
+                markAssetId={q.data?.mark_asset_id || assetId}
                 assetName={assetName}
                 windowDays={q.data?.window_days ?? 7}
                 isAdmin={isAdmin && marksKnown}
@@ -183,6 +184,7 @@ export function commandLine(binary?: string, args?: string): string {
 function EventCard({
   event: e,
   assetId,
+  markAssetId,
   assetName,
   windowDays,
   isAdmin,
@@ -190,6 +192,7 @@ function EventCard({
 }: {
   event: RuntimeEventSummary;
   assetId: string;
+  markAssetId: string;
   assetName?: string;
   windowDays: number;
   isAdmin: boolean;
@@ -247,7 +250,7 @@ function EventCard({
             <ActivityStrip hours={e.active_hour_starts} activeHours={e.active_hours} tone={tone} />
           </div>
         </div>
-        <ExpectedLine assetId={assetId} event={e} isAdmin={isAdmin} />
+        <ExpectedLine viewedAssetId={assetId} event={e} isAdmin={isAdmin} />
         {cmd && (
           <pre
             title={cmd}
@@ -278,7 +281,7 @@ function EventCard({
             >
               Ask AI →
             </button>
-            {isAdmin && kind === "expected" && <ClearExpectedButton assetId={assetId} event={e} />}
+            {isAdmin && kind === "expected" && <ClearExpectedButton event={e} />}
             {isAdmin && kind !== "expected" && kind !== "suggested" && !marking && (
               <button
                 type="button"
@@ -302,7 +305,14 @@ function EventCard({
             </button>
           </span>
         </div>
-        {marking && <MarkExpectedForm assetId={assetId} event={e} onDone={() => setMarking(false)} />}
+        {marking && (
+          <MarkExpectedForm
+            viewedAssetId={assetId}
+            markAssetId={markAssetId}
+            event={e}
+            onDone={() => setMarking(false)}
+          />
+        )}
         {open && <Details id={detailsId} event={e} />}
       </div>
     </li>

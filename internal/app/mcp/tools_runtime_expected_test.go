@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -100,8 +101,17 @@ func TestMarkRuntimeEventExpected_DomainValidationIsInvalidParams(t *testing.T) 
 	require.Contains(t, resp.Error.Message, "not found")
 }
 
+func TestMarkRuntimeEventExpected_PodWithOwnerNamesTheWorkload(t *testing.T) {
+	w := &fakeExpectationWriter{err: fmt.Errorf("Set: %w", &runtimeevent.PodOwnerError{Owner: "lab/deployment/shop/checkout"})}
+	resp := rpcCtx(t, adminCtx(), expectedHandler(w), markCall(markArgs("7")))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInvalidParams, resp.Error.Code)
+	require.Contains(t, resp.Error.Message, "lab/deployment/shop/checkout")
+	require.Contains(t, resp.Error.Message, "mark that workload instead")
+}
+
 func TestMarkRuntimeEventExpected_RealServiceRefusesBadSource(t *testing.T) {
-	svc := runtimeevent.NewExpectService(nil, nil, nil)
+	svc := runtimeevent.NewExpectService(nil, nil, nil, nil)
 	resp := rpcCtx(t, adminCtx(), expectedHandler(svc), markCall(
 		`{"asset_id":"a","source":"sysdig","rule":"r","reason":"x","expires_in_days":7}`))
 	require.NotNil(t, resp.Error)

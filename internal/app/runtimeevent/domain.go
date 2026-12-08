@@ -193,6 +193,9 @@ type SummaryPage struct {
 	Rules             []RuleSummary
 	More              bool
 	ExpectationsKnown bool
+	// MarkAssetID is the asset a mark set from this page belongs on; empty for
+	// the unmatched page, which has no asset.
+	MarkAssetID string
 }
 
 // Principal is the authenticated API key a delivery arrives with.

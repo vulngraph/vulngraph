@@ -264,7 +264,11 @@ test("disk scan: the demo connector says it reads a bundled image and offers no 
   server.use(
     meHandler("admin"),
     http.get("/api/connectors", () => HttpResponse.json([{ ...conn, id: "d1", type: "demo", disk_scan_mode: "off" }])),
-    http.get("/api/connectors/d1/disk-scan", () => HttpResponse.json(diskScanDetail({ connector_id: "d1", type: "demo", modes: ["off", "existing_snapshots"] }))),
+    http.get("/api/connectors/d1/disk-scan", () => HttpResponse.json(diskScanDetail({
+      connector_id: "d1", type: "demo", modes: ["off", "existing_snapshots"],
+      confirmation: "I accept scanning the bundled demo disk image",
+      warning: "Disk scanning on the demo connector reads a disk image bundled with Vulngraph. Nothing is read from or billed to a cloud account and no cloud permission is used.",
+    }))),
   );
 
   renderWithClient(<ConnectorsSection />);
@@ -273,6 +277,10 @@ test("disk scan: the demo connector says it reads a bundled image and offers no 
   fireEvent.click(screen.getByRole("button", { name: "Configure disk scan" }));
   await screen.findByLabelText("Mode");
   expect(screen.queryByRole("option", { name: /Create short-lived snapshots/ })).not.toBeInTheDocument();
+  expect(screen.getByText(/Nothing is read from or billed to a cloud account/)).toBeInTheDocument();
+  expect(screen.queryByText(/from cloud snapshots/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "existing_snapshots" } });
+  expect(screen.getAllByText("I accept scanning the bundled demo disk image").length).toBeGreaterThan(0);
 });
 
 test("disk scan: a server refusal renders visibly", async () => {

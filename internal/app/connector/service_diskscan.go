@@ -35,7 +35,7 @@ func (s *Service) SetDiskScanMode(ctx context.Context, id string, mode diskscan.
 	}
 	role, others := DiskScanRoles(c.Type, c.Config)
 	if mode.Enabled() {
-		if confirmation != DiskScanConfirmation {
+		if confirmation != DiskScanConfirmationFor(c.Type) {
 			return fmt.Errorf("SetDiskScanMode: %w", ErrDiskScanConfirmation)
 		}
 		if diskScanRoleRequired(c.Type, mode) && role == "" {

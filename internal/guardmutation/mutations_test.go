@@ -5377,7 +5377,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSetDiskScanMode_Refusals", Pkg: "./internal/app/connector",
 		File: "internal/app/connector/service_diskscan.go",
-		Old:  "\t\tif confirmation != DiskScanConfirmation {\n",
+		Old:  "\t\tif confirmation != DiskScanConfirmationFor(c.Type) {\n",
 		New:  "\t\tif false {\n",
 		Why: "disk scanning is enabled without the typed confirmation, so one stray request grants read access to " +
 			"every VM disk",

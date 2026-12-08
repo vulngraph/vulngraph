@@ -24,7 +24,7 @@ func (a diskScanControl) Info(ctx context.Context, id string) (diskscan.Connecto
 		return diskscan.ConnectorInfo{}, fmt.Errorf("Info: %w", err)
 	}
 	return diskscan.ConnectorInfo{
-		ConnectorID: c.ID, Type: string(c.Type), Mode: c.DiskScanMode, Confirmation: connector.DiskScanConfirmation,
+		ConnectorID: c.ID, Type: string(c.Type), Mode: c.DiskScanMode, Confirmation: connector.DiskScanConfirmationFor(c.Type),
 	}, nil
 }
 

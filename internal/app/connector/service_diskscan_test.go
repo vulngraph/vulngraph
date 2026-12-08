@@ -62,6 +62,8 @@ func TestSetDiskScanMode_Refusals(t *testing.T) {
 		{"azure execute client shared", TypeAzure, map[string]string{"subscription_id": "s", "execute_client_id": "c2", ConfigDiskScanClientID: "c2"}, diskscan.DiskScanModeCreateSnapshots, DiskScanConfirmation, adminActor, ErrDiskScanRoleShared},
 		{"gcp execute sa shared", TypeGCP, map[string]string{"project_id": "p", "execute_service_account": "sa@p", ConfigDiskScanServiceAccount: "sa@p"}, diskscan.DiskScanModeCreateSnapshots, DiskScanConfirmation, adminActor, ErrDiskScanRoleShared},
 		{"demo never creates snapshots", TypeDemo, map[string]string{}, diskscan.DiskScanModeCreateSnapshots, DiskScanConfirmation, adminActor, ErrDiskScanUnsupported},
+		{"demo refuses the cloud sentence", TypeDemo, map[string]string{}, diskscan.DiskScanModeExistingSnapshots, DiskScanConfirmation, adminActor, ErrDiskScanConfirmation},
+		{"cloud refuses the demo sentence", TypeAWS, awsDiskCfg, diskscan.DiskScanModeExistingSnapshots, DiskScanConfirmationDemo, adminActor, ErrDiskScanConfirmation},
 		{"demo needs the typed confirmation", TypeDemo, map[string]string{}, diskscan.DiskScanModeExistingSnapshots, "", adminActor, ErrDiskScanConfirmation},
 		{"unsupported type", TypeKubernetes, map[string]string{}, diskscan.DiskScanModeExistingSnapshots, DiskScanConfirmation, adminActor, ErrDiskScanUnsupported},
 	}
@@ -119,7 +121,7 @@ func TestSetDiskScanMode_DemoReadsExistingSnapshotsOnly(t *testing.T) {
 	require.NoError(t, err)
 	a.rows = nil
 
-	require.NoError(t, svc.SetDiskScanMode(ctx, c.ID, diskscan.DiskScanModeExistingSnapshots, DiskScanConfirmation, adminActor))
+	require.NoError(t, svc.SetDiskScanMode(ctx, c.ID, diskscan.DiskScanModeExistingSnapshots, DiskScanConfirmationDemo, adminActor))
 	got, err := svc.Get(ctx, c.ID)
 	require.NoError(t, err)
 	require.Equal(t, diskscan.DiskScanModeExistingSnapshots, got.DiskScanMode)

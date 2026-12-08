@@ -34,7 +34,7 @@ func (a diskScanControl) Info(ctx context.Context, id string) (diskscan.Connecto
 	role, _ := connector.DiskScanRoles(c.Type, c.Config)
 	info := diskscan.ConnectorInfo{
 		ConnectorID: c.ID, Type: string(c.Type), Mode: c.DiskScanMode, Role: role,
-		EnabledBy: c.DiskScanEnabledBy, Confirmation: connector.DiskScanConfirmation,
+		EnabledBy: c.DiskScanEnabledBy, Confirmation: connector.DiskScanConfirmationFor(c.Type),
 	}
 	if c.DiskScanEnabledAt != nil {
 		info.EnabledAt = *c.DiskScanEnabledAt

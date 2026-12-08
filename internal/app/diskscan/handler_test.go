@@ -264,3 +264,22 @@ func TestSetConnector_GCPCreateSnapshotsRefusedBeforeTheService(t *testing.T) {
 	require.Equal(t, 409, rec.Code)
 	require.Zero(t, c.calls)
 }
+
+func TestGetConnector_WarningFollowsTheConnectorType(t *testing.T) {
+	get := func(typ string) string {
+		c := &fakeControl{info: ConnectorInfo{ConnectorID: "c1", Type: typ}}
+		h := newHandler(&fakeRuns{}, fakeStamps{}, c)
+		rec := serve(t, h.GetConnector, "GET", "/api/connectors/c1/disk-scan", "GET /api/connectors/{id}/disk-scan", "", adminCtx())
+		require.Equal(t, 200, rec.Code)
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+		return out["warning"].(string)
+	}
+	demo := get("demo")
+	require.Contains(t, demo, "bundled with Vulngraph")
+	require.Contains(t, demo, "Nothing is read from or billed to a cloud account")
+	require.NotContains(t, demo, "cloud snapshots")
+	for _, typ := range []string{"aws", "azure", "gcp"} {
+		require.Equal(t, cloudWarningText, get(typ))
+	}
+}

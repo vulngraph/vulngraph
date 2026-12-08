@@ -82,9 +82,19 @@ func NewHandler(runs Runs, stamps AssetStamps, conns ConnectorControl, actor Act
 	return &Handler{runs: runs, stamps: stamps, conns: conns, actor: actor}
 }
 
-const warningText = "Disk scanning reads your VMs' disks from cloud snapshots. Reading existing snapshots needs a read-only " +
+const cloudWarningText = "Disk scanning reads your VMs' disks from cloud snapshots. Reading existing snapshots needs a read-only " +
 	"snapshot permission and costs snapshot-read charges. Creating snapshots needs a separate role that can create and " +
 	"delete snapshots tagged vulngraph-disk-scan; the snapshots live for hours at most and are billed to your account."
+
+const demoWarningText = "Disk scanning on the demo connector reads a disk image bundled with Vulngraph. Nothing is read from " +
+	"or billed to a cloud account and no cloud permission is used."
+
+func warningFor(connectorType string) string {
+	if connectorType == "demo" {
+		return demoWarningText
+	}
+	return cloudWarningText
+}
 
 const (
 	defaultRunLimit = 50
@@ -260,7 +270,7 @@ func (h *Handler) GetConnector(w http.ResponseWriter, r *http.Request) {
 	modes := ModesFor(info.Type)
 	resp := connectorResponse{
 		ConnectorID: info.ConnectorID, Type: info.Type, Mode: modeName(info.Mode), Modes: make([]string, len(modes)),
-		Role: info.Role, EnabledBy: info.EnabledBy, Confirmation: info.Confirmation, Warning: warningText,
+		Role: info.Role, EnabledBy: info.EnabledBy, Confirmation: info.Confirmation, Warning: warningFor(info.Type),
 	}
 	for i, m := range modes {
 		resp.Modes[i] = modeName(m)

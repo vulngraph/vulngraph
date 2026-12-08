@@ -27,6 +27,19 @@ const AuditActionDiskScanChange = "connector.disk_scan_change"
 // snapshots, and in create_snapshots mode create and delete tagged ones).
 const DiskScanConfirmation = "I accept the snapshot cost and the snapshot permissions"
 
+// DiskScanConfirmationDemo is the sentence for the demo connector, which reads
+// a disk image bundled with Vulngraph and touches no cloud account.
+const DiskScanConfirmationDemo = "I accept scanning the bundled demo disk image"
+
+// DiskScanConfirmationFor returns the sentence an admin must type to enable
+// disk scanning on a connector of type t.
+func DiskScanConfirmationFor(t Type) string {
+	if t == TypeDemo {
+		return DiskScanConfirmationDemo
+	}
+	return DiskScanConfirmation
+}
+
 var (
 	// ErrDiskScanForbidden: the actor is not an admin signed in as a person.
 	ErrDiskScanForbidden = errors.New("connector: disk scan can be changed only by an admin session")

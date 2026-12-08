@@ -120,12 +120,22 @@ const exp = (over: Record<string, unknown> = {}) =>
     ...over,
   }) as NonNullable<RuntimeEventSummary["expected"]>;
 
-test("expectedKind: only a confirmed, unlapsed mark is expected", () => {
-  expect(expectedKind({})).toBeUndefined();
-  expect(expectedKind({ expected: exp() })).toBe("expected");
-  expect(expectedKind({ expected: exp({ status: "proposed" }) })).toBe("suggested");
-  expect(expectedKind({ expected: exp({ expired: true }) })).toBe("lapsed");
-  expect(expectedKind({ expected: exp({ status: "proposed", expired: true }) })).toBe("lapsed");
+test("expectedKind: only a confirmed, unlapsed mark is expected, and a lapsed mark keeps what it was", () => {
+  expect(expectedKind({}, NOW)).toBeUndefined();
+  expect(expectedKind({ expected: exp() }, NOW)).toBe("expected");
+  expect(expectedKind({ expected: exp({ status: "proposed" }) }, NOW)).toBe("suggested");
+  const past = { expires_at: new Date(NOW - H).toISOString() };
+  expect(expectedKind({ expected: exp(past) }, NOW)).toBe("lapsed");
+  expect(expectedKind({ expected: exp({ ...past, status: "proposed" }) }, NOW)).toBe("lapsed-suggestion");
+});
+
+test("expectedKind decides expiry from expires_at at the given clock, not from the response's expired flag", () => {
+  const at = new Date(NOW + 5 * 60_000).toISOString();
+  const row = { expected: exp({ expires_at: at, expired: true }) };
+  expect(expectedKind(row, NOW)).toBe("expected");
+  expect(expectedKind(row, NOW + 5 * 60_000 - 1)).toBe("expected");
+  expect(expectedKind(row, NOW + 5 * 60_000)).toBe("lapsed");
+  expect(expectedKind({ expected: exp({ expires_at: "garbage" }) }, NOW)).toBe("lapsed");
 });
 
 test("expectedLast moves expected rules after the rest and keeps each group's order", () => {
@@ -134,9 +144,9 @@ test("expectedLast moves expected rules after the rest and keeps each group's or
     { id: "b" },
     { id: "c", expected: exp({ status: "proposed" }) },
     { id: "d", expected: exp() },
-    { id: "e", expected: exp({ expired: true }) },
+    { id: "e", expected: exp({ expires_at: new Date(NOW - H).toISOString() }) },
   ];
-  expect(expectedLast(rows).map((r) => r.id)).toEqual(["b", "c", "e", "a", "d"]);
+  expect(expectedLast(rows, NOW).map((r) => r.id)).toEqual(["b", "c", "e", "a", "d"]);
   expect(rows.map((r) => r.id)).toEqual(["a", "b", "c", "d", "e"]);
 });
 
@@ -155,7 +165,7 @@ const sample = (over: Record<string, unknown> = {}) =>
   }) as unknown as RuntimeEventSummary;
 
 test("signalContext names the workload, the signal and the expected state, never the raw message", () => {
-  const base = { assetId: "lab/deployment/shop/checkout", assetName: "checkout", windowDays: 7, command: "/bin/sh -i", marksKnown: true };
+  const base = { assetId: "lab/deployment/shop/checkout", assetName: "checkout", windowDays: 7, command: "/bin/sh -i", marksKnown: true, nowMs: NOW };
   const none = signalContext({ ...base, event: sample() });
   expect(none).toContain("workload checkout (asset id lab/deployment/shop/checkout)");
   expect(none).toContain("rule: Terminal shell in container");
@@ -172,7 +182,14 @@ test("signalContext names the workload, the signal and the expected state, never
   expect(signalContext({ ...base, event: sample({ expected: exp({ status: "proposed" }) }) })).toContain(
     "expected: suggested as expected by an agent, not confirmed by a person: r",
   );
-  expect(signalContext({ ...base, event: sample({ expected: exp({ expired: true }) }) })).toMatch(/expected: was marked expected until .* \(lapsed, so not expected now\)/);
+  const past = { expires_at: new Date(NOW - H).toISOString() };
+  expect(signalContext({ ...base, event: sample({ expected: exp(past) }) })).toMatch(
+    /expected: a person's mark that was expected until .* has lapsed, so the rule is not expected now: r/,
+  );
+  const lapsedSuggestion = signalContext({ ...base, event: sample({ expected: exp({ ...past, status: "proposed", reason: "SECRET REASON" }) }) });
+  expect(lapsedSuggestion).toMatch(/expected: an agent's suggestion that no person confirmed expired on .*; it was never a person's judgement/);
+  expect(lapsedSuggestion).not.toContain("SECRET REASON");
+  expect(lapsedSuggestion).not.toContain("marked expected");
   expect(signalContext({ ...base, marksKnown: false, event: sample() })).toContain("expected: not known");
   expect(signalContext({ ...base, event: sample({ severity: undefined }) })).toContain("severity: none stated");
 });
@@ -183,6 +200,7 @@ test("signalContext clips a long command and a long reason", () => {
     windowDays: 7,
     command: "x".repeat(400),
     marksKnown: true,
+    nowMs: NOW,
     event: sample({ expected: exp({ reason: "y".repeat(300) }) }),
   });
   expect(ctx).toContain(`sample command: ${"x".repeat(300)}…`);

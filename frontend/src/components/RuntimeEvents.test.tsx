@@ -759,3 +759,55 @@ test("a bare pod, or any asset without an owner, takes its own marks and says no
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(path).toBe("/api/assets/k-1/runtime-events/expected"));
 });
+
+test("an agent's suggestion that expired unconfirmed is not shown as expected history and shows no reason", async () => {
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: proposed({ expired: true, expires_at: ago(2 * DAY), reason: "AGENT REASON" }) })]),
+  );
+  renderEvents();
+
+  expect(await screen.findByText(/^An unconfirmed suggestion expired on /)).toBeInTheDocument();
+  expect(screen.queryByText(/Was marked expected/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/AGENT REASON/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Mark Terminal shell in container as expected" })).toBeInTheDocument();
+});
+
+test("a mark that expires while the page is open stops reading as expected", async () => {
+  server.use(
+    meHandler("viewer"),
+    eventsWith([seen({ expected: mark({ expires_at: new Date(Date.now() + 700).toISOString(), expired: false }) }), second()]),
+  );
+  renderEvents();
+
+  expect(await screen.findByRole("separator")).toHaveTextContent("Expected (1)");
+  expect(await screen.findByText(/^Was marked expected until /, undefined, { timeout: 3000 })).toBeInTheDocument();
+  expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  expect(screen.queryByText("Expected", { selector: "li span" })).not.toBeInTheDocument();
+});
+
+test("a draft mark does not carry over to another asset with the same rule", async () => {
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen()]),
+    http.get("/api/assets/k-2/runtime-events", () =>
+      HttpResponse.json({ asset_id: "k-2", mark_asset_id: "k-2", window_days: 7, events: [seen()], has_more: false, expectations_known: true }),
+    ),
+  );
+  const client = testClient();
+  const view = renderWithClient(<RuntimeEvents assetId="k-1" />, client);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Mark Terminal shell in container as expected" }));
+  fireEvent.change(screen.getByLabelText("why this is expected"), { target: { value: "A's draft" } });
+
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <RuntimeEvents assetId="k-2" />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("button", { name: "Mark Terminal shell in container as expected" });
+  expect(screen.queryByLabelText("why this is expected")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Mark Terminal shell in container as expected" }));
+  expect((screen.getByLabelText("why this is expected") as HTMLTextAreaElement).value).toBe("");
+});

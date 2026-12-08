@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { RuntimeEventSummary } from "../lib/api";
 import { openAssistant } from "../lib/assistant";
@@ -46,16 +46,54 @@ const ACCENT: Record<SeverityTone | "none", { edge: string; cell: string; cellFu
 // reported for an asset in the last 7 days. The rows are samples, never counts,
 // and are context only: they do not change a score. Their text comes from
 // inside the workload, so it is rendered as plain text.
-export function RuntimeEvents({ assetId, assetName }: { assetId: string; assetName?: string }) {
+// A new asset gets a fresh panel: no draft, expanded state or mutation error of
+// the previous asset's cards can carry over, even for the same rule.
+export function RuntimeEvents(props: { assetId: string; assetName?: string }) {
+  return <RuntimeEventsPanel key={props.assetId} {...props} />;
+}
+
+// useNow is the panel's one clock. It re-renders, and refetches, at the next
+// moment a mark's expiry passes, so an open page stops showing a lapsed mark as
+// expected.
+function useNow(expiries: string[], onExpire: () => void): number {
+  const [now, setNow] = useState(() => Date.now());
+  const key = expiries.join("|");
+  useEffect(() => {
+    const t = Date.now();
+    const times = key ? key.split("|").map((x) => new Date(x).getTime()).filter((x) => !Number.isNaN(x)) : [];
+    if (times.some((x) => x > now && x <= t)) {
+      setNow(t);
+      return;
+    }
+    const next = Math.min(...times.filter((x) => x > t));
+    if (!Number.isFinite(next)) return;
+    const id = setTimeout(() => {
+      setNow(Date.now());
+      onExpire();
+    }, Math.min(next - t + 50, MAX_TIMER_MS));
+    return () => clearTimeout(id);
+  }, [key, now, onExpire]);
+  return now;
+}
+
+// setTimeout takes at most 2^31-1 ms.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+function RuntimeEventsPanel({ assetId, assetName }: { assetId: string; assetName?: string }) {
   const q = useAssetRuntimeEvents(assetId);
   const isAdmin = useIsAdmin();
   const [expanded, setExpanded] = useState(false);
-  useEffect(() => setExpanded(false), [assetId]);
-  const events = expectedLast(q.data?.events ?? []);
+  const { refetch } = q;
+  const onExpire = useCallback(() => void refetch(), [refetch]);
+  const now = useNow(
+    (q.data?.events ?? []).flatMap((e) => (e.expected ? [e.expected.expires_at] : [])),
+    onExpire,
+  );
+  const events = expectedLast(q.data?.events ?? [], now);
   const shown = expanded ? events : events.slice(0, COLLAPSED_RULES);
   const marksKnown = q.data?.expectations_known !== false;
-  const expectedCount = events.filter((e) => expectedKind(e) === "expected").length;
-  const firstExpected = events.findIndex((e) => expectedKind(e) === "expected");
+  const expectedCount = events.filter((e) => expectedKind(e, now) === "expected").length;
+  const firstExpected = events.findIndex((e) => expectedKind(e, now) === "expected");
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -96,6 +134,7 @@ export function RuntimeEvents({ assetId, assetName }: { assetId: string; assetNa
                 windowDays={q.data?.window_days ?? 7}
                 isAdmin={isAdmin && marksKnown}
                 marksKnown={marksKnown}
+                nowMs={now}
               />
             </Fragment>
           ))}
@@ -189,6 +228,7 @@ function EventCard({
   windowDays,
   isAdmin,
   marksKnown,
+  nowMs,
 }: {
   event: RuntimeEventSummary;
   assetId: string;
@@ -197,9 +237,10 @@ function EventCard({
   windowDays: number;
   isAdmin: boolean;
   marksKnown: boolean;
+  nowMs: number;
 }) {
   const l = e.latest;
-  const kind = expectedKind(e);
+  const kind = expectedKind(e, nowMs);
   const quiet = kind === "expected";
   const tone = severityTone(e.severity);
   const accent = ACCENT[tone ?? "none"];
@@ -218,7 +259,7 @@ function EventCard({
   const askAI = () =>
     openAssistant({
       question: "Explain this runtime signal and tell me what to do next.",
-      context: signalContext({ assetId, assetName, event: e, windowDays, command: cmd, marksKnown }),
+      context: signalContext({ assetId, assetName, event: e, windowDays, command: cmd, marksKnown, nowMs }),
     });
   return (
     <li
@@ -250,7 +291,7 @@ function EventCard({
             <ActivityStrip hours={e.active_hour_starts} activeHours={e.active_hours} tone={tone} />
           </div>
         </div>
-        <ExpectedLine viewedAssetId={assetId} event={e} isAdmin={isAdmin} />
+        <ExpectedLine viewedAssetId={assetId} event={e} isAdmin={isAdmin} nowMs={nowMs} />
         {cmd && (
           <pre
             title={cmd}

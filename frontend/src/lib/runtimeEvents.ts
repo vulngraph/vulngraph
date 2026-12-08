@@ -142,22 +142,34 @@ export function seenBeforeLine(
   return `Seen on ${days} of the last ${windowDays} days · first seen ${first}`;
 }
 
-export type ExpectedKind = "expected" | "suggested" | "lapsed";
+// "expected" is a person's confirmed mark that has not lapsed; "suggested" an
+// agent's unconfirmed one; "lapsed" a confirmed mark whose date passed (a person
+// once judged it expected); "lapsed-suggestion" an agent's suggestion nobody
+// confirmed before it expired, which is no one's judgement.
+export type ExpectedKind = "expected" | "suggested" | "lapsed" | "lapsed-suggestion";
 
-// expectedKind is how a rule's mark reads: a person's confirmed mark that has
-// not lapsed is "expected"; an agent's unconfirmed one is only "suggested"; a
-// lapsed one is not expected any more.
-export function expectedKind(e: Pick<RuntimeEventSummary, "expected">): ExpectedKind | undefined {
+// hasLapsed is the one place expiry is decided: from expires_at against the
+// caller's clock, never from the response's snapshot flag. An unreadable date
+// counts as lapsed.
+export function hasLapsed(expiresAt: string, nowMs: number): boolean {
+  const at = new Date(expiresAt).getTime();
+  return Number.isNaN(at) || nowMs >= at;
+}
+
+// expectedKind is how a rule's mark reads at nowMs. Status decides what a
+// lapsed mark was; an expired suggestion never reads as expected history.
+export function expectedKind(e: Pick<RuntimeEventSummary, "expected">, nowMs: number): ExpectedKind | undefined {
   const x = e.expected;
   if (!x) return undefined;
-  if (x.expired) return "lapsed";
-  return x.status === "confirmed" ? "expected" : "suggested";
+  const confirmed = x.status === "confirmed";
+  if (hasLapsed(x.expires_at, nowMs)) return confirmed ? "lapsed" : "lapsed-suggestion";
+  return confirmed ? "expected" : "suggested";
 }
 
 // expectedLast moves rules a person confirmed expected after all others. Each
 // group keeps its order, so the server's severity-then-recency order holds.
-export function expectedLast<T extends Pick<RuntimeEventSummary, "expected">>(events: T[]): T[] {
-  const isExp = (e: T) => expectedKind(e) === "expected";
+export function expectedLast<T extends Pick<RuntimeEventSummary, "expected">>(events: T[], nowMs: number): T[] {
+  const isExp = (e: T) => expectedKind(e, nowMs) === "expected";
   return [...events.filter((e) => !isExp(e)), ...events.filter(isExp)];
 }
 
@@ -178,8 +190,9 @@ export function signalContext(args: {
   windowDays: number;
   command?: string;
   marksKnown: boolean;
+  nowMs: number;
 }): string {
-  const { assetId, assetName, event: e, windowDays, command, marksKnown } = args;
+  const { assetId, assetName, event: e, windowDays, command, marksKnown, nowMs } = args;
   const parts = [
     `Runtime signal on workload ${assetName ? `${assetName} ` : ""}(asset id ${assetId})`,
     `rule: ${e.rule}`,
@@ -190,17 +203,20 @@ export function signalContext(args: {
     `seen on ${e.active_days ?? 0} of the last ${windowDays} days, ${e.active_hours} active hours (samples, not counts)`,
   ];
   if (command) parts.push(`sample command: ${clip(command, 300)}`);
-  parts.push(`expected: ${expectedPhrase(e, marksKnown)}`);
+  parts.push(`expected: ${expectedPhrase(e, marksKnown, nowMs)}`);
   return parts.join("; ");
 }
 
-function expectedPhrase(e: RuntimeEventSummary, marksKnown: boolean): string {
+function expectedPhrase(e: RuntimeEventSummary, marksKnown: boolean, nowMs: number): string {
   if (!marksKnown) return "not known (the marks could not be loaded)";
   const x = e.expected;
-  const kind = expectedKind(e);
+  const kind = expectedKind(e, nowMs);
   if (!x || !kind) return "no mark";
-  const reason = clip(x.reason, 200);
   const until = expectedDate(x.expires_at);
+  if (kind === "lapsed-suggestion") {
+    return `an agent's suggestion that no person confirmed expired on ${until}; it was never a person's judgement and is not evidence that the rule is expected`;
+  }
+  const reason = clip(x.reason, 200);
   if (kind === "expected") {
     const by =
       x.author_kind === "agent" && x.confirmed_by
@@ -209,5 +225,5 @@ function expectedPhrase(e: RuntimeEventSummary, marksKnown: boolean): string {
     return `marked expected until ${until} ${by}: ${reason}`;
   }
   if (kind === "suggested") return `suggested as expected by an agent, not confirmed by a person: ${reason}`;
-  return `was marked expected until ${until} (lapsed, so not expected now): ${reason}`;
+  return `a person's mark that was expected until ${until} has lapsed, so the rule is not expected now: ${reason}`;
 }

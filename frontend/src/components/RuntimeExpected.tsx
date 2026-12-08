@@ -56,15 +56,17 @@ export function ExpectedLine({
   viewedAssetId,
   event: e,
   isAdmin,
+  nowMs,
 }: {
   viewedAssetId: string;
   event: RuntimeEventSummary;
   isAdmin: boolean;
+  nowMs: number;
 }) {
   const confirm = useConfirmRuntimeExpected();
   const clear = useClearRuntimeExpected();
   const [editing, setEditing] = useState(false);
-  const kind = expectedKind(e);
+  const kind = expectedKind(e, nowMs);
   const x = e.expected;
   if (!x || !kind) return null;
   const key = { assetId: x.asset_id, source: e.source, rule: e.rule, revision: x.revision };
@@ -86,6 +88,9 @@ export function ExpectedLine({
           <span className="text-text-3">
             Was marked expected until {expectedDate(x.expires_at)}: {x.reason}
           </span>
+        )}
+        {kind === "lapsed-suggestion" && (
+          <span className="text-text-3">An unconfirmed suggestion expired on {expectedDate(x.expires_at)}</span>
         )}
       </p>
       {kind === "suggested" && isAdmin && (

@@ -315,7 +315,10 @@ key and the route:
 - `POST /api/assets/{id}/runtime-events/expected/confirm` and
   `DELETE /api/assets/{id}/runtime-events/expected`: a key cannot vouch for an expected
   mark or remove one a person set. A mark a key sets is stored as proposed, for at most 30 days, and
-  cannot replace a person's mark that has not lapsed ([runtime events](runtime-events.md#marking-a-signal-as-expected)).
+  cannot replace a person's mark that has not lapsed. A key may only propose a rule that has events
+  on the asset and may not mark a pod that belongs to a workload; an asset holds at most 200 marks.
+  A person's confirm, dismiss or clear names the revision of the mark they read and is refused with
+  409 if an agent replaced it since ([runtime events](runtime-events.md#marking-a-signal-as-expected)).
 - `POST /api/queue/resolve` (below).
 
 Suppressions and manual resolves on a key get the rules MCP
@@ -851,7 +854,7 @@ Remediation and review, written by their own domains:
 | `suppress.suppress` / `suppress.unsuppress` / `suppress.review` / `suppress.carry` | a finding is suppressed, unsuppressed, reviewed, or its suppression carried to a superseding finding |
 | `suppress.refused` | an API key asked to suppress or renew a finding only a person may (details: `reason`, `operation`) |
 | `note.add` / `note.confirm` / `note.delete` | a note is added, confirmed or deleted (target: the asset or finding it is on; details: `note_id`, and for an add its `status`, `author_kind` and `expires_at`; a delete also records the note's `author`, `status` and full `body`, so a deleted note's text stays in the audit trail for the audit retention period) |
-| `runtime_events.expected_set` / `runtime_events.expected_confirm` / `runtime_events.expected_clear` | a rule's expected mark is set, confirmed or cleared (target: the asset; details: `source`, `rule`; a set also records `status`, `author_kind` and `expires_at`, a confirm the `set_by` and `author_kind`, and a clear the cleared mark's `status`, `author_kind` and `reason`) |
+| `runtime_events.expected_set` / `runtime_events.expected_confirm` / `runtime_events.expected_clear` | a rule's expected mark is set, confirmed or cleared (target: the asset; details: `source`, `rule`; a set also records `status`, `author_kind`, `reason`, `expires_at` and the new `revision`, and, when it replaced a mark, that mark's `replaced_status`, `replaced_author_kind` and `replaced_set_by`; a confirm the `set_by`, `author_kind`, `reason`, `expires_at` and the `confirmed_revision`; and a clear, taken from the row actually deleted, its `status`, `author_kind`, `set_by`, `reason` and `revision`) |
 | `runtime_events.refused` | the runtime-events service refused a delivery (target: the cluster named in the path, or `unknown` for an invalid name; details: `reason`, one of `forbidden`, `rate_limited`, `cluster_not_found`, `invalid`, `too_large` or `error`, the `events` in the request, and `runtime_events_key_id` when a key was presented). At most three rows, then one a minute, are written per caller and reason; a refusal over that budget is a warning log line with its reason and caller, not a row. Accepted deliveries are not audited; each is one log line with its counts. Refusals before the service are not recorded by it: a key of another restricted scope is refused by `RequireAuth` with a `SECURITY: restricted-scope API key refused outside its routes` warning log and no audit row (`auth.api_key_refused` belongs to the session-only routes), a role below viewer is a plain 403 from `RequireRole` with no row, and a body whose declared length is over 1 MiB is a 413 from the body-limit middleware with no row |
 | `governor_verdict` | a queue verdict, signed in or by email link |
 | `governor_execution` | a decision's fix ran through approve-and-run |

@@ -791,45 +791,61 @@ export function useAssetRuntimeEvents(id: string) {
   });
 }
 
-function invalidateRuntimeEvents(qc: ReturnType<typeof useQueryClient>, assetId: string) {
-  return qc.invalidateQueries({ queryKey: ["asset", assetId, "runtime-events"] });
+// Marks are stored on a workload and shown on its pods' pages too, so a write
+// refreshes every cached runtime events read, not only the page being viewed.
+function invalidateRuntimeEvents(qc: ReturnType<typeof useQueryClient>) {
+  return qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "asset" && q.queryKey[2] === "runtime-events" });
 }
 
 const expectedPath = (assetId: string) => `/api/assets/${encodeURIComponent(assetId)}/runtime-events/expected`;
 
-// useSetRuntimeExpected marks one runtime rule on a workload expected. expiresAt
-// (RFC 3339) is required by the API.
-export function useSetRuntimeExpected(assetId: string) {
+// useSetRuntimeExpected marks one runtime rule on a workload expected. assetId
+// is the asset the mark is stored on (the page's mark_asset_id for a new mark,
+// the mark's own asset_id when editing one); expiresAt (RFC 3339) is required
+// by the API.
+export function useSetRuntimeExpected() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (m: { source: string; rule: string; reason: string; expiresAt: string }) =>
-      api.put<RuntimeEventExpected>(expectedPath(assetId), {
+    mutationFn: (m: { assetId: string; source: string; rule: string; reason: string; expiresAt: string }) =>
+      api.put<RuntimeEventExpected>(expectedPath(m.assetId), {
         source: m.source,
         rule: m.rule,
         reason: m.reason,
         expires_at: m.expiresAt,
       }),
-    onSuccess: () => invalidateRuntimeEvents(qc, assetId),
+    onSuccess: () => invalidateRuntimeEvents(qc),
   });
 }
 
-// useConfirmRuntimeExpected confirms an agent's proposed mark.
-export function useConfirmRuntimeExpected(assetId: string) {
+// A mark's identity as the person read it: the asset it is stored on and its
+// revision. The server refuses (409) a mark that changed since.
+export type RuntimeExpectedTarget = { assetId: string; source: string; rule: string; revision: string };
+
+// useConfirmRuntimeExpected confirms the agent's proposal the person read. A
+// 409 means it changed: the reads refresh so the new proposal shows.
+export function useConfirmRuntimeExpected() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (m: { source: string; rule: string }) =>
-      api.post<RuntimeEventExpected>(`${expectedPath(assetId)}/confirm`, m),
-    onSuccess: () => invalidateRuntimeEvents(qc, assetId),
+    mutationFn: (m: RuntimeExpectedTarget) =>
+      api.post<RuntimeEventExpected>(`${expectedPath(m.assetId)}/confirm`, {
+        source: m.source,
+        rule: m.rule,
+        revision: m.revision,
+      }),
+    onSettled: () => invalidateRuntimeEvents(qc),
   });
 }
 
-// useClearRuntimeExpected removes a mark, whether confirmed, proposed or lapsed.
-export function useClearRuntimeExpected(assetId: string) {
+// useClearRuntimeExpected removes the mark the person read, whether confirmed,
+// proposed or lapsed. A 409 means it changed since.
+export function useClearRuntimeExpected() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (m: { source: string; rule: string }) =>
-      api.del<void>(`${expectedPath(assetId)}?source=${encodeURIComponent(m.source)}&rule=${encodeURIComponent(m.rule)}`),
-    onSuccess: () => invalidateRuntimeEvents(qc, assetId),
+    mutationFn: (m: RuntimeExpectedTarget) =>
+      api.del<void>(
+        `${expectedPath(m.assetId)}?source=${encodeURIComponent(m.source)}&rule=${encodeURIComponent(m.rule)}&revision=${encodeURIComponent(m.revision)}`,
+      ),
+    onSettled: () => invalidateRuntimeEvents(qc),
   });
 }
 

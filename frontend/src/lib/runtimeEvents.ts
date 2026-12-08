@@ -56,44 +56,42 @@ export function stripFalcoPrefix(message: string): string {
 
 const PROTOCOL: Record<string, string> = { IPPROTO_TCP: "TCP", IPPROTO_UDP: "UDP", IPPROTO_ICMP: "ICMP", IPPROTO_SCTP: "SCTP" };
 
-// probeTokens splits "name k=v k=v" into its name and pairs, or returns null
-// when any word is not of that shape (a value with a space, free text).
-function probeTokens(message: string): { name: string; kv: Record<string, string> } | null {
-  const words = message.trim().split(/\s+/);
-  const name = words[0] ?? "";
-  if (!/^[A-Za-z_][\w:.]*$/.test(name)) return null;
-  const kv: Record<string, string> = {};
-  for (const w of words.slice(1)) {
-    const m = /^([A-Za-z_]\w*)=(\S+)$/.exec(w);
-    if (!m) return null;
-    kv[m[1]] = m[2];
-  }
-  return { name, kv };
-}
-
-// whatHappened is the one-line plain-language account of a sample: a Tetragon
-// probe's connection or file access in words, a Falco message without its
-// prefix and trailing field list, and the message itself for anything else.
-export function whatHappened(source: string, rule: string, message?: string): string {
-  const text = (message ?? "").trim();
+// whatHappened is the one-line plain-language account of a sample. A Tetragon
+// probe's connection or file access is built from the sample's typed fields
+// (dest_addr, dest_port, protocol, path) only: the message is display text and is
+// never parsed, because anything inside a workload can write "daddr=..." into a
+// path or an argument. A Falco message loses its prefix and trailing field list.
+export function whatHappened(source: string, rule: string, latest?: RuntimeEventSummary["latest"]): string {
+  const text = (latest?.message ?? "").trim();
   if (source === "tetragon") {
-    const t = probeTokens(text);
-    if (t) {
-      const { daddr, dport, protocol, path } = t.kv;
-      if (daddr && dport && /^\d{1,5}$/.test(dport)) {
-        const host = daddr.includes(":") ? `[${daddr}]` : daddr;
-        const proto = protocol ? (PROTOCOL[protocol] ?? protocol.replace(/^IPPROTO_/, "")) : "";
-        return `Connection to ${host}:${dport}${proto ? ` (${proto})` : ""}`;
-      }
-      if (path) return `File access: ${path}`;
+    if (latest?.dest_addr) {
+      const addr = latest.dest_addr;
+      const host = addr.includes(":") ? `[${addr}]` : addr;
+      const port = latest.dest_port ? `:${latest.dest_port}` : "";
+      const p = latest.protocol ?? "";
+      const proto = p ? (PROTOCOL[p] ?? p.replace(/^IPPROTO_/, "")) : "";
+      return `Connection to ${host}${port}${proto ? ` (${proto})` : ""}`;
     }
+    if (latest?.path) return `File access: ${latest.path}`;
     if (rule === "process_exec" && text === "") return "Process started";
     if (rule === "process_exit" && text === "") return "Process exited";
     return text;
   }
-  const stripped = stripFalcoPrefix(text);
-  const m = /^(.*?) \(\w+=.*\)$/s.exec(stripped);
-  return m && m[1] ? m[1] : stripped;
+  return stripFieldList(stripFalcoPrefix(text));
+}
+
+// A key=value list: a key, "=", and no parentheses.
+const FIELD_LIST = /^[A-Za-z_][\w.]*=[^()]*$/;
+
+// stripFieldList drops the one parenthesised field list Falco ends a message
+// with. Only the last " (" counts and only when the message ends in ")" and the
+// group is a key=value list; anything else, including text after an earlier
+// "(k=v", is shown whole.
+function stripFieldList(text: string): string {
+  if (!text.endsWith(")")) return text;
+  const at = text.lastIndexOf(" (");
+  if (at <= 0 || !FIELD_LIST.test(text.slice(at + 2, -1))) return text;
+  return text.slice(0, at);
 }
 
 const CELL_HOURS = 6;
@@ -130,34 +128,47 @@ export function agoWords(iso: string, nowMs: number = Date.now()): string {
 }
 
 // seenBeforeLine says how often and since when a rule was seen. The figures
-// come from stored samples, so the line makes no claim about event counts.
+// come from stored samples, so the line makes no claim about event counts. The
+// window holds 168 hour buckets, which can touch 8 UTC dates, so days are not
+// given against a total.
 export function seenBeforeLine(
   e: Pick<RuntimeEventSummary, "first_seen" | "active_days">,
-  windowDays: number,
   nowMs: number = Date.now(),
 ): string {
   const first = agoWords(e.first_seen, nowMs);
   const days = e.active_days ?? 0;
   if (days <= 1) return `First seen ${first}`;
-  return `Seen on ${days} of the last ${windowDays} days · first seen ${first}`;
+  return `Seen on ${days} days in the last week · first seen ${first}`;
 }
 
-export type ExpectedKind = "expected" | "suggested" | "lapsed";
+// "expected" is a person's confirmed mark that has not lapsed; "suggested" an
+// agent's unconfirmed one; "lapsed" a confirmed mark whose date passed (a person
+// once judged it expected); "lapsed-suggestion" an agent's suggestion nobody
+// confirmed before it expired, which is no one's judgement.
+export type ExpectedKind = "expected" | "suggested" | "lapsed" | "lapsed-suggestion";
 
-// expectedKind is how a rule's mark reads: a person's confirmed mark that has
-// not lapsed is "expected"; an agent's unconfirmed one is only "suggested"; a
-// lapsed one is not expected any more.
-export function expectedKind(e: Pick<RuntimeEventSummary, "expected">): ExpectedKind | undefined {
+// hasLapsed is the one place expiry is decided: from expires_at against the
+// caller's clock, never from the response's snapshot flag. An unreadable date
+// counts as lapsed.
+export function hasLapsed(expiresAt: string, nowMs: number): boolean {
+  const at = new Date(expiresAt).getTime();
+  return Number.isNaN(at) || nowMs >= at;
+}
+
+// expectedKind is how a rule's mark reads at nowMs. Status decides what a
+// lapsed mark was; an expired suggestion never reads as expected history.
+export function expectedKind(e: Pick<RuntimeEventSummary, "expected">, nowMs: number): ExpectedKind | undefined {
   const x = e.expected;
   if (!x) return undefined;
-  if (x.expired) return "lapsed";
-  return x.status === "confirmed" ? "expected" : "suggested";
+  const confirmed = x.status === "confirmed";
+  if (hasLapsed(x.expires_at, nowMs)) return confirmed ? "lapsed" : "lapsed-suggestion";
+  return confirmed ? "expected" : "suggested";
 }
 
 // expectedLast moves rules a person confirmed expected after all others. Each
 // group keeps its order, so the server's severity-then-recency order holds.
-export function expectedLast<T extends Pick<RuntimeEventSummary, "expected">>(events: T[]): T[] {
-  const isExp = (e: T) => expectedKind(e) === "expected";
+export function expectedLast<T extends Pick<RuntimeEventSummary, "expected">>(events: T[], nowMs: number): T[] {
+  const isExp = (e: T) => expectedKind(e, nowMs) === "expected";
   return [...events.filter((e) => !isExp(e)), ...events.filter(isExp)];
 }
 
@@ -175,11 +186,11 @@ export function signalContext(args: {
   assetId: string;
   assetName?: string;
   event: RuntimeEventSummary;
-  windowDays: number;
   command?: string;
   marksKnown: boolean;
+  nowMs: number;
 }): string {
-  const { assetId, assetName, event: e, windowDays, command, marksKnown } = args;
+  const { assetId, assetName, event: e, command, marksKnown, nowMs } = args;
   const parts = [
     `Runtime signal on workload ${assetName ? `${assetName} ` : ""}(asset id ${assetId})`,
     `rule: ${e.rule}`,
@@ -187,20 +198,23 @@ export function signalContext(args: {
     `severity: ${e.severity || "none stated"}`,
     `last seen: ${e.last_seen}`,
     `first seen: ${e.first_seen}`,
-    `seen on ${e.active_days ?? 0} of the last ${windowDays} days, ${e.active_hours} active hours (samples, not counts)`,
+    `seen on ${e.active_days ?? 0} days in the last week, ${e.active_hours} active hours (samples, not counts)`,
   ];
   if (command) parts.push(`sample command: ${clip(command, 300)}`);
-  parts.push(`expected: ${expectedPhrase(e, marksKnown)}`);
+  parts.push(`expected: ${expectedPhrase(e, marksKnown, nowMs)}`);
   return parts.join("; ");
 }
 
-function expectedPhrase(e: RuntimeEventSummary, marksKnown: boolean): string {
+function expectedPhrase(e: RuntimeEventSummary, marksKnown: boolean, nowMs: number): string {
   if (!marksKnown) return "not known (the marks could not be loaded)";
   const x = e.expected;
-  const kind = expectedKind(e);
+  const kind = expectedKind(e, nowMs);
   if (!x || !kind) return "no mark";
-  const reason = clip(x.reason, 200);
   const until = expectedDate(x.expires_at);
+  if (kind === "lapsed-suggestion") {
+    return `an agent's suggestion that no person confirmed expired on ${until}; it was never a person's judgement and is not evidence that the rule is expected`;
+  }
+  const reason = clip(x.reason, 200);
   if (kind === "expected") {
     const by =
       x.author_kind === "agent" && x.confirmed_by
@@ -209,5 +223,5 @@ function expectedPhrase(e: RuntimeEventSummary, marksKnown: boolean): string {
     return `marked expected until ${until} ${by}: ${reason}`;
   }
   if (kind === "suggested") return `suggested as expected by an agent, not confirmed by a person: ${reason}`;
-  return `was marked expected until ${until} (lapsed, so not expected now): ${reason}`;
+  return `a person's mark that was expected until ${until} has lapsed, so the rule is not expected now: ${reason}`;
 }

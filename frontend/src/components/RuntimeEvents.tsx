@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { RuntimeEventSummary } from "../lib/api";
 import { openAssistant } from "../lib/assistant";
@@ -26,8 +26,6 @@ const EVENT_TYPES = ["k8s_deployment", "k8s_statefulset", "k8s_daemonset", "k8s_
 // Rules shown before "Show all".
 const COLLAPSED_RULES = 3;
 
-const WINDOW_HOURS = 168;
-
 export function canReceiveRuntimeEvents(type?: string): boolean {
   return !!type && EVENT_TYPES.includes(type);
 }
@@ -46,16 +44,54 @@ const ACCENT: Record<SeverityTone | "none", { edge: string; cell: string; cellFu
 // reported for an asset in the last 7 days. The rows are samples, never counts,
 // and are context only: they do not change a score. Their text comes from
 // inside the workload, so it is rendered as plain text.
-export function RuntimeEvents({ assetId, assetName }: { assetId: string; assetName?: string }) {
+// A new asset gets a fresh panel: no draft, expanded state or mutation error of
+// the previous asset's cards can carry over, even for the same rule.
+export function RuntimeEvents(props: { assetId: string; assetName?: string }) {
+  return <RuntimeEventsPanel key={props.assetId} {...props} />;
+}
+
+// useNow is the panel's one clock. It re-renders, and refetches, at the next
+// moment a mark's expiry passes, so an open page stops showing a lapsed mark as
+// expected.
+function useNow(expiries: string[], onExpire: () => void): number {
+  const [now, setNow] = useState(() => Date.now());
+  const key = expiries.join("|");
+  useEffect(() => {
+    const t = Date.now();
+    const times = key ? key.split("|").map((x) => new Date(x).getTime()).filter((x) => !Number.isNaN(x)) : [];
+    if (times.some((x) => x > now && x <= t)) {
+      setNow(t);
+      return;
+    }
+    const next = Math.min(...times.filter((x) => x > t));
+    if (!Number.isFinite(next)) return;
+    const id = setTimeout(() => {
+      setNow(Date.now());
+      onExpire();
+    }, Math.min(next - t + 50, MAX_TIMER_MS));
+    return () => clearTimeout(id);
+  }, [key, now, onExpire]);
+  return now;
+}
+
+// setTimeout takes at most 2^31-1 ms.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+function RuntimeEventsPanel({ assetId, assetName }: { assetId: string; assetName?: string }) {
   const q = useAssetRuntimeEvents(assetId);
   const isAdmin = useIsAdmin();
   const [expanded, setExpanded] = useState(false);
-  useEffect(() => setExpanded(false), [assetId]);
-  const events = expectedLast(q.data?.events ?? []);
+  const { refetch } = q;
+  const onExpire = useCallback(() => void refetch(), [refetch]);
+  const now = useNow(
+    (q.data?.events ?? []).flatMap((e) => (e.expected ? [e.expected.expires_at] : [])),
+    onExpire,
+  );
+  const events = expectedLast(q.data?.events ?? [], now);
   const shown = expanded ? events : events.slice(0, COLLAPSED_RULES);
   const marksKnown = q.data?.expectations_known !== false;
-  const expectedCount = events.filter((e) => expectedKind(e) === "expected").length;
-  const firstExpected = events.findIndex((e) => expectedKind(e) === "expected");
+  const expectedCount = events.filter((e) => expectedKind(e, now) === "expected").length;
+  const firstExpected = events.findIndex((e) => expectedKind(e, now) === "expected");
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -91,10 +127,11 @@ export function RuntimeEvents({ assetId, assetName }: { assetId: string; assetNa
               <EventCard
                 event={e}
                 assetId={assetId}
+                markAssetId={q.data?.mark_asset_id || assetId}
                 assetName={assetName}
-                windowDays={q.data?.window_days ?? 7}
                 isAdmin={isAdmin && marksKnown}
                 marksKnown={marksKnown}
+                nowMs={now}
               />
             </Fragment>
           ))}
@@ -183,25 +220,27 @@ export function commandLine(binary?: string, args?: string): string {
 function EventCard({
   event: e,
   assetId,
+  markAssetId,
   assetName,
-  windowDays,
   isAdmin,
   marksKnown,
+  nowMs,
 }: {
   event: RuntimeEventSummary;
   assetId: string;
+  markAssetId: string;
   assetName?: string;
-  windowDays: number;
   isAdmin: boolean;
   marksKnown: boolean;
+  nowMs: number;
 }) {
   const l = e.latest;
-  const kind = expectedKind(e);
+  const kind = expectedKind(e, nowMs);
   const quiet = kind === "expected";
   const tone = severityTone(e.severity);
   const accent = ACCENT[tone ?? "none"];
   const { title, raw } = ruleTitle(e.source, e.rule);
-  const what = whatHappened(e.source, e.rule, l.message);
+  const what = whatHappened(e.source, e.rule, l);
   const cmd = commandLine(l.binary, l.args);
   const chips: [string, string | undefined][] = [
     ["pod", l.pod],
@@ -215,7 +254,7 @@ function EventCard({
   const askAI = () =>
     openAssistant({
       question: "Explain this runtime signal and tell me what to do next.",
-      context: signalContext({ assetId, assetName, event: e, windowDays, command: cmd, marksKnown }),
+      context: signalContext({ assetId, assetName, event: e, command: cmd, marksKnown, nowMs }),
     });
   return (
     <li
@@ -233,7 +272,7 @@ function EventCard({
               {tone && <SeverityBadge severity={tone} label={e.severity} />}
               {quiet && <ExpectedChip />}
             </div>
-            <p className="mt-0.5 text-[11px] text-text-3">{seenBeforeLine(e, windowDays)}</p>
+            <p className="mt-0.5 text-[11px] text-text-3">{seenBeforeLine(e)}</p>
             {what && what !== title && <p className="mt-1 break-words text-[12px] text-text-2">{what}</p>}
           </div>
           <div className="flex shrink-0 flex-row flex-wrap items-center gap-x-3 gap-y-1 sm:flex-col sm:items-end sm:gap-1.5">
@@ -247,7 +286,7 @@ function EventCard({
             <ActivityStrip hours={e.active_hour_starts} activeHours={e.active_hours} tone={tone} />
           </div>
         </div>
-        <ExpectedLine assetId={assetId} event={e} isAdmin={isAdmin} />
+        <ExpectedLine viewedAssetId={assetId} event={e} isAdmin={isAdmin} nowMs={nowMs} />
         {cmd && (
           <pre
             title={cmd}
@@ -278,7 +317,7 @@ function EventCard({
             >
               Ask AI →
             </button>
-            {isAdmin && kind === "expected" && <ClearExpectedButton assetId={assetId} event={e} />}
+            {isAdmin && kind === "expected" && <ClearExpectedButton event={e} />}
             {isAdmin && kind !== "expected" && kind !== "suggested" && !marking && (
               <button
                 type="button"
@@ -302,7 +341,14 @@ function EventCard({
             </button>
           </span>
         </div>
-        {marking && <MarkExpectedForm assetId={assetId} event={e} onDone={() => setMarking(false)} />}
+        {marking && (
+          <MarkExpectedForm
+            viewedAssetId={assetId}
+            markAssetId={markAssetId}
+            event={e}
+            onDone={() => setMarking(false)}
+          />
+        )}
         {open && <Details id={detailsId} event={e} />}
       </div>
     </li>
@@ -316,7 +362,7 @@ function Details({ id, event: e }: { id: string; event: RuntimeEventSummary }) {
   const rows: [string, string | undefined][] = [
     ["Sensor", SOURCE_LABEL[e.source] ?? e.source],
     ["Rule", e.rule],
-    ["Severity", e.severity],
+    ["Severity", e.latest_severity ? `${e.severity ?? "none stated"} (latest: ${e.latest_severity})` : e.severity],
     ["Namespace", l.namespace],
     ["Pod", l.pod],
     ["Container", l.container],
@@ -349,7 +395,7 @@ function Details({ id, event: e }: { id: string; event: RuntimeEventSummary }) {
 function ActivityStrip({ hours, activeHours, tone }: { hours?: string[]; activeHours: number; tone?: SeverityTone }) {
   const cells = activityCells(hours);
   const accent = ACCENT[tone ?? "none"];
-  const label = `Active in ${activeHours} of the last ${WINDOW_HOURS} hours`;
+  const label = `Active in ${activeHours} ${activeHours === 1 ? "hour" : "hours"} of the last 7 days`;
   return (
     <span role="img" aria-label={label} title={label} className="flex h-5 w-[140px] items-stretch gap-px">
       {cells.map((n, i) => (

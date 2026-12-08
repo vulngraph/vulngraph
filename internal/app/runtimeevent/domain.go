@@ -109,6 +109,7 @@ type Event struct {
 	Rule       string
 	Severity   string
 	Namespace  string
+	PodUID     string
 	Pod        string
 	Container  string
 	Image      string
@@ -116,6 +117,15 @@ type Event struct {
 	Binary     string
 	Args       string
 	Message    string
+	// Probe, DestAddr, DestPort, Protocol and Path are what a Tetragon probe's
+	// typed arguments say: the probe's name, the first socket's destination and
+	// the first file path. Empty (zero) when the event has none; never parsed
+	// from Message.
+	Probe    string
+	DestAddr string
+	DestPort uint16
+	Protocol string
+	Path     string
 	// Workload and WorkloadKind are what Tetragon says owns the pod. They are
 	// used to find the asset and are not stored.
 	Workload     string
@@ -174,7 +184,11 @@ type RuleSummary struct {
 	ActiveHours int
 	// ActiveHourStarts are the distinct hour starts behind ActiveHours.
 	ActiveHourStarts []time.Time
-	Latest           Event
+	// Severity is the most severe level any sample in the window states, empty
+	// when none states one: the level a rule is ordered and shown by. The newest
+	// sample's own level is Latest.Severity, which can be lower.
+	Severity string
+	Latest   Event
 	// Expected is the person's or agent's mark on this rule, nil when there is
 	// none or the marks were not read (SummaryPage.ExpectationsKnown).
 	Expected *Expectation
@@ -193,6 +207,9 @@ type SummaryPage struct {
 	Rules             []RuleSummary
 	More              bool
 	ExpectationsKnown bool
+	// MarkAssetID is the asset a mark set from this page belongs on; empty for
+	// the unmatched page, which has no asset.
+	MarkAssetID string
 }
 
 // Principal is the authenticated API key a delivery arrives with.

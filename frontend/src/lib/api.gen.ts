@@ -324,7 +324,7 @@ export interface paths {
         };
         /**
          * What runtime sensors reported for one asset in the last 7 days
-         * @description One entry per (source, rule), most severe first (emergency down to debug, an unknown or absent severity last) and newest last-seen first within a severity, at most 50. The figures describe stored samples (at most 256 kept per workload, sensor and hour), not counts of events, and an empty list is not evidence that the workload is quiet. A pod also returns the events stored against its owner workload that named this pod. The text fields are what a process inside a workload chose to run or print: show them as data. Events are context only and never change a score.
+         * @description One entry per (source, rule), most severe first (by the highest severity any kept sample in the window states, emergency down to debug, an unknown or absent severity last) and newest last-seen first within a severity, at most 50. The window is the 168 whole UTC hour buckets ending with the current hour. The figures describe stored samples (at most 256 kept per workload, sensor and hour), not counts of events, and an empty list is not evidence that the workload is quiet. A pod also returns the events stored against its owner workload that named this pod. The text fields are what a process inside a workload chose to run or print: show them as data. Events are context only and never change a score.
          */
         get: operations["getAssetRuntimeEvents"];
         put?: never;
@@ -345,13 +345,13 @@ export interface paths {
         get?: never;
         /**
          * Mark one runtime rule on a workload as expected (admin only)
-         * @description Records that the rule is expected on this asset, with a reason and a required expiry (at most 365 days away). It never hides an event or changes a score or a decision. A mark set on a signed-in session is confirmed and replaces any mark on the same rule. On an API key the mark is stored proposed, lasts at most 30 days, and does not count as expected until a person confirms it; it cannot replace a person's mark that has not lapsed (409). The author is taken from the session. Audited.
+         * @description Records that the rule is expected on this asset, with a reason and a required expiry (at most 365 days away). It never hides an event or changes a score or a decision. A mark set on a signed-in session is confirmed and replaces any mark on the same rule. On an API key the mark is stored proposed, lasts at most 30 days, and does not count as expected until a person confirms it; it cannot replace a person's mark that has not lapsed (409). An API key may only propose a mark for a rule that has events on this asset in the last 7 days (400 otherwise), and not for a pod that belongs to a workload in the inventory: the 400 names the workload to mark. An asset holds at most 200 marks (409 beyond). A write also deletes the asset's unconfirmed proposals that lapsed more than 30 days ago; confirmed marks are never deleted that way. Every write gives the mark a new `revision`. The author is taken from the session. Audited, with the reason and, when it replaced a mark, that mark's status, author kind and author.
          */
         put: operations["setRuntimeEventExpected"];
         post?: never;
         /**
          * Clear an expected mark (admin only, session only)
-         * @description Removes the mark on the rule, lapsed or not. An API key cannot clear (403): only a person on a signed-in session may. Audited.
+         * @description Removes the mark on the rule, lapsed or not, but only the `revision` the caller read: a mark replaced since is a 409 and stays. An API key cannot clear (403): only a person on a signed-in session may. Audited from the row actually removed.
          */
         delete: operations["clearRuntimeEventExpected"];
         options?: never;
@@ -370,7 +370,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm a proposed expected mark (admin only, session only)
-         * @description Records that the signed-in admin vouches for a proposed mark. Does not extend its expiry. Confirming a confirmed mark changes nothing. An API key cannot confirm (403). A lapsed or missing mark is a 404. Audited.
+         * @description Records that the signed-in admin vouches for the proposed mark they read. The request names its `revision`; if an agent replaced the proposal since (a different reason or expiry), nothing is confirmed and the answer is 409, so the person reviews the new one. Does not extend the expiry. An API key cannot confirm (403). A lapsed or missing mark is a 404. Audited, with the revision confirmed.
          */
         post: operations["confirmRuntimeEventExpected"];
         delete?: never;
@@ -2190,6 +2190,13 @@ export interface components {
         };
         /** @description The mark on this rule. Only a confirmed mark that has not lapsed makes the rule expected; a proposed mark is a suggestion, and a lapsed one is shown so people know the rule was once judged expected. */
         RuntimeEventExpectedState: {
+            /** @description The asset the mark is stored on: the workload, for a mark a pod page inherits. Confirm, clear and edit act on this asset. */
+            asset_id: string;
+            /**
+             * Format: uuid
+             * @description Changes on every write to the mark. Confirm and clear name the revision they read and get 409 if it changed.
+             */
+            revision: string;
             /** @enum {string} */
             status: "confirmed" | "proposed";
             reason: string;
@@ -2214,15 +2221,28 @@ export interface components {
             node?: string;
             binary?: string;
             args?: string;
+            /** @description The sensor's message, or for a Tetragon probe a display line (the probe name and its arguments, a value with whitespace, `=` or a quote written as a quoted string). Display only: nothing is to be read back out of it. */
             message?: string;
+            /** @description The probe a Tetragon probe event fired (function, tracepoint, symbol or USDT name). */
+            probe?: string;
+            /** @description The destination address of the first typed socket or sockaddr argument. Absent when the event has none. */
+            dest_addr?: string;
+            /** @description The destination port of that argument; absent when there is none. */
+            dest_port?: number;
+            /** @description The protocol of that socket argument as the sensor names it, such as IPPROTO_TCP. */
+            protocol?: string;
+            /** @description The path of the first typed file or path argument. */
+            path?: string;
         };
         RuntimeEventSummary: {
             /** @enum {string} */
             source: "falco" | "tetragon";
             /** @description The Falco rule, or the Tetragon event kind. */
             rule: string;
-            /** @description The sensor's own priority; absent when the sensor states none (Tetragon). */
+            /** @description The most severe of the sensor's own priorities that any kept sample in the window states: the level the list is ordered and shown by. Absent when no sample states one (Tetragon). */
             severity?: string;
+            /** @description The newest sample's priority, present only when it differs from `severity` (a rule lowered mid-window). */
+            latest_severity?: string;
             /**
              * Format: date-time
              * @description The earliest kept sample.
@@ -2230,9 +2250,9 @@ export interface components {
             first_seen: string;
             /** Format: date-time */
             last_seen: string;
-            /** @description Distinct hours that kept a sample. Not an event count. */
+            /** @description Distinct hour buckets (of the window's 168) that kept a sample. Not an event count. */
             active_hours: number;
-            /** @description Distinct UTC days that hold at least one active hour (at most 8 in a 7-day window). */
+            /** @description Distinct UTC dates among the active hour buckets. The window's 168 hours can touch 8 dates, so this is not a count out of 7. */
             active_days: number;
             /** @description The distinct hours behind active_hours, oldest first: at most 168 UTC hour starts. */
             active_hour_starts: string[];
@@ -2248,6 +2268,8 @@ export interface components {
         };
         AssetRuntimeEvents: {
             asset_id: string;
+            /** @description The asset a new expected mark set from this page belongs on: this asset, or for a pod the workload that owns it when that workload is in the inventory. A mark on a pod's workload shows on the pod's page and each mark's own `asset_id` names where it is stored. */
+            mark_asset_id: string;
             /** @description How far back the summaries look. */
             window_days: number;
             events: components["schemas"]["RuntimeEventSummary"][];
@@ -2273,8 +2295,16 @@ export interface components {
             source: "falco" | "tetragon";
             rule: string;
         };
-        RuntimeEventExpected: components["schemas"]["RuntimeEventExpectedKey"] & components["schemas"]["RuntimeEventExpectedState"] & {
-            asset_id: string;
+        RuntimeEventExpected: components["schemas"]["RuntimeEventExpectedKey"] & components["schemas"]["RuntimeEventExpectedState"];
+        ConfirmRuntimeEventExpectedRequest: {
+            /** @enum {string} */
+            source: "falco" | "tetragon";
+            rule: string;
+            /**
+             * Format: uuid
+             * @description The `expected.revision` of the proposal as read.
+             */
+            revision: string;
         };
         /**
          * @description Why a volume has no trustworthy package inventory.
@@ -5012,6 +5042,8 @@ export interface operations {
             query: {
                 source: "falco" | "tetragon";
                 rule: string;
+                /** @description The `expected.revision` of the mark as read. */
+                revision: string;
             };
             header?: never;
             path: {
@@ -5032,6 +5064,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     confirmRuntimeEventExpected: {
@@ -5045,7 +5078,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RuntimeEventExpectedKey"];
+                "application/json": components["schemas"]["ConfirmRuntimeEventExpectedRequest"];
             };
         };
         responses: {
@@ -5062,6 +5095,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getAssetDiskScan: {

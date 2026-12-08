@@ -26,7 +26,8 @@ type ExpectationWriter interface {
 var expectedInputErrors = []error{
 	runtimeevent.ErrInvalidSource, runtimeevent.ErrInvalidRule, runtimeevent.ErrInvalidReason,
 	runtimeevent.ErrExpiryMissing, runtimeevent.ErrExpiryInPast, runtimeevent.ErrExpiryTooFar,
-	runtimeevent.ErrAgentExpiryTooFar, runtimeevent.ErrConfirmedMarkExists, asset.ErrNotFound,
+	runtimeevent.ErrAgentExpiryTooFar, runtimeevent.ErrConfirmedMarkExists, runtimeevent.ErrTooManyMarks,
+	runtimeevent.ErrRuleNotObserved, runtimeevent.ErrPodHasOwner, asset.ErrNotFound,
 }
 
 // WithRuntimeExpected registers the mark_runtime_event_expected write tool.
@@ -38,7 +39,8 @@ func (h *Handler) WithRuntimeExpected(w ExpectationWriter) *Handler {
 		Name: "mark_runtime_event_expected",
 		Description: fmt.Sprintf("Suggest that one runtime rule on one workload is expected (for example a release job that opens a shell), "+
 			"with a reason. It is a suggestion a person must confirm: it never hides events, never changes a score or a decision, and "+
-			"does not count as expected until a person confirms it. It lapses after expires_in_days (1-%d). Admin only.", mcpExpectedMaxDays),
+			"does not count as expected until a person confirms it. It lapses after expires_in_days (1-%d). The rule must have events on "+
+			"the asset in the last 7 days, and for a pod that belongs to a workload you must name the workload. Admin only.", mcpExpectedMaxDays),
 		InputSchema: objSchema(map[string]any{
 			"asset_id":        strProp("the workload's asset id, as in the runtime events of an investigation"),
 			"source":          strProp("the sensor: falco or tetragon"),
@@ -67,6 +69,10 @@ func (h *Handler) WithRuntimeExpected(w ExpectationWriter) *Handler {
 				AssetID: assetID, Source: strings.TrimSpace(source), Rule: rule, Reason: reason,
 				SetBy: "mcp:" + by, ExpiresAt: time.Now().Add(time.Duration(days) * 24 * time.Hour), Agent: true,
 			})
+			var podOwner *runtimeevent.PodOwnerError
+			if errors.As(err, &podOwner) {
+				return nil, fmt.Errorf("%w: this pod belongs to workload %s: mark that workload instead", errInvalidParams, podOwner.Owner)
+			}
 			for _, input := range expectedInputErrors {
 				if errors.Is(err, input) {
 					return nil, fmt.Errorf("%w: %s", errInvalidParams, strings.TrimPrefix(input.Error(), "runtimeevent: "))

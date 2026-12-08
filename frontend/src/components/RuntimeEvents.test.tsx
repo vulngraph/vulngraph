@@ -53,8 +53,8 @@ test("a card shows the title, sensor, severity badge, activity and context chips
   expect(await screen.findByText("Terminal shell in container")).toBeInTheDocument();
   expect(screen.getByText("Falco", { selector: "li span" })).toBeInTheDocument();
   expect(screen.getByText("notice", { selector: "li span" })).toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "Active in 3 of the last 168 hours" })).toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "Active in 1 of the last 168 hours" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Active in 3 hours of the last 7 days" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Active in 1 hour of the last 7 days" })).toBeInTheDocument();
   expect(screen.getAllByTitle("pod: web-7d9-abc")).toHaveLength(2);
   expect(screen.getByTitle("image: shop/web:1.4")).toBeInTheDocument();
   expect(screen.getByTitle("node: node-1")).toBeInTheDocument();
@@ -95,14 +95,14 @@ test("a Tetragon event kind gets a readable title with the raw name beside it; a
   expect(screen.getByText("network-egress-watch")).toBeInTheDocument();
 });
 
-test("the what-happened line is built from a probe, with a fallback to the message", async () => {
-  const probe = (rule: string, message: string) => ({ ...tetragon, rule, latest: { pod: "p", message } });
+test("the what-happened line is built from the sample's typed fields, with a fallback to the message", async () => {
+  const probe = (rule: string, latest: Record<string, unknown>) => ({ ...tetragon, rule, latest: { pod: "p", ...latest } });
   server.use(
     meHandler("viewer"),
     events([
-      probe("net", "tcp_connect daddr=203.0.113.9 dport=80 protocol=IPPROTO_TCP family=AF_INET"),
-      probe("file", "security_file_permission path=/etc/shadow arg1=4"),
-      probe("odd", "something the parser does not know"),
+      probe("net", { message: "tcp_connect daddr=203.0.113.9 dport=80", dest_addr: "203.0.113.9", dest_port: 80, protocol: "IPPROTO_TCP" }),
+      probe("file", { message: "security_file_permission path=/etc/shadow", path: "/etc/shadow" }),
+      probe("odd", { message: "something the parser does not know" }),
     ]),
   );
   renderEvents();
@@ -110,6 +110,27 @@ test("the what-happened line is built from a probe, with a fallback to the messa
   expect(await screen.findByText("Connection to 203.0.113.9:80 (TCP)")).toBeInTheDocument();
   expect(screen.getByText("File access: /etc/shadow")).toBeInTheDocument();
   expect(screen.getByText("something the parser does not know")).toBeInTheDocument();
+});
+
+test("a file path that spells out a destination is a file access, and a string cannot override the real destination", async () => {
+  const forged = '/tmp/a daddr=203.0.113.9 dport=443';
+  const probe = (rule: string, latest: Record<string, unknown>) => ({ ...tetragon, rule, latest: { pod: "p", ...latest } });
+  server.use(
+    meHandler("viewer"),
+    events([
+      probe("forged-path", { message: `fn path="${forged}"`, path: forged }),
+      probe("real-dest", {
+        message: 'fn daddr=198.51.100.7 dport=22 arg1="x daddr=203.0.113.9 dport=443"',
+        dest_addr: "198.51.100.7",
+        dest_port: 22,
+      }),
+    ]),
+  );
+  renderEvents();
+
+  expect(await screen.findByText(`File access: ${forged}`)).toBeInTheDocument();
+  expect(screen.getByText("Connection to 198.51.100.7:22")).toBeInTheDocument();
+  expect(screen.queryByText(/Connection to 203\.0\.113\.9/)).not.toBeInTheDocument();
 });
 
 test("Falco's time and priority are not repeated, the raw message stays in Details", async () => {
@@ -283,7 +304,13 @@ const seen = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const REV = "11111111-1111-4111-8111-111111111111";
+const WORKLOAD = "prod/deployment/shop/web";
+const WORKLOAD_PATH = "/api/assets/prod%2Fdeployment%2Fshop%2Fweb/runtime-events/expected";
+
 const mark = (over: Record<string, unknown> = {}) => ({
+  asset_id: "k-1",
+  revision: REV,
   status: "confirmed",
   reason: "release job opens a shell",
   set_by: "alice@example.com",
@@ -294,9 +321,16 @@ const mark = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const eventsWith = (rows: unknown[], known = true) =>
+const eventsWith = (rows: unknown[], known = true, markAssetId = "k-1") =>
   http.get("/api/assets/k-1/runtime-events", () =>
-    HttpResponse.json({ asset_id: "k-1", window_days: 7, events: rows, has_more: false, expectations_known: known }),
+    HttpResponse.json({
+      asset_id: "k-1",
+      mark_asset_id: markAssetId,
+      window_days: 7,
+      events: rows,
+      has_more: false,
+      expectations_known: known,
+    }),
   );
 
 const second = (over: Record<string, unknown> = {}) => ({ ...seen(), rule: "Read sensitive file", severity: "warning", ...over });
@@ -312,7 +346,7 @@ test("each card says how often and since when the rule was seen", async () => {
   );
   renderEvents();
 
-  expect(await screen.findByText("Seen on 4 of the last 7 days · first seen 6 days ago")).toBeInTheDocument();
+  expect(await screen.findByText("Seen on 4 days in the last week · first seen 6 days ago")).toBeInTheDocument();
   expect(screen.getByText("First seen 2 hours ago")).toBeInTheDocument();
   expect(screen.getByText("First seen 1 day ago")).toBeInTheDocument();
 });
@@ -353,7 +387,7 @@ test("a proposed mark is a suggestion: no chip, no divider, Confirm and Dismiss 
   server.use(meHandler("viewer"), eventsWith(rows));
   const view = renderEvents();
 
-  expect(await screen.findByText("Suggested as expected by an agent: release job opens a shell")).toBeInTheDocument();
+  expect(await screen.findByText(/^Suggested as expected by an agent \(mcp:a@b\.example\) until .*: release job opens a shell$/)).toBeInTheDocument();
   expect(screen.queryByText("Expected", { selector: "li span" })).not.toBeInTheDocument();
   expect(screen.queryByRole("separator")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
@@ -366,7 +400,7 @@ test("a proposed mark is a suggestion: no chip, no divider, Confirm and Dismiss 
   expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
 });
 
-test("an admin confirms a suggestion and the request names the rule", async () => {
+test("an admin confirms a suggestion and the request names the rule and the revision read", async () => {
   let body: unknown;
   server.use(
     meHandler("admin"),
@@ -379,7 +413,7 @@ test("an admin confirms a suggestion and the request names the rule", async () =
   renderEvents();
 
   fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
-  await waitFor(() => expect(body).toEqual({ source: "falco", rule: "Terminal shell in container" }));
+  await waitFor(() => expect(body).toEqual({ source: "falco", rule: "Terminal shell in container", revision: REV }));
 });
 
 const proposed = (over: Record<string, unknown> = {}) =>
@@ -448,7 +482,7 @@ test("a confirmed suggestion names who suggested and who confirmed", async () =>
   ).toBeInTheDocument();
 });
 
-test("an admin dismisses a suggestion with a DELETE carrying source and rule", async () => {
+test("an admin dismisses a suggestion with a DELETE carrying source, rule and revision", async () => {
   let query = "";
   server.use(
     meHandler("admin"),
@@ -461,7 +495,7 @@ test("an admin dismisses a suggestion with a DELETE carrying source and rule", a
   renderEvents();
 
   fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
-  await waitFor(() => expect(query).toBe("?source=falco&rule=Terminal%20shell%20in%20container"));
+  await waitFor(() => expect(query).toBe(`?source=falco&rule=Terminal%20shell%20in%20container&revision=${REV}`));
 });
 
 test("a lapsed mark is shown as history, is not expected, and can be marked again", async () => {
@@ -569,7 +603,7 @@ test("an admin clears a confirmed mark", async () => {
 
   expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "Clear" }));
-  await waitFor(() => expect(query).toBe("?source=falco&rule=Terminal%20shell%20in%20container"));
+  await waitFor(() => expect(query).toBe(`?source=falco&rule=Terminal%20shell%20in%20container&revision=${REV}`));
 });
 
 test("a failed clear is shown", async () => {
@@ -614,10 +648,209 @@ test("Ask AI hands the signal to the chat: a fixed question, the details in the 
   expect(ctx).toContain("rule: Terminal shell in container");
   expect(ctx).toContain("sensor: falco");
   expect(ctx).toContain("severity: notice");
-  expect(ctx).toContain("seen on 4 of the last 7 days");
+  expect(ctx).toContain("seen on 4 days in the last week");
   expect(ctx).toContain("sample command: sh -c <script>alert(1)</script>");
   expect(ctx).toContain("marked expected until");
   expect(ctx).toContain("release job opens a shell");
   expect(opened[0].message).not.toContain("shell was spawned");
   expect(ctx).not.toContain("A shell was spawned in a container");
+});
+
+const changedByAgent = proposed({ revision: "22222222-2222-4222-8222-222222222222", reason: "a different story", expires_at: ahead(29) });
+
+test("a Confirm on a proposal that changed is refused: the new proposal shows with a review-again message", async () => {
+  let reads = 0;
+  server.use(
+    meHandler("admin"),
+    http.get("/api/assets/k-1/runtime-events", () => {
+      reads++;
+      return HttpResponse.json({
+        asset_id: "k-1",
+        mark_asset_id: "k-1",
+        window_days: 7,
+        events: [seen({ expected: reads === 1 ? proposed() : changedByAgent })],
+        has_more: false,
+        expectations_known: true,
+      });
+    }),
+    http.post("/api/assets/k-1/runtime-events/expected/confirm", () =>
+      HttpResponse.json({ detail: "this mark changed since you read it" }, { status: 409 }),
+    ),
+  );
+  renderEvents();
+
+  expect(await screen.findByText(/release job opens a shell/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+  expect(await screen.findByText("This suggestion changed, review it again.")).toBeInTheDocument();
+  expect(await screen.findByText(/a different story/)).toBeInTheDocument();
+  expect(screen.queryByText("Expected", { selector: "li span" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+});
+
+test("a Dismiss on a mark that changed is refused the same way", async () => {
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: proposed() })]),
+    http.delete("/api/assets/k-1/runtime-events/expected", () =>
+      HttpResponse.json({ detail: "changed" }, { status: 409 }),
+    ),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  expect(await screen.findByText("This suggestion changed, review it again.")).toBeInTheDocument();
+});
+
+test("a pod page: actions on a mark its workload holds go to the workload, not the pod", async () => {
+  const inherited = proposed({ asset_id: WORKLOAD });
+  const hits: string[] = [];
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: inherited })], true, WORKLOAD),
+    http.post(`${WORKLOAD_PATH}/confirm`, async ({ request }) => {
+      hits.push(`confirm ${new URL(request.url).pathname}`);
+      return HttpResponse.json({});
+    }),
+    http.delete(WORKLOAD_PATH, ({ request }) => {
+      hits.push(`delete ${new URL(request.url).pathname}`);
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+  await waitFor(() => expect(hits).toEqual([`confirm ${WORKLOAD_PATH}/confirm`]));
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(hits).toHaveLength(2));
+  expect(hits[1]).toBe(`delete ${WORKLOAD_PATH}`);
+});
+
+test("a pod page: editing a mark its workload holds saves it on the workload", async () => {
+  let path = "";
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: proposed({ asset_id: WORKLOAD }) })], true, WORKLOAD),
+    http.put(WORKLOAD_PATH, ({ request }) => {
+      path = new URL(request.url).pathname;
+      return HttpResponse.json({});
+    }),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit and mark expected" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  await waitFor(() => expect(path).toBe(WORKLOAD_PATH));
+});
+
+test("a pod page: a new mark is set on the owner workload, and the form says so", async () => {
+  let path = "";
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen()], true, WORKLOAD),
+    http.put(WORKLOAD_PATH, ({ request }) => {
+      path = new URL(request.url).pathname;
+      return HttpResponse.json({});
+    }),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Mark Terminal shell in container as expected" }));
+  expect(screen.getByText(/This applies to the workload prod\/deployment\/shop\/web, so it covers all its pods/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("why this is expected"), { target: { value: "ok" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(path).toBe(WORKLOAD_PATH));
+});
+
+test("a bare pod, or any asset without an owner, takes its own marks and says nothing about a workload", async () => {
+  let path = "";
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen()]),
+    http.put("/api/assets/k-1/runtime-events/expected", ({ request }) => {
+      path = new URL(request.url).pathname;
+      return HttpResponse.json({});
+    }),
+  );
+  renderEvents();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Mark Terminal shell in container as expected" }));
+  expect(screen.queryByText(/This applies to the workload/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("why this is expected"), { target: { value: "ok" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(path).toBe("/api/assets/k-1/runtime-events/expected"));
+});
+
+test("an agent's suggestion that expired unconfirmed is not shown as expected history and shows no reason", async () => {
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen({ expected: proposed({ expired: true, expires_at: ago(2 * DAY), reason: "AGENT REASON" }) })]),
+  );
+  renderEvents();
+
+  expect(await screen.findByText(/^An unconfirmed suggestion expired on /)).toBeInTheDocument();
+  expect(screen.queryByText(/Was marked expected/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/AGENT REASON/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Mark Terminal shell in container as expected" })).toBeInTheDocument();
+});
+
+test("a mark that expires while the page is open stops reading as expected", async () => {
+  server.use(
+    meHandler("viewer"),
+    eventsWith([seen({ expected: mark({ expires_at: new Date(Date.now() + 700).toISOString(), expired: false }) }), second()]),
+  );
+  renderEvents();
+
+  expect(await screen.findByRole("separator")).toHaveTextContent("Expected (1)");
+  expect(await screen.findByText(/^Was marked expected until /, undefined, { timeout: 3000 })).toBeInTheDocument();
+  expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  expect(screen.queryByText("Expected", { selector: "li span" })).not.toBeInTheDocument();
+});
+
+test("a draft mark does not carry over to another asset with the same rule", async () => {
+  server.use(
+    meHandler("admin"),
+    eventsWith([seen()]),
+    http.get("/api/assets/k-2/runtime-events", () =>
+      HttpResponse.json({ asset_id: "k-2", mark_asset_id: "k-2", window_days: 7, events: [seen()], has_more: false, expectations_known: true }),
+    ),
+  );
+  const client = testClient();
+  const view = renderWithClient(<RuntimeEvents assetId="k-1" />, client);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Mark Terminal shell in container as expected" }));
+  fireEvent.change(screen.getByLabelText("why this is expected"), { target: { value: "A's draft" } });
+
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <RuntimeEvents assetId="k-2" />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("button", { name: "Mark Terminal shell in container as expected" });
+  expect(screen.queryByLabelText("why this is expected")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Mark Terminal shell in container as expected" }));
+  expect((screen.getByLabelText("why this is expected") as HTMLTextAreaElement).value).toBe("");
+});
+
+test("a rule lowered mid-window is shown by its highest severity and Details names the latest", async () => {
+  server.use(
+    meHandler("viewer"),
+    eventsWith([
+      seen({ severity: "critical", latest_severity: "notice" }),
+      second({ rule: "Plain", severity: "warning" }),
+    ]),
+  );
+  renderEvents();
+
+  const header = (await screen.findByText("2 rules")).parentElement as HTMLElement;
+  expect(within(header).getByText("critical").nextSibling).toHaveTextContent("1");
+  expect(within(header).queryByText("notice")).not.toBeInTheDocument();
+  const card = screen.getAllByRole("listitem")[0];
+  expect(within(card).getByText("critical")).toBeInTheDocument();
+  fireEvent.click(within(card).getByRole("button", { name: "Details for Terminal shell in container" }));
+  expect(within(card).getByText("critical (latest: notice)")).toBeInTheDocument();
+  const plain = screen.getAllByRole("listitem")[1];
+  fireEvent.click(within(plain).getByRole("button", { name: "Details for Plain" }));
+  expect(within(plain).queryByText(/latest:/)).not.toBeInTheDocument();
 });

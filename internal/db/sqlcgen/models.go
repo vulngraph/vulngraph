@@ -531,6 +531,7 @@ type RuntimeEventExpectation struct {
 	ExpiresAt   time.Time
 	ConfirmedBy string
 	ConfirmedAt pgtype.Timestamptz
+	Revision    string
 }
 
 type SavedQuery struct {

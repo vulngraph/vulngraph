@@ -4,13 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Bounds on the message built from a probe event, before the message clip.
 const (
 	maxProbeArgs     = 16
 	maxProbeValueLen = 128
+	// maxProbePath bounds the typed path a card shows.
+	maxProbePath = 512
 )
 
 // probeFields are the parts of Tetragon's process_kprobe, process_lsm,
@@ -51,17 +55,20 @@ func joinNonEmpty(sep string, parts ...string) string {
 	return strings.Join(kept, sep)
 }
 
-// probeMessage is what a probe event says happened: the probe's name, then the
+// probeMessage is the display text of a probe event: the probe's name, then the
 // arguments that matter in the order the event lists them, such as
 // "tcp_connect daddr=203.0.113.9 dport=80". The event's own message, when it
-// has one, comes first. An argument of a kind this does not know, or one whose
-// fields have the wrong shape, is left out.
+// has one, comes first. A value that holds whitespace, "=" or a quote is
+// written as a quoted string, so a value can never start a new pair. An
+// argument of a kind this does not know, or one whose fields have the wrong
+// shape, is left out. Nothing reads this text back: what the card states as fact
+// comes from probeFacts.
 func probeMessage(kind string, p probeFields, own string) string {
 	name := probeName(kind, p)
 	if name == "" {
 		return own
 	}
-	parts := []string{cleanProbeValue(name)}
+	parts := []string{encodeProbeValue(name, maxProbeValueLen)}
 	for i, raw := range p.Args {
 		if i == maxProbeArgs {
 			break
@@ -77,11 +84,65 @@ func probeMessage(kind string, p probeFields, own string) string {
 	return joinNonEmpty("; ", own, strings.Join(parts, " "))
 }
 
+// probeFacts are the typed facts a card states: only what a socket, sockaddr,
+// file or path argument carries, never anything parsed out of text. The first
+// socket-like argument of the first maxProbeArgs gives the destination, the
+// first file or path argument the path.
+type probeFacts struct {
+	Probe    string
+	DestAddr string
+	DestPort uint16
+	Protocol string
+	Path     string
+}
+
+func probeStructured(kind string, p probeFields) probeFacts {
+	f := probeFacts{Probe: stripControl(probeName(kind, p), maxName)}
+	for i, raw := range p.Args {
+		if i == maxProbeArgs {
+			break
+		}
+		var a probeArg
+		if json.Unmarshal(raw, &a) != nil {
+			continue
+		}
+		if f.DestAddr == "" {
+			switch {
+			case a.Sock != nil && a.Sock.Daddr != "":
+				f.DestAddr, f.DestPort, f.Protocol = stripControl(a.Sock.Daddr, maxName), a.Sock.Dport.port(), stripControl(a.Sock.Protocol, maxName)
+			case a.Sockaddr != nil && a.Sockaddr.Addr != "":
+				f.DestAddr, f.DestPort = stripControl(a.Sockaddr.Addr, maxName), a.Sockaddr.Port.port()
+			}
+		}
+		if f.Path == "" {
+			switch {
+			case a.File != nil:
+				f.Path = stripControl(a.File.Path, maxProbePath)
+			case a.Path != nil:
+				f.Path = stripControl(a.Path.Path, maxProbePath)
+			}
+		}
+	}
+	return f
+}
+
 // number is a JSON number, or the decimal string protobuf JSON uses for 64-bit
 // integers.
 type number string
 
 var integer = regexp.MustCompile(`^-?[0-9]{1,20}$`)
+
+// port is the number as a TCP or UDP port, or 0 when it is absent or out of range.
+func (n *number) port() uint16 {
+	if n == nil {
+		return 0
+	}
+	v, err := strconv.ParseUint(string(*n), 10, 16)
+	if err != nil {
+		return 0
+	}
+	return uint16(v)
+}
 
 func (n *number) UnmarshalJSON(b []byte) error {
 	s := strings.Trim(string(b), `"`)
@@ -120,13 +181,16 @@ type probeArg struct {
 	} `json:"sockaddr_arg"`
 }
 
+// probeKey is a label usable as a key as it stands.
+var probeKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$`)
+
 // render is the argument as "key=value" words, or empty when it holds nothing
 // this knows how to show. i is the argument's position, the key of an
-// unlabelled value.
+// unlabelled value; a label that is not a plain word is not used as a key.
 func (a probeArg) render(i int) string {
 	key := func(def string) string {
-		if a.Label != nil && *a.Label != "" {
-			return cleanProbeValue(*a.Label)
+		if a.Label != nil && probeKey.MatchString(*a.Label) {
+			return *a.Label
 		}
 		return def
 	}
@@ -134,7 +198,7 @@ func (a probeArg) render(i int) string {
 		if v == "" {
 			return ""
 		}
-		return k + "=" + cleanProbeValue(v)
+		return k + "=" + encodeProbeValue(v, maxProbeValueLen)
 	}
 	num := func(n *number) string {
 		if n == nil {
@@ -164,14 +228,28 @@ func (a probeArg) render(i int) string {
 	return ""
 }
 
-// cleanProbeValue makes one argument value safe to join into a line: control
-// characters become spaces and the value is clipped.
-func cleanProbeValue(s string) string {
+// encodeProbeValue clips a value to limit bytes and writes it so it stays one
+// word: as it is when it is plain, else as a Go-quoted string. A value that
+// holds whitespace (any Unicode kind), "=", a quote or a character that does not
+// print is quoted, so it can never start another pair.
+func encodeProbeValue(s string, limit int) string {
+	s = clip(s, limit)
+	if strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '=' || r == '"' || !strconv.IsPrint(r)
+	}) {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+// stripControl turns control characters into spaces, trims, and clips to limit
+// bytes: for typed facts, which are shown as they are.
+func stripControl(s string, limit int) string {
 	s = strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
 			return ' '
 		}
 		return r
 	}, s)
-	return clip(strings.TrimSpace(s), maxProbeValueLen)
+	return clip(strings.TrimSpace(s), limit)
 }

@@ -3,7 +3,8 @@
 -- workload is expected ("the deploy job opens a shell on release days"). Context
 -- only: events keep being stored and shown, and nothing that scores or decides
 -- reads this table. Every mark expires; an agent's mark stays proposed until a
--- person confirms it.
+-- person confirms it. revision is replaced by every write, so a person's confirm
+-- or clear names the exact mark they read and fails if it changed since.
 CREATE TABLE runtime_event_expectations (
     asset_id     text        NOT NULL,
     source       text        NOT NULL CHECK (source IN ('falco', 'tetragon')),
@@ -16,6 +17,7 @@ CREATE TABLE runtime_event_expectations (
     expires_at   timestamptz NOT NULL,
     confirmed_by text        NOT NULL DEFAULT '',
     confirmed_at timestamptz,
+    revision     uuid        NOT NULL DEFAULT gen_random_uuid(),
     PRIMARY KEY (asset_id, source, rule)
 );
 

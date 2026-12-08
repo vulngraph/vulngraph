@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -298,7 +299,7 @@ func TestDecode_RejectsNULAndInvalidUTF8(t *testing.T) {
 func TestDecode_ClipsMultiByteTextRuneSafely(t *testing.T) {
 	long := strings.Repeat("é", 2000) // 2 bytes each
 	body := fmt.Sprintf(`{"rule":%q,"output":%q,"priority":"Notice","time":"2026-12-08T10:00:00Z","hostname":%q,
-	  "output_fields":{"proc.exepath":%q,"proc.cmdline":%q,"container.name":%q}}`, long, long, long, long, long, long)
+	  "output_fields":{"proc.exepath":%q,"proc.cmdline":%q,"container.name":%q}}`, strings.Repeat("x", maxRule), long, long, long, long, long)
 	b, err := decode(t, body)
 	require.NoError(t, err)
 	ev := b.Events[0]
@@ -397,7 +398,7 @@ func TestDecode_ProbeMessage(t *testing.T) {
 	})
 	t.Run("mixed arguments render in order and unknown or malformed ones are skipped", func(t *testing.T) {
 		ev := mustDecodeOne(t, "tetragon_kprobe_mixed.json")
-		require.Equal(t, "sys_example arg0=first value arg1=-3 len=4096 path=/var/run/app.sock target=/etc/passwd addr=198.51.100.7 port=443 family=AF_INET", ev.Message)
+		require.Equal(t, "sys_example arg0=\"first value\" arg1=-3 len=4096 path=/var/run/app.sock target=/etc/passwd addr=198.51.100.7 port=443 family=AF_INET", ev.Message)
 	})
 	t.Run("an event with arguments of no known kind keeps its function name", func(t *testing.T) {
 		b, err := decode(t, `{"process_kprobe":{"process":{"binary":"/bin/x"},"function_name":"f","args":[{"cred_arg":{"uid":1}},{"net_dev_arg":{"name":"eth0"}}]},"node_name":"n","time":"2026-12-08T10:00:00Z"}`)
@@ -424,10 +425,23 @@ func TestDecode_ProbeMessage(t *testing.T) {
 		require.Contains(t, msg, "arg0="+strings.Repeat("日", maxProbeValueLen/3))
 		require.NotContains(t, msg, "arg16=", "at most %d arguments are read", maxProbeArgs)
 	})
-	t.Run("control characters in a value become spaces", func(t *testing.T) {
+	t.Run("control characters in a value are escaped inside a quoted value", func(t *testing.T) {
 		b, err := decode(t, `{"process_kprobe":{"process":{"binary":"/bin/x"},"function_name":"f","args":[{"string_arg":"a\nb\u0000c"}]},"node_name":"n","time":"2026-12-08T10:00:00Z"}`)
 		require.NoError(t, err)
-		require.Equal(t, "f arg0=a b c", b.Events[0].Message)
+		require.Equal(t, `f arg0="a\nb\x00c"`, b.Events[0].Message)
+	})
+	t.Run("at most 16 arguments are read whatever the total length", func(t *testing.T) {
+		var args []string
+		for range 20 {
+			args = append(args, `{"string_arg":"v"}`)
+		}
+		b, err := decode(t, `{"process_kprobe":{"process":{"binary":"/bin/x"},"function_name":"f","args":[`+strings.Join(args, ",")+`]},"node_name":"n","time":"2026-12-08T10:00:00Z"}`)
+		require.NoError(t, err)
+		msg := b.Events[0].Message
+		require.Less(t, len(msg), maxMessage/4, "the total clip is nowhere near")
+		require.Equal(t, maxProbeArgs, strings.Count(msg, "=v"))
+		require.Contains(t, msg, "arg15=v")
+		require.NotContains(t, msg, "arg16=")
 	})
 	t.Run("each probe kind names its probe", func(t *testing.T) {
 		for kind, want := range map[string]string{
@@ -454,5 +468,102 @@ func TestDecode_ProbeMessage(t *testing.T) {
 	})
 	t.Run("exec events carry no probe message", func(t *testing.T) {
 		require.Empty(t, mustDecodeOne(t, "tetragon_exec.json").Message)
+	})
+}
+
+func probeEvent(t *testing.T, args string) Event {
+	t.Helper()
+	b, err := decode(t, `{"process_kprobe":{"process":{"binary":"/bin/x"},"function_name":"security_file_open","args":[`+args+`]},"node_name":"n","time":"2026-12-08T10:00:00Z"}`)
+	require.NoError(t, err)
+	require.Len(t, b.Events, 1)
+	return b.Events[0]
+}
+
+func TestDecode_ProbeValuesCannotStartAPair(t *testing.T) {
+	for name, value := range map[string]string{
+		"space":            "/tmp/a daddr=203.0.113.9 dport=443",
+		"equals":           "x=y",
+		"quote":            `say "hi"`,
+		"leading quote":    `"daddr=1.1.1.1`,
+		"tab":              "a\tb",
+		"no-break space":   "a\u00a0daddr=1.1.1.1",
+		"line separator":   "a\u2028daddr=1.1.1.1",
+		"ideographic":      "a\u3000b",
+		"unprintable mark": "a\u200bb",
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(value)
+			require.NoError(t, err)
+			msg := probeEvent(t, `{"string_arg":`+string(raw)+`}`).Message
+			rest, ok := strings.CutPrefix(msg, "security_file_open arg0=")
+			require.True(t, ok, msg)
+			unquoted, err := strconv.Unquote(rest)
+			require.NoError(t, err, "the whole value is one quoted string: %s", msg)
+			require.Equal(t, value, unquoted)
+		})
+	}
+	t.Run("a plain value stays bare", func(t *testing.T) {
+		require.Equal(t, "security_file_open arg0=/etc/passwd", probeEvent(t, `{"string_arg":"/etc/passwd"}`).Message)
+	})
+	t.Run("a label that is not a plain word is not a key", func(t *testing.T) {
+		msg := probeEvent(t, `{"label":"evil daddr=1.1.1.1","string_arg":"v"}`).Message
+		require.Equal(t, "security_file_open arg0=v", msg)
+	})
+}
+
+func TestDecode_ProbeStructuredFields(t *testing.T) {
+	t.Run("a connect names the destination from its socket argument", func(t *testing.T) {
+		ev := mustDecodeOne(t, "tetragon_kprobe_connect.json")
+		require.Equal(t, "tcp_connect", ev.Probe)
+		require.Equal(t, "203.0.113.9", ev.DestAddr)
+		require.EqualValues(t, 80, ev.DestPort)
+		require.Equal(t, "IPPROTO_TCP", ev.Protocol)
+		require.Empty(t, ev.Path)
+	})
+	t.Run("a file argument gives the path and no destination", func(t *testing.T) {
+		ev := mustDecodeOne(t, "tetragon_kprobe.json")
+		require.Equal(t, "/etc/shadow", ev.Path)
+		require.Empty(t, ev.DestAddr)
+		require.Zero(t, ev.DestPort)
+	})
+	t.Run("a path that spells out a destination is only a path", func(t *testing.T) {
+		ev := probeEvent(t, `{"file_arg":{"path":"/tmp/a daddr=203.0.113.9 dport=443"}}`)
+		require.Equal(t, "/tmp/a daddr=203.0.113.9 dport=443", ev.Path)
+		require.Empty(t, ev.DestAddr)
+		require.Zero(t, ev.DestPort)
+	})
+	t.Run("a string argument cannot override the real destination", func(t *testing.T) {
+		ev := probeEvent(t, `{"sock_arg":{"daddr":"198.51.100.7","dport":22,"protocol":"IPPROTO_TCP"}},{"string_arg":"x daddr=203.0.113.9 dport=443"}`)
+		require.Equal(t, "198.51.100.7", ev.DestAddr)
+		require.EqualValues(t, 22, ev.DestPort)
+	})
+	t.Run("the first typed socket argument wins, sockaddr included", func(t *testing.T) {
+		ev := probeEvent(t, `{"sockaddr_arg":{"addr":"192.0.2.1","port":53}},{"sock_arg":{"daddr":"198.51.100.7","dport":22}}`)
+		require.Equal(t, "192.0.2.1", ev.DestAddr)
+		require.EqualValues(t, 53, ev.DestPort)
+		require.Empty(t, ev.Protocol)
+	})
+	t.Run("only the first 16 arguments are read", func(t *testing.T) {
+		var args []string
+		for range maxProbeArgs {
+			args = append(args, `{"string_arg":"v"}`)
+		}
+		ev := probeEvent(t, strings.Join(args, ",")+`,{"sock_arg":{"daddr":"198.51.100.7","dport":22}}`)
+		require.Empty(t, ev.DestAddr)
+	})
+	t.Run("a port out of range is no port", func(t *testing.T) {
+		ev := probeEvent(t, `{"sock_arg":{"daddr":"198.51.100.7","dport":70000}}`)
+		require.Equal(t, "198.51.100.7", ev.DestAddr)
+		require.Zero(t, ev.DestPort)
+	})
+	t.Run("control characters in a typed fact become spaces", func(t *testing.T) {
+		ev := probeEvent(t, `{"path_arg":{"path":"/a\nb"}}`)
+		require.Equal(t, "/a b", ev.Path)
+	})
+	t.Run("an exec event has no probe facts", func(t *testing.T) {
+		ev := mustDecodeOne(t, "tetragon_exec.json")
+		require.Empty(t, ev.Probe)
+		require.Empty(t, ev.DestAddr)
+		require.Empty(t, ev.Path)
 	})
 }

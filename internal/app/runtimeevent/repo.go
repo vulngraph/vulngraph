@@ -19,7 +19,7 @@ const (
 
 const insertRuntimeEvents = `INSERT INTO runtime_events
 	(asset_id, cluster, source, rule, bucket_hour, rule_slot, slot, observed_at, severity,
-	 namespace, pod, container, image, node, binary, args, message, ingested_at)`
+	 namespace, pod, container, image, node, binary, args, message, probe, dest_addr, dest_port, protocol, path, ingested_at)`
 
 // A read is two steps, as for any paged read over an aggregate: the first
 // selects the page's keys with only the columns that order them, the second
@@ -37,12 +37,19 @@ const (
 	whereUnmatched = `asset_id = '' AND cluster = ? AND observed_at >= ?`
 )
 
-// severityRankSQL is SeverityRank over the severity column. A group's rank is
-// the max over its rows, a cheap numeric aggregate the key step can order by
-// without reading sample text; unknown ranks 0, after every known level.
-const severityRankSQL = `max(multiIf(severity = 'emergency', 8, severity = 'alert', 7, severity = 'critical', 6,
+// severityRowRankSQL is SeverityRank over the severity column of one row.
+const severityRowRankSQL = `multiIf(severity = 'emergency', 8, severity = 'alert', 7, severity = 'critical', 6,
 	severity = 'error', 5, severity = 'warning', 4, severity = 'notice', 3,
-	severity = 'informational', 2, severity = 'debug', 1, 0))`
+	severity = 'informational', 2, severity = 'debug', 1, 0)`
+
+// severityRankSQL is a group's rank: the max over its rows, a cheap numeric
+// aggregate the key step can order by without reading sample text; unknown ranks
+// 0, after every known level. The summary shows the severity that has this rank
+// (highestSeveritySQL), so what a card shows is what the list was ordered by.
+const severityRankSQL = `max(` + severityRowRankSQL + `)`
+
+// highestSeveritySQL is the most severe level any row of the group states.
+const highestSeveritySQL = `argMax(severity, ` + severityRowRankSQL + `)`
 
 // selectRuleKeys names the page's (source, rule) pairs, most severe first and
 // newest last-seen first within a severity, one past the page to detect more.
@@ -61,7 +68,9 @@ const selectRuleSummaries = `SELECT
 	argMax(severity, observed_at), argMax(namespace, observed_at), argMax(pod, observed_at),
 	argMax(container, observed_at), argMax(image, observed_at), argMax(node, observed_at),
 	argMax(binary, observed_at), argMax(args, observed_at), argMax(message, observed_at),
-	argMax(cluster, observed_at)
+	argMax(probe, observed_at), argMax(dest_addr, observed_at), argMax(dest_port, observed_at),
+	argMax(protocol, observed_at), argMax(path, observed_at),
+	argMax(cluster, observed_at), ` + highestSeveritySQL + `
 FROM runtime_events
 WHERE %s AND (source, rule) IN (%s)
 GROUP BY source, rule
@@ -83,11 +92,17 @@ const selectUnmatchedSummaries = `SELECT
 	argMax(severity, observed_at), namespace, pod,
 	argMax(container, observed_at), argMax(image, observed_at), argMax(node, observed_at),
 	argMax(binary, observed_at), argMax(args, observed_at), argMax(message, observed_at),
-	cluster
+	argMax(probe, observed_at), argMax(dest_addr, observed_at), argMax(dest_port, observed_at),
+	argMax(protocol, observed_at), argMax(path, observed_at),
+	cluster, ` + highestSeveritySQL + `
 FROM runtime_events
 WHERE ` + whereUnmatched + ` AND (namespace, pod, source, rule) IN (%s)
 GROUP BY namespace, pod, source, rule, cluster
 ORDER BY ` + severityRankSQL + ` DESC, max(observed_at) DESC, namespace, pod, source, rule`
+
+// selectRuleSeen asks whether any sample of the rule is stored against the asset
+// since a time; the asset id leads the sorting key, so it reads one asset's parts.
+const selectRuleSeen = `SELECT 1 FROM runtime_events WHERE asset_id = ? AND source = ? AND rule = ? AND observed_at >= ? LIMIT 1`
 
 // CHRepo stores runtime events in ClickHouse.
 type CHRepo struct {
@@ -109,7 +124,7 @@ func (r *CHRepo) Insert(ctx context.Context, rows []Row) error {
 			if err := b.Append(
 				row.AssetID, row.Cluster, row.Source, row.Rule, row.BucketHour(), row.RuleSlot(), row.Slot(),
 				row.ObservedAt, row.Severity, row.Namespace, row.Pod, row.Container, row.Image,
-				row.Node, row.Binary, row.Args, row.Message, row.IngestedAt,
+				row.Node, row.Binary, row.Args, row.Message, row.Probe, row.DestAddr, row.DestPort, row.Protocol, row.Path, row.IngestedAt,
 			); err != nil {
 				return err
 			}
@@ -120,6 +135,28 @@ func (r *CHRepo) Insert(ctx context.Context, rows []Row) error {
 		return fmt.Errorf("Insert: %w", err)
 	}
 	return nil
+}
+
+// RuleSeen reports whether a sample of the rule is stored against the asset
+// since the given time.
+func (r *CHRepo) RuleSeen(ctx context.Context, assetID, source, rule string, since time.Time) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	seen := false
+	err := r.ch.Select(ctx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var one uint8
+			if err := rows.Scan(&one); err != nil {
+				return err
+			}
+			seen = true
+		}
+		return rows.Err()
+	}, selectRuleSeen, assetID, source, rule, since)
+	if err != nil {
+		return false, fmt.Errorf("RuleSeen: %w", err)
+	}
+	return seen, nil
 }
 
 // ForAsset summarises one asset's samples since the given time, most severe
@@ -235,13 +272,15 @@ func (r *CHRepo) hydrate(ctx context.Context, query string, args []any) ([]RuleS
 		for rows.Next() {
 			var s RuleSummary
 			var hours uint64
+			var port uint16
 			var starts []time.Time
 			l := &s.Latest
 			if err := rows.Scan(&s.Source, &s.Rule, &s.FirstSeen, &s.LastSeen, &hours, &starts,
 				&l.Severity, &l.Namespace, &l.Pod, &l.Container, &l.Image, &l.Node,
-				&l.Binary, &l.Args, &l.Message, &l.Cluster); err != nil {
+				&l.Binary, &l.Args, &l.Message, &l.Probe, &l.DestAddr, &port, &l.Protocol, &l.Path, &l.Cluster, &s.Severity); err != nil {
 				return err
 			}
+			l.DestPort = port
 			s.ActiveHours = int(hours)
 			s.ActiveHourStarts = utcAll(starts)
 			s.FirstSeen, s.LastSeen = s.FirstSeen.UTC(), s.LastSeen.UTC()

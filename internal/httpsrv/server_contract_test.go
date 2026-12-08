@@ -20,6 +20,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/db"
 )
 
@@ -112,12 +113,17 @@ func TestOpenAPIContract(t *testing.T) {
 		{"mark runtime rule expected bad source", http.MethodPut, expectedPath, admin, `{"source":"x","rule":"r","reason":"x","expires_at":"2099-01-01T00:00:00Z"}`, http.StatusBadRequest},
 		{"mark runtime rule expected unknown asset", http.MethodPut, "/api/assets/nope/runtime-events/expected", admin, expectedBody, http.StatusNotFound},
 		{"asset runtime events with a mark", http.MethodGet, "/api/assets/" + routedAsset + "/runtime-events", viewer, "", http.StatusOK},
-		{"confirm runtime rule expected", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"Contract rule"}`, http.StatusOK},
-		{"confirm unknown runtime rule expected", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"No such rule"}`, http.StatusNotFound},
+		{"confirm runtime rule expected", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"Contract rule","revision":"REVIEWED"}`, http.StatusOK},
+		{"confirm superseded runtime rule revision", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"Contract rule","revision":"00000000-0000-4000-8000-000000000001"}`, http.StatusConflict},
+		{"confirm runtime rule with a malformed revision", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"Contract rule","revision":"nope"}`, http.StatusBadRequest},
+		{"confirm without reviewed runtime rule revision", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"Contract rule"}`, http.StatusBadRequest},
+		{"confirm unknown runtime rule expected", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"No such rule","revision":"00000000-0000-4000-8000-000000000001"}`, http.StatusNotFound},
 		{"confirm runtime rule expected viewer", http.MethodPost, expectedPath + "/confirm", viewer, `{"source":"falco","rule":"Contract rule"}`, http.StatusForbidden},
 		{"clear runtime rule expected viewer", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule", viewer, "", http.StatusForbidden},
-		{"clear runtime rule expected", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule", admin, "", http.StatusNoContent},
-		{"clear runtime rule expected again", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule", admin, "", http.StatusNotFound},
+		{"clear runtime rule expected stale revision", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule&revision=00000000-0000-4000-8000-000000000001", admin, "", http.StatusConflict},
+		{"clear runtime rule expected without a revision", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule", admin, "", http.StatusBadRequest},
+		{"clear runtime rule expected", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule&revision=REVIEWED", admin, "", http.StatusNoContent},
+		{"clear runtime rule expected again", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule&revision=REVIEWED", admin, "", http.StatusNotFound},
 		{"list decisions", http.MethodGet, "/api/decisions", admin, "", http.StatusOK},
 		{"compliance", http.MethodGet, "/api/compliance", admin, "", http.StatusOK},
 		{"compliance frameworks", http.MethodGet, "/api/compliance/frameworks", viewer, "", http.StatusOK},
@@ -155,9 +161,16 @@ func TestOpenAPIContract(t *testing.T) {
 		{"forbidden", http.MethodPost, "/api/connectors", viewer, createBody, http.StatusForbidden},
 		{"bad request", http.MethodPost, "/api/graph/translate", admin, `not json`, http.StatusBadRequest},
 	}
+	var marked struct {
+		Revision string `json:"revision"`
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := do(srv, tc.method, tc.path, tc.cookie, tc.body)
+			rec := do(srv, tc.method, strings.ReplaceAll(tc.path, "REVIEWED", marked.Revision), tc.cookie, strings.ReplaceAll(tc.body, "REVIEWED", marked.Revision))
+			if tc.name == "mark runtime rule expected" {
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &marked))
+				require.NotEmpty(t, marked.Revision)
+			}
 			if tc.status != 0 {
 				require.Equalf(t, tc.status, rec.Code, "body: %s", rec.Body.String())
 			}
@@ -203,17 +216,56 @@ func TestOpenAPIContract(t *testing.T) {
 	// An agent's key proposes a mark and cannot confirm or clear one.
 	t.Run("runtime expected marks on an API key", func(t *testing.T) {
 		agent := mintKey(t, apikey.ScopeAdmin)
+		revisionOf := func(rec *httptest.ResponseRecorder) string {
+			var m struct {
+				Revision string `json:"revision"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &m))
+			require.NotEmpty(t, m.Revision)
+			return m.Revision
+		}
+		confirmBody := func(revision string) string {
+			return `{"source":"falco","rule":"Contract rule","revision":"` + revision + `"}`
+		}
+
+		// An agent may only propose a rule that has events on the asset.
+		unseen := doKey(srv, http.MethodPut, expectedPath, agent, expectedBody)
+		require.Equalf(t, http.StatusBadRequest, unseen.Code, "body: %s", unseen.Body.String())
+		conformsToSpec(t, router, http.MethodPut, expectedPath, unseen)
+		seedRuntimeEvent(t, routedAsset, "Contract rule")
+
 		put := doKey(srv, http.MethodPut, expectedPath, agent, expectedBody)
 		require.Equalf(t, http.StatusOK, put.Code, "body: %s", put.Body.String())
 		require.Contains(t, put.Body.String(), `"status":"proposed"`)
 		conformsToSpec(t, router, http.MethodPut, expectedPath, put)
+		read := revisionOf(put)
 		for _, rec := range []*httptest.ResponseRecorder{
-			doKey(srv, http.MethodPost, expectedPath+"/confirm", agent, `{"source":"falco","rule":"Contract rule"}`),
-			doKey(srv, http.MethodDelete, expectedPath+"?source=falco&rule=Contract+rule", agent, ""),
+			doKey(srv, http.MethodPost, expectedPath+"/confirm", agent, confirmBody(read)),
+			doKey(srv, http.MethodDelete, expectedPath+"?source=falco&rule=Contract+rule&revision="+read, agent, ""),
 		} {
 			require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 		}
-		rec := do(srv, http.MethodDelete, expectedPath+"?source=falco&rule=Contract+rule", admin, "")
+
+		// The agent replaces the proposal after the person read it: confirming
+		// what was read confirms nothing, and the stored proposal is untouched.
+		replaced := doKey(srv, http.MethodPut, expectedPath, agent, strings.Replace(expectedBody, "release job", "operators open shells here", 1))
+		require.Equalf(t, http.StatusOK, replaced.Code, "body: %s", replaced.Body.String())
+		latest := revisionOf(replaced)
+		require.NotEqual(t, read, latest)
+		stale := do(srv, http.MethodPost, expectedPath+"/confirm", admin, confirmBody(read))
+		require.Equal(t, http.StatusConflict, stale.Code, stale.Body.String())
+		conformsToSpec(t, router, http.MethodPost, expectedPath+"/confirm", stale)
+		staleClear := do(srv, http.MethodDelete, expectedPath+"?source=falco&rule=Contract+rule&revision="+read, admin, "")
+		require.Equal(t, http.StatusConflict, staleClear.Code, staleClear.Body.String())
+		events := do(srv, http.MethodGet, "/api/assets/"+routedAsset+"/runtime-events", viewer, "")
+		require.Contains(t, events.Body.String(), `"status":"proposed"`)
+		require.Contains(t, events.Body.String(), `"revision":"`+latest+`"`)
+		require.NotContains(t, events.Body.String(), `"status":"confirmed"`)
+
+		confirmed := do(srv, http.MethodPost, expectedPath+"/confirm", admin, confirmBody(latest))
+		require.Equal(t, http.StatusOK, confirmed.Code, confirmed.Body.String())
+		conformsToSpec(t, router, http.MethodPost, expectedPath+"/confirm", confirmed)
+		rec := do(srv, http.MethodDelete, expectedPath+"?source=falco&rule=Contract+rule&revision="+revisionOf(confirmed), admin, "")
 		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	})
 
@@ -285,6 +337,22 @@ func conformsToSpec(t *testing.T, router routers.Router, method, path string, re
 	err = openapi3filter.ValidateResponse(context.Background(), in)
 	require.NoErrorf(t, err, "%s %s: status %d response does not conform to the spec\nbody: %s",
 		method, path, rec.Code, rec.Body.String())
+}
+
+// seedRuntimeEvent stores one sensor event against the asset, so an agent may
+// propose a mark for its rule, and removes it when the test ends.
+func seedRuntimeEvent(t *testing.T, assetID, rule string) {
+	t.Helper()
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, chDSN, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	now := time.Now().UTC().Add(-time.Minute)
+	require.NoError(t, runtimeevent.NewCHRepo(ch).Insert(ctx, []runtimeevent.Row{{
+		AssetID: assetID, Event: runtimeevent.Event{Source: runtimeevent.SourceFalco, Cluster: "contract", ObservedAt: now, Rule: rule, Message: "o"},
+		IngestedAt: now,
+	}}))
+	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE runtime_events DELETE WHERE asset_id = ?", assetID) })
 }
 
 // seedCluster ingests a live Kubernetes cluster asset named cluster, so a

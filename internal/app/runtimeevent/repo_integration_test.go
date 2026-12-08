@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,6 +130,30 @@ func TestCHRepo_ForAsset(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, none.Rules)
 	require.False(t, none.More)
+}
+
+func TestCHRepo_RuleSeen(t *testing.T) {
+	repo, _, cluster := testRepo(t)
+	ctx := context.Background()
+	h := time.Now().UTC().Truncate(time.Hour)
+	row := sample(cluster, h.Add(-3*time.Hour).Add(time.Minute), "seen")
+	require.NoError(t, repo.Insert(ctx, []Row{row}))
+
+	seen, err := repo.RuleSeen(ctx, row.AssetID, SourceFalco, row.Rule, h.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.True(t, seen)
+	for name, args := range map[string][3]string{
+		"another rule":   {row.AssetID, SourceFalco, "never seen"},
+		"another sensor": {row.AssetID, SourceTetragon, row.Rule},
+		"another asset":  {row.AssetID + "-x", SourceFalco, row.Rule},
+	} {
+		seen, err = repo.RuleSeen(ctx, args[0], args[1], args[2], h.Add(-24*time.Hour))
+		require.NoError(t, err, name)
+		require.False(t, seen, name)
+	}
+	seen, err = repo.RuleSeen(ctx, row.AssetID, SourceFalco, row.Rule, h.Add(-time.Hour))
+	require.NoError(t, err)
+	require.False(t, seen, "an older sample is outside the window")
 }
 
 func TestCHRepo_Unmatched(t *testing.T) {
@@ -312,4 +337,126 @@ func TestCHRepo_SeverityOrdersBeforeRecencyAcrossAPage(t *testing.T) {
 	um, err := repo.Unmatched(ctx, cluster, since)
 	require.NoError(t, err)
 	check(t, um)
+}
+
+// A delivered Tetragon probe event keeps its typed facts through storage and
+// the read shape; a path or string that spells out a destination stays a path
+// and a message, and the real destination is not overridden.
+func TestCHRepo_ProbeFactsRoundTrip(t *testing.T) {
+	repo, _, cluster := testRepo(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Minute)
+	delivery := func(rule, args string) Row {
+		body := fmt.Sprintf(`{"process_kprobe":{"process":{"binary":"/bin/x"},"function_name":"probe_fn","policy_name":%q,"args":[%s]},"node_name":"n","time":%q}`,
+			rule, args, at.Format(time.RFC3339Nano))
+		b, err := Decode(strings.NewReader(body), cluster, time.Now())
+		require.NoError(t, err)
+		require.Len(t, b.Events, 1)
+		return Row{AssetID: cluster + "/deployment/shop/web", Event: b.Events[0], IngestedAt: at}
+	}
+	require.NoError(t, repo.Insert(ctx, []Row{
+		delivery("forged-path", `{"file_arg":{"path":"/tmp/a daddr=203.0.113.9 dport=443"}}`),
+		delivery("real-dest", `{"sock_arg":{"daddr":"198.51.100.7","dport":22,"protocol":"IPPROTO_TCP"}},{"string_arg":"x daddr=203.0.113.9 dport=443"}`),
+	}))
+
+	page, err := repo.ForAsset(ctx, cluster+"/deployment/shop/web", at.Add(-time.Hour))
+	require.NoError(t, err)
+	byRule := map[string]Sample{}
+	for _, v := range Views(page.Rules) {
+		byRule[v.Rule] = v.Latest
+	}
+	forged := byRule["forged-path"]
+	require.Equal(t, "probe_fn", forged.Probe)
+	require.Equal(t, "/tmp/a daddr=203.0.113.9 dport=443", forged.Path)
+	require.Empty(t, forged.DestAddr)
+	require.Zero(t, forged.DestPort)
+	actualDest := byRule["real-dest"]
+	require.Equal(t, "198.51.100.7", actualDest.DestAddr)
+	require.Equal(t, 22, actualDest.DestPort)
+	require.Equal(t, "IPPROTO_TCP", actualDest.Protocol)
+	require.Empty(t, actualDest.Path)
+}
+
+// A rule lowered from critical to notice mid-window is shown and ordered by the
+// critical, ahead of an error rule, and the newest sample's level is kept apart.
+func TestCHRepo_SeverityShownIsTheHighestSeenInTheWindow(t *testing.T) {
+	repo, _, cluster := testRepo(t)
+	ctx := context.Background()
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-6 * time.Hour)
+	id := cluster + "/deployment/shop/web"
+	lowered := func(at time.Time, sev, msg string) Row {
+		r := sample(cluster, at, msg)
+		r.AssetID, r.Rule, r.Severity = id, "Lowered rule", sev
+		return r
+	}
+	errRule := sample(cluster, hour.Add(4*time.Hour), "error rule")
+	errRule.AssetID, errRule.Rule, errRule.Severity = id, "Error rule", "error"
+	require.NoError(t, repo.Insert(ctx, []Row{
+		lowered(hour, "critical", "was critical"),
+		lowered(hour.Add(3*time.Hour), "notice", "now notice"),
+		errRule,
+	}))
+
+	check := func(t *testing.T, page SummaryPage) {
+		t.Helper()
+		require.Len(t, page.Rules, 2)
+		require.Equal(t, "Lowered rule", page.Rules[0].Rule, "ordered above every error")
+		require.Equal(t, "critical", page.Rules[0].Severity)
+		require.Equal(t, "notice", page.Rules[0].Latest.Severity)
+		require.Equal(t, "error", page.Rules[1].Severity)
+		v := Views(page.Rules)
+		require.Equal(t, "critical", v[0].Severity)
+		require.Equal(t, "notice", v[0].LatestSeverity)
+		require.Empty(t, v[1].LatestSeverity)
+	}
+	since := hour.Add(-time.Hour)
+	asset, err := repo.ForAsset(ctx, id, since)
+	require.NoError(t, err)
+	check(t, asset)
+	pod, err := repo.ForPod(ctx, cluster+"/pod/shop/x", id, "shop", "web-1", since)
+	require.NoError(t, err)
+	check(t, pod)
+
+	unmatched := make([]Row, 0, 3)
+	for _, r := range []Row{
+		lowered(hour, "critical", "was critical"), lowered(hour.Add(3*time.Hour), "notice", "now notice"), errRule,
+	} {
+		r.AssetID, r.Pod = "", "ghost-1"
+		unmatched = append(unmatched, r)
+	}
+	require.NoError(t, repo.Insert(ctx, unmatched))
+	um, err := repo.Unmatched(ctx, cluster, since)
+	require.NoError(t, err)
+	check(t, um)
+}
+
+// The read window is 168 whole hour buckets ending with the current hour: a
+// sample one hour before it is out, the oldest bucket's first instant is in, and
+// the active hours, the days they fall on and the window agree.
+func TestCHRepo_WindowEdges(t *testing.T) {
+	repo, _, cluster := testRepo(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	since := windowStart(now)
+	id := cluster + "/deployment/shop/web"
+	var rows []Row
+	for h := since.Add(-time.Hour); !h.After(now.Truncate(time.Hour)); h = h.Add(time.Hour) {
+		r := sample(cluster, h, "hour")
+		r.AssetID = id
+		rows = append(rows, r)
+	}
+	justBefore := sample(cluster, since.Add(-time.Millisecond), "just before")
+	justBefore.AssetID, justBefore.Rule = id, "Only before the window"
+	rows = append(rows, justBefore)
+	require.NoError(t, repo.Insert(ctx, rows))
+
+	page, err := repo.ForAsset(ctx, id, since)
+	require.NoError(t, err)
+	require.Len(t, page.Rules, 1, "a rule seen only before the window is not in it")
+	s := page.Rules[0]
+	require.Equal(t, 168, s.ActiveHours)
+	require.Equal(t, since, s.ActiveHourStarts[0], "the oldest bucket starts at the window start")
+	require.Equal(t, now.Truncate(time.Hour), s.ActiveHourStarts[167])
+	require.GreaterOrEqual(t, s.ActiveDays(), 7)
+	require.LessOrEqual(t, s.ActiveDays(), 8, "168 hours touch 7 or 8 UTC dates")
 }

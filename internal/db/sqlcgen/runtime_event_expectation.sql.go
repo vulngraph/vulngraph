@@ -14,10 +14,11 @@ import (
 
 const confirmRuntimeEventExpectation = `-- name: ConfirmRuntimeEventExpectation :one
 UPDATE runtime_event_expectations
-SET status = 'confirmed', confirmed_by = $1::text, confirmed_at = $2::timestamptz
+SET status = 'confirmed', confirmed_by = $1::text, confirmed_at = $2::timestamptz, revision = gen_random_uuid()
 WHERE asset_id = $3::text AND source = $4::text AND rule = $5::text
+  AND revision = $6::uuid
   AND status = 'proposed' AND expires_at > $2::timestamptz
-RETURNING asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at
+RETURNING asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at, revision
 `
 
 type ConfirmRuntimeEventExpectationParams struct {
@@ -26,6 +27,7 @@ type ConfirmRuntimeEventExpectationParams struct {
 	AssetID     string
 	Source      string
 	Rule        string
+	Revision    string
 }
 
 func (q *Queries) ConfirmRuntimeEventExpectation(ctx context.Context, arg ConfirmRuntimeEventExpectationParams) (RuntimeEventExpectation, error) {
@@ -35,6 +37,7 @@ func (q *Queries) ConfirmRuntimeEventExpectation(ctx context.Context, arg Confir
 		arg.AssetID,
 		arg.Source,
 		arg.Rule,
+		arg.Revision,
 	)
 	var i RuntimeEventExpectation
 	err := row.Scan(
@@ -49,31 +52,70 @@ func (q *Queries) ConfirmRuntimeEventExpectation(ctx context.Context, arg Confir
 		&i.ExpiresAt,
 		&i.ConfirmedBy,
 		&i.ConfirmedAt,
+		&i.Revision,
 	)
 	return i, err
 }
 
-const deleteRuntimeEventExpectation = `-- name: DeleteRuntimeEventExpectation :execrows
-DELETE FROM runtime_event_expectations
-WHERE asset_id = $1 AND source = $2 AND rule = $3
+const countRuntimeEventExpectationsExcept = `-- name: CountRuntimeEventExpectationsExcept :one
+SELECT count(*) FROM runtime_event_expectations
+WHERE asset_id = $1::text AND NOT (source = $2::text AND rule = $3::text)
 `
 
-type DeleteRuntimeEventExpectationParams struct {
+type CountRuntimeEventExpectationsExceptParams struct {
 	AssetID string
 	Source  string
 	Rule    string
 }
 
-func (q *Queries) DeleteRuntimeEventExpectation(ctx context.Context, arg DeleteRuntimeEventExpectationParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteRuntimeEventExpectation, arg.AssetID, arg.Source, arg.Rule)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) CountRuntimeEventExpectationsExcept(ctx context.Context, arg CountRuntimeEventExpectationsExceptParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRuntimeEventExpectationsExcept, arg.AssetID, arg.Source, arg.Rule)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteRuntimeEventExpectation = `-- name: DeleteRuntimeEventExpectation :one
+DELETE FROM runtime_event_expectations
+WHERE asset_id = $1::text AND source = $2::text AND rule = $3::text
+  AND revision = $4::uuid
+RETURNING asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at, revision
+`
+
+type DeleteRuntimeEventExpectationParams struct {
+	AssetID  string
+	Source   string
+	Rule     string
+	Revision string
+}
+
+func (q *Queries) DeleteRuntimeEventExpectation(ctx context.Context, arg DeleteRuntimeEventExpectationParams) (RuntimeEventExpectation, error) {
+	row := q.db.QueryRow(ctx, deleteRuntimeEventExpectation,
+		arg.AssetID,
+		arg.Source,
+		arg.Rule,
+		arg.Revision,
+	)
+	var i RuntimeEventExpectation
+	err := row.Scan(
+		&i.AssetID,
+		&i.Source,
+		&i.Rule,
+		&i.Reason,
+		&i.SetBy,
+		&i.AuthorKind,
+		&i.Status,
+		&i.SetAt,
+		&i.ExpiresAt,
+		&i.ConfirmedBy,
+		&i.ConfirmedAt,
+		&i.Revision,
+	)
+	return i, err
 }
 
 const getRuntimeEventExpectation = `-- name: GetRuntimeEventExpectation :one
-SELECT asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at FROM runtime_event_expectations
+SELECT asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at, revision FROM runtime_event_expectations
 WHERE asset_id = $1 AND source = $2 AND rule = $3
 `
 
@@ -98,18 +140,27 @@ func (q *Queries) GetRuntimeEventExpectation(ctx context.Context, arg GetRuntime
 		&i.ExpiresAt,
 		&i.ConfirmedBy,
 		&i.ConfirmedAt,
+		&i.Revision,
 	)
 	return i, err
 }
 
 const listRuntimeEventExpectations = `-- name: ListRuntimeEventExpectations :many
-SELECT asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at FROM runtime_event_expectations
+SELECT asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at, revision FROM runtime_event_expectations
 WHERE asset_id = ANY($1::text[])
+  AND (source || '/' || rule) = ANY($2::text[])
 ORDER BY asset_id, source, rule
 `
 
-func (q *Queries) ListRuntimeEventExpectations(ctx context.Context, assetIds []string) ([]RuntimeEventExpectation, error) {
-	rows, err := q.db.Query(ctx, listRuntimeEventExpectations, assetIds)
+type ListRuntimeEventExpectationsParams struct {
+	AssetIds []string
+	Keys     []string
+}
+
+// The marks on the named assets for the named rules; each key is source/rule
+// (a source never contains a slash).
+func (q *Queries) ListRuntimeEventExpectations(ctx context.Context, arg ListRuntimeEventExpectationsParams) ([]RuntimeEventExpectation, error) {
+	rows, err := q.db.Query(ctx, listRuntimeEventExpectations, arg.AssetIds, arg.Keys)
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +180,7 @@ func (q *Queries) ListRuntimeEventExpectations(ctx context.Context, assetIds []s
 			&i.ExpiresAt,
 			&i.ConfirmedBy,
 			&i.ConfirmedAt,
+			&i.Revision,
 		); err != nil {
 			return nil, err
 		}
@@ -140,17 +192,45 @@ func (q *Queries) ListRuntimeEventExpectations(ctx context.Context, assetIds []s
 	return items, nil
 }
 
+const lockRuntimeEventExpectations = `-- name: LockRuntimeEventExpectations :exec
+SELECT pg_advisory_xact_lock(hashtextextended('runtime_event_expectations:' || $1::text, 0))
+`
+
+// Serialises writes to one asset's marks, so the per-asset cap is counted and
+// inserted one writer at a time.
+func (q *Queries) LockRuntimeEventExpectations(ctx context.Context, assetID string) error {
+	_, err := q.db.Exec(ctx, lockRuntimeEventExpectations, assetID)
+	return err
+}
+
+const pruneRuntimeEventProposals = `-- name: PruneRuntimeEventProposals :exec
+DELETE FROM runtime_event_expectations
+WHERE asset_id = $1::text AND status = 'proposed' AND expires_at < $2::timestamptz
+`
+
+type PruneRuntimeEventProposalsParams struct {
+	AssetID string
+	Cutoff  time.Time
+}
+
+// Proposals nobody confirmed that lapsed before the cutoff. Confirmed marks stay.
+func (q *Queries) PruneRuntimeEventProposals(ctx context.Context, arg PruneRuntimeEventProposalsParams) error {
+	_, err := q.db.Exec(ctx, pruneRuntimeEventProposals, arg.AssetID, arg.Cutoff)
+	return err
+}
+
 const upsertRuntimeEventExpectation = `-- name: UpsertRuntimeEventExpectation :one
 INSERT INTO runtime_event_expectations (asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at)
 VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::timestamptz, $9::timestamptz,
         $10::text, $11::timestamptz)
 ON CONFLICT (asset_id, source, rule) DO UPDATE
 SET reason = EXCLUDED.reason, set_by = EXCLUDED.set_by, author_kind = EXCLUDED.author_kind, status = EXCLUDED.status,
-    set_at = EXCLUDED.set_at, expires_at = EXCLUDED.expires_at, confirmed_by = EXCLUDED.confirmed_by, confirmed_at = EXCLUDED.confirmed_at
+    set_at = EXCLUDED.set_at, expires_at = EXCLUDED.expires_at, confirmed_by = EXCLUDED.confirmed_by, confirmed_at = EXCLUDED.confirmed_at,
+    revision = gen_random_uuid()
 WHERE EXCLUDED.status = 'confirmed'
    OR runtime_event_expectations.status <> 'confirmed'
    OR runtime_event_expectations.expires_at <= $8::timestamptz
-RETURNING asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at
+RETURNING asset_id, source, rule, reason, set_by, author_kind, status, set_at, expires_at, confirmed_by, confirmed_at, revision
 `
 
 type UpsertRuntimeEventExpectationParams struct {
@@ -168,7 +248,7 @@ type UpsertRuntimeEventExpectationParams struct {
 }
 
 // A proposed mark never replaces a confirmed one that has not expired: the
-// conflict update is skipped and no row comes back.
+// conflict update is skipped and no row comes back. Every write takes a new revision.
 func (q *Queries) UpsertRuntimeEventExpectation(ctx context.Context, arg UpsertRuntimeEventExpectationParams) (RuntimeEventExpectation, error) {
 	row := q.db.QueryRow(ctx, upsertRuntimeEventExpectation,
 		arg.AssetID,
@@ -196,6 +276,7 @@ func (q *Queries) UpsertRuntimeEventExpectation(ctx context.Context, arg UpsertR
 		&i.ExpiresAt,
 		&i.ConfirmedBy,
 		&i.ConfirmedAt,
+		&i.Revision,
 	)
 	return i, err
 }

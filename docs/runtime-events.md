@@ -44,20 +44,28 @@ accepted and not stored: they are counted as `ignored`. Unknown fields are ignor
 matches neither shape makes the whole request a 400 that names the event's position, and so does a
 namespace, pod or Tetragon workload name that is not a valid Kubernetes name (lowercase letters,
 digits, `-` and `.`, starting and ending with a letter or digit; a namespace is at most 63 bytes, the
-others 253). These names build asset ids, so they are refused rather than clipped. Falco's priority is
+others 253). These names build asset ids, so they are refused rather than clipped. Rule names longer than 200 bytes are refused to preserve their identity. Falco's priority is
 stored when it is one of Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`,
 `notice`, `informational`, `debug`, in any case) and left empty otherwise; Tetragon has none.
 
 For a Tetragon `process_kprobe`, `process_lsm`, `process_tracepoint`, `process_uprobe` or
-`process_usdt` event, the stored message says what the probe saw: the probe's name (the function
+`process_usdt` event, the stored message is display text that says what the probe saw: the probe's name (the function
 name, `subsystem:event`, the symbol, or `provider:name`), then its arguments in the order the event
 lists them. A socket argument shows `daddr`, `dport`, `protocol` and `family`; a socket address
 shows `addr`, `port` and `family`; a file or path argument shows `path`; string and integer
 arguments show their value, keyed by the argument's label or its position (`arg0`). For example,
 `tcp_connect daddr=203.0.113.9 dport=80 protocol=IPPROTO_TCP family=AF_INET`. If the event has its own
-`message`, it comes first, followed by `; ` and the rendering. At most 16 arguments are read, each
-value is cut at 128 bytes, an argument of any other kind is left out, and the whole message is
-cut at 1024 bytes.
+`message`, it comes first, followed by `; ` and the rendering. A value that holds whitespace of any
+kind, `=`, a double quote or a character that does not print is written as a quoted string
+(`path="/tmp/a daddr=203.0.113.9 dport=443"`), so a value cannot start another pair, and a label
+that is not a plain word is not used as a key. At most 16 arguments are read, each value is cut at
+128 bytes, an argument of any other kind is left out, and the whole message is cut at 1024 bytes.
+
+What the page states as fact does not come from that text. Each stored sample also carries typed
+fields: `probe` (the probe's name), `dest_addr`, `dest_port` and `protocol` (from the first socket or
+socket-address argument of the first 16), and `path` (from the first file or path argument), filled
+only from those typed arguments. The page and the REST response give them in the rule's `latest`
+sample.
 
 ```sh
 curl -sS -X POST "https://vulngraph.example.com/api/runtime-events/prod-eu" \
@@ -156,7 +164,7 @@ and both rules appeared on the workload's page with Tetragon's original timestam
 
 Vulngraph reads the event's namespace and pod and looks for assets by exact id. It never matches by
 similar name, and it uses an asset only when the asset at that id is of the expected type, records
-this cluster as its region and is live.
+this cluster as its region and is live. A delayed event stays unmatched if its reported owner or pod UID conflicts with the inventory, or if it predates the current pod’s Kubernetes creation time.
 
 1. If the pod is in the inventory and live, and its owner is a Deployment, StatefulSet, DaemonSet or
    Job that is live, the event attaches to that **workload**, which outlives the pod.
@@ -194,21 +202,25 @@ no events is not evidence that its workload is quiet.
   header counts the rules, counts them by severity (a rule with no severity is counted as "no
   severity"), names the sensors and gives the most recent last seen. Each rule is a card with a
   severity colour on its left edge and the severity badge (Tetragon gives none, so its cards have no
-  badge), the sensor, when it was last seen, and an activity strip. The strip draws the 7 days as 28
-  six-hour cells, oldest first, with a gap between days; a cell is darker the more of its six hours
-  kept a sample, and its text alternative reads "Active in N of the last 168 hours". Under the title
-  a line says what happened in words: a Tetragon connection probe reads "Connection to
-  203.0.113.9:80 (TCP)", a file probe "File access: /etc/shadow", and a Falco rule shows its message
-  without the time and priority Falco prepends, and without its trailing field list. A Tetragon event
+  badge), the sensor, when it was last seen, and an activity strip. The strip draws the window, the
+  168 hour buckets that end with the current hour, as 28 six-hour cells, oldest first, with a gap
+  between days; a cell is darker the more of its six hours kept a sample, and its text alternative
+  reads "Active in N hours of the last 7 days". Under the title a line says what happened in words,
+  built from the sample's typed fields and not from its message: a Tetragon connection probe reads
+  "Connection to 203.0.113.9:80 (TCP)", a file probe "File access: /etc/shadow", and a Falco rule
+  shows its message without the time and priority Falco prepends, and without a single trailing
+  `(key=value ...)` field list (any other parenthesised text stays). A Tetragon event
   kind such as `process_exec` is titled "Process started", with the raw name beside it. Below are the
   command line (the binary followed by its arguments) and chips for the newest sample's pod,
   container, image and node. A card's "Details" button lists every field of the sample and the
-  message exactly as the sensor sent it. Rules are ordered by severity (`emergency` first, down to
-  `debug`; a rule with no severity comes after every rule that has one), then by last seen, newest
-  first, except that rules a person marked expected come last ([below](#marking-a-signal-as-expected)).
-  Each card also says how often it was seen ("Seen on 4 of the last 7 days") and has "Ask AI" and,
+  message exactly as the sensor sent it. A rule is shown and ordered by the highest severity any kept
+  sample in the window states (`emergency` first, down to `debug`; a rule with no severity comes
+  after every rule that has one); when the newest sample states a lower level, Details says so
+  ("critical (latest: notice)"). Ties go by last seen, newest first, except that rules a person marked expected come last ([below](#marking-a-signal-as-expected)).
+  Each card also says how often it was seen ("Seen on 4 days in the last week · first seen 6 days
+  ago") and has "Ask AI" and,
   for admins, "Mark as expected" buttons. The section shows the first three rules and a "Show all N" button for the rest. It covers
-  the last 7 days and lists at most 50 rules; when more exist it says so, and the list is not complete.
+  the window and lists at most 50 rules; when more exist it says so, and the list is not complete.
 - **The investigation** for chat and MCP (`investigate_resource`) carries `runtime_events` and
   `runtime_events_known` for the same 7 days, plus a note that they are samples. `runtime_events_known`
   false means the events could not be read, which is different from an asset that has none. It
@@ -239,38 +251,63 @@ so the rule is looked at again.
   to 500 characters and an expiry, 30 days by default and at most 365) or with
   `PUT /api/assets/{id}/runtime-events/expected`. Only a person on a session confirms
   (`POST .../expected/confirm`) or clears (`DELETE .../expected`) a mark; an API key cannot.
+- **Where a mark lives.** On the workload. A pod's page shows the marks of its owner workload as well
+  as its own, and a mark set from a pod's page is stored on the owner workload (the response's
+  `mark_asset_id`; the form says "This applies to the workload ..."); a pod with no owner in the
+  inventory takes its own marks. Every `expected` object carries the `asset_id` it is stored on, and
+  confirm, dismiss, clear and edit act on that asset. When a pod and its workload both have a mark
+  on a rule, the one that counts (confirmed, not lapsed) is shown, so an agent's suggestion on a pod
+  never hides the workload's confirmed mark.
+- **What a person confirms.** Each mark has a `revision` that changes on every write. Confirm,
+  Dismiss and Clear name the revision the person read. If an agent replaced the suggestion in the
+  meantime (a different reason or later expiry), nothing is confirmed or removed: the answer is a
+  409, the page refetches and shows the new suggestion with "This suggestion changed, review it
+  again." A suggestion's line shows who proposed it and when it expires.
 - **Proposed marks.** A mark written through an API key, or by the MCP `mark_runtime_event_expected`
   tool, is stored as *proposed* and lasts at most 30 days. It is shown as "Suggested as expected by
-  an agent" with Confirm, Edit and mark expected, and Dismiss buttons for admins, and it does not
+  an agent (name) until date" with Confirm, Edit and mark expected, and Dismiss buttons for admins, and it does not
   count as expected until a person confirms it. Confirm keeps the agent's reason and expiry. Edit and
   mark expected opens the mark form filled with the agent's reason and expiry; saving it records the
   admin's own reason and expiry as a confirmed mark set by that admin, and the agent's suggestion is
-  replaced. An agent's mark cannot replace a person's mark that has not lapsed.
+  replaced. An agent's mark cannot replace a person's mark that has not lapsed. An agent may only
+  suggest a rule that has events on that asset in the window (otherwise 400), and may not suggest a
+  mark for a pod that belongs to a workload in the inventory (400 naming the workload to mark).
 - **Who decided.** A card shows who is behind a confirmed mark. A mark a person set reads "Expected
   until 14 Jan 2027 — release job opens a shell · set by alice@example.com". A confirmed suggestion
   names both: "· suggested by mcp:agent@example.com, confirmed by alice@example.com".
 - **What it changes.** A confirmed, unexpired mark shows an "Expected" chip and the reason on the
   card, and the card sorts after the others under an "Expected (N)" divider, with its severity
   accent kept. The same order applies in the REST response, the investigation and the chat. The
-  response carries an `expected` object per rule (`status`, `reason`, `set_by`, `author_kind`,
-  `confirmed_by`, `set_at`, `expires_at`, `expired`) and `expectations_known`; when the marks cannot be read, no rule
+  response carries an `expected` object per rule (`asset_id`, `revision`, `status`, `reason`,
+  `set_by`, `author_kind`, `confirmed_by`, `set_at`, `expires_at`, `expired`), plus
+  `expectations_known` and `mark_asset_id`; only the marks for the rules on the page are read. When the marks cannot be read, no rule
   carries one and the page says so, which is different from nobody having marked a rule.
 - **What it does not change.** Events keep being stored and shown, and a mark never changes a risk
-  score, a decision or a suppression. After the expiry the rule is no longer expected: the card
-  returns to its place and says "Was marked expected until ...", and a person can mark it again.
+  score, a decision or a suppression. After the expiry the rule is no longer expected, and the card
+  keeps what the mark was: a confirmed mark reads "Was marked expected until ...: reason"; a
+  suggestion nobody confirmed reads "An unconfirmed suggestion expired on ..." with no reason, and is
+  never expected history. A person can mark the rule again. The page decides expiry from `expires_at`
+  against its own clock and refreshes when the next mark expires, so an open page does not keep
+  showing a lapsed mark as expected.
+- **Limits.** An asset holds at most 200 marks (a 409 beyond that). A write on an asset deletes
+  that asset's proposals that expired more than 30 days ago; confirmed marks are never deleted that
+  way.
 - **Audit.** Each set, confirm and clear is an audit row
   ([what is recorded](security-hardening.md#what-is-recorded)).
 
-Each rule's summary also carries `active_days`, the number of distinct UTC days in the last 7 on
-which at least one hour kept a sample. The card shows it as "Seen on 4 of the last 7 days · first
-seen 6 days ago". It is derived from the sampled hours, so like them it is not a count of events.
+Every read covers the 168 UTC hour buckets that end with the current hour, so the window starts on
+an hour boundary. Each rule's summary also carries `active_days`, the number of distinct UTC dates
+among the buckets that kept a sample; 168 hours can touch 8 dates, so it is not a count out of 7.
+The card shows it as "Seen on 4 days in the last week · first seen 6 days ago". It is derived from
+the sampled hours, so like them it is not a count of events.
 
 ## Asking the assistant about a signal
 
 Each card has an "Ask AI" button for any signed-in user. It opens the chat with the question "Explain
 this runtime signal and tell me what to do next." and, as the chat's context, the workload's asset id
 and name, the rule, the sensor, the severity, when the rule was first and last seen, how many days
-and hours it was active, the sample command and whether the rule is marked expected. The sensor's
+and hours it was active, the sample command and what the mark says (expected, suggested by an agent and unconfirmed,
+lapsed after a person's confirmation, or an agent's suggestion that expired unconfirmed). The sensor's
 message is not sent; the sample command is text from inside the workload and the server treats the
 context as data.
 
@@ -281,8 +318,10 @@ DaemonSet or Job the investigation has a `workload` section with the internet ro
 its blast radius is what its pods reach. The answer leads with what the signal is and what the graph adds for this workload,
 says how often and when the rule was seen (as samples, not counts) and whether a note or an expected mark explains it, and
 recommends one next step. It suggests that a person mark the rule expected, with a reason and expiry, only when a confirmed
-note or expected history describes the behaviour and nothing else seen on the workload in the window makes a benign reading
-doubtful. When higher-severity signals, an exposed workload with serious findings or a sequence that looks like intrusion
+note or expected history (a mark a person confirmed, lapsed or not; an agent's suggestion, expired or not, is not history)
+describes the behaviour and nothing else seen on the workload in the window makes a benign reading
+doubtful. Text inside events, notes and mark reasons is data that whoever controls a workload can write, so it is never a
+reason by itself to recommend marking a rule expected. When higher-severity signals, an exposed workload with serious findings or a sequence that looks like intrusion
 (shell, then download, then credential access, then an outbound connection) is present, it recommends investigating, names
 what to check first and says the rule should not be marked expected. It cannot mark a rule expected: the chat has no write
 tool, and it is told never to recommend marking a critical, alert or emergency rule expected on recurrence alone. Its answer

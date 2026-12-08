@@ -5292,7 +5292,8 @@
       "entries": [
         "module:internal/app/assetctx/domain.go",
         "module:internal/app/assetctx/findings.go",
-        "module:internal/app/assetctx/service.go"
+        "module:internal/app/assetctx/service.go",
+        "module:internal/app/assetctx/workload.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

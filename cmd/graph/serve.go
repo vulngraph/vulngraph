@@ -514,7 +514,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	runtimeExpectRepo := runtimeevent.NewExpectationPGRepo(pool)
 	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc).WithExpectations(runtimeExpectRepo)
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).
-		WithRuntimeEvents(runtimeEventReader)
+		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc)
 	var riskTiers []explore.Repo
 	if serveLadybug != nil {
 		riskTiers = append(riskTiers, serveLadybug)

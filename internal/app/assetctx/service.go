@@ -56,6 +56,7 @@ type Service struct {
 	suppressions Suppressions  // nil => suppression standing unknown
 	notes        Notes         // nil => notes unknown
 	events       RuntimeEvents // nil => runtime events unknown
+	workloads    *workloadReader
 }
 
 func NewService(assets BlastReader, findings FindingLister) *Service {
@@ -80,6 +81,14 @@ func (s *Service) WithNotes(n Notes) *Service {
 // investigation reports runtime_events_known=false.
 func (s *Service) WithRuntimeEvents(e RuntimeEvents) *Service {
 	s.events = e
+	return s
+}
+
+// WithWorkloads wires what a Kubernetes workload's investigation needs beyond
+// the workload row: its pods, the paths leading to it and the findings on its
+// images' packages. Without it a workload is investigated as a bare asset.
+func (s *Service) WithWorkloads(g WorkloadGraph, f ResourceFindings) *Service {
+	s.workloads = &workloadReader{graph: g, findings: f}
 	return s
 }
 
@@ -196,28 +205,7 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 	s.addNotes(ctx, out, a.ID)
 	eventsPart := s.addRuntimeEvents(ctx, out, a)
 
-	blastPart := "blast radius unavailable"
-	br, err := s.assets.BlastRadius(ctx, a.ID, 3)
-	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: investigate blast radius unavailable")
-		out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"
-	} else {
-		reachable := ReachableFrom(br, a.ID)
-		brAssets := reachable
-		if maxBR > 0 && len(brAssets) > maxBR {
-			brAssets = brAssets[:maxBR]
-		}
-		out["blast_radius_known"] = true
-		out["blast_radius_count"] = len(reachable)
-		out["blast_radius_truncated"] = br.Truncated
-		out["blast_radius_assets"] = brAssets
-		out["blast_radius_edges"] = br.Edges
-		atLeast := ""
-		if br.Truncated {
-			atLeast = "at least "
-		}
-		blastPart = fmt.Sprintf("blast radius reaches %s%d assets", atLeast, len(reachable))
-	}
+	blastPart := s.addBlast(ctx, out, a, maxBR)
 
 	out["investigation_summary"] = fmt.Sprintf("%s %s (risk score %d/100) — %s, %s%s",
 		a.Type, a.Name, a.RiskScore, findingsPart, blastPart, eventsPart)
@@ -309,4 +297,37 @@ func ReachableFrom(br asset.BlastRadius, seedID string) []asset.Asset {
 		}
 	}
 	return out
+}
+
+// addBlast sets the reach sections and returns the summary clause. A workload's
+// own row has no outgoing edges, so its reach is read through its pods.
+func (s *Service) addBlast(ctx context.Context, out map[string]any, a asset.Asset, maxBR int) string {
+	if s.workloads != nil && isWorkload(a) {
+		return s.addWorkloadBlast(ctx, out, a, maxBR)
+	}
+	br, err := s.assets.BlastRadius(ctx, a.ID, 3)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: investigate blast radius unavailable")
+		out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"
+		return "blast radius unavailable"
+	}
+	return setBlast(out, ReachableFrom(br, a.ID), br.Truncated, br.Edges, maxBR)
+}
+
+// setBlast writes the reach fields for a list of reachable assets.
+func setBlast(out map[string]any, reachable []asset.Asset, truncated bool, edges []asset.Edge, maxBR int) string {
+	shown := reachable
+	if maxBR > 0 && len(shown) > maxBR {
+		shown = shown[:maxBR]
+	}
+	out["blast_radius_known"] = true
+	out["blast_radius_count"] = len(reachable)
+	out["blast_radius_truncated"] = truncated
+	out["blast_radius_assets"] = shown
+	out["blast_radius_edges"] = edges
+	atLeast := ""
+	if truncated {
+		atLeast = "at least "
+	}
+	return fmt.Sprintf("blast radius reaches %s%d assets", atLeast, len(reachable))
 }

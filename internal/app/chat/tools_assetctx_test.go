@@ -516,6 +516,7 @@ func TestSystemPromptGuidesRuntimeSignalQuestions(t *testing.T) {
 		"expired true means the mark lapsed and the rule is not expected now",
 		"runtime_expectations_known false means the marks were not read",
 		"recommend ONE next step",
+		"when a confirmed note describes this very behaviour, suggest marking this rule expected",
 		"Only a person can mark a rule expected",
 		"you cannot, so never say you did",
 		"Never recommend marking a critical, alert or emergency rule expected on recurrence alone",

@@ -115,3 +115,22 @@ with 413 before the handler runs.
   events unless a forwarder sits in between.
 - A stolen key can plant misleading context for the clusters of its deployment,
   and it can read nothing. That is why the data is context only.
+
+## Amendment (2026-12-08) — a person can mark a rule expected
+
+People asked whether a rule on a workload is known and fine. Events stay context, so the answer is
+also context: an **expected mark** on one (workload, sensor, rule), with a reason, who set it and a
+required expiry, kept in Postgres beside notes and suppressions.
+
+- A mark records a human judgement. It never deletes or hides an event, never changes a score or a
+  decision, and the scoring packages still may not import the domain. It lapses, and a lapsed mark
+  is shown as history, not as expected.
+- It follows the notes and suppression rules: a person sets it as a confirmed mark for at most 365
+  days; an API key or the MCP tool stores it proposed for at most 30 days, shown as a suggestion until
+  a person on a session confirms it; confirm and clear are session-only; an agent cannot replace a
+  person's live mark; set, confirm and clear are audited.
+- The reader joins the marks onto the rule summaries after the ClickHouse read, so the page, the REST
+  response, the investigation and the chat agree, and puts confirmed unexpired rules last. A failed
+  read of the marks is `expectations_known=false`, never "not expected".
+- The chat has no write tool. Its prompt says only a person can mark a rule expected and not to
+  recommend it for a critical, alert or emergency rule on recurrence alone.

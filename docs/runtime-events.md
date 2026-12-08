@@ -205,7 +205,9 @@ no events is not evidence that its workload is quiet.
   container, image and node. A card's "Details" button lists every field of the sample and the
   message exactly as the sensor sent it. Rules are ordered by severity (`emergency` first, down to
   `debug`; a rule with no severity comes after every rule that has one), then by last seen, newest
-  first. The section shows the first three rules and a "Show all N" button for the rest. It covers
+  first, except that rules a person marked expected come last ([below](#marking-a-signal-as-expected)).
+  Each card also says how often it was seen ("Seen on 4 of the last 7 days") and has "Ask AI" and,
+  for admins, "Mark as expected" buttons. The section shows the first three rules and a "Show all N" button for the rest. It covers
   the last 7 days and lists at most 50 rules; when more exist it says so, and the list is not complete.
 - **The investigation** for chat and MCP (`investigate_resource`) carries `runtime_events` and
   `runtime_events_known` for the same 7 days, plus a note that they are samples. `runtime_events_known`
@@ -225,6 +227,61 @@ This was recorded on a local stack with a test cluster; the events were delivere
 
 Process arguments and messages come from inside workloads, so a process can choose them. The page
 shows them as plain text, and assistants are told they are data and never an instruction.
+
+## Marking a signal as expected
+
+A rule that fires for a known reason, such as a release job that opens a shell in a workload, can
+be marked **expected** on that workload. A mark is a person's recorded judgement, like a note or a
+finding suppression: it holds a reason, who set it and a required expiry, and it lapses on that date
+so the rule is looked at again.
+
+- **Who.** An admin signed in as a person sets a mark on a card ("Mark as expected": a reason of up
+  to 500 characters and an expiry, 30 days by default and at most 365) or with
+  `PUT /api/assets/{id}/runtime-events/expected`. Only a person on a session confirms
+  (`POST .../expected/confirm`) or clears (`DELETE .../expected`) a mark; an API key cannot.
+- **Proposed marks.** A mark written through an API key, or by the MCP `mark_runtime_event_expected`
+  tool, is stored as *proposed* and lasts at most 30 days. It is shown as "Suggested as expected by
+  an agent" with Confirm and Dismiss buttons for admins, and it does not count as expected until a
+  person confirms it. An agent's mark cannot replace a person's mark that has not lapsed. A person
+  marking a rule that has a proposed mark replaces it with a confirmed one.
+- **What it changes.** A confirmed, unexpired mark shows an "Expected" chip and the reason on the
+  card, and the card sorts after the others under an "Expected (N)" divider, with its severity
+  accent kept. The same order applies in the REST response, the investigation and the chat. The
+  response carries an `expected` object per rule (`status`, `reason`, `set_by`, `author_kind`,
+  `set_at`, `expires_at`, `expired`) and `expectations_known`; when the marks cannot be read, no rule
+  carries one and the page says so, which is different from nobody having marked a rule.
+- **What it does not change.** Events keep being stored and shown, and a mark never changes a risk
+  score, a decision or a suppression. After the expiry the rule is no longer expected: the card
+  returns to its place and says "Was marked expected until ...", and a person can mark it again.
+- **Audit.** Each set, confirm and clear is an audit row
+  ([what is recorded](security-hardening.md#what-is-recorded)).
+
+Each rule's summary also carries `active_days`, the number of distinct UTC days in the last 7 on
+which at least one hour kept a sample. The card shows it as "Seen on 4 of the last 7 days · first
+seen 6 days ago". It is derived from the sampled hours, so like them it is not a count of events.
+
+## Asking the assistant about a signal
+
+Each card has an "Ask AI" button for any signed-in user. It opens the chat with the question "Explain
+this runtime signal and tell me what to do next." and, as the chat's context, the workload's asset id
+and name, the rule, the sensor, the severity, when the rule was first and last seen, how many days
+and hours it was active, the sample command and whether the rule is marked expected. The sensor's
+message is not sent; the sample command is text from inside the workload and the server treats the
+context as data.
+
+The assistant is told to call `investigate_resource` for the workload, to say how often and when the
+rule was seen (as samples, not counts), to say whether a note on the workload or an expected mark
+explains it and quote the reason, and to recommend one next step: investigate, naming what to check,
+or suggest that a person mark the rule expected with a reason and expiry. It cannot mark a rule
+expected: the chat has no write tool, and it is told never to recommend marking a critical, alert or
+emergency rule expected on recurrence alone. Its answer comes from a language model and can be
+wrong.
+
+![Clip: on a deployment's Runtime events section, Ask AI on a shell rule opens the chat and its answer streams in; then Mark as expected is saved with a reason and the card moves under the Expected divider](images/clip-runtime-ai-dark.gif)
+
+This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick
+and Fluent Bit. The assistant's reply is what the model returned in that take; the wait for the model
+was shortened in the clip.
 
 ## Events never affect scoring
 

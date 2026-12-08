@@ -26,6 +26,14 @@ contain breaking changes; they are called out in its entry.
   pod, container, image and node chips, last seen, and a strip of the hours it was active over the
   7 days (`active_hour_starts` in the asset's `runtime-events` response). A "Details" button lists
   every field of the sample and the raw message. The header counts rules by severity.
+- Runtime signals: "seen before", "mark as expected" and "Ask AI". Each rule on a workload's
+  Runtime events section says on how many of the last 7 days it was seen (`active_days`) and when it
+  was first seen. An admin can mark a rule expected for one workload with a reason and an expiry
+  (`PUT`, `POST .../confirm` and `DELETE /api/assets/{id}/runtime-events/expected`); a mark from an API
+  key or the MCP `mark_runtime_event_expected` tool is stored proposed for a person to confirm. Confirmed,
+  unexpired marks sort last and are carried, with `expectations_known`, in the response, the
+  investigation and the chat. Marks never hide events or change a score. "Ask AI" on a card opens the
+  chat about that signal, and the assistant is told how to report one.
 - Notes: short free-text context on an asset or a finding, such as "this bucket is public on
   purpose". Every note expires (at most 365 days; an agent's at most 30), a subject holds at most
   20, and an agent's note is stored proposed and shown as unconfirmed until an admin confirms it.

@@ -86,7 +86,10 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"true means the mark lapsed and the rule is not expected now. runtime_expectations_known false means the marks were not " +
 	"read: say so, never read it as not expected. Then recommend ONE next step: investigate (and name what to check, such as " +
 	"the sample's binary, arguments, pod and image against what the workload is for), or, when a note or a clear recurring " +
-	"benign pattern supports it, that a person mark the rule expected, with a suggested reason and expiry. Only a person can " +
+	"benign pattern supports it, that a person mark the rule expected, with a suggested reason and expiry. Judge the rule " +
+	"you were asked about: when a confirmed note describes this very behaviour, suggest marking this rule expected, and " +
+	"mention other rules on the workload in one sentence at most, saying they need their own look. Keep the answer under " +
+	"200 words. Only a person can " +
 	"mark a rule expected, in the workload's Runtime events panel: you cannot, so never say you did. Never recommend " +
 	"marking a critical, alert or emergency rule expected on recurrence alone.\n\n" +
 	"## Ladybug graph schema\n\n" +

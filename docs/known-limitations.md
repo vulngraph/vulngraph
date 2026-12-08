@@ -99,6 +99,17 @@ limits are in [capabilities](capabilities.md).
 - **Falco's own HTTP output cannot deliver events directly.** It cannot send an `Authorization`
   header, and Tetragon cannot push over HTTP, so both need a forwarder that can POST JSON with a
   bearer token.
+- **An expected mark lapses and covers one rule on one workload.** It lasts at most 365 days (30
+  for an agent's proposal), is not shared between workloads or sensors, and does not stop the rule
+  being stored or shown. A pod shows the marks set on itself and on its owner workload. Marks that
+  cannot be read leave every rule unmarked and the page says so. A list holds at most 50 rules, and
+  an investigation carries the first 20 and the chat the first five, with expected rules last, so
+  a marked rule can fall outside what the assistant sees.
+- **`active_days` counts sampled days.** It is the number of UTC days in the last 7 that kept at
+  least one sampled hour, so it is not a count of events and a quiet-looking rule is not a rare one.
+- **The assistant's runtime-signal answer is a model's.** It is told what to report and never to
+  recommend marking a critical, alert or emergency rule expected on recurrence alone, but a model can
+  ignore its instructions or misread the data; a person decides.
 - **Runtime events do not feed scoring.** They never change a risk score, a decision or a
   suppression; Vulngraph does not use "this process ran" as evidence.
 

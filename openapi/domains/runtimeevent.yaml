@@ -6,6 +6,8 @@
 # key minted by an admin; a session, or a key of any other scope, gets 403.
 # The two read routes are for people: any signed-in user for one asset, an admin
 # for the unmatched summary. A runtime_events key can call neither.
+# Expected marks are a person's judgement that one rule on one workload is
+# expected. They never hide an event or change a score, and every mark lapses.
 components:
   pathItems:
     getAssetRuntimeEvents:
@@ -129,6 +131,81 @@ components:
           '413': { description: Body over 1 MiB., content: { application/problem+json: { schema: { $ref: '../openapi.yaml#/components/schemas/Problem' } } } }
           '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
 
+    setRuntimeEventExpected:
+      put:
+        operationId: setRuntimeEventExpected
+        tags: [runtimeevent]
+        summary: Mark one runtime rule on a workload as expected (admin only)
+        description: >
+          Records that the rule is expected on this asset, with a reason and a
+          required expiry (at most 365 days away). It never hides an event or
+          changes a score or a decision. A mark set on a signed-in session is
+          confirmed and replaces any mark on the same rule. On an API key the
+          mark is stored proposed, lasts at most 30 days, and does not count as
+          expected until a person confirms it; it cannot replace a person's
+          mark that has not lapsed (409). The author is taken from the session.
+          Audited.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SetRuntimeEventExpectedRequest' }
+        responses:
+          '200':
+            description: The stored mark.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/RuntimeEventExpected' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+      delete:
+        operationId: clearRuntimeEventExpected
+        tags: [runtimeevent]
+        summary: Clear an expected mark (admin only, session only)
+        description: >
+          Removes the mark on the rule, lapsed or not. An API key cannot clear
+          (403): only a person on a signed-in session may. Audited.
+        parameters:
+          - { $ref: '../openapi.yaml#/components/parameters/IdPath' }
+          - { name: source, in: query, required: true, schema: { type: string, enum: [falco, tetragon] } }
+          - { name: rule, in: query, required: true, schema: { type: string, minLength: 1 } }
+        responses:
+          '204': { description: Cleared. }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
+    confirmRuntimeEventExpected:
+      post:
+        operationId: confirmRuntimeEventExpected
+        tags: [runtimeevent]
+        summary: Confirm a proposed expected mark (admin only, session only)
+        description: >
+          Records that the signed-in admin vouches for a proposed mark. Does not
+          extend its expiry. Confirming a confirmed mark changes nothing. An API
+          key cannot confirm (403). A lapsed or missing mark is a 404. Audited.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeEventExpectedKey' }
+        responses:
+          '200':
+            description: The confirmed mark.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/RuntimeEventExpected' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
   schemas:
     RuntimeEventsResult:
       type: object
@@ -141,7 +218,7 @@ components:
 
     AssetRuntimeEvents:
       type: object
-      required: [asset_id, window_days, events, has_more]
+      required: [asset_id, window_days, events, has_more, expectations_known]
       properties:
         asset_id: { type: string }
         window_days: { type: integer, description: 'How far back the summaries look.' }
@@ -149,6 +226,12 @@ components:
           type: array
           items: { $ref: '#/components/schemas/RuntimeEventSummary' }
         has_more: { type: boolean, description: 'True when more rules exist than the 50 returned: the list is a lower bound.' }
+        expectations_known:
+          type: boolean
+          description: >
+            False when the expected marks could not be read: no event then carries
+            an `expected` object, which is not the same as nobody having marked it.
+            Rules a person confirmed expected (not lapsed) come after all others.
 
     UnmatchedRuntimeEvents:
       type: object
@@ -163,7 +246,7 @@ components:
 
     RuntimeEventSummary:
       type: object
-      required: [source, rule, first_seen, last_seen, active_hours, active_hour_starts, latest]
+      required: [source, rule, first_seen, last_seen, active_hours, active_days, active_hour_starts, latest]
       properties:
         source: { type: string, enum: [falco, tetragon] }
         rule: { type: string, description: 'The Falco rule, or the Tetragon event kind.' }
@@ -171,11 +254,54 @@ components:
         first_seen: { type: string, format: date-time, description: 'The earliest kept sample.' }
         last_seen: { type: string, format: date-time }
         active_hours: { type: integer, description: 'Distinct hours that kept a sample. Not an event count.' }
+        active_days: { type: integer, description: 'Distinct UTC days that hold at least one active hour (at most 8 in a 7-day window).' }
         active_hour_starts:
           type: array
           description: 'The distinct hours behind active_hours, oldest first: at most 168 UTC hour starts.'
           items: { type: string, format: date-time }
+        expected: { $ref: '#/components/schemas/RuntimeEventExpectedState' }
         latest: { $ref: '#/components/schemas/RuntimeEventSample' }
+
+    RuntimeEventExpectedState:
+      type: object
+      description: >
+        The mark on this rule. Only a confirmed mark that has not lapsed makes the
+        rule expected; a proposed mark is a suggestion, and a lapsed one is shown
+        so people know the rule was once judged expected.
+      required: [status, reason, set_by, author_kind, set_at, expires_at, expired]
+      properties:
+        status: { type: string, enum: [confirmed, proposed] }
+        reason: { type: string }
+        set_by: { type: string }
+        author_kind: { type: string, enum: [person, agent] }
+        set_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        expired: { type: boolean, description: 'True when expires_at has passed.' }
+
+    RuntimeEventExpectedKey:
+      type: object
+      required: [source, rule]
+      properties:
+        source: { type: string, enum: [falco, tetragon] }
+        rule: { type: string, minLength: 1, maxLength: 200 }
+
+    SetRuntimeEventExpectedRequest:
+      type: object
+      required: [source, rule, reason, expires_at]
+      properties:
+        source: { type: string, enum: [falco, tetragon] }
+        rule: { type: string, minLength: 1, maxLength: 200 }
+        reason: { type: string, minLength: 1, maxLength: 500, description: 'Why the rule is expected here, 1 to 500 characters.' }
+        expires_at: { type: string, format: date-time, description: 'Required, in the future, at most 365 days away (30 on an API key).' }
+
+    RuntimeEventExpected:
+      allOf:
+        - $ref: '#/components/schemas/RuntimeEventExpectedKey'
+        - $ref: '#/components/schemas/RuntimeEventExpectedState'
+        - type: object
+          required: [asset_id]
+          properties:
+            asset_id: { type: string }
 
     RuntimeEventSample:
       type: object

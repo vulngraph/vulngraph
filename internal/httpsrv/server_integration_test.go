@@ -137,7 +137,8 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		// A session is refused with 403 before any dependency is touched.
 		RuntimeEvents: runtimeevent.NewHandler(runtimeevent.NewService(runtimeevent.NewCHRepo(ch), assetSvc,
 			audit.NewService(audit.NewCHRepo(ch)), auth.NewKeyedLimiter(1, 25), auth.NewKeyedLimiter(600, 1200)),
-			runtimeevent.NewReader(runtimeevent.NewCHRepo(ch), assetSvc)),
+			runtimeevent.NewReader(runtimeevent.NewCHRepo(ch), assetSvc).WithExpectations(runtimeevent.NewExpectationPGRepo(pool))).
+			WithExpectations(runtimeevent.NewExpectService(runtimeevent.NewExpectationPGRepo(pool), assetSvc, audit.NewService(audit.NewCHRepo(ch)))),
 	})
 
 	login := func(email string) *http.Cookie {

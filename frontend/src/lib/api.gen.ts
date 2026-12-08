@@ -335,6 +335,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets/{id}/runtime-events/expected": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark one runtime rule on a workload as expected (admin only)
+         * @description Records that the rule is expected on this asset, with a reason and a required expiry (at most 365 days away). It never hides an event or changes a score or a decision. A mark set on a signed-in session is confirmed and replaces any mark on the same rule. On an API key the mark is stored proposed, lasts at most 30 days, and does not count as expected until a person confirms it; it cannot replace a person's mark that has not lapsed (409). The author is taken from the session. Audited.
+         */
+        put: operations["setRuntimeEventExpected"];
+        post?: never;
+        /**
+         * Clear an expected mark (admin only, session only)
+         * @description Removes the mark on the rule, lapsed or not. An API key cannot clear (403): only a person on a signed-in session may. Audited.
+         */
+        delete: operations["clearRuntimeEventExpected"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{id}/runtime-events/expected/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a proposed expected mark (admin only, session only)
+         * @description Records that the signed-in admin vouches for a proposed mark. Does not extend its expiry. Confirming a confirmed mark changes nothing. An API key cannot confirm (403). A lapsed or missing mark is a 404. Audited.
+         */
+        post: operations["confirmRuntimeEventExpected"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}/disk-scan": {
         parameters: {
             query?: never;
@@ -2142,6 +2186,21 @@ export interface components {
             /** @description Accepted and not stored (Tetragon process_exit, process_throttle, rate_limit_info, test). */
             ignored: number;
         };
+        /** @description The mark on this rule. Only a confirmed mark that has not lapsed makes the rule expected; a proposed mark is a suggestion, and a lapsed one is shown so people know the rule was once judged expected. */
+        RuntimeEventExpectedState: {
+            /** @enum {string} */
+            status: "confirmed" | "proposed";
+            reason: string;
+            set_by: string;
+            /** @enum {string} */
+            author_kind: "person" | "agent";
+            /** Format: date-time */
+            set_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description True when expires_at has passed. */
+            expired: boolean;
+        };
         /** @description The newest sample of the rule. Free text from inside a workload, so untrusted. */
         RuntimeEventSample: {
             namespace?: string;
@@ -2169,8 +2228,11 @@ export interface components {
             last_seen: string;
             /** @description Distinct hours that kept a sample. Not an event count. */
             active_hours: number;
+            /** @description Distinct UTC days that hold at least one active hour (at most 8 in a 7-day window). */
+            active_days: number;
             /** @description The distinct hours behind active_hours, oldest first: at most 168 UTC hour starts. */
             active_hour_starts: string[];
+            expected?: components["schemas"]["RuntimeEventExpectedState"];
             latest: components["schemas"]["RuntimeEventSample"];
         };
         UnmatchedRuntimeEvents: {
@@ -2187,6 +2249,28 @@ export interface components {
             events: components["schemas"]["RuntimeEventSummary"][];
             /** @description True when more rules exist than the 50 returned: the list is a lower bound. */
             has_more: boolean;
+            /** @description False when the expected marks could not be read: no event then carries an `expected` object, which is not the same as nobody having marked it. Rules a person confirmed expected (not lapsed) come after all others. */
+            expectations_known: boolean;
+        };
+        SetRuntimeEventExpectedRequest: {
+            /** @enum {string} */
+            source: "falco" | "tetragon";
+            rule: string;
+            /** @description Why the rule is expected here, 1 to 500 characters. */
+            reason: string;
+            /**
+             * Format: date-time
+             * @description Required, in the future, at most 365 days away (30 on an API key).
+             */
+            expires_at: string;
+        };
+        RuntimeEventExpectedKey: {
+            /** @enum {string} */
+            source: "falco" | "tetragon";
+            rule: string;
+        };
+        RuntimeEventExpected: components["schemas"]["RuntimeEventExpectedKey"] & components["schemas"]["RuntimeEventExpectedState"] & {
+            asset_id: string;
         };
         /**
          * @description Why a volume has no trustworthy package inventory.
@@ -4874,6 +4958,94 @@ export interface operations {
                     "application/json": components["schemas"]["AssetRuntimeEvents"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setRuntimeEventExpected: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetRuntimeEventExpectedRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored mark. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeEventExpected"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    clearRuntimeEventExpected: {
+        parameters: {
+            query: {
+                source: "falco" | "tetragon";
+                rule: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    confirmRuntimeEventExpected: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuntimeEventExpectedKey"];
+            };
+        };
+        responses: {
+            /** @description The confirmed mark. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeEventExpected"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

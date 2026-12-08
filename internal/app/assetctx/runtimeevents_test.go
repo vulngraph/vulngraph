@@ -16,15 +16,16 @@ import (
 )
 
 type fakeEvents struct {
-	sums []runtimeevent.RuleSummary
-	more bool
-	err  error
-	got  asset.Asset
+	sums  []runtimeevent.RuleSummary
+	more  bool
+	known bool
+	err   error
+	got   asset.Asset
 }
 
 func (f *fakeEvents) ForAsset(_ context.Context, a asset.Asset) (runtimeevent.SummaryPage, error) {
 	f.got = a
-	return runtimeevent.SummaryPage{Rules: f.sums, More: f.more}, f.err
+	return runtimeevent.SummaryPage{Rules: f.sums, More: f.more, ExpectationsKnown: f.known}, f.err
 }
 
 func summary(rule string) runtimeevent.RuleSummary {
@@ -226,4 +227,49 @@ func TestInvestigate_RuntimeEventsStoredOnTheOwnerWorkload(t *testing.T) {
 	out = NewService(fakeBlast{a: deployment}, assetFindingsByID()).WithRuntimeEvents(runtimeevent.NewReader(store, nil)).
 		Investigate(context.Background(), deployment, match, 20)
 	require.Len(t, out["runtime_events"].([]runtimeevent.View), 2, "the workload finds every pod's events")
+}
+
+func TestInvestigate_ExpectedMarks(t *testing.T) {
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	marked := func(rule, status string, lapsed bool) runtimeevent.RuleSummary {
+		s := summary(rule)
+		s.Expected = &runtimeevent.Expectation{
+			Status: status, Reason: "release job", SetBy: "a@x.example", AuthorKind: runtimeevent.AuthorPerson,
+			SetAt: at, ExpiresAt: at.Add(24 * time.Hour), Lapsed: lapsed,
+		}
+		return s
+	}
+	invest := func(e *fakeEvents) map[string]any {
+		return NewService(fakeBlast{a: testAsset}, assetFindingsByID()).WithRuntimeEvents(e).
+			Investigate(context.Background(), testAsset, match, 20)
+	}
+
+	t.Run("marks travel with the views and are counted when known", func(t *testing.T) {
+		out := invest(&fakeEvents{known: true, sums: []runtimeevent.RuleSummary{
+			summary("a"), marked("b", runtimeevent.StatusConfirmed, false), marked("c", runtimeevent.StatusConfirmed, false),
+		}})
+		require.Equal(t, true, out["runtime_expectations_known"])
+		views := out["runtime_events"].([]runtimeevent.View)
+		require.Nil(t, views[0].Expected)
+		require.Equal(t, "release job", views[1].Expected.Reason)
+		require.False(t, views[1].Expected.Expired)
+		require.Contains(t, out["investigation_summary"], "runtime events seen for 3 rules in 7 days, 2 marked expected")
+	})
+	t.Run("proposed and lapsed marks are not counted as expected", func(t *testing.T) {
+		out := invest(&fakeEvents{known: true, sums: []runtimeevent.RuleSummary{
+			marked("a", runtimeevent.StatusProposed, false), marked("b", runtimeevent.StatusConfirmed, true),
+		}})
+		require.NotContains(t, out["investigation_summary"], "marked expected")
+		require.True(t, out["runtime_events"].([]runtimeevent.View)[1].Expected.Expired)
+	})
+	t.Run("no marks says nothing about expected", func(t *testing.T) {
+		out := invest(&fakeEvents{known: true, sums: []runtimeevent.RuleSummary{summary("a")}})
+		require.NotContains(t, out["investigation_summary"], "marked expected")
+	})
+	t.Run("marks that were not read are unknown and never counted", func(t *testing.T) {
+		out := invest(&fakeEvents{known: false, sums: []runtimeevent.RuleSummary{summary("a"), marked("b", runtimeevent.StatusConfirmed, false)}})
+		require.Equal(t, false, out["runtime_expectations_known"])
+		require.NotEmpty(t, out["runtime_expectations_reason"])
+		require.NotContains(t, out["investigation_summary"], "marked expected")
+	})
 }

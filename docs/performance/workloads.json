@@ -4785,10 +4785,15 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "http:DELETE /api/assets/{id}/runtime-events/expected",
         "http:GET /api/assets/{id}/runtime-events",
         "http:GET /api/runtime-events/unmatched",
+        "http:POST /api/assets/{id}/runtime-events/expected/confirm",
         "http:POST /api/runtime-events/{cluster}",
+        "http:PUT /api/assets/{id}/runtime-events/expected",
         "openapi:/api/assets/{id}/runtime-events",
+        "openapi:/api/assets/{id}/runtime-events/expected",
+        "openapi:/api/assets/{id}/runtime-events/expected/confirm",
         "openapi:/api/runtime-events/unmatched",
         "openapi:/api/runtime-events/{cluster}"
       ],
@@ -6279,6 +6284,7 @@
       "entries": [
         "module:internal/app/runtimeevent/domain.go",
         "module:internal/app/runtimeevent/expect.go",
+        "module:internal/app/runtimeevent/expect_handler.go",
         "module:internal/app/runtimeevent/expect_repo.go",
         "module:internal/app/runtimeevent/expect_service.go",
         "module:internal/app/runtimeevent/handler.go",

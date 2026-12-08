@@ -476,6 +476,28 @@ func TestCompactRuntimeEvents(t *testing.T) {
 	})
 }
 
+func TestCompactRuntimeEvents_ExpectedMark(t *testing.T) {
+	long := strings.Repeat("é", 201)
+	view := runtimeevent.View{Rule: "r", Expected: &runtimeevent.ExpectedView{Status: "confirmed", Reason: long, SetBy: "a@x.example"}}
+
+	rows, _, truncated := compactRuntimeEvents([]runtimeevent.View{view})
+	require.True(t, truncated)
+	require.Equal(t, strings.Repeat("é", 200), rows[0].Expected.Reason)
+	require.Equal(t, "confirmed", rows[0].Expected.Status)
+	require.Equal(t, long, view.Expected.Reason, "the bundle's own mark is not modified")
+
+	rows, _, truncated = compactRuntimeEvents([]runtimeevent.View{{Rule: "r", Expected: &runtimeevent.ExpectedView{Reason: "short"}}})
+	require.False(t, truncated)
+	require.Equal(t, "short", rows[0].Expected.Reason)
+
+	out := compactInvestigation(map[string]any{
+		"runtime_events": []runtimeevent.View{view}, "runtime_events_known": true, "runtime_expectations_known": false,
+		"runtime_expectations_reason": "the expected marks could not be read",
+	})
+	require.Equal(t, false, out["runtime_expectations_known"], "unknown marks stay unknown in the chat projection")
+	require.NotEmpty(t, out["runtime_expectations_reason"])
+}
+
 func TestCompactInvestigation_RuntimeEventsUnknownHasNoKey(t *testing.T) {
 	out := compactInvestigation(map[string]any{"runtime_events_known": false, "runtime_events_reason": "the runtime events read failed"})
 	require.Equal(t, false, out["runtime_events_known"])

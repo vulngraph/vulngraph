@@ -265,18 +265,37 @@ func (s *Service) addRuntimeEvents(ctx context.Context, out map[string]any, a as
 	}
 	out["runtime_events"], out["runtime_events_known"] = runtimeevent.Views(sums), true
 	out["runtime_events_note"] = RuntimeEventsNote
+	out["runtime_expectations_known"] = page.ExpectationsKnown
+	if !page.ExpectationsKnown {
+		out["runtime_expectations_reason"] = "the expected marks could not be read; no rule is shown as expected"
+	}
 	atLeast := ""
 	if more {
 		out["runtime_events_count_at_least"] = true
 		atLeast = "at least "
 	}
-	switch {
-	case len(sums) == 0:
+	if len(sums) == 0 {
 		return ""
-	case len(sums) == 1 && !more:
-		return "; runtime events seen for 1 rule in 7 days"
 	}
-	return fmt.Sprintf("; runtime events seen for %s%d rules in 7 days", atLeast, len(sums))
+	part := fmt.Sprintf("; runtime events seen for %s%d rules in 7 days", atLeast, len(sums))
+	if len(sums) == 1 && !more {
+		part = "; runtime events seen for 1 rule in 7 days"
+	}
+	if n := expectedCount(sums); page.ExpectationsKnown && n > 0 {
+		part += fmt.Sprintf(", %d marked expected", n)
+	}
+	return part
+}
+
+// expectedCount is how many rules a person confirmed expected and that have not lapsed.
+func expectedCount(sums []runtimeevent.RuleSummary) int {
+	n := 0
+	for _, s := range sums {
+		if s.Expected != nil && s.Expected.Counts() {
+			n++
+		}
+	}
+	return n
 }
 
 // ReachableFrom is the blast radius without its seed: the walk returns the

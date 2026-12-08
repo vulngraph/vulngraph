@@ -61,10 +61,13 @@ func TestOpenAPIContract(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM finding_suppressions WHERE finding_id = 'contract-suppressed'")
 		_, _ = pool.Exec(context.Background(), "DELETE FROM finding_suppressions WHERE finding_id = $1", routedFinding)
 		_, _ = pool.Exec(context.Background(), "DELETE FROM alert_channels WHERE name = $1", channelName)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM runtime_event_expectations WHERE asset_id = $1", routedAsset)
 		_, _ = pool.Exec(context.Background(), "DELETE FROM notes WHERE subject_id IN ('contract-note-subject', $1)", routedFinding)
 	})
 	suppressBody := `{"reason":"contract","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
 	noteBody := `{"subject_kind":"asset","subject_id":"contract-note-subject","body":"public on purpose","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
+	expectedPath := "/api/assets/" + routedAsset + "/runtime-events/expected"
+	expectedBody := `{"source":"falco","rule":"Contract rule","reason":"release job","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
 	reviewBody := `{"expires_at":"` + time.Now().Add(60*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
 
 	cases := []struct {
@@ -103,6 +106,18 @@ func TestOpenAPIContract(t *testing.T) {
 		{"list notes bad kind", http.MethodGet, "/api/notes?subject_kind=user&subject_id=x", viewer, "", http.StatusBadRequest},
 		{"confirm unknown note", http.MethodPost, "/api/notes/00000000-0000-0000-0000-000000000000/confirm", admin, "", http.StatusNotFound},
 		{"delete unknown note", http.MethodDelete, "/api/notes/00000000-0000-0000-0000-000000000000", admin, "", http.StatusNotFound},
+		{"mark runtime rule expected", http.MethodPut, expectedPath, admin, expectedBody, http.StatusOK},
+		{"mark runtime rule expected viewer", http.MethodPut, expectedPath, viewer, expectedBody, http.StatusForbidden},
+		{"mark runtime rule expected without expiry", http.MethodPut, expectedPath, admin, `{"source":"falco","rule":"Contract rule","reason":"x"}`, http.StatusBadRequest},
+		{"mark runtime rule expected bad source", http.MethodPut, expectedPath, admin, `{"source":"x","rule":"r","reason":"x","expires_at":"2099-01-01T00:00:00Z"}`, http.StatusBadRequest},
+		{"mark runtime rule expected unknown asset", http.MethodPut, "/api/assets/nope/runtime-events/expected", admin, expectedBody, http.StatusNotFound},
+		{"asset runtime events with a mark", http.MethodGet, "/api/assets/" + routedAsset + "/runtime-events", viewer, "", http.StatusOK},
+		{"confirm runtime rule expected", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"Contract rule"}`, http.StatusOK},
+		{"confirm unknown runtime rule expected", http.MethodPost, expectedPath + "/confirm", admin, `{"source":"falco","rule":"No such rule"}`, http.StatusNotFound},
+		{"confirm runtime rule expected viewer", http.MethodPost, expectedPath + "/confirm", viewer, `{"source":"falco","rule":"Contract rule"}`, http.StatusForbidden},
+		{"clear runtime rule expected viewer", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule", viewer, "", http.StatusForbidden},
+		{"clear runtime rule expected", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule", admin, "", http.StatusNoContent},
+		{"clear runtime rule expected again", http.MethodDelete, expectedPath + "?source=falco&rule=Contract+rule", admin, "", http.StatusNotFound},
 		{"list decisions", http.MethodGet, "/api/decisions", admin, "", http.StatusOK},
 		{"compliance", http.MethodGet, "/api/compliance", admin, "", http.StatusOK},
 		{"compliance frameworks", http.MethodGet, "/api/compliance/frameworks", viewer, "", http.StatusOK},
@@ -183,6 +198,23 @@ func TestOpenAPIContract(t *testing.T) {
 		require.Equal(t, http.StatusTooManyRequests, rec.Code, "the request budget runs out: %s", rec.Body.String())
 		require.NotEmpty(t, rec.Header().Get("Retry-After"))
 		conformsToSpec(t, router, http.MethodPost, deliver, rec)
+	})
+
+	// An agent's key proposes a mark and cannot confirm or clear one.
+	t.Run("runtime expected marks on an API key", func(t *testing.T) {
+		agent := mintKey(t, apikey.ScopeAdmin)
+		put := doKey(srv, http.MethodPut, expectedPath, agent, expectedBody)
+		require.Equalf(t, http.StatusOK, put.Code, "body: %s", put.Body.String())
+		require.Contains(t, put.Body.String(), `"status":"proposed"`)
+		conformsToSpec(t, router, http.MethodPut, expectedPath, put)
+		for _, rec := range []*httptest.ResponseRecorder{
+			doKey(srv, http.MethodPost, expectedPath+"/confirm", agent, `{"source":"falco","rule":"Contract rule"}`),
+			doKey(srv, http.MethodDelete, expectedPath+"?source=falco&rule=Contract+rule", agent, ""),
+		} {
+			require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		}
+		rec := do(srv, http.MethodDelete, expectedPath+"?source=falco&rule=Contract+rule", admin, "")
+		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	})
 
 	// The note created above, so confirm and delete validate their populated

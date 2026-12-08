@@ -26,10 +26,12 @@ type Reads interface {
 	Unmatched(ctx context.Context, cluster string) (SummaryPage, error)
 }
 
-// Handler serves POST /api/runtime-events/{cluster} and the two read routes.
+// Handler serves POST /api/runtime-events/{cluster}, the two read routes and
+// the expected-mark routes.
 type Handler struct {
-	svc   Deliverer
-	reads Reads
+	svc    Deliverer
+	reads  Reads
+	expect Expecter
 }
 
 func NewHandler(svc Deliverer, reads Reads) *Handler { return &Handler{svc: svc, reads: reads} }
@@ -44,6 +46,9 @@ type AssetEventsResponse struct {
 	Events     []AssetView `json:"events"`
 	// HasMore is true when rules beyond Events exist: Events is then a lower bound.
 	HasMore bool `json:"has_more"`
+	// ExpectationsKnown is false when the expected marks could not be read: no
+	// event then carries one, which does not mean nobody marked it.
+	ExpectationsKnown bool `json:"expectations_known"`
 }
 
 // UnmatchedResponse is a cluster's per-pod, per-rule summaries for events that
@@ -95,7 +100,7 @@ func (h *Handler) GetAsset(w http.ResponseWriter, r *http.Request) {
 		writeReadError(w, r, err)
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: AssetViews(page.Rules), HasMore: page.More})
+	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: AssetViews(page.Rules), HasMore: page.More, ExpectationsKnown: page.ExpectationsKnown})
 }
 
 // GetUnmatched serves GET /api/runtime-events/unmatched?cluster=...

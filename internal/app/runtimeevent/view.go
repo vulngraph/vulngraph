@@ -13,7 +13,35 @@ type View struct {
 	FirstSeen   time.Time `json:"first_seen"`
 	LastSeen    time.Time `json:"last_seen"`
 	ActiveHours int       `json:"active_hours"`
-	Latest      Sample    `json:"latest"`
+	// ActiveDays is the number of distinct UTC days that hold an active hour.
+	ActiveDays int `json:"active_days"`
+	// Expected is the mark on this rule, absent when there is none or the
+	// marks were not read.
+	Expected *ExpectedView `json:"expected,omitempty"`
+	Latest   Sample        `json:"latest"`
+}
+
+// ExpectedView is an expected mark as surfaced. Expired is true once the mark
+// lapsed: a lapsed mark is not expected, and is shown so people know the rule
+// was once judged so. A proposed mark is a suggestion until a person confirms it.
+type ExpectedView struct {
+	Status     string    `json:"status"`
+	Reason     string    `json:"reason"`
+	SetBy      string    `json:"set_by"`
+	AuthorKind string    `json:"author_kind"`
+	SetAt      time.Time `json:"set_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	Expired    bool      `json:"expired"`
+}
+
+func expectedView(e *Expectation) *ExpectedView {
+	if e == nil {
+		return nil
+	}
+	return &ExpectedView{
+		Status: e.Status, Reason: e.Reason, SetBy: e.SetBy, AuthorKind: e.AuthorKind,
+		SetAt: e.SetAt, ExpiresAt: e.ExpiresAt, Expired: e.Lapsed,
+	}
 }
 
 // Sample is the newest sample of a rule.
@@ -37,6 +65,7 @@ func Views(sums []RuleSummary) []View {
 		out[i] = View{
 			Source: s.Source, Rule: s.Rule, Severity: l.Severity,
 			FirstSeen: s.FirstSeen, LastSeen: s.LastSeen, ActiveHours: s.ActiveHours,
+			ActiveDays: s.ActiveDays(), Expected: expectedView(s.Expected),
 			Latest: Sample{
 				Namespace: l.Namespace, Pod: l.Pod, Container: l.Container, Image: l.Image, Node: l.Node,
 				Binary: l.Binary, Args: l.Args, Message: l.Message,

@@ -511,7 +511,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// Asset context for the assistants (MCP and chat): findings with their
 	// suppression standing, plus the blast radius.
 	runtimeEventRepo := runtimeevent.NewCHRepo(ch)
-	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc)
+	runtimeExpectRepo := runtimeevent.NewExpectationPGRepo(pool)
+	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc).WithExpectations(runtimeExpectRepo)
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).
 		WithRuntimeEvents(runtimeEventReader)
 	var riskTiers []explore.Repo
@@ -708,6 +709,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// read; and 600 stored events a minute, bursting 1200.
 	runtimeEventSvc := runtimeevent.NewService(runtimeEventRepo, assetSvc, adminAudit,
 		auth.NewKeyedLimiter(600, 1200), auth.NewKeyedLimiter(600, 1200))
+	runtimeExpectSvc := runtimeevent.NewExpectService(runtimeExpectRepo, assetSvc, adminAudit)
 	diskScanSvc := serveDiskScan(pool)
 	srv := httpsrv.New(addr, httpsrv.Handlers{
 		Security:   security,
@@ -733,7 +735,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),
-		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader),
+		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader).WithExpectations(runtimeExpectSvc),
 		DiskScan:      newDiskScanHandler(diskScanSvc, connectorSvc, assetSvc),
 		AlertCtx:      alertctx.NewHandler(alertCtxSvc),
 		Explore: func() *explore.Handler {

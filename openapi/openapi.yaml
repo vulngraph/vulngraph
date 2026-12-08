@@ -87,6 +87,10 @@ paths:
     $ref: './domains/runtimeevent.yaml#/components/pathItems/getUnmatchedRuntimeEvents'
   /api/assets/{id}/runtime-events:
     $ref: './domains/runtimeevent.yaml#/components/pathItems/getAssetRuntimeEvents'
+  /api/assets/{id}/runtime-events/expected:
+    $ref: './domains/runtimeevent.yaml#/components/pathItems/setRuntimeEventExpected'
+  /api/assets/{id}/runtime-events/expected/confirm:
+    $ref: './domains/runtimeevent.yaml#/components/pathItems/confirmRuntimeEventExpected'
   /api/assets/{id}/disk-scan:
     $ref: './domains/diskscan.yaml#/components/pathItems/getAssetDiskScan'
   /api/disk-scans:

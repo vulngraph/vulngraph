@@ -190,6 +190,12 @@ func newMux(h Handlers) *http.ServeMux {
 		mux.HandleFunc("POST /api/runtime-events/{cluster}", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.RuntimeEvents.Post)))
 		mux.HandleFunc("GET /api/assets/{id}/runtime-events", authH.RequireAuth(h.RuntimeEvents.GetAsset))
 		mux.HandleFunc("GET /api/runtime-events/unmatched", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.RuntimeEvents.GetUnmatched)))
+		// Expected marks are a person's judgement of a rule on one workload, like a
+		// note: an admin sets one (an API key's is stored proposed) and only a
+		// session confirms or clears.
+		mux.HandleFunc("PUT /api/assets/{id}/runtime-events/expected", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.RuntimeEvents.SetExpected)))
+		mux.HandleFunc("POST /api/assets/{id}/runtime-events/expected/confirm", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.RuntimeEvents.ConfirmExpected))))
+		mux.HandleFunc("DELETE /api/assets/{id}/runtime-events/expected", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.RuntimeEvents.ClearExpected))))
 	}
 	// Disk scan: reads for any role; the opt-in is the standing approval for
 	// reading (and creating) VM snapshots, so it is session-only and admin-only.

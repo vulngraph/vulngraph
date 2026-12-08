@@ -343,6 +343,11 @@ func compactInvestigation(bundle map[string]any) map[string]any {
 	}
 	if events, ok := bundle["runtime_events"].([]runtimeevent.View); ok {
 		out["runtime_events"], out["runtime_events_total"], out["runtime_events_truncated"] = compactRuntimeEvents(events)
+		for _, k := range []string{"runtime_expectations_known", "runtime_expectations_reason"} {
+			if v, ok := bundle[k]; ok {
+				out[k] = v
+			}
+		}
 	}
 	if assets, ok := bundle["blast_radius_assets"].([]asset.Asset); ok {
 		rows := make([]compactBlastAsset, len(assets))
@@ -366,9 +371,11 @@ const (
 	maxEventMessageChars    = 300
 	maxEventRuleChars       = 120
 	maxEventNameChars       = 128
-	maxInvestigateMapKVs    = 40
-	maxInvestigateKeyBytes  = 64
-	maxInvestigateValBytes  = 256
+	// maxEventExpectedReasonChars clips the reason on a rule's expected mark.
+	maxEventExpectedReasonChars = 200
+	maxInvestigateMapKVs        = 40
+	maxInvestigateKeyBytes      = 64
+	maxInvestigateValBytes      = 256
 )
 
 // compactNote is a note as the chat reads it: the body is clipped.
@@ -419,6 +426,13 @@ func compactRuntimeEvents(events []runtimeevent.View) (rows []runtimeevent.View,
 	}
 	for i := range ranked {
 		v, l := &ranked[i], &ranked[i].Latest
+		if v.Expected != nil {
+			// A copy: the view's pointer is shared with the bundle, which is not clipped.
+			e := *v.Expected
+			var cut bool
+			e.Reason, cut = clipChars(e.Reason, maxEventExpectedReasonChars)
+			v.Expected, truncated = &e, truncated || cut
+		}
 		for _, f := range []struct {
 			text *string
 			max  int

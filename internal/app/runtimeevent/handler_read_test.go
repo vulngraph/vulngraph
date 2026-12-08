@@ -19,6 +19,7 @@ import (
 type fakeReads struct {
 	sums     []RuleSummary
 	more     bool
+	known    bool
 	err      error
 	gotID    string
 	gotCtx   string
@@ -27,7 +28,7 @@ type fakeReads struct {
 
 func (f *fakeReads) ForAssetID(_ context.Context, id string) (SummaryPage, error) {
 	f.gotID = id
-	return SummaryPage{Rules: f.sums, More: f.more}, f.err
+	return SummaryPage{Rules: f.sums, More: f.more, ExpectationsKnown: f.known}, f.err
 }
 
 func (f *fakeReads) Unmatched(_ context.Context, cluster string) (SummaryPage, error) {
@@ -71,10 +72,30 @@ func TestGetAsset_Shape(t *testing.T) {
 	require.Equal(t, "process_exec", ev["rule"])
 	require.NotContains(t, ev, "severity", "a sensor that states none shows none")
 	require.Equal(t, 2.0, ev["active_hours"])
+	require.Equal(t, 1.0, ev["active_days"])
+	require.NotContains(t, ev, "expected", "no mark, no expected object")
 	require.Equal(t, []any{"2026-12-08T09:00:00Z", "2026-12-08T10:00:00Z"}, ev["active_hour_starts"])
 	require.Equal(t, "2026-12-08T10:00:00Z", ev["last_seen"])
 	require.Equal(t, "-c id", ev["latest"].(map[string]any)["args"])
 	require.Equal(t, false, got["has_more"])
+}
+
+func TestGetAsset_ExpectedMarkIsShown(t *testing.T) {
+	sums := oneSummary()
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	sums[0].Expected = &Expectation{
+		Status: StatusConfirmed, Reason: "release job", SetBy: "a@x.example", AuthorKind: AuthorPerson,
+		SetAt: at, ExpiresAt: at.Add(24 * time.Hour), Lapsed: true,
+	}
+	rec := getRead(NewHandler(nil, &fakeReads{sums: sums, known: true}), "/api/assets/x/runtime-events")
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, true, got["expectations_known"])
+	exp := got["events"].([]any)[0].(map[string]any)["expected"].(map[string]any)
+	require.Equal(t, map[string]any{
+		"status": "confirmed", "reason": "release job", "set_by": "a@x.example", "author_kind": "person",
+		"set_at": "2026-12-08T09:00:00Z", "expires_at": "2026-12-09T09:00:00Z", "expired": true,
+	}, exp)
 }
 
 func TestReads_HasMoreIsPassedThrough(t *testing.T) {
@@ -91,7 +112,7 @@ func TestReads_HasMoreIsPassedThrough(t *testing.T) {
 func TestGetAsset_NoEventsIsAnEmptyList(t *testing.T) {
 	rec := getRead(NewHandler(nil, &fakeReads{}), "/api/assets/x/runtime-events")
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.JSONEq(t, `{"asset_id":"x","window_days":7,"events":[],"has_more":false}`, rec.Body.String())
+	require.JSONEq(t, `{"asset_id":"x","window_days":7,"events":[],"has_more":false,"expectations_known":false}`, rec.Body.String())
 }
 
 func TestGetAsset_Failures(t *testing.T) {

@@ -2135,6 +2135,14 @@ var mutations = []Mutation{
 			"free text a person or agent wrote could then steer a score or a decision",
 	},
 	{
+		Guard: "TestScoringAndDecisionPackagesDoNotImportNotes", Pkg: "./internal/app/note",
+		File: "internal/app/belief/domain.go",
+		Old:  "import (\n\t\"errors\"\n\t\"time\"\n",
+		New:  "import (\n\t\"errors\"\n\t\"time\"\n\n\t_ \"github.com/vulngraph/vulngraph/internal/app/runtimeevent\"\n",
+		Why: "the belief package that forms a finding's severity judgment starts importing the runtime-event domain: " +
+			"events a customer's sensor sent could then steer a score or a decision",
+	},
+	{
 		Guard: "TestSuppressIsWiredWithAudit", Pkg: "./cmd/graph",
 		File: "cmd/graph/worker.go",
 		Old:  "suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))",

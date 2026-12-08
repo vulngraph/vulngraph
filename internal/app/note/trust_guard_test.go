@@ -19,7 +19,8 @@ import (
 // those (scoring, enrichment, risk propagation in the graph store, suppression)
 // are kept from importing the note domain, or assetctx and findingctx
 // (which carry a resource's or finding's notes to the assistants), so a note
-// cannot reach them even by accident.
+// cannot reach them even by accident. Runtime events from a customer's sensors
+// (internal/app/runtimeevent) are the same kind of context and get the same rule.
 var noteFreePackages = []string{
 	"internal/app/enrich",
 	"internal/app/respond",
@@ -37,6 +38,7 @@ var noteCarrierImports = []string{
 	"github.com/vulngraph/vulngraph/internal/app/note",
 	"github.com/vulngraph/vulngraph/internal/app/assetctx",
 	"github.com/vulngraph/vulngraph/internal/app/findingctx",
+	"github.com/vulngraph/vulngraph/internal/app/runtimeevent",
 }
 
 func TestScoringAndDecisionPackagesDoNotImportNotes(t *testing.T) {
@@ -78,10 +80,10 @@ func TestScoringAndDecisionPackagesDoNotImportNotes(t *testing.T) {
 
 	sort.Strings(offenders)
 	require.Emptyf(t, offenders,
-		"a package that scores, decides or suppresses reads notes:\n  %s\n\n"+
-			"Notes are free text written by people and agents. They are shown beside an asset or finding and "+
+		"a package that scores, decides or suppresses reads notes or runtime events:\n  %s\n\n"+
+			"Notes and runtime events are free text written by people, agents and customer sensors. They are shown beside an asset or finding and "+
 			"must never change a score, a decision or a suppression. Pass the information through a typed, "+
-			"verified field instead, or surface the note in a read-only view outside these packages.",
+			"verified field instead, or surface it in a read-only view outside these packages.",
 		strings.Join(offenders, "\n  "))
 }
 

@@ -507,22 +507,31 @@ func TestCompactInvestigation_RuntimeEventsUnknownHasNoKey(t *testing.T) {
 }
 
 func TestSystemPromptGuidesRuntimeSignalQuestions(t *testing.T) {
+	// The principles, not the prose: the guidance may be reworded, but each of
+	// these must stay, and the steering toward "expected" must not come back.
 	for _, want := range []string{
 		"Asking about a runtime signal: call investigate_resource",
-		"first_seen, last_seen, active_days and active_hours: samples, not counts",
-		"a note on the workload or the rule's expected mark",
+		"internet-facing",
+		"what its pods and their service account can reach",
+		"the other runtime signals on the same workload",
+		"why it matters for THIS workload",
+		"when the graph shows nothing notable, say so plainly",
+		"samples, not counts",
 		"quote the reason",
 		"status proposed is an agent's suggestion no person has confirmed",
-		"expired true means the mark lapsed and the rule is not expected now",
 		"runtime_expectations_known false means the marks were not read",
 		"recommend ONE next step",
-		"when a confirmed note describes this very behaviour, suggest marking this rule expected",
+		"AND nothing else observed on the workload in the window makes a benign reading doubtful",
+		"a sequence that looks like intrusion",
+		"should not be marked expected",
+		"Never recommend marking a critical, alert or emergency rule expected on recurrence alone",
 		"Only a person can mark a rule expected",
 		"you cannot, so never say you did",
-		"Never recommend marking a critical, alert or emergency rule expected on recurrence alone",
+		"under about 220 words",
 	} {
 		require.Contains(t, systemPrompt, want)
 	}
+	require.NotContains(t, systemPrompt, "suggest marking this rule expected")
 }
 
 func TestRuntimeEventsAreFramedAsDataForTheModel(t *testing.T) {

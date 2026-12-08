@@ -29,6 +29,8 @@ const MODE_HELP: Record<DiskScanMode, string> = {
   create_snapshots: "Also creates and deletes tagged snapshots with a separate, dedicated role. Needs that role set on the connector.",
 };
 
+const DEMO_MODE_HELP = "Reads the disk image bundled with Vulngraph. Nothing is read from a cloud account.";
+
 // ConnectorDiskScan is the disk scan section of a connector card: the current
 // mode for everyone, and for an admin the controls that change it. Turning it
 // on is the standing approval, so it needs the typed confirmation sentence.
@@ -98,7 +100,7 @@ function DiskScanSettings({ connector: c }: { connector: Connector }) {
         label="Mode"
         value={selected}
         onChange={(e) => { setPicked(e.target.value as DiskScanMode); setTyped(""); set.reset(); }}
-        help={MODE_HELP[selected]}
+        help={c.type === "demo" && selected === "existing_snapshots" ? DEMO_MODE_HELP : MODE_HELP[selected]}
       >
         {data.modes.map((m) => (
           <option key={m} value={m}>{MODE_LABEL[m] ?? m}</option>

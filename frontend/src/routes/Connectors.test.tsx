@@ -279,6 +279,7 @@ test("disk scan: the demo connector says it reads a bundled image and offers no 
   expect(screen.queryByRole("option", { name: /Create short-lived snapshots/ })).not.toBeInTheDocument();
   expect(screen.getByText(/Nothing is read from or billed to a cloud account/)).toBeInTheDocument();
   expect(screen.queryByText(/from cloud snapshots/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Reads snapshots you already have/)).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "existing_snapshots" } });
   expect(screen.getAllByText("I accept scanning the bundled demo disk image").length).toBeGreaterThan(0);
 });

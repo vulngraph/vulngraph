@@ -98,7 +98,7 @@ func newRig() *rig {
 	// Same pod name in another cluster, owned by a workload that does not exist there.
 	add(podAsset("staging", "shop", "db-0", "StatefulSet", "db"))
 	r := &rig{store: &fakeStore{}, assets: as, audit: &fakeAudit{}}
-	r.svc = NewService(r.store, as, r.audit, auth.NewKeyedLimiter(600, 1200))
+	r.svc = NewService(r.store, as, r.audit, auth.NewKeyedLimiter(600, 1200), auth.NewKeyedLimiter(600, 1200))
 	r.svc.now = func() time.Time { return now }
 	return r
 }
@@ -261,4 +261,62 @@ func TestDeliver_RateLimitIsPerEventAndPerKey(t *testing.T) {
 func TestRateLimitError_RetryAfterRoundsUp(t *testing.T) {
 	require.Equal(t, 1, (&RateLimitError{RetryAfter: time.Millisecond}).RetryAfterSeconds())
 	require.Equal(t, 3, (&RateLimitError{RetryAfter: 2100 * time.Millisecond}).RetryAfterSeconds())
+}
+
+func TestDeliver_RequestBudgetIsChargedBeforeTheBodyIsRead(t *testing.T) {
+	r := newRig()
+	for i := range 1200 {
+		_, err := r.deliver("prod", falcoBody("", ""))
+		require.NoError(t, err, "request %d", i)
+	}
+	body := &countingReader{}
+	lookups := r.assets.calls
+	_, err := r.svc.Deliver(context.Background(), admin, "prod", body)
+	var limited *RateLimitError
+	require.ErrorAs(t, err, &limited)
+	require.Zero(t, body.reads, "an over-budget key's body is never read")
+	require.Equal(t, lookups, r.assets.calls, "and nothing is looked up")
+
+	other := Principal{KeyID: "key-b", Scope: "runtime_events", OwnerRole: "admin"}
+	_, err = r.svc.Deliver(context.Background(), other, "prod", strings.NewReader(falcoBody("", "")))
+	require.NoError(t, err, "another key has its own request budget")
+}
+
+func TestDeliver_IgnoredEventsAreNotChargedToTheEventBudget(t *testing.T) {
+	r := newRig()
+	exit := `{"process_exit":{"process":{}},"node_name":"n","time":"2026-12-08T10:00:00Z"}`
+	thousand := "[" + strings.TrimSuffix(strings.Repeat(exit+",", MaxEvents), ",") + "]"
+	for i := range 5 {
+		counts, err := r.deliver("prod", thousand)
+		require.NoError(t, err, "request %d", i)
+		require.Equal(t, Counts{Accepted: MaxEvents, Ignored: MaxEvents}, counts)
+	}
+	require.Empty(t, r.store.rows)
+	hundred := "[" + strings.TrimSuffix(strings.Repeat(falcoBody("", "")+",", 100), ",") + "]"
+	for i := range 12 {
+		_, err := r.deliver("prod", hundred)
+		require.NoError(t, err, "the whole event budget is still there: request %d", i)
+	}
+}
+
+func TestDeliver_ARefusalFloodWritesAFewAuditRows(t *testing.T) {
+	r := newRig()
+	for range 1000 {
+		_, err := r.deliver("prod", `{"hello":"world"}`)
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+	require.LessOrEqual(t, len(r.audit.rows), 3, "1,000 malformed requests from one key")
+	require.NotEmpty(t, r.audit.rows, "but refusals are still audited")
+
+	_, err := r.deliver("nowhere", falcoBody("", ""))
+	require.ErrorIs(t, err, ErrClusterNotFound)
+	last := r.audit.rows[len(r.audit.rows)-1]
+	require.Equal(t, "cluster_not_found", last.details["reason"], "another reason is audited")
+
+	other := Principal{KeyID: "key-b", Scope: "runtime_events", OwnerRole: "admin"}
+	before := len(r.audit.rows)
+	_, err = r.svc.Deliver(context.Background(), other, "prod", strings.NewReader(`{"hello":"world"}`))
+	require.ErrorIs(t, err, ErrInvalid)
+	require.Len(t, r.audit.rows, before+1, "another caller is audited")
+	require.Equal(t, "key-b", r.audit.rows[before].details["runtime_events_key_id"])
 }

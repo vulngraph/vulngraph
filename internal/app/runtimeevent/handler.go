@@ -66,11 +66,15 @@ type DeliverResponse struct {
 // PrincipalFromContext reads the API key RequireAuth attached. A session user
 // yields a zero Principal, which MaySubmit refuses.
 func PrincipalFromContext(ctx context.Context) Principal {
+	var userID string
+	if u, ok := auth.UserFromContext(ctx); ok {
+		userID = u.ID
+	}
 	k, ok := auth.APIKeyFromContext(ctx)
 	if !ok {
-		return Principal{}
+		return Principal{UserID: userID}
 	}
-	return Principal{KeyID: k.ID, Scope: k.Scope, OwnerRole: string(k.OwnerRole)}
+	return Principal{KeyID: k.ID, Scope: k.Scope, OwnerRole: string(k.OwnerRole), UserID: userID}
 }
 
 // Post takes a delivery of sensor events for the cluster named in the path.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -33,13 +34,13 @@ type Auditor interface {
 	Record(ctx context.Context, action, targetType, targetID string, details map[string]any)
 }
 
-// Limiter is a per-key token bucket charged per event. *auth.KeyedLimiter
-// implements it.
+// Limiter is a per-key token bucket. *auth.KeyedLimiter implements it.
 type Limiter interface {
 	AllowN(key string, n int) (bool, time.Duration)
 }
 
-// RateLimitError is a key over its event budget. It matches ErrRateLimited.
+// RateLimitError is a key over its request or event budget. It matches
+// ErrRateLimited.
 type RateLimitError struct{ RetryAfter time.Duration }
 
 func (e *RateLimitError) Error() string        { return ErrRateLimited.Error() }
@@ -54,22 +55,38 @@ func (e *RateLimitError) RetryAfterSeconds() int {
 // "/", so "<cluster>/cluster" can name only the cluster asset of that cluster.
 var clusterName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+=,-]{0,252}$`)
 
+// Refusal audit budget: per (caller, reason), one row a minute after a burst of
+// three. A suppressed refusal is logged, not audited.
+const (
+	refusalAuditPerMinute = 1
+	refusalAuditBurst     = 3
+)
+
 // Service validates, attaches and stores deliveries.
 type Service struct {
-	store   Store
-	assets  Assets
-	audit   Auditor
-	limiter Limiter
-	now     func() time.Time
+	store    Store
+	assets   Assets
+	audit    Auditor
+	requests Limiter // charged one per request, before the body is read
+	events   Limiter // charged one per stored event
+	refusals Limiter // bounds the audit rows refusals write
+	now      func() time.Time
 }
 
-func NewService(store Store, assets Assets, audit Auditor, limiter Limiter) *Service {
-	return &Service{store: store, assets: assets, audit: audit, limiter: limiter, now: time.Now}
+// NewService builds the service. requests and events are separate budgets: a
+// forwarder that sends one event per request is bounded by the first, one that
+// batches by the second.
+func NewService(store Store, assets Assets, audit Auditor, requests, events Limiter) *Service {
+	return &Service{
+		store: store, assets: assets, audit: audit, requests: requests, events: events,
+		refusals: auth.NewKeyedLimiter(refusalAuditPerMinute, refusalAuditBurst), now: time.Now,
+	}
 }
 
 // Deliver decodes the body, attaches each event to an asset and stores them in
-// one batch. Every refusal is audited; an accepted delivery is logged once with
-// its counts. The body is not read for a caller that may not deliver.
+// one batch. A refusal is audited, at most a few rows a minute per caller and
+// reason; an accepted delivery is logged once with its counts. The body is not
+// read for a caller that may not deliver or that is over its request budget.
 func (s *Service) Deliver(ctx context.Context, p Principal, cluster string, body io.Reader) (Counts, error) {
 	counts, events, err := s.deliver(ctx, p, cluster, body)
 	if err != nil {
@@ -87,14 +104,19 @@ func (s *Service) deliver(ctx context.Context, p Principal, cluster string, body
 	if !p.MaySubmit() {
 		return Counts{}, 0, ErrForbidden
 	}
+	if ok, wait := s.requests.AllowN(p.KeyID, 1); !ok {
+		return Counts{}, 0, &RateLimitError{RetryAfter: wait}
+	}
 	now := s.now()
 	batch, err := Decode(body, cluster, now)
 	if err != nil {
 		return Counts{}, 0, err
 	}
 	total := len(batch.Events) + batch.Ignored
-	if ok, wait := s.limiter.AllowN(p.KeyID, total); !ok {
-		return Counts{}, total, &RateLimitError{RetryAfter: wait}
+	if len(batch.Events) > 0 {
+		if ok, wait := s.events.AllowN(p.KeyID, len(batch.Events)); !ok {
+			return Counts{}, total, &RateLimitError{RetryAfter: wait}
+		}
 	}
 	clusterID, err := s.liveCluster(ctx, cluster)
 	if err != nil {
@@ -225,11 +247,17 @@ func ownerID(cluster string, ev Event, pods map[string]asset.Asset) string {
 }
 
 func (s *Service) recordRefusal(ctx context.Context, p Principal, cluster string, events int, err error) {
+	reason := refusalReason(err)
+	if ok, _ := s.refusals.AllowN(p.caller()+"\x00"+reason, 1); !ok {
+		log.FromContext(ctx).Warn().Str("reason", reason).Str("caller", p.caller()).
+			Msg("runtime events refusal not audited: audit budget for this caller and reason is spent")
+		return
+	}
 	target := cluster
 	if !clusterName.MatchString(target) {
 		target = "unknown"
 	}
-	d := map[string]any{"reason": refusalReason(err), "events": events}
+	d := map[string]any{"reason": reason, "events": events}
 	if p.KeyID != "" {
 		d["runtime_events_key_id"] = p.KeyID
 	}

@@ -704,8 +704,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// 60 submissions an hour per key and asset, bursting 10.
 	pkgInvSvc := pkginv.NewService(pkginv.NewPGRepo(pool), assetSvc, connectorSvc, forget.NewPGRepo(pool),
 		adminAudit, auth.NewKeyedLimiter(1, 10), feeds.AdvisorySources)
-	// 600 events a minute per key, bursting 1200.
-	runtimeEventSvc := runtimeevent.NewService(runtimeEventRepo, assetSvc, adminAudit, auth.NewKeyedLimiter(600, 1200))
+	// Per key: 600 requests a minute, bursting 1200, charged before the body is
+	// read; and 600 stored events a minute, bursting 1200.
+	runtimeEventSvc := runtimeevent.NewService(runtimeEventRepo, assetSvc, adminAudit,
+		auth.NewKeyedLimiter(600, 1200), auth.NewKeyedLimiter(600, 1200))
 	diskScanSvc := serveDiskScan(pool)
 	srv := httpsrv.New(addr, httpsrv.Handlers{
 		Security:   security,

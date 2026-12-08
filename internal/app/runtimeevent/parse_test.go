@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,19 @@ func TestDecode_FalcoPriorityIsLowerCased(t *testing.T) {
 	}
 }
 
+func TestDecode_FalcoSeverityIsOneOfEightLevelsOrUnknown(t *testing.T) {
+	for in, want := range map[string]string{
+		"EMERGENCY": "emergency", "alert": "alert", "Critical": "critical", "eRRor": "error",
+		"Warning": "warning", "NOTICE": "notice", "Informational": "informational", "debug": "debug",
+		"Info": "", "": "", "bogus": "", "warning ": "", "<script>": "", "Warn": "",
+	} {
+		body := fmt.Sprintf(`{"rule":"r","output":"o","priority":%q,"time":"2026-12-08T10:00:00Z"}`, in)
+		b, err := decode(t, body)
+		require.NoError(t, err, in)
+		require.Equal(t, want, b.Events[0].Severity, in)
+	}
+}
+
 func TestDecode_Tetragon(t *testing.T) {
 	exec := mustDecodeOne(t, "tetragon_exec.json")
 	require.Equal(t, Event{
@@ -108,9 +122,17 @@ func TestDecode_TetragonExitAndThrottleAreAcceptedAndNotStored(t *testing.T) {
 	require.Empty(t, b.Events)
 	require.Equal(t, 1, b.Ignored)
 
-	b, err = decode(t, `{"process_throttle":{"type":"THROTTLE_START"},"node_name":"n","time":"2026-12-08T10:00:00Z"}`)
-	require.NoError(t, err)
-	require.Equal(t, 1, b.Ignored)
+	for name, body := range map[string]string{
+		"throttle":        `{"process_throttle":{"type":"THROTTLE_START"},"node_name":"n","time":"2026-12-08T10:00:00Z"}`,
+		"rate limit info": `{"rate_limit_info":{"number_of_dropped_process_events":3},"node_name":"n","time":"2026-12-08T10:00:00Z"}`,
+		"test":            `{"test":{"arr":[1],"int32":2},"node_name":"n","time":"2026-12-08T10:00:00Z"}`,
+		"no time":         `{"rate_limit_info":{},"node_name":"n"}`,
+	} {
+		b, err = decode(t, body)
+		require.NoError(t, err, name)
+		require.Empty(t, b.Events, name)
+		require.Equal(t, 1, b.Ignored, name)
+	}
 }
 
 func TestDecode_Framings(t *testing.T) {
@@ -149,10 +171,39 @@ func TestDecode_EventCountLimit(t *testing.T) {
 	}
 	_, err := decode(t, "["+strings.Repeat(ev+",", MaxEvents)+ev+"]")
 	require.ErrorIs(t, err, ErrInvalid)
-	require.Contains(t, err.Error(), "more than 100 events")
+	require.Contains(t, err.Error(), "more than 1000 objects")
 	_, err = decode(t, strings.Repeat(ev+"\n", MaxEvents+1))
 	require.ErrorIs(t, err, ErrInvalid)
-	require.Contains(t, err.Error(), "more than 100 events")
+	require.Contains(t, err.Error(), "more than 1000 objects")
+}
+
+// A 1 MiB array of one-byte values must not allocate an element per value: the
+// frame stops at the limit.
+func TestFrame_ArrayStopsAtTheLimit(t *testing.T) {
+	body := []byte("[" + strings.Repeat("0,", MaxBodyBytes/2-2) + "0]")
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	raws, err := frame(body)
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	require.Len(t, raws, MaxEvents+1, "one past the limit is enough to refuse")
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(256<<10))
+
+	_, err = decode(t, string(body))
+	require.ErrorIs(t, err, ErrInvalid)
+	require.Contains(t, err.Error(), "more than 1000 objects")
+}
+
+func TestFrame_MalformedArrays(t *testing.T) {
+	for name, body := range map[string]string{
+		"unterminated":  `[{"a":1},`,
+		"no close":      `[{"a":1}`,
+		"trailing data": `[{"a":1}] {"b":2}`,
+		"bad element":   `[{"a":1}, nope]`,
+	} {
+		_, err := frame([]byte(body))
+		require.ErrorIs(t, err, ErrInvalid, name)
+	}
 }
 
 func TestDecode_OversizedBodyIsTooLarge(t *testing.T) {
@@ -160,6 +211,9 @@ func TestDecode_OversizedBodyIsTooLarge(t *testing.T) {
 	_, err := Decode(rec, "prod", now)
 	require.ErrorIs(t, err, ErrTooLarge)
 	require.NotErrorIs(t, err, ErrInvalid)
+
+	_, err = Decode(strings.NewReader(strings.Repeat("x", MaxBodyBytes+1)), "prod", now)
+	require.ErrorIs(t, err, ErrTooLarge, "a reader with no limit of its own is capped too")
 }
 
 type readCloser struct{ *strings.Reader }

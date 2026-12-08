@@ -16,9 +16,9 @@ import (
 const (
 	// MaxBodyBytes caps the request body.
 	MaxBodyBytes = 1 << 20
-	// MaxEvents caps the events in one request: a larger delivery is refused,
-	// never truncated.
-	MaxEvents = 100
+	// MaxEvents caps the JSON objects in one request, ignored ones included: a
+	// larger delivery is refused, never truncated.
+	MaxEvents = 1000
 	// MaxFutureSkew is how far observed_at may lead the server clock.
 	MaxFutureSkew = 5 * time.Minute
 	// MaxAge is how old observed_at may be at delivery.
@@ -77,7 +77,7 @@ var (
 	ErrForbidden = errors.New("runtimeevent: a runtime_events-scoped API key is required")
 	// ErrClusterNotFound covers a cluster with no live asset, however it is named.
 	ErrClusterNotFound = errors.New("runtimeevent: cluster not found")
-	// ErrRateLimited is a key over its event budget.
+	// ErrRateLimited is a key over its request or event budget.
 	ErrRateLimited = errors.New("runtimeevent: rate limited")
 )
 
@@ -167,6 +167,20 @@ type Principal struct {
 	KeyID     string
 	Scope     string
 	OwnerRole string
+	// UserID is the signed-in user, set for a session and for a key's owner.
+	UserID string
+}
+
+// caller names who a refusal is attributed to: the key, else the user, else
+// nobody.
+func (p Principal) caller() string {
+	switch {
+	case p.KeyID != "":
+		return "key:" + p.KeyID
+	case p.UserID != "":
+		return "user:" + p.UserID
+	}
+	return "anonymous"
 }
 
 // scopeRuntimeEvents and roleAdmin mirror apikey.ScopeRuntimeEvents and

@@ -56,7 +56,7 @@ func TestRuntimeEvents_WrongCaller_403(t *testing.T) {
 		})
 	}
 	require.Empty(t, r.store.rows)
-	require.Len(t, r.audit.rows, 9, "every refusal is audited")
+	require.Len(t, r.audit.rows, 6, "audited, bounded per caller and reason: the two sessions of one user, the anonymous caller, and three of the six key refusals")
 }
 
 func TestRuntimeEvents_Accepted(t *testing.T) {
@@ -81,7 +81,7 @@ func TestRuntimeEvents_Errors(t *testing.T) {
 		"not json":        {"prod", `nope`, http.StatusBadRequest},
 		"empty":           {"prod", ``, http.StatusBadRequest},
 		"unknown cluster": {"nowhere", falcoBody("", ""), http.StatusNotFound},
-		"too many events": {"prod", strings.Repeat(falcoBody("", "")+"\n", 101), http.StatusBadRequest},
+		"too many events": {"prod", strings.Repeat(falcoBody("", "")+"\n", MaxEvents+1), http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, _ := handlerRig()

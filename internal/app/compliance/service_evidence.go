@@ -25,6 +25,7 @@ var collectorProviders = map[connector.Type]string{
 	connector.TypeAWS:        "aws",
 	connector.TypeGCP:        "gcp",
 	connector.TypeAzure:      "azure",
+	connector.TypeOCI:        "oci",
 	connector.TypeKubernetes: "kubernetes",
 }
 

@@ -2,7 +2,11 @@ package oci
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/oracle/oci-go-sdk/v65/core"
 	"github.com/stretchr/testify/require"
@@ -47,6 +51,7 @@ func TestStoragePosture(t *testing.T) {
 		require.NotEqual(t, "boot2", a.ID, "terminated boot volumes are not inventory")
 	}
 	require.Equal(t, "oci_boot_volume", byID(t, res.Assets, "boot1").Type)
+	require.Contains(t, res.OCITerminal, collect.TerminalAsset{ID: "boot2", AssetType: "oci_boot_volume", Region: "eu-frankfurt-1"}, "Oracle's own TERMINATED listing is the proof")
 }
 
 func TestStorageFamiliesFailClosed(t *testing.T) {
@@ -95,7 +100,8 @@ func TestNetworkPosture(t *testing.T) {
 
 	lists, _, err := securityListPage(ctx, cfg, c.net, inv.defaultLists, nil)
 	require.NoError(t, err)
-	require.Len(t, lists, 2)
+	require.Len(t, lists, 3)
+	require.Equal(t, "TERMINATED", lists[2].Metadata["lifecycle_state"], "a terminated list is returned for the terminal split")
 	require.Equal(t, "true", lists[0].Metadata["is_default"])
 	require.JSONEq(t, `[{"protocol":"6","source":"0.0.0.0/0","source_type":"CIDR_BLOCK","min":22,"max":22,"valid":true},{"protocol":"1","source":"10.0.0.0/16","source_type":"CIDR_BLOCK","min":1,"max":65535,"valid":true}]`, lists[0].Metadata["ingress"])
 	require.JSONEq(t, `[{"protocol":"all","destination":"0.0.0.0/0","destination_type":"CIDR_BLOCK"},{"protocol":"6","destination":"all-fra-services-in-oracle-services-network","destination_type":"SERVICE_CIDR_BLOCK"}]`, lists[0].Metadata["egress"])
@@ -162,41 +168,123 @@ func TestNetworkPostureFailures(t *testing.T) {
 func TestKeyRotationEvidence(t *testing.T) {
 	cfg := testConfig(t)
 	ctx := context.Background()
+	endpoints := map[string][]string{"eu-frankfurt-1": {"https://vault"}}
 	routes := func(extra ...route) []route {
 		return append(extra,
 			ok("/keys/key1/keyVersions/v-current", `{"id":"v-current","timeCreated":"2026-01-01T00:00:00Z"}`),
 			ok("/keys/key1/keyVersions", `[{"id":"v-newer","timeCreated":"2026-05-01T00:00:00Z"}]`),
 			ok("/keys/key1", `{"id":"key1","lifecycleState":"ENABLED","currentKeyVersion":"v-current","isAutoRotationEnabled":true,"autoKeyRotationDetails":{"rotationIntervalInDays":90}}`),
-			ok("/keys", `[{"id":"key1","lifecycleState":"ENABLED","protectionMode":"HSM"},{"id":"key2","lifecycleState":"DISABLED"},{"id":"key3","lifecycleState":"ENABLED","protectionMode":"EXTERNAL"}]`),
-			ok("/vaults", `[{"id":"v1","lifecycleState":"ACTIVE","managementEndpoint":"https://vault"},{"id":"v2","lifecycleState":"DELETED"}]`))
+			ok("/keys", `[{"id":"key1","lifecycleState":"ENABLED","protectionMode":"HSM"},{"id":"key2","lifecycleState":"DISABLED"},{"id":"key3","lifecycleState":"ENABLED","protectionMode":"EXTERNAL"},{"id":"key4","lifecycleState":"DELETED"}]`))
 	}
 	c := fakeClients(t, cfg, serve(t, routes()...))
-	keys, err := readKeys(ctx, cfg, c.vaults, c.mgmt, testNow)
-	require.NoError(t, err)
-	require.Len(t, keys, 1, "disabled and externally protected keys are not read")
+	res, partial := readKeysAcrossScopes(ctx, cfg, c.mgmt, endpoints, []string{"comp"}, testNow)
+	require.False(t, partial)
+	require.Len(t, res.Assets, 1, "disabled and externally protected keys are not read")
+	keys := res.Assets
 	require.Equal(t, "90", keys[0].Metadata["auto_rotation_interval_days"])
 	require.Equal(t, "151", keys[0].Metadata["current_version_age_days"], "ages the version the key is using, not the newest listed one")
+	require.Equal(t, "false", keys[0].Metadata["current_version_overdue"])
+	require.Equal(t, []collect.TerminalAsset{{ID: "key4", AssetType: "oci_kms_key", Region: "eu-frankfurt-1"}}, res.OCITerminal, "a deleted key is terminal proof")
 
 	for name, rs := range map[string][]route{
-		"vault list denied":   {denied("/vaults")},
-		"key list denied":     {denied("/keys"), ok("/vaults", `[{"id":"v1","lifecycleState":"ACTIVE","managementEndpoint":"https://vault"}]`)},
-		"version denied":      routes(denied("/keyVersions/v-current")),
-		"no current version":  routes(ok("/keys/key1", `{"id":"key1","lifecycleState":"ENABLED"}`)),
-		"undated version":     routes(ok("/keyVersions/v-current", `{"id":"v-current"}`)),
+		"key list denied":    {denied("/keys")},
+		"version denied":     routes(denied("/keyVersions/v-current")),
+		"no current version": routes(ok("/keys/key1", `{"id":"key1","lifecycleState":"ENABLED"}`)),
+		"undated version":    routes(ok("/keyVersions/v-current", `{"id":"v-current"}`)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := fakeClients(t, cfg, serve(t, rs...))
+			res, partial := readKeysAcrossScopes(ctx, cfg, c.mgmt, endpoints, []string{"comp"}, testNow)
+			require.True(t, partial)
+			require.Empty(t, res.Assets)
+		})
+	}
+
+	t.Run("no vaults means no keys and no partial", func(t *testing.T) {
+		res, partial := readKeysAcrossScopes(ctx, cfg, c.mgmt, nil, []string{"comp"}, testNow)
+		require.False(t, partial)
+		require.Empty(t, res.Assets)
+	})
+}
+
+func TestKeyInAnotherCompartmentThanItsVault(t *testing.T) {
+	cfg := testConfig(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "/keyVersions/"):
+			_, _ = w.Write([]byte(`{"id":"v","timeCreated":"2025-01-01T00:00:00Z"}`))
+		case strings.HasSuffix(r.URL.Path, "/keys/kid"):
+			_, _ = w.Write([]byte(`{"id":"kid","lifecycleState":"ENABLED","currentKeyVersion":"v"}`))
+		case strings.HasSuffix(r.URL.Path, "/keys") && r.URL.Query().Get("compartmentId") == "child":
+			_, _ = w.Write([]byte(`[{"id":"kid","lifecycleState":"ENABLED"}]`))
+		case strings.HasSuffix(r.URL.Path, "/keys") && r.URL.Query().Get("compartmentId") == "broken":
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"code":"NotAuthorized","message":"denied"}`))
+		case strings.HasSuffix(r.URL.Path, "/keys"):
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := fakeClients(t, cfg, srv)
+	endpoints := map[string][]string{"eu-frankfurt-1": {"https://vault"}}
+
+	res, partial := readKeysAcrossScopes(context.Background(), cfg, c.mgmt, endpoints, []string{"comp", "child"}, testNow)
+	require.False(t, partial)
+	require.Len(t, res.Assets, 1)
+	require.Equal(t, "kid", res.Assets[0].ID)
+	require.Equal(t, "child", res.Assets[0].Metadata["compartment_id"], "the key keeps the compartment it lives in")
+	require.Equal(t, "true", res.Assets[0].Metadata["current_version_overdue"])
+
+	res, partial = readKeysAcrossScopes(context.Background(), cfg, c.mgmt, endpoints, []string{"comp", "child", "broken"}, testNow)
+	require.True(t, partial, "one unreadable compartment makes the key read partial")
+	require.Len(t, res.Assets, 1, "the keys of the readable compartments are kept")
+}
+
+func TestKeyOverdueIsExact(t *testing.T) {
+	cfg := testConfig(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for name, tt := range map[string]struct {
+		age     time.Duration
+		days    string
+		overdue string
+	}{
+		"exactly 365 days":  {365 * 24 * time.Hour, "365", "false"},
+		"365 days and 23 h": {365*24*time.Hour + 23*time.Hour, "365", "true"},
+		"366 days":          {366 * 24 * time.Hour, "366", "true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			created := now.Add(-tt.age).Format(time.RFC3339)
+			c := fakeClients(t, cfg, serve(t,
+				ok("/keys/k/keyVersions/v", `{"id":"v","timeCreated":"`+created+`"}`),
+				ok("/keys/k", `{"id":"k","lifecycleState":"ENABLED","currentKeyVersion":"v"}`),
+				ok("/keys", `[{"id":"k","lifecycleState":"ENABLED"}]`)))
+			res, partial := readKeysAcrossScopes(context.Background(), cfg, c.mgmt, map[string][]string{"r": {"https://vault"}}, []string{"comp"}, now)
+			require.False(t, partial)
+			require.Equal(t, tt.days, res.Assets[0].Metadata["current_version_age_days"])
+			require.Equal(t, tt.overdue, res.Assets[0].Metadata["current_version_overdue"])
+		})
+	}
+}
+
+func TestVaultEndpoints(t *testing.T) {
+	cfg := testConfig(t)
+	c := fakeClients(t, cfg, serve(t, ok("/vaults", `[{"id":"v1","lifecycleState":"ACTIVE","managementEndpoint":"https://vault"},{"id":"v2","lifecycleState":"DELETED"}]`)))
+	eps, err := readVaultEndpoints(context.Background(), cfg, c.vaults)
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://vault"}, eps)
+	for name, rs := range map[string][]route{
+		"denied":              {denied("/vaults")},
 		"no management point": {ok("/vaults", `[{"id":"v1","lifecycleState":"ACTIVE"}]`)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := fakeClients(t, cfg, serve(t, rs...))
-			keys, err := readKeys(ctx, cfg, c.vaults, c.mgmt, testNow)
+			_, err := readVaultEndpoints(context.Background(), cfg, c.vaults)
 			require.Error(t, err)
-			require.Empty(t, keys)
 		})
 	}
-
-	c = fakeClients(t, cfg, serve(t, ok("/vaults", "[]")))
-	keys, err = readKeys(ctx, cfg, c.vaults, c.mgmt, testNow)
-	require.NoError(t, err)
-	require.Empty(t, keys)
 }
 
 func TestInstancePosture(t *testing.T) {
@@ -217,6 +305,12 @@ func TestInstancePosture(t *testing.T) {
 			PlatformConfig:  core.IntelVmPlatformConfig{IsSecureBootEnabled: &no},
 			LaunchOptions:   &core.LaunchOptions{IsPvEncryptionInTransitEnabled: &no}},
 			want: map[string]string{"legacy_imds_disabled": "false", "secure_boot_enabled": "false", "in_transit_encryption_enabled": "false"}},
+		{name: "current field false, deprecated unset", in: core.Instance{LaunchOptions: &core.LaunchOptions{IsEncryptionInTransitEnabled: &no}},
+			want: map[string]string{"in_transit_encryption_enabled": "false"}},
+		{name: "current field wins over the deprecated one", in: core.Instance{LaunchOptions: &core.LaunchOptions{IsEncryptionInTransitEnabled: &yes, IsPvEncryptionInTransitEnabled: &no}},
+			want: map[string]string{"in_transit_encryption_enabled": "true"}},
+		{name: "deprecated field alone is the fallback", in: core.Instance{LaunchOptions: &core.LaunchOptions{IsPvEncryptionInTransitEnabled: &no}},
+			want: map[string]string{"in_transit_encryption_enabled": "false"}},
 		{name: "unset fields stay absent", in: core.Instance{
 			InstanceOptions: &core.InstanceOptions{}, PlatformConfig: core.AmdVmPlatformConfig{}, LaunchOptions: &core.LaunchOptions{}}, want: map[string]string{}},
 	}
@@ -227,4 +321,30 @@ func TestInstancePosture(t *testing.T) {
 			require.Equal(t, tt.want, meta)
 		})
 	}
+}
+
+func TestTerminatedResourcesAreProofNotInventory(t *testing.T) {
+	cfg := testConfig(t)
+	srv := serve(t,
+		ok("/networkSecurityGroups", `[{"id":"nsg-gone","compartmentId":"comp","lifecycleState":"TERMINATED"},{"id":"nsg-ending","compartmentId":"comp","lifecycleState":"TERMINATING"}]`),
+		ok("/securityLists", `[{"id":"sl-gone","compartmentId":"comp","lifecycleState":"TERMINATED"}]`),
+		ok("/subnets", `[{"id":"sub-gone","compartmentId":"comp","lifecycleState":"TERMINATED"}]`),
+		ok("/vcns", `[]`),
+		ok("/fileSystems", `[{"id":"fs-gone","compartmentId":"comp","lifecycleState":"DELETED"},{"id":"fs-ending","compartmentId":"comp","lifecycleState":"DELETING"}]`),
+		ok("/volumes", `[{"id":"vol-gone","compartmentId":"comp","lifecycleState":"TERMINATED"},{"id":"vol-ending","compartmentId":"comp","lifecycleState":"TERMINATING"}]`),
+		ok("/bootVolumes", `[]`), ok("/availabilityDomains", `[{"name":"AD-1"}]`),
+		ok("/vaults", `[]`), ok("/logGroups", `[]`))
+	c := fakeClients(t, cfg, srv)
+	var res collect.Result
+	var ev scopeEvidence
+	require.NoError(t, readPosture(context.Background(), cfg, c, &res, &ev))
+	require.False(t, res.Partial)
+	require.Empty(t, res.Assets, "terminated and terminating rows are not inventory")
+	require.ElementsMatch(t, []collect.TerminalAsset{
+		{ID: "nsg-gone", AssetType: "oci_network_security_group", Region: "eu-frankfurt-1"},
+		{ID: "sl-gone", AssetType: "oci_security_list", Region: "eu-frankfurt-1"},
+		{ID: "sub-gone", AssetType: "oci_subnet", Region: "eu-frankfurt-1"},
+		{ID: "fs-gone", AssetType: "oci_file_system", Region: "eu-frankfurt-1"},
+		{ID: "vol-gone", AssetType: "oci_block_volume", Region: "eu-frankfurt-1"},
+	}, res.OCITerminal, "only Oracle's final state is proof; a terminating row is neither")
 }

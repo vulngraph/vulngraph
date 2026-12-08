@@ -212,70 +212,70 @@ controls:
     title: Notification for identity provider changes
     service: logging
     status: covered
-    check_ids: [oci-event-notifications-missing]
-    reason: "One check lists every missing event control. A rule counts when it is enabled, in the root compartment, has no data filter and an active notification action; a rule with no event type counts for every type, and an event type may use * anywhere. The types of a control may be spread over several rules, each of which must qualify on its own, because every such rule still sends its notifications."
+    check_ids: [oci-no-idp-change-notification]
+    reason: "A rule counts when it is enabled, in the root compartment, has no condition beyond the event type, and sends to a topic with an active subscription; a rule with no event type counts for every type, and an event type may use * anywhere. The types of one control may be spread over several such rules, each of which must qualify on its own, because every such rule still sends its notifications. Unknown when subscriptions were not read for a rule's topic."
     severity: low
   - id: "4.4"
     title: Notification for IdP group mapping changes
     service: logging
     status: covered
-    check_ids: [oci-event-notifications-missing]
+    check_ids: [oci-no-idp-group-mapping-notification]
     reason: "See 4.3. Accepts the add, remove and update IdP group mapping events, or the older create, delete and update names."
     severity: low
   - id: "4.5"
     title: Notification for IAM group changes
     service: logging
     status: covered
-    check_ids: [oci-event-notifications-missing]
+    check_ids: [oci-no-group-change-notification]
     reason: "See 4.3."
     severity: low
   - id: "4.6"
     title: Notification for IAM policy changes
     service: logging
     status: covered
-    check_ids: [oci-event-notifications-missing]
+    check_ids: [oci-no-policy-change-notification]
     reason: "See 4.3."
     severity: low
   - id: "4.7"
     title: Notification for user changes
     service: logging
     status: covered
-    check_ids: [oci-event-notifications-missing]
+    check_ids: [oci-no-user-change-notification]
     reason: "See 4.3."
     severity: low
   - id: "4.8"
     title: Notification for VCN changes
     service: logging
     status: partial
-    check_ids: [oci-event-notifications-missing]
+    check_ids: [oci-no-vcn-change-notification]
     reason: "A rule in any connected region satisfies it; per-region coverage is not required."
     severity: low
   - id: "4.9"
     title: Notification for route table changes
     service: logging
     status: partial
-    check_ids: [oci-event-notifications-missing]
+    check_ids: [oci-no-route-table-change-notification]
     reason: "A rule in any connected region satisfies it; per-region coverage is not required."
     severity: low
   - id: "4.10"
     title: Notification for security list changes
     service: logging
     status: partial
-    check_ids: [oci-event-notifications-missing]
+    check_ids: [oci-no-security-list-change-notification]
     reason: "A rule in any connected region satisfies it; per-region coverage is not required."
     severity: low
   - id: "4.11"
     title: Notification for network security group changes
     service: logging
     status: partial
-    check_ids: [oci-event-notifications-missing]
+    check_ids: [oci-no-nsg-change-notification]
     reason: "A rule in any connected region satisfies it; per-region coverage is not required."
     severity: low
   - id: "4.12"
     title: Notification for network gateway changes
     service: logging
     status: partial
-    check_ids: [oci-event-notifications-missing]
+    check_ids: [oci-no-network-gateway-change-notification]
     reason: "A rule in any connected region satisfies it; per-region coverage is not required. Covers DRG, DRG attachment, internet, local peering, NAT and service gateway events, including service gateway attach and detach."
     severity: low
   - id: "4.13"
@@ -297,7 +297,7 @@ controls:
     service: logging
     status: covered
     check_ids: [oci-cloud-guard-problem-events-missing]
-    reason: "Requires one rule with the problem detected, dismissed and remediated events, enabled, in the root compartment of the Cloud Guard reporting region, without a data filter and with an active notification action. Unknown when Cloud Guard is not readable or the reporting region's rules were not read."
+    reason: "Requires one rule with the problem detected, dismissed and remediated events, enabled, in the root compartment of the Cloud Guard reporting region, with no condition beyond the event type, and sending to a topic with an active subscription. Unknown when Cloud Guard is not readable or the reporting region's rules were not read."
     severity: low
   - id: "4.16"
     title: Customer-managed keys rotate at least annually
@@ -316,9 +316,9 @@ controls:
   - id: "4.18"
     title: Notification for local user authentication
     service: logging
-    status: covered
-    check_ids: [oci-event-notifications-missing]
-    reason: "See 4.3. Requires the interactive login event in a rule in the root compartment with no data filter."
+    status: partial
+    check_ids: [oci-no-local-login-notification]
+    reason: "See 4.3. Requires the interactive login event in a rule in the root compartment with no other condition. A rule in any connected region satisfies it; which region emits sign-in events is not confirmed, so a rule in a region that does not receive them would read as met."
     severity: low
   # ── 5 Storage ──
   - id: "5.1.1"

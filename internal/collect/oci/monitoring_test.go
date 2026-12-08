@@ -21,6 +21,12 @@ func TestConditionEventTypes(t *testing.T) {
 		{name: "empty data filter", condition: `{"eventType":["a"],"data":{}}`, want: []string{"a"}, ok: true},
 		{name: "data filter narrows the rule", condition: `{"eventType":["a"],"data":{"compartmentId":"c"}}`},
 		{name: "no event type matches every event", condition: `{}`, want: []string{"*"}, ok: true},
+		{name: "match-all with an event id constraint", condition: `{"eventType":["*"],"eventID":["one-event"]}`},
+		{name: "event type with a source constraint", condition: `{"eventType":["a"],"source":["x"]}`},
+		{name: "event type with a version constraint", condition: `{"eventType":["a"],"eventTypeVersion":"2.0"}`},
+		{name: "no event type but an event id", condition: `{"eventID":["one-event"]}`},
+		{name: "unknown constraint with a value", condition: `{"eventType":["a"],"cloudEventsVersion":"0.1"}`},
+		{name: "empty extra fields constrain nothing", condition: `{"eventType":["a"],"source":[],"eventID":null,"data":{}}`, want: []string{"a"}, ok: true},
 		{name: "no event type and an empty data filter", condition: `{"data":{}}`, want: []string{"*"}, ok: true},
 		{name: "no event type but a data filter", condition: `{"data":{"compartmentId":"c"}}`},
 		{name: "wildcards are kept for the matcher", condition: `{"eventType":["com.oraclecloud.*.createvcn","*vcn","com.oraclecloud.virtualnetwork.*"]}`,
@@ -65,15 +71,23 @@ func TestReadEventRules(t *testing.T) {
 				ruleRow(t, "disabled", "ACTIVE", false, `{"eventType":["x.disabled"]}`)+","+
 				ruleRow(t, "inactive", "INACTIVE", true, `{"eventType":["x.inactive"]}`)+","+
 				ruleRow(t, "narrow", "ACTIVE", true, `{"eventType":["x.narrow"],"data":{"resourceName":"r"}}`)+"]")))
-		types, err := readEventRules(ctx, c.events, "tenant")
+		rules, err := readEventRules(ctx, c.events, "tenant")
 		require.NoError(t, err)
-		require.Equal(t, []string{"com.oraclecloud.identitycontrolplane.createpolicy"}, types)
+		require.Equal(t, []eventRule{{types: []string{"com.oraclecloud.identitycontrolplane.createpolicy"}, topics: []string{"t"}}}, rules)
+	})
+	t.Run("a rule without an enabled topic action keeps no topic", func(t *testing.T) {
+		c := fakeClients(t, cfg, serve(t,
+			ok("/rules/two", `{"actions":{"actions":[{"actionType":"ONS","isEnabled":true,"lifecycleState":"ACTIVE","topicId":"t1"},{"actionType":"ONS","isEnabled":false,"lifecycleState":"ACTIVE","topicId":"t2"},{"actionType":"ONS","isEnabled":true,"lifecycleState":"ACTIVE","topicId":"t3"},{"actionType":"ONS","isEnabled":true,"lifecycleState":"ACTIVE"}]}}`),
+			ok("/rules", "["+ruleRow(t, "two", "ACTIVE", true, `{"eventType":["a"]}`)+"]")))
+		rules, err := readEventRules(ctx, c.events, "tenant")
+		require.NoError(t, err)
+		require.Equal(t, []eventRule{{types: []string{"a"}, topics: []string{"t1", "t3"}}}, rules)
 	})
 	t.Run("no rules is an observation", func(t *testing.T) {
 		c := fakeClients(t, cfg, serve(t, ok("/rules", "[]")))
-		types, err := readEventRules(ctx, c.events, "tenant")
+		rules, err := readEventRules(ctx, c.events, "tenant")
 		require.NoError(t, err)
-		require.Empty(t, types)
+		require.Empty(t, rules)
 	})
 	t.Run("denied list and denied rule read", func(t *testing.T) {
 		c := fakeClients(t, cfg, serve(t, denied("/rules")))
@@ -85,21 +99,21 @@ func TestReadEventRules(t *testing.T) {
 	})
 }
 
-func TestCountSubscriptions(t *testing.T) {
+func TestReadSubscriptions(t *testing.T) {
 	cfg := testConfig(t)
 	ctx := context.Background()
-	c := fakeClients(t, cfg, serve(t, ok("/subscriptions", `[{"lifecycleState":"ACTIVE"},{"lifecycleState":"PENDING"},{"lifecycleState":"ACTIVE"}]`)))
-	n, err := countSubscriptions(ctx, c.subs, "tenant")
+	c := fakeClients(t, cfg, serve(t, ok("/subscriptions", `[{"lifecycleState":"ACTIVE","topicId":"t1"},{"lifecycleState":"PENDING","topicId":"t2"},{"lifecycleState":"ACTIVE","topicId":"t3"}]`)))
+	subs, err := readSubscriptions(ctx, c.subs, "tenant")
 	require.NoError(t, err)
-	require.Equal(t, 2, n)
+	require.Equal(t, subscriptions{count: 2, topics: []string{"t1", "t3"}}, subs, "a pending subscription does not count and its topic is not confirmed")
 
 	c = fakeClients(t, cfg, serve(t, ok("/subscriptions", "[]")))
-	n, err = countSubscriptions(ctx, c.subs, "tenant")
+	subs, err = readSubscriptions(ctx, c.subs, "tenant")
 	require.NoError(t, err)
-	require.Zero(t, n)
+	require.Zero(t, subs.count)
 
 	c = fakeClients(t, cfg, serve(t, denied("/subscriptions")))
-	_, err = countSubscriptions(ctx, c.subs, "tenant")
+	_, err = readSubscriptions(ctx, c.subs, "tenant")
 	require.Error(t, err)
 }
 
@@ -141,7 +155,7 @@ func TestReadEventRulesWithoutEventType(t *testing.T) {
 		ok("/rules", "["+ruleRow(t, "all", "ACTIVE", true, `{}`)+","+ruleRow(t, "filtered", "ACTIVE", true, `{"data":{"resourceName":"r"}}`)+"]")))
 	types, err := readEventRules(context.Background(), c.events, "tenant")
 	require.NoError(t, err)
-	require.Equal(t, []string{"*"}, types, "a rule with no event type notifies on every event; a data filter does not count")
+	require.Equal(t, []string{"*"}, types[0].types, "a rule with no event type notifies on every event; a data filter does not count")
 }
 
 func TestReadMonitoringScopes(t *testing.T) {

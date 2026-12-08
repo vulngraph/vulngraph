@@ -11,7 +11,7 @@ claim in the code.
 | License | Apache-2.0 |
 | Stack | One Go binary (`serve`, `worker`, `scanner`), Postgres, ClickHouse, an embedded React UI, LadybugDB as an in-memory Cypher engine. |
 | Sources | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. Inventory only for Oracle Cloud and Cloudflare. |
-| Coverage | About 887 posture checks with CIS Benchmark and AWS FSBP mapping, 66 privilege-escalation techniques across AWS, GCP and Azure. |
+| Coverage | About 897 posture checks with CIS Benchmark and AWS FSBP mapping, 66 privilege-escalation techniques across AWS, GCP and Azure. |
 | Access it needs | Read-only. Connectors start in `read_only` mode, and the executor rejects every action on one before it makes any cloud call. |
 | LLM | Optional. The core map and deterministic checks do not need inference. Hosted/local models and external agents are supported through their documented interfaces. |
 | Freshness | Scheduled reconciliation, GitHub webhooks, signed change notifications and API-triggered syncs, each of which requests a full connector sync, plus a targeted refresh of one EC2 security group from a queue. Resource-level event ingestion for other services and a general event-to-graph latency guarantee are not implemented. |

@@ -126,10 +126,17 @@ func subnetPage(ctx context.Context, cfg map[string]string, net core.VirtualNetw
 	}
 	rows := make([]asset.Asset, 0, len(r.Items))
 	for _, s := range r.Items {
-		if !same(s.CompartmentId, compartment) || s.Id == nil || *s.Id == "" || s.VcnId == nil || *s.VcnId == "" {
+		if !same(s.CompartmentId, compartment) || s.Id == nil || *s.Id == "" {
 			return nil, nil, fmt.Errorf("invalid subnet identity")
 		}
-		if s.LifecycleState == core.SubnetLifecycleStateTerminating || s.LifecycleState == core.SubnetLifecycleStateTerminated {
+		if s.LifecycleState == core.SubnetLifecycleStateTerminated {
+			rows = append(rows, regionalAsset(cfg, "oci_subnet", *s.Id, s.DisplayName, string(s.LifecycleState)))
+			continue
+		}
+		if s.VcnId == nil || *s.VcnId == "" {
+			return nil, nil, fmt.Errorf("invalid subnet identity")
+		}
+		if s.LifecycleState == core.SubnetLifecycleStateTerminating {
 			continue
 		}
 		a := regionalAsset(cfg, "oci_subnet", *s.Id, s.DisplayName, string(s.LifecycleState))
@@ -153,10 +160,17 @@ func securityListPage(ctx context.Context, cfg map[string]string, net core.Virtu
 	}
 	rows := make([]asset.Asset, 0, len(r.Items))
 	for _, s := range r.Items {
-		if !same(s.CompartmentId, compartment) || s.Id == nil || *s.Id == "" || s.IngressSecurityRules == nil || s.EgressSecurityRules == nil {
+		if !same(s.CompartmentId, compartment) || s.Id == nil || *s.Id == "" {
 			return nil, nil, fmt.Errorf("invalid security list")
 		}
-		if s.LifecycleState == core.SecurityListLifecycleStateTerminating || s.LifecycleState == core.SecurityListLifecycleStateTerminated {
+		if s.LifecycleState == core.SecurityListLifecycleStateTerminated {
+			rows = append(rows, regionalAsset(cfg, "oci_security_list", *s.Id, s.DisplayName, string(s.LifecycleState)))
+			continue
+		}
+		if s.IngressSecurityRules == nil || s.EgressSecurityRules == nil {
+			return nil, nil, fmt.Errorf("invalid security list")
+		}
+		if s.LifecycleState == core.SecurityListLifecycleStateTerminating {
 			continue
 		}
 		ingress, err := listIngress(s.IngressSecurityRules)
@@ -194,7 +208,11 @@ func groupPage(ctx context.Context, cfg map[string]string, net core.VirtualNetwo
 		if !same(g.CompartmentId, compartment) || g.Id == nil || *g.Id == "" {
 			return nil, nil, fmt.Errorf("invalid network security group")
 		}
-		if g.LifecycleState == core.NetworkSecurityGroupLifecycleStateTerminating || g.LifecycleState == core.NetworkSecurityGroupLifecycleStateTerminated {
+		if g.LifecycleState == core.NetworkSecurityGroupLifecycleStateTerminating {
+			continue
+		}
+		if g.LifecycleState == core.NetworkSecurityGroupLifecycleStateTerminated {
+			rows = append(rows, regionalAsset(cfg, "oci_network_security_group", *g.Id, g.DisplayName, string(g.LifecycleState)))
 			continue
 		}
 		var rules []core.SecurityRule

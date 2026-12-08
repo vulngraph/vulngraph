@@ -83,6 +83,10 @@ type Check struct {
 	// Register from the generated derivation, never hand-set, so a predicate
 	// that starts reading the clock cannot forget to say so.
 	TimeDependent bool
+	// Conclusive optionally narrows Evaluable for a check whose evidence can be
+	// present yet unsettled: it reports whether the evidence on a settles the
+	// check either way. It is consulted before the required-keys test.
+	Conclusive func(asset.Asset) bool
 	// logic is the generated digest of this check's source (derivedLogicDigests),
 	// folded into Registry.Fingerprint.
 	logic string
@@ -136,6 +140,9 @@ func (c Check) Evaluable(a asset.Asset) bool {
 			// Silence cannot close an earlier confirmed grant.
 			return false
 		}
+	}
+	if c.Conclusive != nil && !c.Conclusive(a) {
+		return false
 	}
 	a = gcpIAMObservedMetadata(a)
 	a = awsIAMObservedMetadata(a)

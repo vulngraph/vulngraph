@@ -70,6 +70,12 @@ func reduceEvidence(spec EvidenceSpec, a asset.Asset) asset.Asset {
 				v = "[]"
 			}
 			out.Metadata[k] = v
+		case a.Provider == asset.ProviderOCI && (k == "ingress" || k == "egress"):
+			var rules []json.RawMessage
+			if strings.HasPrefix(strings.TrimSpace(v), "[") && json.Unmarshal([]byte(v), &rules) == nil {
+				v = "[]"
+			}
+			out.Metadata[k] = v
 		default:
 			out.Metadata[k] = ""
 		}

@@ -162,3 +162,33 @@ func TestCHInventory_SamplesSplitByPrivilegeTier(t *testing.T) {
 	}
 	require.Equal(t, map[string]bool{"standard": true, "unknown": true}, tiers)
 }
+
+// An Oracle security list's rule lists keep their validity through the
+// reduction: a JSON array collapses to '[]', a broken value stays raw.
+func TestCHInventory_SamplesKeepOCIRuleListValidity(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+
+	suffix := time.Now().Format("150405.000000")
+	marker := "compliance_it_o_" + suffix
+	ids := []string{"cmp-it-o1-" + suffix, "cmp-it-o2-" + suffix}
+	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id IN (?, ?)", ids[0], ids[1]) })
+	now := time.Now()
+	require.NoError(t, asset.NewService(asset.NewCHRepo(ch)).IngestAssets(ctx, []asset.Asset{
+		{ID: ids[0], Provider: asset.ProviderOCI, Type: "oci_security_list", Name: "a", LastSeen: now,
+			Metadata: map[string]string{marker: "1", "ingress": `[{"protocol":"6","source":"0.0.0.0/0"}]`, "egress": "[]"}},
+		{ID: ids[1], Provider: asset.ProviderOCI, Type: "oci_security_list", Name: "b", LastSeen: now,
+			Metadata: map[string]string{marker: "2", "ingress": "{not json", "egress": "[]"}},
+	}))
+	samples, err := NewCHInventory(ch).Samples(ctx, EvidenceSpec{Types: []string{"oci_security_list"}, Keys: []string{"ingress", "egress", marker}})
+	require.NoError(t, err)
+	ingress := map[string]string{}
+	for _, a := range samples {
+		if _, ok := a.Metadata[marker]; ok {
+			ingress[a.Metadata["ingress"]] = a.Metadata["egress"]
+		}
+	}
+	require.Equal(t, map[string]string{"[]": "[]", "{not json": "[]"}, ingress)
+}

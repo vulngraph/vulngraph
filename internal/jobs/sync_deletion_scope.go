@@ -236,7 +236,7 @@ func ociTerminalDecision(stored map[string]connector.StoredAssetHash, res collec
 		if !ok || terminal.ID == "" || terminal.Region == "" || h.Region != terminal.Region || h.AssetType != terminal.AssetType {
 			continue
 		}
-		if h.AssetType != "oci_instance" && h.AssetType != "oci_oke_cluster" {
+		if _, ok := collect.OCITerminalStates[h.AssetType]; !ok {
 			continue
 		}
 		proven[terminal.ID] = h

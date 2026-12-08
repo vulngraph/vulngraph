@@ -392,7 +392,7 @@ func TestDefault_RegistersChecks(t *testing.T) {
 	// Pinned count for the registry's built-in catalogue. Update deliberately
 	// when adding, removing, or collapsing checks — this test exists so a
 	// registration change is never silent.
-	require.Equal(t, 887, Default().Len())
+	require.Equal(t, 897, Default().Len())
 }
 
 func TestRun_CheapAWSChecks(t *testing.T) {

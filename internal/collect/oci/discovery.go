@@ -35,6 +35,7 @@ func (*Collector) Collect(ctx context.Context, cfg map[string]string) (collect.R
 			return collect.Result{}, err
 		}
 		sink.annotate(res.Assets)
+		addKeys(ctx, cfg, h, sink, &res, []string{cfg["compartment_id"]})
 		return res, nil
 	}
 	tenancy := cfg["tenancy_id"]
@@ -67,8 +68,32 @@ func (*Collector) Collect(ctx context.Context, cfg map[string]string) (collect.R
 		return collect.Result{}, err
 	}
 	sink.annotate(res.Assets)
+	addKeys(ctx, cfg, h, sink, &res, compartments)
 	readTenancy(ctx, cfg, c, cg, sink, &res, len(compartments), time.Now())
 	return res, nil
+}
+
+// addKeys lists the keys of every vault found, in every compartment read, and
+// adds them to the result. A failed listing makes the result partial and keeps
+// the root-compartment resource count from being written.
+func addKeys(ctx context.Context, cfg map[string]string, h *http.Client, sink *evidenceSink, res *collect.Result, compartments []string) {
+	endpoints := sink.vaultEndpoints()
+	if len(endpoints) == 0 {
+		return
+	}
+	p, err := providerFor(cfg)
+	if err != nil {
+		res.Partial = true
+		sink.markRootIncomplete()
+		return
+	}
+	keys, partial := readKeysAcrossScopes(ctx, cfg, newManagementClient(p, h), endpoints, compartments, time.Now())
+	res.Assets = append(res.Assets, keys.Assets...)
+	res.OCITerminal = append(res.OCITerminal, keys.OCITerminal...)
+	if partial {
+		res.Partial = true
+		sink.markRootIncomplete()
+	}
 }
 
 // readSink reads one scope and files its tenancy-wide evidence with the sink.

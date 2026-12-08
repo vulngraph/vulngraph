@@ -221,18 +221,25 @@ func ageDays(t *common.SDKTime, now time.Time) (int, bool) {
 	return int(now.Sub(t.Time) / (24 * time.Hour)), true
 }
 
-// credentialAges folds a user's active credentials into a count and the age in
-// days of the oldest. An undated credential makes the whole read unusable.
-func credentialAges(created []*common.SDKTime, now time.Time) (count, oldest int, ok bool) {
+// credentialMaxAge is the rotation window CIS asks of user credentials. A
+// credential is overdue only once it is strictly older than the window, to the
+// second; the whole-day age beside it is for display.
+const credentialMaxAge = 90 * 24 * time.Hour
+
+// credentialAges folds a user's active credentials into a count, the age in
+// days of the oldest and whether any is older than limit. An undated
+// credential makes the whole read unusable.
+func credentialAges(created []*common.SDKTime, now time.Time, limit time.Duration) (count, oldest int, overdue, ok bool) {
 	for _, t := range created {
 		d, dated := ageDays(t, now)
 		if !dated {
-			return 0, 0, false
+			return 0, 0, false, false
 		}
 		count++
 		oldest = max(oldest, d)
+		overdue = overdue || now.Sub(t.Time) > limit
 	}
-	return count, oldest, true
+	return count, oldest, overdue, true
 }
 
 func apiKeyEvidence(ctx context.Context, c identity.IdentityClient, userID string, now time.Time, meta map[string]string) error {
@@ -240,17 +247,20 @@ func apiKeyEvidence(ctx context.Context, c identity.IdentityClient, userID strin
 	if err != nil {
 		return err
 	}
+	if r.Items == nil || r.OpcNextPage != nil {
+		return fmt.Errorf("incomplete API key list")
+	}
 	var created []*common.SDKTime
 	for _, k := range r.Items {
 		if k.LifecycleState == identity.ApiKeyLifecycleStateActive {
 			created = append(created, k.TimeCreated)
 		}
 	}
-	n, oldest, ok := credentialAges(created, now)
+	n, oldest, overdue, ok := credentialAges(created, now, credentialMaxAge)
 	if !ok {
 		return fmt.Errorf("undated API key")
 	}
-	meta["api_key_count"], meta["api_key_max_age_days"] = strconv.Itoa(n), strconv.Itoa(oldest)
+	meta["api_key_count"], meta["api_key_max_age_days"], meta["api_key_overdue"] = strconv.Itoa(n), strconv.Itoa(oldest), strconv.FormatBool(overdue)
 	return nil
 }
 
@@ -259,17 +269,20 @@ func secretKeyEvidence(ctx context.Context, c identity.IdentityClient, userID st
 	if err != nil {
 		return err
 	}
+	if r.Items == nil || r.OpcNextPage != nil {
+		return fmt.Errorf("incomplete customer secret key list")
+	}
 	var created []*common.SDKTime
 	for _, k := range r.Items {
 		if k.LifecycleState == identity.CustomerSecretKeySummaryLifecycleStateActive {
 			created = append(created, k.TimeCreated)
 		}
 	}
-	_, oldest, ok := credentialAges(created, now)
+	_, oldest, overdue, ok := credentialAges(created, now, credentialMaxAge)
 	if !ok {
 		return fmt.Errorf("undated customer secret key")
 	}
-	meta["secret_key_max_age_days"] = strconv.Itoa(oldest)
+	meta["secret_key_max_age_days"], meta["secret_key_overdue"] = strconv.Itoa(oldest), strconv.FormatBool(overdue)
 	return nil
 }
 
@@ -278,16 +291,19 @@ func authTokenEvidence(ctx context.Context, c identity.IdentityClient, userID st
 	if err != nil {
 		return err
 	}
+	if r.Items == nil || r.OpcNextPage != nil {
+		return fmt.Errorf("incomplete auth token list")
+	}
 	var created []*common.SDKTime
 	for _, k := range r.Items {
 		if k.LifecycleState == identity.AuthTokenLifecycleStateActive {
 			created = append(created, k.TimeCreated)
 		}
 	}
-	_, oldest, ok := credentialAges(created, now)
+	_, oldest, overdue, ok := credentialAges(created, now, credentialMaxAge)
 	if !ok {
 		return fmt.Errorf("undated auth token")
 	}
-	meta["auth_token_max_age_days"] = strconv.Itoa(oldest)
+	meta["auth_token_max_age_days"], meta["auth_token_overdue"] = strconv.Itoa(oldest), strconv.FormatBool(overdue)
 	return nil
 }

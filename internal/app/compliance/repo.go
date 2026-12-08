@@ -25,6 +25,10 @@ import (
 // projection is the group key, so every member of a group answers
 // evaluability identically and the result cannot change with read order.
 //
+// OCI security list and network security group rule lists (ingress, egress)
+// are reduced the same way: a JSON array collapses to '[]', anything else stays
+// raw so the Go decoder still sees an unreadable list as unreadable.
+//
 // sgRulesDecodable is deliberately stricter than encoding/json: it collapses a
 // rule list to '[]' only when every rule is an object of exactly the
 // sgIngressRule fields with their JSON types, and leaves anything else raw for
@@ -55,6 +59,7 @@ var inventorySamples = `SELECT provider, type,
 				arrayExists((pp, pt, pk) -> pp = provider AND (pt = '' OR pt = type) AND has(pk, kv.1) AND NOT hasAll(present, pk),
 					CAST(? AS Array(String)), CAST(? AS Array(String)), CAST(? AS Array(Array(String)))), kv.2,
 				provider = 'aws' AND type = 'security_group' AND kv.1 IN ('ingress', 'egress'), if(` + sgRulesDecodable + `, '[]', kv.2),
+				provider = 'oci' AND kv.1 IN ('ingress', 'egress'), if(isValidJSON(kv.2) AND JSONType(kv.2) = 'Array', '[]', kv.2),
 				'')), raw) AS evidence
 		FROM (
 			SELECT provider, type, raw, arrayMap(kv -> kv.1, raw) AS present

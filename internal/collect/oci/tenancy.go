@@ -22,14 +22,16 @@ const tenancyType = "oci_tenancy"
 // tenancy-wide findings: facts that no single asset owns. A flag is true only
 // when its read finished, so a denied read never counts as "none found".
 type scopeEvidence struct {
-	eventTypes    []string
+	eventRules    []eventRule
 	eventsRead    bool
 	subscriptions int
+	subTopics     []string
 	subsRead      bool
 	vcns          int
 	vcnsRead      bool
 	logs          []string
 	logsRead      bool
+	vaults        []string
 }
 
 // evidenceSink merges the evidence of every scope. complete is false for a
@@ -41,8 +43,9 @@ type evidenceSink struct {
 	compartments int
 	complete     bool
 
-	eventTypes     map[string]bool
-	eventsByRegion map[string][]string
+	vaults         map[string]map[string]bool
+	eventRules     map[string][]eventRule
+	activeTopics   map[string]bool
 	eventsRead     int
 	rootVCNs       int
 	subscriptions  int
@@ -56,7 +59,7 @@ type evidenceSink struct {
 
 func newEvidenceSink(tenancy string, regions, compartments int, complete bool) *evidenceSink {
 	return &evidenceSink{tenancy: tenancy, regions: regions, compartments: compartments, complete: complete,
-		eventTypes: map[string]bool{}, eventsByRegion: map[string][]string{}, logs: map[string]bool{}, logsRead: map[string]int{}, scopeFailed: map[string]bool{}}
+		vaults: map[string]map[string]bool{}, eventRules: map[string][]eventRule{}, activeTopics: map[string]bool{}, logs: map[string]bool{}, logsRead: map[string]int{}, scopeFailed: map[string]bool{}}
 }
 
 func logKey(region, service, category, resource string) string {
@@ -80,10 +83,13 @@ func (s *evidenceSink) add(region, compartment string, res collect.Result, ev sc
 	}
 	if ev.eventsRead {
 		s.eventsRead++
-		for _, t := range ev.eventTypes {
-			s.eventTypes[t] = true
+		s.eventRules[region] = ev.eventRules
+	}
+	for _, endpoint := range ev.vaults {
+		if s.vaults[region] == nil {
+			s.vaults[region] = map[string]bool{}
 		}
-		s.eventsByRegion[region] = ev.eventTypes
+		s.vaults[region][endpoint] = true
 	}
 	if ev.vcnsRead && compartment == s.tenancy {
 		s.rootVCNs += ev.vcns
@@ -91,6 +97,9 @@ func (s *evidenceSink) add(region, compartment string, res collect.Result, ev sc
 	if ev.subsRead {
 		s.subsRead++
 		s.subscriptions += ev.subscriptions
+		for _, t := range ev.subTopics {
+			s.activeTopics[t] = true
+		}
 	}
 	if ev.logsRead {
 		s.logsRead[region]++
@@ -160,17 +169,40 @@ func (s *evidenceSink) tenancyMeta() map[string]string {
 	defer s.mu.Unlock()
 	meta := map[string]string{}
 	if s.eventsRead == s.regions {
-		types := make([]string, 0, len(s.eventTypes))
-		for t := range s.eventTypes {
-			types = append(types, t)
+		var all []eventRule
+		for _, rules := range s.eventRules {
+			all = append(all, rules...)
 		}
-		slices.Sort(types)
-		meta["event_notification_types"] = strings.Join(types, ",")
+		confirmed, unconfirmed := s.classify(all)
+		meta["event_notification_types"], meta["event_notification_unconfirmed_types"] = confirmed, unconfirmed
 	}
 	if s.subscriptions > 0 || s.subsRead == s.regions*s.compartments {
 		meta["active_subscription_count"] = strconv.Itoa(s.subscriptions)
 	}
 	return meta
+}
+
+// vaultEndpoints returns the management endpoints of the vaults found in each
+// region.
+func (s *evidenceSink) vaultEndpoints() map[string][]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string][]string{}
+	for region, set := range s.vaults {
+		for endpoint := range set {
+			out[region] = append(out[region], endpoint)
+		}
+		slices.Sort(out[region])
+	}
+	return out
+}
+
+// markRootIncomplete records that something the root-compartment count relies
+// on was not fully read.
+func (s *evidenceSink) markRootIncomplete() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scopeFailed[s.tenancy] = true
 }
 
 func (s *evidenceSink) rootClean() bool {
@@ -196,13 +228,50 @@ func (s *evidenceSink) rootResourceCount(assets []asset.Asset) int {
 	return n
 }
 
+// classify splits the event types of rules into those delivered to a topic
+// with an active subscription and those whose delivery is unknown. A rule whose
+// topics have no active subscription delivers to nobody and is dropped, but
+// only once every scope's subscriptions were read: before that the topic may
+// have a subscription in a scope that failed. Callers hold the lock.
+func (s *evidenceSink) classify(rules []eventRule) (confirmed, unconfirmed string) {
+	subsComplete := s.subsRead == s.regions*s.compartments
+	seenC, seenU := map[string]bool{}, map[string]bool{}
+	for _, r := range rules {
+		switch {
+		case slices.ContainsFunc(r.topics, func(t string) bool { return s.activeTopics[t] }):
+			for _, t := range r.types {
+				seenC[t] = true
+			}
+		case !subsComplete:
+			for _, t := range r.types {
+				seenU[t] = true
+			}
+		}
+	}
+	return joinSorted(seenC), joinSorted(seenU)
+}
+
+func joinSorted(set map[string]bool) string {
+	out := make([]string, 0, len(set))
+	for t := range set {
+		out = append(out, t)
+	}
+	slices.Sort(out)
+	return strings.Join(out, ",")
+}
+
 // cloudGuardEvents returns the event types watched by rules in the root
-// compartment of one region. It is false when that region's rules were not read.
-func (s *evidenceSink) cloudGuardEvents(region string) (string, bool) {
+// compartment of one region, split like event_notification_types. It is false
+// when that region's rules were not read.
+func (s *evidenceSink) cloudGuardEvents(region string) (confirmed, unconfirmed string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	types, ok := s.eventsByRegion[region]
-	return strings.Join(types, ","), ok
+	rules, ok := s.eventRules[region]
+	if !ok {
+		return "", "", false
+	}
+	confirmed, unconfirmed = s.classify(rules)
+	return confirmed, unconfirmed, true
 }
 
 // readTenancy reads the identity and Cloud Guard settings of the whole tenancy
@@ -242,8 +311,8 @@ func readTenancy(ctx context.Context, cfg map[string]string, c identity.Identity
 			meta["cloud_guard_status"] = string(r.Status)
 		}
 		if r.ReportingRegion != nil && *r.ReportingRegion != "" {
-			if types, ok := sink.cloudGuardEvents(*r.ReportingRegion); ok {
-				meta["cloud_guard_event_types"] = types
+			if confirmed, unconfirmed, ok := sink.cloudGuardEvents(*r.ReportingRegion); ok {
+				meta["cloud_guard_event_types"], meta["cloud_guard_event_unconfirmed_types"] = confirmed, unconfirmed
 			}
 		}
 	}

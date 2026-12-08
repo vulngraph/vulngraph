@@ -28,7 +28,7 @@ func ociIdentityChecks() []Check {
 		},
 		Check{
 			ID: "oci-iam-admins-can-modify-tenancy-admins", Title: "IAM administrators can change the Administrators group",
-			Description: "A tenancy-wide policy statement lets a principal other than Administrators use or manage groups, users, identity-family or all-resources without a where-clause that excludes the Administrators group by name (target.group.name != 'Administrators'), so it can add itself to that group (CIS OCI 1.3). A clause that only mentions the target group, compares it with =, or sits inside an any list does not exclude it.",
+			Description: "A tenancy-wide policy statement lets a principal other than Administrators use or manage groups, users, identity-family or all-resources without a where-clause that excludes the Administrators group by name (target.group.name != 'Administrators'), so it can add itself to that group (CIS OCI 1.3). The same exclusion by the Administrators group id also counts. A clause that only mentions the target group, compares it with =, sits inside an any list or cannot be interpreted does not exclude it, so the statement is reported.",
 			Remediation: "Add a condition such as `where target.group.name != 'Administrators'` to the statement, or narrow it to the identity resources the group must manage.",
 			Type:        "misconfiguration", Severity: finding.SeverityHigh, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
 			Violates: func(a asset.Asset) bool { return a.Metadata["admin_group_update_principals"] != "" },
@@ -67,13 +67,10 @@ func ociIdentityChecks() []Check {
 		},
 		Check{
 			ID: "oci-user-api-key-old", Title: "IAM user API key is older than 90 days",
-			Description: "An active API signing key was created more than 90 days ago (CIS OCI 1.8). A long-lived key widens the window in which a leaked private key is usable.",
+			Description: "An active API signing key was created more than 90 days ago (CIS OCI 1.8), counted to the second: 90 days and one hour is overdue. A long-lived key widens the window in which a leaked private key is usable.",
 			Remediation: "Upload a new API key for the user, move clients to it and delete the old key.",
 			Type:        "hygiene", Severity: finding.SeverityMedium, Provider: asset.ProviderOCI, AssetType: ociUserType,
-			Violates: func(a asset.Asset) bool {
-				n, ok := ociNumber(a, "api_key_max_age_days")
-				return ok && n > ociCredentialMaxAgeDays
-			},
+			Violates: func(a asset.Asset) bool { return a.Metadata["api_key_overdue"] == "true" },
 			EvidenceFor: func(a asset.Asset) map[string]string {
 				return map[string]string{"oldest_key_age_days": a.Metadata["api_key_max_age_days"]}
 			},
@@ -83,10 +80,7 @@ func ociIdentityChecks() []Check {
 			Description: "An active customer secret key (S3-compatible credential) was created more than 90 days ago (CIS OCI 1.9).",
 			Remediation: "Create a new customer secret key, move clients to it and delete the old key.",
 			Type:        "hygiene", Severity: finding.SeverityMedium, Provider: asset.ProviderOCI, AssetType: ociUserType,
-			Violates: func(a asset.Asset) bool {
-				n, ok := ociNumber(a, "secret_key_max_age_days")
-				return ok && n > ociCredentialMaxAgeDays
-			},
+			Violates: func(a asset.Asset) bool { return a.Metadata["secret_key_overdue"] == "true" },
 			EvidenceFor: func(a asset.Asset) map[string]string {
 				return map[string]string{"oldest_key_age_days": a.Metadata["secret_key_max_age_days"]}
 			},
@@ -96,10 +90,7 @@ func ociIdentityChecks() []Check {
 			Description: "An active auth token was created more than 90 days ago (CIS OCI 1.10).",
 			Remediation: "Generate a new auth token, move clients to it and delete the old token.",
 			Type:        "hygiene", Severity: finding.SeverityMedium, Provider: asset.ProviderOCI, AssetType: ociUserType,
-			Violates: func(a asset.Asset) bool {
-				n, ok := ociNumber(a, "auth_token_max_age_days")
-				return ok && n > ociCredentialMaxAgeDays
-			},
+			Violates: func(a asset.Asset) bool { return a.Metadata["auth_token_overdue"] == "true" },
 			EvidenceFor: func(a asset.Asset) map[string]string {
 				return map[string]string{"oldest_token_age_days": a.Metadata["auth_token_max_age_days"]}
 			},

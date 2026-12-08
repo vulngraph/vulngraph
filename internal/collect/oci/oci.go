@@ -182,15 +182,21 @@ func collectRegional(ctx context.Context, cfg map[string]string, vm core.Compute
 			continue
 		}
 		for _, row := range rows {
-			state := row.Metadata["lifecycle_state"]
-			if (row.Type == "oci_instance" && state == string(core.InstanceLifecycleStateTerminated)) || (row.Type == "oci_oke_cluster" && state == string(containerengine.ClusterLifecycleStateDeleted)) {
-				res.OCITerminal = append(res.OCITerminal, collect.TerminalAsset{ID: row.ID, AssetType: row.Type, Region: row.Region})
-				continue
-			}
-			res.Assets = append(res.Assets, row)
+			splitTerminal(&res, row)
 		}
 	}
 	return res, nil
+}
+
+// splitTerminal files a listed resource as inventory, or as terminal proof when
+// Oracle lists it in the final state collect.OCITerminalStates names for its
+// type.
+func splitTerminal(res *collect.Result, row asset.Asset) {
+	if row.Metadata["lifecycle_state"] == collect.OCITerminalStates[row.Type] {
+		res.OCITerminal = append(res.OCITerminal, collect.TerminalAsset{ID: row.ID, AssetType: row.Type, Region: row.Region})
+		return
+	}
+	res.Assets = append(res.Assets, row)
 }
 
 func instancePage(ctx context.Context, cfg map[string]string, vm core.ComputeClient, page *string) ([]asset.Asset, *string, error) {
@@ -295,7 +301,12 @@ func instancePosture(v core.Instance, meta map[string]string) {
 	if v.PlatformConfig != nil && v.PlatformConfig.GetIsSecureBootEnabled() != nil {
 		meta["secure_boot_enabled"] = strconv.FormatBool(*v.PlatformConfig.GetIsSecureBootEnabled())
 	}
-	if v.LaunchOptions != nil && v.LaunchOptions.IsPvEncryptionInTransitEnabled != nil {
-		meta["in_transit_encryption_enabled"] = strconv.FormatBool(*v.LaunchOptions.IsPvEncryptionInTransitEnabled)
+	if lo := v.LaunchOptions; lo != nil {
+		switch {
+		case lo.IsEncryptionInTransitEnabled != nil:
+			meta["in_transit_encryption_enabled"] = strconv.FormatBool(*lo.IsEncryptionInTransitEnabled)
+		case lo.IsPvEncryptionInTransitEnabled != nil:
+			meta["in_transit_encryption_enabled"] = strconv.FormatBool(*lo.IsPvEncryptionInTransitEnabled)
+		}
 	}
 }

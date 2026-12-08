@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/oracle/oci-go-sdk/v65/events"
@@ -16,21 +15,38 @@ import (
 // value is ignored rather than stored.
 const maxEventPattern = 256
 
+// emptyJSON reports a condition value that constrains nothing.
+func emptyJSON(raw json.RawMessage) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "", "null", "{}", "[]", `""`:
+		return true
+	}
+	return false
+}
+
 // conditionEventTypes returns the event types an Events rule condition selects.
-// A condition without an eventType matches every event, which is reported as
-// the single pattern "*". It returns false when the condition narrows events by
-// their data (a rule for one resource does not watch the tenancy) or cannot be
-// read.
+// Every field of a condition narrows which events match, so a rule counts only
+// when its sole constraint is the event type: any other field with a value
+// (data, eventID, source, eventTypeVersion, ...) means the rule does not watch
+// the tenancy and it returns false, as it does for a condition that cannot be
+// read. A condition without an eventType matches every event and is reported as
+// the single pattern "*".
 func conditionEventTypes(condition string) ([]string, bool) {
 	var c map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(condition), &c); err != nil || c == nil {
 		return nil, false
 	}
-	if d := strings.TrimSpace(string(c["data"])); d != "" && d != "null" && d != "{}" {
-		return nil, false
+	var raw json.RawMessage
+	for k, v := range c {
+		if strings.EqualFold(k, "eventType") {
+			raw = v
+			continue
+		}
+		if !emptyJSON(v) {
+			return nil, false
+		}
 	}
-	raw, present := c["eventType"]
-	if !present {
+	if raw == nil {
 		return []string{"*"}, true
 	}
 	var many []string
@@ -53,27 +69,36 @@ func conditionEventTypes(condition string) ([]string, bool) {
 	return many, true
 }
 
-// notifiesTopic reports whether an enabled rule delivers to Notifications.
-func notifiesTopic(ctx context.Context, c events.EventsClient, id string) (bool, error) {
-	r, err := c.GetRule(ctx, events.GetRuleRequest{RuleId: &id})
-	if err != nil {
-		return false, err
-	}
-	if r.Actions == nil {
-		return false, fmt.Errorf("rule without actions")
-	}
-	for _, a := range r.Actions.Actions {
-		if _, ok := a.(events.NotificationServiceAction); ok && a.GetIsEnabled() != nil && *a.GetIsEnabled() && a.GetLifecycleState() == events.ActionLifecycleStateActive {
-			return true, nil
-		}
-	}
-	return false, nil
+// eventRule is an enabled, tenancy-wide rule that notifies at least one topic.
+type eventRule struct {
+	types  []string
+	topics []string
 }
 
-// readEventRules collects the event types watched by enabled, tenancy-wide
-// rules of one compartment that notify a topic.
-func readEventRules(ctx context.Context, c events.EventsClient, compartment string) ([]string, error) {
-	var types []string
+// ruleTopics returns the topics an enabled rule delivers to through its active
+// Notifications actions.
+func ruleTopics(ctx context.Context, c events.EventsClient, id string) ([]string, error) {
+	r, err := c.GetRule(ctx, events.GetRuleRequest{RuleId: &id})
+	if err != nil {
+		return nil, err
+	}
+	if r.Actions == nil {
+		return nil, fmt.Errorf("rule without actions")
+	}
+	var topics []string
+	for _, a := range r.Actions.Actions {
+		n, ok := a.(events.NotificationServiceAction)
+		if ok && a.GetIsEnabled() != nil && *a.GetIsEnabled() && a.GetLifecycleState() == events.ActionLifecycleStateActive && n.TopicId != nil && *n.TopicId != "" {
+			topics = append(topics, *n.TopicId)
+		}
+	}
+	return topics, nil
+}
+
+// readEventRules collects the enabled, tenancy-wide rules of one compartment
+// that notify a topic.
+func readEventRules(ctx context.Context, c events.EventsClient, compartment string) ([]eventRule, error) {
+	var rules []eventRule
 	req := events.ListRulesRequest{CompartmentId: &compartment}
 	err := networkPages(func(page *string) (*string, error) {
 		req.Page = page
@@ -92,12 +117,12 @@ func readEventRules(ctx context.Context, c events.EventsClient, compartment stri
 			if !ok {
 				continue
 			}
-			notifies, err := notifiesTopic(ctx, c, *rule.Id)
+			topics, err := ruleTopics(ctx, c, *rule.Id)
 			if err != nil {
 				return nil, err
 			}
-			if notifies {
-				types = append(types, t...)
+			if len(topics) > 0 {
+				rules = append(rules, eventRule{types: t, topics: topics})
 			}
 		}
 		return r.OpcNextPage, nil
@@ -105,12 +130,18 @@ func readEventRules(ctx context.Context, c events.EventsClient, compartment stri
 	if err != nil {
 		return nil, fmt.Errorf("list event rules: %w", err)
 	}
-	slices.Sort(types)
-	return slices.Compact(types), nil
+	return rules, nil
 }
 
-func countSubscriptions(ctx context.Context, c ons.NotificationDataPlaneClient, compartment string) (int, error) {
-	n := 0
+// subscriptions is what one compartment's subscription list yields: the
+// number of active subscriptions and the topics they belong to.
+type subscriptions struct {
+	count  int
+	topics []string
+}
+
+func readSubscriptions(ctx context.Context, c ons.NotificationDataPlaneClient, compartment string) (subscriptions, error) {
+	var out subscriptions
 	req := ons.ListSubscriptionsRequest{CompartmentId: &compartment}
 	err := networkPages(func(page *string) (*string, error) {
 		req.Page = page
@@ -122,16 +153,20 @@ func countSubscriptions(ctx context.Context, c ons.NotificationDataPlaneClient, 
 			return nil, fmt.Errorf("missing subscription list")
 		}
 		for _, s := range r.Items {
-			if s.LifecycleState == ons.SubscriptionSummaryLifecycleStateActive {
-				n++
+			if s.LifecycleState != ons.SubscriptionSummaryLifecycleStateActive {
+				continue
+			}
+			out.count++
+			if s.TopicId != nil && *s.TopicId != "" {
+				out.topics = append(out.topics, *s.TopicId)
 			}
 		}
 		return r.OpcNextPage, nil
 	})
 	if err != nil {
-		return 0, fmt.Errorf("list subscriptions: %w", err)
+		return subscriptions{}, fmt.Errorf("list subscriptions: %w", err)
 	}
-	return n, nil
+	return out, nil
 }
 
 // readLogs lists the enabled service logs of one compartment as sink keys.

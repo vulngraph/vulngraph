@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oracle/oci-go-sdk/v65/common"
 	"github.com/stretchr/testify/require"
 )
 
@@ -38,7 +39,8 @@ func TestReadUsers(t *testing.T) {
 			},
 			admins: map[string]bool{"u1": true},
 			meta: map[string]string{"local": "true", "console_password": "true", "mfa_activated": "false", "tenancy_admin": "true",
-				"api_key_count": "2", "api_key_max_age_days": "100", "secret_key_max_age_days": "91", "auth_token_max_age_days": "0"},
+				"api_key_count": "2", "api_key_max_age_days": "100", "api_key_overdue": "true", "secret_key_max_age_days": "91", "secret_key_overdue": "true",
+				"auth_token_max_age_days": "0", "auth_token_overdue": "false"},
 		},
 		{
 			name: "denied credential reads leave their keys absent",
@@ -56,7 +58,27 @@ func TestReadUsers(t *testing.T) {
 				ok("/users/u1/apiKeys", `[{"id":"k","lifecycleState":"ACTIVE"}]`), ok("/users/u1/customerSecretKeys", "[]"), ok("/users/u1/authTokens", "[]"),
 				ok("/users", "["+userRow+"]"),
 			},
-			absent:  []string{"api_key_count", "api_key_max_age_days"},
+			absent:  []string{"api_key_count", "api_key_max_age_days", "api_key_overdue"},
+			partial: true,
+		},
+		{
+			name: "a missing item list is unreadable, not an empty list",
+			routes: []route{
+				ok("/users/u1/apiKeys", "null"), ok("/users/u1/customerSecretKeys", "null"), ok("/users/u1/authTokens", "null"),
+				ok("/users", "["+userRow+"]"),
+			},
+			absent:  []string{"api_key_count", "secret_key_max_age_days", "auth_token_max_age_days"},
+			partial: true,
+		},
+		{
+			name: "a continuation page is unreadable, not a complete list",
+			routes: []route{
+				{contains: "/users/u1/apiKeys", status: 200, body: "[" + key("ACTIVE", 1) + "]", next: "p2"},
+				{contains: "/users/u1/customerSecretKeys", status: 200, body: "[]", next: "p2"},
+				{contains: "/users/u1/authTokens", status: 200, body: "[]", next: "p2"},
+				ok("/users", "["+userRow+"]"),
+			},
+			absent:  []string{"api_key_count", "api_key_overdue", "secret_key_overdue", "auth_token_overdue"},
 			partial: true,
 		},
 	}
@@ -186,4 +208,30 @@ func TestTenancyIdentityReads(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, map[string]bool{"u1": true}, m)
 	})
+}
+
+func TestCredentialOverdueIsExact(t *testing.T) {
+	created := func(age time.Duration) []*common.SDKTime {
+		return []*common.SDKTime{{Time: testNow.Add(-age)}}
+	}
+	tests := []struct {
+		name    string
+		age     time.Duration
+		days    int
+		overdue bool
+	}{
+		{"exactly 90 days", 90 * 24 * time.Hour, 90, false},
+		{"90 days and 23 hours", 90*24*time.Hour + 23*time.Hour, 90, true},
+		{"90 days and one second", 90*24*time.Hour + time.Second, 90, true},
+		{"91 days", 91 * 24 * time.Hour, 91, true},
+		{"89 days and 23 hours", 89*24*time.Hour + 23*time.Hour, 89, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, days, overdue, ok := credentialAges(created(tt.age), testNow, credentialMaxAge)
+			require.True(t, ok)
+			require.Equal(t, tt.days, days)
+			require.Equal(t, tt.overdue, overdue)
+		})
+	}
 }

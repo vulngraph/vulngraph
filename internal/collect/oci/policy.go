@@ -90,11 +90,28 @@ var excludeAdminsPattern = regexp.MustCompile(`(?i)target\.group\.name\s*!=\s*['
 // exclusion no longer excludes anything.
 var anyWrapperPattern = regexp.MustCompile(`(?i)\bany\s*\{`)
 
+// excludeAdminsByID matches the same exclusion written with the group's OCID.
+var excludeAdminsByID = regexp.MustCompile(`(?i)target\.group\.id\s*!=\s*['"]([^'"]+)['"]`)
+
 // excludesAdmins reports whether a where-clause provably keeps the statement
-// away from the Administrators group. A clause that merely mentions the target
-// group, compares it with =, or sits inside an "any" list does not.
-func excludesAdmins(where string) bool {
-	return excludeAdminsPattern.MatchString(where) && !anyWrapperPattern.MatchString(where)
+// away from the Administrators group: it must contain a != comparison of the
+// target group's name with Administrators, or of its id with the Administrators
+// group's OCID, outside any "any" list. A clause that merely mentions the
+// target group, compares it with =, or that this parser cannot interpret is
+// treated as no exclusion, the safe reading for a grant check.
+func excludesAdmins(where, adminGroupID string) bool {
+	if anyWrapperPattern.MatchString(where) {
+		return false
+	}
+	if excludeAdminsPattern.MatchString(where) {
+		return true
+	}
+	for _, m := range excludeAdminsByID.FindAllStringSubmatch(where, -1) {
+		if adminGroupID != "" && m[1] == adminGroupID {
+			return true
+		}
+	}
+	return false
 }
 
 // policyGrants lists the principals other than the tenancy Administrators
@@ -119,7 +136,7 @@ func policyGrants(statements []string, adminGroupID string) (unrestricted, admin
 				seenU[l] = true
 				unrestricted = append(unrestricted, l)
 			}
-			if !seenA[l] && !excludesAdmins(s.where) && slices.Contains([]string{"all-resources", "groups", "users", "identity-family"}, s.resource) {
+			if !seenA[l] && !excludesAdmins(s.where, adminGroupID) && slices.Contains([]string{"all-resources", "groups", "users", "identity-family"}, s.resource) {
 				seenA[l] = true
 				adminUpdate = append(adminUpdate, l)
 			}

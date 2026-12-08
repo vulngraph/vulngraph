@@ -121,7 +121,7 @@ func evidenceCorpus() []asset.Asset {
 				typ = "k8s_role_binding"
 			}
 			values := append(append([]string{}, chk.ProbeValues...), "observed", "")
-			if slices.Contains(chk.RequiredKeys, "ingress") {
+			if slices.Contains(chk.RequiredKeys, "ingress") || slices.Contains(chk.RequiredKeys, "egress") {
 				values = append(values, sgRuleLists...)
 			}
 			n := len(chk.RequiredKeys)
@@ -284,4 +284,23 @@ func TestCompute_AssessmentIsReadOrderIndependent(t *testing.T) {
 		diverged = !maps.Equal(oldWant, got)
 	}
 	require.True(t, diverged, "the corpus must catch key-set-only grouping's order dependence")
+}
+
+// An Oracle event check whose rule delivery is unconfirmed is not evaluable,
+// and the reduction keeps the values that say so.
+func TestReduceEvidence_KeepsOCIEventDeliveryValues(t *testing.T) {
+	reg := checks.Default()
+	chk, ok := reg.ByID("oci-no-idp-change-notification")
+	require.True(t, ok)
+	svc := NewService(fakeFindings{}, &fakeInventory{}, reg, &fakeConnectors{})
+	spec := svc.evidenceSpec([]string{chk.ID})
+	for _, k := range chk.RequiredKeys {
+		require.Contains(t, spec.ValueKeys, k)
+	}
+	const idp = "com.oraclecloud.identitycontrolplane.createidentityprovider,com.oraclecloud.identitycontrolplane.deleteidentityprovider,com.oraclecloud.identitycontrolplane.updateidentityprovider"
+	unknown := asset.Asset{Provider: asset.ProviderOCI, Type: "oci_tenancy", Metadata: map[string]string{"event_notification_types": "", "event_notification_unconfirmed_types": idp}}
+	require.False(t, chk.Evaluable(unknown))
+	require.False(t, chk.Evaluable(reduceEvidence(spec, unknown)))
+	settled := asset.Asset{Provider: asset.ProviderOCI, Type: "oci_tenancy", Metadata: map[string]string{"event_notification_types": idp, "event_notification_unconfirmed_types": ""}}
+	require.True(t, chk.Evaluable(reduceEvidence(spec, settled)))
 }

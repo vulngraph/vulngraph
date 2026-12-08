@@ -63,6 +63,15 @@ func TestCloudEvidence(t *testing.T) {
 	never := cloudEvidence([]connector.Connector{conn(connector.TypeAWS, &syncedAt), conn(connector.TypeAWS, nil)},
 		map[string]bool{"aws": true}, now)["aws"]
 	require.True(t, never.Stale, "one account that never synced makes the cloud stale")
+
+	ociPartial := conn(connector.TypeOCI, &syncedAt)
+	ociPartial.PartialStreak = connector.DefaultPartialStreakThreshold
+	require.Equal(t, CloudEvidence{Provider: "oci", Connectors: 1, HasInventory: true, EvidenceAsOf: syncedAt},
+		cloudEvidence([]connector.Connector{conn(connector.TypeOCI, &syncedAt)}, map[string]bool{"oci": true}, now)["oci"], "a healthy Oracle Cloud connector vouches for its inventory")
+	require.True(t, cloudEvidence([]connector.Connector{conn(connector.TypeOCI, nil)}, map[string]bool{"oci": true}, now)["oci"].Stale, "a never-synced Oracle Cloud connector is stale")
+	require.True(t, cloudEvidence([]connector.Connector{ociPartial}, map[string]bool{"oci": true}, now)["oci"].Stale, "a repeatedly partial Oracle Cloud connector cannot vouch")
+	require.Equal(t, CloudEvidence{Provider: "oci", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true},
+		cloudEvidence([]connector.Connector{conn(connector.TypeOCI, &syncedAt)}, nil, now)["oci"], "a configured Oracle Cloud connector with no inventory is in scope and stale")
 	require.True(t, never.EvidenceAsOf.IsZero(), "and its evidence age unknown, not the other account's date")
 
 	empty := cloudEvidence([]connector.Connector{conn(connector.TypeAzure, &syncedAt)}, nil, now)["azure"]

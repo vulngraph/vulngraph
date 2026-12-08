@@ -1,159 +1,9 @@
 package checks
 
 import (
-	"slices"
-	"strings"
-
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
-
-// ociEventControl is one CIS Events-rule control. A control is met when every
-// type of any one alternative is watched.
-type ociEventControl struct {
-	control      string
-	alternatives [][]string
-}
-
-func ociControl(control string, types ...string) ociEventControl {
-	return ociEventControl{control: control, alternatives: [][]string{types}}
-}
-
-const (
-	ociIdentityEvents = "com.oraclecloud.identitycontrolplane."
-	ociNetworkEvents  = "com.oraclecloud.virtualnetwork."
-	ociNATEvents      = "com.oraclecloud.natgateway."
-	ociServiceGWEvent = "com.oraclecloud.servicegateway."
-)
-
-// ociCloudGuardEvents are the Cloud Guard problem events CIS 4.15 expects a
-// rule in the Cloud Guard reporting region to watch.
-var ociCloudGuardEvents = []string{"com.oraclecloud.cloudguard.problemdetected", "com.oraclecloud.cloudguard.problemdismissed", "com.oraclecloud.cloudguard.problemremediated"}
-
-// ociRequiredEvents are the event types an Events rule must notify on for the
-// CIS OCI 4.3-4.12 and 4.18 controls, as the collector normalizes them (lower
-// case, without a .begin or .end suffix). One evaluator matches the collected
-// types against it, so a new control is a row here, not a new check. Control
-// 4.4 accepts the current add/remove names or the legacy create/delete names.
-var ociRequiredEvents = []ociEventControl{
-	ociControl("4.3", ociIdentityEvents+"createidentityprovider", ociIdentityEvents+"deleteidentityprovider", ociIdentityEvents+"updateidentityprovider"),
-	{control: "4.4", alternatives: [][]string{
-		{ociIdentityEvents + "addidpgroupmapping", ociIdentityEvents + "removeidpgroupmapping", ociIdentityEvents + "updateidpgroupmapping"},
-		{ociIdentityEvents + "createidpgroupmapping", ociIdentityEvents + "deleteidpgroupmapping", ociIdentityEvents + "updateidpgroupmapping"},
-	}},
-	ociControl("4.5", ociIdentityEvents+"creategroup", ociIdentityEvents+"deletegroup", ociIdentityEvents+"updategroup"),
-	ociControl("4.6", ociIdentityEvents+"createpolicy", ociIdentityEvents+"deletepolicy", ociIdentityEvents+"updatepolicy"),
-	ociControl("4.7", ociIdentityEvents+"createuser", ociIdentityEvents+"deleteuser", ociIdentityEvents+"updateuser", ociIdentityEvents+"updateusercapabilities", ociIdentityEvents+"updateuserstate"),
-	ociControl("4.8", ociNetworkEvents+"createvcn", ociNetworkEvents+"deletevcn", ociNetworkEvents+"updatevcn"),
-	ociControl("4.9", ociNetworkEvents+"changeroutetablecompartment", ociNetworkEvents+"createroutetable", ociNetworkEvents+"deleteroutetable", ociNetworkEvents+"updateroutetable"),
-	ociControl("4.10", ociNetworkEvents+"changesecuritylistcompartment", ociNetworkEvents+"createsecuritylist", ociNetworkEvents+"deletesecuritylist", ociNetworkEvents+"updatesecuritylist"),
-	ociControl("4.11", ociNetworkEvents+"changenetworksecuritygroupcompartment", ociNetworkEvents+"createnetworksecuritygroup", ociNetworkEvents+"deletenetworksecuritygroup", ociNetworkEvents+"updatenetworksecuritygroup"),
-	ociControl("4.12",
-		ociNetworkEvents+"createdrg", ociNetworkEvents+"deletedrg", ociNetworkEvents+"updatedrg",
-		ociNetworkEvents+"createdrgattachment", ociNetworkEvents+"deletedrgattachment", ociNetworkEvents+"updatedrgattachment",
-		ociNetworkEvents+"changeinternetgatewaycompartment", ociNetworkEvents+"createinternetgateway", ociNetworkEvents+"deleteinternetgateway", ociNetworkEvents+"updateinternetgateway",
-		ociNetworkEvents+"changelocalpeeringgatewaycompartment", ociNetworkEvents+"createlocalpeeringgateway", ociNetworkEvents+"deletelocalpeeringgateway", ociNetworkEvents+"updatelocalpeeringgateway",
-		ociNATEvents+"changenatgatewaycompartment", ociNATEvents+"createnatgateway", ociNATEvents+"deletenatgateway", ociNATEvents+"updatenatgateway",
-		ociServiceGWEvent+"attachserviceid", ociServiceGWEvent+"changeservicegatewaycompartment", ociServiceGWEvent+"createservicegateway", ociServiceGWEvent+"deleteservicegateway", ociServiceGWEvent+"detachserviceid", ociServiceGWEvent+"updateservicegateway"),
-	ociControl("4.18", "com.oraclecloud.identitysignon.interactivelogin"),
-}
-
-// maxEventPattern bounds the length of a collected event type pattern that the
-// matcher honours.
-const maxEventPattern = 256
-
-// ociGlobMatch reports whether s matches pattern, where * stands for any run
-// of characters (including none) at any position. It never backtracks beyond
-// the last star, so its cost is bounded by len(pattern)*len(s).
-func ociGlobMatch(pattern, s string) bool {
-	p, i, star, mark := 0, 0, -1, 0
-	for i < len(s) {
-		switch {
-		case p < len(pattern) && pattern[p] == '*':
-			star, mark = p, i
-			p++
-		case p < len(pattern) && pattern[p] == s[i]:
-			p++
-			i++
-		case star >= 0:
-			mark++
-			i, p = mark, star+1
-		default:
-			return false
-		}
-	}
-	for p < len(pattern) && pattern[p] == '*' {
-		p++
-	}
-	return p == len(pattern)
-}
-
-// ociEventWatched reports whether a collected event type covers want. A *
-// anywhere in a collected type matches any run of characters. The collector
-// strips a .begin or .end suffix from what a rule lists, so a pattern is also
-// tried against want with either suffix put back.
-func ociEventWatched(collected map[string]bool, want string) bool {
-	if collected[want] {
-		return true
-	}
-	forms := [...]string{want, want + ".begin", want + ".end"}
-	for t := range collected {
-		if !strings.Contains(t, "*") || len(t) > maxEventPattern {
-			continue
-		}
-		for _, f := range forms {
-			if ociGlobMatch(t, f) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func ociAllWatched(collected map[string]bool, types []string) bool {
-	for _, t := range types {
-		if !ociEventWatched(collected, t) {
-			return false
-		}
-	}
-	return true
-}
-
-func ociCollectedTypes(raw string) map[string]bool {
-	collected := map[string]bool{}
-	for _, t := range strings.Split(raw, ",") {
-		collected[t] = true
-	}
-	return collected
-}
-
-// ociMissingEventControls lists the controls whose event types are not all
-// watched. The types may come from several rules, because each rule the
-// collector keeps is enabled, in the root compartment, free of a data filter
-// and has an active notification action: any one of them delivers its events.
-// Nil when the rules were not read.
-func ociMissingEventControls(a asset.Asset) []string {
-	raw, ok := a.Metadata["event_notification_types"]
-	if !ok {
-		return nil
-	}
-	collected := ociCollectedTypes(raw)
-	var missing []string
-	for _, row := range ociRequiredEvents {
-		if !slices.ContainsFunc(row.alternatives, func(types []string) bool { return ociAllWatched(collected, types) }) {
-			missing = append(missing, row.control)
-		}
-	}
-	return missing
-}
-
-// ociCloudGuardEventsMissing reports that the rules of the Cloud Guard
-// reporting region do not watch every problem event. It is false when those
-// rules were not read.
-func ociCloudGuardEventsMissing(a asset.Asset) bool {
-	raw, ok := a.Metadata["cloud_guard_event_types"]
-	return ok && !ociAllWatched(ociCollectedTypes(raw), ociCloudGuardEvents)
-}
 
 func ociMonitoringChecks() []Check {
 	return []Check{
@@ -170,23 +20,6 @@ func ociMonitoringChecks() []Check {
 			Remediation: "Create a Notifications topic and subscribe an email address, Slack channel or paging endpoint to it.",
 			Type:        "logging", Severity: finding.SeverityLow, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
 			Violates: func(a asset.Asset) bool { return a.Metadata["active_subscription_count"] == "0" },
-		},
-		Check{
-			ID: "oci-event-notifications-missing", Title: "Events rules do not notify on security-relevant changes",
-			Description: "Some CIS controls have event types that no Events rule notifies on: identity provider, IdP group mapping, group, policy and user changes, VCN, route table, security list, network security group and network gateway changes, and local user sign-ins. A rule counts when it is enabled, in the root compartment, has no data filter and has an active Notifications action; a rule with no event type counts for every type. A control may be met by several such rules together. A rule in any connected region counts. One finding lists every missing control.",
-			Remediation: "Create Events rules in the root compartment for the listed event types with a Notifications action pointing at a subscribed topic.",
-			Type:        "logging", Severity: finding.SeverityLow, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
-			Violates: func(a asset.Asset) bool { return len(ociMissingEventControls(a)) > 0 },
-			EvidenceFor: func(a asset.Asset) map[string]string {
-				return map[string]string{"missing_controls": strings.Join(ociMissingEventControls(a), ", ")}
-			},
-		},
-		Check{
-			ID: "oci-cloud-guard-problem-events-missing", Title: "No Events rule notifies on every Cloud Guard problem event",
-			Description: "No enabled Events rule in the root compartment of the Cloud Guard reporting region, without a data filter and with an active Notifications action, watches problem detected, dismissed and remediated events together (CIS OCI 4.15). Rules in other regions do not receive Cloud Guard events.",
-			Remediation: "In the Cloud Guard reporting region, create an Events rule in the root compartment for the Cloud Guard problem detected, dismissed and remediated events with a Notifications action pointing at a subscribed topic.",
-			Type:        "logging", Severity: finding.SeverityLow, Provider: asset.ProviderOCI, AssetType: ociTenancyType,
-			Violates: ociCloudGuardEventsMissing,
 		},
 		Check{
 			ID: "oci-subnet-no-flow-logs", Title: "Subnet has no VCN flow logs",
@@ -215,8 +48,7 @@ func ociMonitoringChecks() []Check {
 			Type:        "hygiene", Severity: finding.SeverityMedium, Provider: asset.ProviderOCI, AssetType: "oci_kms_key",
 			Violates: func(a asset.Asset) bool {
 				interval, okInterval := ociNumber(a, "auto_rotation_interval_days")
-				age, okAge := ociNumber(a, "current_version_age_days")
-				return okInterval && okAge && !(interval > 0 && interval <= 365) && age > 365
+				return okInterval && !(interval > 0 && interval <= 365) && a.Metadata["current_version_overdue"] == "true"
 			},
 			EvidenceFor: func(a asset.Asset) map[string]string {
 				return map[string]string{"version_age_days": a.Metadata["current_version_age_days"], "auto_rotation_interval_days": a.Metadata["auto_rotation_interval_days"]}

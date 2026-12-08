@@ -333,6 +333,21 @@ func TestAuditedPodScopeCannotCoverSiblingCluster(t *testing.T) {
 	}
 }
 
+func TestOCITerminalProofCoversEveryTerminalType(t *testing.T) {
+	stored := map[string]connector.StoredAssetHash{}
+	var terminals []collect.TerminalAsset
+	for typ := range collect.OCITerminalStates {
+		stored[typ] = connector.StoredAssetHash{AssetType: typ, Region: "east"}
+		terminals = append(terminals, collect.TerminalAsset{ID: typ, AssetType: typ, Region: "east"})
+	}
+	stored["bucket"] = connector.StoredAssetHash{AssetType: "oci_bucket", Region: "east"}
+	stored["user"] = connector.StoredAssetHash{AssetType: "oci_user", Region: "global"}
+	terminals = append(terminals, collect.TerminalAsset{ID: "bucket", AssetType: "oci_bucket", Region: "east"}, collect.TerminalAsset{ID: "user", AssetType: "oci_user", Region: "global"})
+	got := ociTerminalDecision(stored, collect.Result{Partial: true, OCITerminal: terminals}).Deleted
+	require.ElementsMatch(t, []string{"oci_instance", "oci_oke_cluster", "oci_block_volume", "oci_boot_volume", "oci_file_system", "oci_subnet", "oci_security_list", "oci_network_security_group", "oci_kms_key"}, got,
+		"volumes, file systems, network resources and keys retire on Oracle's tombstone; buckets and users have none")
+}
+
 func TestOCITerminalProofSurvivesSiblingDenial(t *testing.T) {
 	vm := connector.StoredAssetHash{AssetType: "oci_instance", Region: "east"}
 	stored := map[string]connector.StoredAssetHash{"ended": vm, "denied": vm, "moved": vm, "live": vm, "wrong-region": vm, "wrong-type": vm}

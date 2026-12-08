@@ -97,11 +97,14 @@ limits are in [capabilities](capabilities.md).
   are not inventoried ([coverage](cspm-coverage.md)). Tenancy-wide checks, flow-log and
   bucket-logging absence, and root-compartment resources need tenancy discovery mode; a
   single-scope connector reports a log as present but never as missing. Listing network
-  security group rules needs `use network-security-groups`. Cloudflare DNS records do not get the dangling-record checks that Route 53 and Cloud DNS
+  security group rules needs `use network-security-groups`, which the connecting guide limits with a `request.permission` condition. Cloudflare DNS records do not get the dangling-record checks that Route 53 and Cloud DNS
   records get. A Cloudflare Access application records its routes, not who its policies admit.
-- **An Oracle Cloud resource is retired only when Oracle reports it terminated.** A deleted
-  bucket, a removed compartment or a resource Vulngraph can no longer read stays in inventory,
-  with its open findings, until the asset freshness expiry removes it.
+- **An Oracle Cloud resource is retired only when Oracle reports it terminated.** Instances,
+  clusters, volumes, boot volumes, file systems, subnets, security lists, network security
+  groups and Vault keys are retired when their listing shows Oracle's final state (terminated or
+  deleted). A deleted bucket or IAM user, whose listing simply stops showing it, a removed
+  compartment or a resource Vulngraph can no longer read stays in inventory, with its open
+  findings, until the asset freshness expiry removes it.
 - **A note is not checked against the asset or finding it names.** The subject id is stored as
   given, so a note on an id that does not exist is accepted and shown nowhere until something
   with that id exists.

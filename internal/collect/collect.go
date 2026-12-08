@@ -27,13 +27,30 @@ type TerminalAsset struct {
 	Region    string
 }
 
+// OCITerminalStates names, per Oracle asset type, the lifecycle state in which
+// Oracle reports the resource gone for good. Only such a listing is positive
+// proof of deletion; absence and permission denial are not. A type that is not
+// here (buckets, IAM users) is never retired by proof.
+var OCITerminalStates = map[string]string{
+	"oci_instance":               "TERMINATED",
+	"oci_oke_cluster":            "DELETED",
+	"oci_block_volume":           "TERMINATED",
+	"oci_boot_volume":            "TERMINATED",
+	"oci_file_system":            "DELETED",
+	"oci_subnet":                 "TERMINATED",
+	"oci_security_list":          "TERMINATED",
+	"oci_network_security_group": "TERMINATED",
+	"oci_kms_key":                "DELETED",
+}
+
 // Result is what a collector discovered in one run. Findings carries provider-
 // native findings (e.g. AWS GuardDuty, GCP SCC) that the provider already
 // computed — distinct from the CSPM findings the sync worker derives from
 // Assets via the check registry. The sync worker records both.
 type Result struct {
-	// OCITerminal records only explicit TERMINATED instances and DELETED clusters
-	// from successfully paginated families. A missing resource never enters it.
+	// OCITerminal records only resources Oracle itself lists in the final
+	// lifecycle state OCITerminalStates names for their type, from successfully
+	// paginated families. A missing resource never enters it.
 	OCITerminal []TerminalAsset
 	Assets      []asset.Asset
 	Edges       []asset.Edge

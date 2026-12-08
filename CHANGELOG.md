@@ -10,7 +10,7 @@ contain breaking changes; they are called out in its entry.
 ### Added
 
 - Oracle Cloud posture checks mapped control by control to the CIS Oracle Cloud Infrastructure
-  Foundations Benchmark 3.1.2: 33 checks across IAM policies, local-user MFA, API key, secret
+  Foundations Benchmark 3.1.2: 43 checks across IAM policies, local-user MFA, API key, secret
   key and auth token age, security list and network security group exposure, the default security
   list, Compute instance metadata, Secure Boot and in-transit encryption, Events notification
   rules, subscriptions, flow and bucket write logs, Cloud Guard, Vault key rotation, customer-managed
@@ -20,7 +20,12 @@ contain breaking changes; they are called out in its entry.
   Cloud Guard reporting region. IAM checks consider `use` grants on users and groups and require a
   where-clause that excludes the Administrators group, check password complexity, and flag every user
   with a console password and no MFA. The default security list check covers egress, flow logs count
-  when set on the subnet or its VCN, and key rotation ages the key's current version. The
+  when set on the subnet or its VCN, and key rotation ages the key's current version. Each Events
+  control has its own check, a rule must carry no condition besides the event type and send to a topic
+  with an active subscription (unknown when subscriptions were not read), and keys are listed in every
+  compartment of the vault's region. Volumes, file systems, subnets, security lists, network security
+  groups and Vault keys retire when Oracle lists them terminated or deleted, and Oracle Cloud
+  evidence appears in the compliance view. The
   collector now also reads block and boot volumes, file systems, subnets, security lists, network
   security groups, Vault keys, service logs, and, with tenancy discovery, IAM users and policies and
   tenancy settings. A denied read leaves its setting unknown and the sync partial, never compliant. The

@@ -62,17 +62,18 @@ func TestSinkTenancyMeta(t *testing.T) {
 	t.Run("every region read", func(t *testing.T) {
 		sink := newEvidenceSink("tenant", 2, 1, true)
 		for _, region := range []string{"r1", "r2"} {
-			res, ev := root(scopeEvidence{eventsRead: true, eventTypes: []string{"b", "a"}, subsRead: true}, false)
+			res, ev := root(scopeEvidence{eventsRead: true, eventRules: []eventRule{{types: []string{"b", "a"}, topics: []string{"t"}}}, subsRead: true, subscriptions: 1, subTopics: []string{"t"}}, false)
 			sink.add(region, "tenant", res, ev, nil)
 		}
 		meta := sink.tenancyMeta()
 		require.Equal(t, "a,b", meta["event_notification_types"])
-		require.Equal(t, "0", meta["active_subscription_count"])
+		require.Equal(t, "2", meta["active_subscription_count"])
+		require.Empty(t, meta["event_notification_unconfirmed_types"])
 		require.True(t, sink.rootClean())
 	})
 	t.Run("a region unread leaves the absence facts unknown", func(t *testing.T) {
 		sink := newEvidenceSink("tenant", 2, 1, true)
-		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{eventsRead: true, eventTypes: []string{"a"}, subsRead: true}, nil)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{eventsRead: true, eventRules: []eventRule{{types: []string{"a"}, topics: []string{"t"}}}, subsRead: true}, nil)
 		sink.add("r2", "tenant", collect.Result{}, scopeEvidence{}, fmt.Errorf("denied"))
 		meta := sink.tenancyMeta()
 		require.NotContains(t, meta, "event_notification_types")
@@ -190,7 +191,7 @@ func TestReadTenancy(t *testing.T) {
 	sinkFor := func() *evidenceSink {
 		s := newEvidenceSink("tenant", 1, 3, true)
 		s.add("eu-frankfurt-1", "tenant", collect.Result{Assets: []asset.Asset{{Type: "oci_bucket", Metadata: map[string]string{"compartment_id": "tenant"}}}},
-			scopeEvidence{eventsRead: true, eventTypes: []string{"x"}, subsRead: true, subscriptions: 1}, nil)
+			scopeEvidence{eventsRead: true, eventRules: []eventRule{{types: []string{"x"}, topics: []string{"t"}}}, subsRead: true, subscriptions: 1, subTopics: []string{"t"}}, nil)
 		return s
 	}
 	read := func(t *testing.T, routes []route) collect.Result {
@@ -267,5 +268,62 @@ func TestReadTenancy(t *testing.T) {
 		res := read(t, routes)
 		require.True(t, res.Partial)
 		require.NotContains(t, byID(t, res.Assets, "u1").Metadata, "tenancy_admin")
+	})
+}
+
+func TestSinkEventRulesNeedASubscribedTopic(t *testing.T) {
+	rule := func(topic string, types ...string) []eventRule {
+		return []eventRule{{types: types, topics: []string{topic}}}
+	}
+	subs := func(topics ...string) scopeEvidence {
+		return scopeEvidence{subsRead: true, subscriptions: len(topics), subTopics: topics}
+	}
+	t.Run("a rule on a topic with an active subscription is confirmed", func(t *testing.T) {
+		sink := newEvidenceSink("tenant", 1, 2, true)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{eventsRead: true, eventRules: rule("t", "a")}, nil)
+		sink.add("r1", "tenant", collect.Result{}, subs(), nil)
+		sink.add("r1", "child", collect.Result{}, subs("t"), nil)
+		meta := sink.tenancyMeta()
+		require.Equal(t, "a", meta["event_notification_types"])
+		require.Empty(t, meta["event_notification_unconfirmed_types"])
+	})
+	t.Run("a rule on a topic nobody subscribes to is dropped once every scope was read", func(t *testing.T) {
+		sink := newEvidenceSink("tenant", 1, 2, true)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{eventsRead: true, eventRules: rule("t", "a"), subsRead: true}, nil)
+		sink.add("r1", "child", collect.Result{}, subs("other"), nil)
+		meta := sink.tenancyMeta()
+		require.Empty(t, meta["event_notification_types"])
+		require.Empty(t, meta["event_notification_unconfirmed_types"])
+		require.Contains(t, meta, "event_notification_types")
+	})
+	t.Run("an unread subscription scope makes the rule unknown", func(t *testing.T) {
+		sink := newEvidenceSink("tenant", 1, 2, true)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{eventsRead: true, eventRules: rule("t", "a"), subsRead: true}, nil)
+		sink.add("r1", "child", collect.Result{}, scopeEvidence{}, nil)
+		meta := sink.tenancyMeta()
+		require.Empty(t, meta["event_notification_types"])
+		require.Equal(t, "a", meta["event_notification_unconfirmed_types"])
+	})
+	t.Run("a confirmed rule is not also unconfirmed", func(t *testing.T) {
+		sink := newEvidenceSink("tenant", 1, 2, true)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{eventsRead: true, eventRules: append(rule("t", "a"), rule("u", "b")...), subsRead: true, subscriptions: 1, subTopics: []string{"t"}}, nil)
+		sink.add("r1", "child", collect.Result{}, scopeEvidence{}, nil)
+		meta := sink.tenancyMeta()
+		require.Equal(t, "a", meta["event_notification_types"])
+		require.Equal(t, "b", meta["event_notification_unconfirmed_types"])
+	})
+	t.Run("Cloud Guard events use the reporting region's rules", func(t *testing.T) {
+		sink := newEvidenceSink("tenant", 2, 1, true)
+		sink.add("r1", "tenant", collect.Result{}, scopeEvidence{eventsRead: true, eventRules: rule("t", "x"), subsRead: true, subscriptions: 1, subTopics: []string{"t"}}, nil)
+		sink.add("r2", "tenant", collect.Result{}, scopeEvidence{eventsRead: true, eventRules: rule("t", "y"), subsRead: true}, nil)
+		confirmed, unconfirmed, ok := sink.cloudGuardEvents("r1")
+		require.True(t, ok)
+		require.Equal(t, "x", confirmed)
+		require.Empty(t, unconfirmed)
+		confirmed, _, ok = sink.cloudGuardEvents("r2")
+		require.True(t, ok)
+		require.Equal(t, "y", confirmed, "the topic is subscribed in the other region's read")
+		_, _, ok = sink.cloudGuardEvents("r3")
+		require.False(t, ok)
 	})
 }

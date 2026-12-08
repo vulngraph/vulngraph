@@ -30,7 +30,7 @@ func volumePage(ctx context.Context, cfg map[string]string, vm core.Blockstorage
 		if !same(v.CompartmentId, compartment) || v.Id == nil || *v.Id == "" {
 			return nil, nil, fmt.Errorf("invalid volume identity")
 		}
-		if v.LifecycleState == core.VolumeLifecycleStateTerminating || v.LifecycleState == core.VolumeLifecycleStateTerminated {
+		if v.LifecycleState == core.VolumeLifecycleStateTerminating {
 			continue
 		}
 		a := regionalAsset(cfg, "oci_block_volume", *v.Id, v.DisplayName, string(v.LifecycleState))
@@ -54,7 +54,7 @@ func bootVolumePage(ctx context.Context, cfg map[string]string, vm core.Blocksto
 		if !same(v.CompartmentId, compartment) || v.Id == nil || *v.Id == "" {
 			return nil, nil, fmt.Errorf("invalid boot volume identity")
 		}
-		if v.LifecycleState == core.BootVolumeLifecycleStateTerminating || v.LifecycleState == core.BootVolumeLifecycleStateTerminated {
+		if v.LifecycleState == core.BootVolumeLifecycleStateTerminating {
 			continue
 		}
 		a := regionalAsset(cfg, "oci_boot_volume", *v.Id, v.DisplayName, string(v.LifecycleState))
@@ -78,7 +78,7 @@ func fileSystemPage(ctx context.Context, cfg map[string]string, fs filestorage.F
 		if !same(v.CompartmentId, compartment) || v.Id == nil || *v.Id == "" {
 			return nil, nil, fmt.Errorf("invalid file system identity")
 		}
-		if v.LifecycleState == filestorage.FileSystemSummaryLifecycleStateDeleting || v.LifecycleState == filestorage.FileSystemSummaryLifecycleStateDeleted {
+		if v.LifecycleState == filestorage.FileSystemSummaryLifecycleStateDeleting {
 			continue
 		}
 		a := regionalAsset(cfg, "oci_file_system", *v.Id, v.DisplayName, string(v.LifecycleState))

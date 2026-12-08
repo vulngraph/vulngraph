@@ -255,6 +255,11 @@ func (s *Service) evidenceSpec(ids []string) EvidenceSpec {
 			}
 			for _, k := range chk.RequiredKeys {
 				keySet[k] = true
+				// A Conclusive hook judges the values of the evidence, so the
+				// sample must keep them.
+				if chk.Conclusive != nil {
+					valueSet[k] = true
+				}
 				// IAM evaluability removes partial role/tier evidence before
 				// probing. Raw-present keys may therefore participate in a probe;
 				// their values cannot be collapsed based on raw missingness alone.

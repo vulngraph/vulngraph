@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/oracle/oci-go-sdk/v65/common"
 	"github.com/oracle/oci-go-sdk/v65/core"
@@ -60,14 +59,7 @@ func newPostureClients(p common.ConfigurationProvider, h *http.Client) (postureC
 	if c.logs, err = logging.NewLoggingManagementClientWithConfigurationProvider(p); err != nil {
 		return c, fmt.Errorf("oci: cannot initialize logging client")
 	}
-	c.mgmt = func(endpoint string) (keymanagement.KmsManagementClient, error) {
-		m, err := keymanagement.NewKmsManagementClientWithConfigurationProvider(p, endpoint)
-		if err != nil {
-			return m, fmt.Errorf("oci: cannot initialize key management client")
-		}
-		m.HTTPClient = h
-		return m, nil
-	}
+	c.mgmt = newManagementClient(p, h)
 	c.identity.HTTPClient, c.block.HTTPClient, c.files.HTTPClient, c.net.HTTPClient = h, h, h, h
 	c.vaults.HTTPClient, c.events.HTTPClient, c.subs.HTTPClient, c.logs.HTTPClient = h, h, h, h
 	return c, nil
@@ -90,10 +82,12 @@ func readPosture(ctx context.Context, cfg map[string]string, c postureClients, r
 		if err != nil {
 			return fail(name, err)
 		}
-		res.Assets = append(res.Assets, rows...)
+		for _, row := range rows {
+			splitTerminal(res, row)
+		}
 		return nil
 	}
-	tenancy, now := cfg["tenancy_id"], time.Now()
+	tenancy := cfg["tenancy_id"]
 	ads, adErr := availabilityDomains(ctx, c.identity, tenancy)
 	perAD := func(read func(ad string, page *string) ([]asset.Asset, *string, error)) ([]asset.Asset, error) {
 		if adErr != nil {
@@ -144,12 +138,18 @@ func readPosture(ctx context.Context, cfg map[string]string, c postureClients, r
 		{"network security groups", func() ([]asset.Asset, error) {
 			return readRegionalPages(func(p *string) ([]asset.Asset, *string, error) { return groupPage(ctx, cfg, c.net, p) })
 		}},
-		{"vault keys", func() ([]asset.Asset, error) { return readKeys(ctx, cfg, c.vaults, c.mgmt, now) }},
 	}
 	for _, r := range reads {
 		if err := family(r.name, r.load); err != nil {
 			return err
 		}
+	}
+	if endpoints, err := readVaultEndpoints(ctx, cfg, c.vaults); err != nil {
+		if err := fail("vaults", err); err != nil {
+			return err
+		}
+	} else {
+		ev.vaults = endpoints
 	}
 	return readMonitoring(ctx, cfg, c, fail, ev)
 }
@@ -169,20 +169,20 @@ func readMonitoring(ctx context.Context, cfg map[string]string, c postureClients
 	if cfg["discovery_mode"] != "tenancy" {
 		return nil
 	}
-	if n, err := countSubscriptions(ctx, c.subs, compartment); err != nil {
+	if subs, err := readSubscriptions(ctx, c.subs, compartment); err != nil {
 		if err := fail("notification subscriptions", err); err != nil {
 			return err
 		}
 	} else {
-		ev.subscriptions, ev.subsRead = n, true
+		ev.subscriptions, ev.subTopics, ev.subsRead = subs.count, subs.topics, true
 	}
 	if compartment != cfg["tenancy_id"] {
 		return nil
 	}
-	types, err := readEventRules(ctx, c.events, compartment)
+	rules, err := readEventRules(ctx, c.events, compartment)
 	if err != nil {
 		return fail("event rules", err)
 	}
-	ev.eventTypes, ev.eventsRead = types, true
+	ev.eventRules, ev.eventsRead = rules, true
 	return nil
 }

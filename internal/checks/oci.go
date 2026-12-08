@@ -15,9 +15,6 @@ const (
 	ociUserType    = "oci_user"
 )
 
-// ociCredentialMaxAgeDays is the rotation window CIS asks of user credentials.
-const ociCredentialMaxAgeDays = 90
-
 // ociMinPasswordLength is the shortest password CIS accepts in the IAM policy.
 const ociMinPasswordLength = 14
 
@@ -27,6 +24,7 @@ func ociChecks() []Check {
 	checks = append(checks, ociNetworkChecks()...)
 	checks = append(checks, ociComputeStorageChecks()...)
 	checks = append(checks, ociMonitoringChecks()...)
+	checks = append(checks, ociEventChecks()...)
 	return checks
 }
 

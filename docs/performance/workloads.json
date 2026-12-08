@@ -463,6 +463,7 @@
         "module:internal/checks/checks.go",
         "module:internal/checks/cis.go",
         "module:internal/checks/oci.go",
+        "module:internal/checks/oci_events.go",
         "module:internal/checks/oci_identity.go",
         "module:internal/checks/oci_monitoring.go",
         "module:internal/checks/oci_network.go",

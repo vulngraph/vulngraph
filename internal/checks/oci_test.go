@@ -51,11 +51,11 @@ func TestOCIChecksNeverFireOnAbsentData(t *testing.T) {
 			violating: map[string]string{"local": "true", "console_password": "true", "mfa_activated": "false"},
 			compliant: map[string]string{"local": "true", "console_password": "true", "mfa_activated": "true"}, unknown: map[string]string{"local": "true", "console_password": "true"}},
 		{name: "oci-user-api-key-old", check: mustCheck(t, "oci-user-api-key-old"),
-			violating: map[string]string{"api_key_max_age_days": "91"}, compliant: map[string]string{"api_key_max_age_days": "90"}, unknown: none},
+			violating: map[string]string{"api_key_overdue": "true"}, compliant: map[string]string{"api_key_overdue": "false"}, unknown: none},
 		{name: "oci-user-secret-key-old", check: mustCheck(t, "oci-user-secret-key-old"),
-			violating: map[string]string{"secret_key_max_age_days": "91"}, compliant: map[string]string{"secret_key_max_age_days": "0"}, unknown: none},
+			violating: map[string]string{"secret_key_overdue": "true"}, compliant: map[string]string{"secret_key_overdue": "false"}, unknown: none},
 		{name: "oci-user-auth-token-old", check: mustCheck(t, "oci-user-auth-token-old"),
-			violating: map[string]string{"auth_token_max_age_days": "200"}, compliant: map[string]string{"auth_token_max_age_days": "12"}, unknown: none},
+			violating: map[string]string{"auth_token_overdue": "true"}, compliant: map[string]string{"auth_token_overdue": "false"}, unknown: none},
 		{name: "oci-admin-user-api-key", check: mustCheck(t, "oci-admin-user-api-key"),
 			violating: map[string]string{"tenancy_admin": "true", "api_key_count": "1"}, compliant: map[string]string{"tenancy_admin": "true", "api_key_count": "0"},
 			unknown: map[string]string{"api_key_count": "1"}},
@@ -95,19 +95,17 @@ func TestOCIChecksNeverFireOnAbsentData(t *testing.T) {
 		{name: "oci-no-default-tags", check: mustCheck(t, "oci-no-default-tags"),
 			violating: map[string]string{"tag_default_principal_name_count": "0"}, compliant: map[string]string{"tag_default_principal_name_count": "2"}, unknown: none},
 		{name: "oci-cloud-guard-problem-events-missing", check: mustCheck(t, "oci-cloud-guard-problem-events-missing"),
-			violating: map[string]string{"cloud_guard_event_types": "com.oraclecloud.cloudguard.problemdetected"},
-			compliant: map[string]string{"cloud_guard_event_types": strings.Join(ociCloudGuardEvents, ",")}, unknown: none},
+			violating: map[string]string{"cloud_guard_event_types": "com.oraclecloud.cloudguard.problemdetected", "cloud_guard_event_unconfirmed_types": ""},
+			compliant: map[string]string{"cloud_guard_event_types": strings.Join(ociCloudGuardEvents, ","), "cloud_guard_event_unconfirmed_types": ""}, unknown: none},
 		{name: "oci-no-notification-subscription", check: mustCheck(t, "oci-no-notification-subscription"),
 			violating: map[string]string{"active_subscription_count": "0"}, compliant: map[string]string{"active_subscription_count": "1"}, unknown: none},
-		{name: "oci-event-notifications-missing", check: mustCheck(t, "oci-event-notifications-missing"),
-			violating: map[string]string{"event_notification_types": ""}, compliant: map[string]string{"event_notification_types": allOCIEventTypes()}, unknown: none},
 		{name: "oci-subnet-no-flow-logs", check: mustCheck(t, "oci-subnet-no-flow-logs"),
 			violating: map[string]string{"flow_logs_enabled": "false"}, compliant: map[string]string{"flow_logs_enabled": "true"}, unknown: none},
 		{name: "oci-cloud-guard-disabled", check: mustCheck(t, "oci-cloud-guard-disabled"),
 			violating: map[string]string{"cloud_guard_status": "DISABLED"}, compliant: map[string]string{"cloud_guard_status": "ENABLED"}, unknown: none},
 		{name: "oci-kms-key-not-rotated", check: mustCheck(t, "oci-kms-key-not-rotated"),
-			violating: map[string]string{"auto_rotation_interval_days": "0", "current_version_age_days": "400"},
-			compliant: map[string]string{"auto_rotation_interval_days": "0", "current_version_age_days": "100"}, unknown: map[string]string{"current_version_age_days": "400"}},
+			violating: map[string]string{"auto_rotation_interval_days": "0", "current_version_overdue": "true"},
+			compliant: map[string]string{"auto_rotation_interval_days": "0", "current_version_overdue": "false"}, unknown: map[string]string{"current_version_overdue": "true"}},
 		{name: "oci-bucket-no-write-logging", check: mustCheck(t, "oci-bucket-no-write-logging"),
 			violating: map[string]string{"write_logging_enabled": "false"}, compliant: map[string]string{"write_logging_enabled": "true"}, unknown: none},
 	})
@@ -238,15 +236,86 @@ func TestOCIMissingEventControls(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			md := map[string]string{}
 			if tt.present {
-				md["event_notification_types"] = tt.types
+				md["event_notification_types"], md["event_notification_unconfirmed_types"] = tt.types, ""
 			}
-			require.Equal(t, tt.want, ociMissingEventControls(asset.Asset{Metadata: md}))
+			require.Equal(t, tt.want, ociMissingControls(asset.Asset{Metadata: md}))
 		})
 	}
-	c := mustCheck(t, "oci-event-notifications-missing")
-	a := asset.Asset{Metadata: map[string]string{"event_notification_types": watching("4.3")}}
-	require.True(t, c.Violates(a))
-	require.Contains(t, c.EvidenceFor(a)["missing_controls"], "4.4")
+	t.Run("each control has its own check that looks only at its own types", func(t *testing.T) {
+		for _, row := range ociRequiredEvents {
+			id := ociEventCheckIDs[row.control]
+			c := mustCheck(t, id)
+			only := asset.Asset{Metadata: map[string]string{"event_notification_types": watching(row.control), "event_notification_unconfirmed_types": ""}}
+			require.False(t, c.Violates(only), id)
+			for _, other := range ociRequiredEvents {
+				if other.control == row.control {
+					continue
+				}
+				require.True(t, mustCheck(t, ociEventCheckIDs[other.control]).Violates(only), "%s fires without %s's rule", ociEventCheckIDs[other.control], row.control)
+			}
+		}
+	})
+}
+
+// ociEventCheckIDs maps each control to its check.
+var ociEventCheckIDs = map[string]string{
+	"4.3": "oci-no-idp-change-notification", "4.4": "oci-no-idp-group-mapping-notification", "4.5": "oci-no-group-change-notification",
+	"4.6": "oci-no-policy-change-notification", "4.7": "oci-no-user-change-notification", "4.8": "oci-no-vcn-change-notification",
+	"4.9": "oci-no-route-table-change-notification", "4.10": "oci-no-security-list-change-notification", "4.11": "oci-no-nsg-change-notification",
+	"4.12": "oci-no-network-gateway-change-notification", "4.18": "oci-no-local-login-notification",
+}
+
+// ociMissingControls lists the controls whose event check fires.
+func ociMissingControls(a asset.Asset) []string {
+	var missing []string
+	for _, row := range ociRequiredEvents {
+		if ociEventMissing(a, row.control) {
+			missing = append(missing, row.control)
+		}
+	}
+	return missing
+}
+
+func TestOCIEventChecksAreNotEvaluableWhenDeliveryIsUnknown(t *testing.T) {
+	const idp = ociIdentityEvents + "createidentityprovider," + ociIdentityEvents + "deleteidentityprovider," + ociIdentityEvents + "updateidentityprovider"
+	tests := []struct {
+		name                   string
+		confirmed, unconfirmed string
+		fires, evaluable       bool
+	}{
+		{"confirmed rule", idp, "", false, true},
+		{"nothing at all", "", "", true, true},
+		{"only an unconfirmed rule could meet it", "", idp, false, false},
+		{"unconfirmed rule for another control", "", ociIdentityEvents + "creategroup", true, true},
+		{"confirmed and unconfirmed together complete it", ociIdentityEvents + "createidentityprovider", ociIdentityEvents + "deleteidentityprovider," + ociIdentityEvents + "updateidentityprovider", false, false},
+	}
+	c := mustCheck(t, "oci-no-idp-change-notification")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := asset.Asset{Provider: asset.ProviderOCI, Type: ociTenancyType, Metadata: map[string]string{"event_notification_types": tt.confirmed, "event_notification_unconfirmed_types": tt.unconfirmed}}
+			require.Equal(t, tt.fires, c.Violates(a))
+			require.Equal(t, tt.evaluable, c.Evaluable(a))
+		})
+	}
+	t.Run("either key unread is unknown", func(t *testing.T) {
+		a := asset.Asset{Provider: asset.ProviderOCI, Type: ociTenancyType, Metadata: map[string]string{"event_notification_types": ""}}
+		require.False(t, c.Violates(a))
+		require.False(t, c.Evaluable(a))
+	})
+	cg := mustCheck(t, "oci-cloud-guard-problem-events-missing")
+	all := strings.Join(ociCloudGuardEvents, ",")
+	a := asset.Asset{Provider: asset.ProviderOCI, Type: ociTenancyType, Metadata: map[string]string{"cloud_guard_event_types": "", "cloud_guard_event_unconfirmed_types": all}}
+	require.False(t, cg.Violates(a))
+	require.False(t, cg.Evaluable(a), "a Cloud Guard rule whose topic is unconfirmed leaves 4.15 unknown")
+}
+
+func TestOCIEventChecksMustMatchEveryControl(t *testing.T) {
+	for _, row := range ociRequiredEvents {
+		_, ok := Default().ByID(ociEventCheckIDs[row.control])
+		require.True(t, ok, row.control)
+	}
+	_, ok := Default().ByID("oci-event-notifications-missing")
+	require.False(t, ok, "the combined check is gone: one missing control must not fail every mapped control")
 }
 
 func TestOCIGlobMatch(t *testing.T) {
@@ -312,7 +381,7 @@ func TestOCICloudGuardEventsMissing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			md := map[string]string{}
 			if tt.set {
-				md["cloud_guard_event_types"] = tt.types
+				md["cloud_guard_event_types"], md["cloud_guard_event_unconfirmed_types"] = tt.types, ""
 			}
 			require.Equal(t, tt.want, ociCloudGuardEventsMissing(asset.Asset{Metadata: md}))
 		})
@@ -322,17 +391,17 @@ func TestOCICloudGuardEventsMissing(t *testing.T) {
 func TestOCIKeyRotation(t *testing.T) {
 	c := mustCheck(t, "oci-kms-key-not-rotated")
 	tests := []struct {
-		name            string
-		interval, age   string
-		violates, known bool
+		name              string
+		interval, overdue string
+		violates, known   bool
 	}{
-		{"auto rotation within a year", "90", "400", false, true},
-		{"auto rotation at one year", "365", "400", false, true},
-		{"auto rotation slower than a year and an old version", "730", "400", true, true},
-		{"recent manual rotation", "0", "30", false, true},
-		{"never rotated", "0", "366", true, true},
+		{"auto rotation within a year", "90", "true", false, true},
+		{"auto rotation at one year", "365", "true", false, true},
+		{"auto rotation slower than a year and an old version", "730", "true", true, true},
+		{"recent manual rotation", "0", "false", false, true},
+		{"never rotated", "0", "true", true, true},
 		{"age unreadable", "0", "", false, false},
-		{"interval unreadable", "", "400", false, false},
+		{"interval unreadable", "", "true", false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -340,8 +409,8 @@ func TestOCIKeyRotation(t *testing.T) {
 			if tt.interval != "" {
 				md["auto_rotation_interval_days"] = tt.interval
 			}
-			if tt.age != "" {
-				md["current_version_age_days"] = tt.age
+			if tt.overdue != "" {
+				md["current_version_overdue"] = tt.overdue
 			}
 			a := asset.Asset{Type: "oci_kms_key", Provider: asset.ProviderOCI, Metadata: md}
 			require.Equal(t, tt.violates, c.Violates(a))

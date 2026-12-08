@@ -16,7 +16,7 @@ Vulngraph's posture checks mapped against public cloud benchmarks, control by co
 | CIS Google Cloud Platform Foundation Benchmark | 5.0.0 | 93 | 83 | 0 | 0 | 0 | 10 | 2026-10-10 (prowler gcp/cis_5.0_gcp.json) |
 | CIS Google Kubernetes Engine (GKE) Benchmark | 2.0.0 | 54 | 44 | 5 | 2 | 0 | 3 | 2026-10-10 (kube-bench cfg/gke-1.9.0, nearest published version 1.9.0) |
 | CIS Kubernetes Benchmark | 2.0.1 | 131 | 119 | 2 | 0 | 0 | 10 | 2026-10-10 (prowler kubernetes/cis_2.0.1_kubernetes.json) |
-| CIS Oracle Cloud Infrastructure Foundations Benchmark | 3.1.2 | 54 | 33 | 10 | 1 | 0 | 10 | 2026-12-08 (prowler oraclecloud/cis_3.1_oraclecloud.json) |
+| CIS Oracle Cloud Infrastructure Foundations Benchmark | 3.1.2 | 54 | 32 | 11 | 1 | 0 | 10 | 2026-12-08 (prowler oraclecloud/cis_3.1_oraclecloud.json) |
 
 ## Requirement frameworks
 
@@ -233,6 +233,7 @@ These Kubernetes checks skip fixed namespace lists, set in code and not configur
 - `4.10` Notification for security list changes — A rule in any connected region satisfies it; per-region coverage is not required.
 - `4.11` Notification for network security group changes — A rule in any connected region satisfies it; per-region coverage is not required.
 - `4.12` Notification for network gateway changes — A rule in any connected region satisfies it; per-region coverage is not required. Covers DRG, DRG attachment, internet, local peering, NAT and service gateway events, including service gateway attach and detach.
+- `4.18` Notification for local user authentication — See 4.3. Requires the interactive login event in a rule in the root compartment with no other condition. A rule in any connected region satisfies it; which region emits sign-in events is not confirmed, so a rule in a region that does not receive them would read as met.
 
 **network**
 

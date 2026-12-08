@@ -33,12 +33,13 @@ export const SCENES = {
     ['goto', '/investigate/assets/i-0acme00000000web1'], ['hold', 1400], ['reveal', diskPanel], ['hold', 3400],
     ['goto', '/investigate/assets/i-0acme0000000batch1'], ['hold', 1400], ['reveal', diskPanel], ['hold', 3200]],
   // Needs a cluster with delivered runtime events; the bundled demo estate has none. The panel shows three rules until
-  // "Show all" is clicked: the scene opens one card's Details first, then expands the list and scrolls through it.
-  // RUNTIME_ASSET is the workload's asset id.
+  // "Show all" is clicked: the scene opens one card's Details first, then expands the list, scrolls through it and ends
+  // on the Blast radius panel, which for a workload shows what its pods reach. RUNTIME_ASSET is the workload's asset id.
   runtime: [`/investigate/assets/${encodeURIComponent(process.env.RUNTIME_ASSET ?? 'shop-prod/deployment/shop/payments-api')}`, ['hold', 2600],
     ['scroll', 640], ['hold', 2000],
     ['click', role('button', /^Details for/)], ['hold', 2400],
-    ['click', role('button', /^Show all \d+$/)], ['hold', 1200], ['scroll', 520], ['hold', 2400], ['scroll', 420], ['hold', 1800]],
+    ['click', role('button', /^Show all \d+$/)], ['hold', 1200], ['scroll', 520], ['hold', 2400], ['scroll', 420], ['hold', 1400],
+    ['reveal', p => p.locator('#blast-radius'), 'start'], ['hold', 3600]],
   github: ['/investigate/graph', ['hold', 800], ['cypher', GITHUB_Q], ['hold', 1200], ['click', role('button', 'Fullscreen')], ['hold', 3800]],
 };
 
@@ -55,7 +56,7 @@ async function step(page, s, rec) {
   if (kind === 'reveal') {
     const target = arg(page);
     await target.waitFor({ timeout: 6000 });
-    await target.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    await target.evaluate((el, block) => el.scrollIntoView({ block, behavior: 'smooth' }), s[2] ?? 'center');
     return page.waitForTimeout(1200);
   }
   if (kind === 'cypher') {

@@ -55,13 +55,16 @@ type Limits struct {
 	MaxParallelTools int
 	// WrapUp, in (0,1), starts the wrap-up once any cap is that fraction
 	// spent: the model is told to answer from what it has, and tool calls it
-	// still asks for are answered without running. The tool list is left
-	// unchanged so the provider's prompt cache still hits. Zero disables it.
+	// still asks for are answered without running. The note rides as trailing
+	// text on the final user message of each wrap-up call, on a copy: system
+	// blocks and the tool list stay unchanged, so the provider's prompt cache
+	// still hits the conversation prefix, and the note never enters the
+	// Transcript. Zero disables it.
 	WrapUp float64
 }
 
-// WrapUpNote is the system block added once the wrap-up starts, and
-// wrapUpRefusal the result returned for a tool call made after it.
+// WrapUpNote is the text added to the final user message of each model call
+// once the wrap-up starts, and wrapUpRefusal the result returned for a tool call made after it.
 const (
 	WrapUpNote    = "The budget for this turn is nearly spent. Do not call more tools: answer now from the results you already have, and say plainly what you could not check."
 	wrapUpRefusal = "not run: the turn's budget is nearly spent. Answer from the results you already have."
@@ -162,7 +165,7 @@ func Run(ctx context.Context, client llm.Client, req llm.Request, d Dispatcher, 
 			tr.WrappedUp = true
 		}
 		if tr.WrappedUp {
-			call.System = append(append([]llm.SystemBlock(nil), req.System...), llm.SystemBlock{Text: WrapUpNote})
+			call.Messages = withWrapUpNote(tr.Messages)
 		}
 		resp, err := client.Stream(runCtx, call, obs.Text)
 		tr.Iterations++
@@ -216,6 +219,21 @@ func Run(ctx context.Context, client llm.Client, req llm.Request, d Dispatcher, 
 		}
 		tr.appendResults(results)
 	}
+}
+
+// withWrapUpNote returns a copy of msgs whose final user message ends with
+// WrapUpNote. msgs is the transcript and is left untouched.
+func withWrapUpNote(msgs []llm.Message) []llm.Message {
+	out := append([]llm.Message(nil), msgs...)
+	n := len(out)
+	if n == 0 || out[n-1].Role != llm.RoleUser {
+		return append(out, llm.UserText(WrapUpNote))
+	}
+	if out[n-1].Text != "" {
+		out[n-1].Text += "\n\n"
+	}
+	out[n-1].Text += WrapUpNote
+	return out
 }
 
 // batchSize is how many calls may run together now: MaxParallelTools, cut to

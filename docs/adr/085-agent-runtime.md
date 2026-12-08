@@ -178,9 +178,10 @@ write a row to the shared `audit_events` with actor `agent:<name>`.
   starting and in-flight runs end at their next call. Interactive chat keeps its per-user rate
   limit (`auth.RateLimitPerUser`) and is not cut off by agent spend.
 - **Wrap-up before the cap** (`toolloop.Limits.WrapUp`). Once any cap is that fraction spent,
-  the next model call carries an extra system block telling the model to answer from what it
-  has, and tool calls it still asks for are answered without running. The tool list is left
-  unchanged so the prompt cache still hits. Chat uses 0.8.
+  the next model call ends its last user message with a note telling the model to answer from
+  what it has, and tool calls it still asks for are answered without running. The note is added
+  to a copy, never the transcript; the system blocks and tool list are left unchanged so the
+  prompt cache still hits. Chat uses 0.8.
 - **Parallel reads, bounded queries.** One turn's independent tool calls run together
   (`toolloop.Limits.MaxParallelTools`, results kept in order); a Dispatcher marks tools that
   must run alone (`toolloop.Serial`: chat's live tools, so gate checks and audit rows keep

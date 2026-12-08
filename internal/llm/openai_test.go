@@ -264,3 +264,21 @@ func TestOpenAI_EmptyAssistantTurnIsNotSent(t *testing.T) {
 	require.Len(t, body.Messages, 1)
 	require.Equal(t, "q1\n\nq2", *body.Messages[0].Content)
 }
+
+// A user turn with tool results and trailing text (the tool loop's wrap-up
+// note) becomes the tool messages first, then one user message with the text.
+func TestToOpenAIMessages_ToolResultsThenTrailingText(t *testing.T) {
+	got := toOpenAIMessages(Message{
+		Role:        RoleUser,
+		Text:        "answer now",
+		ToolResults: []ToolResult{{CallID: "c1", Content: "r1"}, {CallID: "c2", Content: "bad", IsError: true}},
+	})
+	require.Len(t, got, 3)
+	require.Equal(t, "tool", got[0].Role)
+	require.Equal(t, "c1", got[0].ToolCallID)
+	require.Equal(t, "tool", got[1].Role)
+	require.Equal(t, "c2", got[1].ToolCallID)
+	require.Equal(t, "ERROR: bad", *got[1].Content)
+	require.Equal(t, "user", got[2].Role)
+	require.Equal(t, "answer now", *got[2].Content)
+}

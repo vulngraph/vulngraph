@@ -3,6 +3,7 @@ package toolloop
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -115,7 +116,7 @@ func TestWrapUpNudgesAndRefusesFurtherTools(t *testing.T) {
 		{StopReason: llm.StopEnd, Text: "answer"},
 	}}
 	tools := &slowTools{}
-	tr, err := Run(context.Background(), client, llm.Request{System: []llm.SystemBlock{{Text: "sys", Cache: true}}}, tools,
+	tr, err := Run(context.Background(), client, llm.Request{System: []llm.SystemBlock{{Text: "sys", Cache: true}}, Messages: []llm.Message{llm.UserText("q")}}, tools,
 		Limits{MaxIterations: 4, WrapUp: 0.5}, Observer{})
 	require.NoError(t, err)
 	require.Equal(t, StopDone, tr.Stop)
@@ -124,10 +125,17 @@ func TestWrapUpNudgesAndRefusesFurtherTools(t *testing.T) {
 	require.Equal(t, []string{`"a"`, `"b"`}, tools.order)
 
 	for i, req := range client.reqs {
-		require.Equal(t, "sys", req.System[0].Text, "the cached block is untouched")
+		require.Equal(t, []llm.SystemBlock{{Text: "sys", Cache: true}}, req.System, "system blocks never change, so the cached prefix still hits (call %d)", i)
 		require.Len(t, req.Tools, 3, "the tool list never changes, so the prompt cache still hits")
-		wrapped := len(req.System) == 2 && req.System[1].Text == WrapUpNote
-		require.Equal(t, i >= 2, wrapped, "call %d", i)
+		last := req.Messages[len(req.Messages)-1]
+		require.Equal(t, llm.RoleUser, last.Role)
+		require.Equal(t, i >= 2, strings.HasSuffix(last.Text, WrapUpNote), "the note is the last text of the last message on wrap-up calls only (call %d)", i)
+		if i > 0 {
+			require.NotEmpty(t, last.ToolResults, "the note rides on the turn that answers the tool calls (call %d)", i)
+		}
+	}
+	for _, m := range tr.Messages {
+		require.NotContains(t, m.Text, WrapUpNote, "the transcript never holds the note")
 	}
 	refused := tr.Messages[len(tr.Messages)-2].ToolResults
 	require.Len(t, refused, 1)
@@ -138,4 +146,22 @@ func TestWrapUpOffByDefault(t *testing.T) {
 	require.False(t, Limits{MaxIterations: 2}.wrapUpReached(&Transcript{Iterations: 2}, time.Now()))
 	require.True(t, Limits{MaxIterations: 4, WrapUp: 0.75}.wrapUpReached(&Transcript{Iterations: 3}, time.Now()))
 	require.False(t, Limits{MaxIterations: 4, WrapUp: 0.75}.wrapUpReached(&Transcript{Iterations: 2}, time.Now()))
+}
+
+func TestWithWrapUpNote_CopiesAndAppends(t *testing.T) {
+	results := []llm.ToolResult{{CallID: "a", Content: "r"}}
+	orig := []llm.Message{llm.UserText("q"), {Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "a"}}}, {Role: llm.RoleUser, ToolResults: results}}
+
+	got := withWrapUpNote(orig)
+	require.Equal(t, WrapUpNote, got[2].Text)
+	require.Equal(t, results, got[2].ToolResults, "tool results stay ahead of the note")
+	require.Empty(t, orig[2].Text, "the input is not modified")
+
+	plain := withWrapUpNote([]llm.Message{llm.UserText("q")})
+	require.Equal(t, "q\n\n"+WrapUpNote, plain[0].Text)
+
+	afterAssistant := withWrapUpNote([]llm.Message{llm.UserText("q"), llm.AssistantText("a")})
+	require.Equal(t, llm.UserText(WrapUpNote), afterAssistant[2])
+
+	require.Equal(t, []llm.Message{llm.UserText(WrapUpNote)}, withWrapUpNote(nil))
 }

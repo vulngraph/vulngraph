@@ -43,12 +43,12 @@ Every tool the endpoint registers:
 | `list_findings` | Lists findings by source and severity, each with its suppression state. |
 | `get_finding_context` | One finding with its reasoning decision, blast radius, provenance, score factors and peer findings. |
 | `get_compliance` | Current CIS control coverage. |
-| `list_connectors` | Every connector with its type, enabled flag and sync status. |
+| `list_connectors` | Admin only by default, under the same `LIVE_CLOUD_TOOLS_ROLE` setting. Every connector with its type, enabled flag and sync status. |
 | `get_disk_scan_status` | How a VM's disk was read by [disk scanning](capabilities.md), or the latest runs. `not_enabled` and `none` mean the disk was not read. |
 | `list_drift_analyses` | The advisory LLM analyses of inventory drift batches, newest first. |
 | `get_drift_analysis` | One drift batch analysis: summary, per-asset changes, exposure judgement and scan recommendation. |
-| `live_aws_describe` | Reads an AWS resource live through a connector's credentials. Audited. |
-| `get_cloudtrail_events` | Recent CloudTrail events for a resource or principal. Audited. |
+| `live_aws_describe` | Admin only by default. Reads an AWS resource live through a connector's credentials. Audited. The minimum role is set with [`LIVE_CLOUD_TOOLS_ROLE`](configuration.md). |
+| `get_cloudtrail_events` | Admin only by default. Recent CloudTrail events for a resource or principal. Audited. The minimum role is set with `LIVE_CLOUD_TOOLS_ROLE`. |
 | `add_note` | Admin only. Leaves a [note](notes.md) on an asset or a finding. |
 | `suppress_finding` | Admin only. Suppresses a low-urgency finding with a reason and an expiry. |
 | `request_security_group_refresh` | Admin only. Requests an audited AWS reread of one inventoried EC2 security group and returns a refresh ID. It never submits replacement rules. |

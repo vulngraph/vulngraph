@@ -68,8 +68,8 @@ type response struct {
 	// finding; they never change the score or the suppression. notes_known=false
 	// means the read failed: notes is then absent and is not "no notes". notes
 	// is also absent when known and empty.
-	NotesKnown bool        `json:"notes_known"`
-	Notes      []note.View `json:"notes,omitempty"`
+	NotesKnown bool       `json:"notes_known"`
+	Notes      []noteResp `json:"notes,omitempty"`
 
 	// Narrative is the deterministic plain-English risk story (see narrative.go).
 	Narrative         string                 `json:"narrative,omitempty"`
@@ -88,6 +88,27 @@ type response struct {
 	Impact     impactResp     `json:"impact"`
 	Factors    []factorResp   `json:"factors,omitempty"`
 	Peers      []peerResp     `json:"peers,omitempty"`
+}
+
+type noteResp struct {
+	ID         string    `json:"id"`
+	Body       string    `json:"body"`
+	Author     string    `json:"author"`
+	AuthorKind string    `json:"author_kind"`
+	Status     string    `json:"status"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+func noteResponses(views []note.View) []noteResp {
+	out := make([]noteResp, len(views))
+	for i, v := range views {
+		out[i] = noteResp{
+			ID: v.ID, Body: v.Body, Author: v.Author, AuthorKind: v.AuthorKind,
+			Status: v.Status, CreatedAt: v.CreatedAt, ExpiresAt: v.ExpiresAt,
+		}
+	}
+	return out
 }
 
 type reasoningResp struct {
@@ -257,7 +278,7 @@ func toResponse(fc FindingContext) response {
 		IsSuppressed:     fc.Suppression.Suppressed,
 		ExceptionExpired: fc.Suppression.Expired,
 		NotesKnown:       fc.NotesKnown,
-		Notes:            fc.Notes,
+		Notes:            noteResponses(fc.Notes),
 		Exposure: exposureResp{
 			PeersKnown:     fc.Exposure.PeersKnown,
 			InternetFacing: fc.Exposure.InternetFacing,

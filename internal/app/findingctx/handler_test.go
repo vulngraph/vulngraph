@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
 
@@ -87,4 +89,29 @@ func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0}`, string(encoded))
 	require.Nil(t, toResponse(FindingContext{}).RepositoryLineage)
+}
+
+func TestToResponse_NotesKeepTheirWireShape(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	fc := FindingContext{
+		NotesKnown: true,
+		Notes: []note.View{{
+			ID: "n1", Body: "owner is platform", Author: "a@b.example", AuthorKind: "human",
+			Status: "confirmed", CreatedAt: at, ExpiresAt: at.Add(time.Hour),
+		}},
+	}
+	data, err := json.Marshal(toResponse(fc))
+	require.NoError(t, err)
+	var got struct {
+		NotesKnown bool            `json:"notes_known"`
+		Notes      json.RawMessage `json:"notes"`
+	}
+	require.NoError(t, json.Unmarshal(data, &got))
+	require.True(t, got.NotesKnown)
+	require.JSONEq(t, `[{"id":"n1","body":"owner is platform","author":"a@b.example","author_kind":"human",`+
+		`"status":"confirmed","created_at":"2026-01-02T03:04:05Z","expires_at":"2026-01-02T04:04:05Z"}]`, string(got.Notes))
+
+	data, err = json.Marshal(toResponse(FindingContext{NotesKnown: true}))
+	require.NoError(t, err)
+	require.NotContains(t, string(data), `"notes":`, "an empty list stays absent")
 }

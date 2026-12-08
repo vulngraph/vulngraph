@@ -11,6 +11,13 @@ that supports the implemented transport and key authentication. Deterministic in
 graph tools do not invoke a second model inside Vulngraph; natural-language `graph_query`
 uses the configured server-side model.
 
+Over MCP an agent can read the estate with `get_estate_overview`, investigate one resource with
+`investigate_resource` and read finding lists with their suppression state: each finding says
+whether it is suppressed or its exception expired. The admin-only `add_note` tool lets an agent
+leave a [note](notes.md) on an asset or a finding. A note an agent writes expires within 30 days
+and is shown as unconfirmed until a person confirms it; it never changes a score or suppresses a
+finding.
+
 Current key scopes are application roles such as read, write and admin, capped by the owner's
 role. They do **not** isolate an agent to one account, project or subset of the graph. Standard
 MCP OAuth and finer agent-specific data access are planned. Do not treat stored observations

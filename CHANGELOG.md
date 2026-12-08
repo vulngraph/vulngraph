@@ -15,6 +15,15 @@ contain breaking changes; they are called out in its entry.
   Notes appear in the asset investigation (`notes`, `notes_known`) and the finding context, in
   the API (`/api/notes`) and to the assistants. They never change a score, a decision or a
   suppression. The MCP `add_note` tool records a proposed note; the chat cannot write notes.
+  The asset and finding pages show a Notes section, with add, confirm and delete for admins.
+- The investigation chat can `investigate_resource`, `search_assets` and `get_finding_context`,
+  and `list_findings` takes a `resource_id` and returns compact rows.
+- Each chat turn starts with an estate overview (open findings, graph readiness, connectors,
+  the last day's changes, suppressions); a section that could not be read is shown as not
+  measured, never as zero. MCP serves it as `get_estate_overview`.
+- Chat and MCP finding lists carry suppression state (suppressed, exception expired, or not
+  known), so a silenced finding is not reported as an open problem.
+- The Anthropic backend caches the conversation prefix across the steps of a chat tool loop.
 
 ### Changed
 

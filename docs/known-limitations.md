@@ -79,6 +79,11 @@ limits are in [capabilities](capabilities.md).
 - **An Oracle Cloud resource is retired only when Oracle reports it terminated.** A deleted
   bucket, a removed compartment or a resource Vulngraph can no longer read stays in inventory,
   with its open findings, until the asset freshness expiry removes it.
+- **A note is not checked against the asset or finding it names.** The subject id is stored as
+  given, so a note on an id that does not exist is accepted and shown nowhere until something
+  with that id exists.
+- **Expired notes stay in the database until an admin deletes them.** Reads skip them, so they
+  are invisible and do not count toward the 20-note limit, but nothing purges them.
 
 ## Resolved engine limitation
 

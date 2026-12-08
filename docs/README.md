@@ -56,6 +56,7 @@ resources and their relationships.
 - [Cloud security](use-cases/cloud-security.md)
 - [Detection and response](use-cases/detection-response.md)
 - [Agent access and optional AI](agent-access.md)
+- [Notes on assets and findings](notes.md)
 
 </section>
 

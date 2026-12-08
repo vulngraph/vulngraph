@@ -82,6 +82,7 @@ nav:
       - Investigate GitHub Apps and Actions: guides/github-access.md
       - Queries and detections: queries.md
       - Agent access and optional AI: agent-access.md
+      - Notes on assets and findings: notes.md
       - Model providers and costs: llm-providers.md
       - Posture check coverage: cspm-coverage.md
   - Operate:

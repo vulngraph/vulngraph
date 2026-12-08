@@ -45,7 +45,8 @@ notifications from your cloud providers.
   vulnerable package running, and which repository ships it? Follow those relationships in one graph.
 - **Put AI to work on the evidence.** Investigation chat, natural-language graph queries and MCP are
   built in. Read-scoped API keys let external agents query inventory without holding your cloud credentials.
-  Admins can verify uncertain evidence with audited, read-only cloud calls.
+  Admins can verify uncertain evidence with audited, read-only cloud calls. Notes on an asset or a
+  finding record why it is the way it is for people and assistants, and never change a score.
 - **Keep control of changes.** Connectors start read-only. Proposed fixes require human approval;
   an API key cannot approve its own action. Credentials are isolated and actions are audited.
 - **Inspect the evidence.** Coverage and observation times show what each finding is based on, and

@@ -80,6 +80,16 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- The asset page's Blast radius panel on a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job)
+  showed "Isolated" because the workload row has no outgoing edges. "Can reach" now shows what the
+  workload's pods reach, says "Through its N pods", and shows an error when the pods cannot be read
+  instead of an empty result. `GET /api/assets/{id}/blast-radius` returns `via_pods` for these walks and
+  `503` when they cannot be measured. "Reached by" is unchanged, and so is the blast radius that scoring
+  and decisions use.
+- A person can edit an agent's suggested "expected" mark: "Edit and mark expected" on the suggestion opens
+  the mark form with the agent's reason and expiry, and saving stores the admin's own confirmed mark. A
+  confirmed suggestion now shows both who suggested and who confirmed it, and the `expected` object in
+  `GET /api/assets/{id}/runtime-events` carries `confirmed_by`.
 - The asset page header names Kubernetes types in full (Deployment, StatefulSet, DaemonSet, Job, Pod,
   Cluster, Namespace, Service account) instead of "Deploy" or the raw type id.
 - Finding explanations distinguish modeled internet paths from confirmed direct public access.

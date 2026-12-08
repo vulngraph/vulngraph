@@ -241,14 +241,19 @@ so the rule is looked at again.
   (`POST .../expected/confirm`) or clears (`DELETE .../expected`) a mark; an API key cannot.
 - **Proposed marks.** A mark written through an API key, or by the MCP `mark_runtime_event_expected`
   tool, is stored as *proposed* and lasts at most 30 days. It is shown as "Suggested as expected by
-  an agent" with Confirm and Dismiss buttons for admins, and it does not count as expected until a
-  person confirms it. An agent's mark cannot replace a person's mark that has not lapsed. A person
-  marking a rule that has a proposed mark replaces it with a confirmed one.
+  an agent" with Confirm, Edit and mark expected, and Dismiss buttons for admins, and it does not
+  count as expected until a person confirms it. Confirm keeps the agent's reason and expiry. Edit and
+  mark expected opens the mark form filled with the agent's reason and expiry; saving it records the
+  admin's own reason and expiry as a confirmed mark set by that admin, and the agent's suggestion is
+  replaced. An agent's mark cannot replace a person's mark that has not lapsed.
+- **Who decided.** A card shows who is behind a confirmed mark. A mark a person set reads "Expected
+  until 14 Jan 2027 — release job opens a shell · set by alice@example.com". A confirmed suggestion
+  names both: "· suggested by mcp:agent@example.com, confirmed by alice@example.com".
 - **What it changes.** A confirmed, unexpired mark shows an "Expected" chip and the reason on the
   card, and the card sorts after the others under an "Expected (N)" divider, with its severity
   accent kept. The same order applies in the REST response, the investigation and the chat. The
   response carries an `expected` object per rule (`status`, `reason`, `set_by`, `author_kind`,
-  `set_at`, `expires_at`, `expired`) and `expectations_known`; when the marks cannot be read, no rule
+  `confirmed_by`, `set_at`, `expires_at`, `expired`) and `expectations_known`; when the marks cannot be read, no rule
   carries one and the page says so, which is different from nobody having marked a rule.
 - **What it does not change.** Events keep being stored and shown, and a mark never changes a risk
   score, a decision or a suppression. After the expiry the rule is no longer expected: the card

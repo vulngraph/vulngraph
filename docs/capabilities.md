@@ -258,11 +258,13 @@ The investigation chat and MCP clients read the same evidence. Each chat turn st
 small estate overview (open findings, graph readiness, connectors, the last day's inventory
 changes, suppressions), cached for a minute; a section that could not be read is shown as not
 measured, never as zero, and MCP serves it as `get_estate_overview`. The chat can
-`investigate_resource` (one asset, IP, instance ID, ARN or hostname, with its findings, blast
-radius and neighbours), `search_assets` and `get_finding_context`, and `list_findings` can be
-narrowed to one `resource_id`. Every finding the chat or MCP lists says whether it is
-suppressed, whether its exception expired, or that its suppression status could not be read, so
-a silenced finding is not described as an open problem. On the Anthropic provider the
+`investigate_resource` (one asset, IP, instance ID, ARN or hostname, with the asset, its
+highest-scoring findings as compact rows and the blast radius: the assets it can reach),
+`search_assets` and `get_finding_context`, and `list_findings` can be narrowed to one
+`resource_id`. Every finding that `list_findings` and `investigate_resource` return says whether
+it is suppressed, whether its exception expired, or that its suppression status could not be
+read, and `get_finding_context` carries the finding's own suppression, so a silenced finding is
+not described as an open problem. On the Anthropic provider the
 conversation so far is cached between the steps of a tool loop. MCP `add_note` and the
 [notes](notes.md) on an asset or finding give assistants the context people recorded.
 

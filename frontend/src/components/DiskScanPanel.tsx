@@ -13,7 +13,7 @@ const GAP_TEXT: Record<string, string> = {
   not_enabled: "Disk scanning is not enabled for this VM's connector, so its disk was not read.",
   no_snapshot_available: "No snapshot of this volume exists to read. Create one, or let Vulngraph create short-lived snapshots.",
   snapshot_pending: "A snapshot was requested but was not ready yet. The next run tries again.",
-  encrypted_no_key: "The volume is encrypted and the scanner's role cannot use its key.",
+  encrypted_no_key: "The volume is encrypted and no key is available to read it.",
   unsupported_fs: "The filesystem is not one Vulngraph can read (only ext4 and XFS on Linux).",
   unsupported_partition: "The disk layout is not supported (for example LVM, RAID or a Windows disk).",
   read_error: "The disk could not be read completely.",
@@ -31,14 +31,10 @@ const SOURCE_LABEL: Record<string, string> = {
   reused: "an existing snapshot",
   created: "a snapshot created by Vulngraph",
   image_baseline: "a machine image baseline",
+  bundled_image: "a bundled demo disk image",
 };
 
-// The demo connector reads a bundled disk image, not a cloud snapshot; its
-// volumes carry this prefix, so the panel never claims a snapshot was read.
-const DEMO_VOLUME_PREFIX = "demo-image-";
-
-function sourceSuffix(volumeRef: string, source?: string): string {
-  if (volumeRef.startsWith(DEMO_VOLUME_PREFIX)) return " from a bundled demo disk image";
+function sourceSuffix(source?: string): string {
   return source ? ` from ${SOURCE_LABEL[source] ?? source}` : "";
 }
 
@@ -86,7 +82,7 @@ export function DiskScanPanel({ assetId }: { assetId: string }) {
                 {v.inventory_known ? (
                   <p className="mt-0.5 text-text-2">
                     {v.package_count} packages read
-                    {sourceSuffix(v.volume_ref, v.snapshot_source)}.
+                    {sourceSuffix(v.snapshot_source)}.
                     {v.encrypted ? " The volume is encrypted." : ""}
                   </p>
                 ) : (

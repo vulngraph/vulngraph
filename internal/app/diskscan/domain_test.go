@@ -8,6 +8,13 @@ import (
 	engine "github.com/vulngraph/vulngraph/internal/scanner/diskscan"
 )
 
+func TestListedSource(t *testing.T) {
+	assert.Equal(t, SourceBundledImage, ListedSource(ProviderDemo))
+	for _, p := range []string{"aws", "azure", "gcp"} {
+		assert.Equal(t, SourceReused, ListedSource(p), p)
+	}
+}
+
 func TestZeroValuesAreSafe(t *testing.T) {
 	tests := []struct {
 		name string

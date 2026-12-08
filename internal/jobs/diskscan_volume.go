@@ -169,7 +169,7 @@ func (v *volumeRun) run(ctx context.Context) error {
 		return fmt.Errorf("run: list snapshots of %s: %w", v.vol.VolumeID, err)
 	}
 	if len(snaps) > 0 {
-		return v.scan(ctx, snaps[0], snaps[1:], diskscan.SourceReused)
+		return v.scan(ctx, snaps[0], snaps[1:], diskscan.ListedSource(v.a.Provider))
 	}
 	switch {
 	case !canCreate && v.mode == diskscan.DiskScanModeCreateSnapshots:

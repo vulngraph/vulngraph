@@ -145,8 +145,8 @@ components:
         snapshot_id: { type: string }
         snapshot_source:
           type: string
-          description: Where the snapshot came from. Absent when no snapshot was read.
-          enum: [reused, created, image_baseline]
+          description: Where the snapshot came from. bundled_image is a disk image shipped with Vulngraph (the demo connector), not a cloud snapshot. Absent when no snapshot was read.
+          enum: [reused, created, image_baseline, bundled_image]
         encrypted: { type: boolean }
         inventory_known: { type: boolean, description: 'False: the disk was not read, so package_count is 0 and means nothing.' }
         cve_matchable_known: { type: boolean }
@@ -174,7 +174,7 @@ components:
         mode: { $ref: '#/components/schemas/DiskScanMode' }
         modes:
           type: array
-          description: The modes this connector type can be set to. gcp lists no create_snapshots.
+          description: The modes this connector type can be set to. gcp and demo list no create_snapshots.
           items: { $ref: '#/components/schemas/DiskScanMode' }
         role: { type: string, description: 'Identifier of the dedicated disk scan principal; never a credential.' }
         enabled_by: { type: string }

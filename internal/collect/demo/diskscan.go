@@ -54,7 +54,7 @@ func (p *DiskProvider) ListReusable(_ context.Context, vol engine.VolumeRef) ([]
 	switch vol.VolumeID {
 	case DiskVolumeDebian, DiskVolumeEncrypted:
 		return []engine.Snapshot{{
-			ID: "snap-" + vol.VolumeID, Provider: DiskProviderName, Region: vol.Region, VolumeID: vol.VolumeID,
+			ID: "bundled-" + vol.VolumeID, Provider: DiskProviderName, Region: vol.Region, VolumeID: vol.VolumeID,
 			Encrypted: vol.VolumeID == DiskVolumeEncrypted, CreatedAt: p.now().UTC(),
 		}}, nil
 	}

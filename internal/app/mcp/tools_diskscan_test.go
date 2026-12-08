@@ -56,6 +56,16 @@ func TestGetDiskScanStatus_ScannedVolume(t *testing.T) {
 	require.EqualValues(t, 312, v["package_count"])
 }
 
+func TestGetDiskScanStatus_BundledImageIsNotReportedAsAnExistingSnapshot(t *testing.T) {
+	vols := []diskscan.VolumeResult{{VolumeRef: "demo-image-debian12", SnapshotSource: diskscan.SourceBundledImage,
+		SnapshotID: "bundled-demo-image-debian12", InventoryKnown: true, PackageCount: 4}}
+	h := diskHandler(fakeDiskRuns{vols: vols}, fakeDiskStamps{state: "scanned"})
+	out := fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "get_disk_scan_status", map[string]any{"asset_id": "i-1"})))
+	v := out["volumes"].([]any)[0].(map[string]any)
+	require.Equal(t, "bundled_image", v["snapshot_source"])
+	require.NotContains(t, v["snapshot_id"], "snap-")
+}
+
 func TestGetDiskScanStatus_UnknownAssetIsInvalidParams(t *testing.T) {
 	h := diskHandler(fakeDiskRuns{}, fakeDiskStamps{err: diskscan.ErrNotFound})
 	resp := rpcCtx(t, viewerCtx(), h, toolCall(t, "get_disk_scan_status", map[string]any{"asset_id": "nope"}))

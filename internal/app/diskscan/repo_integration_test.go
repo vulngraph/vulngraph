@@ -198,3 +198,22 @@ func TestPGRepo_Cache(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
+
+func TestPGRepo_BundledImageSourceRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	pool := integrationPool(t)
+	connID := newConnectorRow(t, pool)
+	conns := &fakeConns{byID: map[string]ConnectorSettings{connID: {ConnectorID: connID, Mode: DiskScanModeExistingSnapshots}}}
+	svc := NewService(NewPGRepo(pool), conns)
+
+	run, err := svc.StartRun(ctx, connID)
+	require.NoError(t, err)
+	target := DiskScanTarget{AssetID: "it-demo-1", VolumeRef: "demo-image-debian12", Boot: true}
+	res := VolumeResult{InventoryKnown: true, CVEMatchableKnown: true, PackageCount: 4, SnapshotSource: SourceBundledImage, SnapshotID: "bundled-demo-image-debian12"}
+	require.NoError(t, svc.RecordResult(ctx, run.ID, target, res))
+
+	vols, err := svc.ListVolumes(ctx, run.ID)
+	require.NoError(t, err)
+	require.Len(t, vols, 1)
+	assert.Equal(t, SourceBundledImage, vols[0].SnapshotSource)
+}

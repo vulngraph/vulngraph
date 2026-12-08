@@ -88,7 +88,7 @@ test("disk scan panel: a scanned volume shows its source, time and package count
 test("disk scan panel: a demo volume says a bundled image was read, never a snapshot", async () => {
   diskScanAsset({
     asset_id: "i-1", state: "scanned",
-    volumes: [{ volume_ref: "demo-image-debian12", snapshot_source: "reused", encrypted: false, inventory_known: true, cve_matchable_known: true, package_count: 4, observed_at: "2026-06-10T00:00:00Z" }],
+    volumes: [{ volume_ref: "demo-image-debian12", snapshot_source: "bundled_image", encrypted: false, inventory_known: true, cve_matchable_known: true, package_count: 4, observed_at: "2026-06-10T00:00:00Z" }],
   });
   renderApp("/investigate/assets/i-1");
 
@@ -116,7 +116,7 @@ test("disk scan panel: a gap is explained in plain English with the volume marke
 
   const panel = await screen.findByRole("region", { name: "Disk scan" });
   expect(within(panel).getByText("Not scanned")).toBeInTheDocument();
-  expect(within(panel).getAllByText(/encrypted and the scanner's role cannot use its key/).length).toBeGreaterThan(0);
+  expect(within(panel).getAllByText(/encrypted and no key is available to read it/).length).toBeGreaterThan(0);
   expect(within(panel).getByText(/Not read\./)).toBeInTheDocument();
   expect(within(panel).queryByText(/0 packages/)).not.toBeInTheDocument();
 });

@@ -64,7 +64,21 @@ const (
 	SourceReused        SnapshotSource = "reused"
 	SourceCreated       SnapshotSource = "created"
 	SourceImageBaseline SnapshotSource = "image_baseline"
+	SourceBundledImage  SnapshotSource = "bundled_image"
 )
+
+// ProviderDemo is the provider of the demo connector, whose disks are images
+// bundled with Vulngraph rather than cloud snapshots.
+const ProviderDemo = "demo"
+
+// ListedSource is the source recorded for a snapshot a provider listed: the
+// demo's bundled images are not cloud snapshots.
+func ListedSource(provider string) SnapshotSource {
+	if provider == ProviderDemo {
+		return SourceBundledImage
+	}
+	return SourceReused
+}
 
 // Gap values: why a volume has no trustworthy package inventory.
 const (

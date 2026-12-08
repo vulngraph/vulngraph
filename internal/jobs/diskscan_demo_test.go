@@ -51,6 +51,11 @@ func demoVolumeJob(volume string) *river.Job[DiskScanVolumeArgs] {
 	}
 }
 
+// The job picks the bundled-image source by the connector's provider name.
+func TestDemoDisk_ProviderNameMatchesTheSourceRule(t *testing.T) {
+	require.Equal(t, diskscan.ProviderDemo, demo.DiskProviderName)
+}
+
 // The real volume job and scanner read the bundled images; only the block
 // source is local.
 func TestDemoDisk_VolumeJobReadsTheBundledImages(t *testing.T) {
@@ -79,7 +84,8 @@ func TestDemoDisk_VolumeJobReadsTheBundledImages(t *testing.T) {
 			require.Equal(t, tc.gap, res.Gap)
 			require.Equal(t, tc.count, res.PackageCount)
 			if tc.known {
-				require.Equal(t, diskscan.SourceReused, res.SnapshotSource)
+				require.Equal(t, diskscan.SourceBundledImage, res.SnapshotSource)
+				require.NotContains(t, res.SnapshotID, "snap-", "a bundled image has no cloud snapshot id")
 				require.True(t, res.CVEMatchableKnown)
 				require.Len(t, svc.packages, 1)
 				require.Equal(t, "Debian:12", svc.packages[0].Ecosystem)

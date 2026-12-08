@@ -209,7 +209,7 @@ var validGaps = []string{
 // whose packages were not read.
 func validateResult(r VolumeResult) error {
 	switch r.SnapshotSource {
-	case SourceNone, SourceReused, SourceCreated, SourceImageBaseline:
+	case SourceNone, SourceReused, SourceCreated, SourceImageBaseline, SourceBundledImage:
 	default:
 		return fmt.Errorf("snapshot source %q: %w", r.SnapshotSource, ErrInvalid)
 	}

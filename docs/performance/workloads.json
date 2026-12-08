@@ -6084,6 +6084,7 @@
         "migration:migrations/postgres/00019_cloudflare_connector.sql",
         "migration:migrations/postgres/00020_oci_connector.sql",
         "migration:migrations/postgres/00021_notes.sql",
+        "migration:migrations/postgres/00022_disk_scan_bundled_image_source.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

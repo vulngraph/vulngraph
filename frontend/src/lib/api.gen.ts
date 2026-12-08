@@ -2191,10 +2191,10 @@ export interface components {
             volume_ref: string;
             snapshot_id?: string;
             /**
-             * @description Where the snapshot came from. Absent when no snapshot was read.
+             * @description Where the snapshot came from. bundled_image is a disk image shipped with Vulngraph (the demo connector), not a cloud snapshot. Absent when no snapshot was read.
              * @enum {string}
              */
-            snapshot_source?: "reused" | "created" | "image_baseline";
+            snapshot_source?: "reused" | "created" | "image_baseline" | "bundled_image";
             encrypted: boolean;
             /** @description False: the disk was not read, so package_count is 0 and means nothing. */
             inventory_known: boolean;
@@ -3754,7 +3754,7 @@ export interface components {
             /** @description Connector type, for example aws, azure or gcp. */
             type: string;
             mode: components["schemas"]["DiskScanMode"];
-            /** @description The modes this connector type can be set to. gcp lists no create_snapshots. */
+            /** @description The modes this connector type can be set to. gcp and demo list no create_snapshots. */
             modes: components["schemas"]["DiskScanMode"][];
             /** @description Identifier of the dedicated disk scan principal; never a credential. */
             role?: string;

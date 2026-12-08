@@ -57,7 +57,7 @@ LIMIT 51`
 // fields come from argMax over observed_at.
 const selectRuleSummaries = `SELECT
 	source, rule,
-	min(observed_at), max(observed_at), uniqExact(bucket_hour),
+	min(observed_at), max(observed_at), uniqExact(bucket_hour), arraySort(groupUniqArray(bucket_hour)),
 	argMax(severity, observed_at), argMax(namespace, observed_at), argMax(pod, observed_at),
 	argMax(container, observed_at), argMax(image, observed_at), argMax(node, observed_at),
 	argMax(binary, observed_at), argMax(args, observed_at), argMax(message, observed_at),
@@ -79,7 +79,7 @@ LIMIT 51`
 // selectUnmatchedSummaries hydrates the keys of selectUnmatchedKeys.
 const selectUnmatchedSummaries = `SELECT
 	source, rule,
-	min(observed_at), max(observed_at), uniqExact(bucket_hour),
+	min(observed_at), max(observed_at), uniqExact(bucket_hour), arraySort(groupUniqArray(bucket_hour)),
 	argMax(severity, observed_at), namespace, pod,
 	argMax(container, observed_at), argMax(image, observed_at), argMax(node, observed_at),
 	argMax(binary, observed_at), argMax(args, observed_at), argMax(message, observed_at),
@@ -235,13 +235,15 @@ func (r *CHRepo) hydrate(ctx context.Context, query string, args []any) ([]RuleS
 		for rows.Next() {
 			var s RuleSummary
 			var hours uint64
+			var starts []time.Time
 			l := &s.Latest
-			if err := rows.Scan(&s.Source, &s.Rule, &s.FirstSeen, &s.LastSeen, &hours,
+			if err := rows.Scan(&s.Source, &s.Rule, &s.FirstSeen, &s.LastSeen, &hours, &starts,
 				&l.Severity, &l.Namespace, &l.Pod, &l.Container, &l.Image, &l.Node,
 				&l.Binary, &l.Args, &l.Message, &l.Cluster); err != nil {
 				return err
 			}
 			s.ActiveHours = int(hours)
+			s.ActiveHourStarts = utcAll(starts)
 			s.FirstSeen, s.LastSeen = s.FirstSeen.UTC(), s.LastSeen.UTC()
 			l.Source, l.Rule, l.ObservedAt = s.Source, s.Rule, s.LastSeen
 			out = append(out, s)
@@ -252,4 +254,12 @@ func (r *CHRepo) hydrate(ctx context.Context, query string, args []any) ([]RuleS
 		return nil, err
 	}
 	return out, nil
+}
+
+func utcAll(ts []time.Time) []time.Time {
+	out := make([]time.Time, len(ts))
+	for i, t := range ts {
+		out[i] = t.UTC()
+	}
+	return out
 }

@@ -30,7 +30,7 @@ func (f *fakeEvents) ForAsset(_ context.Context, a asset.Asset) (runtimeevent.Su
 func summary(rule string) runtimeevent.RuleSummary {
 	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	return runtimeevent.RuleSummary{
-		Source: runtimeevent.SourceFalco, Rule: rule, FirstSeen: at.Add(-time.Hour), LastSeen: at, ActiveHours: 2,
+		Source: runtimeevent.SourceFalco, Rule: rule, FirstSeen: at.Add(-time.Hour), LastSeen: at, ActiveHours: 2, ActiveHourStarts: []time.Time{at.Add(-time.Hour), at},
 		Latest: runtimeevent.Event{
 			Severity: "warning", Namespace: "shop", Pod: "web-1", Container: "web", Image: "img:1",
 			Node: "n1", Binary: "/bin/sh", Args: "sh -i", Message: "shell",
@@ -66,6 +66,7 @@ func TestInvestigate_RuntimeEvents(t *testing.T) {
 		require.Equal(t, "falco", got["source"])
 		require.Equal(t, "warning", got["severity"])
 		require.Equal(t, float64(2), got["active_hours"])
+		require.NotContains(t, got, "active_hour_starts", "the bundle keeps the count, not the hours")
 		require.Equal(t, "2026-12-08T10:00:00Z", got["last_seen"])
 		latest := got["latest"].(map[string]any)
 		require.Equal(t, "sh -i", latest["args"])

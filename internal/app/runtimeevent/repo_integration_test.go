@@ -82,6 +82,7 @@ func TestCHRepo_OneRuleOneHourKeepsAtMostEightSamples(t *testing.T) {
 	require.False(t, page.More)
 	require.Len(t, got, 1, "one summary however many rows are unmerged")
 	require.Equal(t, 1, got[0].ActiveHours)
+	require.Equal(t, []time.Time{hour}, got[0].ActiveHourStarts)
 	require.False(t, got[0].FirstSeen.Before(hour), "first seen is the earliest kept sample")
 	require.True(t, got[0].LastSeen.Equal(hour.Add(49*time.Minute)))
 	require.Equal(t, "event 49", got[0].Latest.Message, "the latest sample speaks")
@@ -117,6 +118,7 @@ func TestCHRepo_ForAsset(t *testing.T) {
 	require.Empty(t, got[1].Latest.Severity)
 	s := got[0]
 	require.Equal(t, 2, s.ActiveHours)
+	require.Equal(t, []time.Time{h.Add(-5 * time.Hour), h.Add(-3 * time.Hour)}, s.ActiveHourStarts, "the active hours, oldest first, UTC")
 	require.True(t, s.FirstSeen.Equal(a.ObservedAt))
 	require.True(t, s.LastSeen.Equal(b.ObservedAt))
 	require.Equal(t, "newer", s.Latest.Message)

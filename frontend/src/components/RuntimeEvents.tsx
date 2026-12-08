@@ -1,7 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import type { RuntimeEventSummary } from "../lib/api";
 import { useAssetRuntimeEvents } from "../lib/queries";
 import { timeAgo } from "../lib/format";
+import {
+  FALCO_ORDER,
+  activityCells,
+  ruleTitle,
+  severityTone,
+  whatHappened,
+  type SeverityTone,
+} from "../lib/runtimeEvents";
+import { SeverityBadge } from "./ui";
 
 // Kubernetes asset types a sensor event can be attached to: workloads, pods and
 // the cluster itself (host-level events).
@@ -10,12 +20,21 @@ const EVENT_TYPES = ["k8s_deployment", "k8s_statefulset", "k8s_daemonset", "k8s_
 // Rules shown before "Show all".
 const COLLAPSED_RULES = 3;
 
-// A message is clamped to this many lines until the reader asks for the rest.
-const MESSAGE_LINES = 4;
+const WINDOW_HOURS = 168;
 
 export function canReceiveRuntimeEvents(type?: string): boolean {
   return !!type && EVENT_TYPES.includes(type);
 }
+
+// Accent per severity: the card's left edge and the strip's cells.
+const ACCENT: Record<SeverityTone | "none", { edge: string; cell: string; cellFull: string }> = {
+  critical: { edge: "border-l-red", cell: "bg-red/60", cellFull: "bg-red" },
+  high: { edge: "border-l-orange", cell: "bg-orange/60", cellFull: "bg-orange" },
+  medium: { edge: "border-l-amber", cell: "bg-amber/60", cellFull: "bg-amber" },
+  low: { edge: "border-l-sky", cell: "bg-sky/60", cellFull: "bg-sky" },
+  info: { edge: "border-l-text-3", cell: "bg-text-2/50", cellFull: "bg-text-2" },
+  none: { edge: "border-l-border-strong", cell: "bg-text-2/50", cellFull: "bg-text-2" },
+};
 
 // RuntimeEvents shows what the customer's own runtime sensor (Falco, Tetragon)
 // reported for an asset in the last 7 days. The rows are samples, never counts,
@@ -29,7 +48,8 @@ export function RuntimeEvents({ assetId }: { assetId: string }) {
   const shown = expanded ? events : events.slice(0, COLLAPSED_RULES);
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2.5">
+      {events.length > 0 && <Summary events={events} more={!!q.data?.has_more} />}
       <p className="text-[11px] text-text-3">
         Samples reported by your runtime sensor. Context only: they do not change scores.
       </p>
@@ -44,10 +64,10 @@ export function RuntimeEvents({ assetId }: { assetId: string }) {
           No runtime events in the last {q.data.window_days} days. That does not show the workload was quiet.
         </span>
       )}
-      {q.data && q.data.events.length > 0 && (
+      {events.length > 0 && (
         <ul className="flex flex-col gap-2">
           {shown.map((e) => (
-            <EventRow key={`${e.source}/${e.rule}`} event={e} />
+            <EventCard key={`${e.source}/${e.rule}`} event={e} />
           ))}
         </ul>
       )}
@@ -70,6 +90,56 @@ export function RuntimeEvents({ assetId }: { assetId: string }) {
   );
 }
 
+const SOURCE_LABEL: Record<string, string> = { falco: "Falco", tetragon: "Tetragon" };
+
+function SourceBadge({ source }: { source: string }) {
+  return (
+    <span className="rounded border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[11px] text-text-3">
+      {SOURCE_LABEL[source] ?? source}
+    </span>
+  );
+}
+
+// Summary is the panel's one-line account: rules, severities, sensors, newest.
+function Summary({ events, more }: { events: RuntimeEventSummary[]; more: boolean }) {
+  const counts = new Map<string, number>();
+  let unknown = 0;
+  for (const e of events) {
+    const sev = (e.severity ?? "").trim().toLowerCase();
+    if (severityTone(sev)) counts.set(sev, (counts.get(sev) ?? 0) + 1);
+    else unknown++;
+  }
+  const levels = FALCO_ORDER.filter((l) => counts.has(l));
+  const sources = [...new Set(events.map((e) => e.source))].map((s) => SOURCE_LABEL[s] ?? s);
+  const newest = events.reduce((a, e) => (e.last_seen > a ? e.last_seen : a), events[0].last_seen);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-text-2">
+      <span className="font-medium text-text">
+        {events.length}
+        {more ? "+" : ""} {events.length === 1 && !more ? "rule" : "rules"}
+      </span>
+      {levels.map((l) => (
+        <span key={l} className="inline-flex items-center gap-1">
+          <SeverityBadge severity={severityTone(l) as SeverityTone} label={l} />
+          <span className="tabular-nums">{counts.get(l)}</span>
+        </span>
+      ))}
+      {unknown > 0 && (
+        <span className="inline-flex items-center gap-1">
+          <span className="inline-flex rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] font-medium uppercase text-text-3">
+            no severity
+          </span>
+          <span className="tabular-nums">{unknown}</span>
+        </span>
+      )}
+      <span className="text-text-3">{sources.join(", ")}</span>
+      <span className="text-text-3" title={new Date(newest).toLocaleString()}>
+        last seen {timeAgo(newest)}
+      </span>
+    </div>
+  );
+}
+
 // commandLine is the binary followed by its arguments, without repeating the
 // binary when the arguments already start with it (Falco's proc.cmdline does).
 export function commandLine(binary?: string, args?: string): string {
@@ -81,67 +151,133 @@ export function commandLine(binary?: string, args?: string): string {
   return [binary, a].filter(Boolean).join(" ");
 }
 
-function EventRow({ event: e }: { event: RuntimeEventSummary }) {
+function EventCard({ event: e }: { event: RuntimeEventSummary }) {
   const l = e.latest;
-  const where = [l.pod, l.container].filter(Boolean).join(" · ");
+  const tone = severityTone(e.severity);
+  const accent = ACCENT[tone ?? "none"];
+  const { title, raw } = ruleTitle(e.source, e.rule);
+  const what = whatHappened(e.source, e.rule, l.message);
   const cmd = commandLine(l.binary, l.args);
-  return (
-    <li className="rounded-lg border border-border-subtle bg-surface p-2.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="break-words text-[12px] font-medium text-text">{e.rule}</span>
-        <span className="rounded border border-border-subtle bg-surface-2 px-1 py-0.5 text-[11px] uppercase text-text-3">
-          {e.source}
-        </span>
-        {e.severity && <span className="text-[11px] text-text-2">{e.severity}</span>}
-        <span
-          className="ml-auto text-[11px] text-text-3"
-          title={`first sampled ${new Date(e.first_seen).toLocaleString()}, last ${new Date(e.last_seen).toLocaleString()}`}
-        >
-          last seen {timeAgo(e.last_seen)} · {e.active_hours} active {e.active_hours === 1 ? "hour" : "hours"}
-        </span>
-      </div>
-      {where && <div className="mt-1 break-words text-[11px] text-text-3">{where}</div>}
-      {(cmd || l.message) && (
-        <div className="mt-1.5 rounded border border-border-subtle bg-surface-2 p-2 font-mono text-[11px] text-text-2">
-          {cmd && <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words">{cmd}</pre>}
-          {l.message && <Message text={l.message} rule={e.rule} spaced={!!cmd} />}
-        </div>
-      )}
-    </li>
-  );
-}
-
-// Message clamps long text to MESSAGE_LINES lines. Whether it overflows is
-// measured, because the width decides it, and a very long text is offered the
-// toggle without a measurement.
-function Message({ text, rule, spaced }: { text: string; rule: string; spaced: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const chips: [string, string | undefined][] = [
+    ["pod", l.pod],
+    ["container", l.container],
+    ["image", l.image],
+    ["node", l.node],
+  ];
+  const detailsId = useId();
   const [open, setOpen] = useState(false);
-  const [overflows, setOverflows] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (el && !open) setOverflows(el.scrollHeight > el.clientHeight + 1);
-  }, [text, open]);
-  const long = overflows || text.length > 320 || text.split("\n").length > MESSAGE_LINES;
   return (
-    <div className={spaced ? "mt-1.5" : ""}>
-      <div
-        ref={ref}
-        className={`whitespace-pre-wrap break-words ${open ? "" : "line-clamp-4"}`}
-      >
-        {text}
+    <li className={`rounded-lg border border-l-[3px] border-border-subtle bg-surface p-3 ${accent.edge}`}>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1 basis-56">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="break-words text-[13px] font-medium text-text">{title}</span>
+            {raw && <span className="font-mono text-[11px] text-text-3">{raw}</span>}
+            <SourceBadge source={e.source} />
+            {tone && <SeverityBadge severity={tone} label={e.severity} />}
+          </div>
+          {what && what !== title && <p className="mt-1 break-words text-[12px] text-text-2">{what}</p>}
+        </div>
+        <div className="flex shrink-0 flex-row flex-wrap items-center gap-x-3 gap-y-1 sm:flex-col sm:items-end sm:gap-1.5">
+          <time
+            dateTime={e.last_seen}
+            className="text-[11px] text-text-3"
+            title={`last seen ${new Date(e.last_seen).toLocaleString()}, first sampled ${new Date(e.first_seen).toLocaleString()}`}
+          >
+            last seen {timeAgo(e.last_seen)}
+          </time>
+          <ActivityStrip hours={e.active_hour_starts} activeHours={e.active_hours} tone={tone} />
+        </div>
       </div>
-      {long && (
+      {cmd && (
+        <pre
+          title={cmd}
+          className="mt-1.5 truncate rounded border border-border-subtle bg-surface-2 px-2 py-1 font-mono text-[11px] text-text-2"
+        >
+          {cmd}
+        </pre>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-1">
+        {chips.map(([k, v]) =>
+          v ? (
+            <span
+              key={k}
+              title={`${k}: ${v}`}
+              className="inline-flex max-w-full items-baseline gap-1 rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-text-2"
+            >
+              <span className="shrink-0 text-text-3">{k}</span>
+              <span className="min-w-0 max-w-[16rem] truncate">{v}</span>
+            </span>
+          ) : null,
+        )}
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          aria-label={`${open ? "Show less" : "Show more"} of the message for ${rule}`}
-          className="mt-1 font-sans text-[11px] text-teal hover:underline"
+          aria-controls={detailsId}
+          aria-label={`Details for ${title}`}
+          className="ml-auto inline-flex items-center gap-0.5 text-[11px] text-teal hover:underline"
         >
-          {open ? "Show less" : "Show more"}
+          <ChevronRight aria-hidden className={`h-3 w-3 transition-transform ${open ? "rotate-90" : ""}`} />
+          Details
         </button>
-      )}
-    </div>
+      </div>
+      {open && <Details id={detailsId} event={e} />}
+    </li>
   );
 }
+
+// Details lists every field of the newest sample, and the message exactly as
+// the sensor sent it.
+function Details({ id, event: e }: { id: string; event: RuntimeEventSummary }) {
+  const l = e.latest;
+  const rows: [string, string | undefined][] = [
+    ["Sensor", SOURCE_LABEL[e.source] ?? e.source],
+    ["Rule", e.rule],
+    ["Severity", e.severity],
+    ["Namespace", l.namespace],
+    ["Pod", l.pod],
+    ["Container", l.container],
+    ["Image", l.image],
+    ["Node", l.node],
+    ["Binary", l.binary],
+    ["Arguments", l.args],
+    ["First sampled", new Date(e.first_seen).toLocaleString()],
+    ["Last seen", new Date(e.last_seen).toLocaleString()],
+    ["Active hours", String(e.active_hours)],
+    ["Message", l.message],
+  ];
+  return (
+    <dl id={id} className="mt-2 grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 rounded border border-border-subtle bg-surface-2 p-2 text-[11px]">
+      {rows.map(([k, v]) =>
+        v ? (
+          <div key={k} className="contents">
+            <dt className="text-text-3">{k}</dt>
+            <dd className="whitespace-pre-wrap break-words font-mono text-text-2">{v}</dd>
+          </div>
+        ) : null,
+      )}
+    </dl>
+  );
+}
+
+// ActivityStrip draws the week as 28 six-hour cells, oldest first, with a gap
+// between days. A cell's opacity says how many of its six hours kept a sample.
+function ActivityStrip({ hours, activeHours, tone }: { hours?: string[]; activeHours: number; tone?: SeverityTone }) {
+  const cells = activityCells(hours);
+  const accent = ACCENT[tone ?? "none"];
+  const label = `Active in ${activeHours} of the last ${WINDOW_HOURS} hours`;
+  return (
+    <span role="img" aria-label={label} title={label} className="flex h-5 w-[140px] items-stretch gap-px">
+      {cells.map((n, i) => (
+        <span
+          key={i}
+          className={`flex-1 rounded-[1px] ${i % 4 === 0 && i > 0 ? "ml-[2px]" : ""} ${
+            n === 0 ? "bg-surface-3" : n < 3 ? accent.cell : accent.cellFull
+          }`}
+        />
+      ))}
+    </span>
+  );
+}
+

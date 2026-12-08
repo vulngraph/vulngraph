@@ -50,7 +50,8 @@ func oneSummary() []RuleSummary {
 	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	return []RuleSummary{{
 		Source: SourceTetragon, Rule: "process_exec", FirstSeen: at.Add(-time.Hour), LastSeen: at, ActiveHours: 2,
-		Latest: Event{Namespace: "shop", Pod: "web-1", Binary: "/bin/sh", Args: "-c id"},
+		ActiveHourStarts: []time.Time{at.Add(-time.Hour), at},
+		Latest:           Event{Namespace: "shop", Pod: "web-1", Binary: "/bin/sh", Args: "-c id"},
 	}}
 }
 
@@ -70,6 +71,7 @@ func TestGetAsset_Shape(t *testing.T) {
 	require.Equal(t, "process_exec", ev["rule"])
 	require.NotContains(t, ev, "severity", "a sensor that states none shows none")
 	require.Equal(t, 2.0, ev["active_hours"])
+	require.Equal(t, []any{"2026-12-08T09:00:00Z", "2026-12-08T10:00:00Z"}, ev["active_hour_starts"])
 	require.Equal(t, "2026-12-08T10:00:00Z", ev["last_seen"])
 	require.Equal(t, "-c id", ev["latest"].(map[string]any)["args"])
 	require.Equal(t, false, got["has_more"])

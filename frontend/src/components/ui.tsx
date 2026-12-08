@@ -44,11 +44,13 @@ const severityColor: Record<string, string> = {
   info: "text-text-3 border-border-subtle bg-surface",
 };
 
-export function SeverityBadge({ severity }: { severity: string }) {
+// label overrides the text when the badge's colour comes from a scale the
+// sensor's own word does not belong to (a Falco priority such as "notice").
+export function SeverityBadge({ severity, label }: { severity: string; label?: string }) {
   const cls = severityColor[severity] ?? severityColor.info;
   return (
     <span className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase ${cls}`}>
-      {severity}
+      {label ?? severity}
     </span>
   );
 }

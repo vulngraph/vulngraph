@@ -163,7 +163,7 @@ components:
 
     RuntimeEventSummary:
       type: object
-      required: [source, rule, first_seen, last_seen, active_hours, latest]
+      required: [source, rule, first_seen, last_seen, active_hours, active_hour_starts, latest]
       properties:
         source: { type: string, enum: [falco, tetragon] }
         rule: { type: string, description: 'The Falco rule, or the Tetragon event kind.' }
@@ -171,6 +171,10 @@ components:
         first_seen: { type: string, format: date-time, description: 'The earliest kept sample.' }
         last_seen: { type: string, format: date-time }
         active_hours: { type: integer, description: 'Distinct hours that kept a sample. Not an event count.' }
+        active_hour_starts:
+          type: array
+          description: 'The distinct hours behind active_hours, oldest first: at most 168 UTC hour starts.'
+          items: { type: string, format: date-time }
         latest: { $ref: '#/components/schemas/RuntimeEventSample' }
 
     RuntimeEventSample:

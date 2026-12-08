@@ -164,14 +164,17 @@ type Row struct {
 // RuleSummary is what a set of samples says about one (source, rule): the
 // range and spread of the sampled hours and the newest sample's fields.
 // ActiveHours counts the distinct hours that kept a sample; it is not an event
-// count, because the table keeps samples, not every event.
+// count, because the table keeps samples, not every event. ActiveHourStarts
+// lists those hours, oldest first, UTC: at most Retention/1h = 168 values.
 type RuleSummary struct {
 	Source      string
 	Rule        string
 	FirstSeen   time.Time
 	LastSeen    time.Time
 	ActiveHours int
-	Latest      Event
+	// ActiveHourStarts are the distinct hour starts behind ActiveHours.
+	ActiveHourStarts []time.Time
+	Latest           Event
 }
 
 // SummaryPage is a page of rule summaries, most severe first and newest

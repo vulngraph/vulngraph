@@ -39,9 +39,9 @@ const readWindowDays = int(Retention / (24 * time.Hour))
 
 // AssetEventsResponse is one asset's per-rule summaries over the read window.
 type AssetEventsResponse struct {
-	AssetID    string `json:"asset_id"`
-	WindowDays int    `json:"window_days"`
-	Events     []View `json:"events"`
+	AssetID    string      `json:"asset_id"`
+	WindowDays int         `json:"window_days"`
+	Events     []AssetView `json:"events"`
 	// HasMore is true when rules beyond Events exist: Events is then a lower bound.
 	HasMore bool `json:"has_more"`
 }
@@ -49,10 +49,10 @@ type AssetEventsResponse struct {
 // UnmatchedResponse is a cluster's per-pod, per-rule summaries for events that
 // found no asset over the read window.
 type UnmatchedResponse struct {
-	Cluster    string `json:"cluster"`
-	WindowDays int    `json:"window_days"`
-	Events     []View `json:"events"`
-	HasMore    bool   `json:"has_more"`
+	Cluster    string      `json:"cluster"`
+	WindowDays int         `json:"window_days"`
+	Events     []AssetView `json:"events"`
+	HasMore    bool        `json:"has_more"`
 }
 
 // DeliverResponse reports what a delivery did.
@@ -95,7 +95,7 @@ func (h *Handler) GetAsset(w http.ResponseWriter, r *http.Request) {
 		writeReadError(w, r, err)
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: Views(page.Rules), HasMore: page.More})
+	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: AssetViews(page.Rules), HasMore: page.More})
 }
 
 // GetUnmatched serves GET /api/runtime-events/unmatched?cluster=...
@@ -110,7 +110,7 @@ func (h *Handler) GetUnmatched(w http.ResponseWriter, r *http.Request) {
 		writeReadError(w, r, err)
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, UnmatchedResponse{Cluster: cluster, WindowDays: readWindowDays, Events: Views(page.Rules), HasMore: page.More})
+	writeJSON(r.Context(), w, http.StatusOK, UnmatchedResponse{Cluster: cluster, WindowDays: readWindowDays, Events: AssetViews(page.Rules), HasMore: page.More})
 }
 
 func writeReadError(w http.ResponseWriter, r *http.Request, err error) {

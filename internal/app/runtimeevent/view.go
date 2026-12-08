@@ -45,3 +45,21 @@ func Views(sums []RuleSummary) []View {
 	}
 	return out
 }
+
+// AssetView is a View plus the hours the rule was active, for the asset page's
+// activity strip. The investigation bundle and the chat projection carry View
+// alone: 168 timestamps per rule is not worth their byte budget.
+type AssetView struct {
+	View
+	ActiveHourStarts []time.Time `json:"active_hour_starts"`
+}
+
+// AssetViews converts summaries to the REST shape.
+func AssetViews(sums []RuleSummary) []AssetView {
+	views := Views(sums)
+	out := make([]AssetView, len(sums))
+	for i, v := range views {
+		out[i] = AssetView{View: v, ActiveHourStarts: append([]time.Time{}, sums[i].ActiveHourStarts...)}
+	}
+	return out
+}

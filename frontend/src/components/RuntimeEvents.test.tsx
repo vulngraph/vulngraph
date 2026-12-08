@@ -10,10 +10,11 @@ import { RuntimeEvents, canReceiveRuntimeEvents, commandLine } from "./RuntimeEv
 const falco = {
   source: "falco",
   rule: "Terminal shell in container",
-  severity: "Notice",
+  severity: "notice",
   first_seen: "2026-12-01T10:00:00Z",
   last_seen: "2026-12-08T09:00:00Z",
   active_hours: 3,
+  active_hour_starts: ["2026-12-03T09:00:00Z", "2026-12-05T09:00:00Z", "2026-12-08T09:00:00Z"],
   latest: {
     namespace: "shop",
     pod: "web-7d9-abc",
@@ -22,7 +23,7 @@ const falco = {
     node: "node-1",
     binary: "/bin/sh",
     args: "sh -c <script>alert(1)</script>",
-    message: "A shell was spawned in a container",
+    message: "09:02:11.123456789: Notice A shell was spawned in a container (user=root pod=web)",
   },
 };
 const tetragon = {
@@ -31,6 +32,7 @@ const tetragon = {
   first_seen: "2026-12-07T10:00:00Z",
   last_seen: "2026-12-07T11:00:00Z",
   active_hours: 1,
+  active_hour_starts: ["2026-12-07T10:00:00Z"],
   latest: { pod: "web-7d9-abc", binary: "/usr/bin/curl", args: "http://x.example" },
 };
 
@@ -43,19 +45,103 @@ function renderEvents() {
   return renderWithClient(<RuntimeEvents assetId="k-1" />);
 }
 
-test("renders each rule with its source, severity, activity and latest sample", async () => {
+test("a card shows the title, sensor, severity badge, activity and context chips", async () => {
   server.use(meHandler("viewer"), events([falco, tetragon]));
   renderEvents();
 
   expect(await screen.findByText("Terminal shell in container")).toBeInTheDocument();
-  expect(screen.getByText("falco")).toBeInTheDocument();
-  expect(screen.getByText("Notice")).toBeInTheDocument();
-  expect(screen.getByText(/3 active hours/)).toBeInTheDocument();
-  expect(screen.getByText(/1 active hour\b/)).toBeInTheDocument();
-  expect(screen.getByText("web-7d9-abc · web")).toBeInTheDocument();
-  expect(screen.getByText(/^sh -c /)).toBeInTheDocument();
-  expect(screen.getByText("tetragon")).toBeInTheDocument();
+  expect(screen.getByText("Falco", { selector: "li span" })).toBeInTheDocument();
+  expect(screen.getByText("notice", { selector: "li span" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Active in 3 of the last 168 hours" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Active in 1 of the last 168 hours" })).toBeInTheDocument();
+  expect(screen.getAllByTitle("pod: web-7d9-abc")).toHaveLength(2);
+  expect(screen.getByTitle("image: shop/web:1.4")).toBeInTheDocument();
+  expect(screen.getByTitle("node: node-1")).toBeInTheDocument();
+  expect(screen.queryByTitle(/^namespace:/)).not.toBeInTheDocument();
   expect(screen.getByText(/do not change scores/)).toBeInTheDocument();
+});
+
+test("the header counts rules by severity, names the sensors and the newest last seen", async () => {
+  const warn = { ...falco, rule: "Other", severity: "warning" };
+  server.use(meHandler("viewer"), events([falco, warn, tetragon]));
+  renderEvents();
+
+  expect(await screen.findByText("3 rules")).toBeInTheDocument();
+  const header = screen.getByText("3 rules").parentElement as HTMLElement;
+  expect(within(header).getByText("notice").nextSibling).toHaveTextContent("1");
+  expect(within(header).getByText("warning").nextSibling).toHaveTextContent("1");
+  expect(within(header).queryByText("critical")).not.toBeInTheDocument();
+  expect(within(header).getByText("no severity").nextSibling).toHaveTextContent("1");
+  expect(within(header).getByText("Falco, Tetragon")).toBeInTheDocument();
+  expect(within(header).getByText(/^last seen /)).toBeInTheDocument();
+});
+
+test("a rule with no severity has no severity badge", async () => {
+  server.use(meHandler("viewer"), events([tetragon]));
+  renderEvents();
+
+  expect(await screen.findByText("Process started")).toBeInTheDocument();
+  const card = screen.getByRole("listitem");
+  expect(within(card).queryByText(/notice|warning|critical|no severity/i)).not.toBeInTheDocument();
+});
+
+test("a Tetragon event kind gets a readable title with the raw name beside it; a policy name stays", async () => {
+  server.use(meHandler("viewer"), events([tetragon, { ...tetragon, rule: "network-egress-watch" }]));
+  renderEvents();
+
+  expect(await screen.findByText("Process started")).toBeInTheDocument();
+  expect(screen.getByText("process_exec")).toBeInTheDocument();
+  expect(screen.getByText("network-egress-watch")).toBeInTheDocument();
+});
+
+test("the what-happened line is built from a probe, with a fallback to the message", async () => {
+  const probe = (rule: string, message: string) => ({ ...tetragon, rule, latest: { pod: "p", message } });
+  server.use(
+    meHandler("viewer"),
+    events([
+      probe("net", "tcp_connect daddr=203.0.113.9 dport=80 protocol=IPPROTO_TCP family=AF_INET"),
+      probe("file", "security_file_permission path=/etc/shadow arg1=4"),
+      probe("odd", "something the parser does not know"),
+    ]),
+  );
+  renderEvents();
+
+  expect(await screen.findByText("Connection to 203.0.113.9:80 (TCP)")).toBeInTheDocument();
+  expect(screen.getByText("File access: /etc/shadow")).toBeInTheDocument();
+  expect(screen.getByText("something the parser does not know")).toBeInTheDocument();
+});
+
+test("Falco's time and priority are not repeated, the raw message stays in Details", async () => {
+  server.use(meHandler("viewer"), events([falco]));
+  renderEvents();
+
+  expect(await screen.findByText("A shell was spawned in a container")).toBeInTheDocument();
+  expect(screen.queryByText(/09:02:11/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Details for Terminal shell in container" }));
+  expect(screen.getByText("09:02:11.123456789: Notice A shell was spawned in a container (user=root pod=web)")).toBeInTheDocument();
+});
+
+test("a Falco message that does not match the prefix pattern is shown unchanged", async () => {
+  server.use(meHandler("viewer"), events([{ ...falco, latest: { ...falco.latest, message: "Notice: plain text" } }]));
+  renderEvents();
+
+  expect(await screen.findByText("Notice: plain text")).toBeInTheDocument();
+});
+
+test("Details opens and closes the full list of sample fields", async () => {
+  server.use(meHandler("viewer"), events([falco]));
+  renderEvents();
+
+  const toggle = await screen.findByRole("button", { name: "Details for Terminal shell in container" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const list = document.getElementById(toggle.getAttribute("aria-controls") as string) as HTMLElement;
+  expect(within(list).getByText("Namespace").nextSibling).toHaveTextContent("shop");
+  expect(within(list).getByText("Node").nextSibling).toHaveTextContent("node-1");
+  fireEvent.click(toggle);
+  expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
 });
 
 test("shows the sample text as plain text, never as markup", async () => {
@@ -64,16 +150,7 @@ test("shows the sample text as plain text, never as markup", async () => {
 
   const block = await screen.findByText(/sh -c <script>alert\(1\)<\/script>/);
   expect(block.tagName).toBe("PRE");
-  expect(await screen.findByText("A shell was spawned in a container")).toBeInTheDocument();
   expect(container.querySelector("script")).toBeNull();
-});
-
-test("a sensor that gave no severity shows none", async () => {
-  server.use(meHandler("viewer"), events([tetragon]));
-  renderEvents();
-
-  expect(await screen.findByText("process_exec")).toBeInTheDocument();
-  expect(screen.queryByText("Notice")).not.toBeInTheDocument();
 });
 
 test("says so when more rules exist than are listed", async () => {
@@ -87,7 +164,7 @@ test("a complete list makes no such claim", async () => {
   server.use(meHandler("viewer"), events([falco, tetragon]));
   renderEvents();
 
-  expect(await screen.findByText("process_exec")).toBeInTheDocument();
+  expect(await screen.findByText("Process started")).toBeInTheDocument();
   expect(screen.queryByText(/More exist/)).not.toBeInTheDocument();
 });
 
@@ -178,22 +255,6 @@ test("the has-more note stays alongside the expand button", async () => {
 
   expect(await screen.findByRole("button", { name: "Show all 4" })).toBeInTheDocument();
   expect(screen.getByText(/More exist/)).toBeInTheDocument();
-});
-
-test("a long message is clamped with a per-entry Show more toggle", async () => {
-  const long = "word ".repeat(100).trim();
-  server.use(meHandler("viewer"), events([rule(1, { latest: { binary: "/usr/bin/x", message: long } }), rule(2, { latest: { message: "short" } })]));
-  renderEvents();
-
-  const message = await screen.findByText(long);
-  expect(message).toHaveClass("line-clamp-4");
-  const toggle = screen.getByRole("button", { name: /Show more.*rule-1/ });
-  expect(screen.queryByRole("button", { name: /Show more.*rule-2/ })).not.toBeInTheDocument();
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
-
-  fireEvent.click(toggle);
-  expect(message).not.toHaveClass("line-clamp-4");
-  expect(within(message.parentElement as HTMLElement).getByRole("button", { name: /Show less.*rule-1/ })).toHaveAttribute("aria-expanded", "true");
 });
 
 test("the command line is the binary then its arguments, without repeating the binary", () => {

@@ -2169,6 +2169,8 @@ export interface components {
             last_seen: string;
             /** @description Distinct hours that kept a sample. Not an event count. */
             active_hours: number;
+            /** @description The distinct hours behind active_hours, oldest first: at most 168 UTC hour starts. */
+            active_hour_starts: string[];
             latest: components["schemas"]["RuntimeEventSample"];
         };
         UnmatchedRuntimeEvents: {

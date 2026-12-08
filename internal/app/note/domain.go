@@ -2,7 +2,7 @@
 // a person confirms it) attaches to an asset or a finding, such as "this bucket
 // is public on purpose; owned by the data team". Notes are shown wherever an
 // assistant or a person looks at the subject. They are context only: nothing
-// that scores, decides or suppresses may read them.
+// that scores, decides or suppresses may read them (TestScoringAndDecisionPackagesDoNotImportNotes).
 package note
 
 import (

@@ -2127,6 +2127,14 @@ var mutations = []Mutation{
 			"key — reading attacker-influenced findings — could then mutate the cloud with no person saying yes",
 	},
 	{
+		Guard: "TestScoringAndDecisionPackagesDoNotImportNotes", Pkg: "./internal/app/note",
+		File: "internal/app/belief/domain.go",
+		Old:  "import (\n\t\"errors\"\n\t\"time\"\n",
+		New:  "import (\n\t\"errors\"\n\t\"time\"\n\n\t_ \"github.com/vulngraph/vulngraph/internal/app/note\"\n",
+		Why: "the belief package that forms a finding's severity judgment starts importing the note domain: " +
+			"free text a person or agent wrote could then steer a score or a decision",
+	},
+	{
 		Guard: "TestSuppressIsWiredWithAudit", Pkg: "./cmd/graph",
 		File: "cmd/graph/worker.go",
 		Old:  "suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))",

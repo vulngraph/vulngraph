@@ -5165,6 +5165,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "mcp:add_note",
         "mcp:get_alert_context",
         "mcp:get_asset_context",
         "mcp:get_compliance",
@@ -5791,6 +5792,7 @@
         "module:internal/app/mcp/tools_drift.go",
         "module:internal/app/mcp/tools_inventory.go",
         "module:internal/app/mcp/tools_investigate.go",
+        "module:internal/app/mcp/tools_note.go",
         "module:internal/app/mcp/tools_overview.go",
         "module:internal/app/mcp/tools_suppress.go"
       ],

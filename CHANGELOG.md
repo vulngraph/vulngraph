@@ -7,6 +7,15 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+### Added
+
+- Notes: short free-text context on an asset or a finding, such as "this bucket is public on
+  purpose". Every note expires (at most 365 days; an agent's at most 30), a subject holds at most
+  20, and an agent's note is stored proposed and shown as unconfirmed until an admin confirms it.
+  Notes appear in the asset investigation (`notes`, `notes_known`) and the finding context, in
+  the API (`/api/notes`) and to the assistants. They never change a score, a decision or a
+  suppression. The MCP `add_note` tool records a proposed note; the chat cannot write notes.
+
 ### Changed
 
 - GuardDuty keeps detections with unidentified resources separate by provider event. EKS pod

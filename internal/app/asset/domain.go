@@ -429,4 +429,9 @@ var (
 	ErrNotFound      = errors.New("asset: not found")
 	ErrInvalidFilter = errors.New("asset: invalid filter")
 	ErrBadCursor     = errors.New("asset: invalid cursor")
+
+	// ErrWorkloadPods and ErrWorkloadWalk say which half of a workload's
+	// reach could not be measured: listing its pods, or walking them.
+	ErrWorkloadPods = errors.New("asset: workload pods unreadable")
+	ErrWorkloadWalk = errors.New("asset: workload pod walk failed")
 )

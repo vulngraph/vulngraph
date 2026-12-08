@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -162,12 +163,20 @@ func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
 		require.Contains(t, rec.Body.String(), `"via_pods":0`)
 	})
 
-	t.Run("unreadable pods are unmeasured, not an empty success", func(t *testing.T) {
-		bad := &fakeWorkloadReach{ok: true, err: errors.New("db down")}
-		rec := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(bad), "deploy", "?direction=out")
-		require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
-		require.Contains(t, rec.Body.String(), "could not be measured")
-		require.NotContains(t, rec.Body.String(), `"assets"`)
+	t.Run("a failure is unmeasured, not an empty success, and says which part failed", func(t *testing.T) {
+		for _, tc := range []struct {
+			err  error
+			want string
+		}{
+			{fmt.Errorf("x: %w: %w", ErrWorkloadPods, errors.New("db down")), "its pods could not be read"},
+			{fmt.Errorf("x: %w: %w", ErrWorkloadWalk, errors.New("db down")), "walking its pods failed"},
+		} {
+			bad := &fakeWorkloadReach{ok: true, err: tc.err}
+			rec := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(bad), "deploy", "?direction=out")
+			require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), tc.want)
+			require.NotContains(t, rec.Body.String(), `"assets"`)
+		}
 	})
 
 	t.Run("what can reach a workload stays the plain inbound walk", func(t *testing.T) {

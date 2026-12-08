@@ -8,7 +8,6 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
-	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -34,14 +33,13 @@ type workloadReader struct {
 const (
 	// maxWorkloadPods bounds the pods whose reach is walked.
 	maxWorkloadPods = 5
-	// maxExposureRoutes bounds the ingresses and services checked for an
-	// internet path.
+	// maxExposureRoutes bounds the ingresses and services leading to the
+	// workload that are checked for an internet path.
 	maxExposureRoutes = 10
 	// maxImageFindingsShown is how many image findings the bundle lists.
 	maxImageFindingsShown = 5
 	// maxImagePackages bounds the packages whose findings are read.
 	maxImagePackages = 500
-	podSearchLimit   = 200
 )
 
 // workloadTypes are the Kubernetes owners whose pods carry the reach. The
@@ -55,28 +53,29 @@ func isWorkload(a asset.Asset) bool { return workloadTypes[a.Type] }
 // addWorkloadBlast investigates a workload through the things the graph holds
 // about it: the paths from the internet to it, what its pods can reach (their
 // service account's permissions, their images) and the findings on those
-// images' packages. A part that cannot be read is reported unknown, never as
-// empty, and an unreadable pod list leaves the reach unknown rather than zero.
+// images' packages. A part that cannot be read, or was read only in part, is
+// reported unknown or as a lower bound, never as empty: an unreadable pod list
+// leaves the reach unknown, and pods cut by the walk cap make it a lower bound.
 func (s *Service) addWorkloadBlast(ctx context.Context, out map[string]any, a asset.Asset, maxBR int) string {
 	w := s.workloads
 	info := map[string]any{}
 	out["workload"] = info
 
-	exposure(ctx, w.graph, a, info)
-
-	pods, _, err := w.pods(ctx, a)
+	pods, total, err := w.pods(ctx, a)
+	podsCut := err == nil && total > len(pods)
+	exposure(ctx, w.graph, a, pods, err == nil && !podsCut, info)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: workload pods unavailable")
 		info["pods_known"] = false
 		out["blast_radius_known"], out["blast_radius_reason"] = false, "the workload's pods could not be read"
-		return "blast radius unavailable"
+		return "blast radius unavailable, " + exposureClause(info)
 	}
 	info["pods_known"] = true
 	ids := make([]string, len(pods))
 	for i, p := range pods {
 		ids[i] = p.ID
 	}
-	info["pods"] = ids
+	info["pods"], info["pods_total"], info["pods_truncated"] = ids, total, podsCut
 
 	reach, truncated, edges, err := w.reach(ctx, pods, func(ctx context.Context, id string) (asset.BlastRadius, error) {
 		return w.graph.BlastRadius(ctx, id, 3)
@@ -84,79 +83,17 @@ func (s *Service) addWorkloadBlast(ctx context.Context, out map[string]any, a as
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: workload reach unavailable")
 		out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"
-		return "blast radius unavailable"
+		return "blast radius unavailable, " + exposureClause(info)
 	}
-	part := setBlast(out, reach, truncated, edges, maxBR)
-	w.imageFindings(ctx, reach, info)
-	return part
+	partial := truncated || podsCut
+	part := setBlast(out, reach, partial, edges, maxBR)
+	s.imageFindings(ctx, reach, partial, info)
+	return part + ", " + exposureClause(info)
 }
 
-// exposure records whether an ingress or service that leads to the workload
-// has an internet path in the graph.
-func exposure(ctx context.Context, g WorkloadGraph, a asset.Asset, info map[string]any) {
-	in, err := g.BlastRadiusDir(ctx, a.ID, 3, asset.DirIn)
-	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: workload exposure unavailable")
-		info["exposure_known"] = false
-		return
-	}
-	info["exposure_known"] = true
-	routes := make([]map[string]string, 0)
-	checked := 0
-	for _, r := range ReachableFrom(in, a.ID) {
-		if r.Type != "k8s_ingress" && r.Type != "k8s_service" {
-			continue
-		}
-		if checked++; checked > maxExposureRoutes {
-			info["exposure_known"] = false
-			return
-		}
-		hop, err := g.BlastRadiusDir(ctx, r.ID, 1, asset.DirOut)
-		if err != nil {
-			info["exposure_known"] = false
-			return
-		}
-		if hasInternet(hop) {
-			routes = append(routes, map[string]string{"id": r.ID, "type": r.Type, "host": r.Domain})
-		}
-	}
-	info["internet_facing"] = len(routes) > 0
-	info["internet_routes"] = routes
-}
-
-func hasInternet(br asset.BlastRadius) bool {
-	for _, x := range br.Assets {
-		if x.Type == "internet" {
-			return true
-		}
-	}
-	return false
-}
-
-// pods lists the workload's pods: the pods whose owner metadata names it, at
-// most maxWorkloadPods of them. capped reports that more pods exist than are
-// returned.
-func (w *workloadReader) pods(ctx context.Context, a asset.Asset) (pods []asset.Asset, capped bool, err error) {
-	list, err := w.graph.List(ctx, asset.Filter{Type: "k8s_pod", Region: a.Region, Search: a.Name, Limit: podSearchLimit})
-	if err != nil {
-		return nil, false, fmt.Errorf("pods: %w", err)
-	}
-	if len(list) >= podSearchLimit {
-		// The search matches by name, so a full page may have crowded this
-		// workload's pods out: an empty result would read as "reaches nothing".
-		return nil, false, errors.New("pods: the pod search hit its limit")
-	}
-	for _, p := range list {
-		if id, ok := checks.WorkloadOwnerID(p); ok && id == a.ID {
-			pods = append(pods, p)
-		}
-	}
-	sort.Slice(pods, func(i, j int) bool { return pods[i].ID < pods[j].ID })
-	if len(pods) > maxWorkloadPods {
-		return pods[:maxWorkloadPods], true, nil
-	}
-	return pods, false, nil
-}
+// errNoPodWalked is the reach of a workload whose pods were all gone by the
+// time they were walked: unknown, not empty.
+var errNoPodWalked = errors.New("none of the workload's pods could be walked")
 
 // podWalk measures what one pod reaches.
 type podWalk func(ctx context.Context, podID string) (asset.BlastRadius, error)
@@ -168,6 +105,7 @@ func (w *workloadReader) reach(ctx context.Context, pods []asset.Asset, walk pod
 	for _, p := range pods {
 		seen[p.ID] = true
 	}
+	walked := 0
 	for _, p := range pods {
 		br, err := walk(ctx, p.ID)
 		if errors.Is(err, asset.ErrNotFound) {
@@ -176,6 +114,7 @@ func (w *workloadReader) reach(ctx context.Context, pods []asset.Asset, walk pod
 		if err != nil {
 			return nil, false, nil, fmt.Errorf("reach of %s: %w", p.ID, err)
 		}
+		walked++
 		truncated = truncated || br.Truncated
 		edges = append(edges, br.Edges...)
 		for _, x := range ReachableFrom(br, p.ID) {
@@ -185,12 +124,20 @@ func (w *workloadReader) reach(ctx context.Context, pods []asset.Asset, walk pod
 			}
 		}
 	}
+	if len(pods) > 0 && walked == 0 {
+		return nil, false, nil, errNoPodWalked
+	}
 	sort.SliceStable(assets, func(i, j int) bool { return assets[i].Type != "package" && assets[j].Type == "package" })
 	return assets, truncated, edges, nil
 }
 
-// imageFindings summarises the findings on the packages in reach.
-func (w *workloadReader) imageFindings(ctx context.Context, reach []asset.Asset, info map[string]any) {
+// imageFindings summarises the findings on the packages in reach. partial
+// says the reach itself was cut short, so the packages and their findings are a
+// lower bound: image_findings_count_at_least is then set and the total is never
+// a complete one. Each shown finding carries its suppression standing; total
+// counts open findings, suppressed or not.
+func (s *Service) imageFindings(ctx context.Context, reach []asset.Asset, partial bool, info map[string]any) {
+	w := s.workloads
 	var ids []string
 	for _, x := range reach {
 		if x.Type == "package" {
@@ -221,16 +168,26 @@ func (w *workloadReader) imageFindings(ctx context.Context, reach []asset.Asset,
 	for _, f := range open {
 		bySeverity[string(f.Severity)]++
 	}
-	top := make([]map[string]any, 0, maxImageFindingsShown)
-	for _, f := range open {
-		if len(top) == maxImageFindingsShown {
-			break
-		}
-		top = append(top, map[string]any{
+	shown := open
+	if len(shown) > maxImageFindingsShown {
+		shown = shown[:maxImageFindingsShown]
+	}
+	top := make([]map[string]any, 0, len(shown))
+	for _, v := range s.Annotate(ctx, shown) {
+		f := v.Finding
+		row := map[string]any{
 			"title": f.Title, "severity": string(f.Severity), "package": f.ResourceID, "score": f.Score,
 			"known_exploited": f.KnownExploited, "must_fix_class": f.MustFixClass, "must_fix_reason": f.MustFixReason,
-		})
+			"suppression_known": v.SuppressionKnown,
+		}
+		if v.SuppressionKnown {
+			row["is_suppressed"], row["exception_expired"] = *v.IsSuppressed, *v.ExceptionExpired
+		}
+		top = append(top, row)
 	}
 	info["image_findings_known"] = true
+	if partial {
+		info["image_findings_count_at_least"] = true
+	}
 	info["image_findings"] = map[string]any{"total": len(open), "by_severity": bySeverity, "top": top}
 }

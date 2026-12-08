@@ -401,7 +401,7 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 	var viaPods *int
 	if br, viaPods, err = h.throughPods(r.Context(), br, depth, dir); err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Str("asset_id", id).Msg("workload reach failed")
-		errs.WriteHTTPError(w, errs.Unavailable("this workload's reach could not be measured: its pods could not be read"))
+		errs.WriteHTTPError(w, errs.Unavailable(workloadReachDetail(err)))
 		return
 	}
 
@@ -417,6 +417,17 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 		resp.Edges = append(resp.Edges, edgeResponse{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType})
 	}
 	writeJSON(r.Context(), w, http.StatusOK, resp)
+}
+
+// workloadReachDetail says which part of a workload's reach failed.
+func workloadReachDetail(err error) string {
+	switch {
+	case errors.Is(err, ErrWorkloadWalk):
+		return "this workload's reach could not be measured: walking its pods failed"
+	case errors.Is(err, ErrWorkloadPods):
+		return "this workload's reach could not be measured: its pods could not be read"
+	}
+	return "this workload's reach could not be measured"
 }
 
 // throughPods replaces a workload's own (empty) outgoing walk with the reach of

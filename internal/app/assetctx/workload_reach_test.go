@@ -3,6 +3,7 @@ package assetctx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -36,6 +37,7 @@ func TestWorkloadReach(t *testing.T) {
 		require.True(t, ok)
 		require.Zero(t, pods)
 		require.Len(t, br.Assets, 1)
+		require.False(t, br.Truncated)
 	})
 
 	t.Run("an asset that is not a workload is not handled", func(t *testing.T) {
@@ -54,12 +56,7 @@ func TestWorkloadReach(t *testing.T) {
 
 	t.Run("more pods than are walked truncates the reach", func(t *testing.T) {
 		g := g
-		g.pods = nil
-		for i := 0; i <= maxWorkloadPods; i++ {
-			p := ownedPod
-			p.ID = ownedPod.ID + string(rune('a'+i))
-			g.pods = append(g.pods, p)
-		}
+		g.pods = manyPods(maxWorkloadPods + 1)
 		br, pods, _, err := reach(g, deployment)
 		require.NoError(t, err)
 		require.Equal(t, maxWorkloadPods, pods)
@@ -68,7 +65,7 @@ func TestWorkloadReach(t *testing.T) {
 
 	t.Run("unreadable pods are an error, not an empty reach", func(t *testing.T) {
 		_, _, ok, err := reach(fakeGraph{podsErr: errors.New("db down")}, deployment)
-		require.Error(t, err)
+		require.ErrorIs(t, err, asset.ErrWorkloadPods)
 		require.True(t, ok)
 	})
 
@@ -76,6 +73,13 @@ func TestWorkloadReach(t *testing.T) {
 		g := g
 		g.outErr = errors.New("walk failed")
 		_, _, _, err := reach(g, deployment)
-		require.Error(t, err)
+		require.ErrorIs(t, err, asset.ErrWorkloadWalk)
+	})
+
+	t.Run("pods that all left the inventory are an error, not a known zero", func(t *testing.T) {
+		g := g
+		g.outErr = fmt.Errorf("BlastRadius: seed: %w", asset.ErrNotFound)
+		_, _, _, err := reach(g, deployment)
+		require.ErrorIs(t, err, asset.ErrWorkloadWalk)
 	})
 }

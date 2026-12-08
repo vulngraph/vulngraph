@@ -4747,7 +4747,7 @@ export interface operations {
             query?: {
                 /** @description Max traversal hops (default 3). */
                 depth?: number;
-                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), or both. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods (up to 5), taken through derived has_pod edges, and the response carries via_pods. */
+                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), or both. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response carries via_pods. truncated is then also set when the workload has more pods than are walked. */
                 direction?: "out" | "in" | "both";
             };
             header?: never;
@@ -4769,7 +4769,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            /** @description A workload's pods could not be read, so its reach was not measured. */
+            /** @description A workload's pods could not be read, or walking them failed, so its reach was not measured. */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -76,7 +76,8 @@ components:
             description: >
               Traversal direction: out (what this asset can reach, default), in (what can reach it), or both.
               For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods
-              (up to 5), taken through derived has_pod edges, and the response carries via_pods.
+              (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response
+              carries via_pods. truncated is then also set when the workload has more pods than are walked.
             schema: { type: string, enum: [out, in, both] }
         responses:
           '200':
@@ -87,7 +88,7 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
           '503':
-            description: A workload's pods could not be read, so its reach was not measured.
+            description: A workload's pods could not be read, or walking them failed, so its reach was not measured.
             content:
               application/problem+json:
                 schema: { $ref: '../openapi.yaml#/components/schemas/Problem' }

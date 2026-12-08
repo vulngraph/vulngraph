@@ -248,7 +248,11 @@ export function AssetDetail() {
             />
           )}
           {blast.data?.truncated && (
-            <p className="mt-2 text-[11px] text-text-3">Results truncated — showing the first reachable assets.</p>
+            <p className="mt-2 text-[11px] text-text-3">
+              {blast.data.via_pods !== undefined
+                ? "Results truncated — this workload has more pods than are walked, or a walk was cut short, so this is a lower bound."
+                : "Results truncated — showing the first reachable assets."}
+            </p>
           )}
         </>
       )}

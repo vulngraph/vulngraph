@@ -204,6 +204,16 @@ test("a workload's blast radius says it was taken through its pods", async () =>
   expect(screen.getByText("2 connected")).toBeInTheDocument();
 });
 
+test("a workload with more pods than are walked says its reach is a lower bound", async () => {
+  workloadBlast(() =>
+    HttpResponse.json({ seed_id: "k-1", max_depth: 4, truncated: true, via_pods: 5, assets: [workload, pod], edges: [] }),
+  );
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByText(/more pods than are walked.*lower bound/)).toBeInTheDocument();
+  expect(screen.queryByText(/showing the first reachable assets/)).not.toBeInTheDocument();
+});
+
 test("a workload with no pods in the inventory says there is nothing to walk, not that it is isolated", async () => {
   workloadBlast(() =>
     HttpResponse.json({ seed_id: "k-1", max_depth: 4, truncated: false, via_pods: 0, assets: [workload], edges: [] }),

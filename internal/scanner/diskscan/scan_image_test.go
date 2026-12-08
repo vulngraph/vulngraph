@@ -14,9 +14,9 @@ import (
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
-// debian12DiskFixture is the disk built by testdata/build-debian12-disk.sh: an
+// debian12DiskFixture is the disk built by internal/collect/demo/disk/build-debian12-disk.sh: an
 // MBR table and one ext4 filesystem written by the real mke2fs.
-const debian12DiskFixture = "testdata/debian12-disk.img.gz"
+const debian12DiskFixture = "../../collect/demo/disk/debian12-disk.img.gz"
 
 // debian12DiskPackages is what that script puts in the dpkg status database.
 var debian12DiskPackages = []pkginventory.InstalledPackage{

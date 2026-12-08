@@ -177,6 +177,12 @@ func TestGetConnector_OffReportsOffAndGCPCannotCreate(t *testing.T) {
 	require.NotContains(t, out, "last_run")
 }
 
+func TestModesFor_DemoAndGCPCannotCreate(t *testing.T) {
+	require.Equal(t, []DiskScanMode{DiskScanModeOff, DiskScanModeExistingSnapshots}, ModesFor("demo"))
+	require.Equal(t, []DiskScanMode{DiskScanModeOff, DiskScanModeExistingSnapshots}, ModesFor("gcp"))
+	require.Contains(t, ModesFor("aws"), DiskScanModeCreateSnapshots)
+}
+
 func put(h *Handler, ctx context.Context, body string) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /api/connectors/{id}/disk-scan", h.SetConnector)
@@ -242,6 +248,14 @@ func TestSetConnector_BadBodyAndModes(t *testing.T) {
 	require.Equal(t, 400, put(h, adminCtx(), `{"mode":"yolo"}`).Code)
 	require.Equal(t, 400, put(h, adminCtx(), `{}`).Code)
 	require.Zero(t, c.calls)
+}
+
+func TestSetConnector_DemoCreateSnapshotsRefusedBeforeTheService(t *testing.T) {
+	c := &fakeControl{info: ConnectorInfo{ConnectorID: "d1", Type: "demo"}}
+	h := newHandler(&fakeRuns{}, fakeStamps{}, c)
+	require.Equal(t, 409, put(h, adminCtx(), `{"mode":"create_snapshots","confirmation":"x"}`).Code)
+	require.Zero(t, c.calls)
+	require.Equal(t, 204, put(h, adminCtx(), `{"mode":"existing_snapshots","confirmation":"x"}`).Code)
 }
 
 func TestSetConnector_GCPCreateSnapshotsRefusedBeforeTheService(t *testing.T) {

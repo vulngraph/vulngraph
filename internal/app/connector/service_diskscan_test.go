@@ -61,6 +61,8 @@ func TestSetDiskScanMode_Refusals(t *testing.T) {
 		{"azure client id shared", TypeAzure, map[string]string{"subscription_id": "s", "client_id": "c1", ConfigDiskScanClientID: "c1"}, diskscan.DiskScanModeCreateSnapshots, DiskScanConfirmation, adminActor, ErrDiskScanRoleShared},
 		{"azure execute client shared", TypeAzure, map[string]string{"subscription_id": "s", "execute_client_id": "c2", ConfigDiskScanClientID: "c2"}, diskscan.DiskScanModeCreateSnapshots, DiskScanConfirmation, adminActor, ErrDiskScanRoleShared},
 		{"gcp execute sa shared", TypeGCP, map[string]string{"project_id": "p", "execute_service_account": "sa@p", ConfigDiskScanServiceAccount: "sa@p"}, diskscan.DiskScanModeCreateSnapshots, DiskScanConfirmation, adminActor, ErrDiskScanRoleShared},
+		{"demo never creates snapshots", TypeDemo, map[string]string{}, diskscan.DiskScanModeCreateSnapshots, DiskScanConfirmation, adminActor, ErrDiskScanUnsupported},
+		{"demo needs the typed confirmation", TypeDemo, map[string]string{}, diskscan.DiskScanModeExistingSnapshots, "", adminActor, ErrDiskScanConfirmation},
 		{"unsupported type", TypeKubernetes, map[string]string{}, diskscan.DiskScanModeExistingSnapshots, DiskScanConfirmation, adminActor, ErrDiskScanUnsupported},
 	}
 	for _, tc := range tests {
@@ -106,6 +108,28 @@ func TestSetDiskScanMode_ExistingSnapshotsRoleRule(t *testing.T) {
 	az, err := svc.Create(ctx, TypeAzure, "a", map[string]string{"subscription_id": "s", "client_id": "c1", ConfigDiskScanClientID: "c2"}, "")
 	require.NoError(t, err)
 	require.NoError(t, svc.SetDiskScanMode(ctx, az.ID, diskscan.DiskScanModeExistingSnapshots, DiskScanConfirmation, adminActor))
+}
+
+// The demo connector has no principal and reads a bundled image: an admin may
+// opt it in to existing snapshots, and the audit row names who.
+func TestSetDiskScanMode_DemoReadsExistingSnapshotsOnly(t *testing.T) {
+	svc, a := newAuditedService(t)
+	ctx := context.Background()
+	c, err := svc.Create(ctx, TypeDemo, "acme", map[string]string{}, "")
+	require.NoError(t, err)
+	a.rows = nil
+
+	require.NoError(t, svc.SetDiskScanMode(ctx, c.ID, diskscan.DiskScanModeExistingSnapshots, DiskScanConfirmation, adminActor))
+	got, err := svc.Get(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, diskscan.DiskScanModeExistingSnapshots, got.DiskScanMode)
+	require.Len(t, a.rows, 1)
+	require.Equal(t, AuditActionDiskScanChange, a.rows[0].action)
+
+	enabled, err := svc.DiskScanEnabled(ctx)
+	require.NoError(t, err)
+	require.Len(t, enabled, 1)
+	require.Equal(t, TypeDemo, enabled[0].Type)
 }
 
 func TestSetDiskScanMode_IsAuditedWithBeforeAfterRoleActor(t *testing.T) {

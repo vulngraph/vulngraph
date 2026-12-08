@@ -31,6 +31,7 @@ var diskScanConfigKeys = map[connector.Type][]string{
 		"region", "regions", "role_arn", "external_id", "hub_role_arn",
 		"aws_access_key_id", "aws_secret_access_key", "aws_session_token", connector.ConfigDiskScanRoleARN,
 	},
+	connector.TypeDemo: {},
 	connector.TypeAzure: {
 		"tenant_id", "subscription_id", "client_id", "client_secret",
 		connector.ConfigDiskScanClientID, snapshotter.ConfigAzureClientSecret, configAzureResourceGroup,
@@ -124,6 +125,8 @@ func (d *diskClouds) build(ctx context.Context, a envelope.Access, sweep bool) (
 		cloud, err = newAWSCloudFor(ctx, a, sweep)
 	case connector.TypeAzure:
 		cloud, err = newAzureDiskCloud(a)
+	case connector.TypeDemo:
+		cloud = demoDiskCloud{}
 	default:
 		err = fmt.Errorf("connector type %s has no disk scan support", a.Type)
 	}

@@ -42,7 +42,7 @@ Two local-only notes:
 ## 2. Explore the demo
 
 The demo is a fictional AWS account, Acme, with a public web server, two services, a database, a bucket of
-customer exports and a GitHub repository. It makes no cloud calls and needs no credentials.
+customer exports and a GitHub repository. It makes no cloud calls and needs no credentials. With the demo connector, disk scanning reads a bundled disk image with the same scanner and pipeline used for cloud snapshots; no cloud snapshot is read.
 
 1. Go to **Settings → Connectors → Add connector**, choose the provider **demo**, give it a name and create it.
 2. Click **Sync now**.

@@ -83,7 +83,7 @@ func (c imageClouds) Resolve(ctx context.Context, id string) (DiskScanAccess, er
 // table and an ext4 filesystem written by a real mke2fs.
 func debian12DiskImage(t *testing.T) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "scanner", "diskscan", "testdata", "debian12-disk.img.gz"))
+	raw, err := os.ReadFile(filepath.Join("..", "collect", "demo", "disk", "debian12-disk.img.gz"))
 	require.NoError(t, err)
 	zr, err := gzip.NewReader(bytes.NewReader(raw))
 	require.NoError(t, err)

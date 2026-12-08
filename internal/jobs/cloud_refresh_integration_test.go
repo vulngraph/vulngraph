@@ -4,6 +4,8 @@ package jobs
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"sync/atomic"
@@ -51,6 +53,21 @@ func (f *projectFirewallFixture) Collect(context.Context, map[string]string) (co
 			fw.Metadata = map[string]string{"direction": "INGRESS", "priority": "100", "network": net, "disabled": "false", "denied": "tcp:22", "source_ranges": "0.0.0.0/0", "deny_world": "true"}
 			res.Assets = append(res.Assets, fw)
 		}
+		// The production reader captures one effective revision for a region
+		// and network; the VM must read the matching revision in the staged view.
+		rules := []map[string]string{{"id": fw.ID + "-allow", "priority": "4294967496", "source_ranges": "0.0.0.0/0", "allowed": "tcp:22", "network": net}}
+		if changed {
+			rules = append(rules, map[string]string{"id": "org-deny", "priority": "900", "source_ranges": "0.0.0.0/0", "denied": "tcp:22", "network": net})
+		}
+		raw, err := json.Marshal(rules)
+		if err != nil {
+			return collect.Result{}, err
+		}
+		rev := fmt.Sprintf("%x", sha256.Sum256(raw))
+		key := "project/effective-firewalls/host/region/" + net
+		vm.Metadata["network_interfaces"] = fmt.Sprintf(`[{"network_project":"host","network":"%s","private_ipv4":"10.0.0.2","public_ipv4":"203.0.113.4","effective_scope":"%s#%s"}]`, net, key, rev)
+		res.Assets = append(res.Assets, asset.Asset{ID: key, Type: "gcp_effective_firewalls", AccountID: "project", Provider: asset.ProviderGCP, DiscoveredAt: now, LastSeen: now, Metadata: map[string]string{"network": net, "network_owner": "host", "effective_rules": string(raw), "effective_revision": rev}})
+
 	}
 	return res, nil
 }
@@ -80,13 +97,22 @@ func TestTrackedProjectFirewallLifecycle(t *testing.T) {
 	sample := new(projectFirewallFixture)
 	reg := collect.NewRegistry()
 	reg.Register(connector.TypeGCP, sample)
+	azureFixture := new(azureAttachmentFixture)
 	sources := make(map[connector.Type]*changeObservation)
 	for _, tc := range changeCases {
 		switch tc.kind {
 		case connector.TypeAWS, connector.TypeAzure, connector.TypeKubernetes, connector.TypeCloudflare, connector.TypeOCI:
 			source := &changeObservation{tc: tc, id: "refresh-" + string(tc.kind)}
 			sources[tc.kind] = source
-			reg.Register(tc.kind, source)
+			switch tc.kind {
+			case connector.TypeAzure:
+				azureFixture.base = source
+				reg.Register(tc.kind, azureFixture)
+			case connector.TypeOCI:
+				reg.Register(tc.kind, ociPathFixture{source})
+			default:
+				reg.Register(tc.kind, source)
+			}
 		}
 	}
 	workers := river.NewWorkers()
@@ -162,6 +188,14 @@ func TestTrackedProjectFirewallLifecycle(t *testing.T) {
 				want = source.tc.before
 			}
 			require.Equal(t, want, a.Metadata[source.tc.field], kind)
+			if kind == connector.TypeOCI {
+				wantCount := int64(0)
+				if open {
+					wantCount = 1
+				}
+				got := envelopeNativeCount(t, ctx, graph, "MATCH (v:Asset)-[:ExposedToInternet]->(i:Asset) WHERE v.id='oci-path-vm' AND i.id='internet' RETURN count(*) AS n")
+				require.Equal(t, wantCount, got)
+			}
 			if source.tc.check != "" {
 				rows, err := fs.List(ctx, finding.Filter{ResourceID: source.id, CheckID: source.tc.check, IncludeResolved: true})
 				require.NoError(t, err)
@@ -169,5 +203,37 @@ func TestTrackedProjectFirewallLifecycle(t *testing.T) {
 				require.Equal(t, !open, rows[0].Resolved(), kind)
 			}
 		}
+		if kind == connector.TypeAzure {
+			for _, closed := range []int32{1, 0, 2, 0} {
+				azureFixture.closed.Store(closed)
+				request(conn.ID, "worker_graph_ready")
+				for _, name := range []string{"target", "control"} {
+					want := int64(1)
+					if name == "target" && closed != 0 {
+						want = 0
+					}
+					got := envelopeNativeCount(t, ctx, graph, "MATCH (v:Asset)-[:ExposedToInternet]->(i:Asset) WHERE v.id='az-vm-"+name+"' AND i.id='internet' RETURN count(*) AS n")
+					require.Equal(t, want, got, "attachment %d, VM %s", closed, name)
+				}
+			}
+		}
 	}
+}
+
+// TestSignedVCNPathEvidence covers the Oracle-signed VNIC, routing and security reads.
+type ociPathFixture struct{ *changeObservation }
+
+func (f ociPathFixture) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
+	res, err := f.changeObservation.Collect(ctx, cfg)
+	if err != nil {
+		return collect.Result{}, err
+	}
+	now := time.Now()
+	m := map[string]string{"oci_primary_ipv4_path": "unmatched"}
+	if f.open.Load() {
+		m["oci_primary_ipv4_path"] = "matched"
+		m["public_access"] = asset.PublicAccessPossible
+	}
+	res.Assets = append(res.Assets, asset.Asset{ID: "oci-path-vm", Type: "oci_instance", Provider: asset.ProviderOCI, AccountID: "tenant", Metadata: m, LastSeen: now, DiscoveredAt: now})
+	return res, nil
 }

@@ -193,3 +193,19 @@ func TestInternetReachability_AzureUnreadNSGOrSKU(t *testing.T) {
 		})
 	}
 }
+
+func TestAzureClosureRequiresEndpointAndGroupProvenance(t *testing.T) {
+	const id = "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/networkSecurityGroups/nsg"
+	vm := azureVM("vm", `[{"public":true,"endpoint_known":true,"private_ip":"10.0.0.2","public_ip":"203.0.113.4","nsg_ids":["`+id+`"]}]`)
+	vm.AccountID = "sub"
+	vm.Metadata["network_interfaces_complete"] = "true"
+	group := asset.Asset{ID: id, Type: "security_group", AccountID: "sub", Metadata: map[string]string{"nsg_rules_complete": "true", "ingress": "[]"}}
+	groups := securityGroupsByFoldedID(NewGraph([]asset.Asset{group}))
+	require.True(t, azureNSGClosureObserved(vm, groups))
+	require.False(t, azureNSGClosureObserved(vm, nil))
+	group.Metadata["nsg_rules_complete"] = "false"
+	require.False(t, azureNSGClosureObserved(vm, groups))
+	group.Metadata["nsg_rules_complete"] = "true"
+	vm.Metadata["network_interfaces_complete"] = "false"
+	require.False(t, azureNSGClosureObserved(vm, groups))
+}

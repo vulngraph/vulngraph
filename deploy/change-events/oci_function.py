@@ -8,7 +8,15 @@ from relay import forward
 OPERATIONS = {
     "objectstorage": {"createbucket", "updatebucket", "deletebucket"},
     "computeapi": {"launchinstance.end", "updateinstance", "instanceaction.end",
-                   "terminateinstance.end"},
+                   "terminateinstance.end", "attachvnic.end", "detachvnic.end"},
+    "virtualnetwork": {
+        *(verb + resource for verb in ("create", "update", "delete")
+          for resource in ("internetgateway", "routetable", "securitylist",
+                           "networksecuritygroup", "subnet", "privateip", "publicip")),
+        "changeinternetgatewaycompartment", "changenetworksecuritygroupcompartment",
+        "changepublicipcompartment", "changeroutetablecompartment",
+        "changesecuritylistcompartment", "updatevnic",
+    },
     "clustersapi": {"createcluster.end", "updatecluster.end", "deletecluster.end"},
 }
 

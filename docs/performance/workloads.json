@@ -2256,6 +2256,7 @@
         "collection:internal/collect/gcp:collectForwardingRules",
         "collection:internal/collect/gcp:collectLoadBalancing",
         "collection:internal/collect/gcp:collectNetworks",
+        "module:internal/collect/gcp/effective_network.go",
         "module:internal/collect/gcp/firewall.go",
         "module:internal/collect/gcp/firewall_shadow.go",
         "module:internal/collect/gcp/forwarding_rules.go",
@@ -2820,6 +2821,7 @@
         "collection:internal/collect/oci:collectRegional",
         "collector:TypeOCI",
         "module:internal/collect/oci/discovery.go",
+        "module:internal/collect/oci/network.go",
         "module:internal/collect/oci/oci.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

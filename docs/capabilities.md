@@ -8,10 +8,10 @@ code wins.
 ## Asset graph
 
 Collectors cover AWS most deeply, with narrower coverage of GCP, Azure, GitHub
-and Kubernetes, plus Okta and Google Workspace identity. Oracle Cloud (Object Storage buckets,
-compute instances and Kubernetes Engine clusters) and Cloudflare (DNS records and, when enabled,
-Access applications) are inventory connectors: their assets are listed and searchable, one check
-covers public Oracle buckets, and they do not yet take part in reachability or attack paths.
+and Kubernetes, plus Okta and Google Workspace identity. Oracle Cloud inventories buckets, Compute instances and Kubernetes Engine clusters.
+A check reports public buckets, and the graph can show a possible primary IPv4
+path to an instance through its VCN. Cloudflare inventories DNS records and
+optionally Access applications.
 Inventory lands in ClickHouse, and a
 correlation sweep turns it into a property graph of typed edges (`graphschema.EdgeTypes`:
 `ExposedToInternet`, `CanAssume`, `RunsPackage`, `DeploysTo`, `ConnectedViaSG`, …). Internet
@@ -32,8 +32,11 @@ EC2 public addressing and a world-open security group without route evidence rem
 For mixed-confidence exposure, `ports` describes the edge's grade and `possible_ports` retains
 additional unconfirmed ports. Unmodeled non-transport protocol candidates remain possible.
 
-These are modeled network decisions, not connection tests. AWS NACLs and GCP hierarchical
-and network firewall policies are not applied to these exposure edges. GCP cross-project Shared VPC joins are also incomplete. Narrow Allow source
+These decisions describe the observed configuration. AWS NACLs remain outside the
+exposure calculation. GCE evaluates supported effective firewall policies in the
+network-owning project and region, including Shared VPC. Classic firewall
+configuration findings and same-project rule relationships have a narrower scope.
+Narrow Allow source
 ranges are not a general source-address reachability solver. See
 [known limitations](known-limitations.md) before interpreting an absent path as isolation.
 

@@ -17,11 +17,10 @@ limits are in [capabilities](capabilities.md).
   inventory retains possible exposure; it does not establish a confirmed route. AWS
   network ACLs are collected and graded on their own (`aws-nacl-world-open-admin-port`), but
   reachability does not apply them, so an instance whose subnet ACL denies the port is still
-  shown as confirmed exposed. In GCP, only VPC firewall rules are read: hierarchical
-  (organization and folder) and network firewall policies are not collected, so a deny there
-  is not credited and an allow there is never reported, by the `gcp-firewall-*` checks or by
-  the GCE exposure edges. An organization that has moved its rules into firewall policies
-  gets an incomplete picture in both directions.
+  shown as confirmed exposed. GCP firewall findings describe the classic rule configuration. VM edges also
+  use supported rules from regional effective-firewall reads. Unread host projects,
+  advanced selectors and ambiguous ordering across multiple hierarchy levels leave
+  the endpoint at possible exposure.
 - **EKS Pod Identity associations are not collected.** A workload's IAM role is read from
   IRSA (the `eks.amazonaws.com/role-arn` ServiceAccount annotation) and GKE Workload Identity
   only. A pod whose role comes from an EKS Pod Identity association gets no `ExecutesAs` edge
@@ -71,10 +70,11 @@ limits are in [capabilities](capabilities.md).
   that sync may already have read the changed resource. A sender whose retries end before the
   sync does loses the notification. Put a durable queue in front of such a sender; the periodic
   sync is the backstop ([connector change events](connector-change-events.md)).
-- **Oracle Cloud and Cloudflare are inventory only.** Their assets are collected and searchable.
-  One check reports Oracle buckets that allow anonymous reads. Oracle networks, identity policies
-  and CIS mappings are not collected, Oracle instances and clusters are not in the graph, and
-  Cloudflare DNS records do not get the dangling-record checks that Route 53 and Cloud DNS
+- **Oracle and Cloudflare have narrower coverage.** OCI reports public buckets and
+  possible instance exposure from a primary public IPv4, an enabled internet gateway
+  route and an observed world-ingress security list or NSG. Secondary addresses, IPv6,
+  ZPR, host firewalls, OKE workload exposure, Oracle identity policies and CIS mapping
+  remain outside that path. Cloudflare DNS records do not get the dangling-record checks that Route 53 and Cloud DNS
   records get. A Cloudflare Access application records its routes, not who its policies admit.
 - **An Oracle Cloud resource is retired only when Oracle reports it terminated.** A deleted
   bucket, a removed compartment or a resource Vulngraph can no longer read stays in inventory,

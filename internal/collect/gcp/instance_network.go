@@ -10,6 +10,7 @@ import (
 // Each public address stays with its own network and destination. Combining
 // the primary NIC's network with another NIC's public IP invents a path.
 type gceNetworkInterface struct {
+	EffectiveScope string   `json:"effective_scope,omitempty"`
 	NetworkProject string   `json:"network_project,omitempty"`
 	Network        string   `json:"network"`
 	PrivateIPv4    string   `json:"private_ipv4"`

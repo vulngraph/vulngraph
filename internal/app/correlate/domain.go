@@ -399,6 +399,10 @@ func NewGraph(assets []asset.Asset) Graph {
 			indexLiveK8s(&g, a)
 		case "k8s_service_account":
 			g.k8sServiceAccounts = append(g.k8sServiceAccounts, a)
+		case "oci_instance":
+			if a.Metadata["public_access"] == asset.PublicAccessPossible {
+				g.publicManaged = append(g.publicManaged, a)
+			}
 		case "eks_cluster", "gke_cluster":
 			if a.Type == "eks_cluster" {
 				g.eksClusters = append(g.eksClusters, a)

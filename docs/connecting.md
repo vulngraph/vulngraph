@@ -155,13 +155,25 @@ query the finding and relationship again. A separate serving replica can lag.
 A graph rebuild that rejects an unexpected drop in inventory retains the previous
 graph and the receipt stays at the graph stage for retry or investigation.
 
-Coverage follows the resources and permissions of the selected connector.
-For GCP, the classic VPC firewall model can withdraw an older exposure when
-the complete project-local interface and rule evidence shows a deny and no
-remaining open path. Missing interface ownership and Shared VPC host-project
-policy leave that inference unresolved. Organization firewall policies, Azure
-effective-path verification and OCI network reachability require evidence
-beyond a completed refresh. Cloudflare DNS answers describe DNS configuration.
+For Azure, a complete NIC and subnet NSG observation can retract a VM's
+previous exposure after either layer closes the last open path. Check for
+other public interfaces before expecting the edge to disappear.
+
+For GCP public NICs the worker reads effective firewall rules for the owning
+VPC and region, including Shared VPC. It evaluates supported CIDR and
+protocol/port rules in hierarchy, network-policy and classic enforcement
+order. Secure tags, advanced matchers, ambiguous same-layer ordering, unsupported
+actions, and oversized rule sets leave the endpoint at possible exposure.
+A failed host-project read also marks the inventory partial. The GCP firewall
+finding still describes the classic rule's configuration; the VM relationship
+describes the effective network evidence.
+
+For OCI Compute, inspect `oci_public_ipv4_paths` for the primary public IPv4
+on each attached VNIC, subnet, selected route table, enabled internet gateway
+and security list or NSG admitting world ingress. This produces a **possible**
+edge. It does not measure guest firewalls, ZPR, secondary addresses, IPv6,
+per-private-IP routing or a working return path. More-specific routes can also
+alter reachability. Cloudflare DNS describes DNS configuration.
 
 ## Cloudflare DNS
 
@@ -289,7 +301,7 @@ deleted before its first collection can release its unused prefix.
 
 ## Oracle Cloud Infrastructure
 
-By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and Kubernetes Engine (OKE) clusters. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
+By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and their VNIC networking evidence, and Kubernetes Engine (OKE) clusters. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
 
 ### 1. Grant the inventory reader access
 
@@ -300,10 +312,12 @@ For a target child compartment, create the following policy in the tenancy or an
 ```text
 Allow group id <group_ocid> to read buckets in compartment id <compartment_ocid>
 Allow group id <group_ocid> to read instances in compartment id <compartment_ocid>
+Allow group id <group_ocid> to read vnic-attachments in compartment id <compartment_ocid>
+Allow group id <group_ocid> to read virtual-network-family in compartment id <compartment_ocid>
 Allow group id <group_ocid> to inspect clusters in compartment id <compartment_ocid>
 ```
 
-The bucket reader calls both ListBuckets and GetBucket. Compute ListInstances requires INSTANCE_READ. OKE ListClusters requires CLUSTER_INSPECT. Looking up the signing tenancy’s own Object Storage namespace needs no additional grant. [Object Storage permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/objectstoragepolicyreference.htm) · [Compute permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/corepolicyreference.htm) · [OKE permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/contengpolicyreference.htm)
+If networking resources reside in another compartment, authorize the read there as well. A failed VCN read preserves base inventory and marks the sync partial. The bucket reader calls both ListBuckets and GetBucket. Compute ListInstances requires INSTANCE_READ. OKE ListClusters requires CLUSTER_INSPECT. Looking up the signing tenancy’s own Object Storage namespace needs no additional grant. [Object Storage permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/objectstoragepolicyreference.htm) · [Compute permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/corepolicyreference.htm) · [OKE permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/contengpolicyreference.htm)
 
 ### 2. Verify the reader and region
 

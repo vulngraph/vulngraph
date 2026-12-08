@@ -78,7 +78,7 @@ These are the reads `internal/collect/gcp` makes, other than the
 the CIS posture reads in the table above. Keep Security Reviewer alongside it.
 
 ```sh
-PERMS="compute.projects.get,compute.instances.list,compute.firewalls.list,\
+PERMS="compute.projects.get,compute.instances.list,compute.firewalls.list,compute.networks.getRegionEffectiveFirewalls,compute.networks.get,\
 compute.networks.list,compute.subnetworks.list,compute.regions.list,\
 compute.images.list,compute.snapshots.list,compute.forwardingRules.list,\
 compute.globalForwardingRules.list,compute.backendServices.list,\
@@ -187,3 +187,10 @@ Three disabled APIs are themselves the answer:
 Essential Contacts is the exception. Contacts set on the organization are
 unreadable from a project with the API disabled, so that project's 1.17 is
 unknown.
+
+
+Effective firewall reads run in the network-owning project, including a Shared
+VPC host. Grant the connector identity `compute.networks.getRegionEffectiveFirewalls`
+there and `compute.networks.get` for the network enforcement order. A denial
+leaves the affected endpoint unresolved and marks collection partial.
+[Regional effective firewall API](https://cloud.google.com/compute/docs/reference/rest/v1/regionNetworkFirewallPolicies/getEffectiveFirewalls)

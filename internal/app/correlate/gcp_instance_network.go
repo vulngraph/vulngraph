@@ -12,6 +12,7 @@ import (
 // This is the collector's per-interface evidence. An absent legacy value does
 // not establish that a VM lacks another interface or an external IPv6 address.
 type gceNIC struct {
+	EffectiveScope string   `json:"effective_scope,omitempty"`
 	NetworkProject string   `json:"network_project"`
 	Network        string   `json:"network"`
 	PrivateIPv4    string   `json:"private_ipv4"`
@@ -86,24 +87,39 @@ func gceDestinations(n gceNIC) []gceDestination {
 	return out
 }
 
-func gceExposure(g Graph, inst asset.Asset) (asset.Edge, bool, bool) {
+func gceExposure(g Graph, inst asset.Asset, cache map[string][]asset.Asset) (asset.Edge, bool, bool) {
 	var possible asset.Edge
 	budget := 100_000
-	allDenied := inst.AccountID != "" && inst.Metadata["firewall_rules_complete"] == "true"
+	allDenied := inst.AccountID != ""
 	sawDestination := false
 	for _, n := range gceNICs(inst) {
-		if n.NetworkProject != "" && n.NetworkProject != inst.AccountID {
+		firewalls := g.GCPFirewalls()
+		owner := inst.AccountID
+		observedRules := inst.Metadata["firewall_rules_complete"] == "true"
+		ownedNetwork := n.NetworkProject == inst.AccountID
+		if n.EffectiveScope != "" {
+			firewalls, observedRules = effectiveNetworkRules(g, inst, n, cache)
+			owner = n.NetworkProject
+			ownedNetwork = observedRules
+			if !observedRules {
+				allDenied = false
+				if len(gceDestinations(n)) > 0 {
+					possible = exposureEdge(inst, "gcp_effective_policy_unknown", asset.PublicAccessPossible, map[string]string{"ports": "all"})
+				}
+				continue
+			}
+		} else if n.NetworkProject != "" && n.NetworkProject != inst.AccountID {
 			allDenied = false
 			if len(gceDestinations(n)) > 0 {
 				possible = exposureEdge(inst, "gcp_firewall_unknown", asset.PublicAccessPossible, map[string]string{"ports": "all"})
 			}
 			continue
 		}
-		allDenied = allDenied && !n.Unknown && n.Network != "" && n.NetworkProject == inst.AccountID
+		allDenied = allDenied && observedRules && !n.Unknown && n.Network != "" && ownedNetwork
 		var rules []worldFirewallRule
 		var destinations []string
-		for _, fw := range g.GCPFirewalls() {
-			if fw.AccountID == "" || fw.AccountID != inst.AccountID || fw.Metadata["disabled"] == "true" ||
+		for _, fw := range firewalls {
+			if fw.AccountID == "" || fw.AccountID != owner || fw.Metadata["disabled"] == "true" ||
 				(fw.Metadata["direction"] != "" && fw.Metadata["direction"] != "INGRESS") || !firewallTargets(fw, inst) {
 				continue
 			}
@@ -131,8 +147,8 @@ func gceExposure(g Graph, inst asset.Asset) (asset.Edge, bool, bool) {
 			for _, ip := range ips {
 				sawDestination = true
 				p, fws, denied := gceInstanceExposure(set, ip, dst.v6, &budget)
-				allDenied = allDenied && !dst.unknown && denied
-				observed := inst.Metadata["firewall_rules_complete"] == "true"
+				allDenied = allDenied && !dst.unknown && (denied || n.EffectiveScope != "")
+				observed := observedRules
 				if !observed && p.all == "" {
 					p = networkPorts{all: "all", possible: "all"}
 				}
@@ -162,4 +178,28 @@ func familyWorld(v6 bool) netip.Prefix {
 		return cidrset.WorldV6
 	}
 	return cidrset.WorldV4
+}
+
+func effectiveNetworkRules(g Graph, inst asset.Asset, n gceNIC, cache map[string][]asset.Asset) ([]asset.Asset, bool) {
+	id, revision, found := strings.Cut(n.EffectiveScope, "#")
+	if !found {
+		return nil, false
+	}
+	a, ok := g.AssetByID(id)
+	if !ok || a.Metadata["effective_revision"] != revision || a.Type != "gcp_effective_firewalls" || a.AccountID != inst.AccountID || a.Metadata["network"] != n.Network || a.Metadata["network_owner"] != n.NetworkProject {
+		return nil, false
+	}
+	if rows, ok := cache[n.EffectiveScope]; ok {
+		return rows, true
+	}
+	var rules []map[string]string
+	if json.Unmarshal([]byte(a.Metadata["effective_rules"]), &rules) != nil || rules == nil {
+		return nil, false
+	}
+	out := make([]asset.Asset, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, asset.Asset{ID: r["id"], AccountID: n.NetworkProject, Metadata: r})
+	}
+	cache[n.EffectiveScope] = out
+	return out, true
 }

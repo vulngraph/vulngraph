@@ -46,7 +46,7 @@ components:
           - name: cluster
             in: query
             required: true
-            description: The cluster name as the Kubernetes connector stores it: 1 to 253 bytes of printable UTF-8 (a name containing `/` is sent as `%2F`).
+            description: 'The cluster name as the Kubernetes connector stores it: 1 to 253 bytes of printable UTF-8 (a name containing `/` is sent as `%2F`).'
             schema: { type: string, minLength: 1 }
         responses:
           '200':
@@ -103,7 +103,7 @@ components:
           - name: cluster
             in: path
             required: true
-            description: The cluster name as the Kubernetes connector stores it: 1 to 253 bytes of printable UTF-8 (a name containing `/` is sent as `%2F`).
+            description: 'The cluster name as the Kubernetes connector stores it: 1 to 253 bytes of printable UTF-8 (a name containing `/` is sent as `%2F`).'
             schema: { type: string, minLength: 1 }
         requestBody:
           required: true

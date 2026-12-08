@@ -236,6 +236,8 @@ var sessionOnlyRoutes = []string{
 	"DELETE /api/connectors/{id}",
 	"PUT /api/policy",
 	"POST /api/queue/resolve",
+	"POST /api/notes/{id}/confirm",
+	"DELETE /api/notes/{id}",
 }
 
 func TestHighImpactWritesRequireSession(t *testing.T) {

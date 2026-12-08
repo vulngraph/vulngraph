@@ -250,8 +250,8 @@ func New(addr string, h Handlers) *http.Server {
 
 	mux.HandleFunc("GET /api/notes", authH.RequireAuth(h.Note.List))
 	mux.HandleFunc("POST /api/notes", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Note.Add)))
-	mux.HandleFunc("POST /api/notes/{id}/confirm", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Note.Confirm)))
-	mux.HandleFunc("DELETE /api/notes/{id}", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Note.Delete)))
+	mux.HandleFunc("POST /api/notes/{id}/confirm", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Note.Confirm))))
+	mux.HandleFunc("DELETE /api/notes/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Note.Delete))))
 
 	mux.HandleFunc("GET /api/decisions", authH.RequireAuth(h.Respond.ListDecisions))
 	mux.HandleFunc("GET /api/decisions/summary", authH.RequireAuth(h.Respond.DecisionsSummary))

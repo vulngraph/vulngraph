@@ -409,7 +409,7 @@ func TestAudit_AddConfirmDeleteEachRecordAnEvent(t *testing.T) {
 	}
 	require.Equal(t, "alice@example.com", audit.events[0].Actor)
 	require.Equal(t, "boss@example.com", audit.events[1].Actor)
-	require.NotContains(t, audit.events[0].Details, "secret-free text", "the body stays out of the audit trail")
+	require.Contains(t, audit.events[2].Details, "secret-free text", "a deleted note stays reconstructable from the trail")
 }
 
 func TestAudit_FailureDoesNotFailTheWrite(t *testing.T) {

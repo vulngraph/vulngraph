@@ -84,6 +84,8 @@ func (h *Handler) Add(w http.ResponseWriter, r *http.Request) {
 }
 
 // Confirm marks a proposed note as vouched for by the signed-in admin.
+// Session-only: the router refuses an API key (and audits it); the service
+// refuses one too.
 func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 	n, err := h.svc.Confirm(r.Context(), r.PathValue("id"), actor(r))
 	if writeInputError(w, err) {
@@ -97,7 +99,8 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 	writeJSON(r.Context(), w, http.StatusOK, toResponse(n))
 }
 
-// Delete removes a note. Admin-only.
+// Delete removes a note. Admin-only and session-only: the router refuses an API
+// key, so an agent cannot remove a person's note.
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	err := h.svc.Delete(r.Context(), r.PathValue("id"), actor(r))
 	if writeInputError(w, err) {

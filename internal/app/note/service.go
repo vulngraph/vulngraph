@@ -123,7 +123,7 @@ func (s *Service) Delete(ctx context.Context, id, by string) error {
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("Delete: %w", err)
 	}
-	s.recordAudit(ctx, AuditActionDelete, n, by, map[string]any{"author": n.Author, "status": n.Status})
+	s.recordAudit(ctx, AuditActionDelete, n, by, map[string]any{"author": n.Author, "status": n.Status, "body": n.Body})
 	return nil
 }
 

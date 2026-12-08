@@ -62,6 +62,23 @@ const (
 	SourceTetragon = "tetragon"
 )
 
+// severityLevels are Falco's eight priorities, most severe first.
+var severityLevels = [...]string{"emergency", "alert", "critical", "error", "warning", "notice", "informational", "debug"}
+
+// SeverityRank orders severities for reads: emergency is 8 down to debug at 1.
+// An unknown or empty severity (Tetragon states none, Falco may send a level
+// outside its eight) ranks 0, after every known level: it is neither promoted
+// above a stated "debug" nor read as milder than a stated "warning". The
+// ClickHouse expression severityRankSQL must give the same ranks.
+func SeverityRank(severity string) int {
+	for i, l := range severityLevels {
+		if l == severity {
+			return len(severityLevels) - i
+		}
+	}
+	return 0
+}
+
 // Audit vocabulary: one row per refused request. Accepted requests are not
 // audited (volume); they produce one log line.
 const (
@@ -157,7 +174,8 @@ type RuleSummary struct {
 	Latest      Event
 }
 
-// SummaryPage is a newest-first page of rule summaries. More is true when the
+// SummaryPage is a page of rule summaries, most severe first and newest
+// last-seen first within a severity. More is true when the
 // store held rules beyond the page, so the page is a lower bound, not a total.
 type SummaryPage struct {
 	Rules []RuleSummary

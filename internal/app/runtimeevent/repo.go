@@ -37,13 +37,20 @@ const (
 	whereUnmatched = `asset_id = '' AND cluster = ? AND observed_at >= ?`
 )
 
-// selectRuleKeys names the page's (source, rule) pairs, newest last-seen first,
-// one past the page to detect more.
-const selectRuleKeys = `SELECT source, rule, max(observed_at) AS last_seen
+// severityRankSQL is SeverityRank over the severity column. A group's rank is
+// the max over its rows, a cheap numeric aggregate the key step can order by
+// without reading sample text; unknown ranks 0, after every known level.
+const severityRankSQL = `max(multiIf(severity = 'emergency', 8, severity = 'alert', 7, severity = 'critical', 6,
+	severity = 'error', 5, severity = 'warning', 4, severity = 'notice', 3,
+	severity = 'informational', 2, severity = 'debug', 1, 0))`
+
+// selectRuleKeys names the page's (source, rule) pairs, most severe first and
+// newest last-seen first within a severity, one past the page to detect more.
+const selectRuleKeys = `SELECT source, rule, ` + severityRankSQL + ` AS severity_rank, max(observed_at) AS last_seen
 FROM runtime_events
 WHERE %s
 GROUP BY source, rule
-ORDER BY last_seen DESC, source, rule
+ORDER BY severity_rank DESC, last_seen DESC, source, rule
 LIMIT 51`
 
 // selectRuleSummaries hydrates the keys of selectRuleKeys; the latest sample's
@@ -58,15 +65,15 @@ const selectRuleSummaries = `SELECT
 FROM runtime_events
 WHERE %s AND (source, rule) IN (%s)
 GROUP BY source, rule
-ORDER BY max(observed_at) DESC, source, rule`
+ORDER BY ` + severityRankSQL + ` DESC, max(observed_at) DESC, source, rule`
 
 // selectUnmatchedKeys is selectRuleKeys for events that matched no asset,
 // grouped by the pod the sensor named as well.
-const selectUnmatchedKeys = `SELECT namespace, pod, source, rule, max(observed_at) AS last_seen
+const selectUnmatchedKeys = `SELECT namespace, pod, source, rule, ` + severityRankSQL + ` AS severity_rank, max(observed_at) AS last_seen
 FROM runtime_events
 WHERE ` + whereUnmatched + `
 GROUP BY namespace, pod, source, rule
-ORDER BY last_seen DESC, namespace, pod, source, rule
+ORDER BY severity_rank DESC, last_seen DESC, namespace, pod, source, rule
 LIMIT 51`
 
 // selectUnmatchedSummaries hydrates the keys of selectUnmatchedKeys.
@@ -80,7 +87,7 @@ const selectUnmatchedSummaries = `SELECT
 FROM runtime_events
 WHERE ` + whereUnmatched + ` AND (namespace, pod, source, rule) IN (%s)
 GROUP BY namespace, pod, source, rule, cluster
-ORDER BY max(observed_at) DESC, namespace, pod, source, rule`
+ORDER BY ` + severityRankSQL + ` DESC, max(observed_at) DESC, namespace, pod, source, rule`
 
 // CHRepo stores runtime events in ClickHouse.
 type CHRepo struct {
@@ -115,8 +122,8 @@ func (r *CHRepo) Insert(ctx context.Context, rows []Row) error {
 	return nil
 }
 
-// ForAsset summarises one asset's samples since the given time, newest
-// last-seen first, at most PageRules rules.
+// ForAsset summarises one asset's samples since the given time, most severe
+// first and newest last-seen first within a severity, at most PageRules rules.
 func (r *CHRepo) ForAsset(ctx context.Context, assetID string, since time.Time) (SummaryPage, error) {
 	out, err := r.rules(ctx, whereAsset, []any{assetID, since})
 	if err != nil {
@@ -137,7 +144,7 @@ func (r *CHRepo) ForPod(ctx context.Context, podAssetID, ownerAssetID, namespace
 }
 
 // Unmatched summarises the cluster's events that matched no asset, grouped by
-// (namespace, pod, source, rule), newest last-seen first, at most PageRules
+// (namespace, pod, source, rule), ordered like ForAsset, at most PageRules
 // groups.
 func (r *CHRepo) Unmatched(ctx context.Context, cluster string, since time.Time) (SummaryPage, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
@@ -147,8 +154,9 @@ func (r *CHRepo) Unmatched(ctx context.Context, cluster string, since time.Time)
 	err := r.ch.Select(ctx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var ns, pod, source, rule string
+			var rank uint8
 			var last time.Time
-			if err := rows.Scan(&ns, &pod, &source, &rule, &last); err != nil {
+			if err := rows.Scan(&ns, &pod, &source, &rule, &rank, &last); err != nil {
 				return err
 			}
 			keys = append(keys, ns, pod, source, rule)
@@ -178,8 +186,9 @@ func (r *CHRepo) rules(ctx context.Context, where string, filter []any) (Summary
 	err := r.ch.Select(ctx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var source, rule string
+			var rank uint8
 			var last time.Time
-			if err := rows.Scan(&source, &rule, &last); err != nil {
+			if err := rows.Scan(&source, &rule, &rank, &last); err != nil {
 				return err
 			}
 			keys = append(keys, source, rule)

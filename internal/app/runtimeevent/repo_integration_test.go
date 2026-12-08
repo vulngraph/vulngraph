@@ -111,10 +111,11 @@ func TestCHRepo_ForAsset(t *testing.T) {
 	require.NoError(t, err)
 	got := page.Rules
 	require.Len(t, got, 2)
-	require.Equal(t, "Read sensitive file", got[0].Rule, "newest last-seen first")
-	require.Equal(t, SourceTetragon, got[0].Source)
-	require.Empty(t, got[0].Latest.Severity)
-	s := got[1]
+	require.Equal(t, "Terminal shell in container", got[0].Rule, "a ranked severity sorts before an unranked newer rule")
+	require.Equal(t, "Read sensitive file", got[1].Rule)
+	require.Equal(t, SourceTetragon, got[1].Source)
+	require.Empty(t, got[1].Latest.Severity)
+	s := got[0]
 	require.Equal(t, 2, s.ActiveHours)
 	require.True(t, s.FirstSeen.Equal(a.ObservedAt))
 	require.True(t, s.LastSeen.Equal(b.ObservedAt))
@@ -191,7 +192,7 @@ func TestCHRepo_ForPod(t *testing.T) {
 	require.NoError(t, err)
 	got := podPage.Rules
 	require.Len(t, got, 2, "the pod's own rows and its owner's rows for this pod only")
-	require.Equal(t, "Read sensitive file", got[0].Rule, "newest last-seen first")
+	require.Equal(t, "Read sensitive file", got[0].Rule, "equal severity: newest last-seen first")
 	require.Equal(t, "Terminal shell in container", got[1].Rule)
 	require.Equal(t, "on owner", got[1].Latest.Message)
 
@@ -255,4 +256,58 @@ func TestCHRepo_DistinctRulesAreBoundedAndReadable(t *testing.T) {
 	require.LessOrEqual(t, rowCount(t, ch, "cluster = ? AND asset_id = '' AND source = ? AND bucket_hour = ?", cluster, SourceFalco, hour), budget)
 	require.Greater(t, rowCount(t, ch, "cluster = ? AND asset_id = ?", cluster, ownerID), uint64(1))
 	reads(t, events-1)
+}
+
+// The order is severity rank, then last seen, and it holds across the page
+// boundary: an old critical rule is returned ahead of newer unranked ones even
+// when more rules exist than a page holds.
+func TestCHRepo_SeverityOrdersBeforeRecencyAcrossAPage(t *testing.T) {
+	repo, _, cluster := testRepo(t)
+	ctx := context.Background()
+	// One row per hour, so no two samples can share a slot and replace each other.
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-110 * time.Hour)
+	ownerID := cluster + "/deployment/shop/web"
+	var rows []Row
+	for i := range PageRules + 10 {
+		r := sample(cluster, hour.Add(time.Duration(i+3)*time.Hour), fmt.Sprintf("event %d", i))
+		r.Source, r.Severity, r.AssetID = SourceTetragon, "", ownerID
+		r.Rule = fmt.Sprintf("unranked-%03d", i)
+		rows = append(rows, r)
+	}
+	oldCritical := sample(cluster, hour, "old critical")
+	oldCritical.Rule, oldCritical.Severity, oldCritical.AssetID = "Write below etc", "critical", ownerID
+	debug := sample(cluster, hour.Add(2*time.Hour), "debug")
+	debug.Rule, debug.Severity, debug.AssetID = "Chatty debug rule", "debug", ownerID
+	warnings := sample(cluster, hour.Add(time.Hour), "older warning")
+	warnings.Rule, warnings.Severity, warnings.AssetID = "Shell in container", "warning", ownerID
+	rows = append(rows, oldCritical, debug, warnings)
+	unmatched := make([]Row, len(rows))
+	for i, r := range rows {
+		r.AssetID, r.Pod = "", "ghost-1"
+		unmatched[i] = r
+	}
+	require.NoError(t, repo.Insert(ctx, append(rows, unmatched...)))
+	since := hour.Add(-time.Hour)
+
+	check := func(t *testing.T, page SummaryPage) {
+		t.Helper()
+		require.Len(t, page.Rules, PageRules)
+		require.True(t, page.More)
+		require.Equal(t, []string{"Write below etc", "Shell in container", "Chatty debug rule"},
+			[]string{page.Rules[0].Rule, page.Rules[1].Rule, page.Rules[2].Rule},
+			"critical, warning, debug, then the unranked rules")
+		require.Equal(t, "unranked-"+fmt.Sprintf("%03d", PageRules+9), page.Rules[3].Rule, "newest unranked rule follows")
+		for i := 4; i < len(page.Rules); i++ {
+			require.False(t, page.Rules[i].LastSeen.After(page.Rules[i-1].LastSeen), "newest first within the unranked rules")
+		}
+	}
+	asset, err := repo.ForAsset(ctx, ownerID, since)
+	require.NoError(t, err)
+	check(t, asset)
+	pod, err := repo.ForPod(ctx, cluster+"/pod/shop/x", ownerID, "shop", "web-1", since)
+	require.NoError(t, err)
+	check(t, pod)
+	um, err := repo.Unmatched(ctx, cluster, since)
+	require.NoError(t, err)
+	check(t, um)
 }

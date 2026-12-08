@@ -405,7 +405,7 @@ func TestInvestigateResourceTool_BoundedResult(t *testing.T) {
 	gotEvents := got["runtime_events"].([]any)
 	require.Len(t, gotEvents, maxInvestigateEvents)
 	newest := gotEvents[0].(map[string]any)
-	require.Equal(t, "2026-12-08T00:49:00Z", newest["last_seen"], "the most recently seen rules are kept")
+	require.Equal(t, "2026-12-08T00:00:00Z", newest["last_seen"], "the first rules in the reader's order are kept")
 	require.Equal(t, maxEventArgsChars, utf8.RuneCountInString(newest["latest"].(map[string]any)["args"].(string)))
 	require.Equal(t, maxEventMessageChars, utf8.RuneCountInString(newest["latest"].(map[string]any)["message"].(string)))
 	require.Equal(t, true, got["asset_truncated"])
@@ -440,25 +440,27 @@ func TestCompactRuntimeEvents(t *testing.T) {
 		}
 	}
 
-	t.Run("a few short rules pass through newest first and are not truncated", func(t *testing.T) {
+	t.Run("a few short rules pass through in the reader's order and are not truncated", func(t *testing.T) {
 		in := []runtimeevent.View{view("a", 1, "x", "y"), view("b", 3, "x", "y"), view("c", 2, "x", "y")}
 		rows, total, truncated := compactRuntimeEvents(in)
 		require.Equal(t, 3, total)
 		require.False(t, truncated)
-		require.Equal(t, []string{"b", "c", "a"}, []string{rows[0].Rule, rows[1].Rule, rows[2].Rule})
-		require.Equal(t, "a", in[0].Rule, "the input is not reordered")
+		require.Equal(t, []string{"a", "b", "c"}, []string{rows[0].Rule, rows[1].Rule, rows[2].Rule})
 	})
-	t.Run("more than five rules keeps the five most recently seen", func(t *testing.T) {
-		var in []runtimeevent.View
-		for i := 0; i < 8; i++ {
-			in = append(in, view(fmt.Sprintf("r%d", i), i, "", ""))
+	t.Run("more than five rules keeps the first five and a critical rule seen long ago survives", func(t *testing.T) {
+		critical := view("old-critical", -600, "", "")
+		critical.Severity = "critical"
+		in := []runtimeevent.View{critical}
+		for i := 0; i < 7; i++ {
+			in = append(in, view(fmt.Sprintf("r%d", 7-i), 7-i, "", ""))
 		}
 		rows, total, truncated := compactRuntimeEvents(in)
 		require.Equal(t, 8, total)
 		require.True(t, truncated)
 		require.Len(t, rows, 5)
-		require.Equal(t, "r7", rows[0].Rule)
-		require.Equal(t, "r3", rows[4].Rule)
+		require.Equal(t, "old-critical", rows[0].Rule)
+		require.Equal(t, "r4", rows[4].Rule)
+		require.Equal(t, "old-critical", in[0].Rule, "the input is not modified")
 	})
 	t.Run("long text is clipped to whole characters and flagged", func(t *testing.T) {
 		in := []runtimeevent.View{view("a", 0, strings.Repeat("日", 201), strings.Repeat("é", 301))}

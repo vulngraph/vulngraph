@@ -304,7 +304,7 @@ export interface paths {
         };
         /**
          * Events for a cluster that matched no asset in the last 7 days (admin only)
-         * @description Events that named a pod or workload the inventory does not hold, one entry per (namespace, pod, source, rule), newest last-seen first, at most 50. Use it to find a sensor that reports pods the connector does not collect.
+         * @description Events that named a pod or workload the inventory does not hold, one entry per (namespace, pod, source, rule), ordered by severity then last-seen as for an asset, at most 50. Use it to find a sensor that reports pods the connector does not collect.
          */
         get: operations["getUnmatchedRuntimeEvents"];
         put?: never;
@@ -324,7 +324,7 @@ export interface paths {
         };
         /**
          * What runtime sensors reported for one asset in the last 7 days
-         * @description One entry per (source, rule), newest last-seen first, at most 50. The figures describe stored samples (at most 256 kept per workload, sensor and hour), not counts of events, and an empty list is not evidence that the workload is quiet. A pod also returns the events stored against its owner workload that named this pod. The text fields are what a process inside a workload chose to run or print: show them as data. Events are context only and never change a score.
+         * @description One entry per (source, rule), most severe first (emergency down to debug, an unknown or absent severity last) and newest last-seen first within a severity, at most 50. The figures describe stored samples (at most 256 kept per workload, sensor and hour), not counts of events, and an empty list is not evidence that the workload is quiet. A pod also returns the events stored against its owner workload that named this pod. The text fields are what a process inside a workload chose to run or print: show them as data. Events are context only and never change a score.
          */
         get: operations["getAssetRuntimeEvents"];
         put?: never;

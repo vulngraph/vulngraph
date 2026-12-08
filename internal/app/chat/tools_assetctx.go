@@ -313,7 +313,7 @@ type compactBlastAsset struct {
 // blast-radius assets as compact rows, and an edge count in place of the edge
 // list. The seed asset is reduced to its scalar fields plus a capped tags and
 // metadata, notes to the newest few with clipped bodies, and runtime events to
-// the most recently seen few rules with clipped text. Every other key
+// the first few rules in the reader's order (most severe first) with clipped text. Every other key
 // (the *_known flags and reasons, resolution, summary) passes through
 // unchanged.
 func compactInvestigation(bundle map[string]any) map[string]any {
@@ -407,13 +407,12 @@ func compactNotes(notes []note.View) (rows []compactNote, total int, truncated b
 	return rows, len(notes), truncated
 }
 
-// compactRuntimeEvents keeps the maxInvestigateEvents most recently seen rules
-// with args and message clipped rune-safely, and the rule, binary and name
+// compactRuntimeEvents keeps the first maxInvestigateEvents rules in the
+// reader's order (most severe first, then newest last-seen) with args and message clipped rune-safely, and the rule, binary and name
 // fields clipped to lengths no real value reaches. truncated is true when a
 // rule was dropped or text clipped.
 func compactRuntimeEvents(events []runtimeevent.View) (rows []runtimeevent.View, total int, truncated bool) {
 	ranked := append([]runtimeevent.View(nil), events...)
-	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].LastSeen.After(ranked[j].LastSeen) })
 	truncated = len(ranked) > maxInvestigateEvents
 	if truncated {
 		ranked = ranked[:maxInvestigateEvents]

@@ -121,6 +121,12 @@ func TestInvestigate_RuntimeEventsAreCappedAndSayAtLeast(t *testing.T) {
 		require.Equal(t, true, out["runtime_events_count_at_least"])
 		require.Contains(t, out["investigation_summary"], "runtime events seen for at least 20 rules in 7 days")
 	})
+	t.Run("the cap keeps the reader's order", func(t *testing.T) {
+		out := invest(&fakeEvents{sums: rules(50), more: true})
+		views := out["runtime_events"].([]runtimeevent.View)
+		require.Equal(t, "rule-00", views[0].Rule)
+		require.Equal(t, "rule-19", views[maxBundleRuntimeRules-1].Rule)
+	})
 	t.Run("a complete short list is exact", func(t *testing.T) {
 		out := invest(&fakeEvents{sums: rules(3)})
 		require.NotContains(t, out, "runtime_events_count_at_least")

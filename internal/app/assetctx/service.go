@@ -45,7 +45,7 @@ type (
 const RuntimeEventsNote = "Runtime events are samples (at most 256 kept per workload, sensor and hour), not counts; " +
 	"an asset with no events is not evidence that its workload is quiet."
 
-// maxBundleRuntimeRules is how many of the most recently seen rules a bundle
+// maxBundleRuntimeRules is how many of the first rules, most severe first, a bundle
 // carries; the investigation reaches assistants whole, so it is bounded here.
 const maxBundleRuntimeRules = 20
 

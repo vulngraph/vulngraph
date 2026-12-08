@@ -31,6 +31,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
 	"github.com/vulngraph/vulngraph/internal/app/llmusage"
 	"github.com/vulngraph/vulngraph/internal/app/mcp"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/policy"
@@ -55,6 +56,7 @@ type Handlers struct {
 	AlertCtx      *alertctx.Handler // POST /api/context/alert; nil skips registration
 	Belief        *belief.Handler
 	Suppress      *suppress.Handler
+	Note          *note.Handler
 	Respond       *respond.Handler
 	Refine        *respond.RefineHandler
 	Compliance    *compliance.Handler
@@ -245,6 +247,11 @@ func New(addr string, h Handlers) *http.Server {
 	mux.HandleFunc("POST /api/suppressions/bulk", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Suppress.BulkSuppress)))
 	mux.HandleFunc("POST /api/suppressions/bulk-remove", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Suppress.BulkUnsuppress)))
 	mux.HandleFunc("GET /api/suppressions", authH.RequireAuth(h.Suppress.List))
+
+	mux.HandleFunc("GET /api/notes", authH.RequireAuth(h.Note.List))
+	mux.HandleFunc("POST /api/notes", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Note.Add)))
+	mux.HandleFunc("POST /api/notes/{id}/confirm", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Note.Confirm)))
+	mux.HandleFunc("DELETE /api/notes/{id}", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Note.Delete)))
 
 	mux.HandleFunc("GET /api/decisions", authH.RequireAuth(h.Respond.ListDecisions))
 	mux.HandleFunc("GET /api/decisions/summary", authH.RequireAuth(h.Respond.DecisionsSummary))

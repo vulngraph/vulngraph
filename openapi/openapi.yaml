@@ -33,6 +33,7 @@ tags:
   - name: alert-context
   - name: findings
   - name: suppressions
+  - name: notes
   - name: decisions
   - name: govern
   - name: chat
@@ -121,6 +122,13 @@ paths:
     $ref: './domains/suppress.yaml#/components/pathItems/bulkSuppress'
   /api/suppressions/bulk-remove:
     $ref: './domains/suppress.yaml#/components/pathItems/bulkUnsuppress'
+
+  /api/notes:
+    $ref: './domains/note.yaml#/components/pathItems/notes'
+  /api/notes/{id}:
+    $ref: './domains/note.yaml#/components/pathItems/note'
+  /api/notes/{id}/confirm:
+    $ref: './domains/note.yaml#/components/pathItems/confirmNote'
 
   /api/decisions:
     $ref: './domains/respond.yaml#/components/pathItems/listDecisions'

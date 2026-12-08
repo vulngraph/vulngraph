@@ -1,0 +1,137 @@
+# Note domain (internal/app/note). Short expiring free-text context on an asset
+# or a finding. Notes are context only: they never change a score, a decision or
+# whether a finding is suppressed. Reads need any signed-in user; writes are
+# admin-only.
+components:
+  pathItems:
+    notes:
+      get:
+        operationId: listNotes
+        tags: [notes]
+        summary: List a subject's unexpired notes, newest first
+        description: Expired notes are not returned.
+        parameters:
+          - name: subject_kind
+            in: query
+            required: true
+            schema: { $ref: '#/components/schemas/NoteSubjectKind' }
+          - name: subject_id
+            in: query
+            required: true
+            description: The asset id or finding id the notes are attached to.
+            schema: { type: string, minLength: 1 }
+        responses:
+          '200':
+            description: Notes, newest first. An empty array means the subject has none.
+            content:
+              application/json:
+                schema:
+                  type: array
+                  items: { $ref: '#/components/schemas/Note' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+      post:
+        operationId: addNote
+        tags: [notes]
+        summary: Add a note to an asset or a finding (admin only)
+        description: >
+          The author is taken from the session. On an API key (which an agent
+          may hold) the note is stored as proposed with author_kind agent and
+          expires_at may be at most 30 days away (400); a person's note is
+          stored confirmed and may last up to 365 days. A subject holds at most
+          20 unexpired notes (409 beyond that).
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AddNoteRequest' }
+        responses:
+          '201':
+            description: Note added.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/Note' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+    note:
+      delete:
+        operationId: deleteNote
+        tags: [notes]
+        summary: Delete a note (admin only)
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '204': { description: Note deleted. }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
+    confirmNote:
+      post:
+        operationId: confirmNote
+        tags: [notes]
+        summary: Confirm a proposed note (admin only)
+        description: >
+          Records that the signed-in admin vouches for the note. Does not extend
+          its expiry. Confirming a confirmed note changes nothing. An API key
+          cannot confirm (403): only a person on a signed-in session may. An
+          expired note is a 404.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '200':
+            description: Note confirmed.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/Note' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
+  schemas:
+    NoteSubjectKind:
+      type: string
+      enum: [asset, finding]
+    Note:
+      type: object
+      required: [id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at]
+      properties:
+        id: { type: string }
+        subject_kind: { $ref: '#/components/schemas/NoteSubjectKind' }
+        subject_id: { type: string }
+        body: { type: string }
+        author: { type: string }
+        author_kind:
+          type: string
+          enum: [person, agent]
+        status:
+          type: string
+          enum: [confirmed, proposed]
+          description: A proposed note was written by an agent and no person has confirmed it yet.
+        created_at: { type: string, format: date-time }
+        expires_at:
+          type: string
+          format: date-time
+          description: When the note stops being returned.
+        confirmed_by:
+          type: string
+          description: Empty until a person confirms the note.
+        confirmed_at:
+          type: [string, 'null']
+          format: date-time
+    AddNoteRequest:
+      type: object
+      required: [subject_kind, subject_id, body, expires_at]
+      properties:
+        subject_kind: { $ref: '#/components/schemas/NoteSubjectKind' }
+        subject_id: { type: string, minLength: 1 }
+        body:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Trimmed before it is stored; 1 to 2000 characters.
+        expires_at:
+          type: string
+          format: date-time
+          description: Required. Must be in the future and at most 365 days away (one day of slack for date pickers), or 30 days on an API key.

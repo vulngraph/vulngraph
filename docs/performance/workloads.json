@@ -4581,14 +4581,18 @@
       "status": "unmeasured",
       "entries": [
         "http:DELETE /api/findings/{id}/suppress",
+        "http:DELETE /api/notes/{id}",
         "http:GET /api/findings",
         "http:GET /api/findings/clusters",
         "http:GET /api/findings/cost-at-risk",
         "http:GET /api/findings/summary",
         "http:GET /api/findings/{id}",
+        "http:GET /api/notes",
         "http:POST /api/findings/{id}/resolve",
         "http:POST /api/findings/{id}/suppress",
         "http:POST /api/findings/{id}/suppress/review",
+        "http:POST /api/notes",
+        "http:POST /api/notes/{id}/confirm",
         "openapi:/api/findings",
         "openapi:/api/findings/clusters",
         "openapi:/api/findings/cost-at-risk",
@@ -4596,7 +4600,10 @@
         "openapi:/api/findings/{id}",
         "openapi:/api/findings/{id}/resolve",
         "openapi:/api/findings/{id}/suppress",
-        "openapi:/api/findings/{id}/suppress/review"
+        "openapi:/api/findings/{id}/suppress/review",
+        "openapi:/api/notes",
+        "openapi:/api/notes/{id}",
+        "openapi:/api/notes/{id}/confirm"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

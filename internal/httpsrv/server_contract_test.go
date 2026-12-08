@@ -59,8 +59,10 @@ func TestOpenAPIContract(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM finding_suppressions WHERE finding_id = 'contract-suppressed'")
 		_, _ = pool.Exec(context.Background(), "DELETE FROM finding_suppressions WHERE finding_id = $1", routedFinding)
 		_, _ = pool.Exec(context.Background(), "DELETE FROM alert_channels WHERE name = $1", channelName)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM notes WHERE subject_id = 'contract-note-subject'")
 	})
 	suppressBody := `{"reason":"contract","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
+	noteBody := `{"subject_kind":"asset","subject_id":"contract-note-subject","body":"public on purpose","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
 	reviewBody := `{"expires_at":"` + time.Now().Add(60*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
 
 	cases := []struct {
@@ -90,6 +92,13 @@ func TestOpenAPIContract(t *testing.T) {
 		{"suppress without expiry", http.MethodPost, "/api/findings/contract-suppressed/suppress", admin, `{"reason":"contract"}`, http.StatusBadRequest},
 		{"review suppression", http.MethodPost, "/api/findings/contract-suppressed/suppress/review", admin, reviewBody, http.StatusOK},
 		{"list suppressions", http.MethodGet, "/api/suppressions", admin, "", http.StatusOK},
+		{"add note", http.MethodPost, "/api/notes", admin, noteBody, http.StatusCreated},
+		{"add note viewer", http.MethodPost, "/api/notes", viewer, noteBody, http.StatusForbidden},
+		{"add note without expiry", http.MethodPost, "/api/notes", admin, `{"subject_kind":"asset","subject_id":"contract-note-subject","body":"x"}`, http.StatusBadRequest},
+		{"list notes", http.MethodGet, "/api/notes?subject_kind=asset&subject_id=contract-note-subject", viewer, "", http.StatusOK},
+		{"list notes bad kind", http.MethodGet, "/api/notes?subject_kind=user&subject_id=x", viewer, "", http.StatusBadRequest},
+		{"confirm unknown note", http.MethodPost, "/api/notes/00000000-0000-0000-0000-000000000000/confirm", admin, "", http.StatusNotFound},
+		{"delete unknown note", http.MethodDelete, "/api/notes/00000000-0000-0000-0000-000000000000", admin, "", http.StatusNotFound},
 		{"list decisions", http.MethodGet, "/api/decisions", admin, "", http.StatusOK},
 		{"compliance", http.MethodGet, "/api/compliance", admin, "", http.StatusOK},
 		{"compliance frameworks", http.MethodGet, "/api/compliance/frameworks", viewer, "", http.StatusOK},
@@ -130,6 +139,25 @@ func TestOpenAPIContract(t *testing.T) {
 			conformsToSpec(t, router, tc.method, tc.path, rec)
 		})
 	}
+
+	// The note created above, so confirm and delete validate their populated
+	// responses, not only the 404s.
+	t.Run("note confirm and delete", func(t *testing.T) {
+		list := do(srv, http.MethodGet, "/api/notes?subject_kind=asset&subject_id=contract-note-subject", admin, "")
+		var notes []struct {
+			ID string `json:"id"`
+		}
+		require.NoError(t, json.Unmarshal(list.Body.Bytes(), &notes))
+		require.NotEmpty(t, notes, "the add note case runs first")
+		confirm := "/api/notes/" + notes[0].ID + "/confirm"
+		rec := do(srv, http.MethodPost, confirm, admin, "")
+		require.Equalf(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		conformsToSpec(t, router, http.MethodPost, confirm, rec)
+		del := "/api/notes/" + notes[0].ID
+		rec = do(srv, http.MethodDelete, del, admin, "")
+		require.Equalf(t, http.StatusNoContent, rec.Code, "body: %s", rec.Body.String())
+		conformsToSpec(t, router, http.MethodDelete, del, rec)
+	})
 
 	// The connector created above, so the populated opt-in response (modes,
 	// confirmation sentence, warning) is validated, not only the 404.

@@ -35,6 +35,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/loadset"
 	"github.com/vulngraph/vulngraph/internal/app/mcp"
 	"github.com/vulngraph/vulngraph/internal/app/memory"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
 	"github.com/vulngraph/vulngraph/internal/app/overview"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
@@ -351,6 +352,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// audit_events table, alongside every other audited human action.
 	suppressSvc := suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch)).
 		WithFindingGate(suppressAgentGate{findings: findingSvc})
+	// Notes are Postgres rows with the same audit trail.
+	noteSvc := note.NewService(note.NewPGRepo(pool)).WithAudit(note.NewCHAuditRepo(ch))
 	complianceCatalog, err := compliance.LoadCatalog(getenv("FRAMEWORKS_DIR"))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -706,6 +709,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		FindingCtx: findingctx.NewHandler(findingCtxSvc),
 		Belief:     belief.NewHandler(belief.NewService(belief.NewCHRepo(ch))),
 		Suppress:   suppress.NewHandler(suppressSvc),
+		Note:       note.NewHandler(noteSvc),
 		Respond: respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
 			WithRepeatHotspots(repeatHotspotsAdapter(reasonCacheSvc)).
 			WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide)),

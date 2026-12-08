@@ -85,6 +85,7 @@ with no database, see [quick scan](https://docs.vulngraph.ai/quick-scan/).
 | **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity, and inventory from Oracle Cloud (object storage, compute, Kubernetes Engine) and Cloudflare (DNS records, Access applications). |
 | **Posture and identity** | About 850 checks across AWS, GCP, Azure and Kubernetes, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](https://docs.vulngraph.ai/cspm-coverage/)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
+| **Runtime context** | Events from the Falco or Tetragon sensors you already run, attached to the workload they happened on, shown on the asset page and given to the assistant and MCP. A person can mark a rule as expected. ([How](https://docs.vulngraph.ai/runtime-events/).) |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |
 | **Operations** | Scheduled Cypher detections, Slack and webhook alerts, an MCP endpoint, and an audit trail. |
 | **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); GitHub webhooks, [signed change notifications](https://docs.vulngraph.ai/connector-change-events/) and API calls enqueue earlier syncs, and EC2 security-group rule changes can refresh one group from a queue. ([How](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh).) |
@@ -94,7 +95,8 @@ Each, with its limits, is in [`docs/capabilities.md`](https://docs.vulngraph.ai/
 ## What it is not
 
 - **Not an agent on your hosts.** It reads cloud APIs. It does not watch syscalls or protect a running
-  workload, and it reads VM disks only where you opt in.
+  workload, and it reads VM disks only where you opt in. If you already run Falco or Tetragon, it can
+  [show their events](https://docs.vulngraph.ai/runtime-events/) on the workloads in the graph.
 - **Not a SIEM or an event pipeline.** It tracks inventory, configuration and exposure.
 - **Not an auto-remediator.** It proposes fixes. A person approves every state-changing action.
 - **Not a replacement for your other controls.** Treat a clean result as clean within what it reads

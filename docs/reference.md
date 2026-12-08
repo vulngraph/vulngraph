@@ -39,6 +39,8 @@ To understand the code, start here, in this order:
   Kubernetes, Oracle Cloud and Cloudflare, including workload identity.
 - [`connector-change-events.md`](connector-change-events.md) — refresh a connector from signed provider
   change notifications.
+- [`runtime-events.md`](runtime-events.md) — send Falco or Tetragon events to Vulngraph and see them
+  on the workload they happened on.
 - [`../ROADMAP.md`](../ROADMAP.md) — where the project is heading, and what it will not do.
 - [`faq.md`](faq.md) — short answers on write access, LLMs, egress, freshness and what it is not.
 - [`known-limitations.md`](known-limitations.md) — gaps that affect what

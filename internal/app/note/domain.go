@@ -107,6 +107,7 @@ var (
 	ErrInvalidSubjectKind = errors.New("note: subject_kind must be asset or finding")
 	ErrMissingSubjectID   = errors.New("note: subject_id is required")
 	ErrSubjectIDTooLong   = errors.New("note: subject_id is too long")
+	ErrInvalidText        = errors.New("note: subject_id and body must be valid UTF-8 without NUL bytes")
 	ErrEmptyBody          = errors.New("note: body is required")
 	ErrBodyTooLong        = errors.New("note: body is too long")
 	ErrMissingExpiry      = errors.New("note: expires_at is required")
@@ -131,6 +132,10 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 // "not found" rather than a storage error.
 func validID(id string) bool { return uuidPattern.MatchString(id) }
 
+// validText reports whether s can be stored as Postgres text: valid UTF-8 with
+// no NUL byte.
+func validText(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
+
 // normalize trims and validates a request's subject and body. The returned
 // request carries the trimmed values.
 func normalize(in NewNote) (NewNote, error) {
@@ -143,8 +148,12 @@ func normalize(in NewNote) (NewNote, error) {
 		return in, ErrMissingSubjectID
 	case len(in.SubjectID) > MaxSubjectIDBytes:
 		return in, fmt.Errorf("%w: at most %d bytes", ErrSubjectIDTooLong, MaxSubjectIDBytes)
+	case !validText(in.SubjectID):
+		return in, fmt.Errorf("%w: subject_id", ErrInvalidText)
 	case in.Body == "":
 		return in, ErrEmptyBody
+	case !validText(in.Body):
+		return in, fmt.Errorf("%w: body", ErrInvalidText)
 	case utf8.RuneCountInString(in.Body) > MaxBodyRunes:
 		return in, fmt.Errorf("%w: at most %d characters", ErrBodyTooLong, MaxBodyRunes)
 	}

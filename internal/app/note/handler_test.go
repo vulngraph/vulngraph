@@ -139,7 +139,8 @@ func TestListHandler(t *testing.T) {
 func TestListHandler_BadQuery_400(t *testing.T) {
 	h, _, _ := newTestHandler()
 	for _, url := range []string{"/api/notes", "/api/notes?subject_kind=asset", "/api/notes?subject_kind=x&subject_id=a",
-		"/api/notes?subject_kind=asset&subject_id=" + strings.Repeat("a", MaxSubjectIDBytes+1)} {
+		"/api/notes?subject_kind=asset&subject_id=" + strings.Repeat("a", MaxSubjectIDBytes+1),
+		"/api/notes?subject_kind=asset&subject_id=a%00b", "/api/notes?subject_kind=asset&subject_id=a%ffb"} {
 		rec := httptest.NewRecorder()
 		h.List(rec, httptest.NewRequest(http.MethodGet, url, nil))
 		require.Equal(t, http.StatusBadRequest, rec.Code, url)

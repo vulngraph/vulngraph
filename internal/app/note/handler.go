@@ -133,6 +133,8 @@ func writeInputError(w http.ResponseWriter, err error) bool {
 		out = errs.InvalidInput("subject_id is required")
 	case errors.Is(err, ErrSubjectIDTooLong):
 		out = errs.InvalidInput("subject_id may be at most 512 bytes")
+	case errors.Is(err, ErrInvalidText):
+		out = errs.InvalidInput("subject_id and body must be valid UTF-8 without NUL bytes")
 	case errors.Is(err, ErrEmptyBody):
 		out = errs.InvalidInput("body is required")
 	case errors.Is(err, ErrBodyTooLong):

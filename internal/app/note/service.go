@@ -157,6 +157,9 @@ func (s *Service) ForSubject(ctx context.Context, kind, subjectID string) ([]Not
 	if len(subjectID) > MaxSubjectIDBytes {
 		return nil, fmt.Errorf("ForSubject: %w", ErrSubjectIDTooLong)
 	}
+	if !validText(subjectID) {
+		return nil, fmt.Errorf("ForSubject: %w: subject_id", ErrInvalidText)
+	}
 	out, err := s.repo.ListActive(ctx, kind, subjectID, s.now())
 	if err != nil {
 		return nil, fmt.Errorf("ForSubject: %w", err)

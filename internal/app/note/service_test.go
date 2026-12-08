@@ -124,6 +124,8 @@ func TestAdd_BodyBounds(t *testing.T) {
 		{"trimmed", "  public on purpose \n", nil, "public on purpose"},
 		{"exactly the limit", strings.Repeat("é", MaxBodyRunes), nil, strings.Repeat("é", MaxBodyRunes)},
 		{"one over the limit", strings.Repeat("é", MaxBodyRunes+1), ErrBodyTooLong, ""},
+		{"NUL byte", "a\x00b", ErrInvalidText, ""},
+		{"invalid UTF-8", "a\xffb", ErrInvalidText, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -161,6 +163,8 @@ func TestAdd_SubjectIDBounds(t *testing.T) {
 		{"exactly the limit", strings.Repeat("a", MaxSubjectIDBytes), nil},
 		{"one byte over", strings.Repeat("a", MaxSubjectIDBytes+1), ErrSubjectIDTooLong},
 		{"multibyte over by bytes", strings.Repeat("é", MaxSubjectIDBytes/2+1), ErrSubjectIDTooLong},
+		{"NUL byte", "a\x00b", ErrInvalidText},
+		{"invalid UTF-8", "a\xffb", ErrInvalidText},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

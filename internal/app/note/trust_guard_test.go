@@ -16,7 +16,8 @@ import (
 
 // Notes are context, never evidence: a person's or an agent's free text must
 // not move a score, a decision or a suppression. The packages that compute
-// those are kept from importing the note domain, or assetctx and findingctx
+// those (scoring, enrichment, risk propagation in the graph store, suppression)
+// are kept from importing the note domain, or assetctx and findingctx
 // (which carry a resource's or finding's notes to the assistants), so a note
 // cannot reach them even by accident.
 var noteFreePackages = []string{
@@ -27,6 +28,8 @@ var noteFreePackages = []string{
 	"internal/app/policy",
 	"internal/app/memory",
 	"internal/app/reasoncache",
+	"internal/app/graphstore",
+	"internal/app/suppress",
 	"internal/reason",
 }
 

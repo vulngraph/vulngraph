@@ -35,7 +35,7 @@ func ReceiveAWSRuleEvent(ctx context.Context, queue ruleEventQueue, url *string,
 			}
 			// A concurrent job for this group may already have read its resource.
 			// Leave this change in SQS for another attempt after that job finishes.
-			if inserted.UniqueSkippedAsDuplicate {
+			if !futureSyncCoversChange(inserted) {
 				return 0, nil
 			}
 		}

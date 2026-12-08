@@ -74,7 +74,9 @@ package. Set `VG_AWS_ACCOUNT` and `VG_AWS_REGION`. Grant invoke permission only
 to the selected EventBridge rule and restrict it to relevant management writes.
 Enable retries and a failure destination on the function's asynchronous invocation.
 This sender requests a full AWS sync. The targeted EC2 rule consumer has its
-own configuration.
+own configuration. If a matching rule refresh is queued, its future EC2 read covers the
+notification and the consumer acknowledges the SQS message. If the matching job is already
+running, the message stays in SQS for redelivery.
 
 For GitHub, use the [connector's native webhook](connecting.md#github).
 Trusted automation can also invoke the command-line sender.
@@ -145,8 +147,13 @@ The shared integration fixture in `internal/jobs/change_finding_integration_test
 compares its provider list with the public connector schema. Each inventory
 connector must demonstrate that a signed event persists the current observation,
 a second event updates it, and replaying the first leaves the current value
-intact. For a finding, it also asserts open and fixed states. Where the
-repository maps that check to CIS, the fixture verifies the provider, benchmark,
+intact. For AWS, GCP, Azure and OCI, the fixture passes a provider-shaped message
+through the shipped relay and TLS webhook. It then drops a notification and runs
+the periodic sweep against a due connector. It verifies the asset in storage and,
+where the fixture has a finding, the transition from open to fixed and back to open.
+The fixture uses real River, PostgreSQL and ClickHouse with controlled inventory
+responses. Check provider delivery permissions separately when deploying the relay.
+Where the repository maps that check to CIS, the fixture verifies the provider, benchmark,
 control and check ID against the embedded matrix.
 
 | Connector | Observation exercised | Mapped CIS control exercised |
@@ -168,7 +175,7 @@ Run these tests against disposable migrated stores with both
 python3 -m unittest discover -s deploy/change-events
 go test ./internal/app/webhook ./internal/checks/...
 go test -tags integration ./internal/jobs -count=1 -v \
-  -run 'TestChangeCasesCoverInventoryConnectors|TestConnectorChangeInventoryLifecycle|TestSignedChangeAcrossRiverFetch'
+  -run 'TestChangeCasesCoverInventoryConnectors|TestConnectorChangeInventoryLifecycle|TestSignedChangeAcrossRiverFetch|TestAWSRuleEventQueueAcrossRiverFetch'
 ```
 
 These fixtures substitute normalized provider observations. Provider API

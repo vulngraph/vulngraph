@@ -58,5 +58,19 @@ func (e *Enqueuer) ScheduleChange(ctx context.Context, id string, notBefore time
 	if err != nil {
 		return false, fmt.Errorf("schedule connector change: %w", err)
 	}
-	return !r.UniqueSkippedAsDuplicate || r.Job.State == rivertype.JobStateAvailable || r.Job.State == rivertype.JobStateScheduled || r.Job.State == rivertype.JobStateRetryable, nil
+	return futureSyncCoversChange(r), nil
+}
+
+// River returns the conflicting row under its insert lock. Only work that
+// still has a provider read ahead of it can cover a new notification.
+func futureSyncCoversChange(r *rivertype.JobInsertResult) bool {
+	if !r.UniqueSkippedAsDuplicate {
+		return true
+	}
+	switch r.Job.State {
+	case rivertype.JobStateAvailable, rivertype.JobStateScheduled, rivertype.JobStateRetryable:
+		return true
+	default:
+		return false
+	}
 }

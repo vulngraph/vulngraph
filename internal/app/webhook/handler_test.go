@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -25,23 +26,53 @@ func (f fakeConnectors) Get(context.Context, string) (connector.Connector, error
 }
 
 type fakeSyncer struct {
-	enqueued []string
-	err      error
+	enqueued       []string
+	err            error
+	alreadyRunning bool
 }
 
-func (f *fakeSyncer) EnqueueSync(_ context.Context, id string) error {
-	if f.err != nil {
-		return f.err
+func (f *fakeSyncer) ScheduleChange(_ context.Context, id string, _ time.Time) (bool, error) {
+	if f.err != nil || f.alreadyRunning {
+		return false, f.err
 	}
 	f.enqueued = append(f.enqueued, id)
-	return nil
+	return true, nil
+}
+
+func TestGitHub_RunningSyncDoesNotConsumeNewDelivery(t *testing.T) {
+	syncer := &fakeSyncer{alreadyRunning: true}
+	h := NewHandler(fakeConnectors{conn: ghConnector()}, syncer)
+	body := `{"ref":"refs/heads/main"}`
+	deliver := func() *httptest.ResponseRecorder {
+		return postWithDelivery(t, h, "push", body, sign(secret, []byte(body)), "new-push")
+	}
+	busy := deliver()
+	require.Equal(t, http.StatusServiceUnavailable, busy.Code)
+	require.NotEmpty(t, busy.Header().Get("Retry-After"))
+	syncer.alreadyRunning = false
+	require.Equal(t, http.StatusAccepted, deliver().Code)
+	require.Equal(t, http.StatusOK, deliver().Code)
+	require.Equal(t, []string{"c1"}, syncer.enqueued)
+}
+
+func TestGitHub_RequiresEnabledGitHubConnector(t *testing.T) {
+	disabled := ghConnector()
+	disabled.Enabled = false
+	other := ghConnector()
+	other.Type = connector.TypeAWS
+	for _, c := range []connector.Connector{disabled, other} {
+		syncer := &fakeSyncer{}
+		h := NewHandler(fakeConnectors{conn: c}, syncer)
+		require.Equal(t, http.StatusUnauthorized, post(t, h, "push", "{}", sign(secret, []byte("{}"))).Code)
+		require.Empty(t, syncer.enqueued)
+	}
 }
 
 const secret = "hook-secret"
 
 func ghConnector() connector.Connector {
 	return connector.Connector{
-		ID: "c1", Type: connector.TypeGitHub,
+		ID: "c1", Type: connector.TypeGitHub, Enabled: true,
 		Config: map[string]string{webhookSecretKey: secret},
 	}
 }
@@ -183,9 +214,9 @@ type unavailableQueue struct {
 	release chan struct{}
 }
 
-func (q unavailableQueue) EnqueueSync(context.Context, string) error {
+func (q unavailableQueue) ScheduleChange(context.Context, string, time.Time) (bool, error) {
 	<-q.release
-	return errors.New("queue unavailable")
+	return false, errors.New("queue unavailable")
 }
 
 func TestGitHub_ConcurrentRedeliveryWaitsForQueueOutcome(t *testing.T) {

@@ -183,7 +183,7 @@ func TestLocalStackPackageSync(t *testing.T) {
 	require.NoError(t, err)
 	workers := river.NewWorkers()
 	river.AddWorker(workers, worker)
- addRescueOnlyWorkers(workers)
+	addRescueOnlyWorkers(workers)
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: map[string]river.QueueConfig{queueSync: {MaxWorkers: 2}}})
 	require.NoError(t, err)
 	require.NoError(t, client.Start(ctx))

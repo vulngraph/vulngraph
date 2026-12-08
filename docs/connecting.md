@@ -166,7 +166,7 @@ through a GitHub App you own.
    `https://<your-host>/api/webhooks/github/<connector-id>` with the same secret
    ([details](getting-started.md#5-keep-the-data-fresh)). A verified delivery requests a sync of this connector.
    Pushes to other branches are ignored because the collector reads the default branch. If queueing fails,
-   redeliver the failed webhook after the queue recovers. Scheduled syncs continue independently.
+   redeliver the failed webhook after the queue recovers. A 503 means a sync is already running and may have read the repository before the push. Redeliver that event after the sync completes. Scheduled syncs continue independently.
 
 ## Okta
 

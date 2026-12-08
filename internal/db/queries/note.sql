@@ -1,3 +1,6 @@
+-- name: LockNoteSubject :exec
+SELECT pg_advisory_xact_lock(hashtextextended(@subject_kind::text || ':' || @subject_id::text, 0));
+
 -- name: InsertNoteIfRoom :one
 INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at)
 SELECT @subject_kind::text, @subject_id::text, @body::text, @author::text, @author_kind::text, @status::text, @expires_at::timestamptz

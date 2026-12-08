@@ -4,6 +4,8 @@ package note
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -77,7 +79,7 @@ func TestPGRepo_NoteLifecycle(t *testing.T) {
 	_, err = svc.Confirm(ctx, expiredID, "boss@b.example")
 	require.ErrorIs(t, err, ErrNotFound)
 
-	// The cap counts unexpired notes only, and holds at the database.
+	// The cap counts unexpired notes only, and holds under the repo's per-subject lock.
 	for i := len(list); i < MaxActivePerSubject; i++ {
 		_, err := add("filler", false, 24*time.Hour)
 		require.NoError(t, err)
@@ -89,4 +91,50 @@ func TestPGRepo_NoteLifecycle(t *testing.T) {
 	require.ErrorIs(t, svc.Delete(ctx, first.ID, "boss@b.example"), ErrNotFound)
 	_, err = add("fits again", false, 24*time.Hour)
 	require.NoError(t, err)
+}
+
+func TestPGRepo_NoteCapHoldsUnderConcurrentAdds(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	svc := NewService(NewPGRepo(pool))
+	subject := "it-cap-" + time.Now().Format("150405.000000")
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, "DELETE FROM notes WHERE subject_id = $1", subject)
+		require.NoError(t, err)
+	})
+
+	const attempts = 60
+	errs := make([]error, attempts)
+	var wg sync.WaitGroup
+	for i := range attempts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = svc.Add(ctx, NewNote{
+				SubjectKind: SubjectAsset, SubjectID: subject, Body: "concurrent", Author: "admin@b.example",
+				ExpiresAt: time.Now().Add(24 * time.Hour),
+			})
+		}()
+	}
+	wg.Wait()
+
+	stored, refused := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			stored++
+		case errors.Is(err, ErrTooManyNotes):
+			refused++
+		default:
+			require.NoError(t, err)
+		}
+	}
+	require.Equal(t, MaxActivePerSubject, stored)
+	require.Equal(t, attempts-MaxActivePerSubject, refused)
+	list, err := svc.ForSubject(ctx, SubjectAsset, subject)
+	require.NoError(t, err)
+	require.Len(t, list, MaxActivePerSubject)
 }

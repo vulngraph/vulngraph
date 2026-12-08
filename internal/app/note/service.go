@@ -13,7 +13,8 @@ import (
 // Repo persists notes. PGRepo implements it.
 type Repo interface {
 	// InsertIfRoom stores n unless the subject already has maxActive unexpired
-	// notes at now (ErrTooManyNotes). The count and the insert are one statement.
+	// notes at now (ErrTooManyNotes). The count and the insert run under a
+	// per-subject lock, so the cap holds under concurrent adds.
 	InsertIfRoom(ctx context.Context, n Note, now time.Time, maxActive int) (Note, error)
 	// ListActive returns the subject's notes that expire after now, newest first.
 	ListActive(ctx context.Context, kind, subjectID string, now time.Time) ([]Note, error)

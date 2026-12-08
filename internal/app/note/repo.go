@@ -17,13 +17,27 @@ import (
 
 // PGRepo implements Repo on Postgres.
 type PGRepo struct {
-	q *sqlcgen.Queries
+	pool *pgxpool.Pool
+	q    *sqlcgen.Queries
 }
 
-func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{q: sqlcgen.New(pool)} }
+func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool, q: sqlcgen.New(pool)} }
 
+// InsertIfRoom takes a per-subject advisory lock for the transaction, so
+// concurrent adds on one subject count and insert one at a time. Without it,
+// READ COMMITTED lets every concurrent insert see the same count.
 func (r *PGRepo) InsertIfRoom(ctx context.Context, n Note, now time.Time, maxActive int) (Note, error) {
-	row, err := r.q.InsertNoteIfRoom(ctx, sqlcgen.InsertNoteIfRoomParams{
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Note{}, fmt.Errorf("InsertIfRoom: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after a successful commit
+
+	q := r.q.WithTx(tx)
+	if err := q.LockNoteSubject(ctx, sqlcgen.LockNoteSubjectParams{SubjectKind: n.SubjectKind, SubjectID: n.SubjectID}); err != nil {
+		return Note{}, fmt.Errorf("InsertIfRoom: lock: %w", err)
+	}
+	row, err := q.InsertNoteIfRoom(ctx, sqlcgen.InsertNoteIfRoomParams{
 		SubjectKind: n.SubjectKind, SubjectID: n.SubjectID, Body: n.Body,
 		Author: n.Author, AuthorKind: n.AuthorKind, Status: n.Status,
 		ExpiresAt: n.ExpiresAt, Now: now, MaxActive: int64(maxActive),
@@ -33,6 +47,9 @@ func (r *PGRepo) InsertIfRoom(ctx context.Context, n Note, now time.Time, maxAct
 			return Note{}, ErrTooManyNotes
 		}
 		return Note{}, fmt.Errorf("InsertIfRoom: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Note{}, fmt.Errorf("InsertIfRoom: commit: %w", err)
 	}
 	return toNote(row), nil
 }

@@ -171,3 +171,17 @@ func (q *Queries) ListActiveNotes(ctx context.Context, arg ListActiveNotesParams
 	}
 	return items, nil
 }
+
+const lockNoteSubject = `-- name: LockNoteSubject :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))
+`
+
+type LockNoteSubjectParams struct {
+	SubjectKind string
+	SubjectID   string
+}
+
+func (q *Queries) LockNoteSubject(ctx context.Context, arg LockNoteSubjectParams) error {
+	_, err := q.db.Exec(ctx, lockNoteSubject, arg.SubjectKind, arg.SubjectID)
+	return err
+}

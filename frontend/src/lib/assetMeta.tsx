@@ -111,6 +111,23 @@ export function typeMetaFor(type: string): TypeMeta {
   return typeMeta[type] ?? fallbackType;
 }
 
+// Full names for Kubernetes types, for the asset page header, which has the room
+// that the list badges' short labels ("Deploy") save.
+const kubernetesHeaderLabel: Record<string, string> = {
+  k8s_deployment: "Deployment",
+  k8s_statefulset: "StatefulSet",
+  k8s_daemonset: "DaemonSet",
+  k8s_job: "Job",
+  k8s_pod: "Pod",
+  k8s_cluster: "Cluster",
+  k8s_namespace: "Namespace",
+  k8s_service_account: "Service account",
+};
+
+export function headerTypeLabel(type: string): string {
+  return kubernetesHeaderLabel[type] ?? (typeMetaFor(type).label || type);
+}
+
 const providerColor: Record<string, string> = {
   aws: "text-orange border-orange/30 bg-orange/10",
   gcp: "text-sky border-sky/30 bg-sky/10",

@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
+import { headerTypeLabel, typeMetaFor } from "../lib/assetMeta";
 
 const asset = {
   id: "i-1",
@@ -148,4 +149,25 @@ test("runtime events panel does not show on an asset that cannot receive events"
 
   expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
   expect(screen.queryByText("Runtime events")).not.toBeInTheDocument();
+});
+
+test("the header spells out a Kubernetes workload type", async () => {
+  runtimeAsset("k8s_deployment");
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
+  expect(screen.getByText("Deployment")).toBeInTheDocument();
+  expect(screen.queryByText("Deploy")).not.toBeInTheDocument();
+});
+
+test("the header names every Kubernetes type in full and leaves other types alone", () => {
+  expect(headerTypeLabel("k8s_statefulset")).toBe("StatefulSet");
+  expect(headerTypeLabel("k8s_daemonset")).toBe("DaemonSet");
+  expect(headerTypeLabel("k8s_job")).toBe("Job");
+  expect(headerTypeLabel("k8s_pod")).toBe("Pod");
+  expect(headerTypeLabel("k8s_cluster")).toBe("Cluster");
+  expect(headerTypeLabel("k8s_namespace")).toBe("Namespace");
+  expect(headerTypeLabel("k8s_service_account")).toBe("Service account");
+  expect(headerTypeLabel("s3_bucket")).toBe(typeMetaFor("s3_bucket").label);
+  expect(headerTypeLabel("something_new")).toBe("something_new");
 });

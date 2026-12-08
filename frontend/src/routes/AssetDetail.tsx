@@ -4,7 +4,7 @@ import { useAsset, useBlastRadius, useFinding, useFindings, useAssetChanges } fr
 import type { Finding } from "../lib/api";
 import { BackLink, Card, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { GraphView } from "../components/GraphView";
-import { GlobeIcon, providerClass, typeMetaFor } from "../lib/assetMeta";
+import { GlobeIcon, headerTypeLabel, providerClass, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase, stripVersionSuffix } from "../lib/format";
 import { environmentLabel } from "../lib/environment";
 import { openAssistant } from "../lib/assistant";
@@ -91,7 +91,7 @@ export function AssetDetail() {
                     <span className={`inline-flex rounded border px-1.5 py-0.5 font-medium uppercase ${providerClass(asset.data.provider)}`}>
                       {asset.data.provider}
                     </span>
-                    <span className="text-text-3">{meta.label || asset.data.type}</span>
+                    <span className="text-text-3">{headerTypeLabel(asset.data.type)}</span>
                     {internetFacing && (
                       <span className="inline-flex items-center gap-1 rounded border border-teal/30 bg-teal/10 px-1.5 py-0.5 font-medium uppercase text-teal">
                         <GlobeIcon className="h-3 w-3" /> internet-facing

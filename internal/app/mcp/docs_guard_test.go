@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,9 +85,81 @@ func valueAt(values []ast.Expr, i int) ast.Expr {
 	return nil
 }
 
+var (
+	pageToolName = regexp.MustCompile(`name:\s*"([a-z0-9_]+)"`)
+	guideTool    = regexp.MustCompile("^\\| `([a-z0-9_]+)` \\|")
+)
+
+// pageToolNames returns the name of every entry in the MCP_TOOLS list of the
+// in-app MCP page.
+func pageToolNames(t *testing.T, page string) []string {
+	t.Helper()
+	_, list, ok := strings.Cut(page, "const MCP_TOOLS = [")
+	require.True(t, ok, "frontend/src/routes/Mcp.tsx has no MCP_TOOLS list")
+	list, _, ok = strings.Cut(list, "\n];")
+	require.True(t, ok, "the MCP_TOOLS list in frontend/src/routes/Mcp.tsx is not closed")
+	var names []string
+	for _, m := range pageToolName.FindAllStringSubmatch(list, -1) {
+		names = append(names, m[1])
+	}
+	sort.Strings(names)
+	return names
+}
+
+// guideToolNames returns the first-column tool of every row of the "MCP
+// tools" table in the agent-access guide.
+func guideToolNames(t *testing.T, guide string) []string {
+	t.Helper()
+	_, section, ok := strings.Cut(guide, "\n## MCP tools\n")
+	require.True(t, ok, "docs/agent-access.md has no MCP tools section")
+	section, _, _ = strings.Cut(section, "\n## ")
+	var names []string
+	for _, line := range strings.Split(section, "\n") {
+		if m := guideTool.FindStringSubmatch(line); m != nil {
+			names = append(names, m[1])
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// diffTools returns the registered names absent from listed, the listed names
+// that are not registered, and the listed names that appear twice.
+func diffTools(registered, listed []string) (missing, extra, repeated []string) {
+	want := map[string]bool{}
+	for _, n := range registered {
+		want[n] = true
+	}
+	seen := map[string]bool{}
+	for _, n := range listed {
+		if !want[n] {
+			extra = append(extra, n)
+		}
+		if seen[n] {
+			repeated = append(repeated, n)
+		}
+		seen[n] = true
+	}
+	for _, n := range registered {
+		if !seen[n] {
+			missing = append(missing, n)
+		}
+	}
+	return missing, extra, repeated
+}
+
+func requireSameTools(t *testing.T, where string, registered, listed []string) {
+	t.Helper()
+	missing, extra, repeated := diffTools(registered, listed)
+	require.Emptyf(t, missing, "%s does not list the registered MCP tools %v", where, missing)
+	require.Emptyf(t, extra, "%s lists MCP tools that are not registered: %v", where, extra)
+	require.Emptyf(t, repeated, "%s lists an MCP tool more than once: %v", where, repeated)
+}
+
 // A registered tool is listed on the in-app MCP page and in the agent-access
-// guide. Both lists are written by hand, so a tool added without them ships
-// undocumented and nothing else fails.
+// guide. Both lists are written by hand, so each is held to the registered set
+// in both directions: a tool added without them ships undocumented, and a tool
+// removed from the code leaves a stale entry that still promises it.
 func TestEveryMCPToolIsDocumented(t *testing.T) {
 	names := registeredToolNames(t)
 	require.GreaterOrEqual(t, len(names), 20, "tool names were not found in the package source")
@@ -96,8 +169,32 @@ func TestEveryMCPToolIsDocumented(t *testing.T) {
 	guide, err := os.ReadFile("../../../docs/agent-access.md")
 	require.NoError(t, err)
 
-	for _, name := range names {
-		require.Truef(t, strings.Contains(string(page), `name: "`+name+`"`), "frontend/src/routes/Mcp.tsx does not list the MCP tool %s", name)
-		require.Truef(t, strings.Contains(string(guide), "`"+name+"`"), "docs/agent-access.md does not describe the MCP tool %s", name)
-	}
+	requireSameTools(t, "frontend/src/routes/Mcp.tsx", names, pageToolNames(t, string(page)))
+	requireSameTools(t, "the MCP tools table in docs/agent-access.md", names, guideToolNames(t, string(guide)))
+}
+
+func TestDiffToolsReportsMissingExtraAndRepeated(t *testing.T) {
+	registered := []string{"a", "b", "c"}
+	missing, extra, repeated := diffTools(registered, []string{"a", "b"})
+	require.Equal(t, []string{"c"}, missing)
+	require.Empty(t, extra)
+	require.Empty(t, repeated)
+
+	missing, extra, repeated = diffTools(registered, []string{"a", "b", "c", "d"})
+	require.Empty(t, missing)
+	require.Equal(t, []string{"d"}, extra)
+	require.Empty(t, repeated)
+
+	_, _, repeated = diffTools(registered, []string{"a", "b", "c", "c"})
+	require.Equal(t, []string{"c"}, repeated)
+
+	missing, extra, repeated = diffTools(registered, []string{"c", "a", "b"})
+	require.Empty(t, missing)
+	require.Empty(t, extra)
+	require.Empty(t, repeated)
+}
+
+func TestGuideToolNamesReadsOnlyTheMCPToolsTable(t *testing.T) {
+	guide := "## Other\n\n| `not_a_tool` | x |\n\n## MCP tools\n\n| Tool | What |\n| --- | --- |\n| `one` | a `two` mention |\n| `three` | b |\n\n## After\n\n| `four` | y |\n"
+	require.Equal(t, []string{"one", "three"}, guideToolNames(t, guide))
 }

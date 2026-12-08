@@ -187,6 +187,12 @@ var mutations = []Mutation{
 		Why: "a registered MCP tool is missing from the in-app MCP page, so users are never told it exists",
 	},
 	{
+		Guard: "TestEveryMCPToolIsDocumented", Pkg: "./internal/app/mcp",
+		File: "docs/agent-access.md",
+		Old:  "| `get_compliance` | Current CIS control coverage. |", New: "| `get_compliance_removed` | Current CIS control coverage. |",
+		Why: "the agent-access guide's tool table loses a registered MCP tool and keeps a name that is not one, so the guide is wrong in both directions",
+	},
+	{
 		Guard: "TestInventoryReconcilesShippedWorkloads", Pkg: "./internal/perfassurance",
 		File: "docs/performance/workloads.json",
 		Old:  `"mcp:get_disk_scan_status"`, New: `"mcp:missing_disk_scan_status"`,

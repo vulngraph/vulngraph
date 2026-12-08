@@ -32,6 +32,7 @@ const (
 	// limitCypher shares the REST Cypher-pool routes' per-user limiter: caller
 	// Cypher runs on a two-connection pool that scheduled detections also use.
 	limitCypher
+	limitResourceRefresh
 )
 
 // codeRateLimited is server-defined: the caller's per-user budget for this

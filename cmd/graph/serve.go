@@ -721,6 +721,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
 			WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).
 			WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
+			WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),

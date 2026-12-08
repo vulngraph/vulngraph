@@ -4999,6 +4999,7 @@
       "entries": [
         "job:sync_connector",
         "module:internal/jobs/sync.go",
+        "module:internal/jobs/resource_refresh.go",
         "module:internal/jobs/security_group_event.go",
         "module:internal/jobs/security_group_queue.go",
         "module:internal/jobs/sync_capabilities.go",
@@ -5131,6 +5132,8 @@
       "entries": [
         "mcp:execute_action",
         "mcp:get_cloudtrail_events",
+        "mcp:get_resource_refresh_status",
+        "mcp:request_security_group_refresh",
         "mcp:live_aws_describe"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -5788,6 +5791,7 @@
         "module:internal/app/mcp/live_aws.go",
         "module:internal/app/mcp/mcp.go",
         "module:internal/app/mcp/tools_alert.go",
+        "module:internal/app/mcp/tools_resource_refresh.go",
         "module:internal/app/mcp/tools_cloud.go",
         "module:internal/app/mcp/tools_diskscan.go",
         "module:internal/app/mcp/tools_drift.go",

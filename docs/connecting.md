@@ -94,6 +94,39 @@ deleted. Keep periodic inventory enabled for missed notifications, groups
 without a baseline and graph reconciliation. This intake supports one
 configured connector per worker process. See the [EC2 event reference](https://docs.aws.amazon.com/eventbridge/latest/ref/events-ref-ec2.html).
 
+### Reconcile a discrepancy reported by an agent
+
+An admin MCP client can request a reread of one inventoried EC2 security group
+in its AWS account connector's home region. Run a full inventory first. Use
+matching server and worker versions, and keep periodic sync enabled. AWS
+workers need at least two Postgres pool connections (default 30).
+The request works independently of the SQS event configuration.
+
+For example, after a live describe shows a change to SSH ingress:
+
+1. Call `request_security_group_refresh` with
+   `{"connector_id":"<account connector UUID>","resource_id":"sg-0123456789abcdef0"}`.
+   Use the returned `refresh_id` string. The worker obtains the account and
+   region from inventory, checks the AWS identity and fetches the rules itself.
+2. Call `get_resource_refresh_status` with `{"refresh_id":"<returned ID>"}`.
+   The stages in order are `provider_read_and_findings`, `partial_correlation`
+   and `worker_graph`. Each stage reports its queue state while outstanding.
+   A retryable job still has work to do. A discarded or cancelled stage needs
+   investigation. Status is available while River retains the job records.
+3. At `worker_graph_ready`, query the findings and relevant relationships
+   again. This confirms the worker synchronized its graph after the partial
+   correlation. A separate serving replica can lag, and derived edges retain
+   their normal freshness and retirement rules. `graph_disabled` means the
+   deployment has no worker graph. `unconfirmed` means a completed job lacked
+   the evidence needed to confirm its successor or publication. `unavailable` means
+   the corresponding job record could not be found.
+
+Requests are audited and limited per admin to one per minute with a burst of
+two. Overlapping requests can share a queued provider read. If the request returns `busy` because that read is
+already running, retry the request for a newer discrepancy. A targeted read
+leaves full inventory success and deletion evidence untouched. A live describe
+on its own continues to be read-only.
+
 ## Cloudflare DNS
 
 Create a custom API token with **Zone Read** and **DNS Read**, restricted to

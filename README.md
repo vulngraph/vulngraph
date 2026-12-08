@@ -82,8 +82,8 @@ with no database, see [quick scan](https://docs.vulngraph.ai/quick-scan/).
 
 | | |
 |---|---|
-| **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity, and inventory from Oracle Cloud (object storage, compute, Kubernetes Engine) and Cloudflare (DNS records, Access applications). |
-| **Posture and identity** | About 850 checks across AWS, GCP, Azure and Kubernetes, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](https://docs.vulngraph.ai/cspm-coverage/)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
+| **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity, and Oracle Cloud (object storage, compute, Kubernetes Engine, volumes, networking, Vault, IAM) and Cloudflare (DNS records, Access applications). |
+| **Posture and identity** | About 885 checks across AWS, GCP, Azure, Oracle Cloud and Kubernetes, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](https://docs.vulngraph.ai/cspm-coverage/)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
 | **Runtime context** | Events from the Falco or Tetragon sensors you already run, attached to the workload they happened on, shown on the asset page and given to the assistant and MCP. A person can mark a rule as expected. ([How](https://docs.vulngraph.ai/runtime-events/).) |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |

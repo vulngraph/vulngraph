@@ -301,7 +301,7 @@ deleted before its first collection can release its unused prefix.
 
 ## Oracle Cloud Infrastructure
 
-By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and their VNIC networking evidence, and Kubernetes Engine (OKE) clusters. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
+By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and their VNIC networking evidence, Kubernetes Engine (OKE) clusters, and the posture settings that the CIS Oracle Cloud Infrastructure Foundations Benchmark checks: block and boot volumes, file systems, subnets, security lists, network security groups, Vault keys and service logs. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
 
 ### 1. Grant the inventory reader access
 
@@ -318,6 +318,22 @@ Allow group id <group_ocid> to inspect clusters in compartment id <compartment_o
 ```
 
 If networking resources reside in another compartment, authorize the read there as well. A failed VCN read preserves base inventory and marks the sync partial. The bucket reader calls both ListBuckets and GetBucket. Compute ListInstances requires INSTANCE_READ. OKE ListClusters requires CLUSTER_INSPECT. Looking up the signing tenancy’s own Object Storage namespace needs no additional grant. [Object Storage permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/objectstoragepolicyreference.htm) · [Compute permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/corepolicyreference.htm) · [OKE permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/contengpolicyreference.htm)
+
+#### Posture reads
+
+Each posture read needs its own grant. Add these for the same compartment. A denied read leaves the setting it backs unknown, marks the sync partial, and logs `OCI posture incomplete` with the family name.
+
+```text
+Allow group id <group_ocid> to inspect volumes in compartment id <compartment_ocid>
+Allow group id <group_ocid> to inspect file-systems in compartment id <compartment_ocid>
+Allow group id <group_ocid> to use network-security-groups in compartment id <compartment_ocid>
+Allow group id <group_ocid> to inspect vaults in compartment id <compartment_ocid>
+Allow group id <group_ocid> to read keys in compartment id <compartment_ocid>
+Allow group id <group_ocid> to inspect log-groups in compartment id <compartment_ocid>
+Allow group id <group_ocid> to inspect compartments in tenancy
+```
+
+Volumes and boot volumes both need `inspect volumes`. Security lists, VCNs and subnets are covered by the `read virtual-network-family` grant above. Listing the rules of a network security group is the one network read Oracle gates at `use network-security-groups`; the grant also lets the user change which VNICs belong to a group, so apply it only to this reader. Listing availability domains, which boot volumes and file systems are queried by, needs `inspect compartments`. Vault keys need `inspect vaults` and `read keys`, which covers listing keys and key versions. Log groups and their logs need `inspect log-groups`. [Core Services permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/corepolicyreference.htm) · [File Storage permissions](https://docs.oracle.com/iaas/Content/Identity/Reference/filestoragepolicyreference.htm) · [Vault permissions](https://docs.oracle.com/iaas/Content/Identity/Reference/keypolicyreference.htm) · [Logging permissions](https://docs.oracle.com/iaas/Content/Identity/Reference/loggingpolicyreference.htm)
 
 ### 2. Verify the reader and region
 
@@ -362,6 +378,21 @@ If the sync **fails**, check the signing key, namespace and bucket detail read f
 ### Optional tenancy discovery
 
 For one connector to cover the tenancy, set `discovery_mode` to `tenancy` and set `compartment_id` equal to `tenancy_id`. Use a subscribed region for the initial Identity API calls. Leave the mode empty for the default single-scope setup. The API signing user needs tenancy inspection and compartment inspection for discovery. A tenancy-wide reader also needs the three inventory grants above scoped to `in tenancy` to read resources throughout the discovered scopes. Choose the single-scope setup when the reader should only see specific compartments. [OCI IAM permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/iampolicyreference.htm)
+
+Tenancy discovery also reads the tenancy-wide posture the benchmark covers: IAM policies, users and their credentials, the tenancy password policy, tag defaults, Cloud Guard, compartments, Events rules, Notifications subscriptions and the resources in the root compartment. Add these grants, and scope the posture-read grants above `in tenancy`:
+
+```text
+Allow group id <group_ocid> to read users in tenancy
+Allow group id <group_ocid> to inspect groups in tenancy
+Allow group id <group_ocid> to inspect policies in tenancy
+Allow group id <group_ocid> to inspect authentication-policies in tenancy
+Allow group id <group_ocid> to inspect tag-defaults in tenancy
+Allow group id <group_ocid> to inspect cloud-guard-config in tenancy
+Allow group id <group_ocid> to read cloudevents-rules in tenancy
+Allow group id <group_ocid> to inspect ons-subscriptions in tenancy
+```
+
+`read users` covers listing users and reading their API keys, auth tokens and customer secret keys. Listing group members needs `inspect users` and `inspect groups`. `inspect policies` returns statements. Listing Events rules needs `inspect cloudevents-rules`, and the rule detail that shows whether a rule notifies a topic needs `read`. The connector never reads secret key material, auth token values or log content. These reads produce the `oci_tenancy` settings asset and one `oci_user` asset per active IAM user. [IAM permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/iampolicyreference.htm) · [Events permissions](https://docs.oracle.com/iaas/Content/Identity/Reference/cloudeventspolicyreference.htm) · [Notifications permissions](https://docs.oracle.com/iaas/Content/Identity/Reference/notificationpolicyreference.htm) · [Cloud Guard policies](https://docs.oracle.com/en-us/iaas/cloud-guard/using/policies.htm)
 
 The connector reads ready region subscriptions and all pages of the active compartment subtree, including the root in its inventory plan. It visits region/compartment pairs sequentially. A discovery error fails the sync. An inaccessible inventory scope makes the run partial if another scope succeeds. Check the worker log for the affected scope or family. More compartments and regions increase collection time; tenancy-scale latency has not been measured. Discovery runs on ordinary refreshes. Each Oracle Events relay still filters one configured compartment; deploy rules in the intended regions and compartments for event coverage.
 

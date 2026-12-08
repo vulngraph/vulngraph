@@ -82,11 +82,19 @@ limits are in [capabilities](capabilities.md).
   that sync may already have read the changed resource. A sender whose retries end before the
   sync does loses the notification. Put a durable queue in front of such a sender; the periodic
   sync is the backstop ([connector change events](connector-change-events.md)).
-- **Oracle and Cloudflare have narrower coverage.** OCI reports public buckets and
-  possible instance exposure from a primary public IPv4, an enabled internet gateway
-  route and an observed world-ingress security list or NSG. Secondary addresses, IPv6,
-  ZPR, host firewalls, OKE workload exposure, Oracle identity policies and CIS mapping
-  remain outside that path. Cloudflare DNS records do not get the dangling-record checks that Route 53 and Cloud DNS
+- **Oracle Cloud posture follows the CIS benchmark with gaps.** Possible instance exposure
+  comes from a primary public IPv4, an enabled internet gateway route and an observed
+  world-ingress security list or NSG. Secondary addresses, IPv6, ZPR, host firewalls and OKE
+  workload exposure remain outside that path. Of the CIS Oracle Cloud Infrastructure
+  Foundations 3.1.2 controls, 1.16 (unused credentials) and 4.18 (local sign-in
+  notification) have no check, and the controls CIS marks manual are not evaluated.
+  Identity domain password policies are not read, so 1.4 reads only the tenancy
+  authentication policy; users are listed through the IAM API. Event-rule controls count a
+  rule in any connected region, 4.15 requires only the problem-detected event, and 2.5 and
+  6.2 are partial ([coverage](cspm-coverage.md)). Tenancy-wide checks, flow-log and
+  bucket-logging absence, and root-compartment resources need tenancy discovery mode; a
+  single-scope connector reports a log as present but never as missing. Listing network
+  security group rules needs `use network-security-groups`. Cloudflare DNS records do not get the dangling-record checks that Route 53 and Cloud DNS
   records get. A Cloudflare Access application records its routes, not who its policies admit.
 - **An Oracle Cloud resource is retired only when Oracle reports it terminated.** A deleted
   bucket, a removed compartment or a resource Vulngraph can no longer read stays in inventory,

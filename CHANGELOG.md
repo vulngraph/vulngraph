@@ -9,6 +9,17 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- Oracle Cloud posture checks mapped control by control to the CIS Oracle Cloud Infrastructure
+  Foundations Benchmark 3.1.2: 31 checks across IAM policies, local-user MFA, API key, secret
+  key and auth token age, security list and network security group exposure, the default security
+  list, Compute instance metadata, Secure Boot and in-transit encryption, Events notification
+  rules, subscriptions, flow and bucket write logs, Cloud Guard, Vault key rotation, customer-managed
+  keys on buckets and volumes, bucket versioning, default tags and compartment structure. The
+  collector now also reads block and boot volumes, file systems, subnets, security lists, network
+  security groups, Vault keys, service logs, and, with tenancy discovery, IAM users and policies and
+  tenancy settings. A denied read leaves its setting unknown and the sync partial, never compliant. The
+  extra read-only grants are in [connecting](docs/connecting.md#oracle-cloud-infrastructure) and the
+  mapping, with the controls still without a check, is in [posture check coverage](docs/cspm-coverage.md).
 - `investigate_resource` on a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job) returns a
   `workload` section: its internet exposure (`confirmed`, `possible` or `none`, with the routes and their
   tier, read from the edges on the workload, its pods and the ingresses and services leading to it; not

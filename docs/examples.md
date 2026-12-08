@@ -320,39 +320,43 @@ configurations on the [runtime events](runtime-events.md) page; no sensor watche
 what the model returned in that take, with the wait for the model shortened; the two clips with the assistant also play
 1.3 times faster than captured. The recording script repeats a take from the start when a step fails, and resets the marks first.
 
-`payments-api` is reachable from the internet through an ingress, runs a privileged container on an old image and uses a
-service account bound to a cluster role that reads secrets. `checkout` is internal, runs as a non-root user with a read-only
-filesystem, and has a note saying its release job opens a shell during rollouts.
+`payments-api` has an ingress whose address Kubernetes has not published, so the graph reports its internet exposure as
+possible, not confirmed. It runs a privileged container on an old image and uses a service account bound to a cluster role
+that reads secrets. `checkout` is internal, with no internet route, and has a note saying its release job opens a shell during
+rollouts. A release replaces its pod, so the earlier days' shell events came from earlier pods of the same Deployment; Vulngraph
+attributes them to the workload, which is why one rule shows several days. The times on the cards are in the viewer's time zone.
 
-![Clip: the asset page of the payments-api deployment, then its Runtime events section with the critical Falco rule on top, one card's Details opened, then expanded with Show all to five rules from Falco and Tetragon](images/clip-runtime-dark.gif)
+![Clip: the asset page of the payments-api deployment, then its Runtime events section with the critical Falco rule on top, one card's Details opened, then expanded with Show all to six rules from Falco and Tetragon, ending on the Blast radius panel](images/clip-runtime-dark.gif)
 
 The first clip is the `payments-api` page: its details, then the Runtime events section with the critical rule first, the
-seen-before lines and the activity strips, one card's Details and "Show all".
+activity strips, one card's Details and "Show all", and last the Blast radius panel, which for a workload shows what its pods
+reach ("Through its 1 pod"). All its events are from today, so the cards say when they were first seen and carry no
+several-days line.
 
-![The Runtime events section of payments-api expanded: a critical Falco outbound connection to a command-and-control server, a read of /etc/shadow, a terminal shell, and two Tetragon events for a curl download and its connection](images/runtime-events-dark.png)
+![The Runtime events section of payments-api expanded to six rules: a critical Falco outbound connection to a command-and-control server, two Falco warnings for a read of /etc/shadow and a terminal shell, and three Tetragon cards for a file access, a connection to 203.0.113.9:80 and a curl process](images/runtime-events-dark.png)
 
 ### Asking about a signal
 
 "Ask AI" on a card hands the signal to the assistant, which investigates the workload in the graph
 ([asking the assistant](runtime-events.md#asking-the-assistant-about-a-signal)).
 
-![Clip: Ask AI on the critical Outbound Connection to C2 Servers rule of payments-api; the chat opens, the answer streams in and is read from the top: the shell, download, credential read and outbound connection in sequence, the workload's ingress, its image findings and the cluster role its service account holds, and the advice to investigate now](images/clip-runtime-ai-dark.gif)
+![Clip: Ask AI on the critical Outbound Connection to C2 Servers rule of payments-api; the chat opens, the answer streams in and is read from the top: the shell, download, credential read and outbound connection in sequence, a possible but unconfirmed internet route, its image findings and the cluster role its service account holds, and the advice not to mark it expected](images/clip-runtime-ai-dark.gif)
 
-In that take the answer lists the sequence on the pod, says the workload is internet-facing through its ingress, names the
-image's known-exploited finding and the cluster role its service account is bound to, and ends: "Next step: investigate
-now. Do not mark this expected."
+In that take the answer lists the sequence on the pod, gives the internet route as "possible, not confirmed", names the image's
+known-exploited finding and the cluster role its service account is bound to, and says: "Do not mark this expected."
 
 ### A person's decision
 
-![Clip: the checkout deployment's Runtime events section with a terminal shell rule an agent suggested as expected; Ask AI opens the chat and the answer cites the note and the four days; then Confirm is clicked and the card moves under the Expected divider](images/clip-runtime-expected-dark.gif)
+![Clip: the checkout deployment with its note, then the Runtime events section where the interactive-shell Tetragon rule is seen on four days and an agent's suggestion to mark it expected waits; Ask AI answers citing the note; then Edit and mark expected is chosen, the reason and expiry are changed and saved, and the card moves under the Expected divider](images/clip-runtime-expected-dark.gif)
 
-On `checkout` the same shell rule is seen on four of the last seven days, and an agent suggested it as expected through the
-MCP `mark_runtime_event_expected` tool; the suggestion waits for a person. The answer quotes the note, finds nothing else
-notable on the workload and says: "A person should confirm the expected mark in the workload's Runtime events panel." The
-person then clicks Confirm, the card gets an Expected chip, and it moves under the Expected divider
+On `checkout` the Tetragon rule `interactive-shell` is seen on four of the last seven days, and an agent suggested it as
+expected through the MCP `mark_runtime_event_expected` tool; the suggestion, with who made it and when it expires, waits for a
+person. The answer cites the note and says: "I can't do that myself, and the existing mark remains only a proposal until someone
+does." The person then chooses "Edit and mark expected", writes their own reason, picks an expiry and saves. The card gets an
+Expected chip, says who set it, and moves under the Expected divider
 ([marking a signal as expected](runtime-events.md#marking-a-signal-as-expected)).
 
-![The Runtime events section of checkout after the suggestion was confirmed: the Terminal shell in container card with an Expected chip under an Expected (1) divider, the reason and the weekly activity strip](images/runtime-expected-dark.png)
+![The Runtime events section of checkout after the mark was saved: the interactive-shell card with an Expected chip and the person's reason under an Expected (1) divider, with its several-days line and weekly activity strip](images/runtime-expected-dark.png)
 
 ## Bring your own scanner: submit a VM's packages
 

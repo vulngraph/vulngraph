@@ -233,7 +233,7 @@ no events is not evidence that its workload is quiet.
   `active_hours`; the investigation and the chat do not. The contract is in
   `openapi/domains/runtimeevent.yaml`.
 
-![The Runtime events section on the asset page of a Kubernetes deployment: five rules from Falco and Tetragon, expanded with Show all and ordered by severity; each card shows a severity accent and badge where present, a seen-before line, a plain-language line, the command, pod, container, image and node chips, last seen and a week-long activity strip](images/runtime-events-dark.png)
+![The Runtime events section on the asset page of a Kubernetes deployment: six rules from Falco and Tetragon, expanded with Show all and ordered by severity; each card shows a severity accent and badge where present, when it was first seen, a plain-language line, the command, pod, container, image and node chips, last seen and a week-long activity strip](images/runtime-events-dark.png)
 
 This is the `payments-api` workload of a local Kubernetes test cluster (kind) that the Kubernetes connector read; the alerts are sample events delivered by Falcosidekick and Fluent Bit using the configurations on this page, not produced by a sensor watching that cluster.
 
@@ -327,17 +327,18 @@ what to check first and says the rule should not be marked expected. It cannot m
 tool, and it is told never to recommend marking a critical, alert or emergency rule expected on recurrence alone. Its answer
 comes from a language model and can be wrong.
 
-![Clip: on payments-api, Ask AI on the critical Outbound Connection to C2 Servers rule opens the chat and its answer streams in; it is read from the top: the sequence on the pod, the workload's exposure, its image findings and the cluster role its service account holds, and the advice to investigate now](images/clip-runtime-ai-dark.gif)
+![Clip: on payments-api, Ask AI on the critical Outbound Connection to C2 Servers rule opens the chat and its answer streams in; it is read from the top: the sequence on the pod, a possible but unconfirmed internet route, its image findings and the cluster role its service account holds, and the advice not to mark it expected](images/clip-runtime-ai-dark.gif)
 
-![Clip: on checkout, a shell rule an agent suggested as expected; Ask AI opens the chat and the answer cites the note on the workload; then Confirm is clicked and the card moves under the Expected divider](images/clip-runtime-expected-dark.gif)
+![Clip: on checkout, the interactive-shell Tetragon rule an agent suggested as expected; Ask AI opens the chat and the answer cites the note on the workload; then Edit and mark expected is chosen, the person's own reason and expiry are saved, and the card moves under the Expected divider](images/clip-runtime-expected-dark.gif)
 
-![The checkout panel after the suggestion was confirmed: the shell rule with an Expected chip under the Expected (1) divider](images/runtime-expected-dark.png)
+![The checkout panel after the mark was saved: the interactive-shell card with an Expected chip and the person's reason under the Expected (1) divider](images/runtime-expected-dark.png)
 
 Both clips were recorded on the local Kubernetes test cluster (kind) described under [examples](examples.md#runtime-events-on-a-workload):
 the workloads, exposure, permissions and findings are what the Kubernetes connector collected, and the alerts are sample events
 sent through Falcosidekick and Fluent Bit. The assistant's replies are what the model returned in that take; the wait for the
-model was shortened and playback is 1.3 times faster than captured. The marked rule's reason and expiry are the agent's suggestion
-as an admin confirmed it, so the card still names the agent as who set it.
+model was shortened and playback is 1.3 times faster than captured. On `checkout`, the earlier days of the `interactive-shell` rule came from earlier pods of the same Deployment, which no longer
+exist; Vulngraph attributes them to the workload. The marked rule carries the reason and expiry the admin typed in "Edit and mark
+expected", so the card names that admin as who set it and the agent's suggestion is replaced.
 
 ## Events never affect scoring
 

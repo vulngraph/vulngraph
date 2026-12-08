@@ -2093,6 +2093,8 @@ export interface components {
             seed_id: string;
             max_depth: number;
             truncated: boolean;
+            /** @description Present only for a Kubernetes workload's outward walk: the number of its pods the reach was taken through. The assets are the workload, those pods and what they reach; 0 means the workload has no pods in the inventory. */
+            via_pods?: number;
             assets: components["schemas"]["Asset"][];
             edges: components["schemas"]["Edge"][];
         };
@@ -4745,7 +4747,7 @@ export interface operations {
             query?: {
                 /** @description Max traversal hops (default 3). */
                 depth?: number;
-                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), or both. */
+                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), or both. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods (up to 5), taken through derived has_pod edges, and the response carries via_pods. */
                 direction?: "out" | "in" | "both";
             };
             header?: never;
@@ -4767,6 +4769,15 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            /** @description A workload's pods could not be read, so its reach was not measured. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     getAssetChanges: {

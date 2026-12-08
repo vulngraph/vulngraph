@@ -171,3 +171,66 @@ test("the header names every Kubernetes type in full and leaves other types alon
   expect(headerTypeLabel("s3_bucket")).toBe(typeMetaFor("s3_bucket").label);
   expect(headerTypeLabel("something_new")).toBe("something_new");
 });
+
+const workload = { ...asset, id: "k-1", name: "web", type: "k8s_deployment", provider: "kubernetes", region: "prod" };
+const pod = { ...workload, id: "k-1-pod", name: "web-abc", type: "k8s_pod" };
+
+function workloadBlast(blast: () => Response | Promise<Response>) {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/k-1", () => HttpResponse.json(workload)),
+    http.get("/api/assets/k-1/blast-radius", blast),
+    http.get("/api/assets/k-1/runtime-events", () => HttpResponse.json({ asset_id: "k-1", window_days: 7, events: [] })),
+  );
+}
+
+test("a workload's blast radius says it was taken through its pods", async () => {
+  workloadBlast(() =>
+    HttpResponse.json({
+      seed_id: "k-1",
+      max_depth: 4,
+      truncated: false,
+      via_pods: 2,
+      assets: [workload, pod, { ...asset, id: "role-1", name: "reader", type: "k8s_cluster_role" }],
+      edges: [
+        { src_id: "k-1", dst_id: "k-1-pod", edge_type: "has_pod" },
+        { src_id: "k-1-pod", dst_id: "role-1", edge_type: "can_access" },
+      ],
+    }),
+  );
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByText(/^Through its 2 pods/)).toBeInTheDocument();
+  expect(screen.getByText("2 connected")).toBeInTheDocument();
+});
+
+test("a workload with no pods in the inventory says there is nothing to walk, not that it is isolated", async () => {
+  workloadBlast(() =>
+    HttpResponse.json({ seed_id: "k-1", max_depth: 4, truncated: false, via_pods: 0, assets: [workload], edges: [] }),
+  );
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByText(/no pods in the inventory, so there is nothing to walk/)).toBeInTheDocument();
+});
+
+test("a workload whose pods could not be read shows the failure, not an empty blast radius", async () => {
+  workloadBlast(() =>
+    HttpResponse.json(
+      { detail: "this workload's reach could not be measured: its pods could not be read" },
+      { status: 503 },
+    ),
+  );
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByText(/reach could not be measured/)).toBeInTheDocument();
+  expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Through its/)).not.toBeInTheDocument();
+});
+
+test("an asset without via_pods has no pods line", async () => {
+  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, assets: [workload], edges: [] }));
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByText(/Isolated/)).toBeInTheDocument();
+  expect(screen.queryByText(/Through its/)).not.toBeInTheDocument();
+});

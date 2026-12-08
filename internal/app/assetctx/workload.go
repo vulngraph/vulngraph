@@ -64,7 +64,7 @@ func (s *Service) addWorkloadBlast(ctx context.Context, out map[string]any, a as
 
 	exposure(ctx, w.graph, a, info)
 
-	pods, err := w.pods(ctx, a)
+	pods, _, err := w.pods(ctx, a)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: workload pods unavailable")
 		info["pods_known"] = false
@@ -78,7 +78,9 @@ func (s *Service) addWorkloadBlast(ctx context.Context, out map[string]any, a as
 	}
 	info["pods"] = ids
 
-	reach, truncated, edges, err := w.reach(ctx, pods)
+	reach, truncated, edges, err := w.reach(ctx, pods, func(ctx context.Context, id string) (asset.BlastRadius, error) {
+		return w.graph.BlastRadius(ctx, id, 3)
+	})
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: workload reach unavailable")
 		out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"
@@ -131,18 +133,19 @@ func hasInternet(br asset.BlastRadius) bool {
 	return false
 }
 
-// pods lists the workload's pods: the pods whose owner metadata names it.
-func (w *workloadReader) pods(ctx context.Context, a asset.Asset) ([]asset.Asset, error) {
+// pods lists the workload's pods: the pods whose owner metadata names it, at
+// most maxWorkloadPods of them. capped reports that more pods exist than are
+// returned.
+func (w *workloadReader) pods(ctx context.Context, a asset.Asset) (pods []asset.Asset, capped bool, err error) {
 	list, err := w.graph.List(ctx, asset.Filter{Type: "k8s_pod", Region: a.Region, Search: a.Name, Limit: podSearchLimit})
 	if err != nil {
-		return nil, fmt.Errorf("pods: %w", err)
+		return nil, false, fmt.Errorf("pods: %w", err)
 	}
 	if len(list) >= podSearchLimit {
 		// The search matches by name, so a full page may have crowded this
 		// workload's pods out: an empty result would read as "reaches nothing".
-		return nil, errors.New("pods: the pod search hit its limit")
+		return nil, false, errors.New("pods: the pod search hit its limit")
 	}
-	var pods []asset.Asset
 	for _, p := range list {
 		if id, ok := checks.WorkloadOwnerID(p); ok && id == a.ID {
 			pods = append(pods, p)
@@ -150,20 +153,23 @@ func (w *workloadReader) pods(ctx context.Context, a asset.Asset) ([]asset.Asset
 	}
 	sort.Slice(pods, func(i, j int) bool { return pods[i].ID < pods[j].ID })
 	if len(pods) > maxWorkloadPods {
-		pods = pods[:maxWorkloadPods]
+		return pods[:maxWorkloadPods], true, nil
 	}
-	return pods, nil
+	return pods, false, nil
 }
 
-// reach is the union of what each pod can reach, identity and permissions
-// before packages, which are the bulk of an image.
-func (w *workloadReader) reach(ctx context.Context, pods []asset.Asset) (assets []asset.Asset, truncated bool, edges []asset.Edge, err error) {
+// podWalk measures what one pod reaches.
+type podWalk func(ctx context.Context, podID string) (asset.BlastRadius, error)
+
+// reach is the union of what each pod can reach (as walk measures it), identity
+// and permissions before packages, which are the bulk of an image.
+func (w *workloadReader) reach(ctx context.Context, pods []asset.Asset, walk podWalk) (assets []asset.Asset, truncated bool, edges []asset.Edge, err error) {
 	seen := map[string]bool{}
 	for _, p := range pods {
 		seen[p.ID] = true
 	}
 	for _, p := range pods {
-		br, err := w.graph.BlastRadius(ctx, p.ID, 3)
+		br, err := walk(ctx, p.ID)
 		if errors.Is(err, asset.ErrNotFound) {
 			continue // the pod left the inventory between the two reads
 		}

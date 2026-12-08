@@ -712,9 +712,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	runtimeExpectSvc := runtimeevent.NewExpectService(runtimeExpectRepo, assetSvc, adminAudit)
 	diskScanSvc := serveDiskScan(pool)
 	srv := httpsrv.New(addr, httpsrv.Handlers{
-		Security:   security,
-		Auth:       authHandler,
-		Asset:      asset.NewHandler(assetSvc, httpsrv.AssetRiskProvider(findingSvc)).WithOwnerTagKeys(ownerTagKeys(getenv)),
+		Security: security,
+		Auth:     authHandler,
+		Asset: asset.NewHandler(assetSvc, httpsrv.AssetRiskProvider(findingSvc)).WithOwnerTagKeys(ownerTagKeys(getenv)).
+			WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)),
 		Connector:  connector.NewHandler(connectorSvc, enqueuer),
 		Finding:    finding.NewHandler(findingSvc, suppressSvc),
 		FindingCtx: findingctx.NewHandler(findingCtxSvc),

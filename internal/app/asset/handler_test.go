@@ -1,7 +1,9 @@
 package asset
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -89,4 +91,105 @@ func TestBlastRadius_NoEdgesIsEmptyListNotNull(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.JSONEq(t, `[]`, string(body["edges"]))
 	require.NotEqual(t, "null", string(body["assets"]))
+}
+
+type fakeWorkloadReach struct {
+	ok   bool
+	pods int
+	err  error
+	br   BlastRadius
+
+	gotDepth int
+}
+
+func (f *fakeWorkloadReach) WorkloadReach(_ context.Context, _ Asset, depth int) (BlastRadius, int, bool, error) {
+	f.gotDepth = depth
+	return f.br, f.pods, f.ok, f.err
+}
+
+func blastRequest(h *Handler, id, query string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, "/api/assets/"+id+"/blast-radius"+query, nil)
+	req.SetPathValue("id", id)
+	rec := httptest.NewRecorder()
+	h.BlastRadius(rec, req)
+	return rec
+}
+
+func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
+	repo := newFakeRepo()
+	repo.addAsset("deploy")
+	pods := &fakeWorkloadReach{ok: true, pods: 2, br: BlastRadius{
+		SeedID: "deploy", MaxDepth: 4, Truncated: true,
+		Assets: []Asset{{ID: "deploy"}, {ID: "pod-1"}, {ID: "role-1"}},
+		Edges:  []Edge{{SrcID: "deploy", DstID: "pod-1", EdgeType: "has_pod"}, {SrcID: "pod-1", DstID: "role-1", EdgeType: "can_access"}},
+	}}
+	h := NewHandler(NewService(repo), nil).WithWorkloadReach(pods)
+
+	t.Run("a workload's can-reach is the pods' reach", func(t *testing.T) {
+		rec := blastRequest(h, "deploy", "?direction=out&depth=2")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var body struct {
+			SeedID    string `json:"seed_id"`
+			MaxDepth  int    `json:"max_depth"`
+			Truncated bool   `json:"truncated"`
+			ViaPods   *int   `json:"via_pods"`
+			Assets    []struct {
+				ID string `json:"id"`
+			} `json:"assets"`
+			Edges []edgeResponse `json:"edges"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		require.Equal(t, "deploy", body.SeedID)
+		require.Equal(t, 4, body.MaxDepth)
+		require.True(t, body.Truncated)
+		require.NotNil(t, body.ViaPods)
+		require.Equal(t, 2, *body.ViaPods)
+		require.Len(t, body.Assets, 3)
+		require.Len(t, body.Edges, 2)
+		require.Equal(t, 2, pods.gotDepth)
+	})
+
+	t.Run("the default direction and depth are the page's", func(t *testing.T) {
+		rec := blastRequest(h, "deploy", "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, defaultMaxDepth, pods.gotDepth)
+	})
+
+	t.Run("a workload with no pods says it walked none", func(t *testing.T) {
+		none := &fakeWorkloadReach{ok: true, br: BlastRadius{SeedID: "deploy", Assets: []Asset{{ID: "deploy"}}}}
+		rec := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(none), "deploy", "")
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Contains(t, rec.Body.String(), `"via_pods":0`)
+	})
+
+	t.Run("unreadable pods are unmeasured, not an empty success", func(t *testing.T) {
+		bad := &fakeWorkloadReach{ok: true, err: errors.New("db down")}
+		rec := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(bad), "deploy", "?direction=out")
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "could not be measured")
+		require.NotContains(t, rec.Body.String(), `"assets"`)
+	})
+
+	t.Run("what can reach a workload stays the plain inbound walk", func(t *testing.T) {
+		for _, dir := range []string{"in", "both"} {
+			rec := blastRequest(h, "deploy", "?direction="+dir)
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.NotContains(t, rec.Body.String(), "via_pods", dir)
+			require.NotContains(t, rec.Body.String(), "pod-1", dir)
+		}
+	})
+
+	t.Run("an asset that is not a workload is unchanged", func(t *testing.T) {
+		other := &fakeWorkloadReach{ok: false}
+		plain := blastRequest(NewHandler(NewService(repo), nil), "deploy", "")
+		wired := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(other), "deploy", "")
+		require.Equal(t, plain.Code, wired.Code)
+		require.Equal(t, plain.Body.String(), wired.Body.String())
+		require.NotContains(t, wired.Body.String(), "via_pods")
+	})
+
+	t.Run("an unknown asset is 404 before any pod is read", func(t *testing.T) {
+		rec := blastRequest(h, "missing", "")
+		require.Equal(t, http.StatusNotFound, rec.Code)
+	})
 }

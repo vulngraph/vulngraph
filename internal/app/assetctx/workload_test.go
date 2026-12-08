@@ -34,6 +34,9 @@ type fakeGraph struct {
 	internet map[string]bool // route ids with an internet path
 	reach    []asset.Asset
 	reachErr error
+	outReach []asset.Asset // what a plain outward walk of a pod finds
+	outErr   error
+	outTrunc bool
 }
 
 func (f fakeGraph) BlastRadius(_ context.Context, seed string, _ int) (asset.BlastRadius, error) {
@@ -50,7 +53,16 @@ func (f fakeGraph) BlastRadiusDir(_ context.Context, seed string, _ int, dir ass
 		}
 		return asset.BlastRadius{SeedID: seed, Assets: append([]asset.Asset{{ID: seed}}, f.inbound...)}, nil
 	}
-	br := asset.BlastRadius{SeedID: seed, Assets: []asset.Asset{{ID: seed}}}
+	if f.outErr != nil {
+		return asset.BlastRadius{}, f.outErr
+	}
+	br := asset.BlastRadius{SeedID: seed, Assets: []asset.Asset{{ID: seed}}, Truncated: f.outTrunc}
+	if seed == podID {
+		br.Assets = append(br.Assets, f.outReach...)
+		for _, x := range f.outReach {
+			br.Edges = append(br.Edges, asset.Edge{SrcID: seed, DstID: x.ID, EdgeType: "can_access"})
+		}
+	}
 	if f.internet[seed] {
 		br.Assets = append(br.Assets, asset.Asset{ID: "internet", Type: "internet"})
 	}

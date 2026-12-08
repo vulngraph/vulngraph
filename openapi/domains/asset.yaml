@@ -73,7 +73,10 @@ components:
             schema: { type: integer }
           - name: direction
             in: query
-            description: "Traversal direction: out (what this asset can reach, default), in (what can reach it), or both."
+            description: >
+              Traversal direction: out (what this asset can reach, default), in (what can reach it), or both.
+              For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods
+              (up to 5), taken through derived has_pod edges, and the response carries via_pods.
             schema: { type: string, enum: [out, in, both] }
         responses:
           '200':
@@ -83,6 +86,11 @@ components:
                 schema: { $ref: '#/components/schemas/BlastRadius' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '503':
+            description: A workload's pods could not be read, so its reach was not measured.
+            content:
+              application/problem+json:
+                schema: { $ref: '../openapi.yaml#/components/schemas/Problem' }
 
     getAssetChanges:
       get:
@@ -210,6 +218,12 @@ components:
         seed_id: { type: string }
         max_depth: { type: integer }
         truncated: { type: boolean }
+        via_pods:
+          type: integer
+          description: >
+            Present only for a Kubernetes workload's outward walk: the number of its pods the reach was taken
+            through. The assets are the workload, those pods and what they reach; 0 means the workload has no
+            pods in the inventory.
         assets:
           type: array
           items: { $ref: '#/components/schemas/Asset' }

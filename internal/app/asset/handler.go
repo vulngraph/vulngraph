@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -40,7 +41,20 @@ type Handler struct {
 	svc          *Service
 	risk         RiskProvider
 	ownerTagKeys []string // nil = DefaultOwnerTagKeys
+	workloads    WorkloadReacher
 }
+
+// WorkloadReacher measures what a Kubernetes workload reaches through its
+// pods, for the asset page. The workload's own row has no outgoing edges.
+// ok is false for an asset that is not a workload. A failed read is an error,
+// never an empty reach.
+type WorkloadReacher interface {
+	WorkloadReach(ctx context.Context, seed Asset, depth int) (br BlastRadius, pods int, ok bool, err error)
+}
+
+// WithWorkloadReach makes the page's "can reach" walk of a workload go through
+// its pods. Without it a workload is walked like any other asset.
+func (h *Handler) WithWorkloadReach(w WorkloadReacher) *Handler { h.workloads = w; return h }
 
 func NewHandler(svc *Service, risk RiskProvider) *Handler { return &Handler{svc: svc, risk: risk} }
 
@@ -341,11 +355,14 @@ func (h *Handler) Changes(w http.ResponseWriter, r *http.Request) {
 }
 
 type blastRadiusResponse struct {
-	SeedID    string          `json:"seed_id"`
-	MaxDepth  int             `json:"max_depth"`
-	Truncated bool            `json:"truncated"`
-	Assets    []assetResponse `json:"assets"`
-	Edges     []edgeResponse  `json:"edges"`
+	SeedID    string `json:"seed_id"`
+	MaxDepth  int    `json:"max_depth"`
+	Truncated bool   `json:"truncated"`
+	// ViaPods is the number of pods a workload's reach was taken through;
+	// absent for every other asset.
+	ViaPods *int            `json:"via_pods,omitempty"`
+	Assets  []assetResponse `json:"assets"`
+	Edges   []edgeResponse  `json:"edges"`
 }
 
 type edgeResponse struct {
@@ -381,8 +398,15 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var viaPods *int
+	if br, viaPods, err = h.throughPods(r.Context(), br, depth, dir); err != nil {
+		log.FromContext(r.Context()).Error().Err(err).Str("asset_id", id).Msg("workload reach failed")
+		errs.WriteHTTPError(w, errs.Unavailable("this workload's reach could not be measured: its pods could not be read"))
+		return
+	}
+
 	resp := blastRadiusResponse{
-		SeedID: br.SeedID, MaxDepth: br.MaxDepth, Truncated: br.Truncated,
+		ViaPods: viaPods, SeedID: br.SeedID, MaxDepth: br.MaxDepth, Truncated: br.Truncated,
 		Assets: []assetResponse{}, Edges: []edgeResponse{},
 	}
 	risk := h.riskFor(r.Context(), idsOf(br.Assets))
@@ -393,6 +417,25 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 		resp.Edges = append(resp.Edges, edgeResponse{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType})
 	}
 	writeJSON(r.Context(), w, http.StatusOK, resp)
+}
+
+// throughPods replaces a workload's own (empty) outgoing walk with the reach of
+// its pods. Every other asset and direction is returned as walked.
+func (h *Handler) throughPods(ctx context.Context, br BlastRadius, depth int, dir Direction) (BlastRadius, *int, error) {
+	if h.workloads == nil || dir != DirOut || len(br.Assets) == 0 {
+		return br, nil, nil
+	}
+	if depth <= 0 {
+		depth = defaultMaxDepth
+	}
+	out, pods, ok, err := h.workloads.WorkloadReach(ctx, br.Assets[0], depth)
+	if err != nil {
+		return BlastRadius{}, nil, fmt.Errorf("throughPods: %w", err)
+	}
+	if !ok {
+		return br, nil, nil
+	}
+	return out, &pods, nil
 }
 
 func toAssetResponse(a Asset, risk AssetRisk) assetResponse {

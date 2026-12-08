@@ -213,6 +213,13 @@ export function AssetDetail() {
           </div>
           {blast.isLoading && <Loading />}
           {blast.isError && <ErrorNote message={(blast.error as Error).message} />}
+          {blast.data?.via_pods !== undefined && (
+            <p className="mb-2 text-[11px] text-text-3">
+              {blast.data.via_pods === 0
+                ? "This workload has no pods in the inventory, so there is nothing to walk."
+                : `Through its ${blast.data.via_pods} pod${blast.data.via_pods !== 1 ? "s" : ""}: a workload's own row has no outgoing edges, its pods do.`}
+            </p>
+          )}
           {blast.data && blast.data.assets.length <= 1 && (
             isIdentityAsset(asset.data?.type) ? (
               <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">

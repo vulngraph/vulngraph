@@ -3,13 +3,19 @@ package gcp
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
-
 	compute "google.golang.org/api/compute/v1"
+	"google.golang.org/api/option"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/checks"
 )
 
 type fakeFirewall struct {
@@ -95,4 +101,41 @@ func TestToNeutralFirewall_AllowedSummary(t *testing.T) {
 		Allowed: []*compute.FirewallAllowed{{IPProtocol: "tcp", Ports: []string{"22", "443"}}, {IPProtocol: "udp", Ports: []string{"53"}}},
 	})
 	require.Equal(t, "tcp:22,443;udp:53", g.Allowed)
+}
+
+// A deny on page two changes the finding on the unchanged page-one allow.
+func TestProjectFirewallRefreshPages(t *testing.T) {
+	var deny atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/projects/p/global/firewalls" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("pageToken") == "next" {
+			if deny.Load() {
+				_, _ = io.WriteString(w, `{"items":[{"name":"block","network":"projects/p/global/networks/a","priority":100,"sourceRanges":["0.0.0.0/0"],"denied":[{"IPProtocol":"tcp","ports":["22"]}]}]}`)
+			} else {
+				_, _ = io.WriteString(w, `{"items":[]}`)
+			}
+			return
+		}
+		_, _ = io.WriteString(w, `{"nextPageToken":"next","items":[{"name":"ssh","network":"projects/p/global/networks/a","priority":200,"sourceRanges":["0.0.0.0/0"],"allowed":[{"IPProtocol":"tcp","ports":["22"]}]},{"name":"other","network":"projects/p/global/networks/b","priority":200,"sourceRanges":["0.0.0.0/0"],"allowed":[{"IPProtocol":"tcp","ports":["22"]}]}]}`)
+	}))
+	defer srv.Close()
+	svc, err := compute.NewService(t.Context(), option.WithHTTPClient(srv.Client()), option.WithEndpoint(srv.URL+"/"))
+	require.NoError(t, err)
+	for _, blocked := range []bool{false, true} {
+		deny.Store(blocked)
+		rows, err := collectFirewalls(t.Context(), &realFirewall{svc: svc}, "p", time.Now())
+		require.NoError(t, err)
+		got := map[string]bool{}
+		for _, f := range checks.Default().Run(rows, time.Now()) {
+			if f.CheckID == "gcp-firewall-ssh-open-internet" {
+				got[f.ResourceID] = true
+			}
+		}
+		require.Equal(t, !blocked, got["p/firewall/ssh"])
+		require.True(t, got["p/firewall/other"])
+	}
 }

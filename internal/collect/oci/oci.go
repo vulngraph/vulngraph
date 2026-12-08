@@ -68,7 +68,23 @@ func readScope(ctx context.Context, cfg map[string]string, h *http.Client) (coll
 	}
 	vm.HTTPClient = c.HTTPClient
 	oke.HTTPClient = c.HTTPClient
-	return collectRegional(ctx, cfg, vm, oke, res)
+	res, err = collectRegional(ctx, cfg, vm, oke, res)
+	if err != nil {
+		return collect.Result{}, err
+	}
+	net, err := core.NewVirtualNetworkClientWithConfigurationProvider(p)
+	if err != nil {
+		return collect.Result{}, fmt.Errorf("oci: cannot initialize VCN client")
+	}
+	net.HTTPClient = c.HTTPClient
+	if err := observeNetwork(ctx, cfg, vm, net, &res); err != nil {
+		if ctx.Err() != nil {
+			return collect.Result{}, ctx.Err()
+		}
+		res.Partial = true
+		log.FromContext(ctx).Warn().Err(err).Str("family", "VCN reachability").Msg("OCI inventory incomplete")
+	}
+	return res, nil
 }
 
 func same(s *string, v string) bool { return s != nil && *s == v }

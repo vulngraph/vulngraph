@@ -135,6 +135,28 @@ Delivery is at least once. Redelivery after a job finishes can trigger another
 read. Constrain high-volume sources to security-relevant changes and coalesce
 bursts before forwarding. The receiver has no durable event-ID ledger.
 
+### Verify a real delivery
+
+Use a disposable scope and record the connector ID, a resource with a known
+before/after value, a control resource that stays unchanged, and the previous
+successful sync time. Trigger one reversible change using the provider's own
+management plane. For Azure, remove the test SSH allow from the subnet while
+the NIC still allows it. For GCP, use a test firewall rule on the network
+owner's project. A service-project-only feed cannot see host-project changes.
+For OCI, route the documented Virtual Network security-list, route-table,
+internet-gateway, NSG, subnet, public/private IP and VNIC changes to the
+compartment relay; include completed Compute VNIC attach/detach events.
+Keep periodic reads for operations without a corresponding provider event.
+[OCI event types](https://docs.oracle.com/en-us/iaas/Content/Events/Reference/eventsproducers.htm)
+
+Record the provider event ID/time, relay invocation and receiver response.
+Confirm that an event-triggered sync of **that connector** finished after the
+event and that the changed resource and control have their expected values.
+For graph verification, wait for the worker publication and query both paths.
+Record any separate serving replica lag. A manual refresh exercises another
+trigger; use it for diagnosis only after recording the event-only result.
+Restore the test configuration and verify the reverse change the same way.
+
 ## Adding a provider
 
 Keep provider message parsing in `deploy/change-events/`, inventory reads and

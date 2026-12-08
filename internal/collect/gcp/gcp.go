@@ -303,9 +303,11 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		})
 	}
 
+	policyCache := make(map[effectiveNetworkKey]string)
 	instanceAssets := make([]asset.Asset, 0, len(instances))
 	for _, in := range instances {
 		id := gceInstanceID(projectID, in.Zone, in.Name)
+		observeEffectiveNetworks(ctx, gcpSvc, projectID, &in, now, policyCache, &result)
 		metadata := gceMetadata(in, projControls, projControlsKnown)
 		stampGCEProjectNumber(ctx, metadata)
 		metadata["firewall_rules_complete"] = boolStr(firewallsKnown)
@@ -326,21 +328,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 
 		result.Assets = append(result.Assets, instanceAssets[len(instanceAssets)-1])
 
-		if in.Network == "" {
-			continue
-		}
-		netID := vpcNetworkID(projectID, in.Network)
-		if !seenNetworks[netID] {
-			seenNetworks[netID] = true
-			result.Assets = append(result.Assets, asset.Asset{
-				ID: netID, Name: in.Network, Type: "vpc_network", Provider: asset.ProviderGCP,
-				AccountID: projectID, DiscoveredAt: now, LastSeen: now,
-			})
-		}
-		result.Edges = append(result.Edges, asset.Edge{
-			SrcID: id, SrcType: "gce_instance",
-			DstID: netID, DstType: "vpc_network", EdgeType: "runs_in",
-		})
+		addInstanceNetworks(&result, seenNetworks, projectID, id, in, now)
 	}
 	// Only gce_instance, never vpc_network: the networks above are INFERRED from
 	// the instances attached to them, so a network with no instances is absent

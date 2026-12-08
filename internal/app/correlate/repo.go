@@ -45,7 +45,7 @@ var correlationTypes = []string{
 	// container_image.
 	"declared_image_build", "container_image",
 	// Topology / reachability.
-	"security_group", "gcp_firewall",
+	"oci_instance", "security_group", "gcp_firewall", "gcp_effective_firewalls",
 	"cloudsql_instance", "cloudrun_service", "cloud_function",
 	// Internet entry points.
 	"gcp_forwarding_rule", "api_gateway", "ecs_service", "lambda_function",
@@ -160,6 +160,7 @@ var metadataProjectedKeys = []string{
 	"disabled", "drift", "exec_role", "external_ip_configured", "federated_provider",
 	"iam_role_arn", "in_public_subnet", "in_public_subnet_v6", "iam.gke.io/gcp-service-account", "image", "images", "ingress", "ingress_rules",
 	"internet_exportable", "ipv6_addresses", "kind", "live_type", "manifest_key", "match", "namespace",
+	"oci_primary_ipv4_path", "effective_rules", "effective_revision", "network_owner",
 	"network", "network_tags", "nic_nsgs", "nsg_ids", "oidc_issuer", "oidc_provider_arn",
 	"organization_membership", "organization_policies", "open_to_internet", "owner_kind", "owner_name", "path", "permission_boundary_complete", "permissions", "permissions_complete",
 	"physical_name", "policies", "policies_complete", "priority", "project", "provider", "public",

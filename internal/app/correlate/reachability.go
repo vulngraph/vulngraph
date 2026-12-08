@@ -38,8 +38,8 @@ func (InternetReachability) Name() string { return "internet_reachability" }
 
 func (InternetReachability) InterestedIn() []string {
 	return []string{
-		"ec2_instance", "security_group", "gce_instance", "gcp_firewall",
-		"azure_vm", "azure_public_ip",
+		"ec2_instance", "security_group", "gce_instance", "gcp_firewall", "gcp_effective_firewalls",
+		"oci_instance", "azure_vm", "azure_public_ip",
 		"cloudsql_instance", "cloudrun_service", "cloud_function",
 		"gcp_forwarding_rule", "api_gateway", "ecs_service", "lambda_function",
 		"azure_webapp", "azure_app_gateway", "azure_storage_account", "azure_sql_server",
@@ -84,7 +84,7 @@ func (r InternetReachability) DemotionEvents(g Graph) iter.Seq[Demotion] {
 func (r InternetReachability) Withdrawals(g Graph) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		for id, a := range g.assetsByID {
-			if a.Metadata["public_access"] == asset.PublicAccessNone && !yield(id) {
+			if (a.Metadata["public_access"] == asset.PublicAccessNone || (a.Type == "oci_instance" && a.Metadata["oci_primary_ipv4_path"] == "unmatched")) && !yield(id) {
 				return
 			}
 		}
@@ -121,11 +121,14 @@ func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitD
 	// GCP GCE: external IP + some protocol/port that the world-sourced rules
 	// governing the instance leave open, evaluated per port, protocol and IP
 	// family in priority order (gcp_firewall_exposure.go).
+	effectiveCache := make(map[string][]asset.Asset)
 	for _, inst := range g.GCEInstances() {
-		if edge, ok := gceExposure(g, inst); ok {
+		if edge, ok, denied := gceExposure(g, inst, effectiveCache); ok {
 			if !emitEdge(edge) {
 				return
 			}
+		} else if denied && !emitDemotion(Demotion{AssetID: inst.ID, AssetType: inst.Type, Reason: "gcp_firewall_deny"}) {
+			return
 		}
 	}
 
@@ -144,6 +147,8 @@ func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitD
 				if !emitEdge(exposureEdge(inst, e.via, e.tier, props)) {
 					return
 				}
+			} else if azureNSGClosureObserved(inst, nsgByID) && !emitDemotion(Demotion{AssetID: inst.ID, AssetType: inst.Type, Reason: "azure_nsg_closed"}) {
+				return
 			}
 		}
 	}
@@ -155,7 +160,11 @@ func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitD
 		if tier == asset.PublicAccessNone {
 			continue
 		}
-		if !emitEdge(exposureEdge(a, "managed_public", tier, nil)) {
+		via := "managed_public"
+		if a.Type == "oci_instance" {
+			via = "oci_primary_ipv4_vcn"
+		}
+		if !emitEdge(exposureEdge(a, via, tier, nil)) {
 			return
 		}
 	}

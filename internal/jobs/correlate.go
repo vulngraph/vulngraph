@@ -197,7 +197,7 @@ func (w *CorrelateWorker) Work(ctx context.Context, job *river.Job[CorrelateArgs
 		}
 		return nil
 	}
-	return w.workFull(ctx)
+	return w.workFull(ctx, job.Args.RefreshID)
 }
 
 // correlateSweepStatus classifies a Correlate/PartialCorrelate error for the
@@ -263,9 +263,19 @@ func (w *CorrelateWorker) workPartial(ctx context.Context, changedIDs []string) 
 	return nil
 }
 
-func (w *CorrelateWorker) workFull(ctx context.Context) error {
+func (w *CorrelateWorker) workFull(ctx context.Context, refreshID int64) error {
 	start := time.Now()
-	n, err := w.sweep(ctx, true, w.correlate.Correlate)
+	run := w.correlate.Correlate
+	if refreshID != 0 {
+		verified, ok := w.correlate.(interface {
+			CorrelateForRefresh(context.Context) (int, error)
+		})
+		if !ok {
+			return errors.New("tracked refresh requires verified full correlation")
+		}
+		run = verified.CorrelateForRefresh
+	}
+	n, err := w.sweep(ctx, true, run)
 	if err != nil {
 		w.metrics.ObserveCorrelateSweep("full", correlateSweepStatus(err))
 		return fmt.Errorf("workFull: %w", err)
@@ -299,7 +309,9 @@ func (w *CorrelateWorker) workFull(ctx context.Context) error {
 		invalidateExposedFindings(ctx, w.assets, w.findings, w.enrichCache)
 	}
 
-	w.enqueueLadybugRebuild(ctx)
+	if refreshID == 0 {
+		w.enqueueLadybugRebuild(ctx)
+	}
 
 	// Post-correlate: enqueue a verify_ci_role job for every AWS CI-workflow
 	// target the CIAccess rule couldn't match to a live iam_role node this sweep.
@@ -309,6 +321,9 @@ func (w *CorrelateWorker) workFull(ctx context.Context) error {
 	// not re-queued on top of it.
 	if w.ciAccess != nil {
 		enqueueVerifyCIRole(ctx, w.ciAccess.PendingLiveVerify())
+	}
+	if refreshID != 0 {
+		return queueRefreshStage(ctx, LadybugRebuildArgs{RefreshID: refreshID})
 	}
 	return nil
 }

@@ -128,24 +128,27 @@ func prepareGCEFirewallRules(rules []worldFirewallRule) gceFirewallSet {
 	return gceFirewallSet{rules: rules, cuts: cuts}
 }
 
-func gceInstanceExposure(set gceFirewallSet, destination netip.Addr, v6 bool, budget *int) (networkPorts, []string) {
+func gceInstanceExposure(set gceFirewallSet, destination netip.Addr, v6 bool, budget *int) (networkPorts, []string, bool) {
 	var firewalls []string
 	openers := map[string]bool{}
+	explicitDeny := false
 	ports := evaluateNetworkPorts(entryPointProtocols, set.cuts, func(proto string, port int32) networkMatch {
 		id, match := decidingFirewallRule(set.rules, v6, proto, port, destination, budget)
 		if match != networkNo {
 			openers[id] = true
+		} else if id != "" {
+			explicitDeny = true
 		}
 		return match
 	})
 	if *budget < 0 {
-		return networkPorts{all: "all", possible: "all"}, nil
+		return networkPorts{all: "all", possible: "all"}, nil, false
 	}
 	for id := range openers {
 		firewalls = append(firewalls, id)
 	}
 	sort.Strings(firewalls)
-	return ports, firewalls
+	return ports, firewalls, explicitDeny
 }
 
 // decidingFirewallRule returns the first (highest-precedence) rule of the
@@ -184,7 +187,7 @@ func decidingFirewallRule(sorted []worldFirewallRule, v6 bool, proto string, por
 			if possibleAllow != "" {
 				return possibleAllow, networkUnknown
 			}
-			return "", networkNo
+			return r.id, networkNo
 		default:
 			if unknownDeny {
 				return r.id, networkUnknown

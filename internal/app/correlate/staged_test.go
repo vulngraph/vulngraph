@@ -344,10 +344,10 @@ func TestPartialScope(t *testing.T) {
 		{name: "one rule needing a type in full wins over another", rules: []Rule{K8sPodServiceAccount{}, K8sServiceTargets{}}, changed: changed("k8s_service_account", "k8s_service"),
 			full: []string{"k8s_deployment", "k8s_pod", "k8s_service", "k8s_service_account"}},
 		{name: "a reference covers only the page types that read the context", rules: []Rule{InternetReachability{}}, changed: changed("security_group"),
-			full: []string{"azure_public_ip", "azure_vm", "gcp_firewall", "security_group"}, changedOnly: reachabilityPagesExcept("azure_vm"),
+			full: []string{"azure_public_ip", "azure_vm", "gcp_effective_firewalls", "gcp_firewall", "security_group"}, changedOnly: reachabilityPagesExcept("azure_vm"),
 			referenced: []partialReference{{context: "security_group", types: []string{"ec2_instance"}, kind: refList, keys: []string{"security_groups"}}}},
 		{name: "a context type no page row reads loads nothing more", rules: []Rule{InternetReachability{}}, changed: changed("azure_public_ip"),
-			full: []string{"azure_public_ip", "gcp_firewall", "security_group"}, changedOnly: reachabilityPagesExcept()},
+			full: []string{"azure_public_ip", "gcp_effective_firewalls", "gcp_firewall", "security_group"}, changedOnly: reachabilityPagesExcept()},
 		{name: "a declaration names the rows to load", rules: []Rule{TFOwnership{}}, changed: changed("declared_tf_resource"),
 			full: []string{"declared_tf_resource"}, changedOnly: tfOwnershipPages(),
 			referenced: []partialReference{{context: "declared_tf_resource", types: tfOwnershipPages(), kind: refDeclaredTarget}}},
@@ -381,7 +381,7 @@ func TestPartialScope(t *testing.T) {
 func reachabilityPagesExcept(excluded ...string) []string {
 	var pages []string
 	for _, kind := range (InternetReachability{}).InterestedIn() {
-		if !slices.Contains([]string{"security_group", "gcp_firewall", "azure_public_ip"}, kind) && !slices.Contains(excluded, kind) {
+		if !slices.Contains([]string{"security_group", "gcp_firewall", "gcp_effective_firewalls", "azure_public_ip"}, kind) && !slices.Contains(excluded, kind) {
 			pages = append(pages, kind)
 		}
 	}

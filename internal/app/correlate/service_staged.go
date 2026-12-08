@@ -225,7 +225,9 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 	if err != nil {
 		return 0, err
 	}
-	withdrawn.retract(ctx, s.assets)
+	if err := withdrawn.retract(ctx, s.assets); err != nil && s.requireWithdrawals {
+		return 0, err
+	}
 	for original, staged := range pending {
 		original.mu.Lock()
 		original.pending = staged.pending
@@ -253,7 +255,7 @@ func stagedRuleInput(rule Rule) (types, contextTypes []string, anchor string) {
 	case EC2InstanceProfile:
 		contextTypes = []string{"iam_role"}
 	case InternetReachability:
-		contextTypes = []string{"security_group", "gcp_firewall", "azure_public_ip"}
+		contextTypes = []string{"security_group", "gcp_firewall", "gcp_effective_firewalls", "azure_public_ip"}
 	case SharedSecurityGroup:
 		types = correlationTypes
 		contextTypes = []string{"security_group"}
@@ -340,7 +342,8 @@ func stagedContextRefs(rule Rule) map[string][]stagedContextRef {
 			// them case-insensitively, which no exact condition here mirrors.
 			"security_group": {{pages: []string{"ec2_instance"}, kind: refList, keys: []string{"security_groups"}}, {pages: []string{"azure_vm"}}},
 			// A firewall governs instances of its own project only.
-			"gcp_firewall": {{pages: []string{"gce_instance"}, kind: refAccount}},
+			"gcp_effective_firewalls": {{pages: []string{"gce_instance"}, kind: refAccount}},
+			"gcp_firewall":            {{pages: []string{"gce_instance"}, kind: refAccount}},
 			// A public IP is its own entry point; no page row reads it.
 			"azure_public_ip": {},
 		}

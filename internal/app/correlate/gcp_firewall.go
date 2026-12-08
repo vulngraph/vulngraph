@@ -222,10 +222,9 @@ func firewallDenies(fw asset.Asset) bool {
 // every "default"-network firewall in the estate would govern every
 // "default"-network instance in every other project too.
 //
-// Shared VPC (a service project governed by a host project's rules) would be
-// the legitimate cross-project case, but it is not supported today.
-// If it is ever adopted, this guard must become a host-project-aware network
-// key, not a plain AccountID comparison.
+// This rule joins classic inventory objects within a project. Shared VPC
+// exposure instead uses the host network's effective policy snapshot in
+// InternetReachability; joining classic rules by a bare name crosses tenants.
 //
 // Comparing AccountID (the GCP project) rather than re-keying the network name
 // is deliberate: it is one comparison, it needs no collector change, and two

@@ -40,15 +40,15 @@ func TestRetractExposureRemovesOnlyOlderExposureVersions(t *testing.T) {
 	defer ch.Close()
 	repo := NewCHRepo(ch)
 
-	sweep := time.Now()
+	sweep := time.Now().Truncate(time.Second).Add(500 * time.Millisecond)
 	insert := func(src, dst, edgeType string, at time.Time) {
 		t.Helper()
 		require.NoError(t, ch.Exec(ctx, `INSERT INTO graph_edges
 			(src_id,src_type,dst_id,dst_type,edge_type,properties,synced_at)
-			VALUES (?, 'lambda_function', ?, 'internet', ?, ?, ?)`,
-			src, dst, edgeType, `{"public_access":"confirmed"}`, at))
+			VALUES (?, 'lambda_function', ?, 'internet', ?, ?, fromUnixTimestamp64Nano(toInt64(?)))`,
+			src, dst, edgeType, `{"public_access":"confirmed"}`, at.UnixNano()))
 	}
-	before, after := sweep.Add(-time.Hour), sweep.Add(time.Minute)
+	before, after := sweep.Add(-time.Nanosecond), sweep.Add(time.Nanosecond)
 	insert("withdrawn", "internet", "exposed_to_internet", before)
 	insert("withdrawn", "internet", "exposed_to_internet", before.Add(-time.Hour))
 	insert("withdrawn", "vpc-1", "in_vpc", before)
@@ -82,7 +82,7 @@ func TestRetractExposureRemovesOnlyOlderExposureVersions(t *testing.T) {
 			got = append(got, r)
 		}
 		return rows.Err()
-	}, "SELECT src_id, dst_id, toUInt64(max(synced_at) > ?) FROM graph_edges GROUP BY src_id, dst_id ORDER BY src_id, dst_id", sweep))
+	}, "SELECT src_id, dst_id, toUInt64(max(synced_at) > fromUnixTimestamp64Nano(toInt64(?))) FROM graph_edges GROUP BY src_id, dst_id ORDER BY src_id, dst_id", sweep.UnixNano()))
 	require.Equal(t, []row{
 		{"aged-out", "internet", 0},
 		{"at-cutoff", "internet", 0},

@@ -127,6 +127,54 @@ already running, retry the request for a newer discrepancy. A targeted read
 leaves full inventory success and deletion evidence untouched. A live describe
 on its own continues to be read-only.
 
+### Refresh one cloud connector and follow it to the worker graph
+
+When a live check disagrees with inventory, an admin can call
+`request_connector_refresh` with `{"connector_id":"<connector UUID>"}`.
+The worker rereads the configured scope using the connector's credentials.
+The request does not accept replacement resource data. Choose the connector
+that owns the observation:
+
+| Connector | Example discrepancy to investigate |
+| --- | --- |
+| AWS account | A changed security group affects several attached resources. For a single home-region group, the targeted tool above costs less. |
+| GCP project | A higher-priority VPC firewall deny overrides an SSH allow on one network. Recheck both the finding on the firewall and the VM's exposure edge. |
+| Azure subscription | An NSG rule or its NIC/subnet attachment changed. Inspect the affected VM and both attachment levels. |
+| OCI | A bucket's public access changed in a configured compartment and region. |
+| Kubernetes | A workload's pod security settings changed in the configured cluster. |
+| Cloudflare | A DNS record's target or proxy flag changed in the configured zone. |
+
+Poll `get_resource_refresh_status` with the returned `refresh_id`. The stages
+are `connector_inventory`, `full_correlation`, then `worker_graph`. A full
+correlation reads across the estate, so use this path for investigated
+discrepancies. A `busy` response means retry later for a tracked observation.
+If the collector reports incomplete inventory, the receipt ends at
+`partial_inventory`. Check connector health and permissions before retrying.
+A graph-disabled deployment ends at `graph_disabled`. At `worker_graph_ready`,
+query the finding and relationship again. A separate serving replica can lag.
+A graph rebuild that rejects an unexpected drop in inventory retains the previous
+graph and the receipt stays at the graph stage for retry or investigation.
+
+For Azure, a complete NIC and subnet NSG observation can retract a VM's
+previous exposure after either layer closes the last open path. Check for
+other public interfaces before expecting the edge to disappear.
+
+For GCP public NICs the worker reads effective firewall rules for the owning
+VPC and region, including Shared VPC. It evaluates supported CIDR and
+protocol/port rules in hierarchy, network-policy and classic enforcement
+order. Secure tags, advanced matchers, ambiguous same-layer ordering, unsupported
+actions, and oversized rule sets leave the endpoint at possible exposure.
+A failed host-project read also marks the inventory partial. The GCP firewall
+finding still describes the classic rule's configuration; the VM relationship
+describes the effective network evidence.
+
+For OCI Compute, inspect `oci_public_ipv4_paths` for the primary public IPv4
+on each attached VNIC, subnet, selected route table, enabled internet gateway
+and security list or NSG admitting world ingress. This produces a **possible**
+edge. It does not measure guest firewalls, ZPR, secondary addresses, IPv6,
+per-private-IP routing or a working return path. More-specific routes can also
+alter reachability. Cloudflare DNS describes DNS configuration.
+
 ## Cloudflare DNS
 
 Create a custom API token with **Zone Read** and **DNS Read**, restricted to
@@ -253,7 +301,7 @@ deleted before its first collection can release its unused prefix.
 
 ## Oracle Cloud Infrastructure
 
-By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and Kubernetes Engine (OKE) clusters. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
+By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and their VNIC networking evidence, and Kubernetes Engine (OKE) clusters. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.
 
 ### 1. Grant the inventory reader access
 
@@ -264,10 +312,12 @@ For a target child compartment, create the following policy in the tenancy or an
 ```text
 Allow group id <group_ocid> to read buckets in compartment id <compartment_ocid>
 Allow group id <group_ocid> to read instances in compartment id <compartment_ocid>
+Allow group id <group_ocid> to read vnic-attachments in compartment id <compartment_ocid>
+Allow group id <group_ocid> to read virtual-network-family in compartment id <compartment_ocid>
 Allow group id <group_ocid> to inspect clusters in compartment id <compartment_ocid>
 ```
 
-The bucket reader calls both ListBuckets and GetBucket. Compute ListInstances requires INSTANCE_READ. OKE ListClusters requires CLUSTER_INSPECT. Looking up the signing tenancy’s own Object Storage namespace needs no additional grant. [Object Storage permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/objectstoragepolicyreference.htm) · [Compute permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/corepolicyreference.htm) · [OKE permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/contengpolicyreference.htm)
+If networking resources reside in another compartment, authorize the read there as well. A failed VCN read preserves base inventory and marks the sync partial. The bucket reader calls both ListBuckets and GetBucket. Compute ListInstances requires INSTANCE_READ. OKE ListClusters requires CLUSTER_INSPECT. Looking up the signing tenancy’s own Object Storage namespace needs no additional grant. [Object Storage permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/objectstoragepolicyreference.htm) · [Compute permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/corepolicyreference.htm) · [OKE permissions](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/contengpolicyreference.htm)
 
 ### 2. Verify the reader and region
 

@@ -64,6 +64,36 @@ func azureVMExposure(inst asset.Asset, nsgByID map[string]asset.Asset) (azureExp
 	return possible, possible.ports != ""
 }
 
+// Called only after the packet evaluator found no open or possible NIC.
+// Retraction needs positive inventory provenance for every public endpoint.
+func azureNSGClosureObserved(inst asset.Asset, groups map[string]asset.Asset) bool {
+	if inst.Metadata["network_interfaces_complete"] != "true" || inst.AccountID == "" {
+		return false
+	}
+	observed := false
+	for _, nic := range azureVMNICs(inst) {
+		if !nic.Public {
+			continue
+		}
+		if !nic.EndpointKnown || nic.NSGUnknown || len(nic.NSGIDs) == 0 {
+			return false
+		}
+		pub, err := netip.ParseAddr(nic.PublicIP)
+		priv, err2 := netip.ParseAddr(nic.PrivateIP)
+		if err != nil || err2 != nil || pub.Is4() != priv.Is4() {
+			return false
+		}
+		for _, id := range nic.NSGIDs {
+			g := groups[strings.ToLower(id)]
+			if g.Type != "security_group" || !strings.HasPrefix(strings.ToLower(id), "/subscriptions/"+strings.ToLower(inst.AccountID)+"/resourcegroups/") || !strings.EqualFold(g.AccountID, inst.AccountID) || g.Metadata["nsg_rules_complete"] != "true" {
+				return false
+			}
+		}
+		observed = true
+	}
+	return observed
+}
+
 func azureNICExposure(nic azureNIC, nsgByID map[string]asset.Asset) (azureExposure, bool) {
 	unknown := nic.NSGUnknown
 	var sets [][]ingressRule

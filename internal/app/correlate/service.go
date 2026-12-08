@@ -69,8 +69,9 @@ type Service struct {
 	assets assetStore
 	rules  []Rule
 	// viewObserver is optional; nil disables view-size reporting.
-	viewObserver ViewObserver
-	staged       *StagedViewLimits
+	viewObserver       ViewObserver
+	staged             *StagedViewLimits
+	requireWithdrawals bool
 }
 
 func NewService(repo viewLoader, assets assetStore, rules []Rule) *Service {
@@ -90,6 +91,13 @@ func (s *Service) observeView(rows int) {
 	if s.viewObserver != nil {
 		s.viewObserver.ObserveCorrelateView(rows, correlationLimit)
 	}
+}
+
+// CorrelateForRefresh requires every observed exposure withdrawal to complete.
+func (s *Service) CorrelateForRefresh(ctx context.Context) (int, error) {
+	verified := *s
+	verified.requireWithdrawals = true
+	return verified.Correlate(ctx)
 }
 
 // Correlate loads the inventory once, runs every rule against the shared view,
@@ -164,7 +172,9 @@ func (s *Service) Correlate(ctx context.Context) (int, error) {
 	if err := s.assets.WriteAnnotations(ctx, version, annotated); err != nil {
 		return 0, fmt.Errorf("Correlate: %w", err)
 	}
-	withdrawn.retract(ctx, s.assets)
+	if err := withdrawn.retract(ctx, s.assets); err != nil && s.requireWithdrawals {
+		return 0, err
+	}
 	return len(edges), nil
 }
 

@@ -60,6 +60,18 @@ func checkBusyFirewallDelivery(t *testing.T, client *river.Client[pgx.Tx], conns
 		}
 		require.Equal(t, expected, result.Rows[0]["n"], net)
 	}
+	assertFindings := func(wantOpen bool) {
+		t.Helper()
+		for _, net := range []string{"target", "control"} {
+			rows, err := findings.List(ctx, finding.Filter{ResourceID: "project/firewall/" + net, CheckID: "gcp-firewall-ssh-open-internet"})
+			require.NoError(t, err)
+			wantCount := 0
+			if net == "control" || wantOpen {
+				wantCount = 1
+			}
+			require.Len(t, rows, wantCount, net)
+		}
+	}
 	waitJob := func(jobID int64) {
 		t.Helper()
 		require.Eventually(t, func() bool {
@@ -86,6 +98,7 @@ func checkBusyFirewallDelivery(t *testing.T, client *river.Client[pgx.Tx], conns
 		require.Equal(t, http.StatusServiceUnavailable, refused.Code)
 		require.Equal(t, "15", refused.Header().Get("Retry-After"))
 		waitJob(busy.Job.ID)
+		assertFindings(!wantOpen)
 		assertExposure("target", !wantOpen)
 		assertExposure("control", true)
 		retry := send(delivery)
@@ -104,15 +117,7 @@ func checkBusyFirewallDelivery(t *testing.T, client *river.Client[pgx.Tx], conns
 		_, err = client.JobRetry(ctx, ids[0])
 		require.NoError(t, err)
 		waitJob(ids[0])
-		for _, net := range []string{"target", "control"} {
-			rows, err := findings.List(ctx, finding.Filter{ResourceID: "project/firewall/" + net, CheckID: "gcp-firewall-ssh-open-internet"})
-			require.NoError(t, err)
-			wantCount := 0
-			if net == "control" || wantOpen {
-				wantCount = 1
-			}
-			require.Len(t, rows, wantCount, net)
-		}
+		assertFindings(wantOpen)
 		// Flush the coalesced changes and wait for the real partial worker.
 		partialCorrelateCoalescer.flushWithAdmission(ctx, client, client, true)
 		var partialID int64

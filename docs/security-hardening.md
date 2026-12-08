@@ -305,6 +305,9 @@ key and the route:
 - `PUT /api/connectors/{id}/disk-scan`: a key cannot opt a connector into reading, or creating
   snapshots of, VM disks.
 - `PUT /api/policy`: a key cannot loosen the approval policy.
+- `POST /api/notes/{id}/confirm` and `DELETE /api/notes/{id}`: a key cannot
+  vouch for a note or remove one a person wrote. A note a key adds is stored
+  as proposed ([Notes](notes.md)).
 - `POST /api/queue/resolve` (below).
 
 Suppressions and manual resolves on a key get the rules MCP

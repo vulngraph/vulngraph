@@ -27,9 +27,12 @@ import (
 
 // Normalized provider observations; TestProjectFirewallRefreshPages separately
 // exercises SDK pagination and the collector's priority calculation.
-type projectFirewallFixture struct{ deny, partial atomic.Bool }
+type projectFirewallFixture struct {
+	deny, partial atomic.Bool
+	afterRead     atomic.Pointer[firewallReadBarrier]
+}
 
-func (f *projectFirewallFixture) Collect(context.Context, map[string]string) (collect.Result, error) {
+func (f *projectFirewallFixture) Collect(ctx context.Context, _ map[string]string) (collect.Result, error) {
 	now := time.Now()
 	res := collect.Result{Partial: f.partial.Load()}
 	// A single legitimate retirement stays within the production graph's 85% fidelity floor.
@@ -69,6 +72,14 @@ func (f *projectFirewallFixture) Collect(context.Context, map[string]string) (co
 		res.Assets = append(res.Assets, asset.Asset{ID: key, Type: "gcp_effective_firewalls", AccountID: "project", Provider: asset.ProviderGCP, DiscoveredAt: now, LastSeen: now, Metadata: map[string]string{"network": net, "network_owner": "host", "effective_rules": string(raw), "effective_revision": rev}})
 
 	}
+	if gate := f.afterRead.Swap(nil); gate != nil {
+		close(gate.read)
+		select {
+		case <-gate.release:
+		case <-ctx.Done():
+			return collect.Result{}, ctx.Err()
+		}
+	}
 	return res, nil
 }
 
@@ -86,7 +97,7 @@ func TestTrackedProjectFirewallLifecycle(t *testing.T) {
 	cipher, err := connector.NewCipher(testKey(t))
 	require.NoError(t, err)
 	conns := connector.NewService(connector.NewPGRepo(pool), cipher)
-	c, err := conns.Create(ctx, connector.TypeGCP, "project", map[string]string{"project_id": "project"}, "")
+	c, err := conns.Create(ctx, connector.TypeGCP, "project", map[string]string{"project_id": "project", "change_event_secret": "local-firewall-relay"}, "")
 	require.NoError(t, err)
 	inv := asset.NewService(asset.NewCHRepo(ch))
 	fs := finding.NewService(finding.NewCHRepo(ch))
@@ -118,8 +129,9 @@ func TestTrackedProjectFirewallLifecycle(t *testing.T) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &SyncWorker{pool: pool, connectors: conns, assets: inv, findings: fs, registry: reg, checks: checks.Default()})
 	rule := correlate.NewService(correlate.NewCHRepo(ch), inv, []correlate.Rule{correlate.InternetReachability{}}).WithStagedViews(correlate.DefaultStagedViewLimits())
-	river.AddWorker(workers, &CorrelateWorker{correlate: rule})
-	river.AddWorker(workers, &LadybugRebuildWorker{ladybug: LadybugSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{fs}) })})
+	syncGraph := LadybugSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{fs}) })
+	river.AddWorker(workers, &CorrelateWorker{correlate: rule, ladybug: syncGraph})
+	river.AddWorker(workers, &LadybugRebuildWorker{ladybug: syncGraph})
 	addRescueOnlyWorkers(workers)
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: map[string]river.QueueConfig{queueSync: {MaxWorkers: 1}, queueCorrelate: {MaxWorkers: 1}, queueGraph: {MaxWorkers: 1}}})
 	require.NoError(t, err)
@@ -165,6 +177,7 @@ func TestTrackedProjectFirewallLifecycle(t *testing.T) {
 			require.Equal(t, want, n, net)
 		}
 	}
+	t.Run("change_after_provider_read", func(t *testing.T) { checkBusyFirewallDelivery(t, client, conns, c.ID, sample, graph, fs, pool) })
 	sample.partial.Store(true)
 	request(c.ID, "partial_inventory")
 	require.Len(t, sources, 5)

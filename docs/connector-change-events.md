@@ -178,6 +178,23 @@ responses. Check provider delivery permissions separately when deploying the rel
 Where the repository maps that check to CIS, the fixture verifies the provider, benchmark,
 control and check ID against the embedded matrix.
 
+To replay a change that arrives during a sync, run the focused integration test from the
+repository root with Docker and the repository's Linux Ladybug library installed:
+
+```sh
+PERF_ENVELOPE_TEST='^TestTrackedProjectFirewallLifecycle$' \
+  bash scripts/benchmark-connector-envelope.sh smoke /tmp/vulngraph-firewall-replay
+```
+
+Choose a fresh output directory for each run. The `change_after_provider_read` subtest
+pauses a GCP fixture after it snapshots the firewall, changes the target, and delivers a
+signed notification while River is still running the sync. It checks the retry response,
+the persisted schedule, duplicate and out-of-order deliveries, the finding, and the graph
+answer through the Cypher HTTP handler and worker RPC. A neighboring VM stays exposed.
+The test advances the scheduled retry, correlation debounce and full-sweep tick for fast
+feedback. Its duration measures the replay only. Live IAM, ingress authentication,
+provider delivery and replica convergence still require a deployed check.
+
 | Connector | Observation exercised | Mapped CIS control exercised |
 |---|---|---|
 | AWS | IPv4 TCP 22 ingress on a security group | AWS Foundations 7.0.0, 6.3 |

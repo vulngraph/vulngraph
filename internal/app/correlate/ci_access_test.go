@@ -54,7 +54,7 @@ func TestCIAccess_NoLiveRole_QueuesForVerify_NoEdge(t *testing.T) {
 	arn := "arn:aws:iam::999999999999:role/mystery"
 	g := NewGraph([]asset.Asset{
 		declaredCIAccessAsset("r", "aws", ".github/workflows/d.yml", map[string]string{
-			"target_arn": arn, "account_id": "999999999999",
+			"target_arn": arn, "account_id": "999999999999", "condition": "conditional", "coverage": "partial",
 		}),
 		{ID: "r", Type: "github_repo"},
 	})
@@ -64,7 +64,7 @@ func TestCIAccess_NoLiveRole_QueuesForVerify_NoEdge(t *testing.T) {
 	assert.Empty(t, edges, "no live role → no edge emitted inline")
 	assert.Contains(t, rule.PendingLiveVerify(), PendingVerify{
 		RepoID: "r", TargetARN: arn, AccountID: "999999999999",
-		WorkflowPath: ".github/workflows/d.yml",
+		WorkflowPath: ".github/workflows/d.yml", Condition: "conditional", Coverage: "partial",
 	})
 }
 

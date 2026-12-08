@@ -210,7 +210,7 @@ func TestVerifiedRoleMakesTheConnectorsNextSyncWrite(t *testing.T) {
 	require.False(t, sync(), "undisturbed, the identical sync is left out")
 
 	sink := &markedSink{assets: assets}
-	w := NewVerifyCIRoleWorker(&fakeLive{role: map[string]any{"role_name": "deploy", "path": "/"}},
+	w := NewVerifyCIRoleWorker(&fakeLive{role: map[string]any{"arn": arn, "role_name": "deploy", "path": "/"}},
 		stubConnectorByAccount{accountID: "1", connectorID: "c1"}, sink, sink)
 	require.NoError(t, w.run(ctx, VerifyCIRoleArgs{RepoID: "org/repo", TargetARN: arn, AccountID: "1"}))
 	before := loadSetVersion(t, marker)

@@ -352,6 +352,8 @@ func enqueueVerifyCIRole(ctx context.Context, pending []correlate.PendingVerify)
 		if _, err := client.Insert(ctx, VerifyCIRoleArgs{
 			RepoID: p.RepoID, TargetARN: p.TargetARN, AccountID: p.AccountID,
 			WorkflowPath: p.WorkflowPath,
+			Condition:    p.Condition,
+			Coverage:     p.Coverage,
 		}, nil); err != nil {
 			log.FromContext(ctx).Error().Err(err).Str("repo", p.RepoID).Str("target_arn", p.TargetARN).
 				Msg("enqueue verify_ci_role failed")

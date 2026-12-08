@@ -75,12 +75,16 @@ func TestVerifyCIRole_RoleExists_EmitsAssetAndEdge(t *testing.T) {
 
 	err := w.run(context.Background(), VerifyCIRoleArgs{
 		RepoID: "r", TargetARN: "arn:aws:iam::999:role/mystery", AccountID: "999",
-		WorkflowPath: ".github/workflows/deploy.yml",
+		WorkflowPath: ".github/workflows/deploy.yml", Condition: "conditional", Coverage: "partial",
 	})
 
 	require.NoError(t, err)
 	require.Len(t, sink.edges, 1)
 	assert.Equal(t, "gh_workflow+live", sink.edges[0].Properties["provenance"])
+	require.Equal(t, "declared", sink.edges[0].Properties["confidence"])
+	require.Equal(t, "unverified", sink.edges[0].Properties["execution"])
+	require.Equal(t, "conditional", sink.edges[0].Properties["condition"])
+	require.Equal(t, "partial", sink.edges[0].Properties["coverage"])
 	assert.Equal(t, ".github/workflows/deploy.yml", sink.edges[0].Properties["workflow_path"])
 	assert.Equal(t, "r", sink.edges[0].SrcID)
 	assert.Equal(t, "arn:aws:iam::999:role/mystery", sink.edges[0].DstID)
@@ -154,4 +158,30 @@ func TestVerifyCIRoleArgs_InsertOpts(t *testing.T) {
 	opts := VerifyCIRoleArgs{}.InsertOpts()
 	assert.Equal(t, queueSync, opts.Queue)
 	assert.Equal(t, 3, opts.MaxAttempts)
+}
+
+func TestVerifyCIRole_RequiresExactReturnedARN(t *testing.T) {
+	const target = "arn:aws:iam::999:role/prod/deploy"
+	for _, tc := range []struct {
+		name, returned string
+		wantErr        bool
+	}{
+		{"different path", "arn:aws:iam::999:role/dev/deploy", false},
+		{"different account", "arn:aws:iam::888:role/prod/deploy", true},
+		{"missing ARN", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &fakeSink{}
+			w := NewVerifyCIRoleWorker(&fakeLive{role: map[string]any{"role_name": "deploy", "arn": tc.returned}}, stubConnectorByAccount{"999", "conn-1"}, sink, sink)
+			err := w.run(context.Background(), VerifyCIRoleArgs{RepoID: "repo", AccountID: "999", TargetARN: target})
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Empty(t, sink.assets)
+			require.Empty(t, sink.edges)
+			require.Empty(t, sink.findings)
+		})
+	}
 }

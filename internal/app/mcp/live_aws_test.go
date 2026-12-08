@@ -451,3 +451,26 @@ func TestParseCloudTrailDetail_OmitsAbsentOptionals(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveSecurityGroupIncludesReferencedPeers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = io.WriteString(w, `<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-example</groupId>
+<ipPermissions><item><ipProtocol>tcp</ipProtocol><groups><item><groupId>sg-peer</groupId></item></groups><ipv6Ranges><item><cidrIpv6>::/0</cidrIpv6></item></ipv6Ranges></item></ipPermissions>
+<ipPermissionsEgress><item><ipProtocol>-1</ipProtocol><prefixListIds><item><prefixListId>pl-peer</prefixListId></item></prefixListIds></item></ipPermissionsEgress>
+</item></securityGroupInfo></DescribeSecurityGroupsResponse>`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("AWS_ENDPOINT_URL_EC2", srv.URL)
+	caller := NewLiveAWSCaller(&fakeConnectorConfig{cfg: staticConnectorCfg("us-east-1")})
+	got, err := caller.DescribeSecurityGroup(context.Background(), "conn-1", "sg-example")
+	require.NoError(t, err)
+	in := got["ingress_rules"].([]map[string]any)
+	out := got["egress_rules"].([]map[string]any)
+	require.Len(t, in, 1)
+	require.Len(t, out, 1)
+	require.Equal(t, []string{"::/0"}, in[0]["ranges"])
+	require.Equal(t, []string{"sg-peer"}, in[0]["sg_refs"])
+	require.Empty(t, out[0]["ranges"])
+	require.Equal(t, []string{"pl-peer"}, out[0]["prefix_lists"])
+}

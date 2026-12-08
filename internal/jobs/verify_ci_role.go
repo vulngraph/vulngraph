@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/smithy-go"
 	"github.com/riverqueue/river"
 
@@ -27,6 +28,8 @@ type VerifyCIRoleArgs struct {
 	TargetARN    string `json:"target_arn"`
 	AccountID    string `json:"account_id"`
 	WorkflowPath string `json:"workflow_path"`
+	Condition    string `json:"condition,omitempty"`
+	Coverage     string `json:"coverage,omitempty"`
 }
 
 func (VerifyCIRoleArgs) Kind() string { return "verify_ci_role" }
@@ -113,9 +116,9 @@ func (w *VerifyCIRoleWorker) run(ctx context.Context, a VerifyCIRoleArgs) error 
 			Source:   "ci_access",
 			Type:     "unmonitored_federation",
 			Severity: finding.SeverityLow,
-			Title:    "CI workflow federates to an unmonitored cloud account",
+			Title:    "CI workflow declares a role in an unmonitored cloud account",
 			Description: fmt.Sprintf(
-				"repo %s %s assumes role %s in account %s, which has no configured connector — this account's IAM posture is invisible to Vulngraph.",
+				"repo %s %s declares role %s in account %s, which has no configured connector — this account's IAM posture is invisible to Vulngraph.",
 				a.RepoID, workflow, a.TargetARN, a.AccountID),
 			ResourceType: "github_repo",
 			ResourceID:   a.RepoID,
@@ -142,6 +145,17 @@ func (w *VerifyCIRoleWorker) run(ctx context.Context, a VerifyCIRoleArgs) error 
 		return fmt.Errorf("verify_ci_role: GetRole: %w", err)
 	}
 
+	// IAM GetRole looks up a friendly name. A same-name role at a different
+	// path does not corroborate the workflow's declared target.
+	returnedARN, _ := fields["arn"].(string)
+	identity, parseErr := arn.Parse(returnedARN)
+	if parseErr != nil || identity.Service != "iam" || identity.AccountID != a.AccountID {
+		return fmt.Errorf("verify_ci_role: GetRole returned an invalid or unexpected account identity for %q", a.TargetARN)
+	}
+	if returnedARN != a.TargetARN {
+		return nil
+	}
+
 	roleName, _ := fields["role_name"].(string)
 	path, _ := fields["path"].(string)
 	now := time.Now()
@@ -164,7 +178,11 @@ func (w *VerifyCIRoleWorker) run(ctx context.Context, a VerifyCIRoleArgs) error 
 			"origin":        "correlate",
 			"rule":          "ci_access",
 			"provenance":    "gh_workflow+live",
-			"confidence":    "high",
+			"confidence":    "declared",
+			"evidence":      "declaration",
+			"execution":     "unverified",
+			"condition":     a.Condition,
+			"coverage":      a.Coverage,
 			"workflow_path": a.WorkflowPath,
 		},
 	}

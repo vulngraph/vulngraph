@@ -141,11 +141,25 @@ func (c *LiveAWSCallerImpl) DescribeSecurityGroup(ctx context.Context, connector
 			for _, r := range p.Ipv6Ranges {
 				ranges = append(ranges, awssdk.ToString(r.CidrIpv6))
 			}
+			sgRefs := make([]string, 0, len(p.UserIdGroupPairs))
+			for _, peer := range p.UserIdGroupPairs {
+				if id := awssdk.ToString(peer.GroupId); id != "" {
+					sgRefs = append(sgRefs, id)
+				}
+			}
+			prefixLists := make([]string, 0, len(p.PrefixListIds))
+			for _, peer := range p.PrefixListIds {
+				if id := awssdk.ToString(peer.PrefixListId); id != "" {
+					prefixLists = append(prefixLists, id)
+				}
+			}
 			rules = append(rules, map[string]any{
-				"protocol":  awssdk.ToString(p.IpProtocol),
-				"from_port": p.FromPort,
-				"to_port":   p.ToPort,
-				"ranges":    ranges,
+				"sg_refs":      sgRefs,
+				"prefix_lists": prefixLists,
+				"protocol":     awssdk.ToString(p.IpProtocol),
+				"from_port":    p.FromPort,
+				"to_port":      p.ToPort,
+				"ranges":       ranges,
 			})
 		}
 		return rules
@@ -215,6 +229,9 @@ func (c *LiveAWSCallerImpl) GetRole(ctx context.Context, connectorID, roleARN st
 		return nil, fmt.Errorf("GetRole: %w", err)
 	}
 	role := out.Role
+	if role == nil {
+		return nil, fmt.Errorf("GetRole: empty role in IAM response")
+	}
 	return map[string]any{
 		"arn":                  awssdk.ToString(role.Arn),
 		"role_name":            awssdk.ToString(role.RoleName),

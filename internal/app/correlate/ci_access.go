@@ -17,6 +17,8 @@ type PendingVerify struct {
 	TargetARN    string
 	AccountID    string
 	WorkflowPath string
+	Condition    string
+	Coverage     string
 }
 
 // CIAccess joins declared_ci_access assets (parsed from .github/workflows by
@@ -114,6 +116,8 @@ func (r *CIAccess) Edges(g Graph) iter.Seq[asset.Edge] {
 					pending = append(pending, PendingVerify{
 						RepoID: repoID, TargetARN: arn, AccountID: d.Metadata["account_id"],
 						WorkflowPath: d.Metadata["workflow_path"],
+						Condition:    d.Metadata["condition"],
+						Coverage:     d.Metadata["coverage"],
 					})
 				}
 			case "gcp":

@@ -53,7 +53,7 @@ silently dropped.**
   `iam_role` / `gcp_service_account` node id (both are ARN/email-keyed
   already, so no new index is needed):
   - **Live match** → emit the existing `federated_access` edge (repo → role),
-    `provenance:"gh_workflow"`, `confidence:"high"`. Reusing the edge type
+    `provenance:"gh_workflow"`, `confidence:"declared"`. Reusing the edge type
     means the result flows through the "Repos with cloud access" preset, the
     NL prompt, reach/BFS, and contextpack with **no new frontend or reach
     work** — this is a pure coverage improvement to an existing capability,
@@ -70,13 +70,17 @@ silently dropped.**
     `ReplacingMergeTree` keyed on `(src_id, edge_type, dst_id)` (properties are
     not in the key), so once the role is a known node the next correlate sweep
     re-stamps the same edge as plain `gh_workflow`. Both values are
-    `confidence:"high"` and both are matched by the "Repos → roles their CI
+    `confidence:"declared"` and both are matched by the "Repos → roles their CI
     assumes" preset, so the edge stays queryable either way — do not rely on
     `gh_workflow+live` persisting as a durable marker.
   - **No live match and no connector for the account** → emit a low-severity
     `unmonitored_federation` finding on the repo instead of silently dropping
     the reference. The blind spot becomes a visible, actionable signal:
     "this repo's CI assumes a role in an account we do not monitor."
+- IAM looks up the role by friendly name. The verifier compares the returned ARN
+  with the full declared target before writing either the role or its edge.
+  The live lookup confirms role existence. The workflow supplies the declaration;
+  trust and execution remain unverified.
 - GCP has no equivalent live-verify tail in this slice: an unmatched
   `target_sa` is simply skipped (counted for coverage, not escalated to a
   job); see Consequences.

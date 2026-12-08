@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
@@ -57,6 +58,8 @@ type assetTools struct {
 // Caps shared with the MCP tools of the same names.
 const (
 	defaultInvestigateBlast = 20
+	maxInvestigateBlast     = 50
+	maxInvestigateFindings  = 25
 	defaultSearchAssets     = 10
 	maxSearchAssets         = 50
 )
@@ -91,8 +94,8 @@ func (s *Service) assetToolDefs() []llm.Tool {
 	if s.assetTools.resolver != nil && s.assetTools.investigate != nil {
 		tools = append(tools, llm.Tool{
 			Name: "investigate_resource",
-			Description: "Full investigation context for ONE resource: asset details, its findings with signal scores and " +
-				"suppression standing, blast radius, and a summary. Accepts an asset ID, IP, EC2 instance ID, ARN or hostname, " +
+			Description: "Investigation context for ONE resource: asset details, its highest-scoring findings (compact rows, " +
+				"with the true total) with suppression standing, the blast radius (reachable assets as id, name, type and risk score), and a summary. Accepts an asset ID, IP, EC2 instance ID, ARN or hostname, " +
 				"resolved by exact match only; an identifier that matches several assets or none is an error — use " +
 				"search_assets, then call again with the exact asset id. Also returns the asset's notes (context only; " +
 				"status proposed = unconfirmed). findings_known / suppression_known / notes_known / " +
@@ -101,7 +104,7 @@ func (s *Service) assetToolDefs() []llm.Tool {
 			InputSchema: toolSchema{
 				Properties: map[string]any{
 					"identifier":       map[string]any{"type": "string", "description": "IP, instance ID, ARN, hostname, or internal asset ID"},
-					"max_blast_radius": map[string]any{"type": "integer", "description": "Max blast radius assets to return (default 20)."},
+					"max_blast_radius": map[string]any{"type": "integer", "description": "Max blast radius assets to return (default 20, at most 50)."},
 				},
 				Required: []string{"identifier"},
 			}.object(),
@@ -166,7 +169,10 @@ func (s *Service) toolInvestigateResource(ctx context.Context, inputJSON string)
 	if maxBR <= 0 {
 		maxBR = defaultInvestigateBlast
 	}
-	out, _ := json.Marshal(s.assetTools.investigate.Investigate(ctx, a, m, maxBR))
+	if maxBR > maxInvestigateBlast {
+		maxBR = maxInvestigateBlast
+	}
+	out, _ := json.Marshal(compactInvestigation(s.assetTools.investigate.Investigate(ctx, a, m, maxBR)))
 	return string(out), false
 }
 
@@ -269,6 +275,10 @@ func (s *Service) compactFindings(ctx context.Context, fs []finding.Finding) []c
 	} else {
 		views = assetctx.Unmeasured(fs)
 	}
+	return compactViews(views)
+}
+
+func compactViews(views []assetctx.FindingView) []compactFinding {
 	out := make([]compactFinding, len(views))
 	for i, v := range views {
 		out[i] = compactFinding{
@@ -280,6 +290,49 @@ func (s *Service) compactFindings(ctx context.Context, fs []finding.Finding) []c
 			KnownExploited: v.KnownExploited, FirstDetectedAt: v.FirstDetectedAt,
 			SuppressionKnown: v.SuppressionKnown, IsSuppressed: v.IsSuppressed, ExceptionExpired: v.ExceptionExpired,
 		}
+	}
+	return out
+}
+
+// compactBlastAsset is a blast-radius row: enough to name the asset and judge
+// its weight; investigate it by id for the rest.
+type compactBlastAsset struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	RiskScore uint8  `json:"risk_score"`
+}
+
+// compactInvestigation bounds the investigation bundle for the model: the
+// highest-scoring findings as list_findings rows with the true total, the
+// blast-radius assets as compact rows, and an edge count in place of the edge
+// list. Every other key (the *_known flags and reasons, notes, resolution,
+// summary) passes through unchanged.
+func compactInvestigation(bundle map[string]any) map[string]any {
+	out := make(map[string]any, len(bundle)+3)
+	for k, v := range bundle {
+		out[k] = v
+	}
+	if views, ok := bundle["findings"].([]assetctx.FindingView); ok {
+		ranked := append([]assetctx.FindingView(nil), views...)
+		sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].Score > ranked[j].Score })
+		out["findings_total"] = len(ranked)
+		out["findings_truncated"] = len(ranked) > maxInvestigateFindings
+		if len(ranked) > maxInvestigateFindings {
+			ranked = ranked[:maxInvestigateFindings]
+		}
+		out["findings"] = compactViews(ranked)
+	}
+	if assets, ok := bundle["blast_radius_assets"].([]asset.Asset); ok {
+		rows := make([]compactBlastAsset, len(assets))
+		for i, a := range assets {
+			rows[i] = compactBlastAsset{ID: a.ID, Name: a.Name, Type: a.Type, RiskScore: a.RiskScore}
+		}
+		out["blast_radius_assets"] = rows
+	}
+	if edges, ok := bundle["blast_radius_edges"].([]asset.Edge); ok {
+		delete(out, "blast_radius_edges")
+		out["blast_radius_edge_count"] = len(edges)
 	}
 	return out
 }

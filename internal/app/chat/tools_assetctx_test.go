@@ -312,3 +312,64 @@ func TestSystemPromptStartsOneResourceQuestionsWithInvestigateResource(t *testin
 	require.Contains(t, systemPrompt, "search_assets")
 	require.Less(t, i, strings.Index(systemPrompt, "run_cypher"), "the one-resource tool comes before the graph tools")
 }
+
+// maxInvestigateBytes is the bound on one investigate_resource result; the
+// result is re-sent on every later step of the turn.
+const maxInvestigateBytes = 64 * 1024
+
+func TestInvestigateResourceTool_BoundedResult(t *testing.T) {
+	long := strings.Repeat("x", 4000)
+	var views []assetctx.FindingView
+	for i := 0; i < 300; i++ {
+		views = append(views, assetctx.FindingView{
+			Finding:          finding.Finding{ID: "f" + string(rune('a'+i%26)), Title: "t", Description: long, Score: uint8(i % 101)},
+			SuppressionKnown: true,
+		})
+	}
+	var blast []asset.Asset
+	for i := 0; i < 50; i++ {
+		blast = append(blast, asset.Asset{ID: "a", Name: "n", Type: "ec2_instance", Metadata: map[string]string{"k": long}})
+	}
+	edges := make([]asset.Edge, 5000)
+	bundle := map[string]any{
+		"asset":               asset.Asset{ID: "i-1"},
+		"findings":            views,
+		"findings_known":      true,
+		"suppression_known":   true,
+		"notes_known":         false,
+		"blast_radius_known":  true,
+		"blast_radius_count":  len(blast),
+		"blast_radius_assets": blast,
+		"blast_radius_edges":  edges,
+		"resolution":          map[string]any{"match_type": "id"},
+	}
+
+	out, err := json.Marshal(compactInvestigation(bundle))
+	require.NoError(t, err)
+	require.Less(t, len(out), maxInvestigateBytes)
+
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(out, &got))
+	for _, k := range []string{"findings_known", "suppression_known", "blast_radius_known"} {
+		require.Equal(t, true, got[k], k)
+	}
+	require.Equal(t, false, got["notes_known"])
+	require.Contains(t, got, "resolution")
+	require.Equal(t, float64(300), got["findings_total"])
+	require.Equal(t, true, got["findings_truncated"])
+	require.Len(t, got["findings"], maxInvestigateFindings)
+	require.Equal(t, float64(5000), got["blast_radius_edge_count"])
+	require.NotContains(t, got, "blast_radius_edges")
+	top := got["findings"].([]any)[0].(map[string]any)
+	require.Equal(t, float64(100), top["score"], "highest-scoring findings are kept")
+	require.NotContains(t, top, "description")
+}
+
+func TestInvestigateResourceTool_ClampsBlastRadius(t *testing.T) {
+	inv := &fakeInvestigator{}
+	_, isErr := NewService(nil, fakeDeps{}, fakeDeps{}, fakeDeps{}).
+		WithInvestigation(&fakeResolver{a: asset.Asset{ID: "i-1"}}, inv).
+		callTool(context.Background(), "investigate_resource", `{"identifier":"i-1","max_blast_radius":100000}`)
+	require.False(t, isErr)
+	require.Equal(t, maxInvestigateBlast, inv.gotMaxBR)
+}

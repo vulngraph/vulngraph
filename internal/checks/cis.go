@@ -18,7 +18,6 @@ func Default() *Registry {
 		gcpGCEPublicIP,
 		githubPublicRepo,
 		awsS3PublicBucket,
-		ociBucketPublicRead,
 		gcpGCSPublicBucket,
 		gcpFirewallOpenIngress,
 		// Hygiene: dangling/orphaned resources
@@ -201,6 +200,8 @@ func Default() *Registry {
 	r.Register(append(append(awsDMSChecks(), awsElastiCacheChecks()...), awsMSKChecks()...)...)
 	r.Register(awsStorageServiceChecks()...)
 	r.Register(awsRedshiftChecks()...)
+	// OCI posture (CIS Oracle Cloud Infrastructure Foundations).
+	r.Register(ociChecks()...)
 	return r
 }
 

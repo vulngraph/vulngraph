@@ -463,6 +463,10 @@
         "module:internal/checks/checks.go",
         "module:internal/checks/cis.go",
         "module:internal/checks/oci.go",
+        "module:internal/checks/oci_identity.go",
+        "module:internal/checks/oci_monitoring.go",
+        "module:internal/checks/oci_network.go",
+        "module:internal/checks/oci_resources.go",
         "module:internal/checks/container_image_eol.go",
         "module:internal/checks/coveragedoc/coveragedoc.go",
         "module:internal/checks/cspm_aws_sso.go",
@@ -2822,8 +2826,16 @@
         "collection:internal/collect/oci:collectRegional",
         "collector:TypeOCI",
         "module:internal/collect/oci/discovery.go",
+        "module:internal/collect/oci/iam.go",
+        "module:internal/collect/oci/kms.go",
+        "module:internal/collect/oci/monitoring.go",
+        "module:internal/collect/oci/netposture.go",
         "module:internal/collect/oci/network.go",
-        "module:internal/collect/oci/oci.go"
+        "module:internal/collect/oci/oci.go",
+        "module:internal/collect/oci/policy.go",
+        "module:internal/collect/oci/posture.go",
+        "module:internal/collect/oci/storage.go",
+        "module:internal/collect/oci/tenancy.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

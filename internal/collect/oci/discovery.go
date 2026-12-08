@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oracle/oci-go-sdk/v65/cloudguard"
 	"github.com/oracle/oci-go-sdk/v65/common"
 	"github.com/oracle/oci-go-sdk/v65/identity"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -19,15 +20,22 @@ func (*Collector) Collect(ctx context.Context, cfg map[string]string) (collect.R
 	h := safenet.New(30 * time.Second)
 	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	defer h.CloseIdleConnections()
-	read := func(ctx context.Context, cfg map[string]string) (collect.Result, error) {
-		return readScope(ctx, cfg, h)
-	}
+	tenancyMode := false
 	switch cfg["discovery_mode"] {
 	case "", "scope":
-		return read(ctx, cfg)
 	case "tenancy":
+		tenancyMode = true
 	default:
 		return collect.Result{}, fmt.Errorf("oci: discovery_mode must be scope or tenancy")
+	}
+	if !tenancyMode {
+		sink := newEvidenceSink(cfg["tenancy_id"], 1, 1, false)
+		res, err := readSink(ctx, cfg, h, sink)
+		if err != nil {
+			return collect.Result{}, err
+		}
+		sink.annotate(res.Assets)
+		return res, nil
 	}
 	tenancy := cfg["tenancy_id"]
 	if tenancy == "" || cfg["compartment_id"] != tenancy {
@@ -42,11 +50,32 @@ func (*Collector) Collect(ctx context.Context, cfg map[string]string) (collect.R
 		return collect.Result{}, fmt.Errorf("oci: cannot initialize identity client")
 	}
 	c.HTTPClient = h
+	cg, err := cloudguard.NewCloudGuardClientWithConfigurationProvider(p)
+	if err != nil {
+		return collect.Result{}, fmt.Errorf("oci: cannot initialize Cloud Guard client")
+	}
+	cg.HTTPClient = h
 	regions, compartments, err := discover(ctx, c, tenancy)
 	if err != nil {
 		return collect.Result{}, err
 	}
-	return readScopes(ctx, cfg, regions, compartments, read)
+	sink := newEvidenceSink(tenancy, len(regions), len(compartments), true)
+	res, err := readScopes(ctx, cfg, regions, compartments, func(ctx context.Context, cfg map[string]string) (collect.Result, error) {
+		return readSink(ctx, cfg, h, sink)
+	})
+	if err != nil {
+		return collect.Result{}, err
+	}
+	sink.annotate(res.Assets)
+	readTenancy(ctx, cfg, c, cg, sink, &res, len(compartments), time.Now())
+	return res, nil
+}
+
+// readSink reads one scope and files its tenancy-wide evidence with the sink.
+func readSink(ctx context.Context, cfg map[string]string, h *http.Client, sink *evidenceSink) (collect.Result, error) {
+	res, ev, err := readScope(ctx, cfg, h)
+	sink.add(cfg["region"], cfg["compartment_id"], res, ev, err)
+	return res, err
 }
 
 func discover(ctx context.Context, c identity.IdentityClient, tenancy string) ([]string, []string, error) {

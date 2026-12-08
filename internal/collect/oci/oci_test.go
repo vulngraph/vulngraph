@@ -93,8 +93,11 @@ func TestSignedSDKBucketReads(t *testing.T) {
 					data := row(name)
 					data["id"] = "ocid1.bucket.oc1.region." + name
 					data["publicAccessType"] = "NoPublicAccess"
+					data["versioning"] = "Disabled"
 					if name == "one" {
 						data["publicAccessType"] = "ObjectReadWithoutList"
+						data["kmsKeyId"] = "ocid1.key.oc1..cmk"
+						data["versioning"] = "Enabled"
 					}
 					if mode == "absent-access" {
 						delete(data, "publicAccessType")
@@ -125,6 +128,10 @@ func TestSignedSDKBucketReads(t *testing.T) {
 				require.Equal(t, "ocid1.bucket.oc1.region.one", res.Assets[0].ID)
 				require.Equal(t, "ObjectReadWithoutList", res.Assets[0].Metadata["public_access_type"])
 				require.Equal(t, "NoPublicAccess", res.Assets[1].Metadata["public_access_type"])
+				require.Equal(t, "true", res.Assets[0].Metadata["kms_key_configured"])
+				require.Equal(t, "false", res.Assets[1].Metadata["kms_key_configured"])
+				require.Equal(t, "Enabled", res.Assets[0].Metadata["versioning"])
+				require.Equal(t, "Disabled", res.Assets[1].Metadata["versioning"])
 			case "empty":
 				require.NoError(t, err)
 				require.Empty(t, res.Assets)

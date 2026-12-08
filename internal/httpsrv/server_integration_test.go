@@ -40,6 +40,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/policy"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
@@ -133,6 +134,9 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		// A session (viewer or admin) is refused with 403 before any dependency is touched.
 		PkgInv: pkginv.NewHandler(pkginv.NewService(pkginv.NewPGRepo(pool), assetSvc, connSvc, forget.NewPGRepo(pool),
 			audit.NewService(audit.NewCHRepo(ch)), auth.NewKeyedLimiter(1, 10), func() distro.Sources { return nil })),
+		// A session is refused with 403 before any dependency is touched.
+		RuntimeEvents: runtimeevent.NewHandler(runtimeevent.NewService(runtimeevent.NewCHRepo(ch), assetSvc,
+			audit.NewService(audit.NewCHRepo(ch)), auth.NewKeyedLimiter(600, 1200))),
 	})
 
 	login := func(email string) *http.Cookie {

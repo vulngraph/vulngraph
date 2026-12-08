@@ -42,6 +42,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/policy"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
@@ -700,6 +701,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// 60 submissions an hour per key and asset, bursting 10.
 	pkgInvSvc := pkginv.NewService(pkginv.NewPGRepo(pool), assetSvc, connectorSvc, forget.NewPGRepo(pool),
 		adminAudit, auth.NewKeyedLimiter(1, 10), feeds.AdvisorySources)
+	// 600 events a minute per key, bursting 1200.
+	runtimeEventSvc := runtimeevent.NewService(runtimeevent.NewCHRepo(ch), assetSvc, adminAudit, auth.NewKeyedLimiter(600, 1200))
 	diskScanSvc := serveDiskScan(pool)
 	srv := httpsrv.New(addr, httpsrv.Handlers{
 		Security:   security,
@@ -725,6 +728,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),
+		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc),
 		DiskScan:      newDiskScanHandler(diskScanSvc, connectorSvc, assetSvc),
 		AlertCtx:      alertctx.NewHandler(alertCtxSvc),
 		Explore: func() *explore.Handler {

@@ -1,0 +1,74 @@
+# Runtime event ingest (internal/app/runtimeevent): events from sensors a
+# customer already runs (Falco, Tetragon) are delivered, usually by a
+# forwarder, and attached to the Kubernetes workload they are about. Events are
+# context for people and assistants, never evidence: nothing that scores,
+# decides or suppresses reads them. The route needs a runtime_events-scoped API
+# key minted by an admin; a session, or a key of any other scope, gets 403.
+components:
+  pathItems:
+    postRuntimeEvents:
+      post:
+        operationId: postRuntimeEvents
+        tags: [runtimeevent]
+        summary: Deliver runtime sensor events for one cluster
+        description: >
+          The path names the cluster exactly as the Kubernetes connector stores
+          it (asset ids are `<cluster>/...`); a cluster with no live
+          `<cluster>/cluster` asset is 404, with one body for every not-found
+          reason. The body is the sensors' native JSON in any of three framings:
+          one JSON object, a JSON array of objects, or newline-delimited JSON
+          objects. Each object is recognised by shape: a Falco alert (`rule`,
+          `output`, `priority`, `time` strings, optional `hostname` and
+          `output_fields`) or a Tetragon event (exactly one of `process_exec`,
+          `process_kprobe`, `process_tracepoint`, `process_uprobe`,
+          `process_loader`, `process_lsm`, `process_usdt` holding an object with
+          a `process`, plus `time` and `node_name`). `process_exit` and
+          `process_throttle` are accepted and not stored (counted as ignored).
+          Unknown fields are ignored; an object matching neither shape makes the
+          whole request a 400 naming its index. Each event is attached by exact
+          asset id to its pod's owning workload, else the pod, else (for a
+          host-level event) the cluster; an event that finds no asset is stored
+          as unmatched, never attached to a similar name. Nothing is truncated:
+          over 100 events is 400, over 1 MiB is 413. Free text is clipped and an
+          event time more than 5 minutes ahead or more than 7 days old is
+          rejected. Stored data is a bounded sample (at most 8 rows per asset,
+          rule and hour, kept 30 days), not a count. Rate limit: 600 events a
+          minute per key, burst 1200, charged per event; a request over it is
+          refused whole with 429 and Retry-After, and nothing is stored.
+        parameters:
+          - name: cluster
+            in: path
+            required: true
+            description: The cluster name as the Kubernetes connector stores it.
+            schema: { type: string }
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                description: A Falco or Tetragon event object, an array of them, or newline-delimited objects (send as application/x-ndjson or application/json).
+            application/x-ndjson:
+              schema:
+                description: One Falco or Tetragon event object per line.
+        responses:
+          '202':
+            description: Accepted. Stored events are counted as matched or unmatched; dropped ones as ignored.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/RuntimeEventsResult' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '413': { description: Body over 1 MiB., content: { application/problem+json: { schema: { $ref: '../openapi.yaml#/components/schemas/Problem' } } } }
+          '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
+
+  schemas:
+    RuntimeEventsResult:
+      type: object
+      required: [accepted, matched, unmatched, ignored]
+      properties:
+        accepted: { type: integer, description: 'Events in the request (matched + unmatched + ignored).' }
+        matched: { type: integer, description: 'Stored and attached to an asset.' }
+        unmatched: { type: integer, description: 'Stored with no asset: the pod or workload is not in the inventory.' }
+        ignored: { type: integer, description: 'Accepted and not stored (Tetragon process_exit, process_throttle).' }

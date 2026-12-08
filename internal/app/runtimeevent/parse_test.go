@@ -155,11 +155,10 @@ func TestDecode_EventCountLimit(t *testing.T) {
 	require.Contains(t, err.Error(), "more than 100 events")
 }
 
-func TestDecode_OversizedBodyIsTheReadersError(t *testing.T) {
+func TestDecode_OversizedBodyIsTooLarge(t *testing.T) {
 	rec := http.MaxBytesReader(nil, readCloser{strings.NewReader(strings.Repeat("x", 100))}, 10)
 	_, err := Decode(rec, "prod", now)
-	var tooBig *http.MaxBytesError
-	require.ErrorAs(t, err, &tooBig)
+	require.ErrorIs(t, err, ErrTooLarge)
 	require.NotErrorIs(t, err, ErrInvalid)
 }
 

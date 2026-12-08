@@ -275,6 +275,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime-events/{cluster}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deliver runtime sensor events for one cluster
+         * @description The path names the cluster exactly as the Kubernetes connector stores it (asset ids are `<cluster>/...`); a cluster with no live `<cluster>/cluster` asset is 404, with one body for every not-found reason. The body is the sensors' native JSON in any of three framings: one JSON object, a JSON array of objects, or newline-delimited JSON objects. Each object is recognised by shape: a Falco alert (`rule`, `output`, `priority`, `time` strings, optional `hostname` and `output_fields`) or a Tetragon event (exactly one of `process_exec`, `process_kprobe`, `process_tracepoint`, `process_uprobe`, `process_loader`, `process_lsm`, `process_usdt` holding an object with a `process`, plus `time` and `node_name`). `process_exit` and `process_throttle` are accepted and not stored (counted as ignored). Unknown fields are ignored; an object matching neither shape makes the whole request a 400 naming its index. Each event is attached by exact asset id to its pod's owning workload, else the pod, else (for a host-level event) the cluster; an event that finds no asset is stored as unmatched, never attached to a similar name. Nothing is truncated: over 100 events is 400, over 1 MiB is 413. Free text is clipped and an event time more than 5 minutes ahead or more than 7 days old is rejected. Stored data is a bounded sample (at most 8 rows per asset, rule and hour, kept 30 days), not a count. Rate limit: 600 events a minute per key, burst 1200, charged per event; a request over it is refused whole with 429 and Retry-After, and nothing is stored.
+         */
+        post: operations["postRuntimeEvents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}/disk-scan": {
         parameters: {
             query?: never;
@@ -2071,6 +2091,16 @@ export interface components {
             cve_matchable_known: boolean;
             /** @description Empty when known. byoa_incomplete, byoa_stale, unknown_release, or an asset.CVEGap* value such as no_advisory_source, advisory_source_disabled, eol_distro, no_source_package_names. */
             gap: string;
+        };
+        RuntimeEventsResult: {
+            /** @description Events in the request (matched + unmatched + ignored). */
+            accepted: number;
+            /** @description Stored and attached to an asset. */
+            matched: number;
+            /** @description Stored with no asset: the pod or workload is not in the inventory. */
+            unmatched: number;
+            /** @description Accepted and not stored (Tetragon process_exit, process_throttle). */
+            ignored: number;
         };
         /**
          * @description Why a volume has no trustworthy package inventory.
@@ -4659,6 +4689,48 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             /** @description Body over 4 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    postRuntimeEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cluster name as the Kubernetes connector stores it. */
+                cluster: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": unknown;
+                "application/x-ndjson": unknown;
+            };
+        };
+        responses: {
+            /** @description Accepted. Stored events are counted as matched or unmatched; dropped ones as ignored. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeEventsResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Body over 1 MiB. */
             413: {
                 headers: {
                     [name: string]: unknown;

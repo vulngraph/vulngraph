@@ -41,6 +41,7 @@ tags:
   - name: kev
   - name: drift
   - name: pkginv
+  - name: runtimeevent
   - name: diskscan
   - name: compliance
   - name: explore
@@ -80,6 +81,8 @@ paths:
     $ref: './domains/pkginv.yaml#/components/pathItems/putAssetPackageInventory'
   /api/package-inventory:
     $ref: './domains/pkginv.yaml#/components/pathItems/putPackageInventory'
+  /api/runtime-events/{cluster}:
+    $ref: './domains/runtimeevent.yaml#/components/pathItems/postRuntimeEvents'
   /api/assets/{id}/disk-scan:
     $ref: './domains/diskscan.yaml#/components/pathItems/getAssetDiskScan'
   /api/disk-scans:

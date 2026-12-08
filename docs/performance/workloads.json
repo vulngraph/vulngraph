@@ -4771,6 +4771,23 @@
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
     {
+      "id": "http.runtime_events",
+      "title": "http / runtime_events",
+      "owner": "performance-assurance (#19)",
+      "weight": 5,
+      "rationale": "Availability, ingestion completeness, freshness or recovery depends on this path.",
+      "budget": "transport",
+      "scenarios": [
+        "transport"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "http:POST /api/runtime-events/{cluster}",
+        "openapi:/api/runtime-events/{cluster}"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
       "id": "http.saved_queries",
       "title": "http / saved queries",
       "owner": "performance-assurance (#19)",
@@ -6249,8 +6266,10 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/app/runtimeevent/domain.go",
+        "module:internal/app/runtimeevent/handler.go",
         "module:internal/app/runtimeevent/parse.go",
-        "module:internal/app/runtimeevent/repo.go"
+        "module:internal/app/runtimeevent/repo.go",
+        "module:internal/app/runtimeevent/service.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

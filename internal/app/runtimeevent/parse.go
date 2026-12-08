@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,10 +15,14 @@ import (
 // Decode reads a delivery in any of the three framings (one JSON object, a
 // JSON array of objects, newline-delimited objects) and normalises each object
 // from the sensor's native shape. A body over the reader's size limit returns
-// that error wrapped, so the transport can answer 413. Anything else wrong is
+// ErrTooLarge, so the transport can answer 413. Anything else wrong is
 // ErrInvalid naming the index of the offending event.
 func Decode(r io.Reader, cluster string, now time.Time) (Batch, error) {
 	body, err := io.ReadAll(r)
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return Batch{}, fmt.Errorf("Decode: %w", ErrTooLarge)
+	}
 	if err != nil {
 		return Batch{}, fmt.Errorf("Decode: %w", err)
 	}

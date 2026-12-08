@@ -63,6 +63,8 @@ var (
 	// ErrInvalid wraps a validation failure; the message names the event index
 	// and field, never the submitted value.
 	ErrInvalid = errors.New("runtimeevent: invalid events")
+	// ErrTooLarge is a body over the transport's size limit.
+	ErrTooLarge = errors.New("runtimeevent: request body too large")
 	// ErrForbidden is a caller that is not a runtime_events-scoped key of an admin.
 	ErrForbidden = errors.New("runtimeevent: a runtime_events-scoped API key is required")
 	// ErrClusterNotFound covers a cluster with no live asset, however it is named.

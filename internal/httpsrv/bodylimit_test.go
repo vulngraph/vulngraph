@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
+	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 )
 
 // readAllHandler mimics a JSON handler: it reads the whole body and reports
@@ -103,4 +104,10 @@ func TestWithBodyLimit_PackageInventoryRoutes(t *testing.T) {
 		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code, path)
 	}
 	require.Equal(t, defaultMaxBodyBytes, bodyLimitFor("/api/assets/i-0abc/changes"), "other asset routes keep the default")
+}
+
+// A runtime-events delivery is capped at the default limit, which the decoder's
+// own MaxBodyBytes matches: the transport cuts the body, the decoder never sees more.
+func TestBodyLimit_RuntimeEventsMatchesTheDecoder(t *testing.T) {
+	require.Equal(t, int64(runtimeevent.MaxBodyBytes), bodyLimitFor("/api/runtime-events/prod"))
 }

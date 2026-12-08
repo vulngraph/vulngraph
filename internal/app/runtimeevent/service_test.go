@@ -1,0 +1,264 @@
+package runtimeevent
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+)
+
+type fakeStore struct {
+	mu   sync.Mutex
+	rows []Row
+	err  error
+}
+
+func (f *fakeStore) Insert(_ context.Context, rows []Row) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.rows = append(f.rows, rows...)
+	return nil
+}
+
+type fakeAssets struct {
+	assets map[string]asset.Asset
+	live   map[string]bool
+	calls  int
+}
+
+func (f *fakeAssets) ByIDs(_ context.Context, ids []string) ([]asset.Asset, error) {
+	f.calls++
+	var out []asset.Asset
+	for _, id := range ids {
+		if a, ok := f.assets[id]; ok {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeAssets) LiveIDs(_ context.Context, ids []string) ([]string, error) {
+	f.calls++
+	var out []string
+	for _, id := range ids {
+		if f.live[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+type auditRow struct {
+	action, targetType, targetID string
+	details                      map[string]any
+}
+
+type fakeAudit struct{ rows []auditRow }
+
+func (f *fakeAudit) Record(_ context.Context, action, targetType, targetID string, details map[string]any) {
+	f.rows = append(f.rows, auditRow{action, targetType, targetID, details})
+}
+
+type rig struct {
+	svc    *Service
+	store  *fakeStore
+	assets *fakeAssets
+	audit  *fakeAudit
+}
+
+var admin = Principal{KeyID: "key-a", Scope: "runtime_events", OwnerRole: "admin"}
+
+func podAsset(cluster, ns, name, ownerKind, owner string) asset.Asset {
+	meta := map[string]string{"namespace": ns}
+	if owner != "" {
+		meta["owner_kind"], meta["owner_name"] = ownerKind, owner
+	}
+	return asset.Asset{ID: fmt.Sprintf("%s/pod/%s/%s", cluster, ns, name), Type: "k8s_pod", Region: cluster, Metadata: meta}
+}
+
+func newRig() *rig {
+	as := &fakeAssets{assets: map[string]asset.Asset{}, live: map[string]bool{}}
+	add := func(a asset.Asset) { as.assets[a.ID], as.live[a.ID] = a, true }
+	for _, cluster := range []string{"prod", "staging"} {
+		add(asset.Asset{ID: cluster + "/cluster", Type: "k8s_cluster"})
+		add(asset.Asset{ID: cluster + "/deployment/shop/web", Type: "k8s_deployment"})
+	}
+	add(podAsset("prod", "shop", "web-5d8f7c9b6-x2k4q", "Deployment", "web"))
+	add(podAsset("prod", "shop", "bare", "", ""))
+	// Same pod name in another cluster, owned by a workload that does not exist there.
+	add(podAsset("staging", "shop", "db-0", "StatefulSet", "db"))
+	r := &rig{store: &fakeStore{}, assets: as, audit: &fakeAudit{}}
+	r.svc = NewService(r.store, as, r.audit, auth.NewKeyedLimiter(600, 1200))
+	r.svc.now = func() time.Time { return now }
+	return r
+}
+
+func falcoBody(ns, pod string) string {
+	fields := ""
+	if pod != "" {
+		fields = fmt.Sprintf(`,"output_fields":{"k8s.ns.name":%q,"k8s.pod.name":%q}`, ns, pod)
+	}
+	return `{"rule":"r","output":"o","priority":"Notice","time":"2026-12-08T10:00:00Z"` + fields + `}`
+}
+
+func tetragonBody(ns, pod, workload, kind string) string {
+	return fmt.Sprintf(`{"process_exec":{"process":{"binary":"/bin/x","pod":{"namespace":%q,"name":%q,"workload":%q,"workload_kind":%q}}},"node_name":"n","time":"2026-12-08T10:00:00Z"}`,
+		ns, pod, workload, kind)
+}
+
+func (r *rig) deliver(cluster, body string) (Counts, error) {
+	return r.svc.Deliver(context.Background(), admin, cluster, strings.NewReader(body))
+}
+
+func TestDeliver_MapsEventsToAssetsWithoutGuessing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cluster, body, want string
+	}{
+		"pod with a Deployment owner is the owner":   {"prod", falcoBody("shop", "web-5d8f7c9b6-x2k4q"), "prod/deployment/shop/web"},
+		"bare pod is the pod":                        {"prod", falcoBody("shop", "bare"), "prod/pod/shop/bare"},
+		"pod gone, Tetragon names an existing owner": {"prod", tetragonBody("shop", "web-gone-1", "web", "Deployment"), "prod/deployment/shop/web"},
+		"pod gone, Tetragon owner asset absent":      {"prod", tetragonBody("shop", "api-gone-1", "api", "Deployment"), ""},
+		"pod gone, Falco has no workload":            {"prod", falcoBody("shop", "web-gone-1"), ""},
+		"pod gone, workload kind not a controller":   {"prod", tetragonBody("shop", "web-gone-1", "web", "ReplicaSet"), ""},
+		"host-level event is the cluster":            {"prod", falcoBody("", ""), "prod/cluster"},
+		"pod without a namespace is not guessed":     {"prod", `{"rule":"r","output":"o","priority":"Notice","time":"2026-12-08T10:00:00Z","output_fields":{"k8s.pod.name":"bare"}}`, ""},
+		"same-named pod of another cluster":          {"prod", falcoBody("shop", "db-0"), ""},
+		"owner absent in the pod's own cluster":      {"staging", falcoBody("shop", "db-0"), "staging/pod/shop/db-0"},
+		"other cluster, same workload name":          {"staging", falcoBody("shop", "web-5d8f7c9b6-x2k4q"), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig()
+			counts, err := r.deliver(tc.cluster, tc.body)
+			require.NoError(t, err)
+			require.Len(t, r.store.rows, 1)
+			require.Equal(t, tc.want, r.store.rows[0].AssetID)
+			require.Equal(t, tc.cluster, r.store.rows[0].Cluster)
+			require.Equal(t, now, r.store.rows[0].IngestedAt)
+			wantMatched := 0
+			if tc.want != "" {
+				wantMatched = 1
+			}
+			require.Equal(t, Counts{Accepted: 1, Matched: wantMatched, Unmatched: 1 - wantMatched}, counts)
+		})
+	}
+}
+
+func TestDeliver_ADeadPodIsNotMatched(t *testing.T) {
+	r := newRig()
+	r.assets.live["prod/pod/shop/bare"] = false
+	_, err := r.deliver("prod", falcoBody("shop", "bare"))
+	require.NoError(t, err)
+	require.Empty(t, r.store.rows[0].AssetID)
+
+	r = newRig()
+	r.assets.live["prod/deployment/shop/web"] = false
+	_, err = r.deliver("prod", falcoBody("shop", "web-5d8f7c9b6-x2k4q"))
+	require.NoError(t, err)
+	require.Equal(t, "prod/pod/shop/web-5d8f7c9b6-x2k4q", r.store.rows[0].AssetID, "owner gone: the pod itself")
+}
+
+func TestDeliver_CountsAndLookupsPerRequest(t *testing.T) {
+	r := newRig()
+	exit := `{"process_exit":{"process":{}},"node_name":"n","time":"2026-12-08T10:00:00Z"}`
+	body := "[" + strings.Join([]string{falcoBody("shop", "bare"), falcoBody("shop", "bare"), falcoBody("", ""), falcoBody("shop", "nope"), exit}, ",") + "]"
+	counts, err := r.deliver("prod", body)
+	require.NoError(t, err)
+	require.Equal(t, Counts{Accepted: 5, Matched: 3, Unmatched: 1, Ignored: 1}, counts)
+	require.Len(t, r.store.rows, 4, "ignored events are not stored")
+	require.LessOrEqual(t, r.assets.calls, 3, "one cluster check, one pod read, one liveness check")
+}
+
+func TestDeliver_UnknownClusterIsNotFound(t *testing.T) {
+	for _, cluster := range []string{"nope", "prod/pod", "..", "", "a b", strings.Repeat("a", 300)} {
+		r := newRig()
+		_, err := r.deliver(cluster, falcoBody("", ""))
+		require.ErrorIs(t, err, ErrClusterNotFound, cluster)
+		require.Empty(t, r.store.rows)
+		require.Len(t, r.audit.rows, 1)
+		require.Equal(t, "cluster_not_found", r.audit.rows[0].details["reason"])
+	}
+	r := newRig()
+	r.assets.live["prod/cluster"] = false
+	_, err := r.deliver("prod", falcoBody("", ""))
+	require.ErrorIs(t, err, ErrClusterNotFound, "a cluster asset that is not live")
+}
+
+func TestDeliver_RefusalsAreAuditedWithoutSubmittedText(t *testing.T) {
+	r := newRig()
+	_, err := r.svc.Deliver(context.Background(), Principal{KeyID: "k", Scope: "inventory", OwnerRole: "admin"}, "prod", strings.NewReader(falcoBody("", "")))
+	require.ErrorIs(t, err, ErrForbidden)
+	_, err = r.deliver("prod", `{"hello":"secret-value"}`)
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = r.deliver("evil\nname", falcoBody("", ""))
+	require.ErrorIs(t, err, ErrClusterNotFound)
+	r.store.err = fmt.Errorf("down")
+	_, err = r.deliver("prod", falcoBody("", ""))
+	require.Error(t, err)
+
+	reasons := []string{}
+	for _, row := range r.audit.rows {
+		require.Equal(t, AuditActionRefused, row.action)
+		reasons = append(reasons, row.details["reason"].(string))
+		require.NotContains(t, fmt.Sprint(row.details), "secret-value")
+	}
+	require.Equal(t, []string{"forbidden", "invalid", "cluster_not_found", "error"}, reasons)
+	require.Equal(t, "unknown", r.audit.rows[2].targetID, "an unusable cluster name is never audited verbatim")
+	require.Equal(t, "prod", r.audit.rows[1].targetID)
+	require.Equal(t, "k", r.audit.rows[0].details["runtime_events_key_id"])
+}
+
+func TestDeliver_ForbiddenReadsNothing(t *testing.T) {
+	r := newRig()
+	body := &countingReader{}
+	_, err := r.svc.Deliver(context.Background(), Principal{}, "prod", body)
+	require.ErrorIs(t, err, ErrForbidden)
+	require.Zero(t, body.reads)
+	require.Zero(t, r.assets.calls)
+}
+
+type countingReader struct{ reads int }
+
+func (c *countingReader) Read([]byte) (int, error) { c.reads++; return 0, fmt.Errorf("read") }
+
+func TestDeliver_RateLimitIsPerEventAndPerKey(t *testing.T) {
+	r := newRig()
+	hundred := "[" + strings.TrimSuffix(strings.Repeat(falcoBody("", "")+",", 100), ",") + "]"
+	for i := range 12 {
+		_, err := r.deliver("prod", hundred)
+		require.NoError(t, err, "request %d", i)
+	}
+	_, err := r.deliver("prod", hundred)
+	var limited *RateLimitError
+	require.ErrorAs(t, err, &limited)
+	require.ErrorIs(t, err, ErrRateLimited)
+	require.GreaterOrEqual(t, limited.RetryAfterSeconds(), 1)
+	require.Len(t, r.store.rows, 1200, "a refused request stores nothing")
+	require.Equal(t, "rate_limited", r.audit.rows[len(r.audit.rows)-1].details["reason"])
+
+	other := Principal{KeyID: "key-b", Scope: "runtime_events", OwnerRole: "admin"}
+	_, err = r.svc.Deliver(context.Background(), other, "prod", strings.NewReader(hundred))
+	require.NoError(t, err, "another key has its own bucket")
+
+	r2 := newRig()
+	_, err = r2.deliver("prod", `{"hello":1}`)
+	require.ErrorIs(t, err, ErrInvalid)
+	for range 12 {
+		_, err = r2.deliver("prod", hundred)
+		require.NoError(t, err, "a malformed request took no tokens")
+	}
+}
+
+func TestRateLimitError_RetryAfterRoundsUp(t *testing.T) {
+	require.Equal(t, 1, (&RateLimitError{RetryAfter: time.Millisecond}).RetryAfterSeconds())
+	require.Equal(t, 3, (&RateLimitError{RetryAfter: 2100 * time.Millisecond}).RetryAfterSeconds())
+}

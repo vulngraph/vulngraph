@@ -36,6 +36,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/policy"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
@@ -76,6 +77,9 @@ type Handlers struct {
 	// PkgInv takes package inventories from a customer's own agent
 	// (inventory-scoped API keys only); nil skips registration.
 	PkgInv *pkginv.Handler
+	// RuntimeEvents takes Falco and Tetragon events a customer's forwarder
+	// delivers (runtime_events-scoped API keys only); nil skips registration.
+	RuntimeEvents *runtimeevent.Handler
 	// DiskScan serves agentless disk-scan results and the per-connector opt-in;
 	// nil skips registration.
 	DiskScan   *diskscan.Handler
@@ -170,6 +174,12 @@ func New(addr string, h Handlers) *http.Server {
 	if h.PkgInv != nil {
 		mux.HandleFunc("PUT /api/assets/{id}/package-inventory", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.PkgInv.PutForAsset)))
 		mux.HandleFunc("PUT /api/package-inventory", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.PkgInv.Put)))
+	}
+	// Runtime events from a customer's own sensors, through a forwarder. Same
+	// shape as the package-inventory routes: the key maps to viewer, the handler
+	// requires the runtime_events scope itself.
+	if h.RuntimeEvents != nil {
+		mux.HandleFunc("POST /api/runtime-events/{cluster}", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.RuntimeEvents.Post)))
 	}
 	// Disk scan: reads for any role; the opt-in is the standing approval for
 	// reading (and creating) VM snapshots, so it is session-only and admin-only.

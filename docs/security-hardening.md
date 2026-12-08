@@ -842,7 +842,7 @@ Remediation and review, written by their own domains:
 | `executor.run_marked_failed` | an admin releases a stalled decision run |
 | `suppress.suppress` / `suppress.unsuppress` / `suppress.review` / `suppress.carry` | a finding is suppressed, unsuppressed, reviewed, or its suppression carried to a superseding finding |
 | `suppress.refused` | an API key asked to suppress or renew a finding only a person may (details: `reason`, `operation`) |
-| `note.add` / `note.confirm` / `note.delete` | a note is added, confirmed or deleted (target: the asset or finding it is on; details: `note_id`, and for an add its `status`, `author_kind` and `expires_at`) |
+| `note.add` / `note.confirm` / `note.delete` | a note is added, confirmed or deleted (target: the asset or finding it is on; details: `note_id`, and for an add its `status`, `author_kind` and `expires_at`; a delete also records the note's `author`, `status` and full `body`, so a deleted note's text stays in the audit trail for the audit retention period) |
 | `governor_verdict` | a queue verdict, signed in or by email link |
 | `governor_execution` | a decision's fix ran through approve-and-run |
 | `decision` | the agent's remediation decision for a finding |

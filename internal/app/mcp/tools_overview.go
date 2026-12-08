@@ -19,7 +19,7 @@ func (h *Handler) WithEstateOverview(o EstateOverview) *Handler {
 		Description: "A small precomputed picture of the estate for orientation: open findings (by severity, score band, top owners and environments), " +
 			"graph size and readiness, connectors and their last sync, inventory changes in the last 24 hours, and suppressions. " +
 			"Each section has its own known flag: known false means NOT MEASURED, never zero or none, and its values must be ignored. " +
-			"The snapshot may be up to a minute old (see generated_at); verify specifics with the other tools.",
+			"The snapshot is normally under a minute old, and up to five minutes old when a refresh is failing or slow (see generated_at); verify specifics with the other tools.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
 			ov, err := o.Get(ctx)

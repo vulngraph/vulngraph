@@ -21,7 +21,7 @@ Anyone signed in can read notes. Adding, confirming and deleting a note needs th
 A note written through an API key, including the MCP `add_note` tool, is stored as **proposed**.
 It expires within 30 days, and everywhere it is shown it is labelled as written by an agent and not
 confirmed. An admin signed in to the web app can confirm it, which records who vouched for it, or
-delete it. Confirming does not extend the expiry, and an API key cannot confirm a note. The
+delete it. Confirming does not extend the expiry, and an API key can neither confirm nor delete a note. The
 investigation chat reads notes but cannot write them.
 
 ## Notes never change a decision

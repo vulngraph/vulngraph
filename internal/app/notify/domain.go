@@ -67,7 +67,7 @@ var AllEventTypes = []EventType{
 // set as the list response's unwired_event_types (both in handler.go), which
 // the Alert Channels UI labels "not emitted yet".
 //
-//   - EventDrift: asset.DriftEvents (internal/app/asset/drift.go) computes this
+//   - EventDrift: asset.CHRepo.ReadDrift and ReadPGDrift (internal/app/asset/drift.go) compute this
 //     today only as an on-demand read for the /investigate/drift dashboard —
 //     nothing turns a new drift event into a push. Wiring it needs a periodic
 //     job that diffs drift events since its last tick and Dispatches one.

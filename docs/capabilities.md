@@ -256,7 +256,7 @@ session-only route turns it away).
 
 The investigation chat and MCP clients read the same evidence. Each chat turn starts with a
 small estate overview (open findings, graph readiness, connectors, the last day's inventory
-changes, suppressions), cached for a minute; a section that could not be read is shown as not
+changes, suppressions), normally under a minute old and up to five minutes old when a refresh is failing or slow; a section that could not be read is shown as not
 measured, never as zero, and MCP serves it as `get_estate_overview`. The chat can
 `investigate_resource` (one asset, IP, instance ID, ARN or hostname, with the asset, its
 highest-scoring findings as compact rows and the blast radius: the assets it can reach),

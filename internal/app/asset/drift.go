@@ -184,6 +184,7 @@ func (r *CHRepo) ReadDrift(ctx context.Context, since time.Duration, limit int, 
 	}
 	truncated = truncated || len(events)-newAssets >= limit
 
+	truncated = truncated || len(events) > limit
 	events = mergeDriftEvents(events, limit)
 	if withFindings {
 		events = r.enrichWithFindings(ctx, events)
@@ -516,6 +517,7 @@ func (r *CHRepo) ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.D
 	}
 
 	events = r.enrichAssetContext(ctx, events)
+	truncated = truncated || len(events) > limit
 	events = mergeDriftEvents(events, limit)
 	if withFindings {
 		events = r.enrichWithFindings(ctx, events)

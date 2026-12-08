@@ -4,6 +4,7 @@ package asset
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -156,4 +157,52 @@ func TestCHRepo_DriftQueriesRunAndApplyInventoryGate(t *testing.T) {
 	require.Equal(t, live, enriched[0].AssetID)
 	require.Equal(t, "ec2_instance", enriched[0].AssetType)
 	require.Equal(t, "us-east-1", enriched[0].Region)
+}
+
+// Each drift query can return fewer rows than the limit while the merged list
+// is still cut to it: that cut drops events, so the read is truncated.
+func TestCHRepo_DriftTruncatedWhenTheMergeDropsRows(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	repo := NewCHRepo(ch)
+	svc := NewService(repo)
+
+	p := "it-drift-merge-" + time.Now().Format("150405.000000") + "-"
+	now := time.Now().Truncate(time.Second)
+	t.Cleanup(func() {
+		_ = ch.Exec(context.Background(), "ALTER TABLE assets DELETE WHERE id LIKE ?", p+"%")
+		_ = ch.Exec(context.Background(), "ALTER TABLE graph_edges DELETE WHERE src_id LIKE ?", p+"%")
+	})
+	var assets []Asset
+	for i := 0; i < 3; i++ {
+		assets = append(assets, Asset{ID: fmt.Sprintf("%svm%d", p, i), Name: "vm", Type: "ec2_instance", Provider: ProviderAWS, DiscoveredAt: now, LastSeen: now})
+	}
+	require.NoError(t, svc.Ingest(ctx, assets, nil))
+	require.NoError(t, ch.Batch(ctx,
+		`INSERT INTO graph_edges (src_id, src_type, dst_id, dst_type, edge_type, properties, synced_at)`,
+		func(b driver.Batch) error {
+			for _, a := range assets {
+				if err := b.Append(a.ID, "ec2_instance", "internet", "internet", "exposed_to_internet", "{}", now); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+
+	all, err := repo.ReadDrift(ctx, time.Hour, 5000, false)
+	require.NoError(t, err)
+	counts := map[DriftKind]int{}
+	for _, e := range all.Events {
+		counts[e.Kind]++
+	}
+	require.GreaterOrEqual(t, counts[DriftKindNewAsset], 3)
+	require.GreaterOrEqual(t, counts[DriftKindNewExposure], 3)
+
+	limit := max(counts[DriftKindNewAsset], counts[DriftKindNewExposure]) + 1
+	read, err := repo.ReadDrift(ctx, time.Hour, limit, false)
+	require.NoError(t, err)
+	require.Len(t, read.Events, limit)
+	require.True(t, read.Truncated, "each query is under the limit, the merged list is over it")
 }

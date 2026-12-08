@@ -24,7 +24,7 @@ type NoteWriter interface {
 // noteInputErrors are the add failures the caller can fix by changing its
 // arguments; anything else is an internal failure.
 var noteInputErrors = []error{
-	note.ErrInvalidSubjectKind, note.ErrMissingSubjectID, note.ErrEmptyBody, note.ErrBodyTooLong,
+	note.ErrInvalidSubjectKind, note.ErrMissingSubjectID, note.ErrSubjectIDTooLong, note.ErrEmptyBody, note.ErrBodyTooLong,
 	note.ErrMissingExpiry, note.ErrExpiryInPast, note.ErrExpiryTooFar, note.ErrAgentExpiryTooFar, note.ErrTooManyNotes,
 }
 

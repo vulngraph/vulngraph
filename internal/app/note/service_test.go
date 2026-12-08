@@ -152,6 +152,29 @@ func TestAdd_SubjectValidation(t *testing.T) {
 	require.ErrorIs(t, err, ErrMissingSubjectID)
 }
 
+func TestAdd_SubjectIDBounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		id      string
+		wantErr error
+	}{
+		{"exactly the limit", strings.Repeat("a", MaxSubjectIDBytes), nil},
+		{"one byte over", strings.Repeat("a", MaxSubjectIDBytes+1), ErrSubjectIDTooLong},
+		{"multibyte over by bytes", strings.Repeat("é", MaxSubjectIDBytes/2+1), ErrSubjectIDTooLong},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := clockedService(newFakeRepo())
+			req := newReq("ok", 10*day)
+			req.SubjectID = tc.id
+			_, err := svc.Add(context.Background(), req)
+			require.ErrorIs(t, err, tc.wantErr)
+			_, err = svc.ForSubject(context.Background(), SubjectAsset, tc.id)
+			require.ErrorIs(t, err, tc.wantErr)
+		})
+	}
+}
+
 func TestAdd_ExpiryBounds(t *testing.T) {
 	cases := []struct {
 		name    string

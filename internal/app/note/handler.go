@@ -128,6 +128,8 @@ func writeInputError(w http.ResponseWriter, err error) bool {
 		out = errs.InvalidInput("subject_kind must be asset or finding")
 	case errors.Is(err, ErrMissingSubjectID):
 		out = errs.InvalidInput("subject_id is required")
+	case errors.Is(err, ErrSubjectIDTooLong):
+		out = errs.InvalidInput("subject_id may be at most 512 bytes")
 	case errors.Is(err, ErrEmptyBody):
 		out = errs.InvalidInput("body is required")
 	case errors.Is(err, ErrBodyTooLong):

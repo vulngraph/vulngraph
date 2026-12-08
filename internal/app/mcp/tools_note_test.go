@@ -93,6 +93,13 @@ func TestAddNote_DomainValidationIsInvalidParams(t *testing.T) {
 	}
 }
 
+func TestAddNote_OversizedSubjectIDIsInvalidParams(t *testing.T) {
+	resp := rpcCtx(t, adminCtx(), noteHandler(note.NewService(nil)), addNoteCall(
+		`{"subject_kind":"asset","subject_id":"`+strings.Repeat("a", note.MaxSubjectIDBytes+1)+`","body":"b","expires_in_days":7}`))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInvalidParams, resp.Error.Code)
+}
+
 func TestAddNote_RefusesNonAdminAndAnonymous(t *testing.T) {
 	for name, ctx := range map[string]context.Context{"viewer": viewerCtx(), "anonymous": context.Background()} {
 		t.Run(name, func(t *testing.T) {

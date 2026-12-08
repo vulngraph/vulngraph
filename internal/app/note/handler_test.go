@@ -79,6 +79,7 @@ func TestAddHandler_Errors(t *testing.T) {
 		{"not json", `not json`, http.StatusBadRequest, "request body must be JSON"},
 		{"bad kind", `{"subject_kind":"user","subject_id":"a","body":"x","expires_at":"` + validExpiry + `"}`, http.StatusBadRequest, "subject_kind"},
 		{"missing subject", `{"subject_kind":"asset","body":"x","expires_at":"` + validExpiry + `"}`, http.StatusBadRequest, "subject_id is required"},
+		{"subject too long", `{"subject_kind":"asset","subject_id":"` + strings.Repeat("a", MaxSubjectIDBytes+1) + `","body":"x","expires_at":"` + validExpiry + `"}`, http.StatusBadRequest, "512 bytes"},
 		{"empty body", addBody("  "), http.StatusBadRequest, "body is required"},
 		{"body too long", addBody(strings.Repeat("a", MaxBodyRunes+1)), http.StatusBadRequest, "2000"},
 		{"missing expiry", `{"subject_kind":"asset","subject_id":"a","body":"x"}`, http.StatusBadRequest, "expires_at is required"},
@@ -137,7 +138,8 @@ func TestListHandler(t *testing.T) {
 
 func TestListHandler_BadQuery_400(t *testing.T) {
 	h, _, _ := newTestHandler()
-	for _, url := range []string{"/api/notes", "/api/notes?subject_kind=asset", "/api/notes?subject_kind=x&subject_id=a"} {
+	for _, url := range []string{"/api/notes", "/api/notes?subject_kind=asset", "/api/notes?subject_kind=x&subject_id=a",
+		"/api/notes?subject_kind=asset&subject_id=" + strings.Repeat("a", MaxSubjectIDBytes+1)} {
 		rec := httptest.NewRecorder()
 		h.List(rec, httptest.NewRequest(http.MethodGet, url, nil))
 		require.Equal(t, http.StatusBadRequest, rec.Code, url)

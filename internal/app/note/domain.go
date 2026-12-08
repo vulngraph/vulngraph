@@ -32,6 +32,9 @@ const (
 // Limits.
 const (
 	MaxBodyRunes = 2000
+	// MaxSubjectIDBytes bounds subject_id: it is an indexed key, and a very long
+	// one is rejected by the index.
+	MaxSubjectIDBytes = 512
 	// MaxActivePerSubject caps unexpired notes on one asset or finding, so a
 	// subject's notes stay readable in an assistant's context window.
 	MaxActivePerSubject = 20
@@ -103,6 +106,7 @@ var (
 	ErrNotFound           = errors.New("note: not found")
 	ErrInvalidSubjectKind = errors.New("note: subject_kind must be asset or finding")
 	ErrMissingSubjectID   = errors.New("note: subject_id is required")
+	ErrSubjectIDTooLong   = errors.New("note: subject_id is too long")
 	ErrEmptyBody          = errors.New("note: body is required")
 	ErrBodyTooLong        = errors.New("note: body is too long")
 	ErrMissingExpiry      = errors.New("note: expires_at is required")
@@ -137,6 +141,8 @@ func normalize(in NewNote) (NewNote, error) {
 		return in, ErrInvalidSubjectKind
 	case in.SubjectID == "":
 		return in, ErrMissingSubjectID
+	case len(in.SubjectID) > MaxSubjectIDBytes:
+		return in, fmt.Errorf("%w: at most %d bytes", ErrSubjectIDTooLong, MaxSubjectIDBytes)
 	case in.Body == "":
 		return in, ErrEmptyBody
 	case utf8.RuneCountInString(in.Body) > MaxBodyRunes:

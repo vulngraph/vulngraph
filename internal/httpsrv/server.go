@@ -177,9 +177,13 @@ func New(addr string, h Handlers) *http.Server {
 	}
 	// Runtime events from a customer's own sensors, through a forwarder. Same
 	// shape as the package-inventory routes: the key maps to viewer, the handler
-	// requires the runtime_events scope itself.
+	// requires the runtime_events scope itself. The two reads are for people: any
+	// signed-in user for one asset, an admin for the unmatched summary; a
+	// runtime_events key is refused on both by its route allowlist.
 	if h.RuntimeEvents != nil {
 		mux.HandleFunc("POST /api/runtime-events/{cluster}", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.RuntimeEvents.Post)))
+		mux.HandleFunc("GET /api/assets/{id}/runtime-events", authH.RequireAuth(h.RuntimeEvents.GetAsset))
+		mux.HandleFunc("GET /api/runtime-events/unmatched", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.RuntimeEvents.GetUnmatched)))
 	}
 	// Disk scan: reads for any role; the opt-in is the standing approval for
 	// reading (and creating) VM snapshots, so it is session-only and admin-only.

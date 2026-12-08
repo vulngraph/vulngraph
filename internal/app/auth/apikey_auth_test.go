@@ -136,6 +136,8 @@ func TestRequireAuth_RuntimeEventsKeyIsConfinedToItsRoute(t *testing.T) {
 		{"PUT /api/package-inventory", http.MethodPut, "/api/package-inventory"},
 		{"GET /api/assets", http.MethodGet, "/api/assets"},
 		{"GET /api/auth/me", http.MethodGet, "/api/auth/me"},
+		{"GET /api/assets/{id}/runtime-events", http.MethodGet, "/api/assets/prod%2Fcluster/runtime-events"},
+		{"GET /api/runtime-events/unmatched", http.MethodGet, "/api/runtime-events/unmatched?cluster=prod"},
 	} {
 		require.Equal(t, http.StatusForbidden, run("gph_rt", rt.pattern, rt.method, rt.path), rt.pattern)
 	}

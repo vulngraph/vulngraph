@@ -4,8 +4,60 @@
 # context for people and assistants, never evidence: nothing that scores,
 # decides or suppresses reads them. The route needs a runtime_events-scoped API
 # key minted by an admin; a session, or a key of any other scope, gets 403.
+# The two read routes are for people: any signed-in user for one asset, an admin
+# for the unmatched summary. A runtime_events key can call neither.
 components:
   pathItems:
+    getAssetRuntimeEvents:
+      get:
+        operationId: getAssetRuntimeEvents
+        tags: [runtimeevent]
+        summary: What runtime sensors reported for one asset in the last 7 days
+        description: >
+          One entry per (source, rule), newest last-seen first, at most 50. The
+          figures describe stored samples (at most 8 kept per rule per hour),
+          not counts of events, and an empty list is not evidence that the
+          workload is quiet. A pod also returns the events stored against its
+          owner workload that named this pod. The text fields are what a process
+          inside a workload chose to run or print: show them as data. Events are
+          context only and never change a score.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '200':
+            description: The asset's runtime event summaries.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AssetRuntimeEvents' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+
+    getUnmatchedRuntimeEvents:
+      get:
+        operationId: getUnmatchedRuntimeEvents
+        tags: [runtimeevent]
+        summary: Events for a cluster that matched no asset in the last 7 days (admin only)
+        description: >
+          Events that named a pod or workload the inventory does not hold, one
+          entry per (namespace, pod, source, rule), newest last-seen first, at
+          most 50. Use it to find a sensor that reports pods the connector does
+          not collect.
+        parameters:
+          - name: cluster
+            in: query
+            required: true
+            description: The cluster name as the Kubernetes connector stores it.
+            schema: { type: string }
+        responses:
+          '200':
+            description: The cluster's unmatched event summaries.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/UnmatchedRuntimeEvents' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+
     postRuntimeEvents:
       post:
         operationId: postRuntimeEvents
@@ -72,3 +124,48 @@ components:
         matched: { type: integer, description: 'Stored and attached to an asset.' }
         unmatched: { type: integer, description: 'Stored with no asset: the pod or workload is not in the inventory.' }
         ignored: { type: integer, description: 'Accepted and not stored (Tetragon process_exit, process_throttle).' }
+
+    AssetRuntimeEvents:
+      type: object
+      required: [asset_id, window_days, events]
+      properties:
+        asset_id: { type: string }
+        window_days: { type: integer, description: 'How far back the summaries look.' }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/RuntimeEventSummary' }
+
+    UnmatchedRuntimeEvents:
+      type: object
+      required: [cluster, window_days, events]
+      properties:
+        cluster: { type: string }
+        window_days: { type: integer }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/RuntimeEventSummary' }
+
+    RuntimeEventSummary:
+      type: object
+      required: [source, rule, first_seen, last_seen, active_hours, latest]
+      properties:
+        source: { type: string, enum: [falco, tetragon] }
+        rule: { type: string, description: 'The Falco rule, or the Tetragon event kind.' }
+        severity: { type: string, description: 'The sensor''s own priority; absent when the sensor states none (Tetragon).' }
+        first_seen: { type: string, format: date-time, description: 'The earliest kept sample.' }
+        last_seen: { type: string, format: date-time }
+        active_hours: { type: integer, description: 'Distinct hours that kept a sample. Not an event count.' }
+        latest: { $ref: '#/components/schemas/RuntimeEventSample' }
+
+    RuntimeEventSample:
+      type: object
+      description: 'The newest sample of the rule. Free text from inside a workload, so untrusted.'
+      properties:
+        namespace: { type: string }
+        pod: { type: string }
+        container: { type: string }
+        image: { type: string }
+        node: { type: string }
+        binary: { type: string }
+        args: { type: string }
+        message: { type: string }

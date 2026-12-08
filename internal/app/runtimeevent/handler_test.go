@@ -34,7 +34,7 @@ func serve(t *testing.T, h *Handler, ctx context.Context, cluster, body string) 
 
 func handlerRig() (*Handler, *rig) {
 	r := newRig()
-	return NewHandler(r.svc), r
+	return NewHandler(r.svc, nil), r
 }
 
 func TestRuntimeEvents_WrongCaller_403(t *testing.T) {

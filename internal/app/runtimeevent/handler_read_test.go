@@ -1,0 +1,114 @@
+package runtimeevent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+)
+
+type fakeReads struct {
+	sums     []RuleSummary
+	err      error
+	gotID    string
+	gotCtx   string
+	unmatchN int
+}
+
+func (f *fakeReads) ForAssetID(_ context.Context, id string) ([]RuleSummary, error) {
+	f.gotID = id
+	return f.sums, f.err
+}
+
+func (f *fakeReads) Unmatched(_ context.Context, cluster string) ([]RuleSummary, error) {
+	f.gotCtx = cluster
+	f.unmatchN++
+	return f.sums, f.err
+}
+
+func getRead(h *Handler, path string) *httptest.ResponseRecorder {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/assets/{id}/runtime-events", h.GetAsset)
+	mux.HandleFunc("GET /api/runtime-events/unmatched", h.GetUnmatched)
+	req := httptest.NewRequestWithContext(sessionCtx("viewer"), http.MethodGet, path, nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func oneSummary() []RuleSummary {
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	return []RuleSummary{{
+		Source: SourceTetragon, Rule: "process_exec", FirstSeen: at.Add(-time.Hour), LastSeen: at, ActiveHours: 2,
+		Latest: Event{Namespace: "shop", Pod: "web-1", Binary: "/bin/sh", Args: "-c id"},
+	}}
+}
+
+func TestGetAsset_Shape(t *testing.T) {
+	reads := &fakeReads{sums: oneSummary()}
+	rec := getRead(NewHandler(nil, reads), "/api/assets/prod%2Fdeployment%2Fshop%2Fweb/runtime-events")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "prod/deployment/shop/web", reads.gotID)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, "prod/deployment/shop/web", got["asset_id"])
+	require.Equal(t, 7.0, got["window_days"])
+	events := got["events"].([]any)
+	require.Len(t, events, 1)
+	ev := events[0].(map[string]any)
+	require.Equal(t, "tetragon", ev["source"])
+	require.Equal(t, "process_exec", ev["rule"])
+	require.NotContains(t, ev, "severity", "a sensor that states none shows none")
+	require.Equal(t, 2.0, ev["active_hours"])
+	require.Equal(t, "2026-12-08T10:00:00Z", ev["last_seen"])
+	require.Equal(t, "-c id", ev["latest"].(map[string]any)["args"])
+}
+
+func TestGetAsset_NoEventsIsAnEmptyList(t *testing.T) {
+	rec := getRead(NewHandler(nil, &fakeReads{}), "/api/assets/x/runtime-events")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.JSONEq(t, `{"asset_id":"x","window_days":7,"events":[]}`, rec.Body.String())
+}
+
+func TestGetAsset_Failures(t *testing.T) {
+	notFound := getRead(NewHandler(nil, &fakeReads{err: fmt.Errorf("ForAssetID: %w", asset.ErrNotFound)}), "/api/assets/nope/runtime-events")
+	require.Equal(t, http.StatusNotFound, notFound.Code)
+
+	broken := getRead(NewHandler(nil, &fakeReads{err: errors.New("clickhouse down: secret-dsn")}), "/api/assets/x/runtime-events")
+	require.Equal(t, http.StatusInternalServerError, broken.Code, "a failed read is never an empty 200")
+	require.NotContains(t, broken.Body.String(), "secret-dsn")
+	require.NotContains(t, broken.Body.String(), `"events"`)
+}
+
+func TestGetUnmatched(t *testing.T) {
+	reads := &fakeReads{sums: oneSummary()}
+	h := NewHandler(nil, reads)
+	rec := getRead(h, "/api/runtime-events/unmatched?cluster=prod")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "prod", reads.gotCtx)
+	var got UnmatchedResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, "prod", got.Cluster)
+	require.Equal(t, 7, got.WindowDays)
+	require.Len(t, got.Events, 1)
+
+	for _, path := range []string{
+		"/api/runtime-events/unmatched",
+		"/api/runtime-events/unmatched?cluster=",
+		"/api/runtime-events/unmatched?cluster=a%2Fb",
+	} {
+		require.Equal(t, http.StatusBadRequest, getRead(h, path).Code, path)
+	}
+	require.Equal(t, 1, reads.unmatchN, "a bad cluster never reaches the store")
+
+	reads.err = errors.New("down")
+	require.Equal(t, http.StatusInternalServerError, getRead(h, "/api/runtime-events/unmatched?cluster=prod").Code)
+}

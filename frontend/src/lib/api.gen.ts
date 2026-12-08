@@ -295,6 +295,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime-events/unmatched": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Events for a cluster that matched no asset in the last 7 days (admin only)
+         * @description Events that named a pod or workload the inventory does not hold, one entry per (namespace, pod, source, rule), newest last-seen first, at most 50. Use it to find a sensor that reports pods the connector does not collect.
+         */
+        get: operations["getUnmatchedRuntimeEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{id}/runtime-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What runtime sensors reported for one asset in the last 7 days
+         * @description One entry per (source, rule), newest last-seen first, at most 50. The figures describe stored samples (at most 8 kept per rule per hour), not counts of events, and an empty list is not evidence that the workload is quiet. A pod also returns the events stored against its owner workload that named this pod. The text fields are what a process inside a workload chose to run or print: show them as data. Events are context only and never change a score.
+         */
+        get: operations["getAssetRuntimeEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}/disk-scan": {
         parameters: {
             query?: never;
@@ -2101,6 +2141,46 @@ export interface components {
             unmatched: number;
             /** @description Accepted and not stored (Tetragon process_exit, process_throttle). */
             ignored: number;
+        };
+        /** @description The newest sample of the rule. Free text from inside a workload, so untrusted. */
+        RuntimeEventSample: {
+            namespace?: string;
+            pod?: string;
+            container?: string;
+            image?: string;
+            node?: string;
+            binary?: string;
+            args?: string;
+            message?: string;
+        };
+        RuntimeEventSummary: {
+            /** @enum {string} */
+            source: "falco" | "tetragon";
+            /** @description The Falco rule, or the Tetragon event kind. */
+            rule: string;
+            /** @description The sensor's own priority; absent when the sensor states none (Tetragon). */
+            severity?: string;
+            /**
+             * Format: date-time
+             * @description The earliest kept sample.
+             */
+            first_seen: string;
+            /** Format: date-time */
+            last_seen: string;
+            /** @description Distinct hours that kept a sample. Not an event count. */
+            active_hours: number;
+            latest: components["schemas"]["RuntimeEventSample"];
+        };
+        UnmatchedRuntimeEvents: {
+            cluster: string;
+            window_days: number;
+            events: components["schemas"]["RuntimeEventSummary"][];
+        };
+        AssetRuntimeEvents: {
+            asset_id: string;
+            /** @description How far back the summaries look. */
+            window_days: number;
+            events: components["schemas"]["RuntimeEventSummary"][];
         };
         /**
          * @description Why a volume has no trustworthy package inventory.
@@ -4740,6 +4820,57 @@ export interface operations {
                 };
             };
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getUnmatchedRuntimeEvents: {
+        parameters: {
+            query: {
+                /** @description The cluster name as the Kubernetes connector stores it. */
+                cluster: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster's unmatched event summaries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnmatchedRuntimeEvents"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAssetRuntimeEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The asset's runtime event summaries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetRuntimeEvents"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getAssetDiskScan: {

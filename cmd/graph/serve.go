@@ -731,7 +731,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),
-		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc),
+		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader),
 		DiskScan:      newDiskScanHandler(diskScanSvc, connectorSvc, assetSvc),
 		AlertCtx:      alertctx.NewHandler(alertCtxSvc),
 		Explore: func() *explore.Handler {

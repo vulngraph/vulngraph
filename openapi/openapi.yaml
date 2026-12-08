@@ -83,6 +83,10 @@ paths:
     $ref: './domains/pkginv.yaml#/components/pathItems/putPackageInventory'
   /api/runtime-events/{cluster}:
     $ref: './domains/runtimeevent.yaml#/components/pathItems/postRuntimeEvents'
+  /api/runtime-events/unmatched:
+    $ref: './domains/runtimeevent.yaml#/components/pathItems/getUnmatchedRuntimeEvents'
+  /api/assets/{id}/runtime-events:
+    $ref: './domains/runtimeevent.yaml#/components/pathItems/getAssetRuntimeEvents'
   /api/assets/{id}/disk-scan:
     $ref: './domains/diskscan.yaml#/components/pathItems/getAssetDiskScan'
   /api/disk-scans:

@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -18,12 +20,37 @@ type Deliverer interface {
 	Deliver(ctx context.Context, p Principal, cluster string, body io.Reader) (Counts, error)
 }
 
-// Handler serves POST /api/runtime-events/{cluster}.
-type Handler struct {
-	svc Deliverer
+// Reads is what the read routes call. *Reader implements it.
+type Reads interface {
+	ForAssetID(ctx context.Context, id string) ([]RuleSummary, error)
+	Unmatched(ctx context.Context, cluster string) ([]RuleSummary, error)
 }
 
-func NewHandler(svc Deliverer) *Handler { return &Handler{svc: svc} }
+// Handler serves POST /api/runtime-events/{cluster} and the two read routes.
+type Handler struct {
+	svc   Deliverer
+	reads Reads
+}
+
+func NewHandler(svc Deliverer, reads Reads) *Handler { return &Handler{svc: svc, reads: reads} }
+
+// readWindowDays is ReadWindow as the responses state it.
+const readWindowDays = int(ReadWindow / (24 * time.Hour))
+
+// AssetEventsResponse is one asset's per-rule summaries over the read window.
+type AssetEventsResponse struct {
+	AssetID    string `json:"asset_id"`
+	WindowDays int    `json:"window_days"`
+	Events     []View `json:"events"`
+}
+
+// UnmatchedResponse is a cluster's per-pod, per-rule summaries for events that
+// found no asset over the read window.
+type UnmatchedResponse struct {
+	Cluster    string `json:"cluster"`
+	WindowDays int    `json:"window_days"`
+	Events     []View `json:"events"`
+}
 
 // DeliverResponse reports what a delivery did.
 type DeliverResponse struct {
@@ -50,10 +77,49 @@ func (h *Handler) Post(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	writeJSON(r.Context(), w, http.StatusAccepted, DeliverResponse(counts))
+}
+
+// GetAsset serves GET /api/assets/{id}/runtime-events.
+func (h *Handler) GetAsset(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	sums, err := h.reads.ForAssetID(r.Context(), id)
+	if err != nil {
+		writeReadError(w, r, err)
+		return
+	}
+	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: Views(sums)})
+}
+
+// GetUnmatched serves GET /api/runtime-events/unmatched?cluster=...
+func (h *Handler) GetUnmatched(w http.ResponseWriter, r *http.Request) {
+	cluster := r.URL.Query().Get("cluster")
+	if !clusterName.MatchString(cluster) {
+		errs.WriteHTTPError(w, errs.InvalidInput("cluster is required and must be a cluster name"))
+		return
+	}
+	sums, err := h.reads.Unmatched(r.Context(), cluster)
+	if err != nil {
+		writeReadError(w, r, err)
+		return
+	}
+	writeJSON(r.Context(), w, http.StatusOK, UnmatchedResponse{Cluster: cluster, WindowDays: readWindowDays, Events: Views(sums)})
+}
+
+func writeReadError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, asset.ErrNotFound) {
+		errs.WriteHTTPError(w, errs.NotFound("asset not found"))
+		return
+	}
+	log.FromContext(r.Context()).Error().Err(err).Msg("runtime events read failed")
+	errs.WriteHTTPError(w, errs.Internal("failed to read runtime events"))
+}
+
+func writeJSON(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	if err := json.NewEncoder(w).Encode(DeliverResponse(counts)); err != nil {
-		log.FromContext(r.Context()).Error().Err(err).Msg("write response failed")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.FromContext(ctx).Error().Err(err).Msg("write response failed")
 	}
 }
 

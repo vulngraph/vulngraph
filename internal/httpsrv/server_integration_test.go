@@ -136,7 +136,8 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 			audit.NewService(audit.NewCHRepo(ch)), auth.NewKeyedLimiter(1, 10), func() distro.Sources { return nil })),
 		// A session is refused with 403 before any dependency is touched.
 		RuntimeEvents: runtimeevent.NewHandler(runtimeevent.NewService(runtimeevent.NewCHRepo(ch), assetSvc,
-			audit.NewService(audit.NewCHRepo(ch)), auth.NewKeyedLimiter(600, 1200))),
+			audit.NewService(audit.NewCHRepo(ch)), auth.NewKeyedLimiter(600, 1200)),
+			runtimeevent.NewReader(runtimeevent.NewCHRepo(ch), assetSvc)),
 	})
 
 	login := func(email string) *http.Cookie {

@@ -4782,7 +4782,11 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "http:GET /api/assets/{id}/runtime-events",
+        "http:GET /api/runtime-events/unmatched",
         "http:POST /api/runtime-events/{cluster}",
+        "openapi:/api/assets/{id}/runtime-events",
+        "openapi:/api/runtime-events/unmatched",
         "openapi:/api/runtime-events/{cluster}"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

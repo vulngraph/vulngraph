@@ -278,6 +278,8 @@ func tetragonEvent(raw json.RawMessage, kind string) (Event, bool, error) {
 		Binary: p.Binary, Args: p.Arguments,
 		Message: probeMessage(kind, inner.probeFields, inner.Message),
 	}
+	facts := probeStructured(kind, inner.probeFields)
+	ev.Probe, ev.DestAddr, ev.DestPort, ev.Protocol, ev.Path = facts.Probe, facts.DestAddr, facts.DestPort, facts.Protocol, facts.Path
 	if pod := p.Pod; pod != nil {
 		ev.Namespace, ev.Pod = pod.Namespace, pod.Name
 		ev.Workload, ev.WorkloadKind = pod.Workload, pod.WorkloadKind

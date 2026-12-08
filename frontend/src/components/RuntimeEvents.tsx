@@ -245,7 +245,7 @@ function EventCard({
   const tone = severityTone(e.severity);
   const accent = ACCENT[tone ?? "none"];
   const { title, raw } = ruleTitle(e.source, e.rule);
-  const what = whatHappened(e.source, e.rule, l.message);
+  const what = whatHappened(e.source, e.rule, l);
   const cmd = commandLine(l.binary, l.args);
   const chips: [string, string | undefined][] = [
     ["pod", l.pod],

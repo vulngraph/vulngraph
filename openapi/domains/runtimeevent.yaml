@@ -343,4 +343,9 @@ components:
         node: { type: string }
         binary: { type: string }
         args: { type: string }
-        message: { type: string }
+        message: { type: string, description: 'The sensor''s message, or for a Tetragon probe a display line (the probe name and its arguments, a value with whitespace, `=` or a quote written as a quoted string). Display only: nothing is to be read back out of it.' }
+        probe: { type: string, description: 'The probe a Tetragon probe event fired (function, tracepoint, symbol or USDT name).' }
+        dest_addr: { type: string, description: 'The destination address of the first typed socket or sockaddr argument. Absent when the event has none.' }
+        dest_port: { type: integer, description: 'The destination port of that argument; absent when there is none.' }
+        protocol: { type: string, description: 'The protocol of that socket argument as the sensor names it, such as IPPROTO_TCP.' }
+        path: { type: string, description: 'The path of the first typed file or path argument.' }

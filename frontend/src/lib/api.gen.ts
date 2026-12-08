@@ -2221,7 +2221,18 @@ export interface components {
             node?: string;
             binary?: string;
             args?: string;
+            /** @description The sensor's message, or for a Tetragon probe a display line (the probe name and its arguments, a value with whitespace, `=` or a quote written as a quoted string). Display only: nothing is to be read back out of it. */
             message?: string;
+            /** @description The probe a Tetragon probe event fired (function, tracepoint, symbol or USDT name). */
+            probe?: string;
+            /** @description The destination address of the first typed socket or sockaddr argument. Absent when the event has none. */
+            dest_addr?: string;
+            /** @description The destination port of that argument; absent when there is none. */
+            dest_port?: number;
+            /** @description The protocol of that socket argument as the sensor names it, such as IPPROTO_TCP. */
+            protocol?: string;
+            /** @description The path of the first typed file or path argument. */
+            path?: string;
         };
         RuntimeEventSummary: {
             /** @enum {string} */

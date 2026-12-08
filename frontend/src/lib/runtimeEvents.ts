@@ -56,37 +56,23 @@ export function stripFalcoPrefix(message: string): string {
 
 const PROTOCOL: Record<string, string> = { IPPROTO_TCP: "TCP", IPPROTO_UDP: "UDP", IPPROTO_ICMP: "ICMP", IPPROTO_SCTP: "SCTP" };
 
-// probeTokens splits "name k=v k=v" into its name and pairs, or returns null
-// when any word is not of that shape (a value with a space, free text).
-function probeTokens(message: string): { name: string; kv: Record<string, string> } | null {
-  const words = message.trim().split(/\s+/);
-  const name = words[0] ?? "";
-  if (!/^[A-Za-z_][\w:.]*$/.test(name)) return null;
-  const kv: Record<string, string> = {};
-  for (const w of words.slice(1)) {
-    const m = /^([A-Za-z_]\w*)=(\S+)$/.exec(w);
-    if (!m) return null;
-    kv[m[1]] = m[2];
-  }
-  return { name, kv };
-}
-
-// whatHappened is the one-line plain-language account of a sample: a Tetragon
-// probe's connection or file access in words, a Falco message without its
-// prefix and trailing field list, and the message itself for anything else.
-export function whatHappened(source: string, rule: string, message?: string): string {
-  const text = (message ?? "").trim();
+// whatHappened is the one-line plain-language account of a sample. A Tetragon
+// probe's connection or file access is built from the sample's typed fields
+// (dest_addr, dest_port, protocol, path) only: the message is display text and is
+// never parsed, because anything inside a workload can write "daddr=..." into a
+// path or an argument. A Falco message loses its prefix and trailing field list.
+export function whatHappened(source: string, rule: string, latest?: RuntimeEventSummary["latest"]): string {
+  const text = (latest?.message ?? "").trim();
   if (source === "tetragon") {
-    const t = probeTokens(text);
-    if (t) {
-      const { daddr, dport, protocol, path } = t.kv;
-      if (daddr && dport && /^\d{1,5}$/.test(dport)) {
-        const host = daddr.includes(":") ? `[${daddr}]` : daddr;
-        const proto = protocol ? (PROTOCOL[protocol] ?? protocol.replace(/^IPPROTO_/, "")) : "";
-        return `Connection to ${host}:${dport}${proto ? ` (${proto})` : ""}`;
-      }
-      if (path) return `File access: ${path}`;
+    if (latest?.dest_addr) {
+      const addr = latest.dest_addr;
+      const host = addr.includes(":") ? `[${addr}]` : addr;
+      const port = latest.dest_port ? `:${latest.dest_port}` : "";
+      const p = latest.protocol ?? "";
+      const proto = p ? (PROTOCOL[p] ?? p.replace(/^IPPROTO_/, "")) : "";
+      return `Connection to ${host}${port}${proto ? ` (${proto})` : ""}`;
     }
+    if (latest?.path) return `File access: ${latest.path}`;
     if (rule === "process_exec" && text === "") return "Process started";
     if (rule === "process_exit" && text === "") return "Process exited";
     return text;

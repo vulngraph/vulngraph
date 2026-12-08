@@ -41,23 +41,28 @@ test("stripFalcoPrefix drops the leading time and priority only when both are th
 });
 
 test.each([
-  ["tetragon", "process_kprobe", "tcp_connect daddr=203.0.113.9 dport=80 protocol=IPPROTO_TCP family=AF_INET", "Connection to 203.0.113.9:80 (TCP)"],
-  ["tetragon", "p", "tcp_connect daddr=203.0.113.9 dport=53 protocol=IPPROTO_UDP", "Connection to 203.0.113.9:53 (UDP)"],
-  ["tetragon", "p", "tcp_connect daddr=2001:db8::1 dport=443", "Connection to [2001:db8::1]:443"],
-  ["tetragon", "p", "tcp_connect daddr=10.0.0.1 dport=80 protocol=IPPROTO_FOO", "Connection to 10.0.0.1:80 (FOO)"],
-  ["tetragon", "p", "security_file_permission path=/etc/shadow arg1=4", "File access: /etc/shadow"],
-  ["tetragon", "process_exec", "", "Process started"],
+  ["tetragon", "process_kprobe", { dest_addr: "203.0.113.9", dest_port: 80, protocol: "IPPROTO_TCP" }, "Connection to 203.0.113.9:80 (TCP)"],
+  ["tetragon", "p", { dest_addr: "203.0.113.9", dest_port: 53, protocol: "IPPROTO_UDP" }, "Connection to 203.0.113.9:53 (UDP)"],
+  ["tetragon", "p", { dest_addr: "2001:db8::1", dest_port: 443 }, "Connection to [2001:db8::1]:443"],
+  ["tetragon", "p", { dest_addr: "10.0.0.1", dest_port: 80, protocol: "IPPROTO_FOO" }, "Connection to 10.0.0.1:80 (FOO)"],
+  ["tetragon", "p", { dest_addr: "10.0.0.1" }, "Connection to 10.0.0.1"],
+  ["tetragon", "p", { path: "/etc/shadow" }, "File access: /etc/shadow"],
+  ["tetragon", "p", { path: "/etc/my file" }, "File access: /etc/my file"],
+  ["tetragon", "p", { dest_addr: "198.51.100.7", dest_port: 22, path: "/tmp/x" }, "Connection to 198.51.100.7:22"],
+  ["tetragon", "process_exec", { message: "" }, "Process started"],
   ["tetragon", "process_exit", undefined, "Process exited"],
-  ["tetragon", "p", "security_file_permission path=/etc/my file arg1=4", "security_file_permission path=/etc/my file arg1=4"],
-  ["tetragon", "p", "tcp_connect daddr=x dport=notaport", "tcp_connect daddr=x dport=notaport"],
-  ["tetragon", "process_kprobe", "something unexpected happened", "something unexpected happened"],
-  ["tetragon", "process_exec", "starting nginx", "starting nginx"],
-  ["falco", "r", "14:06:03.5: Critical Outbound connection to C2 server (c2_domain=a.example command=curl -s x)", "Outbound connection to C2 server"],
-  ["falco", "r", "Warning Shell spawned (user=root)", "Warning Shell spawned"],
-  ["falco", "r", "A shell was spawned", "A shell was spawned"],
+  ["tetragon", "process_kprobe", { message: "something unexpected happened" }, "something unexpected happened"],
+  ["tetragon", "process_exec", { message: "starting nginx" }, "starting nginx"],
+  // Text is never parsed: a message spelling out a destination or a path is only a message.
+  ["tetragon", "p", { message: "tcp_connect daddr=203.0.113.9 dport=80 protocol=IPPROTO_TCP" }, "tcp_connect daddr=203.0.113.9 dport=80 protocol=IPPROTO_TCP"],
+  ["tetragon", "p", { message: 'probe path="/tmp/a daddr=203.0.113.9 dport=443"' }, 'probe path="/tmp/a daddr=203.0.113.9 dport=443"'],
+  ["tetragon", "p", { path: "/tmp/a daddr=203.0.113.9 dport=443", message: 'probe path="/tmp/a daddr=203.0.113.9 dport=443"' }, "File access: /tmp/a daddr=203.0.113.9 dport=443"],
+  ["falco", "r", { message: "14:06:03.5: Critical Outbound connection to C2 server (c2_domain=a.example command=curl -s x)" }, "Outbound connection to C2 server"],
+  ["falco", "r", { message: "Warning Shell spawned (user=root)" }, "Warning Shell spawned"],
+  ["falco", "r", { message: "A shell was spawned" }, "A shell was spawned"],
   ["falco", "r", undefined, ""],
-])("whatHappened(%s, %s, %j)", (source, rule, message, want) => {
-  expect(whatHappened(source as string, rule as string, message as string | undefined)).toBe(want);
+])("whatHappened(%s, %s, %j)", (source, rule, latest, want) => {
+  expect(whatHappened(source as string, rule as string, latest as RuntimeEventSummary["latest"] | undefined)).toBe(want);
 });
 
 test("activityCells buckets a week of hours into 28 six-hour cells, oldest first", () => {

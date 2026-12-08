@@ -19,7 +19,7 @@ const (
 
 const insertRuntimeEvents = `INSERT INTO runtime_events
 	(asset_id, cluster, source, rule, bucket_hour, rule_slot, slot, observed_at, severity,
-	 namespace, pod, container, image, node, binary, args, message, ingested_at)`
+	 namespace, pod, container, image, node, binary, args, message, probe, dest_addr, dest_port, protocol, path, ingested_at)`
 
 // A read is two steps, as for any paged read over an aggregate: the first
 // selects the page's keys with only the columns that order them, the second
@@ -61,6 +61,8 @@ const selectRuleSummaries = `SELECT
 	argMax(severity, observed_at), argMax(namespace, observed_at), argMax(pod, observed_at),
 	argMax(container, observed_at), argMax(image, observed_at), argMax(node, observed_at),
 	argMax(binary, observed_at), argMax(args, observed_at), argMax(message, observed_at),
+	argMax(probe, observed_at), argMax(dest_addr, observed_at), argMax(dest_port, observed_at),
+	argMax(protocol, observed_at), argMax(path, observed_at),
 	argMax(cluster, observed_at)
 FROM runtime_events
 WHERE %s AND (source, rule) IN (%s)
@@ -83,6 +85,8 @@ const selectUnmatchedSummaries = `SELECT
 	argMax(severity, observed_at), namespace, pod,
 	argMax(container, observed_at), argMax(image, observed_at), argMax(node, observed_at),
 	argMax(binary, observed_at), argMax(args, observed_at), argMax(message, observed_at),
+	argMax(probe, observed_at), argMax(dest_addr, observed_at), argMax(dest_port, observed_at),
+	argMax(protocol, observed_at), argMax(path, observed_at),
 	cluster
 FROM runtime_events
 WHERE ` + whereUnmatched + ` AND (namespace, pod, source, rule) IN (%s)
@@ -113,7 +117,7 @@ func (r *CHRepo) Insert(ctx context.Context, rows []Row) error {
 			if err := b.Append(
 				row.AssetID, row.Cluster, row.Source, row.Rule, row.BucketHour(), row.RuleSlot(), row.Slot(),
 				row.ObservedAt, row.Severity, row.Namespace, row.Pod, row.Container, row.Image,
-				row.Node, row.Binary, row.Args, row.Message, row.IngestedAt,
+				row.Node, row.Binary, row.Args, row.Message, row.Probe, row.DestAddr, row.DestPort, row.Protocol, row.Path, row.IngestedAt,
 			); err != nil {
 				return err
 			}
@@ -261,13 +265,15 @@ func (r *CHRepo) hydrate(ctx context.Context, query string, args []any) ([]RuleS
 		for rows.Next() {
 			var s RuleSummary
 			var hours uint64
+			var port uint16
 			var starts []time.Time
 			l := &s.Latest
 			if err := rows.Scan(&s.Source, &s.Rule, &s.FirstSeen, &s.LastSeen, &hours, &starts,
 				&l.Severity, &l.Namespace, &l.Pod, &l.Container, &l.Image, &l.Node,
-				&l.Binary, &l.Args, &l.Message, &l.Cluster); err != nil {
+				&l.Binary, &l.Args, &l.Message, &l.Probe, &l.DestAddr, &port, &l.Protocol, &l.Path, &l.Cluster); err != nil {
 				return err
 			}
+			l.DestPort = port
 			s.ActiveHours = int(hours)
 			s.ActiveHourStarts = utcAll(starts)
 			s.FirstSeen, s.LastSeen = s.FirstSeen.UTC(), s.LastSeen.UTC()

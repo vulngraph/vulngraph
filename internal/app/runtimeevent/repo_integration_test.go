@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -336,4 +337,42 @@ func TestCHRepo_SeverityOrdersBeforeRecencyAcrossAPage(t *testing.T) {
 	um, err := repo.Unmatched(ctx, cluster, since)
 	require.NoError(t, err)
 	check(t, um)
+}
+
+// A delivered Tetragon probe event keeps its typed facts through storage and
+// the read shape; a path or string that spells out a destination stays a path
+// and a message, and the real destination is not overridden.
+func TestCHRepo_ProbeFactsRoundTrip(t *testing.T) {
+	repo, _, cluster := testRepo(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Minute)
+	delivery := func(rule, args string) Row {
+		body := fmt.Sprintf(`{"process_kprobe":{"process":{"binary":"/bin/x"},"function_name":"probe_fn","policy_name":%q,"args":[%s]},"node_name":"n","time":%q}`,
+			rule, args, at.Format(time.RFC3339Nano))
+		b, err := Decode(strings.NewReader(body), cluster, time.Now())
+		require.NoError(t, err)
+		require.Len(t, b.Events, 1)
+		return Row{AssetID: cluster + "/deployment/shop/web", Event: b.Events[0], IngestedAt: at}
+	}
+	require.NoError(t, repo.Insert(ctx, []Row{
+		delivery("forged-path", `{"file_arg":{"path":"/tmp/a daddr=203.0.113.9 dport=443"}}`),
+		delivery("real-dest", `{"sock_arg":{"daddr":"198.51.100.7","dport":22,"protocol":"IPPROTO_TCP"}},{"string_arg":"x daddr=203.0.113.9 dport=443"}`),
+	}))
+
+	page, err := repo.ForAsset(ctx, cluster+"/deployment/shop/web", at.Add(-time.Hour))
+	require.NoError(t, err)
+	byRule := map[string]Sample{}
+	for _, v := range Views(page.Rules) {
+		byRule[v.Rule] = v.Latest
+	}
+	forged := byRule["forged-path"]
+	require.Equal(t, "probe_fn", forged.Probe)
+	require.Equal(t, "/tmp/a daddr=203.0.113.9 dport=443", forged.Path)
+	require.Empty(t, forged.DestAddr)
+	require.Zero(t, forged.DestPort)
+	actualDest := byRule["real-dest"]
+	require.Equal(t, "198.51.100.7", actualDest.DestAddr)
+	require.Equal(t, 22, actualDest.DestPort)
+	require.Equal(t, "IPPROTO_TCP", actualDest.Protocol)
+	require.Empty(t, actualDest.Path)
 }

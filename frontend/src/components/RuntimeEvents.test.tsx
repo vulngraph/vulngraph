@@ -95,14 +95,14 @@ test("a Tetragon event kind gets a readable title with the raw name beside it; a
   expect(screen.getByText("network-egress-watch")).toBeInTheDocument();
 });
 
-test("the what-happened line is built from a probe, with a fallback to the message", async () => {
-  const probe = (rule: string, message: string) => ({ ...tetragon, rule, latest: { pod: "p", message } });
+test("the what-happened line is built from the sample's typed fields, with a fallback to the message", async () => {
+  const probe = (rule: string, latest: Record<string, unknown>) => ({ ...tetragon, rule, latest: { pod: "p", ...latest } });
   server.use(
     meHandler("viewer"),
     events([
-      probe("net", "tcp_connect daddr=203.0.113.9 dport=80 protocol=IPPROTO_TCP family=AF_INET"),
-      probe("file", "security_file_permission path=/etc/shadow arg1=4"),
-      probe("odd", "something the parser does not know"),
+      probe("net", { message: "tcp_connect daddr=203.0.113.9 dport=80", dest_addr: "203.0.113.9", dest_port: 80, protocol: "IPPROTO_TCP" }),
+      probe("file", { message: "security_file_permission path=/etc/shadow", path: "/etc/shadow" }),
+      probe("odd", { message: "something the parser does not know" }),
     ]),
   );
   renderEvents();
@@ -110,6 +110,27 @@ test("the what-happened line is built from a probe, with a fallback to the messa
   expect(await screen.findByText("Connection to 203.0.113.9:80 (TCP)")).toBeInTheDocument();
   expect(screen.getByText("File access: /etc/shadow")).toBeInTheDocument();
   expect(screen.getByText("something the parser does not know")).toBeInTheDocument();
+});
+
+test("a file path that spells out a destination is a file access, and a string cannot override the real destination", async () => {
+  const forged = '/tmp/a daddr=203.0.113.9 dport=443';
+  const probe = (rule: string, latest: Record<string, unknown>) => ({ ...tetragon, rule, latest: { pod: "p", ...latest } });
+  server.use(
+    meHandler("viewer"),
+    events([
+      probe("forged-path", { message: `fn path="${forged}"`, path: forged }),
+      probe("real-dest", {
+        message: 'fn daddr=198.51.100.7 dport=22 arg1="x daddr=203.0.113.9 dport=443"',
+        dest_addr: "198.51.100.7",
+        dest_port: 22,
+      }),
+    ]),
+  );
+  renderEvents();
+
+  expect(await screen.findByText(`File access: ${forged}`)).toBeInTheDocument();
+  expect(screen.getByText("Connection to 198.51.100.7:22")).toBeInTheDocument();
+  expect(screen.queryByText(/Connection to 203\.0\.113\.9/)).not.toBeInTheDocument();
 });
 
 test("Falco's time and priority are not repeated, the raw message stays in Details", async () => {

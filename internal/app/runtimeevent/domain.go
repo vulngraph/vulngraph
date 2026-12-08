@@ -116,6 +116,15 @@ type Event struct {
 	Binary     string
 	Args       string
 	Message    string
+	// Probe, DestAddr, DestPort, Protocol and Path are what a Tetragon probe's
+	// typed arguments say: the probe's name, the first socket's destination and
+	// the first file path. Empty (zero) when the event has none; never parsed
+	// from Message.
+	Probe    string
+	DestAddr string
+	DestPort uint16
+	Protocol string
+	Path     string
 	// Workload and WorkloadKind are what Tetragon says owns the pod. They are
 	// used to find the asset and are not stored.
 	Workload     string

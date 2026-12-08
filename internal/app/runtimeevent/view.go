@@ -61,6 +61,15 @@ type Sample struct {
 	Binary    string `json:"binary,omitempty"`
 	Args      string `json:"args,omitempty"`
 	Message   string `json:"message,omitempty"`
+	// Probe, DestAddr, DestPort, Protocol and Path are the typed facts of a
+	// Tetragon probe event: the probe's name, the first socket argument's
+	// destination and the first file or path argument. They come from typed
+	// arguments only, never from Message, which is display text.
+	Probe    string `json:"probe,omitempty"`
+	DestAddr string `json:"dest_addr,omitempty"`
+	DestPort int    `json:"dest_port,omitempty"`
+	Protocol string `json:"protocol,omitempty"`
+	Path     string `json:"path,omitempty"`
 }
 
 // Views converts summaries to their surfaced shape. It returns a non-nil slice
@@ -76,6 +85,7 @@ func Views(sums []RuleSummary) []View {
 			Latest: Sample{
 				Namespace: l.Namespace, Pod: l.Pod, Container: l.Container, Image: l.Image, Node: l.Node,
 				Binary: l.Binary, Args: l.Args, Message: l.Message,
+				Probe: l.Probe, DestAddr: l.DestAddr, DestPort: int(l.DestPort), Protocol: l.Protocol, Path: l.Path,
 			},
 		}
 	}

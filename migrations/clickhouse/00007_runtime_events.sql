@@ -34,6 +34,11 @@ CREATE TABLE runtime_events (
     binary      String,
     args        String,
     message     String,
+    probe       String,
+    dest_addr   String,
+    dest_port   UInt16,
+    protocol    String,
+    path        String,
     ingested_at DateTime64(3)
 )
 ENGINE = ReplacingMergeTree(ingested_at)

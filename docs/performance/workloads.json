@@ -6268,8 +6268,10 @@
         "module:internal/app/runtimeevent/domain.go",
         "module:internal/app/runtimeevent/handler.go",
         "module:internal/app/runtimeevent/parse.go",
+        "module:internal/app/runtimeevent/reader.go",
         "module:internal/app/runtimeevent/repo.go",
-        "module:internal/app/runtimeevent/service.go"
+        "module:internal/app/runtimeevent/service.go",
+        "module:internal/app/runtimeevent/view.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

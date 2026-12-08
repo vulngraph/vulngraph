@@ -155,3 +155,39 @@ func TestCHRepo_Unmatched(t *testing.T) {
 	require.Equal(t, "gone pod again", got[0].Latest.Message)
 	require.Equal(t, "ghost-2", got[1].Latest.Pod)
 }
+
+func TestCHRepo_ForPod(t *testing.T) {
+	repo, _, cluster := testRepo(t)
+	ctx := context.Background()
+	h := time.Now().UTC().Truncate(time.Hour)
+	podID := cluster + "/pod/shop/web-1"
+	ownerID := cluster + "/deployment/shop/web"
+
+	onOwner := sample(cluster, h.Add(-3*time.Hour), "on owner")
+	onOwner.AssetID = ownerID
+	onPod := sample(cluster, h.Add(-2*time.Hour), "on pod")
+	onPod.AssetID = podID
+	onPod.Rule = "Read sensitive file"
+	sibling := sample(cluster, h.Add(-time.Hour), "sibling")
+	sibling.AssetID = ownerID
+	sibling.Pod = "web-2"
+	otherNamespace := sample(cluster, h.Add(-time.Hour), "other namespace")
+	otherNamespace.AssetID = ownerID
+	otherNamespace.Namespace = "other"
+	tooOld := sample(cluster, h.Add(-30*time.Hour), "before since")
+	tooOld.AssetID = ownerID
+	tooOld.Rule = "Old rule"
+	require.NoError(t, repo.Insert(ctx, []Row{onOwner, onPod, sibling, otherNamespace, tooOld}))
+
+	got, err := repo.ForPod(ctx, podID, ownerID, "shop", "web-1", h.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.Len(t, got, 2, "the pod's own rows and its owner's rows for this pod only")
+	require.Equal(t, "Read sensitive file", got[0].Rule, "newest last-seen first")
+	require.Equal(t, "Terminal shell in container", got[1].Rule)
+	require.Equal(t, "on owner", got[1].Latest.Message)
+
+	bare, err := repo.ForPod(ctx, podID, podID, "shop", "web-1", h.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.Len(t, bare, 1, "with no owner only the pod's own rows are read")
+	require.Equal(t, "on pod", bare[0].Latest.Message)
+}

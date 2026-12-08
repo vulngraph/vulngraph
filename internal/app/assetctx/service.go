@@ -8,6 +8,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/note"
+	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -33,14 +34,24 @@ type (
 	Notes interface {
 		ForSubject(ctx context.Context, kind, subjectID string) ([]note.Note, error)
 	}
+	// RuntimeEvents reads the sensor events reported for an asset over the last
+	// runtimeevent.ReadWindow. runtimeevent.Reader implements it.
+	RuntimeEvents interface {
+		ForAsset(ctx context.Context, a asset.Asset) ([]runtimeevent.RuleSummary, error)
+	}
 )
+
+// RuntimeEventsNote is attached to every bundle that carries runtime events.
+const RuntimeEventsNote = "Runtime events are samples (at most 8 kept per rule per hour), not counts; " +
+	"an asset with no events is not evidence that its workload is quiet."
 
 // Service assembles asset context.
 type Service struct {
 	assets       BlastReader
 	findings     FindingLister
-	suppressions Suppressions // nil => suppression standing unknown
-	notes        Notes        // nil => notes unknown
+	suppressions Suppressions  // nil => suppression standing unknown
+	notes        Notes         // nil => notes unknown
+	events       RuntimeEvents // nil => runtime events unknown
 }
 
 func NewService(assets BlastReader, findings FindingLister) *Service {
@@ -58,6 +69,13 @@ func (s *Service) WithSuppressions(sp Suppressions) *Service {
 // notes_known=false.
 func (s *Service) WithNotes(n Notes) *Service {
 	s.notes = n
+	return s
+}
+
+// WithRuntimeEvents wires the runtime events read. Without it every
+// investigation reports runtime_events_known=false.
+func (s *Service) WithRuntimeEvents(e RuntimeEvents) *Service {
+	s.events = e
 	return s
 }
 
@@ -172,6 +190,7 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 	}
 
 	s.addNotes(ctx, out, a.ID)
+	eventsPart := s.addRuntimeEvents(ctx, out, a)
 
 	blastPart := "blast radius unavailable"
 	br, err := s.assets.BlastRadius(ctx, a.ID, 3)
@@ -196,8 +215,8 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 		blastPart = fmt.Sprintf("blast radius reaches %s%d assets", atLeast, len(reachable))
 	}
 
-	out["investigation_summary"] = fmt.Sprintf("%s %s (risk score %d/100) — %s, %s",
-		a.Type, a.Name, a.RiskScore, findingsPart, blastPart)
+	out["investigation_summary"] = fmt.Sprintf("%s %s (risk score %d/100) — %s, %s%s",
+		a.Type, a.Name, a.RiskScore, findingsPart, blastPart, eventsPart)
 	return out
 }
 
@@ -217,6 +236,34 @@ func (s *Service) addNotes(ctx context.Context, out map[string]any, assetID stri
 		return
 	}
 	out["notes"], out["notes_known"] = note.Views(notes), true
+}
+
+// addRuntimeEvents sets the asset's runtime events on the bundle. A failed or
+// unwired read is runtime_events_known=false with no runtime_events key: an
+// empty list would read as "no runtime events". It returns the neutral summary
+// clause, empty unless events were read and found; the events never enter a
+// count that reads as a risk verdict.
+func (s *Service) addRuntimeEvents(ctx context.Context, out map[string]any, a asset.Asset) string {
+	out["runtime_events_known"] = false
+	if s.events == nil {
+		out["runtime_events_reason"] = "no runtime event source is configured"
+		return ""
+	}
+	sums, err := s.events.ForAsset(ctx, a)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: runtime events read failed; runtime_events_known=false")
+		out["runtime_events_reason"] = "the runtime events read failed"
+		return ""
+	}
+	out["runtime_events"], out["runtime_events_known"] = runtimeevent.Views(sums), true
+	out["runtime_events_note"] = RuntimeEventsNote
+	switch len(sums) {
+	case 0:
+		return ""
+	case 1:
+		return "; runtime events seen for 1 rule in 7 days"
+	}
+	return fmt.Sprintf("; runtime events seen for %d rules in 7 days", len(sums))
 }
 
 // ReachableFrom is the blast radius without its seed: the walk returns the

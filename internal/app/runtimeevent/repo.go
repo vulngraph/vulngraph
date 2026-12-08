@@ -35,6 +35,23 @@ GROUP BY source, rule
 ORDER BY max(observed_at) DESC
 LIMIT 50`
 
+// selectPodRuleSummaries is the same read for one pod whose events may have been
+// stored against the pod itself or against its owner workload: the two ids are
+// the pod's and the owner's (the pod's twice when it has no owner), and the
+// sample's own namespace and pod fields narrow the owner's rows to this pod.
+const selectPodRuleSummaries = `SELECT
+	source, rule,
+	min(observed_at), max(observed_at), uniqExact(bucket_hour),
+	argMax(severity, observed_at), argMax(namespace, observed_at), argMax(pod, observed_at),
+	argMax(container, observed_at), argMax(image, observed_at), argMax(node, observed_at),
+	argMax(binary, observed_at), argMax(args, observed_at), argMax(message, observed_at),
+	argMax(cluster, observed_at)
+FROM runtime_events
+WHERE asset_id IN (?, ?) AND namespace = ? AND pod = ? AND observed_at >= ?
+GROUP BY source, rule
+ORDER BY max(observed_at) DESC
+LIMIT 50`
+
 // selectUnmatchedRuleSummaries is the same read for events that matched no
 // asset, grouped by the pod the sensor named as well.
 const selectUnmatchedRuleSummaries = `SELECT
@@ -93,6 +110,17 @@ func (r *CHRepo) ForAsset(ctx context.Context, assetID string, since time.Time) 
 	return out, nil
 }
 
+// ForPod summarises the samples of one pod stored under either id: the pod's
+// own asset id or the id of the workload that owns it. Pass the pod's id twice
+// when it has no owner.
+func (r *CHRepo) ForPod(ctx context.Context, podAssetID, ownerAssetID, namespace, pod string, since time.Time) ([]RuleSummary, error) {
+	out, err := r.summaries(ctx, selectPodRuleSummaries, podAssetID, ownerAssetID, namespace, pod, since)
+	if err != nil {
+		return nil, fmt.Errorf("ForPod: %w", err)
+	}
+	return out, nil
+}
+
 // Unmatched summarises the cluster's events that matched no asset, grouped by
 // (namespace, pod, source, rule), newest last-seen first, at most 50 groups.
 func (r *CHRepo) Unmatched(ctx context.Context, cluster string, since time.Time) ([]RuleSummary, error) {
@@ -103,7 +131,7 @@ func (r *CHRepo) Unmatched(ctx context.Context, cluster string, since time.Time)
 	return out, nil
 }
 
-func (r *CHRepo) summaries(ctx context.Context, query, key string, since time.Time) ([]RuleSummary, error) {
+func (r *CHRepo) summaries(ctx context.Context, query string, args ...any) ([]RuleSummary, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	var out []RuleSummary
@@ -123,7 +151,7 @@ func (r *CHRepo) summaries(ctx context.Context, query, key string, since time.Ti
 			out = append(out, s)
 		}
 		return nil
-	}, query, key, since)
+	}, query, args...)
 	if err != nil {
 		return nil, err
 	}

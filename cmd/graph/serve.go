@@ -510,7 +510,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	alertCtxSvc := alertctx.NewService(alertctx.NewCHRepo(ch), assetSvc, findingCtxBlast, findingSvc)
 	// Asset context for the assistants (MCP and chat): findings with their
 	// suppression standing, plus the blast radius.
-	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc)
+	runtimeEventRepo := runtimeevent.NewCHRepo(ch)
+	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc)
+	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).
+		WithRuntimeEvents(runtimeEventReader)
 	var riskTiers []explore.Repo
 	if serveLadybug != nil {
 		riskTiers = append(riskTiers, serveLadybug)
@@ -702,7 +705,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	pkgInvSvc := pkginv.NewService(pkginv.NewPGRepo(pool), assetSvc, connectorSvc, forget.NewPGRepo(pool),
 		adminAudit, auth.NewKeyedLimiter(1, 10), feeds.AdvisorySources)
 	// 600 events a minute per key, bursting 1200.
-	runtimeEventSvc := runtimeevent.NewService(runtimeevent.NewCHRepo(ch), assetSvc, adminAudit, auth.NewKeyedLimiter(600, 1200))
+	runtimeEventSvc := runtimeevent.NewService(runtimeEventRepo, assetSvc, adminAudit, auth.NewKeyedLimiter(600, 1200))
 	diskScanSvc := serveDiskScan(pool)
 	srv := httpsrv.New(addr, httpsrv.Handlers{
 		Security:   security,

@@ -5,7 +5,7 @@ import { Button, ErrorNote } from "./ui";
 import { FormField, SuccessNote } from "./form";
 import { timeAgo } from "../lib/format";
 
-const SUPPORTED = ["aws", "azure", "gcp"];
+const SUPPORTED = ["aws", "azure", "gcp", "demo"];
 
 export function supportsDiskScan(type: string): boolean {
   return SUPPORTED.includes(type);
@@ -51,6 +51,11 @@ export function ConnectorDiskScan({ connector: c, isAdmin }: { connector: Connec
       </div>
       {c.type === "gcp" && (
         <p className="mt-1 text-[11px] text-text-3">GCP: existing snapshots only, creation not available yet.</p>
+      )}
+      {c.type === "demo" && (
+        <p className="mt-1 text-[11px] text-text-3">
+          Demo: disk scanning reads a bundled disk image with the same scanner and pipeline used for cloud snapshots. No cloud snapshot is read.
+        </p>
       )}
       {isAdmin && open && <DiskScanSettings connector={c} />}
     </section>

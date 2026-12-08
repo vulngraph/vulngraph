@@ -260,6 +260,21 @@ test("disk scan: GCP says existing snapshots only and offers no create mode", as
   expect(screen.queryByRole("option", { name: /Create short-lived snapshots/ })).not.toBeInTheDocument();
 });
 
+test("disk scan: the demo connector says it reads a bundled image and offers no create mode", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, id: "d1", type: "demo", disk_scan_mode: "off" }])),
+    http.get("/api/connectors/d1/disk-scan", () => HttpResponse.json(diskScanDetail({ connector_id: "d1", type: "demo", modes: ["off", "existing_snapshots"] }))),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByText(/reads a bundled disk image with the same scanner and pipeline used for cloud snapshots/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Configure disk scan" }));
+  await screen.findByLabelText("Mode");
+  expect(screen.queryByRole("option", { name: /Create short-lived snapshots/ })).not.toBeInTheDocument();
+});
+
 test("disk scan: a server refusal renders visibly", async () => {
   server.use(
     meHandler("admin"),

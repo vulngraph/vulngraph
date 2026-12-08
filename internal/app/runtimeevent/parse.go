@@ -244,6 +244,7 @@ type tetragonProcess struct {
 	} `json:"process"`
 	PolicyName string `json:"policy_name"`
 	Message    string `json:"message"`
+	probeFields
 }
 
 func tetragonEvent(raw json.RawMessage, kind string) (Event, bool, error) {
@@ -274,7 +275,8 @@ func tetragonEvent(raw json.RawMessage, kind string) (Event, bool, error) {
 	ev := Event{
 		Source: SourceTetragon, ObservedAt: at, Node: envelope.NodeName,
 		Rule:   first(inner.PolicyName, kind),
-		Binary: p.Binary, Args: p.Arguments, Message: inner.Message,
+		Binary: p.Binary, Args: p.Arguments,
+		Message: probeMessage(kind, inner.probeFields, inner.Message),
 	}
 	if pod := p.Pod; pod != nil {
 		ev.Namespace, ev.Pod = pod.Namespace, pod.Name

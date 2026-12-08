@@ -3,12 +3,14 @@ package runtimeevent
 import (
 	"bytes"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 )
@@ -97,7 +99,7 @@ func TestDecode_Tetragon(t *testing.T) {
 
 	kp := mustDecodeOne(t, "tetragon_kprobe.json")
 	require.Equal(t, "sensitive-file-read", kp.Rule, "policy name wins over the event type")
-	require.Equal(t, "Sensitive file read", kp.Message)
+	require.Equal(t, "Sensitive file read; security_file_permission path=/etc/shadow", kp.Message)
 	require.Empty(t, kp.Severity)
 	require.Equal(t, "StatefulSet", kp.WorkloadKind)
 
@@ -381,4 +383,76 @@ func TestPrincipal_MaySubmit(t *testing.T) {
 	} {
 		require.False(t, p.MaySubmit(), p)
 	}
+}
+
+func TestDecode_ProbeMessage(t *testing.T) {
+	t.Run("a socket argument names the destination", func(t *testing.T) {
+		ev := mustDecodeOne(t, "tetragon_kprobe_connect.json")
+		require.Equal(t, "tcp_connect daddr=203.0.113.9 dport=80 protocol=IPPROTO_TCP family=AF_INET", ev.Message)
+		require.Equal(t, "network-egress", ev.Rule)
+	})
+	t.Run("a file argument shows the path and an own message stays first", func(t *testing.T) {
+		ev := mustDecodeOne(t, "tetragon_kprobe.json")
+		require.Equal(t, "Sensitive file read; security_file_permission path=/etc/shadow", ev.Message)
+	})
+	t.Run("mixed arguments render in order and unknown or malformed ones are skipped", func(t *testing.T) {
+		ev := mustDecodeOne(t, "tetragon_kprobe_mixed.json")
+		require.Equal(t, "sys_example arg0=first value arg1=-3 len=4096 path=/var/run/app.sock target=/etc/passwd addr=198.51.100.7 port=443 family=AF_INET", ev.Message)
+	})
+	t.Run("an event with arguments of no known kind keeps its function name", func(t *testing.T) {
+		b, err := decode(t, `{"process_kprobe":{"process":{"binary":"/bin/x"},"function_name":"f","args":[{"cred_arg":{"uid":1}},{"net_dev_arg":{"name":"eth0"}}]},"node_name":"n","time":"2026-12-08T10:00:00Z"}`)
+		require.NoError(t, err)
+		require.Equal(t, "f", b.Events[0].Message)
+	})
+	t.Run("no function name and no arguments leaves the message empty", func(t *testing.T) {
+		b, err := decode(t, `{"process_kprobe":{"process":{"binary":"/bin/x"}},"node_name":"n","time":"2026-12-08T10:00:00Z"}`)
+		require.NoError(t, err)
+		require.Empty(t, b.Events[0].Message)
+	})
+	t.Run("an over-long rendering is bounded and keeps whole characters", func(t *testing.T) {
+		var args []string
+		for range 40 {
+			args = append(args, fmt.Sprintf(`{"string_arg":%q}`, strings.Repeat("日", 200)))
+		}
+		body := `{"process_kprobe":{"process":{"binary":"/bin/x"},"function_name":"f","args":[` + strings.Join(args, ",") + `]},"node_name":"n","time":"2026-12-08T10:00:00Z"}`
+		b, err := decode(t, body)
+		require.NoError(t, err)
+		msg := b.Events[0].Message
+		require.LessOrEqual(t, len(msg), maxMessage)
+		require.True(t, utf8.ValidString(msg))
+		require.Greater(t, len(msg), maxMessage-4, "filled to the limit")
+		require.Contains(t, msg, "arg0="+strings.Repeat("日", maxProbeValueLen/3))
+		require.NotContains(t, msg, "arg16=", "at most %d arguments are read", maxProbeArgs)
+	})
+	t.Run("control characters in a value become spaces", func(t *testing.T) {
+		b, err := decode(t, `{"process_kprobe":{"process":{"binary":"/bin/x"},"function_name":"f","args":[{"string_arg":"a\nb\u0000c"}]},"node_name":"n","time":"2026-12-08T10:00:00Z"}`)
+		require.NoError(t, err)
+		require.Equal(t, "f arg0=a b c", b.Events[0].Message)
+	})
+	t.Run("each probe kind names its probe", func(t *testing.T) {
+		for kind, want := range map[string]string{
+			"process_kprobe":     `{"function_name":"fk","subsys":"s","event":"e","symbol":"sym"}`,
+			"process_lsm":        `{"function_name":"fl"}`,
+			"process_tracepoint": `{"subsys":"sched","event":"sched_process_exec"}`,
+			"process_uprobe":     `{"symbol":"SSL_write","path":"/lib/libssl.so"}`,
+			"process_usdt":       `{"provider":"libc","name":"setjmp"}`,
+		} {
+			var inner map[string]any
+			require.NoError(t, json.Unmarshal([]byte(want), &inner))
+			inner["process"] = map[string]any{"binary": "/bin/x"}
+			inner["args"] = []any{map[string]any{"string_arg": "v"}}
+			raw, err := json.Marshal(map[string]any{kind: inner, "node_name": "n", "time": "2026-12-08T10:00:00Z"})
+			require.NoError(t, err)
+			b, err := decode(t, string(raw))
+			require.NoError(t, err, kind)
+			name := map[string]string{
+				"process_kprobe": "fk", "process_lsm": "fl", "process_tracepoint": "sched:sched_process_exec",
+				"process_uprobe": "SSL_write", "process_usdt": "libc:setjmp",
+			}[kind]
+			require.Equal(t, name+" arg0=v", b.Events[0].Message, kind)
+		}
+	})
+	t.Run("exec events carry no probe message", func(t *testing.T) {
+		require.Empty(t, mustDecodeOne(t, "tetragon_exec.json").Message)
+	})
 }

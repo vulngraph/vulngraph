@@ -1,0 +1,36 @@
+{
+  "process_kprobe": {
+    "process": {
+      "binary": "/usr/bin/curl",
+      "arguments": "-s http://203.0.113.9/",
+      "pod": {
+        "namespace": "shop",
+        "name": "web-5d8f7c9b6-x2k4q",
+        "container": { "name": "web", "image": { "name": "registry.example.test/shop/web:1.4.2" } },
+        "workload": "web",
+        "workload_kind": "Deployment"
+      }
+    },
+    "parent": {},
+    "function_name": "tcp_connect",
+    "args": [
+      {
+        "sock_arg": {
+          "family": "AF_INET",
+          "type": "SOCK_STREAM",
+          "protocol": "IPPROTO_TCP",
+          "saddr": "10.0.0.5",
+          "daddr": "203.0.113.9",
+          "sport": 41234,
+          "dport": 80,
+          "cookie": "18446744073709551615",
+          "state": "TCP_SYN_SENT"
+        }
+      }
+    ],
+    "action": "KPROBE_ACTION_POST",
+    "policy_name": "network-egress"
+  },
+  "node_name": "worker-1",
+  "time": "2026-12-08T10:19:00Z"
+}

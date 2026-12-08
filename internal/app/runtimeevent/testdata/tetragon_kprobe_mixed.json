@@ -1,0 +1,21 @@
+{
+  "process_kprobe": {
+    "process": { "binary": "/usr/bin/app" },
+    "function_name": "sys_example",
+    "args": [
+      { "string_arg": "first value" },
+      { "int_arg": -3 },
+      { "size_arg": "4096", "label": "len" },
+      { "future_arg": { "anything": true } },
+      { "path_arg": { "path": "/var/run/app.sock", "flags": "rw" } },
+      { "file_arg": { "path": "/etc/passwd", "permission": "-rw-r--r--" }, "label": "target" },
+      { "sockaddr_arg": { "family": "AF_INET", "addr": "198.51.100.7", "port": 443 } },
+      { "int_arg": "not a number" },
+      "not an object",
+      { "sock_arg": { "dport": [1] } },
+      {}
+    ]
+  },
+  "node_name": "worker-1",
+  "time": "2026-12-08T10:19:00Z"
+}

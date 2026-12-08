@@ -6278,6 +6278,7 @@
         "module:internal/app/runtimeevent/domain.go",
         "module:internal/app/runtimeevent/handler.go",
         "module:internal/app/runtimeevent/parse.go",
+        "module:internal/app/runtimeevent/probe.go",
         "module:internal/app/runtimeevent/reader.go",
         "module:internal/app/runtimeevent/repo.go",
         "module:internal/app/runtimeevent/service.go",

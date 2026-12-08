@@ -85,6 +85,20 @@ func (r *PGRepo) List(ctx context.Context) ([]Suppression, error) {
 	return out, nil
 }
 
+// ByFindingIDs returns the suppressions of the given findings; ids with no
+// suppression are absent.
+func (r *PGRepo) ByFindingIDs(ctx context.Context, findingIDs []string) ([]Suppression, error) {
+	rows, err := r.q.ListSuppressionsByFindingIDs(ctx, findingIDs)
+	if err != nil {
+		return nil, fmt.Errorf("ByFindingIDs: %w", err)
+	}
+	out := make([]Suppression, len(rows))
+	for i, row := range rows {
+		out[i] = toSuppression(row)
+	}
+	return out, nil
+}
+
 // Expiries returns every suppressed finding id with its expiry — the minimal
 // read for splitting a finding list into active and expired suppressions.
 func (r *PGRepo) Expiries(ctx context.Context) (map[string]time.Time, error) {

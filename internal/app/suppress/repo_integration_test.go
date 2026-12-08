@@ -54,6 +54,11 @@ func TestPGRepo_SuppressionLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, list)
 
+	byIDs, err := svc.ByFindingIDs(ctx, []string{id, id + "-absent"})
+	require.NoError(t, err)
+	require.Len(t, byIDs, 1)
+	require.Equal(t, id, byIDs[0].FindingID)
+
 	require.NoError(t, svc.Unsuppress(ctx, id, "integration@example.com"))
 	got, err = svc.IsSuppressed(ctx, id)
 	require.NoError(t, err)

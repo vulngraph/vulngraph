@@ -159,5 +159,7 @@ type fakeSuppressions struct {
 	err  error
 }
 
-func (f fakeSuppressions) List(context.Context) ([]suppress.Suppression, error) { return f.rows, f.err }
-func (fakeSuppressions) ExpiredNow(s suppress.Suppression) bool                 { return s.Expired(time.Now()) }
+func (f fakeSuppressions) ByFindingIDs(context.Context, []string) ([]suppress.Suppression, error) {
+	return f.rows, f.err
+}
+func (fakeSuppressions) ExpiredNow(s suppress.Suppression) bool { return s.Expired(time.Now()) }

@@ -104,6 +104,39 @@ func (q *Queries) ListSuppressions(ctx context.Context) ([]FindingSuppression, e
 	return items, nil
 }
 
+const listSuppressionsByFindingIDs = `-- name: ListSuppressionsByFindingIDs :many
+SELECT finding_id, reason, suppressed_by, suppressed_at, expires_at, last_reviewed_at, reviewed_by, expiry_notified_at FROM finding_suppressions WHERE finding_id = ANY($1::text[])
+`
+
+func (q *Queries) ListSuppressionsByFindingIDs(ctx context.Context, findingIds []string) ([]FindingSuppression, error) {
+	rows, err := q.db.Query(ctx, listSuppressionsByFindingIDs, findingIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindingSuppression
+	for rows.Next() {
+		var i FindingSuppression
+		if err := rows.Scan(
+			&i.FindingID,
+			&i.Reason,
+			&i.SuppressedBy,
+			&i.SuppressedAt,
+			&i.ExpiresAt,
+			&i.LastReviewedAt,
+			&i.ReviewedBy,
+			&i.ExpiryNotifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSuppressionsDueExpiryNotice = `-- name: ListSuppressionsDueExpiryNotice :many
 SELECT finding_id, reason, suppressed_by, suppressed_at, expires_at, last_reviewed_at, reviewed_by, expiry_notified_at FROM finding_suppressions
 WHERE expires_at > $1 AND expires_at <= $2 AND expiry_notified_at IS NULL

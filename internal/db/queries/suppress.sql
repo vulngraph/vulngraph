@@ -21,6 +21,9 @@ SELECT * FROM finding_suppressions WHERE finding_id = $1;
 -- name: ListSuppressions :many
 SELECT * FROM finding_suppressions ORDER BY suppressed_at DESC;
 
+-- name: ListSuppressionsByFindingIDs :many
+SELECT * FROM finding_suppressions WHERE finding_id = ANY(@finding_ids::text[]);
+
 -- name: ListSuppressionExpiries :many
 SELECT finding_id, expires_at FROM finding_suppressions;
 

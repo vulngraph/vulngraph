@@ -22,10 +22,11 @@ type (
 	FindingLister interface {
 		List(ctx context.Context, f finding.Filter) ([]finding.Finding, error)
 	}
-	// Suppressions reads every suppression, expired ones included, and judges
-	// expiry on the service clock. suppress.Service implements it.
+	// Suppressions reads the suppressions of a set of findings, expired ones
+	// included, and judges expiry on the service clock. suppress.Service
+	// implements it.
 	Suppressions interface {
-		List(ctx context.Context) ([]suppress.Suppression, error)
+		ByFindingIDs(ctx context.Context, findingIDs []string) ([]suppress.Suppression, error)
 		ExpiredNow(sup suppress.Suppression) bool
 	}
 	// Notes reads a subject's unexpired notes. note.Service implements it.
@@ -69,7 +70,7 @@ func (s *Service) Annotate(ctx context.Context, fs []finding.Finding) []FindingV
 }
 
 func (s *Service) annotate(ctx context.Context, fs []finding.Finding) ([]FindingView, bool) {
-	rows, known := s.standings(ctx)
+	rows, known := s.standings(ctx, fs)
 	if !known {
 		return Unmeasured(fs), false
 	}
@@ -99,11 +100,18 @@ func Unmeasured(fs []finding.Finding) []FindingView {
 
 // standings reads the suppression rows by finding id. known is false when no
 // source is wired or the read failed.
-func (s *Service) standings(ctx context.Context) (map[string]suppress.Suppression, bool) {
+func (s *Service) standings(ctx context.Context, fs []finding.Finding) (map[string]suppress.Suppression, bool) {
 	if s.suppressions == nil {
 		return nil, false
 	}
-	list, err := s.suppressions.List(ctx)
+	if len(fs) == 0 {
+		return map[string]suppress.Suppression{}, true
+	}
+	ids := make([]string, len(fs))
+	for i, f := range fs {
+		ids[i] = f.ID
+	}
+	list, err := s.suppressions.ByFindingIDs(ctx, ids)
 	if err != nil {
 		log.FromContext(ctx).Error().Err(err).Msg("assetctx: suppression read failed; suppression_known=false")
 		return nil, false

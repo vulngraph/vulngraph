@@ -70,6 +70,19 @@ func (f *fakeRepo) List(_ context.Context) ([]Suppression, error) {
 	return out, nil
 }
 
+func (f *fakeRepo) ByFindingIDs(_ context.Context, ids []string) ([]Suppression, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []Suppression
+	for _, id := range ids {
+		if s, ok := f.rows[id]; ok {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeRepo) Review(_ context.Context, findingID, by string, expiresAt time.Time) (Suppression, error) {
 	if f.reviewErr != nil {
 		return Suppression{}, f.reviewErr

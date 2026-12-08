@@ -17,6 +17,7 @@ type Repo interface {
 	Delete(ctx context.Context, findingID string) error
 	Get(ctx context.Context, findingID string) (Suppression, error)
 	List(ctx context.Context) ([]Suppression, error)
+	ByFindingIDs(ctx context.Context, findingIDs []string) ([]Suppression, error)
 	Review(ctx context.Context, findingID, by string, expiresAt time.Time) (Suppression, error)
 	Expiries(ctx context.Context) (map[string]time.Time, error)
 	DueExpiryNotice(ctx context.Context, after, until time.Time) ([]Suppression, error)
@@ -324,6 +325,16 @@ func (s *Service) List(ctx context.Context) ([]Suppression, error) {
 	out, err := s.repo.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("List: %w", err)
+	}
+	return out, nil
+}
+
+// ByFindingIDs returns the suppressions of the given findings, expired ones
+// included; a finding with none is absent.
+func (s *Service) ByFindingIDs(ctx context.Context, findingIDs []string) ([]Suppression, error) {
+	out, err := s.repo.ByFindingIDs(ctx, findingIDs)
+	if err != nil {
+		return nil, fmt.Errorf("ByFindingIDs: %w", err)
 	}
 	return out, nil
 }

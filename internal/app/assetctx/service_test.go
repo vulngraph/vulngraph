@@ -46,12 +46,18 @@ func (f *fakeFindings) List(_ context.Context, flt finding.Filter) ([]finding.Fi
 
 // fakeSuppressions serves fixed rows; a row is expired once its expiry passed.
 type fakeSuppressions struct {
-	rows []suppress.Suppression
-	err  error
+	rows  []suppress.Suppression
+	err   error
+	calls *[]int // len of each requested id set
 }
 
-func (f fakeSuppressions) List(context.Context) ([]suppress.Suppression, error) { return f.rows, f.err }
-func (fakeSuppressions) ExpiredNow(s suppress.Suppression) bool                 { return s.Expired(time.Now()) }
+func (f fakeSuppressions) ByFindingIDs(_ context.Context, ids []string) ([]suppress.Suppression, error) {
+	if f.calls != nil {
+		*f.calls = append(*f.calls, len(ids))
+	}
+	return f.rows, f.err
+}
+func (fakeSuppressions) ExpiredNow(s suppress.Suppression) bool { return s.Expired(time.Now()) }
 
 var (
 	testAsset = asset.Asset{ID: "i-abc123", Name: "web", Type: "ec2_instance"}
@@ -254,4 +260,15 @@ func TestReachableFrom(t *testing.T) {
 	got := ReachableFrom(br, "seed")
 	require.Len(t, got, 2)
 	require.False(t, strings.Contains(got[0].ID+got[1].ID, "seed"))
+}
+
+func TestAnnotate_NoFindingsSkipsSuppressionRead(t *testing.T) {
+	var calls []int
+	sp := fakeSuppressions{err: errors.New("must not be read"), calls: &calls}
+	views := NewService(nil, nil).WithSuppressions(sp).Annotate(context.Background(), nil)
+	require.Empty(t, views)
+	require.Empty(t, calls)
+
+	_ = NewService(nil, nil).WithSuppressions(sp).Annotate(context.Background(), []finding.Finding{{ID: "f1"}, {ID: "f2"}})
+	require.Equal(t, []int{2}, calls)
 }

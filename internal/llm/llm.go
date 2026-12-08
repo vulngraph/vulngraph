@@ -119,6 +119,9 @@ type Request struct {
 	// validate the decoded reply — not every backend enforces every keyword.
 	JSONSchema map[string]any
 	Reasoning  *Reasoning
+	// CacheConversation marks the end of Messages as a cache point on backends
+	// with explicit prompt caching; ignored elsewhere.
+	CacheConversation bool
 }
 
 // StopReason is why the model stopped.

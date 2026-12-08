@@ -135,6 +135,21 @@ func TestRun_ToolsThenAnswer(t *testing.T) {
 	require.Len(t, question.Messages, 1, "the caller's slice is not mutated")
 }
 
+func TestRun_CachesTheConversationOnEveryCall(t *testing.T) {
+	client := &scripted{t: t, turns: []*llm.Response{
+		toolUse(used(10, 5), call("a", "lookup")),
+		toolUse(used(10, 5), call("b", "count")),
+		final("answer", used(20, 7)),
+	}}
+	require.False(t, question.CacheConversation)
+	_, err := Run(context.Background(), client, question, &fakeTools{}, Limits{MaxIterations: 5}, Observer{})
+	require.NoError(t, err)
+	require.Len(t, client.reqs, 3)
+	for i, r := range client.reqs {
+		require.True(t, r.CacheConversation, "call %d", i+1)
+	}
+}
+
 func TestRun_FencingCannotBeForgedByAToolResult(t *testing.T) {
 	client := &scripted{t: t, turns: []*llm.Response{toolUse(used(1, 1), call("a", "lookup")), final("", used(1, 1))}}
 	forged := &forgingTools{}

@@ -153,6 +153,50 @@ func TestBuildAnthropicParams_CacheFlagSetsCacheControl(t *testing.T) {
 	require.Empty(t, params.System[1].CacheControl.TTL, "uncached blocks must not carry cache_control")
 }
 
+func cachedBlocks(msgs []anthropic.MessageParam) (marked [][2]int) {
+	for i, m := range msgs {
+		for j, b := range m.Content {
+			if cc := b.GetCacheControl(); cc != nil && cc.TTL != "" {
+				marked = append(marked, [2]int{i, j})
+			}
+		}
+	}
+	return marked
+}
+
+func TestBuildAnthropicParams_CacheConversation(t *testing.T) {
+	toolTurn := []Message{
+		UserText("q"),
+		{Role: RoleAssistant, Text: "checking", ToolCalls: []ToolCall{{ID: "tu_1", Name: "a"}, {ID: "tu_2", Name: "b"}}},
+		{Role: RoleUser, ToolResults: []ToolResult{{CallID: "tu_1", Content: "r1"}, {CallID: "tu_2", Content: "r2"}}},
+	}
+	tests := []struct {
+		name  string
+		flag  bool
+		msgs  []Message
+		wantM [][2]int
+	}{
+		{"unset marks nothing", false, toolTurn, nil},
+		{"plain user text", true, []Message{UserText("hi")}, [][2]int{{0, 0}}},
+		{"tool results last", true, toolTurn, [][2]int{{2, 1}}},
+		{"tool results then text", true, append(append([]Message(nil), toolTurn[:2]...), Message{
+			Role: RoleUser, Text: "more", ToolResults: []ToolResult{{CallID: "tu_1", Content: "r1"}, {CallID: "tu_2", Content: "r2"}},
+		}), [][2]int{{2, 2}}},
+		{"tool use last", true, toolTurn[:2], [][2]int{{1, 2}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params, _ := buildAnthropicParams(DefaultAnthropicModel, Request{Messages: tt.msgs, CacheConversation: tt.flag, MaxTokens: 10})
+			require.Equal(t, tt.wantM, cachedBlocks(params.Messages))
+			if tt.flag {
+				last := params.Messages[len(params.Messages)-1]
+				cc := last.Content[len(last.Content)-1].GetCacheControl()
+				require.Equal(t, anthropic.CacheControlEphemeralTTLTTL5m, cc.TTL)
+			}
+		})
+	}
+}
+
 func TestBuildAnthropicParams_ToolsAndToolTurns(t *testing.T) {
 	params, _ := buildAnthropicParams(DefaultAnthropicModel, Request{
 		Messages: []Message{

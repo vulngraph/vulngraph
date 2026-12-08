@@ -157,6 +157,7 @@ func Run(ctx context.Context, client llm.Client, req llm.Request, d Dispatcher, 
 		call := req
 		call.Messages = tr.Messages
 		call.Tools = tools
+		call.CacheConversation = true
 		if !tr.WrappedUp && lim.wrapUpReached(&tr, start) {
 			tr.WrappedUp = true
 		}

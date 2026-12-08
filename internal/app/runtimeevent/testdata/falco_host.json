@@ -1,0 +1,20 @@
+{
+  "hostname": "worker-2",
+  "output": "10:16:00.000000001: Critical Read sensitive file untrusted | file=/etc/shadow process=cat",
+  "output_fields": {
+    "container.id": "host",
+    "container.image.repository": null,
+    "container.name": "host",
+    "evt.hostname": "worker-2",
+    "fd.name": "/etc/shadow",
+    "k8s.ns.name": null,
+    "k8s.pod.name": "<NA>",
+    "proc.cmdline": "cat /etc/shadow",
+    "proc.name": "cat"
+  },
+  "priority": "Critical",
+  "rule": "Read sensitive file untrusted",
+  "source": "syscall",
+  "tags": ["filesystem", "mitre_credential_access"],
+  "time": "2026-12-08T10:16:00.000000001Z"
+}

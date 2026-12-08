@@ -1,0 +1,10 @@
+{
+  "process_tracepoint": {
+    "process": { "binary": "/usr/sbin/insmod", "arguments": "rootkit.ko" },
+    "parent": {},
+    "subsys": "module",
+    "event": "module_load"
+  },
+  "node_name": "worker-2",
+  "time": "2026-12-08T10:19:00Z"
+}

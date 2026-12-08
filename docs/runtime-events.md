@@ -221,7 +221,7 @@ no events is not evidence that its workload is quiet.
   `active_hours`; the investigation and the chat do not. The contract is in
   `openapi/domains/runtimeevent.yaml`.
 
-![The Runtime events section on the asset page of a Kubernetes deployment: six rules from Falco and Tetragon, expanded with Show all and ordered by severity; a summary line counts them by severity, and each card shows a severity accent and badge where present, a plain-language line, the command, pod, container, image and node chips, last seen and a week-long activity strip](images/runtime-events-dark.png)
+![The Runtime events section on the asset page of a Kubernetes deployment: six rules from Falco and Tetragon, expanded with Show all and ordered by severity; each card shows a severity accent and badge where present, a seen-before line, a plain-language line, the command, pod, container, image and node chips, last seen and a week-long activity strip; one rule carries an agent's suggestion with Confirm and Dismiss, and one confirmed Expected rule sits last under an Expected divider](images/runtime-events-dark.png)
 
 This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick and Fluent Bit using the configurations on this page.
 

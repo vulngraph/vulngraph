@@ -64,6 +64,26 @@ cluster with delivered events, which the bundled demo estate does not have.
 `PROBE=1 node clips.mjs <scene>` saves a still after each step instead of
 recording, which is the quick way to check a scene after the UI changes.
 
+## The runtime-ai clip
+
+`runtime-ai.mjs` records `docs/images/clip-runtime-ai-dark.gif`: a workload's Runtime events panel with one rule an agent
+suggested as expected, "Ask AI" on "Terminal shell in container" with the assistant's answer, and "Mark as expected" saved
+on that rule. It needs a cluster with delivered Falco and Tetragon events (the `runtime` scene's), a note on the workload
+that describes the shell, and an LLM provider for the chat. `RUNTIME_ASSET` names the workload.
+
+```sh
+COOKIE=/tmp/vulngraph-cookie AGENT_KEY=/tmp/vulngraph-agent-key OUT=../../docs/images/clip-runtime-ai-dark.gif node runtime-ai.mjs
+```
+
+The recording changes state, so each take first clears the shell rule's mark and has the admin API key in `AGENT_KEY`
+propose the other rule through the MCP `mark_runtime_event_expected` tool. Say so wherever the clip is used:
+
+- **The wait for the model is cut to about a second**, and playback is 1.3 times faster than captured. The reply is what
+  the model returned in that take.
+- **A take is repeated, up to six times,** when a step fails. Two recordings never match word for word.
+
+`ANSWER_OUT` saves the panel's text, and `PROBE=1` saves a still after each step.
+
 ## What the hero recording changes
 
 Say so wherever the GIF is used: it is not a raw screen capture.

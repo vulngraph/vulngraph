@@ -310,13 +310,28 @@ The asset page of a Kubernetes workload lists what Falco and Tetragon reported f
 then per rule a card with the sensor, the severity when the sensor gave one, what happened in words, when it was last
 seen, a strip of the hours it was active over the week and the newest sample's command line, pod, container, image and
 node, most severe rule first. A card's "Details" button lists every field of the sample; the section shows three
-rules until "Show all" is clicked. These are context for the person reading; they never change a score. The bundled demo estate has no
-Kubernetes cluster, so this clip is not of the demo estate.
+rules until "Show all" is clicked. Each card also says on how many of the last 7 days the rule was seen. These are context for the
+person reading; they never change a score. The bundled demo estate has no Kubernetes cluster, so this clip is not of the demo estate.
 
 ![Clip: the Runtime events section on a deployment's asset page, three rules at first, with the critical Falco rule on top, one card's Details opened, then expanded with Show all to six rules from Falco and Tetragon](images/clip-runtime-dark.gif)
 
 This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick and Fluent Bit
 using the configurations on the [runtime events](runtime-events.md) page.
+
+### Asking about a signal and marking it expected
+
+On the same panel, "Ask AI" on a rule opens the chat with that signal, and an admin can mark the rule expected with a reason
+and an expiry ([marking a signal as expected](runtime-events.md#marking-a-signal-as-expected)). The clip shows the panel with one
+rule an agent suggested as expected, "Ask AI" on "Terminal shell in container" with the assistant's answer, and then "Mark as
+expected": the card gets an Expected chip and moves under the Expected divider.
+
+![Clip: the Runtime events section with one rule suggested as expected by an agent; Ask AI on Terminal shell in container opens the chat and the answer appears; then Mark as expected is saved with a reason and the card moves under the Expected divider](images/clip-runtime-ai-dark.gif)
+
+This was recorded on a local stack with a test cluster; the events were delivered by Falcosidekick and Fluent Bit. The workload
+had a note saying its release job opens a shell during rollouts, and the other rule's suggestion was made through the MCP
+`mark_runtime_event_expected` tool. The assistant's reply is what the model returned in that take, a Claude model reached through a
+local gateway; the wait for the model is cut to about a second, and playback is 1.3 times faster than captured. The recording
+script repeats a take from the start when a step fails, and resets the marks first.
 
 ## Bring your own scanner: submit a VM's packages
 

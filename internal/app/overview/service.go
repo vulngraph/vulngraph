@@ -130,7 +130,20 @@ func (s *Service) Get(ctx context.Context) (Overview, error) {
 	if r == nil {
 		r = &flight{done: make(chan struct{})}
 		s.inflight = r
-		go s.load(context.WithoutCancel(ctx), r)
+		loadCtx := context.WithoutCancel(ctx)
+		go func() {
+			defer func() {
+				if p := recover(); p != nil {
+					log.FromContext(loadCtx).Error().Interface("panic", p).Msg("overview: refresh panicked")
+					r.err = fmt.Errorf("Get: %w", ErrUnavailable)
+				}
+				s.mu.Lock()
+				s.inflight = nil
+				s.mu.Unlock()
+				close(r.done)
+			}()
+			s.load(loadCtx, r)
+		}()
 	}
 	s.mu.Unlock()
 
@@ -156,20 +169,11 @@ func (s *Service) Get(ctx context.Context) (Overview, error) {
 	}
 }
 
-// load reads the overview once for every waiter and records the outcome. The
+// load reads the overview once for every waiter and records the outcome; the
+// goroutine that calls it settles the flight, also after a panic. The
 // cache time is the moment the read finished, so a slow read is not served
 // as older than it is.
 func (s *Service) load(ctx context.Context, r *flight) {
-	defer func() {
-		if p := recover(); p != nil {
-			log.FromContext(ctx).Error().Interface("panic", p).Msg("overview: refresh panicked")
-			r.err = fmt.Errorf("Get: %w", ErrUnavailable)
-		}
-		s.mu.Lock()
-		s.inflight = nil
-		s.mu.Unlock()
-		close(r.done)
-	}()
 	ov, failed := s.read(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()

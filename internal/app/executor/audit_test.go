@@ -114,3 +114,19 @@ func TestExecute_AuditTimestampIsUTC(t *testing.T) {
 }
 
 func adminTime(t time.Time) time.Time { return t }
+
+func TestExecute_AuditRowNamesTheMachineCredential(t *testing.T) {
+	audit := &fakeAuditor{}
+	svc := NewService(&fakeConnectors{c: connector.Connector{ID: "conn-1", Type: connector.TypeAWS, Mode: connector.ModeReadOnly}}).WithAudit(audit)
+	ctx := auth.ContextWithAPIKey(adminCtx("ops@example.com"), auth.APIKeyRecord{ID: "tok-9", AgentIdentityID: "ident-3"})
+	_, err := svc.Execute(ctx, ExecutionRequest{ConnectorID: "conn-1", Action: ActionIAMKeyDisable,
+		Params: map[string]string{ParamKeyID: "AKIA123", ParamUsername: "svc"}})
+	require.Error(t, err)
+	require.NotEmpty(t, audit.events)
+	for _, e := range audit.events {
+		var d map[string]any
+		require.NoError(t, json.Unmarshal([]byte(e.Details), &d))
+		require.Equal(t, "tok-9", d["api_key_id"], e.Action)
+		require.Equal(t, "ident-3", d["agent_identity_id"], e.Action)
+	}
+}

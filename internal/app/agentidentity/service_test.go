@@ -341,3 +341,65 @@ func TestVerify(t *testing.T) {
 		require.ErrorIs(t, err, ErrNotFound)
 	})
 }
+
+// A disable and re-enable between choosing the identity and issuing must not
+// let the exchange through: the generation moved.
+func TestExchange_RefusedWhenTheIdentityWasDisabledAndReenabledMidExchange(t *testing.T) {
+	f := newFixture(t)
+	id := f.register(t, nil)
+	f.audit.rows = nil
+	f.verifier.during = func() {
+		_, _ = f.svc.SetEnabled(context.Background(), id.ID, false)
+		_, _ = f.svc.SetEnabled(context.Background(), id.ID, true)
+	}
+	_, err := f.svc.Exchange(context.Background(), ExchangeRequest{SubjectToken: unsignedJWT(testIssuer, testSubject, testAudience)})
+	require.ErrorIs(t, err, ErrExchangeRefused)
+	require.Empty(t, f.repo.tokens)
+	last := f.audit.rows[len(f.audit.rows)-1]
+	require.Equal(t, AuditActionExchangeFailed, last.action)
+	require.Equal(t, ReasonIdentityChanged, last.details["reason"])
+}
+
+func TestExchange_RefusedWhenTheOwnerIsDisabledMidExchange(t *testing.T) {
+	f := newFixture(t)
+	id := f.register(t, nil)
+	f.verifier.during = func() { f.repo.disabledUsers[id.OwnerUserID] = true }
+	_, err := f.svc.Exchange(context.Background(), ExchangeRequest{SubjectToken: unsignedJWT(testIssuer, testSubject, testAudience)})
+	require.ErrorIs(t, err, ErrExchangeRefused)
+	require.Empty(t, f.repo.tokens)
+}
+
+// Anyone who knows an identity's claims can send it bad-signature tokens; the
+// rows they cause are bounded, and the suppressed count is not lost.
+func TestExchange_FailureAuditRowsAreBoundedPerIdentity(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, nil)
+	other := f.register(t, func(in *NewIdentity) { in.Audience = "other" })
+	f.audit.rows = nil
+	f.verifier.err = errBadSignature
+	tok := unsignedJWT(testIssuer, testSubject, testAudience)
+	for range 25 {
+		_, err := f.svc.Exchange(context.Background(), ExchangeRequest{SubjectToken: tok})
+		require.ErrorIs(t, err, ErrExchangeRefused)
+	}
+	require.Len(t, f.audit.rows, failureAuditsPerWindow, "the rest are counted, not written")
+
+	_, err := f.svc.Exchange(context.Background(), ExchangeRequest{SubjectToken: unsignedJWT(testIssuer, testSubject, "other")})
+	require.ErrorIs(t, err, ErrExchangeRefused)
+	require.Equal(t, other.ID, f.audit.rows[len(f.audit.rows)-1].targetID, "another identity has its own budget")
+
+	f.now = f.now.Add(failureAuditWindow)
+	_, err = f.svc.Exchange(context.Background(), ExchangeRequest{SubjectToken: tok})
+	require.ErrorIs(t, err, ErrExchangeRefused)
+	last := f.audit.rows[len(f.audit.rows)-1]
+	require.Equal(t, 15, last.details["suppressed_failures"], "the next audited row carries the suppressed count")
+}
+
+func TestFailureThrottle_IsBounded(t *testing.T) {
+	th := newFailureThrottle()
+	now := time.Now()
+	for i := range maxThrottleEntries * 2 {
+		th.admit(strings.Repeat("x", i%7)+string(rune(i)), now)
+	}
+	require.LessOrEqual(t, len(th.entries), maxThrottleEntries)
+}

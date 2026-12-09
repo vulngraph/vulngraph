@@ -7,7 +7,12 @@ RETURNING *;
 SELECT * FROM agent_identities ORDER BY created_at DESC, id;
 
 -- name: SetAgentIdentityEnabled :one
-UPDATE agent_identities SET enabled = $2, updated_at = now() WHERE id = $1 RETURNING *;
+UPDATE agent_identities
+SET enabled = @enabled::boolean,
+    updated_at = now(),
+    revocation_generation = revocation_generation + CASE WHEN @enabled::boolean THEN 0 ELSE 1 END
+WHERE id = @id::uuid
+RETURNING *;
 
 -- name: DeleteAgentTokensForIdentity :execrows
 DELETE FROM agent_tokens WHERE identity_id = $1;
@@ -22,6 +27,16 @@ SELECT i.* FROM agent_identities i
 JOIN users u ON u.id = i.owner_user_id
 WHERE i.issuer = $1 AND i.enabled AND u.disabled_at IS NULL
 ORDER BY i.created_at, i.id;
+
+-- name: LockAgentIdentityForIssue :one
+-- Takes the identity's row lock for the rest of the transaction and returns it
+-- only if it is still enabled, its owner is not disabled and nothing disabled
+-- it since the exchange chose it. Issuing, counting and disabling all take this
+-- lock, so they run one at a time.
+SELECT i.id FROM agent_identities i
+JOIN users u ON u.id = i.owner_user_id
+WHERE i.id = @id::uuid AND i.enabled AND i.revocation_generation = @generation::bigint AND u.disabled_at IS NULL
+FOR UPDATE OF i;
 
 -- name: DeleteExpiredAgentTokens :execrows
 DELETE FROM agent_tokens WHERE identity_id = $1 AND expires_at <= $2;

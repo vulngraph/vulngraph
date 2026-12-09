@@ -59,6 +59,24 @@ func APIKeyFromContext(ctx context.Context) (APIKeyRecord, bool) {
 	return k, ok
 }
 
+// CredentialAuditDetails names the machine credential a request authenticated
+// with, for the details of an audit row: api_key_id (the key's id, or an agent
+// access token's id) and, for an agent access token, agent_identity_id. It is
+// nil for a session, so a row written for a person's request is unchanged.
+// Audit writers that build their own details call it, so two credentials of
+// one owner stay distinguishable.
+func CredentialAuditDetails(ctx context.Context) map[string]any {
+	k, ok := APIKeyFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	out := map[string]any{"api_key_id": k.ID}
+	if k.AgentIdentityID != "" {
+		out["agent_identity_id"] = k.AgentIdentityID
+	}
+	return out
+}
+
 // ContextWithAPIKey records the API key a request authenticated with.
 // RequireAuth uses it; tests use it to exercise key-aware handlers.
 func ContextWithAPIKey(ctx context.Context, k APIKeyRecord) context.Context {

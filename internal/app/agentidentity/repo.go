@@ -88,7 +88,7 @@ func (r *PGRepo) Candidates(ctx context.Context, issuer string) ([]Identity, err
 	return toIdentities(rows), nil
 }
 
-func (r *PGRepo) IssueToken(ctx context.Context, identityID, tokenHash string, now, expiresAt time.Time, maxActive int) (string, error) {
+func (r *PGRepo) IssueToken(ctx context.Context, identityID string, generation int64, tokenHash string, now, expiresAt time.Time, maxActive int) (string, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return "", fmt.Errorf("IssueToken: begin: %w", err)
@@ -96,6 +96,12 @@ func (r *PGRepo) IssueToken(ctx context.Context, identityID, tokenHash string, n
 	defer func() { _ = tx.Rollback(ctx) }() // no-op after a successful commit
 
 	q := r.q.WithTx(tx)
+	if _, err := q.LockAgentIdentityForIssue(ctx, sqlcgen.LockAgentIdentityForIssueParams{ID: identityID, Generation: generation}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrIdentityChanged
+		}
+		return "", fmt.Errorf("IssueToken: lock identity: %w", err)
+	}
 	if _, err := q.DeleteExpiredAgentTokens(ctx, sqlcgen.DeleteExpiredAgentTokensParams{IdentityID: identityID, ExpiresAt: now}); err != nil {
 		return "", fmt.Errorf("IssueToken: purge expired: %w", err)
 	}
@@ -141,7 +147,7 @@ func toIdentity(r sqlcgen.AgentIdentity) Identity {
 	return Identity{
 		ID: r.ID, Name: r.Name, Issuer: r.Issuer, Audience: r.Audience, Subject: r.Subject,
 		Scope: Scope(r.Scope), MaxTTLSeconds: int(r.MaxTtlSeconds), Enabled: r.Enabled,
-		OwnerUserID: r.OwnerUserID, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		OwnerUserID: r.OwnerUserID, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, RevocationGeneration: r.RevocationGeneration,
 	}
 }
 

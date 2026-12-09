@@ -59,11 +59,8 @@ func (s *Service) event(ctx context.Context, action, targetType, targetID string
 			actor = u.Email
 		}
 	}
-	if k, ok := auth.APIKeyFromContext(ctx); ok {
-		out["api_key_id"] = k.ID
-		if k.AgentIdentityID != "" {
-			out["agent_identity_id"] = k.AgentIdentityID
-		}
+	for k, v := range auth.CredentialAuditDetails(ctx) {
+		out[k] = v
 	}
 	if ip := auth.ClientIPFromContext(ctx); ip != "" {
 		out["client_ip"] = ip

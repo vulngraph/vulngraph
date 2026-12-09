@@ -41,7 +41,7 @@ func newAuthHandler(ctx context.Context, getenv func(string) string, authSvc *au
 	// AGENT_FEDERATION_ENABLED additionally accepts `Bearer gpa_<token>`, the
 	// short-lived token an agent gets for its workload identity.
 	if agentSvc.Enabled() {
-		authHandler = authHandler.WithAgentTokens(agentTokenAdapter{agentSvc})
+		authHandler = authHandler.WithAgentTokens(agentidentity.TokenAuthenticator{Svc: agentSvc})
 	}
 	// OAUTH2_PROXY=true signs in users oauth2-proxy (nginx auth-url) vouched
 	// for. The email header alone is forgeable by anything that reaches the pod,
@@ -256,42 +256,6 @@ func newAgentIdentityService(ctx context.Context, getenv func(string) string, po
 	if enabled {
 		log.FromContext(ctx).Info().Msg("agent federation is on: workloads may exchange registered OIDC identities for gpa_ access tokens")
 	}
-	return agentidentity.NewService(agentidentity.NewPGRepo(pool), workloadVerifierAdapter{auth.NewWorkloadVerifier()}).
+	return agentidentity.NewService(agentidentity.NewPGRepo(pool), agentidentity.WorkloadVerifier{V: auth.NewWorkloadVerifier()}).
 		WithAudit(audit).WithFederation(enabled)
-}
-
-// workloadVerifierAdapter adapts auth.WorkloadVerifier to agentidentity.TokenVerifier.
-type workloadVerifierAdapter struct{ v *auth.WorkloadVerifier }
-
-func (a workloadVerifierAdapter) Verify(ctx context.Context, issuer, audience, raw string) (agentidentity.Claims, error) {
-	c, err := a.v.Verify(ctx, issuer, audience, raw)
-	if err != nil {
-		return agentidentity.Claims{}, err
-	}
-	return agentidentity.Claims{Issuer: c.Issuer, Subject: c.Subject}, nil
-}
-
-// agentTokenAdapter adapts agentidentity.Service to the auth.apiKeyVerifier
-// interface: a gpa_ token authenticates as an API key owned by the identity's
-// owner, with the identity's scope.
-type agentTokenAdapter struct{ svc *agentidentity.Service }
-
-func (a agentTokenAdapter) Verify(ctx context.Context, plaintext string) (auth.APIKeyRecord, error) {
-	tok, err := a.svc.Verify(ctx, plaintext)
-	if err != nil {
-		return auth.APIKeyRecord{}, err
-	}
-	return auth.APIKeyRecord{
-		ID:                    tok.TokenID,
-		UserID:                tok.Identity.OwnerUserID,
-		Name:                  tok.Identity.Name,
-		Scope:                 string(tok.Identity.Scope),
-		OwnerEmail:            tok.OwnerEmail,
-		OwnerRole:             auth.Role(tok.OwnerRole),
-		OwnerCreatedAt:        tok.OwnerCreatedAt,
-		OwnerAdminSince:       tok.OwnerAdminSince,
-		OwnerAuthorityVersion: tok.OwnerAuthorityVersion,
-		ExpiresAt:             tok.ExpiresAt,
-		AgentIdentityID:       tok.Identity.ID,
-	}, nil
 }

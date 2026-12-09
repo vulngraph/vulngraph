@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"time"
@@ -246,13 +247,20 @@ func pathID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return id, true
 }
 
-// decodeStrict reads a bounded JSON body and rejects unknown fields, so an
-// attempt to edit issuer, audience or subject through PATCH is a 400.
+// decodeStrict reads a JSON body capped at maxBodyBytes and rejects unknown
+// fields and trailing values, so an attempt to edit issuer, audience or subject
+// through PATCH is a 400.
 func decodeStrict(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		errs.WriteHTTPError(w, errs.InvalidInput("request body must be valid JSON with only the documented fields"))
+		return false
+	}
+	// Exactly one value: a second one is how two requests would be smuggled
+	// past a check that looked at the first.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		errs.WriteHTTPError(w, errs.InvalidInput("request body must be a single JSON object"))
 		return false
 	}
 	return true

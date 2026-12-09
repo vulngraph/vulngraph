@@ -171,13 +171,31 @@ its platform's OIDC token for a `gpa_` access token ([agent access](agent-access
   person other than the requester mints the approval. Audit rows for its requests carry
   `api_key_id` (the token's id) and `agent_identity_id`.
 - Each request re-checks that the token is unexpired, the identity enabled and the owner not
-  disabled. Disabling or deleting an identity ends its tokens at once; deleting the owner deletes
-  the identity. Offboarding a person who owns identities therefore ends them.
+  disabled. Disabling or deleting an identity ends its tokens at once, and disabling bumps a
+  revocation generation, so an exchange already in flight when the identity is disabled (even if it
+  is enabled again) is refused: issuing, counting and disabling take one row lock on the identity.
+  Disabling or deleting the owner stops or removes the identity (deleting a user deletes their
+  identities). **Demoting** the owner does not stop their tokens: it lowers them to the new role,
+  because a token never exceeds its owner's current role.
 - Registering, enabling, disabling and deleting an identity are session-only, like key
-  management: an agent token, even an admin one, cannot register another identity.
+  management: an agent token, even an admin one, cannot register another identity. Listing
+  identities is an admin read and works on an admin-scoped key or token.
 - The exchange route is unauthenticated and rate limited per client address (60 a minute, shared
-  by every workload behind one address). Every refusal is one 401. The issuer's keys are fetched
-  over https from public addresses only.
+  by every workload behind one address). Authentication refusals (unknown or disabled identity,
+  bad signature, wrong audience, expired token and the rest) are one 401 with the same body. Other
+  statuses exist and are not hidden: 400 for a malformed request body, 429 for the rate limit and when
+  the identity already holds 500 unexpired tokens (only a caller whose token already verified reaches
+  that, so it reveals nothing the caller does not know), and 500 for an infrastructure failure. Response
+  time still differs between an identity that is registered (its issuer's keys are checked) and one that is
+  not (refused at once), so an attacker can learn by timing whether an (issuer, subject) is registered.
+  The issuer's keys are fetched over https from public addresses only, are cached for at most an hour
+  and are never used once they are two hours old, so a key the issuer revoked stops working within that
+  bound even while the issuer is unreachable (this applies to the oauth2-proxy ID-token path too). A JWK
+  that declares an `alg` is used only for that algorithm, and an EC key only for the ES algorithm of its curve.
+- Failed exchanges for a registered identity write an `agent_identity.exchange_failed` row, at most 10 per
+  identity per minute per `serve` process. Anyone who knows an identity's issuer, audience and subject can send
+  it bad tokens, so the rest are logged and counted, and the next row written carries `suppressed_failures`.
+  Failures for an identity that does not exist are logged only.
 - Revoking: delete or disable the identity (Settings has no page yet; use
   `DELETE /api/agent-identities/{id}` from a session). A workload token stolen from the platform
   can still be exchanged until its own expiry, so remove the identity's trust at the issuer too.
@@ -819,8 +837,9 @@ more than the bundled grants. The integration tests' datastore (the root
 
 Each row has `actor` (the signed-in user's email), `action`, `target_type`,
 `target_id` and JSON `details`. `details` carries `actor_user_id` (the stable
-user id), `api_key_id` when the request authenticated with an API key, and
-`client_ip` when one was resolved (see Client address). A row with no
+user id), `api_key_id` when the request authenticated with an API key (for an agent access token, the token's id, with
+`agent_identity_id` naming the registered identity), and
+`client_ip` when one was resolved (see Client address). Executor, note and suppression rows are built by their own writers and carry the same `api_key_id` and `agent_identity_id` when the request used a machine credential, so two credentials of one owner stay distinguishable there too. A row with no
 principal is written with the actor `unknown`; the `graph user` commands write
 the actor `cli`. No row carries a password, password hash, TOTP seed, session
 token, API key (or its prefix), connector credential value, Slack bot token or
@@ -857,7 +876,7 @@ command) logs `AUDIT WRITE FAILED` at error level: alert on that line. The
 | `agent_identity.enable` / `agent_identity.disable` | `agent_identity` | `PATCH /api/agent-identities/{id}` | `issuer`, `subject` |
 | `agent_identity.delete` | `agent_identity` | `DELETE /api/agent-identities/{id}` | `issuer`, `subject` |
 | `agent_identity.exchange` | `agent_identity` | a workload token was exchanged (`POST /api/auth/agent-token`; no actor user) | `issuer`, `subject`, `token_id`, `expires_at`, `ttl_seconds`; never a token |
-| `agent_identity.exchange_failed` | `agent_identity` | an exchange for a registered identity was refused | `issuer` (from the unverified token), `reason`: `token_verification_failed` or `claim_mismatch`. A token for an unregistered issuer or subject is logged, not audited |
+| `agent_identity.exchange_failed` | `agent_identity` | an exchange for a registered identity was refused, at most 10 a minute per identity per process | `issuer` (from the unverified token), `reason`: `token_verification_failed`, `claim_mismatch` or `identity_changed`; `suppressed_failures` when earlier failures were not written. A token for an unregistered issuer or subject is logged, not audited |
 | `notify.channel_create` | `alert_channel` | `POST /api/alerts/channels` | `type`, `name`, `enabled`, `slack_channel` or `webhook_host` |
 | `notify.channel_update` | `alert_channel` | `PUT /api/alerts/channels/{id}` | `type`, `name`, `enabled`, `slack_channel` (Slack), `webhook_host` only when the request replaces the webhook URL, and `secret_replaced` (a new bot token or webhook URL was stored) |
 | `notify.channel_delete` | `alert_channel` | `DELETE /api/alerts/channels/{id}` | `type`, `name`, `enabled`, `slack_channel` (Slack); no `webhook_host`, since the stored webhook URL stays sealed (the channel's `notify.channel_create` row names it) |

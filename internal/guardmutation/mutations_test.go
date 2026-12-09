@@ -4465,8 +4465,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestIDTokenVerifier_NoKeysBackoff", Pkg: "./internal/app/auth",
 		File: "internal/app/auth/idtoken.go",
-		Old:  "	case recent:\n",
-		New:  "	case false:\n",
+		Old:  "	case time.Since(v.attempted) < idTokenRefetchMinGap:\n		return keysUnavailableInGap\n",
+		New:  "	case false:\n		return keysUnavailableInGap\n",
 		Why:  "while the IdP is down every sign-in attempt fires a discovery request at it",
 	},
 	{
@@ -5619,6 +5619,27 @@ var mutations = []Mutation{
 		Old:  "\t\treturn Exchange{}, s.refuse(ctx, ReasonVerification, peek.Issuer, ident.ID, err)\n",
 		New:  "\t\t_ = err\n",
 		Why:  "a token whose signature fails verification still gets an access token",
+	},
+	{
+		Guard: "TestDecodeStrict_RejectsTrailingValuesAndOversizedBodies", Pkg: "./internal/app/agentidentity",
+		File: "internal/app/agentidentity/handler.go",
+		Old:  "\tif _, err := dec.Token(); !errors.Is(err, io.EOF) {\n",
+		New:  "\tif _, err := dec.Token(); false && !errors.Is(err, io.EOF) {\n",
+		Why:  "a PATCH or exchange body with a second JSON value is accepted past the first",
+	},
+	{
+		Guard: "TestExchange_FailureAuditRowsAreBoundedPerIdentity", Pkg: "./internal/app/agentidentity",
+		File: "internal/app/agentidentity/throttle.go",
+		Old:  "\tcase e.audited < failureAuditsPerWindow:\n",
+		New:  "\tcase true:\n",
+		Why:  "anyone who knows a registered identity's claims writes an audit row per bad token",
+	},
+	{
+		Guard: "TestWorkloadVerifier_HonoursTheJWKsAlgorithm", Pkg: "./internal/app/auth",
+		File: "internal/app/auth/idtoken.go",
+		Old:  "\tif k.alg != \"\" && k.alg != method {\n",
+		New:  "\tif false {\n",
+		Why:  "a key whose JWK declares one algorithm verifies tokens signed with another",
 	},
 }
 

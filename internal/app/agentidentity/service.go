@@ -37,10 +37,13 @@ type Repository interface {
 	// Candidates returns the enabled identities of issuer whose owner is not
 	// disabled.
 	Candidates(ctx context.Context, issuer string) ([]Identity, error)
-	// IssueToken drops the identity's expired tokens and stores tokenHash,
-	// unless the identity already holds maxActive unexpired ones
-	// (ErrTooManyTokens). It returns the new token's id.
-	IssueToken(ctx context.Context, identityID, tokenHash string, now, expiresAt time.Time, maxActive int) (string, error)
+	// IssueToken locks the identity row and, if the identity is still enabled
+	// with its owner and at the given revocation generation (ErrIdentityChanged
+	// otherwise), drops its expired tokens and stores tokenHash, unless it
+	// already holds maxActive unexpired ones (ErrTooManyTokens). The lock
+	// serialises issuing with disabling and with other issues. It returns the
+	// new token's id.
+	IssueToken(ctx context.Context, identityID string, generation int64, tokenHash string, now, expiresAt time.Time, maxActive int) (string, error)
 	// Verify finds an unexpired token by its hash whose identity is enabled and
 	// whose owner is not disabled (ErrNotFound otherwise).
 	Verify(ctx context.Context, tokenHash string, now time.Time) (VerifiedToken, error)
@@ -65,12 +68,13 @@ type Service struct {
 	audit    AuditRecorder // nil: no audit rows (tests)
 	enabled  bool
 	now      func() time.Time
+	failures failureThrottle
 }
 
 // NewService returns a Service with agent federation off: Exchange refuses
 // every token, Verify finds none and Create refuses, until WithFederation(true).
 func NewService(repo Repository, verifier TokenVerifier) *Service {
-	return &Service{repo: repo, verifier: verifier, now: time.Now}
+	return &Service{repo: repo, verifier: verifier, now: time.Now, failures: newFailureThrottle()}
 }
 
 // WithFederation turns agent federation on or off (AGENT_FEDERATION_ENABLED).
@@ -243,7 +247,10 @@ func (s *Service) Exchange(ctx context.Context, req ExchangeRequest) (Exchange, 
 	if err != nil {
 		return Exchange{}, fmt.Errorf("Exchange: %w", err)
 	}
-	tokenID, err := s.repo.IssueToken(ctx, ident.ID, hash, now, expiresAt, MaxActiveTokens)
+	tokenID, err := s.repo.IssueToken(ctx, ident.ID, ident.RevocationGeneration, hash, now, expiresAt, MaxActiveTokens)
+	if errors.Is(err, ErrIdentityChanged) {
+		return Exchange{}, s.refuse(ctx, ReasonIdentityChanged, peek.Issuer, ident.ID, err)
+	}
 	if err != nil {
 		return Exchange{}, fmt.Errorf("Exchange: %w", err)
 	}
@@ -268,7 +275,7 @@ func (s *Service) refuse(ctx context.Context, reason, issuer, identityID string,
 	}
 	ev.Msg("agent token exchange refused")
 	if identityID != "" {
-		s.record(ctx, AuditActionExchangeFailed, identityID, map[string]any{"issuer": issuer, "reason": reason})
+		s.auditFailure(ctx, identityID, issuer, reason)
 	}
 	return ErrExchangeRefused
 }

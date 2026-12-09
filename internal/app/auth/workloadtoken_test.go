@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,6 +31,9 @@ type testIssuer struct {
 	discoveryIssuer string // "" = the server URL
 	jwksURI         string // "" = the server's /jwks
 	omitKeys        bool
+	declaredAlg     map[string]string // kid -> alg the JWK declares
+	down            atomic.Bool
+	delay           time.Duration
 	padBytes        int
 	discoveryHits   atomic.Int32
 	jwksHits        atomic.Int32
@@ -47,6 +51,11 @@ func newTestIssuer(t *testing.T) *testIssuer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		ti.discoveryHits.Add(1)
+		time.Sleep(ti.delay)
+		if ti.down.Load() {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
 		iss, uri := ti.discoveryIssuer, ti.jwksURI
 		if iss == "" {
 			iss = ti.srv.URL
@@ -69,6 +78,11 @@ func newTestIssuer(t *testing.T) *testIssuer {
 				{"kty": "RSA", "kid": "rsa1", "use": "sig", "n": b64(ti.rsaKey.N.Bytes()), "e": "AQAB"},
 				{"kty": "EC", "kid": "ec1", "use": "sig", "crv": "P-256", "x": b64(ti.ecKey.X.Bytes()), "y": b64(ti.ecKey.Y.Bytes())},
 				{"kty": "EC", "kid": "ec384", "use": "sig", "crv": "P-384", "x": b64(ti.ec384.X.Bytes()), "y": b64(ti.ec384.Y.Bytes())},
+			}
+		}
+		for _, k := range keys {
+			if alg := ti.declaredAlg[k["kid"]]; alg != "" {
+				k["alg"] = alg
 			}
 		}
 		raw, _ := json.Marshal(keys)
@@ -166,7 +180,7 @@ func TestWorkloadVerifier_Verify(t *testing.T) {
 		{"signed by another key under a known kid", func() string {
 			return signToken(t, jwt.SigningMethodRS256, otherRSA, "rsa1", ti.claims(nil))
 		}, "verification error"},
-		{"RS256 token under the EC kid", func() string { return signToken(t, jwt.SigningMethodRS256, ti.rsaKey, "ec1", ti.claims(nil)) }, "key is of invalid type"},
+		{"RS256 token under the EC kid", func() string { return signToken(t, jwt.SigningMethodRS256, ti.rsaKey, "ec1", ti.claims(nil)) }, "does not allow algorithm"},
 		{"not a JWT", func() string { return "gph_notajwt" }, "malformed"},
 	}
 	for _, tc := range cases {
@@ -294,4 +308,114 @@ func TestPeekWorkloadToken(t *testing.T) {
 		_, err := PeekWorkloadToken(bad)
 		require.Error(t, err, bad)
 	}
+}
+
+// A failing issuer must not keep stale keys alive: past idTokenKeyMaxAge the
+// cached set is refused however many retry cycles have passed.
+func TestWorkloadVerifier_RefusesKeysOlderThanTheHardMaximum(t *testing.T) {
+	ti := newTestIssuer(t)
+	v := ti.verifier()
+	tok := signToken(t, jwt.SigningMethodRS256, ti.rsaKey, "rsa1", ti.claims(nil))
+	_, err := v.Verify(context.Background(), ti.srv.URL, "vulngraph", tok)
+	require.NoError(t, err)
+
+	iv := v.byIssuer[ti.srv.URL]
+	iv.mu.Lock()
+	iv.fetched = time.Now().Add(-idTokenKeyMaxAge - time.Minute)
+	iv.attempted = time.Now().Add(-2 * idTokenRefetchMinGap)
+	iv.mu.Unlock()
+	ti.down.Store(true)
+	for i := range 3 {
+		_, err = v.Verify(context.Background(), ti.srv.URL, "vulngraph", tok)
+		require.Error(t, err, "attempt %d: the stale key set must not verify while the issuer is down", i)
+	}
+
+	ti.down.Store(false)
+	iv.mu.Lock()
+	iv.attempted = time.Now().Add(-2 * idTokenRefetchMinGap)
+	iv.mu.Unlock()
+	_, err = v.Verify(context.Background(), ti.srv.URL, "vulngraph", tok)
+	require.NoError(t, err, "recovers once the issuer is back")
+}
+
+// Keys between the cache TTL and the hard maximum keep verifying while a
+// refresh fails, so a short outage is not an outage of sign-in.
+func TestWorkloadVerifier_ToleratesAShortIssuerOutage(t *testing.T) {
+	ti := newTestIssuer(t)
+	v := ti.verifier()
+	tok := signToken(t, jwt.SigningMethodRS256, ti.rsaKey, "rsa1", ti.claims(nil))
+	_, err := v.Verify(context.Background(), ti.srv.URL, "vulngraph", tok)
+	require.NoError(t, err)
+	iv := v.byIssuer[ti.srv.URL]
+	iv.mu.Lock()
+	iv.fetched = time.Now().Add(-idTokenKeyTTL - time.Minute)
+	iv.attempted = time.Now().Add(-2 * idTokenRefetchMinGap)
+	iv.mu.Unlock()
+	ti.down.Store(true)
+	_, err = v.Verify(context.Background(), ti.srv.URL, "vulngraph", tok)
+	require.Error(t, err, "the failed refresh itself is reported")
+	_, err = v.Verify(context.Background(), ti.srv.URL, "vulngraph", tok)
+	require.NoError(t, err, "within the gap the not-yet-too-old keys still verify")
+}
+
+// Concurrent callers share one fetch instead of each recording an attempt.
+func TestWorkloadVerifier_CoalescesConcurrentFetches(t *testing.T) {
+	ti := newTestIssuer(t)
+	ti.delay = 100 * time.Millisecond
+	v := ti.verifier()
+	tok := signToken(t, jwt.SigningMethodRS256, ti.rsaKey, "rsa1", ti.claims(nil))
+	var wg sync.WaitGroup
+	errs := make(chan error, 20)
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := v.Verify(context.Background(), ti.srv.URL, "vulngraph", tok)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	require.EqualValues(t, 1, ti.discoveryHits.Load())
+	require.EqualValues(t, 1, ti.jwksHits.Load())
+
+	unknown := signToken(t, jwt.SigningMethodRS256, ti.rsaKey, "unknown", ti.claims(nil))
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = v.Verify(context.Background(), ti.srv.URL, "vulngraph", unknown)
+		}()
+	}
+	wg.Wait()
+	require.LessOrEqual(t, ti.discoveryHits.Load(), int32(2), "unknown-kid storms cause at most one refetch")
+}
+
+// The JWK's declared alg binds the key, and an EC key serves only the ES
+// algorithm of its curve.
+func TestWorkloadVerifier_HonoursTheJWKsAlgorithm(t *testing.T) {
+	ti := newTestIssuer(t)
+	ti.declaredAlg = map[string]string{"rsa1": "RS256", "ec384": "ES256"}
+	v := ti.verifier()
+	ctx := context.Background()
+
+	_, err := v.Verify(ctx, ti.srv.URL, "vulngraph", signToken(t, jwt.SigningMethodRS256, ti.rsaKey, "rsa1", ti.claims(nil)))
+	require.NoError(t, err)
+	_, err = v.Verify(ctx, ti.srv.URL, "vulngraph", signToken(t, jwt.SigningMethodPS256, ti.rsaKey, "rsa1", ti.claims(nil)))
+	require.ErrorContains(t, err, "does not allow algorithm PS256", "the JWK declares RS256")
+	_, err = v.Verify(ctx, ti.srv.URL, "vulngraph", signToken(t, jwt.SigningMethodES384, ti.ec384, "ec384", ti.claims(nil)))
+	require.ErrorContains(t, err, "does not allow algorithm ES384", "the JWK declares ES256 for a P-384 key")
+}
+
+func TestJWKKeyAccepts_ECCurveMustMatchTheAlgorithm(t *testing.T) {
+	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	require.True(t, jwkKey{pub: &p256.PublicKey}.accepts("ES256"))
+	require.False(t, jwkKey{pub: &p256.PublicKey}.accepts("ES384"))
+	require.True(t, jwkKey{pub: &p384.PublicKey}.accepts("ES384"))
+	require.False(t, jwkKey{pub: &p384.PublicKey}.accepts("ES256"))
+	require.False(t, jwkKey{pub: &p384.PublicKey, alg: "ES256"}.accepts("ES384"))
 }

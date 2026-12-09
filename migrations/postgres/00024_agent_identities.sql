@@ -13,6 +13,10 @@ CREATE TABLE agent_identities (
     scope           text        NOT NULL CHECK (scope IN ('read', 'write', 'admin')),
     max_ttl_seconds integer     NOT NULL CHECK (max_ttl_seconds BETWEEN 60 AND 3600),
     enabled         boolean     NOT NULL DEFAULT true,
+    -- Bumped on every disable. An exchange captures it when it picks the
+    -- identity and issues its token only if it is unchanged under the row lock,
+    -- so a disable and re-enable during an exchange still refuses it.
+    revocation_generation bigint NOT NULL DEFAULT 0,
     owner_user_id   uuid        NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now(),

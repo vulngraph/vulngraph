@@ -22,17 +22,18 @@ type ActionOutcome struct {
 }
 
 type AgentIdentity struct {
-	ID            string
-	Name          string
-	Issuer        string
-	Audience      string
-	Subject       string
-	Scope         string
-	MaxTtlSeconds int32
-	Enabled       bool
-	OwnerUserID   string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID                   string
+	Name                 string
+	Issuer               string
+	Audience             string
+	Subject              string
+	Scope                string
+	MaxTtlSeconds        int32
+	Enabled              bool
+	RevocationGeneration int64
+	OwnerUserID          string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
 }
 
 type AgentToken struct {

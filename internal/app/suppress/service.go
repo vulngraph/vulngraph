@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -174,6 +175,7 @@ func (s *Service) recordAudit(ctx context.Context, action, findingID, actor stri
 	if actor == "" {
 		actor = AuditActorUnknown
 	}
+	details = mergeCredential(ctx, details)
 	encoded := []byte("{}")
 	if len(details) > 0 {
 		if b, err := json.Marshal(details); err == nil {
@@ -387,3 +389,16 @@ func (s *Service) MarkExpiryNoticesSent(ctx context.Context, findingIDs []string
 // ExpiredNow reports whether sup has expired on the service clock, so the
 // transport never reads a wall clock of its own.
 func (s *Service) ExpiredNow(sup Suppression) bool { return sup.Expired(s.now()) }
+
+// mergeCredential adds the machine credential the request used, if any, to the
+// audit details without touching the caller's map.
+func mergeCredential(ctx context.Context, details map[string]any) map[string]any {
+	cred := auth.CredentialAuditDetails(ctx)
+	if cred == nil {
+		return details
+	}
+	out := make(map[string]any, len(details)+len(cred))
+	maps.Copy(out, details)
+	maps.Copy(out, cred)
+	return out
+}

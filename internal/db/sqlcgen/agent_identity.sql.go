@@ -13,7 +13,7 @@ import (
 )
 
 const deleteAgentIdentity = `-- name: DeleteAgentIdentity :one
-DELETE FROM agent_identities WHERE id = $1 RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, owner_user_id, created_at, updated_at
+DELETE FROM agent_identities WHERE id = $1 RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at
 `
 
 func (q *Queries) DeleteAgentIdentity(ctx context.Context, id string) (AgentIdentity, error) {
@@ -28,6 +28,7 @@ func (q *Queries) DeleteAgentIdentity(ctx context.Context, id string) (AgentIden
 		&i.Scope,
 		&i.MaxTtlSeconds,
 		&i.Enabled,
+		&i.RevocationGeneration,
 		&i.OwnerUserID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -67,7 +68,7 @@ func (q *Queries) DeleteExpiredAgentTokens(ctx context.Context, arg DeleteExpire
 const insertAgentIdentity = `-- name: InsertAgentIdentity :one
 INSERT INTO agent_identities (name, issuer, audience, subject, scope, max_ttl_seconds, owner_user_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, owner_user_id, created_at, updated_at
+RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at
 `
 
 type InsertAgentIdentityParams struct {
@@ -100,6 +101,7 @@ func (q *Queries) InsertAgentIdentity(ctx context.Context, arg InsertAgentIdenti
 		&i.Scope,
 		&i.MaxTtlSeconds,
 		&i.Enabled,
+		&i.RevocationGeneration,
 		&i.OwnerUserID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -136,7 +138,7 @@ func (q *Queries) InsertAgentTokenIfRoom(ctx context.Context, arg InsertAgentTok
 }
 
 const listAgentIdentities = `-- name: ListAgentIdentities :many
-SELECT id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, owner_user_id, created_at, updated_at FROM agent_identities ORDER BY created_at DESC, id
+SELECT id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at FROM agent_identities ORDER BY created_at DESC, id
 `
 
 func (q *Queries) ListAgentIdentities(ctx context.Context) ([]AgentIdentity, error) {
@@ -157,6 +159,7 @@ func (q *Queries) ListAgentIdentities(ctx context.Context) ([]AgentIdentity, err
 			&i.Scope,
 			&i.MaxTtlSeconds,
 			&i.Enabled,
+			&i.RevocationGeneration,
 			&i.OwnerUserID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -172,7 +175,7 @@ func (q *Queries) ListAgentIdentities(ctx context.Context) ([]AgentIdentity, err
 }
 
 const listAgentIdentityCandidates = `-- name: ListAgentIdentityCandidates :many
-SELECT i.id, i.name, i.issuer, i.audience, i.subject, i.scope, i.max_ttl_seconds, i.enabled, i.owner_user_id, i.created_at, i.updated_at FROM agent_identities i
+SELECT i.id, i.name, i.issuer, i.audience, i.subject, i.scope, i.max_ttl_seconds, i.enabled, i.revocation_generation, i.owner_user_id, i.created_at, i.updated_at FROM agent_identities i
 JOIN users u ON u.id = i.owner_user_id
 WHERE i.issuer = $1 AND i.enabled AND u.disabled_at IS NULL
 ORDER BY i.created_at, i.id
@@ -198,6 +201,7 @@ func (q *Queries) ListAgentIdentityCandidates(ctx context.Context, issuer string
 			&i.Scope,
 			&i.MaxTtlSeconds,
 			&i.Enabled,
+			&i.RevocationGeneration,
 			&i.OwnerUserID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -212,17 +216,45 @@ func (q *Queries) ListAgentIdentityCandidates(ctx context.Context, issuer string
 	return items, nil
 }
 
+const lockAgentIdentityForIssue = `-- name: LockAgentIdentityForIssue :one
+SELECT i.id FROM agent_identities i
+JOIN users u ON u.id = i.owner_user_id
+WHERE i.id = $1::uuid AND i.enabled AND i.revocation_generation = $2::bigint AND u.disabled_at IS NULL
+FOR UPDATE OF i
+`
+
+type LockAgentIdentityForIssueParams struct {
+	ID         string
+	Generation int64
+}
+
+// Takes the identity's row lock for the rest of the transaction and returns it
+// only if it is still enabled, its owner is not disabled and nothing disabled
+// it since the exchange chose it. Issuing, counting and disabling all take this
+// lock, so they run one at a time.
+func (q *Queries) LockAgentIdentityForIssue(ctx context.Context, arg LockAgentIdentityForIssueParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockAgentIdentityForIssue, arg.ID, arg.Generation)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const setAgentIdentityEnabled = `-- name: SetAgentIdentityEnabled :one
-UPDATE agent_identities SET enabled = $2, updated_at = now() WHERE id = $1 RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, owner_user_id, created_at, updated_at
+UPDATE agent_identities
+SET enabled = $1::boolean,
+    updated_at = now(),
+    revocation_generation = revocation_generation + CASE WHEN $1::boolean THEN 0 ELSE 1 END
+WHERE id = $2::uuid
+RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at
 `
 
 type SetAgentIdentityEnabledParams struct {
-	ID      string
 	Enabled bool
+	ID      string
 }
 
 func (q *Queries) SetAgentIdentityEnabled(ctx context.Context, arg SetAgentIdentityEnabledParams) (AgentIdentity, error) {
-	row := q.db.QueryRow(ctx, setAgentIdentityEnabled, arg.ID, arg.Enabled)
+	row := q.db.QueryRow(ctx, setAgentIdentityEnabled, arg.Enabled, arg.ID)
 	var i AgentIdentity
 	err := row.Scan(
 		&i.ID,
@@ -233,6 +265,7 @@ func (q *Queries) SetAgentIdentityEnabled(ctx context.Context, arg SetAgentIdent
 		&i.Scope,
 		&i.MaxTtlSeconds,
 		&i.Enabled,
+		&i.RevocationGeneration,
 		&i.OwnerUserID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -242,7 +275,7 @@ func (q *Queries) SetAgentIdentityEnabled(ctx context.Context, arg SetAgentIdent
 
 const verifyAgentToken = `-- name: VerifyAgentToken :one
 SELECT t.id AS token_id, t.expires_at AS token_expires_at,
-       i.id, i.name, i.issuer, i.audience, i.subject, i.scope, i.max_ttl_seconds, i.enabled, i.owner_user_id, i.created_at, i.updated_at,
+       i.id, i.name, i.issuer, i.audience, i.subject, i.scope, i.max_ttl_seconds, i.enabled, i.revocation_generation, i.owner_user_id, i.created_at, i.updated_at,
        u.email AS owner_email, u.role AS owner_role, u.created_at AS owner_created_at,
        u.admin_since AS owner_admin_since, u.authority_version AS owner_authority_version
 FROM agent_tokens t
@@ -286,6 +319,7 @@ func (q *Queries) VerifyAgentToken(ctx context.Context, arg VerifyAgentTokenPara
 		&i.AgentIdentity.Scope,
 		&i.AgentIdentity.MaxTtlSeconds,
 		&i.AgentIdentity.Enabled,
+		&i.AgentIdentity.RevocationGeneration,
 		&i.AgentIdentity.OwnerUserID,
 		&i.AgentIdentity.CreatedAt,
 		&i.AgentIdentity.UpdatedAt,

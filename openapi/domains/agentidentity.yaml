@@ -100,9 +100,14 @@ components:
         summary: Exchange a workload identity token for an access token
         description: >
           Unauthenticated: the workload's OIDC token is the credential. Every
-          refusal (unknown issuer, subject or audience, bad signature, expired
-          token, disabled identity or owner, and so on) is the same 401, which
-          says nothing about which check failed. The access token's lifetime is
+          authentication refusal (unknown issuer, subject or audience, bad
+          signature, expired token, disabled identity or owner, and so on) is
+          the same 401, which says nothing about which check failed. 400 is a
+          malformed body; 429 is the per-address rate limit and also an
+          identity already holding its maximum of 500 unexpired tokens (only
+          a caller whose token verified reaches that); 500 is an
+          infrastructure failure. Response time differs between a registered
+          and an unregistered identity. The access token's lifetime is
           min(requested_ttl_seconds, the identity's max_ttl_seconds), not
           bounded by the workload token's own exp. 404 when agent federation is
           off (AGENT_FEDERATION_ENABLED). Rate limited per client address.

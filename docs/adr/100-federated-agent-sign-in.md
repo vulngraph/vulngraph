@@ -87,8 +87,12 @@ identity and small.
 **Audit.** `agent_identity.create`, `.delete`, `.enable`, `.disable` and
 `.exchange` (identity id, issuer, subject, token id, expiry), and
 `agent_identity.exchange_failed` (issuer, reason class). A failed exchange is audited only
-once a registered identity matched; before that it is logged, because the caller is
-unauthenticated and would otherwise write audit rows at will.
+once a registered identity matched; before that it is logged. Anyone who knows a registered
+identity's issuer, audience and subject can still cause failure rows (a token with a bad
+signature reaches the verifier), so the rows are bounded to 10 per identity per minute per
+process; the rest are logged and counted, and the next row written carries `suppressed_failures`.
+Rows the executor, notes and suppressions write themselves also carry `api_key_id` and
+`agent_identity_id`, so two identities of one owner are distinguishable there.
 
 ## Deliberately out
 
@@ -109,5 +113,12 @@ unauthenticated and would otherwise write audit rows at will.
 - `agent_identities` and `agent_tokens` tables (migration 00024).
 - A federated agent leaves the same audit footprint as a key, with `agent_identity_id`
   alongside `api_key_id` (the id of the token row) in the request's audit rows.
-- An admin who creates an identity is its accountable owner: demoting or disabling them
-  degrades or stops it.
+- An admin who creates an identity is its accountable owner. Disabling or deleting them stops
+  or removes the identity; demoting them lowers its tokens to their new role, it does not stop them.
+- Issuing a token takes a row lock on the identity, with a revocation generation captured when the
+  identity was chosen, so a disable (or a disable and re-enable) during an exchange refuses it and
+  the 500-token cap holds under concurrency.
+- The exchange answers 401 for every authentication refusal. It answers 429 when the identity is at
+  its token cap (the caller's token already verified, so the status reveals nothing new), 400 for a
+  malformed body and 500 for an infrastructure failure; response time differs between registered
+  and unregistered identities.

@@ -125,7 +125,7 @@ func (w *WorkloadVerifier) Verify(ctx context.Context, issuer, audience, raw str
 	}
 	if claims.IssuedAt != nil {
 		out.IssuedAt = claims.IssuedAt.Time
-		if now.Sub(out.IssuedAt) > workloadMaxAge {
+		if now.Sub(out.IssuedAt) > workloadMaxAge+idTokenLeeway {
 			return WorkloadClaims{}, errors.New("workload: token was issued too long ago")
 		}
 	}

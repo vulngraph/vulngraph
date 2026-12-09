@@ -46,9 +46,12 @@ type Identity struct {
 	Scope         Scope
 	MaxTTLSeconds int
 	Enabled       bool
-	OwnerUserID   string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// RevocationGeneration counts disables; an exchange issues only against the
+	// generation it selected the identity at.
+	RevocationGeneration int64
+	OwnerUserID          string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
 }
 
 // Claims is what a verified workload token asserts.
@@ -99,6 +102,7 @@ const (
 	ReasonAmbiguous       = "ambiguous_identity"
 	ReasonVerification    = "token_verification_failed"
 	ReasonClaimMismatch   = "claim_mismatch"
+	ReasonIdentityChanged = "identity_changed"
 )
 
 // MaxActiveTokens caps the unexpired access tokens one identity holds.
@@ -112,6 +116,9 @@ var (
 	// ErrExchangeRefused is every failure of a token exchange, whichever step
 	// failed.
 	ErrExchangeRefused = errors.New("agentidentity: token exchange refused")
+	// ErrIdentityChanged: the identity was disabled, deleted or lost its owner
+	// between selection and issue.
+	ErrIdentityChanged = errors.New("agentidentity: identity changed during the exchange")
 	ErrTooManyTokens   = errors.New("agentidentity: too many active access tokens for this identity")
 
 	ErrNameRequired    = errors.New("agentidentity: name is required (at most 100 characters)")

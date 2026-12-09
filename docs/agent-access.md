@@ -51,7 +51,7 @@ curl -sS -X POST https://vulngraph.example/api/agent-identities \
 wildcards) and cannot be edited afterwards; `enabled` is the only field that can change
 (`PATCH /api/agent-identities/{id}`), and `DELETE` removes the identity and its tokens at once.
 `scope` is `read`, `write` or `admin`. You own what you register: its tokens act as you, capped
-at your current role, and stop if you are disabled or deleted. Registering needs a signed-in
+at your current role (if you are demoted they drop to the new role), and stop if you are disabled or deleted. Registering needs a signed-in
 session; an API key or an agent token is refused.
 
 **3. Exchange and call.** The agent gets a token from its platform with the registered audience
@@ -67,12 +67,15 @@ curl -sS -H "Authorization: Bearer $ACCESS" https://vulngraph.example/api/assets
 The response is `{"access_token":"gpa_...","token_type":"Bearer","expires_in":600}`. Use the token
 wherever an API key works, including `POST /api/mcp`. It lives for the smaller of
 `requested_ttl_seconds` and the identity's `max_ttl_seconds`; exchange again when it expires. Every
-refusal is the same `401`, with no hint which check failed; the server log and, for a registered
-identity, the audit trail say why.
+authentication refusal is the same `401`, with no hint which check failed; the server log and, for a
+registered identity, the audit trail say why. A malformed body is `400`, the rate limit is `429` (so is an
+identity already holding 500 unexpired tokens) and an infrastructure failure is `500`. Response time
+differs between a registered and an unregistered identity.
 
 **What a token cannot do.** It is an API key to every rule: it cannot create keys, identities or
-users, change connector modes or the approval policy, or approve anything, and `execute_action`
-still needs an approval token minted by a different human admin
+users, change a connector's mode or disk-scan setting, purge or delete a connector, change the
+approval policy, resolve the approval queue or confirm or delete notes (the session-only routes),
+and it cannot approve anything: `execute_action` still needs an approval token minted by a different human admin
 ([hardening](security-hardening.md#api-keys)).
 
 What Vulngraph checks in the workload token: signature against the issuer's published keys

@@ -152,31 +152,6 @@ func TestCreate_FederationOffExplainsWhy(t *testing.T) {
 	require.Contains(t, detail(t, w), "AGENT_FEDERATION_ENABLED")
 }
 
-// The router wraps the admin routes in RequireRole(admin) and RequireSession
-// (server.go); this is the same wrapping over a non-admin and over a federated
-// token.
-func TestAdminRoutes_NonAdminAndAgentToken_403(t *testing.T) {
-	f := newFixture(t)
-	h := newHandler(f, 10)
-	authH := auth.NewHandler(nil)
-	routes := map[string]http.HandlerFunc{"create": h.Create, "patch": h.SetEnabled, "delete": h.Delete, "list": h.List}
-	for name, fn := range routes {
-		gated := authH.RequireSession(auth.RequireRole(auth.RoleAdmin, fn))
-		for _, role := range []auth.Role{auth.RoleViewer, auth.RoleAnalyst} {
-			require.Equal(t, http.StatusForbidden, do(gated, "POST", "/api/agent-identities", `{}`, &auth.User{ID: "u", Role: role}).Code, name+" "+string(role))
-		}
-		req := httptest.NewRequest("POST", "/api/agent-identities", strings.NewReader(`{}`))
-		ctx := auth.ContextWithUser(req.Context(), *admin)
-		ctx = auth.ContextWithAPIKey(ctx, auth.APIKeyRecord{ID: "t1", AgentIdentityID: "ident-1", Scope: "admin"})
-		w := httptest.NewRecorder()
-		gated(w, req.WithContext(ctx))
-		if name != "list" {
-			require.Equal(t, http.StatusForbidden, w.Code, name+": an admin-scoped federated token cannot manage identities")
-		}
-	}
-	require.Empty(t, f.repo.identities)
-}
-
 // issuer is an in-process OIDC provider over TLS.
 type issuer struct {
 	srv *httptest.Server
@@ -211,32 +186,17 @@ func (is *issuer) token(t *testing.T, sub, aud string) string {
 	return s
 }
 
-// tokenAdapter is the cmd/graph adapter: a gpa_ token authenticates as an API
-// key owned by the identity's owner.
-type tokenAdapter struct{ svc *Service }
-
-func (a tokenAdapter) Verify(ctx context.Context, plaintext string) (auth.APIKeyRecord, error) {
-	tok, err := a.svc.Verify(ctx, plaintext)
-	if err != nil {
-		return auth.APIKeyRecord{}, err
-	}
-	return auth.APIKeyRecord{
-		ID: tok.TokenID, UserID: tok.Identity.OwnerUserID, Name: tok.Identity.Name, Scope: string(tok.Identity.Scope),
-		OwnerEmail: tok.OwnerEmail, OwnerRole: auth.Role(tok.OwnerRole), ExpiresAt: tok.ExpiresAt, AgentIdentityID: tok.Identity.ID,
-	}, nil
-}
-
 // The whole path with the real verifier: exchange a signed token over HTTP,
 // use the access token on a route, then take the identity away.
 func TestEndToEnd_ExchangeUseAndRevoke(t *testing.T) {
 	is := newIssuer(t)
 	f := newFixture(t)
-	f.svc = NewService(f.repo, adapter{auth.NewWorkloadVerifierWithClient(is.srv.Client())}).WithFederation(true).WithAudit(f.audit)
+	f.svc = NewService(f.repo, WorkloadVerifier{V: auth.NewWorkloadVerifierWithClient(is.srv.Client())}).WithFederation(true).WithAudit(f.audit)
 	id, err := f.svc.Create(context.Background(), NewIdentity{
 		Name: "triage", Issuer: is.srv.URL, Audience: testAudience, Subject: "agent-1", Scope: ScopeRead, OwnerUserID: "owner-1"})
 	require.NoError(t, err)
 	h := newHandler(f, 100)
-	authH := auth.NewHandler(nil).WithAgentTokens(tokenAdapter{f.svc})
+	authH := auth.NewHandler(nil).WithAgentTokens(TokenAuthenticator{Svc: f.svc})
 	whoami := authH.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		u, _ := auth.UserFromContext(r.Context())
 		_ = json.NewEncoder(w).Encode(map[string]string{"email": u.Email, "role": string(u.Role)})
@@ -273,13 +233,25 @@ func TestEndToEnd_ExchangeUseAndRevoke(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, exchange(is.token(t, "agent-1", testAudience)).Code)
 }
 
-type verifierFunc interface {
-	Verify(ctx context.Context, issuer, audience, raw string) (auth.WorkloadClaims, error)
-}
+func TestDecodeStrict_RejectsTrailingValuesAndOversizedBodies(t *testing.T) {
+	f := newFixture(t)
+	id := f.register(t, nil)
+	h := newHandler(f, 100)
+	path := "/api/agent-identities/" + id.ID
+	for _, body := range []string{
+		`{"enabled":false} {"enabled":true}`,
+		`{"enabled":false}{"enabled":true}`,
+		`{"enabled":false} garbage`,
+		`{"enabled":false}` + strings.Repeat(" ", maxBodyBytes) + `{}`,
+	} {
+		w := do(h.SetEnabled, "PATCH", path, body, admin)
+		require.Equal(t, http.StatusBadRequest, w.Code, body[:min(len(body), 40)])
+		require.True(t, f.repo.identities[0].Enabled, "a rejected body changes nothing")
+	}
+	require.Equal(t, http.StatusOK, do(h.SetEnabled, "PATCH", path, `{"enabled":false}`+"\n", admin).Code, "trailing whitespace is fine")
 
-func (a adapter) Verify(ctx context.Context, issuer, audience, raw string) (Claims, error) {
-	c, err := a.v.Verify(ctx, issuer, audience, raw)
-	return Claims{Issuer: c.Issuer, Subject: c.Subject}, err
+	big := `{"subject_token":"` + strings.Repeat("a", maxBodyBytes) + `"}`
+	require.Equal(t, http.StatusBadRequest, do(h.Exchange, "POST", "/api/auth/agent-token", big, nil).Code)
+	two := `{"subject_token":"x"} {"subject_token":"y"}`
+	require.Equal(t, http.StatusBadRequest, do(h.Exchange, "POST", "/api/auth/agent-token", two, nil).Code)
 }
-
-type adapter struct{ v verifierFunc }

@@ -489,3 +489,23 @@ func TestOAuth2Proxy_IDTokenBindsExistingAccountOnce(t *testing.T) {
 	rec, _ = callAuth(h, withIDToken(other))
 	require.Equal(t, http.StatusForbidden, rec.Code, "a second subject with the same email is refused")
 }
+
+// The human OIDC path shares the key cache: past idTokenKeyMaxAge a failing IdP
+// no longer keeps the old keys verifying through retry cycles.
+func TestIDTokenVerifier_StaleKeysAreRefusedPastTheHardMaximum(t *testing.T) {
+	idp := newFakeIdP(t)
+	v := idp.verifier()
+	ctx := context.Background()
+	_, _, err := v.Verify(ctx, idp.sign(t, nil))
+	require.NoError(t, err)
+
+	v.mu.Lock()
+	v.fetched = time.Now().Add(-idTokenKeyMaxAge - time.Minute)
+	v.attempted = time.Now().Add(-2 * idTokenRefetchMinGap)
+	v.mu.Unlock()
+	idp.down.Store(true)
+	for range 3 {
+		_, _, err = v.Verify(ctx, idp.sign(t, nil))
+		require.Error(t, err)
+	}
+}

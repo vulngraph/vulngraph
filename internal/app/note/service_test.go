@@ -470,3 +470,24 @@ func TestAudit_BlankActorIsRecordedAsUnknown(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, AuditActorUnknown, audit.events[0].Actor)
 }
+
+// Two agent identities of one owner write as the same person; the audit row
+// must say which credential did it.
+func TestAdd_AuditRowNamesTheMachineCredential(t *testing.T) {
+	svc, audit := clockedService(newFakeRepo())
+	ctx := auth.ContextWithAPIKey(keyCtx(), auth.APIKeyRecord{ID: "tok-9", AgentIdentityID: "ident-3", Scope: "admin"})
+	_, err := svc.Add(ctx, NewNote{SubjectKind: SubjectAsset, SubjectID: "a-1", Body: "b", Author: "mcp:a@b.example", Agent: true, ExpiresAt: testNow.Add(time.Hour)})
+	require.NoError(t, err)
+	require.Len(t, audit.events, 1)
+	var d map[string]any
+	require.NoError(t, json.Unmarshal([]byte(audit.events[0].Details), &d))
+	require.Equal(t, "tok-9", d["api_key_id"])
+	require.Equal(t, "ident-3", d["agent_identity_id"])
+
+	_, err = svc.Add(auth.ContextWithUser(context.Background(), auth.User{ID: "u1", Role: auth.RoleAdmin}), NewNote{
+		SubjectKind: SubjectAsset, SubjectID: "a-1", Body: "b", Author: "alice@example.com", ExpiresAt: testNow.Add(time.Hour)})
+	require.NoError(t, err)
+	d = nil
+	require.NoError(t, json.Unmarshal([]byte(audit.events[1].Details), &d))
+	require.NotContains(t, d, "api_key_id", "a session's row is unchanged")
+}

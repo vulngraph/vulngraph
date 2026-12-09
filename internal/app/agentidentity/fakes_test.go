@@ -57,6 +57,7 @@ func (r *memRepo) SetEnabled(_ context.Context, id string, enabled bool) (Identi
 	}
 	r.identities[i].Enabled = enabled
 	if !enabled {
+		r.identities[i].RevocationGeneration++
 		for h, t := range r.tokens {
 			if t.identityID == id {
 				delete(r.tokens, h)
@@ -91,9 +92,13 @@ func (r *memRepo) Candidates(_ context.Context, issuer string) ([]Identity, erro
 	return out, nil
 }
 
-func (r *memRepo) IssueToken(_ context.Context, identityID, hash string, now, expiresAt time.Time, maxActive int) (string, error) {
+func (r *memRepo) IssueToken(_ context.Context, identityID string, generation int64, hash string, now, expiresAt time.Time, maxActive int) (string, error) {
 	if r.issueErr != nil {
 		return "", r.issueErr
+	}
+	i := r.find(identityID)
+	if i < 0 || !r.identities[i].Enabled || r.disabledUsers[r.identities[i].OwnerUserID] || r.identities[i].RevocationGeneration != generation {
+		return "", ErrIdentityChanged
 	}
 	active := 0
 	for h, t := range r.tokens {
@@ -135,12 +140,16 @@ func (r *memRepo) Verify(_ context.Context, hash string, now time.Time) (Verifie
 // fakeVerifier accepts a token only when ok returns nil.
 type fakeVerifier struct {
 	err    error
+	during func()  // runs while the token is being verified, i.e. mid-exchange
 	claims *Claims // nil: echo the requested issuer and the token's sub
 	calls  int
 }
 
 func (f *fakeVerifier) Verify(_ context.Context, issuer, _, raw string) (Claims, error) {
 	f.calls++
+	if f.during != nil {
+		f.during()
+	}
 	if f.err != nil {
 		return Claims{}, f.err
 	}

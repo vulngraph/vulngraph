@@ -4270,8 +4270,10 @@
       "entries": [
         "http:/",
         "http:/api/",
+        "http:DELETE /api/agent-identities/{id}",
         "http:DELETE /api/keys/{id}",
         "http:DELETE /api/users/{id}",
+        "http:GET /api/agent-identities",
         "http:GET /api/beliefs/{finding_id}",
         "http:GET /api/keys",
         "http:GET /api/policy",
@@ -4282,7 +4284,10 @@
         "http:GET /api/users",
         "http:GET /healthz",
         "http:GET /readyz",
+        "http:PATCH /api/agent-identities/{id}",
         "http:PATCH /api/users/{id}",
+        "http:POST /api/agent-identities",
+        "http:POST /api/auth/agent-token",
         "http:POST /api/keys",
         "http:POST /api/queue/approve-link/{token}",
         "http:POST /api/queue/deny-link/{token}",
@@ -4292,6 +4297,9 @@
         "http:POST /api/users",
         "http:POST /api/users/{id}/revoke-sessions",
         "http:PUT /api/policy",
+        "openapi:/api/agent-identities",
+        "openapi:/api/agent-identities/{id}",
+        "openapi:/api/auth/agent-token",
         "openapi:/api/beliefs/{finding_id}",
         "openapi:/api/keys",
         "openapi:/api/keys/{id}",
@@ -5279,6 +5287,27 @@
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
     {
+      "id": "read.agentidentity",
+      "title": "read / agentidentity",
+      "owner": "performance-assurance (#19)",
+      "weight": 1,
+      "rationale": "Bounded administrative settings and authorization records; low-frequency operations with no estate-wide query.",
+      "budget": "interactive",
+      "scenarios": [
+        "interactive"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "module:internal/app/agentidentity/adapters.go",
+        "module:internal/app/agentidentity/domain.go",
+        "module:internal/app/agentidentity/handler.go",
+        "module:internal/app/agentidentity/repo.go",
+        "module:internal/app/agentidentity/service.go",
+        "module:internal/app/agentidentity/throttle.go"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
       "id": "read.apikey",
       "title": "read / apikey",
       "owner": "performance-assurance (#19)",
@@ -6046,6 +6075,7 @@
         "module:internal/db/clickhouse_coalesce.go",
         "module:internal/db/pool.go",
         "module:internal/db/readiness.go",
+        "module:internal/db/sqlcgen/agent_identity.sql.go",
         "module:internal/db/sqlcgen/approval_link_nonces.sql.go",
         "module:internal/db/sqlcgen/auth.sql.go",
         "module:internal/db/sqlcgen/connector.sql.go",
@@ -6120,6 +6150,7 @@
         "migration:migrations/postgres/00021_notes.sql",
         "migration:migrations/postgres/00022_disk_scan_bundled_image_source.sql",
         "migration:migrations/postgres/00023_runtime_event_expectations.sql",
+        "migration:migrations/postgres/00024_agent_identities.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"
@@ -6219,7 +6250,8 @@
         "module:internal/app/auth/service.go",
         "module:internal/app/auth/session_only.go",
         "module:internal/app/auth/users.go",
-        "module:internal/app/auth/users_handler.go"
+        "module:internal/app/auth/users_handler.go",
+        "module:internal/app/auth/workloadtoken.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

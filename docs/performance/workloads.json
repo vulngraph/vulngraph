@@ -2812,8 +2812,10 @@
         "module:internal/collect/cloudflare/access.go",
         "module:internal/collect/cloudflare/access_policies.go",
         "module:internal/collect/cloudflare/cloudflare.go",
+        "module:internal/collect/cloudflare/coverage.go",
         "module:internal/collect/cloudflare/paging.go",
-        "module:internal/collect/cloudflare/tunnels.go"
+        "module:internal/collect/cloudflare/tunnels.go",
+        "module:internal/collect/cloudflare/zones.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

@@ -264,8 +264,37 @@ the sync partial. Connector addresses are not stored.
 
 A DNS record that CNAMEs to `<tunnel-id>.cfargotunnel.com` gets a `dns_points_to`
 edge to that tunnel when the tunnel is in the inventory. The edge records DNS
-configuration. It does not show that the origin is reachable from the internet, and
-no check grades tunnels as exposed.
+configuration. It does not show that the origin is reachable from the internet.
+
+### Which Access application covers a hostname
+
+When both `include_access_apps` and `include_tunnels` are on, each tunnel ingress
+rule with a hostname, and each proxied A, AAAA or CNAME record, is matched against
+the Access applications' public destinations. The result is stored as metadata, not
+as a graph edge: `access_coverage` (`covered`, `none` or `unknown`) and
+`access_application_ids`, most specific destination first. On a tunnel the fields sit
+inside each rule of `ingress`; on a record they are metadata of the record. Matching follows
+[Cloudflare's rules](https://developers.cloudflare.com/cloudflare-one/policies/access/app-paths/):
+a wildcard in a hostname covers one label only, so `*.example.com` covers neither
+`example.com` nor `a.b.example.com`.
+
+`covered` means an application whose destination matches the hostname covers all of its
+paths. It says an application exists, not that its policy keeps people out: read the
+application's `policies` for that. `none` means no destination matches and every
+application list and policy read succeeded. Everything else is `unknown`: an application
+with only a path-limited destination (a tunnel rule's path is a regular expression, so the
+join does not compare it with an Access path), a destination the collector does not
+parse (a port, a query, two wildcards in one label), a wildcard hostname, an application
+kind such as `ssh` or `vnc` that can also secure a hostname, and any partial Access read
+(a denied account-level list, a policy read that failed).
+
+| Check | Fires when |
+| --- | --- |
+| `cloudflare-tunnel-hostname-no-access-application` | A remotely managed tunnel routes a hostname to an HTTP(S) or unix-socket origin and the hostname is `none`. Low severity: an origin can enforce its own authentication, so it is a prompt to verify, not proof the origin is exposed. |
+
+The check reports unknown for a tunnel whose ingress was not read, whose Access
+applications were not collected, or any of whose web hostnames is `unknown`. It does not
+grade the catch-all `http_status` rule, `hello_world` or non-HTTP services.
 
 [Cloudflare Access applications API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/list/)
 · [Access policies](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/subresources/policies/methods/list/)

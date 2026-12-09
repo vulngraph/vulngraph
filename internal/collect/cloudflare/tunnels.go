@@ -38,10 +38,14 @@ type tunnelIngressConfig struct {
 	} `json:"ingress"`
 }
 
+// AccessCoverage and AccessApplicationIDs are added by joinAccessCoverage when
+// Access applications were collected.
 type ingressRule struct {
-	Hostname string `json:"hostname,omitempty"`
-	Path     string `json:"path,omitempty"`
-	Service  string `json:"service"`
+	Hostname             string   `json:"hostname,omitempty"`
+	Path                 string   `json:"path,omitempty"`
+	Service              string   `json:"service"`
+	AccessCoverage       string   `json:"access_coverage,omitempty"`
+	AccessApplicationIDs []string `json:"access_application_ids,omitempty"`
 }
 
 // originService keeps the scheme, host and path of an origin URL and drops

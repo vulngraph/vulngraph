@@ -23,7 +23,10 @@ contain breaking changes; they are called out in its entry.
   a zone whose records cannot be read marks the sync partial instead of failing it. With
   `include_access_apps` the connector also reads the account's Access applications, which a zone's
   list does not show; this needs the account-scoped Access: Apps and Policies Read permission, and
-  a denied account list marks the sync partial.
+  a denied account list marks the sync partial. Tunnel ingress rules and proxied DNS records now
+  carry `access_coverage` (`covered`, `none` or `unknown`) and the matching `access_application_ids`,
+  and `cloudflare-tunnel-hostname-no-access-application` (low) flags a web hostname no Access
+  application covers, unknown when any Access read was partial.
 - Oracle Cloud posture checks mapped control by control to the CIS Oracle Cloud Infrastructure
   Foundations Benchmark 3.1.2: 43 checks across IAM policies, local-user MFA, API key, secret
   key and auth token age, security list and network security group exposure, the default security

@@ -200,6 +200,7 @@ func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, 
 	if err != nil {
 		return err
 	}
+	evidence := accessEvidence{complete: true}
 	if access {
 		known := map[string]bool{}
 		scopes := make([]accessScope, 0, len(zones)+1)
@@ -216,11 +217,13 @@ func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, 
 				if ctx.Err() != nil || (scope.zone && !allZones) {
 					return err
 				}
-				res.Partial = true
+				res.Partial, evidence.complete = true, false
 				continue
 			}
 			res.Assets = append(res.Assets, read.apps...)
 			res.Partial = res.Partial || read.partial
+			evidence.complete = evidence.complete && !read.partial
+			evidence.unmodeled = evidence.unmodeled || read.unmodeled
 		}
 	}
 	if tunnels {
@@ -231,6 +234,9 @@ func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, 
 		res.Assets = append(res.Assets, found...)
 		res.Edges = append(res.Edges, tunnelEdges(res.Assets, found)...)
 		res.Partial = res.Partial || partial
+	}
+	if access {
+		joinAccessCoverage(res.Assets, evidence)
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package checks
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -77,6 +78,7 @@ func cloudflareChecks() []Check {
 	return []Check{
 		cloudflareAccessBypassEveryone, cloudflareAccessAllowEveryone, cloudflareAccessNoPolicies,
 		cloudflareDNSCNAMETakeoverRisk, cloudflareDNSWildcardCNAMETakeoverRisk,
+		cloudflareTunnelHostnameNoAccess,
 	}
 }
 
@@ -147,4 +149,70 @@ var cloudflareDNSWildcardCNAMETakeoverRisk = Check{
 	Remediation: "Verify the target resource is owned and delete the wildcard CNAME if deprovisioned.",
 	Type:        "hygiene", Severity: finding.SeverityHigh, Provider: asset.ProviderCloudflare, AssetType: "dns_record",
 	Violates: func(a asset.Asset) bool { return isWildcardCNAME(a) && cnameTakeoverViolates(a) },
+}
+
+// cloudflareIngressRule is one entry of a tunnel's "ingress" metadata.
+type cloudflareIngressRule struct {
+	Hostname       string `json:"hostname"`
+	Service        string `json:"service"`
+	AccessCoverage string `json:"access_coverage"`
+}
+
+// cloudflareWebOrigin reports whether a rule sends a hostname to an HTTP(S) or
+// unix-socket origin. The catch-all http_status rule, hello_world and
+// non-HTTP services (ssh, rdp, tcp, bastion) are not web origins.
+func cloudflareWebOrigin(r cloudflareIngressRule) bool {
+	return r.Hostname != "" && (strings.HasPrefix(r.Service, "http://") || strings.HasPrefix(r.Service, "https://") ||
+		strings.HasPrefix(r.Service, "unix:"))
+}
+
+// cloudflareUncoveredHostnames returns the web-origin hostnames of a remotely
+// managed tunnel that no Access application covers, and whether the answer is
+// settled. It is unsettled when the ingress was not read or any web-origin
+// hostname has no coverage verdict or an "unknown" one, unless a hostname is
+// already known to be uncovered.
+func cloudflareUncoveredHostnames(a asset.Asset) (uncovered []string, settled bool) {
+	raw, present := a.Metadata["ingress"]
+	if !present {
+		return nil, false
+	}
+	var rules []cloudflareIngressRule
+	if err := json.Unmarshal([]byte(raw), &rules); err != nil || rules == nil {
+		return nil, false
+	}
+	settled = true
+	for _, r := range rules {
+		if !cloudflareWebOrigin(r) {
+			continue
+		}
+		switch r.AccessCoverage {
+		case "none":
+			uncovered = append(uncovered, r.Hostname)
+		case "covered":
+		default:
+			settled = false
+		}
+	}
+	return uncovered, settled || len(uncovered) > 0
+}
+
+var cloudflareTunnelHostnameNoAccess = Check{
+	ID:          "cloudflare-tunnel-hostname-no-access-application",
+	Title:       "Tunnel public hostname has no Access application in front of it (verify origin authentication)",
+	Description: "A remotely managed tunnel routes a public hostname to a web origin, and no Cloudflare Access application's destination matches that hostname. Many sites are meant to be public and an origin can enforce its own authentication, so this is a prompt to verify, not proof the origin is exposed or reachable. It is evaluated only when every Access application and policy was read and every destination could be matched.",
+	Remediation: "Confirm the hostname is meant to be public or that the origin authenticates its users. If not, add an Access application for the hostname with an allow policy limited to the people who need it.",
+	Type:        "exposure", Severity: finding.SeverityLow, Provider: asset.ProviderCloudflare, AssetType: "cloudflare_tunnel",
+	TableProbes: []string{`[{"hostname":"app.example.test","service":"http://localhost:80","access_coverage":"none"}]`},
+	Violates: func(a asset.Asset) bool {
+		uncovered, _ := cloudflareUncoveredHostnames(a)
+		return len(uncovered) > 0
+	},
+	Conclusive: func(a asset.Asset) bool {
+		_, settled := cloudflareUncoveredHostnames(a)
+		return settled
+	},
+	EvidenceFor: func(a asset.Asset) map[string]string {
+		uncovered, _ := cloudflareUncoveredHostnames(a)
+		return map[string]string{"uncovered_hostnames": strings.Join(uncovered, ",")}
+	},
 }

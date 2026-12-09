@@ -101,8 +101,10 @@ limits are in [capabilities](capabilities.md).
 - **Cloudflare Access checks read selector kinds, not who is admitted.** A policy is stored as its decision
   and the kinds of selector it uses, so the checks can tell that a policy admits everyone but not
   which people an email-domain or group policy admits. A selector kind the collector does not
-  model leaves a check unknown. A tunnel's ingress rules are not joined to the Access application
-  that covers the same hostname, and neither says the origin is reachable from the internet.
+  model leaves a check unknown. The hostname-to-application join marks a hostname `covered` only
+  when an application's destination covers every path; a path-limited destination, a port or other
+  destination the collector does not parse, and a wildcard hostname leave it `unknown`. Neither
+  Access coverage nor a tunnel says the origin is reachable from the internet.
 - **An Oracle Cloud resource is retired only when Oracle reports it terminated.** Instances,
   clusters, volumes, boot volumes, file systems, subnets, security lists, network security
   groups and Vault keys are retired when their listing shows Oracle's final state (terminated or

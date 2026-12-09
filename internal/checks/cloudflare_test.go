@@ -1,11 +1,13 @@
 package checks
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
 func accessApp(policies string) asset.Asset {
@@ -84,4 +86,58 @@ func TestCloudflareCNAMETakeover(t *testing.T) {
 	require.False(t, specific.Violates(rec("app.example.test", "CNAME", "origin.example.test")))
 	require.False(t, specific.Violates(rec("app.example.test", "A", "old.herokuapp.com")))
 	require.False(t, specific.Violates(rec("app.example.test", "CNAME", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.cfargotunnel.com")))
+}
+
+func tunnelWith(ingress string) asset.Asset {
+	md := map[string]string{}
+	if ingress != "" {
+		md["ingress"] = ingress
+	}
+	return asset.Asset{ID: "tunnel", Type: "cloudflare_tunnel", Provider: asset.ProviderCloudflare, Metadata: md}
+}
+
+func TestCloudflareTunnelHostnameNoAccess(t *testing.T) {
+	rule := func(host, service, coverage string) string {
+		out := `{"hostname":"` + host + `","service":"` + service + `"`
+		if coverage != "" {
+			out += `,"access_coverage":"` + coverage + `"`
+		}
+		return out + "}"
+	}
+	catchAll := `{"service":"http_status:404"}`
+	for _, tt := range []struct {
+		name      string
+		ingress   string
+		violates  bool
+		evaluable bool
+	}{
+		{"uncovered web origin", "[" + rule("a.example.test", "http://localhost:80", "none") + "," + catchAll + "]", true, true},
+		{"covered web origin", "[" + rule("a.example.test", "https://localhost", "covered") + "," + catchAll + "]", false, true},
+		{"unknown coverage", "[" + rule("a.example.test", "http://localhost:80", "unknown") + "]", false, false},
+		{"access not collected", "[" + rule("a.example.test", "http://localhost:80", "") + "]", false, false},
+		{"one uncovered beside one unknown still fires", "[" + rule("a.example.test", "http://o", "none") + "," + rule("b.example.test", "http://o", "unknown") + "]", true, true},
+		{"covered beside unknown stays unknown", "[" + rule("a.example.test", "http://o", "covered") + "," + rule("b.example.test", "http://o", "unknown") + "]", false, false},
+		{"catch-all only", "[" + catchAll + "]", false, true},
+		{"uncovered hostname with a status service is not an origin", "[" + rule("a.example.test", "http_status:404", "none") + "]", false, true},
+		{"non-web service is not graded", "[" + rule("ssh.example.test", "ssh://localhost:22", "none") + "]", false, true},
+		{"unreadable ingress", "{", false, false},
+		{"null ingress", "null", false, false},
+		{"ingress not read", "", false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := mustCheck(t, "cloudflare-tunnel-hostname-no-access-application")
+			a := tunnelWith(tt.ingress)
+			require.Equal(t, tt.violates, c.Violates(a))
+			require.Equal(t, tt.evaluable, c.Evaluable(a))
+		})
+	}
+}
+
+func TestCloudflareTunnelCheckIsACandidateNotAClaimOfExposure(t *testing.T) {
+	c := mustCheck(t, "cloudflare-tunnel-hostname-no-access-application")
+	require.Contains(t, []finding.Severity{finding.SeverityLow, finding.SeverityMedium}, c.Severity)
+	require.Contains(t, c.Description, "not proof")
+	require.NotContains(t, strings.ToLower(c.Description+c.Title), "reachable from the internet")
+	a := tunnelWith(`[{"hostname":"a.example.test","service":"http://o","access_coverage":"none"}]`)
+	require.Equal(t, map[string]string{"uncovered_hostnames": "a.example.test"}, c.EvidenceFor(a))
 }

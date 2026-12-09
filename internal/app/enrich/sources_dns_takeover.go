@@ -26,10 +26,12 @@ type Resolver interface {
 // platform; a live owned target trips them too, so they are candidates until an
 // independent source corroborates.
 var takeoverCheckIDs = map[string]bool{
-	"dns-cname-takeover-risk":              true,
-	"dns-wildcard-cname-takeover-risk":     true,
-	"gcp-dns-cname-takeover-risk":          true,
-	"gcp-dns-wildcard-cname-takeover-risk": true,
+	"dns-cname-takeover-risk":                     true,
+	"dns-wildcard-cname-takeover-risk":            true,
+	"gcp-dns-cname-takeover-risk":                 true,
+	"gcp-dns-wildcard-cname-takeover-risk":        true,
+	"cloudflare-dns-cname-takeover-risk":          true,
+	"cloudflare-dns-wildcard-cname-takeover-risk": true,
 }
 
 // DNSTakeover corroborates a subdomain-takeover candidate by resolving the

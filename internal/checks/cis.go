@@ -202,6 +202,8 @@ func Default() *Registry {
 	r.Register(awsRedshiftChecks()...)
 	// OCI posture (CIS Oracle Cloud Infrastructure Foundations).
 	r.Register(ociChecks()...)
+	// Cloudflare Access policies and DNS.
+	r.Register(cloudflareChecks()...)
 	return r
 }
 

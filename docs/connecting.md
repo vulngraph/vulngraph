@@ -186,28 +186,74 @@ account before reading any records.
 
 For a CNAME, inspect the target and the reported `proxied` flag. These
 describe DNS configuration. Determining who can reach the application also
-requires its Access policy, tunnel routes and origin configuration. This
-connector currently covers DNS only. TXT payloads are omitted because they
-can contain verification secrets. DNS removal is subject to existing asset
+requires its Access policy, tunnel routes and origin configuration, which the
+optional collections below add. TXT payloads are omitted because they can
+contain verification secrets. DNS removal is subject to existing asset
 freshness expiry. The connector does not issue retirement proofs.
+
+A CNAME to a third-party platform that can be claimed (for example GitHub
+Pages, Heroku or Netlify) gets the same subdomain-takeover checks as Route 53 and
+Cloud DNS records: `cloudflare-dns-cname-takeover-risk` and, for wildcard
+records, `cloudflare-dns-wildcard-cname-takeover-risk`. They are
+candidates by pattern; the enrichment sweep resolves the target and raises a
+record whose target no longer exists.
 
 ### Cloudflare Access applications
 
 Set the optional connector field `include_access_apps` to `true` and grant an
 accepted read permission such as **Access: Apps and Policies Read** for the
-selected zone. The collector reads the zone's Access applications on each sync.
-A denied or incomplete Access list fails that sync. Leave the field empty to
-run the DNS-only collector with its existing permissions.
+selected zone. The collector reads the zone's Access applications and each
+application's policies on every sync. A denied or incomplete application list
+fails that sync. Leave the field empty to run the DNS-only collector with its
+existing permissions.
 
 Query assets of type `cloudflare_access_app` for the application ID, name, zone
 and configured public destinations. Each destination retains its URI and
 explicit path overrides, such as a public `/health/*` exception. Current
 destination configuration takes precedence over deprecated domain fields.
-These observations describe routing configuration. Establishing effective user
-access also requires policy evaluation and origin-side evidence. Tunnel routes
-and private destinations are outside this collection scope.
+
+The `policies` metadata lists the application's policies in precedence order.
+Each entry has the decision (`allow`, `deny`, `bypass`, `non_identity` or
+`service_auth`) and the kinds of selector in its include, exclude and require
+lists, such as `everyone`, `email_domain` or `group`. Email addresses, IP ranges,
+token identifiers and approval settings are not stored. A selector kind the
+collector does not model is recorded as `unmodeled`. Three checks read it:
+
+| Check | Fires when |
+| --- | --- |
+| `cloudflare-access-bypass-everyone` | A `bypass` policy includes `everyone` with no exclude or require selector. |
+| `cloudflare-access-allow-everyone` | An `allow` policy includes `everyone` with no exclude or require selector. |
+| `cloudflare-access-no-policies` | The application has no policies (Cloudflare then denies all requests, so this is hygiene, not exposure). |
+
+If one application's policies cannot be read (a denied read, a malformed
+response, or a count that disagrees with the application's own policy list), the
+asset is stored without `policies`, the sync is marked partial, and the three checks
+report unknown for it rather than clean. An `unmodeled` selector in the exclude
+or require list of an `everyone` policy likewise leaves the result unknown. These observations describe configuration; effective user access
+also depends on origin-side controls.
+
+### Cloudflare Tunnels
+
+Set the optional connector field `include_tunnels` to `true` and add an
+account-level read permission to the token: **Cloudflare Tunnel Read** (account
+scope; the zone-restricted token above is not enough). The collector lists the account's
+non-deleted tunnels as `cloudflare_tunnel` assets with their ID, name, `status`
+(`healthy`, `degraded`, `down` or `inactive`) and `config_src`. For a tunnel
+managed remotely (`config_src` of `cloudflare`) it also reads the configuration and
+stores `ingress`: each public hostname rule's hostname, path and origin service,
+with any credentials in an origin URL removed. A locally managed tunnel keeps its
+ingress in a file on its host, so it has no `ingress` metadata. A failed list
+fails the sync; a failed configuration read leaves that tunnel without `ingress` and marks
+the sync partial. Connector addresses are not stored.
+
+A DNS record that CNAMEs to `<tunnel-id>.cfargotunnel.com` gets a `dns_points_to`
+edge to that tunnel when the tunnel is in the inventory. The edge records DNS
+configuration. It does not show that the origin is reachable from the internet, and
+no check grades tunnels as exposed.
 
 [Cloudflare Access applications API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/list/)
+· [Access policies](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/subresources/policies/methods/list/)
+· [Tunnels](https://developers.cloudflare.com/api/resources/zero_trust/subresources/tunnels/subresources/cloudflared/methods/list/)
 
 ## GCP
 

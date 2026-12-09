@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const onePolicy = `{"success":true,"result":[{"id":"33333333-3333-3333-3333-333333333333","name":"Staff","decision":"allow","precedence":1,"include":[{"email_domain":{"domain":"example.test"}}],"exclude":[],"require":[]}],"result_info":{"count":1,"page":1,"total_count":1,"total_pages":1}}`
+
 const accessPage = `{"success":true,"result":[{"id":"22461e52-70e6-41b8-8dda-09100a723267","name":"Admin","type":"self_hosted","domain":"old.example.test","oauth_configuration":{"secret":"private-token"},"destinations":[{"type":"public","uri":"admin.example.test","overrides":[{"behavior":"public","path_pattern":"/health/*"}]},{"type":"private","hostname":"internal"}]}],"result_info":{"count":1,"page":1,"total_count":1,"total_pages":1}}`
 
 func TestAccessAppsWithZoneInventory(t *testing.T) {
@@ -17,8 +19,11 @@ func TestAccessAppsWithZoneInventory(t *testing.T) {
 			dns := c.client.Transport
 			cfg["include_access_apps"] = "true"
 			c.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
-				if !strings.HasSuffix(r.URL.Path, "/access/apps") {
+				if !strings.Contains(r.URL.Path, "/access/apps") {
 					return dns.RoundTrip(r)
+				}
+				if strings.HasSuffix(r.URL.Path, "/policies") {
+					return response(200, onePolicy), nil
 				}
 				require.Equal(t, "/client/v4/zones/"+zoneID+"/access/apps", r.URL.Path)
 				require.Equal(t, http.MethodGet, r.Method)

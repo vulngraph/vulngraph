@@ -139,16 +139,8 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 			if len(seen) != total {
 				return collect.Result{}, fmt.Errorf("cloudflare: DNS enumeration ended after %d of %d records", len(seen), total)
 			}
-			switch cfg["include_access_apps"] {
-			case "", "false":
-			case "true":
-				apps, err := c.accessApplications(ctx, account, zoneID, token, now)
-				if err != nil {
-					return collect.Result{}, err
-				}
-				res.Assets = append(res.Assets, apps...)
-			default:
-				return collect.Result{}, fmt.Errorf("cloudflare: include_access_apps must be true or false")
+			if err := c.collectOptional(ctx, cfg, account, zoneID, token, now, &res); err != nil {
+				return collect.Result{}, err
 			}
 			return res, nil
 		}
@@ -157,4 +149,46 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		}
 	}
 	return collect.Result{}, fmt.Errorf("cloudflare: DNS page limit exceeded")
+}
+
+func enabled(cfg map[string]string, key string) (bool, error) {
+	switch cfg[key] {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	}
+	return false, fmt.Errorf("cloudflare: %s must be true or false", key)
+}
+
+// collectOptional adds the Access applications and tunnels the connector
+// opted into. A denied or failed list fails the sync; a denied read of one
+// application's policies or one tunnel's configuration marks it partial.
+func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, account, zoneID, token string, now time.Time, res *collect.Result) error {
+	access, err := enabled(cfg, "include_access_apps")
+	if err != nil {
+		return err
+	}
+	tunnels, err := enabled(cfg, "include_tunnels")
+	if err != nil {
+		return err
+	}
+	if access {
+		apps, partial, err := c.accessApplications(ctx, account, zoneID, token, now)
+		if err != nil {
+			return err
+		}
+		res.Assets = append(res.Assets, apps...)
+		res.Partial = res.Partial || partial
+	}
+	if tunnels {
+		found, partial, err := c.tunnels(ctx, account, token, now)
+		if err != nil {
+			return err
+		}
+		res.Assets = append(res.Assets, found...)
+		res.Edges = append(res.Edges, tunnelEdges(res.Assets, found)...)
+		res.Partial = res.Partial || partial
+	}
+	return nil
 }

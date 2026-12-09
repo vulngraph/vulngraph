@@ -462,6 +462,7 @@
         "module:internal/checks/breadth.go",
         "module:internal/checks/checks.go",
         "module:internal/checks/cis.go",
+        "module:internal/checks/cloudflare.go",
         "module:internal/checks/oci.go",
         "module:internal/checks/oci_events.go",
         "module:internal/checks/oci_identity.go",
@@ -2805,9 +2806,13 @@
       "status": "unmeasured",
       "entries": [
         "collection:internal/collect/cloudflare:Collect",
+        "collection:internal/collect/cloudflare:collectOptional",
         "collector:TypeCloudflare",
         "module:internal/collect/cloudflare/access.go",
-        "module:internal/collect/cloudflare/cloudflare.go"
+        "module:internal/collect/cloudflare/access_policies.go",
+        "module:internal/collect/cloudflare/cloudflare.go",
+        "module:internal/collect/cloudflare/paging.go",
+        "module:internal/collect/cloudflare/tunnels.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

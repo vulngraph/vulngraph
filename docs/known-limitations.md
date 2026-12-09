@@ -97,8 +97,12 @@ limits are in [capabilities](capabilities.md).
   are not inventoried ([coverage](cspm-coverage.md)). Tenancy-wide checks, flow-log and
   bucket-logging absence, and root-compartment resources need tenancy discovery mode; a
   single-scope connector reports a log as present but never as missing. Listing network
-  security group rules needs `use network-security-groups`, which the connecting guide limits with a `request.permission` condition. Cloudflare DNS records do not get the dangling-record checks that Route 53 and Cloud DNS
-  records get. A Cloudflare Access application records its routes, not who its policies admit.
+  security group rules needs `use network-security-groups`, which the connecting guide limits with a `request.permission` condition.
+- **Cloudflare Access checks read selector kinds, not who is admitted.** A policy is stored as its decision
+  and the kinds of selector it uses, so the checks can tell that a policy admits everyone but not
+  which people an email-domain or group policy admits. A selector kind the collector does not
+  model leaves a check unknown. A tunnel's ingress rules are not joined to the Access application
+  that covers the same hostname, and neither says the origin is reachable from the internet.
 - **An Oracle Cloud resource is retired only when Oracle reports it terminated.** Instances,
   clusters, volumes, boot volumes, file systems, subnets, security lists, network security
   groups and Vault keys are retired when their listing shows Oracle's final state (terminated or

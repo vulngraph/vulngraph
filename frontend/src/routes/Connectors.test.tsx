@@ -127,6 +127,7 @@ test("okta's api_token renders masked, github's private_key_pem renders as a tex
   expect(screen.getByLabelText("account_id")).toBeRequired();
   expect(screen.getByLabelText("zone_id")).toBeRequired();
   expect(screen.getByLabelText("include_access_apps (optional)")).not.toBeRequired();
+  expect(screen.getByLabelText("include_tunnels (optional)")).not.toBeRequired();
   expect(screen.getByLabelText("api_token")).toHaveAttribute("type", "password");
 
   fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "github" } });

@@ -198,7 +198,7 @@ var controls = []Control{
 			"gcp-privesc-17", "gcp-privesc-18",
 		}},
 	// ── DNS ───────────────────────────────────────────────────────────────────
-	{ID: "SEC-DNS-1.1", Title: "DNS CNAME records should not point to unclaimed endpoints", CheckIDs: []string{"dns-cname-takeover-risk", "gcp-dns-cname-takeover-risk"}},
+	{ID: "SEC-DNS-1.1", Title: "DNS CNAME records should not point to unclaimed endpoints", CheckIDs: []string{"dns-cname-takeover-risk", "gcp-dns-cname-takeover-risk", "cloudflare-dns-cname-takeover-risk"}},
 	// ── ECS ──────────────────────────────────────────────────────────────────
 	{ID: "CIS-AWS-ECS-1.1", Title: "ECS services should not assign public IPs", CheckIDs: []string{"ecs-service-assign-public-ip"}},
 }

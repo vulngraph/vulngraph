@@ -10,7 +10,7 @@ claim in the code.
 | What it is | A self-hosted security graph: inventory, modeled attack paths, posture checks, vulnerability scanning, change history and contextual risk ranking. |
 | License | Apache-2.0 |
 | Stack | One Go binary (`serve`, `worker`, `scanner`), Postgres, ClickHouse, an embedded React UI, LadybugDB as an in-memory Cypher engine. |
-| Sources | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. Inventory only for Oracle Cloud and Cloudflare. |
+| Sources | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. Oracle Cloud and Cloudflare are inventory with a smaller set of checks. |
 | Coverage | About 897 posture checks with CIS Benchmark and AWS FSBP mapping, 66 privilege-escalation techniques across AWS, GCP and Azure. |
 | Access it needs | Read-only. Connectors start in `read_only` mode, and the executor rejects every action on one before it makes any cloud call. |
 | LLM | Optional. The core map and deterministic checks do not need inference. Hosted/local models and external agents are supported through their documented interfaces. |

@@ -67,7 +67,7 @@ graph serves feed proposals a person approves (`graphstore/fidelity.go`, ADR 077
 ## 1. Collect: inventory and change history
 
 Collectors cover AWS most deeply, with narrower GCP, Azure, GitHub and Kubernetes coverage,
-plus Okta and Google Workspace identity and inventory-only Oracle Cloud and Cloudflare
+plus Okta and Google Workspace identity and Oracle Cloud and Cloudflare inventory
 connectors. Sync combines periodic full reconciliation with optional event freshness: GitHub
 webhooks, [signed change notifications](connector-change-events.md) that request a connector
 sync, and a queue of EC2 security-group rule changes that refreshes one group. Every sync collects and re-stamps every asset; a content-hash

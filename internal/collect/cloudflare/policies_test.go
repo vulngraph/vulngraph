@@ -54,6 +54,15 @@ func TestAccessPolicyReadFailureIsPartialAndUnknown(t *testing.T) {
 		"no decision": func() *http.Response {
 			return response(200, strings.Replace(twoPolicies, `"decision":"bypass"`, `"decision":""`, 1))
 		},
+		"unrecognised decision": func() *http.Response {
+			return response(200, strings.Replace(twoPolicies, `"decision":"bypass"`, `"decision":"service_auth"`, 1))
+		},
+		"missing include": func() *http.Response {
+			return response(200, strings.Replace(twoPolicies, `"include":[{"everyone":{}}],`, ``, 1))
+		},
+		"empty include": func() *http.Response {
+			return response(200, strings.Replace(twoPolicies, `"include":[{"everyone":{}}]`, `"include":[]`, 1))
+		},
 		"short count": func() *http.Response {
 			return response(200, strings.Replace(twoPolicies, `"total_count":2`, `"total_count":3`, 1))
 		},

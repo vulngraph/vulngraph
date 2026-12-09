@@ -17,6 +17,11 @@ var modeledSelectors = map[string]bool{
 	"login_method": true,
 }
 
+// accessDecisions are the policy actions Cloudflare documents. A policy with
+// any other action, or without include selectors, was not understood and
+// leaves the application's policies unobserved.
+var accessDecisions = map[string]bool{"allow": true, "deny": true, "bypass": true, "non_identity": true}
+
 // accessPolicy is read from the API; only the decision, precedence and the
 // selector kinds are kept. Selector values (email addresses, IP ranges, token
 // identifiers) and approval settings are never stored.
@@ -25,7 +30,7 @@ type accessPolicy struct {
 	Name       string
 	Decision   string
 	Precedence *int
-	Include    []map[string]json.RawMessage
+	Include    *[]map[string]json.RawMessage
 	Exclude    []map[string]json.RawMessage
 	Require    []map[string]json.RawMessage
 }
@@ -76,11 +81,14 @@ func (c *Collector) accessPolicies(ctx context.Context, zone, app, token string,
 	})
 	out := make([]storedPolicy, 0, len(rows))
 	for _, r := range rows {
-		if r.Decision == "" {
-			return "", fmt.Errorf("cloudflare: Access policy without a decision")
+		if !accessDecisions[r.Decision] {
+			return "", fmt.Errorf("cloudflare: Access policy with an unrecognised decision")
+		}
+		if r.Include == nil || len(*r.Include) == 0 {
+			return "", fmt.Errorf("cloudflare: Access policy without include selectors")
 		}
 		out = append(out, storedPolicy{ID: r.ID, Name: r.Name, Decision: r.Decision, Precedence: r.Precedence,
-			Include: selectorKinds(r.Include), Exclude: selectorKinds(r.Exclude), Require: selectorKinds(r.Require)})
+			Include: selectorKinds(*r.Include), Exclude: selectorKinds(r.Exclude), Require: selectorKinds(r.Require)})
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {

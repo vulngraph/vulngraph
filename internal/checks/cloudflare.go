@@ -35,20 +35,38 @@ func cloudflarePolicies(a asset.Asset) ([]cloudflarePolicy, bool) {
 // its include has the "everyone" selector and nothing in exclude or require
 // narrows it. A narrowing selector of a kind the collector does not model
 // leaves the answer unsettled: it could be what restricts the policy.
+//
+// Policies are stored in precedence order and Cloudflare stops at the first
+// allow or deny that matches, so an allow policy that follows a deny of
+// everyone admits nobody and is not reported. Bypass policies are evaluated
+// before allow and deny, so a deny never shadows one.
 func cloudflareBroadPolicy(a asset.Asset, decision string) (violates, settled bool) {
 	policies, ok := cloudflarePolicies(a)
 	if !ok {
 		return false, false
 	}
 	settled = true
+	maybeDenied := false
 	for _, p := range policies {
-		if p.Decision != decision || !slices.Contains(p.Include, "everyone") {
+		if !slices.Contains(p.Include, "everyone") {
 			continue
 		}
-		if len(p.Exclude)+len(p.Require) == 0 {
-			return true, true
+		unnarrowed := len(p.Exclude)+len(p.Require) == 0
+		unmodeled := slices.Contains(p.Exclude, "unmodeled") || slices.Contains(p.Require, "unmodeled")
+		if p.Decision == "deny" && decision == "allow" {
+			if unnarrowed {
+				return false, settled
+			}
+			maybeDenied = maybeDenied || unmodeled
+			continue
 		}
-		if slices.Contains(p.Exclude, "unmodeled") || slices.Contains(p.Require, "unmodeled") {
+		if p.Decision != decision {
+			continue
+		}
+		if unnarrowed {
+			return !maybeDenied, !maybeDenied
+		}
+		if unmodeled {
 			settled = false
 		}
 	}
@@ -82,7 +100,7 @@ var cloudflareAccessBypassEveryone = Check{
 var cloudflareAccessAllowEveryone = Check{
 	ID:          "cloudflare-access-allow-everyone",
 	Title:       "Access application has an allow policy that admits everyone",
-	Description: "An allow policy includes the everyone selector with no exclude or require selector, so it admits anyone who can sign in with a login method the account has enabled. With one-time PIN enabled that is anyone with an email address.",
+	Description: "An allow policy includes the everyone selector with no exclude or require selector, and no earlier policy denies everyone, so it admits anyone who can sign in with a login method the account has enabled. With one-time PIN enabled that is anyone with an email address.",
 	Remediation: "Replace the everyone selector with the emails, email domains, identity provider groups or service tokens that should reach the application, or add a require selector such as an identity provider group.",
 	Type:        "exposure", Severity: finding.SeverityMedium, Provider: asset.ProviderCloudflare, AssetType: "cloudflare_access_app",
 	TableProbes: []string{`[{"decision":"allow","include":["everyone"]}]`},

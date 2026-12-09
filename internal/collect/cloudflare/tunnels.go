@@ -24,14 +24,18 @@ type tunnel struct {
 	DeletedAt        *string `json:"deleted_at"`
 }
 
+// Config stays raw so a response without the field (not observed) is told
+// apart from an explicit null (a tunnel with no configuration yet).
 type tunnelConfig struct {
-	Config struct {
-		Ingress []struct {
-			Hostname string `json:"hostname"`
-			Path     string `json:"path"`
-			Service  string `json:"service"`
-		} `json:"ingress"`
-	} `json:"config"`
+	Config json.RawMessage `json:"config"`
+}
+
+type tunnelIngressConfig struct {
+	Ingress []struct {
+		Hostname string `json:"hostname"`
+		Path     string `json:"path"`
+		Service  string `json:"service"`
+	} `json:"ingress"`
 }
 
 type ingressRule struct {
@@ -40,13 +44,20 @@ type ingressRule struct {
 	Service  string `json:"service"`
 }
 
-// originService drops credentials embedded in an origin URL.
-func originService(service string) string {
-	if u, err := url.Parse(service); err == nil && u.User != nil {
-		u.User = nil
-		return u.String()
+// originService keeps the scheme, host and path of an origin URL and drops
+// what can carry a credential: userinfo, query and fragment. A URL that does
+// not parse is refused rather than stored as given. Services that are not
+// URLs (http_status:404, hello_world, a unix socket path) are kept.
+func originService(service string) (string, error) {
+	if !strings.Contains(service, "://") {
+		return service, nil
 	}
-	return service
+	u, err := url.Parse(service)
+	if err != nil {
+		return "", fmt.Errorf("cloudflare: tunnel ingress service is not a URL")
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String(), nil
 }
 
 // tunnels inventories the account's cloudflared tunnels. A remotely managed
@@ -93,12 +104,23 @@ func (c *Collector) tunnelIngress(ctx context.Context, account, id, token string
 	if err != nil {
 		return "", err
 	}
+	if len(cfg.Config) == 0 {
+		return "", fmt.Errorf("cloudflare: tunnel configuration response has no config")
+	}
+	var parsed tunnelIngressConfig
+	if err := json.Unmarshal(cfg.Config, &parsed); err != nil {
+		return "", fmt.Errorf("cloudflare: tunnel configuration: %w", err)
+	}
 	rules := []ingressRule{}
-	for _, r := range cfg.Config.Ingress {
+	for _, r := range parsed.Ingress {
 		if r.Service == "" {
 			return "", fmt.Errorf("cloudflare: tunnel ingress rule without a service")
 		}
-		rules = append(rules, ingressRule{Hostname: r.Hostname, Path: r.Path, Service: originService(r.Service)})
+		service, err := originService(r.Service)
+		if err != nil {
+			return "", err
+		}
+		rules = append(rules, ingressRule{Hostname: r.Hostname, Path: r.Path, Service: service})
 	}
 	raw, err := json.Marshal(rules)
 	if err != nil {

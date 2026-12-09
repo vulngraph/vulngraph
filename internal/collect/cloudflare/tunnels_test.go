@@ -102,3 +102,35 @@ func TestIncludeFlagsMustBeBoolean(t *testing.T) {
 	_, err := c.Collect(t.Context(), cfg)
 	require.ErrorContains(t, err, "include_tunnels must be true or false")
 }
+
+func TestTunnelIngressDropsQueryAndFragmentCredentials(t *testing.T) {
+	body := strings.Replace(tunnelConfigBody, "http://user:pass@localhost:8080", "https://origin.example.test/app?token=secret#frag", 1)
+	c, cfg := tunnelCollector(t, "origin.test", body, 200)
+	res, err := c.Collect(t.Context(), cfg)
+	require.NoError(t, err)
+	require.Contains(t, res.Assets[2].Metadata["ingress"], `"service":"https://origin.example.test/app"`)
+	require.NotContains(t, res.Assets[2].Metadata["ingress"], "secret")
+}
+
+func TestTunnelConfigurationUnreadShapesArePartial(t *testing.T) {
+	for name, body := range map[string]string{
+		"no config field":    `{"success":true,"result":{"tunnel_id":"` + tunnelA + `"}}`,
+		"unparseable origin": strings.Replace(tunnelConfigBody, "http://user:pass@localhost:8080", "http://user:pa%ss@localhost", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, cfg := tunnelCollector(t, "origin.test", body, 200)
+			res, err := c.Collect(t.Context(), cfg)
+			require.NoError(t, err)
+			require.True(t, res.Partial)
+			require.NotContains(t, res.Assets[2].Metadata, "ingress")
+		})
+	}
+}
+
+func TestTunnelWithNullConfigurationHasObservedEmptyIngress(t *testing.T) {
+	c, cfg := tunnelCollector(t, "origin.test", `{"success":true,"result":{"tunnel_id":"`+tunnelA+`","config":null}}`, 200)
+	res, err := c.Collect(t.Context(), cfg)
+	require.NoError(t, err)
+	require.False(t, res.Partial)
+	require.Equal(t, "[]", res.Assets[2].Metadata["ingress"])
+}

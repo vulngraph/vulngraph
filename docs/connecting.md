@@ -213,8 +213,7 @@ explicit path overrides, such as a public `/health/*` exception. Current
 destination configuration takes precedence over deprecated domain fields.
 
 The `policies` metadata lists the application's policies in precedence order.
-Each entry has the decision (`allow`, `deny`, `bypass`, `non_identity` or
-`service_auth`) and the kinds of selector in its include, exclude and require
+Each entry has the decision (`allow`, `deny`, `bypass` or `non_identity`, which the dashboard calls Service Auth) and the kinds of selector in its include, exclude and require
 lists, such as `everyone`, `email_domain` or `group`. Email addresses, IP ranges,
 token identifiers and approval settings are not stored. A selector kind the
 collector does not model is recorded as `unmodeled`. Three checks read it:

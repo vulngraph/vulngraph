@@ -19,7 +19,6 @@ contain breaking changes; they are called out in its entry.
   `include_tunnels`, the connector inventories Cloudflare Tunnels with their status and public-hostname
   ingress rules, and links a DNS record that points at a tunnel to it; this needs an account-scoped
   Cloudflare Tunnel read permission ([connecting](docs/connecting.md#cloudflare-dns)).
-||||||| parent of 41bf5fe (Add optional federated agent sign-in (workload identity to short-lived token))
 - Optional federated agent sign-in ([ADR 100](docs/adr/100-federated-agent-sign-in.md)): with
   `AGENT_FEDERATION_ENABLED=true` an admin registers an agent identity (exact issuer, audience and
   subject, a read, write or admin scope, a maximum token life of up to an hour), and the workload

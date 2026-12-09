@@ -22,24 +22,25 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 
 | Area | Today | Gap to close |
 |---|---|---|
-| Posture checks | About 850 checks across AWS, GCP, Azure and Kubernetes, mapped to CIS and AWS FSBP | Broader Azure and GCP service coverage |
+| Sources | AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Cloudflare, Okta and Google Workspace | Vercel and Scaleway, and deeper Oracle Cloud and Cloudflare coverage ([connector sequence](#connector-sequence)) |
+| Posture checks | About 900 checks across AWS, GCP, Azure, Oracle Cloud and Kubernetes, mapped control by control to CIS Benchmarks and AWS FSBP ([coverage](docs/cspm-coverage.md)) | Broader Azure and GCP service coverage, and the Oracle Cloud controls still without a check |
 | Identity (CIEM) | 66 escalation techniques, Okta and Google Workspace | Fewer over-counted paths ([limitation](docs/known-limitations.md)) |
 | Vulnerabilities | Packages from VM inventories, SBOMs and container images, matched to OSV, KEV and EPSS. Opt-in disk scanning of Linux VMs on AWS and Azure (ext4 and XFS), or packages sent by your own agent | Disk scanning on GCP, more filesystems and layouts, data volumes |
-| Attack paths | Internet exposure, identity, supply chain | Network reachability beyond security groups: ACLs, Azure NSGs, GCP firewall policies |
+| Attack paths | Internet exposure graded from security groups, Azure subnet and NIC NSGs, GCP firewall rules and effective firewall policies, and Oracle Cloud security lists and NSGs; identity and supply-chain paths | AWS network ACLs in reachability, and lateral paths beyond security-group references |
 | Data (DSPM) | Sensitive-store ranking by exposure | Deeper classification |
 | Code to cloud | Repository to service to image to package | More deployment sources |
-| Freshness | Scheduled, GitHub webhook, API-triggered sync, drift analysis of what changed | Native AWS and GCP event sources |
+| Freshness | Scheduled sync, GitHub webhooks, [signed change notifications](docs/connector-change-events.md) from GCP Pub/Sub, Azure Event Grid or your own sender, an AWS queue that refreshes one EC2 security group after a rule change, refreshes an assistant can request, and drift analysis of what changed | Refreshing one resource for more than security groups, and a measured time from a cloud change to a visible graph |
 | Runtime context | Falco and Tetragon events from your own forwarder, attached to Kubernetes workloads, pods and clusters, shown on asset pages and to assistants as sampled context ([docs](docs/runtime-events.md)) | Tracee, and using runtime evidence in scoring (below) |
-| Agents | MCP endpoint, application-role API keys, live verification, advisory drift analysis | Current MCP interoperability, OAuth, agent/tool/estate permissions and durable investigation runs; general runtime remains [proposed](docs/adr/085-agent-runtime.md) |
+| Agents | MCP endpoint with an estate overview, one-call resource investigations, suppression state, notes and refresh requests; application-role API keys, live verification, advisory drift analysis. What an agent writes is stored as proposed until a person confirms it | Current MCP interoperability, OAuth, agent/tool/estate permissions and durable investigation runs; general runtime remains [proposed](docs/adr/085-agent-runtime.md) |
 | AI | Optional providers, plain-English queries, chat, fix proposals, reasoning cache and usage budgets | Validate cheaper models by task, measure quality beyond small golden sets, and keep agent memory separate from current observations |
 | Performance | Measured query/source improvements and a bounded production correlator, with scoped million-asset evidence | Lower unchanged-sync write cost, bound retained collector/graph inputs and validate sustained mixed workloads |
 
 ## Next
 
-- **Event-driven updates with reconciliation.** Add native AWS and GCP event sources, then refresh the
-  affected inventory and derived relationships instead of requiring a complete estate scan per event.
-  Retain periodic full reconciliation for missed events, permission changes and deletions. Existing
-  GitHub webhooks/API triggers enqueue syncs; they do not guarantee immediate graph publication.
+- **Refresh only what changed.** Provider change notifications arrive today, but all except the EC2
+  security-group queue start a full sync of the connector. Extend the single-resource refresh to more
+  resource types and providers, with the derived relationships, and keep periodic full reconciliation
+  for missed events, permission changes and deletions.
   Measure source event → admitted job → persisted observation → usable graph, including p95/p99,
   duplicate/out-of-order delivery, bursts, throttling and recovery.
 - **Reliable answers from the living map.** Distinguish stale relationships from absent ones when
@@ -55,8 +56,9 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 - **Measured inference choices.** Reuse unchanged reasoning, start investigations from relevant changes,
   and compare cheaper models on the same tasks. Report cost per correct answer, retries and missed risks;
   a low token price or a structurally valid response is not quality proof.
-- **Network reachability.** Apply network ACLs, Azure NSGs and GCP firewall policies so "exposed" is confirmed
-  at more layers than security groups.
+- **Network reachability.** Apply AWS network ACLs to exposure, which already reads security groups,
+  Azure NSGs and GCP firewall policies, and model lateral paths that a CIDR rule, an NSG or a firewall
+  rule allows.
 - **EKS Pod Identity.** Collect associations so attack paths continue from a pod to its role.
 - **Disk scanning, second pass.** GCP existing snapshots, an image-baseline scan shared by instances from one
   image, LVM, and data volumes. The first pass is documented in [`docs/capabilities.md`](docs/capabilities.md).
@@ -65,8 +67,9 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 
 - **Runtime evidence in scoring.** Use "this package is actually loaded" from the Falco and Tetragon
   events Vulngraph already receives as a reachability signal. Events are context only.
-- **Agents that propose.** An MCP tool that lets an agent submit a proposed fix into the approval queue, so a
-  person still decides.
+- **Agents that propose fixes.** An agent can already propose a note or an expected runtime signal for a
+  person to confirm. Add an MCP tool that submits a proposed fix into the approval queue, so a person
+  still decides.
 - **More identity sources** beyond Okta and Google Workspace.
 - **Quality measurement** for the model's proposals: larger evaluation sets, run in CI.
 
@@ -115,14 +118,16 @@ linked to observations, not permission grants or authoritative current-state fac
   It does not watch syscalls.
 - **Autonomous remediation.** Fixes stay proposals that a person approves.
 
-## Connector sequence after OCI
+## Connector sequence
 
-OCI acceptance starts with a two-compartment lifecycle check. Observe a VM in each, retire a provider-confirmed terminated VM in the first, deny the second listing, and verify its VM survives. Repeat through the public graph API in a disposable tenancy. Record collection, correlation and graph visibility times separately. Remaining OCI work includes VCN routes and security rules, identity policies and their effective scope, bucket departures, and provider-specific CIS mappings backed by positive and negative fixtures.
+Oracle Cloud and Cloudflare connectors ship today; [capabilities](docs/capabilities.md) says what each
+reads. What is left on them, and the two connectors after:
 
 | Connector | First question and implementation | Acceptance |
 |---|---|---|
+| Oracle Cloud (shipped, extending) | Inventory, tenancy discovery and CIS Foundations checks exist. Remaining: database inventory, deleted buckets and users (a listing that stops showing them proves nothing today), Kubernetes Engine workload exposure, and the unused-credentials control. | A two-compartment lifecycle run in a disposable tenancy through the public graph API: retire a terminated VM in one compartment, deny the listing of the other, and verify its VM survives. Record collection, correlation and graph visibility times separately. |
+| Cloudflare (shipped, extending) | DNS records and Access applications with their routes exist. Remaining: which Access policy applies and who it admits, with policy precedence and selectors; dangling-record checks; tunnels and Worker routes. | Cover overlapping host/path applications, a bypass exception and a denied policy read. DNS alone cannot establish that an origin is reachable. Verify the result again after the policy changes. |
 | Vercel | Which commit is serving this production domain? Collect team-scoped projects, deployments and domain aliases. Join to a repository using provider IDs and verified commit evidence. On a signed promotion event, reread the current deployment and alias. | A preview leaves the production answer unchanged. Promotion changes the answer. Rollback restores the prior commit. Missing Git metadata stays unknown. |
-| Cloudflare | Which hostname routes to this deployment, and which Access application and policy apply? Build on the DNS and Access application PRs. Collect policy precedence and selectors with separate zone and account permissions. Retain the source of each relationship. | Cover overlapping host/path applications, a bypass exception and a denied policy read. DNS alone cannot establish that an origin is reachable. Verify the result again after the policy changes. |
 | Scaleway | Which instances have a public address and a security-group rule permitting ingress? Start with project and zone scope, instances, public IP attachments and effective rule ordering. Inventory periodically. Evaluate Audit Trail coverage and available delivery mechanisms before promising event latency. | Two projects and two zones; duplicate names remain distinct, denial preserves the sibling inventory, removing the allow rule clears the exposure. Measure change-to-graph time in a live project. |
 
 Each connector begins with a read-only identity, a paginated initial sync and a periodic reconciliation. Measure observed change through public query results, including the negative case. [Vercel promotion events](https://vercel.com/docs/webhooks/webhooks-api) · [Cloudflare Access applications](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/) · [Scaleway Audit Trail API](https://www.scaleway.com/en/developers/api/audit-trail/)
@@ -132,7 +137,7 @@ Each connector begins with a read-only identity, a paginated initial sync and a 
 | Provider | Read surfaces to evaluate after the first connector slice | Question they can help answer |
 |---|---|---|
 | Vercel | Access groups, group members and assigned projects; deployment checks and check runs; project firewall configuration and IP bypasses; integration installations, log drains and Secure Compute project connections. | Which groups have access to the project serving a domain? Which checks ran for the deployed version? Where is project telemetry forwarded? |
-| Cloudflare | Access application policies and service tokens; tunnel ingress configuration and connections; Worker routes, deployments and versions; R2 managed and custom domains; account members, roles, API token policies and zone rulesets. | Does a hostname route to a Worker or tunnel origin, and which Access policy covers its path? Which principals have permission to change that configuration? |
+| Cloudflare | Access service tokens; tunnel ingress configuration and connections; Worker routes, deployments and versions; R2 managed and custom domains; account members, roles, API token policies and zone rulesets. | Does a hostname route to a Worker or tunnel origin, and which Access policy covers its path? Which principals have permission to change that configuration? |
 | Scaleway | IAM users, groups, applications, API-key metadata, policies and rules; load-balancer ACLs, VPCs, Kapsule clusters and registry images; managed database ACLs and privileges; serverless function/container domains and triggers; key and secret metadata; Audit Trail events. | Which automation identity can change an exposed workload? Which database ACL admits a client, and which registry artifact can be tied to the deployed workload? |
 
 Vercel publishes a TypeScript SDK and an OpenAPI document. The Go worker can use the documented read endpoints directly. Cloudflare and Scaleway publish Go clients. Evaluate permissions, plan entitlements, pagination, API version stability and usable relationship IDs per endpoint. Use field allowlists for metadata such as token scope, key ID and drain destination host. Keep credential values and drain URL credentials out of inventory. Audit-event availability and latency need live evidence for each service before enabling change-triggered collection.

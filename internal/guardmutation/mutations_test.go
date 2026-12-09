@@ -5610,7 +5610,7 @@ var mutations = []Mutation{
 		Guard: "TestExchange_Refusals", Pkg: "./internal/app/agentidentity",
 		File: "internal/app/agentidentity/service.go",
 		Old:  "if claims.Issuer != ident.Issuer || claims.Subject != ident.Subject {",
-		New:  "if false {",
+		New:  "if _ = claims; false {",
 		Why:  "the identity is picked from unverified claims and the verified ones are never compared with the registration",
 	},
 	{

@@ -14,7 +14,7 @@ import (
 // or OAuth configuration that does not belong in asset metadata.
 type accessApplication struct {
 	ID, Name, Type, Domain string
-	SelfHostedDomains      []string `json:"self_hosted_domains"`
+	SelfHostedDomains      *[]string `json:"self_hosted_domains"`
 	Destinations           *[]publicDestination
 	Policies               *[]json.RawMessage
 }
@@ -49,11 +49,14 @@ type accessRead struct {
 var hostlessAppTypes = map[string]bool{"saas": true, "bookmark": true, "app_launcher": true, "warp": true, "dash_sso": true}
 
 // accessApplications lists one scope's self-hosted applications. known holds
-// the ids already read from another scope and is added to: an application is
-// kept at the scope that listed it first, so zone-level asset ids never change.
+// the ids already read from other scopes. This scope's ids are added to it only
+// when the whole list was read, so a failed list never hides an application from
+// the next scope. An application is kept at the scope that listed it first, so
+// zone-level asset ids never change.
 func (c *Collector) accessApplications(ctx context.Context, scope accessScope, account, token string, now time.Time, known map[string]bool) (accessRead, error) {
 	var out accessRead
 	seen := map[string]bool{}
+	mine := map[string]bool{}
 	total := -1
 	for page := 1; page <= 10000; page++ {
 		path := fmt.Sprintf("%s/access/apps?page=%d&per_page=100", scope.path, page)
@@ -78,7 +81,7 @@ func (c *Collector) accessApplications(ctx context.Context, scope accessScope, a
 			if known[id.String()] {
 				continue
 			}
-			known[id.String()] = true
+			mine[id.String()] = true
 			if row.Name == "" {
 				return accessRead{}, fmt.Errorf("cloudflare: missing self-hosted application name")
 			}
@@ -93,7 +96,10 @@ func (c *Collector) accessApplications(ctx context.Context, scope accessScope, a
 					}
 				}
 			} else {
-				domains := row.SelfHostedDomains
+				var domains []string
+				if row.SelfHostedDomains != nil {
+					domains = *row.SelfHostedDomains
+				}
 				if len(domains) == 0 && row.Domain != "" {
 					domains = []string{row.Domain}
 				}
@@ -101,11 +107,15 @@ func (c *Collector) accessApplications(ctx context.Context, scope accessScope, a
 					routes = append(routes, publicDestination{Type: "public", URI: domain})
 				}
 			}
+			routingObserved := row.Destinations != nil || row.SelfHostedDomains != nil || row.Domain != ""
 			raw, err := json.Marshal(routes)
 			if err != nil {
 				return accessRead{}, fmt.Errorf("encode public destinations: %w", err)
 			}
 			meta := map[string]string{"application_id": id.String(), "public_destinations": string(raw)}
+			if !routingObserved {
+				meta["routing_unobserved"] = "true"
+			}
 			if scope.zone {
 				meta["zone_id"] = scope.id
 			} else {
@@ -125,6 +135,9 @@ func (c *Collector) accessApplications(ctx context.Context, scope accessScope, a
 		if page >= *info.Pages {
 			if len(seen) != total {
 				return accessRead{}, fmt.Errorf("cloudflare: incomplete Access application list")
+			}
+			for id := range mine {
+				known[id] = true
 			}
 			return out, nil
 		}

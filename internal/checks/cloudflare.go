@@ -158,12 +158,22 @@ type cloudflareIngressRule struct {
 	AccessCoverage string `json:"access_coverage"`
 }
 
-// cloudflareWebOrigin reports whether a rule sends a hostname to an HTTP(S) or
-// unix-socket origin. The catch-all http_status rule, hello_world and
-// non-HTTP services (ssh, rdp, tcp, bastion) are not web origins.
-func cloudflareWebOrigin(r cloudflareIngressRule) bool {
-	return r.Hostname != "" && (strings.HasPrefix(r.Service, "http://") || strings.HasPrefix(r.Service, "https://") ||
-		strings.HasPrefix(r.Service, "unix:"))
+// cloudflareServiceKind classifies an ingress service. Anything not listed is
+// "other": the check cannot tell whether it is a web origin, so it stays unknown.
+func cloudflareServiceKind(service string) string {
+	for _, p := range []string{"http://", "https://", "unix:", "unix+tls:"} {
+		if strings.HasPrefix(service, p) {
+			return "web"
+		}
+	}
+	switch {
+	case strings.HasPrefix(service, "http_status:"), service == "hello_world":
+		return "not an origin"
+	case strings.HasPrefix(service, "ssh://"), strings.HasPrefix(service, "rdp://"), strings.HasPrefix(service, "tcp://"),
+		strings.HasPrefix(service, "smb://"), service == "bastion", service == "socks-proxy":
+		return "not HTTP"
+	}
+	return "other"
 }
 
 // cloudflareUncoveredHostnames returns the web-origin hostnames of a remotely
@@ -182,7 +192,14 @@ func cloudflareUncoveredHostnames(a asset.Asset) (uncovered []string, settled bo
 	}
 	settled = true
 	for _, r := range rules {
-		if !cloudflareWebOrigin(r) {
+		if r.Hostname == "" {
+			continue
+		}
+		switch cloudflareServiceKind(r.Service) {
+		case "not an origin", "not HTTP":
+			continue
+		case "other":
+			settled = false
 			continue
 		}
 		switch r.AccessCoverage {
@@ -199,7 +216,7 @@ func cloudflareUncoveredHostnames(a asset.Asset) (uncovered []string, settled bo
 var cloudflareTunnelHostnameNoAccess = Check{
 	ID:          "cloudflare-tunnel-hostname-no-access-application",
 	Title:       "Tunnel public hostname has no Access application in front of it (verify origin authentication)",
-	Description: "A remotely managed tunnel routes a public hostname to a web origin, and no Cloudflare Access application's destination matches that hostname. Many sites are meant to be public and an origin can enforce its own authentication, so this is a prompt to verify, not proof the origin is exposed or reachable. It is evaluated only when every Access application and policy was read and every destination could be matched.",
+	Description: "A remotely managed tunnel routes a public hostname to a web origin, and no Cloudflare Access application's destination matches that hostname. Many sites are meant to be public and an origin can enforce its own authentication, so this is a prompt to verify, not proof the origin is exposed or reachable. A hostname counts as uncovered only when no destination of any Access application matches it and every application and policy was read. A hostname already known to be uncovered is reported even when the tunnel's other hostnames are unknown; with none uncovered, any unknown hostname leaves the tunnel unknown.",
 	Remediation: "Confirm the hostname is meant to be public or that the origin authenticates its users. If not, add an Access application for the hostname with an allow policy limited to the people who need it.",
 	Type:        "exposure", Severity: finding.SeverityLow, Provider: asset.ProviderCloudflare, AssetType: "cloudflare_tunnel",
 	TableProbes: []string{`[{"hostname":"app.example.test","service":"http://localhost:80","access_coverage":"none"}]`},

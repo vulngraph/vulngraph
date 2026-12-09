@@ -82,15 +82,10 @@ func (r accessRoute) coversEveryPath() bool {
 }
 
 // labelMatch matches one hostname label against a pattern label. A wildcard
-// matches within one label only. Whether a partial wildcard may match an empty
+// matches within one label only; label is never a wildcard (hostCoverage settles
+// those as unknown). Whether a partial wildcard may match an empty
 // string is not documented, so a name that fits only that way is a maybe.
 func labelMatch(pattern, label string) hostMatch {
-	if strings.Contains(label, "*") {
-		if pattern == label {
-			return matchYes
-		}
-		return matchMaybe
-	}
 	if !strings.Contains(pattern, "*") {
 		if pattern == label {
 			return matchYes
@@ -135,7 +130,7 @@ func accessApps(assets []asset.Asset) []accessApp {
 		}
 		app := accessApp{id: a.Metadata["application_id"]}
 		var dests []publicDestination
-		if err := json.Unmarshal([]byte(a.Metadata["public_destinations"]), &dests); err != nil || app.id == "" {
+		if err := json.Unmarshal([]byte(a.Metadata["public_destinations"]), &dests); err != nil || app.id == "" || a.Metadata["routing_unobserved"] == "true" {
 			app.unmodeled = true
 		}
 		for _, d := range dests {
@@ -151,7 +146,9 @@ func accessApps(assets []asset.Asset) []accessApp {
 }
 
 // hostCoverage decides whether Access covers a hostname and names the
-// applications whose destinations match it, most specific first.
+// applications whose destinations match it, ordered by fewer hostname
+// wildcards, then longer literal path, then id. The order does not say which
+// application Cloudflare applies to a given request.
 //
 // A tunnel rule's path is a regular expression and a record has no path, so
 // only an application that covers every path of the hostname settles it as
@@ -159,19 +156,25 @@ func accessApps(assets []asset.Asset) []accessApp {
 // so is one an unparsed destination or an unread application could cover.
 func hostCoverage(host string, apps []accessApp, ev accessEvidence) (string, []string) {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if strings.Contains(host, "*") {
+		// A wildcard name also serves names the pattern of an application's
+		// destination may not reach, so equality of patterns proves nothing.
+		return coverageUnknown, nil
+	}
 	type hit struct {
-		id   string
-		wild int
+		id      string
+		wild    int
+		literal int
 	}
 	var hits []hit
 	full, uncertain := false, ev.unmodeled || !ev.complete
 	for _, app := range apps {
-		best := -1
+		best := hit{id: app.id, wild: -1}
 		for _, r := range app.routes {
 			switch r.matchHost(host) {
 			case matchYes:
-				if best < 0 || r.wild < best {
-					best = r.wild
+				if lit := len(strings.ReplaceAll(r.path, "*", "")); best.wild < 0 || r.wild < best.wild || (r.wild == best.wild && lit > best.literal) {
+					best.wild, best.literal = r.wild, lit
 				}
 				full = full || r.coversEveryPath()
 				uncertain = uncertain || !r.coversEveryPath()
@@ -179,14 +182,17 @@ func hostCoverage(host string, apps []accessApp, ev accessEvidence) (string, []s
 				uncertain = true
 			}
 		}
-		if best >= 0 {
-			hits = append(hits, hit{app.id, best})
+		if best.wild >= 0 {
+			hits = append(hits, best)
 		}
 		uncertain = uncertain || app.unmodeled
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
 		if hits[i].wild != hits[j].wild {
 			return hits[i].wild < hits[j].wild
+		}
+		if hits[i].literal != hits[j].literal {
+			return hits[i].literal > hits[j].literal
 		}
 		return hits[i].id < hits[j].id
 	})

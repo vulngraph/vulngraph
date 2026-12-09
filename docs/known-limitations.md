@@ -105,6 +105,15 @@ limits are in [capabilities](capabilities.md).
   when an application's destination covers every path; a path-limited destination, a port or other
   destination the collector does not parse, and a wildcard hostname leave it `unknown`. Neither
   Access coverage nor a tunnel says the origin is reachable from the internet.
+- **Cloudflare assets are never retired by a sync.** The collector declares no deletion scope, so a zone,
+  DNS record, Access application or tunnel removed from Cloudflare stays in inventory until the asset
+  freshness expiry. A proxied record's stored `access_coverage` is not refreshed in a sync where its
+  zone's DNS read failed.
+- **Cloudflare account discovery reads zones one at a time and does not retry HTTP 429.** Per zone it
+  makes one request per 100 DNS records, plus, with `include_access_apps`, one Access list request
+  and one policies request per application; the zone list adds one request per 50 zones, and
+  tunnels add one per tunnel. A very large account (hundreds of zones) can exceed the worker's
+  sync deadline or hit Cloudflare's rate limit, and the sync then fails or is partial.
 - **An Oracle Cloud resource is retired only when Oracle reports it terminated.** Instances,
   clusters, volumes, boot volumes, file systems, subnets, security lists, network security
   groups and Vault keys are retired when their listing shows Oracle's final state (terminated or

@@ -272,29 +272,41 @@ When both `include_access_apps` and `include_tunnels` are on, each tunnel ingres
 rule with a hostname, and each proxied A, AAAA or CNAME record, is matched against
 the Access applications' public destinations. The result is stored as metadata, not
 as a graph edge: `access_coverage` (`covered`, `none` or `unknown`) and
-`access_application_ids`, most specific destination first. On a tunnel the fields sit
-inside each rule of `ingress`; on a record they are metadata of the record. Matching follows
+`access_application_ids`. On a tunnel the fields sit inside each rule of `ingress`; on a
+record they are metadata of the record. The ids list every application with a matching
+destination, ordered by fewer hostname wildcards, then longer literal path, then id.
+That order does not identify which application Cloudflare applies to a given request.
+Matching follows
 [Cloudflare's rules](https://developers.cloudflare.com/cloudflare-one/policies/access/app-paths/):
 a wildcard in a hostname covers one label only, so `*.example.com` covers neither
 `example.com` nor `a.b.example.com`.
 
-`covered` means an application whose destination matches the hostname covers all of its
-paths. It says an application exists, not that its policy keeps people out: read the
-application's `policies` for that. `none` means no destination matches and every
-application list and policy read succeeded. Everything else is `unknown`: an application
-with only a path-limited destination (a tunnel rule's path is a regular expression, so the
-join does not compare it with an Access path), a destination the collector does not
-parse (a port, a query, two wildcards in one label), a wildcard hostname, an application
-kind such as `ssh` or `vnc` that can also secure a hostname, and any partial Access read
-(a denied account-level list, a policy read that failed).
+`covered` means at least one application whose destination matches the hostname covers
+all of its paths. It stays `covered` even when another Access list or policy read failed,
+because an application that was read is positive evidence. It says an application
+exists, not that its policy keeps people out: read the application's `policies` for that.
+`none` means no destination of any application matches the hostname, every Access list
+and policy read succeeded, and no application kind or destination was skipped as
+unmodeled. Everything else is `unknown`: a hostname containing a wildcard (a wildcard
+record or ingress rule also serves deeper names than a one-label destination covers),
+an application with only a path-limited destination (a tunnel rule's path is a regular
+expression, so the join does not compare it with an Access path), a destination the
+collector does not parse (a port, a query, two wildcards in one label), an application
+whose response carried no routing fields, an application kind such as `ssh` or `vnc` that
+can also secure a hostname, and no match when any Access read was partial (a denied
+account-level list, a failed zone list, a policy read that failed). In a sync where a
+zone's Access list failed, the account-level list is not stored, so an application never
+changes its asset id between syncs.
 
 | Check | Fires when |
 | --- | --- |
-| `cloudflare-tunnel-hostname-no-access-application` | A remotely managed tunnel routes a hostname to an HTTP(S) or unix-socket origin and the hostname is `none`. Low severity: an origin can enforce its own authentication, so it is a prompt to verify, not proof the origin is exposed. |
+| `cloudflare-tunnel-hostname-no-access-application` | A remotely managed tunnel has an ingress rule with a hostname and an HTTP(S), `unix:` or `unix+tls:` origin, and the hostname is `none`. Low severity: an origin can enforce its own authentication, so it is a prompt to verify, not proof the origin is exposed. |
 
-The check reports unknown for a tunnel whose ingress was not read, whose Access
-applications were not collected, or any of whose web hostnames is `unknown`. It does not
-grade the catch-all `http_status` rule, `hello_world` or non-HTTP services.
+A tunnel with one `none` hostname fires even if its other hostnames are `unknown`. With
+no `none` hostname the check is unknown when the ingress was not read, Access
+applications were not collected, a web hostname is `unknown`, or a hostname's service
+kind is not recognised. The check skips the catch-all `http_status` rule, `hello_world`,
+and the non-HTTP `ssh`, `rdp`, `tcp`, `smb`, `bastion` and `socks-proxy` services.
 
 [Cloudflare Access applications API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/list/)
 · [Access policies](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/subresources/policies/methods/list/)

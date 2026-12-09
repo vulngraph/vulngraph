@@ -208,7 +208,15 @@ func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, 
 			scopes = append(scopes, accessScope{path: "/zones/" + z.ID, id: z.ID, zone: true})
 		}
 		scopes = append(scopes, accessScope{path: "/accounts/" + account, id: account})
+		zoneListFailed := false
 		for _, scope := range scopes {
+			if !scope.zone && zoneListFailed {
+				// An application the zone list could not show must not be stored
+				// under the account id: the next sync would store it again under
+				// its zone id and leave two assets.
+				res.Partial, evidence.complete = true, false
+				continue
+			}
 			read, err := c.accessApplications(ctx, scope, account, token, now, known)
 			if err != nil {
 				// A zone list fails the sync unless account discovery can skip the
@@ -218,6 +226,7 @@ func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, 
 					return err
 				}
 				res.Partial, evidence.complete = true, false
+				zoneListFailed = zoneListFailed || scope.zone
 				continue
 			}
 			res.Assets = append(res.Assets, read.apps...)

@@ -4,8 +4,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 const (
@@ -106,5 +109,100 @@ func TestAccountAccessPolicyReadFailureIsPartial(t *testing.T) {
 		if a.Metadata["application_id"] == accountAppID {
 			require.NotContains(t, a.Metadata, "policies")
 		}
+	}
+}
+
+func appIDs(assets []asset.Asset) []string {
+	var out []string
+	for _, a := range assets {
+		if a.Type == "cloudflare_access_app" {
+			out = append(out, a.ID)
+		}
+	}
+	return out
+}
+
+// accountDiscovery serves one zone whose Access list can be switched to fail
+// on its first or second page, and an account list holding the same application.
+func accountDiscovery(t *testing.T, zoneFail *string) (*Collector, map[string]string) {
+	t.Helper()
+	c, cfg := accountCollector(t, zoneList(zoneRow(zoneID, "a.test", account)), nil)
+	dns := c.client.Transport
+	cfg["include_access_apps"] = "true"
+	c.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/policies"):
+			return response(200, onePolicy), nil
+		case r.URL.Path == "/client/v4/zones/"+zoneID+"/access/apps":
+			switch {
+			case *zoneFail == "first":
+				return response(403, "denied"), nil
+			case *zoneFail == "second" && r.URL.Query().Get("page") == "2":
+				return response(403, "denied"), nil
+			case *zoneFail == "second":
+				return response(200, strings.Replace(appsPage(zoneAppID, "zone.example.test"), `"total_count":1,"total_pages":1`, `"total_count":2,"total_pages":2`, 1)), nil
+			}
+			return response(200, appsPage(zoneAppID, "zone.example.test")), nil
+		case r.URL.Path == "/client/v4/accounts/"+account+"/access/apps":
+			return response(200, appsPage(zoneAppID, "zone.example.test")), nil
+		}
+		return dns.RoundTrip(r)
+	})
+	return c, cfg
+}
+
+// A zone list that fails in one sync must not move its application to the
+// account-prefixed id: the next sync would add it back under the zone id.
+func TestApplicationKeepsOneIdAcrossAZoneListFailure(t *testing.T) {
+	want := []string{"cloudflare:access_app:" + zoneID + ":" + zoneAppID}
+	mode := ""
+	c, cfg := accountDiscovery(t, &mode)
+	for _, step := range []struct {
+		fail string
+		ids  []string
+	}{{"", want}, {"first", nil}, {"second", nil}, {"", want}} {
+		mode = step.fail
+		res, err := c.Collect(t.Context(), cfg)
+		require.NoError(t, err)
+		require.Equal(t, step.fail != "", res.Partial, step.fail)
+		require.Equal(t, step.ids, appIDs(res.Assets), "zone list failure %q", step.fail)
+	}
+}
+
+// The first page of a zone's list is read before the second fails; the ids of
+// that half-read list must not make the account pass skip them.
+func TestFailedZoneListDoesNotHideApplicationsFromTheAccountList(t *testing.T) {
+	known := map[string]bool{}
+	c, cfg, _ := accessScopes(t, strings.Replace(appsPage(zoneAppID, "zone.example.test"), `"total_count":1,"total_pages":1`, `"total_count":2,"total_pages":2`, 1), "", 200)
+	_, err := c.accessApplications(t.Context(), accessScope{path: "/zones/" + zoneID, id: zoneID, zone: true}, account, cfg["api_token"], time.Now(), known)
+	require.Error(t, err)
+	require.Empty(t, known)
+}
+
+func TestApplicationWithoutRoutingFieldsIsUnmodeled(t *testing.T) {
+	bare := `{"success":true,"result":[{"id":"` + zoneAppID + `","name":"App","type":"self_hosted"}],"result_info":{"count":1,"page":1,"total_count":1,"total_pages":1}}`
+	empty := `{"success":true,"result":[{"id":"` + zoneAppID + `","name":"App","type":"self_hosted","destinations":[{"type":"private","hostname":"x"}]}],"result_info":{"count":1,"page":1,"total_count":1,"total_pages":1}}`
+	for name, tc := range map[string]struct {
+		body       string
+		unobserved bool
+		coverage   string
+	}{"fields absent": {bare, true, coverageUnknown}, "observed private-only": {empty, false, coverageNone}} {
+		t.Run(name, func(t *testing.T) {
+			c, cfg, _ := accessScopes(t, tc.body, emptyList, 200)
+			res, err := c.Collect(t.Context(), cfg)
+			require.NoError(t, err)
+			require.False(t, res.Partial)
+			for _, a := range res.Assets {
+				switch a.Type {
+				case "cloudflare_access_app":
+					require.Equal(t, tc.unobserved, a.Metadata["routing_unobserved"] == "true")
+				case "dns_record":
+					a.Metadata["proxied"] = "true"
+				}
+			}
+			apps := accessApps(res.Assets)
+			cov, _ := hostCoverage("www.example.test", apps, accessEvidence{complete: true})
+			require.Equal(t, tc.coverage, cov)
+		})
 	}
 }

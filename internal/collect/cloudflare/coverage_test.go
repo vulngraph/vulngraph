@@ -49,8 +49,10 @@ func TestHostCoverage(t *testing.T) {
 		{"unread applications", "other.example.test", []accessApp{appWith("a", "app.example.test")}, accessEvidence{complete: false}, coverageUnknown, nil},
 		{"unmodeled application kind", "other.example.test", []accessApp{appWith("a", "app.example.test")}, accessEvidence{complete: true, unmodeled: true}, coverageUnknown, nil},
 		{"unread applications do not undo a cover", "app.example.test", []accessApp{appWith("a", "app.example.test")}, accessEvidence{complete: false}, coverageCovered, []string{"a"}},
-		{"wildcard hostname equal to a destination", "*.example.test", []accessApp{appWith("w", "*.example.test")}, full, coverageCovered, []string{"w"}},
+		{"wildcard hostname equal to a destination is unknown", "*.example.test", []accessApp{appWith("w", "*.example.test")}, full, coverageUnknown, nil},
 		{"wildcard hostname against another pattern", "*.example.test", []accessApp{appWith("a", "app.example.test")}, full, coverageUnknown, nil},
+		{"wildcard hostname with no application", "*.example.test", nil, full, coverageUnknown, nil},
+		{"longer literal path first", "app.example.test", []accessApp{appWith("a", "app.example.test/*"), appWith("b", "app.example.test/admin/*")}, full, coverageCovered, []string{"b", "a"}},
 		{"no applications", "app.example.test", nil, full, coverageNone, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

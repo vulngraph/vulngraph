@@ -23,6 +23,7 @@ type Observation struct {
 	// Latest is the newest version any upstream of this benchmark publishes.
 	PublisherEdition string
 	Latest           string
+	ProcedureHashes  map[string]string
 	Controls         []Control
 }
 
@@ -265,8 +266,25 @@ func observeProwler(b fs.FS, src Source, bm benchmarks.Benchmark) (Observation, 
 	o.Source = strings.Replace(m.path, "/", " ", 1)
 	o.Latest = newest([]string{o.Latest, m.liveVersion})
 	o.SourceVersion, o.Exact = m.version, sameVersion(m.version, bm.Version)
-	for _, id := range prowlerIDs(m.data) {
-		o.Controls = append(o.Controls, Control{ID: id})
+	o.ProcedureHashes = map[string]string{}
+	seen := map[string]bool{}
+	for _, req := range m.data.Requirements {
+		if req.ID == "" || seen[req.ID] {
+			return Observation{}, fmt.Errorf("%s: empty or duplicate control ID %q", m.path, req.ID)
+		}
+		seen[req.ID] = true
+		o.Controls = append(o.Controls, Control{ID: req.ID})
+		var parts []string
+		for _, attr := range req.Attributes {
+			if strings.TrimSpace(attr.AuditProcedure) != "" {
+				parts = append(parts, attr.AuditProcedure)
+			}
+		}
+		if len(parts) > 0 {
+			sort.Strings(parts)
+			o.ProcedureHashes[req.ID] = procedureDigest(parts)
+		}
+
 	}
 	return o, nil
 }
@@ -288,16 +306,25 @@ func observeKubeBench(b fs.FS, src Source, bm benchmarks.Benchmark) (Observation
 		return Observation{}, err
 	}
 	seen := map[string]bool{}
+	procedures := map[string][]string{}
 	for _, f := range kubeBenchConfigFiles(files) {
 		raw, err := fs.ReadFile(b, KubeBenchFilePath(dir, f))
 		if err != nil {
 			return Observation{}, err
 		}
-		ids, err := kubeBenchIDs(raw)
+		checks, err := kubeBenchChecks(raw)
 		if err != nil {
 			return Observation{}, fmt.Errorf("%s/%s: %w", dir, f, err)
 		}
-		for _, id := range ids {
+		for _, check := range checks {
+			id := check.ID
+			procedure, err := check.procedure()
+			if err != nil {
+				return Observation{}, err
+			}
+			if procedure != "" {
+				procedures[id] = append(procedures[id], f+"\n"+procedure)
+			}
 			if !seen[id] {
 				seen[id] = true
 				o.Controls = append(o.Controls, Control{ID: id})
@@ -306,6 +333,11 @@ func observeKubeBench(b fs.FS, src Source, bm benchmarks.Benchmark) (Observation
 	}
 	if len(o.Controls) == 0 {
 		return Observation{}, fmt.Errorf("kube-bench %s: no checks", dir)
+	}
+	o.ProcedureHashes = map[string]string{}
+	for id, parts := range procedures {
+		sort.Strings(parts)
+		o.ProcedureHashes[id] = procedureDigest(parts)
 	}
 	o.Source = "kube-bench cfg/" + dir
 	o.SourceVersion, o.Exact = v, sameVersion(v, bm.Version)

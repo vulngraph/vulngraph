@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,9 +94,12 @@ type ProwlerFramework struct {
 
 // ProwlerRequirement is one requirement and the Prowler checks mapped to it.
 type ProwlerRequirement struct {
-	ID     string   `json:"Id"`
-	Name   string   `json:"Name"`
-	Checks []string `json:"Checks"`
+	ID         string   `json:"Id"`
+	Name       string   `json:"Name"`
+	Checks     []string `json:"Checks"`
+	Attributes []struct {
+		AuditProcedure string `json:"AuditProcedure"`
+	} `json:"Attributes"`
 }
 
 // decodeProwler parses a Prowler compliance JSON; a file with no
@@ -115,39 +119,56 @@ func decodeProwler(raw []byte) (ProwlerFramework, error) {
 // it upgrades a CIS benchmark in place. The edition is in the benchmark name.
 var cisEditionSuffix = regexp.MustCompile(`(?i)^CIS .+ Benchmark v([0-9]+(?:\.[0-9]+)+)$`)
 
-func prowlerIDs(f ProwlerFramework) []string {
-	out := make([]string, 0, len(f.Requirements))
-	for _, r := range f.Requirements {
-		out = append(out, r.ID)
+// procedureDigest hashes length-delimited fragments so a procedure cannot be
+// confused with two shorter procedures. Sort a copy at the call site when
+// order is immaterial. Preserve internal whitespace in executable commands.
+func procedureDigest(parts []string) string {
+	h := sha256.New()
+	for _, part := range parts {
+		_, _ = fmt.Fprintf(h, "%d:", len(part))
+		h.Write([]byte(part))
 	}
-	return out
+	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
-// kubeBenchFile is the subset of a kube-bench cfg file graph reads. IDs
-// decode as strings from the scalar text, so `5.10` stays "5.10" rather
-// than becoming the float 5.1.
-type kubeBenchFile struct {
-	Groups []struct {
-		Checks []struct {
-			ID string `yaml:"id"`
-		} `yaml:"checks"`
-	} `yaml:"groups"`
+type kubeBenchCheck struct {
+	ID     string         `yaml:"id"`
+	Fields map[string]any `yaml:",inline"`
 }
 
-func kubeBenchIDs(raw []byte) ([]string, error) {
-	var f kubeBenchFile
+func kubeBenchChecks(raw []byte) ([]kubeBenchCheck, error) {
+	var f struct {
+		Groups []struct {
+			Checks []kubeBenchCheck `yaml:"checks"`
+		} `yaml:"groups"`
+	}
 	if err := yaml.NewDecoder(bytes.NewReader(raw)).Decode(&f); err != nil {
-		return nil, fmt.Errorf("kubeBenchIDs: %w", err)
+		return nil, fmt.Errorf("kubeBenchChecks: %w", err)
 	}
-	var out []string
+	var out []kubeBenchCheck
 	for _, g := range f.Groups {
 		for _, c := range g.Checks {
 			if c.ID != "" {
-				out = append(out, c.ID)
+				out = append(out, c)
 			}
 		}
 	}
 	return out, nil
+}
+
+// Manual rows may publish only guidance. Record an audit fingerprint only
+// when the source supplies a command or test. Marshal parsed YAML to ignore
+// comments and key order while retaining command text and test sequence.
+func (c kubeBenchCheck) procedure() (string, error) {
+	if c.Fields["audit"] == nil && c.Fields["audit_config"] == nil && c.Fields["tests"] == nil {
+		return "", nil
+	}
+	delete(c.Fields, "remediation")
+	raw, err := yaml.Marshal(c.Fields)
+	if err != nil {
+		return "", fmt.Errorf("kube-bench control %s: %w", c.ID, err)
+	}
+	return string(raw), nil
 }
 
 // kubeBenchConfigFiles are the cfg files that hold benchmark checks;

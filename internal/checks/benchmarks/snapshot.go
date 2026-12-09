@@ -24,14 +24,15 @@ const AcknowledgedFile = "acknowledged.yaml"
 // last read it. Exact is false when the upstream does not publish the pinned
 // version and SourceVersion is the nearest one below it.
 type SourceSnapshot struct {
-	Benchmark     string   `json:"benchmark"`
-	Source        string   `json:"source"`
-	Pinned        string   `json:"pinned"`
-	SourceVersion string   `json:"source_version"`
-	Exact         bool     `json:"exact"`
-	Latest        string   `json:"latest"`
-	Checked       string   `json:"checked"`
-	ControlIDs    []string `json:"control_ids"`
+	Benchmark       string            `json:"benchmark"`
+	Source          string            `json:"source"`
+	Pinned          string            `json:"pinned"`
+	SourceVersion   string            `json:"source_version"`
+	Exact           bool              `json:"exact"`
+	Latest          string            `json:"latest"`
+	Checked         string            `json:"checked"`
+	ProcedureHashes map[string]string `json:"procedure_sha256,omitempty"`
+	ControlIDs      []string          `json:"control_ids"`
 }
 
 // Acknowledgement records why a matrix and its upstream disagree on some

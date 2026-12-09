@@ -34,8 +34,11 @@ type BenchmarkReport struct {
 	Acknowledged map[string]string `json:"acknowledged,omitempty"`
 	// SnapshotStale: the upstream list differs from the committed snapshot, so
 	// the completeness test is checking against an old list.
-	SnapshotStale bool `json:"snapshot_stale"`
-	Drift         bool `json:"drift"`
+	ProcedureChanges    []string `json:"procedure_changes,omitempty"`
+	ProceduresAvailable int      `json:"procedures_available"`
+	ObservedControls    int      `json:"observed_controls"`
+	SnapshotStale       bool     `json:"snapshot_stale"`
+	Drift               bool     `json:"drift"`
 }
 
 // Report is benchmark-watch's output.
@@ -94,7 +97,20 @@ func Diff(bs []benchmarks.Benchmark, obs []Observation, snaps map[string]benchma
 		}
 		snap, ok := snaps[bm.ID]
 		r.SnapshotStale = !ok || !sameSet(snap.ControlIDs, o.IDs()) || snap.SourceVersion != o.SourceVersion
-		r.Drift = r.NewerVersion || r.SnapshotStale || (r.Exact && (len(r.Added) > 0 || len(r.Removed) > 0))
+		r.ProceduresAvailable = len(o.ProcedureHashes)
+		r.ObservedControls = len(o.Controls)
+		for id, digest := range o.ProcedureHashes {
+			if snap.ProcedureHashes[id] != digest {
+				r.ProcedureChanges = append(r.ProcedureChanges, id)
+			}
+		}
+		for id := range snap.ProcedureHashes {
+			if _, exists := o.ProcedureHashes[id]; !exists {
+				r.ProcedureChanges = append(r.ProcedureChanges, id)
+			}
+		}
+		sort.Strings(r.ProcedureChanges)
+		r.Drift = len(r.ProcedureChanges) > 0 || r.NewerVersion || r.SnapshotStale || (r.Exact && (len(r.Added) > 0 || len(r.Removed) > 0))
 		rep.Drift = rep.Drift || r.Drift
 		rep.Benchmarks = append(rep.Benchmarks, r)
 	}
@@ -120,7 +136,7 @@ func sameSet(a, b []string) bool {
 func Snapshot(o Observation, checked string) benchmarks.SourceSnapshot {
 	return benchmarks.SourceSnapshot{
 		Benchmark: o.Benchmark, Source: o.Source, Pinned: o.Pinned, SourceVersion: o.SourceVersion,
-		Exact: o.Exact, Latest: o.Latest, Checked: checked, ControlIDs: o.IDs(),
+		Exact: o.Exact, Latest: o.Latest, Checked: checked, ControlIDs: o.IDs(), ProcedureHashes: o.ProcedureHashes,
 	}
 }
 
@@ -148,6 +164,10 @@ func (rep Report) Text() string {
 		}
 		if r.NewerVersion {
 			fmt.Fprintf(&w, "    newer version available: %s\n", r.Latest)
+		}
+		fmt.Fprintf(&w, "    upstream audit procedure fingerprints: %d/%d controls\n", r.ProceduresAvailable, r.ObservedControls)
+		if len(r.ProcedureChanges) > 0 {
+			fmt.Fprintf(&w, "    review added, changed or removed audit procedures: %s\n", strings.Join(r.ProcedureChanges, ", "))
 		}
 		if r.SnapshotStale {
 			w.WriteString("    upstream list differs from the committed snapshot: run benchmark-watch -update\n")

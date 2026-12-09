@@ -184,9 +184,9 @@ func TestObserveRefusesDegradedPayloads(t *testing.T) {
 }
 
 func TestKubeBenchIDsKeepScalarText(t *testing.T) {
-	ids, err := kubeBenchIDs([]byte("groups:\n  - id: 5\n    checks:\n      - id: 5.10\n      - id: 5.1\n"))
+	checks, err := kubeBenchChecks([]byte("groups:\n  - id: 5\n    checks:\n      - id: 5.10\n      - id: 5.1\n"))
 	require.NoError(t, err)
-	require.Equal(t, []string{"5.10", "5.1"}, ids, "5.10 must not decode as the float 5.1")
+	require.Equal(t, []string{"5.10", "5.1"}, []string{checks[0].ID, checks[1].ID}, "5.10 must not decode as the float 5.1")
 }
 
 func TestVersions(t *testing.T) {
@@ -246,4 +246,52 @@ func TestPublisherCanLeadMappings(t *testing.T) {
 	delete(mem, path)
 	_, err = Observe(mem, bs)
 	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+func TestSameEditionProcedureDrift(t *testing.T) {
+	b := benchmarks.Benchmark{ID: "cis-aws-foundations", Version: "7.0", Controls: []benchmarks.Control{{ID: "2.3"}}}
+	src, ok := SourceFor(b.ID)
+	require.True(t, ok)
+	mem := genBundle(t)
+	file := ProwlerFilePath("aws", "cis_7.0_aws.json")
+	observe := func(procedure string) Observation {
+		t.Helper()
+		mem[file] = jsonFile(t, map[string]any{"Requirements": []any{map[string]any{"Id": "2.3", "Attributes": []any{map[string]string{"AuditProcedure": procedure}}}}})
+		o, err := observeProwler(mem, src, b)
+		require.NoError(t, err)
+		return o
+	}
+	initial := observe("Check whether logging is enabled.")
+	snaps := snapshotsOf([]Observation{initial})
+	for _, tc := range []struct {
+		text    string
+		changed bool
+	}{
+		{"Check whether logging is enabled.", false},
+		{"Check logging and retention.", true},
+		{"", true},
+	} {
+		rep := Diff([]benchmarks.Benchmark{b}, []Observation{observe(tc.text)}, snaps, nil, "2026-12-09")
+		require.Equal(t, tc.changed, rep.Drift)
+		if tc.changed {
+			require.Equal(t, []string{"2.3"}, rep.Benchmarks[0].ProcedureChanges)
+		}
+	}
+}
+
+func TestKubeBenchProcedureTracksTestLogic(t *testing.T) {
+	read := func(body string) string {
+		t.Helper()
+		checks, err := kubeBenchChecks([]byte("groups:\n- checks:\n  - id: 5.10\n" + body))
+		require.NoError(t, err)
+		require.Len(t, checks, 1)
+		s, err := checks[0].procedure()
+		require.NoError(t, err)
+		return s
+	}
+	a := read("    audit: read-setting\n    tests: {expected: true}\n")
+	require.NotEmpty(t, a)
+	require.Equal(t, a, read("    tests: {expected: true}\n    remediation: new guidance\n    audit: read-setting\n"))
+	require.NotEqual(t, a, read("    audit: read-setting\n    tests: {expected: false}\n"))
+	require.Empty(t, read("    type: manual\n    text: inspect settings manually\n"))
 }

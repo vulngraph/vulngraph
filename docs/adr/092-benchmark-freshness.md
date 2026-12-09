@@ -62,6 +62,17 @@ added has no row, so it never shows as `missing`, and a retired control keeps it
   never trip it. An acknowledgement that has since been reconciled also fails. Left in place,
   it would silently re-mask the same difference if that difference came back, so the change
   that adds or drops the row deletes the entry too.
+- **Changes under stable IDs.** The watcher stores SHA-256 fingerprints of Prowler’s
+  audit procedure text and the per-file kube-bench check definitions that supply commands
+  or tests (excluding remediation). It reports the IDs whose fingerprints appear, change or
+  disappear, even when the edition and control list stay fixed. For nearest-version
+  comparisons the fingerprint describes that older source. The Security Hub ID listing
+  supplies no procedures. The watcher does not execute upstream commands.
+- **Reviewing a procedure change.** Before accepting a new fingerprint, compare the
+  changed procedure with the mapped check and the collector fields it reads. For an
+  automated mapping, exercise compliant, violating and insufficient-evidence fixtures.
+  If only part of the procedure can be observed, record the limit in the matrix and
+  publish partial coverage. A regenerated hash alone verifies no detector behavior.
 - **Weekly workflow** (`.github/workflows/benchmark-watch.yaml`). It runs the watch with
   `-frameworks` (ADR 093) on Monday mornings and opens or updates one issue on drift. It
   pins action SHAs, its permissions are `contents: read` + `issues: write`, and it never

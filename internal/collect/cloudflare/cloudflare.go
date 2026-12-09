@@ -188,8 +188,9 @@ func enabled(cfg map[string]string, key string) (bool, error) {
 
 // collectOptional adds the Access applications and tunnels the connector
 // opted into. A denied or failed list fails the sync, except that in account
-// discovery one zone's failed Access list marks the sync partial. A denied read of one application's policies or one tunnel's
-// configuration marks it partial.
+// discovery one zone's failed Access list, and in every mode a failed
+// account-level list, marks the sync partial. A denied read of one
+// application's policies or one tunnel's configuration marks it partial.
 func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, account string, zones []zone, allZones bool, token string, now time.Time, res *collect.Result) error {
 	access, err := enabled(cfg, "include_access_apps")
 	if err != nil {
@@ -201,14 +202,18 @@ func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, 
 	}
 	if access {
 		known := map[string]bool{}
-		scopes := make([]accessScope, 0, len(zones))
+		scopes := make([]accessScope, 0, len(zones)+1)
 		for _, z := range zones {
 			scopes = append(scopes, accessScope{path: "/zones/" + z.ID, id: z.ID, zone: true})
 		}
+		scopes = append(scopes, accessScope{path: "/accounts/" + account, id: account})
 		for _, scope := range scopes {
 			read, err := c.accessApplications(ctx, scope, account, token, now, known)
 			if err != nil {
-				if ctx.Err() != nil || !allZones {
+				// A zone list fails the sync unless account discovery can skip the
+				// zone. The account list is a permission connectors configured
+				// before it existed were never given, so it only marks the sync partial.
+				if ctx.Err() != nil || (scope.zone && !allZones) {
 					return err
 				}
 				res.Partial = true

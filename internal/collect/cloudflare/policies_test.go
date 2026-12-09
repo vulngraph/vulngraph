@@ -23,6 +23,8 @@ func policyApps(t *testing.T, policies func() *http.Response, appExtra string) (
 	apps := strings.Replace(accessPage, `"type":"self_hosted",`, `"type":"self_hosted",`+appExtra, 1)
 	c.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 		switch {
+		case strings.HasPrefix(r.URL.Path, "/client/v4/accounts/"):
+			return response(200, emptyList), nil
 		case strings.HasSuffix(r.URL.Path, "/policies"):
 			require.Equal(t, "/client/v4/zones/"+zoneID+"/access/apps/"+policyAppID+"/policies", r.URL.Path)
 			return policies(), nil

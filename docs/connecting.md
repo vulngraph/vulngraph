@@ -210,12 +210,19 @@ record whose target no longer exists.
 
 ### Cloudflare Access applications
 
-Set the optional connector field `include_access_apps` to `true` and grant an
-accepted read permission such as **Access: Apps and Policies Read** for the
-selected zone. The collector reads the zone's Access applications and each
-application's policies on every sync. A denied or incomplete application list
-fails that sync. Leave the field empty to run the DNS-only collector with its
-existing permissions.
+Set the optional connector field `include_access_apps` to `true` and grant
+**Access: Apps and Policies Read** at both scopes: for each zone read, and for
+the account (an account-scoped permission, like Cloudflare Tunnel Read below).
+The collector reads each zone's Access applications, the account's Access
+applications and each application's policies on every sync, and keeps an
+application listed at both scopes once, under its zone-level asset id.
+Applications created at account level, which a zone's list does not show, are
+stored as `cloudflare:access_app:<account-id>:<application-id>` with metadata
+`scope` set to `account`. A denied or incomplete zone application list fails that sync
+(in account discovery it marks the sync partial and skips that zone). A denied or
+incomplete account-level list marks the sync partial, so a token that predates the
+account permission keeps syncing; grant it to see the account-level applications.
+Leave the field empty to run the DNS-only collector with its existing permissions.
 
 Query assets of type `cloudflare_access_app` for the application ID, name, zone
 and configured public destinations. Each destination retains its URI and

@@ -20,7 +20,10 @@ contain breaking changes; they are called out in its entry.
   ingress rules, and links a DNS record that points at a tunnel to it; this needs an account-scoped
   Cloudflare Tunnel read permission ([connecting](docs/connecting.md#cloudflare-dns)). A Cloudflare
   connector can read every zone of the account with `discovery_mode: account` in place of `zone_id`;
-  a zone whose records cannot be read marks the sync partial instead of failing it.
+  a zone whose records cannot be read marks the sync partial instead of failing it. With
+  `include_access_apps` the connector also reads the account's Access applications, which a zone's
+  list does not show; this needs the account-scoped Access: Apps and Policies Read permission, and
+  a denied account list marks the sync partial.
 - Oracle Cloud posture checks mapped control by control to the CIS Oracle Cloud Infrastructure
   Foundations Benchmark 3.1.2: 43 checks across IAM policies, local-user MFA, API key, secret
   key and auth token age, security list and network security group exposure, the default security

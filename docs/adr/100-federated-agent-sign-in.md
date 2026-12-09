@@ -49,7 +49,7 @@ caller is unauthenticated; the verified token is the credential. The steps:
    public key as an HMAC secret fails.
 4. Require `iss` equal to the issuer, the registered audience among `aud`, `exp` present
    and in the future, `nbf` and `iat` not in the future (30 seconds of skew), `iat` (if
-   present) at most an hour old, and `exp` at most 24 hours ahead.
+   present) at most 24 hours old, and `exp` at most 24 hours ahead.
 5. Require the verified `sub` to equal the registered subject.
 6. Mint an opaque random token, `gpa_` plus 64 hex characters (256 bits). Only its
    SHA-256 is stored. Its lifetime is `min(requested_ttl_seconds, max_ttl_seconds)` from

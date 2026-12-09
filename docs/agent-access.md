@@ -78,8 +78,7 @@ still needs an approval token minted by a different human admin
 What Vulngraph checks in the workload token: signature against the issuer's published keys
 (RS256/RS384/RS512/PS256/ES256/ES384), `iss` equal to the issuer, your audience among `aud`,
 `exp` present and at most 24 hours ahead, `nbf`/`iat` not in the future, `iat` (when present) at
-most one hour old, and `sub` equal to the subject. Use a token issued shortly before the
-exchange: a cached token older than an hour is refused. The issuer must be reachable from
+most 24 hours old, and `sub` equal to the subject. The issuer must be reachable from
 `serve` over https from a public address; a private-network issuer is not supported.
 
 ### Getting the workload token

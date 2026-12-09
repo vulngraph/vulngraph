@@ -19,8 +19,10 @@ const (
 	// workloadMaxIssuers bounds the per-issuer key caches. Only issuers an
 	// admin registered are ever looked up, so the cap is a backstop.
 	workloadMaxIssuers = 128
-	// workloadMaxAge is the oldest iat a workload token may carry.
-	workloadMaxAge = time.Hour
+	// workloadMaxAge is the oldest iat a workload token may carry. A day, not
+	// an hour: managed-identity endpoints hand out cached tokens that are
+	// hours old, and exp already bounds how long a token stays usable.
+	workloadMaxAge = 24 * time.Hour
 	// workloadMaxRemaining is the longest remaining life a workload token may
 	// have: a token valid for weeks is not a short-lived workload credential.
 	workloadMaxRemaining = 24 * time.Hour

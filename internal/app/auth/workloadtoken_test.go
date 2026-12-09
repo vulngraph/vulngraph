@@ -148,7 +148,7 @@ func TestWorkloadVerifier_Verify(t *testing.T) {
 			return rs(map[string]any{"iat": now.Add(time.Hour).Unix(), "exp": now.Add(2 * time.Hour).Unix()})
 		}, "used before issued"},
 		{"issued too long ago", func() string {
-			return rs(map[string]any{"iat": now.Add(-2 * time.Hour).Unix(), "exp": now.Add(5 * time.Minute).Unix()})
+			return rs(map[string]any{"iat": now.Add(-25 * time.Hour).Unix(), "exp": now.Add(5 * time.Minute).Unix()})
 		}, "issued too long ago"},
 		{"valid for too long", func() string { return rs(map[string]any{"exp": now.Add(72 * time.Hour).Unix()}) }, "valid for too long"},
 		{"no subject", func() string { return rs(map[string]any{"sub": nil}) }, "lacks exp or sub"},

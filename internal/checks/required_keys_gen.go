@@ -2422,7 +2422,7 @@ var derivedLogicDigests = map[string]string{
 	"azure-webapp-client-cert-not-required":                           "35f099a7c155fb0d",
 	"azure-webapp-no-https-only":                                      "1638430c1474a10c",
 	"azure-webapp-no-tls12":                                           "2dccd61540ea15c3",
-	"cloudflare-access-allow-everyone":                                "5a5bf053cee5468b",
+	"cloudflare-access-allow-everyone":                                "5e6ac88bb8f63a0e",
 	"cloudflare-access-bypass-everyone":                               "7bf462ab809a82d4",
 	"cloudflare-access-no-policies":                                   "811cf3bcbe2baf76",
 	"cloudflare-dns-cname-takeover-risk":                              "c0b6b8047259f0e2",

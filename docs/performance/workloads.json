@@ -469,6 +469,7 @@
         "module:internal/checks/oci_network.go",
         "module:internal/checks/oci_resources.go",
         "module:internal/checks/container_image_eol.go",
+        "module:internal/checks/coveragedoc/catalogue.go",
         "module:internal/checks/coveragedoc/coveragedoc.go",
         "module:internal/checks/cspm_aws_sso.go",
         "module:internal/checks/cspm_expanded.go",

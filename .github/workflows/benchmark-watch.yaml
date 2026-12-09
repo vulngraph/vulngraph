@@ -4,7 +4,7 @@ name: Benchmark watch (weekly)
 # kube-bench, AWS Security Hub, Azure Policy) and the framework-mapping
 # sources, and opens or updates one issue when anything drifted: a newer
 # benchmark version, control IDs added or removed upstream, new FSBP controls,
-# or a stale framework mapping (ADR 092). It never edits the repository; the
+# or a stale framework mapping (ADR 092). The runner regenerates a candidate catalogue locally; the
 # fix is `go run ./cmd/benchmark-watch -frameworks -update` plus matrix rows,
 # in a normal pull request.
 
@@ -45,7 +45,7 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/benchmark-watch" ./cmd/benchmark-watch
           code=0
-          "$RUNNER_TEMP/benchmark-watch" -frameworks -fail-on-drift -securityhub-api=false > report.txt || code=$?
+          "$RUNNER_TEMP/benchmark-watch" -frameworks -update -fail-on-drift -securityhub-api=false > report.txt || code=$?
           cat report.txt
           if [ "$code" -eq 3 ]; then
             echo "drift=true" >> "$GITHUB_OUTPUT"
@@ -53,8 +53,33 @@ jobs:
             exit "$code"
           fi
 
+      - name: Compare observed catalogue with reviewed JSON
+        id: catalogue
+        run: |
+          mkdir -p benchmark-observation
+          jq -S 'del(.benchmarks[].upstream.checked)' docs/benchmarks.json > "$RUNNER_TEMP/reviewed.json"
+          go run ./cmd/cspm-coverage
+          cp docs/benchmarks.json report.txt benchmark-observation/
+          jq -S 'del(.benchmarks[].upstream.checked)' docs/benchmarks.json > "$RUNNER_TEMP/observed.json"
+          code=0
+          diff -u --label reviewed --label observed "$RUNNER_TEMP/reviewed.json" "$RUNNER_TEMP/observed.json" > benchmark-observation/catalogue.diff || code=$?
+          case "$code" in
+            0) echo "Catalogue matches the reviewed JSON (observation dates excluded)." >> "$GITHUB_STEP_SUMMARY" ;;
+            1) echo "Catalogue changed. See catalogue.diff in the benchmark-observation artifact." >> "$GITHUB_STEP_SUMMARY"
+               echo "drift=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$code" ;;
+          esac
+
+      - name: Save the observed catalogue and diff
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-observation
+          path: benchmark-observation/
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Open or update the drift issue
-        if: steps.watch.outputs.drift == 'true'
+        if: steps.watch.outputs.drift == 'true' || steps.catalogue.outputs.drift == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -62,6 +87,8 @@ jobs:
           title="Benchmark drift: matrices differ from their upstream lists"
           {
             echo "benchmark-watch found drift ($RUN_URL)."
+            echo
+            echo "The run’s benchmark-observation artifact contains the observed JSON, catalogue.diff and the full watcher report."
             echo
             echo "Fix: \`go run ./cmd/benchmark-watch -frameworks -update\`, then add, drop or acknowledge matrix rows (ADR 092)."
             echo

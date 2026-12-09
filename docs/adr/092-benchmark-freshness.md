@@ -65,7 +65,11 @@ added has no row, so it never shows as `missing`, and a retired control keeps it
 - **Weekly workflow** (`.github/workflows/benchmark-watch.yaml`). It runs the watch with
   `-frameworks` (ADR 093) on Monday mornings and opens or updates one issue on drift. It
   pins action SHAs, its permissions are `contents: read` + `issues: write`, and it never
-  pushes. Reconciling drift is a normal pull request.
+  pushes. Each successful scheduled or manual check keeps the observed catalogue, a unified diff
+  against the reviewed `docs/benchmarks.json`, and the watcher report in the
+  `benchmark-observation` run artifact for 30 days. The diff ignores the observation
+  date; edition gaps already present in the baseline still appear in the report.
+  Reconciling drift is a normal pull request.
 - **Last checked.** `docs/cspm-coverage.md` shows, per matrix, the snapshot date and the
   file it was read from.
 

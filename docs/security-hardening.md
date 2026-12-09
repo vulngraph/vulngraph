@@ -157,6 +157,31 @@ is the same per-user view. To respond to a leaked key:
 4. Review what the key did: audit rows carry `api_key_id` for requests that
    authenticated with an API key ([Audit trail](#audit-trail)).
 
+### Agent identities
+
+With `AGENT_FEDERATION_ENABLED=true` an admin can register a workload identity that exchanges
+its platform's OIDC token for a `gpa_` access token ([agent access](agent-access.md#sign-in-with-a-workload-identity-instead-of-a-key),
+[ADR 100](adr/100-federated-agent-sign-in.md)). Off by default; API keys work either way.
+
+- A `gpa_` token is `gpa_` plus 64 hex characters; only its SHA-256 is stored. It lives at most
+  the identity's `max_ttl_seconds` (default 900, at most 3600).
+- It acts as an API key to every check: the owner's identity, the identity's scope capped at the
+  owner's current role, and every refusal described under [API keys](#api-keys), including the
+  session-only routes, proposed-only notes, the suppress limits and the executor's rule that a
+  person other than the requester mints the approval. Audit rows for its requests carry
+  `api_key_id` (the token's id) and `agent_identity_id`.
+- Each request re-checks that the token is unexpired, the identity enabled and the owner not
+  disabled. Disabling or deleting an identity ends its tokens at once; deleting the owner deletes
+  the identity. Offboarding a person who owns identities therefore ends them.
+- Registering, enabling, disabling and deleting an identity are session-only, like key
+  management: an agent token, even an admin one, cannot register another identity.
+- The exchange route is unauthenticated and rate limited per client address (60 a minute, shared
+  by every workload behind one address). Every refusal is one 401. The issuer's keys are fetched
+  over https from public addresses only.
+- Revoking: delete or disable the identity (Settings has no page yet; use
+  `DELETE /api/agent-identities/{id}` from a session). A workload token stolen from the platform
+  can still be exchanged until its own expiry, so remove the identity's trust at the issuer too.
+
 ### oauth2-proxy
 
 With `OAUTH2_PROXY=true`, Vulngraph signs in users that an oauth2-proxy in front of
@@ -828,6 +853,11 @@ command) logs `AUDIT WRITE FAILED` at error level: alert on that line. The
 | `auth.api_key_refused` | `api_key` | a session-only route refused an API key (see API keys) | `route` |
 | `apikey.create` | `api_key` | `POST /api/keys` | `owner_user_id`, `name`, `scope`, `expires_at` |
 | `apikey.revoke` | `api_key` | `DELETE /api/keys/{id}` | `owner_user_id` |
+| `agent_identity.create` | `agent_identity` | `POST /api/agent-identities` | `name`, `issuer`, `audience`, `subject`, `scope`, `max_ttl_seconds`, `owner_user_id` |
+| `agent_identity.enable` / `agent_identity.disable` | `agent_identity` | `PATCH /api/agent-identities/{id}` | `issuer`, `subject` |
+| `agent_identity.delete` | `agent_identity` | `DELETE /api/agent-identities/{id}` | `issuer`, `subject` |
+| `agent_identity.exchange` | `agent_identity` | a workload token was exchanged (`POST /api/auth/agent-token`; no actor user) | `issuer`, `subject`, `token_id`, `expires_at`, `ttl_seconds`; never a token |
+| `agent_identity.exchange_failed` | `agent_identity` | an exchange for a registered identity was refused | `issuer` (from the unverified token), `reason`: `token_verification_failed` or `claim_mismatch`. A token for an unregistered issuer or subject is logged, not audited |
 | `notify.channel_create` | `alert_channel` | `POST /api/alerts/channels` | `type`, `name`, `enabled`, `slack_channel` or `webhook_host` |
 | `notify.channel_update` | `alert_channel` | `PUT /api/alerts/channels/{id}` | `type`, `name`, `enabled`, `slack_channel` (Slack), `webhook_host` only when the request replaces the webhook URL, and `secret_replaced` (a new bot token or webhook URL was stored) |
 | `notify.channel_delete` | `alert_channel` | `DELETE /api/alerts/channels/{id}` | `type`, `name`, `enabled`, `slack_channel` (Slack); no `webhook_host`, since the stored webhook URL stays sealed (the channel's `notify.channel_create` row names it) |

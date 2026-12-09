@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/agentidentity"
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -69,6 +70,9 @@ type Handlers struct {
 	Executor      *executor.Handler
 	Policy        *policy.Handler
 	APIKey        *apikey.Handler
+	// AgentIdentity serves agent identity admin and the workload token
+	// exchange; nil skips registration.
+	AgentIdentity *agentidentity.Handler
 	Chat          *chat.Handler
 	CostData      *costdata.Handler
 	DriftData     *asset.DriftHandler
@@ -301,6 +305,18 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("GET /api/keys", authH.RequireAuth(h.APIKey.List))
 	mux.HandleFunc("POST /api/keys", authH.RequireAuth(authH.RequireSession(h.APIKey.Create)))
 	mux.HandleFunc("DELETE /api/keys/{id}", authH.RequireAuth(authH.RequireSession(h.APIKey.Delete)))
+
+	// Agent identities (ADR 100): admin, session-only, since a federated token is
+	// an API key to every check. The exchange is unauthenticated: the workload's
+	// OIDC token is the credential, and the handler is a 404 unless
+	// AGENT_FEDERATION_ENABLED.
+	if h.AgentIdentity != nil {
+		mux.HandleFunc("GET /api/agent-identities", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.AgentIdentity.List)))
+		mux.HandleFunc("POST /api/agent-identities", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.AgentIdentity.Create))))
+		mux.HandleFunc("PATCH /api/agent-identities/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.AgentIdentity.SetEnabled))))
+		mux.HandleFunc("DELETE /api/agent-identities/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.AgentIdentity.Delete))))
+		mux.HandleFunc("POST /api/auth/agent-token", h.AgentIdentity.Exchange)
+	}
 
 	mux.HandleFunc("GET /api/compliance", authH.RequireAuth(h.Compliance.Get))
 	mux.HandleFunc("GET /api/compliance/frameworks", authH.RequireAuth(h.Compliance.ListFrameworks))

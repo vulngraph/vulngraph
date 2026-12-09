@@ -33,6 +33,9 @@ type idTokenVerifier struct {
 	allowUnverified bool  // OAUTH2_PROXY_OIDC_ALLOW_UNVERIFIED_EMAIL
 	configErr       error // a bad issuer URL refuses every token
 	client          *http.Client
+	// httpsOnly refuses plain-http discovery and key-set URLs, loopback
+	// included (workload tokens; see WorkloadVerifier).
+	httpsOnly bool
 
 	mu        sync.RWMutex
 	keys      map[string]any // kid → *rsa.PublicKey | *ecdsa.PublicKey
@@ -47,6 +50,11 @@ const (
 	// idTokenLeeway absorbs clock skew between the IdP and this host.
 	idTokenLeeway = 30 * time.Second
 )
+
+// idTokenMethods is the signature algorithm allow-list for every JWT this
+// package verifies from an IdP's published keys: asymmetric only, so neither
+// none nor an HS* token signed with the public key is accepted.
+var idTokenMethods = []string{"RS256", "RS384", "RS512", "ES256", "ES384", "PS256"}
 
 // newIDTokenVerifier uses the internal client: the issuer is operator
 // configuration, and may be an in-cluster IdP (Dex, Keycloak) that the
@@ -129,7 +137,7 @@ func (v *idTokenVerifier) Verify(ctx context.Context, raw string) (OIDCIdentity,
 		jwt.WithAudience(v.audience),
 		jwt.WithExpirationRequired(),
 		jwt.WithLeeway(idTokenLeeway),
-		jwt.WithValidMethods([]string{"RS256", "RS384", "RS512", "ES256", "ES384", "PS256"}),
+		jwt.WithValidMethods(idTokenMethods),
 	)
 	if err != nil {
 		return OIDCIdentity{}, nil, fmt.Errorf("idtoken: %w", err)
@@ -210,6 +218,9 @@ func (v *idTokenVerifier) refreshKeys(ctx context.Context, unknownKid bool) erro
 	if discovery.Issuer != v.issuer || discovery.JWKSURI == "" {
 		return fmt.Errorf("discovery: issuer %q / jwks_uri %q does not match the configured issuer", discovery.Issuer, discovery.JWKSURI)
 	}
+	if v.httpsOnly && !strings.HasPrefix(discovery.JWKSURI, "https://") {
+		return fmt.Errorf("discovery: jwks_uri %q is not https", discovery.JWKSURI)
+	}
 	var set struct {
 		Keys []struct {
 			Kid string `json:"kid"`
@@ -252,6 +263,9 @@ func (v *idTokenVerifier) refreshKeys(ctx context.Context, unknownKid bool) erro
 }
 
 func (v *idTokenVerifier) getJSON(ctx context.Context, url string, out any) error {
+	if v.httpsOnly && !strings.HasPrefix(url, "https://") {
+		return fmt.Errorf("getJSON: %s is not https", url)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return fmt.Errorf("getJSON: %w", err)

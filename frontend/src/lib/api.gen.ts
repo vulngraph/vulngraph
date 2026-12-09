@@ -1817,6 +1817,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent-identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List registered agent identities (admin) */
+        get: operations["listAgentIdentities"];
+        put?: never;
+        /**
+         * Register an agent identity (admin, session only)
+         * @description The identity is owned by the calling admin; its tokens act as that admin with the identity's scope, capped at the owner's current role. A request authenticated with an API key or an agent access token gets 403. 409 when agent federation is off (AGENT_FEDERATION_ENABLED) or the (issuer, audience, subject) already exists. The issuer must be an https URL; issuer, audience and subject are matched exactly and cannot be changed afterwards.
+         */
+        post: operations["createAgentIdentity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-identities/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an agent identity (admin, session only)
+         * @description Ends every outstanding access token of the identity at once.
+         */
+        delete: operations["deleteAgentIdentity"];
+        options?: never;
+        head?: never;
+        /**
+         * Enable or disable an agent identity (admin, session only)
+         * @description The only edit. Disabling ends the identity's outstanding access tokens at once and deletes them; enabling again does not revive them.
+         */
+        patch: operations["setAgentIdentityEnabled"];
+        trace?: never;
+    };
+    "/api/auth/agent-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange a workload identity token for an access token
+         * @description Unauthenticated: the workload's OIDC token is the credential. Every refusal (unknown issuer, subject or audience, bad signature, expired token, disabled identity or owner, and so on) is the same 401, which says nothing about which check failed. The access token's lifetime is min(requested_ttl_seconds, the identity's max_ttl_seconds), not bounded by the workload token's own exp. 404 when agent federation is off (AGENT_FEDERATION_ENABLED). Rate limited per client address.
+         */
+        post: operations["exchangeAgentToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/executor/aws/sg-rule-remove": {
         parameters: {
             query?: never;
@@ -4214,6 +4279,36 @@ export interface components {
         CreateAPIKeyResponse: components["schemas"]["APIKey"] & {
             /** @description Plaintext key — shown once, store securely. */
             key: string;
+        };
+        /** @enum {string} */
+        AgentIdentityScope: "read" | "write" | "admin";
+        AgentIdentity: {
+            id: string;
+            name: string;
+            /** @description https URL, matched exactly against the token's iss. */
+            issuer: string;
+            /** @description Must be among the token's aud values. */
+            audience: string;
+            /** @description Matched exactly against the token's sub. */
+            subject: string;
+            scope: components["schemas"]["AgentIdentityScope"];
+            max_ttl_seconds: number;
+            enabled: boolean;
+            owner_user_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateAgentIdentityPayload: {
+            name: string;
+            issuer: string;
+            audience: string;
+            /** @description Exact match; wildcards are not supported. */
+            subject: string;
+            scope?: components["schemas"]["AgentIdentityScope"];
+            /** @default 900 */
+            max_ttl_seconds: number;
         };
         SGRuleRemoveRequest: {
             connector_id: string;
@@ -7413,6 +7508,153 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listAgentIdentities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registered identities. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AgentIdentity"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAgentIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAgentIdentityPayload"];
+            };
+        };
+        responses: {
+            /** @description Identity registered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentIdentity"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteAgentIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Identity deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setAgentIdentityEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Identity updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentIdentity"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    exchangeAgentToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The workload's OIDC JWT. */
+                    subject_token: string;
+                    /** @description 0 or absent asks for the identity's maximum. */
+                    requested_ttl_seconds?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Access token, shown once. Send it as a Bearer token. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description gpa_ followed by 64 hex characters. */
+                        access_token: string;
+                        /** @enum {string} */
+                        token_type: "Bearer";
+                        /** @description Seconds until the token expires. */
+                        expires_in: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     executorSGRuleRemove: {

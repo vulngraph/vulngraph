@@ -5585,6 +5585,41 @@ var mutations = []Mutation{
 		New:  "MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
 		Why:  "a possible-only internet edge would put a high-risk function in the confirmed direct-exposure results",
 	},
+	{
+		Guard: "TestRequireAuth_AgentTokenRefusedWhenFederationIsOff", Pkg: "./internal/app/auth",
+		File: "internal/app/auth/handler.go",
+		Old:  "\tcase h.agentTokens != nil && strings.HasPrefix(token, AgentTokenPrefix):\n\t\treturn h.agentTokens\n",
+		New:  "\tcase strings.HasPrefix(token, AgentTokenPrefix):\n\t\treturn h.apikeys\n",
+		Why:  "a gpa_ token is checked as an API key when agent federation is off, so a feature the operator left off authenticates",
+	},
+	{
+		Guard: "TestVerify", Pkg: "./internal/app/agentidentity",
+		File: "internal/app/agentidentity/service.go",
+		Old:  "if !s.enabled || len(plaintext) != tokenLen",
+		New:  "if len(plaintext) != tokenLen",
+		Why:  "access tokens issued while agent federation was on keep authenticating after the operator turns it off",
+	},
+	{
+		Guard: "TestExchange_Refusals", Pkg: "./internal/app/agentidentity",
+		File: "internal/app/agentidentity/service.go",
+		Old:  "return c.Subject != peek.Subject || !slices.Contains(peek.Audience, c.Audience)",
+		New:  "return !slices.Contains(peek.Audience, c.Audience)",
+		Why:  "any workload token from the registered issuer and audience exchanges for the identity, whatever its subject",
+	},
+	{
+		Guard: "TestExchange_Refusals", Pkg: "./internal/app/agentidentity",
+		File: "internal/app/agentidentity/service.go",
+		Old:  "if claims.Issuer != ident.Issuer || claims.Subject != ident.Subject {",
+		New:  "if false {",
+		Why:  "the identity is picked from unverified claims and the verified ones are never compared with the registration",
+	},
+	{
+		Guard: "TestExchange_Refusals", Pkg: "./internal/app/agentidentity",
+		File: "internal/app/agentidentity/service.go",
+		Old:  "\t\treturn Exchange{}, s.refuse(ctx, ReasonVerification, peek.Issuer, ident.ID, err)\n",
+		New:  "\t\t_ = err\n",
+		Why:  "a token whose signature fails verification still gets an access token",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

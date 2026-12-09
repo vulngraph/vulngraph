@@ -107,6 +107,10 @@ type APIKeyRecord struct {
 	OwnerAuthorityVersion int64
 	// ExpiresAt is when the key stops authenticating (its effective expiry).
 	ExpiresAt time.Time
+	// AgentIdentityID is set when the credential is a federated agent access
+	// token (gpa_*): ID is then the token's id, and the id of the registered
+	// identity it was exchanged for is here. Empty for a gph_* key.
+	AgentIdentityID string
 }
 
 type Handler struct {
@@ -133,6 +137,9 @@ type Handler struct {
 	// roles decides a first SSO sign-in's role; see WithRolePolicy.
 	roles   RolePolicy
 	apikeys apiKeyVerifier // nil = API key auth disabled
+	// agentTokens verifies gpa_* federated access tokens; nil = agent
+	// federation is off and every gpa_* token is refused.
+	agentTokens apiKeyVerifier
 	// insecureCookies drops the Secure attribute; see CookieInsecureEnv.
 	insecureCookies bool
 	// Login brute-force limits; see WithLoginRateLimit.
@@ -167,6 +174,29 @@ func NewHandler(svc *Service) *Handler {
 func (h *Handler) WithAPIKeys(v apiKeyVerifier) *Handler {
 	h.apikeys = v
 	return h
+}
+
+// AgentTokenPrefix starts every federated agent access token. Such a token
+// authenticates as an API key does: RequireAuth resolves it to an
+// APIKeyRecord, so every rule that refuses an API key refuses it too.
+const AgentTokenPrefix = "gpa_"
+
+// WithAgentTokens enables federated agent access tokens (AGENT_FEDERATION_ENABLED).
+// Without it a gpa_ Bearer token is refused.
+func (h *Handler) WithAgentTokens(v apiKeyVerifier) *Handler {
+	h.agentTokens = v
+	return h
+}
+
+// ClientAddr returns the caller's address as RequireAuth resolves it
+// (CLIENT_IP_HEADER honoured only from TRUSTED_PROXY_CIDRS), for routes that
+// rate-limit before authenticating.
+func (h *Handler) ClientAddr(r *http.Request) string { return h.clientAddr(r) }
+
+// isMachineToken reports whether token is shaped like an API key or agent
+// access token rather than a session token.
+func isMachineToken(token string) bool {
+	return strings.HasPrefix(token, "gph_") || strings.HasPrefix(token, AgentTokenPrefix)
 }
 
 // ScopeInventory is the API key scope that may only submit package inventory.
@@ -299,7 +329,7 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, ok := sessionToken(r)
-	if ok && !strings.HasPrefix(token, "gph_") {
+	if ok && !isMachineToken(token) {
 		if err := h.svc.Logout(r.Context(), token, "sign_out"); err != nil {
 			log.FromContext(r.Context()).Error().Err(err).Msg("logout failed")
 			errs.WriteHTTPError(w, errs.Internal("logout failed"))
@@ -420,10 +450,11 @@ func (h *Handler) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		// API key path — gph_* Bearer tokens authenticate external agents (A2A).
-		// The key is created in Settings → API Keys; its scope maps to the role.
-		if h.apikeys != nil && strings.HasPrefix(token, "gph_") {
-			key, err := h.apikeys.Verify(r.Context(), token)
+		// API key path — gph_* Bearer tokens authenticate external agents (A2A);
+		// gpa_* tokens are the short-lived form an agent gets by exchanging its
+		// workload identity. Both resolve to an APIKeyRecord.
+		if verifier := h.machineVerifier(token); verifier != nil {
+			key, err := verifier.Verify(r.Context(), token)
 			if err != nil {
 				errs.WriteHTTPErrorCtx(r.Context(), w, "invalid api key", http.StatusUnauthorized)
 				return
@@ -463,6 +494,19 @@ func (h *Handler) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r.WithContext(ContextWithUser(r.Context(), user)))
 	}
+}
+
+// machineVerifier returns the verifier for a gph_ or gpa_ token, or nil when
+// token is neither or its credential type is not enabled (it then falls
+// through to session authentication, which refuses it).
+func (h *Handler) machineVerifier(token string) apiKeyVerifier {
+	switch {
+	case h.apikeys != nil && strings.HasPrefix(token, "gph_"):
+		return h.apikeys
+	case h.agentTokens != nil && strings.HasPrefix(token, AgentTokenPrefix):
+		return h.agentTokens
+	}
+	return nil
 }
 
 // RequireRole gates a handler on the user's role. Admins pass every gate.

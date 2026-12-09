@@ -61,6 +61,9 @@ func (s *Service) event(ctx context.Context, action, targetType, targetID string
 	}
 	if k, ok := auth.APIKeyFromContext(ctx); ok {
 		out["api_key_id"] = k.ID
+		if k.AgentIdentityID != "" {
+			out["agent_identity_id"] = k.AgentIdentityID
+		}
 	}
 	if ip := auth.ClientIPFromContext(ctx); ip != "" {
 		out["client_ip"] = ip

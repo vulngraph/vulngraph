@@ -19,6 +19,15 @@ contain breaking changes; they are called out in its entry.
   `include_tunnels`, the connector inventories Cloudflare Tunnels with their status and public-hostname
   ingress rules, and links a DNS record that points at a tunnel to it; this needs an account-scoped
   Cloudflare Tunnel read permission ([connecting](docs/connecting.md#cloudflare-dns)).
+||||||| parent of 41bf5fe (Add optional federated agent sign-in (workload identity to short-lived token))
+- Optional federated agent sign-in ([ADR 100](docs/adr/100-federated-agent-sign-in.md)): with
+  `AGENT_FEDERATION_ENABLED=true` an admin registers an agent identity (exact issuer, audience and
+  subject, a read, write or admin scope, a maximum token life of up to an hour), and the workload
+  exchanges its platform's OIDC token at `POST /api/auth/agent-token` for a short-lived `gpa_` access
+  token that works wherever an API key does, over REST and MCP. The token acts as an API key does: it
+  is capped at its owner's current role, refused on the session-only routes, and cannot approve a cloud
+  action. Disabling or deleting the identity ends its tokens at once. Off by default; API keys are
+  unaffected.
 - Oracle Cloud posture checks mapped control by control to the CIS Oracle Cloud Infrastructure
   Foundations Benchmark 3.1.2: 43 checks across IAM policies, local-user MFA, API key, secret
   key and auth token age, security list and network security group exposure, the default security

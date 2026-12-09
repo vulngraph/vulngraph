@@ -266,7 +266,7 @@ func bearerJWT(r *http.Request) string {
 		return ""
 	}
 	v = strings.TrimSpace(v)
-	if strings.HasPrefix(v, "gph_") || strings.Count(v, ".") != 2 {
+	if isMachineToken(v) || strings.Count(v, ".") != 2 {
 		return ""
 	}
 	return v
@@ -340,7 +340,7 @@ func (h *Handler) reconcileProxySession(r *http.Request, id OIDCIdentity) (bool,
 	if !ok {
 		return false, nil
 	}
-	if strings.HasPrefix(token, "gph_") {
+	if isMachineToken(token) {
 		return true, nil
 	}
 	user, err := h.svc.Authenticate(r.Context(), token)

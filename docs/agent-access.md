@@ -6,7 +6,9 @@ Vulngraph's inventory, posture checks, deterministic scoring and graph queries d
 an LLM. An external agent can use the map as security context without receiving the cloud
 credentials stored by connectors.
 
-The current MCP endpoint is `POST /api/mcp`, authenticated with a `gph_` API key. Use a client
+The current MCP endpoint is `POST /api/mcp`, authenticated with a `gph_` API key or, when you turn
+on [workload identity sign-in](#sign-in-with-a-workload-identity-instead-of-a-key), a short-lived
+`gpa_` access token. Use a client
 that supports the implemented transport and key authentication. Deterministic inventory and
 graph tools do not invoke a second model inside Vulngraph; natural-language `graph_query`
 uses the configured server-side model.
@@ -25,6 +27,149 @@ Current key scopes are application roles such as read, write and admin, capped b
 role. They do **not** isolate an agent to one account, project or subset of the graph. Standard
 MCP OAuth and finer agent-specific data access are planned. Do not treat stored observations
 of cloud permissions as authorization for an agent to exercise them.
+
+## Sign in with a workload identity instead of a key
+
+An agent running on a platform that can vouch for it (a Kubernetes pod, a CI job, a cloud VM)
+can exchange that platform's identity token for a Vulngraph access token that lives at most an
+hour, so no `gph_` key has to be stored. It is off by default and optional; API keys work the
+same whether or not it is on. The decision is in [ADR 100](adr/100-federated-agent-sign-in.md).
+
+**1. Turn it on.** Set `AGENT_FEDERATION_ENABLED=true` on `serve` and restart
+([configuration](configuration.md#auth-and-sessions)).
+
+**2. Register the workload (an admin, signed in).** `POST /api/agent-identities`:
+
+```sh
+curl -sS -X POST https://vulngraph.example/api/agent-identities \
+  -H 'Content-Type: application/json' -H "Authorization: Bearer $ADMIN_SESSION_TOKEN" \
+  -d '{"name":"triage-agent","issuer":"https://issuer.example","audience":"https://vulngraph.example",
+       "subject":"system:serviceaccount:agents:triage","scope":"read","max_ttl_seconds":900}'
+```
+
+`issuer`, `audience` and `subject` are matched exactly against the workload's token (no
+wildcards) and cannot be edited afterwards; `enabled` is the only field that can change
+(`PATCH /api/agent-identities/{id}`), and `DELETE` removes the identity and its tokens at once.
+`scope` is `read`, `write` or `admin`. You own what you register: its tokens act as you, capped
+at your current role, and stop if you are disabled or deleted. Registering needs a signed-in
+session; an API key or an agent token is refused.
+
+**3. Exchange and call.** The agent gets a token from its platform with the registered audience
+(examples below), then:
+
+```sh
+ACCESS=$(curl -sS -X POST https://vulngraph.example/api/auth/agent-token \
+  -H 'Content-Type: application/json' \
+  -d "{\"subject_token\":\"$WORKLOAD_TOKEN\",\"requested_ttl_seconds\":600}" | jq -r .access_token)
+curl -sS -H "Authorization: Bearer $ACCESS" https://vulngraph.example/api/assets/summary
+```
+
+The response is `{"access_token":"gpa_...","token_type":"Bearer","expires_in":600}`. Use the token
+wherever an API key works, including `POST /api/mcp`. It lives for the smaller of
+`requested_ttl_seconds` and the identity's `max_ttl_seconds`; exchange again when it expires. Every
+refusal is the same `401`, with no hint which check failed; the server log and, for a registered
+identity, the audit trail say why.
+
+**What a token cannot do.** It is an API key to every rule: it cannot create keys, identities or
+users, change connector modes or the approval policy, or approve anything, and `execute_action`
+still needs an approval token minted by a different human admin
+([hardening](security-hardening.md#api-keys)).
+
+What Vulngraph checks in the workload token: signature against the issuer's published keys
+(RS256/RS384/RS512/PS256/ES256/ES384), `iss` equal to the issuer, your audience among `aud`,
+`exp` present and at most 24 hours ahead, `nbf`/`iat` not in the future, `iat` (when present) at
+most one hour old, and `sub` equal to the subject. Use a token issued shortly before the
+exchange: a cached token older than an hour is refused. The issuer must be reachable from
+`serve` over https from a public address; a private-network issuer is not supported.
+
+### Getting the workload token
+
+Check each value by decoding one token (`cut -d. -f2 <<<"$TOKEN" | base64 -d`) before registering:
+the `iss`, `aud` and `sub` you register must be the strings it carries.
+
+**AWS (EC2, Lambda, ECS, EKS, any IAM principal).** IAM outbound identity federation: an account
+admin enables it once, which gives the account its own issuer. The workload then asks STS for a
+token ([AWS docs](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_outbound.html),
+[claims](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_outbound_token_claims.html)).
+
+```sh
+aws iam enable-outbound-web-identity-federation        # once per account; prints the issuer URL
+aws sts get-web-identity-token --region us-east-1 --endpoint-url https://sts.us-east-1.amazonaws.com \
+  --audience https://vulngraph.example --signing-algorithm ES384 --duration-seconds 300
+```
+
+The caller needs `sts:GetWebIdentityToken`, and the call must use a regional STS endpoint (the
+global one does not offer it). Register issuer `https://<account-uuid>.tokens.sts.global.api.aws` (GovCloud:
+`...tokens.sts.us-gov.api.aws`; the account's issuer is returned when you enable the feature and by
+`GetOutboundWebIdentityFederationInfo`), your audience, and as subject the ARN of the requesting IAM
+principal, which in AWS's example is the role ARN
+(`arn:aws:iam::123456789012:role/AgentRole`). Signing is ES384 or RS256; both work.
+
+**Kubernetes, including EKS and OKE.** Project a service-account token with your audience into the
+pod:
+
+```yaml
+volumes:
+  - name: vulngraph-token
+    projected:
+      sources:
+        - serviceAccountToken: { audience: https://vulngraph.example, expirationSeconds: 3600, path: token }
+```
+
+Mount it and read `/path/token` for each exchange (the kubelet rotates it). Register the cluster's
+service-account issuer (`iss` in the token), your audience, and subject
+`system:serviceaccount:<namespace>:<service-account-name>`. The issuer must be publicly
+reachable: on EKS it is the cluster's `oidc.eks.<region>.amazonaws.com` URL
+(`aws eks describe-cluster --query cluster.identity.oidc.issuer`), which AWS hosts for every
+cluster ([EKS docs](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html)).
+On OKE, enable OIDC discovery on the cluster and use the issuer in the token's `iss` (Oracle's
+[documentation](https://docs.oracle.com/iaas/Content/ContEng/Tasks/contengOpenIDConnect-Discovery.htm);
+check its current availability for your cluster type). A self-managed cluster needs its issuer and keys served
+publicly. Set `expirationSeconds` no higher than 3600.
+
+**Azure.** On AKS, enable the cluster's OIDC issuer (`az aks update --enable-oidc-issuer`) and use the
+Kubernetes recipe above; the issuer is
+`az aks show --query oidcIssuerProfile.issuerUrl -o tsv`, and register the `issuer` its discovery document
+names, which is the string to register
+([AKS docs](https://learn.microsoft.com/en-us/azure/aks/use-oidc-issuer)). Tokens a plain VM or app
+gets from the Azure managed-identity endpoint are Entra access tokens; whether their issuer and
+discovery document satisfy the exact-issuer check has **not** been verified, so this page does not
+claim it works.
+
+**GCP.** A VM, Cloud Run service or anything with a service account can request an ID token from the
+metadata server ([docs](https://docs.cloud.google.com/compute/docs/instances/verifying-instance-identity)):
+
+```sh
+curl -sS -H 'Metadata-Flavor: Google' \
+  'http://metadata/computeMetadata/v1/instance/service-accounts/default/identity?audience=https://vulngraph.example'
+```
+
+Register issuer `https://accounts.google.com`, your audience, and as subject the service account's
+numeric unique ID (the `sub` claim, not its email). The token expires within an hour. On GKE, the
+Kubernetes recipe also works with the cluster's public issuer.
+
+**GitHub Actions.** Give the job `permissions: id-token: write`, then request a token with your
+audience ([docs](https://docs.github.com/en/actions/reference/security/oidc)):
+
+```sh
+TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+  "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://vulngraph.example" | jq -r .value)
+```
+
+Register issuer `https://token.actions.githubusercontent.com`, your audience, and the exact subject:
+`repo:<org>/<repo>:ref:refs/heads/<branch>` for a branch, `repo:<org>/<repo>:environment:<name>`
+for a job that uses an environment, or `repo:<org>/<repo>:pull_request` for pull-request runs
+(GitHub documents that repositories created after July 15, 2026, or opted in, use a longer form
+with owner and repository IDs; copy the `sub` from a real token). Wildcards are not supported, so
+each branch or environment is its own registration, and registering `pull_request` admits runs
+triggered by pull requests: prefer an environment with required reviewers.
+
+**What does not work today.** IAM roles that are not using AWS outbound identity federation (an EC2
+instance profile or Lambda role on its own, without calling `GetWebIdentityToken`) present SigV4
+signatures, not a JWT, so there is nothing to exchange; use the AWS recipe above. On Oracle
+Cloud, an OCI Compute instance principal signs requests and does not obtain a discoverable JWT, so
+a plain OCI VM cannot sign in this way; only OKE pods (above) can. OCI IAM "workload identity
+federation" is the opposite direction (an external token for an OCI session) and is unrelated.
 
 ## MCP tools
 
@@ -74,7 +219,7 @@ documented interactive fail-open cases; it is not a hard provider billing ceilin
 ## Keep people in control of changes
 
 Only read-only observe actions can run without a person. State-changing plans require an
-explicit human approval. API keys cannot approve their own actions. Audit records cover
+explicit human approval. API keys and agent access tokens cannot approve their own actions. Audit records cover
 security-sensitive operations, but not every ordinary graph or inventory read.
 
 For continuous or delegated agents, review the [security model](security-hardening.md),

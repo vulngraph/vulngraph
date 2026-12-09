@@ -1,6 +1,6 @@
 benchmark: cis-kubernetes
 name: CIS Kubernetes Benchmark
-version: "2.0.1"
+version: "2.1.0"
 family: cis
 providers: [kubernetes]
 source: https://www.cisecurity.org/benchmark/kubernetes
@@ -153,9 +153,9 @@ controls:
     reason: "Needs the opt-in node posture reader (ADR 094; Helm nodePosture.controlPlane): a DaemonSet that stats the file with read-only hostPath mounts and no credentials, read back through pods/log. One finding per cluster, firing when any node fails; mode and ownership of the file are one check. Unknown, never passing, without the reader or when it does not cover every node. Every *.key beneath /etc/kubernetes/pki; the reader runs as a non-root user, so it can stat a key but not read it."
     severity: medium
   - id: "1.2.1"
-    title: "API server rejects anonymous requests"
+    title: "Restrict anonymous API server requests"
     service: api-server
-    status: covered
+    status: partial
     check_ids: [k8s-apiserver-anonymous-auth]
     reason: "Self-managed clusters: read from the kube-apiserver mirror pod's command line in kube-system (kubeadm static pods), with the upstream v1.30 default when the flag is absent; one finding per cluster, firing if any replica fails. Managed control planes publish no mirror pod, so the check stays silent (unknown), and the EKS/GKE matrices own those clusters. A --authentication-config file without the flag is unknown."
     severity: high
@@ -572,6 +572,12 @@ controls:
     check_ids: [k8s-node-kubelet-config-file]
     reason: "Needs the opt-in node posture reader (ADR 094; Helm nodePosture.node): a DaemonSet that stats the file with read-only hostPath mounts and no credentials, read back through pods/log. One finding per cluster, firing when any node fails; mode and ownership of the file are one check. Unknown, never passing, without the reader or when it does not cover every node."
     severity: medium
+  - id: "4.1.11"
+    title: "Restrict access to kubelet configuration drop-ins"
+    service: kubelet
+    status: missing
+    reason: "The node reader inspects systemd unit files but does not enumerate the kubelet configuration directory and its .conf files."
+    severity: medium
   - id: "4.2.1"
     title: "Kubelet rejects anonymous requests"
     service: kubelet
@@ -767,6 +773,13 @@ controls:
     check_ids: [k8s-rbac-token-create]
     reason: "Stock platform roles are exempt only up to their stock grants; rules injected beyond that baseline are reported (reconciliation never removes added rules)."
     severity: high
+  - id: "5.1.14"
+    title: "Use narrow kubelet subresources instead of node proxy grants"
+    service: rbac
+    status: partial
+    check_ids: [k8s-rbac-node-proxy]
+    reason: "Detects roles granting node proxy access. Deciding whether the narrower subresources meet the caller\u2019s needs requires a permissions review."
+    severity: medium
   - id: "5.2.1"
     title: "Cluster enforces at least one pod admission policy"
     service: pod-security
@@ -850,6 +863,12 @@ controls:
     status: covered
     check_ids: [k8s-container-host-port, k8s-namespace-no-pod-security-enforcement]
     reason: "Evaluated as the benchmark audit does: every running or pending pod, outside system namespaces (platform workloads, not the user workloads the control scopes to), collapsed to its owning workload. A namespace explicitly labelled pod-security.kubernetes.io/enforce=privileged, where the pod checks stand down, is reported by k8s-namespace-no-pod-security-enforcement instead, so every user namespace is graded either pod by pod or on its admission policy."
+    severity: medium
+  - id: "5.2.13"
+    title: "Restrict workloads requesting unmasked proc mounts"
+    service: pod-security
+    status: missing
+    reason: "Pod security checks do not inspect securityContext.procMount or admission policy for this setting."
     severity: medium
   - id: "5.3.1"
     title: "CNI plugin supports NetworkPolicy"

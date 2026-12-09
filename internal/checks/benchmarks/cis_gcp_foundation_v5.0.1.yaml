@@ -1,6 +1,6 @@
 benchmark: cis-gcp-foundation
 name: CIS Google Cloud Platform Foundation Benchmark
-version: "5.0.0"
+version: "5.0.1"
 family: cis
 providers: [gcp, google]
 source: https://www.cisecurity.org/benchmark/google_cloud_computing_platform

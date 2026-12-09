@@ -1,11 +1,11 @@
 {
   "benchmark": "cis-gcp-foundation",
   "source": "prowler gcp/cis_5.0_gcp.json",
-  "pinned": "5.0.0",
-  "source_version": "5.0",
+  "pinned": "5.0.1",
+  "source_version": "5.0.1",
   "exact": true,
-  "latest": "5.0",
-  "checked": "2026-10-10",
+  "latest": "5.0.1",
+  "checked": "2026-12-09",
   "control_ids": [
     "1.1.1",
     "1.1.2",

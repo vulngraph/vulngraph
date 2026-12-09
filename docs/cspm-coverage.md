@@ -8,15 +8,15 @@ Vulngraph's posture checks mapped against public cloud benchmarks, control by co
 
 | Benchmark | Version | Controls | Covered | Partial | Missing | N/A | Manual | Checked against upstream |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| AWS Foundational Security Best Practices | 1.0.0 | 371 | 367 | 3 | 1 | 0 | 0 | 2026-12-07 (securityhub controls reference, FSBP rows) |
-| CIS Azure Kubernetes Service (AKS) Benchmark | 1.8.0 | 51 | 36 | 7 | 3 | 1 | 4 | 2026-10-12 (kube-bench cfg/aks-1.8) |
-| CIS Amazon Web Services Foundations Benchmark | 7.0.0 | 70 | 63 | 1 | 0 | 0 | 6 | 2026-10-10 (prowler aws/cis_7.0_aws.json) |
-| CIS Microsoft Azure Foundations Benchmark | 6.0.0 | 127 | 107 | 0 | 2 | 0 | 18 | 2026-10-10 (prowler azure/cis_6.0_azure.json) |
-| CIS Amazon Elastic Kubernetes Service (EKS) Benchmark | 1.8.0 | 50 | 40 | 2 | 4 | 0 | 4 | 2026-10-10 (kube-bench cfg/eks-1.8.0) |
-| CIS Google Cloud Platform Foundation Benchmark | 5.0.0 | 93 | 83 | 0 | 0 | 0 | 10 | 2026-10-10 (prowler gcp/cis_5.0_gcp.json) |
-| CIS Google Kubernetes Engine (GKE) Benchmark | 2.0.0 | 54 | 44 | 5 | 2 | 0 | 3 | 2026-10-10 (kube-bench cfg/gke-1.9.0, nearest published version 1.9.0) |
-| CIS Kubernetes Benchmark | 2.0.1 | 131 | 119 | 2 | 0 | 0 | 10 | 2026-10-10 (prowler kubernetes/cis_2.0.1_kubernetes.json) |
-| CIS Oracle Cloud Infrastructure Foundations Benchmark | 3.1.2 | 54 | 32 | 11 | 1 | 0 | 10 | 2026-12-08 (prowler oraclecloud/cis_3.1_oraclecloud.json) |
+| AWS Foundational Security Best Practices | 1.0.0 | 371 | 367 | 3 | 1 | 0 | 0 | 2026-12-09 (securityhub controls reference, FSBP rows) |
+| CIS Azure Kubernetes Service (AKS) Benchmark | 1.8.0 | 51 | 36 | 7 | 3 | 1 | 4 | 2026-12-09 (kube-bench cfg/aks-1.8) |
+| CIS Amazon Web Services Foundations Benchmark | 7.1.0 | 94 | 63 | 3 | 10 | 0 | 18 | 2026-12-09 (prowler aws/cis_7.0_aws.json) |
+| CIS Microsoft Azure Foundations Benchmark | 6.0.0 | 127 | 107 | 0 | 2 | 0 | 18 | 2026-12-09 (prowler azure/cis_6.0_azure.json) |
+| CIS Amazon Elastic Kubernetes Service (EKS) Benchmark | 1.8.0 | 50 | 40 | 2 | 4 | 0 | 4 | 2026-12-09 (kube-bench cfg/eks-1.8.0) |
+| CIS Google Cloud Platform Foundation Benchmark | 5.0.1 | 93 | 83 | 0 | 0 | 0 | 10 | 2026-12-09 (prowler gcp/cis_5.0_gcp.json) |
+| CIS Google Kubernetes Engine (GKE) Benchmark | 2.0.0 | 54 | 44 | 5 | 2 | 0 | 3 | 2026-12-09 (kube-bench cfg/gke-1.9.0, nearest published version 1.9.0) |
+| CIS Kubernetes Benchmark | 2.1.0 | 134 | 118 | 4 | 2 | 0 | 10 | 2026-12-09 (prowler kubernetes/cis_2.0.1_kubernetes.json) |
+| CIS Oracle Cloud Infrastructure Foundations Benchmark | 3.1.2 | 54 | 32 | 11 | 1 | 0 | 10 | 2026-12-09 (prowler oraclecloud/cis_3.1_oraclecloud.json) |
 
 ## Requirement frameworks
 
@@ -24,7 +24,7 @@ NIST SP 800-53 Rev. 5 is built in. Add your own frameworks (HIPAA, FedRAMP, an i
 
 | Framework | Version | Requirements | Can pass | With ≥1 mapped check | Mapped to a control only | No mapping | Partial source mapping |
 |---|---|---:|---:|---:|---:|---:|---:|
-| NIST SP 800-53 | Rev. 5 | 222 | 138 (62%) | 216 | 0 | 6 | 74 |
+| NIST SP 800-53 | Rev. 5 | 222 | 134 (60%) | 216 | 0 | 6 | 74 |
 
 ## Kubernetes namespace exemptions
 
@@ -105,13 +105,36 @@ These Kubernetes checks skip fixed namespace lists, set in code and not configur
 - `4.1.3` Avoid wildcards in Roles and ClusterRoles — hasWildcard ignores resources ["*"] paired with read-only verbs (get/list/watch); platform-managed roles are excluded by design.
 
 
-## CIS Amazon Web Services Foundations Benchmark 7.0.0
+## CIS Amazon Web Services Foundations Benchmark 7.1.0
+
+### Missing
+
+**bedrock**
+
+- `7.1.5` Constrain service-role trust by source account and resource — No registered check evaluates Bedrock service-role trust conditions.
+- `7.1.6` Rotate long-lived model API keys within 90 days — No registered check evaluates the age of service-specific Bedrock credentials.
+- `7.2.4` Enable content and prompt-attack filtering — No registered check inspects Bedrock guardrail content and prompt-attack filters.
+- `7.4.1` Capture Bedrock data events in CloudTrail — No registered check verifies trail event selectors for Bedrock data events.
+- `7.4.2` Log model invocations in each active region — No registered check verifies regional model invocation logging configuration.
+- `7.4.4` Enable knowledge base ingestion logs — No registered check verifies logging delivery for knowledge base ingestion.
+- `7.5.1` Use private endpoints for Bedrock access — No registered check verifies private endpoint usage for Bedrock access.
+- `7.5.2` Isolate job egress in private VPCs — Checking AgentCore runtime network mode does not evaluate Bedrock job subnets and egress routes.
+- `7.5.3` Restrict public access to backing vector stores — No registered check associates each knowledge base with its vector store’s access policy.
+- `7.5.4` Isolate Marketplace model endpoints — No registered check verifies network isolation and VPC placement on Marketplace model endpoints.
 
 ### Partial
 
 **iam**
 
 - `2.21` Resource policies do not allow any principal — A policy that allows everyone (Principal "*", or an Allow with NotPrincipal) a sensitive action under no condition that restricts the caller, not taken back by an unconditional Deny that reaches everyone. A condition only on transport or client shape (aws:SecureTransport, aws:UserAgent) does not restrict the caller. Graded by the shared resource-policy evaluator for Lambda, KMS, SQS, SNS, ECR, Secrets Manager, EventBridge event buses, EFS file systems, Backup vaults and DynamoDB tables; S3 buckets by AWS's GetBucketPolicyStatus (aws-s3-public-read and aws-s3-public-write when the public part names its data actions, otherwise aws-s3-public-bucket, which also reports a public ACL and an incomplete Block Public Access, neither of them a resource policy); role trust policies by the trust evaluator (an Allow to Principal "*" with no Condition and no Deny confining it). OpenSearch access policies are read and graded the same way, but reported only for a public-endpoint domain (aws-opensearch-domain-public), so an open policy on a VPC domain is not. S3 Access Point policies are read only as AWS's GetAccessPointPolicyStatus verdict, which tiers FSBP S3.19. Not yet read: Glacier vault and API Gateway REST API policies.
+
+**rds**
+
+- `3.2.5` Enable deletion protection for RDS instances — Checks the instance flag on standalone databases. For cluster members the registry checks the cluster flag and skips the per-instance flag specified in this audit.
+
+**s3**
+
+- `3.1.5` Verify S3 default encryption and the choice of key — Detects buckets without default encryption. Deciding whether the selected key and its policy meet the data owner’s requirements needs additional evidence.
 
 
 ## CIS Microsoft Azure Foundations Benchmark 6.0.0
@@ -155,7 +178,7 @@ These Kubernetes checks skip fixed namespace lists, set in code and not configur
 - `5.4.5` Load balancers terminate TLS with certificates — Only Kubernetes Ingress TLS is checked; load-balancer listener protocols/certificates need elbv2:DescribeListeners (and elb:DescribeLoadBalancers listener descriptions), not collected.
 
 
-## CIS Google Cloud Platform Foundation Benchmark 5.0.0
+## CIS Google Cloud Platform Foundation Benchmark 5.0.1
 
 
 ## CIS Google Kubernetes Engine (GKE) Benchmark 2.0.0
@@ -193,9 +216,23 @@ These Kubernetes checks skip fixed namespace lists, set in code and not configur
 - `4.1.6` Never grant admin through system:masters group — Flags RBAC bindings naming Group/system:masters (the bootstrap binding exempt); client certificates carrying O=system:masters are not visible.
 
 
-## CIS Kubernetes Benchmark 2.0.1
+## CIS Kubernetes Benchmark 2.1.0
+
+### Missing
+
+**kubelet**
+
+- `4.1.11` Restrict access to kubelet configuration drop-ins — The node reader inspects systemd unit files but does not enumerate the kubelet configuration directory and its .conf files.
+
+**pod-security**
+
+- `5.2.13` Restrict workloads requesting unmasked proc mounts — Pod security checks do not inspect securityContext.procMount or admission policy for this setting.
 
 ### Partial
+
+**api-server**
+
+- `1.2.1` Restrict anonymous API server requests — Self-managed clusters: read from the kube-apiserver mirror pod's command line in kube-system (kubeadm static pods), with the upstream v1.30 default when the flag is absent; one finding per cluster, firing if any replica fails. Managed control planes publish no mirror pod, so the check stays silent (unknown), and the EKS/GKE matrices own those clusters. A --authentication-config file without the flag is unknown.
 
 **general**
 
@@ -204,6 +241,7 @@ These Kubernetes checks skip fixed namespace lists, set in code and not configur
 **rbac**
 
 - `5.1.7` No subjects in the system:masters group — Flags RBAC bindings naming Group/system:masters (the bootstrap binding exempt). Membership itself is carried in client certificates: CSRs requesting O=system:masters need a certificates.k8s.io/v1 certificatesigningrequests list (not collected), and certificates minted offline from the CA stay invisible.
+- `5.1.14` Use narrow kubelet subresources instead of node proxy grants — Detects roles granting node proxy access. Deciding whether the narrower subresources meet the caller’s needs requires a permissions review.
 
 
 ## CIS Oracle Cloud Infrastructure Foundations Benchmark 3.1.2

@@ -26,19 +26,19 @@ under the CIS framework for checks that implement no CIS recommendation at all.
 - **Version pinning.** Each matrix tracks the newest benchmark version that has a public,
   machine-readable control list: Prowler's compliance JSON, kube-bench's cfg, or AWS's
   Security Hub docs. A control list typed in by hand from a PDF cannot be checked against
-  the source, so it doesn't qualify. As of 2026-10, four matrices are behind the newest
-  release:
+  the source, so it doesn't qualify. The December 2026 refresh verifies AWS 7.1.0, GCP 5.0.1 and
+  Kubernetes 2.1.0 using the edition in each Prowler document title. Its filenames
+  still use the previous editions.
 
-  | Benchmark | Newest release | Pinned to | Why |
+  | Benchmark | Publisher edition | Matrix edition | Control-list evidence |
   |---|---|---|---|
-  | CIS AWS Foundations | 7.1.0 | 7.0.0 | No public list for 7.1.0 (Prowler stops at 7.0) |
-  | CIS Kubernetes | 2.1.0 | 2.0.1 | Neither Prowler nor kube-bench has 2.1.0 |
-  | CIS EKS | 2.0.0 | 1.8.0 | kube-bench stops at eks-1.8.0, Prowler has no EKS list, and the control IDs aren't published anywhere |
-  | CIS AKS | 2.0.0 | 1.8.0 | kube-bench stops at aks-1.8 and Prowler has no AKS list |
+  | CIS Azure Foundations | 7.0.0 | 6.0.0 | Prowler provides 6.0. Azure Policy initiatives can signal a new edition but do not enumerate all recommendations. |
+  | CIS EKS | 2.1.0 | 1.8.0 | The kube-bench index provides eks-1.8.0. |
+  | CIS AKS | 2.1.0 | 1.8.0 | The kube-bench index provides aks-1.8. |
+  | CIS GKE | 2.1.0 | 2.0.0 | The existing matrix uses Tenable's 2.0.0 audit listing, cross-checked against kube-bench gke-1.9.0. |
 
-  CIS GCP 5.0.0, CIS Azure 6.0.0, CIS GKE 2.0.0 and FSBP are on their newest releases. For
-  GKE 2.0.0, the IDs come from Tenable's public audit listing, cross-checked against
-  kube-bench gke-1.9.0. Bump a matrix when its newest version gets a public list.
+  The watcher continues to report these four edition differences. Upgrade each when
+  its edition-specific control list can be checked against the matrix.
 - **Licensing.** CIS benchmark text is CC BY-NC-SA. The matrices hold only control IDs and
   titles written in our own words. FSBP IDs and titles come from AWS's public documentation.
 - **Enforced by tests, not by a percentage.** `TestBenchmarkMatricesAreWellFormed` fails on

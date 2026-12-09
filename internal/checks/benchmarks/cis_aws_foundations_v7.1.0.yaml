@@ -1,6 +1,6 @@
 benchmark: cis-aws-foundations
 name: CIS Amazon Web Services Foundations Benchmark
-version: "7.0.0"
+version: "7.1.0"
 family: cis
 providers: [aws]
 source: https://www.cisecurity.org/benchmark/amazon_web_services
@@ -213,6 +213,13 @@ controls:
     check_ids: [aws-s3-public-bucket, aws-s3-public-read, aws-s3-public-write, aws-s3-account-bpa-disabled]
     reason: "A bucket fails unless all four flags are effectively on (bucket and account combined, `bpa_all_enabled`): aws-s3-public-bucket reports it, and steps aside for aws-s3-public-read / aws-s3-public-write when the bucket is actually publicly readable or writable (both imply an incomplete block). The account-level block has its own finding on aws_account_settings."
     severity: high
+  - id: "3.1.5"
+    title: "Verify S3 default encryption and the choice of key"
+    service: s3
+    status: partial
+    check_ids: [aws-s3-no-default-encryption]
+    reason: "Detects buckets without default encryption. Deciding whether the selected key and its policy meet the data owner\u2019s requirements needs additional evidence."
+    severity: medium
   - id: "3.2.1"
     title: RDS instances are encrypted at rest
     service: rds
@@ -239,6 +246,13 @@ controls:
     status: covered
     check_ids: [aws-rds-no-multi-az, aws-rds-cluster-single-az]
     reason: "Standalone instances by MultiAZ; Aurora and Multi-AZ DB clusters by DBCluster.MultiAZ (instances in more than one AZ), their members excluded from the instance check."
+    severity: medium
+  - id: "3.2.5"
+    title: "Enable deletion protection for RDS instances"
+    service: rds
+    status: partial
+    check_ids: [aws-rds-no-deletion-protection, aws-rds-cluster-no-deletion-protection]
+    reason: "Checks the instance flag on standalone databases. For cluster members the registry checks the cluster flag and skips the per-instance flag specified in this audit."
     severity: medium
   - id: "3.3.1"
     title: EFS file systems are encrypted
@@ -491,3 +505,135 @@ controls:
     status: manual
     reason: "Which services need endpoints is a design decision; ec2:DescribeVpcEndpoints could inventory them but cannot judge sufficiency."
     severity: low
+  - id: "7.1.1"
+    title: "Limit model invocation permissions"
+    service: bedrock
+    status: manual
+    reason: "Compare allowed model actions and resource ARNs with the application inventory."
+    severity: medium
+  - id: "7.1.2"
+    title: "Separate model invocation and administration roles"
+    service: bedrock
+    status: manual
+    reason: "Compare principals that can invoke models with those that can administer them."
+    severity: medium
+  - id: "7.1.3"
+    title: "Limit agent execution roles"
+    service: bedrock
+    status: manual
+    reason: "Compare agent execution policies with each agent\u2019s tools and data sources."
+    severity: medium
+  - id: "7.1.4"
+    title: "Restrict permitted models through organization policy"
+    service: bedrock
+    status: manual
+    reason: "Review effective SCPs against the organization\u2019s approved models."
+    severity: medium
+  - id: "7.1.5"
+    title: "Constrain service-role trust by source account and resource"
+    service: bedrock
+    status: missing
+    reason: "No registered check evaluates Bedrock service-role trust conditions."
+    severity: medium
+  - id: "7.1.6"
+    title: "Rotate long-lived model API keys within 90 days"
+    service: bedrock
+    status: missing
+    reason: "No registered check evaluates the age of service-specific Bedrock credentials."
+    severity: medium
+  - id: "7.2.1"
+    title: "Attach guardrails at each invocation point"
+    service: bedrock
+    status: manual
+    reason: "Inventory application invocation paths and their associated guardrail versions."
+    severity: medium
+  - id: "7.2.2"
+    title: "Monitor invocation paths for missing guardrails"
+    service: bedrock
+    status: manual
+    reason: "Review monitoring for calls that omit the required guardrail."
+    severity: medium
+  - id: "7.2.3"
+    title: "Evaluate guardrails independently of agent decisions"
+    service: bedrock
+    status: manual
+    reason: "Review application control flow to establish where guardrails execute."
+    severity: medium
+  - id: "7.2.4"
+    title: "Enable content and prompt-attack filtering"
+    service: bedrock
+    status: missing
+    reason: "No registered check inspects Bedrock guardrail content and prompt-attack filters."
+    severity: medium
+  - id: "7.2.5"
+    title: "Filter sensitive data according to workload requirements"
+    service: bedrock
+    status: manual
+    reason: "Compare guardrail filters with the data each application handles."
+    severity: medium
+  - id: "7.2.6"
+    title: "Check contextual grounding for retrieval workloads"
+    service: bedrock
+    status: manual
+    reason: "Review grounding requirements and configured thresholds for retrieval workloads."
+    severity: medium
+  - id: "7.3.1"
+    title: "Select encryption keys appropriate for model resources"
+    service: bedrock
+    status: manual
+    reason: "Compare the selected keys and key policies with the data classification."
+    severity: medium
+  - id: "7.3.2"
+    title: "Align data retention with workload sensitivity"
+    service: bedrock
+    status: manual
+    reason: "Compare retention settings with the owner\u2019s retention policy."
+    severity: medium
+  - id: "7.4.1"
+    title: "Capture Bedrock data events in CloudTrail"
+    service: bedrock
+    status: missing
+    reason: "No registered check verifies trail event selectors for Bedrock data events."
+    severity: medium
+  - id: "7.4.2"
+    title: "Log model invocations in each active region"
+    service: bedrock
+    status: missing
+    reason: "No registered check verifies regional model invocation logging configuration."
+    severity: medium
+  - id: "7.4.3"
+    title: "Protect invocation log destinations"
+    service: bedrock
+    status: manual
+    reason: "Review destination permissions, encryption and retention against invocation data sensitivity."
+    severity: medium
+  - id: "7.4.4"
+    title: "Enable knowledge base ingestion logs"
+    service: bedrock
+    status: missing
+    reason: "No registered check verifies logging delivery for knowledge base ingestion."
+    severity: medium
+  - id: "7.5.1"
+    title: "Use private endpoints for Bedrock access"
+    service: bedrock
+    status: missing
+    reason: "No registered check verifies private endpoint usage for Bedrock access."
+    severity: medium
+  - id: "7.5.2"
+    title: "Isolate job egress in private VPCs"
+    service: bedrock
+    status: missing
+    reason: "Checking AgentCore runtime network mode does not evaluate Bedrock job subnets and egress routes."
+    severity: medium
+  - id: "7.5.3"
+    title: "Restrict public access to backing vector stores"
+    service: bedrock
+    status: missing
+    reason: "No registered check associates each knowledge base with its vector store\u2019s access policy."
+    severity: medium
+  - id: "7.5.4"
+    title: "Isolate Marketplace model endpoints"
+    service: bedrock
+    status: missing
+    reason: "No registered check verifies network isolation and VPC placement on Marketplace model endpoints."
+    severity: medium

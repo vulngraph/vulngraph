@@ -1,6 +1,6 @@
 # AWS application, ML, identity and Organizations reads
 
-These reads feed the CIS AWS Foundations 7.0.0 and AWS FSBP checks for
+These reads feed the CIS AWS Foundations 7.1.0 and AWS FSBP checks for
 application, ML and identity services. Every one is a `List*`, `Describe*`,
 `Get*` or `BatchGet*` call. Each service collector lives in its own file under
 `internal/collect/aws/` and is registered in `regionalServices`

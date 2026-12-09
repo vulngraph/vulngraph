@@ -687,7 +687,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCoverageDocIsCurrent", Pkg: "./internal/checks/coveragedoc",
 		File: "docs/cspm-coverage.md",
-		Old:  "| CIS Kubernetes Benchmark | 2.0.1 |",
+		Old:  "| CIS Kubernetes Benchmark | 2.1.0 |",
 		New:  "| CIS Kubernetes Benchmark | 2.0.0 |",
 		Why:  "the published coverage document drifting from the matrices it claims to render",
 	},
@@ -744,7 +744,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestBenchmarkMatricesAreWellFormed", Pkg: "./internal/checks",
-		File: "internal/checks/benchmarks/cis_aws_foundations_v7.0.0.yaml",
+		File: "internal/checks/benchmarks/cis_aws_foundations_v7.1.0.yaml",
 		Old:  "check_ids: [aws-ec2-no-iam-role]",
 		New:  "check_ids: [aws-ec2-no-iam-rolez]",
 		Why:  "a control claiming coverage from a check ID the registry does not have — a renamed check leaving coverage nothing provides",

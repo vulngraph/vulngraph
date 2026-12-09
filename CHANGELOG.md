@@ -1,0 +1,334 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Before 1.0, a minor release may
+contain breaking changes; they are called out in its entry.
+
+## [Unreleased]
+
+### Added
+
+- Deeper Cloudflare coverage. An Access application now carries its policies in precedence order
+  (decision and the kinds of selector in include, exclude and require; no selector values are stored),
+  with three checks: `cloudflare-access-bypass-everyone`, `cloudflare-access-allow-everyone` and
+  `cloudflare-access-no-policies`. A policy read that fails leaves the application unevaluated and the
+  sync partial, and a selector kind the collector does not model leaves the check unknown. Cloudflare
+  DNS records get the dangling-record checks Route 53 and Cloud DNS records have
+  (`cloudflare-dns-cname-takeover-risk`, `cloudflare-dns-wildcard-cname-takeover-risk`). With
+  `include_tunnels`, the connector inventories Cloudflare Tunnels with their status and public-hostname
+  ingress rules, and links a DNS record that points at a tunnel to it; this needs an account-scoped
+  Cloudflare Tunnel read permission ([connecting](docs/connecting.md#cloudflare-dns)).
+- Oracle Cloud posture checks mapped control by control to the CIS Oracle Cloud Infrastructure
+  Foundations Benchmark 3.1.2: 43 checks across IAM policies, local-user MFA, API key, secret
+  key and auth token age, security list and network security group exposure, the default security
+  list, Compute instance metadata, Secure Boot and in-transit encryption, Events notification
+  rules, subscriptions, flow and bucket write logs, Cloud Guard, Vault key rotation, customer-managed
+  keys on buckets and volumes, bucket versioning, default tags and compartment structure. Event-rule
+  controls match `*` anywhere in an event type, treat a rule with no event type as watching every
+  event, accept the legacy IdP group mapping names, and check the Cloud Guard problem events in the
+  Cloud Guard reporting region. IAM checks consider `use` grants on users and groups and require a
+  where-clause that excludes the Administrators group, check password complexity, and flag every user
+  with a console password and no MFA. The default security list check covers egress, flow logs count
+  when set on the subnet or its VCN, and key rotation ages the key's current version. Each Events
+  control has its own check, a rule must carry no condition besides the event type and send to a topic
+  with an active subscription (unknown when subscriptions were not read), and keys are listed in every
+  compartment of the vault's region. Volumes, file systems, subnets, security lists, network security
+  groups and Vault keys retire when Oracle lists them terminated or deleted, and Oracle Cloud
+  evidence appears in the compliance view. The
+  collector now also reads block and boot volumes, file systems, subnets, security lists, network
+  security groups, Vault keys, service logs, and, with tenancy discovery, IAM users and policies and
+  tenancy settings. A denied read leaves its setting unknown and the sync partial, never compliant. The
+  extra read-only grants are in [connecting](docs/connecting.md#oracle-cloud-infrastructure) and the
+  mapping, with the controls still without a check, is in [posture check coverage](docs/cspm-coverage.md).
+- `investigate_resource` on a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job) returns a
+  `workload` section: its internet exposure (`confirmed`, `possible` or `none`, with the routes and their
+  tier, read from the edges on the workload, its pods and the ingresses and services leading to it; not
+  measured when a read was cut short), its pods (`pods_total`, `pods_truncated`), and the findings on its
+  images' packages (a lower bound when pods or the reach were cut); its blast radius is what its pods reach, including their service
+  account's permissions. Before, a workload's own row had no outgoing edges, so its blast radius read as a
+  known zero. The assistant's guidance for a runtime signal uses these to say what the graph adds for the
+  workload, and recommends marking a rule expected only when a confirmed note or history explains it and
+  no other signal on the workload in the window makes a benign reading doubtful.
+- Runtime events from sensors you already run. A `runtime_events` API key scope (admin-only,
+  refused everywhere else) lets a forwarder POST Falco alerts or Tetragon events, as one object,
+  an array or newline-delimited JSON, to `POST /api/runtime-events/{cluster}`. Each event attaches
+  by exact id to its owner workload, else its pod, else (host-level) the cluster; one that finds no
+  asset is stored as unmatched. At most 256 samples are kept per workload, sensor and hour for 7 days.
+  Kubernetes asset pages show them, `investigate_resource` returns them as `runtime_events` and
+  `runtime_events_known`, and the API has `GET /api/assets/{id}/runtime-events` and an admin
+  `GET /api/runtime-events/unmatched`. They are context only and never change a score, a decision
+  or a suppression ([runtime events](docs/runtime-events.md)). Rules are ordered by severity
+  (emergency down to debug, no severity last), then by last seen, in the page, the API, the
+  investigation and the chat. A Tetragon probe event's message says what the probe saw, such as
+  `tcp_connect daddr=203.0.113.9 dport=80`. The page shows the first three rules with a "Show all"
+  button. Each rule is a card with a severity accent and badge, what happened in words (a Tetragon
+  connection or file probe, a Falco message without its time and priority prefix), the command line,
+  pod, container, image and node chips, last seen, and a strip of the hours it was active over the
+  7 days (`active_hour_starts` in the asset's `runtime-events` response). A "Details" button lists
+  every field of the sample and the raw message. The header counts rules by severity.
+- Runtime signals: "seen before", "mark as expected" and "Ask AI". Each rule on a workload's
+  Runtime events section says on how many of the last 7 days it was seen (`active_days`) and when it
+  was first seen. An admin can mark a rule expected for one workload with a reason and an expiry
+  (`PUT`, `POST .../confirm` and `DELETE /api/assets/{id}/runtime-events/expected`); a mark from an API
+  key or the MCP `mark_runtime_event_expected` tool is stored proposed for a person to confirm. Confirmed,
+  unexpired marks sort last and are carried, with `expectations_known`, in the response, the
+  investigation and the chat. Marks never hide events or change a score. "Ask AI" on a card opens the
+  chat about that signal, and the assistant is told how to report one.
+- Notes: short free-text context on an asset or a finding, such as "this bucket is public on
+  purpose". Every note expires (at most 365 days; an agent's at most 30), a subject holds at most
+  20, and an agent's note is stored proposed and shown as unconfirmed until an admin confirms it.
+  Notes appear in the asset investigation (`notes`, `notes_known`) and the finding context, in
+  the API (`/api/notes`) and to the assistants. They never change a score, a decision or a
+  suppression. The MCP `add_note` tool records a proposed note; the chat cannot write notes.
+  The asset and finding pages show a Notes section, with add, confirm and delete for admins.
+- The investigation chat can `investigate_resource` (the asset, its 25 highest-scoring findings as
+  compact rows with the number of findings read, a lower bound when `findings_count_at_least` is true, and the blast radius as id, name, type and risk score),
+  `search_assets` and `get_finding_context`, and `list_findings` takes a `resource_id` and
+  returns compact rows.
+- Each chat turn starts with an estate overview (open findings, graph readiness, connectors,
+  the last day's changes, suppressions); a section that could not be read is shown as not
+  measured, never as zero. MCP serves it as `get_estate_overview`.
+- `list_findings` and `investigate_resource` in the chat and over MCP carry each finding's
+  suppression state (suppressed, exception expired, or not known), and `get_finding_context`
+  carries the finding's own, so a silenced finding is not reported as an open problem.
+- The Anthropic backend caches the conversation prefix across the steps of a chat tool loop.
+
+### Changed
+
+- Chat now writes its conversation to the provider's prompt cache, so recorded chat spend
+  includes cache writes. A price entry without `cache_write` charges them at twice the input
+  price; set `cache_write` in `LLM_PRICES` from your provider's price list to keep the
+  estimate accurate.
+- GuardDuty keeps detections with unidentified resources separate by provider event. EKS pod
+  container detections use the cluster ARN. Legacy grouped findings can coexist until a
+  complete connector and region listing reconciles them.
+
+- Only NIST SP 800-53 Rev. 5 ships as a built-in requirement framework. The HIPAA, ISO/IEC
+  27001, PCI DSS and SOC 2 mappings moved to `docs/frameworks` as examples to copy. Breaking:
+  those four frameworks no longer appear in the Framework requirements section unless you load them.
+- Add `FRAMEWORKS_DIR` (Helm: `config.frameworksConfigMap`): load your own requirement
+  frameworks from a directory. A file that does not parse, maps a control that does not exist
+  or reuses a framework id stops `serve` at startup, naming the file. The framework API
+  and that section show each framework's source.
+
+### Fixed
+
+- Expected marks: confirm, dismiss and clear name the mark's revision and are refused with 409 if it
+  changed since it was read. Marks carry their own asset id, and a pod's page sets new marks on its
+  workload. An agent may suggest a mark only for a rule that has events on the asset, and not for a
+  pod that belongs to a workload. An asset holds at most 200 marks.
+- A runtime rule shows and sorts by its highest severity in the window. A probe card states only
+  typed destination and path fields, so text inside an argument cannot pose as one. A delayed event
+  whose pod id, owner or creation time conflicts with the inventory stays unmatched, and a rule name
+  over 200 bytes is rejected.
+- The asset page's Blast radius panel on a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job)
+  showed "Isolated" because the workload row has no outgoing edges. "Can reach" now shows what the
+  workload's pods reach, says "Through its N pods", and shows an error when the pods cannot be read
+  instead of an empty result. `GET /api/assets/{id}/blast-radius` returns `via_pods` for these walks and
+  `503` when they cannot be measured. "Reached by" is unchanged, and so is the blast radius that scoring
+  and decisions use.
+- A person can edit an agent's suggested "expected" mark: "Edit and mark expected" on the suggestion opens
+  the mark form with the agent's reason and expiry, and saving stores the admin's own confirmed mark. A
+  confirmed suggestion now shows both who suggested and who confirmed it, and the `expected` object in
+  `GET /api/assets/{id}/runtime-events` carries `confirmed_by`.
+- The asset page header names Kubernetes types in full (Deployment, StatefulSet, DaemonSet, Job, Pod,
+  Cluster, Namespace, Service account) instead of "Deploy" or the raw type id.
+- Finding explanations distinguish modeled internet paths from confirmed direct public access.
+  Context responses expose incomplete peer evidence, and adjudication labels unavailable graph witnesses.
+
+- Exposure-based enrichment uses reviewed public grants and public endpoint checks. Missing
+  public-access guardrails no longer corroborate a privilege-escalation finding on their own.
+
+- Enrichment uses open peer findings for threat corroboration and distinct escalation techniques across graph modes. Missing graph seeds no longer establish a zero blast radius or verified isolation. Existing scores are refreshed through the scoring-version backfill.
+
+- Enrichment refreshes cached findings when open evidence on their resource changes.
+  A connector sync offers findings on both affected resources when a scoring peer moves.
+
+- The runtime image now installs the Debian security fixes published since its pinned base
+  image was built (it shipped `libzstd1` without the fix for CVE-2026-124851). CI scans the
+  image's Debian packages, audits the full frontend lockfile, and reviews the dependencies a
+  pull request adds.
+
+- Upgrade LadybugDB to v0.22.3, resolving multi-hop paths lost when a node table spans
+  more than one storage group. Add the 131,112-node upstream reproducer to normal CI,
+  stop issuing the obsolete size warning, and invalidate old graph snapshots so they
+  rebuild from ClickHouse. Retain legacy status fields and metrics for existing clients.
+
+- Direct-exposure graph investigations and package-host queries now distinguish confirmed
+  public entry points from possible public access and downstream reachability.
+- Update the pinned Go toolchain to 1.26.11 and patched OpenAPI, compression,
+  WebSocket, HTML parsing and OpenTelemetry dependencies. Keep the existing
+  deprecated OpenPGP exception explicit; moving it to a separate module is not a fix.
+- Finding context reports repository deployment links, distinct workloads, and incomplete
+  lookups. Runtime package use requires separate evidence.
+- Destructive response plans are rated risky when the exposure peer lookup fails, is unwired,
+  or reaches its result cap. A changed safety band is recorded when a cached plan is reused.
+- A full correlation sweep removes an internet exposure edge when the asset is observed without
+  public access and is not exposed again in that sweep. It previously stayed for up to 48 hours.
+  Missing or unknown evidence still leaves the edge to age out.
+- The exposure catalog counts an open GKE control plane and unauthenticated public MSK brokers.
+- Systemic-score and compliance reads of open findings use less memory on a widely matched check.
+- A finding write that carries several rows for the same finding stores only the last. Split
+  across write chunks, they were stored as equal versions that readers resolved differently.
+- Track AWS organization applicability and per-level SCP completeness, including management
+  account and service-linked-role exemptions. Missing organization evidence cannot prove
+  unrestricted authority or resolve privilege findings. Posture checks use the observed
+  effective tier while preserving ordinary dormancy and configured-grant findings.
+- Preserve all compatible permission-boundary and SCP action/resource alternatives;
+  reordering equivalent cap statements no longer erases candidates.
+- Match GCE and Azure exposure rules to interface/IP-configuration destinations, address
+  families and protocol aliases. Azure subnet/NIC checks must admit the same packet.
+  Incomplete rule/address/route evidence and evaluation limits retain possible exposure.
+- Preserve live GCP grants under compound CEL conditions, retain role/ancestor read failures
+  as unknown, and require complete per-principal observations before resolving CIEM findings.
+  GCP allow-only role names and permissions no longer lower escalation severity as proven admin.
+  Compliance sampling preserves the completeness and structured-grant facts needed to keep
+  unknown observations separate from passing controls.
+- Preserve raw IAM policy JSON and decode transport encoding only once, retaining literal
+  `+` characters through collectors, permission/trust parsing and graph identifiers.
+- Remove name-based escalation suppression; missing graph evidence cannot demote a
+  finding through principal classification. Scoring version `v2` triggers recalculation
+  of existing findings, including public-trust roles without a modeled workload path.
+- Preserve Azure ARM scopes, conditions and per-grant exclusion sets, separate data-plane
+  permissions, and retain incomplete role evidence. Azure allow-only inventory no longer
+  lowers CIEM severity as proven admin; legacy or partial evidence cannot close findings.
+- Preserve complete IAM `NotAction` and `NotResource` deny exception sets;
+  do not infer unrestricted AWS admin authority from denied or approximated grants.
+- Preserve unread permission boundaries and partial SCP collections as uncertain evidence;
+  collect boundaries for scoped users too, and keep collector admin hints from overriding
+  the evaluated AWS tier. Older inventory without completeness evidence needs a refresh.
+- Apply role-trust denies to the assumption method they govern, correct MFA
+  condition truth tables, and recognize bare negated organization restrictions
+  without crediting unrelated conditions as universal protection.
+- Resolve unconditional GCS public-access prevention through the inherited policy
+  hierarchy. Unreadable or conditional policies remain unknown, and inherited
+  enforcement no longer produces missing-guardrail or public-exposure findings.
+  Collection now reads `orgpolicy.policies.get` on the applicable project and
+  ancestors; see [GCP permissions](docs/iam/gcp-cspm-permissions.md).
+
+## [0.1.0]
+
+The first release.
+
+### Added
+
+- Single Go binary (`serve`, `worker` and `scanner` modes) with Postgres,
+  ClickHouse and an embedded React UI; Docker Compose and Helm deployments.
+- Asset collection for AWS, GCP, Azure, GitHub and
+  Kubernetes, plus Okta and Google Workspace identity, with per-field drift
+  history.
+- A security graph in ClickHouse, projected into LadybugDB for multi-hop
+  Cypher, with computed internet exposure and directed BFS risk propagation.
+- CSPM checks mapped to CIS and AWS FSBP benchmarks
+  ([`docs/cspm-coverage.md`](docs/cspm-coverage.md)), compliance framework
+  rollups, and CIEM privilege-escalation detection for AWS, GCP and Azure.
+- Vulnerability intel from OSV, CISA KEV and EPSS; VM package inventory from
+  AWS SSM Inventory and GCP OS Config; SBOM-based supply-chain graph.
+- Nuclei-based active scanning with a template editor, scan profiles and
+  schedules, and a generic JSON import for findings from other scanners.
+  Scans run one pinned nuclei-templates release, sha256-verified before use
+  (`NUCLEI_TEMPLATES_VERSION`/`NUCLEI_TEMPLATES_SHA256` or
+  `NUCLEI_TEMPLATES_DIR` to change it); interactsh out-of-band testing is
+  off unless `NUCLEI_INTERACTSH_ENABLED=true`.
+- Terraform IaC checks and IaC-to-graph correlation (k8s manifests,
+  Terraform state, CI-workflow federation, identifiers harvested from repo
+  text).
+- Contextual 0–100 finding scores with "safe to fix" and "must fix" views.
+- LLM-proposed action plans (Claude or any OpenAI-compatible model) routed to
+  a human approval queue; no autonomous remediation.
+- Agentless VM disk scanning for AWS and Azure, off by default and opt-in per
+  connector (`DISK_SCAN_ENABLED`, then an admin enables each connector with a typed
+  confirmation; never by API key or MCP): `existing_snapshots` reads snapshots you
+  already have, `create_snapshots` also makes short-lived tagged ones with a separate
+  dedicated role. Reads ext2/3/4 and XFS Linux boot volumes under MBR or GPT; a disk
+  it cannot read is a gap, never a clean result. Asset page panel, Connectors
+  controls, `GET /api/disk-scans`, `GET /api/assets/{id}/disk-scan`,
+  `GET`/`PUT /api/connectors/{id}/disk-scan` and MCP `get_disk_scan_status`
+  ([capabilities](docs/capabilities.md#vm-disk-scanning)).
+- Scheduled Cypher detections, Slack and webhook alerting, an MCP endpoint
+  with scoped API keys, Prometheus metrics and OpenTelemetry tracing.
+- `graph keys rewrap` re-seals every stored connector credential,
+  alert-channel secret and TOTP seed under the current `GRAPH_SECRET_KEY`;
+  `GRAPH_RETIRED_SECRET_KEYS` (Helm `secret.retiredSecretKeys`) keeps previous
+  keys readable during a rotation (deploy/README.md, "Rotating GRAPH_SECRET_KEY").
+- TOTP seeds are stored under the same envelope encryption as connector
+  credentials, bound to the user's row. `graph user`
+  commands need `GRAPH_SECRET_KEY`.
+- The container image ships the licence texts of every Go module, npm package
+  and LadybugDB component it distributes, under `/usr/share/doc/graph/licenses`.
+- Helm: `serviceAccount.azureWorkloadIdentity` labels only the serve and worker
+  pods for Azure Workload Identity; ClickHouse `max_concurrent_queries` is
+  derived from the replica counts and `config.chMaxConcurrent` (32 with the
+  default scanner pod) unless `clickhouse.tuning.maxConcurrentQueries` is set; the
+  `$HOME` emptyDir cap (`securityContext.homeSizeLimit`) defaults to 1Gi so
+  the nuclei template download fits.
+- Helm: nuclei runs in its own scanner pod by default (`scanner.enabled: true`),
+  with no `GRAPH_SECRET_KEY`, LLM key, signing secret or cloud identity. The
+  chart's Kubernetes RBAC binds only the worker's ServiceAccount, serve mounts
+  no API token, and the node posture reader runs as its own ServiceAccount
+  without one. `image.digest` pins every graph container by digest. The
+  bundled Postgres and ClickHouse take a TLS Secret (`postgres.tlsSecret`,
+  `clickhouse.tlsSecret`) with `postgres.sslMode` and `clickhouse.secure` for
+  the DSNs. Alert routing labels come from `alerts.labels` and the VMRule's
+  selector labels from `alerts.ruleLabels`, both empty by default.
+- Docker Compose builds the image from the checkout by default;
+  `docker-compose.release.yml` runs a published image and requires
+  `GRAPH_VERSION`.
+- The bundled datastores (Helm and Docker Compose) create non-admin users:
+  the Postgres role `graph` owns the database but is not a superuser, and the
+  ClickHouse user `graph` has no DDL and cannot rewrite `audit_events`;
+  migrate applies the ClickHouse schema as `graph_migrate`. The scanner
+  connects as `graph_scanner`, which reaches River's job tables, the scan
+  tables and the assets and findings it reads and writes, and no user, API
+  key or connector. The bundled ClickHouse has no passwordless `default`
+  user. The admin, schema and scanner passwords
+  (`secret.postgresSuperuserPassword`, `secret.clickhouseMigratePassword`,
+  `secret.postgresScannerPassword`, `secret.clickhouseScannerPassword`) are
+  new required values, and an external datastore with `scanner.enabled` needs
+  `secret.scannerDatabaseUrl` and `secret.scannerClickhouseUrl`.
+- Helm: the NetworkPolicy is on by default, one per component: the datastores
+  accept only the graph pods that hold their credentials, the worker's graph
+  RPC only serve and the scanner, and the scanner nothing.
+  `networkPolicy.ingressNamespace` (empty by default) limits serve's port to
+  the ingress controller and needs `networkPolicy.nodeCIDRs`;
+  `config.oauth2Proxy` requires it.
+- AWS templates: the Terraform-state read and the execution role's
+  Block Public Access write are held to the role's own account
+  (`s3:ResourceAccount`), and the execution role cannot act on security
+  groups, instances or IAM users tagged `vulngraph-protected`.
+- Drift events carry `findings_known`, false when the findings lookup failed
+  (the UI shows "Findings unknown"), and the feed drops events whose asset
+  ClickHouse marks as a dead ephemeral resource or an IaC declaration. An
+  event whose asset context cannot be read is kept.
+- `FORGET_ENFORCE_TYPES` accepts only `security_group` and `vpc`; any other
+  name stops the worker at startup.
+- `sg_rule_remove` revokes only `0.0.0.0/0` or `::/0` rules.
+- The email approval-link routes answer 503 when `APPROVAL_TOKEN_SECRET` is
+  not set.
+- Admin actions are written to `audit_events`: connector create, mode change
+  (before and after), delete and purge; user create, SSO provisioning, role
+  change, disable, enable and delete, session revocation, TOTP enrolment and
+  `graph user token`; API key create and revoke; alert-channel create, update
+  and delete; approval-policy changes (docs/security-hardening.md, "Audit
+  trail"). `graph user` commands need ClickHouse as well as Postgres.
+- Sign-ins (password and SSO, refused ones with the reason and the email
+  attempted), sign-outs, manual finding resolves, and saved-query and
+  scan-profile create, update and delete are written to `audit_events`;
+  refused password sign-ins are logged at warn.
+- API keys get 403 (audited as `auth.api_key_refused`) on user and key
+  management, connector mode change, purge and delete, approval-policy
+  updates and queue verdicts. REST suppress, bulk suppress, suppression review
+  and finding resolve on an API key apply the MCP `suppress_finding` rules
+  (critical, must-fix, page/high-band and unscored findings refused; at most
+  30 days).
+- Google sign-in with `GOOGLE_ALLOWED_DOMAINS` also requires the account's
+  hosted-domain (`hd`) claim to be an allowed domain.
+- `OIDC_REQUIRED_GROUPS` (Helm `config.oidcRequiredGroups`) refuses any SSO
+  sign-in that carries none of the listed groups.
+- `REQUIRE_ADMIN_TOTP=true` (Helm `config.requireAdminTotp`) refuses password
+  sign-in to an admin with no TOTP enrolled (docs/security-hardening.md,
+  "Admin MFA").
+- The AWS member role template (`graph-readonly-role.yaml`) leaves the
+  Terraform-state read off by default (`GrantTerraformStateRead=false`),
+  because state files hold secrets.

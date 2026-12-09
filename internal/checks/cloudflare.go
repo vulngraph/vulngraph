@@ -82,9 +82,9 @@ var cloudflareAccessBypassEveryone = Check{
 var cloudflareAccessAllowEveryone = Check{
 	ID:          "cloudflare-access-allow-everyone",
 	Title:       "Access application has an allow policy that admits everyone",
-	Description: "An allow policy includes the everyone selector with no exclude or require selector, so it admits any visitor, whether or not they hold an identity the organisation manages. Access is then no stricter than having no Access application.",
+	Description: "An allow policy includes the everyone selector with no exclude or require selector, so it admits anyone who can sign in with a login method the account has enabled. With one-time PIN enabled that is anyone with an email address.",
 	Remediation: "Replace the everyone selector with the emails, email domains, identity provider groups or service tokens that should reach the application, or add a require selector such as an identity provider group.",
-	Type:        "exposure", Severity: finding.SeverityHigh, Provider: asset.ProviderCloudflare, AssetType: "cloudflare_access_app",
+	Type:        "exposure", Severity: finding.SeverityMedium, Provider: asset.ProviderCloudflare, AssetType: "cloudflare_access_app",
 	TableProbes: []string{`[{"decision":"allow","include":["everyone"]}]`},
 	Violates: func(a asset.Asset) bool {
 		v, _ := cloudflareBroadPolicy(a, "allow")

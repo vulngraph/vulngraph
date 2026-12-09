@@ -91,40 +91,68 @@ func validPage(info *pagination, page, count, total int) bool {
 }
 
 func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
-	account, zoneID, token := cfg["account_id"], cfg["zone_id"], cfg["api_token"]
-	if !identifier.MatchString(account) || !identifier.MatchString(zoneID) || token == "" {
-		return collect.Result{}, fmt.Errorf("cloudflare: requires account_id, zone_id and api_token")
+	account, token := cfg["account_id"], cfg["api_token"]
+	if !identifier.MatchString(account) || token == "" {
+		return collect.Result{}, fmt.Errorf("cloudflare: requires account_id and api_token")
 	}
-	path := "/zones/" + zoneID
-	z, _, err := read[zone](ctx, c, path, token)
+	allZones, err := discoveryMode(cfg)
 	if err != nil {
 		return collect.Result{}, err
 	}
-	if z.ID != zoneID || z.Account.ID != account || z.Name == "" {
-		return collect.Result{}, fmt.Errorf("cloudflare: zone identity differs from connector scope")
+	zones, err := c.scopeZones(ctx, cfg, account, token, allZones)
+	if err != nil {
+		return collect.Result{}, err
 	}
 	now := time.Now()
-	zoneAsset := asset.Asset{ID: "cloudflare:zone:" + zoneID, Type: "dns_zone", Name: z.Name, Domain: z.Name, Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", LastSeen: now, DiscoveredAt: now}
-	res := collect.Result{Assets: []asset.Asset{zoneAsset}}
+	res := collect.Result{}
+	for _, z := range zones {
+		zoneAsset := asset.Asset{ID: "cloudflare:zone:" + z.ID, Type: "dns_zone", Name: z.Name, Domain: z.Name, Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", LastSeen: now, DiscoveredAt: now}
+		records, edges, err := c.dnsRecords(ctx, z, account, token, now, zoneAsset.ID)
+		if err != nil {
+			if !allZones || ctx.Err() != nil {
+				return collect.Result{}, err
+			}
+			// One zone's failed DNS read must not hide the others. Partial keeps
+			// the sync from retiring anything absent from this sweep.
+			res.Assets = append(res.Assets, zoneAsset)
+			res.Partial = true
+			continue
+		}
+		res.Assets = append(res.Assets, zoneAsset)
+		res.Assets = append(res.Assets, records...)
+		res.Edges = append(res.Edges, edges...)
+	}
+	if err := c.collectOptional(ctx, cfg, account, zones, allZones, token, now, &res); err != nil {
+		return collect.Result{}, err
+	}
+	return res, nil
+}
+
+// dnsRecords reads every DNS record of one zone. Any inconsistency fails the
+// zone: a partly read zone is never returned.
+func (c *Collector) dnsRecords(ctx context.Context, z zone, account, token string, now time.Time, zoneAssetID string) ([]asset.Asset, []asset.Edge, error) {
+	path := "/zones/" + z.ID
+	var assets []asset.Asset
+	var edges []asset.Edge
 	seen := map[string]bool{}
 	total := -1
 	for page := 1; page <= 10000; page++ {
 		args := url.Values{"page": {strconv.Itoa(page)}, "per_page": {"100"}, "order": {"name"}}
 		rows, info, err := read[[]record](ctx, c, path+"/dns_records?"+args.Encode(), token)
 		if err != nil {
-			return collect.Result{}, err
+			return nil, nil, err
 		}
 		if !validPage(info, page, len(rows), total) {
-			return collect.Result{}, fmt.Errorf("inconsistent Cloudflare DNS pagination on page %d", page)
+			return nil, nil, fmt.Errorf("inconsistent Cloudflare DNS pagination on page %d", page)
 		}
 		total = *info.Total
 		for _, r := range rows {
 			if !identifier.MatchString(r.ID) || r.Name == "" || r.Type == "" || r.TTL <= 0 || seen[r.ID] {
-				return collect.Result{}, fmt.Errorf("invalid or duplicate Cloudflare DNS record on page %d", page)
+				return nil, nil, fmt.Errorf("invalid or duplicate Cloudflare DNS record on page %d", page)
 			}
 			seen[r.ID] = true
-			id := "cloudflare:record:" + zoneID + ":" + r.ID
-			m := map[string]string{"zone_id": zoneID, "zone_name": z.Name, "type": r.Type, "ttl": strconv.Itoa(r.TTL)}
+			id := "cloudflare:record:" + z.ID + ":" + r.ID
+			m := map[string]string{"zone_id": z.ID, "zone_name": z.Name, "type": r.Type, "ttl": strconv.Itoa(r.TTL)}
 			if r.Proxied != nil {
 				m["proxied"] = strconv.FormatBool(*r.Proxied)
 			}
@@ -132,23 +160,20 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 			case "A", "AAAA", "CNAME", "NS", "MX":
 				m["values"] = r.Content
 			}
-			res.Assets = append(res.Assets, asset.Asset{ID: id, Name: r.Name, Domain: r.Name, Type: "dns_record", Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", Metadata: m, LastSeen: now, DiscoveredAt: now})
-			res.Edges = append(res.Edges, asset.Edge{SrcID: id, SrcType: "dns_record", DstID: zoneAsset.ID, DstType: "dns_zone", EdgeType: "member_of_zone"})
+			assets = append(assets, asset.Asset{ID: id, Name: r.Name, Domain: r.Name, Type: "dns_record", Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", Metadata: m, LastSeen: now, DiscoveredAt: now})
+			edges = append(edges, asset.Edge{SrcID: id, SrcType: "dns_record", DstID: zoneAssetID, DstType: "dns_zone", EdgeType: "member_of_zone"})
 		}
 		if page >= *info.Pages {
 			if len(seen) != total {
-				return collect.Result{}, fmt.Errorf("cloudflare: DNS enumeration ended after %d of %d records", len(seen), total)
+				return nil, nil, fmt.Errorf("cloudflare: DNS enumeration ended after %d of %d records", len(seen), total)
 			}
-			if err := c.collectOptional(ctx, cfg, account, zoneID, token, now, &res); err != nil {
-				return collect.Result{}, err
-			}
-			return res, nil
+			return assets, edges, nil
 		}
 		if len(rows) == 0 {
-			return collect.Result{}, fmt.Errorf("empty intermediate Cloudflare DNS page %d", page)
+			return nil, nil, fmt.Errorf("empty intermediate Cloudflare DNS page %d", page)
 		}
 	}
-	return collect.Result{}, fmt.Errorf("cloudflare: DNS page limit exceeded")
+	return nil, nil, fmt.Errorf("cloudflare: DNS page limit exceeded")
 }
 
 func enabled(cfg map[string]string, key string) (bool, error) {
@@ -162,9 +187,10 @@ func enabled(cfg map[string]string, key string) (bool, error) {
 }
 
 // collectOptional adds the Access applications and tunnels the connector
-// opted into. A denied or failed list fails the sync; a denied read of one
-// application's policies or one tunnel's configuration marks it partial.
-func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, account, zoneID, token string, now time.Time, res *collect.Result) error {
+// opted into. A denied or failed list fails the sync, except that in account
+// discovery one zone's failed Access list marks the sync partial. A denied read of one application's policies or one tunnel's
+// configuration marks it partial.
+func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, account string, zones []zone, allZones bool, token string, now time.Time, res *collect.Result) error {
 	access, err := enabled(cfg, "include_access_apps")
 	if err != nil {
 		return err
@@ -174,12 +200,23 @@ func (c *Collector) collectOptional(ctx context.Context, cfg map[string]string, 
 		return err
 	}
 	if access {
-		apps, partial, err := c.accessApplications(ctx, account, zoneID, token, now)
-		if err != nil {
-			return err
+		known := map[string]bool{}
+		scopes := make([]accessScope, 0, len(zones))
+		for _, z := range zones {
+			scopes = append(scopes, accessScope{path: "/zones/" + z.ID, id: z.ID, zone: true})
 		}
-		res.Assets = append(res.Assets, apps...)
-		res.Partial = res.Partial || partial
+		for _, scope := range scopes {
+			read, err := c.accessApplications(ctx, scope, account, token, now, known)
+			if err != nil {
+				if ctx.Err() != nil || !allZones {
+					return err
+				}
+				res.Partial = true
+				continue
+			}
+			res.Assets = append(res.Assets, read.apps...)
+			res.Partial = res.Partial || read.partial
+		}
 	}
 	if tunnels {
 		found, partial, err := c.tunnels(ctx, account, token, now)

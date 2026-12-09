@@ -288,7 +288,7 @@ export const connectorConfigKeys: Record<ConnectorType, string[]> = {
   kubernetes: [],
   azure: ["subscription_id"],
   oci: ["tenancy_id", "compartment_id", "region", "namespace", "user_id", "fingerprint", "private_key_pem"],
-  cloudflare: ["account_id", "zone_id", "api_token"],
+  cloudflare: ["account_id", "api_token"],
   okta: ["domain", "api_token"],
   google_workspace: ["service_account_json", "admin_email"],
   demo: [],
@@ -319,5 +319,6 @@ export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]
     "aws_access_key_id",
     "aws_secret_access_key",
   ],
-  cloudflare: ["include_access_apps", "include_tunnels"],
+  // Give zone_id for one zone, or discovery_mode "account" for every zone, never both.
+  cloudflare: ["zone_id", "discovery_mode", "include_access_apps", "include_tunnels"],
 };

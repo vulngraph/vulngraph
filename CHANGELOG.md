@@ -18,7 +18,9 @@ contain breaking changes; they are called out in its entry.
   (`cloudflare-dns-cname-takeover-risk`, `cloudflare-dns-wildcard-cname-takeover-risk`). With
   `include_tunnels`, the connector inventories Cloudflare Tunnels with their status and public-hostname
   ingress rules, and links a DNS record that points at a tunnel to it; this needs an account-scoped
-  Cloudflare Tunnel read permission ([connecting](docs/connecting.md#cloudflare-dns)).
+  Cloudflare Tunnel read permission ([connecting](docs/connecting.md#cloudflare-dns)). A Cloudflare
+  connector can read every zone of the account with `discovery_mode: account` in place of `zone_id`;
+  a zone whose records cannot be read marks the sync partial instead of failing it.
 - Oracle Cloud posture checks mapped control by control to the CIS Oracle Cloud Infrastructure
   Foundations Benchmark 3.1.2: 43 checks across IAM policies, local-user MFA, API key, secret
   key and auth token age, security list and network security group exposure, the default security

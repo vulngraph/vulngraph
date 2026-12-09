@@ -10,7 +10,7 @@ code wins.
 Collectors cover AWS most deeply, with narrower coverage of GCP, Azure, GitHub
 and Kubernetes, plus Okta and Google Workspace identity. Oracle Cloud inventories buckets, Compute instances, Kubernetes Engine clusters, volumes, file systems, networking, Vault keys, IAM users and policies, and tenancy settings.
 A check reports public buckets, and the graph can show a possible primary IPv4
-path to an instance through its VCN. Cloudflare inventories DNS records, optionally Access applications with their
+path to an instance through its VCN. Cloudflare inventories the DNS records of one zone or of every zone in an account, optionally Access applications with their
 policies, and optionally Tunnels with their public-hostname rules; its DNS
 records get the subdomain-takeover checks and its Access policies get three
 posture checks.

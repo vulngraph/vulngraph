@@ -27,39 +27,67 @@ type publicDestination struct {
 	} `json:"overrides,omitempty"`
 }
 
-func (c *Collector) accessApplications(ctx context.Context, account, zone, token string, now time.Time) ([]asset.Asset, bool, error) {
-	partial := false
-	var apps []asset.Asset
+// accessScope is where Access applications are listed: one zone, or the
+// account. Applications created at account level are not in any zone's list.
+type accessScope struct {
+	path string // "/zones/<id>" or "/accounts/<id>"
+	id   string
+	zone bool
+}
+
+// accessRead is what one scope's applications list produced.
+type accessRead struct {
+	apps    []asset.Asset
+	partial bool
+	// unmodeled is set when the list holds an application of a kind that can
+	// secure a hostname (ssh, vnc, rdp, ...) but is not read here, so a hostname
+	// absent from every destination may still be behind it.
+	unmodeled bool
+}
+
+// hostlessAppTypes secure no hostname, so skipping them loses no coverage.
+var hostlessAppTypes = map[string]bool{"saas": true, "bookmark": true, "app_launcher": true, "warp": true, "dash_sso": true}
+
+// accessApplications lists one scope's self-hosted applications. known holds
+// the ids already read from another scope and is added to: an application is
+// kept at the scope that listed it first, so zone-level asset ids never change.
+func (c *Collector) accessApplications(ctx context.Context, scope accessScope, account, token string, now time.Time, known map[string]bool) (accessRead, error) {
+	var out accessRead
 	seen := map[string]bool{}
 	total := -1
 	for page := 1; page <= 10000; page++ {
-		path := fmt.Sprintf("/zones/%s/access/apps?page=%d&per_page=100", zone, page)
+		path := fmt.Sprintf("%s/access/apps?page=%d&per_page=100", scope.path, page)
 		rows, info, err := read[[]accessApplication](ctx, c, path, token)
 		if err != nil {
-			return nil, false, err
+			return accessRead{}, err
 		}
 		if !validPage(info, page, len(rows), total) {
-			return nil, false, fmt.Errorf("cloudflare: inconsistent Access application pagination on page %d", page)
+			return accessRead{}, fmt.Errorf("cloudflare: inconsistent Access application pagination on page %d", page)
 		}
 		total = *info.Total
 		for _, row := range rows {
 			id, err := uuid.Parse(row.ID)
 			if err != nil || seen[id.String()] || row.Type == "" {
-				return nil, false, fmt.Errorf("cloudflare: invalid or repeated Access application")
+				return accessRead{}, fmt.Errorf("cloudflare: invalid or repeated Access application")
 			}
 			seen[id.String()] = true
 			if row.Type != "self_hosted" {
+				out.unmodeled = out.unmodeled || !hostlessAppTypes[row.Type]
 				continue
 			}
+			if known[id.String()] {
+				continue
+			}
+			known[id.String()] = true
 			if row.Name == "" {
-				return nil, false, fmt.Errorf("cloudflare: missing self-hosted application name")
+				return accessRead{}, fmt.Errorf("cloudflare: missing self-hosted application name")
 			}
 			routes := []publicDestination{}
 			if row.Destinations != nil {
 				for _, dest := range *row.Destinations {
 					if dest.Type == "public" {
 						if dest.URI == "" {
-							return nil, false, fmt.Errorf("cloudflare: public Access destination has no URI")
+							return accessRead{}, fmt.Errorf("cloudflare: public Access destination has no URI")
 						}
 						routes = append(routes, dest)
 					}
@@ -75,29 +103,34 @@ func (c *Collector) accessApplications(ctx context.Context, account, zone, token
 			}
 			raw, err := json.Marshal(routes)
 			if err != nil {
-				return nil, false, fmt.Errorf("encode public destinations: %w", err)
+				return accessRead{}, fmt.Errorf("encode public destinations: %w", err)
 			}
-			meta := map[string]string{"zone_id": zone, "application_id": id.String(), "public_destinations": string(raw)}
-			policies, err := c.accessPolicies(ctx, zone, id.String(), token, row.Policies)
+			meta := map[string]string{"application_id": id.String(), "public_destinations": string(raw)}
+			if scope.zone {
+				meta["zone_id"] = scope.id
+			} else {
+				meta["scope"] = "account"
+			}
+			policies, err := c.accessPolicies(ctx, scope.path, id.String(), token, row.Policies)
 			if err != nil {
 				if ctx.Err() != nil {
-					return nil, false, fmt.Errorf("cloudflare: Access policies: %w", ctx.Err())
+					return accessRead{}, fmt.Errorf("cloudflare: Access policies: %w", ctx.Err())
 				}
-				partial = true
+				out.partial = true
 			} else {
 				meta["policies"] = policies
 			}
-			apps = append(apps, asset.Asset{ID: "cloudflare:access_app:" + zone + ":" + id.String(), Name: row.Name, Type: "cloudflare_access_app", Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", DiscoveredAt: now, LastSeen: now, Metadata: meta})
+			out.apps = append(out.apps, asset.Asset{ID: "cloudflare:access_app:" + scope.id + ":" + id.String(), Name: row.Name, Type: "cloudflare_access_app", Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", DiscoveredAt: now, LastSeen: now, Metadata: meta})
 		}
 		if page >= *info.Pages {
 			if len(seen) != total {
-				return nil, false, fmt.Errorf("cloudflare: incomplete Access application list")
+				return accessRead{}, fmt.Errorf("cloudflare: incomplete Access application list")
 			}
-			return apps, partial, nil
+			return out, nil
 		}
 		if len(rows) == 0 {
-			return nil, false, fmt.Errorf("cloudflare: empty intermediate Access application page")
+			return accessRead{}, fmt.Errorf("cloudflare: empty intermediate Access application page")
 		}
 	}
-	return nil, false, fmt.Errorf("cloudflare: Access application page limit exceeded")
+	return accessRead{}, fmt.Errorf("cloudflare: Access application page limit exceeded")
 }

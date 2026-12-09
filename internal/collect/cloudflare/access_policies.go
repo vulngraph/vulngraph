@@ -65,8 +65,8 @@ func selectorKinds(selectors []map[string]json.RawMessage) []string {
 // accessPolicies returns the application's policies in precedence order as the
 // JSON stored on the asset. An error means the policies were not observed: the
 // caller must leave the metadata key absent, never store an empty list.
-func (c *Collector) accessPolicies(ctx context.Context, zone, app, token string, listed *[]json.RawMessage) (string, error) {
-	rows, err := readAll[accessPolicy](ctx, c, fmt.Sprintf("/zones/%s/access/apps/%s/policies", zone, app), token, 100)
+func (c *Collector) accessPolicies(ctx context.Context, scopePath, app, token string, listed *[]json.RawMessage) (string, error) {
+	rows, err := readAll[accessPolicy](ctx, c, fmt.Sprintf("%s/access/apps/%s/policies", scopePath, app), token, 100)
 	if err != nil {
 		return "", err
 	}

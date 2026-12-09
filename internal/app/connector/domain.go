@@ -46,7 +46,7 @@ var requiredKeys = map[Type][]string{
 	// tool. region is always needed.
 	TypeAWS:        {"region"},
 	TypeOCI:        {"tenancy_id", "compartment_id", "region", "namespace", "user_id", "fingerprint", "private_key_pem"},
-	TypeCloudflare: {"account_id", "zone_id", "api_token"},
+	TypeCloudflare: {"account_id", "api_token"},
 	TypeAWSOrg:     {OrgKeyManagementRoleARN, OrgKeyExternalID},
 	TypeGCP:        {"project_id"},
 	TypeGitHub:     {"app_id", "installation_id", "private_key_pem"},
@@ -67,6 +67,9 @@ var requiredKeys = map[Type][]string{
 // collector's baseConfig despite passing presence-only validation.
 var oneOfKeys = map[Type][][]string{
 	TypeAWS: {{"role_arn", "aws_access_key_id"}},
+	// A Cloudflare connector reads either one zone or, with discovery_mode set,
+	// every zone of the account; the collector rejects both together.
+	TypeCloudflare: {{"zone_id", "discovery_mode"}},
 }
 
 // Optional AWS keys (presence-only, not validated here):

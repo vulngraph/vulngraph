@@ -290,6 +290,8 @@ func TestCreate_Validation(t *testing.T) {
 		{"missing gcp key", TypeGCP, "x", map[string]string{}, ErrMissingConfig},
 		{"missing github key", TypeGitHub, "x", map[string]string{"app_id": "1"}, ErrMissingConfig},
 		{"missing azure subscription_id", TypeAzure, "x", map[string]string{}, ErrMissingConfig},
+		{"cloudflare with neither zone_id nor discovery_mode", TypeCloudflare, "x", map[string]string{"account_id": "a", "api_token": "t"}, ErrMissingConfig},
+		{"cloudflare without a token", TypeCloudflare, "x", map[string]string{"account_id": "a", "zone_id": "z"}, ErrMissingConfig},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -309,6 +311,17 @@ func TestCreate_AWSStaticKeysAccepted(t *testing.T) {
 		map[string]string{"region": "eu-west-1", "aws_access_key_id": "AKIA", "aws_secret_access_key": "s"}, "")
 	require.NoError(t, err)
 	require.Equal(t, "static-acct", c.Name)
+}
+
+func TestCreate_CloudflareZoneOrAccount(t *testing.T) {
+	svc, _ := newTestService(t)
+	for name, cfg := range map[string]map[string]string{
+		"one zone":      {"account_id": "a", "zone_id": "z", "api_token": "t"},
+		"whole account": {"account_id": "a", "discovery_mode": "account", "api_token": "t"},
+	} {
+		_, err := svc.Create(context.Background(), TypeCloudflare, name, cfg, "")
+		require.NoError(t, err, name)
+	}
 }
 
 func TestCreate_GCPSecretless(t *testing.T) {

@@ -184,6 +184,16 @@ A successful sync records the zone, its DNS records and a `member_of_zone`
 edge per record. The collector checks that Cloudflare returns the configured
 account before reading any records.
 
+To read every zone the token can list in the account, leave `zone_id` empty and
+set the optional field `discovery_mode` to `account`; give the token **Zone
+Read** and **DNS Read** on all the zones you want, or on all zones in the
+account. Set either `zone_id` or `discovery_mode`, never both. Asset ids are
+the same in both modes, so a connector switched between them does not
+duplicate or rename anything. Zones the token cannot list are not read. A failed zone
+list fails the sync. A zone whose DNS records cannot be read is kept as a zone
+asset without records, the other zones are still collected and the sync is
+marked partial, so nothing is retired because of it.
+
 For a CNAME, inspect the target and the reported `proxied` flag. These
 describe DNS configuration. Determining who can reach the application also
 requires its Access policy, tunnel routes and origin configuration, which the

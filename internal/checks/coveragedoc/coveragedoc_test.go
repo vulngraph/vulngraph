@@ -20,3 +20,18 @@ func TestCoverageDocIsCurrent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, string(got), "docs/cspm-coverage.md is stale — run: go run ./cmd/cspm-coverage")
 }
+
+func TestPublishedCatalogueIsCurrent(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	want, err := RenderCatalogue(root)
+	require.NoError(t, err)
+	published, err := os.ReadFile(filepath.Join(root, CataloguePath))
+	require.NoError(t, err)
+	require.Equal(t, want, published, "regenerate with go run ./cmd/cspm-coverage")
+}
+
+func TestCatalogueRequiresSnapshotForMappedEdition(t *testing.T) {
+	root := t.TempDir()
+	_, err := RenderCatalogue(root)
+	require.ErrorContains(t, err, "missing snapshot for")
+}

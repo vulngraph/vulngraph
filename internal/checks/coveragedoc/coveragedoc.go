@@ -21,18 +21,9 @@ const Path = "docs/cspm-coverage.md"
 // compared against it, so a matrix or mapping edit that forgets to
 // regenerate fails CI.
 func Render(root string) (string, error) {
-	bs, err := benchmarks.Load()
+	bs, snaps, err := loadMatrices(root)
 	if err != nil {
-		return "", fmt.Errorf("Render: %w", err)
-	}
-	for _, b := range bs {
-		if err := benchmarks.Validate(b); err != nil {
-			return "", fmt.Errorf("Render: %w", err)
-		}
-	}
-	snaps, err := benchmarks.ReadSnapshots(filepath.Join(root, benchmarks.SnapshotDir))
-	if err != nil {
-		return "", fmt.Errorf("Render: %w", err)
+		return "", err
 	}
 	fws, err := frameworks.Load()
 	if err != nil {
@@ -62,3 +53,20 @@ func renderK8sExemptions(es []checks.K8sNamespaceExemption) string {
 }
 
 func code(xs []string) string { return "`" + strings.Join(xs, "`, `") + "`" }
+
+func loadMatrices(root string) ([]benchmarks.Benchmark, map[string]benchmarks.SourceSnapshot, error) {
+	bs, err := benchmarks.Load()
+	if err != nil {
+		return nil, nil, fmt.Errorf("loadMatrices: %w", err)
+	}
+	for _, b := range bs {
+		if err := benchmarks.Validate(b); err != nil {
+			return nil, nil, fmt.Errorf("loadMatrices: %w", err)
+		}
+	}
+	snaps, err := benchmarks.ReadSnapshots(filepath.Join(root, benchmarks.SnapshotDir))
+	if err != nil {
+		return nil, nil, fmt.Errorf("loadMatrices: %w", err)
+	}
+	return bs, snaps, nil
+}

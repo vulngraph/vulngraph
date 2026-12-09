@@ -24,6 +24,7 @@ func RenderSummary(bs []Benchmark, snaps map[string]SourceSnapshot) string {
 	w.WriteString("\"Checked against upstream\" is when `go run ./cmd/benchmark-watch -update` last compared the matrix's ")
 	w.WriteString("control IDs with the public list it is pinned to (ADR 092). The weekly watcher also checks the CIS publisher’s catalogue for newer editions. Coverage below applies to the version shown.\n\n")
 
+	w.WriteString("Download the [Vulngraph benchmark catalogue (JSON)](benchmarks.json). In schema version 1, each benchmark’s `version` identifies the mapped edition. Its `upstream` object records the list used for comparison, the latest edition observed and the date checked. Each control includes Vulngraph’s coverage status and any supporting check IDs.\n\n")
 	w.WriteString("| Benchmark | Version | Controls | Covered | Partial | Missing | N/A | Manual | Checked against upstream |\n")
 	w.WriteString("|---|---|---:|---:|---:|---:|---:|---:|---|\n")
 	for _, b := range bs {

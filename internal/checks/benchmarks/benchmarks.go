@@ -61,26 +61,26 @@ const maxTitleWords = 10
 
 // Control is one benchmark control and graph's coverage of it.
 type Control struct {
-	ID       string   `yaml:"id"`
-	Title    string   `yaml:"title"`
-	Service  string   `yaml:"service"`
-	Status   Status   `yaml:"status"`
-	CheckIDs []string `yaml:"check_ids,omitempty"`
-	Reason   string   `yaml:"reason,omitempty"`
-	Severity string   `yaml:"severity"`
+	ID       string   `yaml:"id" json:"id"`
+	Title    string   `yaml:"title" json:"title"`
+	Service  string   `yaml:"service" json:"service"`
+	Status   Status   `yaml:"status" json:"status"`
+	CheckIDs []string `yaml:"check_ids,omitempty" json:"check_ids,omitempty"`
+	Reason   string   `yaml:"reason,omitempty" json:"reason,omitempty"`
+	Severity string   `yaml:"severity" json:"severity"`
 }
 
 // Benchmark is one benchmark version's full control list.
 type Benchmark struct {
-	ID      string `yaml:"benchmark"`
-	Name    string `yaml:"name"`
-	Version string `yaml:"version"`
-	Family  Family `yaml:"family"`
+	ID      string `yaml:"benchmark" json:"benchmark"`
+	Name    string `yaml:"name" json:"name"`
+	Version string `yaml:"version" json:"version"`
+	Family  Family `yaml:"family" json:"family"`
 	// Providers are the asset.Provider values whose checks may evidence this
 	// benchmark: managed-Kubernetes benchmarks span the cloud and the cluster.
-	Providers []string  `yaml:"providers"`
-	Source    string    `yaml:"source"`
-	Controls  []Control `yaml:"controls"`
+	Providers []string  `yaml:"providers" json:"providers"`
+	Source    string    `yaml:"source" json:"source"`
+	Controls  []Control `yaml:"controls" json:"controls"`
 }
 
 // Counts tallies controls by status.

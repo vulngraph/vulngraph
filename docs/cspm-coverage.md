@@ -6,6 +6,8 @@ Vulngraph's posture checks mapped against public cloud benchmarks, control by co
 
 "Checked against upstream" is when `go run ./cmd/benchmark-watch -update` last compared the matrix's control IDs with the public list it is pinned to (ADR 092). The weekly watcher also checks the CIS publisher’s catalogue for newer editions. Coverage below applies to the version shown.
 
+Download the [Vulngraph benchmark catalogue (JSON)](benchmarks.json). In schema version 1, each benchmark’s `version` identifies the mapped edition. Its `upstream` object records the list used for comparison, the latest edition observed and the date checked. Each control includes Vulngraph’s coverage status and any supporting check IDs.
+
 | Benchmark | Version | Controls | Covered | Partial | Missing | N/A | Manual | Checked against upstream |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | AWS Foundational Security Best Practices | 1.0.0 | 371 | 367 | 3 | 1 | 0 | 0 | 2026-12-09 (securityhub controls reference, FSBP rows) |

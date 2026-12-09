@@ -685,6 +685,13 @@ var mutations = []Mutation{
 
 	// ── CSPM benchmark matrix (ADR 090) ─────────────────────────────────
 	{
+		Guard: "TestPublishedCatalogueIsCurrent", Pkg: "./internal/checks/coveragedoc",
+		File: "docs/benchmarks.json",
+		Old:  `"schema_version": 1`,
+		New:  `"schema_version": 2`,
+		Why:  "a published catalogue changing independently of the generator",
+	},
+	{
 		Guard: "TestCoverageDocIsCurrent", Pkg: "./internal/checks/coveragedoc",
 		File: "docs/cspm-coverage.md",
 		Old:  "| CIS Kubernetes Benchmark | 2.1.0 |",

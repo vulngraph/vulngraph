@@ -365,7 +365,7 @@ jobs:
       - name: cspm-coverage.md is regenerated from the benchmark matrices
         run: |
           go run ./cmd/cspm-coverage
-          git diff --exit-code docs/cspm-coverage.md
+          git diff --exit-code docs/cspm-coverage.md docs/benchmarks.json
 
   govulncheck:
     name: govulncheck

@@ -1,0 +1,172 @@
+# Agent identities domain (internal/app/agentidentity), ADR 100.
+# A workload registers the OIDC identity it presents; it exchanges a token for
+# that identity for a short-lived gpa_ access token, used as a Bearer token
+# wherever an API key works. Off unless AGENT_FEDERATION_ENABLED=true.
+
+components:
+  pathItems:
+    agentIdentities:
+      get:
+        operationId: listAgentIdentities
+        tags: [agent-identities]
+        summary: List registered agent identities (admin)
+        responses:
+          '200':
+            description: Registered identities.
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required: [items]
+                  properties:
+                    items:
+                      type: array
+                      items: { $ref: '#/components/schemas/AgentIdentity' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+      post:
+        operationId: createAgentIdentity
+        tags: [agent-identities]
+        summary: Register an agent identity (admin, session only)
+        description: >
+          The identity is owned by the calling admin; its tokens act as that
+          admin with the identity's scope, capped at the owner's current role. A
+          request authenticated with an API key or an agent access token gets
+          403. 409 when agent federation is off (AGENT_FEDERATION_ENABLED) or
+          the (issuer, audience, subject) already exists. The issuer must be an
+          https URL; issuer, audience and subject are matched exactly and cannot
+          be changed afterwards.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateAgentIdentityPayload' }
+        responses:
+          '201':
+            description: Identity registered.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AgentIdentity' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+    agentIdentity:
+      patch:
+        operationId: setAgentIdentityEnabled
+        tags: [agent-identities]
+        summary: Enable or disable an agent identity (admin, session only)
+        description: >
+          The only edit. Disabling ends the identity's outstanding access tokens
+          at once and deletes them; enabling again does not revive them.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                additionalProperties: false
+                properties:
+                  enabled: { type: boolean }
+        responses:
+          '200':
+            description: Identity updated.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AgentIdentity' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+      delete:
+        operationId: deleteAgentIdentity
+        tags: [agent-identities]
+        summary: Delete an agent identity (admin, session only)
+        description: Ends every outstanding access token of the identity at once.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '204': { description: Identity deleted. }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
+    agentToken:
+      post:
+        operationId: exchangeAgentToken
+        tags: [auth]
+        summary: Exchange a workload identity token for an access token
+        description: >
+          Unauthenticated: the workload's OIDC token is the credential. Every
+          authentication refusal (unknown issuer, subject or audience, bad
+          signature, expired token, disabled identity or owner, and so on) is
+          the same 401, which says nothing about which check failed. 400 is a
+          malformed body; 429 is the per-address rate limit and also an
+          identity already holding its maximum of 500 unexpired tokens (only
+          a caller whose token verified reaches that); 500 is an
+          infrastructure failure. Response time differs between a registered
+          and an unregistered identity. The access token's lifetime is
+          min(requested_ttl_seconds, the identity's max_ttl_seconds), not
+          bounded by the workload token's own exp. 404 when agent federation is
+          off (AGENT_FEDERATION_ENABLED). Rate limited per client address.
+        security: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject_token]
+                additionalProperties: false
+                properties:
+                  subject_token: { type: string, description: "The workload's OIDC JWT." }
+                  requested_ttl_seconds: { type: integer, minimum: 0, description: "0 or absent asks for the identity's maximum." }
+        responses:
+          '200':
+            description: Access token, shown once. Send it as a Bearer token.
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required: [access_token, token_type, expires_in]
+                  properties:
+                    access_token: { type: string, description: "gpa_ followed by 64 hex characters." }
+                    token_type: { type: string, enum: [Bearer] }
+                    expires_in: { type: integer, description: Seconds until the token expires. }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
+
+  schemas:
+    AgentIdentityScope:
+      type: string
+      enum: [read, write, admin]
+    AgentIdentity:
+      type: object
+      required: [id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, owner_user_id, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        issuer: { type: string, description: "https URL, matched exactly against the token's iss." }
+        audience: { type: string, description: "Must be among the token's aud values." }
+        subject: { type: string, description: "Matched exactly against the token's sub." }
+        scope: { $ref: '#/components/schemas/AgentIdentityScope' }
+        max_ttl_seconds: { type: integer, minimum: 60, maximum: 3600 }
+        enabled: { type: boolean }
+        owner_user_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateAgentIdentityPayload:
+      type: object
+      required: [name, issuer, audience, subject]
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 100 }
+        issuer: { type: string, maxLength: 512 }
+        audience: { type: string, maxLength: 512 }
+        subject: { type: string, maxLength: 512, description: "Exact match; wildcards are not supported." }
+        scope: { $ref: '#/components/schemas/AgentIdentityScope' }
+        max_ttl_seconds: { type: integer, minimum: 60, maximum: 3600, default: 900 }

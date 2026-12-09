@@ -163,6 +163,15 @@ limits are in [capabilities](capabilities.md).
   ignore its instructions or misread the data; a person decides.
 - **Runtime events do not feed scoring.** They never change a risk score, a decision or a
   suppression; Vulngraph does not use "this process ran" as evidence.
+- **Agent federation takes a public issuer, exact claims and fresh tokens.** The issuer's discovery
+  document and keys are fetched over https from public addresses, so an issuer reachable only on a
+  private network cannot be used. Subjects are matched exactly (no wildcards), so a CI system with
+  many branches needs one registration each. A workload token issued more than 24 hours ago, or valid for more
+  than 24 hours, is refused. The exchange
+  rate limit is per client address, so many workloads behind one NAT share it, and it is per `serve`
+  replica. A workload token can be exchanged repeatedly until it expires (no `jti` tracking). Identities
+  have no settings page yet; manage them over the API. Azure managed-identity tokens (as opposed to
+  AKS workload tokens) are not verified to work.
 
 ## Resolved engine limitation
 

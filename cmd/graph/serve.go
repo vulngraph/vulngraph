@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/agentidentity"
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -298,10 +299,13 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// created without an expiry before the cap existed expire at created_at+cap.
 	apiKeySvc := apikey.NewService(apikey.NewPGRepo(pool)).WithAudit(adminAudit).
 		WithMaxLifetime(time.Duration(envInt(getenv, "API_KEY_MAX_LIFETIME_DAYS", 90)) * 24 * time.Hour)
-	authHandler, err := newAuthHandler(ctx, getenv, authSvc, apiKeySvc, bypassAuth)
+	agentSvc := newAgentIdentityService(ctx, getenv, pool, adminAudit, bypassAuth)
+	authHandler, err := newAuthHandler(ctx, getenv, authSvc, apiKeySvc, agentSvc, bypassAuth)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	agentIdentityHandler := agentidentity.NewHandler(agentSvc, authHandler.ClientAddr,
+		auth.NewKeyedLimiter(agentidentity.DefaultExchangePerIPPerMinute, agentidentity.DefaultExchangePerIPPerMinute))
 	// Expired-session reaper. Deliberately a serve-pod ticker rather than a River
 	// periodic: sessions are a serve-pod concern, this is a single indexed DELETE,
 	// and a periodic that never fires is a known failure mode. It runs on boot
@@ -752,6 +756,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Executor:      executor.NewHandler(executorSvc),
 		Policy:        policy.NewHandler(policySvc),
 		APIKey:        apikey.NewHandler(apiKeySvc),
+		AgentIdentity: agentIdentityHandler,
 		Chat:          chatHandler,
 		CostData:      costdata.NewHandler(costdataSvc),
 		DriftData:     asset.NewDriftHandlerWithPool(assetCHRepo, pool),

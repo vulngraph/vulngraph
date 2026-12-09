@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/agentidentity"
 	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 )
@@ -47,7 +48,7 @@ func TestNewAuthHandler_RefusesForgeableConfig(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := newAuthHandler(context.Background(), func(k string) string { return tc.env[k] },
-				auth.NewService(nil), apikey.NewService(nil), false)
+				auth.NewService(nil), apikey.NewService(nil), agentidentity.NewService(nil, nil), false)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
 				return

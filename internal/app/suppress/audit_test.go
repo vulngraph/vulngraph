@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 )
 
 type fakeAuditor struct {
@@ -158,4 +160,22 @@ func TestReview_FailureIsNotAudited(t *testing.T) {
 	_, err = svc.Review(ctx, "f-1", "carol@example.com", testNow.Add(400*day))
 	require.ErrorIs(t, err, ErrExpiryTooFar)
 	require.Empty(t, audit.events)
+}
+
+func TestSuppress_AuditRowNamesTheMachineCredential(t *testing.T) {
+	svc, audit := auditedService(t)
+	svc.WithFindingGate(&fakeGate{refusals: map[string]string{"f-1": ""}})
+	ctx := auth.ContextWithAPIKey(context.Background(), auth.APIKeyRecord{ID: "tok-9", AgentIdentityID: "ident-3"})
+	_, err := svc.SuppressUntil(ctx, "f-1", "why", "alice@example.com", time.Now().Add(24*time.Hour))
+	require.NoError(t, err)
+	_, err = svc.SuppressUntil(context.Background(), "f-2", "why", "alice@example.com", time.Now().Add(24*time.Hour))
+	require.NoError(t, err)
+
+	var withKey, withoutKey map[string]any
+	require.NoError(t, json.Unmarshal([]byte(audit.events[0].Details), &withKey))
+	require.NoError(t, json.Unmarshal([]byte(audit.events[1].Details), &withoutKey))
+	require.Equal(t, "tok-9", withKey["api_key_id"])
+	require.Equal(t, "ident-3", withKey["agent_identity_id"])
+	require.Equal(t, "why", withKey["reason"])
+	require.NotContains(t, withoutKey, "api_key_id")
 }

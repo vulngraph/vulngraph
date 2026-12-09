@@ -27,6 +27,7 @@ servers:
 
 tags:
   - name: auth
+  - name: agent-identities
   - name: users
   - name: assets
   - name: identity
@@ -257,6 +258,12 @@ paths:
     $ref: './domains/apikey.yaml#/components/pathItems/apiKeys'
   /api/keys/{id}:
     $ref: './domains/apikey.yaml#/components/pathItems/apiKey'
+  /api/agent-identities:
+    $ref: './domains/agentidentity.yaml#/components/pathItems/agentIdentities'
+  /api/agent-identities/{id}:
+    $ref: './domains/agentidentity.yaml#/components/pathItems/agentIdentity'
+  /api/auth/agent-token:
+    $ref: './domains/agentidentity.yaml#/components/pathItems/agentToken'
 
   /api/executor/aws/sg-rule-remove:
     $ref: './domains/executor.yaml#/components/pathItems/executorSGRuleRemove'

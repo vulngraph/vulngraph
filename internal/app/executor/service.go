@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"time"
 
@@ -455,6 +456,7 @@ func withDecision(req ExecutionRequest, details map[string]any) map[string]any {
 func (s *Service) auditEvent(ctx context.Context, action, connectorID string, details map[string]any) AuditEvent {
 	p := principalFromContext(ctx)
 	details["actor_user_id"] = p.ID
+	maps.Copy(details, auth.CredentialAuditDetails(ctx))
 	encoded, err := json.Marshal(details)
 	if err != nil {
 		encoded = []byte(`{"error":"audit details could not be encoded"}`)

@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/vulngraph/vulngraph/internal/app/agentidentity"
 	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -15,7 +18,7 @@ import (
 // API keys, oauth2-proxy, Google/Okta OIDC, IAP, SSO roles, client-IP
 // resolution and login rate limits. A configuration that would leave a
 // credential path forgeable is an error, not a warning.
-func newAuthHandler(ctx context.Context, getenv func(string) string, authSvc *auth.Service, apiKeySvc *apikey.Service, bypassAuth bool) (*auth.Handler, error) {
+func newAuthHandler(ctx context.Context, getenv func(string) string, authSvc *auth.Service, apiKeySvc *apikey.Service, agentSvc *agentidentity.Service, bypassAuth bool) (*auth.Handler, error) {
 	// BYPASS_AUTH=true (plus BYPASS_AUTH_I_UNDERSTAND=yes) skips session checks
 	// entirely — use when the app is behind a network-level ZTNA proxy so
 	// app-level auth is redundant.
@@ -35,6 +38,11 @@ func newAuthHandler(ctx context.Context, getenv func(string) string, authSvc *au
 	// Wire API key auth: external agents authenticate with
 	// `Authorization: Bearer gph_<key>` (keys from Settings → API Keys).
 	authHandler = authHandler.WithAPIKeys(apiKeyAdapter{apiKeySvc})
+	// AGENT_FEDERATION_ENABLED additionally accepts `Bearer gpa_<token>`, the
+	// short-lived token an agent gets for its workload identity.
+	if agentSvc.Enabled() {
+		authHandler = authHandler.WithAgentTokens(agentidentity.TokenAuthenticator{Svc: agentSvc})
+	}
 	// OAUTH2_PROXY=true signs in users oauth2-proxy (nginx auth-url) vouched
 	// for. The email header alone is forgeable by anything that reaches the pod,
 	// so serve refuses to start without a way to verify it: the IdP-signed ID
@@ -230,4 +238,24 @@ func (a apiKeyAdapter) Verify(ctx context.Context, plaintext string) (auth.APIKe
 		rec.ExpiresAt = *key.ExpiresAt
 	}
 	return rec, nil
+}
+
+// agentFederationEnv switches on agent federation (ADR 100). Off unless it is
+// exactly "true".
+const agentFederationEnv = "AGENT_FEDERATION_ENABLED"
+
+// newAgentIdentityService builds the agent identity service, switched on by
+// AGENT_FEDERATION_ENABLED=true. BYPASS_AUTH serves every request as one
+// synthetic admin that owns nothing, so federation stays off there.
+func newAgentIdentityService(ctx context.Context, getenv func(string) string, pool *pgxpool.Pool, audit agentidentity.AuditRecorder, bypassAuth bool) *agentidentity.Service {
+	enabled := getenv(agentFederationEnv) == "true"
+	if enabled && bypassAuth {
+		log.FromContext(ctx).Warn().Msg(agentFederationEnv + "=true is ignored under BYPASS_AUTH: agent federation stays off")
+		enabled = false
+	}
+	if enabled {
+		log.FromContext(ctx).Info().Msg("agent federation is on: workloads may exchange registered OIDC identities for gpa_ access tokens")
+	}
+	return agentidentity.NewService(agentidentity.NewPGRepo(pool), agentidentity.WorkloadVerifier{V: auth.NewWorkloadVerifier()}).
+		WithAudit(audit).WithFederation(enabled)
 }

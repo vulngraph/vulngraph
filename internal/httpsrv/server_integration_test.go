@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/agentidentity"
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -100,9 +101,19 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		}
 	})
 
+	// Agent federation is on, against an in-process issuer the tests sign for.
+	agentIssuer = newAgentIssuer(t)
+	agentSvc := agentidentity.NewService(agentidentity.NewPGRepo(pool),
+		agentidentity.WorkloadVerifier{V: auth.NewWorkloadVerifierWithClient(agentIssuer.srv.Client())}).
+		WithFederation(true).WithAudit(audit.NewService(audit.NewCHRepo(ch)))
+	authHandler := auth.NewHandler(authSvc).WithLoginRateLimit(nil, nil).
+		WithAPIKeys(keyVerifier{apikey.NewService(apikey.NewPGRepo(pool))}).
+		WithAgentTokens(agentidentity.TokenAuthenticator{Svc: agentSvc})
+
 	srv := New(":0", Handlers{
 		// The tests log in many times; login brute-force limits are covered in auth.
-		Auth:          auth.NewHandler(authSvc).WithLoginRateLimit(nil, nil).WithAPIKeys(keyVerifier{apikey.NewService(apikey.NewPGRepo(pool))}),
+		Auth:          authHandler,
+		AgentIdentity: agentidentity.NewHandler(agentSvc, authHandler.ClientAddr, auth.NewKeyedLimiter(1000, 1000)),
 		Asset:         asset.NewHandler(assetSvc, AssetRiskProvider(findingSvc)),
 		Connector:     connector.NewHandler(connSvc, jobs.NewEnqueuer(insertClient)),
 		Finding:       finding.NewHandler(findingSvc, suppressSvc),

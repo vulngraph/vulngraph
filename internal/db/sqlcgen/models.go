@@ -21,6 +21,29 @@ type ActionOutcome struct {
 	DedupeKey   pgtype.Text
 }
 
+type AgentIdentity struct {
+	ID                   string
+	Name                 string
+	Issuer               string
+	Audience             string
+	Subject              string
+	Scope                string
+	MaxTtlSeconds        int32
+	Enabled              bool
+	RevocationGeneration int64
+	OwnerUserID          string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+type AgentToken struct {
+	ID         string
+	IdentityID string
+	TokenHash  string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+}
+
 type AlertChannel struct {
 	ID              string
 	Type            string

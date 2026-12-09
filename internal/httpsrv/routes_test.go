@@ -156,6 +156,8 @@ var ungatedWriteRoutes = map[string]string{
 	"POST /api/auth/login":  "the login exchange itself — requiring a role to authenticate is circular",
 	"POST /api/auth/logout": "ends the caller's own session; RequireAuth is the whole gate that applies",
 
+	"POST /api/auth/agent-token": "the exchange of a workload's OIDC token for a short-lived access token; the verified token is the credential, the route is a 404 unless AGENT_FEDERATION_ENABLED and is rate-limited per address",
+
 	// Self-scoped: both resolve the subject from auth.UserFromContext
 	// (apikey/handler.go:68 and :115), so a viewer can only ever create or
 	// delete their OWN key. Gating on admin would stop non-admins having an
@@ -230,6 +232,9 @@ var sessionOnlyRoutes = []string{
 	"POST /api/users/{id}/revoke-sessions",
 	"POST /api/keys",
 	"DELETE /api/keys/{id}",
+	"POST /api/agent-identities",
+	"PATCH /api/agent-identities/{id}",
+	"DELETE /api/agent-identities/{id}",
 	"PUT /api/connectors/{id}/mode",
 	"PUT /api/connectors/{id}/disk-scan",
 	"POST /api/connectors/{id}/purge",

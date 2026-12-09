@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -177,6 +178,7 @@ func (s *Service) recordAudit(ctx context.Context, action string, n Note, actor 
 		actor = AuditActorUnknown
 	}
 	details["note_id"] = n.ID
+	maps.Copy(details, auth.CredentialAuditDetails(ctx))
 	encoded := []byte("{}")
 	if b, err := json.Marshal(details); err == nil {
 		encoded = b

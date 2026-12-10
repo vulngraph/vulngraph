@@ -83,3 +83,19 @@ func TestIAMPermissionEdges_LegacyReadableBoundaryStillCaps(t *testing.T) {
 		require.NotEqual(t, "admin-wildcard", edge.Properties["category"])
 	}
 }
+
+func TestDangerousActionsInPolicy_SingleObjectStatement(t *testing.T) {
+	// AWS accepts Statement as one object as well as an array; the evaluator
+	// already read it, so the edge scan must too.
+	doc := `{"Version":"2012-10-17","Statement":{"Effect":"Allow","Action":"iam:PassRole","Resource":"*"}}`
+	perms, err := ciem.EffectivePermissionsForPolicies([]ciem.Policy{{Type: ciem.PolicyIdentity, Document: doc}})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"iam-passrole": true}, dangerousActionsInPolicy(doc, perms))
+
+	raw, err := json.Marshal([]collectedPolicy{{Type: "identity", Name: "pass", Document: doc}})
+	require.NoError(t, err)
+	role := asset.Asset{ID: "r1", Type: "iam_role", Metadata: map[string]string{"policies": string(raw), "permission_boundary_complete": "true"}}
+	edges := iamPermissionEdges(role, nil)
+	require.Len(t, edges, 1)
+	require.Equal(t, "iam-passrole", edges[0].Properties["category"])
+}

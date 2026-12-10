@@ -104,30 +104,12 @@ var dangerousActions = map[string]string{
 	"*": "admin-wildcard",
 }
 
-// policyStatement is a subset of the AWS IAM policy statement structure.
-type policyStatement struct {
-	Effect string `json:"Effect"`
-	Action any    `json:"Action"` // string or []string
-	// NotAction is the negated form ("everything except these"). It must be
-	// parsed: a statement carrying only NotAction yielded no candidate actions at
-	// all, so an admin-except-IAM grant produced zero edges.
-	NotAction any `json:"NotAction"`
-	Resource  any `json:"Resource"`
-	Principal any `json:"Principal"`
-}
-
-// policyDocument is the top-level AWS IAM policy JSON.
-type policyDocument struct {
-	Version   string            `json:"Version"`
-	Statement []policyStatement `json:"Statement"`
-}
-
 // collectedPolicy matches the format stored by the AWS IAM collector in asset metadata.
 type collectedPolicy struct {
 	Name       string         `json:"name"`
 	Type       string         `json:"type"` // "identity" | "trust" | "boundary"
 	Managed    bool           `json:"managed"`
-	Document   string         `json:"document"` // JSON string of policyDocument
+	Document   string         `json:"document"` // AWS IAM policy JSON
 	Incomplete bool           `json:"incomplete,omitempty"`
 	SCPLevel   *ciem.SCPLevel `json:"-"`
 }
@@ -332,19 +314,23 @@ func notActionWidenings(g Graph) map[string][]string {
 // permission evaluation (boundary/SCP intersection, explicit-deny-wins,
 // Condition-aware). A raw Allow statement here that a sibling Deny or a
 // boundary/SCP cap neutralizes is found but not reported.
+//
+// The document is parsed by ciem.ParseAWSPolicy, the evaluator's own parser, so
+// a single-object Statement or a URL-encoded document reads the same here as
+// it does when perms were computed.
 func dangerousActionsInPolicy(docJSON string, perms []ciem.EffectivePermission) map[string]bool {
-	var doc policyDocument
-	if err := json.Unmarshal([]byte(docJSON), &doc); err != nil {
+	stmts, err := ciem.ParseAWSPolicy(docJSON)
+	if err != nil {
 		return nil
 	}
 
 	found := map[string]bool{}
-	for _, stmt := range doc.Statement {
+	for _, stmt := range stmts {
 		if !strings.EqualFold(stmt.Effect, "Allow") {
 			continue
 		}
-		actions := normaliseActions(stmt.Action)
-		if len(actions) == 0 && len(normaliseActions(stmt.NotAction)) > 0 {
+		actions := stmt.Actions
+		if len(actions) == 0 && len(stmt.NotActions) > 0 {
 			// "Allow NotAction: [...]" grants everything EXCEPT the listed actions.
 			// Offer every dangerous action as a candidate and let the
 			// ciem.HasPermission gate below decide which actually survive — the
@@ -398,23 +384,6 @@ func allowsEveryAction(perms []ciem.EffectivePermission) bool {
 		}
 	}
 	return allowed
-}
-
-// normaliseActions converts the Action field (string or []string) to a []string.
-func normaliseActions(raw any) []string {
-	switch v := raw.(type) {
-	case string:
-		return []string{v}
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	}
-	return nil
 }
 
 // policyIDFor returns the stable node ID for a collected policy.

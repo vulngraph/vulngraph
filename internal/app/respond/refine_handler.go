@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/llm"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -41,12 +42,13 @@ type refineRequest struct {
 }
 
 // refineSystemPrompt builds the system prompt for one refine conversation.
-// findingCtx already has its untrusted fields fenced by the caller (Refine).
-// summary/rationale in details are LLM-derived from that same fenced context,
-// so they carry the same risk one hop removed (a laundered injection
-// attempt); fenced here too. action_class/confidence_band/etc. are this
-// platform's own enums and numbers, left plain. Pulled out of Refine so the
-// fencing is unit-testable without a live LLM client.
+// findingCtx already has its untrusted fields fenced (refineFindingContext).
+// summary, rationale and cove_concerns in details are LLM-derived from that
+// same fenced context (a CoVe concern can quote what the model cited), so they
+// carry the same risk one hop removed (a laundered injection attempt); fenced
+// here too. action_class/confidence_band/etc. are this platform's own enums and
+// numbers, left plain. Pulled out of Refine so the fencing is unit-testable
+// without a live LLM client.
 func refineSystemPrompt(findingCtx string, details map[string]any) string {
 	return fmt.Sprintf(`You are reviewing a remediation proposal made by a security agent. Nothing has been executed; a person decides whether to apply it.
 
@@ -73,9 +75,23 @@ Help the security team understand and refine this decision. Be specific, referen
 		findingCtx,
 		details["action_class"], promptfence.Fence(fmt.Sprint(details["summary"])), promptfence.Fence(fmt.Sprint(details["rationale"])),
 		details["confidence_band"], details["effective_n"], details["sample_count"],
-		refineBlastRadius(details), details["cove_concerns"],
+		refineBlastRadius(details), promptfence.Fence(fmt.Sprint(details["cove_concerns"])),
 		details["outcome"],
 	)
+}
+
+// refineFindingContext renders the finding for the prompt. Title, ResourceID
+// and CheckID are untrusted scan output, the fields reason.buildPrompt fences:
+// someone who can name an S3 bucket or trigger a nuclei match chooses what
+// lands here. targetID comes from the decision's audit row, which carries the
+// same scan-derived id, so it is fenced when no finding loads.
+func refineFindingContext(fs []finding.Finding, targetID string) string {
+	if len(fs) == 0 {
+		return fmt.Sprintf("Finding ID: %s", promptfence.Fence(targetID))
+	}
+	f := fs[0]
+	return fmt.Sprintf("Finding: %s\nSeverity: %s\nResource: %s\nCheck: %s",
+		promptfence.Fence(f.Title), f.Severity, promptfence.Fence(f.ResourceID), promptfence.Fence(f.CheckID))
 }
 
 // refineBlastRadius renders the decision's blast radius. A count is shown only
@@ -141,22 +157,14 @@ func (h *RefineHandler) Refine(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal([]byte(ev.Details), &details)
 
 	// Load the finding for human-readable context (best-effort).
-	var findingCtx string
+	var fs []finding.Finding
 	if h.findings != nil {
-		if fs, ferr := h.findings.ByIDs(ctx, []string{ev.TargetID}); ferr == nil && len(fs) > 0 {
-			f := fs[0]
-			// Title and ResourceID are untrusted scan output — the same two
-			// fields reason.buildPrompt fences — someone who can name an S3
-			// bucket or trigger a nuclei match chooses what lands here.
-			findingCtx = fmt.Sprintf("Finding: %s\nSeverity: %s\nResource: %s\nCheck: %s",
-				promptfence.Fence(f.Title), f.Severity, promptfence.Fence(f.ResourceID), f.CheckID)
+		if got, ferr := h.findings.ByIDs(ctx, []string{ev.TargetID}); ferr == nil {
+			fs = got
 		}
 	}
-	if findingCtx == "" {
-		findingCtx = fmt.Sprintf("Finding ID: %s", ev.TargetID)
-	}
 
-	systemPrompt := refineSystemPrompt(findingCtx, details)
+	systemPrompt := refineSystemPrompt(refineFindingContext(fs, ev.TargetID), details)
 
 	sse.ExtendWriteDeadline(ctx, w, refineWriteDeadline)
 	out := sse.NewWriter(w)

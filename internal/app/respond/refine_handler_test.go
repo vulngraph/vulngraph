@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/llm"
 )
 
@@ -139,4 +140,25 @@ func TestRefineSystemPrompt_BlastRadiusUnknownIsNotZero(t *testing.T) {
 			require.Contains(t, refineSystemPrompt("Finding: ok", tc.details), tc.want)
 		})
 	}
+}
+
+// Every field an attacker can influence reaches the refine prompt fenced: the
+// finding's title, resource and check id, the decision's target id when no
+// finding loads, and the LLM-derived summary, rationale and CoVe concerns.
+func TestRefineSystemPrompt_FencesEveryUntrustedField(t *testing.T) {
+	fenced := func(canary string) string { return "<<<UNTRUSTED>>>" + canary + "<<<END UNTRUSTED>>>" }
+
+	withFinding := refineSystemPrompt(refineFindingContext([]finding.Finding{{
+		Title: "canary-title", ResourceID: "canary-resource", CheckID: "canary-check", Severity: "high",
+	}}, "f-1"), map[string]any{
+		"summary": "canary-summary", "rationale": "canary-rationale", "cove_concerns": []any{"canary-cove"},
+	})
+	for _, c := range []string{"canary-title", "canary-resource", "canary-check", "canary-summary", "canary-rationale"} {
+		require.Contains(t, withFinding, fenced(c), c)
+	}
+	require.Contains(t, withFinding, fenced("[canary-cove]"))
+	require.Contains(t, withFinding, "Severity: high", "severity is our own enum, stays plain")
+
+	noFinding := refineSystemPrompt(refineFindingContext(nil, "canary-target"), map[string]any{})
+	require.Contains(t, noFinding, fenced("canary-target"))
 }

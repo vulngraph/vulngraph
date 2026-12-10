@@ -4983,6 +4983,7 @@
         "schedule:EnqueueSyncsArgs",
         "schedule:EnrichSweepArgs",
         "schedule:InventoryRetirementArgs",
+        "schedule:NotePurgeArgs",
         "schedule:OptimizeAssetsArgs",
         "schedule:RefreshDistroAdvisoriesArgs",
         "schedule:RefreshEPSSArgs",
@@ -5011,6 +5012,7 @@
         "worker:LadybugRebuildWorker",
         "worker:MalFeedWorker",
         "worker:NewVerifyCIRoleWorker",
+        "worker:NotePurgeWorker",
         "worker:OSVWorker",
         "worker:OptimizeAssetsWorker",
         "worker:ReenrichWorker",
@@ -5174,6 +5176,23 @@
       "entries": [
         "job:suppression_expiry",
         "module:internal/jobs/suppression_expiry.go"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
+      "id": "maintenance.note_purge",
+      "title": "maintenance / note purge",
+      "owner": "performance-assurance (#19)",
+      "weight": 5,
+      "rationale": "Availability, ingestion completeness, freshness or recovery depends on this path.",
+      "budget": "pipeline",
+      "scenarios": [
+        "pipeline"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "job:note_purge",
+        "module:internal/jobs/note_purge.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

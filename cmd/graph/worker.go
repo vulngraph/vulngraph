@@ -23,6 +23,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/loadset"
 	"github.com/vulngraph/vulngraph/internal/app/mcp"
 	"github.com/vulngraph/vulngraph/internal/app/memory"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
@@ -511,6 +512,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		EnrichMaxAge:       enrichMaxAge(getenv),
 		Forget:             forgetSvc,
 		Suppress:           suppressSvc,
+		Notes:              note.NewService(note.NewPGRepo(pool)),
 		Respond:            respondSvc,
 		// The outbound intel feeds: each is nil when switched off (worker_feeds.go).
 		KEVFetcher:   kevFetcher(feeds),

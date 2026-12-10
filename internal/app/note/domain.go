@@ -38,6 +38,10 @@ const (
 	// MaxActivePerSubject caps unexpired notes on one asset or finding, so a
 	// subject's notes stay readable in an assistant's context window.
 	MaxActivePerSubject = 20
+	// MaxActiveAgentNotes caps unexpired agent-authored notes across every
+	// subject. The per-subject cap alone lets a key spread notes over any number
+	// of subject ids; this bounds what an agent can store in total.
+	MaxActiveAgentNotes = 5000
 	// MaxExpiry caps how far out a person's note may expire.
 	MaxExpiry = 365 * 24 * time.Hour
 	// maxExpiryGrace absorbs a date picker's day granularity and the client's
@@ -118,6 +122,8 @@ var (
 	ErrAgentExpiryTooFar = errors.New("note: a note from an API key or agent may last at most 30 days")
 	// ErrTooManyNotes: the subject already has MaxActivePerSubject unexpired notes.
 	ErrTooManyNotes = errors.New("note: this subject already has the maximum number of notes")
+	// ErrTooManyAgentNotes: MaxActiveAgentNotes agent-authored notes are unexpired.
+	ErrTooManyAgentNotes = errors.New("note: the maximum number of unexpired agent notes is reached")
 	// ErrNeedsPerson: an API key tried to confirm a note; only a person on a
 	// signed-in session may.
 	ErrNeedsPerson = errors.New("note: a note can only be confirmed from a signed-in session")

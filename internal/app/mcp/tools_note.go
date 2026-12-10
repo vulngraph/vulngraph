@@ -26,6 +26,7 @@ type NoteWriter interface {
 var noteInputErrors = []error{
 	note.ErrInvalidSubjectKind, note.ErrMissingSubjectID, note.ErrSubjectIDTooLong, note.ErrInvalidText, note.ErrEmptyBody, note.ErrBodyTooLong,
 	note.ErrMissingExpiry, note.ErrExpiryInPast, note.ErrExpiryTooFar, note.ErrAgentExpiryTooFar, note.ErrTooManyNotes,
+	note.ErrTooManyAgentNotes,
 }
 
 // WithNotes registers the add_note write tool. Admin-only — the MCP endpoint

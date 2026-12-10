@@ -42,6 +42,29 @@ func (q *Queries) ConfirmNote(ctx context.Context, arg ConfirmNoteParams) (Note,
 	return i, err
 }
 
+const countActiveAgentNotes = `-- name: CountActiveAgentNotes :one
+SELECT count(*) FROM notes WHERE author_kind = 'agent' AND expires_at > $1::timestamptz
+`
+
+func (q *Queries) CountActiveAgentNotes(ctx context.Context, now time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveAgentNotes, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteExpiredNotes = `-- name: DeleteExpiredNotes :execrows
+DELETE FROM notes WHERE expires_at <= $1::timestamptz
+`
+
+func (q *Queries) DeleteExpiredNotes(ctx context.Context, now time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredNotes, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteNote = `-- name: DeleteNote :execrows
 DELETE FROM notes WHERE id = $1
 `
@@ -170,6 +193,15 @@ func (q *Queries) ListActiveNotes(ctx context.Context, arg ListActiveNotesParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAgentNotes = `-- name: LockAgentNotes :exec
+SELECT pg_advisory_xact_lock(hashtextextended('notes:agent', 0))
+`
+
+func (q *Queries) LockAgentNotes(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockAgentNotes)
+	return err
 }
 
 const lockNoteSubject = `-- name: LockNoteSubject :exec

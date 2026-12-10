@@ -752,7 +752,7 @@ export interface paths {
         put?: never;
         /**
          * Add a note to an asset or a finding (admin only)
-         * @description The author is taken from the session. On an API key (which an agent may hold) the note is stored as proposed with author_kind agent and expires_at may be at most 30 days away (400); a person's note is stored confirmed and may last up to 365 days. A subject holds at most 20 unexpired notes (409 beyond that).
+         * @description The author is taken from the session. On an API key (which an agent may hold) the note is stored as proposed with author_kind agent and expires_at may be at most 30 days away (400); a person's note is stored confirmed and may last up to 365 days. A subject holds at most 20 unexpired notes, and agents at most 5000 across every subject (409 beyond either).
          */
         post: operations["addNote"];
         delete?: never;

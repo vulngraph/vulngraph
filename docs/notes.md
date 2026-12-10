@@ -12,7 +12,8 @@ finding pages, and the investigation chat and MCP clients read them alongside th
   stops being shown when it expires, so context does not outlive the situation it described.
 - **An author and a creation date.** Adding, confirming and deleting a note are each written to
   the [audit trail](security-hardening.md#what-is-recorded).
-- **At most 20 unexpired notes** on one asset or finding.
+- **At most 20 unexpired notes** on one asset or finding, and at most 5000 unexpired agent notes
+  in total. The worker deletes expired notes once a day.
 
 ## Who can write, and what an agent's note is
 

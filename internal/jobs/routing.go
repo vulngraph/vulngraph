@@ -47,6 +47,7 @@ func allJobArgs() []river.JobArgs {
 		RefreshVMVulnArgs{},
 		RunSavedQueriesArgs{},
 		SuppressionExpiryArgs{},
+		NotePurgeArgs{},
 		SyncConnectorArgs{},
 		VerifyCIRoleArgs{},
 		LadybugRebuildArgs{},

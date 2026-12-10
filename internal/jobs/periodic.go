@@ -252,6 +252,14 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 			},
 			&river.PeriodicJobOpts{RunOnStart: true},
 		),
+		// RunOnStart: true for the same reason; the purge is idempotent.
+		river.NewPeriodicJob(
+			river.PeriodicInterval(notePurgeInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return NotePurgeArgs{}, scheduledOn(NotePurgeArgs{}, 26*time.Minute)
+			},
+			&river.PeriodicJobOpts{RunOnStart: true},
+		),
 		// RunOnStart: false — the boot sweep is EnqueueBootCorrelate, called by the
 		// worker itself (the leader may be the scanner, whose boot must not add a
 		// sweep). Unlike the 24h feeds above, a 30m interval cannot be starved by

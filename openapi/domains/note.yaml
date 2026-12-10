@@ -39,7 +39,8 @@ components:
           may hold) the note is stored as proposed with author_kind agent and
           expires_at may be at most 30 days away (400); a person's note is
           stored confirmed and may last up to 365 days. A subject holds at most
-          20 unexpired notes (409 beyond that).
+          20 unexpired notes, and agents at most 5000 across every subject
+          (409 beyond either).
         requestBody:
           required: true
           content:

@@ -240,7 +240,9 @@ type Deps struct {
 	// the worker wires it.
 	Forget   scopeForgetter
 	Suppress *suppress.Service
-	Respond  *respond.Service
+	// Notes purges expired notes. Nil leaves the purge a no-op.
+	Notes   NotePurger
+	Respond *respond.Service
 	// KEVFetcher, OSV and MalFeed are outbound feeds that are on by default.
 	// Nil means switched off (feeds.go): the periodic is not scheduled, but
 	// the worker stays registered and no-ops, because the OSV and image-vuln
@@ -457,6 +459,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	river.AddWorker(workers, &SuppressionExpiryWorker{
 		suppressions: expiringSuppressions(deps.Suppress), notify: noticeDeliverer(deps.Notify),
 	})
+	river.AddWorker(workers, &NotePurgeWorker{notes: deps.Notes})
 	if deps.FullPass != nil {
 		// Gated on the same dep the reenrich lane is: a pod that must not drive a
 		// corpus-wide re-enrichment must not consume the lane either, and

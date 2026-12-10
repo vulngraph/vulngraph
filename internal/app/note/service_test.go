@@ -28,12 +28,18 @@ type fakeRepo struct {
 
 func newFakeRepo() *fakeRepo { return &fakeRepo{rows: map[string]Note{}} }
 
-func (f *fakeRepo) InsertIfRoom(_ context.Context, n Note, now time.Time, maxActive int) (Note, error) {
-	active := 0
+func (f *fakeRepo) InsertIfRoom(_ context.Context, n Note, now time.Time, maxActive, maxAgent int) (Note, error) {
+	active, agents := 0, 0
 	for _, r := range f.rows {
 		if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID && !r.Expired(now) {
 			active++
 		}
+		if r.AuthorKind == AuthorAgent && !r.Expired(now) {
+			agents++
+		}
+	}
+	if n.AuthorKind == AuthorAgent && agents >= maxAgent {
+		return Note{}, ErrTooManyAgentNotes
 	}
 	if active >= maxActive {
 		return Note{}, ErrTooManyNotes
@@ -74,6 +80,17 @@ func (f *fakeRepo) Confirm(_ context.Context, id, by string, now time.Time) (Not
 	}
 	n.Status, n.ConfirmedBy, n.ConfirmedAt = StatusConfirmed, by, now
 	f.rows[id] = n
+	return n, nil
+}
+
+func (f *fakeRepo) DeleteExpired(_ context.Context, now time.Time) (int64, error) {
+	var n int64
+	for id, r := range f.rows {
+		if r.Expired(now) {
+			delete(f.rows, id)
+			n++
+		}
+	}
 	return n, nil
 }
 
@@ -278,6 +295,58 @@ func TestAdd_CapsUnexpiredNotesPerSubject(t *testing.T) {
 	}
 	_, err = svc.Add(ctx, newReq("fits now", 10*day))
 	require.NoError(t, err)
+}
+
+// Agent notes are capped across subjects, so a key cannot spread notes over
+// any number of subject ids; a person's notes do not count and are not capped.
+func TestAdd_AgentNoteGlobalCap(t *testing.T) {
+	repo := newFakeRepo()
+	for i := 0; i < MaxActiveAgentNotes; i++ {
+		id := fmt.Sprintf("00000000-0000-0000-0001-%012d", i)
+		repo.rows[id] = Note{ID: id, SubjectKind: SubjectAsset, SubjectID: fmt.Sprintf("s-%d", i),
+			AuthorKind: AuthorAgent, Status: StatusProposed, ExpiresAt: testNow.Add(day)}
+	}
+	svc, audit := clockedService(repo)
+
+	agent := newReq("one more", 10*day)
+	agent.SubjectID = "fresh-subject"
+	_, err := svc.Add(keyCtx(), agent)
+	require.ErrorIs(t, err, ErrTooManyAgentNotes)
+	agent.Agent = true
+	_, err = svc.Add(context.Background(), agent)
+	require.ErrorIs(t, err, ErrTooManyAgentNotes, "the MCP flag counts as an agent too")
+	require.Empty(t, audit.events)
+
+	person, err := svc.Add(context.Background(), newReq("a person's note", 10*day))
+	require.NoError(t, err)
+	require.Equal(t, AuthorPerson, person.AuthorKind)
+
+	// An expired agent note frees its place.
+	repo.rows["00000000-0000-0000-0001-000000000000"] = Note{ID: "00000000-0000-0000-0001-000000000000",
+		AuthorKind: AuthorAgent, ExpiresAt: testNow.Add(-time.Hour)}
+	_, err = svc.Add(keyCtx(), agent)
+	require.NoError(t, err)
+}
+
+// PurgeExpired deletes expired notes and keeps the rest.
+func TestPurgeExpired_DeletesOnlyExpiredNotes(t *testing.T) {
+	repo := newFakeRepo()
+	svc, audit := clockedService(repo)
+	keep, err := svc.Add(context.Background(), newReq("keep", 10*day))
+	require.NoError(t, err)
+	gone, err := svc.Add(context.Background(), newReq("gone", 10*day))
+	require.NoError(t, err)
+	n := repo.rows[gone.ID]
+	n.ExpiresAt = testNow
+	repo.rows[gone.ID] = n
+	audit.events = nil
+
+	purged, err := svc.PurgeExpired(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, purged)
+	require.Contains(t, repo.rows, keep.ID)
+	require.NotContains(t, repo.rows, gone.ID)
+	require.Empty(t, audit.events)
 }
 
 func TestForSubject_NewestFirstAndSkipsExpired(t *testing.T) {

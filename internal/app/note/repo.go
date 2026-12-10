@@ -25,8 +25,10 @@ func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool, q: sqlcg
 
 // InsertIfRoom takes a per-subject advisory lock for the transaction, so
 // concurrent adds on one subject count and insert one at a time. Without it,
-// READ COMMITTED lets every concurrent insert see the same count.
-func (r *PGRepo) InsertIfRoom(ctx context.Context, n Note, now time.Time, maxActive int) (Note, error) {
+// READ COMMITTED lets every concurrent insert see the same count. An agent's
+// note first takes the agent-notes lock, for the same reason across subjects;
+// a person's note never takes it, so the two lock orders cannot deadlock.
+func (r *PGRepo) InsertIfRoom(ctx context.Context, n Note, now time.Time, maxActive, maxAgent int) (Note, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return Note{}, fmt.Errorf("InsertIfRoom: begin: %w", err)
@@ -34,6 +36,18 @@ func (r *PGRepo) InsertIfRoom(ctx context.Context, n Note, now time.Time, maxAct
 	defer func() { _ = tx.Rollback(ctx) }() // no-op after a successful commit
 
 	q := r.q.WithTx(tx)
+	if n.AuthorKind == AuthorAgent {
+		if err := q.LockAgentNotes(ctx); err != nil {
+			return Note{}, fmt.Errorf("InsertIfRoom: agent lock: %w", err)
+		}
+		active, err := q.CountActiveAgentNotes(ctx, now)
+		if err != nil {
+			return Note{}, fmt.Errorf("InsertIfRoom: count agent notes: %w", err)
+		}
+		if active >= int64(maxAgent) {
+			return Note{}, ErrTooManyAgentNotes
+		}
+	}
 	if err := q.LockNoteSubject(ctx, sqlcgen.LockNoteSubjectParams{SubjectKind: n.SubjectKind, SubjectID: n.SubjectID}); err != nil {
 		return Note{}, fmt.Errorf("InsertIfRoom: lock: %w", err)
 	}
@@ -99,6 +113,15 @@ func (r *PGRepo) Delete(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// DeleteExpired removes every note that expired by now.
+func (r *PGRepo) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	n, err := r.q.DeleteExpiredNotes(ctx, now)
+	if err != nil {
+		return 0, fmt.Errorf("DeleteExpired: %w", err)
+	}
+	return n, nil
 }
 
 // insertAudit appends to the shared audit trail. Same table and column order as

@@ -15,9 +15,12 @@ import (
 // Repo persists notes. PGRepo implements it.
 type Repo interface {
 	// InsertIfRoom stores n unless the subject already has maxActive unexpired
-	// notes at now (ErrTooManyNotes). The count and the insert run under a
-	// per-subject lock, so the cap holds under concurrent adds.
-	InsertIfRoom(ctx context.Context, n Note, now time.Time, maxActive int) (Note, error)
+	// notes at now (ErrTooManyNotes), or n is an agent's and maxAgent unexpired
+	// agent notes exist (ErrTooManyAgentNotes). The counts and the insert run
+	// under locks, so both caps hold under concurrent adds.
+	InsertIfRoom(ctx context.Context, n Note, now time.Time, maxActive, maxAgent int) (Note, error)
+	// DeleteExpired removes every note that expired by now and reports how many.
+	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
 	// ListActive returns the subject's notes that expire after now, newest first.
 	ListActive(ctx context.Context, kind, subjectID string, now time.Time) ([]Note, error)
 	// Get returns a note whether or not it has expired (ErrNotFound if absent).
@@ -55,7 +58,8 @@ func viaAPIKey(ctx context.Context) bool {
 
 // Add stores a note. A note from a caller that may be an agent (in.Agent, or
 // any request on an API key) is stored proposed and capped at AgentMaxExpiry;
-// a person's note is stored confirmed. ErrTooManyNotes when the subject is full.
+// a person's note is stored confirmed. ErrTooManyNotes when the subject is full,
+// ErrTooManyAgentNotes when an agent's note would pass MaxActiveAgentNotes.
 func (s *Service) Add(ctx context.Context, in NewNote) (Note, error) {
 	in, err := normalize(in)
 	if err != nil {
@@ -73,7 +77,7 @@ func (s *Service) Add(ctx context.Context, in NewNote) (Note, error) {
 	if agent {
 		n.AuthorKind, n.Status = AuthorAgent, StatusProposed
 	}
-	saved, err := s.repo.InsertIfRoom(ctx, n, now, MaxActivePerSubject)
+	saved, err := s.repo.InsertIfRoom(ctx, n, now, MaxActivePerSubject, MaxActiveAgentNotes)
 	if err != nil {
 		return Note{}, fmt.Errorf("Add: %w", err)
 	}
@@ -144,6 +148,17 @@ func (s *Service) Delete(ctx context.Context, id, by string) error {
 	}
 	s.recordAudit(ctx, AuditActionDelete, n, by, map[string]any{"author": n.Author, "status": n.Status, "body": n.Body})
 	return nil
+}
+
+// PurgeExpired deletes the notes that have expired. Reads already skip them;
+// this keeps the table, and the agent-note count, from growing without bound.
+// Unaudited: no one acted, and each note's add row records its expiry.
+func (s *Service) PurgeExpired(ctx context.Context) (int64, error) {
+	n, err := s.repo.DeleteExpired(ctx, s.now())
+	if err != nil {
+		return 0, fmt.Errorf("PurgeExpired: %w", err)
+	}
+	return n, nil
 }
 
 // ForSubject returns the subject's unexpired notes, newest first. A failed

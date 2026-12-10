@@ -104,6 +104,9 @@ contain breaking changes; they are called out in its entry.
 
 ### Changed
 
+- `POST /api/mcp` accepts request bodies up to 4 MiB plus 64 KiB (was 1 MiB), so
+  `submit_package_inventory` takes the same inventory size as the REST routes. The larger cap applies to
+  every MCP tool call.
 - Chat now writes its conversation to the provider's prompt cache, so recorded chat spend
   includes cache writes. A price entry without `cache_write` charges them at twice the input
   price; set `cache_write` in `LLM_PRICES` from your provider's price list to keep the

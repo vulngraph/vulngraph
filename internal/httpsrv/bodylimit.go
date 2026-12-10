@@ -21,7 +21,14 @@ var routeBodyLimits = map[string]int64{
 	"/api/chat": 8 << 20,
 	// A customer agent's package inventory (up to 10,000 packages).
 	"/api/package-inventory": pkginv.MaxBodyBytes,
+	// MCP carries the same inventory as submit_package_inventory arguments,
+	// which the tool itself caps at pkginv.MaxBodyBytes; the headroom is the
+	// JSON-RPC envelope. This raises the cap for every MCP tool call.
+	"/api/mcp": pkginv.MaxBodyBytes + mcpEnvelopeBytes,
 }
+
+// mcpEnvelopeBytes is room for the JSON-RPC request around a tool's arguments.
+const mcpEnvelopeBytes = 64 << 10
 
 func bodyLimitFor(path string) int64 {
 	if n, ok := routeBodyLimits[path]; ok {

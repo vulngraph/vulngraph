@@ -106,6 +106,22 @@ func TestWithBodyLimit_PackageInventoryRoutes(t *testing.T) {
 	require.Equal(t, defaultMaxBodyBytes, bodyLimitFor("/api/assets/i-0abc/changes"), "other asset routes keep the default")
 }
 
+// The MCP submit_package_inventory tool takes the same inventory the REST
+// routes do, so /api/mcp admits an inventory of the full size plus its
+// JSON-RPC envelope.
+func TestBodyLimitFor_MCPAdmitsAFullInventory(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want int64
+	}{
+		{"/api/mcp", int64(pkginv.MaxBodyBytes) + mcpEnvelopeBytes},
+		{"/api/package-inventory", int64(pkginv.MaxBodyBytes)},
+		{"/api/mcp/other", defaultMaxBodyBytes},
+	} {
+		require.Equal(t, tc.want, bodyLimitFor(tc.path), tc.path)
+	}
+}
+
 // A runtime-events delivery is capped at the default limit, which the decoder's
 // own MaxBodyBytes matches: the transport cuts the body, the decoder never sees more.
 func TestBodyLimit_RuntimeEventsMatchesTheDecoder(t *testing.T) {

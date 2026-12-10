@@ -133,7 +133,7 @@ rule as every other inventory (48 hours), so submit at least daily.
 
 | Limit | Value |
 | --- | --- |
-| Body | 4 MiB |
+| Body | 4 MiB, over REST and over MCP (where the request may be up to 64 KiB larger for the JSON-RPC envelope) |
 | Packages | 10,000 per submission (the same cap as the SSM path, which records such a host as `over_package_cap`); over it is refused, never truncated |
 | `observed_at` | at most 5 minutes in the future and 30 days old |
 | Rate | 120 requests a minute per key, checked before the body is read, and 60 an hour per key and asset (429 with `Retry-After`) |

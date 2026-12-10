@@ -2,6 +2,7 @@ package explore
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"testing"
 
@@ -141,6 +142,15 @@ func TestExpandNode(t *testing.T) {
 func TestExpandNode_EmptyID(t *testing.T) {
 	_, err := NewService(graph()).ExpandNode(context.Background(), "", nil, DirectionBoth)
 	require.ErrorIs(t, err, ErrInvalidSpec)
+}
+
+func TestRun_RefusesTooManyStepsBeforeAnyRead(t *testing.T) {
+	repo := graph()
+	repo.seedErr = errors.New("seed read")
+	_, err := NewService(repo).Run(context.Background(), GraphQuerySpec{
+		Seed: NodeMatch{IDs: []string{"a"}}, Traverse: make([]Traverse, maxTraverseSteps+1),
+	})
+	require.ErrorIs(t, err, ErrTooManySteps)
 }
 
 type fakeTranslator struct {

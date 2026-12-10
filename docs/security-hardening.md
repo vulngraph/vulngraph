@@ -672,7 +672,7 @@ proxy or ingress that terminates TLS, and do not publish `ADDR` directly.
   ClickHouse fallback; the ClickHouse BFS fallback only runs parameterised
   SELECTs. Caller Cypher runs on a two-connection pool that scheduled
   detections also use, so `POST /api/graph/cypher`, the query-health and DSPM
-  routes and `run_cypher` share a per-user budget
+  routes, `run_cypher` and the structured `POST /api/graph/query` share a per-user budget
   (`CYPHER_RATE_LIMIT_PER_USER`, default 30 a minute; 429 with `Retry-After`).
   There is no queue or per-user concurrency cap, so several users sending slow
   queries can still hold both connections for the engine timeout.

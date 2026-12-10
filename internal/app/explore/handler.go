@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/graphquery"
@@ -47,10 +48,20 @@ type Handler struct {
 	cypher       CypherRunner      // optional; nil when Ladybug is not running
 	nodeStats    NodeStatsProvider // optional; nil when no graph engine is configured
 	namedQueries []NamedQueryEntry
+	now          func() time.Time
+
+	// healthMu also serialises probing, so concurrent callers share one run.
+	healthMu sync.Mutex
+	health   []queryHealth
+	healthAt time.Time
 }
 
+// queryHealthTTL is how long one QueryHealth probe run is served before the
+// catalog is probed again: a run executes every named query on the engine.
+const queryHealthTTL = time.Minute
+
 func NewHandler(svc *Service, cypher CypherRunner) *Handler {
-	return &Handler{svc: svc, cypher: cypher}
+	return &Handler{svc: svc, cypher: cypher, now: time.Now}
 }
 
 // WithNodeStats wires the NodeStatsProvider behind GET /api/graph/{status,stats}.
@@ -73,6 +84,10 @@ func (h *Handler) Query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.svc.Run(r.Context(), spec)
+	if errors.Is(err, ErrTooManySteps) {
+		errs.WriteHTTPError(w, errs.InvalidInput(fmt.Sprintf("traverse may have at most %d steps", maxTraverseSteps)))
+		return
+	}
 	if errors.Is(err, ErrNoSeed) || errors.Is(err, ErrInvalidSpec) {
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
@@ -200,49 +215,66 @@ type cypherRequest struct {
 // Empty is therefore reported separately — a parses-but-can-never-return query
 // is a real defect that must be visible, not a pass. Probed distinguishes "we
 // checked" from the parameterised entries we cannot check at all, which report
-// healthy: false because nothing was measured.
+// healthy: false because nothing was measured. A completed run is served for
+// queryHealthTTL, so repeated calls do not re-run the catalog on the engine.
 func (h *Handler) QueryHealth(w http.ResponseWriter, r *http.Request) {
-	type result struct {
-		Name    string `json:"name"`
-		Healthy bool   `json:"healthy"`
-		Probed  bool   `json:"probed"`
-		Empty   bool   `json:"empty,omitempty"`
-		Error   string `json:"error,omitempty"`
-	}
 	if h.cypher == nil {
 		errs.WriteHTTPError(w, errs.Unavailable("graph engine not available"))
 		return
 	}
-	results := make([]result, 0, len(h.namedQueries))
+	h.healthMu.Lock()
+	defer h.healthMu.Unlock()
+	if h.health == nil || h.now().Sub(h.healthAt) >= queryHealthTTL {
+		results := h.probeNamedQueries(r.Context())
+		if r.Context().Err() != nil {
+			// a cancelled caller's probes all failed for its own reason
+			writeJSON(r.Context(), w, http.StatusOK, results)
+			return
+		}
+		h.health, h.healthAt = results, h.now()
+	}
+	writeJSON(r.Context(), w, http.StatusOK, h.health)
+}
+
+type queryHealth struct {
+	Name    string `json:"name"`
+	Healthy bool   `json:"healthy"`
+	Probed  bool   `json:"probed"`
+	Empty   bool   `json:"empty,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+func (h *Handler) probeNamedQueries(ctx context.Context) []queryHealth {
+	results := make([]queryHealth, 0, len(h.namedQueries))
 	for _, q := range h.namedQueries {
 		if len(q.Params) > 0 || q.Inventory {
 			// Parameterized and inventory-backed queries cannot be probed
 			// through the raw Cypher runner.
-			results = append(results, result{Name: q.Name, Healthy: false, Probed: false})
+			results = append(results, queryHealth{Name: q.Name, Healthy: false, Probed: false})
 			continue
 		}
 		// Cap to 1 node via maxNodes — keeps the probe fast without
 		// rewriting the query's own LIMIT clause.
-		probeCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		res, err := h.cypher.RunCypher(probeCtx, q.Query, 1, 1)
 		cancel()
 		if err != nil {
 			// The raw engine error can carry query text and graph internals; it
 			// goes to the log, and the caller gets a fixed category.
-			log.FromContext(r.Context()).Warn().Err(err).Str("query", q.Name).Msg("named query health probe failed")
+			log.FromContext(ctx).Warn().Err(err).Str("query", q.Name).Msg("named query health probe failed")
 			msg := "probe failed (see server logs)"
 			if errors.Is(err, context.DeadlineExceeded) {
 				msg = "probe timed out"
 			}
-			results = append(results, result{Name: q.Name, Healthy: false, Probed: true, Error: msg})
+			results = append(results, queryHealth{Name: q.Name, Healthy: false, Probed: true, Error: msg})
 			continue
 		}
 		// Rows covers the scalar/tabular shape, Nodes the graph shape — a query
 		// populates one or the other, so emptiness means neither produced anything.
 		empty := len(res.Nodes) == 0 && len(res.Rows) == 0
-		results = append(results, result{Name: q.Name, Healthy: true, Probed: true, Empty: empty})
+		results = append(results, queryHealth{Name: q.Name, Healthy: true, Probed: true, Empty: empty})
 	}
-	writeJSON(r.Context(), w, http.StatusOK, results)
+	return results
 }
 
 // Graph engine states reported by Status.

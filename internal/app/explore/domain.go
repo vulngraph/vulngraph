@@ -221,6 +221,8 @@ func (h GraphHealth) MultiHopMayBeIncomplete() (incomplete, known bool) {
 var (
 	ErrInvalidSpec = errors.New("explore: invalid query spec")
 	ErrNoSeed      = errors.New("explore: query must match at least one seed node")
+	// ErrTooManySteps is a spec with more than maxTraverseSteps traverse steps.
+	ErrTooManySteps = errors.New("explore: too many traverse steps")
 	// ErrInvalidQuery matches every *QueryRejection: Cypher the engine (or the
 	// read-only guard) refused to run. The caller's mistake, not a failure.
 	ErrInvalidQuery = errors.New("explore: invalid graph query")

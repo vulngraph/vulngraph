@@ -65,12 +65,12 @@ func TestCypherRoutes_AreBudgetedPerUser(t *testing.T) {
 			Security: SecurityConfig{CypherLimiter: auth.NewKeyedLimiter(1, 1)},
 		})
 	}
-	for _, path := range []string{"/api/graph/cypher"} {
+	for _, path := range []string{"/api/graph/cypher", "/api/graph/query"} {
 		srv := newSrv()
-		require.NotEqual(t, http.StatusTooManyRequests, post(srv, path, `{}`).Code, "the first call reaches the handler")
-		rec := post(srv, path, `{}`)
-		require.Equal(t, http.StatusTooManyRequests, rec.Code)
-		require.NotEmpty(t, rec.Header().Get("Retry-After"))
+		require.NotEqual(t, http.StatusTooManyRequests, post(srv, path, `not json`).Code, "the first call reaches the handler")
+		rec := post(srv, path, `not json`)
+		require.Equal(t, http.StatusTooManyRequests, rec.Code, path)
+		require.NotEmpty(t, rec.Header().Get("Retry-After"), path)
 	}
 	for _, c := range []struct{ method, path string }{
 		{http.MethodGet, "/api/graph/queries/health"},

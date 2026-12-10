@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -50,6 +51,31 @@ func TestQueryHandler_NoSeed_400(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.Query(rec, req)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestQueryHandler_TraverseStepCap(t *testing.T) {
+	steps := func(n int) string {
+		return `{"seed":{"ids":["a"]},"traverse":[` + strings.TrimSuffix(strings.Repeat(`{"max_hops":1},`, n), ",") + `]}`
+	}
+	for _, tc := range []struct {
+		steps int
+		want  int
+	}{
+		{maxTraverseSteps, http.StatusOK},
+		{maxTraverseSteps + 1, http.StatusBadRequest},
+		{1000, http.StatusBadRequest},
+	} {
+		repo := graph()
+		repo.seeds = []Node{{ID: "a"}}
+		h := NewHandler(NewService(repo), nil)
+		rec := httptest.NewRecorder()
+		h.Query(rec, httptest.NewRequest(http.MethodPost, "/api/graph/query", strings.NewReader(steps(tc.steps))))
+		require.Equal(t, tc.want, rec.Code, "%d steps", tc.steps)
+		if tc.want == http.StatusBadRequest {
+			require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+			require.Contains(t, rec.Body.String(), fmt.Sprintf("at most %d steps", maxTraverseSteps))
+		}
+	}
 }
 
 func TestTranslateHandler_ReturnsSpec(t *testing.T) {
@@ -376,6 +402,38 @@ func TestQueryHealth_ReportsEmptyNotHealthy(t *testing.T) {
 	require.Equal(t, struct{ healthy, probed, empty bool }{false, true, false}, byName["broken"])
 	// Cannot be probed → nothing was measured, so it does not claim health.
 	require.Equal(t, struct{ healthy, probed, empty bool }{false, false, false}, byName["parameterised"])
+}
+
+func TestQueryHealth_ServesOneProbeRunForTheTTL(t *testing.T) {
+	cypher := &countingCypher{}
+	now := time.Unix(1_700_000_000, 0)
+	h := NewHandler(NewService(graph()), cypher).WithNamedQueries([]NamedQueryEntry{
+		{Name: "one", Query: "A"}, {Name: "two", Query: "B"},
+	})
+	h.now = func() time.Time { return now }
+	get := func(ctx context.Context) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.QueryHealth(rec, httptest.NewRequest(http.MethodGet, "/api/graph/queries/health", nil).WithContext(ctx))
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec
+	}
+	first := get(context.Background())
+	require.Equal(t, 2, cypher.calls)
+	now = now.Add(queryHealthTTL - time.Second)
+	require.Equal(t, first.Body.String(), get(context.Background()).Body.String())
+	require.Equal(t, 2, cypher.calls, "a cached run is served inside the TTL")
+
+	now = now.Add(time.Second)
+	get(context.Background())
+	require.Equal(t, 4, cypher.calls, "the catalog is probed again once the TTL passes")
+
+	// A run whose caller went away is not cached: its probes measured nothing.
+	now = now.Add(queryHealthTTL)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	get(cancelled)
+	get(context.Background())
+	require.Equal(t, 8, cypher.calls)
 }
 
 func TestQueryHealth_NoEngineIsProblem503(t *testing.T) {

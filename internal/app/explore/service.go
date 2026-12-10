@@ -15,6 +15,9 @@ const (
 	defaultMaxEdges = 2000
 	hardMaxEdges    = 5000
 	maxHopsPerStep  = 5
+	// maxTraverseSteps bounds the Neighbors calls one spec can make
+	// (steps x hops). The UI library and the package queries use at most two.
+	maxTraverseSteps = 5
 )
 
 // DeletionVerifier excludes proven-deleted identities without treating an
@@ -117,6 +120,9 @@ func (s *Service) Translate(ctx context.Context, nl string) (GraphQuerySpec, err
 
 // Run compiles and executes a spec as a bounded breadth-first traversal.
 func (s *Service) Run(ctx context.Context, spec GraphQuerySpec) (Result, error) {
+	if len(spec.Traverse) > maxTraverseSteps {
+		return Result{}, fmt.Errorf("Run: %d traverse steps: %w", len(spec.Traverse), ErrTooManySteps)
+	}
 	maxNodes := clamp(spec.MaxNodes, defaultMaxNodes, hardMaxNodes)
 	maxEdges := clamp(spec.MaxEdges, defaultMaxEdges, hardMaxEdges)
 

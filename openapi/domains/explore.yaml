@@ -19,6 +19,7 @@ components:
                 schema: { $ref: '#/components/schemas/GraphResult' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
 
     translateQuery:
       post:
@@ -403,6 +404,7 @@ components:
         seed: { $ref: '#/components/schemas/NodeMatch' }
         traverse:
           type: array
+          maxItems: 5
           items: { $ref: '#/components/schemas/Traverse' }
         max_nodes: { type: integer }
         max_edges: { type: integer }

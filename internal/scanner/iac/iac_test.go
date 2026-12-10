@@ -1,7 +1,9 @@
 package iac
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -135,4 +137,42 @@ func TestPolicyGrantsWildcardAdmin(t *testing.T) {
 	require.False(t, policyGrantsWildcardAdmin(`{"Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}`))
 	require.False(t, policyGrantsWildcardAdmin(`{"Statement":[{"Effect":"Deny","Action":"*","Resource":"*"}]}`))
 	require.False(t, policyGrantsWildcardAdmin(`not json`))
+}
+
+// Nested literal for expressions expand exponentially: evaluated, this
+// attribute builds 20^8 elements. A for expression is never evaluated, and the
+// attribute is unknown, so a check that needs it raises nothing on a guess.
+func TestParseHCL_NestedForNotEvaluated(t *testing.T) {
+	r := "[" + strings.Repeat("1,", 19) + "1]"
+	expr := "1"
+	for range 8 {
+		expr = "[for x in " + r + " : " + expr + "]"
+	}
+	tf := `
+resource "aws_db_instance" "db" {
+  publicly_accessible = true
+  storage_encrypted   = ` + expr + `
+  identifier          = "%{for x in ["a", "b"]}${x}%{endfor}"
+}
+`
+	type parsed struct {
+		rs  []Resource
+		err error
+	}
+	done := make(chan parsed, 1)
+	go func() {
+		rs, err := ParseHCL("bomb.tf", tf)
+		done <- parsed{rs, err}
+	}()
+	select {
+	case p := <-done:
+		require.NoError(t, p.err)
+		rs := p.rs
+		require.Len(t, rs, 1)
+		require.NotContains(t, rs[0].Attrs, "storage_encrypted")
+		require.NotContains(t, rs[0].Attrs, "identifier", "a template for directive is a for expression too")
+		require.Equal(t, Value{Kind: "bool", Bool: true}, rs[0].Attrs["publicly_accessible"])
+	case <-time.After(5 * time.Second):
+		t.Fatal("ParseHCL evaluated the nested for expression")
+	}
 }

@@ -73,10 +73,14 @@ func ParseHCL(filename, content string) ([]Resource, error) {
 }
 
 // attrsOf evaluates a body's attributes to literal Values, skipping any that
-// reference variables (expr.Value with a nil context errors on those).
+// reference variables (expr.Value with a nil context errors on those) and any
+// containing a for expression, which is left unknown like a variable.
 func attrsOf(body *hclsyntax.Body) map[string]Value {
 	attrs := map[string]Value{}
 	for name, attr := range body.Attributes {
+		if hasFor(attr.Expr) {
+			continue
+		}
 		v, diags := attr.Expr.Value(nil)
 		if diags.HasErrors() || v.IsNull() || !v.IsKnown() {
 			continue
@@ -86,6 +90,21 @@ func attrsOf(body *hclsyntax.Body) map[string]Value {
 		}
 	}
 	return attrs
+}
+
+// hasFor reports whether expr contains a for expression, including a template's
+// %{for} directive, which parses to one. Nested literal for expressions expand
+// exponentially when evaluated, so a few hundred bytes of HCL can keep Value
+// busy for hours, and it takes no context to cancel it.
+func hasFor(expr hclsyntax.Expression) bool {
+	found := false
+	_ = hclsyntax.VisitAll(expr, func(n hclsyntax.Node) hcl.Diagnostics {
+		if _, ok := n.(*hclsyntax.ForExpr); ok {
+			found = true
+		}
+		return nil
+	})
+	return found
 }
 
 func toValue(v cty.Value) (Value, bool) {

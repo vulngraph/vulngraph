@@ -184,6 +184,10 @@ contain breaking changes; they are called out in its entry.
   refused with 400 instead of replacing the stored secret; a test send that fails before delivery
   answers a generic 500 instead of echoing the internal error; and a webhook blocked as an internal
   address no longer names the resolved address in `last_error`.
+- Terraform scanning never evaluates `for` expressions. Nested literal `for` expressions expand
+  exponentially, so a few hundred bytes in a repository's `.tf` could keep the scan busy for hours. An
+  attribute containing one is left unknown, as one that references a variable already is, and no check
+  raises an issue on it.
 - Container image scans decode zstd layers with a 64 MiB window cap and one decoder goroutine. The
   registry library's default decoder accepted the 512 MiB maximum, which a layer's frame header alone
   could make the scanner allocate. A layer declaring a larger window is reported as unreadable and the

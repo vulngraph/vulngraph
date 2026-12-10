@@ -5767,6 +5767,14 @@ var mutations = []Mutation{
 		New:  "zstd.NewReader(br, zstd.WithDecoderConcurrency(1))",
 		Why:  "a zstd layer's frame header can make the scanner allocate the library's 512 MiB default window",
 	},
+	{
+		Guard: "TestParseHCL_NestedForNotEvaluated", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform.go",
+		Old:  "\t\tif hasFor(attr.Expr) {\n",
+		New:  "\t\tif false && hasFor(attr.Expr) {\n",
+		Why: "a few hundred bytes of nested for expressions in a repository's .tf keep the scan evaluating for hours, " +
+			"with no context to cancel it",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

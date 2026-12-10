@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
+
+	"github.com/vulngraph/vulngraph/internal/app/diskscan/envelope"
 )
 
 const chartDir = "../../deploy/helm-chart/graph/"
@@ -251,4 +255,17 @@ func TestChartFrameworksDirOnlyWhenConfigured(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(on, "name: FRAMEWORKS_DIR"), "only the serve container reads it")
 	assert.Contains(t, on, "mountPath: /etc/vulngraph/frameworks")
 	assert.Contains(t, on, `name: "my-frameworks"`)
+}
+
+// The derived envelope key is the whole SHA-256 digest of its label and
+// secretKey: truncating it to 32 hex characters left 128 bits of key.
+func TestChartDerivedEnvelopeKeyKeepsTheFullDigest(t *testing.T) {
+	out := helmRender(t, "--set", "config.diskScanEnabled=true")
+	m := regexp.MustCompile(`(?m)^  disk-scan-envelope-key: "([^"]*)"$`).FindStringSubmatch(out)
+	require.NotNil(t, m, "the envelope key is rendered with disk scanning on")
+	want := sha256.Sum256([]byte("disk-scan-envelope|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="))
+	assert.Equal(t, hex.EncodeToString(want[:]), m[1])
+	k, err := envelope.ParseKey(m[1])
+	require.NoError(t, err)
+	assert.Equal(t, want[:], k[:], "the binary reads the rendered value as the full digest")
 }

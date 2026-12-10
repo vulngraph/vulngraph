@@ -126,6 +126,12 @@ contain breaking changes; they are called out in its entry.
 - Breaking: creating a connector (`POST /api/connectors`) takes a signed-in session; an API key or
   agent access token gets 403. `graph bootstrap` needs an admin's session token in
   `GRAPH_ADMIN_TOKEN` (`graph user token`), not an API key.
+- The Helm chart's derived disk-scan envelope key (no `secret.diskScanEnvelopeKey` set) is now
+  the full SHA-256 digest, 64 hex characters, which `DISK_SCAN_ENVELOPE_KEY` accepts alongside
+  base64. It was 32 hex characters, so it held 128 bits instead of 256. The value changes on
+  upgrade: nothing durable is sealed under it, but volume jobs queued under the old key
+  before the worker and scanner restart record a read error and the next hourly plan reads
+  those volumes again. A key you set yourself is unchanged.
 
 ### Removed
 

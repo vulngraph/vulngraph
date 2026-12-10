@@ -5334,18 +5334,27 @@ var mutations = []Mutation{
 		File: "deploy/helm-chart/graph/templates/secret.yaml",
 		Old: "  {{- if .Values.config.diskScanEnabled }}\n" +
 			"  # Seals disk-scan credentials for the scanner pod. Derived from secretKey, like\n" +
-			"  # the ladybug RPC secret, so it reveals nothing about it; set\n" +
+			"  # the ladybug RPC secret, so it reveals nothing about it: the whole 64-hex\n" +
+			"  # SHA-256 digest, which the binary reads as the 32 key bytes. Set\n" +
 			"  # secret.diskScanEnvelopeKey (base64 of 32 bytes) for an independent one.\n" +
 			"  # Rendered only when disk scanning is on: off means no key exists at all.\n" +
-			"  disk-scan-envelope-key: {{ default (printf \"disk-scan-envelope|%s\" .Values.secret.secretKey | sha256sum | trunc 32 | b64enc) .Values.secret.diskScanEnvelopeKey | quote }}\n" +
+			"  disk-scan-envelope-key: {{ default (printf \"disk-scan-envelope|%s\" .Values.secret.secretKey | sha256sum) .Values.secret.diskScanEnvelopeKey | quote }}\n" +
 			"  {{- end }}\n",
 		New: "  # Seals disk-scan credentials for the scanner pod. Derived from secretKey, like\n" +
-			"  # the ladybug RPC secret, so it reveals nothing about it; set\n" +
+			"  # the ladybug RPC secret, so it reveals nothing about it: the whole 64-hex\n" +
+			"  # SHA-256 digest, which the binary reads as the 32 key bytes. Set\n" +
 			"  # secret.diskScanEnvelopeKey (base64 of 32 bytes) for an independent one.\n" +
 			"  # Rendered only when disk scanning is on: off means no key exists at all.\n" +
-			"  disk-scan-envelope-key: {{ default (printf \"disk-scan-envelope|%s\" .Values.secret.secretKey | sha256sum | trunc 32 | b64enc) .Values.secret.diskScanEnvelopeKey | quote }}\n",
+			"  disk-scan-envelope-key: {{ default (printf \"disk-scan-envelope|%s\" .Values.secret.secretKey | sha256sum) .Values.secret.diskScanEnvelopeKey | quote }}\n",
 		Why: "the disk-scan envelope key is rendered into the Secret even with disk scanning off, so \"off\" still " +
 			"leaves a credential-sealing key in the cluster",
+	},
+	{
+		Guard: "TestChartDerivedEnvelopeKeyKeepsTheFullDigest", Pkg: "./cmd/graph",
+		File: "deploy/helm-chart/graph/templates/secret.yaml",
+		Old:  "secretKey | sha256sum) .Values.secret.diskScanEnvelopeKey",
+		New:  "secretKey | sha256sum | trunc 32 | b64enc) .Values.secret.diskScanEnvelopeKey",
+		Why:  "the derived disk-scan envelope key keeps 32 hex characters of the digest, so it holds 128 bits instead of 256",
 	},
 	{
 		Guard: "TestChartFrameworksDirOnlyWhenConfigured", Pkg: "./cmd/graph",

@@ -12,6 +12,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,9 +36,17 @@ var (
 // Key is the envelope key.
 type Key [keyLen]byte
 
-// ParseKey reads a standard base64 encoding of exactly 32 bytes.
-func ParseKey(b64 string) (Key, error) {
-	raw, err := base64.StdEncoding.DecodeString(b64)
+// ParseKey reads 32 bytes, either as 64 hex characters (the form the Helm
+// chart derives from secretKey) or as their standard base64 encoding. A 64
+// character string is never base64 of 32 bytes, which is 44 characters long.
+func ParseKey(s string) (Key, error) {
+	var raw []byte
+	var err error
+	if len(s) == 2*keyLen {
+		raw, err = hex.DecodeString(s)
+	} else {
+		raw, err = base64.StdEncoding.DecodeString(s)
+	}
 	if err != nil {
 		return Key{}, fmt.Errorf("ParseKey: %w", err)
 	}

@@ -1,7 +1,9 @@
 package envelope
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -77,14 +79,34 @@ func TestSealRequiresBinding(t *testing.T) {
 }
 
 func TestParseKey(t *testing.T) {
-	good := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))
-	k, err := ParseKey(good)
-	require.NoError(t, err)
-	require.Equal(t, byte('k'), k[0])
-
-	for _, bad := range []string{"", "not base64!", base64.StdEncoding.EncodeToString([]byte("short"))} {
-		_, err := ParseKey(bad)
-		require.Error(t, err, bad)
+	digest := sha256.Sum256([]byte("disk-scan-envelope|secret"))
+	tests := []struct {
+		name string
+		in   string
+		want []byte
+	}{
+		{"base64 of 32 bytes", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))), []byte(strings.Repeat("k", 32))},
+		{"64 hex characters keep all 256 bits", hex.EncodeToString(digest[:]), digest[:]},
+		{"upper-case hex", strings.ToUpper(hex.EncodeToString(digest[:])), digest[:]},
+		// what the chart derived before: base64 of 32 hex characters
+		{"base64 of a truncated hex digest", base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString(digest[:])[:32])), []byte(hex.EncodeToString(digest[:])[:32])},
+		{"empty", "", nil},
+		{"not base64", "not base64!", nil},
+		{"base64 of too few bytes", base64.StdEncoding.EncodeToString([]byte("short")), nil},
+		{"base64 of too many bytes", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 48))), nil},
+		{"64 characters that are not hex", strings.Repeat("z", 64), nil},
+		{"63 hex characters", hex.EncodeToString(digest[:])[:63], nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			k, err := ParseKey(tc.in)
+			if tc.want == nil {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, k[:])
+		})
 	}
 }
 

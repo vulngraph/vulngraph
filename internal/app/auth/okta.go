@@ -79,7 +79,7 @@ func (h *Handler) OktaOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, h.cookie(oauthStateCookie, "", -1))
 
-	token, err := h.oktaOauthConfig(r).Exchange(r.Context(), r.URL.Query().Get("code"))
+	token, err := h.oktaOauthConfig(r).Exchange(exchangeContext(r.Context()), r.URL.Query().Get("code"))
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("okta oauth exchange failed")
 		errs.WriteHTTPError(w, errs.Internal("OAuth exchange failed"))

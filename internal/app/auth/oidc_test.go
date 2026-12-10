@@ -3,9 +3,13 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 )
 
 func (f *fakeRepo) GetUserCredentialsByOIDC(_ context.Context, issuer, subject string) (UserCredentials, error) {
@@ -121,4 +125,32 @@ func TestLoginOIDC_DisabledUserRefused(t *testing.T) {
 	repo.disable("admin@example.com")
 	_, _, err = svc.LoginOIDC(ctx, id, Provisioning{Role: RoleViewer})
 	require.ErrorIs(t, err, ErrUserDisabled)
+}
+
+// The code exchange must not fall back to oauth2's default client (no
+// timeout, no SSRF guard): exchangeContext supplies a guarded, bounded one.
+// The guard refuses the loopback token server, which proves the exchange used
+// it; without exchangeContext the same exchange reaches the server.
+func TestExchangeContext_UsesGuardedClient(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer"}`))
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &oauth2.Config{ClientID: "c", Endpoint: oauth2.Endpoint{TokenURL: srv.URL + "/token"}}
+
+	ctx := exchangeContext(context.Background())
+	client, ok := ctx.Value(oauth2.HTTPClient).(*http.Client)
+	require.True(t, ok)
+	require.Equal(t, oauthHTTPTimeout, client.Timeout)
+
+	_, err := cfg.Exchange(ctx, "code")
+	require.Error(t, err)
+	require.Zero(t, hits.Load(), "the guarded client refuses a loopback token URL")
+
+	_, err = cfg.Exchange(context.Background(), "code")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, hits.Load())
 }

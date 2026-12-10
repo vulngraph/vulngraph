@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"time"
 
+	"golang.org/x/oauth2"
+
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
@@ -19,6 +21,9 @@ import (
 const (
 	googleIssuer      = "https://accounts.google.com"
 	googleUserInfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
+	// oauthHTTPTimeout bounds each call to a sign-in provider's token and
+	// userinfo endpoints.
+	oauthHTTPTimeout = 10 * time.Second
 )
 
 // validOAuthState reports whether the callback's state matches the state
@@ -113,6 +118,13 @@ func identityFromUserInfo(issuer string, info userInfo) (OIDCIdentity, error) {
 	return OIDCIdentity{Issuer: issuer, Subject: info.Sub, Email: NormalizeEmail(info.Email)}, nil
 }
 
+// exchangeContext gives oauth2's code exchange a bounded, SSRF-guarded client;
+// without one in ctx it falls back to http.DefaultClient, which has no
+// timeout. The Okta token URL is built from operator configuration.
+func exchangeContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, oauth2.HTTPClient, safenet.New(oauthHTTPTimeout))
+}
+
 // fetchUserInfo calls an OIDC userinfo endpoint with the access token.
 func fetchUserInfo(ctx context.Context, url, accessToken string) (userInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -120,7 +132,7 @@ func fetchUserInfo(ctx context.Context, url, accessToken string) (userInfo, erro
 		return userInfo{}, fmt.Errorf("fetchUserInfo: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
-	resp, err := safenet.New(10 * time.Second).Do(req)
+	resp, err := safenet.New(oauthHTTPTimeout).Do(req)
 	if err != nil {
 		return userInfo{}, fmt.Errorf("fetchUserInfo: %w", err)
 	}

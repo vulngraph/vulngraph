@@ -660,7 +660,7 @@ func (h *Handler) GoogleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, h.cookie(oauthStateCookie, "", -1))
 
-	token, err := h.oauthConfig(r).Exchange(r.Context(), r.URL.Query().Get("code"))
+	token, err := h.oauthConfig(r).Exchange(exchangeContext(r.Context()), r.URL.Query().Get("code"))
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("google oauth exchange failed")
 		errs.WriteHTTPError(w, errs.Internal("OAuth exchange failed"))

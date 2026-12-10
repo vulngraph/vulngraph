@@ -171,6 +171,8 @@ contain breaking changes; they are called out in its entry.
   `OIDC_REQUIRED_GROUPS` against the token on every request, not only when a session starts. A user
   the token no longer shows as admitted has the session ended (an `auth.logout` row with reason
   `proxy_access_revoked`) and gets the refusal a fresh sign-in would.
+- The per-user LLM budgets count spend whose ledger write failed, as the global budget already did, so
+  a failing ledger no longer lets one user spend past their daily or monthly cap.
 - Package inventory: a key's request budget (120 a minute) is checked before the body is decoded, and
   the per-asset budget is charged only on the asset the identifier resolved to, so varying `asset_id`
   no longer buys fresh buckets. Refused submissions write at most three audit rows a minute per caller

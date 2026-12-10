@@ -127,6 +127,7 @@ func (s *Service) checkUser(ctx context.Context, r *Reservation) error {
 			Msg("llmusage: per-user spend unreadable — allowing the interactive call")
 		return nil
 	}
+	spend = s.plusUserUnrecorded(r.userID, now, spend)
 	held := s.heldBy(r.userID)
 	if limit := s.budget.UserDailyMicroUSD; limit > 0 && over(spend.DayMicroUSD+held, r.cost, limit) {
 		return fmt.Errorf("Reserve %s: %w: your daily LLM budget is spent", r.purpose, ErrBudgetExceeded)

@@ -2,6 +2,7 @@ package llmusage
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -78,4 +79,33 @@ func TestClient_PanicSettlesTheReservation(t *testing.T) {
 		require.True(t, rec.Failed)
 		require.EqualValues(t, 2, rec.CostMicroUSD, "charged at the worst case")
 	}
+}
+
+// A user's call whose ledger write failed still counts against that user's
+// caps, as it does against the global one: otherwise a failing ledger lets
+// one user spend past their daily cap while only the global total grows.
+func TestReserve_UserCapCountsUnrecordedSpend(t *testing.T) {
+	repo := &fakeRepo{insertErr: errors.New("pg down")}
+	svc := newSvc(repo, Budget{UserDailyMicroUSD: 10, UserMonthlyMicroUSD: 25})
+	resp := &llm.Response{Model: "m", Usage: llm.Usage{InputTokens: 9, Reported: true}}
+	svc.record(context.Background(), PurposeChat, "u", "anthropic", llm.Request{}, resp, nil)
+
+	_, err := svc.Reserve(userCtx("u"), PurposeChat, tiny)
+	require.ErrorIs(t, err, llm.ErrBudgetExceeded)
+	require.ErrorContains(t, err, "daily")
+	_, err = svc.Reserve(userCtx("other"), PurposeChat, tiny)
+	require.NoError(t, err, "another user's caps are untouched")
+
+	// The next day the daily cap is clear but the month still counts it.
+	day2 := now.Add(24 * time.Hour)
+	svc.now = func() time.Time { return day2 }
+	_, err = svc.Reserve(userCtx("u"), PurposeChat, tiny)
+	require.NoError(t, err)
+	svc.record(context.Background(), PurposeChat, "u", "anthropic", llm.Request{}, resp, nil)
+	svc.record(context.Background(), PurposeChat, "u", "anthropic", llm.Request{}, &llm.Response{Model: "m", Usage: llm.Usage{InputTokens: 6, Reported: true}}, nil)
+	day3 := now.Add(48 * time.Hour)
+	svc.now = func() time.Time { return day3 }
+	_, err = svc.Reserve(userCtx("u"), PurposeChat, tiny)
+	require.ErrorIs(t, err, llm.ErrBudgetExceeded)
+	require.ErrorContains(t, err, "monthly")
 }

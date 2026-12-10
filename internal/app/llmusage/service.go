@@ -43,6 +43,10 @@ type Service struct {
 	// ledger write can never make spend look smaller than it was.
 	unrecordedMonth time.Time
 	unrecorded      Spend
+	// unrecordedByUser is the same, per user, for the per-user caps. It is
+	// cleared with unrecorded at a month change; a day change resets the
+	// user's day total when it next grows or is read.
+	unrecordedByUser map[string]userUnrecorded
 	// inflight is reserved spend of calls not yet recorded.
 	inflight inflight
 }
@@ -123,17 +127,54 @@ func orUnknown(model string) string {
 	return model
 }
 
+// userUnrecorded is one user's unrecorded spend for the day starting at day.
+type userUnrecorded struct {
+	day           time.Time
+	dayMicroUSD   int64
+	monthMicroUSD int64
+}
+
 func (s *Service) addUnrecorded(rec Record) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	month := MonthStart(s.now())
+	now := s.now()
+	month := MonthStart(now)
 	if !s.unrecordedMonth.Equal(month) {
-		s.unrecordedMonth, s.unrecorded = month, Spend{}
+		s.unrecordedMonth, s.unrecorded, s.unrecordedByUser = month, Spend{}, nil
 	}
 	s.unrecorded.TotalMicroUSD += rec.CostMicroUSD
 	if rec.Purpose.Interactive() {
 		s.unrecorded.InteractiveMicroUSD += rec.CostMicroUSD
 	}
+	if rec.UserID == "" {
+		return
+	}
+	if s.unrecordedByUser == nil {
+		s.unrecordedByUser = map[string]userUnrecorded{}
+	}
+	u := s.unrecordedByUser[rec.UserID]
+	if day := DayStart(now); !u.day.Equal(day) {
+		u.day, u.dayMicroUSD = day, 0
+	}
+	u.dayMicroUSD += rec.CostMicroUSD
+	u.monthMicroUSD += rec.CostMicroUSD
+	s.unrecordedByUser[rec.UserID] = u
+}
+
+// plusUserUnrecorded adds userID's unrecorded spend for the month and day
+// containing now to spend.
+func (s *Service) plusUserUnrecorded(userID string, now time.Time, spend UserSpend) UserSpend {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.unrecordedMonth.Equal(MonthStart(now)) {
+		return spend
+	}
+	u := s.unrecordedByUser[userID]
+	spend.MonthMicroUSD += u.monthMicroUSD
+	if u.day.Equal(DayStart(now)) {
+		spend.DayMicroUSD += u.dayMicroUSD
+	}
+	return spend
 }
 
 func (s *Service) plusUnrecorded(month time.Time, spend Spend) Spend {

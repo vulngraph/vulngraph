@@ -136,3 +136,16 @@ func TestEngineErrorMessageIsVerbatim(t *testing.T) {
 	require.Contains(t, err.Error(), "no%dtable")
 	require.NotContains(t, err.Error(), "MISSING")
 }
+
+// GetNumberOfRows returned len(columnNames) once GetColumnNames had cached
+// them, so a two-column, three-row result reported two rows.
+func TestGetNumberOfRows_AfterColumnNames(t *testing.T) {
+	conn := bareConn(t)
+	res, err := conn.Query("UNWIND [1, 2, 3] AS x RETURN x, x * 2 AS y")
+	require.NoError(t, err)
+	defer res.Close()
+	require.Equal(t, uint64(3), res.GetNumberOfRows())
+	require.Equal(t, []string{"x", "y"}, res.GetColumnNames())
+	require.Equal(t, uint64(3), res.GetNumberOfRows(), "the row count must not become the column count")
+	require.Contains(t, res.ToString(), "y", "ToString frees the engine string with lbug_destroy_string")
+}

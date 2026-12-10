@@ -7,7 +7,6 @@ import "C"
 import (
 	"fmt"
 	"runtime"
-	"unsafe"
 )
 
 // QueryResult represents the result of a query, which can be used to iterate
@@ -25,9 +24,8 @@ type QueryResult struct {
 // result set.
 func (queryResult *QueryResult) ToString() string {
 	cString := C.lbug_query_result_to_string(&queryResult.cQueryResult)
-	str := C.GoString(cString)
-	C.free(unsafe.Pointer(cString))
-	return str
+	defer C.lbug_destroy_string(cString)
+	return C.GoString(cString)
 }
 
 // Close closes the QueryResult. Calling this method is optional.
@@ -70,9 +68,6 @@ func (queryResult *QueryResult) GetNumberOfColumns() uint64 {
 
 // GetNumberOfRows returns the number of rows in the QueryResult.
 func (queryResult *QueryResult) GetNumberOfRows() uint64 {
-	if queryResult.columnNames != nil {
-		return uint64(len(queryResult.columnNames))
-	}
 	return uint64(C.lbug_query_result_get_num_tuples(&queryResult.cQueryResult))
 }
 

@@ -57,111 +57,184 @@ type MapItem struct {
 	Value any
 }
 
+// statusError reports a failed C API call, or nil on success.
+func statusError(status C.lbug_state, what string) error {
+	if status != C.LbugSuccess {
+		return fmt.Errorf("failed to get %s with status: %d", what, status)
+	}
+	return nil
+}
+
+// childValue reads one sub-value through get (a lbug_*_get_* call that fills
+// its out parameter), converts it, and destroys it. A failed call leaves out
+// unset, so it is neither converted nor destroyed.
+func childValue(what string, get func(out *C.lbug_value) C.lbug_state) (any, error) {
+	var out C.lbug_value
+	if err := statusError(get(&out), what); err != nil {
+		return nil, err
+	}
+	defer C.lbug_value_destroy(&out)
+	return ladybugValueToGoValue(out)
+}
+
+// internalIDValue is childValue for a sub-value that must be an internal ID.
+func internalIDValue(what string, get func(out *C.lbug_value) C.lbug_state) (InternalID, error) {
+	v, err := childValue(what, get)
+	if err != nil {
+		return InternalID{}, err
+	}
+	id, ok := v.(InternalID)
+	if !ok {
+		return InternalID{}, fmt.Errorf("%s: got %T, want InternalID", what, v)
+	}
+	return id, nil
+}
+
+// stringValue is childValue for a sub-value that must be a string.
+func stringValue(what string, get func(out *C.lbug_value) C.lbug_state) (string, error) {
+	v, err := childValue(what, get)
+	if err != nil {
+		return "", err
+	}
+	str, ok := v.(string)
+	if !ok {
+		return "", fmt.Errorf("%s: got %T, want string", what, v)
+	}
+	return str, nil
+}
+
+// ladybugProperties reads a node's or relationship's properties through the
+// matching C accessors. A property that fails to read is reported and kept as
+// whatever value it converted to.
+func ladybugProperties(kind string,
+	size func(out *C.uint64_t) C.lbug_state,
+	name func(i C.uint64_t, out **C.char) C.lbug_state,
+	value func(i C.uint64_t, out *C.lbug_value) C.lbug_state,
+) (map[string]any, error) {
+	properties := make(map[string]any)
+	var propertySize C.uint64_t
+	if err := statusError(size(&propertySize), kind+" property count"); err != nil {
+		return properties, err
+	}
+	var errs []error
+	for i := C.uint64_t(0); i < propertySize; i++ {
+		var currentKey *C.char
+		if err := statusError(name(i, &currentKey), kind+" property name"); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		key := C.GoString(currentKey)
+		C.lbug_destroy_string(currentKey)
+		v, err := childValue(kind+" property "+key, func(out *C.lbug_value) C.lbug_state { return value(i, out) })
+		if err != nil {
+			errs = append(errs, err)
+		}
+		properties[key] = v
+	}
+	if len(errs) > 0 {
+		return properties, fmt.Errorf("failed to get values: %v", errs)
+	}
+	return properties, nil
+}
+
 // ladybugNodeValueToGoValue converts a ladybug_value representing a node to a Node
 // struct in Go.
 func ladybugNodeValueToGoValue(ladybugValue C.lbug_value) (Node, error) {
-	node := Node{}
-	node.Properties = make(map[string]any)
-	idValue := C.lbug_value{}
-	C.lbug_node_val_get_id_val(&ladybugValue, &idValue)
-	nodeId, _ := ladybugValueToGoValue(idValue)
-	node.ID = nodeId.(InternalID)
-	C.lbug_value_destroy(&idValue)
-	labelValue := C.lbug_value{}
-	C.lbug_node_val_get_label_val(&ladybugValue, &labelValue)
-	nodeLabel, _ := ladybugValueToGoValue(labelValue)
-	node.Label = nodeLabel.(string)
-	C.lbug_value_destroy(&labelValue)
-	var propertySize C.uint64_t
-	C.lbug_node_val_get_property_size(&ladybugValue, &propertySize)
-	var currentKey *C.char
-	var currentVal C.lbug_value
-	var errors []error
-	for i := C.uint64_t(0); i < propertySize; i++ {
-		C.lbug_node_val_get_property_name_at(&ladybugValue, i, &currentKey)
-		keyString := C.GoString(currentKey)
-		C.lbug_destroy_string(currentKey)
-		C.lbug_node_val_get_property_value_at(&ladybugValue, i, &currentVal)
-		value, err := ladybugValueToGoValue(currentVal)
-		if err != nil {
-			errors = append(errors, err)
-		}
-		node.Properties[keyString] = value
-		C.lbug_value_destroy(&currentVal)
+	node := Node{Properties: map[string]any{}}
+	var err error
+	if node.ID, err = internalIDValue("node id", func(out *C.lbug_value) C.lbug_state {
+		return C.lbug_node_val_get_id_val(&ladybugValue, out)
+	}); err != nil {
+		return node, err
 	}
-	if len(errors) > 0 {
-		return node, fmt.Errorf("failed to get values: %v", errors)
+	if node.Label, err = stringValue("node label", func(out *C.lbug_value) C.lbug_state {
+		return C.lbug_node_val_get_label_val(&ladybugValue, out)
+	}); err != nil {
+		return node, err
 	}
-	return node, nil
+	node.Properties, err = ladybugProperties("node",
+		func(out *C.uint64_t) C.lbug_state { return C.lbug_node_val_get_property_size(&ladybugValue, out) },
+		func(i C.uint64_t, out **C.char) C.lbug_state {
+			return C.lbug_node_val_get_property_name_at(&ladybugValue, i, out)
+		},
+		func(i C.uint64_t, out *C.lbug_value) C.lbug_state {
+			return C.lbug_node_val_get_property_value_at(&ladybugValue, i, out)
+		})
+	return node, err
 }
 
 // ladybugRelValueToGoValue converts a ladybug_value representing a relationship to a
 // Relationship struct in Go.
 func ladybugRelValueToGoValue(ladybugValue C.lbug_value) (Relationship, error) {
-	relation := Relationship{}
-	relation.Properties = make(map[string]any)
-	idValue := C.lbug_value{}
-	C.lbug_rel_val_get_id_val(&ladybugValue, &idValue)
-	id, _ := ladybugValueToGoValue(idValue)
-	relation.ID = id.(InternalID)
-	C.lbug_value_destroy(&idValue)
-	C.lbug_rel_val_get_src_id_val(&ladybugValue, &idValue)
-	src, _ := ladybugValueToGoValue(idValue)
-	relation.SourceID = src.(InternalID)
-	C.lbug_value_destroy(&idValue)
-	C.lbug_rel_val_get_dst_id_val(&ladybugValue, &idValue)
-	dst, _ := ladybugValueToGoValue(idValue)
-	relation.DestinationID = dst.(InternalID)
-	C.lbug_value_destroy(&idValue)
-	labelValue := C.lbug_value{}
-	C.lbug_rel_val_get_label_val(&ladybugValue, &labelValue)
-	label, _ := ladybugValueToGoValue(labelValue)
-	relation.Label = label.(string)
-	C.lbug_value_destroy(&labelValue)
-	var propertySize C.uint64_t
-	C.lbug_rel_val_get_property_size(&ladybugValue, &propertySize)
-	var currentKey *C.char
-	var currentVal C.lbug_value
-	var errors []error
-	for i := C.uint64_t(0); i < propertySize; i++ {
-		C.lbug_rel_val_get_property_name_at(&ladybugValue, i, &currentKey)
-		keyString := C.GoString(currentKey)
-		C.lbug_destroy_string(currentKey)
-		C.lbug_rel_val_get_property_value_at(&ladybugValue, i, &currentVal)
-		value, err := ladybugValueToGoValue(currentVal)
-		if err != nil {
-			errors = append(errors, err)
-		}
-		relation.Properties[keyString] = value
-		C.lbug_value_destroy(&currentVal)
+	relation := Relationship{Properties: map[string]any{}}
+	var err error
+	if relation.ID, err = internalIDValue("rel id", func(out *C.lbug_value) C.lbug_state {
+		return C.lbug_rel_val_get_id_val(&ladybugValue, out)
+	}); err != nil {
+		return relation, err
 	}
-	if len(errors) > 0 {
-		return relation, fmt.Errorf("failed to get values: %v", errors)
+	if relation.SourceID, err = internalIDValue("rel source id", func(out *C.lbug_value) C.lbug_state {
+		return C.lbug_rel_val_get_src_id_val(&ladybugValue, out)
+	}); err != nil {
+		return relation, err
 	}
-	return relation, nil
+	if relation.DestinationID, err = internalIDValue("rel destination id", func(out *C.lbug_value) C.lbug_state {
+		return C.lbug_rel_val_get_dst_id_val(&ladybugValue, out)
+	}); err != nil {
+		return relation, err
+	}
+	if relation.Label, err = stringValue("rel label", func(out *C.lbug_value) C.lbug_state {
+		return C.lbug_rel_val_get_label_val(&ladybugValue, out)
+	}); err != nil {
+		return relation, err
+	}
+	relation.Properties, err = ladybugProperties("rel",
+		func(out *C.uint64_t) C.lbug_state { return C.lbug_rel_val_get_property_size(&ladybugValue, out) },
+		func(i C.uint64_t, out **C.char) C.lbug_state {
+			return C.lbug_rel_val_get_property_name_at(&ladybugValue, i, out)
+		},
+		func(i C.uint64_t, out *C.lbug_value) C.lbug_state {
+			return C.lbug_rel_val_get_property_value_at(&ladybugValue, i, out)
+		})
+	return relation, err
 }
 
 // ladybugRecursiveRelValueToGoValue converts a ladybug_value representing a recursive
 // relationship to a RecursiveRelationship struct in Go.
 func ladybugRecursiveRelValueToGoValue(ladybugValue C.lbug_value) (RecursiveRelationship, error) {
-	var nodesVal C.lbug_value
-	var relsVal C.lbug_value
-	C.lbug_value_get_recursive_rel_node_list(&ladybugValue, &nodesVal)
-	C.lbug_value_get_recursive_rel_rel_list(&ladybugValue, &relsVal)
-	defer C.lbug_value_destroy(&nodesVal)
-	defer C.lbug_value_destroy(&relsVal)
-	nodes, _ := ladybugListValueToGoValue(nodesVal)
-	rels, _ := ladybugListValueToGoValue(relsVal)
 	recursiveRel := RecursiveRelationship{}
-	recursiveRel.Nodes = make([]Node, len(nodes))
-	for i, n := range nodes {
-		recursiveRel.Nodes[i] = n.(Node)
+	nodes, err := childValue("recursive rel nodes", func(out *C.lbug_value) C.lbug_state {
+		return C.lbug_value_get_recursive_rel_node_list(&ladybugValue, out)
+	})
+	if err != nil {
+		return recursiveRel, err
 	}
-	relationships := make([]Relationship, len(rels))
-	for i, r := range rels {
-		relationships[i] = r.(Relationship)
+	rels, err := childValue("recursive rel relationships", func(out *C.lbug_value) C.lbug_state {
+		return C.lbug_value_get_recursive_rel_rel_list(&ladybugValue, out)
+	})
+	if err != nil {
+		return recursiveRel, err
 	}
-	recursiveRel.Relationships = relationships
+	nodeList, ok := nodes.([]any)
+	if !ok {
+		return recursiveRel, fmt.Errorf("recursive rel nodes: got %T, want a list", nodes)
+	}
+	relList, ok := rels.([]any)
+	if !ok {
+		return recursiveRel, fmt.Errorf("recursive rel relationships: got %T, want a list", rels)
+	}
+	recursiveRel.Nodes = make([]Node, len(nodeList))
+	for i, n := range nodeList {
+		if recursiveRel.Nodes[i], ok = n.(Node); !ok {
+			return recursiveRel, fmt.Errorf("recursive rel node %d: got %T, want Node", i, n)
+		}
+	}
+	recursiveRel.Relationships = make([]Relationship, len(relList))
+	for i, r := range relList {
+		if recursiveRel.Relationships[i], ok = r.(Relationship); !ok {
+			return recursiveRel, fmt.Errorf("recursive rel relationship %d: got %T, want Relationship", i, r)
+		}
+	}
 	return recursiveRel, nil
 }
 
@@ -173,25 +246,28 @@ func ladybugListValueToGoValue(ladybugValue C.lbug_value) ([]any, error) {
 	defer C.lbug_data_type_destroy(&cLogicalType)
 	C.lbug_value_get_data_type(&ladybugValue, &cLogicalType)
 	logicalTypeId := C.lbug_data_type_get_id(&cLogicalType)
+	var status C.lbug_state
 	if logicalTypeId == C.LBUG_ARRAY {
-		C.lbug_data_type_get_num_elements_in_array(&cLogicalType, &listSize)
+		status = C.lbug_data_type_get_num_elements_in_array(&cLogicalType, &listSize)
 	} else {
-		C.lbug_value_get_list_size(&ladybugValue, &listSize)
+		status = C.lbug_value_get_list_size(&ladybugValue, &listSize)
+	}
+	if err := statusError(status, "list size"); err != nil {
+		return nil, err
 	}
 	list := make([]any, 0, int(listSize))
-	var currentVal C.lbug_value
-	var errors []error
+	var errs []error
 	for i := C.uint64_t(0); i < listSize; i++ {
-		C.lbug_value_get_list_element(&ladybugValue, i, &currentVal)
-		value, err := ladybugValueToGoValue(currentVal)
+		value, err := childValue("list element", func(out *C.lbug_value) C.lbug_state {
+			return C.lbug_value_get_list_element(&ladybugValue, i, out)
+		})
 		if err != nil {
-			errors = append(errors, err)
+			errs = append(errs, err)
 		}
 		list = append(list, value)
-		C.lbug_value_destroy(&currentVal)
 	}
-	if len(errors) > 0 {
-		return list, fmt.Errorf("failed to get values: %v", errors)
+	if len(errs) > 0 {
+		return list, fmt.Errorf("failed to get values: %v", errs)
 	}
 	return list, nil
 }
@@ -199,56 +275,42 @@ func ladybugListValueToGoValue(ladybugValue C.lbug_value) ([]any, error) {
 // ladybugStructValueToGoValue converts a ladybug_value representing a STRUCT to a
 // map of string to any in Go.
 func ladybugStructValueToGoValue(ladybugValue C.lbug_value) (map[string]any, error) {
-	structure := make(map[string]any)
-	var propertySize C.uint64_t
-	C.lbug_value_get_struct_num_fields(&ladybugValue, &propertySize)
-	var currentKey *C.char
-	var currentVal C.lbug_value
-	var errors []error
-	for i := C.uint64_t(0); i < propertySize; i++ {
-		C.lbug_value_get_struct_field_name(&ladybugValue, i, &currentKey)
-		keyString := C.GoString(currentKey)
-		C.lbug_destroy_string(currentKey)
-		C.lbug_value_get_struct_field_value(&ladybugValue, i, &currentVal)
-		value, err := ladybugValueToGoValue(currentVal)
-		if err != nil {
-			errors = append(errors, err)
-		}
-		structure[keyString] = value
-		C.lbug_value_destroy(&currentVal)
-	}
-	if len(errors) > 0 {
-		return structure, fmt.Errorf("failed to get values: %v", errors)
-	}
-	return structure, nil
+	return ladybugProperties("struct",
+		func(out *C.uint64_t) C.lbug_state { return C.lbug_value_get_struct_num_fields(&ladybugValue, out) },
+		func(i C.uint64_t, out **C.char) C.lbug_state {
+			return C.lbug_value_get_struct_field_name(&ladybugValue, i, out)
+		},
+		func(i C.uint64_t, out *C.lbug_value) C.lbug_state {
+			return C.lbug_value_get_struct_field_value(&ladybugValue, i, out)
+		})
 }
 
 // ladybugMapValueToGoValue converts a ladybug_value representing a MAP to a
 // slice of MapItem in Go.
 func ladybugMapValueToGoValue(ladybugValue C.lbug_value) ([]MapItem, error) {
 	var mapSize C.uint64_t
-	C.lbug_value_get_map_size(&ladybugValue, &mapSize)
+	if err := statusError(C.lbug_value_get_map_size(&ladybugValue, &mapSize), "map size"); err != nil {
+		return nil, err
+	}
 	mapItems := make([]MapItem, 0, int(mapSize))
-	var currentKey C.lbug_value
-	var currentValue C.lbug_value
-	var errors []error
+	var errs []error
 	for i := C.uint64_t(0); i < mapSize; i++ {
-		C.lbug_value_get_map_key(&ladybugValue, i, &currentKey)
-		C.lbug_value_get_map_value(&ladybugValue, i, &currentValue)
-		key, err := ladybugValueToGoValue(currentKey)
+		key, err := childValue("map key", func(out *C.lbug_value) C.lbug_state {
+			return C.lbug_value_get_map_key(&ladybugValue, i, out)
+		})
 		if err != nil {
-			errors = append(errors, err)
+			errs = append(errs, err)
 		}
-		value, err := ladybugValueToGoValue(currentValue)
+		value, err := childValue("map value", func(out *C.lbug_value) C.lbug_state {
+			return C.lbug_value_get_map_value(&ladybugValue, i, out)
+		})
 		if err != nil {
-			errors = append(errors, err)
+			errs = append(errs, err)
 		}
-		C.lbug_value_destroy(&currentKey)
-		C.lbug_value_destroy(&currentValue)
 		mapItems = append(mapItems, MapItem{Key: key, Value: value})
 	}
-	if len(errors) > 0 {
-		return mapItems, fmt.Errorf("failed to get values: %v", errors)
+	if len(errs) > 0 {
+		return mapItems, fmt.Errorf("failed to get values: %v", errs)
 	}
 	return mapItems, nil
 }

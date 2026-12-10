@@ -352,7 +352,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 
 	// CoVe: structural guardrails over the plan. A concern forces human
 	// escalation regardless of what the gate would allow — fail-closed.
-	cove := verify(plan, f, br, conf)
+	cove := verify(plan, f, br, blastKnown, pack.Exposure, conf)
 	// Grounding: a rationale that cites an asset the reasoner was never
 	// shown is a possible hallucination — escalate rather than park it as routine.
 	if gc := groundingConcerns(plan, pack); len(gc) > 0 {

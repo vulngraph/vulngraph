@@ -6,7 +6,8 @@ package respond
 // regardless of what the gate would allow.
 //
 // Implemented here are the guardrails the current graph supports: weighted
-// blast radius, blast + high score, destructive-on-public, production +
+// blast radius, blast + high score, destructive-on-public (or on unmeasured
+// exposure), production +
 // destructive + high score, marginal (medium) confidence for destructive
 // (isolate/destroy) actions, and an observe floor for urgent findings. Guardrails needing data sources that don't exist yet (denial
 // history, identity pedigree, coordinated-attack correlation) are
@@ -53,7 +54,10 @@ type coveResult struct {
 func destructive(c ActionClass) bool { return c == ClassIsolate || c == ClassDestroy }
 
 // verify runs the CoVe guardrails over a planned action in its graph context.
-func verify(plan Plan, f finding.Finding, br asset.BlastRadius, conf memory.Confidence) coveResult {
+// blastKnown is the caller's known-ness bit for br (blastRadiusFor): an
+// unwalked radius has no seed, and that is not evidence the seed is private.
+// exposure is the context pack's peer-derived exposure.
+func verify(plan Plan, f finding.Finding, br asset.BlastRadius, blastKnown bool, exposure ExposureFlags, conf memory.Confidence) coveResult {
 	var concerns []string
 
 	// Check 0 — circuit breaker: weighted blast radius.
@@ -70,10 +74,14 @@ func verify(plan Plan, f finding.Finding, br asset.BlastRadius, conf memory.Conf
 			"%d reachable assets with enriched score %d", reachable, f.Score))
 	}
 
-	// Check 3 — destructive action on an internet-facing asset.
-	if destructive(plan.ActionClass) && seedPublicIP(br) != "" {
-		concerns = append(concerns, fmt.Sprintf(
-			"%s action on an internet-facing asset (%s)", plan.ActionClass, seedPublicIP(br)))
+	// Check 3 — destructive action on an internet-facing asset, or on one
+	// whose exposure was not measured. Any internet-facing path counts: the
+	// seed's own public IP, or a peer finding confirming exposure (a load
+	// balancer or public route leaves the seed without a public IP of its own).
+	if destructive(plan.ActionClass) {
+		if why := exposureConcern(br, blastKnown, exposure); why != "" {
+			concerns = append(concerns, fmt.Sprintf("%s action on %s", plan.ActionClass, why))
+		}
 	}
 
 	// Check 4 — production + destructive + high score. Unknown environment
@@ -138,6 +146,24 @@ func weightedBlastScore(br asset.BlastRadius) float64 {
 		score += w
 	}
 	return score
+}
+
+// exposureConcern names why a destructive action's target may face the
+// internet, or "" when its exposure was measured and none was found. An
+// unwalked blast radius or an unread public IP is exposure unmeasured, never
+// "private".
+func exposureConcern(br asset.BlastRadius, blastKnown bool, exposure ExposureFlags) string {
+	switch {
+	case seedPublicIP(br) != "":
+		return fmt.Sprintf("an internet-facing asset (%s)", seedPublicIP(br))
+	case exposure.InternetFacing:
+		return "an internet-facing asset (exposure confirmed by a peer finding)"
+	case !blastKnown:
+		return "an asset with exposure unmeasured (blast radius not walked)"
+	case len(br.Assets) > 0 && asset.PublicIPUnread(br.Assets[0]):
+		return "an asset with exposure unmeasured (public IP not read)"
+	}
+	return ""
 }
 
 // seedPublicIP returns the public IP of the blast-radius seed (the asset the

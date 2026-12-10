@@ -32,7 +32,7 @@ func TestCoVe_Check8_ObserveFloor(t *testing.T) {
 		{"elevated is not must_fix", finding.Finding{ScoreBand: string(enrich.BandPipeline), MustFixClass: "elevated"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := verify(Plan{ActionClass: ClassObserve}, tc.f, br, highConf())
+			r := verify(Plan{ActionClass: ClassObserve}, tc.f, br, true, ExposureFlags{}, highConf())
 			require.Equal(t, tc.want, r.escalate, concatConcerns(r))
 			if tc.want {
 				require.Contains(t, concatConcerns(r), "observe-only plan")
@@ -42,7 +42,7 @@ func TestCoVe_Check8_ObserveFloor(t *testing.T) {
 
 	// Only observe is floored: an action plan on the same finding is decided
 	// by the other guardrails as before.
-	r := verify(Plan{ActionClass: ClassRemediate}, finding.Finding{ScoreBand: string(enrich.BandPage), Score: 95}, br, highConf())
+	r := verify(Plan{ActionClass: ClassRemediate}, finding.Finding{ScoreBand: string(enrich.BandPage), Score: 95}, br, true, ExposureFlags{}, highConf())
 	require.NotContains(t, concatConcerns(r), "observe-only plan")
 }
 

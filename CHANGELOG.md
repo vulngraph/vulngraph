@@ -151,6 +151,10 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- oauth2-proxy ID-token verification applies the issuer's https rule (plain http only for loopback)
+  to the `jwks_uri` discovery names and to every redirect while fetching discovery and keys, so an
+  https URL redirecting to plain http is refused. Workload-token key fetches refuse a redirect off
+  https whichever HTTP client the verifier is given.
 - oauth2-proxy with ID-token verification checks the email domain, the Google `hd` claim and
   `OIDC_REQUIRED_GROUPS` against the token on every request, not only when a session starts. A user
   the token no longer shows as admitted has the session ended (an `auth.logout` row with reason

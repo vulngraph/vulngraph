@@ -4116,6 +4116,20 @@ var mutations = []Mutation{
 		Why:  "signing keys are fetched over plain http, so anyone on the path can swap them",
 	},
 	{
+		Guard: "TestIDTokenVerifier_RefusesHTTPJWKSURI", Pkg: "./internal/app/auth",
+		File: "internal/app/auth/idtoken.go",
+		Old:  "\tif err := v.urlAllowed(url); err != nil {\n",
+		New:  "\tif err := error(nil); err != nil {\n",
+		Why:  "a discovery document naming a plain-http jwks_uri has the signing keys fetched where anyone on the path can swap them",
+	},
+	{
+		Guard: "TestIDTokenVerifier_RefusesDowngradeRedirect", Pkg: "./internal/app/auth",
+		File: "internal/app/auth/idtoken.go",
+		Old:  "\t\tif err := v.urlAllowed(req.URL.String()); err != nil {\n",
+		New:  "\t\tif err := error(nil); err != nil {\n",
+		Why:  "an https key URL that redirects to plain http hands the signing keys to anyone on the path",
+	},
+	{
 		Guard: "TestIDTokenVerifier_RefetchIsRateLimited", Pkg: "./internal/app/auth",
 		File: "internal/app/auth/keycache.go",
 		Old:  "	c.attempted = time.Now()\n",

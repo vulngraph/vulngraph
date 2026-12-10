@@ -225,7 +225,8 @@ serve's port to the ingress controller and the node CIDRs. Without Helm
 list `Authorization` in `nginx.ingress.kubernetes.io/auth-response-headers`.
 Vulngraph verifies the token's signature against the issuer's published keys
 (discovery → `jwks_uri`, fetched over https; plain http is accepted only for a
-loopback issuer), the issuer (compared exactly as configured, trailing slash
+loopback host, and the same rule applies to the `jwks_uri` discovery names and
+to every redirect), the issuer (compared exactly as configured, trailing slash
 included), the audience (oauth2-proxy's client id), `azp` when present or when
 there are several audiences, and expiry, with 30 seconds of clock-skew leeway.
 Email, `sub` and `groups` then come **only** from the token;

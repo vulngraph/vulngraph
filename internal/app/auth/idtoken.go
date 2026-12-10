@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -33,7 +34,9 @@ type idTokenVerifier struct {
 	configErr       error // a bad issuer URL refuses every token
 	client          *http.Client
 	// httpsOnly refuses plain-http discovery and key-set URLs, loopback
-	// included (workload tokens; see WorkloadVerifier).
+	// included (workload tokens; see WorkloadVerifier). Without it the
+	// ValidateOIDCIssuer rule applies. Either way it covers every URL fetched,
+	// the discovery-named jwks_uri and each redirect hop included.
 	httpsOnly bool
 
 	keyCache
@@ -60,13 +63,46 @@ var idTokenMethods = []string{"RS256", "RS384", "RS512", "ES256", "ES384", "PS25
 // configuration, and may be an in-cluster IdP (Dex, Keycloak) that the
 // SSRF-blocking client would refuse.
 func newIDTokenVerifier(issuer, audience string, allowUnverified bool) *idTokenVerifier {
-	return &idTokenVerifier{
+	v := &idTokenVerifier{
 		issuer:          issuer,
 		audience:        audience,
 		allowUnverified: allowUnverified,
 		configErr:       ValidateOIDCIssuer(issuer),
-		client:          safenet.NewInternalEgress(idTokenFetchTimeout),
 	}
+	v.client = v.keyFetchClient(safenet.NewInternalEgress(idTokenFetchTimeout))
+	return v
+}
+
+// keyFetchClient returns a copy of base whose redirects must also pass
+// urlAllowed, on top of base's own redirect checks: an https discovery or key
+// URL that redirects to plain http hands the keys to anyone on the path.
+func (v *idTokenVerifier) keyFetchClient(base *http.Client) *http.Client {
+	c := *base
+	baseCheck := base.CheckRedirect
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := v.urlAllowed(req.URL.String()); err != nil {
+			return fmt.Errorf("redirect: %w", err)
+		}
+		if baseCheck != nil {
+			return baseCheck(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("redirect: stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &c
+}
+
+// urlAllowed applies the verifier's scheme rule to a URL it is about to fetch.
+func (v *idTokenVerifier) urlAllowed(u string) error {
+	if v.httpsOnly {
+		if !strings.HasPrefix(u, "https://") {
+			return fmt.Errorf("%s is not https", u)
+		}
+		return nil
+	}
+	return ValidateOIDCIssuer(u)
 }
 
 // ValidateOIDCIssuer requires an https issuer URL; plain http is accepted only
@@ -224,9 +260,6 @@ func (v *idTokenVerifier) fetchKeys(ctx context.Context) (map[string]jwkKey, err
 	if discovery.Issuer != v.issuer || discovery.JWKSURI == "" {
 		return nil, fmt.Errorf("discovery: issuer %q / jwks_uri %q does not match the configured issuer", discovery.Issuer, discovery.JWKSURI)
 	}
-	if v.httpsOnly && !strings.HasPrefix(discovery.JWKSURI, "https://") {
-		return nil, fmt.Errorf("discovery: jwks_uri %q is not https", discovery.JWKSURI)
-	}
 	var set struct {
 		Keys []struct {
 			Kid string `json:"kid"`
@@ -263,8 +296,8 @@ func (v *idTokenVerifier) fetchKeys(ctx context.Context) (map[string]jwkKey, err
 }
 
 func (v *idTokenVerifier) getJSON(ctx context.Context, url string, out any) error {
-	if v.httpsOnly && !strings.HasPrefix(url, "https://") {
-		return fmt.Errorf("getJSON: %s is not https", url)
+	if err := v.urlAllowed(url); err != nil {
+		return fmt.Errorf("getJSON: %w", err)
 	}
 	return getKeyJSON(ctx, v.client, url, out)
 }

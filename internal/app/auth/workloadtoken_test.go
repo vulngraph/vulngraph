@@ -213,6 +213,17 @@ func TestWorkloadVerifier_IssuerDocuments(t *testing.T) {
 			signToken(t, jwt.SigningMethodRS256, ti.rsaKey, "rsa1", ti.claims(nil)))
 		require.ErrorContains(t, err, "not https")
 	})
+	t.Run("jwks_uri redirecting to plain http", func(t *testing.T) {
+		ti := newTestIssuer(t)
+		redirector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://127.0.0.1:1/jwks", http.StatusFound)
+		}))
+		t.Cleanup(redirector.Close)
+		ti.jwksURI = redirector.URL + "/jwks"
+		_, err := ti.verifier().Verify(context.Background(), ti.srv.URL, "vulngraph",
+			signToken(t, jwt.SigningMethodRS256, ti.rsaKey, "rsa1", ti.claims(nil)))
+		require.ErrorContains(t, err, "redirect: http://127.0.0.1:1/jwks is not https")
+	})
 	t.Run("oversized key set", func(t *testing.T) {
 		ti := newTestIssuer(t)
 		ti.padBytes = 2 << 20

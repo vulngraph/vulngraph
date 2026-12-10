@@ -28,6 +28,7 @@ const testIDTokenAudience = "oauth2-proxy-client"
 type fakeIdP struct {
 	srv           *httptest.Server
 	issuer        string // what discovery and tokens claim; srv.URL unless overridden
+	jwksURI       string // what discovery names; srv.URL + "/keys" unless overridden
 	jwksHits      atomic.Int32
 	discoveryHits atomic.Int32
 	down          atomic.Bool // discovery answers 503
@@ -46,7 +47,11 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": idp.issuer, "jwks_uri": idp.srv.URL + "/keys"})
+		uri := idp.jwksURI
+		if uri == "" {
+			uri = idp.srv.URL + "/keys"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": idp.issuer, "jwks_uri": uri})
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, _ *http.Request) {
 		idp.jwksHits.Add(1)
@@ -269,6 +274,35 @@ func TestValidateOIDCIssuer(t *testing.T) {
 	}
 	_, _, err := newIDTokenVerifier("http://idp.example", testIDTokenAudience, false).Verify(context.Background(), "x.y.z")
 	require.ErrorContains(t, err, "https")
+}
+
+// The issuer's scheme rule covers the jwks_uri discovery names: keys fetched
+// over plain http from anywhere but loopback could be swapped on the path.
+func TestIDTokenVerifier_RefusesHTTPJWKSURI(t *testing.T) {
+	idp := newFakeIdP(t)
+	idp.jwksURI = "http://idp.example/keys"
+	_, _, err := idp.verifier().Verify(context.Background(), idp.sign(t, nil))
+	require.ErrorContains(t, err, "must use https")
+	require.Zero(t, idp.jwksHits.Load())
+}
+
+// An https discovery or key URL that redirects to plain http is refused at
+// the redirect, before anything is fetched over it.
+func TestIDTokenVerifier_RefusesDowngradeRedirect(t *testing.T) {
+	mux := http.NewServeMux()
+	srv := httptest.NewTLSServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": srv.URL, "jwks_uri": srv.URL + "/keys"})
+	})
+	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://idp.example/keys", http.StatusFound)
+	})
+	v := newIDTokenVerifier(srv.URL, testIDTokenAudience, false)
+	v.client = v.keyFetchClient(srv.Client())
+	_, _, err := v.Verify(context.Background(), "x.y.z")
+	require.ErrorContains(t, err, "redirect: ValidateOIDCIssuer")
+	require.ErrorContains(t, err, "must use https")
 }
 
 func idTokenHandler(t *testing.T, idp *fakeIdP) (*Handler, *fakeRepo) {

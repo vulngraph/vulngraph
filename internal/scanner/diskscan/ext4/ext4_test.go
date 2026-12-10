@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -311,6 +312,17 @@ func TestHostileInodes(t *testing.T) {
 			assert.ErrorIs(t, err, tc.want)
 		})
 	}
+	t.Run("64-bit inode table at the top of the block range", func(t *testing.T) {
+		// table = MaxUint64: table+tableBlocks wraps to a small number, so a
+		// sum-based bound would accept it
+		e := disktest.NewExt4(disktest.Ext4Opts{Bit64: true})
+		e.WriteFile("file", pattern(3000, 5))
+		img := e.Bytes()
+		le.PutUint32(img[2*1024+0x8:], math.MaxUint32)
+		le.PutUint32(img[2*1024+0x28:], math.MaxUint32)
+		_, _, err := open(t, img).Stat(11)
+		assert.ErrorIs(t, err, ext4.ErrCorrupt)
+	})
 }
 
 func TestLegacyBlockMapHostile(t *testing.T) {

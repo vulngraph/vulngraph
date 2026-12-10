@@ -182,7 +182,7 @@ func (f *FS) readInode(ino uint64) (*inode, error) {
 		table |= uint64(binary.LittleEndian.Uint32(gd[0x28:])) << 32
 	}
 	tableBlocks := (f.inodesPerGrp*f.inodeSize + f.blockSize - 1) / f.blockSize
-	if table == 0 || table+tableBlocks > f.blocksCount {
+	if table == 0 || table >= f.blocksCount || tableBlocks > f.blocksCount-table {
 		return nil, fmt.Errorf("ext4: inode table of group %d: %w", group, ErrCorrupt)
 	}
 	var raw [256]byte
@@ -311,6 +311,9 @@ func (f *FS) readData(in *inode, p []byte, off int64) (int, error) {
 func readFull(r io.ReaderAt, p []byte, off int64) error {
 	if len(p) == 0 {
 		return nil
+	}
+	if off < 0 {
+		return io.ErrUnexpectedEOF
 	}
 	n, err := r.ReadAt(p, off)
 	if n == len(p) {

@@ -7,11 +7,16 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
-// Query strings are package consts named for what they fetch (CLAUDE.md).
+// Query strings are package-level and named for what they fetch (CLAUDE.md).
+// They are vars, not consts, because they embed asset.InventoryReadCond, the
+// predicate every UI-facing assets read applies (a var in the asset package).
+// Counts are uniqExact(id), never count(): the assets table's sort key is
+// (type, id), so FINAL dedupes on that tuple and an id can hold two rows.
 //
 // Every asset read uses FINAL rather than argMax GROUP BY: these are
 // whole-table type scans, not id lookups, so no skip index applies and FINAL
@@ -21,7 +26,7 @@ import (
 // against realistic principal shapes (see classify_test.go) instead of buried in a
 // multiIf. The two row-level queries are bounded by the identity population
 // (hundreds of IAM users, thousands of IAM roles), not by the far larger asset table.
-const (
+var (
 	// identityPrincipals reads every AWS IAM user row — one per (account, user),
 	// which is exactly the duplication the census collapses. console_access and
 	// inactive come from the collector's metadata JSON (metadata is a JSON
@@ -34,13 +39,13 @@ const (
 		JSONExtractString(metadata, 'inactive') = 'true',
 		last_seen
 		FROM assets FINAL
-		WHERE type = 'iam_user'`
+		WHERE type = 'iam_user' AND ` + asset.InventoryReadCond
 
 	// identityRoles reads every AWS IAM role row. last_seen is what makes a
 	// stale account's roles distinguishable from live ones.
 	identityRoles = `SELECT id, name, account_id, last_seen
 		FROM assets FINAL
-		WHERE type = 'iam_role'`
+		WHERE type = 'iam_role' AND ` + asset.InventoryReadCond
 
 	// identityDirectory reads collected human identities (Identity Center SSO
 	// users, Okta, Google Workspace, GitHub members). domain carries the
@@ -48,28 +53,30 @@ const (
 	// ssoGrantGraph), which is the key a person is deduplicated on.
 	identityDirectory = `SELECT id, name, provider, domain
 		FROM assets FINAL
-		WHERE type = 'human_identity'`
+		WHERE type = 'human_identity' AND ` + asset.InventoryReadCond
 
 	// identityNativeWorkloads counts the non-AWS workload identity types, with
 	// their stale subset. These need no per-row classification — every row IS a
 	// workload identity — so they are aggregated in ClickHouse rather than
 	// shipped to Go. %d is the staleness threshold in days (never user input;
 	// ClickHouse INTERVAL takes a literal, not a bind parameter).
-	identityNativeWorkloads = `SELECT provider, type, count() AS n,
-		countIf(last_seen < now() - INTERVAL %d DAY) AS stale
+	identityNativeWorkloads = `SELECT provider, type, uniqExact(id) AS n,
+		uniqExactIf(id, last_seen < now() - INTERVAL %d DAY) AS stale
 		FROM assets FINAL
 		WHERE type IN ('gcp_service_account', 'k8s_service_account', 'azure_service_principal')
+		  AND ` + asset.InventoryReadCond + `
 		GROUP BY provider, type`
 
 	// identityGCPDefaults counts Google-created default service accounts by
 	// their reserved email suffixes, filtered in ClickHouse rather than
 	// fetching every service account name to filter in Go.
-	identityGCPDefaults = `SELECT count()
+	identityGCPDefaults = `SELECT uniqExact(id)
 		FROM assets FINAL
 		WHERE type = 'gcp_service_account'
 		  AND (name LIKE '%-compute@developer.gserviceaccount.com'
 		    OR name LIKE '%@appspot.gserviceaccount.com'
-		    OR name LIKE '%@cloudservices.gserviceaccount.com')`
+		    OR name LIKE '%@cloudservices.gserviceaccount.com')
+		  AND ` + asset.InventoryReadCond
 
 	// identitySSOCounts counts Identity Center permission sets and groups, plus
 	// how permission sets are actually granted. The assignee split is the
@@ -77,12 +84,12 @@ const (
 	// collected people: assignments made exclusively to groups produce no user
 	// principals to enumerate.
 	identitySSOCounts = `SELECT
-		countIf(type = 'sso_permission_set') AS permission_sets,
-		countIf(type = 'sso_group') AS groups,
+		uniqExactIf(id, type = 'sso_permission_set') AS permission_sets,
+		uniqExactIf(id, type = 'sso_group') AS groups,
 		sum(countSubstrings(JSONExtractString(metadata, 'assignees'), 'group:')) AS group_assignments,
 		sum(countSubstrings(JSONExtractString(metadata, 'assignees'), 'user:')) AS user_assignments
 		FROM assets FINAL
-		WHERE type IN ('sso_permission_set', 'sso_group')`
+		WHERE type IN ('sso_permission_set', 'sso_group') AND ` + asset.InventoryReadCond
 
 	// identityWorkloadRoles is the graph's own evidence of which IAM roles a
 	// workload runs as: executes_as (Lambda / ECS task / Azure webapp) and
@@ -102,11 +109,12 @@ const (
 	// identity they contribute is a historical claim rather than a current one.
 	// The threshold is interpolated as a bare integer (never user input) because
 	// ClickHouse's INTERVAL takes a literal, not a bind parameter.
-	identityStaleAccounts = `SELECT account_id, any(provider), count(), max(last_seen)
+	identityStaleAccounts = `SELECT account_id, any(provider), uniqExact(id), max(last_seen)
 		FROM assets FINAL
 		WHERE type IN ('iam_user', 'iam_role', 'gcp_service_account',
 		               'k8s_service_account', 'azure_service_principal', 'human_identity')
 		  AND account_id != ''
+		  AND ` + asset.InventoryReadCond + `
 		GROUP BY account_id
 		HAVING max(last_seen) < now() - INTERVAL %d DAY`
 
@@ -114,15 +122,12 @@ const (
 	// points at that have no inventory row: a workload running as an identity in
 	// an account we are not collecting. A coverage hole, reported rather than
 	// rounded away.
-	identityRolesReferencedNotCollected = `SELECT count()
-		FROM (
-			SELECT DISTINCT dst_id
-			FROM graph_edges
-			WHERE edge_type IN ('executes_as', 'federated_access')
-			  AND dst_type = 'iam_role'
-			  AND ` + graphschema.EdgeFreshnessCond + `
-		)
-		WHERE dst_id NOT IN (SELECT id FROM assets FINAL WHERE type = 'iam_role')`
+	identityRolesReferencedNotCollected = `SELECT uniqExact(dst_id)
+		FROM graph_edges
+		WHERE edge_type IN ('executes_as', 'federated_access')
+		  AND dst_type = 'iam_role'
+		  AND ` + graphschema.EdgeFreshnessCond + `
+		  AND dst_id NOT IN (SELECT id FROM assets FINAL WHERE type = 'iam_role' AND ` + asset.InventoryReadCond + `)`
 )
 
 // censusQueryTimeout bounds the whole census. It is generous because the role

@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 var censusNow = time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
@@ -304,4 +307,32 @@ func TestService_PropagatesRepoError(t *testing.T) {
 	_, err := svc.Census(context.Background())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "clickhouse down")
+}
+
+// The census counts identities, not rows: the assets table dedupes on
+// (type, id), so count() over FINAL can see one id twice, and an ungated read
+// counts dead and declaration-only rows as live identities.
+func TestIdentityQueriesCountDistinctIDs(t *testing.T) {
+	assetReads := map[string]string{
+		"principals":       identityPrincipals,
+		"roles":            identityRoles,
+		"directory":        identityDirectory,
+		"native workloads": identityNativeWorkloads,
+		"gcp defaults":     identityGCPDefaults,
+		"sso counts":       identitySSOCounts,
+		"stale accounts":   identityStaleAccounts,
+		"uncollected":      identityRolesReferencedNotCollected,
+	}
+	for name, q := range assetReads {
+		t.Run(name, func(t *testing.T) {
+			require.Contains(t, q, asset.InventoryReadCond, "every assets read applies the inventory gate")
+			// The gate's own subquery is a max(), not a count; strip it first.
+			body := strings.ReplaceAll(q, asset.InventoryReadCond, "")
+			require.NotContains(t, body, "count()")
+			require.NotContains(t, body, "countIf(")
+		})
+	}
+	for _, q := range []string{identityNativeWorkloads, identityGCPDefaults, identitySSOCounts, identityStaleAccounts} {
+		require.Contains(t, q, "uniqExact")
+	}
 }

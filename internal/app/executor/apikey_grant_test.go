@@ -135,10 +135,11 @@ func TestExecutorREST_APIKeyNeedsADifferentAdminsGrant(t *testing.T) {
 	require.Equal(t, 3, *calls)
 }
 
-// Approve-and-run holds the same line: a key cannot run a one-admin fix, cannot
-// be the first admin of a two-admin one, and may only confirm a request a
-// different admin made from a session.
-func TestRunDecision_APIKeyNeedsADifferentAdminsRequest(t *testing.T) {
+// Approve-and-run takes a signed-in person at both clicks: a key cannot run a
+// one-admin fix, cannot be the first admin of a two-admin one, and cannot be
+// the second either, even of a live request a different admin made from a
+// session — so no agent redeems a grant parked for a second person.
+func TestRunDecision_APIKeyIsRefusedAtEveryClick(t *testing.T) {
 	f := newDecisionFixture(t, execConnector(), nil)
 	calls := countingCall(f.svc)
 
@@ -153,7 +154,13 @@ func TestRunDecision_APIKeyNeedsADifferentAdminsRequest(t *testing.T) {
 
 	_, err = f.svc.RequestDecisionApproval(adminCtx("alice@example.com"), "d-stop", nil, "i-abc", decisionRequest)
 	require.NoError(t, err)
-	run, _, err := f.svc.RunDecision(keyCtx("bob@example.com"), "d-stop", nil, "i-abc", decisionRequest)
+	_, _, err = f.svc.RunDecision(keyCtx("bob@example.com"), "d-stop", nil, "i-abc", decisionRequest)
+	require.ErrorIs(t, err, ErrApprovalRequired, "a key cannot confirm another admin's request")
+	require.Equal(t, RunAwaitingSecondAdmin, f.runs.rows["d-stop"].Status, "the request still waits for a person")
+	require.Zero(t, *calls)
+
+	// The same request confirmed by a different admin's session runs.
+	run, _, err := f.svc.RunDecision(adminCtx("bob@example.com"), "d-stop", nil, "i-abc", decisionRequest)
 	require.NoError(t, err)
 	require.Equal(t, RunSucceeded, run.Status)
 	require.Equal(t, 1, *calls)
@@ -165,21 +172,31 @@ func TestRunDecision_APIKeyNeedsADifferentAdminsRequest(t *testing.T) {
 	require.Equal(t, 2, *calls)
 }
 
-// A key gets 403 on both decision routes whatever the decision: a fix that
-// needs no second admin, a wrong confirmation, an unknown decision. Request
-// checks the key before anything about the decision, so it never answers a
-// key with the 400 or 404 a session would get.
+// A key gets 403 on every decision write route whatever the decision: a fix
+// that needs no second admin, another admin's live request, a stalled run, a
+// wrong confirmation, an unknown decision. The service checks the key before
+// anything about the decision, so it never answers a key with the 400, 404 or
+// 409 a session would get. (The router also wraps run and mark-failed in
+// RequireSession; this holds without it.)
 func TestRunDecisionREST_APIKey_403(t *testing.T) {
 	f := newDecisionFixture(t, execConnector(), nil)
 	calls := countingCall(f.svc)
 	authH := auth.NewHandler(auth.NewService(nil)).WithAPIKeys(adminKeys())
 	h := NewHandler(f.svc)
+	_, err := f.svc.RequestDecisionApproval(adminCtx("bob@example.com"), "d-stop", nil, "i-abc", decisionRequest)
+	require.NoError(t, err)
+	parked := f.runs.rows["d-stop"]
 
 	cases := []struct {
 		name, route, decision, confirm string
 		handler                        http.HandlerFunc
 	}{
 		{"run one-admin fix", "run", "d-s3", "", h.RunDecision},
+		{"confirm another admin's request", "run", "d-stop", "i-abc", h.RunDecision},
+		{"run wrong confirmation", "run", "d-stop", "wrong", h.RunDecision},
+		{"run unknown decision", "run", "d-missing", "", h.RunDecision},
+		{"mark failed awaiting run", "mark-failed", "d-stop", "", h.MarkStalledRunFailed},
+		{"mark failed unknown decision", "mark-failed", "d-missing", "", h.MarkStalledRunFailed},
 		{"request destructive fix", "request", "d-stop", "i-abc", h.RequestDecisionApproval},
 		{"request one-admin fix", "request", "d-s3", "", h.RequestDecisionApproval},
 		{"request wrong confirmation", "request", "d-stop", "wrong", h.RequestDecisionApproval},
@@ -195,7 +212,7 @@ func TestRunDecisionREST_APIKey_403(t *testing.T) {
 		authH.RequireAuth(tc.handler)(rec, req)
 		require.Equalf(t, http.StatusForbidden, rec.Code, "%s: %s", tc.name, rec.Body.String())
 	}
-	require.Empty(t, f.runs.rows)
+	require.Equal(t, map[string]DecisionRun{"d-stop": parked}, f.runs.rows)
 	require.Zero(t, *calls)
 }
 

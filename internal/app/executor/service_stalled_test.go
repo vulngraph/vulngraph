@@ -105,6 +105,26 @@ func TestMarkStalledRunFailed_RefusesWhatIsNotRunning(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoPrincipal)
 }
 
+// The attestation is a person's: a key is refused even on a stalled run whose
+// trail proves the call never went out, and the refusal is audited.
+func TestMarkStalledRunFailed_APIKeyIsRefused(t *testing.T) {
+	f := newDecisionFixture(t, execConnector(), nil)
+	stalledRun(f, time.Hour, AuditActionDryRun)
+	for _, verified := range []bool{false, true} {
+		_, err := f.svc.MarkStalledRunFailed(keyCtx("b@example.com"), "d-s3", verified, "")
+		require.ErrorIs(t, err, ErrNoPrincipal)
+		require.Equal(t, RunRunning, f.runs.rows["d-s3"].Status, "the run stays held")
+	}
+	last := f.audit.events[len(f.audit.events)-1]
+	require.Equal(t, AuditActionRefused, last.Action)
+	d := details(t, last)
+	require.Equal(t, "mark_stalled_run_failed", d["stage"])
+	require.Equal(t, "d-s3", d["decision_id"])
+
+	_, err := f.svc.MarkStalledRunFailed(adminCtx("b@example.com"), "d-s3", false, "")
+	require.NoError(t, err, "a session admin releases it")
+}
+
 type failingAuditReader struct{ err error }
 
 func (f failingAuditReader) DecisionAudit(context.Context, string, time.Time) ([]AuditEvent, error) {

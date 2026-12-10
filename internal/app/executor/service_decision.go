@@ -304,6 +304,16 @@ func (s *Service) RunDecision(ctx context.Context, decisionID string, inputs map
 	if err != nil {
 		return DecisionRun{}, ExecutionResult{}, fmt.Errorf("%w: decision %s", err, decisionID)
 	}
+	// Both clicks are a signed-in person's (ADR 087, 2026-12-10 amendment). A
+	// one-admin fix would need a grant on a key anyway; refusing here keeps the
+	// decision from being claimed and marked failed on the way. And a request
+	// parked for a second admin must not be redeemable by an agent holding a
+	// key, without the requester knowing no second person looked. Checked
+	// before anything about the decision, like RequestDecisionApproval.
+	if viaAPIKey(ctx) {
+		return DecisionRun{}, ExecutionResult{}, s.refuseDecision(ctx, "run_decision", decisionID, "", "",
+			fmt.Errorf("%w: an API key cannot run a decision's fix or confirm another admin's request; a signed-in admin must", ErrApprovalRequired))
+	}
 	p, _, err := s.planDecision(ctx, decisionID)
 	if err != nil {
 		return DecisionRun{}, ExecutionResult{}, err
@@ -319,12 +329,6 @@ func (s *Service) RunDecision(ctx context.Context, decisionID string, inputs map
 	if bp.Destructive {
 		return DecisionRun{}, ExecutionResult{}, s.refuseDecision(ctx, "run_decision", decisionID, bp.ConnectorID, bp.Action,
 			fmt.Errorf("%w: request a second admin's confirmation first", ErrApprovalRequired))
-	}
-	// Execute would refuse an API key's ungranted run anyway; refusing here
-	// keeps the decision from being claimed and marked failed on the way.
-	if viaAPIKey(ctx) {
-		return DecisionRun{}, ExecutionResult{}, s.refuseDecision(ctx, "run_decision", decisionID, bp.ConnectorID, bp.Action,
-			fmt.Errorf("%w: an API key needs a different admin's grant, so a signed-in admin must run this fix", ErrApprovalRequired))
 	}
 	if err := checkConfirmation(bp.ConfirmText, confirm); err != nil {
 		return DecisionRun{}, ExecutionResult{}, err

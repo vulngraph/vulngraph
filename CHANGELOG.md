@@ -119,6 +119,10 @@ contain breaking changes; they are called out in its entry.
   frameworks from a directory. A file that does not parse, maps a control that does not exist
   or reuses a framework id stops `serve` at startup, naming the file. The framework API
   and that section show each framework's source.
+- Breaking: running a decision's fix (`POST /api/decisions/{id}/execution/run`) and releasing a
+  stalled run (`.../execution/mark-failed`) take a signed-in session. An API key or agent access
+  token gets 403, including as the second admin of another admin's request
+  ([ADR 087](docs/adr/087-no-autonomous-remediation.md#second-admin-is-a-signed-in-person)).
 
 ### Fixed
 

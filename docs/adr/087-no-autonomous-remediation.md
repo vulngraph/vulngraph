@@ -1,6 +1,6 @@
 # ADR 087 — No autonomous remediation: Vulngraph proposes, a person says yes
 
-**Status:** accepted (2026-10-07) · amended 2026-10-08 (approve and run) · supersedes in part ADR 005, 006, 030, 080, 082 and 085
+**Status:** accepted (2026-10-07) · amended 2026-10-08 (approve and run), 2026-12-10 (second admin is a signed-in person) · supersedes in part ADR 005, 006, 030, 080, 082 and 085
 
 ## Context
 
@@ -126,6 +126,21 @@ decision detail panel's "Approve & run" does that through the executor's existin
   decision no longer writes a success sample — it is a yes to try, not evidence the fix worked
   — which corrects item 3 above and the "real outcomes only" conflict noted in ADR 085.
   Denials still write a negative sample.
+
+### Second admin is a signed-in person
+
+*Amendment (2026-12-10).* The confirming admin of a parked two-person request must be a
+signed-in person, not an API key or an agent access token. Until now a key whose owner was a
+different admin could confirm it, so an agent holding that admin's key could redeem a grant the
+first admin parked for "a second admin" without any second person looking, and without the
+requester knowing. The first admin asked for a person; a key cannot be one. `RunDecision`
+therefore refuses any key at either click (a one-admin fix already needed a grant on a key), and
+`MarkStalledRunFailed` refuses one too, since its `verified` flag is a person's attestation that
+they checked the resource. Both routes are also wrapped in `RequireSession`. Pinned by
+`TestRunDecision_APIKeyIsRefusedAtEveryClick`, `TestMarkStalledRunFailed_APIKeyIsRefused`,
+`TestRunDecisionREST_APIKey_403` and `TestHighImpactWritesRequireSession`. The raw executor
+endpoints are unchanged: a key may still execute with a grant a different admin minted for it
+from a session, because that admin minted it for that agent's execution.
 
 ## Alternatives considered
 

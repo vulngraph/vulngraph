@@ -52,6 +52,12 @@ func (s *Service) MarkStalledRunFailed(ctx context.Context, decisionID string, v
 	if err != nil {
 		return DecisionRun{}, fmt.Errorf("%w: decision %s", err, decisionID)
 	}
+	// The attestation is a person's: a key an agent holds cannot vouch that
+	// someone checked the resource. The route is session-only too.
+	if viaAPIKey(ctx) {
+		return DecisionRun{}, s.refuseDecision(ctx, "mark_stalled_run_failed", decisionID, "", "",
+			fmt.Errorf("%w: an API key cannot release a stalled run; a signed-in admin must check the resource and release it", ErrNoPrincipal))
+	}
 	d := s.decisions
 	if d == nil {
 		return DecisionRun{}, ErrDecisionsUnwired

@@ -3798,11 +3798,18 @@ var mutations = []Mutation{
 		Why:  "an API key mints grants, so an agent holding two admins' keys approves its own execution with no person involved",
 	},
 	{
-		Guard: "TestRunDecision_APIKeyNeedsADifferentAdminsRequest", Pkg: "./internal/app/executor",
+		Guard: "TestRunDecision_APIKeyIsRefusedAtEveryClick", Pkg: "./internal/app/executor",
 		File: "internal/app/executor/service_decision.go",
 		Old:  "\tif viaAPIKey(ctx) {\n\t\treturn DecisionRun{}, ExecutionResult{}, s.refuseDecision(ctx, \"run_decision\"",
 		New:  "\tif false && viaAPIKey(ctx) {\n\t\treturn DecisionRun{}, ExecutionResult{}, s.refuseDecision(ctx, \"run_decision\"",
-		Why:  "an API key's ungranted decision run is claimed and marked failed instead of refused up front",
+		Why:  "an agent's key redeems a grant parked for a second admin, so a two-person fix runs with one person",
+	},
+	{
+		Guard: "TestMarkStalledRunFailed_APIKeyIsRefused", Pkg: "./internal/app/executor",
+		File: "internal/app/executor/service_stalled.go",
+		Old:  "\tif viaAPIKey(ctx) {\n\t\treturn DecisionRun{}, s.refuseDecision(ctx, \"mark_stalled_run_failed\"",
+		New:  "\tif false && viaAPIKey(ctx) {\n\t\treturn DecisionRun{}, s.refuseDecision(ctx, \"mark_stalled_run_failed\"",
+		Why:  "an agent's key releases a stalled run, attesting a cloud check no person made, and the retry may run the mutation twice",
 	},
 	{
 		Guard: "TestRunDecisionREST_APIKey_403", Pkg: "./internal/app/executor",

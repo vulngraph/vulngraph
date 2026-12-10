@@ -405,11 +405,13 @@ func newMux(h Handlers) *http.ServeMux {
 		// Approve-and-run from the decision panel — the same executor path,
 		// with the decision supplying connector, action and params. Admin-only,
 		// reads included: the plan names connectors and the run's audit rows.
+		// Run and mark-failed are a signed-in person's (ADR 087): a key never
+		// confirms another admin's request or attests a stalled run's state.
 		mux.HandleFunc("GET /api/decisions/{id}/execution", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Executor.PlanDecision)))
 		mux.HandleFunc("POST /api/decisions/{id}/execution/dry-run", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Executor.DryRunDecision)))
 		mux.HandleFunc("POST /api/decisions/{id}/execution/request", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Executor.RequestDecisionApproval)))
-		mux.HandleFunc("POST /api/decisions/{id}/execution/run", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Executor.RunDecision)))
-		mux.HandleFunc("POST /api/decisions/{id}/execution/mark-failed", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Executor.MarkStalledRunFailed)))
+		mux.HandleFunc("POST /api/decisions/{id}/execution/run", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Executor.RunDecision))))
+		mux.HandleFunc("POST /api/decisions/{id}/execution/mark-failed", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Executor.MarkStalledRunFailed))))
 	}
 
 	// Cost data — live AWS Cost Explorer snapshots and anomaly detection.

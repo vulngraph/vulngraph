@@ -362,6 +362,12 @@ key and the route:
   on the asset and may not mark a pod that belongs to a workload; an asset holds at most 200 marks.
   A person's confirm, dismiss or clear names the revision of the mark they read and is refused with
   409 if an agent replaced it since ([runtime events](runtime-events.md#marking-a-signal-as-expected)).
+- `POST /api/decisions/{id}/execution/run` and
+  `POST /api/decisions/{id}/execution/mark-failed`: a key cannot run a
+  decision's fix, confirm a fix another admin requested, or attest that a
+  stalled run's resource was checked. A request parked for a second admin
+  is confirmed only by a signed-in person ([ADR 087](adr/087-no-autonomous-remediation.md#second-admin-is-a-signed-in-person)).
+  The executor refuses a key on both as well (`executor.refused`).
 - `POST /api/queue/resolve` (below).
 
 Suppressions and manual resolves on a key get the rules MCP
@@ -518,9 +524,10 @@ switch does not reach:
 - `graph user token`, which mints a session with no password or TOTP step
   (it needs the database and `GRAPH_SECRET_KEY`);
 - SSO sessions, whose second factor is the IdP's;
-- API keys, which carry no second factor. They cannot mint grants, resolve
-  the queue, manage users and keys, change a connector's mode, purge or
-  delete a connector, or change the approval policy (see API keys).
+- API keys, which carry no second factor. They cannot mint grants, run or
+  confirm a decision's fix, resolve the queue, manage users and keys, change
+  a connector's mode, purge or delete a connector, or change the approval
+  policy (see API keys).
 
 To enforce MFA for every admin, enforce it where people sign in:
 
@@ -633,8 +640,9 @@ proxy or ingress that terminates TLS, and do not publish `ADDR` directly.
   answer 403 to a key for any action, connector or decision state; a body
   that does not parse, or an approvals body with no `connector_id` or
   `action`, is a 400 first, and mints nothing either). A
-  decision fix that needs no second admin is refused outright on a key (403):
-  run it from a session. A key may only confirm another admin's live request.
+  decision is never run on a key (403), whether its fix needs one admin or is
+  another admin's live request waiting for a second: both clicks are a
+  signed-in session's, and so is releasing a stalled run.
   Each of these refusals is audited as `executor.refused`, with the key
   owner as the actor.
 - MCP write tools (`suppress_finding`, `execute_action`) check for the admin

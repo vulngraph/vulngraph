@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -143,8 +144,10 @@ func (h *Handler) oauth2ProxySignIn(w http.ResponseWriter, r *http.Request, next
 	var id OIDCIdentity
 	var groups []string
 	var hostedDomain string
+	var session cookieSessionInfo
+	var hasSession bool
 	if h.oauth2ProxyIDToken.configured() {
-		session, hasSession := h.cookieSession(r)
+		session, hasSession = h.cookieSession(r)
 		raw := bearerJWT(r)
 		var attrs idTokenAttrs
 		var err error
@@ -161,28 +164,6 @@ func (h *Handler) oauth2ProxySignIn(w http.ResponseWriter, r *http.Request, next
 			return refuse("no ID token forwarded (oauth2-proxy --set-authorization-header)", nil)
 		case err != nil:
 			return refuse("ID token did not verify", err)
-		case hasSession:
-			same, err := h.svc.IdentityBelongsTo(ctx, id, session.user.ID)
-			if err != nil {
-				// Unknown is not "a different person": ending the session on a
-				// store blip would sign every user out.
-				log.FromContext(ctx).Error().Err(err).Msg("oauth2-proxy: comparing the ID token with the session failed")
-				errs.WriteHTTPError(w, errs.Internal("could not verify the session identity"))
-				return true
-			}
-			if same {
-				return false
-			}
-			// A different person signed in to the proxy from this browser (or
-			// the session predates the binding): end the old session rather
-			// than keep serving its user under the new person's proxy login.
-			log.FromContext(ctx).Info().Str("session_user", session.user.Email).Str("token_email", id.Email).
-				Msg("oauth2-proxy: ID token is not the session's identity; replacing the session")
-			if err := h.svc.Logout(ContextWithUser(ctx, session.user), session.token, "proxy_identity_changed"); err != nil {
-				log.FromContext(ctx).Error().Err(err).Msg("oauth2-proxy: ending the replaced session failed")
-				errs.WriteHTTPError(w, errs.Internal("could not end the previous session"))
-				return true
-			}
 		}
 	} else {
 		id.Email = NormalizeEmail(r.Header.Get(oauth2ProxyEmailHeader))
@@ -191,8 +172,12 @@ func (h *Handler) oauth2ProxySignIn(w http.ResponseWriter, r *http.Request, next
 		}
 	}
 
+	// The gates judge every verified token, not only the one that starts a
+	// session: a user taken out of an allowed domain or a required group loses
+	// the session on the next request, not when it expires days later.
 	ok, allowlisted := domainGate(id.Email, h.oauth2ProxyDomains, h.oauth2ProxyAnyDomain)
 	if !ok {
+		h.endRefusedProxySession(w, r, session, hasSession)
 		h.svc.RecordSignInFailure(ctx, "oauth2_proxy", id.Email, "", LoginReasonDomainNotAllowed)
 		return refuse("email domain not allowed", nil)
 	}
@@ -200,15 +185,40 @@ func (h *Handler) oauth2ProxySignIn(w http.ResponseWriter, r *http.Request, next
 	// a consumer Google account registered on a company address. Only a
 	// verified Google token carries hd; a missing one is refused.
 	if id.Issuer == googleIssuer && len(h.oauth2ProxyDomains) > 0 && !containsFold(h.oauth2ProxyDomains, hostedDomain) {
+		h.endRefusedProxySession(w, r, session, hasSession)
 		h.svc.RecordSignInFailure(ctx, "oauth2_proxy", id.Email, "", LoginReasonHostedDomain)
 		return refuse("Google account is not managed by an allowed Workspace domain", nil)
 	}
 	// Groups are unknown in shared-secret mode without OAUTH2_PROXY_TRUST_GROUPS,
 	// so a required group refuses every sign-in there.
 	if !h.roles.Admits(groups) {
+		h.endRefusedProxySession(w, r, session, hasSession)
 		h.svc.RecordSignInFailure(ctx, "oauth2_proxy", id.Email, "", LoginReasonGroupRequired)
 		errs.WriteHTTPError(w, errs.Forbidden("your account is not in a group allowed to sign in"))
 		return true
+	}
+	if hasSession {
+		same, err := h.svc.IdentityBelongsTo(ctx, id, session.user.ID)
+		if err != nil {
+			// Unknown is not "a different person": ending the session on a
+			// store blip would sign every user out.
+			log.FromContext(ctx).Error().Err(err).Msg("oauth2-proxy: comparing the ID token with the session failed")
+			errs.WriteHTTPError(w, errs.Internal("could not verify the session identity"))
+			return true
+		}
+		if same {
+			return false
+		}
+		// A different person signed in to the proxy from this browser (or
+		// the session predates the binding): end the old session rather
+		// than keep serving its user under the new person's proxy login.
+		log.FromContext(ctx).Info().Str("session_user", session.user.Email).Str("token_email", id.Email).
+			Msg("oauth2-proxy: ID token is not the session's identity; replacing the session")
+		if err := h.svc.Logout(ContextWithUser(ctx, session.user), session.token, "proxy_identity_changed"); err != nil {
+			log.FromContext(ctx).Error().Err(err).Msg("oauth2-proxy: ending the replaced session failed")
+			errs.WriteHTTPError(w, errs.Internal("could not end the previous session"))
+			return true
+		}
 	}
 	if !h.oauth2ProxyIDToken.configured() {
 		same, err := h.reconcileProxySession(r, id)
@@ -247,6 +257,20 @@ func (h *Handler) oauth2ProxySignIn(w http.ResponseWriter, r *http.Request, next
 }
 
 func (v *idTokenVerifier) configured() bool { return v != nil }
+
+// endRefusedProxySession ends the session a refused ID token arrived with and
+// clears its cookie, as sign-out does. The request is refused either way; a
+// failed revoke only means the next request is judged and refused again.
+func (h *Handler) endRefusedProxySession(w http.ResponseWriter, r *http.Request, session cookieSessionInfo, hasSession bool) {
+	if !hasSession {
+		return
+	}
+	ctx := r.Context()
+	if err := h.svc.Logout(ContextWithUser(ctx, session.user), session.token, "proxy_access_revoked"); err != nil {
+		log.FromContext(ctx).Error().Err(err).Msg("oauth2-proxy: ending the refused session failed")
+	}
+	http.SetCookie(w, h.sessionCookie("", -time.Hour))
+}
 
 type cookieSessionInfo struct {
 	token string

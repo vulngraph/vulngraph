@@ -502,6 +502,68 @@ func TestOAuth2Proxy_IDTokenSessionStoreErrorKeepsSession(t *testing.T) {
 	require.NoError(t, err, "the session was not ended")
 }
 
+// The domain, hd and group gates judge every verified token, not only the
+// one that starts a session: a user the IdP or the operator no longer admits
+// loses the session on the next request instead of keeping it for days.
+func TestOAuth2ProxyIDToken_ExistingSessionRefusedWhenGroupRemoved(t *testing.T) {
+	cases := []struct {
+		name   string
+		google bool
+		later  func(h *Handler) // what changes after the session started
+		edit   func(jwt.MapClaims)
+		want   int
+	}{
+		{"removed from the required group", false, nil,
+			func(c jwt.MapClaims) { c["groups"] = []string{"graph-admins"} }, http.StatusForbidden},
+		{"domain no longer allowed", false,
+			func(h *Handler) { h.oauth2ProxyDomains = []string{"example.com"} }, nil, http.StatusUnauthorized},
+		{"Google account left the Workspace", true, nil,
+			func(c jwt.MapClaims) { c["hd"] = "other.example" }, http.StatusUnauthorized},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			idp := newFakeIdP(t)
+			if tc.google {
+				idp.issuer = googleIssuer
+			}
+			h, _ := idTokenHandler(t, idp)
+			h.WithRolePolicy(RolePolicy{RequiredGroups: []string{"graph-users"}})
+			if tc.google {
+				v := h.oauth2ProxyIDToken
+				v.mu.Lock()
+				v.keys = map[string]jwkKey{"rsa1": {pub: &idp.keys["rsa1"].PublicKey}}
+				v.fetched = time.Now()
+				v.mu.Unlock()
+			}
+			admitted := func(c jwt.MapClaims) { c["groups"] = []string{"graph-users"}; c["hd"] = "corp.example" }
+			rec, _ := callAuth(h, withIDToken(idp.sign(t, admitted)))
+			require.Equal(t, http.StatusOK, rec.Code)
+			cookie := sessionCookieFrom(t, rec)
+
+			if tc.later != nil {
+				tc.later(h)
+			}
+			r := withIDToken(idp.sign(t, func(c jwt.MapClaims) {
+				admitted(c)
+				if tc.edit != nil {
+					tc.edit(c)
+				}
+			}))
+			r.AddCookie(cookie)
+			rec, seen := callAuth(h, r)
+			require.Equal(t, tc.want, rec.Code)
+			require.Zero(t, seen)
+			_, err := h.svc.Authenticate(context.Background(), cookie.Value)
+			require.ErrorIs(t, err, ErrUnauthenticated, "the session was ended")
+			var cleared bool
+			for _, c := range rec.Result().Cookies() {
+				cleared = cleared || (c.Name == SessionCookie && c.Value == "" && c.MaxAge < 0)
+			}
+			require.True(t, cleared, "the session cookie was cleared")
+		})
+	}
+}
+
 // Binding an existing account by email logs a SECURITY line naming it; a
 // freshly provisioned account does not.
 func TestLoginOIDC_LogsBindingOfExistingAccount(t *testing.T) {

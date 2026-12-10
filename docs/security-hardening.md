@@ -96,9 +96,12 @@ Settings → Users.
   one of these groups (from the same sources as `OIDC_ADMIN_GROUPS`), or it is
   refused with 403. Google and IAP send no groups, and shared-secret
   oauth2-proxy sends none without `OAUTH2_PROXY_TRUST_GROUPS=true`, so with it
-  set they admit nobody. It is checked when a session starts: someone removed
-  from the group keeps a session they already hold until it expires (7 days)
-  or `POST /api/users/{id}/revoke-sessions` ends it. Password login is not
+  set they admit nobody. It is checked when a session starts, and with
+  oauth2-proxy ID-token verification on every request too: each request
+  carries a fresh token, so someone the token no longer shows in the group (or
+  in an allowed domain or Workspace) has the session ended and is refused.
+  Elsewhere someone removed from the group keeps a session they already hold
+  until it expires (7 days) or `POST /api/users/{id}/revoke-sessions` ends it. Password login is not
   gated, and it changes no role. You can also restrict who may obtain a token
   at the IdP (Okta "assignment required", a Workspace OU behind IAP).
 
@@ -889,7 +892,7 @@ command) logs `AUDIT WRITE FAILED` at error level: alert on that line. The
 | `auth.token_issue` | `user` | `graph user token` | `email`, `role`, `expires_at` |
 | `auth.login` | `user` | a session starts: a password sign-in, or a Google, Okta, IAP or oauth2-proxy sign-in (actor: the user) | `email`, `method` (`password`, `oidc` with `issuer`, or `oauth2_proxy`); `totp` (enrolled) for a password sign-in |
 | `auth.login_failed` | `user` (`target_id` the account the sign-in matched, or empty; an SSO refusal names one only for `disabled` and `identity_mismatch`, since its domain, hosted-domain, group and verified-email gates refuse before any account is looked up) | a refused password sign-in, whatever the failed factor; a Google or Okta callback, IAP or oauth2-proxy sign-in refused after the identity provider vouched for the identity (actor `unknown`) | `method` (`password`, `google`, `okta`, `iap`, `oauth2_proxy`), `reason` (`unknown_email`, `wrong_password`, `disabled`, `admin_totp_required`, `wrong_or_missing_totp`, `totp_replayed`, `email_unverified`, `domain_not_allowed`, `hosted_domain_not_allowed`, `required_group_missing`, `identity_mismatch`), `email` as typed or asserted (left out, with `email_malformed: true`, when it is not an email address) |
-| `auth.logout` | `user` | `POST /api/auth/logout` with a session cookie, or an oauth2-proxy session replaced because the proxy now vouches for someone else | `reason` (`sign_out`, `proxy_identity_changed`) |
+| `auth.logout` | `user` | `POST /api/auth/logout` with a session cookie, an oauth2-proxy session replaced because the proxy now vouches for someone else, or one ended because its ID token no longer passes the domain, `hd` or group gate | `reason` (`sign_out`, `proxy_identity_changed`, `proxy_access_revoked`) |
 | `auth.api_key_refused` | `api_key` | a session-only route refused an API key (see API keys) | `route` |
 | `apikey.create` | `api_key` | `POST /api/keys` | `owner_user_id`, `name`, `scope`, `expires_at` |
 | `apikey.revoke` | `api_key` | `DELETE /api/keys/{id}` | `owner_user_id` |

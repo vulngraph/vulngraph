@@ -4082,8 +4082,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOAuth2Proxy_IDTokenMode", Pkg: "./internal/app/auth",
 		File: "internal/app/auth/proxyauth.go",
-		Old:  "	if h.oauth2ProxyIDToken.configured() {\n\t\tsession, hasSession := h.cookieSession(r)",
-		New:  "	if false {\n\t\tsession, hasSession := h.cookieSession(r)",
+		Old:  "	if h.oauth2ProxyIDToken.configured() {\n\t\tsession, hasSession = h.cookieSession(r)",
+		New:  "	if false {\n\t\tsession, hasSession = h.cookieSession(r)",
 		Why:  "with ID-token verification configured, X-Auth-Request-Email plus a leaked shared secret signs in as anyone",
 	},
 	{
@@ -4132,9 +4132,25 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOAuth2Proxy_IDTokenAndSession", Pkg: "./internal/app/auth",
 		File: "internal/app/auth/proxyauth.go",
-		Old:  "		case hasSession:\n",
-		New:  "		case false:\n",
+		Old:  "	if hasSession {\n\t\tsame, err :=",
+		New:  "	if false {\n\t\tsame, err :=",
 		Why:  "a second person's proxy sign-in in the same browser leaves the first person's session alive",
+	},
+	{
+		Guard: "TestOAuth2ProxyIDToken_ExistingSessionRefusedWhenGroupRemoved", Pkg: "./internal/app/auth",
+		File: "internal/app/auth/proxyauth.go",
+		Old:  "\t\t\treturn refuse(\"ID token did not verify\", err)\n\t\t}\n",
+		New: "\t\t\treturn refuse(\"ID token did not verify\", err)\n\t\t}\n" +
+			"\t\tif same, _ := h.svc.IdentityBelongsTo(ctx, id, session.user.ID); hasSession && same {\n\t\t\treturn false\n\t\t}\n",
+		Why: "a user removed from the required group or an allowed domain keeps a days-long session although " +
+			"every request carries a fresh token showing they no longer qualify",
+	},
+	{
+		Guard: "TestOAuth2ProxyIDToken_ExistingSessionRefusedWhenGroupRemoved", Pkg: "./internal/app/auth",
+		File: "internal/app/auth/proxyauth.go",
+		Old:  "session cookieSessionInfo, hasSession bool) {\n\tif !hasSession {\n",
+		New:  "session cookieSessionInfo, hasSession bool) {\n\tif true {\n",
+		Why:  "a refused request leaves the session alive, so it serves again the moment the gate's input wavers",
 	},
 	{
 		Guard: "TestOAuth2Proxy_GroupsHeaderNeedsExplicitTrust", Pkg: "./internal/app/auth",
@@ -4451,8 +4467,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOAuth2Proxy_IDTokenSessionComparesBinding", Pkg: "./internal/app/auth",
 		File: "internal/app/auth/proxyauth.go",
-		Old:  "			same, err := h.svc.IdentityBelongsTo(ctx, id, session.user.ID)\n",
-		New:  "			same, err := session.user.Email == id.Email, error(nil)\n",
+		Old:  "		same, err := h.svc.IdentityBelongsTo(ctx, id, session.user.ID)\n",
+		New:  "		same, err := session.user.Email == id.Email, error(nil)\n",
 		Why:  "a token with the session user's email but another subject keeps that user's session",
 	},
 	{
@@ -4465,8 +4481,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOAuth2Proxy_IDTokenSessionStoreErrorKeepsSession", Pkg: "./internal/app/auth",
 		File: "internal/app/auth/proxyauth.go",
-		Old:  "			if err != nil {\n\t\t\t\t// Unknown is not",
-		New:  "			if false {\n\t\t\t\t// Unknown is not",
+		Old:  "		if err != nil {\n\t\t\t// Unknown is not",
+		New:  "		if false {\n\t\t\t// Unknown is not",
 		Why:  "a store error reads as a different person and signs every user out on a database blip",
 	},
 	{

@@ -73,6 +73,34 @@ func TestOnlyTheWorkerHoldsKubernetesAPIAccess(t *testing.T) {
 	require.Contains(t, string(serve), "automountServiceAccountToken: false")
 }
 
+// A pod that never calls the Kubernetes API mounts no API token. The worker is
+// the one workload that does (TestOnlyTheWorkerHoldsKubernetesAPIAccess).
+func TestChartWorkloadsMountNoAPITokenUnlessTheyCallTheAPI(t *testing.T) {
+	callsAPI := map[string]string{
+		"deployment-worker.yaml": "runs the Kubernetes collector and the policy engine",
+	}
+	workload := regexp.MustCompile(`(?m)^kind: (Deployment|StatefulSet|DaemonSet|Job|CronJob)$`)
+	files, err := filepath.Glob(chartDir + "templates/*.yaml")
+	require.NoError(t, err)
+	seen := 0
+	for _, f := range files {
+		body, err := os.ReadFile(f)
+		require.NoError(t, err)
+		n := len(workload.FindAll(body, -1))
+		if n == 0 {
+			continue
+		}
+		seen++
+		name := filepath.Base(f)
+		if _, ok := callsAPI[name]; ok {
+			continue
+		}
+		require.Equal(t, n, strings.Count(string(body), "\n      automountServiceAccountToken: false\n"),
+			"%s: every pod template sets automountServiceAccountToken: false", name)
+	}
+	require.GreaterOrEqual(t, seen, 6, "the workload templates were found")
+}
+
 // image.digest pins every graph container to one image: the reference is
 // built in one helper, and no template spells repository:tag itself.
 func TestChartImageHonoursDigest(t *testing.T) {

@@ -184,6 +184,8 @@ contain breaking changes; they are called out in its entry.
   refused with 400 instead of replacing the stored secret; a test send that fails before delivery
   answers a generic 500 instead of echoing the internal error; and a webhook blocked as an internal
   address no longer names the resolved address in `last_error`.
+- The chart's bundled Postgres and ClickHouse pods no longer mount a Kubernetes service-account token.
+  They never call the Kubernetes API; the worker is now the only chart workload that mounts one.
 - Disk scanning resolves a symlink to `/` to the image root. It resolved to the directory holding the
   link, so `etc/link -> /` read as `etc`. A symlink with an empty target now reads as absent.
 - Terraform scanning never evaluates `for` expressions. Nested literal `for` expressions expand

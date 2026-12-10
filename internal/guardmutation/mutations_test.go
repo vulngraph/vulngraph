@@ -5782,6 +5782,14 @@ var mutations = []Mutation{
 		New:  "\t\t\tcomps = append(strings.Split(target",
 		Why:  "a symlink to / resolves to the directory holding the link, so a disk path reads the wrong directory",
 	},
+	{
+		Guard: "TestChartWorkloadsMountNoAPITokenUnlessTheyCallTheAPI", Pkg: "./cmd/graph",
+		File: "deploy/helm-chart/graph/templates/clickhouse.yaml",
+		Old:  "      automountServiceAccountToken: false\n",
+		New:  "",
+		Why: "the bundled ClickHouse pod mounts the namespace default account's API token though it never calls " +
+			"the Kubernetes API",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

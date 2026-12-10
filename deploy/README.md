@@ -564,8 +564,9 @@ The in-cluster Kubernetes connector reads the cluster through the worker's
 service account (`serviceAccount.name`); every Kubernetes grant the chart makes
 is bound to that account alone. serve runs with
 `automountServiceAccountToken: false`, so it holds none of them even when it
-shares the account, and the scanner and the node posture reader run as
-accounts of their own with no token. Set `kubernetesRBAC.collectorRead: true`
+shares the account, the scanner and the node posture reader run as
+accounts of their own with no token, and the bundled Postgres and ClickHouse
+mount no token either. Set `kubernetesRBAC.collectorRead: true`
 to grant it: a ClusterRole
 with `list` on namespaces, pods, services, service accounts, config maps,
 deployments, stateful sets, daemon sets, jobs, RBAC objects, ingresses, network

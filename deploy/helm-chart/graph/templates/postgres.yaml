@@ -44,6 +44,8 @@ spec:
         {{- include "graph.componentLabels" (dict "component" "postgres") | nindent 8 }}
         {{- include "graph.offSpotLabels" . | nindent 8 }}
     spec:
+      # A datastore never calls the Kubernetes API, so it mounts no API token.
+      automountServiceAccountToken: false
       {{- include "graph.offSpotAffinity" . | nindent 6 }}
       {{- with .Values.postgres.podSecurityContext }}
       securityContext:

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -75,7 +76,9 @@ func (h *Handler) liveGate(ctx context.Context, tool, connectorID string, args m
 	if h.audit == nil {
 		return nil
 	}
-	details, err := json.Marshal(map[string]any{"tool": tool, "args": args, "actor_user_id": u.ID})
+	fields := map[string]any{"tool": tool, "args": args, "actor_user_id": u.ID}
+	maps.Copy(fields, auth.CredentialAuditDetails(ctx))
+	details, err := json.Marshal(fields)
 	if err != nil {
 		return fmt.Errorf("%s: audit: %w", tool, err)
 	}

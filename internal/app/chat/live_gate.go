@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -99,7 +100,9 @@ func (s *Service) liveGate(ctx context.Context, name, inputJSON string) error {
 	if len(inputJSON) > maxAuditedInput {
 		inputJSON = inputJSON[:maxAuditedInput]
 	}
-	details, err := json.Marshal(map[string]any{"tool": name, "input": inputJSON, "actor_user_id": u.ID})
+	fields := map[string]any{"tool": name, "input": inputJSON, "actor_user_id": u.ID}
+	maps.Copy(fields, auth.CredentialAuditDetails(ctx))
+	details, err := json.Marshal(fields)
 	if err != nil {
 		return fmt.Errorf("%s: audit: %w", name, err)
 	}

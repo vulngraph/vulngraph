@@ -216,6 +216,19 @@ func TestLiveTools_EveryReadIsAuditedFirst(t *testing.T) {
 	require.Equal(t, 1, live.calls, "an unaudited read is refused")
 }
 
+func TestLiveTools_AuditNamesTheAPIKeyAndAgent(t *testing.T) {
+	audit := &fakeAuditSink{}
+	h := liveHandler(&fakeLive{}, &fakeConnectorLister{}, audit)
+	ctx := auth.ContextWithAPIKey(adminCtx(), auth.APIKeyRecord{ID: "key-1", AgentIdentityID: "agent-1"})
+	require.Nil(t, rpcCtx(t, ctx, h, toolCall(t, "live_aws_describe", describeArgs)).Error)
+	require.Len(t, audit.events, 1)
+	var d map[string]any
+	require.NoError(t, json.Unmarshal([]byte(audit.events[0].Details), &d))
+	require.Equal(t, "key-1", d["api_key_id"])
+	require.Equal(t, "agent-1", d["agent_identity_id"])
+	require.Equal(t, "u1", d["actor_user_id"])
+}
+
 func TestCloudTrail_BoundsHoursAndLimit(t *testing.T) {
 	cases := []struct {
 		hours, limit         any

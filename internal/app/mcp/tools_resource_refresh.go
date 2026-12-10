@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"time"
 
@@ -134,10 +135,11 @@ func (h *Handler) auditRefresh(ctx context.Context, u auth.User, tool, id, group
 	if h.audit == nil {
 		return errors.New("resource refresh audit unavailable")
 	}
-	args := map[string]string{"actor_user_id": u.ID}
+	args := map[string]any{"actor_user_id": u.ID}
 	if group != "" {
 		args["resource_id"] = group
 	}
+	maps.Copy(args, auth.CredentialAuditDetails(ctx))
 	details, err := json.Marshal(args)
 	if err != nil {
 		return err

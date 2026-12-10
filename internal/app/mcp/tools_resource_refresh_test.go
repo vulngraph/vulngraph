@@ -2,11 +2,13 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
@@ -67,6 +69,18 @@ func TestAgentRefreshAuthorizesAndUsesInventoryIdentity(t *testing.T) {
 	require.Zero(t, q.statusID)
 	require.Nil(t, rpcCtx(t, adminCtx(), h, status).Error)
 	require.EqualValues(t, 42, q.statusID)
+}
+
+func TestRefreshAuditNamesTheAPIKeyAndAgent(t *testing.T) {
+	audit := new(fakeAuditSink)
+	h := newHandler().WithAudit(audit).WithResourceRefresh(new(refreshStub), refreshAssets{}, refreshConnector{connector.Connector{ID: "scope", Enabled: true, Type: connector.TypeAWS}}, unlimited{})
+	ctx := auth.ContextWithAPIKey(adminCtx(), auth.APIKeyRecord{ID: "key-1", AgentIdentityID: "agent-1"})
+	require.Nil(t, rpcCtx(t, ctx, h, toolCall(t, "request_connector_refresh", map[string]any{"connector_id": "scope"})).Error)
+	require.NotEmpty(t, audit.events)
+	var d map[string]any
+	require.NoError(t, json.Unmarshal([]byte(audit.events[len(audit.events)-1].Details), &d))
+	require.Equal(t, "key-1", d["api_key_id"])
+	require.Equal(t, "agent-1", d["agent_identity_id"])
 }
 
 func TestConnectorRefreshCoverageAndAuthorization(t *testing.T) {

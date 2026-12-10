@@ -251,3 +251,130 @@ func TestPlan_SGRuleRemoveOnlyRevokesWorldOpenRules(t *testing.T) {
 		require.ErrorIsf(t, err, ErrBadParams, "%q must be refused", bad)
 	}
 }
+
+// A GCP key is disabled only inside the connector's project and only on the
+// service account the request names. A bare id is built into the full name; a
+// full name naming another project or account, or that is not a key name at
+// all, is refused before any plan text exists.
+func TestPlan_GCPSAKeyDisableStaysInTheConnectorsProject(t *testing.T) {
+	const (
+		sa   = "deploy@prod-1.iam.gserviceaccount.com"
+		key  = "testkey1"
+		want = "projects/prod-1/serviceAccounts/" + sa + "/keys/" + key
+	)
+	c := rwConnector(connector.TypeGCP, map[string]string{"project_id": "prod-1"})
+	cases := []struct {
+		name, account, keyName string
+		cfg                    map[string]string
+		want                   string
+		err                    error
+	}{
+		{name: "bare key id is built in the connector's project", account: sa, keyName: key, want: want},
+		{name: "full name in the connector's project", account: sa, keyName: want, want: want},
+		{name: "full name with the - project is pinned to the connector's", account: sa,
+			keyName: "projects/-/serviceAccounts/" + sa + "/keys/" + key, want: want},
+		{name: "full name in another project", account: sa,
+			keyName: "projects/other/serviceAccounts/" + sa + "/keys/" + key, err: ErrOutsideConnectorScope},
+		{name: "full name on another service account", account: sa,
+			keyName: "projects/prod-1/serviceAccounts/other@prod-1.iam.gserviceaccount.com/keys/" + key, err: ErrOutsideConnectorScope},
+		{name: "- project on another service account", account: sa,
+			keyName: "projects/-/serviceAccounts/other@elsewhere.iam.gserviceaccount.com/keys/" + key, err: ErrOutsideConnectorScope},
+		{name: "full name missing the keys segment", account: sa,
+			keyName: "projects/prod-1/serviceAccounts/" + sa + "/" + key, err: ErrBadParams},
+		{name: "full name with extra segments", account: sa,
+			keyName: want + "/extra", err: ErrBadParams},
+		{name: "full name with the wrong collection", account: sa,
+			keyName: "projects/prod-1/users/" + sa + "/keys/" + key, err: ErrBadParams},
+		{name: "full name with an empty key id", account: sa,
+			keyName: "projects/prod-1/serviceAccounts/" + sa + "/keys/", err: ErrBadParams},
+		{name: "bare id with a query", account: sa, keyName: key + "?x=1", err: ErrBadParams},
+		{name: "bare id with dots", account: sa, keyName: "..", err: ErrBadParams},
+		{name: "the placeholder is not a key id", account: sa, keyName: "<key_id>", err: ErrBadParams},
+		{name: "service account with a path", account: sa + "/keys/" + key, keyName: key, err: ErrBadParams},
+		{name: "connector without a project", account: sa, keyName: key, cfg: map[string]string{}, err: ErrBadParams},
+		{name: "missing key", account: sa, err: ErrBadParams},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := c
+			if tc.cfg != nil {
+				conn = rwConnector(connector.TypeGCP, tc.cfg)
+			}
+			params := map[string]string{ParamServiceAccount: tc.account, ParamKeyName: tc.keyName}
+			submitted := map[string]string{ParamServiceAccount: tc.account, ParamKeyName: tc.keyName}
+			p, err := specs[ActionGCPSAKeyDisable].resolve(conn, params)
+			require.Equal(t, submitted, params, "the caller's params are never rewritten")
+			if tc.err != nil {
+				require.ErrorIs(t, err, tc.err)
+				_, _, perr := Plan(conn, ActionGCPSAKeyDisable, params)
+				require.ErrorIs(t, perr, tc.err, "Plan refuses what resolve refuses")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, p[ParamKeyName])
+			planned, _, err := Plan(conn, ActionGCPSAKeyDisable, params)
+			require.NoError(t, err)
+			require.Contains(t, planned, tc.want, "the plan names the key that would be disabled")
+		})
+	}
+}
+
+// The GCP firewall delete and the Azure NSG rule delete run only in the
+// connector's own project or subscription: an omitted one is filled from the
+// connector, a different one is refused, and a connector with none configured
+// cannot vouch for any.
+func TestPlan_DeletesStayInTheConnectorsProjectOrSubscription(t *testing.T) {
+	const sub = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	gcp := rwConnector(connector.TypeGCP, map[string]string{"project_id": "prod-1"})
+	azure := rwConnector(connector.TypeAzure, map[string]string{"subscription_id": sub})
+	nsg := func(subscription string) map[string]string {
+		p := map[string]string{ParamResourceGroup: "rg1", ParamNSGName: "nsg1", ParamRuleName: "allow-ssh"}
+		if subscription != "" {
+			p[ParamSubscriptionID] = subscription
+		}
+		return p
+	}
+	fw := func(project string) map[string]string {
+		p := map[string]string{ParamFirewallRule: "allow-ssh"}
+		if project != "" {
+			p[ParamProject] = project
+		}
+		return p
+	}
+	cases := []struct {
+		name   string
+		conn   connector.Connector
+		action Action
+		params map[string]string
+		key    string
+		want   string
+		err    error
+	}{
+		{"gcp project omitted is filled", gcp, ActionGCPFirewallRemove, fw(""), ParamProject, "prod-1", nil},
+		{"gcp same project", gcp, ActionGCPFirewallRemove, fw("prod-1"), ParamProject, "prod-1", nil},
+		{"gcp same project with spaces", gcp, ActionGCPFirewallRemove, fw(" prod-1 "), ParamProject, "prod-1", nil},
+		{"gcp another project", gcp, ActionGCPFirewallRemove, fw("other"), "", "", ErrOutsideConnectorScope},
+		{"gcp project ids are case-sensitive", gcp, ActionGCPFirewallRemove, fw("PROD-1"), "", "", ErrOutsideConnectorScope},
+		{"gcp - is not a project", gcp, ActionGCPFirewallRemove, fw("-"), "", "", ErrOutsideConnectorScope},
+		{"gcp connector without a project", rwConnector(connector.TypeGCP, nil), ActionGCPFirewallRemove, fw("prod-1"), "", "", ErrBadParams},
+		{"azure subscription omitted is filled", azure, ActionAzureNSGRuleRemove, nsg(""), ParamSubscriptionID, sub, nil},
+		{"azure same subscription", azure, ActionAzureNSGRuleRemove, nsg(sub), ParamSubscriptionID, sub, nil},
+		{"azure subscription ids are case-insensitive", azure, ActionAzureNSGRuleRemove, nsg(strings.ToUpper(sub)), ParamSubscriptionID, sub, nil},
+		{"azure another subscription", azure, ActionAzureNSGRuleRemove, nsg("11111111-2222-3333-4444-555555555555"), "", "", ErrOutsideConnectorScope},
+		{"azure connector without a subscription", rwConnector(connector.TypeAzure, nil), ActionAzureNSGRuleRemove, nsg(sub), "", "", ErrBadParams},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := specs[tc.action].resolve(tc.conn, tc.params)
+			if tc.err != nil {
+				require.ErrorIs(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, p[tc.key], "the call and the plan use the connector's spelling")
+			planned, _, err := Plan(tc.conn, tc.action, tc.params)
+			require.NoError(t, err)
+			require.Contains(t, planned, tc.want)
+		})
+	}
+}

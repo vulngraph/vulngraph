@@ -23,7 +23,7 @@ func (s *Service) executeAzure(ctx context.Context, c connector.Connector, actio
 
 // azureNSGRuleRemove deletes a single security rule from an Azure Network
 // Security Group. Required params: resource_group, nsg_name, rule_name.
-// subscription_id falls back to c.Config["subscription_id"] when not in params.
+// subscription_id is the connector's (a different one is refused at resolve).
 func (s *Service) azureNSGRuleRemove(ctx context.Context, c connector.Connector, params map[string]string) (ExecutionResult, error) {
 	subscriptionID := params[ParamSubscriptionID]
 	resourceGroup := params[ParamResourceGroup]

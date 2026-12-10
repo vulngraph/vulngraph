@@ -184,6 +184,16 @@ func TestApprove_NotRequired_400(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
+// A target outside the connector's project is a 400 on the approvals route
+// too, never a grant for it.
+func TestApprove_OutsideConnectorScope_400(t *testing.T) {
+	h := newHandlerWithFake(&fakeService{approveErr: ErrOutsideConnectorScope})
+	body, _ := json.Marshal(approvalRequest{ConnectorID: "c1", Action: "gcp_firewall_remove"})
+	rec := httptest.NewRecorder()
+	h.Approve(rec, httptest.NewRequest(http.MethodPost, "/api/executor/approvals", bytes.NewReader(body)))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
 func TestApprove_Success_200_ReturnsThePlanItBinds(t *testing.T) {
 	h := newHandlerWithFake(&fakeService{approval: Approval{
 		Token: "tok", Plan: "stop EC2 instance i-abc in eu-west-1", Approver: "alice@example.com",

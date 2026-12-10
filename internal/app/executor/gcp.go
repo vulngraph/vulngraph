@@ -24,7 +24,8 @@ func (s *Service) executeGCP(ctx context.Context, c connector.Connector, action 
 }
 
 // gcpSAKeyDisable disables a GCP service account key using the IAM API.
-// Required params: service_account (SA email), key_name (full resource name).
+// Required params: service_account (SA email), key_name (resolved to the full
+// resource name in the connector's project).
 func (s *Service) gcpSAKeyDisable(ctx context.Context, c connector.Connector, params map[string]string) (ExecutionResult, error) {
 	serviceAccount := params[ParamServiceAccount]
 	keyName := params[ParamKeyName]
@@ -55,7 +56,7 @@ func (s *Service) gcpSAKeyDisable(ctx context.Context, c connector.Connector, pa
 }
 
 // gcpFirewallRemove deletes a GCP firewall rule using the Compute API.
-// Required params: firewall_rule (name of the rule); project falls back to c.Config["project_id"].
+// Required params: firewall_rule (name of the rule); project is the connector's project_id.
 func (s *Service) gcpFirewallRemove(ctx context.Context, c connector.Connector, params map[string]string) (ExecutionResult, error) {
 	project := params[ParamProject]
 	firewallRule := params[ParamFirewallRule]

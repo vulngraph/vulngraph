@@ -171,7 +171,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 	case errors.Is(err, ErrDecisionsUnwired):
 		errs.WriteHTTPError(w, errs.Unavailable("approve-and-run is not configured on this server"))
-	case errors.Is(err, ErrBadParams):
+	case errors.Is(err, ErrBadParams), errors.Is(err, ErrOutsideConnectorScope):
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 	case errors.Is(err, ErrCapabilityMissing):
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
@@ -299,7 +299,8 @@ func (h *Handler) Approve(w http.ResponseWriter, r *http.Request) {
 		RequireGrant: req.Agent,
 	})
 	switch {
-	case errors.Is(err, ErrBadParams), errors.Is(err, ErrCapabilityMissing), errors.Is(err, ErrApprovalNotRequired):
+	case errors.Is(err, ErrBadParams), errors.Is(err, ErrOutsideConnectorScope), errors.Is(err, ErrCapabilityMissing),
+		errors.Is(err, ErrApprovalNotRequired):
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
 	case errors.Is(err, ErrApprovalRequired), errors.Is(err, ErrApprovalInvalid):

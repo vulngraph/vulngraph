@@ -183,11 +183,16 @@ var specs = map[Action]actionSpec{
 	// without the delete: Keys.Disable is reversible via Keys.Enable.
 	ActionGCPSAKeyDisable: {
 		connectorType: connector.TypeGCP,
-		resolve: func(_ connector.Connector, params map[string]string) (map[string]string, error) {
+		resolve: func(c connector.Connector, params map[string]string) (map[string]string, error) {
 			p := copyParams(params)
 			if err := requireParams(ActionGCPSAKeyDisable, p, ParamServiceAccount, ParamKeyName); err != nil {
 				return nil, err
 			}
+			name, err := gcpSAKeyName(c.Config["project_id"], p[ParamServiceAccount], p[ParamKeyName])
+			if err != nil {
+				return nil, err
+			}
+			p[ParamKeyName] = name
 			return p, nil
 		},
 		describe: func(_ connector.Connector, p map[string]string) string {
@@ -205,7 +210,9 @@ var specs = map[Action]actionSpec{
 		connectorType: connector.TypeGCP,
 		resolve: func(c connector.Connector, params map[string]string) (map[string]string, error) {
 			p := copyParams(params)
-			fallback(p, ParamProject, c.Config["project_id"])
+			if err := pinToConnector(p, ParamProject, c.Config["project_id"], gcpSameProject); err != nil {
+				return nil, err
+			}
 			if err := requireParams(ActionGCPFirewallRemove, p, ParamFirewallRule, ParamProject); err != nil {
 				return nil, err
 			}
@@ -224,7 +231,9 @@ var specs = map[Action]actionSpec{
 		connectorType: connector.TypeAzure,
 		resolve: func(c connector.Connector, params map[string]string) (map[string]string, error) {
 			p := copyParams(params)
-			fallback(p, ParamSubscriptionID, c.Config["subscription_id"])
+			if err := pinToConnector(p, ParamSubscriptionID, c.Config["subscription_id"], strings.EqualFold); err != nil {
+				return nil, err
+			}
 			if err := requireParams(ActionAzureNSGRuleRemove, p,
 				ParamSubscriptionID, ParamResourceGroup, ParamNSGName, ParamRuleName); err != nil {
 				return nil, err
@@ -286,6 +295,62 @@ func fallback(p map[string]string, key, value string) {
 	if p[key] == "" {
 		p[key] = value
 	}
+}
+
+// pinToConnector keeps an action inside the project or subscription its
+// connector collects: the execution role may reach further than that, and a
+// request must not. An omitted value is filled from the connector config; a
+// supplied one must name the same place, and is then replaced by the
+// configured spelling so the plan text and the call agree.
+func pinToConnector(p map[string]string, key, configured string, same func(a, b string) bool) error {
+	if configured == "" {
+		return fmt.Errorf("%w: the connector has no %s configured, so the target's %s cannot be checked", ErrBadParams, key, key)
+	}
+	if v := strings.TrimSpace(p[key]); v != "" && !same(v, configured) {
+		return fmt.Errorf("%w: %s %q is not the connector's %s %q", ErrOutsideConnectorScope, key, v, key, configured)
+	}
+	p[key] = configured
+	return nil
+}
+
+func gcpSameProject(a, b string) bool { return a == b }
+
+// gcpKeyIDRE is a service-account key id: hex in practice, and never anything
+// that could add a path segment to the resource name.
+var gcpKeyIDRE = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+
+// gcpSAKeyName returns the full resource name Keys.Disable takes, inside the
+// connector's project. key is a bare key id (what the guidance asks a person
+// to type, and what gcloud takes) or a full
+// projects/{project}/serviceAccounts/{account}/keys/{id} name. A full name
+// must name the connector's project or "-" and the given service account; the
+// result always names the connector's project, so IAM resolves the account
+// there and never infers a project from it.
+func gcpSAKeyName(project, serviceAccount, key string) (string, error) {
+	if project == "" {
+		return "", fmt.Errorf("%w: the connector has no project_id configured, so the key's project cannot be checked", ErrBadParams)
+	}
+	if strings.Contains(serviceAccount, "/") {
+		return "", fmt.Errorf("%w: service_account %q must be an account email or unique id", ErrBadParams, serviceAccount)
+	}
+	id := key
+	if strings.Contains(key, "/") {
+		parts := strings.Split(key, "/")
+		if len(parts) != 6 || parts[0] != "projects" || parts[2] != "serviceAccounts" || parts[4] != "keys" {
+			return "", fmt.Errorf("%w: key_name %q is neither a key id nor projects/{project}/serviceAccounts/{account}/keys/{id}", ErrBadParams, key)
+		}
+		if parts[1] != "-" && parts[1] != project {
+			return "", fmt.Errorf("%w: key_name %q is in project %q, not the connector's project %q", ErrOutsideConnectorScope, key, parts[1], project)
+		}
+		if parts[3] != serviceAccount {
+			return "", fmt.Errorf("%w: key_name %q belongs to %q, not service_account %q", ErrOutsideConnectorScope, key, parts[3], serviceAccount)
+		}
+		id = parts[5]
+	}
+	if !gcpKeyIDRE.MatchString(id) {
+		return "", fmt.Errorf("%w: key id %q is not a service-account key id", ErrBadParams, id)
+	}
+	return "projects/" + project + "/serviceAccounts/" + serviceAccount + "/keys/" + id, nil
 }
 
 // requireParams names every missing key at once, so an operator fixes one

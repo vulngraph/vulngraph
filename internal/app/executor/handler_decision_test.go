@@ -112,6 +112,7 @@ func TestDecisionRoutes_MapErrors(t *testing.T) {
 		{ErrCloudStateUnverified, http.StatusConflict},
 		{ErrConfirmationMismatch, http.StatusBadRequest},
 		{ErrBadParams, http.StatusBadRequest},
+		{ErrOutsideConnectorScope, http.StatusBadRequest},
 		{ErrApprovalRequired, http.StatusForbidden},
 		{ErrApprovalInvalid, http.StatusForbidden},
 		{ErrNoPrincipal, http.StatusForbidden},

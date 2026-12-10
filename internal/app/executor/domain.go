@@ -232,6 +232,11 @@ var (
 	// ErrBadParams is returned when required Params keys are absent or malformed.
 	ErrBadParams = errors.New("executor: invalid or missing params")
 
+	// ErrOutsideConnectorScope is returned when a request names a project,
+	// subscription or service account other than the connector's own: the
+	// execution role may reach further than the connector collects.
+	ErrOutsideConnectorScope = errors.New("executor: target is outside the connector's project or subscription")
+
 	// ErrNoExecutionRole is returned when the connector has no execution
 	// principal distinct from its collection credential. The executor fails
 	// closed on this: no separate write role means no mutation (see creds.go).

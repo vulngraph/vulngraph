@@ -1,9 +1,12 @@
 package executor
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
 // Every action a resource type maps to must have both a registry spec (what it
@@ -119,4 +122,26 @@ func TestGuideFor_MalformedRegionIsAPlaceholder(t *testing.T) {
 	require.True(t, ok)
 	require.NotContains(t, g.CLI, "curl")
 	require.Contains(t, g.CLI, "--region <region>")
+}
+
+// The GCP key guidance asks a person for the bare key id (what gcloud takes):
+// the placeholder itself never plans, and the typed id plans as the full name
+// in the connector's project.
+func TestGuideFor_GCPKeyPlaceholderIsTheBareKeyID(t *testing.T) {
+	const sa = "deploy@prod-1.iam.gserviceaccount.com"
+	g, ok := GuideFor("gcp_service_account", "projects/prod-1/serviceAccounts/"+sa, "", "isolate")
+	require.True(t, ok)
+	require.Equal(t, ActionGCPSAKeyDisable, g.Action)
+	require.Equal(t, "<key_id>", g.Params[ParamKeyName])
+	require.Contains(t, g.CLI, "keys disable <key_id> --iam-account "+sa)
+
+	c := rwConnector(connector.TypeGCP, map[string]string{"project_id": "prod-1"})
+	_, _, err := Plan(c, g.Action, g.Params)
+	require.ErrorIs(t, err, ErrBadParams)
+
+	typed := maps.Clone(g.Params)
+	typed[ParamKeyName] = "0123456789abcdef"
+	planned, _, err := Plan(c, g.Action, typed)
+	require.NoError(t, err)
+	require.Contains(t, planned, "projects/prod-1/serviceAccounts/"+sa+"/keys/0123456789abcdef")
 }

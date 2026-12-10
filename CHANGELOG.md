@@ -129,6 +129,10 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- GCP and Azure executor actions stay inside their connector's project and subscription. A
+  `project` or `subscription_id` that differs from the connector's is refused, and
+  `gcp_sa_key_disable` takes a bare key id (built into the full name in the connector's project) or
+  a full key name in that project and on the requested service account.
 - Expected marks: confirm, dismiss and clear name the mark's revision and are refused with 409 if it
   changed since it was read. Marks carry their own asset id, and a pod's page sets new marks on its
   workload. An agent may suggest a mark only for a rule that has events on the asset, and not for a

@@ -1930,7 +1930,7 @@ export interface paths {
         put?: never;
         /**
          * Run a named executor action (generic admin execution endpoint; an API-key caller also needs a grant from a different admin)
-         * @description An unknown action or missing/invalid params is rejected (400) before any cloud call.
+         * @description An unknown action or missing/invalid params is rejected (400) before any cloud call, and so is a target outside the connector's own project or subscription: a GCP or Azure project / subscription_id that differs from the connector's, or a gcp_sa_key_disable key_name naming another project or service account. key_name may be a bare key id or projects/{project}/serviceAccounts/{account}/keys/{id}.
          */
         post: operations["executorExecute"];
         delete?: never;

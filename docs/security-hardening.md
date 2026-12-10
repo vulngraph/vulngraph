@@ -605,6 +605,11 @@ proxy or ingress that terminates TLS, and do not publish `ADDR` directly.
   run them. To bound that, keep the execution principal's IAM to the
   actions and resources you want remediated, and keep connectors `read_only`
   unless they need to remediate.
+  A GCP or Azure action runs only in its connector's own project or
+  subscription, even when the execution principal can reach further: a
+  `project` or `subscription_id` that differs from the connector's is refused
+  (400), and so is a `gcp_sa_key_disable` key name in another project or on a
+  service account other than the one requested.
   Every execution is audited: an intent row is written before the cloud call
   (if it cannot be written the call is refused) and a result row after it.
   Rows carry the acting user's id (`actor_user_id`), not only a display name.

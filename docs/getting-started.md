@@ -36,8 +36,7 @@ Two local-only notes:
 
 - **Safari** refuses the session cookie over plain `http://localhost`, so sign-in loops back to the login
   page. Use Chrome or Firefox, or set `COOKIE_INSECURE=true` in `app.env` for local use only.
-- **Small machines.** Set `IMAGE_SCAN_DISABLED=true`, `SCAN_WORKER_DISABLED=true` or a lower
-  `LADYBUG_BUFFER_MB` in `app.env`. See [the Compose README](../deploy/docker-compose/README.md).
+- **Small machines.** Set `IMAGE_SCAN_DISABLED=true` or a lower `LADYBUG_BUFFER_MB` in `app.env`. See [the Compose README](../deploy/docker-compose/README.md).
 
 ## 2. Explore the demo
 

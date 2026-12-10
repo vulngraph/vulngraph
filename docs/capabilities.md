@@ -9,7 +9,8 @@ code wins.
 
 Collectors cover AWS most deeply, with narrower coverage of GCP, Azure, GitHub
 and Kubernetes, plus Okta and Google Workspace identity. Oracle Cloud inventories buckets, Compute instances, Kubernetes Engine clusters, volumes, file systems, networking, Vault keys, IAM users and policies, and tenancy settings.
-A check reports public buckets, and the graph can show a possible primary IPv4
+44 posture checks map to the CIS Oracle Cloud Infrastructure Foundations Benchmark 3.1.2
+([posture checks](#posture-checks-and-ciem)), and the graph can show a possible primary IPv4
 path to an instance through its VCN. Cloudflare inventories the DNS records of one zone or of every zone in an account, optionally Access applications with their
 policies, and optionally Tunnels with their public-hostname rules, each hostname marked as covered by an Access application, uncovered or unknown; its DNS
 records get the subdomain-takeover checks and its Access policies get three
@@ -56,8 +57,8 @@ if the engine is unavailable; raw Cypher, saved queries and NL-to-Cypher do not.
 
 ## Posture checks and CIEM
 
-About 897 posture checks, mostly AWS (roughly AWS 470, GCP 130, Kubernetes 130, Azure 120,
-Oracle Cloud 44, GitHub and Google Workspace a handful, at time of writing). They cover CIS Benchmark controls and other common misconfigurations. Oracle Cloud checks map to the CIS Oracle Cloud Infrastructure Foundations Benchmark 3.1.2: IAM policies, user MFA and credential age, security lists and network security groups, Compute instance settings, Events notification rules, flow and bucket logs, Cloud Guard, Vault key rotation, customer-managed encryption keys, bucket versioning and compartment structure. Per-benchmark coverage is in
+About 904 posture checks, mostly AWS (roughly AWS 470, GCP 130, Kubernetes 130, Azure 120,
+Oracle Cloud 44, Cloudflare 6, GitHub and Google Workspace a handful, at time of writing). They cover CIS Benchmark controls and other common misconfigurations. Oracle Cloud checks map to the CIS Oracle Cloud Infrastructure Foundations Benchmark 3.1.2: IAM policies, user MFA and credential age, security lists and network security groups, Compute instance settings, Events notification rules, flow and bucket logs, Cloud Guard, Vault key rotation, customer-managed encryption keys, bucket versioning and compartment structure. Per-benchmark coverage is in
 [`docs/cspm-coverage.md`](cspm-coverage.md). There are also 66 documented CIEM
 privilege-escalation techniques across AWS, GCP and Azure. AWS evaluation applies unconditional
 explicit Deny statements, permission boundaries and SCPs, and Azure honours role NotActions.
@@ -334,7 +335,7 @@ Vulngraph can inventory TLS configuration where the provider exposes it. For exa
 | GCP | HTTPS and SSL target proxies carry the attached policy's `postQuantumKeyExchange` mode as asset metadata. Google applies its rollout default to supported load-balancer frontends when no explicit mode is set. An unread referenced policy or an ambiguous frontend leaves the mode unknown. Provider defaults can change over time. [Compute SSL policies](https://docs.cloud.google.com/compute/docs/reference/rest/v1/sslPolicies) |
 | Kubernetes | An observable kube-apiserver mirror pod can expose the configured TLS group IDs in `apiserver_tls_curve_preferences`. Missing settings on a replica leave the field unknown. This evidence applies to the API server. Ingress, service meshes and application TLS each have their own termination point. [kube-apiserver flags](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/) |
 | Azure | Application Gateway, Web Apps and Storage provide minimum-TLS posture. Azure Front Door exposes a separate domain key-exchange policy for the client-to-edge hop; Vulngraph does not currently collect it. [Front Door key exchange](https://learn.microsoft.com/en-us/azure/frontdoor/tls-key-exchange-policy) |
-| OCI | The OCI connector inventories buckets, compute instances and OKE clusters. Oracle documents `sslCipher` and `sslProtocol` in load-balancer access logs; those fields alone cannot establish hybrid TLS 1.3 key exchange. [OCI load-balancer log fields](https://docs.oracle.com/en-us/iaas/Content/Logging/Reference/details_for_load_balancer_logs.htm) |
+| OCI | The OCI connector inventories buckets, Compute instances, OKE clusters, volumes, file systems, networking, Vault keys, IAM users and policies, and tenancy settings, but not load balancers. Oracle documents `sslCipher` and `sslProtocol` in load-balancer access logs; those fields alone cannot establish hybrid TLS 1.3 key exchange. [OCI load-balancer log fields](https://docs.oracle.com/en-us/iaas/Content/Logging/Reference/details_for_load_balancer_logs.htm) |
 
 AWS listener findings evaluate FIPS and post-quantum capability independently. For example, a known ML-KEM policy can still produce a FIPS finding if AWS designates it as non-FIPS. A missing policy name leaves both checks inconclusive for that listener.
 

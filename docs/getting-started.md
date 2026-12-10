@@ -73,6 +73,8 @@ Every collector is read-only. [Connecting your accounts](connecting.md) walks th
 | AWS Organization | A management role and an external ID | [`onboarding-aws-org.md`](onboarding-aws-org.md): one StackSet puts a read-only role in every account, including new ones |
 | GCP | `project_id` | [`iam/gcp-cspm-permissions.md`](iam/gcp-cspm-permissions.md) |
 | Azure | `subscription_id` | [`iam/azure-permissions.md`](iam/azure-permissions.md) |
+| Oracle Cloud | An API signing user (tenancy, user, fingerprint, private key), region, compartment and namespace | [Oracle Cloud Infrastructure](connecting.md#oracle-cloud-infrastructure): read-only policies per compartment |
+| Cloudflare | Account ID, a zone ID (or account-wide discovery) and an API token with Zone Read and DNS Read | [Cloudflare DNS](connecting.md#cloudflare-dns) |
 | GitHub | A GitHub App: app id, installation id, private key | [`iam/identity-and-code-connectors.md`](iam/identity-and-code-connectors.md) |
 | Kubernetes | Nothing; it uses in-cluster credentials | [Kubernetes connector RBAC](../deploy/README.md#kubernetes-connector-rbac) |
 | Okta, Google Workspace | An API token, or a service account with domain-wide delegation | [`iam/identity-and-code-connectors.md`](iam/identity-and-code-connectors.md) |

@@ -28,7 +28,7 @@ contain breaking changes; they are called out in its entry.
   action. Disabling or deleting the identity ends its tokens at once. Off by default; API keys are
   unaffected.
 - Oracle Cloud posture checks mapped control by control to the CIS Oracle Cloud Infrastructure
-  Foundations Benchmark 3.1.2: 43 checks across IAM policies, local-user MFA, API key, secret
+  Foundations Benchmark 3.1.2: 44 checks across IAM policies, local-user MFA, API key, secret
   key and auth token age, security list and network security group exposure, the default security
   list, Compute instance metadata, Secure Boot and in-transit encryption, Events notification
   rules, subscriptions, flow and bucket write logs, Cloud Guard, Vault key rotation, customer-managed

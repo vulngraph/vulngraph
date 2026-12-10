@@ -2,9 +2,10 @@
 
 ## Asking questions
 
-- **Usage questions and ideas:** open a GitHub issue; questions are welcome
-  there.
-- **Bugs and feature requests:** open a GitHub issue using the templates.
+- **Usage questions and ideas:** start a
+  [GitHub Discussion](https://github.com/vulngraph/vulngraph/discussions).
+- **Bugs and feature requests:** open a
+  [GitHub issue](https://github.com/vulngraph/vulngraph/issues) using the templates.
 - **Security vulnerabilities:** never in public -- see [`SECURITY.md`](SECURITY.md).
 - **Conduct concerns:** see [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
 

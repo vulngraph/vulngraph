@@ -11,7 +11,7 @@ Pre-1.0, one maintainer, built with AI coding assistance, used internally before
 - [README](https://github.com/vulngraph/vulngraph/blob/main/README.md): what it is, the quickstart and a short tour
 - [Evaluating Vulngraph](https://github.com/vulngraph/vulngraph/blob/main/docs/evaluating.md): what access it needs, how to try it safely, where to check each claim
 - [Getting started](https://github.com/vulngraph/vulngraph/blob/main/docs/getting-started.md): run it locally, load the demo, connect a cloud, production
-- [Connecting your accounts](https://github.com/vulngraph/vulngraph/blob/main/docs/connecting.md): per-provider setup for AWS, GCP, Azure, GitHub, Okta, Google Workspace, Kubernetes
+- [Connecting your accounts](https://github.com/vulngraph/vulngraph/blob/main/docs/connecting.md): per-provider setup for AWS, GCP, Azure, Oracle Cloud, Cloudflare, GitHub, Okta, Google Workspace, Kubernetes
 - [Examples](https://github.com/vulngraph/vulngraph/blob/main/docs/examples.md): screenshots and recordings from the bundled demo account
 - [Roadmap](https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md): direction, not promises; what is next, later and not planned
 - [FAQ](https://github.com/vulngraph/vulngraph/blob/main/docs/faq.md): write access, LLMs, egress, freshness, what it is not
@@ -22,7 +22,7 @@ Pre-1.0, one maintainer, built with AI coding assistance, used internally before
 - [Known limitations](https://github.com/vulngraph/vulngraph/blob/main/docs/known-limitations.md)
 - [Threat model](https://github.com/vulngraph/vulngraph/blob/main/docs/threat-model.md): assets, trust boundaries, threats by boundary and what is not defended
 - [Security hardening](https://github.com/vulngraph/vulngraph/blob/main/docs/security-hardening.md): credential isolation, audit trail, approvals
-- [Query cookbook](https://github.com/vulngraph/vulngraph/blob/main/docs/queries.md): 38 of the Graph page's 46 Cypher queries
+- [Query cookbook](https://github.com/vulngraph/vulngraph/blob/main/docs/queries.md): 46 Cypher queries, most of them from the Graph page's 54 examples
 - [Configuration](https://github.com/vulngraph/vulngraph/blob/main/docs/configuration.md): every setting and every outbound connection
 - [Architecture](https://github.com/vulngraph/vulngraph/blob/main/docs/architecture.md)
 

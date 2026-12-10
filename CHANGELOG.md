@@ -184,6 +184,17 @@ contain breaking changes; they are called out in its entry.
   refused with 400 instead of replacing the stored secret; a test send that fails before delivery
   answers a generic 500 instead of echoing the internal error; and a webhook blocked as an internal
   address no longer names the resolved address in `last_error`.
+- Terraform state values that are not cloud identifiers are no longer stored. The state ingest kept
+  every declared resource's state `id` as `target_id` on its `declared_tf_resource` row, and for
+  `random_string`, `random_id`, `random_integer`, `random_uuid` and `random_pet` that id is the
+  generated value itself, so a generated password or suffix could be stored and read by any signed-in
+  user through `GET /api/assets/{id}`, the chat `get_asset` tool or the MCP `get_asset_context` tool.
+  The id is now kept only for the Terraform types whose id names a cloud resource Vulngraph joins to,
+  and IaC declaration rows read as not found through those paths. ClickHouse migration 00008 deletes
+  every `declared_tf_resource` row that carries a `target_id`, and the `meta:target_id` change-log
+  entries of those rows; the next GitHub sync rebuilds the rows that still belong. If you read Terraform
+  state with an earlier build, treat any generated value in it as exposed to your signed-in users and
+  rotate it.
 - GCP and Azure executor actions stay inside their connector's project and subscription. A
   `project` or `subscription_id` that differs from the connector's is refused, and
   `gcp_sa_key_disable` takes a bare key id (built into the full name in the connector's project) or

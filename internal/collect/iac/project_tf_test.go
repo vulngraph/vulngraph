@@ -75,3 +75,30 @@ func TestProjectDeclaredTF(t *testing.T) {
 		assert.Empty(t, assets)
 	})
 }
+
+// A generated value in a non-identifier type's id must never reach a stored
+// asset, whichever metadata key it might land under.
+func TestProjectDeclaredTF_GeneratedIDNeverStored(t *testing.T) {
+	const planted = "PLANTED-GENERATED-VALUE"
+	state := []byte(`{"resources": [
+    {"mode": "managed", "type": "random_string", "name": "pw",
+     "instances": [{"attributes": {"id": "` + planted + `", "result": "` + planted + `"}}]},
+    {"mode": "managed", "type": "random_id", "name": "key",
+     "instances": [{"attributes": {"id": "` + planted + `"}}]},
+    {"mode": "managed", "type": "aws_iam_role", "name": "app",
+     "instances": [{"attributes": {"id": "app", "arn": "arn:aws:iam::123456789012:role/app"}}]}
+  ]}`)
+	resources, err := ParseTFState(state)
+	require.NoError(t, err)
+
+	assets := ProjectDeclaredTF(resources, "org/repo", time.Now())
+
+	require.Len(t, assets, 1, "the random_* instances have nothing to join on")
+	for _, a := range assets {
+		assert.NotContains(t, a.ID, planted)
+		assert.NotContains(t, a.Name, planted)
+		for k, v := range a.Metadata {
+			assert.NotContains(t, v, planted, "metadata %q", k)
+		}
+	}
+}

@@ -50,7 +50,7 @@ func (h *Handler) WithResourceRefresh(q groupRefreshQueue, assets AssetReader, c
 			if c.ID != id || !c.Enabled || c.Type != connector.TypeAWS {
 				return nil, errors.New("requires an enabled AWS account connector")
 			}
-			a, err := assets.Get(ctx, group)
+			a, err := assets.GetInventory(ctx, group)
 			if err != nil {
 				return nil, fmt.Errorf("read inventory baseline: %w", err)
 			}

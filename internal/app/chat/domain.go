@@ -42,7 +42,7 @@ var ErrEmptyMessages = errors.New("chat: messages must not be empty")
 // importing concrete types from other domains.
 
 type AssetReader interface {
-	Get(ctx context.Context, id string) (asset.Asset, error)
+	GetInventory(ctx context.Context, id string) (asset.Asset, error)
 	BlastRadius(ctx context.Context, seedID string, maxDepth int) (asset.BlastRadius, error)
 }
 

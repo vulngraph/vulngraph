@@ -308,7 +308,7 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 // Get returns one asset by ID. Route: GET /api/assets/{id}.
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	a, err := h.svc.Get(r.Context(), id)
+	a, err := h.svc.GetInventory(r.Context(), id)
 	if errors.Is(err, ErrNotFound) {
 		errs.WriteHTTPError(w, errs.NotFound("asset not found"))
 		return

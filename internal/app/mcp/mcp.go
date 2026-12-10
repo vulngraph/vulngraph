@@ -39,7 +39,7 @@ var errForbidden = errors.New("forbidden: admin role required")
 // Dependencies (consumer-defined interfaces, satisfied by the real services).
 type (
 	AssetReader interface {
-		Get(ctx context.Context, id string) (asset.Asset, error)
+		GetInventory(ctx context.Context, id string) (asset.Asset, error)
 		BlastRadius(ctx context.Context, seedID string, maxDepth int) (asset.BlastRadius, error)
 		List(ctx context.Context, f asset.Filter) ([]asset.Asset, error)
 	}
@@ -162,7 +162,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		InputSchema: objSchema(map[string]any{"asset_id": strProp("the asset id")}, "asset_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, _ := args["asset_id"].(string)
-			a, err := assets.Get(ctx, id)
+			a, err := assets.GetInventory(ctx, id)
 			if err != nil {
 				return nil, err
 			}

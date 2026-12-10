@@ -233,3 +233,28 @@ func TestParseTFState_UnreadableIndexKeyIsAnError(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, got)
 }
+
+// Terraform puts a random_string's or random_id's generated value in its id.
+// Only types whose id is a cloud identifier keep it.
+func TestParseTFState_DropsNonJoinableTypeIDs(t *testing.T) {
+	state := []byte(`{
+  "resources": [
+    {"mode": "managed", "type": "random_string", "name": "db",
+     "instances": [{"attributes": {"id": "Zq8pLx2mW9", "result": "Zq8pLx2mW9"}}]},
+    {"mode": "managed", "type": "random_id", "name": "suffix",
+     "instances": [{"attributes": {"id": "c2VjcmV0", "hex": "736563726574"}}]},
+    {"mode": "managed", "type": "tls_private_key", "name": "deploy",
+     "instances": [{"attributes": {"id": "0f3a9c", "arn": "not-an-arn"}}]},
+    {"mode": "managed", "type": "aws_lambda_function", "name": "api",
+     "instances": [{"attributes": {"id": "api", "arn": "arn:aws:lambda:us-east-1:123456789012:function:api"}}]}
+  ]
+}`)
+	got, err := ParseTFState(state)
+	require.NoError(t, err)
+	assert.Equal(t, []StateResource{
+		{Address: "random_string.db"},
+		{Address: "random_id.suffix"},
+		{Address: "tls_private_key.deploy"},
+		{Address: "aws_lambda_function.api", ID: "api", ARN: "arn:aws:lambda:us-east-1:123456789012:function:api"},
+	}, got)
+}

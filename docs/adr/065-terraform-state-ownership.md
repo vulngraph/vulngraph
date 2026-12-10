@@ -50,7 +50,12 @@ recorded — always high confidence.**
   secrets (DB passwords, private keys) in resource attributes; the parser
   extracts ONLY the address and physical identifier (`arn`, falling back to
   `id` when the provider populated no arn) and never retains, logs, or passes
-  on anything else. State bytes are parsed in-memory and discarded after
+  on anything else. `id` is kept only for the Terraform types listed in
+  `iac.TFIdentifierTypes`, whose id is a cloud identifier of a type
+  `tf_ownership` can join: Terraform gives `id` no fixed meaning, and for
+  `random_string`, `random_id` and the other `random_*` types it is the
+  generated value itself. A resource of any other type with no `arn` has
+  nothing to join on and is dropped. State bytes are parsed in-memory and discarded after
   extraction. A dedicated leak test asserts the emitted records carry no key
   beyond address/arn/id, so a future edit that widens the struct without also
   widening the test is caught, not shipped silently.

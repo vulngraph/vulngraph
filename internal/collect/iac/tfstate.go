@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // S3Backend is one `backend "s3" { ... }` block parsed out of a Terraform
@@ -17,8 +18,9 @@ type S3Backend struct {
 }
 
 // StateResource is one managed resource instance recovered from a Terraform
-// state file. ARN/ID are the only attributes — see ParseTFState for why
-// that's a hard constraint, not a convenience.
+// state file. ARN/ID are the only attributes, and ID is empty unless the
+// resource type is in TFIdentifierTypes — see ParseTFState for why that's a
+// hard constraint, not a convenience.
 type StateResource struct {
 	// Address is "<type>.<name>", e.g. "aws_iam_role.app": what a .tf file
 	// declares, so it is the key instances are attributed to a repository by.
@@ -122,12 +124,58 @@ type tfStateFile struct {
 	} `json:"resources"`
 }
 
+// TFIdentifierTypes maps each Terraform resource type whose state `id` is a
+// cloud identifier to the live asset type that id names. ParseTFState keeps
+// `id` ONLY for these types. Terraform gives `id` no fixed meaning: for
+// random_string, random_id, random_integer, random_uuid and random_pet it holds
+// the generated value itself, so an id read from any other type can be a
+// secret.
+// The live types are exactly correlate's tfOwnershipSafeLiveTypes, the only
+// types an id can join to; TestTFIdentifierTypesCoverJoinableLiveTypes (in
+// correlate) pins the two lists against each other.
+var TFIdentifierTypes = map[string]string{
+	"aws_iam_role":                          "iam_role",
+	"aws_lambda_function":                   "lambda_function",
+	"aws_ecs_service":                       "ecs_service",
+	"aws_s3_bucket":                         "s3_bucket",
+	"aws_db_instance":                       "rds_instance",
+	"aws_dynamodb_table":                    "dynamodb_table",
+	"aws_elasticache_cluster":               "elasticache_cluster",
+	"aws_secretsmanager_secret":             "secretsmanager_secret",
+	"aws_ssm_parameter":                     "ssm_parameter",
+	"aws_lb":                                "load_balancer",
+	"aws_alb":                               "load_balancer",
+	"aws_elb":                               "load_balancer",
+	"aws_api_gateway_rest_api":              "api_gateway",
+	"aws_apigatewayv2_api":                  "api_gateway",
+	"google_sql_database_instance":          "cloudsql_instance",
+	"google_cloudfunctions_function":        "cloud_function",
+	"google_cloudfunctions2_function":       "cloud_function",
+	"google_cloud_run_service":              "cloudrun_service",
+	"google_cloud_run_v2_service":           "cloudrun_service",
+	"google_compute_instance":               "gce_instance",
+	"google_compute_forwarding_rule":        "gcp_forwarding_rule",
+	"google_compute_global_forwarding_rule": "gcp_forwarding_rule",
+	"azurerm_storage_account":               "azure_storage_account",
+	"azurerm_mssql_server":                  "azure_sql_server",
+	"azurerm_sql_server":                    "azure_sql_server",
+	"azurerm_mssql_database":                "azure_sql_database",
+	"azurerm_sql_database":                  "azure_sql_database",
+	"azurerm_linux_web_app":                 "azure_webapp",
+	"azurerm_windows_web_app":               "azure_webapp",
+	"azurerm_app_service":                   "azure_webapp",
+	"azurerm_linux_function_app":            "azure_function",
+	"azurerm_windows_function_app":          "azure_function",
+	"azurerm_function_app":                  "azure_function",
+}
+
 // ParseTFState parses a Terraform state file and returns one StateResource
 // per managed resource instance (mode:"data" resources are skipped — they
 // describe a read, not something Terraform owns). Every attribute other than
-// arn/id is discarded by construction: see tfStateFile. A state that is not
-// valid JSON is an error, never an empty state: the caller must not read it as
-// "manages nothing".
+// arn/id is discarded by construction: see tfStateFile. Of those two, `id` is
+// kept only for TFIdentifierTypes and `arn` only when it is an ARN. A state
+// that is not valid JSON is an error, never an empty state: the caller must
+// not read it as "manages nothing".
 func ParseTFState(state []byte) ([]StateResource, error) {
 	var f tfStateFile
 	if err := json.Unmarshal(state, &f); err != nil {
@@ -147,13 +195,14 @@ func ParseTFState(state []byte) ([]StateResource, error) {
 			if inst.Deposed != "" {
 				index += " (deposed " + inst.Deposed + ")"
 			}
-			out = append(out, StateResource{
-				Address: address,
-				Module:  r.Module,
-				Index:   index,
-				ARN:     inst.Attributes.ARN,
-				ID:      inst.Attributes.ID,
-			})
+			res := StateResource{Address: address, Module: r.Module, Index: index}
+			if strings.HasPrefix(inst.Attributes.ARN, "arn:") {
+				res.ARN = inst.Attributes.ARN
+			}
+			if _, ok := TFIdentifierTypes[r.Type]; ok {
+				res.ID = inst.Attributes.ID
+			}
+			out = append(out, res)
 		}
 	}
 	return out, nil

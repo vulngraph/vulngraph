@@ -15,7 +15,7 @@ import (
 // enable all conditional tool blocks (connectors, live, cypher) with one value.
 type fakeDeps struct{}
 
-func (fakeDeps) Get(context.Context, string) (asset.Asset, error) { return asset.Asset{}, nil }
+func (fakeDeps) GetInventory(context.Context, string) (asset.Asset, error) { return asset.Asset{}, nil }
 func (fakeDeps) BlastRadius(context.Context, string, int) (asset.BlastRadius, error) {
 	return asset.BlastRadius{}, nil
 }

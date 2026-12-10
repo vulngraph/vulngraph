@@ -614,7 +614,7 @@ func (s *Service) toolGetAsset(ctx context.Context, inputJSON string) (string, b
 		return "id is required", true
 	}
 
-	asset, err := s.assets.Get(ctx, in.ID)
+	asset, err := s.assets.GetInventory(ctx, in.ID)
 	if err != nil {
 		return fmt.Sprintf("get_asset error: %v", err), true
 	}

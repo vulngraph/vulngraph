@@ -41,7 +41,7 @@ type fixedAsset struct {
 	blastErr error
 }
 
-func (f fixedAsset) Get(context.Context, string) (asset.Asset, error) { return f.a, nil }
+func (f fixedAsset) GetInventory(context.Context, string) (asset.Asset, error) { return f.a, nil }
 func (f fixedAsset) BlastRadius(context.Context, string, int) (asset.BlastRadius, error) {
 	if f.blastErr != nil {
 		return asset.BlastRadius{}, f.blastErr

@@ -5722,6 +5722,21 @@ var mutations = []Mutation{
 		New:  "\tif false {\n",
 		Why:  "a key whose JWK declares one algorithm verifies tokens signed with another",
 	},
+	{
+		Guard: "TestGetAsset_NonInventoryTypeIsNotFound", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service.go",
+		Old:  "\tif isNonInventoryType(a.Type) {\n\t\treturn Asset{}, fmt.Errorf(\"GetInventory: %w\", ErrNotFound)",
+		New:  "\tif false {\n\t\treturn Asset{}, fmt.Errorf(\"GetInventory: %w\", ErrNotFound)",
+		Why: "GET /api/assets/{id} and the chat and MCP asset tools return IaC declaration rows, which no list " +
+			"shows and which can hold values a later sync stopped storing",
+	},
+	{
+		Guard: "TestParseTFState_DropsNonJoinableTypeIDs", Pkg: "./internal/collect/iac",
+		File: "internal/collect/iac/tfstate.go",
+		Old:  "\t\t\tif _, ok := TFIdentifierTypes[r.Type]; ok {\n",
+		New:  "\t\t\tif true {\n",
+		Why:  "a random_string's or random_id's generated value is kept as the resource id and stored as target_id",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

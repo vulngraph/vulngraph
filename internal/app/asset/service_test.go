@@ -916,3 +916,27 @@ func TestBlastRadius_FollowsAttackerDirection(t *testing.T) {
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"role", "secret"}, assetIDs(fromRole))
 }
+
+// A declaration row is reachable by id (its id is built from repo, state and
+// address) but is not an asset: the asset API and the chat and MCP asset tools
+// all read through Get, so it must answer not-found for every
+// NonInventoryTypes entry.
+func TestGetAsset_NonInventoryTypeIsNotFound(t *testing.T) {
+	repo := newFakeRepo()
+	for _, typ := range NonInventoryTypes {
+		repo.assets[typ+":org/repo:x"] = Asset{ID: typ + ":org/repo:x", Type: typ, Metadata: map[string]string{"target_id": "v"}}
+	}
+	repo.assets["arn:aws:iam::123456789012:role/app"] = Asset{ID: "arn:aws:iam::123456789012:role/app", Type: "iam_role"}
+	svc := NewService(repo)
+
+	for _, typ := range NonInventoryTypes {
+		_, err := svc.GetInventory(context.Background(), typ+":org/repo:x")
+		require.ErrorIs(t, err, ErrNotFound, typ)
+		got, err := svc.Get(context.Background(), typ+":org/repo:x")
+		require.NoError(t, err, "internal readers still read %s by id", typ)
+		require.Equal(t, typ, got.Type)
+	}
+	a, err := svc.GetInventory(context.Background(), "arn:aws:iam::123456789012:role/app")
+	require.NoError(t, err)
+	require.Equal(t, "iam_role", a.Type)
+}

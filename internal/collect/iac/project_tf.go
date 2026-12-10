@@ -19,9 +19,10 @@ import (
 // block or of one module called twice; keyed on "<type>.<name>" alone they are
 // one row, and whichever is written last owns the role.
 //
-// Only addresses and arn/id ever flow through here — ParseTFState already
-// guarantees a StateResource carries nothing else, so there is no secret-leak
-// surface in this function to guard.
+// Only addresses, ARNs and the ids of TFIdentifierTypes flow through here:
+// ParseTFState drops every other attribute, and drops `id` for any other type
+// because Terraform puts generated values (random_string, random_id) in it. A resource of another type with no ARN has nothing to
+// join on and is dropped below.
 func ProjectDeclaredTF(resources []StateResource, repo string, now time.Time) []asset.Asset {
 	assets := make([]asset.Asset, 0, len(resources))
 	for _, r := range resources {

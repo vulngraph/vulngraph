@@ -6149,6 +6149,7 @@
         "migration:migrations/clickhouse/00005_asset_derivations.sql",
         "migration:migrations/clickhouse/00006_finding_changes.sql",
         "migration:migrations/clickhouse/00007_runtime_events.sql",
+        "migration:migrations/clickhouse/00008_declared_tf_target_ids.sql",
         "migration:migrations/postgres/00001_init.sql",
         "migration:migrations/postgres/00002_drift_analysis.sql",
         "migration:migrations/postgres/00003_disk_scan.sql",

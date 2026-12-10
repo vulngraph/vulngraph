@@ -29,7 +29,7 @@ type fakeAssets struct {
 	truncated bool
 }
 
-func (f fakeAssets) Get(_ context.Context, id string) (asset.Asset, error) {
+func (f fakeAssets) GetInventory(_ context.Context, id string) (asset.Asset, error) {
 	if f.err != nil {
 		return asset.Asset{}, f.err
 	}

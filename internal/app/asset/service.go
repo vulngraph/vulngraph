@@ -236,11 +236,28 @@ func earliest(ts ...time.Time) time.Time {
 	return out
 }
 
-// Get returns a single asset by ID.
+// Get returns a single row by ID, IaC declarations included: drift, enrichment
+// and the derived-state writers read declaration rows by id.
 func (s *Service) Get(ctx context.Context, id string) (Asset, error) {
 	a, err := s.repo.GetAsset(ctx, id)
 	if err != nil {
 		return Asset{}, fmt.Errorf("Get: %w", err)
+	}
+	return a, nil
+}
+
+// GetInventory is Get for a person or agent: an IaC declaration
+// (NonInventoryTypes) is not an asset and reads as ErrNotFound. It backs the
+// asset API and the chat and MCP asset tools; a declaration row is a correlate
+// input that no list shows, which may still hold values a later sync stopped
+// storing.
+func (s *Service) GetInventory(ctx context.Context, id string) (Asset, error) {
+	a, err := s.Get(ctx, id)
+	if err != nil {
+		return Asset{}, fmt.Errorf("GetInventory: %w", err)
+	}
+	if isNonInventoryType(a.Type) {
+		return Asset{}, fmt.Errorf("GetInventory: %w", ErrNotFound)
 	}
 	return a, nil
 }

@@ -37,6 +37,10 @@ import (
 // today, but adding them means emitting defined_in for every EC2 instance and
 // security group (typically the largest live types), which is a coverage change to weigh on its own
 // merits — the pin below records that boundary.
+//
+// iac.TFIdentifierTypes names the Terraform types that keep their state id for
+// these live types; TestTFIdentifierTypesCoverJoinableLiveTypes keeps the two in
+// step.
 var tfOwnershipSafeLiveTypes = map[string]bool{
 	"iam_role": true, // routes to DefinedInIamRole (IamRole→Repo)
 

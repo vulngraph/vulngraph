@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/collect/iac"
 )
 
 func declaredTF(repo, address, targetARN, targetID string) asset.Asset {
@@ -111,4 +112,19 @@ func TestTFOwnershipSafeLiveTypes_ExcludesUnsafeRoutes(t *testing.T) {
 	require.True(t, tfOwnershipSafeLiveTypes["iam_role"])
 	require.True(t, tfOwnershipSafeLiveTypes["lambda_function"])
 	require.True(t, tfOwnershipSafeLiveTypes["s3_bucket"])
+}
+
+// iac.TFIdentifierTypes decides which Terraform types keep their state id; it
+// must name exactly the live types this rule can join an id to. A joinable type
+// no Terraform type maps onto would lose its id joins, and a mapped type outside
+// the safe set would keep ids for nothing.
+func TestTFIdentifierTypesCoverJoinableLiveTypes(t *testing.T) {
+	mapped := map[string]bool{}
+	for tfType, live := range iac.TFIdentifierTypes {
+		require.Truef(t, tfOwnershipSafeLiveTypes[live], "%s maps to %s, which tf_ownership never joins", tfType, live)
+		mapped[live] = true
+	}
+	for live := range tfOwnershipSafeLiveTypes {
+		require.Truef(t, mapped[live], "no Terraform type in iac.TFIdentifierTypes maps to joinable type %s", live)
+	}
 }

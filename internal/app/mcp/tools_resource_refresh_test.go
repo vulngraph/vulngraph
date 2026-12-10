@@ -17,7 +17,7 @@ type refreshAssets struct {
 	row asset.Asset
 }
 
-func (a refreshAssets) Get(context.Context, string) (asset.Asset, error) { return a.row, nil }
+func (a refreshAssets) GetInventory(context.Context, string) (asset.Asset, error) { return a.row, nil }
 
 type refreshConnector struct{ c connector.Connector }
 

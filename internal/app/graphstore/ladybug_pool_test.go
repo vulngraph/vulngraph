@@ -3,6 +3,7 @@ package graphstore
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,4 +104,34 @@ func TestRunBounded_PoolAcquisitionHonoursContext(t *testing.T) {
 	require.NoError(t, db.withRead(context.Background(), defaultQueryTimeout, func(c *ladybug.Connection) error {
 		return runQuery(c, "RETURN 1")
 	}))
+}
+
+// A query that panics after its context was cancelled must still stop the
+// interrupt loop; otherwise the loop keeps interrupting the pooled connection
+// and lands on whichever query uses it next.
+func TestRunBounded_PanicInFnStopsInterruptLoop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls atomic.Int64
+	firstInterrupt := make(chan struct{})
+	interrupt := func() {
+		if calls.Add(1) == 1 {
+			close(firstInterrupt)
+		}
+	}
+	require.PanicsWithValue(t, "boom", func() {
+		_ = runInterruptible(ctx, interrupt, func() error {
+			cancel()
+			<-firstInterrupt
+			panic("boom")
+		})
+	})
+	after := calls.Load()
+	time.Sleep(3 * interruptRetry)
+	require.Equal(t, after, calls.Load(), "the interrupt loop must have stopped with the panic")
+
+	// The non-panicking path keeps its result contract.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	err := runInterruptible(ctx2, func() {}, func() error { cancel2(); time.Sleep(10 * time.Millisecond); return nil })
+	require.ErrorIs(t, err, context.Canceled)
+	require.NoError(t, runInterruptible(context.Background(), func() { t.Fatal("no interrupt without cancellation") }, func() error { return nil }))
 }

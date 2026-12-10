@@ -146,14 +146,22 @@ func (k *ladybugDB) runBounded(ctx context.Context, pool chan *ladybug.Connectio
 	}
 	conn.SetTimeout(uint64(max(timeout.Milliseconds(), 1)))
 	defer conn.SetTimeout(0)
+	return runInterruptible(ctx, conn.Interrupt, func() error { return fn(conn) })
+}
+
+// runInterruptible runs query, calling interrupt repeatedly once ctx is done
+// until query returns. The cleanup is deferred so it also runs when query
+// panics: otherwise the interrupt loop kept firing at a connection that had
+// gone back to the pool, landing on whichever query used it next.
+func runInterruptible(ctx context.Context, interrupt func(), query func() error) (err error) {
 	interrupted := make(chan struct{})
 	queryDone := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(interrupted)
 		// The engine clears a pending interrupt when a query starts, so one
-		// sent before execution begins is lost: repeat until fn returns.
+		// sent before execution begins is lost: repeat until query returns.
 		for {
-			conn.Interrupt()
+			interrupt()
 			select {
 			case <-queryDone:
 				return
@@ -161,18 +169,20 @@ func (k *ladybugDB) runBounded(ctx context.Context, pool chan *ladybug.Connectio
 			}
 		}
 	})
-	err := fn(conn)
-	close(queryDone)
-	if !stop() {
+	defer func() {
+		close(queryDone)
+		if stop() {
+			return
+		}
 		// The interrupt fired. Wait for it to finish so it cannot land on the
 		// next query to use this connection, and do not trust the result.
 		<-interrupted
 		if err == nil {
 			err = errors.New("ladybug: query interrupted")
 		}
-		return fmt.Errorf("%w: %w", err, ctx.Err())
-	}
-	return err
+		err = fmt.Errorf("%w: %w", err, ctx.Err())
+	}()
+	return query()
 }
 
 // interruptRetry is how often runBounded re-sends Interrupt to a query that

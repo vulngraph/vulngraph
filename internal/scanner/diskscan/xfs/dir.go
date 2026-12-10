@@ -237,14 +237,22 @@ func (f *FS) Lookup(dir uint64, name string) (uint64, error) {
 	return found, nil
 }
 
+// WalkDir calls visit with the name and inode of every entry of directory dir
+// except "." and "..", in one pass, until visit returns true.
+func (f *FS) WalkDir(dir uint64, visit func(name string, ino uint64) bool) error {
+	return f.walkDir(dir, func(n string, child uint64) bool {
+		if n == "." || n == ".." {
+			return false
+		}
+		return visit(n, child)
+	})
+}
+
 // DirNames lists a directory's entries except "." and "..", bounded.
 func (f *FS) DirNames(dir uint64) ([]string, error) {
 	var names []string
 	tooMany := false
-	err := f.walkDir(dir, func(n string, _ uint64) bool {
-		if n == "." || n == ".." {
-			return false
-		}
+	err := f.WalkDir(dir, func(n string, _ uint64) bool {
 		if len(names) >= maxDirNames {
 			tooMany = true
 			return true

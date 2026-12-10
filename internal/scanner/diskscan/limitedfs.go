@@ -37,7 +37,7 @@ type RawFS interface {
 	Lookup(dir uint64, name string) (uint64, error)
 	Stat(ino uint64) (mode uint32, size int64, err error)
 	ReadLink(ino uint64) (string, error)
-	DirNames(ino uint64) ([]string, error)
+	WalkDir(dir uint64, visit func(name string, ino uint64) bool) error
 	ReadAt(ino uint64, p []byte, off int64) (int, error)
 }
 
@@ -199,23 +199,32 @@ func (l *LimitedFS) openStatusDir(name string) (fs.File, error) {
 	if mode&modeFmt != modeDir {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 	}
-	names, err := l.raw.DirNames(ino)
-	if err != nil {
-		return nil, l.fail(name, err)
-	}
 	d := &dirFile{info: fileInfo{name: baseName(name), dir: true}}
-	for _, n := range names {
-		child, err := l.raw.Lookup(ino, n)
-		if err != nil {
-			return nil, l.fail(name, err)
+	var stop error
+	seen := 0
+	err = l.raw.WalkDir(ino, func(n string, child uint64) bool {
+		if stop = l.ctx.Err(); stop != nil {
+			return true
+		}
+		if seen++; seen > maxStatusDir {
+			stop = fmt.Errorf("%s has more than %d entries: %w", name, maxStatusDir, errOverCap)
+			return true
 		}
 		cm, size, err := l.raw.Stat(child)
 		if err != nil {
-			return nil, l.fail(name, err)
+			stop = err
+			return true
 		}
 		if cm&modeFmt == modeReg {
 			d.entries = append(d.entries, fs.FileInfoToDirEntry(fileInfo{name: n, size: size}))
 		}
+		return false
+	})
+	if err == nil {
+		err = stop
+	}
+	if err != nil {
+		return nil, l.fail(name, err)
 	}
 	l.mu.Lock()
 	l.dbRead = true

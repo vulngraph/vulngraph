@@ -3,6 +3,7 @@ package diskscan
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"io/fs"
 	"strings"
@@ -240,4 +241,82 @@ func TestLimitedFS_UnreadableBlocksAreFaults(t *testing.T) {
 	_, err = fs.ReadFile(l, "var/lib/dpkg/status")
 	assert.ErrorIs(t, err, ErrBlockUnreadable)
 	assert.ErrorIs(t, l.Fault(), ErrBlockUnreadable)
+}
+
+// countingFS counts directory walks and lookups on the wrapped filesystem.
+type countingFS struct {
+	RawFS
+	walks   map[uint64]int
+	lookups map[uint64]int
+	onStat  func()
+}
+
+func (c *countingFS) WalkDir(dir uint64, visit func(string, uint64) bool) error {
+	c.walks[dir]++
+	return c.RawFS.WalkDir(dir, visit)
+}
+
+func (c *countingFS) Lookup(dir uint64, name string) (uint64, error) {
+	c.lookups[dir]++
+	return c.RawFS.Lookup(dir, name)
+}
+
+func (c *countingFS) Stat(ino uint64) (uint32, int64, error) {
+	if c.onStat != nil {
+		c.onStat()
+	}
+	return c.RawFS.Stat(ino)
+}
+
+func largeStatusDir(t *testing.T, n int) (*countingFS, uint64) {
+	t.Helper()
+	e := disktest.NewExt4(disktest.Ext4Opts{BlockSize: 4096, BlocksPerGroup: 32768, InodesPerGroup: 4096})
+	for i := range n {
+		e.WriteFile(fmt.Sprintf("%s/pkg%05d", dpkgStatusDir, i), []byte("Package: x\n"))
+	}
+	e.Mkdir(dpkgStatusDir + "/subdir")
+	img := e.Bytes()
+	f, err := ext4.Open(bytes.NewReader(img), int64(len(img)))
+	require.NoError(t, err)
+	dir := f.Root()
+	for _, c := range strings.Split(dpkgStatusDir, "/") {
+		dir, err = f.Lookup(dir, c)
+		require.NoError(t, err)
+	}
+	return &countingFS{RawFS: f, walks: map[uint64]int{}, lookups: map[uint64]int{}}, dir
+}
+
+func TestLimitedFS_StatusDirReadsTheDirectoryOnce(t *testing.T) {
+	const n = 3000
+	raw, dir := largeStatusDir(t, n)
+	l := NewLimitedFS(context.Background(), raw, Limits{})
+	entries, err := fs.ReadDir(l, dpkgStatusDir)
+	require.NoError(t, err)
+	require.Len(t, entries, n, "the subdirectory is not listed")
+	for i, en := range entries {
+		assert.Equal(t, fmt.Sprintf("pkg%05d", i), en.Name())
+	}
+	b, err := fs.ReadFile(l, dpkgStatusDir+"/pkg01234")
+	require.NoError(t, err)
+	assert.Equal(t, "Package: x\n", string(b))
+	assert.Equal(t, 1, raw.walks[dir], "one walk of status.d")
+	assert.Equal(t, 1, raw.lookups[dir], "only the ReadFile resolves a name inside status.d")
+	assert.NoError(t, l.Fault())
+}
+
+func TestLimitedFS_StatusDirStopsOnCancel(t *testing.T) {
+	raw, _ := largeStatusDir(t, 200)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stats := 0
+	raw.onStat = func() {
+		if stats++; stats == 50 {
+			cancel()
+		}
+	}
+	l := NewLimitedFS(ctx, raw, Limits{})
+	_, err := fs.ReadDir(l, dpkgStatusDir)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorIs(t, l.Fault(), context.Canceled)
+	assert.Less(t, stats, 60, "the walk stops at the next entry")
 }

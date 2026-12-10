@@ -6075,6 +6075,7 @@
       "entries": [
         "module:internal/db/clickhouse.go",
         "module:internal/db/clickhouse_coalesce.go",
+        "module:internal/db/clickhouse_tls.go",
         "module:internal/db/pool.go",
         "module:internal/db/readiness.go",
         "module:internal/db/sqlcgen/agent_identity.sql.go",

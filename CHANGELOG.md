@@ -132,6 +132,12 @@ contain breaking changes; they are called out in its entry.
   upgrade: nothing durable is sealed under it, but volume jobs queued under the old key
   before the worker and scanner restart record a read error and the next hourly plan reads
   those volumes again. A key you set yourself is unchanged.
+- The bundled ClickHouse's TLS can check the server certificate: `clickhouse.tlsVerify` mounts
+  the `clickhouse.tlsSecret`'s `ca.crt` into the graph pods and names it in the DSN's new
+  `ca_file` parameter, in place of `skip_verify=true`. A ClickHouse DSN takes
+  `ca_file=<path>` to check the certificate against that CA bundle. The hardened overlay turns
+  it on and `hardened: true` refuses to render without it, so a hardened install whose
+  ClickHouse Secret has no `ca.crt` must add one before upgrading.
 
 ### Removed
 

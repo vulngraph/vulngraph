@@ -113,10 +113,13 @@ postgres:
 clickhouse:
   # REQUIRED. Its certificate covers graph-clickhouse.
   tlsSecret: ""
-  # The DSN moves to the secure native port 9440. It encrypts without checking
-  # the certificate (skip_verify=true): the ClickHouse client checks only
-  # against the system CA bundle.
+  # The DSN moves to the secure native port 9440.
   secure: true
+  # Checks the certificate against the Secret's ca.crt, which the chart mounts
+  # into the graph pods and names in the DSN's ca_file; cert-manager writes
+  # ca.crt for a CA issuer. A Secret without ca.crt stops the graph pods from
+  # starting.
+  tlsVerify: true
 
 # The chart renders graph-secrets, so the checks can see the datastore DSNs.
 # Supply the values from your secret manager (--set-string, or a values file it

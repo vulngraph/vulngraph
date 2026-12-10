@@ -79,7 +79,8 @@ kubectl -n graph get pods -o jsonpath='{range .items[*]}{range .spec.initContain
 Create a `kubernetes.io/tls` Secret for each bundled datastore whose
 certificate covers its Service name, then set `postgres.tlsSecret` and
 `clickhouse.tlsSecret`. A cert-manager CA issuer also writes `ca.crt`, which
-the overlay's `postgres.sslMode: verify-full` needs:
+the overlay's `postgres.sslMode: verify-full` and `clickhouse.tlsVerify: true`
+need:
 
 ```yaml
 apiVersion: cert-manager.io/v1
@@ -92,8 +93,9 @@ spec:
 # and the same for graph-clickhouse (secretName graph-clickhouse-tls)
 ```
 
-ClickHouse encrypts on port 9440 but does not check the certificate
-(`skip_verify=true`; see
+ClickHouse encrypts on port 9440 and, with `clickhouse.tlsVerify` (the
+hardened overlay sets it), checks the certificate against the Secret's
+`ca.crt`; without it, it does not (`skip_verify=true`; see
 [Datastores](../deploy/README.md#datastores--in-cluster-default)). External
 datastores need `secret.databaseUrl` (and `secret.scannerDatabaseUrl`) as a
 `postgres://` (or `postgresql://`) URL whose `sslmode` is `require`, `verify-ca`

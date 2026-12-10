@@ -183,6 +183,7 @@ refuses postgres.tlsSecret --set-string postgres.tlsSecret=
 refuses 'postgres.sslMode must be' --set-string postgres.sslMode=prefer
 refuses clickhouse.tlsSecret --set-string clickhouse.tlsSecret=
 refuses 'clickhouse.secure must be true' --set clickhouse.secure=false
+refuses 'clickhouse.tlsVerify must be true' --set clickhouse.tlsVerify=false
 renders "external datastores over TLS" "${external[@]}"
 for dsn in 'postgresql://u:p@db:5432/graph?sslmode=require&sslrootcert=/etc/ca.crt' \
   'postgres://u:p@db:5432/graph?sslmode=verify-ca#primary'; do

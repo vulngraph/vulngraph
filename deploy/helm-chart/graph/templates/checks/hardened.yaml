@@ -223,6 +223,9 @@ sslmode; anything else is a keyword/value string, not read here. */ -}}
 {{- if not $v.clickhouse.secure }}
 {{- $gaps = append $gaps "clickhouse.secure must be true: the native protocol on 9000 is plaintext" }}
 {{- end }}
+{{- if not $v.clickhouse.tlsVerify }}
+{{- $gaps = append $gaps "clickhouse.tlsVerify must be true: secure alone does not check the server certificate" }}
+{{- end }}
 {{- else }}
 {{- /* clickhouse-go reads the first secure parameter with strconv.ParseBool,
 and a bare secure as true. Every secure parameter must read as true, so a

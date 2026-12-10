@@ -265,17 +265,21 @@ postgres:
 clickhouse:
   tlsSecret: graph-clickhouse-tls
   secure: true            # DSN on :9440 with secure=true
+  tlsVerify: true         # check the certificate against the Secret's ca.crt
 ```
 
 `require` encrypts without checking the certificate. `verify-ca` and
 `verify-full` also check it against the Secret's `ca.crt` (cert-manager writes
 one for a CA issuer), which the chart then mounts into the graph pods and names
 in the DSN's `sslrootcert`; `verify-full` also checks the name
-`graph-postgres`. ClickHouse's `secure` encrypts without checking the
+`graph-postgres`. ClickHouse's `secure` alone encrypts without checking the
 certificate (`skip_verify=true`): its client checks only against the system CA
-bundle, which a certificate for `graph-clickhouse` does not chain to. The
-render fails if `sslMode` is `require` or a verify mode, or `secure` is on,
-without the matching `tlsSecret`.
+bundle, which a certificate for `graph-clickhouse` does not chain to.
+`tlsVerify` checks it against the Secret's `ca.crt`, which the chart mounts
+into the graph pods and names in the DSN's `ca_file`, along with the name
+`graph-clickhouse`. The render fails if `sslMode` is `require` or a verify
+mode, or `secure` is on, without the matching `tlsSecret`, and if `tlsVerify`
+is on without `secure`.
 
 ### Datastore users
 

@@ -60,7 +60,7 @@ func NewCH(ctx context.Context, dsn string, maxConcurrent int) (*CH, error) {
 	if maxConcurrent <= 0 {
 		maxConcurrent = defaultCHMaxConcurrent
 	}
-	opts, err := clickhouse.ParseDSN(dsn)
+	opts, err := parseCHDSN(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("NewCH: parse dsn: %w", err)
 	}

@@ -985,7 +985,7 @@ If you need tamper-evidence:
 - Keep Postgres, ClickHouse and the worker RPC off public networks.
 - The chart's bundled Postgres and ClickHouse are plaintext on the pod network
   until you give them certificates (`postgres.tlsSecret` with `sslMode`,
-  `clickhouse.tlsSecret` with `secure`; see
+  `clickhouse.tlsSecret` with `secure` and `tlsVerify`; see
   [deploy/README.md](../deploy/README.md#datastores--in-cluster-default)).
   Docker Compose connects in plaintext (`sslmode=disable`) on its own network.
 - Vulngraph also calls out on its own: threat-intel feeds (CISA KEV, EPSS, OSV,

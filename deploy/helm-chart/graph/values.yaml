@@ -632,14 +632,19 @@ clickhouse:
   # kubernetes.io/tls Secret (tls.crt, tls.key) whose certificate covers
   # graph-clickhouse; the server then also listens on the secure native port
   # 9440. secure: true points the chart's DSN at 9440 with secure=true (the
-  # render fails without tlsSecret). It encrypts but does not check the
-  # certificate (skip_verify=true, like Postgres sslmode=require): the
-  # ClickHouse client checks only against the system CA bundle, which a
-  # certificate for graph-clickhouse does not chain to. Off: the native
-  # protocol on 9000 is plaintext on the pod network. External ClickHouse: put
-  # :9440 and secure=true in secret.clickhouseUrl instead.
+  # render fails without tlsSecret). Off: the native protocol on 9000 is
+  # plaintext on the pod network. External ClickHouse: put :9440 and
+  # secure=true in secret.clickhouseUrl instead (and ca_file=<path> to check
+  # the certificate against a CA you mount).
   tlsSecret: ""
   secure: false
+  # With secure, check the server certificate against the Secret's ca.crt
+  # (cert-manager writes one for a CA issuer), which the chart mounts into the
+  # graph pods and names in the DSN's ca_file; the name checked is
+  # graph-clickhouse. Off, secure encrypts without checking the certificate
+  # (skip_verify=true, like Postgres sslmode=require). A Secret without ca.crt
+  # stops the graph pods from starting with this on.
+  tlsVerify: false
 
 # Name of the Secret holding credentials. Never commit real values.
 secretName: graph-secrets

@@ -166,7 +166,37 @@ func TestChartDatastoreDSNsDeclareTransport(t *testing.T) {
 	ch, ok := v["clickhouse"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, false, ch["secure"])
+	require.Equal(t, false, ch["tlsVerify"])
 	require.Equal(t, "", ch["tlsSecret"])
+}
+
+// clickhouse.tlsVerify checks the bundled ClickHouse's certificate against
+// the tlsSecret's ca.crt, mounted into every graph container and named by the
+// DSN's ca_file; without it secure only encrypts (skip_verify=true).
+func TestChartClickHouseTLSVerify(t *testing.T) {
+	tls := []string{"--set-string", "clickhouse.tlsSecret=ch-tls", "--set", "clickhouse.secure=true"}
+
+	on := helmRender(t, append(tls, "--set", "clickhouse.tlsVerify=true")...)
+	for _, key := range []string{"clickhouse-url", "clickhouse-migrate-url"} {
+		require.Regexp(t, `(?m)^  `+key+`: "clickhouse://[^"]*@graph-clickhouse:9440/graph\?secure=true&ca_file=/etc/graph/clickhouse-ca/ca.crt"$`, on, key)
+	}
+	require.NotContains(t, on, "skip_verify")
+	require.Regexp(t, `- name: clickhouse-ca\n\s+secret:\n\s+secretName: ch-tls\n\s+items: \[\{ key: ca.crt, path: ca.crt \}\]`, on,
+		"only the CA reaches the graph pods, never the server key")
+	require.Equal(t, strings.Count(on, "mountPath: /tmp"), strings.Count(on, "mountPath: /etc/graph/clickhouse-ca"),
+		"every graph container that reads a DSN mounts the CA its ca_file names")
+
+	off := helmRender(t, tls...)
+	require.Contains(t, off, "@graph-clickhouse:9440/graph?secure=true&skip_verify=true")
+	require.NotContains(t, off, "clickhouse-ca")
+
+	helm, err := exec.LookPath("helm")
+	require.NoError(t, err)
+	out, err := exec.Command(helm, "template", "graph", chartDir, "--set", "clickhouse.tlsVerify=true", //nolint:gosec // fixed helm arguments in a test
+		"--set-string", "secret.secretKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=,secret.postgresPassword=a,secret.postgresSuperuserPassword=b,"+
+			"secret.postgresScannerPassword=c,secret.clickhousePassword=d,secret.clickhouseMigratePassword=e,secret.clickhouseScannerPassword=f").CombinedOutput()
+	require.Error(t, err, "tlsVerify without secure must not render a DSN that checks nothing")
+	require.Contains(t, string(out), "clickhouse.tlsVerify needs clickhouse.secure")
 }
 
 // REQUIRE_ADMIN_TOTP, TLS_PROXY and OIDC_REQUIRED_GROUPS are first-class chart

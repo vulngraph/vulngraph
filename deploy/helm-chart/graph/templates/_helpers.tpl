@@ -612,11 +612,23 @@ server's private key never reaches the graph pods.
 {{- if and .Values.postgres.enabled .Values.postgres.tlsSecret (has (.Values.postgres.sslMode | default "prefer") (list "verify-ca" "verify-full")) }}true{{ end }}
 {{- end -}}
 
+{{- /* The same for the bundled ClickHouse with clickhouse.tlsVerify: the
+DSN's ca_file names the mounted ca.crt of clickhouse.tlsSecret. */}}
+{{- define "graph.clickhouseVerifies" -}}
+{{- if and .Values.clickhouse.enabled .Values.clickhouse.tlsSecret .Values.clickhouse.secure .Values.clickhouse.tlsVerify }}true{{ end }}
+{{- end -}}
+
 {{- define "graph.dbCAVolume" -}}
 {{- if include "graph.postgresVerifies" . }}
 - name: postgres-ca
   secret:
     secretName: {{ .Values.postgres.tlsSecret }}
+    items: [{ key: ca.crt, path: ca.crt }]
+{{- end }}
+{{- if include "graph.clickhouseVerifies" . }}
+- name: clickhouse-ca
+  secret:
+    secretName: {{ .Values.clickhouse.tlsSecret }}
     items: [{ key: ca.crt, path: ca.crt }]
 {{- end }}
 {{- end -}}
@@ -625,6 +637,11 @@ server's private key never reaches the graph pods.
 {{- if include "graph.postgresVerifies" . }}
 - name: postgres-ca
   mountPath: /etc/graph/postgres-ca
+  readOnly: true
+{{- end }}
+{{- if include "graph.clickhouseVerifies" . }}
+- name: clickhouse-ca
+  mountPath: /etc/graph/clickhouse-ca
   readOnly: true
 {{- end }}
 {{- end -}}

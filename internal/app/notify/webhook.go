@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/safenet"
@@ -80,10 +81,21 @@ func (c *webhookClient) post(ctx context.Context, ch Channel, n Notification, no
 // withoutURL strips the request URL from a transport error. *url.Error prints
 // the full URL, and a webhook URL is a secret (it often embeds a token) while
 // delivery errors are logged and stored in last_error, which any viewer reads.
+// For the same reason an SSRF refusal keeps only that it was blocked, not the
+// internal address the host resolved to.
 func withoutURL(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
+		if strings.Contains(ue.Err.Error(), ssrfBlockedMarker) {
+			return fmt.Errorf("%s: %w", ue.Op, errSSRFBlocked)
+		}
 		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
 	}
 	return err
 }
+
+// ssrfBlockedMarker is the prefix of safenet's dial refusal, whose message
+// goes on to name the private address the host resolved to.
+const ssrfBlockedMarker = "safenet: SSRF blocked"
+
+var errSSRFBlocked = errors.New("blocked: the destination resolves to a private or reserved address")

@@ -39,7 +39,10 @@ components:
         operationId: updateAlertChannel
         tags: [alerts]
         summary: Update an alert channel (admin, session only)
-        description: Omitting `bot_token` / `webhook_url` (empty string) keeps the stored secret.
+        description: >-
+          Omitting `bot_token` / `webhook_url` (empty string) keeps the stored secret. A secret
+          field of the other channel type (`webhook_url` on a Slack channel, `bot_token` on a
+          webhook channel) is refused with 400.
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         requestBody:
           required: true
@@ -72,7 +75,10 @@ components:
         operationId: testAlertChannel
         tags: [alerts]
         summary: Send a test notification through a channel (admin only)
-        description: Delivery failures (bad token, unknown Slack channel) come back as a 400 carrying the provider's error message.
+        description: >-
+          Delivery failures (bad token, unknown Slack channel) come back as a 400 carrying the
+          provider's error message. Any other failure, such as a stored secret that cannot be
+          opened, is a generic 500.
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         responses:
           '200':

@@ -211,13 +211,14 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 // POST /api/alerts/channels/{id}/test
 func (h *Handler) Test(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.SendTest(r.Context(), r.PathValue("id")); err != nil {
-		if errors.Is(err, ErrNotFound) {
-			errs.WriteHTTPError(w, errs.NotFound("channel not found"))
+		// A delivery failure is the admin's config problem (bad token, unknown
+		// channel), so its provider message goes back; anything else (a
+		// secret that will not open, a database error) stays generic.
+		if errors.Is(err, ErrDelivery) {
+			errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 			return
 		}
-		// Delivery failures are the user's config problem (bad token, channel) —
-		// surface the Slack error message so they can fix it.
-		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		h.writeErr(w, err)
 		return
 	}
 	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"ok": true})
@@ -233,6 +234,8 @@ func (h *Handler) writeErr(w http.ResponseWriter, err error) {
 		errs.WriteHTTPError(w, errs.InvalidInput("webhook_url must be an http or https URL on port 80 or 443"))
 	case errors.Is(err, ErrInvalidScope):
 		errs.WriteHTTPError(w, errs.InvalidInput("environments must be drawn from prod, staging, dev, unknown"))
+	case errors.Is(err, ErrSecretTypeMismatch):
+		errs.WriteHTTPError(w, errs.InvalidInput("bot_token is for slack channels and webhook_url for webhook channels"))
 	case errors.Is(err, ErrUnsupported):
 		errs.WriteHTTPError(w, errs.InvalidInput("unsupported channel type"))
 	default:

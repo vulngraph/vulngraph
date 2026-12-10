@@ -168,6 +168,10 @@ contain breaking changes; they are called out in its entry.
   `OIDC_REQUIRED_GROUPS` against the token on every request, not only when a session starts. A user
   the token no longer shows as admitted has the session ended (an `auth.logout` row with reason
   `proxy_access_revoked`) and gets the refusal a fresh sign-in would.
+- Alert channels: an update carrying the other type's secret (`webhook_url` on a Slack channel) is
+  refused with 400 instead of replacing the stored secret; a test send that fails before delivery
+  answers a generic 500 instead of echoing the internal error; and a webhook blocked as an internal
+  address no longer names the resolved address in `last_error`.
 - GCP and Azure executor actions stay inside their connector's project and subscription. A
   `project` or `subscription_id` that differs from the connector's is refused, and
   `gcp_sa_key_disable` takes a bare key id (built into the full name in the connector's project) or

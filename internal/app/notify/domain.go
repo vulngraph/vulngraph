@@ -19,6 +19,13 @@ var (
 	ErrMissingConfig = errors.New("notify: missing required config")
 	ErrInvalidScope  = errors.New("notify: invalid routing scope")
 	ErrInvalidURL    = errors.New("notify: invalid webhook URL")
+	// ErrSecretTypeMismatch: an update carries the secret of another channel
+	// type (a webhook_url for a Slack channel). Storing it would replace the
+	// sealed config and drop the channel's own secret.
+	ErrSecretTypeMismatch = errors.New("notify: secret does not match the channel type")
+	// ErrDelivery wraps a failed send, the one error a test send reports back
+	// to the admin as it came from the provider.
+	ErrDelivery = errors.New("notify: delivery failed")
 )
 
 // SealedSecret is one channel's stored secret ciphertext, as the key-rotation

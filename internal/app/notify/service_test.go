@@ -109,6 +109,9 @@ type fakeRepo struct {
 	sealed    []SealedSecret
 	// resealConflict makes ResealSecret report the row as changed mid-pass.
 	resealConflict bool
+	// get and getErr are what GetWithSecret returns.
+	get    Channel
+	getErr error
 }
 
 func (f *fakeRepo) Create(_ context.Context, c Channel) (Channel, error) {
@@ -123,7 +126,17 @@ func (f *fakeRepo) Update(_ context.Context, c Channel) (Channel, error) {
 
 func (f *fakeRepo) Delete(context.Context, string) error                   { return nil }
 func (f *fakeRepo) List(context.Context) ([]Channel, error)                { return f.channels, nil }
-func (f *fakeRepo) GetWithSecret(context.Context, string) (Channel, error) { return Channel{}, nil }
+func (f *fakeRepo) GetWithSecret(context.Context, string) (Channel, error) { return f.get, f.getErr }
+
+// TypeOf finds the channel among those created or listed.
+func (f *fakeRepo) TypeOf(_ context.Context, id string) (ChannelType, error) {
+	for _, c := range append(append([]Channel(nil), f.created...), f.channels...) {
+		if c.ID == id {
+			return c.Type, nil
+		}
+	}
+	return "", ErrNotFound
+}
 func (f *fakeRepo) EnabledWithSecret(context.Context) ([]Channel, []Channel, error) {
 	return f.channels, f.unopened, nil
 }

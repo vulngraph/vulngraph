@@ -149,6 +149,19 @@ func (r *PGRepo) Update(ctx context.Context, c Channel) (Channel, error) {
 	return out, nil
 }
 
+// TypeOf returns a channel's stored type, ErrNotFound when there is none.
+func (r *PGRepo) TypeOf(ctx context.Context, id string) (ChannelType, error) {
+	var typ string
+	err := r.pool.QueryRow(ctx, `SELECT type FROM alert_channels WHERE id=$1`, id).Scan(&typ)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("TypeOf: %w", err)
+	}
+	return ChannelType(typ), nil
+}
+
 func (r *PGRepo) Delete(ctx context.Context, id string) error {
 	tag, err := r.pool.Exec(ctx, `DELETE FROM alert_channels WHERE id=$1`, id)
 	if err != nil {

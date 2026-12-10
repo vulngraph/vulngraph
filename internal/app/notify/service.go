@@ -15,6 +15,7 @@ import (
 type repo interface {
 	Create(ctx context.Context, c Channel) (Channel, error)
 	Update(ctx context.Context, c Channel) (Channel, error)
+	TypeOf(ctx context.Context, id string) (ChannelType, error)
 	Delete(ctx context.Context, id string) error
 	List(ctx context.Context) ([]Channel, error)
 	// EnabledWithSecret returns the enabled channels whose secret opened, and
@@ -149,12 +150,22 @@ func (s *Service) Create(ctx context.Context, c Channel) (Channel, error) {
 	return created, nil
 }
 
-// Update replaces a channel's config. An empty WebhookURL keeps the stored
-// one; a new one is checked like on Create.
+// Update replaces a channel's config. An empty secret keeps the stored one; a
+// new one must be the stored type's own (a new WebhookURL is checked like on
+// Create).
 func (s *Service) Update(ctx context.Context, c Channel) (Channel, error) {
 	if c.WebhookURL != "" {
 		if err := validateWebhookURL(c.WebhookURL); err != nil {
 			return Channel{}, fmt.Errorf("Update: %w", err)
+		}
+	}
+	if c.hasSecret() {
+		typ, err := s.repo.TypeOf(ctx, c.ID)
+		if err != nil {
+			return Channel{}, fmt.Errorf("Update: %w", err)
+		}
+		if !secretFits(typ, c) {
+			return Channel{}, fmt.Errorf("Update: %s channel: %w", typ, ErrSecretTypeMismatch)
 		}
 	}
 	updated, err := s.repo.Update(ctx, c)
@@ -165,6 +176,18 @@ func (s *Service) Update(ctx context.Context, c Channel) (Channel, error) {
 	details["secret_replaced"] = c.BotToken != "" || c.WebhookURL != ""
 	s.record(ctx, AuditActionChannelUpdate, c.ID, details)
 	return updated, nil
+}
+
+// secretFits reports whether c carries only the secret field of type typ.
+func secretFits(typ ChannelType, c Channel) bool {
+	switch typ {
+	case TypeSlack:
+		return c.WebhookURL == ""
+	case TypeWebhook:
+		return c.BotToken == ""
+	default:
+		return false
+	}
 }
 
 // validateWebhookURL rejects a destination the SSRF-blocking client would
@@ -388,7 +411,7 @@ func (s *Service) SendTest(ctx context.Context, id string) error {
 	if err := s.send(ctx, ch, n, now); err != nil {
 		s.observeDelivery(ch, n, "error")
 		_ = s.repo.MarkDelivered(ctx, ch.ID, "error", err.Error())
-		return fmt.Errorf("SendTest: %w", err)
+		return fmt.Errorf("SendTest: %w: %w", ErrDelivery, err)
 	}
 	s.observeDelivery(ch, n, "ok")
 	_ = s.repo.MarkDelivered(ctx, ch.ID, "ok", "")

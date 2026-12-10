@@ -1651,7 +1651,7 @@ export interface paths {
         get?: never;
         /**
          * Update an alert channel (admin, session only)
-         * @description Omitting `bot_token` / `webhook_url` (empty string) keeps the stored secret.
+         * @description Omitting `bot_token` / `webhook_url` (empty string) keeps the stored secret. A secret field of the other channel type (`webhook_url` on a Slack channel, `bot_token` on a webhook channel) is refused with 400.
          */
         put: operations["updateAlertChannel"];
         post?: never;
@@ -1673,7 +1673,7 @@ export interface paths {
         put?: never;
         /**
          * Send a test notification through a channel (admin only)
-         * @description Delivery failures (bad token, unknown Slack channel) come back as a 400 carrying the provider's error message.
+         * @description Delivery failures (bad token, unknown Slack channel) come back as a 400 carrying the provider's error message. Any other failure, such as a stored secret that cannot be opened, is a generic 500.
          */
         post: operations["testAlertChannel"];
         delete?: never;

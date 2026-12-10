@@ -2,10 +2,9 @@
 // audit_events trail (ClickHouse, 7-year TTL): sign-in, sign-out and refused
 // sign-ins, API keys refused on session-only routes, connector, user, API
 // key, alert-channel and remediation-policy changes, manual finding
-// resolves, saved-query and scan-profile changes, and the scans a person
-// starts. Each domain names its own actions and calls Service.Record through
-// an interface it defines; the executor, suppress, govern and respond domains
-// write their own rows to the same table.
+// resolves and saved-query changes. Each domain names its own actions and
+// calls Service.Record through an interface it defines; the executor,
+// suppress, govern and respond domains write their own rows to the same table.
 // docs/security-hardening.md#audit-trail lists every action.
 package audit
 

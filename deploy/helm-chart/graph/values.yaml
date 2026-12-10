@@ -659,14 +659,15 @@ secret:
   #                              and the worker connect as. Not a superuser;
   #                              it owns the graph database.
   #   postgresScannerPassword    graph_scanner, the scanner's role: River's job
-  #                              tables and the scan tables, nothing else.
+  #                              tables and the disk-scan tables, nothing else.
   #   postgresSuperuserPassword  postgres, the image's bootstrap superuser.
   #                              Only the Postgres StatefulSet reads it.
   #   clickhousePassword         graph, the ClickHouse user serve and the
   #                              worker connect as: rows only, no DDL, no
   #                              rewriting audit_events.
   #   clickhouseScannerPassword  graph_scanner, the scanner's ClickHouse user:
-  #                              reads assets and findings, inserts findings.
+  #                              SELECT on the migration ledger only (schema
+  #                              readiness); disk results go to Postgres.
   #   clickhouseMigratePassword  graph_migrate, the user the migrate init
   #                              container applies the schema as.
   # Postgres creates its users on the first start of an empty volume, so
@@ -729,8 +730,8 @@ secret:
   scannerDatabaseUrl: ""
   scannerClickhouseUrl: ""
 
-# LLM provider for reasoning, chat, NL→query translation and AI template
-# generation. Everything is optional: with no key set, those features are off
+# LLM provider for remediation reasoning, chat, NL→query translation and
+# decision refine. Everything is optional: with no key set, those features are off
 # and the rest of the platform runs normally. The key goes in secret.llmApiKey.
 #   provider:  anthropic | openai (any OpenAI-compatible server). Empty =
 #              inferred: anthropic if a key is set, openai if baseURL is set.
@@ -753,7 +754,7 @@ llm:
 # APIs. With it:
 #   - the bundled Postgres and ClickHouse accept their client ports only from
 #     serve (and its migrate init container), the worker and the scanner;
-#   - the worker's graph RPC (8090) accepts serve and the scanner only;
+#   - the worker's graph RPC (8090) accepts serve only;
 #   - the scanner accepts nothing but its metrics port (metrics.enabled);
 #   - serve's API port accepts every source, as without a policy, until
 #     ingressNamespace narrows it.

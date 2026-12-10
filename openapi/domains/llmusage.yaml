@@ -56,7 +56,7 @@ components:
           type: number
           description: >
             LLM_INTERACTIVE_MONTHLY_BUDGET_USD — the cap on interactive spend only
-            (chat, NL query, refine, template generation). Background spend never
+            (chat, NL graph query, decision refine). Background spend never
             counts against it. 0 means unlimited.
         user_daily_budget_usd:
           type: number

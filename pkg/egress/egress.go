@@ -3,8 +3,8 @@
 // docs/configuration.md#network-egress lists every destination and its switch.
 //
 // It is a separate package because three places read the same switches: the
-// worker's dependency wiring, the scanner's copy of the periodic schedule, and
-// the nuclei adapter.
+// worker's feed wiring, serve's cost collection, and the periodic schedule in
+// internal/jobs that the worker and the scanner share.
 package egress
 
 import (
@@ -42,19 +42,4 @@ func Disabled(getenv func(string) string, key string) (bool, error) {
 		return true, fmt.Errorf("egress.Disabled: %w", err)
 	}
 	return off || offline, nil
-}
-
-// Enabled reports whether the opt-in connection behind key is on: key is on
-// and OFFLINE_MODE is off. An unrecognised value in either is an error and
-// reads as off, for the same reason as Offline.
-func Enabled(getenv func(string) string, key string) (bool, error) {
-	offline, err := Offline(getenv)
-	if err != nil {
-		return false, fmt.Errorf("egress.Enabled: %w", err)
-	}
-	on, err := envswitch.Parse(getenv, key)
-	if err != nil {
-		return false, fmt.Errorf("egress.Enabled: %w", err)
-	}
-	return on && !offline, nil
 }

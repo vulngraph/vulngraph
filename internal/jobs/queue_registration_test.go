@@ -472,8 +472,7 @@ func TestWorkerWiresEveryJobsDep(t *testing.T) {
 // internal/app/finding/service.go). This allowlist is what makes the next
 // new feed worker — in ANY package, not just internal/jobs — fail this test
 // instead of silently reintroducing the bug: a guard that scanned only
-// internal/jobs would miss internal/app/scan's own two call sites
-// (RunScan/ImportFindings).
+// internal/jobs would miss call sites in other packages.
 var recordCallSitesAllowedWithoutCarryForward = map[string]string{}
 
 // TestOnlyScoreWritersCallRecordDirectly pins the fix for the "any producer
@@ -550,8 +549,7 @@ func TestHeavyScanLanesAreSerial(t *testing.T) {
 	}
 
 	// The deployed topology: the worker consumes one heavy lane and the scanner
-	// two (nuclei and disk reads), each lane serial. A third on the scanner, or a
-	// second on the worker, is more resident memory the pods were not sized for.
+	// one (disk reads), each lane serial. A second on either pod is more resident memory the pods were not sized for.
 	budget := map[string]int{"worker(SCAN_WORKER_DISABLED)": 1, "scanner": 1}
 	for _, p := range splitTopology(t) {
 		consumed := 0

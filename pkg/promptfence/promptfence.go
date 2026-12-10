@@ -18,8 +18,8 @@ import (
 // Everything a scanner, registry, repository or cloud API echoed back to us —
 // finding titles, descriptions, peer titles, the assembled grounded context —
 // is attacker-influenceable text: someone who can name an S3 bucket, tag an
-// instance, publish a container image, or serve a page nuclei matches can
-// choose exactly what lands inside these delimiters.
+// instance or publish a container image can choose exactly what lands inside
+// these delimiters.
 //
 // The system prompts instruct the model to treat everything between the markers
 // as data, never as instructions. That instruction is only worth anything if the

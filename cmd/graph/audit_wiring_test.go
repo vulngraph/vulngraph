@@ -35,7 +35,7 @@ func TestSuppressIsWiredWithAudit(t *testing.T) {
 
 // Every admin-action service serve builds writes audit_events rows: sign-in,
 // users, API keys, connectors, alert channels, the approval policy, manual
-// finding resolves, saved queries and scan profiles. The `graph user`
+// finding resolves and saved queries. The `graph user`
 // commands are audited the same way.
 func TestAdminServicesAreWiredWithAudit(t *testing.T) {
 	for _, pkg := range []string{"auth", "apikey", "connector", "notify", "policy", "finding", "savedquery"} {

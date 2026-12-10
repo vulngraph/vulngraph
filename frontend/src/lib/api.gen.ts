@@ -3453,7 +3453,7 @@ export interface components {
             until: string;
             /** @description LLM_MONTHLY_BUDGET_USD — the cap on ALL spend this month, which gates background work (reasoning, adjudication, CT triage, agents). 0 means unlimited. */
             monthly_budget_usd: number;
-            /** @description LLM_INTERACTIVE_MONTHLY_BUDGET_USD — the cap on interactive spend only (chat, NL query, refine, template generation). Background spend never counts against it. 0 means unlimited. */
+            /** @description LLM_INTERACTIVE_MONTHLY_BUDGET_USD — the cap on interactive spend only (chat, NL graph query, decision refine). Background spend never counts against it. 0 means unlimited. */
             interactive_budget_usd: number;
             /** @description LLM_USER_DAILY_BUDGET_USD — the cap on one user's interactive spend per UTC day. 0 means unlimited. */
             user_daily_budget_usd: number;

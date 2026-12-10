@@ -79,7 +79,7 @@ spec:
   ingress:
     {{- if .Values.ladybug.enabled }}
     # The graph RPC (graph-ladybug-internal:8090): serve's Cypher and Explore
-    # reads, and the scanner's scan-profile target queries. Its shared secret
+    # reads. Its shared secret
     # is by default derived (one-way hash, see secret.yaml) from
     # GRAPH_SECRET_KEY, so it is only as private as that key; no other pod
     # reaches the port.

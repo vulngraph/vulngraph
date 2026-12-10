@@ -40,7 +40,7 @@ function UsageBody({ data }: { data: LLMUsageSummary }) {
           label="Interactive spend"
           spent={data.interactive_spent_usd}
           budget={data.interactive_budget_usd}
-          gates="Caps chat, NL query, refine and template generation only. LLM_INTERACTIVE_MONTHLY_BUDGET_USD."
+          gates="Caps chat, NL graph query and decision refine only. LLM_INTERACTIVE_MONTHLY_BUDGET_USD."
         />
       </div>
       {data.unrecorded_usd > 0 && (

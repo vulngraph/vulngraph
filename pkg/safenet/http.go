@@ -388,8 +388,8 @@ func NewInternalEgress(timeout time.Duration) *http.Client {
 
 // NewInternalVia is NewInternal for a trusted call that leaves the cluster
 // through one operator-named proxy, or directly when proxy is nil. It never
-// reads HTTPS_PROXY/HTTP_PROXY, for processes that must not carry them: in a
-// process that runs nuclei they would also route scan traffic.
+// reads HTTPS_PROXY/HTTP_PROXY, for callers that must not pick up an ambient
+// proxy.
 func NewInternalVia(timeout time.Duration, proxy *url.URL) *http.Client {
 	var proxyFunc func(*http.Request) (*url.URL, error)
 	if proxy != nil {

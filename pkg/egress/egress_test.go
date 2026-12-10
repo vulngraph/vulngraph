@@ -45,36 +45,6 @@ func TestDisabled(t *testing.T) {
 	}
 }
 
-func TestEnabled(t *testing.T) {
-	const key = "NUCLEI_INTERACTSH_ENABLED"
-	cases := []struct {
-		name    string
-		env     map[string]string
-		want    bool
-		wantErr string
-	}{
-		{name: "unset: off by default", env: map[string]string{}, want: false},
-		{name: "true enables", env: map[string]string{key: "true"}, want: true},
-		{name: "1 enables", env: map[string]string{key: "1"}, want: true},
-		{name: "false leaves it off", env: map[string]string{key: "false"}, want: false},
-		{name: "typo is an error and stays off", env: map[string]string{key: "ture"}, want: false, wantErr: key},
-		{name: "offline mode wins over an explicit true", env: map[string]string{OfflineEnv: "true", key: "true"}, want: false},
-		{name: "offline mode off leaves the opt-in on", env: map[string]string{OfflineEnv: "off", key: "yes"}, want: true},
-		{name: "offline mode typo is an error and stays off", env: map[string]string{OfflineEnv: "enabled", key: "true"}, want: false, wantErr: OfflineEnv},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := Enabled(func(k string) string { return tc.env[k] }, key)
-			if tc.wantErr != "" {
-				require.ErrorContains(t, err, tc.wantErr)
-			} else {
-				require.NoError(t, err)
-			}
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
 func TestOfflineFailsClosed(t *testing.T) {
 	for _, v := range []string{"y", "2", "offline", "enable"} {
 		on, err := Offline(func(k string) string { return map[string]string{OfflineEnv: v}[k] })

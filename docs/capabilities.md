@@ -314,8 +314,7 @@ Helm chart it gets neither `GRAPH_SECRET_KEY`, the LLM key nor a cloud identity,
 datastore users are its own (`graph_scanner`): River's job tables and the disk-scan tables on
 Postgres, and the schema readiness ledger on ClickHouse, and nothing on
 users, API keys or connectors, so code running in the scanner cannot make itself a Vulngraph
-admin through the database. It can still enqueue or delete River jobs and write scan results
-and findings. Docker Compose has no scanner pod; there scans run inside the worker, which holds
+admin through the database. It can still enqueue or delete River jobs and write disk-scan results. Docker Compose has no scanner pod; there scans run inside the worker, which holds
 everything, so treat the Compose stack as an evaluation setup. Sign-in is local
 email/password accounts (`graph user create`; turned off behind IAP or oauth2-proxy unless
 `PASSWORD_LOGIN_BREAK_GLASS=true`), Google OAuth, Okta OIDC, GCP IAP, or a cluster

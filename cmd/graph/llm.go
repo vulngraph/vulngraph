@@ -46,7 +46,7 @@ func newLLMClient(ctx context.Context, getenv func(string) string) (llm.Client, 
 //	                                    gates background work (reasoning, adjudication,
 //	                                    CT triage, agents). 0 or unset = unlimited.
 //	LLM_INTERACTIVE_MONTHLY_BUDGET_USD  cap on interactive spend only (chat, NL query,
-//	                                    refine, template generation). 0 or unset = unlimited.
+//	                                    refine). 0 or unset = unlimited.
 //	LLM_USER_DAILY_BUDGET_USD           cap on one user's interactive spend per UTC day.
 //	LLM_USER_MONTHLY_BUDGET_USD         cap on one user's interactive spend per month.
 //	                                    0 or unset = unlimited (both).

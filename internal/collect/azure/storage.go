@@ -14,7 +14,7 @@ import (
 
 // collectStorage pulls all storage accounts. Accounts with public blob access
 // enabled are flagged public=true and get an Endpoint set so they appear in
-// ListExternal() as Nuclei scan targets.
+// ListExternal() as internet-facing assets.
 func collectStorage(ctx context.Context, cred azcore.TokenCredential, subscriptionID string, now time.Time) ([]asset.Asset, error) {
 	client, err := armstorage.NewAccountsClient(subscriptionID, cred, readOnlyARM())
 	if err != nil {

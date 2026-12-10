@@ -47,15 +47,14 @@ const (
 	// agent runs").
 	queueFeeds = "feeds"
 	// queueGraph is the dedicated lane for the Ladybug rebuild and the per-minute
-	// scheduler ticks. They must not ride the correlate queue, which has exactly
+	// saved-query tick. They must not ride the correlate queue, which has exactly
 	// ONE worker by design (a whole-graph join at a time) and runs near
 	// saturation.
 	//
 	// Correlate itself tolerates that — it is a steady background join. These
 	// tenants cannot: ladybug_rebuild is what makes a topology change visible to
-	// every graph query, and the saved-query and scan-profile ticks are
-	// per-MINUTE schedules, so sitting behind a backlog would make the graph
-	// stale and turn "every minute" into "whenever correlate drains".
+	// every graph query, and the saved-query tick is a per-MINUTE schedule,
+	// so sitting behind a backlog would make the graph stale and turn "every minute" into "whenever correlate drains".
 	queueGraph = "graph"
 	// Image pulls and VM disk reads have separate lanes and bounded concurrency.
 	queueContentScan = "content_scan"

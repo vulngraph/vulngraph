@@ -127,6 +127,16 @@ contain breaking changes; they are called out in its entry.
   agent access token gets 403. `graph bootstrap` needs an admin's session token in
   `GRAPH_ADMIN_TOKEN` (`graph user token`), not an API key.
 
+### Removed
+
+- Nuclei active scanning, the template editor and template APIs, scan profiles and schedules, the
+  generic scan-import API and the MCP `start_profile_scan` tool
+  ([ADR 097](docs/adr/097-retire-external-scanning.md)). The removed endpoints answer 404.
+  The application no longer reads `NUCLEI_*` or `SCAN_ALLOW_INTERNAL_TARGETS`, so setting them has
+  no effect (a `hardened: true` chart still refuses to render with the latter set).
+  Migration 7 disables saved profiles and cancels unfinished external-scan jobs; existing Nuclei
+  findings, past runs and audit records stay readable as history.
+
 ### Fixed
 
 - GCP and Azure executor actions stay inside their connector's project and subscription. A

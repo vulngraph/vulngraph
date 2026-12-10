@@ -132,12 +132,6 @@ source is available from the upstream locations listed in that report:
   github.com/hashicorp/hcl/v2                MPL-2.0 (https://github.com/hashicorp/hcl)
   github.com/riverqueue/river (and driver,
     riverpgxv5, rivershared, rivertype)      MPL-2.0 (https://github.com/riverqueue/river)
-  github.com/go-sql-driver/mysql             MPL-2.0
-  github.com/hashicorp/go-cleanhttp,
-    go-retryablehttp, go-uuid, go-version,
-    golang-lru/v2                            MPL-2.0
-  github.com/gosimple/slug                   MPL-2.0
-  github.com/cyphar/filepath-securejoin      MPL-2.0
 
 MPL-2.0 is a file-level copyleft: it applies to the covered files of those
 modules only and does not extend to this project's own source.

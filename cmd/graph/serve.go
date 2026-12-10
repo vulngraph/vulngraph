@@ -280,8 +280,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	enqueuer := jobs.NewEnqueuer(insertClient)
 	authRepo := auth.NewPGRepo(pool, cipher)
 	// Admin actions (sign-in and sign-out, users, API keys, connectors, alert
-	// channels, the approval policy, manual finding resolves, saved queries,
-	// scan profiles) are written to audit_events
+	// channels, the approval policy, manual finding resolves, saved queries)
+	// are written to audit_events
 	// (docs/security-hardening.md#audit-trail).
 	adminAudit := audit.NewService(audit.NewCHRepo(ch))
 	// REQUIRE_ADMIN_TOTP=true: an admin with no TOTP enrolled cannot sign in

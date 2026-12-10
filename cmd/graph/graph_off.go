@@ -9,7 +9,7 @@ func workerGraphOffWarning(getenv func(string) string) string {
 		return ""
 	}
 	return "worker: graph engine off (LADYBUG_INTERNAL_PORT unset): no internet-reach scoring signal, " +
-		"saved-query detections and Cypher-targeted scan profiles fail, and serve has no graph RPC; " +
+		"saved-query detections fail, and serve has no graph RPC; " +
 		"blast radius and peer findings read ClickHouse instead (docs/configuration.md#ladybug-graph-engine)"
 }
 

@@ -117,3 +117,62 @@ func TestSecretAccess_SCPCapSuppressesTheGrant(t *testing.T) {
 	capped := SecretAccess{}.Correlate(NewGraph(append([]asset.Asset{role, scp}, secrets...)))
 	require.Empty(t, capped, "the account's SCP denies secretsmanager:* — no edge")
 }
+
+// An identity grant reaches only the principal's own account: a narrow Deny
+// or an account-wildcard ARN must not link secrets held by another account.
+func TestSecretAccess_IdentityGrantDoesNotCrossAccounts(t *testing.T) {
+	const (
+		ownApp    = "arn:aws:secretsmanager:us-east-1:111111111111:secret:app-a"
+		ownProd   = "arn:aws:secretsmanager:us-east-1:111111111111:secret:prod-a"
+		otherApp  = "arn:aws:secretsmanager:us-east-1:222222222222:secret:app-b"
+		otherProd = "arn:aws:secretsmanager:us-east-1:222222222222:secret:prod-b"
+	)
+	secrets := []asset.Asset{smSecret(ownApp), smSecret(ownProd), smSecret(otherApp), smSecret(otherProd)}
+	tests := []struct {
+		name  string
+		stmts []map[string]any
+		want  []string
+	}{
+		{"wildcard carved by a narrow Deny", []map[string]any{
+			{"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": "*"},
+			{"Effect": "Deny", "Action": "secretsmanager:*", "Resource": "arn:aws:secretsmanager:*:*:secret:prod-*"},
+		}, []string{ownApp}},
+		{"account-wildcard glob", []map[string]any{
+			{"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": "arn:aws:secretsmanager:*:*:secret:prod-*"},
+		}, []string{ownProd}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			role := roleWithStatements("arn:aws:iam::111111111111:role/app", tt.stmts...)
+			role.AccountID = "111111111111"
+			var got []string
+			for _, e := range (SecretAccess{}).Correlate(NewGraph(append([]asset.Asset{role}, secrets...))) {
+				got = append(got, e.DstID)
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// A boundary that was not fully read is no cap: evaluating the partial
+// document as the boundary dropped a grant nothing observed removing.
+func TestSecretAccess_UnreadBoundaryDoesNotCap(t *testing.T) {
+	const sec = "arn:aws:secretsmanager:us-east-1:1:secret:a"
+	allow, _ := json.Marshal(map[string]any{"Statement": []any{map[string]any{"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": sec}}})
+	boundary, _ := json.Marshal(map[string]any{"Statement": []any{map[string]any{"Effect": "Allow", "Action": "s3:*", "Resource": "*"}}})
+	pols, _ := json.Marshal([]map[string]string{
+		{"type": "identity", "document": string(allow)},
+		{"type": "boundary", "document": string(boundary)},
+	})
+	role := func(complete string) asset.Asset {
+		return asset.Asset{ID: "arn:aws:iam::1:role/r", Type: "iam_role", Provider: asset.ProviderAWS,
+			Metadata: map[string]string{"policies": string(pols), "permission_boundary_complete": complete}}
+	}
+
+	read := SecretAccess{}.Correlate(NewGraph([]asset.Asset{role("true"), smSecret(sec)}))
+	require.Empty(t, read, "a fully read boundary that omits secretsmanager caps the grant")
+
+	unread := SecretAccess{}.Correlate(NewGraph([]asset.Asset{role("false"), smSecret(sec)}))
+	require.Len(t, unread, 1, "an unread boundary cannot remove the grant")
+	require.Equal(t, sec, unread[0].DstID)
+}

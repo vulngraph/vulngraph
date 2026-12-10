@@ -1,9 +1,9 @@
 package correlate
 
 import (
-	"encoding/json"
 	"iter"
 	"slices"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
@@ -28,6 +28,12 @@ var secretReadActions = map[string][]string{
 // action and its resource glob matches the secret ARN, and no explicit Deny
 // matching that action covers the ARN. Conditions on Allows are ignored (same
 // simplification as IAMEffectivePermissions) — this is a reachability signal.
+//
+// An identity policy grants only within the principal's own account: reading
+// another account's secret also needs that secret's resource policy to name
+// the principal, which this rule does not read. A per-secret edge therefore
+// requires the secret to be in the principal's account whenever both
+// accounts are known.
 type SecretAccess struct{}
 
 func (SecretAccess) Name() string { return "secret_access" }
@@ -112,6 +118,9 @@ func (SecretAccess) Edges(g Graph) iter.Seq[asset.Edge] {
 				if wildcardType[sec.Type] {
 					continue // represented by the single wildcard sentinel edge above
 				}
+				if ra, sa := awsAccountOf(role), awsAccountOf(sec); ra != "" && sa != "" && ra != sa {
+					continue
+				}
 				for _, action := range secretReadActions[sec.Type] {
 					if !allowedOnResource(perms, action, sec.ID) {
 						continue
@@ -183,22 +192,31 @@ func allowedOnEverySecret(perms []ciem.EffectivePermission, action string) bool 
 	return allowed
 }
 
-// secretPermsForRole returns the principal's effective permissions from its
-// identity policies plus its account's SCPs. A parse error yields nil — no
-// grants are reported rather than guessing.
+// secretPermsForRole returns the principal's effective permissions from the
+// same policy set the allows_action rule evaluates (principalPolicySet): its
+// own policies, an unread-boundary marker, and its account's SCPs. A boundary
+// that was not fully read is no cap. A parse error yields nil — no grants are
+// reported rather than guessing; CIEM stamps such a principal's tier unknown.
 func secretPermsForRole(role asset.Asset, scps []collectedPolicy) []ciem.EffectivePermission {
-	policiesJSON := role.Metadata["policies"]
-	if policiesJSON == "" {
+	policies, ok := principalPolicySet(role, scps)
+	if !ok {
 		return nil
 	}
-	var policies []collectedPolicy
-	if err := json.Unmarshal([]byte(policiesJSON), &policies); err != nil {
-		return nil
-	}
-	// SCPs cap the account's principals but live on a separate aws_scp_set asset.
-	perms, err := effectivePermissionsForCollectedPolicies(append(policies, applicableOrganizationPolicies(role, scps)...))
+	perms, err := effectivePermissionsForCollectedPolicies(policies)
 	if err != nil {
 		return nil
 	}
 	return perms
+}
+
+// awsAccountOf returns an AWS asset's account: its AccountID, else the
+// account field of its ARN id, else "" (unknown).
+func awsAccountOf(a asset.Asset) string {
+	if a.AccountID != "" {
+		return a.AccountID
+	}
+	if f := strings.SplitN(a.ID, ":", 6); len(f) == 6 && f[0] == "arn" {
+		return f[4]
+	}
+	return ""
 }

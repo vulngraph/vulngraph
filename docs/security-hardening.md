@@ -195,6 +195,9 @@ its platform's OIDC token for a `gpa_` access token ([agent access](agent-access
   and are never used once they are two hours old, so a key the issuer revoked stops working within that
   bound even while the issuer is unreachable (this applies to the oauth2-proxy ID-token path too). A JWK
   that declares an `alg` is used only for that algorithm, and an EC key only for the ES algorithm of its curve.
+  A token whose header carries a `typ` other than `JWT` (or `JOSE`), such as an `at+jwt` access token or a
+  `logout+jwt` logout token signed with the same keys, is refused; a token with no `typ` (Kubernetes
+  service-account tokens) is accepted.
 - Failed exchanges for a registered identity write an `agent_identity.exchange_failed` row, at most 10 per
   identity per minute per `serve` process. Anyone who knows an identity's issuer, audience and subject can send
   it bad tokens, so the rest are logged and counted, and the next row written carries `suppressed_failures`.

@@ -5681,6 +5681,13 @@ var mutations = []Mutation{
 		Why:  "anyone who knows a registered identity's claims writes an audit row per bad token",
 	},
 	{
+		Guard: "TestWorkloadVerifier_RefusesNonIDTokenTyp", Pkg: "./internal/app/auth",
+		File: "internal/app/auth/workloadtoken.go",
+		Old:  "\tif err := checkWorkloadTyp(tok.Header); err != nil {\n",
+		New:  "\tif err := checkWorkloadTyp(map[string]any{\"alg\": tok.Method.Alg()}); err != nil {\n",
+		Why:  "an access or logout token the issuer signs with the same keys is exchanged as a workload identity",
+	},
+	{
 		Guard: "TestWorkloadVerifier_HonoursTheJWKsAlgorithm", Pkg: "./internal/app/auth",
 		File: "internal/app/auth/idtoken.go",
 		Old:  "\tif k.alg != \"\" && k.alg != method {\n",

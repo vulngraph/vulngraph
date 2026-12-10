@@ -151,6 +151,9 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- Workload-token exchange (`POST /api/auth/agent-token`) refuses a token whose header names a `typ`
+  other than `JWT` or `JOSE` (RFC 8725 section 3.11), such as an `at+jwt` access token the issuer
+  signs with the same keys. Tokens with no `typ`, as Kubernetes service-account tokens are, still pass.
 - oauth2-proxy ID-token verification applies the issuer's https rule (plain http only for loopback)
   to the `jwks_uri` discovery names and to every redirect while fetching discovery and keys, so an
   https URL redirecting to plain http is refused. Workload-token key fetches refuse a redirect off

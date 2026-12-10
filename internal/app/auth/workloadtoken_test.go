@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -194,6 +195,35 @@ func TestWorkloadVerifier_Verify(t *testing.T) {
 			require.Equal(t, ti.srv.URL, claims.Issuer)
 			require.Equal(t, "agent-1", claims.Subject)
 			require.WithinDuration(t, now.Add(10*time.Minute), claims.ExpiresAt, 5*time.Second)
+		})
+	}
+}
+
+func TestWorkloadVerifier_RefusesNonIDTokenTyp(t *testing.T) {
+	ti := newTestIssuer(t)
+	cases := []struct {
+		typ  any // nil: no typ header
+		want bool
+	}{
+		{nil, true}, {"JWT", true}, {"jwt", true}, {"JOSE", true},
+		{"at+jwt", false}, {"logout+jwt", false}, {"application/at+jwt", false}, {"", false}, {42, false},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprint(tc.typ), func(t *testing.T) {
+			tok := jwt.NewWithClaims(jwt.SigningMethodRS256, ti.claims(nil))
+			tok.Header["kid"] = "rsa1"
+			delete(tok.Header, "typ")
+			if tc.typ != nil {
+				tok.Header["typ"] = tc.typ
+			}
+			raw, err := tok.SignedString(ti.rsaKey)
+			require.NoError(t, err)
+			_, err = ti.verifier().Verify(context.Background(), ti.srv.URL, "vulngraph", raw)
+			if tc.want {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "not an identity token")
 		})
 	}
 }

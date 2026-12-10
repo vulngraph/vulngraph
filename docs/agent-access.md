@@ -81,7 +81,8 @@ and it cannot approve anything: `execute_action` still needs an approval token m
 What Vulngraph checks in the workload token: signature against the issuer's published keys
 (RS256/RS384/RS512/PS256/ES256/ES384), `iss` equal to the issuer, your audience among `aud`,
 `exp` present and at most 24 hours ahead, `nbf`/`iat` not in the future, `iat` (when present) at
-most 24 hours old, and `sub` equal to the subject. The issuer must be reachable from
+most 24 hours old, `sub` equal to the subject, and a header `typ`, when present, of `JWT` (or
+`JOSE`). The issuer must be reachable from
 `serve` over https from a public address; a private-network issuer is not supported.
 
 ### Getting the workload token

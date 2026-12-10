@@ -96,7 +96,7 @@ func (w *WorkloadVerifier) Verify(ctx context.Context, issuer, audience, raw str
 		return WorkloadClaims{}, fmt.Errorf("workload: key refresh: %w", err)
 	}
 	var claims jwt.RegisteredClaims
-	_, err = jwt.ParseWithClaims(raw, &claims, func(t *jwt.Token) (any, error) { return v.key(ctx, t) },
+	tok, err := jwt.ParseWithClaims(raw, &claims, func(t *jwt.Token) (any, error) { return v.key(ctx, t) },
 		jwt.WithIssuer(issuer),
 		jwt.WithAudience(audience),
 		jwt.WithExpirationRequired(),
@@ -107,6 +107,9 @@ func (w *WorkloadVerifier) Verify(ctx context.Context, issuer, audience, raw str
 	)
 	if err != nil {
 		return WorkloadClaims{}, fmt.Errorf("workload: %w", err)
+	}
+	if err := checkWorkloadTyp(tok.Header); err != nil {
+		return WorkloadClaims{}, err
 	}
 	now := w.now()
 	out := WorkloadClaims{Issuer: claims.Issuer, Subject: claims.Subject}
@@ -124,6 +127,23 @@ func (w *WorkloadVerifier) Verify(ctx context.Context, issuer, audience, raw str
 		}
 	}
 	return out, nil
+}
+
+// checkWorkloadTyp refuses an explicitly typed token of another kind (RFC 8725
+// section 3.11): an issuer may sign access tokens (at+jwt), logout tokens
+// (logout+jwt) or others with the same keys, and none of them is an identity
+// assertion. Kubernetes service-account tokens send no typ; GitHub Actions,
+// GCP, Azure and AWS identity tokens send JWT; SPIFFE JWT-SVIDs may send
+// JOSE, the other value RFC 7519 section 5.1 allows.
+func checkWorkloadTyp(header map[string]any) error {
+	v, present := header["typ"]
+	if !present {
+		return nil
+	}
+	if typ, ok := v.(string); ok && (strings.EqualFold(typ, "JWT") || strings.EqualFold(typ, "JOSE")) {
+		return nil
+	}
+	return fmt.Errorf("workload: token typ %v is not an identity token", v)
 }
 
 func (w *WorkloadVerifier) verifierFor(issuer string) (*idTokenVerifier, error) {

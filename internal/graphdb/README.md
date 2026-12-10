@@ -27,9 +27,11 @@ The binding is its own Go module, so the root `golangci-lint run` and
 `go test ./...` do not reach it; CI and the lefthook pre-commit hook lint and
 test it in separate steps run inside `ladybug/`. Every test in the module runs
 on a fresh, empty database: the hardening tests and the upstream tests that
-build their own data. Upgrading LadybugDB means: bump the pin and checksums
-in `scripts/fetch-ladybug.sh`, replace `lbug.h` with the release's header, and
-fix any C API signature the compiler flags.
+build their own data. Upgrading LadybugDB means: bump the version, source commit and checksums
+in `scripts/fetch-ladybug.sh`, replace `lbug.h` with the release's header,
+regenerate the licence texts with
+`scripts/fetch-ladybug.sh --licenses-dir licenses/ladybug` and commit the diff,
+and fix any C API signature the compiler flags.
 
 ## Attribution
 

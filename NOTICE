@@ -32,9 +32,11 @@ not shipped by this project.
 
 The image ships the license texts of everything it distributes under
 /usr/share/doc/graph/, next to this NOTICE, LICENSE and THIRD_PARTY_LICENSES.md.
-They are collected at build time (Dockerfile, scripts/collect-licenses.sh,
-scripts/fetch-ladybug.sh --licenses-dir), and the build fails if a linked
-component has none:
+The Go and npm texts are collected at build time (Dockerfile,
+scripts/collect-licenses.sh), and the build fails if a linked component has
+none. The LadybugDB texts are committed under licenses/ladybug, generated from
+the pinned source commit by scripts/fetch-ladybug.sh --licenses-dir, which
+fails if a bundled component has none:
 
   licenses/go/<module path>/       every Go module linked into /graph
   licenses/go-stdlib-LICENSE       the Go standard library and runtime
@@ -42,7 +44,7 @@ component has none:
                                    embedded web UI (production dependencies)
   licenses/ladybug/LICENSE         LadybugDB (liblbug)
   licenses/ladybug/third_party/    the C++ components bundled in liblbug, from
-                                   the source archive of the pinned tag; for
+                                   the pinned source commit; for
                                    single-header components and adapted files
                                    that carry their notice inline, the notice
                                    is extracted into <file>.NOTICE; where that

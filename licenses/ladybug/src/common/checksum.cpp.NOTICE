@@ -1,0 +1,11 @@
+Copyright and licence notices from src/common/checksum.cpp (LadybugDB v0.22.3)
+
+/**
+ * The implementation for checksumming is taken from DuckDB:
+ * https://github.com/duckdb/duckdb/blob/v1.3-ossivalis/src/common/checksum.cpp
+ * https://github.com/duckdb/duckdb/blob/v1.3-ossivalis/LICENSE
+ */
+
+// MIT License
+// Copyright (c) 2018-2021 Martin Ankerl
+// https://github.com/martinus/robin-hood-hashing/blob/3.11.5/LICENSE

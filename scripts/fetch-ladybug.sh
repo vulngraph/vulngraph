@@ -10,14 +10,15 @@
 #   scripts/fetch-ladybug.sh                # this machine's platform
 #   scripts/fetch-ladybug.sh linux-amd64    # or: linux-arm64, darwin-arm64, darwin-amd64
 #   scripts/fetch-ladybug.sh --install-dir /usr/local/lib linux-amd64
-#   scripts/fetch-ladybug.sh --licenses-dir /licenses/ladybug
+#   scripts/fetch-ladybug.sh --licenses-dir licenses/ladybug
 #
-# --licenses-dir collects the licence texts the library needs to ship with
+# --licenses-dir regenerates the committed licence texts the library ships with
 # (the release assets carry none): LadybugDB's own LICENSE, the licence files of
 # the C++ components it bundles (third_party/), and the copyright notices of the
-# single-header components and adapted files that carry theirs inline. They come
-# from the source archive of the same pinned tag, checksum-verified like the
-# library.
+# single-header components and adapted files that carry theirs inline. They are
+# read from the pinned source commit with git, whose object ids make the result
+# reproducible. Run it after bumping the version and commit the diff; the
+# Dockerfile copies licenses/ladybug into the image.
 #
 # The release links OpenSSL 3 dynamically: macOS needs `brew install openssl@3`
 # (the script warns after the download when it is missing), Debian 13 and
@@ -25,11 +26,9 @@
 set -euo pipefail
 
 LADYBUG_VERSION="0.22.3"
-# sha256 of https://github.com/LadybugDB/ladybug/archive/refs/tags/v$LADYBUG_VERSION.tar.gz
-# GitHub generates that archive on request. Should its bytes ever change, the
-# licence step fails closed (checksum mismatch) rather than shipping unverified
-# texts: re-download, diff against the tag, and re-pin.
-LADYBUG_SOURCE_SHA256="af970748d21a20d5915f76b895272f8eda5b6b86a1cfb61e5b97f01f290f5036"
+# The commit tag v$LADYBUG_VERSION points at (git ls-remote <repo> refs/tags/v...).
+LADYBUG_SOURCE_COMMIT="6a3e04a8f28474a258f68fe5030dfd88df26eff6"
+LADYBUG_REPO="https://github.com/LadybugDB/ladybug.git"
 
 # Bundled components with no licence file of their own: the file whose comment
 # blocks carry the copyright and licence. Paths are relative to the source root.
@@ -95,38 +94,49 @@ notice_blocks() {
 }
 
 fetch_licences() {
-  local out="$1" src rel f n dir entry dest url want
-  tmp="$(mktemp -d)" # global: the EXIT trap runs after this function returns
-  trap 'rm -rf "$tmp"' EXIT
-  curl -fsSL --retry 3 -o "$tmp/src.tar.gz" \
-    "https://github.com/LadybugDB/ladybug/archive/refs/tags/v$LADYBUG_VERSION.tar.gz"
-  if [ "$(sha256 "$tmp/src.tar.gz")" != "$LADYBUG_SOURCE_SHA256" ]; then
-    echo "checksum mismatch for the LadybugDB v$LADYBUG_VERSION source archive" >&2
+  local out="$1" src gen f base dir entry dest url want n
+  local -a files=()
+  if [ -e "$out" ] && [ ! -f "$out/LICENSE" ]; then
+    echo "$out exists and is not a licence directory; refusing to replace it" >&2
     exit 1
   fi
-  tar -xzf "$tmp/src.tar.gz" -C "$tmp"
-  src="$tmp/ladybug-$LADYBUG_VERSION"
-  mkdir -p "$out"
-  install -m 0644 "$src/LICENSE" "$out/LICENSE"
-
+  tmp="$(mktemp -d)" # global: the EXIT trap runs after this function returns
+  trap 'rm -rf "$tmp"' EXIT
+  src="$tmp/src"
+  gen="$tmp/out"
+  # A blobless fetch of the one commit: only the files checked out below are
+  # downloaded, and git verifies each against its object id.
+  git init -q "$src"
+  git -C "$src" remote add origin "$LADYBUG_REPO"
+  git -C "$src" fetch -q --depth 1 --filter=blob:none origin "$LADYBUG_SOURCE_COMMIT"
+  if [ "$(git -C "$src" rev-parse FETCH_HEAD)" != "$LADYBUG_SOURCE_COMMIT" ]; then
+    echo "fetched the wrong commit for LadybugDB v$LADYBUG_VERSION" >&2
+    exit 1
+  fi
   while IFS= read -r f; do
-    rel="${f#"$src"/}"
-    mkdir -p "$out/$(dirname "$rel")"
-    install -m 0644 "$f" "$out/$rel"
-  done < <(find "$src/third_party" -type f \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' \
-    -o -iname 'NOTICE*' -o -iname '*.license*' \) | sort)
+    base="$(printf '%s' "${f##*/}" | tr '[:upper:]' '[:lower:]')"
+    case "$base" in licen[cs]e* | copying* | notice* | *.license*) files+=("$f") ;; esac
+  done < <(git -C "$src" ls-tree -r --name-only FETCH_HEAD -- third_party | sort)
   # fastpfor's README is where it carries the DuckDB notice for its 8/16-bit code.
-  install -m 0644 "$src/third_party/fastpfor/README" "$out/third_party/fastpfor/README"
+  git -C "$src" checkout -q FETCH_HEAD -- LICENSE third_party/fastpfor/README \
+    "${INLINE_NOTICES[@]}" "${files[@]}"
 
-  for rel in "${INLINE_NOTICES[@]}"; do
-    n="$(notice_blocks "$src/$rel")"
+  mkdir -p "$gen"
+  install -m 0644 "$src/LICENSE" "$gen/LICENSE"
+  for f in "${files[@]}" third_party/fastpfor/README; do
+    mkdir -p "$gen/$(dirname "$f")"
+    install -m 0644 "$src/$f" "$gen/$f"
+  done
+
+  for f in "${INLINE_NOTICES[@]}"; do
+    n="$(notice_blocks "$src/$f")"
     if [ -z "$n" ]; then
-      echo "no copyright notice found in $rel (did v$LADYBUG_VERSION move it?)" >&2
+      echo "no copyright notice found in $f (did v$LADYBUG_VERSION move it?)" >&2
       exit 1
     fi
-    mkdir -p "$out/$(dirname "$rel")"
+    mkdir -p "$gen/$(dirname "$f")"
     printf 'Copyright and licence notices from %s (LadybugDB v%s)\n\n%s\n' \
-      "$rel" "$LADYBUG_VERSION" "$n" > "$out/$rel.NOTICE"
+      "$f" "$LADYBUG_VERSION" "$n" > "$gen/$f.NOTICE"
   done
 
   for entry in "${UPSTREAM_LICENCES[@]}"; do
@@ -136,20 +146,24 @@ fetch_licences() {
       echo "checksum mismatch for $url" >&2
       exit 1
     fi
-    mkdir -p "$out/$(dirname "$dest")"
-    install -m 0644 "$tmp/upstream" "$out/$dest"
+    mkdir -p "$gen/$(dirname "$dest")"
+    install -m 0644 "$tmp/upstream" "$gen/$dest"
   done
 
   # Every bundled component must be covered: a version bump that adds one
   # without a licence file fails here rather than shipping without its terms.
-  for dir in "$src"/third_party/*/; do
-    dir="$(basename "$dir")"
+  while IFS= read -r dir; do
+    dir="${dir#third_party/}"
     if printf '%s\n' "${NO_LICENCE_DIRS[@]}" | grep -qxF "$dir"; then continue; fi
-    if [ -z "$(find "$out/third_party/$dir" -type f 2>/dev/null | head -1)" ]; then
+    if [ -z "$(find "$gen/third_party/$dir" -type f 2>/dev/null | head -1)" ]; then
       echo "LadybugDB v$LADYBUG_VERSION third_party/$dir has no collected licence" >&2
       exit 1
     fi
-  done
+  done < <(git -C "$src" ls-tree -d --name-only FETCH_HEAD third_party/)
+
+  rm -rf "$out"
+  mkdir -p "$(dirname "$out")"
+  cp -R "$gen" "$out"
   echo "LadybugDB v$LADYBUG_VERSION licence texts -> $out"
 }
 

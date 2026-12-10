@@ -142,8 +142,10 @@ disposable projection — never store anything in Ladybug that ClickHouse can't 
 
 - **The engine is upstream LadybugDB, unmodified (ADR 095).** Vulngraph links the prebuilt
   `liblbug` of the release pinned (with sha256s) in `scripts/fetch-ladybug.sh`; no engine
-  source is vendored and there are no engine patches or C++ extensions. An upgrade bumps
-  the pin and checksums, replaces `internal/graphdb/ladybug/lbug.h`, and bumps `SchemaVersion`.
+  source is vendored (only its licence texts, in `licenses/ladybug`) and there are no engine
+  patches or C++ extensions. An upgrade bumps the version, source commit and checksums,
+  replaces `internal/graphdb/ladybug/lbug.h`, regenerates the licence texts
+  (`scripts/fetch-ladybug.sh --licenses-dir licenses/ladybug`), and bumps `SchemaVersion`.
 
 - **Bump `SchemaVersion` (`graphstore/domain.go`) on ANY Ladybug DDL or loading-set change.**
   It gates the PVC snapshot (stale snapshots are rejected and rebuilt from ClickHouse) —

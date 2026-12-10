@@ -134,8 +134,12 @@ func (s *Service) confirmedMeanwhile(ctx context.Context, id string, now time.Ti
 	return cur, nil
 }
 
-// Delete removes a note, expired or not. ErrNotFound if there is none.
+// Delete removes a note, expired or not. ErrNotFound if there is none;
+// ErrNeedsPerson on an API key, so the rule holds whatever the router does.
 func (s *Service) Delete(ctx context.Context, id, by string) error {
+	if viaAPIKey(ctx) {
+		return fmt.Errorf("Delete: %w", ErrNeedsPerson)
+	}
 	if !validID(id) {
 		return fmt.Errorf("Delete: %w", ErrNotFound)
 	}

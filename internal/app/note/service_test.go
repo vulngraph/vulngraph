@@ -493,6 +493,21 @@ func TestDelete(t *testing.T) {
 	require.Len(t, audit.events, 1, "a failed delete leaves no audit row")
 }
 
+// Delete refuses an API key in the service, as Confirm does, so an agent
+// cannot remove a person's note even through a route that forgets the
+// session check.
+func TestDelete_APIKeyNeedsPerson(t *testing.T) {
+	repo := newFakeRepo()
+	svc, audit := clockedService(repo)
+	n, err := svc.Add(context.Background(), newReq("a person's note", 10*day))
+	require.NoError(t, err)
+	audit.events = nil
+
+	require.ErrorIs(t, svc.Delete(keyCtx(), n.ID, "agent"), ErrNeedsPerson)
+	require.Contains(t, repo.rows, n.ID)
+	require.Empty(t, audit.events)
+}
+
 func TestAudit_AddConfirmDeleteEachRecordAnEvent(t *testing.T) {
 	repo := newFakeRepo()
 	svc, audit := clockedService(repo)

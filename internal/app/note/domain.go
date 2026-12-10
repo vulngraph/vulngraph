@@ -124,9 +124,9 @@ var (
 	ErrTooManyNotes = errors.New("note: this subject already has the maximum number of notes")
 	// ErrTooManyAgentNotes: MaxActiveAgentNotes agent-authored notes are unexpired.
 	ErrTooManyAgentNotes = errors.New("note: the maximum number of unexpired agent notes is reached")
-	// ErrNeedsPerson: an API key tried to confirm a note; only a person on a
-	// signed-in session may.
-	ErrNeedsPerson = errors.New("note: a note can only be confirmed from a signed-in session")
+	// ErrNeedsPerson: an API key tried to confirm or delete a note; only a
+	// person on a signed-in session may.
+	ErrNeedsPerson = errors.New("note: a note can only be confirmed or deleted from a signed-in session")
 )
 
 // ValidSubjectKind reports whether kind is a subject a note can attach to.

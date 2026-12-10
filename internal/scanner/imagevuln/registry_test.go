@@ -334,9 +334,9 @@ type countingLayer struct {
 	reads int
 }
 
-func (c *countingLayer) Uncompressed() (io.ReadCloser, error) {
+func (c *countingLayer) Compressed() (io.ReadCloser, error) {
 	c.reads++
-	return c.Layer.Uncompressed()
+	return c.Layer.Compressed()
 }
 
 // Only the declared manifest paths are kept. This is what makes the design viable at

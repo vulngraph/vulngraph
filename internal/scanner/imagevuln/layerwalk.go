@@ -2,6 +2,9 @@ package imagevuln
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
+	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +12,7 @@ import (
 	"strings"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
@@ -191,7 +195,7 @@ var errEntryBudget = errors.New("image carries more layer entries than the walk 
 // readLayer scans one layer's tar for wanted paths, returning how many bytes of
 // the layer were consumed. Any error means the layer was not read in full.
 func (w *manifestWalk) readLayer(layer v1.Layer, budget int64) (int64, error) {
-	rc, err := layer.Uncompressed()
+	rc, err := openLayer(layer)
 	if err != nil {
 		return 0, fmt.Errorf("open layer: %w", err)
 	}
@@ -470,6 +474,58 @@ func (w *manifestWalk) keep(clean string, data []byte) {
 	w.files[clean] = data
 	w.read[clean] = struct{}{}
 }
+
+// maxZstdWindow caps the window a zstd layer may declare. go-containerregistry's
+// Uncompressed decodes zstd with the library default, which lets a layer's frame
+// header make the decoder allocate up to 512 MiB before a byte is read; layers
+// built at ordinary levels use windows of a few MiB.
+const maxZstdWindow = 64 << 20
+
+var (
+	gzipMagic = []byte{0x1f, 0x8b}
+	zstdMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
+)
+
+// openLayer returns the layer's tar stream. Like go-containerregistry's
+// Uncompressed it decides the compression from the blob's first bytes, not its
+// media type, which registries do not enforce; unlike it, zstd is decoded with a
+// capped window and one goroutine.
+func openLayer(layer v1.Layer) (io.ReadCloser, error) {
+	rc, err := layer.Compressed()
+	if err != nil {
+		return nil, err
+	}
+	br := bufio.NewReader(rc)
+	head, err := br.Peek(len(zstdMagic))
+	if err != nil && !errors.Is(err, io.EOF) {
+		_ = rc.Close()
+		return nil, err
+	}
+	switch {
+	case bytes.HasPrefix(head, gzipMagic):
+		gz, err := gzip.NewReader(br)
+		if err != nil {
+			_ = rc.Close()
+			return nil, err
+		}
+		return readCloser{Reader: gz, close: func() error { _ = gz.Close(); return rc.Close() }}, nil
+	case bytes.HasPrefix(head, zstdMagic):
+		dec, err := zstd.NewReader(br, zstd.WithDecoderMaxWindow(maxZstdWindow), zstd.WithDecoderConcurrency(1))
+		if err != nil {
+			_ = rc.Close()
+			return nil, err
+		}
+		return readCloser{Reader: dec, close: func() error { dec.Close(); return rc.Close() }}, nil
+	}
+	return readCloser{Reader: br, close: rc.Close}, nil
+}
+
+type readCloser struct {
+	io.Reader
+	close func() error
+}
+
+func (r readCloser) Close() error { return r.close() }
 
 // normalizeTarPath makes an archive path comparable to the fs.FS-relative paths the
 // parsers use: image tars vary between "var/lib/dpkg/status", "./var/lib/…" and

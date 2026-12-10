@@ -5760,6 +5760,13 @@ var mutations = []Mutation{
 		New:  "\t\tif w.entries++; false {\n",
 		Why:  "a layer of millions of zero-byte entries grows the walk's path set without bound inside the stream cap",
 	},
+	{
+		Guard: "TestReadLayer_ZstdLargeWindowRejected", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/imagevuln/layerwalk.go",
+		Old:  "zstd.NewReader(br, zstd.WithDecoderMaxWindow(maxZstdWindow), zstd.WithDecoderConcurrency(1))",
+		New:  "zstd.NewReader(br, zstd.WithDecoderConcurrency(1))",
+		Why:  "a zstd layer's frame header can make the scanner allocate the library's 512 MiB default window",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

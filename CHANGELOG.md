@@ -184,6 +184,10 @@ contain breaking changes; they are called out in its entry.
   refused with 400 instead of replacing the stored secret; a test send that fails before delivery
   answers a generic 500 instead of echoing the internal error; and a webhook blocked as an internal
   address no longer names the resolved address in `last_error`.
+- Container image scans decode zstd layers with a 64 MiB window cap and one decoder goroutine. The
+  registry library's default decoder accepted the 512 MiB maximum, which a layer's frame header alone
+  could make the scanner allocate. A layer declaring a larger window is reported as unreadable and the
+  scan as incomplete.
 - Container image scans cap the tar entries and language packages one image walk holds. Only the bytes
   kept were capped, so an image of millions of empty entries or empty gemspecs could grow the walk
   without bound inside the stream cap. Past the entry cap the walk stops and the scan is reported

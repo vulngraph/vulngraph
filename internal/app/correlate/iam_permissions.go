@@ -174,7 +174,9 @@ func iamPermissionStream(role asset.Asset, scps []collectedPolicy) iter.Seq[asse
 		// Effective permissions — Allow ∩ boundary ∩ SCP, explicit Deny retained per
 		// AWS deny-wins semantics — computed by the same evaluator privesc detection
 		// uses (internal/app/ciem), not a hand-rolled approximation. A parse error
-		// means no edges are emitted rather than guessing.
+		// means no edges are emitted rather than guessing; the same failure makes
+		// CIEM stamp the principal privilege_tier unknown (source
+		// policy_unevaluable), which is where the gap is surfaced.
 		perms, err := effectivePermissionsForCollectedPolicies(policies)
 		if err != nil {
 			return

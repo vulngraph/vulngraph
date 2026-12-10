@@ -35,6 +35,10 @@ const (
 	TierSourceCollector  = "collector"
 	TierSourceSelfGrant  = "ciem:self_grant"
 	TierSourceNoPermData = "no_permission_data"
+	// TierSourcePolicyUnevaluable: the permission set was collected, but a
+	// policy in it could not be parsed or evaluated. The principal's grants are
+	// unknown, never read as "holds nothing".
+	TierSourcePolicyUnevaluable = "policy_unevaluable"
 )
 
 // TierVerdict is one principal's tier and the evidence it rests on.
@@ -110,8 +114,9 @@ func Graded(a asset.Asset) bool {
 }
 
 // classifyTiers assigns every IAM asset a tier. tierByAsset holds the
-// principals whose permissions evaluated; pathsByAsset their detected paths.
-func classifyTiers(assets []asset.Asset, tierByAsset map[string]privilegeTier, pathsByAsset map[string][]PrivescResult, adminEscalationProven map[string]bool) map[string]TierVerdict {
+// principals whose permissions evaluated; pathsByAsset their detected paths;
+// unevaluable the principals whose collected policies failed to evaluate.
+func classifyTiers(assets []asset.Asset, tierByAsset map[string]privilegeTier, pathsByAsset map[string][]PrivescResult, adminEscalationProven, unevaluable map[string]bool) map[string]TierVerdict {
 	admins := map[string]bool{}
 	scopeHasAdmin := map[string]bool{}
 	for _, a := range assets {
@@ -133,6 +138,8 @@ func classifyTiers(assets []asset.Asset, tierByAsset map[string]privilegeTier, p
 		switch {
 		case tier == tierAdmin:
 			out[a.ID] = TierVerdict{TierAdmin, TierSourceCIEM}
+		case unevaluable[a.ID]:
+			out[a.ID] = TierVerdict{TierUnknown, TierSourcePolicyUnevaluable}
 		case !evaluated || !permissionDataObserved(a):
 			out[a.ID] = TierVerdict{TierUnknown, TierSourceNoPermData}
 		case tier == tierSelfGrant:

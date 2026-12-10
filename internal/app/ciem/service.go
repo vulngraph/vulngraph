@@ -73,6 +73,10 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 	// up front because it needs every principal in the account/project, not just
 	// the one being evaluated.
 	tierByAsset := make(map[string]privilegeTier, len(assets))
+	// unevaluable holds principals whose collected policies are present but
+	// could not be parsed or evaluated: their tier is unknown for that reason,
+	// not because nothing was collected.
+	unevaluable := map[string]bool{}
 	adminEscalationProven := map[string]bool{}
 	scopeMax := map[string]privilegeTier{}
 	// aws-privesc-19/-28's scope names an EC2 instance, not a principal, so
@@ -84,13 +88,15 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		}
 		p, err := principalFromAsset(a)
 		if err != nil {
-			continue // unread permissions: no tier entry, so classifyTiers stamps unknown
+			unevaluable[a.ID] = true
+			continue // no tier entry, so classifyTiers stamps unknown
 		}
 		if a.Provider == asset.ProviderAWS {
 			p.Policies = append(p.Policies, organizationPolicies[a.ID]...)
 		}
 		perms, err := effectivePermissions(p)
 		if err != nil {
+			unevaluable[a.ID] = true
 			continue // the main pass logs and skips this asset too
 		}
 		if a.Provider == asset.ProviderAWS {
@@ -183,7 +189,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 			Uint8("score", bumped.RiskScore).Msg("ciem: privilege escalation paths detected")
 	}
 
-	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven)
+	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable)
 	// The analysis result carries the same tier interpretation as its scores.
 	StampTiers(result.ScoredAssets, result.Tiers)
 	return result

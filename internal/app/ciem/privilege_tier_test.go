@@ -55,13 +55,33 @@ func TestAnalyze_PrivilegeTiers(t *testing.T) {
 		reader.ID:         {TierStandard, TierSourceCIEM},
 		empty.ID:          {TierStandard, TierSourceCIEM},
 		unread.ID:         {TierUnknown, TierSourceNoPermData},
-		garbled.ID:        {TierUnknown, TierSourceNoPermData},
+		garbled.ID:        {TierUnknown, TierSourcePolicyUnevaluable},
 	}
 	assert.Equal(t, want, res.Tiers, "every identity gets a tier; a non-identity gets none")
 
 	for _, s := range res.ScoredAssets {
 		assert.Equal(t, want[s.ID].Tier, s.Metadata[MetaPrivilegeTier], "re-ingested scored copies must carry the tier")
 	}
+}
+
+func TestCIEM_UnparseableIdentityPolicySurfacesUnknown(t *testing.T) {
+	const acct = "111111111111"
+	// The policy list decodes, but the identity document inside it does not:
+	// the grant itself is unread, so the principal is unevaluated, not clean.
+	broken := roleAsset("arn:aws:iam::111111111111:role/broken", nil,
+		`[{"name":"p","type":"identity","document":"{\"Statement\":[{\"Effect\":"}]`)
+	broken.AccountID = acct
+	broken.Metadata["permission_boundary_complete"] = "true"
+	in := []asset.Asset{broken, orgAsset(t, AWSOrganizationEvidence{AccountID: acct, Applicability: "exempt", Reason: "standalone", Complete: true})}
+
+	res := AnalyzeIAMAssets(context.Background(), in)
+	require.Equal(t, TierVerdict{TierUnknown, TierSourcePolicyUnevaluable}, res.Tiers[broken.ID])
+	require.Empty(t, res.Findings)
+
+	stamped := []asset.Asset{broken}
+	StampAWSOrganizationCoverage(stamped, res.OrganizationPolicyCoverage)
+	StampTiers(stamped, res.Tiers)
+	require.False(t, Graded(stamped[0]), "an unevaluated principal must not read as graded")
 }
 
 func TestAnalyze_GCPOwnerLabelDoesNotProveAdminTarget(t *testing.T) {

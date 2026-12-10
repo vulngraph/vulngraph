@@ -154,7 +154,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 
 		// One finding per detected path, severity capped twice, taking whichever
 		// ceiling is lower: by who can actually assume the principal
-		// (federated/service/MFA → medium; specific-principal → high), and by the
+		// (federated/MFA → medium; specific-principal → high), and by the
 		// privilege delta — a technique that reaches nothing above what the principal
 		// already holds is not an escalation.
 		tier, sMax := tierByAsset[a.ID], scopeMax[a.AccountID]
@@ -280,9 +280,13 @@ func privescScore(paths []PrivescResult, a asset.Asset) uint8 {
 // entryCap returns a ceiling for the privesc score bump based on who can
 // actually assume the role — the collector's trust-policy metadata
 // (trust_entry, mfa_required_to_assume; see collect/aws trustEntryClass).
-// IdP-only (Okta/Identity Center), MFA-gated, or service-only entry caps the
-// bump at the medium band; entry limited to specific AWS principals caps just
-// under high. Public/mixed/unknown entry gets the full score. 0 = no cap.
+// IdP-only (Okta/Identity Center) or MFA-gated entry caps the bump at the
+// medium band; entry limited to specific AWS principals caps just under high.
+// Public/mixed/unknown entry gets the full score. 0 = no cap.
+//
+// Service-only entry is not capped: it is the definition of a workload role,
+// and the workload's credential is what an attacker gets for free after an
+// SSRF or RCE on it (the same reading as enrich's classifyRoleTrust).
 // Applies to iam_role only — other principal types carry no trust policy.
 func entryCap(a asset.Asset) uint8 {
 	if a.Type != "iam_role" {
@@ -290,7 +294,6 @@ func entryCap(a asset.Asset) uint8 {
 	}
 	switch {
 	case a.Metadata["trust_entry"] == "federated",
-		a.Metadata["trust_entry"] == "service",
 		a.Metadata["mfa_required_to_assume"] == "true":
 		return 45
 	case a.Metadata["trust_entry"] == "cross_account",
@@ -315,7 +318,7 @@ func severityRank(s string) int {
 }
 
 // capSeverity lowers a rule's finding severity by the principal's inbound
-// assumability, mirroring entryCap in severity space: federated/service/MFA-gated
+// assumability, mirroring entryCap in severity space: federated/MFA-gated
 // entry caps at medium (hard to reach at all), specific-principal entry caps at
 // high. Public/mixed/unknown entry keeps the rule's severity. iam_role only.
 func capSeverity(sev string, a asset.Asset) string {

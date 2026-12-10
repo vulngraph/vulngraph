@@ -90,12 +90,14 @@ func (e TrustEvaluation) EntryClass(accountID string) string {
 	// HasFederated but resolves no kind, and treating that as IdP-gated entry
 	// capped a real critical down to medium on the strength of a provider nobody
 	// vetted. Such a trust falls through to the classes below, ending at "" (no
-	// cap) if nothing else applies.
+	// cap) if nothing else applies. A GitHub or Google OIDC trust without a
+	// subject pin is not vetted either: EvaluateTrustPolicy grades it public.
 	vettedFederation := e.HasFederated && e.FederationKind != ""
 	switch {
 	case e.PublicEntry:
 		return TrustEntryPublic
-	case vettedFederation && len(e.AWSPrincipals) > 0:
+	case vettedFederation && (len(e.AWSPrincipals) > 0 || e.HasWildcard):
+		// A confined AWS:* beside the IdP is still direct AWS entry.
 		return TrustEntryMixed
 	case vettedFederation:
 		return TrustEntryFederated
@@ -166,7 +168,8 @@ func EvaluateTrustPolicy(doc string) TrustEvaluation {
 	for _, a := range allows {
 		var confinedHere []string
 		states := a.possibleMFAStates()
-		for _, d := range reachingDenies(a) {
+		reaching := reachingDenies(a)
+		for _, d := range reaching {
 			states &^= d.deniedMFAStates()
 			if keys := awspolicy.ConfiningKeys(d.Condition); len(keys) > 0 {
 				confinedHere = append(confinedHere, keys...)
@@ -190,6 +193,12 @@ func EvaluateTrustPolicy(doc string) TrustEvaluation {
 			// nothing, so the trust stays public.
 			publicHere = !awspolicy.RestrictsCaller(a.Condition) && len(confinedHere) == 0
 			eval.PublicEntry = eval.PublicEntry || publicHere
+		}
+		if a.openOIDCSubject(reaching) {
+			// A multi-tenant issuer with no subject pin admits a token minted by
+			// any of its tenants: any GitHub repository, any Google account.
+			publicHere = true
+			eval.PublicEntry = true
 		}
 		if states != mfaTrue || publicHere {
 			mfaOnEveryPath = false
@@ -240,6 +249,96 @@ func FederationKind(federated string) string {
 		return "oidc"
 	}
 	return ""
+}
+
+// multiTenantOIDCSubjectKey returns the "<issuer>:sub" condition key when
+// federated names an OIDC issuer that mints tokens for anyone who signs up —
+// GitHub Actions (any repository) or Google (any account) — and "" otherwise.
+// Such an issuer is vetted only together with a subject pin; an EKS or other
+// single-tenant issuer bounds its callers by itself.
+func multiTenantOIDCSubjectKey(federated string) string {
+	issuer := strings.ToLower(federated)
+	if i := strings.Index(issuer, ":oidc-provider/"); i >= 0 {
+		issuer = issuer[i+len(":oidc-provider/"):]
+	}
+	if strings.HasPrefix(issuer, "token.actions.githubusercontent.com") || issuer == "accounts.google.com" {
+		return issuer + ":sub"
+	}
+	return ""
+}
+
+// openOIDCSubject reports whether this single-principal path is web-identity
+// entry from a multi-tenant issuer that neither its own StringEquals /
+// StringLike on the issuer's :sub key nor a reaching Deny pins to a subject.
+func (s trustStatement) openOIDCSubject(denies []trustStatement) bool {
+	if !s.matchesAction("sts:AssumeRoleWithWebIdentity") {
+		return false
+	}
+	key := ""
+	for _, f := range s.federatedPrincipals() {
+		if k := multiTenantOIDCSubjectKey(f); k != "" {
+			key = k
+		}
+	}
+	if key == "" {
+		return false
+	}
+	if subjectPinned(s.conditions(), key, false) {
+		return false
+	}
+	for _, d := range denies {
+		// Only a Deny whose sole test is the subject confines: with a second
+		// test it denies only when both hold.
+		if c := d.conditions(); len(c) == 1 && subjectPinned(c, key, true) {
+			return false
+		}
+	}
+	return true
+}
+
+// subjectPinned reports whether conds test key with a string operator whose
+// every value names a subject an outsider cannot claim: an Allow's
+// StringEquals/StringLike, or (negated) a Deny's StringNotEquals/StringNotLike.
+// The sub claim is on every web-identity token, so IfExists and set-operator
+// forms read as their base operator (awspolicy.PresentKeyOperator).
+func subjectPinned(conds map[string]map[string]any, key string, negated bool) bool {
+	for op, kv := range conds {
+		matching, isNegated := awspolicy.PresentKeyOperator(op)
+		if !strings.Contains(strings.ToLower(op), "string") || (negated && !isNegated) || (!negated && !matching) {
+			continue
+		}
+		for k, v := range kv {
+			if !strings.EqualFold(k, key) {
+				continue
+			}
+			values := anyStrings(v)
+			pinned := len(values) > 0
+			for _, value := range values {
+				if subjectAdmitsAnyone(value) {
+					pinned = false
+				}
+			}
+			if pinned {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// subjectAdmitsAnyone reports whether a sub pattern matches an outsider's
+// token: a pure wildcard, or a GitHub "repo:<owner>/..." pattern whose owner is
+// not literal (any account can create a matching repository).
+func subjectAdmitsAnyone(pattern string) bool {
+	if strings.Trim(pattern, "*?") == "" {
+		return true
+	}
+	lower := strings.ToLower(pattern)
+	if rest, ok := strings.CutPrefix(lower, "repo:"); ok {
+		owner, _, _ := strings.Cut(rest, "/")
+		return owner == "" || strings.ContainsAny(owner, "*?")
+	}
+	return false
 }
 
 // ─── trust statement parsing ─────────────────────────────────────────────────

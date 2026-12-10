@@ -18,7 +18,6 @@ func TestEntryCap(t *testing.T) {
 		want uint8
 	}{
 		{"federated entry (Okta/Identity Center)", role(map[string]string{"trust_entry": "federated"}), 45},
-		{"service-only entry", role(map[string]string{"trust_entry": "service"}), 45},
 		{"MFA-gated entry", role(map[string]string{"mfa_required_to_assume": "true"}), 45},
 		{"cross-account specific principals", role(map[string]string{"trust_entry": "cross_account"}), 60},
 		{"same-account specific principals", role(map[string]string{"trust_entry": "same_account"}), 60},
@@ -32,6 +31,15 @@ func TestEntryCap(t *testing.T) {
 			require.Equal(t, tt.want, entryCap(tt.a))
 		})
 	}
+}
+
+// Service-only entry is a workload role, whose credential an SSRF or RCE on
+// the workload yields for free: not a compensating control, so no cap.
+func TestEntryCap_ServiceNotCapped(t *testing.T) {
+	svc := asset.Asset{Type: "iam_role", Metadata: map[string]string{"trust_entry": "service"}}
+	require.Equal(t, uint8(0), entryCap(svc))
+	require.Equal(t, SeverityCritical, capSeverity(SeverityCritical, svc))
+	require.Equal(t, uint8(85), privescScore([]PrivescResult{{Rule: PrivescRule{Severity: SeverityCritical}}}, svc))
 }
 
 func TestPrivescScore(t *testing.T) {

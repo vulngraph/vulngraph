@@ -211,13 +211,62 @@ func TestTrust_CrossAccountClassification(t *testing.T) {
 	require.Equal(t, TrustEntrySameAcct, same.EntryClass(selfAccount))
 }
 
-// Mixed federated + direct AWS entry is the worst of both.
+// Mixed federated + direct AWS entry is the worst of both, including when the
+// AWS entry is an organization-confined wildcard (which strips to no named
+// principal).
 func TestTrust_MixedClassification(t *testing.T) {
 	eval := EvaluateTrustPolicy(`{"Statement":[
 		{"Effect":"Allow","Principal":{
 			"Federated":"arn:aws:iam::1:saml-provider/Okta",
 			"AWS":"arn:aws:iam::111122223333:role/ci"},"Action":["sts:AssumeRole","sts:AssumeRoleWithSAML"]}]}`)
 	require.Equal(t, TrustEntryMixed, eval.EntryClass(selfAccount))
+
+	confined := EvaluateTrustPolicy(`{"Statement":[
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::1:saml-provider/Okta"},"Action":"sts:AssumeRoleWithSAML"},
+		{"Effect":"Allow","Principal":{"AWS":"*"},"Action":"sts:AssumeRole",
+		 "Condition":{"StringEquals":{"aws:PrincipalOrgID":"o-abc123"}}}]}`)
+	require.False(t, confined.PublicEntry)
+	require.Empty(t, confined.AWSPrincipals)
+	require.Equal(t, TrustEntryMixed, confined.EntryClass(selfAccount),
+		"federated plus org-confined AWS:* is mixed, not IdP-only")
+}
+
+// A GitHub or Google OIDC trust is vetted only with a subject pin: without one
+// any repository or Google account in the world can mint an accepted token.
+func TestEntryClass_GitHubOIDCWithoutSubIsPublic(t *testing.T) {
+	const gh = "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"
+	const eks = "arn:aws:iam::111122223333:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/ABC"
+	aud := `"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com"}`
+	tests := []struct {
+		name, principal, condition, deny string
+		want                             string
+	}{
+		{"GitHub aud only", gh, `{` + aud + `}`, "", TrustEntryPublic},
+		{"GitHub no condition", gh, `{}`, "", TrustEntryPublic},
+		{"GitHub sub any repo", gh, `{` + aud + `,"StringLike":{"token.actions.githubusercontent.com:sub":"repo:*"}}`, "", TrustEntryPublic},
+		{"GitHub sub wildcard owner", gh, `{"StringLike":{"token.actions.githubusercontent.com:sub":"repo:exa*/app:*"}}`, "", TrustEntryPublic},
+		{"GitHub sub one value open", gh, `{"StringLike":{"token.actions.githubusercontent.com:sub":["repo:example/app:*","*"]}}`, "", TrustEntryPublic},
+		{"GitHub sub pinned", gh, `{` + aud + `,"StringLike":{"token.actions.githubusercontent.com:sub":"repo:example/*"}}`, "", TrustEntryFederated},
+		{"GitHub sub exact", gh, `{"StringEquals":{"token.actions.githubusercontent.com:sub":"repo:example/app:ref:refs/heads/main"}}`, "", TrustEntryFederated},
+		{"GitHub sub pinned by Deny", gh, `{` + aud + `}`, `{"StringNotLike":{"token.actions.githubusercontent.com:sub":"repo:example/*"}}`, TrustEntryFederated},
+		{"GitHub Deny pin with a second test", gh, `{` + aud + `}`, `{"StringNotLike":{"token.actions.githubusercontent.com:sub":"repo:example/*"},"Bool":{"aws:SecureTransport":"false"}}`, TrustEntryPublic},
+		{"Google no sub", "accounts.google.com", `{"StringEquals":{"accounts.google.com:aud":"123.apps.googleusercontent.com"}}`, "", TrustEntryPublic},
+		{"Google sub pinned", "accounts.google.com", `{"StringEquals":{"accounts.google.com:sub":"1234567890"}}`, "", TrustEntryFederated},
+		{"EKS issuer bounds its own callers", eks, `{}`, "", TrustEntryFederated},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := `{"Statement":[{"Effect":"Allow","Principal":{"Federated":"` + tt.principal + `"},
+				"Action":"sts:AssumeRoleWithWebIdentity","Condition":` + tt.condition + `}`
+			if tt.deny != "" {
+				doc += `,{"Effect":"Deny","Principal":"*","Action":"sts:AssumeRoleWithWebIdentity","Condition":` + tt.deny + `}`
+			}
+			eval := EvaluateTrustPolicy(doc + `]}`)
+			require.Equal(t, "oidc", eval.FederationKind)
+			require.Equal(t, tt.want == TrustEntryPublic, eval.PublicEntry)
+			require.Equal(t, tt.want, eval.EntryClass(selfAccount))
+		})
+	}
 }
 
 // A trust policy with no Allow at all grants no entry, and a Deny-only document

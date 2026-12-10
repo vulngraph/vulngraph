@@ -45,10 +45,13 @@ Grade the signal at the source and carry the grade through the whole pipeline.
    with `trust_principals` evidence. `public_trust` is Condition-aware (a
    wildcard scoped by a condition that pins the caller, such as
    `aws:PrincipalOrgID`, is not public; one gated only by TLS, MFA or
-   `sts:ExternalId` still is, and MFA on such a path is no control). CIEM
-   caps the privesc score bump by inbound assumability (federated/service/MFA →
-   medium band, specific-principal → just under high); enrich's must-fix and
-   identity-hygiene treat federated/mfa/service entry as a compensating control;
+   `sts:ExternalId` still is, and MFA on such a path is no control). A GitHub
+   Actions or Google OIDC trust with no subject pin on the issuer's `:sub` key
+   is `public`: any repository or Google account can mint an accepted token.
+   CIEM caps the privesc score bump by inbound assumability (federated/MFA →
+   medium band, specific-principal → just under high; service-only entry is a
+   workload role and is not capped); enrich's must-fix and identity-hygiene
+   treat observed MFA or a resolved non-admin SSO entry as a compensating control;
    the chat prompt documents `trust_entry` so narratives weigh SSO-gating.
 
 Ladybug `SchemaVersion` bumped (adds `public_tier` + `trust_entry` columns).

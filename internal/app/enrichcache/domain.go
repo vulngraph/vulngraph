@@ -46,7 +46,10 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // blind spot, one layer up. Logic changes are exactly what a name hash cannot see.
 // v4 requires evidence of a public endpoint or grant for exposure scoring.
 // v5 refreshes stored explanations for weighted and inherited internet reach.
-const LogicVersion = "v5"
+// v6 re-scores roles whose trust_entry changed: OIDC trust with no subject pin is
+// public, and service-only entry is no longer capped. trust_entry is not in the
+// fingerprint, so only a full pass reaches roles whose findings did not change.
+const LogicVersion = "v6"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

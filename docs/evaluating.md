@@ -69,7 +69,8 @@ Use a sandbox or a read-only role first. Do not hand a new tool broader access t
   `read_write` ([details](security-hardening.md#connectors-and-remediation)).
 - **Nothing remediates on its own.** Only read-only actions run without a person.
 - **Credentials are isolated.** The scanner runs in its own pod with no encryption key, LLM key or cloud
-  identity, and the application's database users cannot change the schema or rewrite the audit log.
+  identity. On ClickHouse the application's user cannot change the schema or rewrite the audit log; on
+  Postgres, serve and the worker connect as `graph`, which owns the database.
 - **You can see every outbound connection.** They are listed in
   [configuration](configuration.md#network-egress), each with a switch, and `OFFLINE_MODE=true` turns off the
   ones that can be.
@@ -105,7 +106,7 @@ result looks clean. The code is written against that failure:
 - **Completeness is proven before anything is deleted.** A sweep that did not list every page cannot mark
   resources as gone or findings as fixed.
 - **The gaps are written down.** [Known limitations](known-limitations.md) lists what it does not model, such
-  as network ACLs in exposure, GCP firewall policies and EKS Pod Identity, and the compliance rollup shows
+  as network ACLs in exposure, some GCP firewall policy cases and EKS Pod Identity, and the compliance rollup shows
   controls it cannot assess as unknown. Treat a clean result as "clean within what it reads", and run it
   beside your other tools, not instead of them.
 
@@ -141,7 +142,8 @@ ls scripts                           # helper scripts
 go list -m all | wc -l               # inspect the current module count
 grep -rn 'http.Client{' --include='*.go' . | grep -v _test    # HTTP clients are built only in pkg/safenet
 grep -n 'permissions' -A1 .github/workflows/*.yaml            # workflows default to read-only
-grep -n 'Reject read-only' -B2 -A3 internal/app/executor/service.go   # the only path that changes a cloud
+grep -n 'Reject read-only' -B2 -A3 internal/app/executor/service.go   # approved actions: one of two paths that change a cloud
+ls internal/scanner/diskscan/snapshotter                      # the other: opt-in disk-scan snapshots (AWS, Azure)
 ```
 
 The frontend has 10 production dependencies. The first thing to read is
@@ -151,7 +153,8 @@ The frontend has 10 production dependencies. The first thing to read is
 ## What to know before relying on it
 
 - **Limits.** [Known limitations](known-limitations.md) lists the gaps that affect what it reports, such as
-  network ACLs and GCP firewall policies not being applied to exposure.
+  network ACLs not being applied to exposure, and GCP firewall policy cases (unread host projects,
+  advanced selectors, ambiguous ordering) that leave a VM at possible exposure.
 - **Age and history.** This repository starts at the first public release. Earlier development history was
   not published, so the commit count says little about how much is behind it. Pre-1.0 means APIs and the
   schema can change.

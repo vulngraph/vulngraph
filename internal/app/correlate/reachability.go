@@ -337,7 +337,8 @@ func routeBasis(a asset.Asset, viaIPv6 bool) (basis string, private bool) {
 // not of the asset. A network-derived exposure — a world-open SG/firewall/NSG
 // rule on a resolved public IP, a public LoadBalancer Service, a standalone
 // public IP — passes confirmed: an observed open path at the layers read (AWS
-// network ACLs and GCP firewall policies are not), with nothing left to verify.
+// network ACLs are not), with nothing left to verify. GCP firewall policies are
+// read from the effective-firewall evaluation (gcp_instance_network.go).
 // Possible also covers incomplete route, interface, destination and rule-list
 // evidence. Other configuration candidates include a public managed service, a publicly accessible RDS instance, an Azure NIC
 // whose NSG or public IP SKU was not read, and a LoadBalancer Service limited

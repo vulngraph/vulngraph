@@ -30,9 +30,10 @@ func firewallEvidence(a asset.Asset) map[string]string {
 }
 
 // gcpFirewallPolicyNote ends the description of every check over gcp_firewall
-// assets: only VPC firewall rules are collected, so policy rules are seen in
-// neither direction.
-const gcpFirewallPolicyNote = "Hierarchical (organization and folder) and network firewall policies are not read: a deny defined there is not credited, and an allow defined there is never reported, by this check or by the internet-exposure paths in the graph."
+// assets: these checks read only VPC firewall rules, so policy rules are seen
+// in neither direction. VM exposure in the graph does apply them
+// (correlate's effective-firewall evaluation).
+const gcpFirewallPolicyNote = "Hierarchical (organization and folder) and network firewall policies are not read by this check: a deny defined there is not credited, and an allow defined there is never reported."
 
 // gcpFirewallAllPortsOpenInternet is the rollup for one rule that leaves every
 // TCP port reachable from the internet: the SSH and RDP checks then stay

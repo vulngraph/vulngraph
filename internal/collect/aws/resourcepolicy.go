@@ -198,7 +198,9 @@ func resourceActionDenied(statements []resourcePolicyStatement, action string) b
 // (reachesAnyone) is granted one of those actions under no condition that
 // pins the caller (awspolicy.RestrictsCaller) and no sibling Deny covers
 // it, or
-// publicAccessUnknown if the document cannot be decoded, or
+// publicAccessUnknown if the document cannot be decoded, or if an open-ended
+// grant of a sensitive action carries a Condition whose values cannot be
+// read (awspolicy.CallerRestriction) and no other statement is public, or
 // asset.PublicAccessNone if the document exists but grants nothing sensitive
 // to the public, or the document is empty/absent — an OBSERVATION that the
 // policy was read and confers no public access, distinct from never having
@@ -216,8 +218,13 @@ func publicResourceAccess(doc string, sensitiveActions []string) string {
 	if len(statements) == 0 {
 		return asset.PublicAccessNone
 	}
+	access := asset.PublicAccessNone
 	for _, stmt := range statements {
-		if !strings.EqualFold(stmt.Effect, "Allow") || !stmt.reachesAnyone() || awspolicy.RestrictsCaller(stmt.Condition) {
+		if !strings.EqualFold(stmt.Effect, "Allow") || !stmt.reachesAnyone() {
+			continue
+		}
+		restricts, ok := awspolicy.CallerRestriction(stmt.Condition)
+		if restricts {
 			continue
 		}
 		granted := stmt.grantedActions(sensitiveActions)
@@ -225,12 +232,17 @@ func publicResourceAccess(doc string, sensitiveActions []string) string {
 			continue
 		}
 		for _, action := range granted {
-			if !resourceActionDenied(statements, action) {
-				return asset.PublicAccessConfirmed
+			if resourceActionDenied(statements, action) {
+				continue
 			}
+			if !ok {
+				access = publicAccessUnknown
+				break
+			}
+			return asset.PublicAccessConfirmed
 		}
 	}
-	return asset.PublicAccessNone
+	return access
 }
 
 // resourcePolicyMetadata returns the "public_access" grading

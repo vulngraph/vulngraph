@@ -105,6 +105,12 @@ var mutations = []Mutation{
 		Why: "unread resource policies must not publish a clean public-access or posture verdict",
 	},
 	{
+		Guard: "TestPublicResourceAccess", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/resourcepolicy.go",
+		Old:  "access = publicAccessUnknown", New: "access = asset.PublicAccessNone",
+		Why: "an open-ended grant behind an undecodable condition is unread, not closed",
+	},
+	{
 		Guard: "TestResponseContractGHASPageCapAndNullMustReportIncomplete", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/ghas.go",
 		Old:  "return all, closed, st.rateLimited > 0 || st.failed > 0", New: "return all, closed, false",

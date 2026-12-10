@@ -87,14 +87,34 @@ func PresentKeyOperator(op string) (matching, negated bool) {
 // the whole internet for a source-IP key, like patterns that keep the value's
 // owner literal (likePins), and true for a boolean one. A condition on anything else (TLS,
 // MFA, an ExternalId, a tag) still admits a caller from any account.
-// Unparseable reads as restricting, for the reason HasCondition gives.
+//
+// An undecodable Condition reads as restricting, for the reason HasCondition
+// gives. That suits callers that only need to avoid inventing exposure (the
+// trust and S3 graders); a grader that must report an unread document as
+// unknown uses CallerRestriction instead.
 func RestrictsCaller(raw json.RawMessage) bool {
+	restricts, ok := CallerRestriction(raw)
+	return restricts || !ok
+}
+
+// CallerRestriction is RestrictsCaller with the decode outcome kept apart: ok
+// is false when the Condition is not an operator → key → value object or a
+// value is not a scalar or a list of scalars. restricts is meaningless then;
+// the caller decides what an unread condition means.
+func CallerRestriction(raw json.RawMessage) (restricts, ok bool) {
 	if len(raw) == 0 {
-		return false
+		return false, true
 	}
 	var cond map[string]map[string]json.RawMessage
 	if json.Unmarshal(raw, &cond) != nil {
-		return true
+		return false, false
+	}
+	for _, kv := range cond {
+		for _, v := range kv {
+			if _, decoded := conditionValues(v); !decoded {
+				return false, false
+			}
+		}
 	}
 	for op, kv := range cond {
 		if !isMatchingOperator(op) {
@@ -102,12 +122,13 @@ func RestrictsCaller(raw json.RawMessage) bool {
 		}
 		op = strings.TrimPrefix(strings.ToLower(op), "foranyvalue:")
 		for k, v := range kv {
-			if pinsCaller(op, strings.ToLower(k), conditionValues(v)) {
-				return true
+			values, _ := conditionValues(v)
+			if pinsCaller(op, strings.ToLower(k), values) {
+				return true, true
 			}
 		}
 	}
-	return false
+	return false, true
 }
 
 // ConfiningKeys returns the restricting keys a Deny's Condition tests under a
@@ -137,8 +158,8 @@ func ConfiningKeys(raw json.RawMessage) []string {
 			return nil
 		}
 		for k, v := range kv {
-			values := conditionValues(v)
-			if len(values) == 0 || !pinsCaller(matching, strings.ToLower(k), values) {
+			values, ok := conditionValues(v)
+			if !ok || len(values) == 0 || !pinsCaller(matching, strings.ToLower(k), values) {
 				return nil
 			}
 			if strings.EqualFold(k, "aws:SourceIp") || strings.EqualFold(k, "aws:VpcSourceIp") {
@@ -223,21 +244,27 @@ func likePins(key, v string) bool {
 }
 
 // conditionValues returns a condition key's value or values as strings,
-// accepting JSON booleans and numbers as AWS does.
-func conditionValues(raw json.RawMessage) []string {
+// accepting JSON booleans and numbers as AWS does. ok is false for a value AWS
+// does not accept: null, an object, or a list holding either or a list.
+func conditionValues(raw json.RawMessage) ([]string, bool) {
 	var v any
 	if json.Unmarshal(raw, &v) != nil {
-		return nil
+		return nil, false
 	}
-	list, ok := v.([]any)
-	if !ok {
+	list, isList := v.([]any)
+	if !isList {
 		list = []any{v}
 	}
 	out := make([]string, 0, len(list))
 	for _, e := range list {
-		out = append(out, fmt.Sprint(e))
+		switch e.(type) {
+		case string, bool, float64:
+			out = append(out, fmt.Sprint(e))
+		default:
+			return nil, false
+		}
 	}
-	return out
+	return out, true
 }
 
 // conditionIsTrue reports whether a boolean condition's values are exactly true.

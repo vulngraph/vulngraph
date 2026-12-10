@@ -50,6 +50,21 @@ func TestPublicResourceAccess(t *testing.T) {
 			want: asset.PublicAccessNone,
 		},
 		{
+			// A value AWS does not accept cannot be read as pinning the caller,
+			// nor as admitting everyone.
+			name: "malformed condition is unknown",
+			doc: `{"Statement":[{"Effect":"Allow","Principal":"*","Action":"kms:Decrypt","Resource":"*",
+				"Condition":{"StringEquals":{"aws:SourceAccount":{"nested":"111122223333"}}}}]}`,
+			want: publicAccessUnknown,
+		},
+		{
+			name: "malformed condition beside a public statement is public",
+			doc: `{"Statement":[
+				{"Effect":"Allow","Principal":"*","Action":"kms:Decrypt","Resource":"*","Condition":{"StringEquals":{"aws:SourceAccount":null}}},
+				{"Effect":"Allow","Principal":"*","Action":"kms:Decrypt","Resource":"*"}]}`,
+			want: asset.PublicAccessConfirmed,
+		},
+		{
 			name: "single-object Statement (not an array) — must still parse",
 			doc:  `{"Statement":{"Effect":"Allow","Principal":"*","Action":"kms:Decrypt","Resource":"*"}}`,
 			want: asset.PublicAccessConfirmed,

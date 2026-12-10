@@ -5753,6 +5753,13 @@ var mutations = []Mutation{
 		Why: "a listed snapshot of an oversize volume is opened, and opening an EBS snapshot pages every block " +
 			"token into memory",
 	},
+	{
+		Guard: "TestReadManifests_EntryCapMarksIncomplete", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/imagevuln/layerwalk.go",
+		Old:  "\t\tif w.entries++; w.entries > w.maxEntries {\n",
+		New:  "\t\tif w.entries++; false {\n",
+		Why:  "a layer of millions of zero-byte entries grows the walk's path set without bound inside the stream cap",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

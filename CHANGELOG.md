@@ -184,6 +184,10 @@ contain breaking changes; they are called out in its entry.
   refused with 400 instead of replacing the stored secret; a test send that fails before delivery
   answers a generic 500 instead of echoing the internal error; and a webhook blocked as an internal
   address no longer names the resolved address in `last_error`.
+- Container image scans cap the tar entries and language packages one image walk holds. Only the bytes
+  kept were capped, so an image of millions of empty entries or empty gemspecs could grow the walk
+  without bound inside the stream cap. Past the entry cap the walk stops and the scan is reported
+  incomplete; past the package cap the remaining language packages are reported as a language gap.
 - An incremental Azure disk scan revokes the read access it took on the previous snapshot. Comparing two
   snapshots grants read access on both, and only the snapshot being scanned was revoked, leaving the
   base snapshot's one-hour read SAS live.

@@ -229,7 +229,7 @@ func TestRegistryImageSource_InventoriesGoBinaryWithoutRetainingIt(t *testing.T)
 // The Go probe budget is what bounds a walk over an image full of large
 // executables that are not Go — a large ML image can carry over a gigabyte of them.
 func TestParseLanguage_GoProbeBudgetIsEnforced(t *testing.T) {
-	w := manifestWalk{files: map[string][]byte{}, resolved: map[string]struct{}{}, goBudget: 8}
+	w := manifestWalk{files: map[string][]byte{}, resolved: map[string]struct{}{}, goBudget: 8, maxPackages: maxWalkPackages}
 	require.NoError(t, w.parseLanguage(pkginventory.KindGoBinary, "app/big", 4096, bytes.NewReader(make([]byte, 4096))))
 	require.Empty(t, w.packages)
 	require.Equal(t, int64(8), w.goBudget, "an over-budget binary must not even be read")
@@ -256,7 +256,7 @@ func selfBinary(t *testing.T) []byte {
 // spend any of the probe budget, or an image full of shared objects exhausts it
 // before reaching the one binary that carries the inventory.
 func TestParseGoBinary_NonELFIsNotBuffered(t *testing.T) {
-	w := manifestWalk{files: map[string][]byte{}, resolved: map[string]struct{}{}, goBudget: 1 << 20}
+	w := manifestWalk{files: map[string][]byte{}, resolved: map[string]struct{}{}, goBudget: 1 << 20, maxPackages: maxWalkPackages}
 	body := bytes.NewReader(make([]byte, 4096))
 	require.NoError(t, w.parseGoBinary("usr/lib/libtorch.so", 4096, body))
 	require.Empty(t, w.packages)

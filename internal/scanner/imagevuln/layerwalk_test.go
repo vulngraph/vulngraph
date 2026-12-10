@@ -273,6 +273,49 @@ func TestReadManifests_RetentionCapsAreAGap(t *testing.T) {
 	})
 }
 
+// The stream cap admits millions of 512-byte headers, each of which can settle
+// a path, and a zero-byte gemspec yields a package. Past the entry cap the walk
+// stops and says so; past the package cap the rest are a language gap. Neither
+// is ever a clean, smaller inventory.
+func TestReadManifests_EntryCapMarksIncomplete(t *testing.T) {
+	t.Run("entries", func(t *testing.T) {
+		base := countingLayer{Layer: layerOf(t, 0,
+			reg("etc/os-release", 0o644, "ID=debian\n"),
+			reg("var/lib/dpkg/status", 0o644, "Package: a\nVersion: 1\n\n"),
+		)}
+		entries := make([]entry, 0, 10)
+		for i := range 10 {
+			entries = append(entries, entry{hdr: tar.Header{Name: fmt.Sprintf("usr/bin/l%d", i), Linkname: "x", Typeflag: tar.TypeSymlink}})
+		}
+		w := &manifestWalk{files: map[string][]byte{}, resolved: map[string]struct{}{}, opaque: map[string]struct{}{},
+			read: map[string]struct{}{}, maxFile: defaultMaxManifestBytes, maxEntries: 5, maxPackages: maxWalkPackages}
+		layers, err := imageOf(t, &base, layerOf(t, 0, entries...)).Layers()
+		require.NoError(t, err)
+
+		w.walk(layers, defaultMaxStreamBytes)
+
+		require.Contains(t, w.incomplete, "more layer entries than the walk reads (5)")
+		require.Contains(t, w.incomplete, "layer 1 of 2")
+		require.LessOrEqual(t, len(w.resolved), 5, "nothing past the cap is settled")
+		require.Zero(t, base.reads, "no older layer is read past the cap")
+	})
+	t.Run("packages", func(t *testing.T) {
+		entries := make([]entry, 0, 4)
+		for i := range 4 {
+			entries = append(entries, reg(fmt.Sprintf("app/node_modules/p%d/package.json", i), 0o644, fmt.Sprintf(`{"name":"p%d","version":"1.0.0"}`, i)))
+		}
+		w := &manifestWalk{files: map[string][]byte{}, resolved: map[string]struct{}{}, opaque: map[string]struct{}{},
+			read: map[string]struct{}{}, maxFile: defaultMaxManifestBytes, maxEntries: maxWalkEntries, maxPackages: 2}
+		layers, err := imageOf(t, layerOf(t, 0, entries...)).Layers()
+		require.NoError(t, err)
+
+		w.walk(layers, defaultMaxStreamBytes)
+
+		require.Len(t, w.packages, 2)
+		require.Contains(t, w.languageGap, "more than 2 language packages")
+	})
+}
+
 // A multi-arch index resolves to amd64 when it has one and to arm64 otherwise:
 // an arm64-only image used to fail the pull outright.
 func TestSelectPlatform(t *testing.T) {

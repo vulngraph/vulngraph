@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/netip"
@@ -391,8 +392,14 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrEmailTaken):
 		errs.WriteHTTPError(w, errs.Conflict("email already registered"))
 		return
+	case errors.Is(err, ErrInvalidEmail):
+		errs.WriteHTTPError(w, errs.InvalidInput("email must be a valid address"))
+		return
+	case errors.Is(err, ErrPasswordTooShort):
+		errs.WriteHTTPError(w, errs.InvalidInput(fmt.Sprintf("password must be at least %d characters", minPasswordLength)))
+		return
 	case err != nil:
-		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		writeUserAdminError(w, r, err, "create user")
 		return
 	}
 	writeJSON(r.Context(), w, http.StatusCreated, toUserResponse(user))

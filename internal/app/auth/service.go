@@ -432,13 +432,13 @@ func (s *Service) PurgeExpiredSessions(ctx context.Context) (int64, error) {
 func (s *Service) CreateUser(ctx context.Context, email, password string, role Role) (User, error) {
 	email = NormalizeEmail(email)
 	if err := validate.Email("email", email); err != nil {
-		return User{}, err
+		return User{}, fmt.Errorf("CreateUser: %w: %w", ErrInvalidEmail, err)
 	}
 	if !role.Valid() {
-		return User{}, fmt.Errorf("CreateUser: invalid role %q", role)
+		return User{}, fmt.Errorf("CreateUser: %w %q", ErrInvalidRole, role)
 	}
 	if len(password) < minPasswordLength {
-		return User{}, fmt.Errorf("CreateUser: password must be at least %d characters", minPasswordLength)
+		return User{}, fmt.Errorf("CreateUser: %w: must be at least %d characters", ErrPasswordTooShort, minPasswordLength)
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)

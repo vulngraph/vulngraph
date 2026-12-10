@@ -19,8 +19,8 @@ type fakeRepo struct {
 	nextID    int
 	// oidcLookupErr, when set, fails GetUserCredentialsByOIDC (a store error).
 	oidcLookupErr error
-	// userWriteErr, when set, fails SetUserRole and SetUserDisabledAt with
-	// nothing changed (a rolled-back transaction).
+	// userWriteErr, when set, fails CreateUser, SetUserRole and
+	// SetUserDisabledAt with nothing changed (a rolled-back transaction).
 	userWriteErr error
 }
 
@@ -34,6 +34,9 @@ func newFakeRepo() *fakeRepo {
 }
 
 func (f *fakeRepo) CreateUser(_ context.Context, email, passwordHash string, role Role) (User, error) {
+	if f.userWriteErr != nil {
+		return User{}, f.userWriteErr
+	}
 	if _, exists := f.users[email]; exists {
 		return User{}, ErrEmailTaken
 	}

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -154,6 +155,41 @@ func TestCreateUser_AsAdmin_201(t *testing.T) {
 	var got map[string]string
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, "analyst", got["role"])
+}
+
+// A store failure is a 500 with a generic message, never the internal error
+// echoed as a 400; validation failures stay 400 with a fixed message.
+func TestCreateUser_StoreErrorIs500(t *testing.T) {
+	repo := newFakeRepo()
+	svc := NewService(repo)
+	_, err := svc.CreateUser(context.Background(), "admin@example.com", testPassword, RoleAdmin)
+	require.NoError(t, err)
+	token, _, err := svc.Login(context.Background(), "admin@example.com", testPassword, "")
+	require.NoError(t, err)
+	h := NewHandler(svc)
+	create := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(body))
+		req.AddCookie(&http.Cookie{Name: SessionCookie, Value: token})
+		rec := httptest.NewRecorder()
+		h.RequireAuth(RequireRole(RoleAdmin, h.CreateUser))(rec, req)
+		return rec
+	}
+
+	repo.userWriteErr = errors.New("pq: connection to 10.0.0.5:5432 reset")
+	rec := create(`{"email":"new@example.com","password":"long-enough-password","role":"viewer"}`)
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.NotContains(t, rec.Body.String(), "10.0.0.5")
+	repo.userWriteErr = nil
+
+	for body, want := range map[string]string{
+		`{"email":"not-an-email","password":"long-enough-password","role":"viewer"}`:  "email must be a valid address",
+		`{"email":"new@example.com","password":"long-enough-password","role":"root"}`: "role must be one of",
+		`{"email":"new@example.com","password":"short","role":"viewer"}`:              "at least 12 characters",
+	} {
+		rec := create(body)
+		require.Equal(t, http.StatusBadRequest, rec.Code, body)
+		require.Contains(t, rec.Body.String(), want, body)
+	}
 }
 
 func TestLogout_ClearsCookieAndSession(t *testing.T) {

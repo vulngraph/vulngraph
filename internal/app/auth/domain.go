@@ -216,6 +216,8 @@ var (
 	ErrEmailNotVerified   = errors.New("auth: identity provider has not verified the email")
 	ErrIdentityMismatch   = errors.New("auth: account is bound to a different identity")
 	ErrInvalidRole        = errors.New("auth: invalid role")
+	ErrInvalidEmail       = errors.New("auth: invalid email address")
+	ErrPasswordTooShort   = errors.New("auth: password too short")
 	// ErrRedirectURLRequired: an OAuth provider is configured without an
 	// explicit redirect URL and without the dev-only host derivation opt-in.
 	ErrRedirectURLRequired = errors.New("auth: OAuth redirect URL required")

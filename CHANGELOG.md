@@ -184,6 +184,9 @@ contain breaking changes; they are called out in its entry.
   refused with 400 instead of replacing the stored secret; a test send that fails before delivery
   answers a generic 500 instead of echoing the internal error; and a webhook blocked as an internal
   address no longer names the resolved address in `last_error`.
+- An incremental Azure disk scan revokes the read access it took on the previous snapshot. Comparing two
+  snapshots grants read access on both, and only the snapshot being scanned was revoked, leaving the
+  base snapshot's one-hour read SAS live.
 - Disk scanning never opens an existing snapshot larger than the volume cap. The cap was checked only
   before creating a snapshot, so a listed snapshot of an oversize volume was opened, and opening an EBS
   snapshot lists every block. Such a snapshot is now recorded as the `over_cap` gap.

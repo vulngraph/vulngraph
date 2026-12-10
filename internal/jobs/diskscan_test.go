@@ -359,6 +359,35 @@ func TestVolume_ChangedBlocksOutsideTheTouchedExtentsReuseThePreviousResult(t *t
 	}
 }
 
+// On Azure, Changed takes a read SAS on the base snapshot as well as the one
+// being scanned; both are revoked whether or not the diff lets the result be
+// reused.
+func TestReuseByDiff_ReleasesBaseGrant(t *testing.T) {
+	prev := engine.Snapshot{ID: "snap-0", Provider: "aws", Region: "eu-west-1", VolumeID: "vol-1", CreatedAt: fakeNow.Add(-72 * time.Hour)}
+	for _, tc := range []struct {
+		name    string
+		changed []engine.Extent
+		err     error
+	}{
+		{"reused", []engine.Extent{{Offset: 1 << 30, Length: 4096}}, nil},
+		{"read again", []engine.Extent{{Offset: 1024, Length: 512}}, nil},
+		{"diff failed", nil, errors.New("boom")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newFakeDiskSvc(diskscan.DiskScanModeExistingSnapshots)
+			svc.latest["vm-1"] = diskscan.VolumeResult{VolumeRef: "vol-1", SnapshotID: "snap-0", InventoryKnown: true, PackageCount: 1}
+			svc.cache["aws|snap-0"] = diskscan.CacheEntry{Provider: "aws", SnapshotID: "snap-0",
+				Extents: []engine.Extent{{Offset: 0, Length: 4096}}, Result: diskscan.VolumeResult{InventoryKnown: true, PackageCount: 1}}
+			svc.packages = []diskscan.PackageSet{{AssetID: "vm-1", VolumeRef: "vol-1", SnapshotID: "snap-0", Ecosystem: "Debian:12", Packages: []pkginventory.InstalledPackage{{Name: "a"}}}}
+			cloud := &fakeCloud{snaps: []engine.Snapshot{snapOld, prev}, changed: tc.changed, changedErr: tc.err}
+
+			require.NoError(t, newVolumeWorker(svc, cloud, "client-ds", knownScan(1)).Work(context.Background(), volumeJob(1)))
+
+			require.ElementsMatch(t, []string{"snap-0", "snap-1"}, cloud.releasedIDs)
+		})
+	}
+}
+
 // ---- expired credentials ----
 
 func TestVolume_ExpiredCredentialsAreAGapNeverARetryLoop(t *testing.T) {

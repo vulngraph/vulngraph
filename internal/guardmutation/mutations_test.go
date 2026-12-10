@@ -5350,10 +5350,18 @@ var mutations = []Mutation{
 	{
 		Guard: "TestVolume_AzureExistingSnapshots_GrantIsRevokedOnEveryPath", Pkg: "./internal/jobs",
 		File: "internal/jobs/diskscan_volume.go",
-		Old:  "\t\tif err := v.access.Cloud.Release(cctx, v.ins(), snap); err != nil {\n",
-		New:  "\t\tif err := func() error { _ = cctx; return nil }(); err != nil {\n",
+		Old:  "\tdefer v.release(ctx, snap)\n",
+		New:  "\tdefer func() { _ = snap }()\n",
 		Why: "a snapshot's read SAS is not revoked when a scan of an existing snapshot ends, so a URL to a " +
 			"customer's disk outlives the scan",
+	},
+	{
+		Guard: "TestReuseByDiff_ReleasesBaseGrant", Pkg: "./internal/jobs",
+		File: "internal/jobs/diskscan_volume.go",
+		Old:  "\tdefer v.release(ctx, others[baseIdx])\n",
+		New:  "\t_ = others[baseIdx]\n",
+		Why: "an incremental diff leaves the read SAS on the base snapshot live, so a URL to a customer's " +
+			"disk outlives the scan",
 	},
 	{
 		Guard: "TestVolume_ExpiredCredentialsAreAGapNeverARetryLoop", Pkg: "./internal/jobs",

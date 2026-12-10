@@ -382,6 +382,16 @@ func intersects(a, b []engine.Extent) bool {
 	return false
 }
 
+// release revokes any read access a provider call granted on snap, on a fresh
+// context so a cancelled job still revokes it.
+func (v *volumeRun) release(ctx context.Context, snap engine.Snapshot) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if err := v.access.Cloud.Release(cctx, v.ins(), snap); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("snapshot", snap.ID).Msg("disk scan: releasing read access failed")
+	}
+}
+
 // overCap reports whether the snapshot, or the volume it was taken of, is
 // larger than the volume cap.
 func (v *volumeRun) overCap(snap engine.Snapshot) bool {
@@ -407,13 +417,7 @@ func (v *volumeRun) scan(ctx context.Context, snap engine.Snapshot, others []eng
 		return v.recordGap(ctx, snap, source, diskscan.GapOverCap, false)
 	}
 	provider := v.access.Cloud.Provider(v.ins())
-	defer func() {
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-		defer cancel()
-		if err := v.access.Cloud.Release(cctx, v.ins(), snap); err != nil {
-			log.FromContext(ctx).Warn().Err(err).Str("snapshot", snap.ID).Msg("disk scan: releasing read access failed")
-		}
-	}()
+	defer v.release(ctx, snap)
 
 	if source != diskscan.SourceCreated {
 		if reused, err := v.reuse(ctx, provider, snap, others, source); err != nil {
@@ -569,6 +573,9 @@ func (v *volumeRun) reuseByDiff(ctx context.Context, provider engine.Provider, s
 	if baseIdx < 0 {
 		return false, nil
 	}
+	// Changed takes read access on both snapshots; scan releases snap, this
+	// releases the base.
+	defer v.release(ctx, others[baseIdx])
 	changed, err := provider.Changed(ctx, others[baseIdx], snap)
 	if err != nil || intersects(changed, entry.Extents) {
 		return false, nil

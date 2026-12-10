@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -226,5 +227,53 @@ func TestHumanByEmail_IsIndependentOfViewOrder(t *testing.T) {
 		got, ok := NewGraph(view).HumanByEmail("dana@example.com")
 		require.True(t, ok)
 		require.Equal(t, "google:user/9", got.ID)
+	}
+}
+
+// Only a statement that covers sts:AssumeRoleWithWebIdentity grants federated
+// entry, and a Deny that removes every token of a repo removes its edge.
+func TestFederationTrust_NonWebIdentityActionNoEdge(t *testing.T) {
+	const provider = "arn:aws:iam::1:oidc-provider/token.actions.githubusercontent.com"
+	const sub = `"Condition":{"StringLike":{"token.actions.githubusercontent.com:sub":"repo:acme/*"}}`
+	repos := []asset.Asset{{ID: "acme/api", Type: "github_repo"}, {ID: "acme/infra", Type: "github_repo"}}
+	role := func(statements ...string) asset.Asset {
+		doc := `{"Statement":[` + strings.Join(statements, ",") + `]}`
+		return asset.Asset{ID: "arn:aws:iam::1:role/ci", Type: "iam_role",
+			Metadata: map[string]string{"policies": `[{"type":"trust","document":` + strconv.Quote(doc) + `}]`}}
+	}
+	allow := func(action string) string {
+		return `{"Effect":"Allow","Principal":{"Federated":"` + provider + `"},"Action":` + action + `,` + sub + `}`
+	}
+	tests := []struct {
+		name string
+		role asset.Asset
+		want []string
+	}{
+		{"AssumeRole is not web-identity entry", role(allow(`"sts:AssumeRole"`)), nil},
+		{"TagSession is not entry", role(allow(`"sts:TagSession"`)), nil},
+		{"SAML is not web-identity entry", role(allow(`"sts:AssumeRoleWithSAML"`)), nil},
+		{"web identity", role(allow(`"sts:AssumeRoleWithWebIdentity"`)), []string{"acme/api", "acme/infra"}},
+		{"sts wildcard covers web identity", role(allow(`"sts:AssumeRole*"`)), []string{"acme/api", "acme/infra"}},
+		{"NotAction excluding web identity", role(`{"Effect":"Allow","Principal":{"Federated":"` + provider + `"},"NotAction":"sts:AssumeRoleWithWebIdentity",` + sub + `}`), nil},
+		{"Deny of one repo's every token", role(allow(`"sts:AssumeRoleWithWebIdentity"`),
+			`{"Effect":"Deny","Principal":"*","Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringLike":{"token.actions.githubusercontent.com:sub":"repo:acme/infra:*"}}}`),
+			[]string{"acme/api"}},
+		{"Deny of one branch leaves the repo", role(allow(`"sts:AssumeRoleWithWebIdentity"`),
+			`{"Effect":"Deny","Principal":"*","Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringLike":{"token.actions.githubusercontent.com:sub":"repo:acme/infra:ref:refs/heads/dev"}}}`),
+			[]string{"acme/api", "acme/infra"}},
+		{"Deny with an unmodelled condition is not credited", role(allow(`"sts:AssumeRoleWithWebIdentity"`),
+			`{"Effect":"Deny","Principal":"*","Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringLike":{"token.actions.githubusercontent.com:sub":"repo:acme/infra:*"},"Bool":{"aws:SecureTransport":"false"}}}`),
+			[]string{"acme/api", "acme/infra"}},
+		{"Deny of another method", role(allow(`"sts:AssumeRoleWithWebIdentity"`),
+			`{"Effect":"Deny","Principal":"*","Action":"sts:AssumeRole"}`),
+			[]string{"acme/api", "acme/infra"}},
+		{"unconditional Deny of the provider", role(allow(`"sts:AssumeRoleWithWebIdentity"`),
+			`{"Effect":"Deny","Principal":{"Federated":"`+provider+`"},"Action":"sts:*"}`),
+			nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, federatedRepos(NewGraph(append([]asset.Asset{tt.role}, repos...))))
+		})
 	}
 }

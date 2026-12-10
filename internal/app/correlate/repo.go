@@ -72,6 +72,9 @@ var correlationTypes = []string{
 	// dead on the full sweep. It is ALSO an internet entry point in its own right
 	// — see the cluster case in NewGraph.
 	"eks_cluster",
+	// k8s_cluster: a collected cluster's own OIDC issuer, which pins IRSATrust
+	// to the issuing cluster's ServiceAccounts.
+	"k8s_cluster",
 	// gke_cluster: an entry point only, with no IRSA equivalent here (GKE
 	// Workload Identity is joined through k8s_service_account).
 	"gke_cluster",

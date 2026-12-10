@@ -27,7 +27,19 @@ const saIDInfix = "/namespace/"
 // Federated principal of its trust statements is an OIDC provider ARN, matched
 // against eks_cluster.metadata.oidc_provider_arn for the cluster that issues
 // it, and that statement's sub condition holds
-// "system:serviceaccount:<namespace>:<serviceaccount>".
+// "system:serviceaccount:<namespace>:<serviceaccount>". Only statements that
+// cover sts:AssumeRoleWithWebIdentity grant, and a Deny on the token's sub
+// takes its ServiceAccounts back out.
+//
+// # Which cluster's ServiceAccount
+//
+// The issuing cluster is pinned when its identity is known: a collected
+// k8s_cluster whose own OIDC issuer equals the EKS cluster's is that cluster,
+// and only its ServiceAccounts are linked. A ServiceAccount from a cluster
+// whose issuer is known to be a different one is never linked. Only when no
+// collected cluster states the issuer does the join fall back to the cluster
+// name and then to a namespace/name suffix unique in the inventory; such an
+// edge carries confidence "medium", because the cluster binding is inferred.
 //
 // # Why this emits nothing for a cluster whose ServiceAccounts are not collected
 //
@@ -61,7 +73,7 @@ type IRSATrust struct{}
 func (IRSATrust) Name() string { return "irsa_trust" }
 
 func (IRSATrust) InterestedIn() []string {
-	return []string{"iam_role", "k8s_service_account", "eks_cluster"}
+	return []string{"iam_role", "k8s_service_account", "eks_cluster", "k8s_cluster"}
 }
 
 func (r IRSATrust) Correlate(g Graph) []asset.Edge { return slices.Collect(r.Edges(g)) }
@@ -72,7 +84,7 @@ func (IRSATrust) Edges(g Graph) iter.Seq[asset.Edge] {
 		if len(saBySuffix) == 0 {
 			return
 		}
-		clusterByProvider := eksClusterNamesByProvider(g.EKSClusters())
+		clusterByProvider := eksClusterBindings(g.EKSClusters(), g.K8sClusters())
 
 		for _, role := range g.IAMRoles() {
 			// federated_provider is only a hint that the role federates at all:
@@ -93,7 +105,7 @@ func (IRSATrust) Edges(g Graph) iter.Seq[asset.Edge] {
 						continue
 					}
 					linked[m.sa.ID] = true
-					if !yield(irsaEdge(m.sa, role, m.subject)) {
+					if !yield(irsaEdge(m.sa, role, m.subject, m.bound)) {
 						return
 					}
 				}
@@ -104,19 +116,75 @@ func (IRSATrust) Edges(g Graph) iter.Seq[asset.Edge] {
 
 // irsaEdge builds the SA → role federated_access edge for one trust subject,
 // the full "system:serviceaccount:…" value or pattern that admitted the SA.
-func irsaEdge(sa, role asset.Asset, sub string) asset.Edge {
+// bound is false when the SA's cluster was inferred rather than tied to the
+// issuer or the EKS cluster name.
+func irsaEdge(sa, role asset.Asset, sub string, bound bool) asset.Edge {
+	props := map[string]string{
+		"origin":     edgeOrigin,
+		"rule":       "irsa_trust",
+		"trust_type": "eks_irsa",
+		"subject":    sub,
+		"provenance": "trust_policy",
+	}
+	if !bound {
+		props["confidence"] = confidenceMedium
+	}
 	return asset.Edge{
 		SrcID: sa.ID, SrcType: "k8s_service_account",
 		DstID: role.ID, DstType: "iam_role",
-		EdgeType: EdgeFederatedAccess,
-		Properties: map[string]string{
-			"origin":     edgeOrigin,
-			"rule":       "irsa_trust",
-			"trust_type": "eks_irsa",
-			"subject":    sub,
-			"provenance": "trust_policy",
-		},
+		EdgeType:   EdgeFederatedAccess,
+		Properties: props,
 	}
+}
+
+// clusterBinding is what is known about the cluster a role's OIDC provider
+// belongs to.
+type clusterBinding struct {
+	name   string // the EKS cluster name
+	issuer string // its OIDC issuer, normalized
+	// prefix is the collected Kubernetes cluster (the ServiceAccount ID
+	// prefix) whose own issuer is this one; "" when none states it.
+	prefix string
+	// issuerByPrefix is every collected Kubernetes cluster's observed issuer.
+	issuerByPrefix map[string]string
+}
+
+// allows reports whether a ServiceAccount collected under prefix may be the
+// issuing cluster's: the pinned cluster when one is known, otherwise any
+// cluster not known to have a different issuer.
+func (b clusterBinding) allows(prefix string) bool {
+	if b.prefix != "" {
+		return prefix == b.prefix
+	}
+	issuer, known := b.issuerByPrefix[prefix]
+	return !known || b.issuer == "" || issuer == b.issuer
+}
+
+// preferred is the cluster prefix an ambiguous suffix resolves to.
+func (b clusterBinding) preferred() string {
+	if b.prefix != "" {
+		return b.prefix
+	}
+	return b.name
+}
+
+// bound reports whether a ServiceAccount under prefix is tied to the issuing
+// cluster by its issuer or by the EKS cluster name, not by suffix alone.
+func (b clusterBinding) bound(prefix string) bool {
+	return prefix == b.preferred()
+}
+
+// normalizeIssuer compares an issuer URL and an OIDC provider ARN's host path
+// alike.
+func normalizeIssuer(issuer string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(issuer), "https://"), "/")
+}
+
+func saClusterPrefix(sa asset.Asset) string {
+	if i := strings.Index(sa.ID, saIDInfix); i > 0 {
+		return sa.ID[:i]
+	}
+	return ""
 }
 
 // serviceAccountsMatching returns the collected ServiceAccounts of the issuing
@@ -126,14 +194,15 @@ func irsaEdge(sa, role asset.Asset, sub string) asset.Edge {
 // the EKS cluster name win; failing that, the matches are used only if they
 // all come from ONE collected cluster, since the same namespace/name in two
 // clusters cannot be told apart from the trust policy alone.
-func serviceAccountsMatching(sas []asset.Asset, cluster, pattern string) []asset.Asset {
+func serviceAccountsMatching(sas []asset.Asset, b clusterBinding, pattern string) []asset.Asset {
+	cluster := b.preferred()
 	byCluster := map[string][]asset.Asset{}
 	for _, sa := range sas {
 		subject, ok := serviceAccountSubject(sa)
-		if !ok || !ciem.WildcardMatch(pattern, irsaSubjectPrefix+subject) {
+		if !ok || !ciem.WildcardMatch(pattern, irsaSubjectPrefix+subject) || !b.allows(saClusterPrefix(sa)) {
 			continue
 		}
-		prefix := sa.ID[:strings.Index(sa.ID, saIDInfix)]
+		prefix := saClusterPrefix(sa)
 		byCluster[prefix] = append(byCluster[prefix], sa)
 	}
 	if m := byCluster[cluster]; cluster != "" && len(m) > 0 {
@@ -161,15 +230,31 @@ func serviceAccountsBySuffix(sas []asset.Asset) map[string][]asset.Asset {
 	return out
 }
 
-// eksClusterNamesByProvider maps each collected EKS cluster's OIDC provider ARN
-// (and raw issuer URL) to the cluster's name, so a role's federated_provider
-// identifies the cluster by string equality.
-func eksClusterNamesByProvider(clusters []asset.Asset) map[string]string {
-	out := make(map[string]string, len(clusters)*2)
+// eksClusterBindings maps each collected EKS cluster's OIDC provider ARN (and
+// raw issuer URL) to its binding, so a role's Federated principal identifies
+// the cluster by string equality. k8sClusters are the collected Kubernetes
+// clusters; one whose oidc_issuer equals the EKS cluster's pins the binding.
+func eksClusterBindings(clusters, k8sClusters []asset.Asset) map[string]clusterBinding {
+	issuerByPrefix := map[string]string{}
+	prefixByIssuer := map[string]string{}
+	for _, c := range k8sClusters {
+		prefix, ok := strings.CutSuffix(c.ID, "/cluster")
+		issuer := normalizeIssuer(c.Metadata["oidc_issuer"])
+		if !ok || issuer == "" {
+			continue
+		}
+		issuerByPrefix[prefix] = issuer
+		prefixByIssuer[issuer] = prefix
+	}
+	out := make(map[string]clusterBinding, len(clusters)*2)
 	for _, c := range clusters {
+		b := clusterBinding{name: c.Name, issuer: normalizeIssuer(c.Metadata["oidc_issuer"]), issuerByPrefix: issuerByPrefix}
+		if b.issuer != "" {
+			b.prefix = prefixByIssuer[b.issuer]
+		}
 		for _, key := range []string{c.Metadata["oidc_provider_arn"], c.Metadata["oidc_issuer"]} {
 			if key != "" {
-				out[key] = c.Name
+				out[key] = b
 			}
 		}
 	}
@@ -183,12 +268,20 @@ func eksClusterNamesByProvider(clusters []asset.Asset) map[string]string {
 // inventory is unambiguous on its own. An ambiguous suffix (the same
 // namespace/name in several collected clusters, none matching the EKS name)
 // resolves to nothing — a wrong cross-cluster edge is a fabricated attack path.
-func resolveServiceAccount(saBySuffix map[string][]asset.Asset, cluster, ns, name string) (asset.Asset, bool) {
+//
+// Candidates from a cluster the binding rules out (b.allows) are dropped first.
+func resolveServiceAccount(saBySuffix map[string][]asset.Asset, b clusterBinding, ns, name string) (asset.Asset, bool) {
 	suffix := "namespace/" + ns + "/serviceaccount/" + name
-	candidates := saBySuffix[suffix]
+	var candidates []asset.Asset
+	for _, sa := range saBySuffix[suffix] {
+		if b.allows(saClusterPrefix(sa)) {
+			candidates = append(candidates, sa)
+		}
+	}
 	if len(candidates) == 0 {
 		return asset.Asset{}, false
 	}
+	cluster := b.preferred()
 	if cluster != "" {
 		want := cluster + "/" + suffix
 		for _, sa := range candidates {
@@ -205,8 +298,8 @@ func resolveServiceAccount(saBySuffix map[string][]asset.Asset, cluster, ns, nam
 
 // irsaGrant is what one trust statement lets assume the role: the sub
 // conditions a ServiceAccount's token must all satisfy, and the negated ones it
-// must not match. Values are full "system:serviceaccount:<namespace>:<name>"
-// subs or patterns.
+// must not match, and the document's Deny statements on the sub. Values are
+// full "system:serviceaccount:<namespace>:<name>" subs or patterns.
 //
 // With no required condition the statement admits every service account in
 // the issuing cluster: the cluster's issuer signs a token for each of them, and
@@ -216,13 +309,26 @@ type irsaGrant struct {
 	provider string // the Federated principal the statement trusts
 	required []subCondition
 	excluded []subCondition
+	denials  []webIdentityDenial
 }
 
-// irsaMatch is a ServiceAccount a grant admits and the sub value or pattern
-// that admitted it.
+// irsaMatch is a ServiceAccount a grant admits, the sub value or pattern that
+// admitted it, and whether its cluster is bound to the issuer (see
+// clusterBinding.bound).
 type irsaMatch struct {
 	sa      asset.Asset
 	subject string
+	bound   bool
+}
+
+// denied reports whether a Deny in the grant's document removes sub.
+func (g irsaGrant) denied(sub string) bool {
+	for _, d := range g.denials {
+		if d.denies(g.provider, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 // admits reports whether the grant lets a full "system:serviceaccount:…" sub
@@ -246,7 +352,7 @@ func (g irsaGrant) admits(sub string) bool {
 // the grant admits. Candidates come from one required condition (a literal one
 // when there is one, since it names its ServiceAccounts outright) and each is
 // then held to the whole grant.
-func (g irsaGrant) serviceAccounts(sas []asset.Asset, saBySuffix map[string][]asset.Asset, cluster string) []irsaMatch {
+func (g irsaGrant) serviceAccounts(sas []asset.Asset, saBySuffix map[string][]asset.Asset, cluster clusterBinding) []irsaMatch {
 	driver := subCondition{values: []string{irsaSubjectPrefix + "*"}, like: true}
 	if len(g.required) > 0 {
 		driver = g.required[0]
@@ -274,31 +380,34 @@ func (g irsaGrant) serviceAccounts(sas []asset.Asset, saBySuffix map[string][]as
 			}
 		}
 		for _, sa := range candidates {
-			if subject, ok := serviceAccountSubject(sa); ok && g.admits(irsaSubjectPrefix+subject) {
-				out = append(out, irsaMatch{sa: sa, subject: value})
+			if subject, ok := serviceAccountSubject(sa); ok && g.admits(irsaSubjectPrefix+subject) && !g.denied(irsaSubjectPrefix+subject) {
+				out = append(out, irsaMatch{sa: sa, subject: value, bound: cluster.bound(saClusterPrefix(sa))})
 			}
 		}
 	}
 	return out
 }
 
-// irsaGrants returns one irsaGrant per Allow statement and federated provider
-// of the role's trust policy. A grant's conditions belong to its own
-// statement: attributing one statement's subjects to another statement's
-// provider would invent a trust that does not exist.
+// irsaGrants returns one irsaGrant per web-identity Allow statement and
+// federated provider of the role's trust policy. A grant's conditions belong
+// to its own statement: attributing one statement's subjects to another
+// statement's provider would invent a trust that does not exist. Deny
+// statements apply across the document.
 func irsaGrants(role asset.Asset) []irsaGrant {
 	var out []irsaGrant
 	for _, pol := range trustPolicies(role) {
 		if pol.Type != "trust" && pol.Type != "" {
 			continue
 		}
-		for _, stmt := range trustStatements(pol.Document) {
-			if !strings.EqualFold(stmt.Effect, "Allow") {
+		statements := trustStatements(pol.Document)
+		denials := webIdentityDenials(statements, anySubKey)
+		for _, stmt := range statements {
+			if !stmt.webIdentityAllow() {
 				continue
 			}
 			for _, provider := range federatedPrincipals(stmt.Principal) {
 				grant := statementIRSAGrant(stmt)
-				grant.provider = provider
+				grant.provider, grant.denials = provider, denials
 				out = append(out, grant)
 			}
 		}
@@ -306,8 +415,10 @@ func irsaGrants(role asset.Asset) []irsaGrant {
 	return out
 }
 
+func anySubKey(string) bool { return true }
+
 func statementIRSAGrant(stmt trustStatement) irsaGrant {
-	required, excluded := subConditions(stmt, func(string) bool { return true })
+	required, excluded := subConditions(stmt, anySubKey)
 	return irsaGrant{required: required, excluded: excluded}
 }
 
@@ -367,28 +478,24 @@ func (v irsaVerifier) verdict(saID string, role asset.Asset) irsaVerdict {
 		if pol.Type != "trust" && pol.Type != "" {
 			continue
 		}
-		for _, stmt := range trustStatements(pol.Document) {
-			read = true
-			if strings.EqualFold(stmt.Effect, "Allow") && federatesKubernetes(stmt) && statementIRSAGrant(stmt).admits(irsaSubjectPrefix+subject) {
-				return irsaUnverified
-			}
-		}
+		read = read || len(trustStatements(pol.Document)) > 0
 	}
 	if !read {
 		return irsaUnverified
 	}
+	sub := irsaSubjectPrefix + subject
+	for _, grant := range irsaGrants(role) {
+		if federatesKubernetes(grant.provider) && grant.admits(sub) && !grant.denied(sub) {
+			return irsaUnverified
+		}
+	}
 	return irsaNotTrusted
 }
 
-// federatesKubernetes reports whether a trust statement federates an OIDC
+// federatesKubernetes reports whether a federated principal is an OIDC
 // provider that could be a cluster's ServiceAccount issuer: any OIDC provider
 // other than GitHub Actions, since a self-managed cluster's issuer has no
 // recognisable shape.
-func federatesKubernetes(stmt trustStatement) bool {
-	for _, f := range federatedPrincipals(stmt.Principal) {
-		if ciem.FederationKind(f) == "oidc" && !strings.Contains(strings.ToLower(f), "actions.githubusercontent.com") {
-			return true
-		}
-	}
-	return false
+func federatesKubernetes(provider string) bool {
+	return ciem.FederationKind(provider) == "oidc" && !strings.Contains(strings.ToLower(provider), "actions.githubusercontent.com")
 }

@@ -251,7 +251,7 @@ func stagedRuleInput(rule Rule) (types, contextTypes []string, anchor string) {
 		// behind an annotation-derived edge reads them with the role, and a
 		// verdict must not depend on which rows share a page.
 		contextTypes = []string{"iam_role", "gcp_service_account", "azure_service_principal", "azure_managed_identity",
-			"k8s_service_account", "eks_cluster"}
+			"k8s_service_account", "eks_cluster", "k8s_cluster"}
 	case EC2InstanceProfile:
 		contextTypes = []string{"iam_role"}
 	case InternetReachability:

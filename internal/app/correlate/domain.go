@@ -120,6 +120,7 @@ type Graph struct {
 	k8sServices            []asset.Asset            // k8s_service assets (for selector→workload linkage)
 	k8sServiceAccounts     []asset.Asset            // k8s_service_account assets (for GKE Workload Identity Federation)
 	eksClusters            []asset.Asset            // eks_cluster assets (OIDC issuer → cluster, for IRSATrust)
+	k8sClusters            []asset.Asset            // k8s_cluster assets (a collected cluster's own OIDC issuer, for IRSATrust)
 	assetsBySG             map[string][]asset.Asset // assets grouped by SG ID from Metadata["security_groups"]
 
 	// Compute services — ECS, Lambda, Cloud Run, Cloud Functions, Azure Web Apps.
@@ -399,6 +400,8 @@ func NewGraph(assets []asset.Asset) Graph {
 			indexLiveK8s(&g, a)
 		case "k8s_service_account":
 			g.k8sServiceAccounts = append(g.k8sServiceAccounts, a)
+		case "k8s_cluster":
+			g.k8sClusters = append(g.k8sClusters, a)
 		case "oci_instance":
 			if a.Metadata["public_access"] == asset.PublicAccessPossible {
 				g.publicManaged = append(g.publicManaged, a)
@@ -665,6 +668,10 @@ func (g Graph) K8sServiceAccounts() []asset.Asset { return g.k8sServiceAccounts 
 // OIDC issuer / provider ARN to identify which cluster a role's federated trust
 // belongs to.
 func (g Graph) EKSClusters() []asset.Asset { return g.eksClusters }
+
+// K8sClusters returns every k8s_cluster asset in the view. IRSATrust reads
+// their oidc_issuer to tie a ServiceAccount's cluster to an EKS issuer.
+func (g Graph) K8sClusters() []asset.Asset { return g.k8sClusters }
 
 // DataStoreAssets returns storage and database assets indexed for DSPM
 // data classification (ContainsData edge emission).

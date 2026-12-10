@@ -85,7 +85,7 @@ func githubOIDCStream(role asset.Asset, g Graph) iter.Seq[asset.Edge] {
 					continue
 				}
 				for m := range grant.repos(g) {
-					if seen[m.repo.ID] {
+					if seen[m.repo.ID] || grant.denied(m) {
 						continue
 					}
 					seen[m.repo.ID] = true
@@ -183,15 +183,61 @@ func subConditions(stmt trustStatement, keyOK func(key string) bool) (required, 
 // check alone does not narrow that, so the role is assumable from ANY repo.
 //
 // A sub under a negated operator (StringNotLike) names repos kept OUT; it is
-// not read, so the grant is never narrower than its required conditions.
+// not read, so the grant is never narrower than its required conditions. A
+// Deny in the same document removes a repo only when it denies the repo's
+// every token (see denied).
 type githubGrant struct {
+	provider string
 	required []subCondition
+	denials  []webIdentityDenial
 }
 
 // githubMatch is a repo a grant admits and the sub value that admitted it.
+// exact marks a concrete sub; otherwise subject is the admitting pattern and
+// the repo's workflows may present any sub beginning "repo:<org/name>:".
 type githubMatch struct {
 	repo    asset.Asset
 	subject string
+	exact   bool
+}
+
+// denied reports whether a Deny removes the match: for a concrete sub, a Deny
+// that applies to it; for a pattern match, one that applies to every token
+// the repo's workflows can present, since a Deny of one branch leaves the
+// others able to assume.
+func (gr githubGrant) denied(m githubMatch) bool {
+	for _, d := range gr.denials {
+		if m.exact && d.denies(gr.provider, m.subject) || !m.exact && d.reaches(gr.provider) && deniesEveryRepoToken(d, m.repo.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+// deniesEveryRepoToken reports whether d's sub conditions hold for every token
+// GitHub issues to repoFull: each required condition has a pattern ending in
+// "*" that matches "repo:<org/name>:", and no excluded condition can match any
+// of the repo's tokens.
+func deniesEveryRepoToken(d webIdentityDenial, repoFull string) bool {
+	prefix := "repo:" + repoFull + ":"
+	for _, c := range d.required {
+		if !slices.ContainsFunc(c.values, func(v string) bool {
+			return c.like && strings.HasSuffix(v, "*") && ciem.WildcardMatch(v, prefix)
+		}) {
+			return false
+		}
+	}
+	for _, c := range d.excluded {
+		if slices.ContainsFunc(c.values, func(v string) bool {
+			if c.like {
+				return githubSubjectMatchesRepo(v, repoFull)
+			}
+			return strings.EqualFold(githubRepoFromSub(v), repoFull)
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // literal returns the first required condition compared literally, if any.
@@ -231,7 +277,7 @@ func (gr githubGrant) repos(g Graph) iter.Seq[githubMatch] {
 			// The full "org/name" is required: a short-name match would link
 			// repo:otherorg/infra to every repo called "infra" in the estate.
 			if repo, ok := g.RepoByFullName(githubRepoFromSub(sub)); ok {
-				if !yield(githubMatch{repo: repo, subject: sub}) {
+				if !yield(githubMatch{repo: repo, subject: sub, exact: true}) {
 					return
 				}
 			}
@@ -342,11 +388,111 @@ func githubSubjectMatchesRepo(pattern, repoFull string) bool {
 }
 
 // trustStatement is one trust-policy statement, enough to find an OIDC
-// federation grant (GitHub Actions or EKS/IRSA) and its sub condition.
+// federation grant (GitHub Actions or EKS/IRSA), its sub condition, and the
+// Deny statements that take part of it back.
 type trustStatement struct {
-	Effect    string                    `json:"Effect"`
+	Effect string `json:"Effect"`
+	// Action (or NotAction) names the assumption methods the statement
+	// governs. Federated entry is sts:AssumeRoleWithWebIdentity; a statement
+	// for another method neither grants nor denies it.
+	Action    json.RawMessage           `json:"Action"`
+	NotAction json.RawMessage           `json:"NotAction"`
 	Principal json.RawMessage           `json:"Principal"`
 	Condition map[string]map[string]any `json:"Condition"`
+}
+
+const webIdentityAction = "sts:AssumeRoleWithWebIdentity"
+
+// coversWebIdentity reports whether the statement applies to
+// sts:AssumeRoleWithWebIdentity under IAM's action wildcards. NotAction
+// applies it to every action it does not list. A statement with neither, as
+// older inventory fixtures are written, is read as covering it.
+func (s trustStatement) coversWebIdentity() bool {
+	matches := func(p string) bool { return ciem.WildcardMatch(p, webIdentityAction) }
+	if len(s.Action) == 0 {
+		return len(s.NotAction) == 0 || !slices.ContainsFunc(jsonStrings(s.NotAction), matches)
+	}
+	return slices.ContainsFunc(jsonStrings(s.Action), matches)
+}
+
+// webIdentityAllow reports whether the statement is an Allow of federated
+// entry.
+func (s trustStatement) webIdentityAllow() bool {
+	return strings.EqualFold(s.Effect, "Allow") && s.coversWebIdentity()
+}
+
+// webIdentityDenial is a Deny of federated entry whose conditions are all on
+// the token's sub, so whether it applies to one sub is decided exactly. A Deny
+// with any other condition (aud, a tag, the source network) may or may not
+// apply, so it is never credited with removing an entry: a missed Deny keeps
+// an attack path, a guessed one hides it.
+type webIdentityDenial struct {
+	stmt     trustStatement
+	required []subCondition // the Deny applies when sub matches all of these
+	excluded []subCondition // and none of these
+}
+
+// webIdentityDenials returns the Deny statements of a trust document that
+// remove federated entry for some subs, keyed off keyOK as subConditions is.
+func webIdentityDenials(statements []trustStatement, keyOK func(key string) bool) []webIdentityDenial {
+	var out []webIdentityDenial
+	for _, stmt := range statements {
+		if !strings.EqualFold(stmt.Effect, "Deny") || !stmt.coversWebIdentity() {
+			continue
+		}
+		required, excluded := subConditions(stmt, keyOK)
+		keys := 0
+		for _, kv := range stmt.Condition {
+			keys += len(kv)
+		}
+		if keys != len(required)+len(excluded) {
+			continue
+		}
+		out = append(out, webIdentityDenial{stmt: stmt, required: required, excluded: excluded})
+	}
+	return out
+}
+
+// reaches reports whether the Deny's Principal names provider: the wildcard,
+// AWS "*" (which reaches every principal), or the provider itself.
+func (d webIdentityDenial) reaches(provider string) bool {
+	var raw string
+	if json.Unmarshal(d.stmt.Principal, &raw) == nil {
+		return raw == "*"
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(d.stmt.Principal, &m) != nil {
+		return false
+	}
+	for kind, values := range m {
+		for _, v := range jsonStrings(values) {
+			if strings.EqualFold(kind, "AWS") && v == "*" || strings.EqualFold(kind, "Federated") && (v == "*" || strings.EqualFold(v, provider)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// denies reports whether the Deny removes the token with this concrete sub.
+func (d webIdentityDenial) denies(provider, sub string) bool {
+	if !d.reaches(provider) {
+		return false
+	}
+	return irsaGrant{required: d.required, excluded: d.excluded}.admits(sub)
+}
+
+// jsonStrings decodes a string-or-array JSON value.
+func jsonStrings(raw json.RawMessage) []string {
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		return []string{one}
+	}
+	var many []string
+	if json.Unmarshal(raw, &many) == nil {
+		return many
+	}
+	return nil
 }
 
 // githubGrants returns one githubGrant per Allow statement of a trust policy
@@ -357,15 +503,17 @@ type trustStatement struct {
 // single-object shape), not the array shape — this is the common case, not an
 // edge case.
 func githubGrants(document string) []githubGrant {
+	githubKey := func(key string) bool { return strings.Contains(key, "actions.githubusercontent.com") }
+	statements := trustStatements(document)
+	denials := webIdentityDenials(statements, githubKey)
 	var grants []githubGrant
-	for _, stmt := range trustStatements(document) {
-		if !strings.EqualFold(stmt.Effect, "Allow") || !hasFederatedGitHub(stmt.Principal) {
+	for _, stmt := range statements {
+		provider := githubProvider(stmt.Principal)
+		if !stmt.webIdentityAllow() || provider == "" {
 			continue
 		}
-		required, _ := subConditions(stmt, func(key string) bool {
-			return strings.Contains(key, "actions.githubusercontent.com")
-		})
-		grants = append(grants, githubGrant{required: required})
+		required, _ := subConditions(stmt, githubKey)
+		grants = append(grants, githubGrant{provider: provider, required: required, denials: denials})
 	}
 	return grants
 }
@@ -394,13 +542,15 @@ func trustStatements(document string) []trustStatement {
 	return nil
 }
 
-func hasFederatedGitHub(principal json.RawMessage) bool {
+// githubProvider returns the statement's GitHub Actions federated principal,
+// or "" when it names none.
+func githubProvider(principal json.RawMessage) string {
 	for _, f := range federatedPrincipals(principal) {
 		if strings.Contains(strings.ToLower(f), "actions.githubusercontent.com") {
-			return true
+			return f
 		}
 	}
-	return false
+	return ""
 }
 
 // federatedPrincipals returns the Federated values of a trust statement's
@@ -418,15 +568,7 @@ func federatedPrincipals(principal json.RawMessage) []string {
 	if !ok {
 		return nil
 	}
-	var one string
-	if json.Unmarshal(raw, &one) == nil {
-		return []string{one}
-	}
-	var many []string
-	if json.Unmarshal(raw, &many) == nil {
-		return many
-	}
-	return nil
+	return jsonStrings(raw)
 }
 
 func conditionStrings(v any) []string {

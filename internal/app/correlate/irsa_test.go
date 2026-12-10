@@ -2,6 +2,8 @@ package correlate
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -423,4 +425,116 @@ func TestIRSATrust_EveryFederatedProviderIsEvaluated(t *testing.T) {
 			require.ElementsMatch(t, tt.want, got)
 		})
 	}
+}
+
+// irsaRoleStatements is an IRSA role whose trust document holds statements.
+func irsaRoleStatements(arn string, statements ...map[string]any) asset.Asset {
+	doc, err := json.Marshal(map[string]any{"Statement": statements})
+	if err != nil {
+		panic(err)
+	}
+	policies, err := json.Marshal([]map[string]string{{"type": "trust", "document": string(doc)}})
+	if err != nil {
+		panic(err)
+	}
+	return asset.Asset{ID: arn, Type: "iam_role", Metadata: map[string]string{
+		"federated_provider": testOIDCProvider, "policies": string(policies)}}
+}
+
+func k8sClusterAsset(prefix, issuer string) asset.Asset {
+	return asset.Asset{ID: prefix + "/cluster", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": issuer}}
+}
+
+func TestIRSATrust_DenyStatementExcludesSA(t *testing.T) {
+	const subKey = "oidc.eks.eu-west-1.amazonaws.com/id/ABC123:sub"
+	allow := map[string]any{
+		"Effect": "Allow", "Principal": map[string]any{"Federated": testOIDCProvider},
+		"Action":    "sts:AssumeRoleWithWebIdentity",
+		"Condition": map[string]any{"StringLike": map[string]any{subKey: "system:serviceaccount:payments:*"}},
+	}
+	deny := func(principal any, cond map[string]any) map[string]any {
+		return map[string]any{"Effect": "Deny", "Principal": principal, "Action": "sts:AssumeRoleWithWebIdentity", "Condition": cond}
+	}
+	sas := []asset.Asset{eksCluster("prod"), k8sSA("prod", "payments", "api"), k8sSA("prod", "payments", "batch")}
+	tests := []struct {
+		name string
+		deny map[string]any
+		want []string
+	}{
+		{"Deny names one SA", deny("*", map[string]any{"StringEquals": map[string]any{subKey: "system:serviceaccount:payments:batch"}}),
+			[]string{"prod/namespace/payments/serviceaccount/api"}},
+		{"Deny keeps only one SA", deny(map[string]any{"Federated": testOIDCProvider}, map[string]any{"StringNotEquals": map[string]any{subKey: "system:serviceaccount:payments:api"}}),
+			[]string{"prod/namespace/payments/serviceaccount/api"}},
+		{"Deny of another provider", deny(map[string]any{"Federated": "arn:aws:iam::1:oidc-provider/other"}, map[string]any{"StringEquals": map[string]any{subKey: "system:serviceaccount:payments:batch"}}),
+			[]string{"prod/namespace/payments/serviceaccount/api", "prod/namespace/payments/serviceaccount/batch"}},
+		{"Deny with an unmodelled condition is not credited", deny("*", map[string]any{
+			"StringEquals": map[string]any{subKey: "system:serviceaccount:payments:batch"},
+			"IpAddress":    map[string]any{"aws:SourceIp": "10.0.0.0/8"}}),
+			[]string{"prod/namespace/payments/serviceaccount/api", "prod/namespace/payments/serviceaccount/batch"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			role := irsaRoleStatements("arn:aws:iam::111122223333:role/payments", allow, tt.deny)
+			var got []string
+			for _, e := range (IRSATrust{}).Correlate(NewGraph(append([]asset.Asset{role}, sas...))) {
+				got = append(got, e.SrcID)
+			}
+			slices.Sort(got)
+			require.Equal(t, tt.want, got)
+		})
+	}
+
+	t.Run("an AssumeRole statement grants no federated entry", func(t *testing.T) {
+		assume := maps.Clone(allow)
+		assume["Action"] = "sts:AssumeRole"
+		role := irsaRoleStatements("arn:aws:iam::111122223333:role/payments", assume)
+		require.Empty(t, IRSATrust{}.Correlate(NewGraph(append([]asset.Asset{role}, sas...))))
+	})
+}
+
+func TestIRSATrust_UniqueSuffixFromOtherClusterNotLinked(t *testing.T) {
+	const otherIssuer = "https://oidc.eks.eu-west-1.amazonaws.com/id/OTHER999"
+	role := irsaRole("arn:aws:iam::1:role/r", testOIDCProvider, "system:serviceaccount:payments:api")
+
+	t.Run("the SA's cluster states a different issuer", func(t *testing.T) {
+		g := NewGraph([]asset.Asset{
+			eksCluster("prod"),
+			k8sClusterAsset("staging", otherIssuer),
+			k8sSA("staging", "payments", "api"),
+			role,
+		})
+		require.Empty(t, IRSATrust{}.Correlate(g))
+	})
+
+	t.Run("the issuing cluster is collected under another name", func(t *testing.T) {
+		g := NewGraph([]asset.Asset{
+			eksCluster("prod"),
+			k8sClusterAsset("blue", testOIDCIssuer),
+			k8sSA("blue", "payments", "api"),
+			k8sSA("unknown", "other", "sa"),
+			role,
+		})
+		edges := IRSATrust{}.Correlate(g)
+		require.Len(t, edges, 1)
+		require.Equal(t, "blue/namespace/payments/serviceaccount/api", edges[0].SrcID)
+		require.Empty(t, edges[0].Properties["confidence"], "the issuer ties the SA to the cluster")
+	})
+
+	t.Run("the issuing cluster is pinned, so a suffix elsewhere is not it", func(t *testing.T) {
+		g := NewGraph([]asset.Asset{
+			eksCluster("prod"),
+			k8sClusterAsset("blue", testOIDCIssuer),
+			k8sSA("blue", "other", "sa"),
+			k8sSA("unstated", "payments", "api"),
+			role,
+		})
+		require.Empty(t, IRSATrust{}.Correlate(g))
+	})
+
+	t.Run("no cluster states the issuer: the unique suffix links at medium confidence", func(t *testing.T) {
+		g := NewGraph([]asset.Asset{eksCluster("prod"), k8sSA("example-blue", "payments", "api"), role})
+		edges := IRSATrust{}.Correlate(g)
+		require.Len(t, edges, 1)
+		require.Equal(t, confidenceMedium, edges[0].Properties["confidence"])
+	})
 }

@@ -27,6 +27,12 @@ limits are in [capabilities](capabilities.md).
   to that role, so attack paths and blast radius stop at the pod, and CIS EKS 5.2.1 is listed
   as missing. This is about the clusters Vulngraph scans; running Vulngraph itself with Pod
   Identity (the default in [AWS org onboarding](onboarding-aws-org.md)) is unaffected.
+- **An IRSA trust is tied to its cluster only when a collected cluster states its issuer.**
+  A role trusting an EKS cluster's OIDC provider is linked to ServiceAccounts of the
+  Kubernetes cluster whose own service-account issuer matches; a ServiceAccount in a cluster
+  with a different issuer is never linked. When no collected cluster reports that issuer, the
+  link falls back to the cluster name and then to a namespace/name unique in the inventory,
+  and that `federated_access` edge carries `confidence: medium`.
 - **A refused IRSA annotation stops counting up to 48 hours after the trust policy changes.**
   A pod or ServiceAccount annotated with a role whose trust policy was read and does not
   admit it is stored as a `claims_identity` edge, which no reach, blast-radius or risk

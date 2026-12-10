@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from docs_links import DOCS, on_page_markdown, published_link
+from docs_links import DOCS, on_page_markdown, on_post_page, published_link
 
 
 class DocumentationLinksTest(unittest.TestCase):
@@ -32,6 +32,11 @@ class DocumentationLinksTest(unittest.TestCase):
         page = SimpleNamespace(file=SimpleNamespace(abs_src_path=str(DOCS / "README.md")))
         result = on_page_markdown("[External\ndatastores](../deploy/README.md#external-datastores)", page)
         self.assertEqual("[External\ndatastores](https://github.com/vulngraph/vulngraph/blob/main/deploy/README.md#external-datastores)", result)
+
+    def test_page_body_is_excluded_from_cdn_email_obfuscation(self):
+        html = '<html><head><title>x</title></head><body class="md">\n<code>--email you@example.com</code>\n</body></html>'
+        result = on_post_page(html, None)
+        self.assertEqual('<html><head><title>x</title></head><body class="md"><!--email_off-->\n<code>--email you@example.com</code>\n<!--/email_off--></body></html>', result)
 
 
 if __name__ == "__main__":

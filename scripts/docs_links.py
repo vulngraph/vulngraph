@@ -1,4 +1,5 @@
-"""Keep repository-relative source links usable on the published documentation."""
+"""Keep the published documentation usable: repository-relative source links resolve,
+and example addresses reach readers as written."""
 
 from pathlib import Path
 import re
@@ -9,6 +10,7 @@ REPO = Path(__file__).resolve().parents[1]
 DOCS = REPO / "docs"
 LINK = re.compile(r"(?<!!)\[([^\]]+)\]\(([^\s)]+)([^)\n]*)\)")
 REFERENCE = re.compile(r"^(\s{0,3}\[[^\]]+\]:\s*)(\S+)(.*)$", re.M)
+BODY = re.compile(r"(<body\b[^>]*>)(.*)(</body>)", re.S)
 
 
 def published_link(url, source_file):
@@ -57,3 +59,11 @@ def on_page_markdown(markdown, page, **kwargs):
             output.append(line)
     flush()
     return "".join(output)
+
+
+def on_post_page(output, page, **kwargs):
+    # The site is served through Cloudflare, whose Email Address Obfuscation
+    # replaces every address with "[email protected]" and a script, so a copied
+    # `--email you@example.com` command breaks. The docs hold only example
+    # addresses; email_off leaves them as written.
+    return BODY.sub(r"\1<!--email_off-->\2<!--/email_off-->\3", output, count=1)

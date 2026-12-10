@@ -2,10 +2,12 @@
 
 from html.parser import HTMLParser
 from pathlib import Path
+import re
 from urllib.parse import unquote, urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[1] / "website"
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 STAR_BADGE = "https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&label=stars&color=6ce3ca&labelColor=172326"
 
 
@@ -43,8 +45,15 @@ class Page(HTMLParser):
                 self.urls.append((tag, key, attrs[key]))
 
 
+html = (ROOT / "index.html").read_text()
+# Cloudflare, in front of the site, rewrites any address outside email_off into
+# "[email protected]", which breaks a copied command.
+outside = re.sub(r"<!--email_off-->.*?<!--/email_off-->", "", html, flags=re.S)
+for address in EMAIL.findall(outside):
+    raise AssertionError(f"Wrap {address} in <!--email_off-->...<!--/email_off--> or Cloudflare rewrites it")
+
 page = Page()
-page.feed((ROOT / "index.html").read_text())
+page.feed(html)
 assert page.h1 == 1 and page.title and page.viewport and page.description and page.lang
 for tag, attr, url in page.urls:
     parsed = urlsplit(url)

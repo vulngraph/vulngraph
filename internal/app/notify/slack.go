@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/safenet"
@@ -53,18 +54,25 @@ type slackResponse struct {
 	Error string `json:"error"`
 }
 
+// slackEscaper escapes the three characters Slack treats as control syntax, so
+// text taken from a finding cannot render as a mention (<!channel>) or a link.
+var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+func slackEscape(s string) string { return slackEscaper.Replace(s) }
+
 // post sends a notification to a channel. now is injected so callers control
-// the footer timestamp (and tests stay deterministic).
+// the footer timestamp (and tests stay deterministic). Every value is escaped;
+// the only markup is the link the code builds itself.
 func (c *slackClient) post(ctx context.Context, ch Channel, n Notification, now time.Time) error {
 	att := slackAttachment{
 		Color:  severityColor(n.Severity),
-		Title:  n.Title,
-		Text:   n.Message,
-		Footer: "Vulngraph · " + string(n.EventType),
+		Title:  slackEscape(n.Title),
+		Text:   slackEscape(n.Message),
+		Footer: "Vulngraph · " + slackEscape(string(n.EventType)),
 		TS:     now.Unix(),
 	}
 	for _, f := range n.Fields {
-		att.Fields = append(att.Fields, slackField{Title: f.Label, Value: f.Value, Short: f.Short})
+		att.Fields = append(att.Fields, slackField{Title: slackEscape(f.Label), Value: slackEscape(f.Value), Short: f.Short})
 	}
 	if n.LinkURL != "" {
 		label := n.LinkText
@@ -73,14 +81,14 @@ func (c *slackClient) post(ctx context.Context, ch Channel, n Notification, now 
 		}
 		att.Fields = append(att.Fields, slackField{
 			Title: "Link",
-			Value: fmt.Sprintf("<%s|%s>", n.LinkURL, label),
+			Value: fmt.Sprintf("<%s|%s>", slackEscape(strings.ReplaceAll(n.LinkURL, "|", "%7C")), slackEscape(label)),
 			Short: false,
 		})
 	}
 
 	msg := slackMessage{
 		Channel:     ch.SlackChannel,
-		Text:        severityEmoji(n.Severity) + " " + n.Title,
+		Text:        severityEmoji(n.Severity) + " " + slackEscape(n.Title),
 		Attachments: []slackAttachment{att},
 	}
 

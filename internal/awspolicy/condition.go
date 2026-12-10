@@ -179,6 +179,8 @@ func ConfiningKeys(raw json.RawMessage) []string {
 // operator admits only callers whose value matches something narrower than
 // everyone. Policy variables depend on request context and cannot prove a fixed
 // owner here. ArnEquals has the same wildcard semantics as ArnLike.
+// elasticfilesystem:AccessedViaMountTarget is a boolean key whatever operator
+// tests it: StringEquals "false" admits requests that bypass the mount target.
 func pinsCaller(op, key string, vals []string) bool {
 	switch {
 	case !restrictingConditionKeys[key]:
@@ -189,7 +191,7 @@ func pinsCaller(op, key string, vals []string) bool {
 		return false
 	case (op == "stringlike" || op == "arnlike" || op == "arnequals") && slices.ContainsFunc(vals, func(v string) bool { return !likePins(key, v) }):
 		return false
-	case op == "bool" && !conditionIsTrue(vals):
+	case (op == "bool" || key == "elasticfilesystem:accessedviamounttarget") && !conditionIsTrue(vals):
 		return false
 	}
 	return true

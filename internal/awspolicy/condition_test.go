@@ -41,6 +41,9 @@ func TestRestrictsCaller(t *testing.T) {
 		{"ForAnyValue org paths", `{"ForAnyValue:StringLike":{"aws:PrincipalOrgPaths":["o-1/r-1/*"]}}`, true},
 		{"narrow source IP", `{"IpAddress":{"aws:SourceIp":"203.0.113.0/24"}}`, true},
 		{"mount target true", `{"Bool":{"elasticfilesystem:AccessedViaMountTarget":true}}`, true},
+		{"mount target false under StringEquals", `{"StringEquals":{"elasticfilesystem:AccessedViaMountTarget":"false"}}`, false},
+		{"mount target any under StringLike", `{"StringLike":{"elasticfilesystem:AccessedViaMountTarget":"*"}}`, false},
+		{"mount target true under StringEquals", `{"StringEquals":{"elasticfilesystem:AccessedViaMountTarget":"true"}}`, true},
 		{"unparseable", `"x"`, true},
 		{"object value reads as restricting", `{"StringEquals":{"aws:SourceAccount":{"a":"1"}}}`, true},
 	}

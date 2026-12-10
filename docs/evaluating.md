@@ -146,7 +146,7 @@ grep -n 'Reject read-only' -B2 -A3 internal/app/executor/service.go   # approved
 ls internal/scanner/diskscan/snapshotter                      # the other: opt-in disk-scan snapshots (AWS, Azure)
 ```
 
-The frontend has 10 production dependencies. The first thing to read is
+The frontend has 9 production dependencies. The first thing to read is
 [`docs/security-hardening.md`](security-hardening.md); the second is
 [`docs/configuration.md`](configuration.md#network-egress), which lists every outbound connection. The [threat model](threat-model.md) puts the boundaries and the undefended cases in one place.
 

@@ -319,7 +319,6 @@ tooling is not shipped). Regenerate by walking `frontend/node_modules`.
 | @tanstack/store | 0.11.3 | MIT |
 | @types/d3-color | 3.1.3 | MIT |
 | @types/d3-drag | 3.0.7 | MIT |
-| @types/d3-force | 3.0.10 | MIT |
 | @types/d3-interpolate | 3.0.4 | MIT |
 | @types/d3-selection | 3.0.11 | MIT |
 | @types/d3-transition | 3.0.9 | MIT |

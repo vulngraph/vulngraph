@@ -140,8 +140,8 @@ modules only and does not extend to this project's own source.
 
 == Frontend (frontend/, embedded in the binary as web/dist) ==
 
-The web UI bundle includes 40 npm packages (production dependencies,
-transitively): 25 MIT, 11 ISC, 1 BSD-3-Clause, 1 Unlicense, 2 OFL-1.1 (fonts) — no copyleft.
+The web UI bundle includes 43 npm packages (production dependencies,
+transitively): 28 MIT, 11 ISC, 1 BSD-3-Clause, 1 Unlicense, 2 OFL-1.1 (fonts) — no copyleft.
 The package-by-package list is in THIRD_PARTY_LICENSES.md. Their license texts
 are in each package under frontend/node_modules after `bun install`, and in the
 container image under /usr/share/doc/graph/licenses/npm.

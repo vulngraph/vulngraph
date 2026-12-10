@@ -452,13 +452,12 @@ covered in [oauth2-proxy](security-hardening.md#oauth2-proxy) rather than in the
 
 ## How this list was produced
 
-The inventory was built from the Go sources (excluding tests and
-`third_party/`) and then each variable was traced to its call site to find the
+The inventory was built from the Go sources (excluding tests) and then each variable was traced to its call site to find the
 process, default and format. To re-run the discovery after adding code:
 
 ```sh
 grep -rnE '(getenv|Getenv|LookupEnv|[eE]nv[A-Za-z]*|parse[A-Za-z]*)\((getenv, *|os\.Getenv, *)?"[A-Z][A-Z0-9_]+"' \
-  cmd internal pkg --include='*.go' | grep -v '_test.go' | grep -v third_party
+  cmd internal pkg --include='*.go' | grep -v '_test.go'
 ```
 
 That misses variables whose name is held in a constant or passed through a

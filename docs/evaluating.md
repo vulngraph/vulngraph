@@ -137,7 +137,7 @@ git clone https://github.com/vulngraph/vulngraph && cd vulngraph
 
 gitleaks dir .                       # secrets; CI runs this on every change, with no allowlist file
 grep -n '^FROM\|^USER' Dockerfile    # every base image is pinned by digest; the runtime user is nonroot
-ls scripts third_party               # helper scripts, and two inert stand-in modules (see NOTICE)
+ls scripts                           # helper scripts
 go list -m all | wc -l               # inspect the current module count
 grep -rn 'http.Client{' --include='*.go' . | grep -v _test    # HTTP clients are built only in pkg/safenet
 grep -n 'permissions' -A1 .github/workflows/*.yaml            # workflows default to read-only

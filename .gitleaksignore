@@ -1,8 +1,0 @@
-# False positives only. Each line is a gitleaks fingerprint
-# (commit:file:rule:line) for a value that was checked and is not a secret.
-
-# SHA-256 digest of internal/app/finding/service_sweep_keys.go in a deleted
-# benchmark record. The "_keys.go" file name next to a hex digest trips the
-# generic API key rule.
-2f6e6ce8a641e3a692fcdf7e2a339725b51a21c0:docs/performance/results/findings-drift-projection-2026-11-30.json:generic-api-key:179
-2f6e6ce8a641e3a692fcdf7e2a339725b51a21c0:docs/performance/results/findings-drift-projection-2026-11-30.json:generic-api-key:260

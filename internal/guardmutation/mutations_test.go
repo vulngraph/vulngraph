@@ -4117,14 +4117,14 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestIDTokenVerifier_RefetchIsRateLimited", Pkg: "./internal/app/auth",
-		File: "internal/app/auth/idtoken.go",
-		Old:  "	v.attempted = time.Now()\n",
+		File: "internal/app/auth/keycache.go",
+		Old:  "	c.attempted = time.Now()\n",
 		New:  "",
 		Why:  "every token with an unknown kid triggers a discovery and JWKS fetch against the IdP",
 	},
 	{
 		Guard: "TestIDTokenVerifier_FetchSurvivesRequestCancellation", Pkg: "./internal/app/auth",
-		File: "internal/app/auth/idtoken.go",
+		File: "internal/app/auth/keycache.go",
 		Old:  "context.WithTimeout(context.WithoutCancel(ctx), idTokenFetchTimeout)",
 		New:  "context.WithTimeout(ctx, idTokenFetchTimeout)",
 		Why:  "a client hanging up during the cold-start key fetch fails every sign-in until the refetch gap passes",
@@ -4471,8 +4471,8 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestIDTokenVerifier_NoKeysBackoff", Pkg: "./internal/app/auth",
-		File: "internal/app/auth/idtoken.go",
-		Old:  "	case time.Since(v.attempted) < idTokenRefetchMinGap:\n		return keysUnavailableInGap\n",
+		File: "internal/app/auth/keycache.go",
+		Old:  "	case time.Since(c.attempted) < idTokenRefetchMinGap:\n		return keysUnavailableInGap\n",
 		New:  "	case false:\n		return keysUnavailableInGap\n",
 		Why:  "while the IdP is down every sign-in attempt fires a discovery request at it",
 	},

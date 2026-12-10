@@ -7,15 +7,12 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -39,11 +36,7 @@ type idTokenVerifier struct {
 	// included (workload tokens; see WorkloadVerifier).
 	httpsOnly bool
 
-	fetchMu   sync.Mutex // one key-set fetch at a time
-	mu        sync.RWMutex
-	keys      map[string]jwkKey // kid → key and its declared alg
-	fetched   time.Time         // last successful key fetch
-	attempted time.Time         // last fetch attempt, bounds refetch on unknown kid
+	keyCache
 }
 
 const (
@@ -194,99 +187,18 @@ func (k jwkKey) accepts(method string) bool {
 	return true
 }
 
-// key returns the verification key for t, refetching the key set once (rate
-// limited) when the kid is unknown — the IdP rotated its keys.
+// key returns the verification key for t from the issuer's published set.
 func (v *idTokenVerifier) key(ctx context.Context, t *jwt.Token) (any, error) {
-	kid, _ := t.Header["kid"].(string)
-	k, ok := v.lookup(kid)
-	if !ok {
-		if err := v.refreshKeys(ctx, true); err != nil {
-			return nil, fmt.Errorf("idtoken: key refresh: %w", err)
-		}
-		if k, ok = v.lookup(kid); !ok {
-			return nil, fmt.Errorf("idtoken: unknown key id %q", kid)
-		}
-	}
-	if !k.accepts(t.Method.Alg()) {
-		return nil, fmt.Errorf("idtoken: key %q does not allow algorithm %s", kid, t.Method.Alg())
-	}
-	return k.pub, nil
-}
-
-// lookup returns the cached key for kid, never one older than idTokenKeyMaxAge.
-func (v *idTokenVerifier) lookup(kid string) (jwkKey, bool) {
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-	if time.Since(v.fetched) >= idTokenKeyMaxAge {
-		return jwkKey{}, false
-	}
-	k, ok := v.keys[kid]
-	return k, ok
-}
-
-// refreshKeys makes sure a key set younger than idTokenKeyMaxAge is cached,
-// fetching at most one set at a time and at most once per idTokenRefetchMinGap.
-// Concurrent callers wait on the fetch in flight and re-check its result. A
-// failing IdP therefore cannot keep a stale set alive: past idTokenKeyMaxAge
-// the keys are refused however many retry cycles have passed.
-func (v *idTokenVerifier) refreshKeys(ctx context.Context, unknownKid bool) error {
-	if v.keysState(unknownKid) == keysFresh {
-		return nil
-	}
-	v.fetchMu.Lock()
-	defer v.fetchMu.Unlock()
-	switch v.keysState(unknownKid) {
-	case keysFresh, keysUsableInGap:
-		// Fresh (a concurrent caller just refreshed), or fetched or attempted
-		// within the last minute: an unknown kid or a failing IdP must not
-		// turn every request into a fetch.
-		return nil
-	case keysUnavailableInGap:
-		return errors.New("signing keys unavailable (last fetch failed)")
-	}
-	v.mu.Lock()
-	v.attempted = time.Now()
-	v.mu.Unlock()
-
-	// The fetch outlives the request that triggered it: a client hanging up
-	// mid-fetch must not leave the attempt marked failed and refuse every
-	// sign-in until the refetch gap passes.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), idTokenFetchTimeout)
-	defer cancel()
-	keys, err := v.fetchKeys(ctx)
+	k, err := v.verificationKey(ctx, t, v.fetchKeys)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("idtoken: %w", err)
 	}
-	v.mu.Lock()
-	v.keys = keys
-	v.fetched = time.Now()
-	v.mu.Unlock()
-	return nil
+	return k, nil
 }
 
-type keysState int
-
-const (
-	keysStale keysState = iota // fetch now
-	keysFresh
-	keysUsableInGap      // cached keys still allowed, and a fetch was attempted recently
-	keysUnavailableInGap // no usable keys, and a fetch was attempted recently
-)
-
-func (v *idTokenVerifier) keysState(unknownKid bool) keysState {
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-	age := time.Since(v.fetched)
-	have := len(v.keys) > 0 && age < idTokenKeyMaxAge
-	switch {
-	case have && age < idTokenKeyTTL && !unknownKid:
-		return keysFresh
-	case time.Since(v.attempted) < idTokenRefetchMinGap && have:
-		return keysUsableInGap
-	case time.Since(v.attempted) < idTokenRefetchMinGap:
-		return keysUnavailableInGap
-	}
-	return keysStale
+// refreshKeys keeps the issuer's key set cached (see keyCache.refresh).
+func (v *idTokenVerifier) refreshKeys(ctx context.Context, unknownKid bool) error {
+	return v.refresh(ctx, unknownKid, v.fetchKeys)
 }
 
 // fetchKeys reads the discovery document and then the key set it names.
@@ -338,9 +250,6 @@ func (v *idTokenVerifier) fetchKeys(ctx context.Context) (map[string]jwkKey, err
 			}
 		}
 	}
-	if len(keys) == 0 {
-		return nil, errors.New("jwks: no usable signing keys")
-	}
 	return keys, nil
 }
 
@@ -348,22 +257,7 @@ func (v *idTokenVerifier) getJSON(ctx context.Context, url string, out any) erro
 	if v.httpsOnly && !strings.HasPrefix(url, "https://") {
 		return fmt.Errorf("getJSON: %s is not https", url)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return fmt.Errorf("getJSON: %w", err)
-	}
-	resp, err := v.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("getJSON: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("getJSON: %s: status %d", url, resp.StatusCode)
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out); err != nil {
-		return fmt.Errorf("getJSON: %w", err)
-	}
-	return nil
+	return getKeyJSON(ctx, v.client, url, out)
 }
 
 func jwkToRSA(nB64, eB64 string) (*rsa.PublicKey, error) {

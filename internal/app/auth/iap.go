@@ -5,11 +5,8 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"sync"
-	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -26,16 +23,17 @@ type iapClaims struct {
 }
 
 // iapValidator validates X-Goog-IAP-JWT-Assertion JWTs issued by Cloud IAP.
-// Keys are fetched once and refreshed every hour.
+// Keys are cached like an OIDC issuer's (keyCache): refreshed hourly, refetched
+// once on an unknown kid, and kept through a failed fetch.
 type iapValidator struct {
 	audience string
-	mu       sync.RWMutex
-	keys     map[string]*ecdsa.PublicKey
-	fetched  time.Time
+	keySet   string // iapKeySetURL; a test server in tests
+	client   *http.Client
+	keyCache
 }
 
 func newIAPValidator(audience string) *iapValidator {
-	return &iapValidator{audience: audience}
+	return &iapValidator{audience: audience, keySet: iapKeySetURL, client: safenet.New(idTokenFetchTimeout)}
 }
 
 // iapIssuer is the iss every Cloud IAP assertion carries. Google documents the
@@ -48,11 +46,11 @@ const iapIssuer = "https://cloud.google.com/iap"
 // attribute, and matching on it hands an account to whoever is later issued
 // that address.
 func (v *iapValidator) Validate(ctx context.Context, raw string) (OIDCIdentity, error) {
-	if err := v.maybeRefreshKeys(ctx); err != nil {
+	if err := v.refresh(ctx, false, v.fetchKeys); err != nil {
 		return OIDCIdentity{}, fmt.Errorf("iap: key refresh: %w", err)
 	}
 	var claims iapClaims
-	_, err := jwt.ParseWithClaims(raw, &claims, v.keyFunc,
+	_, err := jwt.ParseWithClaims(raw, &claims, func(t *jwt.Token) (any, error) { return v.verificationKey(ctx, t, v.fetchKeys) },
 		jwt.WithAudience(v.audience),
 		jwt.WithIssuer(iapIssuer),
 		jwt.WithExpirationRequired(),
@@ -68,59 +66,27 @@ func (v *iapValidator) Validate(ctx context.Context, raw string) (OIDCIdentity, 
 	return OIDCIdentity{Issuer: iapIssuer, Subject: claims.Subject, Email: NormalizeEmail(claims.Email)}, nil
 }
 
-func (v *iapValidator) keyFunc(t *jwt.Token) (any, error) {
-	kid, _ := t.Header["kid"].(string)
-	v.mu.RLock()
-	key := v.keys[kid]
-	v.mu.RUnlock()
-	if key == nil {
-		return nil, fmt.Errorf("iap: unknown key id %q", kid)
-	}
-	return key, nil
-}
-
-func (v *iapValidator) maybeRefreshKeys(ctx context.Context) error {
-	v.mu.RLock()
-	fresh := len(v.keys) > 0 && time.Since(v.fetched) < time.Hour
-	v.mu.RUnlock()
-	if fresh {
-		return nil
-	}
-
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, iapKeySetURL, nil)
-	client := safenet.New(10 * time.Second)
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	var jwks struct {
+// fetchKeys reads Google's IAP key set.
+func (v *iapValidator) fetchKeys(ctx context.Context) (map[string]jwkKey, error) {
+	var set struct {
 		Keys []struct {
 			Kid string `json:"kid"`
+			Alg string `json:"alg"`
 			Crv string `json:"crv"`
 			X   string `json:"x"`
 			Y   string `json:"y"`
 		} `json:"keys"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&jwks); err != nil {
-		return err
+	if err := getKeyJSON(ctx, v.client, v.keySet, &set); err != nil {
+		return nil, fmt.Errorf("iap jwks: %w", err)
 	}
-
-	keys := make(map[string]*ecdsa.PublicKey, len(jwks.Keys))
-	for _, k := range jwks.Keys {
-		pub, err := jwkToECDSA(k.Crv, k.X, k.Y)
-		if err != nil {
-			continue
+	keys := make(map[string]jwkKey, len(set.Keys))
+	for _, k := range set.Keys {
+		if pub, err := jwkToECDSA(k.Crv, k.X, k.Y); err == nil {
+			keys[k.Kid] = jwkKey{pub: pub, alg: k.Alg}
 		}
-		keys[k.Kid] = pub
 	}
-
-	v.mu.Lock()
-	v.keys = keys
-	v.fetched = time.Now()
-	v.mu.Unlock()
-	return nil
+	return keys, nil
 }
 
 // jwkToECDSA converts JWK base64url x/y coordinates to an ecdsa.PublicKey.

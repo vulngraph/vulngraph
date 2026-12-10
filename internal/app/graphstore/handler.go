@@ -23,6 +23,24 @@ func badRequest(w http.ResponseWriter, msg string) {
 	errs.WriteHTTPError(w, errs.InvalidInput(msg))
 }
 
+// rpcMaxBodyBytes caps an internal RPC request body. The largest legitimate
+// one is a neighbours call: a traversal frontier is at most the explore node
+// cap (2,000 ids), 4 MiB even at 2 KiB an id. Seeds and Cypher come from
+// public API bodies, which serve caps at 1 MiB before they reach the RPC.
+const rpcMaxBodyBytes int64 = 8 << 20
+
+// decodeRPCBody decodes a size-capped JSON body into v. It reports whether
+// the handler may go on; an oversize body is answered with 413 here.
+func decodeRPCBody(w http.ResponseWriter, r *http.Request, v any) (ok bool, err error) {
+	err = json.NewDecoder(http.MaxBytesReader(w, r.Body, rpcMaxBodyBytes)).Decode(v)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		errs.WriteHTTPErrorCtx(r.Context(), w, fmt.Sprintf("request body exceeds %d bytes", rpcMaxBodyBytes), http.StatusRequestEntityTooLarge)
+		return false, err
+	}
+	return true, err
+}
+
 func internalErr(w http.ResponseWriter, err error) {
 	errs.WriteHTTPError(w, errs.Internal(err.Error()))
 }
@@ -149,7 +167,9 @@ type graphResponse struct {
 // Cypher handles POST /internal/graph/cypher.
 func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	var req cypherRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if ok, err := decodeRPCBody(w, r, &req); !ok {
+		return
+	} else if err != nil {
 		badRequest(w, "invalid request body")
 		return
 	}
@@ -193,7 +213,9 @@ type seedRequest struct {
 // Seed handles POST /internal/graph/seed.
 func (h *Handler) Seed(w http.ResponseWriter, r *http.Request) {
 	var req seedRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if ok, err := decodeRPCBody(w, r, &req); !ok {
+		return
+	} else if err != nil {
 		badRequest(w, "invalid request body")
 		return
 	}
@@ -220,7 +242,9 @@ type neighborsRequest struct {
 // Neighbors handles POST /internal/graph/neighbors.
 func (h *Handler) Neighbors(w http.ResponseWriter, r *http.Request) {
 	var req neighborsRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if ok, err := decodeRPCBody(w, r, &req); !ok {
+		return
+	} else if err != nil {
 		badRequest(w, "invalid request body")
 		return
 	}
@@ -370,7 +394,9 @@ func (h *Handler) RunQuery(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req runQueryRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if ok, err := decodeRPCBody(w, r, &req); !ok {
+		return
+	} else if err != nil {
 		// Body is optional — params may be empty for queries with no placeholders.
 		req = runQueryRequest{}
 	}

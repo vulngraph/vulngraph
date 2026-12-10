@@ -184,6 +184,9 @@ contain breaking changes; they are called out in its entry.
   refused with 400 instead of replacing the stored secret; a test send that fails before delivery
   answers a generic 500 instead of echoing the internal error; and a webhook blocked as an internal
   address no longer names the resolved address in `last_error`.
+- Disk scanning never opens an existing snapshot larger than the volume cap. The cap was checked only
+  before creating a snapshot, so a listed snapshot of an oversize volume was opened, and opening an EBS
+  snapshot lists every block. Such a snapshot is now recorded as the `over_cap` gap.
 - Terraform state values that are not cloud identifiers are no longer stored. The state ingest kept
   every declared resource's state `id` as `target_id` on its `declared_tf_resource` row, and for
   `random_string`, `random_id`, `random_integer`, `random_uuid` and `random_pet` that id is the

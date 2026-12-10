@@ -382,6 +382,13 @@ func intersects(a, b []engine.Extent) bool {
 	return false
 }
 
+// overCap reports whether the snapshot, or the volume it was taken of, is
+// larger than the volume cap.
+func (v *volumeRun) overCap(snap engine.Snapshot) bool {
+	size := max(snap.SizeBytes, int64(v.a.SizeGiB)<<30)
+	return size > v.w.limits.MaxVolumeBytes
+}
+
 // capturedAt is when the snapshot's data was captured: the stamp and the
 // staleness rule read the disk's age, not when this job looked at it.
 func (v *volumeRun) capturedAt(snap engine.Snapshot) time.Time {
@@ -393,8 +400,12 @@ func (v *volumeRun) capturedAt(snap engine.Snapshot) time.Time {
 
 // scan reads snap, or reuses an earlier read of it, and records the outcome.
 // others are the volume's other existing snapshots, candidates for a
-// changed-block diff against the previous result's snapshot.
+// changed-block diff against the previous result's snapshot. A snapshot over
+// the size cap is never reused or opened: opening one lists every block.
 func (v *volumeRun) scan(ctx context.Context, snap engine.Snapshot, others []engine.Snapshot, source diskscan.SnapshotSource) error {
+	if v.overCap(snap) {
+		return v.recordGap(ctx, snap, source, diskscan.GapOverCap, false)
+	}
 	provider := v.access.Cloud.Provider(v.ins())
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)

@@ -5737,6 +5737,14 @@ var mutations = []Mutation{
 		New:  "\t\t\tif true {\n",
 		Why:  "a random_string's or random_id's generated value is kept as the resource id and stored as target_id",
 	},
+	{
+		Guard: "TestVolume_ListedSnapshotOverCapNeverOpens", Pkg: "./internal/jobs",
+		File: "internal/jobs/diskscan_volume.go",
+		Old:  "\tif v.overCap(snap) {\n",
+		New:  "\tif false && v.overCap(snap) {\n",
+		Why: "a listed snapshot of an oversize volume is opened, and opening an EBS snapshot pages every block " +
+			"token into memory",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

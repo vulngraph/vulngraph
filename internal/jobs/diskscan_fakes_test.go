@@ -213,6 +213,7 @@ type fakeCloud struct {
 	created         int
 	deleted         []string
 	released        int
+	opens           int
 	listCalls       int
 	waitCalls       int
 	changed         []engine.Extent
@@ -261,6 +262,7 @@ func (p fakeProvider) ListReusable(context.Context, engine.VolumeRef) ([]engine.
 }
 
 func (p fakeProvider) Open(context.Context, engine.Snapshot) (engine.BlockSource, error) {
+	p.c.opens++
 	if p.ins.Read.Valid() {
 		p.c.grants++ // the Azure-style read grant is taken before the bytes are read
 	}

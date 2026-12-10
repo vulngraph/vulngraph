@@ -23,7 +23,7 @@ const (
 	gib                = int64(1) << 30
 	defaultConcurrency = 8
 	defaultCacheBlocks = 64
-	listPageSize       = 10000
+	listPageSize       = 1000 // DescribeSnapshots' documented maximum
 )
 
 // EC2API is the read-only slice of the EC2 client the provider uses.

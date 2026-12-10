@@ -600,6 +600,46 @@ func TestVolume_CreateLimits(t *testing.T) {
 	})
 }
 
+// The create path refuses an oversize volume before snapshotting it; a listed
+// snapshot must be refused the same way, before a cached result is replayed or
+// Open lists its blocks.
+func TestVolume_ListedSnapshotOverCapNeverOpens(t *testing.T) {
+	big := snapOld
+	big.SizeBytes = 2048 << 30
+	for _, tc := range []struct {
+		name    string
+		snap    engine.Snapshot
+		sizeGiB int
+	}{
+		{"the snapshot reports its size", big, 0},
+		{"only the volume's size is known", snapOld, 2048},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newFakeDiskSvc(diskscan.DiskScanModeExistingSnapshots)
+			svc.cache["aws|snap-1"] = diskscan.CacheEntry{Provider: "aws", SnapshotID: "snap-1",
+				Result: diskscan.VolumeResult{InventoryKnown: true, PackageCount: 1}}
+			svc.packages = []diskscan.PackageSet{{AssetID: "vm-1", VolumeRef: "vol-1", SnapshotID: "snap-1", Packages: []pkginventory.InstalledPackage{{Name: "a"}}}}
+			cloud := &fakeCloud{snaps: []engine.Snapshot{tc.snap}}
+			scans := 0
+			w := newVolumeWorker(svc, cloud, "client-ds", func(context.Context, engine.BlockSource, engine.Limits) (engine.DiskResult, error) {
+				scans++
+				return engine.DiskResult{}, nil
+			})
+			job := volumeJob(1)
+			job.Args.SizeGiB = tc.sizeGiB
+
+			require.NoError(t, w.Work(context.Background(), job))
+
+			require.Zero(t, cloud.opens, "an oversize snapshot is never opened")
+			require.Zero(t, cloud.grants)
+			require.Zero(t, scans)
+			require.Len(t, svc.recorded, 1)
+			require.Equal(t, diskscan.GapOverCap, svc.recorded[0].Gap)
+			require.False(t, svc.recorded[0].InventoryKnown, "not the cached known result")
+		})
+	}
+}
+
 func TestVolume_PendingSnapshotIsAGapAndStillDeleted(t *testing.T) {
 	svc := newFakeDiskSvc(diskscan.DiskScanModeCreateSnapshots)
 	cloud := &fakeCloud{waitErr: context.DeadlineExceeded}

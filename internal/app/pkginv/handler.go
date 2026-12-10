@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -13,21 +14,28 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// Submitter is the service surface the handler and the MCP tool call.
+// Submitter is the service surface the MCP tool calls, with arguments the
+// transport already read.
 type Submitter interface {
 	Submit(ctx context.Context, p Principal, pathAssetID string, req Request) (InventoryRecord, error)
+}
+
+// BodySubmitter is the service surface the REST handler calls: the service
+// reads the body only after the key passed its checks and its key budget.
+type BodySubmitter interface {
+	SubmitBody(ctx context.Context, p Principal, pathAssetID string, body io.Reader) (InventoryRecord, error)
 }
 
 // Handler serves PUT /api/assets/{id}/package-inventory and
 // PUT /api/package-inventory.
 type Handler struct {
-	svc Submitter
+	svc BodySubmitter
 }
 
-func NewHandler(svc Submitter) *Handler { return &Handler{svc: svc} }
+func NewHandler(svc BodySubmitter) *Handler { return &Handler{svc: svc} }
 
-// rateLimitRetrySeconds is the Retry-After for a key over its per-asset budget
-// (60 requests an hour refills one slot a minute).
+// rateLimitRetrySeconds is the Retry-After for a key over its budget (60
+// requests an hour per asset refills one slot a minute).
 const rateLimitRetrySeconds = 60
 
 type scannerResponse struct {
@@ -60,11 +68,12 @@ func ToResponse(r InventoryRecord) SubmitResponse {
 }
 
 // PrincipalFromContext reads the API key RequireAuth attached. A session user
-// yields a zero Principal, which MaySubmit refuses.
+// yields a Principal with only UserID set, which MaySubmit refuses.
 func PrincipalFromContext(ctx context.Context) Principal {
 	k, ok := auth.APIKeyFromContext(ctx)
 	if !ok {
-		return Principal{}
+		u, _ := auth.UserFromContext(ctx)
+		return Principal{UserID: u.ID}
 	}
 	return Principal{KeyID: k.ID, Scope: k.Scope, OwnerRole: string(k.OwnerRole)}
 }
@@ -81,19 +90,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) put(w http.ResponseWriter, r *http.Request, pathAssetID string) {
-	p := PrincipalFromContext(r.Context())
-	if !p.MaySubmit() {
-		// The refusal is audited by the service; the body is never read.
-		_, err := h.svc.Submit(r.Context(), p, pathAssetID, Request{})
-		writeError(w, r, err)
-		return
-	}
-	req, err := DecodeRequest(r.Body)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	rec, err := h.svc.Submit(r.Context(), p, pathAssetID, req)
+	rec, err := h.svc.SubmitBody(r.Context(), PrincipalFromContext(r.Context()), pathAssetID, r.Body)
 	if err != nil {
 		writeError(w, r, err)
 		return

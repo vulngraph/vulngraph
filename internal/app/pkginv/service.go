@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/distro"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // Repo stores one claim per (source, asset).
@@ -52,6 +56,14 @@ type Limiter interface {
 	Allow(key string) (bool, time.Duration)
 }
 
+// A refusal writes an audit row, so refusals are bounded per caller and reason:
+// one a minute, bursting three. Without it any signed-in viewer could fill
+// audit_events by repeating a refused request.
+const (
+	refusalAuditPerMinute = 1
+	refusalAuditBurst     = 3
+)
+
 // Service validates, judges and records submissions.
 type Service struct {
 	repo      Repo
@@ -59,17 +71,23 @@ type Service struct {
 	deletions Deletions
 	forgotten Tombstones
 	audit     Auditor
-	limiter   Limiter
+	keys      Limiter // per key, charged before the body is read
+	limiter   Limiter // per key and resolved asset
+	refusals  Limiter // bounds the audit rows refusals write
 	advisory  func() distro.Sources
 	now       func() time.Time
 }
 
 // NewService wires a Service. deletions and forgotten are both required: an
-// asset either one says is gone cannot be written to. advisory reports the
-// advisory sources the deployment has switched on.
-func NewService(repo Repo, assets Assets, deletions Deletions, forgotten Tombstones, audit Auditor, limiter Limiter, advisory func() distro.Sources) *Service {
+// asset either one says is gone cannot be written to. keys is the per-key
+// budget, charged before the body is decoded; perAsset is the per-key budget
+// for one resolved asset. advisory reports the advisory sources the deployment
+// has switched on.
+func NewService(repo Repo, assets Assets, deletions Deletions, forgotten Tombstones, audit Auditor, keys, perAsset Limiter, advisory func() distro.Sources) *Service {
 	return &Service{repo: repo, assets: assets, deletions: deletions, forgotten: forgotten,
-		audit: audit, limiter: limiter, advisory: advisory, now: time.Now}
+		audit: audit, keys: keys, limiter: perAsset,
+		refusals: auth.NewKeyedLimiter(refusalAuditPerMinute, refusalAuditBurst),
+		advisory: advisory, now: time.Now}
 }
 
 // vmTypes are the asset types that run an OS with a package list.
@@ -77,26 +95,43 @@ var vmTypes = []string{"ec2_instance", "gce_instance", "azure_vm"}
 
 // Submit validates one inventory and records it against the named asset. The
 // path asset (pathAssetID) wins over any asset_id in the body; with neither,
-// cloud_resource_id names the asset. Every outcome, accepted or rejected, is
-// audited.
+// cloud_resource_id names the asset. Every acceptance is audited, and every
+// refusal up to the refusal audit budget.
 func (s *Service) Submit(ctx context.Context, p Principal, pathAssetID string, req Request) (InventoryRecord, error) {
+	return s.submitWith(ctx, p, pathAssetID, func() (Request, error) { return req, nil })
+}
+
+// SubmitBody is Submit for a body not yet read: it is decoded only once the
+// key may submit and is inside its key budget.
+func (s *Service) SubmitBody(ctx context.Context, p Principal, pathAssetID string, body io.Reader) (InventoryRecord, error) {
+	return s.submitWith(ctx, p, pathAssetID, func() (Request, error) { return DecodeRequest(body) })
+}
+
+func (s *Service) submitWith(ctx context.Context, p Principal, pathAssetID string, decode func() (Request, error)) (InventoryRecord, error) {
+	var req Request
+	rec, err := func() (InventoryRecord, error) {
+		if !p.MaySubmit() {
+			return InventoryRecord{}, ErrForbidden
+		}
+		if ok, _ := s.keys.Allow(p.KeyID); !ok {
+			return InventoryRecord{}, ErrRateLimited
+		}
+		var err error
+		if req, err = decode(); err != nil {
+			return InventoryRecord{}, err
+		}
+		return s.submit(ctx, p, pathAssetID, req)
+	}()
 	target := firstNonEmpty(pathAssetID, req.AssetID, req.CloudResourceID)
-	rec, err := s.submit(ctx, p, pathAssetID, req)
-	s.record(ctx, p, target, req, rec, err)
 	if err != nil {
+		s.recordRefusal(ctx, p, target, req, err)
 		return InventoryRecord{}, err
 	}
+	s.record(ctx, p, target, req, rec, nil)
 	return rec, nil
 }
 
 func (s *Service) submit(ctx context.Context, p Principal, pathAssetID string, req Request) (InventoryRecord, error) {
-	if !p.MaySubmit() {
-		return InventoryRecord{}, ErrForbidden
-	}
-	limitKey := p.KeyID + ":" + firstNonEmpty(pathAssetID, req.AssetID, req.CloudResourceID)
-	if ok, _ := s.limiter.Allow(limitKey); !ok {
-		return InventoryRecord{}, ErrRateLimited
-	}
 	now := s.now()
 	sub, err := Validate(req, now)
 	if err != nil {
@@ -105,6 +140,11 @@ func (s *Service) submit(ctx context.Context, p Principal, pathAssetID string, r
 	a, err := s.resolve(ctx, firstNonEmpty(pathAssetID, sub.AssetID, sub.CloudResourceID))
 	if err != nil {
 		return InventoryRecord{}, err
+	}
+	// Keyed on the resolved asset, not the caller's identifier: varying the
+	// identifier must not buy fresh buckets or evict other keys' buckets.
+	if ok, _ := s.limiter.Allow(p.KeyID + ":" + a.ID); !ok {
+		return InventoryRecord{}, ErrRateLimited
 	}
 	source := SourceKey(p.KeyID, sub.Scanner.Name)
 	if prev, found, err := s.repo.Get(ctx, source, a.ID); err != nil {
@@ -201,6 +241,18 @@ func (s *Service) Latest(ctx context.Context, assetIDs []string) (map[string]Inv
 	return out, nil
 }
 
+// recordRefusal audits a refusal unless the caller has spent its refusal audit
+// budget for that reason; the dropped row is logged instead.
+func (s *Service) recordRefusal(ctx context.Context, p Principal, target string, req Request, err error) {
+	reason := rejectReason(err)
+	if ok, _ := s.refusals.Allow(p.caller() + "\x00" + reason); !ok {
+		log.FromContext(ctx).Warn().Str("reason", reason).Str("caller", p.caller()).
+			Msg("package inventory refusal not audited: audit budget for this caller and reason is spent")
+		return
+	}
+	s.record(ctx, p, target, req, InventoryRecord{}, err)
+}
+
 func (s *Service) record(ctx context.Context, p Principal, target string, req Request, rec InventoryRecord, err error) {
 	outcome, reason := OutcomeAccepted, ""
 	if err != nil {
@@ -249,6 +301,8 @@ func rejectReason(err error) string {
 		return "asset_not_found"
 	case errors.Is(err, ErrStale):
 		return "stale"
+	case errors.As(err, new(*http.MaxBytesError)):
+		return "too_large"
 	default:
 		return "error"
 	}

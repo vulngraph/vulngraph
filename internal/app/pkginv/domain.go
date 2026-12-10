@@ -54,7 +54,7 @@ var (
 	ErrAssetNotFound = errors.New("pkginv: asset not found")
 	// ErrStale is a submission older than the stored one for the same source.
 	ErrStale = errors.New("pkginv: a newer inventory from this source is already stored")
-	// ErrRateLimited is a key over its per-asset submission budget.
+	// ErrRateLimited is a key over its per-key or per-asset submission budget.
 	ErrRateLimited = errors.New("pkginv: rate limited")
 )
 
@@ -121,11 +121,25 @@ type InventoryRecord struct {
 	Gap               string
 }
 
-// Principal is the authenticated API key a submission arrives with.
+// Principal is the authenticated API key a submission arrives with. UserID is
+// set instead for a signed-in session, which may not submit; it keys that
+// caller's refusal audit budget.
 type Principal struct {
 	KeyID     string
 	Scope     string
 	OwnerRole string
+	UserID    string
+}
+
+// caller names who made a request, for the refusal audit budget.
+func (p Principal) caller() string {
+	switch {
+	case p.KeyID != "":
+		return "key:" + p.KeyID
+	case p.UserID != "":
+		return "user:" + p.UserID
+	}
+	return "anonymous"
 }
 
 // scopeInventory and roleAdmin mirror apikey.ScopeInventory and auth.RoleAdmin;

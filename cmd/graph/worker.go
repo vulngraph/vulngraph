@@ -560,7 +560,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		InventoryAdvisory: feeds.AdvisorySources(),
 		// Reads only: Latest touches the repo, so no audit, limiter or asset reads.
 		InventorySources: []jobs.InventorySource{jobs.NewBYOAInventorySource(
-			pkginv.NewService(pkginv.NewPGRepo(pool), nil, nil, nil, nil, nil, feeds.AdvisorySources))},
+			pkginv.NewService(pkginv.NewPGRepo(pool), nil, nil, nil, nil, nil, nil, feeds.AdvisorySources))},
 		CIAccessPending: ciAccessRule,
 		LiveAWS:         liveAWS,
 	})

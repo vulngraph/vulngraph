@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/distro"
 )
 
@@ -137,6 +138,7 @@ type rig struct {
 	audit    *fakeAudit
 	deleted  fakeTimes
 	forgot   fakeTimes
+	keys     *allowN
 	limiter  *allowN
 	keyA     Principal
 	keyB     Principal
@@ -160,12 +162,13 @@ func newRig(t *testing.T) *rig {
 		audit:    &fakeAudit{},
 		deleted:  fakeTimes{},
 		forgot:   fakeTimes{},
+		keys:     &allowN{left: 1000},
 		limiter:  &allowN{left: 1000},
 		keyA:     Principal{KeyID: "key-a", Scope: "inventory", OwnerRole: "admin"},
 		keyB:     Principal{KeyID: "key-b", Scope: "inventory", OwnerRole: "admin"},
 		advisory: distro.Sources{distro.SourceOSV: true},
 	}
-	r.svc = NewService(r.repo, r.assets, r.deleted, r.forgot, r.audit, r.limiter, func() distro.Sources { return r.advisory })
+	r.svc = NewService(r.repo, r.assets, r.deleted, r.forgot, r.audit, r.keys, r.limiter, func() distro.Sources { return r.advisory })
 	r.svc.now = func() time.Time { return clock }
 	return r
 }
@@ -514,4 +517,70 @@ func TestSubmit_EdgeWriteFailureStoresNothing(t *testing.T) {
 	require.Error(t, err)
 	require.Empty(t, r.repo.recs)
 	require.Equal(t, "error", r.audit.rows[0].details["reason"])
+}
+
+// Every refusal writes an audit row, so a caller repeating a refused request
+// must not be able to fill audit_events: rows are bounded per caller and
+// reason, and one caller's spent budget leaves another's untouched.
+func TestSubmit_RefusalAuditIsRateBounded(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	viewer := Principal{UserID: "viewer-1"}
+	for range 20 {
+		_, err := r.svc.Submit(ctx, viewer, vmID, Request{})
+		require.ErrorIs(t, err, ErrForbidden)
+	}
+	require.Len(t, r.audit.rows, refusalAuditBurst)
+
+	_, err := r.svc.Submit(ctx, Principal{UserID: "viewer-2"}, vmID, Request{})
+	require.ErrorIs(t, err, ErrForbidden)
+	require.Len(t, r.audit.rows, refusalAuditBurst+1, "another caller keeps its own budget")
+
+	q := goodRequest()
+	q.Scanner.Name = "Bad Name"
+	for range 10 {
+		_, err := r.svc.Submit(ctx, r.keyA, vmID, q)
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+	require.Len(t, r.audit.rows, 2*refusalAuditBurst+1, "the key's invalid refusals are bounded too")
+
+	_, err = r.svc.Submit(ctx, r.keyA, vmID, goodRequest())
+	require.NoError(t, err)
+	require.Len(t, r.audit.rows, 2*refusalAuditBurst+2, "an acceptance is always audited")
+}
+
+// recordingLimiter allows everything and records the keys it was charged with.
+type recordingLimiter struct{ keys []string }
+
+func (l *recordingLimiter) Allow(key string) (bool, time.Duration) {
+	l.keys = append(l.keys, key)
+	return true, 0
+}
+
+// The asset id is the caller's to choose, so the budget charged before
+// anything is resolved is the key's alone: varying asset_id neither buys fresh
+// buckets nor evicts other keys' buckets. The per-asset budget is charged only
+// on the asset the identifier resolved to.
+func TestSubmit_VaryingAssetIDSharesKeyBudget(t *testing.T) {
+	r := newRig(t)
+	perAsset := &recordingLimiter{}
+	r.svc.keys = auth.NewKeyedLimiter(1, 3)
+	r.svc.limiter = perAsset
+	ctx := context.Background()
+
+	for i := range 3 {
+		q := goodRequest()
+		q.AssetID = fmt.Sprintf("i-made-up-%d", i)
+		_, err := r.svc.Submit(ctx, r.keyA, "", q)
+		require.ErrorIs(t, err, ErrAssetNotFound)
+	}
+	q := goodRequest()
+	q.AssetID = "i-made-up-99"
+	_, err := r.svc.Submit(ctx, r.keyA, "", q)
+	require.ErrorIs(t, err, ErrRateLimited, "a fresh asset id does not buy a fresh bucket")
+	require.Empty(t, perAsset.keys, "no per-asset bucket for an identifier that resolved to nothing")
+
+	_, err = r.svc.Submit(ctx, r.keyB, vmID, goodRequest())
+	require.NoError(t, err, "another key keeps its own budget")
+	require.Equal(t, []string{"key-b:" + vmID}, perAsset.keys)
 }

@@ -109,6 +109,8 @@ func TestPackageInventory_Errors(t *testing.T) {
 		{"unknown asset", goodBody, func(r *rig) { delete(r.assets.assets, vmID) }, http.StatusNotFound},
 		{"deleted asset", goodBody, func(r *rig) { r.deleted[vmID] = clock }, http.StatusNotFound},
 		{"rate limited", goodBody, func(r *rig) { r.limiter.left = 0 }, http.StatusTooManyRequests},
+		// Over the key budget the body is never decoded: not JSON, still 429.
+		{"key budget spent before decode", `nope`, func(r *rig) { r.keys.left = 0 }, http.StatusTooManyRequests},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

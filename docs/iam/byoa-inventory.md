@@ -136,11 +136,12 @@ rule as every other inventory (48 hours), so submit at least daily.
 | Body | 4 MiB |
 | Packages | 10,000 per submission (the same cap as the SSM path, which records such a host as `over_package_cap`); over it is refused, never truncated |
 | `observed_at` | at most 5 minutes in the future and 30 days old |
-| Rate | 60 requests an hour per key and asset (429 with `Retry-After`) |
+| Rate | 120 requests a minute per key, checked before the body is read, and 60 an hour per key and asset (429 with `Retry-After`) |
 | Strings | printable ASCII, length-capped, no newline; `scanner.name` is a slug (`a-z 0-9 . _ -`) |
 
-Every submission, accepted or rejected, writes an `inventory.submit` audit row with the key id, asset,
-scanner, package count, `complete` and the outcome.
+Every accepted submission writes an `inventory.submit` audit row with the key id, asset, scanner, package
+count, `complete` and the outcome. A rejected one writes the same row, at most three a minute per caller and
+reason; past that the refusal is logged instead.
 
 ## What this does not protect against
 

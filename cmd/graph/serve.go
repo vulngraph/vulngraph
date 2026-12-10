@@ -706,9 +706,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	// 60 submissions an hour per key and asset, bursting 10.
+	// 120 a minute per key (bursting 240) before the body is read; 60 an hour per key and asset (bursting 10).
 	pkgInvSvc := pkginv.NewService(pkginv.NewPGRepo(pool), assetSvc, connectorSvc, forget.NewPGRepo(pool),
-		adminAudit, auth.NewKeyedLimiter(1, 10), feeds.AdvisorySources)
+		adminAudit, auth.NewKeyedLimiter(120, 240), auth.NewKeyedLimiter(1, 10), feeds.AdvisorySources)
 	// Per key: 600 requests a minute, bursting 1200, charged before the body is
 	// read; and 600 stored events a minute, bursting 1200.
 	runtimeEventSvc := runtimeevent.NewService(runtimeEventRepo, assetSvc, adminAudit,

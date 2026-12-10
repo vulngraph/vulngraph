@@ -168,6 +168,10 @@ contain breaking changes; they are called out in its entry.
   `OIDC_REQUIRED_GROUPS` against the token on every request, not only when a session starts. A user
   the token no longer shows as admitted has the session ended (an `auth.logout` row with reason
   `proxy_access_revoked`) and gets the refusal a fresh sign-in would.
+- Package inventory: a key's request budget (120 a minute) is checked before the body is decoded, and
+  the per-asset budget is charged only on the asset the identifier resolved to, so varying `asset_id`
+  no longer buys fresh buckets. Refused submissions write at most three audit rows a minute per caller
+  and reason, so a viewer repeating a refused request cannot flood `audit_events`.
 - Notes: agent-written notes are capped at 5000 unexpired across every subject (409 beyond), so a
   key cannot spread notes over any number of subject ids, and a daily worker job (`note_purge`)
   deletes expired notes.

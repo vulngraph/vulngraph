@@ -4167,6 +4167,13 @@ var mutations = []Mutation{
 		Why:  "a refused request leaves the session alive, so it serves again the moment the gate's input wavers",
 	},
 	{
+		Guard: "TestOAuth2ProxySignIn_DisabledUser_403", Pkg: "./internal/app/auth",
+		File: "internal/app/auth/proxyauth.go",
+		Old:  "LoginReasonDisabled)\n\t\terrs.WriteHTTPError(w, errs.Forbidden(\"account disabled\"))\n\t\treturn true\n\tcase err != nil:\n",
+		New:  "LoginReasonDisabled)\n\t\treturn false\n\tcase err != nil:\n",
+		Why:  "a disabled oauth2-proxy user gets 401, so the browser loops back through the proxy sign-in instead of being told the account is disabled",
+	},
+	{
 		Guard: "TestOAuth2Proxy_GroupsHeaderNeedsExplicitTrust", Pkg: "./internal/app/auth",
 		File: "internal/app/auth/proxyauth.go",
 		Old:  "		if h.oauth2ProxyTrustGroups {\n",

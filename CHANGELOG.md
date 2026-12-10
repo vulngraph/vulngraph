@@ -151,6 +151,8 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
+  Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.
 - Workload-token exchange (`POST /api/auth/agent-token`) refuses a token whose header names a `typ`
   other than `JWT` or `JOSE` (RFC 8725 section 3.11), such as an `at+jwt` access token the issuer
   signs with the same keys. Tokens with no `typ`, as Kubernetes service-account tokens are, still pass.

@@ -125,7 +125,9 @@ last active admin). That deletes their sessions in the same transaction
 (`auth.user_disable` records how many). Their API keys are not deleted: they
 stay in the database and every request with one is refused while the user is
 disabled, because key lookup skips disabled owners. Re-enabling the user
-(`{"disabled": false}`) brings back every key that has not expired.
+(`{"disabled": false}`) brings back every key that has not expired. A disabled
+user signing in again through Google, Okta, IAP or oauth2-proxy gets 403
+`account disabled`.
 `DELETE /api/users/{id}` removes the user with their sessions and API keys;
 prefer disabling, because audit rows refer to users by id. Add the disable step
 to your offboarding runbook (or script it from IdP events), and lower

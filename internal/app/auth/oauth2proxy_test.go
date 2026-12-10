@@ -182,6 +182,32 @@ func TestOAuth2Proxy_ExistingUserKeepsRole(t *testing.T) {
 	require.Equal(t, RoleAdmin, seen.Role)
 }
 
+// A disabled account gets 403, as on the IAP and Okta paths, not the 401 that
+// tells the browser to sign in again.
+func TestOAuth2ProxySignIn_DisabledUser_403(t *testing.T) {
+	t.Run("header", func(t *testing.T) {
+		svc, repo := newTestService(t)
+		repo.disable("admin@example.com")
+		h := NewHandler(svc).WithOAuth2Proxy(proxyCfg([]string{"example.com"}, false))
+		var seen User
+		rec := httptest.NewRecorder()
+		h.RequireAuth(probe(&seen))(rec, oauth2ProxyRequest("admin@example.com"))
+		require.Equal(t, http.StatusForbidden, rec.Code)
+		require.Contains(t, rec.Body.String(), "account disabled")
+		require.Zero(t, seen)
+	})
+	t.Run("ID token", func(t *testing.T) {
+		idp := newFakeIdP(t)
+		h, repo := idTokenHandler(t, idp)
+		rec, _ := callAuth(h, withIDToken(idp.sign(t, nil)))
+		require.Equal(t, http.StatusOK, rec.Code)
+		repo.disable("alice@corp.example")
+		rec, seen := callAuth(h, withIDToken(idp.sign(t, nil)))
+		require.Equal(t, http.StatusForbidden, rec.Code)
+		require.Zero(t, seen)
+	})
+}
+
 // Without WithOAuth2Proxy the header is inert — it must not authenticate anyone.
 func TestOAuth2Proxy_HeaderIgnoredWhenDisabled(t *testing.T) {
 	svc := NewService(newFakeRepo())

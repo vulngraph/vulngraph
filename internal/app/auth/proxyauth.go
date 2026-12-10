@@ -248,7 +248,8 @@ func (h *Handler) oauth2ProxySignIn(w http.ResponseWriter, r *http.Request, next
 		return true
 	case errors.Is(err, ErrUserDisabled):
 		h.svc.RecordSignInFailure(ctx, "oauth2_proxy", id.Email, matched.ID, LoginReasonDisabled)
-		return false
+		errs.WriteHTTPError(w, errs.Forbidden("account disabled"))
+		return true
 	case err != nil:
 		log.FromContext(ctx).Error().Err(err).Str("email", id.Email).Msg("oauth2-proxy auto-login failed")
 		return false

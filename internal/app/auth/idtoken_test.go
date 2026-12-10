@@ -112,10 +112,10 @@ func TestIDTokenVerifier(t *testing.T) {
 	v := idp.verifier()
 	ctx := context.Background()
 
-	id, groups, err := v.Verify(ctx, idp.sign(t, nil))
+	id, attrs, err := v.Verify(ctx, idp.sign(t, func(c jwt.MapClaims) { c["hd"] = "corp.example" }))
 	require.NoError(t, err)
 	require.Equal(t, OIDCIdentity{Issuer: idp.issuer, Subject: "sub-alice", Email: "alice@corp.example"}, id)
-	require.Equal(t, []string{"graph-admins"}, groups)
+	require.Equal(t, idTokenAttrs{Groups: []string{"graph-admins"}, HostedDomain: "corp.example"}, attrs)
 
 	forged := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
 		"iss": idp.issuer, "aud": testIDTokenAudience, "sub": "x", "email": "admin@corp.example",
@@ -320,6 +320,54 @@ func TestOAuth2Proxy_IDTokenMode(t *testing.T) {
 	noSecret.Header.Del(OAuth2ProxySecretHeader)
 	rec, _ = callAuth(h, noSecret)
 	require.Equal(t, http.StatusUnauthorized, rec.Code, "a configured shared secret is still required")
+}
+
+// A Google ID token must carry an allowed hd, as on the direct Google sign-in:
+// the email suffix alone admits a consumer account registered on a company
+// address. Other IdPs send no hd and are unaffected.
+func TestOAuth2Proxy_IDTokenGoogleHostedDomain(t *testing.T) {
+	cases := []struct {
+		name   string
+		google bool
+		hd     any // nil: claim absent
+		want   int
+	}{
+		{"google, matching hd", true, "corp.example", http.StatusOK},
+		{"google, hd differs in case", true, "Corp.Example", http.StatusOK},
+		{"google, no hd (consumer account)", true, nil, http.StatusUnauthorized},
+		{"google, another workspace", true, "other.example", http.StatusUnauthorized},
+		{"other issuer, no hd", false, nil, http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			idp := newFakeIdP(t)
+			if tc.google {
+				idp.issuer = googleIssuer
+			}
+			h, repo := idTokenHandler(t, idp)
+			if tc.google {
+				// The token names Google as issuer; seed the key cache rather
+				// than fetch Google's discovery document.
+				v := h.oauth2ProxyIDToken
+				v.mu.Lock()
+				v.keys = map[string]jwkKey{"rsa1": {pub: &idp.keys["rsa1"].PublicKey}}
+				v.fetched = time.Now()
+				v.mu.Unlock()
+			}
+			raw := idp.sign(t, func(c jwt.MapClaims) {
+				if tc.hd != nil {
+					c["hd"] = tc.hd
+				}
+			})
+			rec, seen := callAuth(h, withIDToken(raw))
+			require.Equal(t, tc.want, rec.Code)
+			if tc.want != http.StatusOK {
+				require.Zero(t, seen)
+				_, ok := repo.users["alice@corp.example"]
+				require.False(t, ok, "a refused identity is not provisioned")
+			}
+		})
+	}
 }
 
 // ID-token-only mode needs no shared secret, and a token alone (no email

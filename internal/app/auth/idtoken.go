@@ -95,7 +95,16 @@ type idTokenClaims struct {
 	EmailVerified *flexBool  `json:"email_verified"`
 	Groups        stringList `json:"groups"`
 	AZP           string     `json:"azp"`
+	HostedDomain  string     `json:"hd"`
 	jwt.RegisteredClaims
+}
+
+// idTokenAttrs is what a verified ID token asserts beyond the identity.
+type idTokenAttrs struct {
+	Groups []string
+	// HostedDomain is Google's hd claim: the Workspace domain that manages the
+	// account. Empty for a consumer account and for other IdPs.
+	HostedDomain string
 }
 
 // stringList accepts a JSON array of strings or a single string: IdPs differ
@@ -117,19 +126,19 @@ func (s *stringList) UnmarshalJSON(data []byte) error {
 }
 
 // Verify checks signature, issuer, audience, authorized party and expiry and
-// returns the identity and groups the token asserts.
+// returns the identity and attributes the token asserts.
 //
 // email_verified must be true, as in identityFromUserInfo: the first token
 // sign-in binds an existing unbound account by its email, so an IdP that lets
 // users set an unverified address (Azure AD "nOAuth") would otherwise hand
 // over whichever account owns it. allowUnverified is the opt-out for IdPs
 // that never send the claim.
-func (v *idTokenVerifier) Verify(ctx context.Context, raw string) (OIDCIdentity, []string, error) {
+func (v *idTokenVerifier) Verify(ctx context.Context, raw string) (OIDCIdentity, idTokenAttrs, error) {
 	if v.configErr != nil {
-		return OIDCIdentity{}, nil, fmt.Errorf("idtoken: %w", v.configErr)
+		return OIDCIdentity{}, idTokenAttrs{}, fmt.Errorf("idtoken: %w", v.configErr)
 	}
 	if err := v.refreshKeys(ctx, false); err != nil {
-		return OIDCIdentity{}, nil, fmt.Errorf("idtoken: key refresh: %w", err)
+		return OIDCIdentity{}, idTokenAttrs{}, fmt.Errorf("idtoken: key refresh: %w", err)
 	}
 	var claims idTokenClaims
 	_, err := jwt.ParseWithClaims(raw, &claims, func(t *jwt.Token) (any, error) { return v.key(ctx, t) },
@@ -140,24 +149,24 @@ func (v *idTokenVerifier) Verify(ctx context.Context, raw string) (OIDCIdentity,
 		jwt.WithValidMethods(idTokenMethods),
 	)
 	if err != nil {
-		return OIDCIdentity{}, nil, fmt.Errorf("idtoken: %w", err)
+		return OIDCIdentity{}, idTokenAttrs{}, fmt.Errorf("idtoken: %w", err)
 	}
 	// OIDC Core 3.1.3.7: with several audiences azp must name this client, and
 	// a present azp must match it — otherwise the token was issued to another
 	// client that merely listed this one.
 	if (len(claims.Audience) > 1 || claims.AZP != "") && claims.AZP != v.audience {
-		return OIDCIdentity{}, nil, fmt.Errorf("idtoken: azp %q is not this client", claims.AZP)
+		return OIDCIdentity{}, idTokenAttrs{}, fmt.Errorf("idtoken: azp %q is not this client", claims.AZP)
 	}
 	if claims.Subject == "" || claims.Email == "" {
-		return OIDCIdentity{}, nil, fmt.Errorf("idtoken: token lacks sub or email")
+		return OIDCIdentity{}, idTokenAttrs{}, fmt.Errorf("idtoken: token lacks sub or email")
 	}
 	verified := claims.EmailVerified != nil && bool(*claims.EmailVerified)
 	absentButAllowed := v.allowUnverified && claims.EmailVerified == nil
 	if !verified && !absentButAllowed {
-		return OIDCIdentity{}, nil, ErrEmailNotVerified
+		return OIDCIdentity{}, idTokenAttrs{}, ErrEmailNotVerified
 	}
 	id := OIDCIdentity{Issuer: v.issuer, Subject: claims.Subject, Email: NormalizeEmail(claims.Email)}
-	return id, claims.Groups, nil
+	return id, idTokenAttrs{Groups: claims.Groups, HostedDomain: claims.HostedDomain}, nil
 }
 
 // jwkKey is a published verification key with the algorithm its JWK declares

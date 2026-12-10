@@ -142,12 +142,15 @@ func (h *Handler) oauth2ProxySignIn(w http.ResponseWriter, r *http.Request, next
 	}
 	var id OIDCIdentity
 	var groups []string
+	var hostedDomain string
 	if h.oauth2ProxyIDToken.configured() {
 		session, hasSession := h.cookieSession(r)
 		raw := bearerJWT(r)
+		var attrs idTokenAttrs
 		var err error
 		if raw != "" {
-			id, groups, err = h.oauth2ProxyIDToken.Verify(ctx, raw)
+			id, attrs, err = h.oauth2ProxyIDToken.Verify(ctx, raw)
+			groups, hostedDomain = attrs.Groups, attrs.HostedDomain
 		}
 		switch {
 		case hasSession && (raw == "" || err != nil):
@@ -192,6 +195,13 @@ func (h *Handler) oauth2ProxySignIn(w http.ResponseWriter, r *http.Request, next
 	if !ok {
 		h.svc.RecordSignInFailure(ctx, "oauth2_proxy", id.Email, "", LoginReasonDomainNotAllowed)
 		return refuse("email domain not allowed", nil)
+	}
+	// As on the direct Google sign-in: an allowlisted email suffix alone admits
+	// a consumer Google account registered on a company address. Only a
+	// verified Google token carries hd; a missing one is refused.
+	if id.Issuer == googleIssuer && len(h.oauth2ProxyDomains) > 0 && !containsFold(h.oauth2ProxyDomains, hostedDomain) {
+		h.svc.RecordSignInFailure(ctx, "oauth2_proxy", id.Email, "", LoginReasonHostedDomain)
+		return refuse("Google account is not managed by an allowed Workspace domain", nil)
 	}
 	// Groups are unknown in shared-secret mode without OAUTH2_PROXY_TRUST_GROUPS,
 	// so a required group refuses every sign-in there.

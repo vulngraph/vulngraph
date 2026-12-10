@@ -242,6 +242,11 @@ the proxy.
   logged as `SECURITY: existing account bound to an SSO identity by email`,
   with the account's id, email and role: review those lines after enabling the
   mode.
+- **Google tokens must carry an allowed `hd`.** With the issuer
+  `https://accounts.google.com` and `OAUTH2_PROXY_ALLOWED_DOMAINS` set, the
+  token's `hd` claim (the Workspace domain that manages the account) must name
+  an allowed domain, as on the direct Google sign-in. A consumer Google account
+  registered on a company address carries no `hd` and is refused.
 - **Use a dedicated oauth2-proxy instance and OAuth client id for Vulngraph.** The
   audience check only proves the token was issued to that client id. If other
   applications share it, an ID token one of them received (and may log or

@@ -369,6 +369,11 @@ key and the route:
 - `PUT /api/connectors/{id}/disk-scan`: a key cannot opt a connector into reading, or creating
   snapshots of, VM disks.
 - `PUT /api/policy`: a key cannot loosen the approval policy.
+- `POST /api/alerts/channels`, `PUT`/`DELETE /api/alerts/channels/{id}`: a key
+  cannot mute alerting (disable, narrow or delete a channel) or register an
+  endpoint, such as a webhook URL, that keeps receiving alerts after the key is
+  revoked. Sending a test message (`POST /api/alerts/channels/{id}/test`) stays
+  open to an admin key: it changes nothing.
 - `POST /api/notes/{id}/confirm` and `DELETE /api/notes/{id}`: a key cannot
   vouch for a note or remove one a person wrote. A note a key adds is stored
   as proposed ([Notes](notes.md)).
@@ -401,8 +406,7 @@ days).
 
 Other admin writes stay open to an admin key, audited where the
 [audit trail](#what-is-recorded) says so: connector sync and
-connection test; alert channels (including repointing a webhook channel);
-saved queries; intel domains and phishing
+connection test; alert channel test messages; saved queries; intel domains and phishing
 triage; unsuppressing; decision refinement. Give agents read-scoped keys
 unless they need one of these.
 

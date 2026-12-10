@@ -123,6 +123,10 @@ contain breaking changes; they are called out in its entry.
   stalled run (`.../execution/mark-failed`) take a signed-in session. An API key or agent access
   token gets 403, including as the second admin of another admin's request
   ([ADR 087](docs/adr/087-no-autonomous-remediation.md#second-admin-is-a-signed-in-person)).
+- Breaking: creating, changing or deleting an alert channel (`POST /api/alerts/channels`,
+  `PUT`/`DELETE /api/alerts/channels/{id}`) takes a signed-in session; an API key or agent access
+  token gets 403, so a key cannot mute alerting or register a webhook that outlives it. Sending a
+  test message still works with an admin key.
 - Breaking: creating a connector (`POST /api/connectors`) takes a signed-in session; an API key or
   agent access token gets 403. `graph bootstrap` needs an admin's session token in
   `GRAPH_ADMIN_TOKEN` (`graph user token`), not an API key.

@@ -1633,7 +1633,7 @@ export interface paths {
         /** List alert channels (never includes secrets) */
         get: operations["listAlertChannels"];
         put?: never;
-        /** Create an alert channel (admin only) */
+        /** Create an alert channel (admin, session only) */
         post: operations["createAlertChannel"];
         delete?: never;
         options?: never;
@@ -1650,12 +1650,12 @@ export interface paths {
         };
         get?: never;
         /**
-         * Update an alert channel (admin only)
+         * Update an alert channel (admin, session only)
          * @description Omitting `bot_token` / `webhook_url` (empty string) keeps the stored secret.
          */
         put: operations["updateAlertChannel"];
         post?: never;
-        /** Delete an alert channel (admin only) */
+        /** Delete an alert channel (admin, session only) */
         delete: operations["deleteAlertChannel"];
         options?: never;
         head?: never;

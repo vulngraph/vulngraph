@@ -239,12 +239,15 @@ func newMux(h Handlers) *http.ServeMux {
 	}
 
 	// Alerting channels (Slack, …). Reads are auth-only; writes (incl. the secret
-	// bot token) are admin-gated. Nil handler skips registration.
+	// bot token) are admin-gated, and creating, changing or deleting a channel
+	// takes a session: a key must not mute alerting or register an endpoint that
+	// outlives it. Test only sends to an existing channel, so a key may run it.
+	// Nil handler skips registration.
 	if h.Alert != nil {
 		mux.HandleFunc("GET /api/alerts/channels", authH.RequireAuth(h.Alert.List))
-		mux.HandleFunc("POST /api/alerts/channels", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Alert.Create)))
-		mux.HandleFunc("PUT /api/alerts/channels/{id}", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Alert.Update)))
-		mux.HandleFunc("DELETE /api/alerts/channels/{id}", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Alert.Delete)))
+		mux.HandleFunc("POST /api/alerts/channels", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Alert.Create))))
+		mux.HandleFunc("PUT /api/alerts/channels/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Alert.Update))))
+		mux.HandleFunc("DELETE /api/alerts/channels/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Alert.Delete))))
 		mux.HandleFunc("POST /api/alerts/channels/{id}/test", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Alert.Test)))
 	}
 

@@ -18,7 +18,7 @@ components:
       post:
         operationId: createAlertChannel
         tags: [alerts]
-        summary: Create an alert channel (admin only)
+        summary: Create an alert channel (admin, session only)
         requestBody:
           required: true
           content:
@@ -38,7 +38,7 @@ components:
       put:
         operationId: updateAlertChannel
         tags: [alerts]
-        summary: Update an alert channel (admin only)
+        summary: Update an alert channel (admin, session only)
         description: Omitting `bot_token` / `webhook_url` (empty string) keeps the stored secret.
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         requestBody:
@@ -59,7 +59,7 @@ components:
       delete:
         operationId: deleteAlertChannel
         tags: [alerts]
-        summary: Delete an alert channel (admin only)
+        summary: Delete an alert channel (admin, session only)
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         responses:
           '204': { description: Channel deleted. }

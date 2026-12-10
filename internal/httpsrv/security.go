@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 )
 
@@ -97,10 +98,7 @@ func csrfExempt(r *http.Request) bool {
 	}
 	// The emailed HMAC token in the path is the credential, and the
 	// confirmation page posts an HTML form (form-urlencoded) to it.
-	if strings.HasPrefix(p, "/api/queue/approve-link/") || strings.HasPrefix(p, "/api/queue/deny-link/") {
-		return true
-	}
-	return false
+	return obs.HasTokenInPath(p)
 }
 
 // withCSRF rejects cross-site state-changing /api requests. SameSite=Lax alone

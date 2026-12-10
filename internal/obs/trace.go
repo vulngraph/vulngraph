@@ -3,6 +3,7 @@ package obs
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
@@ -52,10 +53,29 @@ func InitTracing(ctx context.Context, getenv func(string) string, serviceName st
 	return tp.Shutdown, nil
 }
 
-// HTTPMiddleware wraps an HTTP handler so each request is a span. It is a no-op
-// in effect when tracing is disabled (the global provider is the no-op one).
+// tokenInPathPrefixes are the routes whose last path segment is a bearer
+// credential: the emailed approve and deny links carry an unspent HMAC token.
+// The token is the request's authentication (httpsrv's CSRF exemption), and
+// it must not reach a trace backend, so these requests are never traced.
+var tokenInPathPrefixes = []string{"/api/queue/approve-link/", "/api/queue/deny-link/"}
+
+// HasTokenInPath reports whether path is under one of tokenInPathPrefixes.
+func HasTokenInPath(path string) bool {
+	for _, p := range tokenInPathPrefixes {
+		if strings.HasPrefix(path, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// HTTPMiddleware wraps an HTTP handler so each request is a span, except a
+// request with a token in its path (HasTokenInPath): the span would record the
+// path. It is a no-op in effect when tracing is disabled (the global provider
+// is the no-op one).
 func HTTPMiddleware(next http.Handler) http.Handler {
-	return otelhttp.NewHandler(next, "http.request")
+	return otelhttp.NewHandler(next, "http.request",
+		otelhttp.WithFilter(func(r *http.Request) bool { return !HasTokenInPath(r.URL.Path) }))
 }
 
 // SpanJob starts a span for a background job (River worker, correlate sweep,

@@ -4188,6 +4188,13 @@ var mutations = []Mutation{
 		Why:  "a spent nonce's row is purged the instant its link expires, so skew or a racing validation can spend the link twice",
 	},
 	{
+		Guard: "TestHTTPMiddleware_ApprovalLinksNotTraced", Pkg: "./internal/obs",
+		File: "internal/obs/trace.go",
+		Old:  "return !HasTokenInPath(r.URL.Path) }",
+		New:  "return true }",
+		Why:  "an emailed approve or deny link's unspent token is recorded in every request span's url.path",
+	},
+	{
 		Guard: "TestOAuth2Proxy_GroupsHeaderNeedsExplicitTrust", Pkg: "./internal/app/auth",
 		File: "internal/app/auth/proxyauth.go",
 		Old:  "		if h.oauth2ProxyTrustGroups {\n",

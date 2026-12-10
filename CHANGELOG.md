@@ -184,6 +184,8 @@ contain breaking changes; they are called out in its entry.
   refused with 400 instead of replacing the stored secret; a test send that fails before delivery
   answers a generic 500 instead of echoing the internal error; and a webhook blocked as an internal
   address no longer names the resolved address in `last_error`.
+- Disk scanning resolves a symlink to `/` to the image root. It resolved to the directory holding the
+  link, so `etc/link -> /` read as `etc`. A symlink with an empty target now reads as absent.
 - Terraform scanning never evaluates `for` expressions. Nested literal `for` expressions expand
   exponentially, so a few hundred bytes in a repository's `.tf` could keep the scan busy for hours. An
   attribute containing one is left unknown, as one that references a variable already is, and no check

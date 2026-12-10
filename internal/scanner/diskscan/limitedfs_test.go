@@ -108,6 +108,38 @@ func TestLimitedFS_Symlinks(t *testing.T) {
 	assert.NoError(t, l.Fault())
 }
 
+// A link whose target names only a directory to restart at resolves to that
+// directory, not to the directory holding the link; an empty target names
+// nothing.
+func TestLimitedFS_SymlinkToRootResolvesRoot(t *testing.T) {
+	e := disktest.NewExt4(disktest.Ext4Opts{})
+	e.WriteFile("etc/hostname", []byte("h"))
+	e.WriteFile("usr/lib/x", []byte("x"))
+	e.Symlink("etc/root", "/")
+	e.Symlink("etc/rootdot", "/.")
+	e.Symlink("usr/lib/here", ".")
+	e.Symlink("etc/empty", "")
+	l := limited(t, e, Limits{})
+	root := l.raw.Root()
+	etc, err := l.resolve("etc")
+	require.NoError(t, err)
+	lib, err := l.resolve("usr/lib")
+	require.NoError(t, err)
+
+	for path, want := range map[string]uint64{
+		"etc/root":     root,
+		"etc/rootdot":  root,
+		"etc/root/etc": etc,
+		"usr/lib/here": lib,
+	} {
+		got, err := l.resolve(path)
+		require.NoError(t, err, path)
+		assert.Equal(t, want, got, path)
+	}
+	_, err = l.resolve("etc/empty")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
 func TestLimitedFS_SymlinkEscapeStaysInTheImage(t *testing.T) {
 	e := disktest.NewExt4(disktest.Ext4Opts{})
 	e.Symlink("etc/os-release", "../../../../../../../../etc/passwd")

@@ -276,9 +276,15 @@ func (l *LimitedFS) resolve(name string) (uint64, error) {
 			if err != nil {
 				return 0, err
 			}
+			if target == "" {
+				return 0, fmt.Errorf("resolve %s: empty symlink target: %w", name, fs.ErrNotExist)
+			}
 			if strings.HasPrefix(target, "/") {
 				stack = stack[:1]
 			}
+			// The link resolves from the directory it restarts at, even when
+			// the target names nothing further ("/", ".").
+			final = stack[len(stack)-1]
 			comps = append(strings.Split(target, "/"), comps...)
 		case modeDir:
 			stack = append(stack, ino)

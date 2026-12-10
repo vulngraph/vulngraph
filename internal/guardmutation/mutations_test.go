@@ -5775,6 +5775,13 @@ var mutations = []Mutation{
 		Why: "a few hundred bytes of nested for expressions in a repository's .tf keep the scan evaluating for hours, " +
 			"with no context to cancel it",
 	},
+	{
+		Guard: "TestLimitedFS_SymlinkToRootResolvesRoot", Pkg: "./internal/scanner/diskscan",
+		File: "internal/scanner/diskscan/limitedfs.go",
+		Old:  "\t\t\tfinal = stack[len(stack)-1]\n\t\t\tcomps = append(strings.Split(target",
+		New:  "\t\t\tcomps = append(strings.Split(target",
+		Why:  "a symlink to / resolves to the directory holding the link, so a disk path reads the wrong directory",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

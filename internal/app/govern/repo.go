@@ -93,10 +93,11 @@ func (r *PGRepo) PatternVerdict(ctx context.Context, checkID, actionClass, resou
 
 // Consume spends an email approval link's nonce. first is false when the
 // nonce was already spent — the link is a replay or the other half of a pair.
-// Expired rows are purged opportunistically: an expired link is refused by
-// its own signed expiry, so its row no longer guards anything.
+// Expired rows are purged opportunistically, a margin after expiry
+// (linkNoncePurgeCutoff): an expired link is refused by its own signed expiry,
+// so its row no longer guards anything.
 func (r *PGRepo) Consume(ctx context.Context, nonce string, expiresAt time.Time) (bool, error) {
-	if err := r.q.PurgeExpiredApprovalLinkNonces(ctx, time.Now()); err != nil {
+	if err := r.q.PurgeExpiredApprovalLinkNonces(ctx, linkNoncePurgeCutoff(time.Now())); err != nil {
 		return false, fmt.Errorf("Consume: purge: %w", err)
 	}
 	n, err := r.q.ConsumeApprovalLinkNonce(ctx, sqlcgen.ConsumeApprovalLinkNonceParams{Nonce: nonce, ExpiresAt: expiresAt})

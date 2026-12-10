@@ -110,7 +110,7 @@ func ValidateApprovalToken(token, secret string) (LinkClaims, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return LinkClaims{}, ErrTokenInvalid
 	}
-	if time.Now().Unix() > p.Exp {
+	if linkExpired(time.Now(), p.Exp) {
 		return LinkClaims{}, ErrTokenExpired
 	}
 	c := p.LinkClaims
@@ -120,6 +120,19 @@ func ValidateApprovalToken(token, secret string) (LinkClaims, error) {
 	c.ExpiresAt = time.Unix(p.Exp, 0).UTC()
 	return c, nil
 }
+
+// linkExpired reports whether a link with expiry exp is spent by time: it is
+// refused from its expiry second on, never during it.
+func linkExpired(now time.Time, exp int64) bool { return now.Unix() >= exp }
+
+// linkNoncePurgeMargin keeps a spent nonce's row for a while past its link's
+// expiry: a row purged while the link still validated (clock skew between
+// serve pods and Postgres, a validation racing the purge) would let the link
+// be spent again.
+const linkNoncePurgeMargin = time.Minute
+
+// linkNoncePurgeCutoff is the expiry before which a spent nonce's row may go.
+func linkNoncePurgeCutoff(now time.Time) time.Time { return now.Add(-linkNoncePurgeMargin) }
 
 func signToken(encoded, secret string) string {
 	mac := hmac.New(sha256.New, []byte(secret))

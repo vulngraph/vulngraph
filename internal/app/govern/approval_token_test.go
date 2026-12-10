@@ -56,6 +56,41 @@ func TestApprovalToken_Expired(t *testing.T) {
 	require.ErrorIs(t, err, ErrTokenExpired)
 }
 
+// The link is dead from its expiry second on: at exp itself the nonce's row
+// may already be gone, so accepting it there would let it be spent twice.
+func TestValidateApprovalToken_RefusedAtExp(t *testing.T) {
+	c := testClaims()
+	c.ExpiresAt = time.Unix(time.Now().Unix(), 0)
+	token, err := GenerateApprovalToken(c, testSecret)
+	require.NoError(t, err)
+	_, err = ValidateApprovalToken(token, testSecret)
+	require.ErrorIs(t, err, ErrTokenExpired)
+
+	c.ExpiresAt = time.Now().Add(5 * time.Second)
+	token, err = GenerateApprovalToken(c, testSecret)
+	require.NoError(t, err)
+	_, err = ValidateApprovalToken(token, testSecret)
+	require.NoError(t, err)
+}
+
+// A spent nonce's row outlives its link: at no instant may a link still
+// validate while the purge (DELETE ... WHERE expires_at < cutoff) would take
+// its row. The row does go once the margin has passed.
+func TestLinkNoncePurge_KeepsTheRowWhileTheLinkValidates(t *testing.T) {
+	exp := time.Unix(1_700_000_000, 0)
+	purged := func(now time.Time) bool { return exp.Before(linkNoncePurgeCutoff(now)) }
+	for off := -2 * time.Second; off <= 2*linkNoncePurgeMargin; off += 250 * time.Millisecond {
+		now := exp.Add(off)
+		if !linkExpired(now, exp.Unix()) {
+			require.False(t, purged(now), "row purged %v from expiry while the link validates", off)
+		}
+		if off <= linkNoncePurgeMargin {
+			require.False(t, purged(now), "row purged within the margin, %v from expiry", off)
+		}
+	}
+	require.True(t, purged(exp.Add(linkNoncePurgeMargin+time.Second)))
+}
+
 func TestApprovalToken_Malformed(t *testing.T) {
 	for _, tok := range []string{"", "nodottoken", "a.b.c"} {
 		_, err := ValidateApprovalToken(tok, testSecret)

@@ -4174,6 +4174,20 @@ var mutations = []Mutation{
 		Why:  "a disabled oauth2-proxy user gets 401, so the browser loops back through the proxy sign-in instead of being told the account is disabled",
 	},
 	{
+		Guard: "TestValidateApprovalToken_RefusedAtExp", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/approval_token.go",
+		Old:  "return now.Unix() >= exp }",
+		New:  "return now.Unix() > exp }",
+		Why:  "an approval link still validates during its expiry second, when its spent nonce may already be purged and spendable again",
+	},
+	{
+		Guard: "TestLinkNoncePurge_KeepsTheRowWhileTheLinkValidates", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/approval_token.go",
+		Old:  "return now.Add(-linkNoncePurgeMargin) }",
+		New:  "return now }",
+		Why:  "a spent nonce's row is purged the instant its link expires, so skew or a racing validation can spend the link twice",
+	},
+	{
 		Guard: "TestOAuth2Proxy_GroupsHeaderNeedsExplicitTrust", Pkg: "./internal/app/auth",
 		File: "internal/app/auth/proxyauth.go",
 		Old:  "		if h.oauth2ProxyTrustGroups {\n",

@@ -7,7 +7,7 @@ package main
 // to add connectors otherwise. Run once after first deploy:
 //
 //	GRAPH_API_URL=http://localhost:8080 \
-//	GRAPH_ADMIN_TOKEN=<token> \
+//	GRAPH_ADMIN_TOKEN=<admin session token> \
 //	AWS_ORG_MANAGEMENT_ROLE_ARN=arn:aws:iam::<mgmt>:role/GraphOrgDiscovery \
 //	AWS_ORG_EXTERNAL_ID=<external id> \
 //	GCP_PROJECT_IDS=<comma-separated project ids> \
@@ -16,6 +16,9 @@ package main
 // BOOTSTRAP_ONLY (CSV of aws,github,gcp,kubernetes) restricts the run to a
 // subset of providers; empty enables all — useful for phasing a rollout while
 // other providers' credentials are still being wired up.
+//
+// GRAPH_ADMIN_TOKEN is an admin's session token (`graph user token`), not an
+// API key: creating a connector is session-only.
 //
 // Idempotent: connectors already present (matched by name) are skipped.
 //

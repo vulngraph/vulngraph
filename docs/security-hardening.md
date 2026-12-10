@@ -346,6 +346,9 @@ key and the route:
 - `POST /api/users`, `PATCH`/`DELETE /api/users/{id}` and
   `POST /api/users/{id}/revoke-sessions`, so a leaked admin key cannot create
   or promote an account that keeps access after the key is revoked.
+- `POST /api/connectors`: a key cannot register a credential, role or
+  endpoint that Vulngraph then uses on every sync, or add a source whose
+  assets and findings the graph trusts.
 - `PUT /api/connectors/{id}/mode`, `POST /api/connectors/{id}/purge` and
   `DELETE /api/connectors/{id}`: a key cannot make a connector `read_write`,
   or destroy a connector's assets, findings and edges.
@@ -383,7 +386,7 @@ session the same routes keep their normal limits (any finding, up to 365
 days).
 
 Other admin writes stay open to an admin key, audited where the
-[audit trail](#what-is-recorded) says so: connector create, sync and
+[audit trail](#what-is-recorded) says so: connector sync and
 connection test; alert channels (including repointing a webhook channel);
 saved queries; intel domains and phishing
 triage; unsuppressing; decision refinement. Give agents read-scoped keys
@@ -525,8 +528,8 @@ switch does not reach:
   (it needs the database and `GRAPH_SECRET_KEY`);
 - SSO sessions, whose second factor is the IdP's;
 - API keys, which carry no second factor. They cannot mint grants, run or
-  confirm a decision's fix, resolve the queue, manage users and keys, change
-  a connector's mode, purge or delete a connector, or change the approval
+  confirm a decision's fix, resolve the queue, manage users and keys, create
+  a connector, change its mode, purge or delete it, or change the approval
   policy (see API keys).
 
 To enforce MFA for every admin, enforce it where people sign in:

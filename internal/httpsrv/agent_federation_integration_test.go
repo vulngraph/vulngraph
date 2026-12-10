@@ -140,6 +140,7 @@ func TestAgentFederation_RealServer(t *testing.T) {
 			{http.MethodDelete, "/api/agent-identities/" + readID},
 			{http.MethodPost, "/api/keys"},
 			{http.MethodPost, "/api/users"},
+			{http.MethodPost, "/api/connectors"},
 			{http.MethodPost, "/api/decisions/d-1/execution/run"},
 			{http.MethodPost, "/api/decisions/d-1/execution/mark-failed"},
 		} {

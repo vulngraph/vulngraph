@@ -1374,7 +1374,10 @@ export interface paths {
         /** List connectors (never includes credentials) */
         get: operations["listConnectors"];
         put?: never;
-        /** Create a connector (admin only) */
+        /**
+         * Create a connector (admin only)
+         * @description Session-only: a request authenticated with an API key or agent access token is refused (403) before the body is read, and audited as auth.api_key_refused.
+         */
         post: operations["createConnector"];
         delete?: never;
         options?: never;

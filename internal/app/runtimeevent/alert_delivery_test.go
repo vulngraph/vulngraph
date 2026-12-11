@@ -3,6 +3,7 @@ package runtimeevent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ type fakeAlertFindings struct {
 	rows    map[string]finding.Finding
 	open    []string
 	readErr error
+	pages   int
 }
 
 func (f *fakeAlertFindings) ByIDs(_ context.Context, ids []string) ([]finding.Finding, error) {
@@ -31,8 +33,19 @@ func (f *fakeAlertFindings) ByIDs(_ context.Context, ids []string) ([]finding.Fi
 	return out, nil
 }
 
-func (f *fakeAlertFindings) OpenAlertOnlySince(context.Context, time.Time, int) ([]string, error) {
-	return append([]string(nil), f.open...), f.readErr
+// OpenAlertOnlySince pages f.open, which is kept in id order.
+func (f *fakeAlertFindings) OpenAlertOnlySince(_ context.Context, _ time.Time, after string, limit int) ([]string, error) {
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	f.pages++
+	var out []string
+	for _, id := range f.open {
+		if id > after && len(out) < limit {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 type fakeNotifier struct {
@@ -160,4 +173,29 @@ func TestAlertDelivery_Undelivered(t *testing.T) {
 	fs.readErr = errors.New("ch down")
 	_, err = d.Undelivered(context.Background())
 	require.Error(t, err, "an unread listing is not an empty one")
+}
+
+// A noisy day: more alert-only findings in the window than one sweep sends,
+// most of them delivered already. Delivered ones never take a slot, the sweep
+// sends a bounded batch instead of failing, and the next sweep sends the rest.
+func TestAlertDelivery_UndeliveredPagesPastDeliveredAndTheCap(t *testing.T) {
+	d, fs, _, l := deliveryRig()
+	for i := range 3500 {
+		id := fmt.Sprintf("rt-%05d", i)
+		fs.open = append(fs.open, id)
+		if i < 2000 {
+			l.sent[id] = true
+		}
+	}
+	ids, err := d.Undelivered(context.Background())
+	require.NoError(t, err, "over the cap is a bounded batch, never a failed sweep")
+	require.Len(t, ids, maxUndelivered)
+	require.Equal(t, "rt-02000", ids[0], "delivered findings are skipped before the cap")
+	for _, id := range ids {
+		l.sent[id] = true
+	}
+	ids, err = d.Undelivered(context.Background())
+	require.NoError(t, err)
+	require.Len(t, ids, 500)
+	require.Equal(t, "rt-03000", ids[0])
 }

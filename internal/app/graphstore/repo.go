@@ -13,9 +13,14 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// secretWildcardID is the sentinel node a role with a wildcard ("*") secret grant
-// points to, instead of fanning an accesses_secret edge to every secret.
-const secretWildcardID = "secret:*"
+// secretWildcardID and secretWildcardType are the sentinel node a role with a
+// wildcard ("*") secret grant points to, instead of fanning an accesses_secret
+// edge to every secret. TestSentinelIDsMatchCorrelate pins them to the ids the
+// secret_access rule writes.
+const (
+	secretWildcardID   = "secret:*"
+	secretWildcardType = "secret_wildcard"
+)
 
 // dataClassSentinelIDs are the synthetic DSPM classification target node IDs.
 var dataClassSentinelIDs = []string{
@@ -242,18 +247,18 @@ func edgeRowValue(e asset.Edge, rowKey string) any {
 // Idempotent (MERGE / fresh-DB CREATE).
 func seedSentinels(conn *ladybug.Connection, internetScore, secretScore uint8) error {
 	if res, err := conn.Query(fmt.Sprintf(
-		`MERGE (n:Asset {id: 'internet'}) `+
-			`SET n.name = 'internet', n.type = 'internet', n.provider = '', `+
-			`n.region = '', n.account_id = '', n.score = %d`, internetScore)); err != nil {
+		`MERGE (n:Asset {id: '%s'}) `+
+			`SET n.name = '%s', n.type = 'internet', n.provider = '', `+
+			`n.region = '', n.account_id = '', n.score = %d`, InternetNodeID, InternetNodeID, internetScore)); err != nil {
 		return fmt.Errorf("internet sentinel: %w", err)
 	} else {
 		res.Close()
 	}
 
 	if res, err := conn.Query(fmt.Sprintf(
-		`MERGE (n:Asset {id: 'secret:*'}) `+
-			`SET n.name = 'all secrets (wildcard)', n.type = 'secret_wildcard', n.provider = '', `+
-			`n.region = '', n.account_id = '', n.score = %d`, secretScore)); err != nil {
+		`MERGE (n:Asset {id: '%s'}) `+
+			`SET n.name = 'all secrets (wildcard)', n.type = '%s', n.provider = '', `+
+			`n.region = '', n.account_id = '', n.score = %d`, secretWildcardID, secretWildcardType, secretScore)); err != nil {
 		return fmt.Errorf("secret-wildcard sentinel: %w", err)
 	} else {
 		res.Close()

@@ -144,10 +144,10 @@ func (SecretAccess) Edges(g Graph) iter.Seq[asset.Edge] {
 }
 
 // SecretWildcardID / SecretWildcardType identify the synthetic sentinel node a
-// role points at when its secret grant covers ALL secrets (resource "*"). Seeded
-// in the Ladybug graph (graphstore seedSentinels, whose copy a graphstore test
-// pins to these) like the "internet" sentinel so the edge isn't dropped. One edge per wildcard role replaces a fan-out to every
-// secret.
+// role points at when its secret grant covers ALL secrets (resource "*"). One
+// edge per wildcard role replaces a fan-out to every secret. graphstore's
+// seedSentinels creates the node, like the "internet" sentinel, so the edge is
+// not dropped at load; a graphstore test pins its copy to these.
 const (
 	SecretWildcardID   = "secret:*"
 	SecretWildcardType = "secret_wildcard"

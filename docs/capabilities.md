@@ -311,7 +311,8 @@ findings.
   threats (GCP) and Microsoft Defender for Cloud alerts (Azure, with the existing `Reader` role) are
   imported as `threat` findings on the resource they name. A Defender alert dismissed or resolved
   in Azure closes its finding, and so does one a complete listing no longer returns; a failed read
-  closes nothing. A GuardDuty EKS runtime finding moves onto the Kubernetes connector's pod when
+  closes nothing and opens an `azure-defender-alerts-unread` coverage finding on the subscription
+  until a read succeeds. A GuardDuty EKS runtime finding moves onto the Kubernetes connector's pod when
   exactly one collected cluster states the EKS cluster's OIDC issuer and the pod is live, and stays
   on that pod after the pod is deleted, for as long as the pod's row is kept. A threat these
   providers still list stays open after its resource is deleted; it closes when the provider stops

@@ -130,7 +130,11 @@ func mapDefenderAlerts(alerts []defenderAlert, inventory []asset.Asset, now time
 func mapDefenderAlert(a defenderAlert, inventory map[string]asset.Asset, now time.Time) finding.Finding {
 	p := a.Properties
 	resourceID, resourceType, resourceName := defenderResource(a, inventory)
-	id := dbutil.DeterministicID(DefenderSource, resourceID, p.AlertType)
+	// The id hashes the alert's own ARM id lower-cased, never resourceID: that
+	// is the inventory's spelling when the asset is collected and the raw
+	// spelling when it is not, and ARM ids differ in case between APIs, so the
+	// id would change as the asset came and went.
+	id := dbutil.DeterministicID(DefenderSource, strings.ToLower(alertResourceID(a)), p.AlertType)
 	if resourceID == "" {
 		id = dbutil.DeterministicID(DefenderSource+"_alert", strings.ToLower(a.ID))
 	}
@@ -242,14 +246,19 @@ var defenderResourceTypes = map[string]string{
 // Otherwise the id is kept as Defender sent it with the type its ARM path
 // names, so the finding stays distinct and joins once the resource is
 // collected. An alert with no resource identifier has no resource.
-func defenderResource(a defenderAlert, inventory map[string]asset.Asset) (id, typ, name string) {
-	raw := ""
+// alertResourceID is the ARM id of the resource the alert names, as Defender
+// spelled it; "" when it names none.
+func alertResourceID(a defenderAlert) string {
 	for _, r := range a.Properties.ResourceIdentifiers {
 		if strings.EqualFold(r.Type, "AzureResource") && r.AzureResourceID != "" {
-			raw = r.AzureResourceID
-			break
+			return r.AzureResourceID
 		}
 	}
+	return ""
+}
+
+func defenderResource(a defenderAlert, inventory map[string]asset.Asset) (id, typ, name string) {
+	raw := alertResourceID(a)
 	if raw == "" {
 		return "", "", ""
 	}
@@ -297,4 +306,47 @@ func alertLocation(id string) string {
 		}
 	}
 	return ""
+}
+
+// defenderUnreadCheckID names the coverage finding a failed alert read opens.
+const defenderUnreadCheckID = "azure-defender-alerts-unread"
+
+// defenderUnreadFinding says the subscription's Defender for Cloud alerts
+// could not be read this sweep: no alert was imported and none closed, so an
+// empty threat list for it is not evidence there are none.
+func defenderUnreadFinding(subscriptionID string, err error, now time.Time) finding.Finding {
+	reason := "status " + strconv.Itoa(statusCode(err))
+	if code := errorCode(err); code != "" {
+		reason += " " + code
+	}
+	if statusCode(err) == 0 {
+		reason = err.Error()
+	}
+	id := "/subscriptions/" + subscriptionID
+	return finding.Finding{
+		ID:       dbutil.DeterministicID(defenderUnreadCheckID, id),
+		Source:   DefenderSource,
+		Type:     "coverage",
+		Severity: finding.SeverityMedium,
+		Title:    fmt.Sprintf("Defender for Cloud alerts of subscription %s could not be read", subscriptionID),
+		Description: "The Microsoft.Security alerts listing failed this sweep, so no Defender for Cloud alert of this " +
+			"subscription was imported or closed. A subscription with no threat findings is not one with no alerts.\n\nReason: " + reason,
+		Remediation: "Grant the connector's principal Reader (or Security Reader) on the subscription, and check the " +
+			"subscription has fewer alerts than one sweep reads.",
+		ResourceType: "azure_subscription",
+		ResourceID:   id,
+		ResourceName: subscriptionID,
+		Region:       "global",
+		CheckID:      defenderUnreadCheckID,
+		DetectedAt:   now,
+		Metadata:     map[string]string{"defender_read_error": reason},
+	}
+}
+
+// defenderUnreadClosure closes the coverage finding once a read succeeds.
+func defenderUnreadClosure(subscriptionID string) collect.FindingClosure {
+	return collect.FindingClosure{
+		ID: dbutil.DeterministicID(defenderUnreadCheckID, "/subscriptions/"+subscriptionID), Source: DefenderSource,
+		Reason: finding.ReasonFixed, Note: "Defender for Cloud alerts read again",
+	}
 }

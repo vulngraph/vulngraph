@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,4 +139,53 @@ func TestDefenderAlertsFamilyIsAFindingListing(t *testing.T) {
 	var r collect.Result
 	r.MarkComplete("sub-1/"+collect.DefenderAlertsFamily, []string{collect.DefenderAlertType}, 0)
 	require.Len(t, r.CompletedEnumerations, 1, "an empty complete listing is still a claim")
+}
+
+// The finding id does not depend on whether the asset is in this sweep's
+// inventory, nor on how Defender cased the ARM id: it would otherwise move
+// whenever the asset came or went, reopening the alert under a new id.
+func TestMapDefenderAlert_IDIsStable(t *testing.T) {
+	alert := func(raw string) defenderAlert {
+		var a defenderAlert
+		a.ID = "/subscriptions/sub-1/providers/Microsoft.Security/locations/westeurope/alerts/x"
+		a.Properties.AlertType = "VM_X"
+		a.Properties.ResourceIdentifiers = append(a.Properties.ResourceIdentifiers, struct {
+			Type            string `json:"type"`
+			AzureResourceID string `json:"azureResourceId"`
+		}{"AzureResource", raw})
+		return a
+	}
+	inv := map[string]asset.Asset{}
+	for _, a := range alertInventory() {
+		inv[strings.ToLower(a.ID)] = a
+	}
+	raw := alertInventory()[0].ID
+	now := time.Now()
+	joined := mapDefenderAlert(alert(strings.ToLower(raw)), inv, now)
+	require.Equal(t, raw, joined.ResourceID, "joined to the inventory's own id")
+	for _, f := range []finding.Finding{
+		mapDefenderAlert(alert(raw), nil, now),
+		mapDefenderAlert(alert(strings.ToUpper(raw)), nil, now),
+		mapDefenderAlert(alert(raw), inv, now),
+	} {
+		require.Equal(t, joined.ID, f.ID)
+	}
+}
+
+// A read that fails opens a coverage finding on the subscription, which the
+// next successful read closes (same id, the collector's closure path).
+func TestDefenderUnreadCoverage(t *testing.T) {
+	armc := fakeARM(t, map[string]fakeResponse{
+		alertsPath: {status: http.StatusForbidden, body: `{"error":{"code":"AuthorizationFailed","message":"no"}}`},
+	})
+	_, err := collectDefenderAlerts(context.Background(), armc, "sub-1", nil, time.Now())
+	require.Error(t, err)
+	f := defenderUnreadFinding("sub-1", err, time.Now())
+	require.Equal(t, DefenderSource, f.Source)
+	require.Equal(t, "coverage", f.Type, "never a threat: the listing reconcile closes threats only")
+	require.Equal(t, "/subscriptions/sub-1", f.ResourceID)
+	require.Contains(t, f.Description, "AuthorizationFailed")
+	c := defenderUnreadClosure("sub-1")
+	require.Equal(t, f.ID, c.ID)
+	require.Equal(t, finding.ReasonFixed, c.Reason)
 }

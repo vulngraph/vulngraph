@@ -32,8 +32,11 @@ func (b *binder) binary(x *cypher.Binary) *cexpr {
 	case cypher.OpRegexMatch:
 		return regexMatch(l, r)
 	}
-	unsupported("bitwise operators")
-	return nil
+	name := map[cypher.BinaryOp]string{cypher.OpBitOr: "BITWISE_OR", cypher.OpBitAnd: "BITWISE_AND", cypher.OpShiftL: "BITSHIFT_LEFT", cypher.OpShiftR: "BITSHIFT_RIGHT"}[x.Op]
+	args := []*cexpr{l, r}
+	e := scalarFuncs[name].bind(b, args)
+	e.name, e.deps = name+"("+args[0].name+","+args[1].name+")", mergeDeps(args...)
+	return e
 }
 
 func logic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
@@ -210,6 +213,13 @@ func arithmetic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 			rn = castName(r, tDouble)
 		}
 	case l.k == tAny || r.k == tAny || l.k == r.k:
+	case k == tInt128:
+		// measured: +(9223372036854775808,CAST(1, INT128))
+		if l.k != tInt128 {
+			ln = castName(l, tInt128)
+		} else {
+			rn = castName(r, tInt128)
+		}
 	case k == tDouble:
 		if l.k != tDouble {
 			ln = castName(l, tDouble)
@@ -241,6 +251,9 @@ func inList(l, r *cexpr) *cexpr {
 	en := l.name
 	if l.k.numeric() && r.elem.numeric() && l.k < r.elem {
 		en = castName(l, r.elem)
+	}
+	if distinctKinds(l.k, r.elem) {
+		castTo(l, r.elem) // refuses what Ladybug refuses: 'a' IN [1, 2]
 	}
 	return &cexpr{k: tBool, name: "LIST_CONTAINS(" + r.name + "," + en + ")", deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
 		x, list := l.eval(rn, row), r.eval(rn, row)
@@ -280,10 +293,11 @@ func stringPredicate(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 
 func stringFunc(name string, l, r *cexpr, f func(a, c string) any) *cexpr {
 	for _, o := range []*cexpr{l, r} {
-		if o.k != tString && o.k != tAny {
+		if o.k == tNode || o.k == tRel || o.k == tRecRel || o.k == tID {
 			fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments:\nActual:   (%s,%s)\nExpected: (STRING,STRING) -> BOOL", name, l.k, r.k)
 		}
 	}
+	l, r = castTo(l, tString), castTo(r, tString)
 	return &cexpr{k: tBool, name: name + "(" + l.name + "," + r.name + ")", deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
 		a, c := l.eval(rn, row), r.eval(rn, row)
 		if a == nil || c == nil {

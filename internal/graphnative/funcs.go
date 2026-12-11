@@ -38,18 +38,30 @@ func (b *binder) call(fc *cypher.FunctionCall) *cexpr {
 	if fc.Distinct {
 		fail(ClassRejected, "Binder exception: DISTINCT is only supported for aggregate functions.")
 	}
+	if canon, ok := functionAliases[name]; ok {
+		name = canon
+	}
+	if canon, ok := listAliases[name]; ok {
+		name = canon
+	}
+	if canon, ok := libAliases[name]; ok {
+		name = canon
+	}
+	if name == "CAST" && len(fc.Args) == 2 {
+		if t, ok := fc.Args[1].(*cypher.StringLit); ok {
+			return b.cast(&cypher.Cast{Expr: fc.Args[0], Type: t.Value, Pos: fc.Pos})
+		}
+	}
+	if isLambdaFunc(name) {
+		return bindLambdaList(b, name, fc)
+	}
 	args := make([]*cexpr, len(fc.Args))
-	names := make([]string, len(fc.Args))
 	for i, a := range fc.Args {
 		switch a.(type) {
 		case *cypher.Lambda, *cypher.NamedArg:
-			unsupported("a lambda or named function argument")
+			fail(ClassRejected, "Binder exception: %s is not a lambda function; a lambda or named argument is not accepted.", name)
 		}
 		args[i] = b.expr(a)
-		names[i] = args[i].name
-	}
-	if canon, ok := functionAliases[name]; ok {
-		name = canon
 	}
 	f, ok := scalarFuncs[name]
 	if !ok {
@@ -59,7 +71,11 @@ func (b *binder) call(fc *cypher.FunctionCall) *cexpr {
 		fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments.", name)
 	}
 	e := f.bind(b, args)
-	if e.name == "" {
+	if e.name == "" && !e.konst {
+		names := make([]string, len(args))
+		for i, a := range args {
+			names[i] = a.name
+		}
 		e.name = name + "(" + strings.Join(names, ",") + ")"
 	}
 	e.deps = mergeDeps(args...)
@@ -151,15 +167,20 @@ func unary(k kind, f func(v any) any) func(*binder, []*cexpr) *cexpr {
 	}
 }
 
-func stringArg(name string, a *cexpr) {
-	if a.k != tString && a.k != tAny {
+// stringArg casts args[i] to STRING as Ladybug's function binding does
+// (measured: upper(1) is UPPER(CAST(1, STRING))); a node, rel or path is
+// refused.
+func stringArg(name string, args []*cexpr, i int) {
+	a := args[i]
+	if a.k == tNode || a.k == tRel || a.k == tRecRel || a.k == tID {
 		fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments:\nActual:   (%s)\nExpected: (STRING) -> STRING", name, a.k)
 	}
+	args[i] = castTo(a, tString)
 }
 
 func stringUnary(name string, f func(s string) any, k kind) func(*binder, []*cexpr) *cexpr {
 	return func(b *binder, args []*cexpr) *cexpr {
-		stringArg(name, args[0])
+		stringArg(name, args, 0)
 		return unary(k, func(v any) any { return f(v.(string)) })(b, args)
 	}
 }
@@ -178,14 +199,11 @@ func init() {
 		"SIZE":    {1, 1, bindSize},
 		"LENGTH":  {1, 1, bindLength},
 		"COALESCE": {1, -1, func(_ *binder, args []*cexpr) *cexpr {
-			k := tAny
-			for _, a := range args {
-				k = joinKind(k, a.k)
-			}
+			k := unify(args, unifyList)
 			return &cexpr{k: k, eval: func(r *runner, row []any) any {
 				for _, a := range args {
 					if v := a.eval(r, row); v != nil {
-						return widen(v, k)
+						return v
 					}
 				}
 				return nil
@@ -223,8 +241,8 @@ func init() {
 		"FLOOR": {1, 1, numericUnary("FLOOR", func(v any) any { return math.Floor(toFloat(v)) }, true)},
 		"CEIL":  {1, 1, numericUnary("CEIL", func(v any) any { return math.Ceil(toFloat(v)) }, true)},
 		"CONCAT": {1, -1, func(_ *binder, args []*cexpr) *cexpr {
-			for _, a := range args {
-				stringArg("CONCAT", a)
+			for i := range args {
+				stringArg("CONCAT", args, i)
 			}
 			return &cexpr{k: tString, eval: func(r *runner, row []any) any {
 				var sb strings.Builder
@@ -248,11 +266,12 @@ func init() {
 		"STRING_SPLIT":  {2, 2, bindStringSplit},
 		"IFNULL":        {2, 2, bindIfNull},
 		"LIST_CONCAT":   {2, 2, bindListConcat},
-		"LIST_SORT":     {1, 1, bindListSort},
 		"LIST_DISTINCT": {1, 1, bindListDistinct},
 		"RIGHT":         {2, 2, bindLeftRight(false)},
 		"PROPERTIES":    {2, 2, bindProperties},
 	}
+	addListFuncs(scalarFuncs)
+	addLibFuncs(scalarFuncs)
 }
 
 func reverseString(s string) any {
@@ -278,6 +297,9 @@ func numericUnary(name string, f func(any) any, double bool) func(*binder, []*ce
 }
 
 func bindSize(_ *binder, args []*cexpr) *cexpr {
+	if k := args[0].k; k != tList && k != tStruct && k != tAny && k != tNode && k != tRel && k != tRecRel {
+		stringArg("SIZE", args, 0)
+	}
 	a := args[0]
 	if a.k != tList && a.k != tString && a.k != tStruct && a.k != tAny {
 		fail(ClassRejected, "Binder exception: Function SIZE did not receive correct arguments:\nActual:   (%s)\nExpected: (LIST) -> INT64\n          (ARRAY) -> INT64\n          (MAP) -> INT64\n          (STRING) -> INT64\n", a.k)
@@ -315,6 +337,9 @@ func bindLength(_ *binder, args []*cexpr) *cexpr {
 // listing the candidate tables at their table ids, blank elsewhere.
 func bindLabel(b *binder, args []*cexpr) *cexpr {
 	a := args[0]
+	if a.k == tAny {
+		return constExpr(nil, tAny, "") // measured: labels(null)
+	}
 	if a.k != tNode && a.k != tRel {
 		fail(ClassRejected, "Binder exception: Function LABEL did not receive correct arguments:\nActual:   (%s)", a.k)
 	}
@@ -342,6 +367,11 @@ func bindLabel(b *binder, args []*cexpr) *cexpr {
 	}
 	e := unary(tString, func(v any) any { return b.labelOf(v) })(b, args)
 	e.name = "LABEL(" + idName(a) + ",[" + strings.Join(parts, ",") + "])"
+	if len(tables) == 1 {
+		// One candidate table folds to its name (measured: labels(a) of
+		// (a:Asset) is the column Asset).
+		e.name = ids[maxID]
+	}
 	return e
 }
 
@@ -415,7 +445,7 @@ func bindPathList(nodes bool) func(*binder, []*cexpr) *cexpr {
 }
 
 func bindSubstring(_ *binder, args []*cexpr) *cexpr {
-	stringArg("SUBSTRING", args[0])
+	stringArg("SUBSTRING", args, 0)
 	s, start, n := args[0], args[1], args[2]
 	return &cexpr{k: tString, name: "SUBSTR(" + s.name + "," + start.name + "," + n.name + ")", eval: func(r *runner, row []any) any {
 		sv, st, ln := s.eval(r, row), start.eval(r, row), n.eval(r, row)
@@ -424,7 +454,9 @@ func bindSubstring(_ *binder, args []*cexpr) *cexpr {
 		}
 		runes := []rune(sv.(string))
 		from := int(toInt64(st)) - 1 // Kùzu positions are 1-based
-		from = max(from, 0)
+		if from < 0 {
+			return "" // measured: substring('hello', 0, 2) and (-2, 2) are ""
+		}
 		to := min(from+int(toInt64(ln)), len(runes))
 		if from >= len(runes) || to <= from {
 			return ""
@@ -435,7 +467,7 @@ func bindSubstring(_ *binder, args []*cexpr) *cexpr {
 
 func bindLeftRight(left bool) func(*binder, []*cexpr) *cexpr {
 	return func(_ *binder, args []*cexpr) *cexpr {
-		stringArg("LEFT", args[0])
+		stringArg("LEFT", args, 0)
 		s, n := args[0], args[1]
 		return &cexpr{k: tString, eval: func(r *runner, row []any) any {
 			sv, nv := s.eval(r, row), n.eval(r, row)
@@ -443,7 +475,13 @@ func bindLeftRight(left bool) func(*binder, []*cexpr) *cexpr {
 				return nil
 			}
 			runes := []rune(sv.(string))
-			k := min(max(int(toInt64(nv)), 0), len(runes))
+			k := int(toInt64(nv))
+			if k < 0 {
+				// A negative count drops that many from the other end
+				// (measured: left('hello', -2) is "hel").
+				k = max(len(runes)+k, 0)
+			}
+			k = min(k, len(runes))
 			if left {
 				return string(runes[:k])
 			}

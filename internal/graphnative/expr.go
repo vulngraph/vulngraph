@@ -68,6 +68,11 @@ func castName(e *cexpr, to kind) string { return "CAST(" + e.name + ", " + to.St
 func floatName(f float64) string { return strconv.FormatFloat(f, 'f', 6, 64) }
 
 func (b *binder) expr(e cypher.Expr) *cexpr {
+	if b.projected != nil {
+		if p, ok := b.projected[cypher.FormatExpr(e)]; ok {
+			return p
+		}
+	}
 	switch x := e.(type) {
 	case *cypher.NullLit:
 		return constExpr(nil, tAny, "")
@@ -77,6 +82,9 @@ func (b *binder) expr(e cypher.Expr) *cexpr {
 		}
 		return constExpr(false, tBool, "False")
 	case *cypher.IntLit:
+		if x.Big != nil {
+			return constExpr(x.Big, tInt128, x.Big.String())
+		}
 		return constExpr(x.Value, tInt64, strconv.FormatInt(x.Value, 10))
 	case *cypher.FloatLit:
 		return constExpr(x.Value, tDouble, floatName(x.Value))
@@ -86,6 +94,9 @@ func (b *binder) expr(e cypher.Expr) *cexpr {
 		return b.param(x)
 	case *cypher.Variable:
 		v, ok := b.sc.vars[x.Name]
+		if !ok && b.hiddenLambdas[x.Name] {
+			fail(ClassRuntime, "Runtime exception: Lambda paramName %s cannot found.", x.Name)
+		}
 		if !ok {
 			fail(ClassRejected, "Binder exception: Variable %s is not in scope.", x.Name)
 		}
@@ -162,6 +173,9 @@ func (b *binder) property(x *cypher.PropertyAccess) *cexpr {
 	s := b.expr(x.Subject)
 	key := x.Key
 	name := s.name + "." + key
+	if s.k == tStruct {
+		name = "STRUCT_EXTRACT(" + s.name + "," + key + ")"
+	}
 	if s.v != nil && s.v.unwound {
 		name = "STRUCT_EXTRACT(" + s.name + "," + key + ")"
 		switch key {
@@ -174,6 +188,9 @@ func (b *binder) property(x *cypher.PropertyAccess) *cexpr {
 			e.name, e.deps = name, s.deps
 			return e
 		}
+	}
+	if s.v != nil && s.v.projectedSet && !slices.Contains(b.sets.list[s.v.set].names, key) {
+		fail(ClassRejected, "Binder exception: Invalid struct field name: %s.", key)
 	}
 	switch s.k {
 	case tNode, tRel:
@@ -259,40 +276,34 @@ func allTables(cat *Catalog, node bool) []int {
 
 func (b *binder) list(x *cypher.ListLit) *cexpr {
 	items := make([]*cexpr, len(x.Items))
-	names := make([]string, len(x.Items))
-	elem := tAny
 	for i, it := range x.Items {
 		items[i] = b.expr(it)
-		names[i] = items[i].name
-		k := items[i].k
-		switch {
-		case k == tAny:
-		case elem == tAny:
-			elem = k
-		case elem.numeric() && k.numeric():
-			elem = numericJoin(elem, k)
-		}
 	}
 	var elemV *varInfo
 	var fields []string
 	if len(items) > 0 {
 		elemV, fields = items[0].v, items[0].fields
 	}
+	elem := unify(items, unifyList)
+	names := make([]string, len(items))
+	for i, it := range items {
+		names[i] = it.name
+	}
 	return &cexpr{k: tList, elem: elem, elemV: elemV, fields: fields, name: "LIST_CREATION(" + strings.Join(names, ",") + ")", deps: mergeDeps(items...),
 		eval: func(r *runner, row []any) any {
 			out := make([]any, len(items))
 			for i, it := range items {
-				v := it.eval(r, row)
-				if elem == tDouble && v != nil && kindOf(v).numeric() {
-					v = toFloat(v)
-				}
-				out[i] = v
+				out[i] = it.eval(r, row)
 			}
 			return out
 		}}
 }
 
 func (b *binder) mapLit(x *cypher.MapLit) *cexpr {
+	if len(x.Entries) == 0 {
+		// Kùzu's grammar has no empty struct literal (measured).
+		fail(ClassRejected, "Parser exception: Invalid input <{}>: an empty map literal is not supported")
+	}
 	keys := make([]string, len(x.Entries))
 	vals := make([]*cexpr, len(x.Entries))
 	names := make([]string, len(x.Entries))
@@ -340,8 +351,10 @@ func (b *binder) unary(x *cypher.Unary) *cexpr {
 	case cypher.OpPlus:
 		return o
 	}
-	unsupported("the factorial operator")
-	return nil
+	args := []*cexpr{o}
+	e := bindFactorial(b, args)
+	e.name, e.deps = "FACTORIAL("+args[0].name+")", o.deps
+	return e
 }
 
 func zeroOf(v any) any {
@@ -352,11 +365,20 @@ func zeroOf(v any) any {
 }
 
 func (b *binder) index(x *cypher.Index) *cexpr {
-	l, i := b.expr(x.Subject), b.expr(x.Index)
-	if l.k != tList && l.k != tAny {
+	return b.extract(b.expr(x.Subject), b.expr(x.Index))
+}
+
+// extract is l[i], Kùzu's LIST_EXTRACT: 1-based, negative from the end, on
+// a list or a string's characters.
+func (b *binder) extract(l, i *cexpr) *cexpr {
+	if l.k != tList && l.k != tString && l.k != tAny {
 		unsupported("indexing a " + l.k.String())
 	}
-	return &cexpr{k: l.elem, name: "LIST_EXTRACT(" + l.name + "," + i.name + ")", deps: mergeDeps(l, i), eval: func(r *runner, row []any) any {
+	k := l.elem
+	if l.k == tString {
+		k = tString
+	}
+	return &cexpr{k: k, name: "LIST_EXTRACT(" + l.name + "," + i.name + ")", deps: mergeDeps(l, i), eval: func(r *runner, row []any) any {
 		lv, iv := l.eval(r, row), i.eval(r, row)
 		if lv == nil || iv == nil {
 			return nil
@@ -364,6 +386,16 @@ func (b *binder) index(x *cypher.Index) *cexpr {
 		n := toInt64(iv)
 		if n == 0 {
 			fail(ClassRuntime, "Runtime exception: List extract takes 1-based position.")
+		}
+		if s, ok := lv.(string); ok {
+			runes := []rune(s)
+			if n < 0 {
+				n += int64(len(runes)) + 1
+			}
+			if n < 1 || n > int64(len(runes)) {
+				return ""
+			}
+			return string(runes[n-1])
 		}
 		list := lv.([]any)
 		if n < 0 {
@@ -377,40 +409,58 @@ func (b *binder) index(x *cypher.Index) *cexpr {
 }
 
 // slice is list[from:to]: Kùzu's LIST_SLICE, 1-based with the end included
-// (measured: [1,2,3][1:2] is [1,2]).
+// (measured: [1,2,3][1:2] is [1,2]); an omitted bound is 1 or -1.
 func (b *binder) slice(x *cypher.Slice) *cexpr {
 	l := b.expr(x.Subject)
-	if l.k != tList && l.k != tAny {
-		unsupported("slicing a " + l.k.String())
-	}
-	from, to := constExpr(int64(1), tInt64, "1"), (*cexpr)(nil)
+	from := &cexpr{k: tInt64, name: "CAST(1, INT64)", konst: true, val: int64(1), eval: func(*runner, []any) any { return int64(1) }}
+	to := &cexpr{k: tInt64, name: "CAST(-1, INT64)", konst: true, val: int64(-1), eval: func(*runner, []any) any { return int64(-1) }}
 	if x.From != nil {
 		from = b.expr(x.From)
 	}
 	if x.To != nil {
 		to = b.expr(x.To)
 	}
-	name := "LIST_SLICE(" + l.name + "," + from.name + ","
-	if to != nil {
-		name += to.name
+	return b.sliceOf(l, from, to)
+}
+
+// sliceOf is LIST_SLICE(l, from, to) on a list or a string: positions are
+// 1-based and inclusive, 0 is 1, and a negative one counts from the end
+// (measured: list_slice([1,2,3,4], -2, 4) is [3,4], (2, -1) is [2,3,4]).
+func (b *binder) sliceOf(l, from, to *cexpr) *cexpr {
+	if l.k != tList && l.k != tString && l.k != tAny {
+		unsupported("slicing a " + l.k.String())
 	}
-	return &cexpr{k: tList, elem: l.elem, elemV: l.elemV, name: name + ")", deps: mergeDeps(l, from, to), eval: func(r *runner, row []any) any {
-		lv, fv := l.eval(r, row), from.eval(r, row)
-		if lv == nil || fv == nil {
+	return &cexpr{k: l.k, elem: l.elem, elemV: l.elemV, name: "LIST_SLICE(" + l.name + "," + from.name + "," + to.name + ")", deps: mergeDeps(l, from, to), eval: func(r *runner, row []any) any {
+		lv, fv, tv := l.eval(r, row), from.eval(r, row), to.eval(r, row)
+		if lv == nil || fv == nil || tv == nil {
 			return nil
 		}
-		list := lv.([]any)
-		end := int64(len(list))
-		if to != nil {
-			tv := to.eval(r, row)
-			if tv == nil {
-				return nil
-			}
-			end = min(toInt64(tv), end)
+		s, isString := lv.(string)
+		var list []any
+		var runes []rune
+		n := 0
+		if isString {
+			runes = []rune(s)
+			n = len(runes)
+		} else {
+			list = lv.([]any)
+			n = len(list)
 		}
-		start := max(toInt64(fv), 1)
+		pos := func(i int64) int64 {
+			if i < 0 {
+				return int64(n) + i + 1
+			}
+			return i
+		}
+		start, end := max(pos(toInt64(fv)), 1), min(pos(toInt64(tv)), int64(n))
 		if start > end {
+			if isString {
+				return ""
+			}
 			return []any{}
+		}
+		if isString {
+			return string(runes[start-1 : end])
 		}
 		return append([]any{}, list[start-1:end]...)
 	}}

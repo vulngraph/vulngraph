@@ -64,7 +64,7 @@ func bindRange(_ *binder, args []*cexpr) *cexpr {
 }
 
 func bindRepeat(_ *binder, args []*cexpr) *cexpr {
-	stringArg("REPEAT", args[0])
+	stringArg("REPEAT", args, 0)
 	return nullable(tString, args, func(r *runner, v []any) any {
 		n := toInt64(v[1])
 		s := v[0].(string)
@@ -80,6 +80,7 @@ func bindRepeat(_ *binder, args []*cexpr) *cexpr {
 }
 
 func bindToString(_ *binder, args []*cexpr) *cexpr {
+	failUntypedNull(args[0])
 	e := nullable(tString, args, func(r *runner, v []any) any { return castValue(v[0], tString) })
 	e.name = "TO_STRING(" + args[0].name + ")"
 	return e
@@ -90,8 +91,8 @@ func bindToInt64(_ *binder, args []*cexpr) *cexpr {
 }
 
 func bindReplace(_ *binder, args []*cexpr) *cexpr {
-	for _, a := range args {
-		stringArg("REPLACE", a)
+	for i := range args {
+		stringArg("REPLACE", args, i)
 	}
 	return nullable(tString, args, func(r *runner, v []any) any {
 		return strings.ReplaceAll(v[0].(string), v[1].(string), v[2].(string))
@@ -99,8 +100,8 @@ func bindReplace(_ *binder, args []*cexpr) *cexpr {
 }
 
 func bindStringSplit(_ *binder, args []*cexpr) *cexpr {
-	stringArg("STRING_SPLIT", args[0])
-	stringArg("STRING_SPLIT", args[1])
+	stringArg("STRING_SPLIT", args, 0)
+	stringArg("STRING_SPLIT", args, 1)
 	e := nullable(tList, args, func(r *runner, v []any) any {
 		parts := strings.Split(v[0].(string), v[1].(string))
 		out := make([]any, len(parts))
@@ -114,12 +115,12 @@ func bindStringSplit(_ *binder, args []*cexpr) *cexpr {
 }
 
 func bindIfNull(_ *binder, args []*cexpr) *cexpr {
-	k := joinKind(args[0].k, args[1].k)
+	k := unify(args, unifyList)
 	return &cexpr{k: k, eval: func(r *runner, row []any) any {
 		if v := args[0].eval(r, row); v != nil {
-			return widen(v, k)
+			return v
 		}
-		return widen(args[1].eval(r, row), k)
+		return args[1].eval(r, row)
 	}}
 }
 
@@ -132,21 +133,13 @@ func listArg(name string, a *cexpr) {
 func bindListConcat(_ *binder, args []*cexpr) *cexpr {
 	listArg("LIST_CONCAT", args[0])
 	listArg("LIST_CONCAT", args[1])
+	if distinctKinds(args[0].elem, args[1].elem) {
+		fail(ClassRejected, "Binder exception: Cannot bind LIST_CONCAT with parameter type %s and %s.", typeName(args[0]), typeName(args[1]))
+	}
 	e := nullable(tList, args, func(r *runner, v []any) any {
 		return append(slices.Clone(v[0].([]any)), v[1].([]any)...)
 	})
 	e.elem = joinKind(args[0].elem, args[1].elem)
-	return e
-}
-
-func bindListSort(_ *binder, args []*cexpr) *cexpr {
-	listArg("LIST_SORT", args[0])
-	e := nullable(tList, args, func(r *runner, v []any) any {
-		out := slices.Clone(v[0].([]any))
-		slices.SortStableFunc(out, sortCompare)
-		return out
-	})
-	e.elem, e.elemV = args[0].elem, args[0].elemV
 	return e
 }
 

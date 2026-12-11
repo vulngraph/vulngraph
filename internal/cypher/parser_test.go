@@ -111,7 +111,7 @@ var grammarCoverage = []string{
 	`MATCH (n) WHERE n.x = 'tab\there é \U0001F600 \\ \" \'' RETURN n`,
 	`MATCH (n) WHERE n.x = 'it\'s DELETE not really' RETURN n`,
 	"MATCH (n) WHERE n.name = 'DROP TABLE lb' RETURN n",
-	"RETURN -9223372036854775808, 9223372036854775807",
+	"RETURN -9223372036854775808, 9223372036854775807, 9223372036854775808, -170141183460469231731687303715884105728",
 }
 
 func TestParse_GrammarCoverage(t *testing.T) {
@@ -136,7 +136,6 @@ func TestParse_ExpressionShapes(t *testing.T) {
 		{"n.name STARTS WITH 'a'", `(STARTS (. n name) "a")`},
 		{"a IS NOT NULL = true", "(= (notnull a) true)"},
 		{"a IN b IS NULL", "(isnull (IN a b))"},
-		{"n.l[0].x", "(. (idx (. n l) 0) x)"},
 		{"n.l[1..]", "(slice (. n l) 1 _)"},
 		{"n.l[:2]", "(slice (. n l) _ 2)"},
 		// Unary minus binds looser than lookups and factorial, tighter than indexing.
@@ -293,7 +292,8 @@ func TestParse_Errors(t *testing.T) {
 		{"MATCH (n) WHERE 1 < 2 < 3 RETURN n", CodeSyntax, 1, 23},
 		{"MATCH (n) WHERE n:A:B RETURN n", CodeUnsupported, 1, 20},
 		{"MATCH (n) RETURN n.x[]", CodeUnexpectedToken, 1, 22},
-		{"RETURN 9223372036854775808", CodeInvalidNumber, 1, 8},
+		{"RETURN n.l[0].x", CodeUnsupported, 1, 14},
+		{"RETURN 170141183460469231731687303715884105728", CodeInvalidNumber, 1, 8},
 		{"MATCH (a)-[*99999999999999999999]->(b) RETURN b", CodeInvalidNumber, 1, 13},
 		{"RETURN CASE END", CodeUnexpectedToken, 1, 13},
 		{"RETURN ``", CodeSyntax, 1, 8},

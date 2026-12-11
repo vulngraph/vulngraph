@@ -58,7 +58,9 @@ func Compile(cat *Catalog, query string, opts Options) (plan *Plan, err error) {
 		b := &binder{cat: cat, opts: opts, sets: plan.sets, params: params, sc: newScope(), src: query, plan: plan}
 		sp, cols := b.bindSingle(sq)
 		if i == 0 {
-			plan.cols = cols
+			for _, c := range cols {
+				plan.cols = append(plan.cols, cutNUL(c))
+			}
 		} else if len(cols) != len(plan.cols) {
 			fail(ClassRejected, "Binder exception: The number of columns to union/union all must be the same.")
 		}
@@ -98,6 +100,13 @@ type varInfo struct {
 	unwound bool
 	// fields are a struct variable's keys, when known at bind time.
 	fields []string
+	// ends are a rel variable's FROM and TO node variable names.
+	ends [2]string
+	// lambdaParam marks a lambda's parameter.
+	lambdaParam bool
+	// projectedSet marks a lambda parameter over a recursive filter's
+	// projected nodes or rels: only set's keys exist on it.
+	projectedSet bool
 }
 
 type scope struct {
@@ -125,6 +134,12 @@ type binder struct {
 	agg    *aggCollector // set while binding an aggregating projection's items
 	src    string        // the query text, for messages that quote it
 	plan   *Plan
+	// projected maps an expression's printed form to the projected value an
+	// ORDER BY after DISTINCT or aggregation reads instead.
+	projected map[string]*cexpr
+	// hiddenLambdas are enclosing lambdas' parameters, out of scope in a
+	// nested lambda.
+	hiddenLambdas map[string]bool
 }
 
 func (b *binder) newSlot() int {
@@ -274,15 +289,30 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 		}
 		b.sc = merged
 		var keysOut []sortKey
+		if !isReturn && p.Skip == nil && p.Limit == nil {
+			fail(ClassRejected, "Binder exception: In WITH clause, ORDER BY must be followed by SKIP or LIMIT.")
+		}
 		for _, si := range p.OrderBy {
-			if slot, ok := exprText[cypher.FormatExpr(si.Expr)]; ok && hasAggregate(si.Expr) {
+			// An ORDER BY key written as a projected expression reads the
+			// projected value, so it binds after DISTINCT or aggregation too
+			// (measured: RETURN DISTINCT a.provider ORDER BY a.provider).
+			if slot, ok := exprText[cypher.FormatExpr(si.Expr)]; ok && (hasAggregate(si.Expr) || aggregating || p.Distinct) {
 				keysOut = append(keysOut, sortKey{e: slotExpr(slot, next), desc: si.Desc})
 				continue
 			}
 			if hasAggregate(si.Expr) {
 				fail(ClassRejected, "Binder exception: Order by expression %s is not in the projection list.", cypher.FormatExpr(si.Expr))
 			}
+			if aggregating || p.Distinct {
+				// Inside a key, a projected expression reads its projected
+				// value (measured: DISTINCT a.provider ORDER BY lower(a.provider)).
+				b.projected = map[string]*cexpr{}
+				for text, slot := range exprText {
+					b.projected[text] = slotExpr(slot, next)
+				}
+			}
 			keysOut = append(keysOut, sortKey{e: b.expr(si.Expr), desc: si.Desc})
+			b.projected = nil
 		}
 		sorted = &sortStage{keys: keysOut}
 		stages = append(stages, sorted)

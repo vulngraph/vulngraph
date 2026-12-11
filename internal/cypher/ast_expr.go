@@ -1,5 +1,7 @@
 package cypher
 
+import "math/big"
+
 // Expr is any expression node. The concrete types are listed below; an
 // executor switches on them.
 type Expr interface {
@@ -20,7 +22,9 @@ type BoolLit struct {
 // folded in, so -9223372036854775808 is representable.
 type IntLit struct {
 	Value int64
-	Pos   Pos
+	// Big is set, and Value zero, for a literal past INT64: Kùzu's INT128.
+	Big *big.Int
+	Pos Pos
 }
 
 // FloatLit is a floating-point literal (1.5, .5, 1e-3).

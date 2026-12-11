@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"math/big"
 	"strconv"
 	"strings"
 )
@@ -151,7 +152,10 @@ func (p *parser) parsePostfix() Expr {
 		case t.kind == tokLBracket:
 			x = p.parseIndex(x)
 		case t.kind == tokDot:
-			x = p.parsePropertyLookup(x)
+			// Kùzu's grammar reads property lookups before list operators,
+			// so l[1].k does not parse there (measured).
+			p.fail(t, CodeUnsupported, "a property lookup cannot follow a list index or slice",
+				"bind the element first: WITH l[1] AS e RETURN e.k")
 		default:
 			return x
 		}
@@ -215,19 +219,19 @@ func (p *parser) foldNegative(minus token) Expr {
 		return nil
 	}
 	switch p.peekAt(1).kind {
-	case tokBang, tokDot, tokColon:
+	case tokBang, tokDot:
 		return nil
+	case tokColon:
+		if !p.ctx.noLabel {
+			return nil
+		}
 	}
 	p.i++
 	if t.kind == tokFloat {
 		v, _ := strconv.ParseFloat("-"+t.text, 64)
 		return &FloatLit{Value: v, Pos: minus.pos}
 	}
-	v, err := strconv.ParseInt("-"+t.text, 10, 64)
-	if err != nil {
-		p.fail(t, CodeInvalidNumber, "integer -"+t.text+" is out of the INT64 range", "")
-	}
-	return &IntLit{Value: v, Pos: minus.pos}
+	return p.intLit("-"+t.text, t, minus.pos)
 }
 
 // parseLookups parses an atom followed by .key lookups and :Label checks.
@@ -260,6 +264,20 @@ func (p *parser) parsePropertyLookup(x Expr) Expr {
 	return &PropertyAccess{Subject: x, Key: key, Pos: x.Position()}
 }
 
+// intLit parses an integer literal: an INT64, or past its range an INT128
+// as Kùzu reads one (Big set); past INT128 it is refused.
+func (p *parser) intLit(text string, t token, pos Pos) *IntLit {
+	if v, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return &IntLit{Value: v, Pos: pos}
+	}
+	b, ok := new(big.Int).SetString(text, 10)
+	limit := new(big.Int).Lsh(big.NewInt(1), 127)
+	if !ok || b.Cmp(limit) >= 0 || b.Cmp(new(big.Int).Neg(limit)) < 0 {
+		p.fail(t, CodeInvalidNumber, "integer "+text+" is out of the INT128 range", "")
+	}
+	return &IntLit{Big: b, Pos: pos}
+}
+
 func (p *parser) parseAtom() Expr {
 	p.enter()
 	defer p.leave()
@@ -267,11 +285,7 @@ func (p *parser) parseAtom() Expr {
 	switch t.kind {
 	case tokInt:
 		p.i++
-		v, err := strconv.ParseInt(t.text, 10, 64)
-		if err != nil {
-			p.fail(t, CodeInvalidNumber, "integer "+t.text+" is out of the INT64 range", "")
-		}
-		return &IntLit{Value: v, Pos: t.pos}
+		return p.intLit(t.text, t, t.pos)
 	case tokFloat:
 		p.i++
 		v, _ := strconv.ParseFloat(t.text, 64)

@@ -151,7 +151,7 @@ func (cv *converter) node(n nodeRef) explore.NodeValue {
 	for i, name := range s.names {
 		var v any
 		if ix != nil && ix[i] >= 0 {
-			v = nodeProp(cv.snap, cv.cat, n, ix[i])
+			v = cv.value(nodeProp(cv.snap, cv.cat, n, ix[i]))
 		}
 		props[name] = v
 	}
@@ -166,7 +166,7 @@ func (cv *converter) rel(e relRef) explore.RelValue {
 	for i, name := range s.names {
 		var v any
 		if ix != nil && ix[i] >= 0 {
-			v = relProp(cv.snap, cv.cat, e, ix[i])
+			v = cv.value(relProp(cv.snap, cv.cat, e, ix[i]))
 		}
 		props[name] = v
 	}
@@ -179,8 +179,20 @@ func (cv *converter) rel(e relRef) explore.RelValue {
 	}
 }
 
+// cutNUL ends a string at its first NUL byte, as the Ladybug binding reads
+// strings as C strings (measured: 'a\u0000b' comes back as "a", and so
+// does a column named by it).
+func cutNUL(s string) string {
+	if i := strings.IndexByte(s, 0); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
 func (cv *converter) value(v any) any {
 	switch x := v.(type) {
+	case string:
+		return cutNUL(x)
 	case nodeRef:
 		return cv.node(x)
 	case relRef:
@@ -203,7 +215,7 @@ func (cv *converter) value(v any) any {
 	case *structVal:
 		out := make(map[string]any, len(x.keys))
 		for i, k := range x.keys {
-			out[k] = cv.value(x.vals[i])
+			out[cutNUL(k)] = cv.value(x.vals[i])
 		}
 		return out
 	}

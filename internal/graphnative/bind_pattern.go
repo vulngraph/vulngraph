@@ -302,9 +302,14 @@ func (b *binder) bindPart(pp *cypher.PatternPart, ms *matchStage, anchors *[]anc
 	}
 	var recNames []string
 	fixed := 0
-	for _, rp := range el.Rels {
+	for i, rp := range el.Rels {
 		pos := b.bindRelVar(rp)
 		pos.valued = rp.Variable != "" || pp.Variable != ""
+		left, right := el.Nodes[i].Variable, el.Nodes[i+1].Variable
+		if rp.Direction == cypher.DirectionIn {
+			left, right = right, left
+		}
+		pos.v.ends = [2]string{left, right}
 		plan.rels = append(plan.rels, pos)
 		if pos.rec != nil {
 			recNames = append(recNames, rp.Variable)

@@ -4,6 +4,7 @@ package graphnative
 
 import (
 	"math"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,20 +17,36 @@ func (b *binder) caseExpr(x *cypher.Case) *cexpr {
 	if x.Subject != nil {
 		subj = b.expr(x.Subject)
 	}
-	type arm struct{ when, then *cexpr }
-	arms := make([]arm, len(x.Whens))
-	all := []*cexpr{subj}
-	k := tAny
+	whens := make([]*cexpr, len(x.Whens))
+	results := make([]*cexpr, 0, len(x.Whens)+1)
+	for i, w := range x.Whens {
+		whens[i] = b.expr(w.When)
+		if subj != nil {
+			if !comparable(subj.k, whens[i].k) {
+				fail(ClassRejected, "Binder exception: Type Mismatch: Cannot compare types %s and %s", subj.k, whens[i].k)
+			}
+		} else {
+			requireBool(whens[i])
+		}
+		results = append(results, b.expr(w.Then))
+	}
+	if x.Else != nil {
+		results = append(results, b.expr(x.Else))
+	}
+	k := unify(results, unifyCase)
+	thens, els := results[:len(x.Whens)], (*cexpr)(nil)
+	if x.Else != nil {
+		els = results[len(results)-1]
+	}
+	if folded, ok := foldCase(x, subj, thens, els); ok {
+		return folded
+	}
 	var name strings.Builder
 	name.WriteString("CASE")
-	for i, w := range x.Whens {
-		when := b.expr(w.When)
-		then := b.expr(w.Then)
+	all := []*cexpr{subj}
+	for i, when := range whens {
 		whenName := when.name
 		if subj != nil {
-			if !comparable(subj.k, when.k) {
-				fail(ClassRejected, "Binder exception: Type Mismatch: Cannot compare types %s and %s", subj.k, when.k)
-			}
 			// The simple form compares with the WHEN value cast to the
 			// subject's type (measured: EQUALS(a.score,CAST(50, INT32))).
 			wn := when.name
@@ -37,19 +54,12 @@ func (b *binder) caseExpr(x *cypher.Case) *cexpr {
 				wn = castName(when, subj.k)
 			}
 			whenName = "EQUALS(" + subj.name + "," + wn + ")"
-		} else {
-			requireBool(when)
 		}
-		name.WriteString(" WHEN " + whenName + " THEN " + then.name)
-		arms[i] = arm{when, then}
-		all = append(all, when, then)
-		k = joinKind(k, then.k)
+		name.WriteString(" WHEN " + whenName + " THEN " + thens[i].name)
+		all = append(all, when, thens[i])
 	}
-	var els *cexpr
-	if x.Else != nil {
-		els = b.expr(x.Else)
+	if els != nil {
 		all = append(all, els)
-		k = joinKind(k, els.k)
 		name.WriteString(" ELSE " + els.name)
 	} else {
 		name.WriteString(" ELSE ")
@@ -59,20 +69,43 @@ func (b *binder) caseExpr(x *cypher.Case) *cexpr {
 		if subj != nil {
 			sv = subj.eval(r, row)
 		}
-		for _, a := range arms {
-			w := a.when.eval(r, row)
+		for i, when := range whens {
+			w := when.eval(r, row)
 			if subj != nil {
 				w = compareOp(cypher.OpEq, sv, w)
 			}
 			if w == true {
-				return widen(a.then.eval(r, row), k)
+				return thens[i].eval(r, row)
 			}
 		}
 		if els != nil {
-			return widen(els.eval(r, row), k)
+			return els.eval(r, row)
 		}
 		return nil
 	}}
+}
+
+// foldCase is Ladybug's folding of a searched CASE whose every WHEN is a
+// boolean literal: it is the chosen result, named by it (measured: CASE
+// WHEN true THEN 1 ELSE 2.5 END is the column CAST(1, DOUBLE)).
+func foldCase(x *cypher.Case, subj *cexpr, thens []*cexpr, els *cexpr) (*cexpr, bool) {
+	if subj != nil {
+		return nil, false
+	}
+	for _, w := range x.Whens {
+		if _, ok := w.When.(*cypher.BoolLit); !ok {
+			return nil, false
+		}
+	}
+	for i, w := range x.Whens {
+		if w.When.(*cypher.BoolLit).Value {
+			return thens[i], true
+		}
+	}
+	if els != nil {
+		return els, true
+	}
+	return constExpr(nil, tAny, ""), true
 }
 
 func joinKind(a, b kind) kind {
@@ -94,6 +127,9 @@ func widen(v any, k kind) any {
 	}
 	switch k {
 	case tDouble:
+		if _, ok := v.(bool); ok {
+			fail(ClassRuntime, "Conversion exception: Cast failed. %s is not in DOUBLE range.", valueString(v))
+		}
 		return toFloat(v)
 	case tInt64:
 		return toInt64(v)
@@ -118,6 +154,8 @@ func (b *binder) cast(x *cypher.Cast) *cexpr {
 		k = tDouble
 	case "BOOL", "BOOLEAN":
 		k = tBool
+	case "INT128":
+		k = tInt128
 	default:
 		unsupported("CAST to " + x.Type)
 	}
@@ -141,9 +179,19 @@ func castValue(v any, k kind) any {
 		return valueString(v)
 	case tDouble:
 		return toFloat(v)
+	case tBool:
+		if b, ok := v.(bool); ok {
+			return b
+		}
+		fail(ClassRuntime, "Conversion exception: Unsupported casting function from %s to BOOL.", kindOf(v))
+	case tInt128:
+		if b, ok := v.(*big.Int); ok {
+			return b
+		}
+		return toBig(castValue(v, tInt64))
 	case tInt64:
 		if f, ok := v.(float64); ok {
-			return int64(math.Round(f))
+			return int64(math.RoundToEven(f)) // measured: to_int64(2.5) is 2
 		}
 		if bv, ok := v.(bool); ok {
 			if bv {
@@ -162,9 +210,12 @@ func castValue(v any, k kind) any {
 	return v
 }
 
-// valueString renders a scalar as Kùzu's CAST(x AS STRING) does.
+// valueString renders a value as Kùzu's CAST(x AS STRING) does (measured:
+// [1,2], [a,] with a NULL element, {a: x, b: [1,2]}, 1.500000, True).
 func valueString(v any) string {
 	switch x := v.(type) {
+	case nil:
+		return ""
 	case bool:
 		if x {
 			return "True"
@@ -178,6 +229,21 @@ func valueString(v any) string {
 		return floatName(x)
 	case string:
 		return x
+	case []any:
+		parts := make([]string, len(x))
+		for i, e := range x {
+			parts[i] = valueString(e)
+		}
+		return "[" + strings.Join(parts, ",") + "]"
+	case *structVal:
+		parts := make([]string, len(x.keys))
+		for i, k := range x.keys {
+			parts[i] = k + ": " + valueString(x.vals[i])
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	}
+	if s, ok := v.(interface{ String() string }); ok {
+		return s.String()
 	}
 	var sb strings.Builder
 	valueKey(&sb, v)

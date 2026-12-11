@@ -102,7 +102,11 @@ func (pr *printer) bare(e Expr) {
 	case *BoolLit:
 		pr.w(strings.ToUpper(strconv.FormatBool(e.Value)))
 	case *IntLit:
-		pr.w(strconv.FormatInt(e.Value, 10))
+		if e.Big != nil {
+			pr.w(e.Big.String())
+		} else {
+			pr.w(strconv.FormatInt(e.Value, 10))
+		}
 	case *FloatLit:
 		pr.w(formatFloat(e.Value))
 	case *StringLit:

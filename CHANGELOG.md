@@ -25,7 +25,7 @@ contain breaking changes; they are called out in its entry.
   runtime sensor event into an alert-only finding and a `runtime_alert` notification, one per asset,
   sensor, rule and hour, with the key's provenance and an audit row. It is never scored, prioritised,
   adjudicated, suppressed or remediated ([ADR 103](docs/adr/103-runtime-events-as-alerts.md)).
-- `IMAGE_CONTENT_SCAN=on` searches container image files for provider credentials, and
+- `IMAGE_CONTENT_SCAN=on` searches the files of every image layer, including files a later layer deletes, for provider credentials, and
   `IMAGE_MALWARE_SHA256_FILE` matches them against an offline malware hash list. Findings never carry a
   secret's value, and a scan that reaches a cap opens a coverage finding.
 

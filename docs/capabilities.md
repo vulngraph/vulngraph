@@ -331,8 +331,9 @@ findings.
   per asset, sensor, rule and hour. It is never scored, prioritised, adjudicated, suppressed or
   remediated ([ADR 103](adr/103-runtime-events-as-alerts.md)).
 - **Secrets and malware in images, if you opt in.** With `IMAGE_CONTENT_SCAN=on`, the image scan
-  searches each file for provider credentials and, with `IMAGE_MALWARE_SHA256_FILE`, matches file
-  hashes against your offline list. A finding names the file, line and a fingerprint, never the
+  searches each file of every layer for provider credentials and, with `IMAGE_MALWARE_SHA256_FILE`,
+  matches file hashes against your offline list. A file a later layer deletes is still searched,
+  because the earlier layer still holds it. A finding names the file, line and a fingerprint, never the
   value; a scan that reached a cap says so ([configuration](configuration.md)).
 
 ## Observability

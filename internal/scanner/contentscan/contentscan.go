@@ -93,6 +93,10 @@ type Hit struct {
 	// value (or the file's full SHA-256 for malware): enough to tell two
 	// hits apart and to match a known leaked value, not to recover it.
 	Fingerprint string
+	// Removed is a file a newer layer deletes or replaces: the running
+	// container does not see it, but the older layer still holds it, so
+	// anyone who pulls the image can read it.
+	Removed bool
 }
 
 // Result is one image's scan.
@@ -200,6 +204,17 @@ func (z *Session) Done() bool { return z.stopped }
 // read error from r is returned (the walk owns that reader); the scan is then
 // incomplete.
 func (z *Session) File(path string, size int64, r io.Reader) error {
+	return z.file(path, size, r, false)
+}
+
+// RemovedFile examines a regular file that a newer layer deletes or replaces.
+// Its hits are marked Removed. A hit the merged filesystem's copy already
+// produced (same rule, path and fingerprint) is not repeated.
+func (z *Session) RemovedFile(path string, size int64, r io.Reader) error {
+	return z.file(path, size, r, true)
+}
+
+func (z *Session) file(path string, size int64, r io.Reader, removed bool) error {
 	if z.stopped {
 		return nil
 	}
@@ -250,6 +265,7 @@ func (z *Session) File(path string, size int64, r io.Reader) error {
 	if searchable {
 		z.hashed += int64(len(body))
 		for _, hit := range findSecrets(path, body) {
+			hit.Removed = removed
 			z.add(hit)
 		}
 	}
@@ -260,7 +276,7 @@ func (z *Session) File(path string, size int64, r io.Reader) error {
 			if name != "" {
 				title += ": " + name
 			}
-			z.add(Hit{Kind: KindMalware, Rule: "malware-sha256", Title: title, Path: path, Fingerprint: hex.EncodeToString(sum[:])})
+			z.add(Hit{Kind: KindMalware, Rule: "malware-sha256", Title: title, Path: path, Fingerprint: hex.EncodeToString(sum[:]), Removed: removed})
 		}
 	}
 	return nil

@@ -99,6 +99,7 @@ func (s RegistryImageSource) readManifests(img v1.Image) (*manifestWalk, error) 
 	}
 	if s.Content != nil {
 		w.content = s.Content.Start()
+		w.contentSeen = map[string]struct{}{}
 	}
 	if w.maxFile <= 0 {
 		w.maxFile = defaultMaxManifestBytes
@@ -160,6 +161,9 @@ type manifestWalk struct {
 	// content searches the files the walk passes for secrets and malware
 	// hashes (contentscan); nil searches none.
 	content *contentscan.Session
+	// contentSeen holds the plain files the content scan read from a newer
+	// layer (scanPlain); kept only while content scanning is on.
+	contentSeen map[string]struct{}
 
 	// Tombstones read from the layer currently being walked; see commitWhiteouts.
 	pendingResolved []string
@@ -258,6 +262,12 @@ func (w *manifestWalk) readEntry(hdr *tar.Header, tr io.Reader) error {
 		return nil
 	}
 	if !w.wanted(clean) {
+		// Not in the merged filesystem, but this layer still carries it:
+		// `COPY creds` then `RUN rm creds` leaves creds readable by anyone
+		// who pulls the image.
+		if hdr.Typeflag == tar.TypeReg {
+			return w.scanRemoved(clean, hdr.Size, tr)
+		}
 		return nil
 	}
 	if w.execs != nil {
@@ -282,7 +292,7 @@ func (w *manifestWalk) readEntry(hdr *tar.Header, tr io.Reader) error {
 			// binary) still replaces an older layer's binary at this path.
 			w.resolved[clean] = struct{}{}
 		}
-		return w.scanContent(clean, hdr.Size, tr)
+		return w.scanPlain(clean, hdr.Size, tr)
 	case kind.IsLanguage():
 		return w.parseLanguage(kind, clean, hdr.Size, tr)
 	case kind == pkginventory.KindRpmDB:
@@ -297,7 +307,7 @@ func (w *manifestWalk) readEntry(hdr *tar.Header, tr io.Reader) error {
 		return fmt.Errorf("read %s: %w", clean, err)
 	}
 	w.keep(clean, data)
-	return nil
+	return w.scanContent(clean, hdr.Size, bytes.NewReader(data))
 }
 
 // noteUnreadHardlink records a hardlink at a manifest path whose target the walk
@@ -422,6 +432,31 @@ func (w *manifestWalk) scanContent(clean string, size int64, r io.Reader) error 
 		return fmt.Errorf("read %s: %w", clean, err)
 	}
 	return nil
+}
+
+// scanRemoved hands the content scan a file a newer layer deletes or replaces.
+func (w *manifestWalk) scanRemoved(clean string, size int64, r io.Reader) error {
+	if w.content == nil || w.content.Done() {
+		return nil
+	}
+	if err := w.content.RemovedFile(clean, size, r); err != nil {
+		return fmt.Errorf("read %s: %w", clean, err)
+	}
+	return nil
+}
+
+// scanPlain scans a file that is neither a manifest nor an executable. Such a
+// file does not settle its path for the package walk, so an older layer's copy
+// at the same path reaches here too; contentSeen tells the two apart.
+func (w *manifestWalk) scanPlain(clean string, size int64, r io.Reader) error {
+	if w.content == nil || w.content.Done() {
+		return nil
+	}
+	if _, newer := w.contentSeen[clean]; newer {
+		return w.scanRemoved(clean, size, r)
+	}
+	w.contentSeen[clean] = struct{}{}
+	return w.scanContent(clean, size, r)
 }
 
 // contentResult is the content scan's result, nil when none ran. A walk that

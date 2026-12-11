@@ -33,18 +33,16 @@ func writeTar(w io.Writer, entries ...entry) error {
 	return tw.Close()
 }
 
-// The walk hands the merged filesystem's files to the content scan: a secret
-// in a plain file, in a language manifest and in an executable is found, and
-// one whited out by a newer layer is not.
+// The walk hands every regular file of every layer to the content scan: a
+// secret in a plain file, in a language manifest and in an executable is
+// found, and so is one a newer layer deletes, marked as removed.
 func TestContentScan_LayerWalk(t *testing.T) {
 	src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{}, nil)}
 	base := layerOf(t, 0,
 		reg("app/.env", 0o644, "TOKEN="+testToken+"\n"),
-		reg("app/removed.env", 0o644, "TOKEN="+testToken+"x\n"),
 		reg("app/node_modules/x/package.json", 0o644, `{"name":"x","version":"1.0.0","token":"`+testToken+`"}`),
 	)
 	top := layerOf(t, 0,
-		reg("app/.wh.removed.env", 0o644, ""),
 		reg("usr/local/bin/run.sh", 0o755, "#!/bin/sh\nexport T="+testToken+"\n"),
 	)
 	w, err := src.readManifests(imageOf(t, base, top))
@@ -54,9 +52,52 @@ func TestContentScan_LayerWalk(t *testing.T) {
 	require.True(t, res.Complete)
 	var paths []string
 	for _, h := range res.Hits {
+		require.False(t, h.Removed, h.Path)
 		paths = append(paths, h.Path)
 	}
 	require.ElementsMatch(t, []string{"/app/.env", "/app/node_modules/x/package.json", "/usr/local/bin/run.sh"}, paths)
+}
+
+// COPY creds, then RUN rm creds: the running container has no creds, but the
+// first layer still holds them, so the scan reports them, marked removed.
+// Overwriting the file in a later layer is the same.
+func TestContentScan_SecretDeletedInALaterLayerIsFound(t *testing.T) {
+	src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{}, nil)}
+	first := layerOf(t, 0,
+		reg("app/creds", 0o600, "TOKEN="+testToken+"\n"),
+		reg("app/config", 0o644, "TOKEN=gh"+"p_"+strings.Repeat("cD4", 12)+"\n"),
+	)
+	second := layerOf(t, 0,
+		reg("app/.wh.creds", 0o644, ""),
+		reg("app/config", 0o644, "nothing here\n"),
+	)
+	w, err := src.readManifests(imageOf(t, first, second))
+	require.NoError(t, err)
+	res := w.contentResult()
+	require.True(t, res.Complete)
+	require.Len(t, res.Hits, 2)
+	for _, h := range res.Hits {
+		require.True(t, h.Removed, h.Path)
+	}
+	fs := contentFindings("image/sha256:a", "app:1", *res, time.Now())
+	require.Len(t, fs, 2)
+	for _, f := range fs {
+		require.Equal(t, "secret", f.Type)
+		require.Equal(t, "true", f.Metadata["removed_by_later_layer"])
+		require.Contains(t, f.Description, "earlier layer still holds it")
+	}
+}
+
+// A file whose identical copy is in the merged filesystem is reported once,
+// as the live copy.
+func TestContentScan_SameSecretInTwoLayersIsOneHit(t *testing.T) {
+	src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{}, nil)}
+	body := "TOKEN=" + testToken + "\n"
+	w, err := src.readManifests(imageOf(t, layerOf(t, 0, reg("app/.env", 0o644, body)), layerOf(t, 0, reg("app/.env", 0o644, body))))
+	require.NoError(t, err)
+	res := w.contentResult()
+	require.Len(t, res.Hits, 1)
+	require.False(t, res.Hits[0].Removed)
 }
 
 // A walk that stopped early did not reach every file: the content scan is

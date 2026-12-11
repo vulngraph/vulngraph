@@ -185,3 +185,18 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	c.n += int64(n)
 	return n, err
 }
+
+// A file a newer layer deleted is scanned and its hits marked removed; the
+// same secret at the same path already seen live is not repeated.
+func TestRemovedFile(t *testing.T) {
+	body := "token=" + ghToken + "\n"
+	z := New(Limits{}, nil).Start()
+	require.NoError(t, z.RemovedFile("app/creds", int64(len(body)), strings.NewReader(body)))
+	require.NoError(t, z.File("app/.env", int64(len(body)), strings.NewReader(body)))
+	require.NoError(t, z.RemovedFile("app/.env", int64(len(body)), strings.NewReader(body)))
+	hits := z.Result().Hits
+	require.Len(t, hits, 2)
+	require.True(t, hits[0].Removed)
+	require.Equal(t, "/app/creds", hits[0].Path)
+	require.False(t, hits[1].Removed)
+}

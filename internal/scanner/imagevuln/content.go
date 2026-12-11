@@ -48,6 +48,11 @@ func contentFindings(imgID, ref string, res contentscan.Result, now time.Time) [
 			"(the first 16 hex characters of its SHA-256).", h.Title, h.Path, h.Line, ref, h.Fingerprint)
 		remediation := "Rotate the credential now: anyone who can pull the image can read it. Then rebuild the image " +
 			"without it and pass the credential at run time (a secret store or a mounted secret)."
+		if h.Removed {
+			desc += " A later layer deletes or replaces the file, so a running container does not see it, but the " +
+				"earlier layer still holds it: deleting a file in a later build step does not take it out of the image."
+			remediation += " Deleting the file in a later step is not enough: use a build secret or a multi-stage build."
+		}
 		if h.Kind == contentscan.KindMalware {
 			sev, typ = finding.SeverityCritical, "malware"
 			desc = fmt.Sprintf("%s: the SHA-256 of %s in image %s (%s) is on the configured malware list.", h.Title, h.Path, ref, h.Fingerprint)
@@ -67,9 +72,7 @@ func contentFindings(imgID, ref string, res contentscan.Result, now time.Time) [
 			Region:       "global",
 			CheckID:      "image-content-" + h.Rule,
 			DetectedAt:   now,
-			Metadata: map[string]string{
-				"image_ref": ref, "path": h.Path, "line": fmt.Sprint(h.Line), "fingerprint": h.Fingerprint, "rule": h.Rule,
-			},
+			Metadata:     hitMetadata(ref, h),
 		})
 	}
 	if !res.Complete {
@@ -92,4 +95,14 @@ func contentFindings(imgID, ref string, res contentscan.Result, now time.Time) [
 		})
 	}
 	return out
+}
+
+func hitMetadata(ref string, h contentscan.Hit) map[string]string {
+	m := map[string]string{
+		"image_ref": ref, "path": h.Path, "line": fmt.Sprint(h.Line), "fingerprint": h.Fingerprint, "rule": h.Rule,
+	}
+	if h.Removed {
+		m["removed_by_later_layer"] = "true"
+	}
+	return m
 }

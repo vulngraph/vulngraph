@@ -768,7 +768,8 @@ groups:
       # reconcileResolvedFindings source filter ("cspm"/"iac_terraform" only),
       # osv.go's reconcileSupplyChain ("supply_chain" only), and each source's
       # own collector for a bespoke resolver). gcp_scc closes only as
-      # provider_closed, which JunkRate leaves out. Their junk rate can only ever
+      # provider_closed, which JunkRate leaves out; azure_defender closes as
+      # provider_closed or manual (dismissed in Defender), never as fixed. Their junk rate can only ever
       # resolve via resource_gone, so it is guaranteed to hit this threshold once
       # they accumulate enough volume. This exclusion is deliberately
       # preventative. iac_terraform is NOT excluded: sync_lifecycle.go resolves
@@ -786,9 +787,9 @@ groups:
       # rather than churn.
       - alert: GraphCheckJunkRateHigh
         expr: |-
-          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace="__NAMESPACE__", component="worker", source!="aws_guardduty", source!="gcp_scc", source!="iac", source!="nuclei", source!="ci_access"}[10m])) > 0.9
+          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace="__NAMESPACE__", component="worker", source!="aws_guardduty", source!="gcp_scc", source!="azure_defender", source!="iac", source!="nuclei", source!="ci_access"}[10m])) > 0.9
           and on (namespace, check_id, source)
-          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace="__NAMESPACE__", component="worker", source!="aws_guardduty", source!="gcp_scc", source!="iac", source!="nuclei", source!="ci_access"}[10m])) == 1
+          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace="__NAMESPACE__", component="worker", source!="aws_guardduty", source!="gcp_scc", source!="azure_defender", source!="iac", source!="nuclei", source!="ci_access"}[10m])) == 1
         for: 24h
         labels:
           severity: warning

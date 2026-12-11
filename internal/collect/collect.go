@@ -166,6 +166,16 @@ const (
 	GuardDutyFindingType    = "guardduty_finding"
 )
 
+// DefenderAlertsFamily is the scope family ("<subscription>/defender:alerts")
+// an Azure sweep declares complete when it read every Defender for Cloud alert
+// in the subscription; DefenderAlertType is its type label. Like the GuardDuty
+// family it is a finding listing, never an asset enumeration: the sync worker
+// reads it to close stored Defender findings the listing no longer returns.
+const (
+	DefenderAlertsFamily = "defender:alerts"
+	DefenderAlertType    = "defender_alert"
+)
+
 // MarkComplete records a proven-complete enumeration. It is the ONLY writer of
 // Result.CompletedEnumerations — a hand-rolled append bypasses the validation
 // below, and an invalid completeness claim is the single input the deletion

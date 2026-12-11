@@ -1687,7 +1687,9 @@
       "status": "unmeasured",
       "entries": [
         "collection:internal/collect/azure:collectDefender",
-        "module:internal/collect/azure/defender.go"
+        "collection:internal/collect/azure:collectDefenderAlerts",
+        "module:internal/collect/azure/defender.go",
+        "module:internal/collect/azure/defender_alerts.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

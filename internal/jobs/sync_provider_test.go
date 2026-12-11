@@ -246,3 +246,26 @@ func TestReconcileProviderClosures_HydrateErrorResolvesNothing(t *testing.T) {
 	}, nil)
 	require.Empty(t, svc.resolved)
 }
+
+// A complete Defender listing closes this connector's open Defender threat
+// findings it did not return, in any region; without the claim nothing is read.
+func TestReconcileDefenderAlerts_ResolvesOnlyProvenAbsence(t *testing.T) {
+	stored := func(id, typ, connector string) finding.Finding {
+		return finding.Finding{ID: id, Source: defenderSource, Type: typ, Region: "westeurope",
+			Metadata: map[string]string{finding.ProvenanceConnectorKey: connector}}
+	}
+	svc := &fakeProviderReconciler{stored: []finding.Finding{
+		stored("aged-out", "threat", "conn-a"),
+		stored("still-listed", "threat", "conn-a"),
+		stored("other-subscription", "threat", "conn-b"),
+		gdStored("guardduty", "westeurope", "threat", "conn-a"),
+	}}
+	scope := collect.ScopeEnumeration{Scope: "sub-1/" + collect.DefenderAlertsFamily, Types: []string{collect.DefenderAlertType}}
+	reconcileDefenderAlerts(context.Background(), svc, "conn-a", []collect.ScopeEnumeration{scope}, map[string]bool{"still-listed": true})
+	require.Equal(t, []string{"aged-out"}, resolvedIDs(svc.resolved))
+	require.Equal(t, []finding.ResolutionReason{finding.ReasonProviderClosed}, svc.reasons)
+
+	none := &fakeProviderReconciler{stored: svc.stored, keysErr: errors.New("must not be called")}
+	reconcileDefenderAlerts(context.Background(), none, "conn-a", nil, nil)
+	require.Empty(t, none.resolved)
+}

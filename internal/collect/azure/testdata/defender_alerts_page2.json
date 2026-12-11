@@ -1,0 +1,72 @@
+{
+  "value": [
+    {
+      "id": "/subscriptions/sub-1/resourceGroups/rg-aks/providers/Microsoft.Security/locations/westeurope/alerts/2517000000000000000_cccc",
+      "name": "2517000000000000000_cccc",
+      "properties": {
+        "status": "Active",
+        "timeGeneratedUtc": "2026-12-10T09:00:00.000Z",
+        "alertDisplayName": "Privileged container detected",
+        "alertType": "K8S_PrivilegedContainer",
+        "description": "Kubernetes audit log analysis detected a new privileged container.",
+        "severity": "Low",
+        "productComponentName": "Containers",
+        "resourceIdentifiers": [
+          {"type": "AzureResource", "azureResourceId": "/subscriptions/sub-1/resourceGroups/rg-aks/providers/Microsoft.ContainerService/managedClusters/aks-prod"}
+        ]
+      }
+    },
+    {
+      "id": "/subscriptions/sub-1/resourceGroups/rg-data/providers/Microsoft.Security/locations/westeurope/alerts/2517000000000000000_dddd",
+      "name": "2517000000000000000_dddd",
+      "properties": {
+        "status": "Dismissed",
+        "timeGeneratedUtc": "2026-12-01T09:00:00.000Z",
+        "alertDisplayName": "Access from a Tor exit node to a storage account",
+        "alertType": "Storage.Blob_TorAnomaly",
+        "severity": "High",
+        "resourceIdentifiers": [
+          {"type": "AzureResource", "azureResourceId": "/subscriptions/sub-1/resourceGroups/rg-data/providers/Microsoft.Storage/storageAccounts/stdata"}
+        ]
+      }
+    },
+    {
+      "id": "/subscriptions/sub-1/resourceGroups/rg-data/providers/Microsoft.Security/locations/westeurope/alerts/2517000000000000000_eeee",
+      "name": "2517000000000000000_eeee",
+      "properties": {
+        "status": "Resolved",
+        "timeGeneratedUtc": "2026-11-20T09:00:00.000Z",
+        "alertDisplayName": "Unusual deletion in a Key Vault",
+        "alertType": "KV_UnusualDeletion",
+        "severity": "Medium",
+        "resourceIdentifiers": [
+          {"type": "AzureResource", "azureResourceId": "/subscriptions/sub-1/resourceGroups/rg-data/providers/Microsoft.KeyVault/vaults/kv-unknown"}
+        ]
+      }
+    },
+    {
+      "id": "/subscriptions/sub-1/providers/Microsoft.Security/locations/westeurope/alerts/2517000000000000000_ffff",
+      "name": "2517000000000000000_ffff",
+      "properties": {
+        "status": "Active",
+        "timeGeneratedUtc": "2026-12-10T10:00:00.000Z",
+        "alertDisplayName": "Sample alert",
+        "alertType": "SIMULATED_Alert",
+        "severity": "Critical-ish"
+      }
+    },
+    {
+      "id": "/subscriptions/sub-1/providers/Microsoft.Security/locations/westeurope/alerts/2517000000000000000_old",
+      "name": "2517000000000000000_old",
+      "properties": {
+        "status": "Active",
+        "timeGeneratedUtc": "2026-01-01T10:00:00.000Z",
+        "alertType": "VM_Old",
+        "severity": "High",
+        "resourceIdentifiers": [
+          {"type": "AzureResource", "azureResourceId": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/vm-web-1"}
+        ]
+      }
+    }
+  ]
+}

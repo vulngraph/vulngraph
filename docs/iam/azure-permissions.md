@@ -17,10 +17,19 @@ The built-in `Reader` role (`*/read`) covers every ARM read:
 | Key Vault metadata | `Microsoft.KeyVault/vaults/keys/read`, `vaults/secrets/read` (ARM returns attributes only, never secret values) | 8.3.1–8.3.4, 8.3.9, 8.3.11 |
 | RBAC | `Microsoft.Authorization/roleAssignments/read`, `roleDefinitions/read` | 5.3.3, 5.3.5, 5.4, 5.7, 3.1.1 |
 | Defender for Cloud | `Microsoft.Security/pricings/read`, `securityContacts/read`, `settings/read`, `serverVulnerabilityAssessmentsSettings/read`, `iotSecuritySolutions/read` | 8.1.x, 8.2.1 |
+| Defender for Cloud alerts | `Microsoft.Security/alerts/read` | threat findings (`azure_defender`) |
 | Policy | `Microsoft.Authorization/policyAssignments/read`, `policySetDefinitions/read`, `policyDefinitions/read` | 8.1.10, 8.1.11 |
 | Monitor | `Microsoft.Insights/diagnosticSettings/read` (subscription and per resource), `activityLogAlerts/read`, `components/read` | 6.1.1.1–6.1.1.4, 6.1.2.x, 6.1.3.1, 6.1.4 |
 | Log destinations | `Microsoft.Storage/storageAccounts/read`, `Microsoft.OperationalInsights/workspaces/tables/read` | 6.1.1.3, activity-log retention |
 | Other | `Microsoft.Easm/workspaces/read`, `Microsoft.Devices/IotHubs/read`, `Microsoft.Resources/subscriptions/read` | 8.1.16, 8.2.1, tenant ID |
+
+Defender for Cloud alerts need no role beyond `Reader` (`Security Reader` also
+grants `Microsoft.Security/alerts/read`). Each sweep reads every alert in the
+subscription. Active and in-progress alerts become `threat` findings, one per
+resource and alert type. An alert that is dismissed becomes a `manual`
+resolution, a resolved alert becomes `provider_closed`, and an alert the
+complete listing no longer returns is also closed as `provider_closed`. If any
+page of the listing fails, the sweep records no alerts and closes none.
 
 If the activity log is sent to a storage account or workspace in another
 subscription, the connector needs `Reader` there as well. Without it, 6.1.1.3

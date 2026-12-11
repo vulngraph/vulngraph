@@ -205,6 +205,19 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// gateways, AKS, Databricks, locks, Network Watcher and Bastion.
 	collectResourcePosture(ctx, &result, cred, subscriptionID, now)
 
+	// Defender for Cloud alerts, read last so they join every asset collected
+	// above. A failed read is logged and closes nothing; it does not make the
+	// asset inventory partial. Completeness is declared after the findings are
+	// in the result, as for GuardDuty.
+	if alerts, err := collectDefenderAlerts(ctx, armc, subscriptionID, result.Assets, now); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Int("status", statusCode(err)).
+			Msg("azure defender alerts read skipped; open alerts are unknown this sweep and none are closed")
+	} else {
+		result.Findings = append(result.Findings, alerts.Findings...)
+		result.ClosedFindings = append(result.ClosedFindings, alerts.Closures...)
+		result.MarkComplete(subscriptionID+"/"+collect.DefenderAlertsFamily, []string{collect.DefenderAlertType}, len(alerts.Findings))
+	}
+
 	return result, nil
 }
 

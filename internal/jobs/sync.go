@@ -490,6 +490,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// listing did not return. Best-effort, like the reconcile above.
 	if runErr == nil {
 		reconcileGuardDutyFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
+		reconcileDefenderAlerts(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
 		reconcileProviderClosures(ctx, w.findings, c.ID, res.ClosedFindings, recorded.emitted)
 	}
 

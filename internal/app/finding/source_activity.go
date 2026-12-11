@@ -44,6 +44,7 @@ var ExpectedActivitySources = []string{
 	"ghas_code_scanning",
 	"ghas_secrets",
 	"gcp_scc",
+	"azure_defender",
 	"iac",
 	"iac_terraform",
 	"ci_access",

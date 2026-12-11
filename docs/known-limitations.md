@@ -168,7 +168,36 @@ limits are in [capabilities](capabilities.md).
   recommend marking a critical, alert or emergency rule expected on recurrence alone, but a model can
   ignore its instructions or misread the data; a person decides.
 - **Runtime events do not feed scoring.** They never change a risk score, a decision or a
-  suppression; Vulngraph does not use "this process ran" as evidence.
+  suppression; Vulngraph does not use "this process ran" as evidence. The opt-in runtime alerts
+  (`RUNTIME_EVENT_FINDINGS=critical`) are alert-only findings that every scoring, belief,
+  suppression and remediation path refuses ([ADR 103](adr/103-runtime-events-as-alerts.md)).
+- **No first-party runtime sensor, file integrity monitoring or behavioural baselining.** Vulngraph
+  ships no eBPF agent, watches no files on a node and learns no "normal" for a workload. Those are
+  delegated to Falco, Tetragon, Sysdig Secure, GuardDuty Runtime Monitoring and Defender for Cloud,
+  whose events and findings Vulngraph imports.
+- **Host-level events still have no node asset.** A Kubernetes node asset is planned once the graph
+  engine work merges; until then an event with no pod attaches to the cluster.
+- **Drift detection has known blind spots.** A script run by an interpreter the image ships, or a
+  binary started through the image's own dynamic loader, execs a file the image holds and is not
+  drift. An executable on a mounted volume is not in the image and reads as drift. A Falco or Sysdig
+  event is checked only when it states `evt.type` execve or execveat and `proc.exepath`. Drift is
+  unknown, never clean, for an image that was not scanned, was walked only in part or holds more
+  than 65,536 executables, and for a container whose status names no image digest.
+- **Runtime alerts are deduplicated through the findings store.** Two serve replicas that take the
+  same event in the same hour can both send its alert. A runtime alert has no score, so a channel
+  with a minimum score above 0 never receives it, and it names no owner, so owner-scoped channels do
+  not either.
+- **GuardDuty ECS container findings do not join an asset.** GuardDuty names the running task's
+  container; the ECS collector models containers from task definitions under their service, and no
+  reliable join exists between the two.
+- **A Defender for Cloud alert joins only what the Azure connector collects.** An alert on a
+  resource type Vulngraph does not collect (an Arc machine, a scale-set instance) keeps the ARM id
+  Defender sent, with the ARM type as its resource type.
+- **The image secret scan has a scope.** Files over 1 MiB, documentation and test directories and
+  the Debian snakeoil key are not searched; a language package manifest is searched, an OS package
+  database is not. The rule pack covers fixed provider formats only, so a password in a config file
+  is not found. Disk snapshots are not searched yet: the scanner pod that reads them cannot write
+  findings.
 - **Agent federation takes a public issuer, exact claims and fresh tokens.** The issuer's discovery
   document and keys are fetched over https from public addresses, so an issuer reachable only on a
   private network cannot be used. Subjects are matched exactly (no wildcards), so a CI system with

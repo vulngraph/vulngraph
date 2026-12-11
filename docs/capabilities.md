@@ -298,8 +298,42 @@ read, and `get_finding_context` carries the finding's own suppression, so a sile
 not described as an open problem. On the Anthropic provider the
 conversation so far is cached between the steps of a tool loop. MCP `add_note` and the
 [notes](notes.md) on an asset or finding give assistants the context people recorded, and
-`investigate_resource` carries the [runtime events](runtime-events.md) your Falco or Tetragon sensor
+`investigate_resource` carries the [runtime events](runtime-events.md) your runtime sensor
 reported for the asset (samples, context only, never used for scoring).
+
+## Runtime
+
+Vulngraph runs no sensor of its own. It takes what the sensors and cloud detectors you already run
+report, attaches it to the asset it is about, and shows it beside that asset's exposure and
+findings.
+
+- **Cloud threat detections become findings.** GuardDuty findings (AWS), Security Command Center
+  threats (GCP) and Microsoft Defender for Cloud alerts (Azure, with the existing `Reader` role) are
+  imported as `threat` findings on the resource they name. A Defender alert dismissed or resolved
+  in Azure closes its finding, and so does one a complete listing no longer returns; a failed read
+  closes nothing. A GuardDuty EKS runtime finding moves onto the Kubernetes connector's pod when
+  exactly one collected cluster states the EKS cluster's OIDC issuer and the pod is live; an ECS
+  container finding stays keyed by its task container, which no collected asset matches.
+- **Sensor events arrive over one endpoint.** Falco (through Falcosidekick), Tetragon (through a log
+  shipper), Sysdig Secure (Event Forwarder) and GuardDuty Runtime Monitoring (EventBridge) post their
+  own JSON to `POST /api/runtime-events/{cluster}` with a `runtime_events` key. Each event attaches by
+  exact id to the pod's workload, the pod or the cluster, or is kept as unmatched
+  ([runtime events](runtime-events.md)).
+- **Container drift.** The image scan records every executable path in each image. An exec a sensor
+  reports in a container whose image does not hold that path, or an exec from memory, is stored as
+  a "Container drift" sample on the workload. An image that was not scanned, was walked only in part
+  or holds more than 65,536 executables is unknown, never clean.
+- **What an event hit.** The runtime events section, the investigation and the chat show the images
+  the sampled containers run, their open, critical, high and known-exploited findings, and the
+  asset's internet exposure.
+- **Alerts, if you opt in.** With `RUNTIME_EVENT_FINDINGS=critical`, a critical event from an
+  authenticated key raises an alert-only finding and a `runtime_alert` notification, at most one
+  per asset, sensor, rule and hour. It is never scored, prioritised, adjudicated, suppressed or
+  remediated ([ADR 103](adr/103-runtime-events-as-alerts.md)).
+- **Secrets and malware in images, if you opt in.** With `IMAGE_CONTENT_SCAN=on`, the image scan
+  searches each file for provider credentials and, with `IMAGE_MALWARE_SHA256_FILE`, matches file
+  hashes against your offline list. A finding names the file, line and a fingerprint, never the
+  value; a scan that reached a cap says so ([configuration](configuration.md)).
 
 ## Observability
 

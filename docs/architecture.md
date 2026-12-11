@@ -43,7 +43,7 @@ The stages run over three stores.
 
 **The graph is a disposable projection, never a store of record**
 ([ADR-003](adr/003-postgres-clickhouse.md),
-[ADR-074](adr/074-graph-engine-rebuild-gate-is-a-content-digest.md)). It is rebuilt from
+[ADR-074](adr/074-ladybug-rebuild-gate-is-a-content-digest.md)). It is rebuilt from
 ClickHouse on correlate sweeps, gated by a content digest of the load set.
 `graph_engine_rebuild_phase_seconds{phase}` exposes the read/build/risk-BFS/snapshot split.
 A pod restart warm-loads its PVC snapshot instead of rebuilding, and deleting the PVC is safe because

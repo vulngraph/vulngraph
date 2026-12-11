@@ -257,10 +257,13 @@ func TestNativeSetNodeColumnsRefusesNonStringID(t *testing.T) {
 	require.ErrorContains(t, err, "not a string")
 }
 
-// Chains of variable-length hops that graph engine answers at once stay fast on
-// the native engine: a selective filter far down the chain anchors it, and
-// a walk nothing reads, under a projection that does not count rows,
-// expands as a set of endpoints.
+// Chains of variable-length hops stay fast on the native engine: a
+// selective filter far down the chain anchors it, and a walk nothing reads,
+// under a projection that does not count rows, expands as a set of
+// endpoints. Enumerating the walks instead does not finish inside the
+// deadline, so the bound has headroom for a loaded CI runner (the slowest
+// query takes about 0.5s on a laptop and 2.4s on a shared runner) while a
+// lost set expansion still fails it.
 func TestNativeVarLengthChainsStayFast(t *testing.T) {
 	if testing.Short() {
 		t.Skip("loads the large synthetic graph")
@@ -277,7 +280,7 @@ func TestNativeVarLengthChainsStayFast(t *testing.T) {
 		"MATCH (a:Asset) WHERE EXISTS { MATCH (a)-[*1..6]-(b:IamRole) } RETURN count(*)",
 	} {
 		start := time.Now()
-		err := eng.ReadCypher(context.Background(), 5*time.Second*raceSlowdown, func(gq GraphQuerier) error {
+		err := eng.ReadCypher(context.Background(), 10*time.Second*raceSlowdown, func(gq GraphQuerier) error {
 			res, err := gq.QueryUntrusted(q, cypherResultBudget)
 			if err != nil {
 				return err
@@ -286,6 +289,6 @@ func TestNativeVarLengthChainsStayFast(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err, q)
-		assert.Less(t, time.Since(start), 2*time.Second*raceSlowdown, q)
+		assert.Less(t, time.Since(start), 5*time.Second*raceSlowdown, q)
 	}
 }

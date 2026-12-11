@@ -32,7 +32,7 @@ func TestDepthCapRefusesDeepValues(t *testing.T) {
 			assert.Equal(t, ClassResourceLimit, errClass(t, err))
 			assert.Equal(t, deepMessage, err.Error())
 			assert.Zero(t, held)
-			assert.Less(t, time.Since(start), time.Second)
+			assert.Less(t, time.Since(start), time.Second*raceSlowdown)
 		})
 	}
 	// Without a pool nothing but the cap stops the nesting.
@@ -40,7 +40,7 @@ func TestDepthCapRefusesDeepValues(t *testing.T) {
 	got := run(t, testCatalog(t), testGraph(t), "WITH list_reduce(range(1, 6000000), (acc, y) -> [acc]) AS z RETURN size(to_string(z)) AS s", nil)
 	require.NotNil(t, got.err)
 	assert.Equal(t, deepMessage, got.err.Message)
-	assert.Less(t, time.Since(start), time.Second)
+	assert.Less(t, time.Since(start), time.Second*raceSlowdown)
 }
 
 // The cap is the deepest a value may be: 64 levels build, compare, group,
@@ -121,7 +121,7 @@ func TestDeadlineStopsListScans(t *testing.T) {
 			require.Error(t, err)
 			assert.Equal(t, ClassInterrupted, errClass(t, err), "%v", err)
 			assert.Zero(t, held)
-			assert.Less(t, time.Since(start), 900*time.Millisecond)
+			assert.Less(t, time.Since(start), 900*time.Millisecond*raceSlowdown)
 		})
 	}
 }

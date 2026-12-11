@@ -30,10 +30,6 @@ contain breaking changes; they are called out in its entry.
 - `IMAGE_CONTENT_SCAN=on` searches the files of every image layer, including files a later layer deletes, for provider credentials, and
   `IMAGE_MALWARE_SHA256_FILE` matches them against an offline malware hash list. Findings never carry a
   secret's value, and a scan that reaches a cap opens a coverage finding.
-- vulngraph.ai has a live demo graph: a slice of the bundled demo connector's Acme estate after the correlation
-  rules, which you can drag, pan, zoom and inspect, with six guided questions from the example catalogue that
-  highlight where their query matches. `go run ./cmd/site-demo-gen` generates it from the demo connector, and
-  `scripts/check-site.py` now allows relative same-origin script files and nothing else.
 - 24 more worked graph questions in the Cypher catalogue: roles anyone can assume, people who federate into
   escalating or secret-reading roles, the second ring of assets, identities and k8s workloads 1–3 hops from
   the internet, exposure that was not measured, public, unencrypted or unread stores holding sensitive data,

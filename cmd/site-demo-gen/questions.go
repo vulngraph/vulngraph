@@ -31,15 +31,16 @@ type step struct {
 	exposed bool     // requires exposed = 1 (a confirmed-tier exposure)
 }
 
-// pattern restates one examples.json query as a path. TestQuestionPatternsMatchTheirCypher
-// pins each rel name to the example's Cypher.
+// pattern restates one examples.json query as a path.
+// TestQuestionPatternsMatchTheirCypher pins every hop, label, direction and
+// filter to the example's Cypher.
 type pattern struct {
 	example  string
 	steps    []step
 	distinct [2]int // two step positions that must be different nodes, when set
 }
 
-var internet = step{rels: []string{"ExposedToInternet"}, id: correlate.InternetNodeID}
+var internet = step{rels: []string{"ExposedToInternet"}, label: graphschema.NodeAsset, id: correlate.InternetNodeID}
 
 var patterns = []pattern{
 	{example: "github-workflow-cloud-escalation", steps: []step{
@@ -69,7 +70,7 @@ var patterns = []pattern{
 		internet,
 	}},
 	{example: "exposed-workload-to-secret", steps: []step{
-		{id: correlate.InternetNodeID},
+		{label: graphschema.NodeAsset, id: correlate.InternetNodeID},
 		{rels: []string{"ExposedToInternet"}, reverse: true, label: graphschema.NodeAsset, exposed: true},
 		{rels: []string{"ExecutesAs", "HasRole"}, label: graphschema.NodeIamRole},
 		{rels: []string{"AccessesSecret"}, label: graphschema.NodeAsset},

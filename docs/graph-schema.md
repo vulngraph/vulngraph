@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `1c6ad248ec829a36`.
+Schema fingerprint: `1010d9da43a8a402`.
 
 ## Query rules
 
@@ -256,7 +256,7 @@ Only loaded relationships can be traversed; a query over any other returns nothi
 | `InVPC` | Asset → Asset | no: unfed: in_vpc is TierUnsynced, so nothing reaches this table — and nothing ever did, because every in_vpc destination type is in NeverSyncTypes (fetched but never loaded). The DDL stays because dropping a rel table is a checksum change with no benefit | `via` | asset lives in this VPC |
 | `Binds` | Asset → Asset | yes | `via` | k8s RBAC binding (ClusterRoleBinding→ClusterRole) |
 | `BindsK8sWorkload` | K8sWorkload → Asset | yes | `via` | k8s ServiceAccount → ClusterRoleBinding — src is :K8sWorkload, not :Asset. Split of `binds`, which defaults to Binds (Asset→Asset); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. Without this split every SA→binding row would be discarded at COPY (k8s_service_account is K8sWorkload-labeled), so no query could reach a ClusterRole from the identity that holds it. |
-| `AccessesSecret` | IamRole → Asset | yes | `via` | IAM role can read this secret (AWS Secrets Manager, SSM SecureString or GCP Secret Manager) |
+| `AccessesSecret` | IamRole → Asset | yes | `via` | identity can read this secret: an IAM role or IAM user reads a Secrets Manager secret or SSM SecureString (secret_access rule), or a GCP service account reads a Secret Manager secret (GCP collector); dst is the secret:* sentinel when a grant covers every secret |
 | `FederatedAccess` | Repo → IamRole | yes | `trust_type`, `subject`, `provenance`, `confidence`, `workflow_path`, `evidence`, `execution`, `coverage`, `condition` | GitHub Actions OIDC → cloud role |
 | `FederatedAccessK8sWorkload` | K8sWorkload → IamRole | yes | `trust_type`, `subject`, `provenance`, `confidence`, `workflow_path`, `evidence`, `execution`, `coverage`, `condition` | GKE Workload Identity / IRSA: k8s ServiceAccount → cloud role — src is :K8sWorkload, not :Repo. Split of `federated_access`, which defaults to FederatedAccess (Repo→IamRole); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. Without the split every k8s_service_account→gcp_service_account edge would be discarded at COPY while the github_repo-sourced edges load fine — a label mismatch the drop detector cannot see, because it only reports rel tables that lose SOME rows, not ALL of one producer's. |
 | `FederatedAccessAsset` | Asset → IamRole | yes | `trust_type`, `subject`, `provenance`, `confidence`, `workflow_path`, `evidence`, `execution`, `coverage`, `condition` | an Asset-labeled identity federates into this cloud role: a human identity (Okta/Google) or a GitHub workflow declaring the role — src is :Asset, not :Repo. Split of `federated_access`, which defaults to FederatedAccess (Repo→IamRole); buildEdgeRows reroutes here when the source carries the catch-all Asset label. |

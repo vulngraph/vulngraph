@@ -23,6 +23,10 @@ import (
 // not change with the day it is generated.
 var checkTime = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
+// secretWildcardID is the node a wildcard secret grant points at: the
+// secret_access rule's target, seeded by graphstore. Both keep it unexported.
+const secretWildcardID = "secret:*"
+
 // rules are the correlation rules from the worker's registry
 // (cmd/graph/worker.go) that read asset types the demo estate has. Each is a
 // pure function of the inventory view.
@@ -113,7 +117,10 @@ func render(ctx context.Context) ([]byte, error) {
 			all = append(all, fromAsset(e, "Derived by the correlation rule "+r.Name()))
 		}
 	}
-	all = append(all, escalationEdges(assets, analysis.Paths)...)
+	escalation, _ := ciem.EscalationEdges(assets, analysis.Paths)
+	for _, e := range escalation {
+		all = append(all, fromAsset(e, "Derived by the CIEM escalation analysis"))
+	}
 
 	nodes := candidateNodes(assets, analysis.Findings, res.Findings)
 	edges, rels := loadedEdges(all, nodes)
@@ -149,38 +156,17 @@ func render(ctx context.Context) ([]byte, error) {
 func fromAsset(e asset.Edge, source string) edge {
 	out := edge{Src: e.SrcID, Dst: e.DstID, Type: e.EdgeType, Source: source}
 	for _, k := range sortedKeys(e.Properties) {
-		if v := e.Properties[k]; v != "" && k != "origin" && k != "rule" {
+		// A correlated edge's rule is its source; a CIEM edge's rule is the technique.
+		if v := e.Properties[k]; v != "" && k != "origin" && (k != "rule" || e.Properties["origin"] != "correlate") {
 			out.Props = append(out.Props, kv{k, v})
 		}
 	}
 	return out
 }
 
-// escalationEdges mirrors the sync worker's ciemEscalationEdges
-// (internal/jobs/sync_ciem.go): one can_escalate_to edge per detected
-// source → concrete target principal.
-func escalationEdges(assets []asset.Asset, paths []ciem.PrivescResult) []edge {
-	known := map[string]bool{}
-	for _, a := range assets {
-		known[a.ID] = true
-	}
-	var out []edge
-	for _, p := range paths {
-		for _, target := range p.TargetPrincipals {
-			if !known[p.SourcePrincipal] || !known[target] || target == p.SourcePrincipal {
-				continue
-			}
-			out = append(out, edge{
-				Src: p.SourcePrincipal, Dst: target, Type: "can_escalate_to",
-				Source: "Derived by the CIEM escalation analysis", Props: []kv{{"technique", p.Rule.ID}},
-			})
-		}
-	}
-	return out
-}
-
 // candidateNodes is every inventory asset the graph can hold, plus the
-// sentinel nodes the loader seeds: the internet and the DSPM data classes.
+// sentinel nodes graphstore.seedSentinels creates on every load: the internet,
+// the wildcard secret and the DSPM data classes, named as it names them.
 func candidateNodes(assets []asset.Asset, privesc []ciem.PrivescFinding, sample []finding.Finding) map[string]node {
 	byResource := map[string][]finding.Finding{}
 	for _, f := range append(checks.Default().Run(assets, checkTime), sample...) {
@@ -192,7 +178,9 @@ func candidateNodes(assets []asset.Asset, privesc []ciem.PrivescFinding, sample 
 		})
 	}
 	out := map[string]node{correlate.InternetNodeID: {
-		ID: correlate.InternetNodeID, Name: "Internet", Type: "internet", Label: graphschema.NodeAsset, Kind: "internet",
+		ID: correlate.InternetNodeID, Name: "internet", Type: "internet", Label: graphschema.NodeAsset, Kind: "internet",
+	}, secretWildcardID: {
+		ID: secretWildcardID, Name: "all secrets (wildcard)", Type: "secret_wildcard", Label: graphschema.NodeAsset, Kind: "data",
 	}}
 	dataClass, _ := graphschema.NodeLabelByName(graphschema.NodeDataClass)
 	for _, id := range dataClass.Props[0].Values {

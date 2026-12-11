@@ -542,10 +542,17 @@
   },
   {
    "id": "internet",
-   "name": "Internet",
+   "name": "internet",
    "type": "internet",
    "label": "Asset",
    "kind": "internet"
+  },
+  {
+   "id": "secret:*",
+   "name": "all secrets (wildcard)",
+   "type": "secret_wildcard",
+   "label": "Asset",
+   "kind": "data"
   },
   {
    "id": "sg-0a1b2c3d4e5f60001",
@@ -588,6 +595,19 @@
    "source": "Derived by the correlation rule secret_access"
   },
   {
+   "src": "arn:aws:iam::demo-acme:role/acme-ec2-admin",
+   "dst": "secret:*",
+   "type": "accesses_secret",
+   "rel": "AccessesSecret",
+   "source": "Derived by the correlation rule secret_access",
+   "props": [
+    [
+     "scope",
+     "wildcard"
+    ]
+   ]
+  },
+  {
    "src": "arn:aws:iam::demo-acme:role/acme-web",
    "dst": "arn:aws:secretsmanager:us-east-1:demo-acme:secret:prod/orders-db-AbCdEf",
    "type": "accesses_secret",
@@ -602,8 +622,12 @@
    "source": "Derived by the CIEM escalation analysis",
    "props": [
     [
-     "technique",
+     "rule",
      "aws-privesc-11"
+    ],
+    [
+     "steps",
+     "Principal \"acme-web\" has the required permissions: [iam:PassRole ec2:RunInstances] → Launch an EC2 instance with a privileged instance profile → SSH or SSM into the instance → Use the instance metadata service to obtain role credentials"
     ]
    ]
   },
@@ -1227,7 +1251,7 @@
   "AccessesSecret": {
    "from": "IamRole",
    "to": "Asset",
-   "doc": "IAM role can read this secret (AWS Secrets Manager, SSM SecureString or GCP Secret Manager)"
+   "doc": "identity can read this secret: an IAM role or IAM user reads a Secrets Manager secret or SSM SecureString (secret_access rule), or a GCP service account reads a Secret Manager secret (GCP collector); dst is the secret:* sentinel when a grant covers every secret"
   },
   "AllowsFrom": {
    "from": "Asset",
@@ -1350,9 +1374,9 @@
     ]
    ],
    "edges": [
-    2,
-    17,
-    24
+    3,
+    18,
+    25
    ]
   },
   {
@@ -1369,9 +1393,9 @@
     ]
    ],
    "edges": [
-    1,
-    17,
-    24
+    2,
+    18,
+    25
    ]
   },
   {
@@ -1391,12 +1415,12 @@
     ]
    ],
    "edges": [
-    11,
     12,
-    19,
-    22,
-    24,
-    27
+    13,
+    20,
+    23,
+    25,
+    28
    ]
   },
   {
@@ -1412,8 +1436,8 @@
     ]
    ],
    "edges": [
-    11,
-    14
+    12,
+    15
    ]
   },
   {
@@ -1431,8 +1455,8 @@
    ],
    "edges": [
     0,
-    12,
-    14
+    13,
+    15
    ]
   },
   {
@@ -1447,7 +1471,7 @@
     ]
    ],
    "edges": [
-    2
+    3
    ]
   }
  ]

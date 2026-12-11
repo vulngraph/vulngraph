@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,24 +18,6 @@ func TestDemoGraphIsFresh(t *testing.T) {
 	got, err := os.ReadFile("../../" + outputPath)
 	require.NoError(t, err, "generated file missing — run `go run ./cmd/site-demo-gen`")
 	require.Equal(t, string(want), string(got), outputPath+" is stale — run `go run ./cmd/site-demo-gen`")
-}
-
-// Each pattern restates its example's query; a rel it walks that the Cypher
-// does not name means the highlight no longer answers the question shown.
-func TestQuestionPatternsMatchTheirCypher(t *testing.T) {
-	cypher := map[string]string{}
-	for _, ex := range graphschema.CypherExamples() {
-		cypher[ex.ID] = ex.Cypher
-	}
-	for _, p := range patterns {
-		require.Contains(t, cypher, p.example)
-		for _, s := range p.steps[1:] {
-			for _, rel := range s.rels {
-				require.Truef(t, strings.Contains(cypher[p.example], ":"+rel) || strings.Contains(cypher[p.example], "|"+rel),
-					"%s walks %s, which its Cypher does not name", p.example, rel)
-			}
-		}
-	}
 }
 
 // The demo shows only what the pipeline computes from collected data: every

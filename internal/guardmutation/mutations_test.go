@@ -207,6 +207,26 @@ var mutations = []Mutation{
 		Why: "an undecodable resource policy reads as evaluated-clean and closes the open public-policy finding",
 	},
 	{
+		Guard: "TestEvaluabilityHooksAreAnalysable", Pkg: "./internal/checks",
+		File: "internal/checks/breadth.go",
+		Old:  "\tConclusive: publicAccessObserved,\n", New: "\tConclusive: func(a asset.Asset) bool { m := a.Metadata; return m[\"public_access\"] != publicAccessUnknown },\n",
+		Why: "a hook that reads metadata through an alias gets a short derived key set, and compliance projects its evidence away",
+	},
+	{
+		Guard: "TestRequiredKeysGeneratedIsCurrent", Pkg: "./internal/checks",
+		File: "internal/checks/required_keys_gen.go",
+		Old:  `"gcp-cloudrun-unauthenticated":                     {"invoker_public", "public", "public_access"},`,
+		New:  `"gcp-cloudrun-unauthenticated":                     {"public", "public_access"},`,
+		Why:  "a stale generated hook-key set drops invoker_public, and compliance reads an unread Cloud Run invoker binding as evaluated",
+	},
+	{
+		Guard: "TestReducedEvidenceAgreesWithTheFullAsset", Pkg: "./internal/app/compliance",
+		File: "internal/checks/required_keys_gen.go",
+		Old:  `"gcp-cloudrun-unauthenticated":                     {"invoker_public", "public", "public_access"},`,
+		New:  `"gcp-cloudrun-unauthenticated":                     {"public", "public_access"},`,
+		Why:  "a short hook-key set strips invoker_public from the compliance sample, which then counts an unread invoker binding as evaluated",
+	},
+	{
 		Guard: "TestCloudSQLPublicIPLeavesUnknownUnevaluated", Pkg: "./internal/checks",
 		File: "internal/checks/breadth.go",
 		Old:  "\tConclusive: publicAccessObserved,\n", New: "",
@@ -6086,4 +6106,9 @@ var extraGuards = []string{
 	// Iterates rpmDBPaths: every path is both classified for the layer walker
 	// and read by InventoryPackages.
 	"TestEveryRPMDBPathIsRead",
+	// Read the checks package's source through keyscan.Scan, or iterate the
+	// check registry, so mechanical discovery cannot see them.
+	"TestEvaluabilityHooksAreAnalysable",
+	"TestRequiredKeysGeneratedIsCurrent",
+	"TestReducedEvidenceAgreesWithTheFullAsset",
 }

@@ -255,9 +255,12 @@ func (s *Service) evidenceSpec(ids []string) EvidenceSpec {
 			}
 			for _, k := range chk.RequiredKeys {
 				keySet[k] = true
-				// An evaluability hook judges the values of the evidence, so the
-				// sample must keep them.
-				if chk.Conclusive != nil || chk.Settles != nil {
+				// A Conclusive hook judges the values of the evidence, so the
+				// sample must keep them. A Settles hook's values are kept
+				// through HookKeys below; every Settles check's RequiredKeys are
+				// among them, and TestReducedEvidenceAgreesWithTheFullAsset fails
+				// if one ever needs more.
+				if chk.Conclusive != nil {
 					valueSet[k] = true
 				}
 				// IAM evaluability removes partial role/tier evidence before

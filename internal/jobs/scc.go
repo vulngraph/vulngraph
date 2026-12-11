@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -144,6 +146,7 @@ func (SCCWorker) Timeout(_ *river.Job[RefreshSCCArgs]) time.Duration {
 func (w *SCCWorker) Work(ctx context.Context, _ *river.Job[RefreshSCCArgs]) error {
 	found, err := w.fetcher.Fetch(ctx)
 	if err != nil {
+		w.recordUnread(ctx, err)
 		return fmt.Errorf("Work: fetch scc: %w", err)
 	}
 	unresolved := 0
@@ -181,7 +184,57 @@ func (w *SCCWorker) Work(ctx context.Context, _ *river.Job[RefreshSCCArgs]) erro
 			name: "scc", source: sccSource, typ: sccThreatType, provenance: scope,
 			inScope: func(string) bool { return true },
 		}, findingIDs(found))
+		w.closeUnread(ctx)
 	}
 	log.FromContext(ctx).Info().Int("findings", len(found)).Msg("scc threat findings refreshed")
 	return nil
+}
+
+// sccUnreadCheckID names the coverage finding a failed SCC fetch opens.
+const sccUnreadCheckID = "gcp-scc-listing-unread"
+
+func sccUnreadID(scope string) string { return dbutil.DeterministicID(sccUnreadCheckID, scope) }
+
+// recordUnread opens a coverage finding for a fetch that failed: nothing was
+// imported or closed, so SCC threats stay open, those on deleted resources
+// included (they are listing-owned), and that must be visible rather than
+// read as live threats alone. Best-effort: the job is failing anyway.
+func (w *SCCWorker) recordUnread(ctx context.Context, err error) {
+	scope := w.fetcher.Scope()
+	cov := []finding.Finding{{
+		ID:       sccUnreadID(scope),
+		Source:   sccSource,
+		Type:     "coverage",
+		Severity: finding.SeverityLow,
+		Title:    "Security Command Center threats of " + scope + " could not be listed",
+		Description: "The SCC fetch failed, so no SCC threat was imported or closed. Threats SCC no longer lists stay " +
+			"open, including those on resources since deleted, until a fetch succeeds.\n\nReason: " + err.Error(),
+		Remediation:  "Grant the SCC principal securitycenter.findings.list on the organization and check the SCC API is enabled.",
+		ResourceType: "gcp_organization",
+		ResourceID:   scope,
+		ResourceName: scope,
+		Region:       "global",
+		CheckID:      sccUnreadCheckID,
+		DetectedAt:   time.Now(),
+	}}
+	stampFindingProvenance(cov, scope)
+	if rerr := w.findings.RecordObserved(ctx, cov); rerr != nil {
+		log.FromContext(ctx).Warn().Err(rerr).Msg("scc: listing-unread coverage finding not recorded")
+	}
+}
+
+// closeUnread resolves the coverage finding once a fetch succeeded.
+func (w *SCCWorker) closeUnread(ctx context.Context) {
+	stored, err := w.closer.ByIDs(ctx, []string{sccUnreadID(w.fetcher.Scope())})
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("scc: listing-unread coverage finding not read; it closes on a later fetch")
+		return
+	}
+	open := slices.DeleteFunc(stored, finding.Finding.Resolved)
+	if len(open) == 0 {
+		return
+	}
+	if err := w.closer.Resolve(ctx, open, finding.ReasonFixed); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("scc: listing-unread coverage finding not resolved; it closes on a later fetch")
+	}
 }

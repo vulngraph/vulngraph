@@ -3,10 +3,12 @@ package aws
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/collect"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -432,4 +435,70 @@ func accessKeyPrincipal(d *gdtypes.AccessKeyDetails, accountID, region string) (
 		return "", "iam_role"
 	}
 	return "", "iam_user"
+}
+
+// guardDutyListingUnreadCheckID names the coverage finding an account gets
+// while a region's GuardDuty listing is not proven complete.
+const guardDutyListingUnreadCheckID = "aws-guardduty-listing-unread"
+
+// guardDutyUnread collects, per region, why its GuardDuty listing was not
+// proven complete this sweep. Safe for the region fan-out.
+type guardDutyUnread struct {
+	mu      sync.Mutex
+	regions map[string]string
+}
+
+func (u *guardDutyUnread) note(region, reason string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.regions[region] = reason
+}
+
+func (u *guardDutyUnread) drop(region string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.regions, region)
+}
+
+// apply adds the account's listing-unread coverage finding when any region's
+// listing was not complete, or the closure of that finding when every region's
+// was. While it is open, GuardDuty threats in those regions are neither closed
+// by the listing reconcile nor for a deleted resource (listing-owned), so an
+// old threat staying open is visible as a broken listing, not as a live threat
+// alone.
+func (u *guardDutyUnread) apply(result *collect.Result, accountID string, now time.Time) {
+	id := dbutil.DeterministicID(guardDutyListingUnreadCheckID, accountID)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if len(u.regions) == 0 {
+		result.ClosedFindings = append(result.ClosedFindings, collect.FindingClosure{
+			ID: id, Source: "aws_guardduty", Reason: finding.ReasonFixed, Note: "every region's GuardDuty listing read in full",
+		})
+		return
+	}
+	regions := slices.Sorted(maps.Keys(u.regions))
+	lines := make([]string, len(regions))
+	for i, r := range regions {
+		lines[i] = r + ": " + u.regions[r]
+	}
+	result.Findings = append(result.Findings, finding.Finding{
+		ID:       id,
+		Source:   "aws_guardduty",
+		Type:     "coverage",
+		Severity: finding.SeverityLow,
+		Title:    fmt.Sprintf("GuardDuty findings of account %s could not be listed in full in %d region(s)", accountID, len(regions)),
+		Description: "A GuardDuty listing that is not complete closes nothing: threats it would have dropped stay open, " +
+			"including those on resources since deleted, and threats it did not return are not imported. A region with " +
+			"GuardDuty disabled lists no detector and is complete; this is a read that failed or was capped.\n\n" +
+			strings.Join(lines, "\n"),
+		Remediation: "Grant the connector's role guardduty:ListDetectors, ListFindings and GetFindings in these regions, " +
+			"or archive old findings so the listing fits its page cap.",
+		ResourceType: "cloud_account",
+		ResourceID:   "aws:" + accountID,
+		ResourceName: accountID,
+		Region:       "global",
+		CheckID:      guardDutyListingUnreadCheckID,
+		DetectedAt:   now,
+		Metadata:     map[string]string{"guardduty_unread_regions": strings.Join(regions, ",")},
+	})
 }

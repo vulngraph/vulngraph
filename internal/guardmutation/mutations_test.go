@@ -2492,6 +2492,20 @@ var mutations = []Mutation{
 		Why:  "removed files spend the live files' budget, and layers are read newest-first, so a build tree a later layer deletes starves the base layers the container runs of their secret scan",
 	},
 	{
+		Guard: "TestGuardDutyUnread", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/guardduty.go",
+		Old:  "\tif len(u.regions) == 0 {\n",
+		New:  "\tif true {\n",
+		Why:  "a GuardDuty listing that fails or is capped every sweep leaves its threats, those on deleted resources included, open forever with nothing saying the listing is broken",
+	},
+	{
+		Guard: "TestSCCWorker_FailedFetchIsAVisibleGap", Pkg: "./internal/jobs",
+		File: "internal/jobs/scc.go",
+		Old:  "\t\tw.recordUnread(ctx, err)\n",
+		New:  "",
+		Why:  "an SCC fetch that fails every run leaves its threats, those on deleted resources included, open forever with nothing saying the listing is broken",
+	},
+	{
 		Guard: "TestChartRuntimeEventFindingsOffByDefault", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/values.yaml",
 		Old:  "  runtimeEventFindings: \"off\"\n",

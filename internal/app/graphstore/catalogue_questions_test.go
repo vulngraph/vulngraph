@@ -342,14 +342,6 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 			clusterAdmin("pod-exp-admin", "sa-exp", "crb-exp"), clusterAdmin("pod-behind", "sa-behind", "crb-behind")}},
 		{"k8s-reachable-pods-cluster-admin", true, []catalogueRow{
 			clusterAdmin("pod-exp-admin", "sa-exp", "crb-exp"), clusterAdmin("pod-behind", "sa-behind", "crb-behind")}},
-		// sa-wif and sa-irsa each carry an executes_as beside the federation
-		// edge, as the GKE and IRSA correlators emit, and sa-annot only the
-		// executes_as: still one row per pod. The ServiceAccount→identity
-		// relationships are aggregated into via, so they are not returned.
-		{"k8s-reachable-pods-cloud-role", true, []catalogueRow{
-			row([]string{"pod-wif", "sa-wif", "gsa-1"}, "ExecutesAsK8sServiceAccount"),
-			row([]string{"pod-irsa", "sa-irsa", "role-irsa"}, "ExecutesAsK8sServiceAccount"),
-			row([]string{"pod-annot", "sa-annot", "role-annot"}, "ExecutesAsK8sServiceAccount")}},
 		{"sso-okta-users-cloud-admin", false, []catalogueRow{
 			oktaAdmin("okta:alice", "okta:group:g1", "sso_group:Admins", "ps-admin", "aws:111"),
 			oktaAdmin("okta:alice", "okta:group:g1", "sso_group:Admins", "ps-admin", "aws:222"),
@@ -377,9 +369,37 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 		})
 	}
 
-	t.Run("k8s-reachable-pods-cloud-role via", func(t *testing.T) {
+	// sa-wif and sa-irsa each carry an executes_as beside the federation edge,
+	// as the GKE and IRSA correlators emit, and sa-annot only the executes_as:
+	// still one row per pod and identity, carrying one of its links as e and
+	// every link's label in via. Which of two links e holds is engine order.
+	t.Run("k8s-reachable-pods-cloud-role", func(t *testing.T) {
+		const q = "k8s-reachable-pods-cloud-role"
+		require.Equal(t, []string{"pod-wif sa-wif gsa-1", "pod-irsa sa-irsa role-irsa", "pod-annot sa-annot role-annot"},
+			catalogueNodeTuples(t, svc, q))
+		nodes, edges := catalogueGraph(t, svc, q)
+		require.ElementsMatch(t, []string{"pod-wif", "sa-wif", "gsa-1", "pod-irsa", "sa-irsa", "role-irsa",
+			"pod-annot", "sa-annot", "role-annot"}, nodes)
+		link := map[string]string{}
+		var podEdges []string
+		for _, e := range edges {
+			if strings.Contains(e, " -ExecutesAsK8sServiceAccount-> ") {
+				podEdges = append(podEdges, e)
+				continue
+			}
+			src, _, _ := strings.Cut(e, " -")
+			require.NotContains(t, link, src, "one link per ServiceAccount row: %s", e)
+			link[src] = e
+		}
+		require.ElementsMatch(t, []string{"pod-wif -ExecutesAsK8sServiceAccount-> sa-wif",
+			"pod-irsa -ExecutesAsK8sServiceAccount-> sa-irsa", "pod-annot -ExecutesAsK8sServiceAccount-> sa-annot"}, podEdges)
+		require.Contains(t, []string{"sa-wif -ExecutesAsK8sWorkload-> gsa-1", "sa-wif -FederatedAccessK8sWorkload-> gsa-1"}, link["sa-wif"])
+		require.Contains(t, []string{"sa-irsa -ExecutesAsK8sWorkload-> role-irsa", "sa-irsa -FederatedAccessK8sWorkload-> role-irsa"}, link["sa-irsa"])
+		require.Equal(t, "sa-annot -ExecutesAsK8sWorkload-> role-annot", link["sa-annot"])
+		require.Len(t, link, 3)
+
 		var via [][]any
-		for _, r := range catalogueRows(t, svc, "k8s-reachable-pods-cloud-role") {
+		for _, r := range catalogueRows(t, svc, q) {
 			via = append(via, r["via"].([]any))
 		}
 		both := []any{"ExecutesAsK8sWorkload", "FederatedAccessK8sWorkload"}

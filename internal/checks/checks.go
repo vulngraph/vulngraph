@@ -281,11 +281,12 @@ func tieredExposureTitle(confirmed, possible string) func(asset.Asset) string {
 // pins the copies.
 const publicAccessUnknown = "unknown"
 
-// resourcePolicyRead is the Conclusive of every check that reads a
-// resource-policy public_access tier: a policy that could not be read or
-// decoded is neither a violation nor clean, so it must not close an open
-// finding.
-func resourcePolicyRead(a asset.Asset) bool {
+// publicAccessObserved is the Conclusive of every check whose evidence the
+// collector grades in public_access: an unknown tier (a resource policy that
+// could not be read or decoded, a Cloud SQL instance returned without its IP
+// configuration) is neither a violation nor clean, so it must not close an
+// open finding.
+func publicAccessObserved(a asset.Asset) bool {
 	return a.Metadata["public_access"] != publicAccessUnknown
 }
 

@@ -197,16 +197,23 @@ contain breaking changes; they are called out in its entry.
 - The graph's `public` and `public_tier` agree: `public` is 1 exactly when the tier is possible (1) or confirmed
   (2). A confirmed or possible grade now stands without a `public` flag, so a DynamoDB table, Backup vault or
   other resource with a public resource policy, an MSK cluster with public brokers and a public EKS or GKE
-  endpoint read public where they read 0. GCS buckets, GCP images
-  and disk snapshots, EBS and RDS snapshots and AMIs now record `public_access` (confirmed or none) beside
-  `public`, so a bucket with an `allUsers` or `allAuthenticatedUsers` binding grades 2, not 1. A DynamoDB table
-  or Backup vault whose resource policy could not be read, and an EBS or RDS snapshot whose share attribute could
-  not be read, record `public_access=unknown` (tier 3) instead of reading as not public. Every resource-policy
-  public check (DynamoDB, Backup, EFS, EventBridge, KMS, SQS, SNS, ECR, Secrets Manager and Lambda) now stays
-  unevaluated on that value. A policy the collector could not decode already recorded it, and those checks
-  read it as clean, so an undecodable policy closed an open finding; it no longer does. The DSPM summary, its
-  public lenses and the worklist count from these columns, so their counts can change. The schema notes said a
-  publicly accessible database is tier 2; it is 1.
+  endpoint read public where they read 0. GCS buckets, GCP images and disk snapshots, EBS and RDS snapshots and
+  AMIs now record `public_access` (confirmed or none) beside `public`, so a bucket with an `allUsers` or
+  `allAuthenticatedUsers` binding grades 2, not 1. A DynamoDB table or Backup vault whose resource policy could
+  not be read, an EBS or RDS snapshot whose share attribute could not be read, and an EKS cluster whose public
+  endpoint's allowlist came back empty record `public_access=unknown` (tier 3) instead of reading as not public.
+  The DSPM summary, its public lenses and the worklist count from these columns, so their counts can change. The
+  schema notes said a publicly accessible database is tier 2; it is 1.
+- Every resource-policy public check (DynamoDB, Backup, EFS, EventBridge, KMS, SQS, SNS, ECR, Secrets Manager
+  and Lambda) and `gcp-cloudsql-public-ip` now stay unevaluated on `public_access=unknown`. The EFS,
+  EventBridge, KMS, SQS, SNS, ECR and Secrets Manager collectors already recorded it for a policy they could not
+  decode, and a Cloud SQL instance returned without its IP configuration recorded it beside `public=false`;
+  those checks read both as clean, so the finding closed. It no longer does.
+- One-time costs after upgrading: the changed logic of those 11 checks changes the check registry fingerprint,
+  so each connector runs one full-asset check backfill; the new `public_access` keys change the metadata hash of
+  every snapshot, AMI, GCS bucket and GCP image, so those assets are rewritten once; and private snapshots,
+  AMIs, buckets and images, now graded `none`, join the stale-exposure probes (more ClickHouse batches per
+  sweep, bounded).
 - Go 1.26.12 and `golang.org/x/net` v0.64.0 (with `golang.org/x/crypto` v0.60.0), for
   GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http` and
   `x/net`.

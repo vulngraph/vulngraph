@@ -148,7 +148,7 @@ var awsEventBridgeBusPolicyPublic = Check{
 		return a.Metadata["public_access"] == asset.PublicAccessConfirmed
 	},
 	TableProbes: []string{asset.PublicAccessConfirmed},
-	Conclusive:  resourcePolicyRead,
+	Conclusive:  publicAccessObserved,
 }
 
 var awsMQAuditLogsDisabled = Check{

@@ -26,7 +26,7 @@ var awsBackupVaultPolicyPublic = Check{
 	// cannot harvest it as a probe; without it an unread policy would read as
 	// evaluated-clean and close an open finding.
 	TableProbes: []string{asset.PublicAccessConfirmed},
-	Conclusive:  resourcePolicyRead,
+	Conclusive:  publicAccessObserved,
 }
 
 // positiveCount parses a non-negative count key; ok is false when absent.
@@ -99,7 +99,7 @@ var awsDynamoDBTablePolicyPublic = Check{
 	// cannot harvest it as a probe; without it an unread policy would read as
 	// evaluated-clean and close an open finding.
 	TableProbes: []string{asset.PublicAccessConfirmed},
-	Conclusive:  resourcePolicyRead,
+	Conclusive:  publicAccessObserved,
 }
 
 var awsDynamoDBNoAutoScaling = Check{

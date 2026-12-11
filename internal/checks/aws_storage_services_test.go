@@ -199,6 +199,24 @@ func TestStorageServiceChecksDecideOnlyWhatTheySaw(t *testing.T) {
 		"an on-demand table needs no scaling targets")
 }
 
+// A Cloud SQL instance returned without its IP configuration carries
+// public=false beside public_access=unknown; that must not close the
+// public-IP finding.
+func TestCloudSQLPublicIPLeavesUnknownUnevaluated(t *testing.T) {
+	c, ok := Default().ByID("gcp-cloudsql-public-ip")
+	require.True(t, ok)
+	at := func(meta map[string]string) asset.Asset {
+		return asset.Asset{Type: c.AssetType, Provider: asset.ProviderGCP, Metadata: meta}
+	}
+	require.False(t, c.Evaluable(at(map[string]string{"public": "false", "public_access": publicAccessUnknown})))
+	public := at(map[string]string{"public": "true", "public_access": asset.PublicAccessPossible, "authorized_networks_world": "false"})
+	require.True(t, c.Evaluable(public))
+	require.True(t, c.Violates(public))
+	private := at(map[string]string{"public": "false", "public_access": asset.PublicAccessNone, "authorized_networks_world": "false"})
+	require.True(t, c.Evaluable(private))
+	require.False(t, c.Violates(private))
+}
+
 // TestResourcePolicyChecksLeaveUnknownUnevaluated covers every check that
 // reads a resource-policy public_access tier. The collectors write unknown for
 // a policy they could not read or decode, and that must settle nothing: not a

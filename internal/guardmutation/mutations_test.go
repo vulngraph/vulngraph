@@ -479,8 +479,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestUnresolvedComparandsHaveTableProbes", Pkg: "./internal/checks",
 		File: "internal/checks/aws_app_integration.go",
-		Old:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tTableProbes: []string{asset.PublicAccessConfirmed},\n\tConclusive:  resourcePolicyRead,\n}",
-		New:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tConclusive:  resourcePolicyRead,\n}",
+		Old:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tTableProbes: []string{asset.PublicAccessConfirmed},\n\tConclusive:  publicAccessObserved,\n}",
+		New:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tConclusive:  publicAccessObserved,\n}",
 		Why:  "an EventBridge bus whose policy could not be read leaves public_access out, and the public-bus finding closes as fixed",
 	},
 

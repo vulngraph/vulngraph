@@ -66,7 +66,7 @@ var awsEFSPolicyPublic = Check{
 	// cannot harvest it as a probe; without it an unread policy would read as
 	// evaluated-clean and close an open finding.
 	TableProbes: []string{asset.PublicAccessConfirmed},
-	Conclusive:  resourcePolicyRead,
+	Conclusive:  publicAccessObserved,
 }
 
 var awsEFSNotInBackupPlan = Check{

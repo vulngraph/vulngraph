@@ -483,6 +483,7 @@
         "module:internal/checks/frameworks/frameworks.go",
         "module:internal/checks/frameworks/render.go",
         "module:internal/checks/hygiene.go",
+        "module:internal/checks/keyscan/keys.go",
         "module:internal/checks/keyscan/keyscan.go",
         "module:internal/checks/parity_other.go",
         "module:internal/checks/required_keys_gen.go",

@@ -15,7 +15,11 @@ limits are in [capabilities](capabilities.md).
   per-scan budget is scanned partially and its Terraform findings stay open. A value with more
   than 1,000 elements, a `try` that would fall back (Terraform takes the fallback; the scanner
   cannot tell its own limits from a real failure) and a `can` that would be false are unknown, and
-  `index` is not evaluated. Terraform resources
+  `index` is not evaluated. A repository's Terraform is scanned in a sandboxed child process with
+  CPU, memory and time limits: more than 4 MiB of Terraform, a file nested more than 256 levels
+  deep, or a scan that exceeds a limit (a very large repository can) leaves the Terraform scan
+  partial, raises the `iac-terraform-scan-incomplete` coverage finding, and closes nothing.
+  `*.tf.json` configuration is not evaluated. Terraform resources
   whose type has no translator are not judged,
   and Terraform state drift (`declared_not_live` for a state resource with no live asset) is
   not reported.

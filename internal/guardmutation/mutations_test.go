@@ -6224,7 +6224,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSubmit_BusyWhenEveryBufferIsInUse", Pkg: "./internal/app/iacplan",
 		File: "internal/app/iacplan/service.go",
-		Old:  "\tcase s.buffers <- struct{}{}:\n\t\tdefer func() { <-s.buffers }()\n\tdefault:\n\t\treturn Result{}, ErrBusy\n", New: "\tcase s.buffers <- struct{}{}:\n\t\tdefer func() { <-s.buffers }()\n\tdefault:\n",
+		Old:  "\tcase s.buffers <- struct{}{}:\n\t\ts.perKey[key]++\n\t\treturn true\n\tdefault:\n\t\treturn false\n", New: "\tdefault:\n\t\ts.perKey[key]++\n\t\treturn true\n",
 		Why: "with no buffer bound, every in-flight plan request holds its 32 MiB body in memory, bounded only by the request rate",
 	},
 	{
@@ -6244,6 +6244,66 @@ var mutations = []Mutation{
 		File: "internal/scanner/iac/plan.go",
 		Old:  "\"aws_sqs_queue_policy\": true,", New: "",
 		Why: "a split resource missing from the plan reader leaves its parent reading the provider default",
+	},
+	{
+		Guard: "TestEvalCty_ElementCapOnAssembledValues", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "|| size > maxValueBytes || elementCount(v) > maxElements || numberOutOfRange(v) {", New: "|| size > maxValueBytes || numberOutOfRange(v) {",
+		Why: "a value assembled from large locals past the element bound reaches cty's quadratic comparisons and conversions",
+	},
+	{
+		Guard: "TestEvalCty_DepthCaps", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_bounds.go",
+		Old:  "w.maxDepth > maxExprDepth", New: "w.maxDepth < 0",
+		Why: "an expression nested past the depth cap is evaluated, and evaluation recurses once per level",
+	},
+	{
+		Guard: "TestEvalCty_DepthCaps", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_bounds.go",
+		Old:  "w.maxCalls > maxCallDepth", New: "w.maxCalls < 0",
+		Why: "nested calls past the cap multiply growth (each jsonencode doubles its input) before any value is checked",
+	},
+	{
+		Guard: "TestEvalCty_VariableReadsAreCharged", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\t\t\t\tcost += s.varSize[name]\n", New: "\t\t\t\tcost += 0\n",
+		Why: "a variable read by name or literal key that is not charged lets a 4 KiB template read a large variable hundreds of times for free",
+	},
+	{
+		Guard: "TestEvalCty_VariableReadsAreCharged", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\t\t\t\tcost += s.varSize[n]\n", New: "\t\t\t\tcost += 0\n",
+		Why: "the whole var object read through (var).x or a computed key must be charged as every variable it holds",
+	},
+	{
+		Guard: "TestPreflight_NestingCap", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/preflight.go",
+		Old:  "if nestingDepth(content) > maxNesting {", New: "if false && nestingDepth(content) > maxNesting {",
+		Why: "Terraform nested tens of thousands deep overflows the parser's stack, a fatal error",
+	},
+	{
+		Guard: "TestPreflight_TotalByteCap", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/preflight.go",
+		Old:  "if total+len(content) > maxRepoTerraformBytes {", New: "if false && total+len(content) > maxRepoTerraformBytes {",
+		Why: "a repository's syntax trees cost about a hundred times their source; uncapped, one repository's Terraform holds gigabytes",
+	},
+	{
+		Guard: "TestScan_LimitsKillTheChild", Pkg: "./internal/scanner/iac/sandbox",
+		File: "internal/scanner/iac/sandbox/sandbox.go",
+		Old:  "ctx, cancel := context.WithTimeout(ctx, limits.Wall)", New: "ctx, cancel := context.WithCancel(ctx)",
+		Why: "a sandboxed scan with no deadline holds a worker slot for as long as its input keeps it busy",
+	},
+	{
+		Guard: "TestScan_LimitsKillTheChild", Pkg: "./internal/scanner/iac/sandbox",
+		File: "internal/scanner/iac/sandbox/limits_unix.go",
+		Old:  "&syscall.Rlimit{Cur: sec, Max: sec + 1}", New: "&syscall.Rlimit{Cur: sec * 1000, Max: sec*1000 + 1}",
+		Why: "a child with no effective CPU limit burns CPU until the wall clock kills it",
+	},
+	{
+		Guard: "TestSubmit_OneKeyCannotHoldEveryBuffer", Pkg: "./internal/app/iacplan",
+		File: "internal/app/iacplan/service.go",
+		Old:  "\tif s.perKey[key] >= maxBufferedPlansPerKey {\n\t\treturn false\n\t}\n", New: "",
+		Why: "one CI key could take every plan buffer and refuse every other pipeline",
 	},
 	{
 		Guard: "TestScan_BespokeRulesReportUndecided", Pkg: "./internal/scanner/iac",
@@ -6278,7 +6338,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollectionSizeGates", Pkg: "./internal/scanner/iac",
 		File: "internal/scanner/iac/terraform_bounds.go",
-		Old:  "if size > maxValueBytes || elementCount(v) > maxElements || !m.charge(size) {", New: "if size > maxValueBytes || !m.charge(size) {",
+		Old:  "if !charged || size > maxValueBytes || elementCount(v) > maxElements {", New: "if !charged || size > maxValueBytes {",
 		Why: "a function that builds a collection past the element bound hands a quadratic input to every expression that reads it",
 	},
 	{

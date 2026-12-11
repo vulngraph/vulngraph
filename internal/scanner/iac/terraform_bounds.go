@@ -53,10 +53,7 @@ type meter struct {
 	ctx   context.Context
 	left  int64
 	spent bool
-	// refusals counts the calls refused for size or budget. An expression
-	// during whose evaluation it grew is unknown, whatever it returned.
-	refusals int
-	funcs    map[string]function.Function
+	funcs map[string]function.Function
 }
 
 func newMeter(ctx context.Context) *meter {
@@ -94,9 +91,10 @@ func (m *meter) charge(n int) bool {
 	return true
 }
 
-// refuse records a refused call.
+// refuse refuses a call. Its error makes the expression unknown: try and can
+// never turn a failure into a decided value (tryFunc), so no fallback can
+// stand in for it.
 func (m *meter) refuse() (cty.Value, error) {
-	m.refusals++
 	return cty.NilVal, errBudget
 }
 
@@ -179,6 +177,11 @@ func meteredFunctions(m *meter) map[string]function.Function {
 			if !m.charge(cost) {
 				return m.refuse()
 			}
+			for _, a := range args {
+				if valueSize(a) > maxValueBytes {
+					return m.refuse() // converting it (a huge number to a string) is the cost
+				}
+			}
 			converted := make([]cty.Value, len(args))
 			for i, a := range args {
 				c, err := convert.Convert(a, paramType(inner, i))
@@ -195,7 +198,8 @@ func meteredFunctions(m *meter) map[string]function.Function {
 			// (each nested jsonencode doubles its input), not configuration:
 			// its value is unknown.
 			size := valueSize(v)
-			if size > maxValueBytes || elementCount(v) > maxElements || !m.charge(size) {
+			charged := m.charge(size)
+			if !charged || size > maxValueBytes || elementCount(v) > maxElements {
 				return m.refuse()
 			}
 			return v, nil
@@ -294,6 +298,8 @@ func (w *depthWalker) Enter(n hclsyntax.Node) hcl.Diagnostics {
 		w.tooWide = w.tooWide || len(e.Exprs) > maxElements
 	case *hclsyntax.ObjectConsExpr:
 		w.tooWide = w.tooWide || len(e.Items) > maxElements
+	case *hclsyntax.LiteralValueExpr:
+		w.tooWide = w.tooWide || (e.Val.Type() == cty.Number && numberOutOfRange(e.Val))
 	}
 	return nil
 }
@@ -316,6 +322,25 @@ func outOfBounds(expr hclsyntax.Expression) bool {
 	w := &depthWalker{}
 	_ = hclsyntax.Walk(expr, w)
 	return w.tooWide || w.maxDepth > maxExprDepth || w.maxCalls > maxCallDepth || w.maxTries > maxTryDepth
+}
+
+// maxNumberExp bounds a number's binary exponent, about 10^10000 either way:
+// formatting or converting a number like 1e5000000 takes seconds and
+// megabytes while it counts as eight bytes.
+const maxNumberExp = 33220
+
+// numberOutOfRange reports whether v is a known number outside the exponent
+// bound. Such a number is unknown, like any other value past a bound.
+func numberOutOfRange(v cty.Value) bool {
+	if !v.IsKnown() || v.IsNull() || v.Type() != cty.Number {
+		return false
+	}
+	bf := v.AsBigFloat()
+	if bf.IsInf() {
+		return true
+	}
+	exp := bf.MantExp(nil)
+	return exp > maxNumberExp || exp < -maxNumberExp
 }
 
 // elementCount counts v's collection elements at every level, stopping just

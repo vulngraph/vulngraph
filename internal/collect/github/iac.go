@@ -3,9 +3,11 @@ package github
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	neturl "net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/scanner/iac"
+	"github.com/vulngraph/vulngraph/internal/scanner/iac/sandbox"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -66,7 +69,7 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 			if len(files) == 0 {
 				return
 			}
-			scan := iac.Scan(ctx, files)
+			scan, gaps := scanTerraform(ctx, r, files)
 			issues, parseErrs := scan.Issues, scan.ParseErrors
 			mu.Lock()
 			posture[r.FullName] = newIaCPosture(r, scan.Evaluated, scan.Unknown, scan.Undecided)
@@ -83,13 +86,13 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 			for name, perr := range parseErrs {
 				log.FromContext(ctx).Debug().Err(perr).Str("repo", r.FullName).Str("file", name).Msg("iac: terraform parse failed")
 			}
-			if len(issues) == 0 {
-				return
-			}
 			now := time.Now()
-			fs := make([]finding.Finding, 0, len(issues))
+			fs := make([]finding.Finding, 0, len(issues)+1)
 			for _, is := range issues {
 				fs = append(fs, iacFinding(r, "terraform", is, now))
+			}
+			if len(gaps) > 0 {
+				fs = append(fs, iacFinding(r, "terraform", scanIncompleteIssue(gaps), now))
 			}
 			mu.Lock()
 			all = append(all, fs...)
@@ -98,6 +101,50 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 	}
 	wg.Wait()
 	return all, posture
+}
+
+// scanTerraform runs one repository's Terraform scan: the byte-level caps in
+// this process, then the parse and evaluation in a sandboxed child. It returns
+// the scan and, sorted, why it is incomplete: a file left out before parsing
+// leaves the files' coverage partial, and a child that failed leaves the
+// whole Terraform scan truncated. Either way nothing the scan might have
+// raised closes.
+func scanTerraform(ctx context.Context, r repo, files map[string]string) (iac.Result, []string) {
+	kept, left := iac.Preflight(files)
+	var gaps []string
+	for name, why := range left {
+		gaps = append(gaps, name+": "+why)
+	}
+	if len(left) > 0 {
+		repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
+	}
+	scan, err := sandbox.Scan(ctx, kept, sandbox.DefaultLimits)
+	if err != nil {
+		var f *sandbox.Failure
+		reason := err.Error()
+		if errors.As(err, &f) {
+			reason = "the scan " + f.Reason
+		}
+		gaps = append(gaps, reason)
+		scan = iac.Result{Truncated: true}
+		log.FromContext(ctx).Warn().Err(err).Str("repo", r.FullName).Msg("iac: sandboxed terraform scan failed — the scan is partial")
+	}
+	sort.Strings(gaps)
+	return scan, gaps
+}
+
+// scanIncompleteIssue is the coverage finding naming why a repository's
+// Terraform was not scanned in full.
+func scanIncompleteIssue(gaps []string) iac.Issue {
+	return iac.Issue{
+		RuleID:   iac.RuleScanIncomplete,
+		Title:    "Terraform scan incomplete",
+		Severity: string(finding.SeverityInfo),
+		Resource: "terraform",
+		Detail: "Part of this repository's Terraform was not scanned, so its IaC findings are not closed until it is:\n- " +
+			strings.Join(gaps, "\n- "),
+		Fix: "Split or simplify the configuration named above (Vulngraph scans at most 4 MiB of Terraform per repository, nested at most 256 levels).",
+	}
 }
 
 // iacPosture is what one repository's IaC scan could evaluate: the

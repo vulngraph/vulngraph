@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -41,6 +42,10 @@ const maxConcurrentPlans = 3
 // at maxBufferedPlans × MaxBodyBytes whatever the request rate.
 const maxBufferedPlans = 4
 
+// maxBufferedPlansPerKey is how many of those one key may hold, so one CI job
+// cannot take every buffer.
+const maxBufferedPlansPerKey = 2
+
 // Service judges submitted plans.
 type Service struct {
 	audit    Auditor
@@ -48,13 +53,16 @@ type Service struct {
 	refusals Limiter
 	slots    chan struct{} // plans being judged
 	buffers  chan struct{} // plan bodies held in memory
+	mu       sync.Mutex
+	perKey   map[string]int // buffers each key holds
 }
 
 // NewService wires a Service. keys is the per-key request budget, charged
 // before the body is decoded.
 func NewService(audit Auditor, keys Limiter) *Service {
 	return &Service{audit: audit, keys: keys, refusals: auth.NewKeyedLimiter(refusalAuditPerMinute, refusalAuditBurst),
-		slots: make(chan struct{}, maxConcurrentPlans), buffers: make(chan struct{}, maxBufferedPlans)}
+		slots: make(chan struct{}, maxConcurrentPlans), buffers: make(chan struct{}, maxBufferedPlans),
+		perKey: map[string]int{}}
 }
 
 // Submit decodes the plan in body — only once the key may submit and is
@@ -85,12 +93,10 @@ func (s *Service) submit(p Principal, body io.Reader, failOn string) (Result, er
 	// sender cannot hold a slot. The rate token is already spent by then and a
 	// busy refusal keeps it: charging after the read would let a key over its
 	// budget make the server read 32 MiB per request for free.
-	select {
-	case s.buffers <- struct{}{}:
-		defer func() { <-s.buffers }()
-	default:
+	if !s.takeBuffer(p.KeyID) {
 		return Result{}, ErrBusy
 	}
+	defer s.releaseBuffer(p.KeyID)
 	raw, err := io.ReadAll(body)
 	if err != nil {
 		if errors.As(err, new(*http.MaxBytesError)) {
@@ -165,5 +171,31 @@ func rejectReason(err error) string {
 		return "invalid"
 	default:
 		return "error"
+	}
+}
+
+// takeBuffer takes one of the shared body buffers for key, unless key already
+// holds its share or none is free.
+func (s *Service) takeBuffer(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.perKey[key] >= maxBufferedPlansPerKey {
+		return false
+	}
+	select {
+	case s.buffers <- struct{}{}:
+		s.perKey[key]++
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) releaseBuffer(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	<-s.buffers
+	if s.perKey[key]--; s.perKey[key] <= 0 {
+		delete(s.perKey, key)
 	}
 }

@@ -2,6 +2,7 @@ package iac
 
 import (
 	"context"
+	"math/big"
 	"path"
 	"sort"
 	"strings"
@@ -36,7 +37,6 @@ type moduleCall struct {
 type scope struct {
 	meter     *meter
 	vars      map[string]cty.Value
-	varsObj   cty.Value
 	varSize   map[string]int
 	locals    map[string]cty.Value
 	localSize map[string]int
@@ -75,7 +75,7 @@ func newEvaluator(ctx context.Context, dirs map[string][]moduleFile) *evaluator 
 // emptyScope reads nothing: variable defaults and variable files are
 // evaluated in it, since Terraform requires them to be literal.
 func (ev *evaluator) emptyScope() *scope {
-	return &scope{meter: ev.meter, vars: map[string]cty.Value{}, varsObj: cty.EmptyObjectVal, varSize: map[string]int{}, locals: map[string]cty.Value{}, localSize: map[string]int{}}
+	return &scope{meter: ev.meter, vars: map[string]cty.Value{}, varSize: map[string]int{}, locals: map[string]cty.Value{}, localSize: map[string]int{}}
 }
 
 // scope returns dir's scope, building it on first use. A directory reached
@@ -96,7 +96,6 @@ func (ev *evaluator) scope(dir string, depth int) *scope {
 		sc.vars[name] = v
 		sc.varSize[name] = valueSize(v)
 	}
-	sc.varsObj = cty.ObjectVal(sc.vars)
 	sc.resolveLocals(ev.dirs[dir])
 	ev.scopes[dir] = sc
 	return sc
@@ -104,18 +103,16 @@ func (ev *evaluator) scope(dir string, depth int) *scope {
 
 func (ev *evaluator) unknownScope(dir string) *scope {
 	sc := ev.emptyScope()
-	for name := range declaredVariables(ev.dirs[dir]) {
+	for name := range declaredVariables(ev.dirs[dir], sc) {
 		sc.vars[name] = cty.DynamicVal
 	}
-	sc.varsObj = cty.ObjectVal(sc.vars)
 	sc.resolveLocals(ev.dirs[dir])
 	return sc
 }
 
-// declaredVariables returns each `variable` block's default expression, nil
-// for one with no default.
-func declaredVariables(files []moduleFile) map[string]hclsyntax.Expression {
-	out := map[string]hclsyntax.Expression{}
+// declaredVariables returns each `variable` block of the module.
+func declaredVariables(files []moduleFile, empty *scope) map[string]varDecl {
+	out := map[string]varDecl{}
 	for _, mf := range files {
 		if !strings.HasSuffix(mf.name, ".tf") {
 			continue
@@ -127,30 +124,27 @@ func declaredVariables(files []moduleFile) map[string]hclsyntax.Expression {
 			if _, dup := out[blk.Labels[0]]; dup {
 				continue
 			}
-			var def hclsyntax.Expression
-			if attr, ok := blk.Body.Attributes["default"]; ok {
-				def = attr.Expr
-			}
-			out[blk.Labels[0]] = def
+			out[blk.Labels[0]] = readVarDecl(blk.Body, empty)
 		}
 	}
 	return out
 }
 
-// variables returns the value of each variable dir declares. In a root
-// module that is the auto-loaded variable files' value, else the default. In
-// a module the repository calls, it is the value every caller passes, else
-// the default when no caller passes one; callers that disagree, or a value
-// one cannot be known, leave it unknown. A variable with no value is unknown.
+// variables returns the value of each variable dir declares, converted to its
+// declared type (varDecl.constrain). In a root module that is the
+// auto-loaded variable files' value, else the default. In a module the
+// repository calls, it is the value every caller passes, else the default
+// when no caller passes one; callers that disagree, or a value one cannot be
+// known, leave it unknown. A variable with no value is unknown.
 func (ev *evaluator) variables(dir string, depth int) map[string]cty.Value {
 	empty := ev.emptyScope()
-	declared := declaredVariables(ev.dirs[dir])
+	declared := declaredVariables(ev.dirs[dir], empty)
 	out := make(map[string]cty.Value, len(declared))
 	defaults := make(map[string]cty.Value, len(declared))
-	for name, def := range declared {
+	for name, d := range declared {
 		defaults[name] = cty.DynamicVal
-		if def != nil {
-			if v, ok := empty.evalCty(def); ok {
+		if d.def != nil {
+			if v, ok := empty.evalCty(d.def); ok {
 				defaults[name] = v
 			}
 		}
@@ -159,15 +153,16 @@ func (ev *evaluator) variables(dir string, depth int) map[string]cty.Value {
 	calls := ev.callers[dir]
 	if len(calls) == 0 {
 		maps := autoVarValues(ev.dirs[dir], empty)
-		for name := range declared {
-			out[name] = defaults[name]
-			if v, ok := maps[name]; ok {
-				out[name] = v
+		for name, d := range declared {
+			v := defaults[name]
+			if fv, ok := maps[name]; ok {
+				v = fv
 			}
+			out[name] = d.constrain(v)
 		}
 		return out
 	}
-	for name := range declared {
+	for name, d := range declared {
 		var agreed cty.Value
 		for i, call := range calls {
 			v := defaults[name]
@@ -177,6 +172,7 @@ func (ev *evaluator) variables(dir string, depth int) map[string]cty.Value {
 					v = cv
 				}
 			}
+			v = d.constrain(v)
 			if i == 0 {
 				agreed = v
 				continue
@@ -191,24 +187,13 @@ func (ev *evaluator) variables(dir string, depth int) map[string]cty.Value {
 }
 
 // autoVarValues reads the variable files Terraform loads on its own, in its
-// order: terraform.tfvars, then *.auto.tfvars by name, a later file
-// overriding an earlier one.
+// order (varFileOrder), a later file overriding an earlier one.
 func autoVarValues(files []moduleFile, empty *scope) map[string]cty.Value {
-	var ordered []moduleFile
-	for _, mf := range files {
-		if isAutoVarFile(mf.name) {
-			ordered = append(ordered, mf)
-		}
-	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		ri, rj := path.Base(ordered[i].name) == "terraform.tfvars", path.Base(ordered[j].name) == "terraform.tfvars"
-		if ri != rj {
-			return ri
-		}
-		return ordered[i].name < ordered[j].name
-	})
 	out := map[string]cty.Value{}
-	for _, mf := range ordered {
+	for _, mf := range varFileOrder(files) {
+		for name, v := range mf.jsonVars {
+			out[name] = v
+		}
 		for name, attr := range mf.body.Attributes {
 			if v, ok := empty.evalCty(attr.Expr); ok {
 				out[name] = v
@@ -287,11 +272,37 @@ func (s *scope) resolveLocals(files []moduleFile) {
 func localRefs(expr hclsyntax.Expression) []string {
 	var out []string
 	for _, t := range expr.Variables() {
-		if names := traversalNames(t); len(names) >= 2 && names[0] == "local" {
-			out = append(out, names[1])
+		if root, name, ok := rootReference(t); root == "local" && ok {
+			out = append(out, name)
 		}
 	}
 	return out
+}
+
+// rootReference names the variable or local a traversal reads: its root, and
+// the name after it, by attribute (var.x) or literal key (var["x"]). ok is
+// false when the root is read whole or by a computed key, so every name may be
+// read.
+func rootReference(t hcl.Traversal) (root, name string, ok bool) {
+	if len(t) == 0 {
+		return "", "", false
+	}
+	r, isRoot := t[0].(hcl.TraverseRoot)
+	if !isRoot {
+		return "", "", false
+	}
+	if len(t) < 2 {
+		return r.Name, "", false
+	}
+	switch step := t[1].(type) {
+	case hcl.TraverseAttr:
+		return r.Name, step.Name, true
+	case hcl.TraverseIndex:
+		if step.Key.Type() == cty.String && step.Key.IsKnown() && !step.Key.IsNull() {
+			return r.Name, step.Key.AsString(), true
+		}
+	}
+	return r.Name, "", false
 }
 
 // eval returns expr's statically known value. ok is false when the value is
@@ -316,19 +327,30 @@ func (s *scope) evalCty(expr hclsyntax.Expression) (cty.Value, bool) {
 		return cty.NilVal, false
 	}
 	cost := 0
-	locals := map[string]cty.Value{}
+	vars, locals := map[string]cty.Value{}, map[string]cty.Value{}
 	for _, t := range expr.Variables() {
-		names := traversalNames(t)
-		if len(names) < 2 {
-			continue
-		}
-		switch names[0] {
-		case "var":
-			cost += s.varSize[names[1]]
-		case "local":
-			if v, ok := s.locals[names[1]]; ok {
-				locals[names[1]] = v
-				cost += s.localSize[names[1]]
+		root, name, ok := rootReference(t)
+		switch {
+		case root == "var" && !ok:
+			// The whole var object: var["x"] by a non-literal key, (var).x.
+			for n, v := range s.vars {
+				vars[n] = v
+				cost += s.varSize[n]
+			}
+		case root == "var":
+			if v, found := s.vars[name]; found {
+				vars[name] = v
+				cost += s.varSize[name]
+			}
+		case root == "local" && !ok:
+			for n, v := range s.locals {
+				locals[n] = v
+				cost += s.localSize[n]
+			}
+		case root == "local":
+			if v, found := s.locals[name]; found {
+				locals[name] = v
+				cost += s.localSize[name]
 			}
 		}
 	}
@@ -337,7 +359,7 @@ func (s *scope) evalCty(expr hclsyntax.Expression) (cty.Value, bool) {
 	}
 	ctx := &hcl.EvalContext{
 		Variables: map[string]cty.Value{
-			"var":       s.varsObj,
+			"var":       cty.ObjectVal(vars),
 			"local":     cty.ObjectVal(locals),
 			"count":     unknownObject,
 			"each":      unknownObject,
@@ -346,15 +368,12 @@ func (s *scope) evalCty(expr hclsyntax.Expression) (cty.Value, bool) {
 		},
 		Functions: s.meter.funcs,
 	}
-	refusals := s.meter.refusals
 	v, diags := expr.Value(ctx)
-	if diags.HasErrors() || v == cty.NilVal || s.meter.refusals != refusals {
-		// A refused call inside try or can would otherwise read as that
-		// expression's error and let a fallback stand as the decided value.
+	if diags.HasErrors() || v == cty.NilVal {
 		return cty.NilVal, false
 	}
 	size := valueSize(v)
-	if !s.meter.charge(size) || !v.IsWhollyKnown() || size > maxValueBytes || elementCount(v) > maxElements {
+	if !s.meter.charge(size) || !v.IsWhollyKnown() || size > maxValueBytes || elementCount(v) > maxElements || numberOutOfRange(v) {
 		return cty.NilVal, false
 	}
 	return v, true
@@ -374,7 +393,13 @@ func valueSize(v cty.Value) int {
 			n++
 		case v.Type() == cty.String:
 			n += len(v.AsString())
-		case v.Type() == cty.Number || v.Type() == cty.Bool:
+		case v.Type() == cty.Number:
+			if numberOutOfRange(v) {
+				n += maxValueBytes + 1 // its decimal text alone can be megabytes
+			} else {
+				n += 8
+			}
+		case v.Type() == cty.Bool:
 			n += 8
 		case v.CanIterateElements():
 			for it := v.ElementIterator(); it.Next() && n <= maxValueBytes; {
@@ -405,7 +430,12 @@ func toValue(v cty.Value) (Value, bool) {
 	case ty == cty.Bool:
 		return Value{Kind: "bool", Bool: v.True()}, true
 	case ty == cty.Number:
-		i, _ := v.AsBigFloat().Int64()
+		// A fraction, or an integer past int64, is not truncated into a
+		// different decided value (count = 0.5 is not 0): it is unknown.
+		i, acc := v.AsBigFloat().Int64()
+		if acc != big.Exact {
+			return Value{}, false
+		}
 		return Value{Kind: "number", Num: i}, true
 	case ty.IsTupleType() || ty.IsListType() || ty.IsSetType():
 		out := Value{Kind: "list"}

@@ -78,11 +78,18 @@ func convertValue(v Value, kind string) (Value, bool) {
 	return Value{}, false
 }
 
+// RuleScanIncomplete is the coverage finding raised on a repository whose
+// Terraform could not be scanned in full: files left out before parsing
+// (Preflight), or a sandboxed scan that failed. It names what is missing, and
+// closes when a complete scan no longer raises it.
+const RuleScanIncomplete = "iac-terraform-scan-incomplete"
+
 // BespokeRuleIDs are the IDs the bespoke rules and the Dockerfile rules
 // (dockerfile.go) raise. Together with the live check IDs they are every rule a scan can
 // emit; a stored IaC finding under any other ID comes from a rule that was
 // retired, not from code that was fixed.
 var BespokeRuleIDs = map[string]bool{
+	RuleScanIncomplete:                       true,
 	"iac-tf-s3-public-acl":                   true,
 	"iac-tf-s3-public-access-block-disabled": true,
 	"iac-tf-instance-public-ip":              true,

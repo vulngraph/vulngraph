@@ -9,6 +9,7 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // Resource is a Terraform `resource` or `data` block flattened to the values a
@@ -72,20 +73,8 @@ type Value struct {
 type moduleFile struct {
 	name string
 	body *hclsyntax.Body
-}
-
-// IsTerraformFile reports whether name is a file Terraform reads from a module
-// directory on its own: configuration (*.tf) and the variable files it loads
-// automatically (terraform.tfvars, *.auto.tfvars). Other .tfvars files are
-// chosen per run with -var-file, so their values are a guess about which
-// environment is meant and are not read.
-func IsTerraformFile(name string) bool {
-	return strings.HasSuffix(name, ".tf") || isAutoVarFile(name)
-}
-
-func isAutoVarFile(name string) bool {
-	base := path.Base(name)
-	return base == "terraform.tfvars" || strings.HasSuffix(base, ".auto.tfvars")
+	// jsonVars holds a JSON variable file's values; body is then empty.
+	jsonVars map[string]cty.Value
 }
 
 // Parsed is one repository's parsed Terraform.
@@ -122,6 +111,20 @@ func Parse(ctx context.Context, files map[string]string) Parsed {
 			out.Truncated = true
 			return out.normalized()
 		}
+		dir := path.Dir(name)
+		switch {
+		case isJSONConfig(name):
+			out.ParseErrors[name] = fmt.Errorf("parse %s: JSON configuration is not evaluated", name)
+			continue
+		case isJSONVarFile(name):
+			vars, ok := parseJSONVars([]byte(files[name]))
+			if !ok {
+				out.ParseErrors[name] = fmt.Errorf("parse %s: not a JSON object", name)
+				continue
+			}
+			dirs[dir] = append(dirs[dir], moduleFile{name: name, body: &hclsyntax.Body{}, jsonVars: vars})
+			continue
+		}
 		f, diags := hclsyntax.ParseConfig([]byte(files[name]), name, hcl.Pos{Line: 1, Column: 1})
 		if diags.HasErrors() {
 			out.ParseErrors[name] = fmt.Errorf("parse %s: %s", name, diags.Error())
@@ -132,10 +135,10 @@ func Parse(ctx context.Context, files map[string]string) Parsed {
 			out.ParseErrors[name] = fmt.Errorf("parse %s: unexpected body type", name)
 			continue
 		}
-		dir := path.Dir(name)
 		dirs[dir] = append(dirs[dir], moduleFile{name: name, body: body})
 	}
 
+	mergeOverrides(dirs)
 	ev := newEvaluator(ctx, dirs)
 	dirNames := make([]string, 0, len(dirs))
 	for dir := range dirs {

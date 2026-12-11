@@ -141,3 +141,17 @@ func TestSubmit_BusyWhenEveryBufferIsInUse(t *testing.T) {
 type readFunc func([]byte) (int, error)
 
 func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
+// One key holds at most its share of the body buffers; another key still
+// gets one.
+func TestSubmit_OneKeyCannotHoldEveryBuffer(t *testing.T) {
+	svc := NewService(&fakeAudit{}, fakeLimiter{})
+	for range maxBufferedPlansPerKey {
+		require.True(t, svc.takeBuffer(ciKey.KeyID))
+	}
+	_, err := svc.Submit(context.Background(), ciKey, strings.NewReader(plan), "")
+	require.ErrorIs(t, err, ErrBusy)
+	other := Principal{KeyID: "k2", Scope: "iac", OwnerRole: "admin"}
+	_, err = svc.Submit(context.Background(), other, strings.NewReader(plan), "")
+	require.NoError(t, err)
+}

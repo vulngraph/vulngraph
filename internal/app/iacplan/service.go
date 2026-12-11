@@ -1,6 +1,7 @@
 package iacplan
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -73,17 +74,26 @@ func (s *Service) submit(p Principal, body io.Reader, failOn string) (Result, er
 	if failOn != "" && !ValidFailOn(failOn) {
 		return Result{}, fmt.Errorf("%w: fail_on must be one of info, low, medium, high, critical", ErrInvalid)
 	}
+	// The body is read in full, bounded by the route's MaxBytesReader, before
+	// a slot is taken, so a slow sender cannot hold one. The rate token is
+	// already spent by then and a busy refusal keeps it: charging after the
+	// read would let a key over its budget make the server read 32 MiB per
+	// request for free.
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		if errors.As(err, new(*http.MaxBytesError)) {
+			return Result{}, ErrTooLarge
+		}
+		return Result{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
 	default:
 		return Result{}, ErrBusy
 	}
-	resources, err := iac.ParsePlan(body)
+	resources, err := iac.ParsePlan(bytes.NewReader(raw))
 	if err != nil {
-		if errors.As(err, new(*http.MaxBytesError)) {
-			return Result{}, ErrTooLarge
-		}
 		return Result{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	decls := iac.Translate(resources)

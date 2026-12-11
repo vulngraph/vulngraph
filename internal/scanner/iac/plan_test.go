@@ -2,6 +2,9 @@ package iac
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -141,4 +144,28 @@ func TestParsePlan_SensitiveAtAnyDepth(t *testing.T) {
 	v := by["aws_ebs_volume.v"]
 	require.True(t, v.Unknown["encrypted"])
 	require.Empty(t, v.Attrs)
+}
+
+// planSplitTypes is kept by hand, so it is pinned: every provider resource
+// type a translator names (as a split resource it merges, or a lookup) must
+// be read from a plan — a translated type or a split type. Otherwise a plan
+// would drop the resource and the parent would read the provider default.
+func TestPlanSplitTypesCoverTranslatorLookups(t *testing.T) {
+	files, err := filepath.Glob("translate_*.go")
+	require.NoError(t, err)
+	quoted := regexp.MustCompile(`"((?:aws|google|azurerm)_[a-z0-9_]+)"`)
+	notTypes := map[string]bool{"google_groups_rbac": true} // a GKE block name, not a resource type
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		require.NoError(t, err)
+		for _, m := range quoted.FindAllStringSubmatch(string(src), -1) {
+			if notTypes[m[1]] {
+				continue
+			}
+			require.True(t, planReadType(m[1]), "%s names %s, which a plan never reads: add it to planSplitTypes", f, m[1])
+		}
+	}
 }

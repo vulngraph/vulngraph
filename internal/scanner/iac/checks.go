@@ -6,10 +6,39 @@ import "strings"
 // fires only on a value it could statically read. The rules this file once
 // held for security groups, RDS, EBS, KMS and IAM policies are covered by the
 // live checks (posture.go) and were retired; see BespokeRuleIDs.
-var bespokeRules = []func(Resource) []Issue{
-	checkS3PublicACL,
-	checkS3PublicAccessBlockDisabled,
-	checkInstancePublicIP,
+var bespokeRules = []bespokeRule{
+	{id: "iac-tf-s3-public-acl", types: []string{"aws_s3_bucket", "aws_s3_bucket_acl"}, reads: []string{"acl"}, check: checkS3PublicACL},
+	{id: "iac-tf-s3-public-access-block-disabled", types: []string{"aws_s3_bucket_public_access_block"},
+		reads: []string{"block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"}, check: checkS3PublicAccessBlockDisabled},
+	{id: "iac-tf-instance-public-ip", types: []string{"aws_instance"}, reads: []string{"associate_public_ip_address"}, check: checkInstancePublicIP},
+}
+
+// bespokeRule is one rule over one Terraform resource. reads are the
+// attributes it judges: when one of them is set but unresolved and the rule
+// stays silent, the rule could not decide, and a stored finding of it must
+// neither be raised again nor closed.
+type bespokeRule struct {
+	id    string
+	types []string
+	reads []string
+	check func(Resource) []Issue
+}
+
+// run applies the rule to r, returning its issues, or undecided when it
+// stayed silent on an attribute it could not read.
+func (b bespokeRule) run(r Resource) (issues []Issue, undecided bool) {
+	if !containsString(b.types, r.Type) {
+		return nil, false
+	}
+	if issues = b.check(r); len(issues) > 0 {
+		return issues, false
+	}
+	for _, attr := range b.reads {
+		if r.Unknown[attr] {
+			return nil, true
+		}
+	}
+	return nil, false
 }
 
 // BespokeRuleIDs are the IDs the bespoke rules and the Dockerfile rules

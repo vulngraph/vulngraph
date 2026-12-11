@@ -214,3 +214,26 @@ func TestIaCScanJudgesDockerfiles(t *testing.T) {
 	require.True(t, rules["iac-docker-pipe-to-shell"])
 	require.True(t, rules["iac-docker-unpinned-base-image"])
 }
+
+// A Terraform evaluation that spends the scan budget leaves the Terraform
+// claim out, end to end, so nothing the truncated scan stayed silent about
+// closes; the other sources keep theirs.
+func TestIaCScanBudgetSpentWithholdsTheTerraformClaim(t *testing.T) {
+	repo := newDerivationRepo("tree-1")
+	var list strings.Builder
+	list.WriteString("[")
+	for i := range 6000 {
+		fmt.Fprintf(&list, "%d,", i)
+	}
+	list.WriteString("0]")
+	repo.files["infra/heavy.tf"] = "resource \"aws_s3_bucket\" \"b\" {\n  tags = distinct(" + list.String() + ")\n}\n"
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
+
+	res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), derivationState())
+
+	scopes := completedScopes(res)
+	_, tf := scopes["org/app/"+collect.IaCFindingsFamily+"/terraform"]
+	_, k8s := scopes["org/app/"+collect.IaCFindingsFamily+"/kubernetes"]
+	require.False(t, tf)
+	require.True(t, k8s)
+}

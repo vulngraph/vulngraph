@@ -45,8 +45,9 @@ var postureKinds = map[string]bool{
 }
 
 // kustomizationFiles name the file that makes a directory a Kustomize
-// overlay or base.
-var kustomizationFiles = map[string]bool{"kustomization.yaml": true, "kustomization.yml": true, "Kustomization": true}
+// overlay or base. Kustomize also accepts an extensionless Kustomization,
+// which the manifest reader (YAML files only) never fetches.
+var kustomizationFiles = map[string]bool{"kustomization.yaml": true, "kustomization.yml": true}
 
 // templateMarker starts a Go template action, which Helm charts and similar
 // generators fill in at render time.

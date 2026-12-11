@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -103,12 +104,25 @@ func (s *Service) agentCheck(ctx context.Context, op string, findingIDs []string
 	return nil
 }
 
+// refuseAlertOnly refuses any alert-only finding among ids (ADR 103).
+func refuseAlertOnly(ids ...string) error {
+	for _, id := range ids {
+		if finding.AlertOnlyID(id) {
+			return fmt.Errorf("%w: %s", ErrAlertOnly, id)
+		}
+	}
+	return nil
+}
+
 // SuppressUntil silences a finding with a reason until expiresAt. Re-suppressing
 // updates the reason, actor and expiry (upsert) — which is why the audit row
 // matters: the row it overwrote is gone.
 func (s *Service) SuppressUntil(ctx context.Context, findingID, reason, by string, expiresAt time.Time) (Suppression, error) {
 	if reason == "" {
 		return Suppression{}, ErrMissingReason
+	}
+	if err := refuseAlertOnly(findingID); err != nil {
+		return Suppression{}, fmt.Errorf("SuppressUntil: %w", err)
 	}
 	if err := ValidateExpiry(s.now(), expiresAt); err != nil {
 		return Suppression{}, fmt.Errorf("SuppressUntil: %w", err)
@@ -130,6 +144,9 @@ func (s *Service) SuppressUntil(ctx context.Context, findingID, reason, by strin
 // Works on an expired suppression too (its row is kept), which re-instates it.
 // ErrNotFound if the finding was never suppressed.
 func (s *Service) Review(ctx context.Context, findingID, by string, expiresAt time.Time) (Suppression, error) {
+	if err := refuseAlertOnly(findingID); err != nil {
+		return Suppression{}, fmt.Errorf("Review: %w", err)
+	}
 	if err := ValidateExpiry(s.now(), expiresAt); err != nil {
 		return Suppression{}, fmt.Errorf("Review: %w", err)
 	}
@@ -206,6 +223,9 @@ func (s *Service) SuppressMany(ctx context.Context, findingIDs []string, reason,
 	if reason == "" {
 		return 0, ErrMissingReason
 	}
+	if err := refuseAlertOnly(findingIDs...); err != nil {
+		return 0, fmt.Errorf("SuppressMany: %w", err)
+	}
 	if err := ValidateExpiry(s.now(), expiresAt); err != nil {
 		return 0, fmt.Errorf("SuppressMany: %w", err)
 	}
@@ -267,6 +287,9 @@ func (s *Service) UnsuppressMany(ctx context.Context, findingIDs []string, by st
 // already has (an expired one included: someone let that lapse). Reports
 // whether a suppression was carried.
 func (s *Service) CarryForward(ctx context.Context, toFindingID, fromFindingID string) (bool, error) {
+	if refuseAlertOnly(toFindingID) != nil {
+		return false, nil
+	}
 	from, err := s.repo.Get(ctx, fromFindingID)
 	switch {
 	case errors.Is(err, ErrNotFound):

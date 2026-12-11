@@ -93,6 +93,20 @@ func TestThreatFloor_SCC(t *testing.T) {
 	require.False(t, applied, "low-severity SCC threat is not floored")
 }
 
+// Defender for Cloud alerts follow the SCC rule: high floors, low does not.
+func TestThreatFloor_AzureDefender(t *testing.T) {
+	high := finding.Finding{Source: "azure_defender", Type: "threat", Severity: finding.SeverityHigh, CheckID: "VM_SuspiciousCommandLine"}
+	f, applied, err := ThreatFloor{}.Evaluate(context.Background(), high)
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, ThresholdHigh, f.Floor)
+
+	low := finding.Finding{Source: "azure_defender", Type: "threat", Severity: finding.SeverityLow, CheckID: "K8S_PrivilegedContainer"}
+	_, applied, err = ThreatFloor{}.Evaluate(context.Background(), low)
+	require.NoError(t, err)
+	require.False(t, applied)
+}
+
 // Even after GuardDuty-collapse dedup, open PhishingDomainRequest!DNS and
 // DriveBySourceTraffic!DNS findings can outnumber every high-banded sibling
 // and would swamp the high band if floored wholesale. Decision: keep them

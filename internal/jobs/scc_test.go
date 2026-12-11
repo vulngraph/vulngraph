@@ -202,3 +202,46 @@ func TestSCCResourceThroughWorker(t *testing.T) {
 	_, ok := resolver.resolve(context.Background(), "project-a/42")
 	require.False(t, ok, "legacy zone-less key has two inventory matches")
 }
+
+// A failed fetch opens a coverage finding, so SCC threats left open by a
+// listing that never succeeds (deleted resources included) are visible as an
+// unread listing; the next successful fetch closes it.
+func TestSCCWorker_FailedFetchIsAVisibleGap(t *testing.T) {
+	store := &fakeFindingStore{}
+	w := &SCCWorker{fetcher: fakeSCCFetcher{err: errors.New("permission denied")}, findings: store,
+		closer: &fakeProviderReconciler{}}
+	require.Error(t, w.Work(context.Background(), nil))
+	require.Len(t, store.recorded, 1)
+	cov := store.recorded[0]
+	require.Equal(t, "coverage", cov.Type, "never threat: the listing reconcile closes threats only")
+	require.Equal(t, sccSource, cov.Source)
+	require.Contains(t, cov.Description, "permission denied")
+
+	closer := &fakeProviderReconciler{stored: []finding.Finding{cov}}
+	w = &SCCWorker{fetcher: fakeSCCFetcher{}, findings: &fakeFindingStore{}, closer: closer}
+	require.NoError(t, w.Work(context.Background(), nil))
+	require.Equal(t, []string{cov.ID}, resolvedIDs(closer.resolved))
+	require.Equal(t, []finding.ResolutionReason{finding.ReasonFixed}, closer.reasons)
+}
+
+// ctxCheckingStore records only under a live context, like a real store.
+type ctxCheckingStore struct{ fakeFindingStore }
+
+func (s *ctxCheckingStore) RecordObserved(ctx context.Context, fs []finding.Finding) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.fakeFindingStore.RecordObserved(ctx, fs)
+}
+
+// A fetch that ran out the job's deadline still opens the coverage finding:
+// the record does not use the expired job context.
+func TestSCCWorker_TimedOutFetchStillOpensTheGap(t *testing.T) {
+	store := &ctxCheckingStore{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := &SCCWorker{fetcher: fakeSCCFetcher{err: context.DeadlineExceeded}, findings: store, closer: &fakeProviderReconciler{}}
+	require.Error(t, w.Work(ctx, nil))
+	require.Len(t, store.recorded, 1)
+	require.Equal(t, "coverage", store.recorded[0].Type)
+}

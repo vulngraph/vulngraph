@@ -1,10 +1,12 @@
 package keyscan
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -229,7 +231,12 @@ type Check struct {
 	Conclusive func(a Asset) bool
 }
 
-type Asset struct{ Metadata map[string]string }
+type Asset struct {
+	Type, Provider, Name, Region string
+	Tags, Metadata               map[string]string
+}
+
+type alias = Asset
 
 func (a Asset) tier() string { return a.Metadata["tier"] }
 
@@ -243,6 +250,32 @@ func get(m map[string]string, k string) string { return m[k] }
 
 func pick(a Asset) string { return a.Metadata["picked"] }
 
+func anyOf(v any) string { return fmt.Sprint(v) }
+
+func viaAlias(a alias) string { return a.Metadata["aliased"] }
+
+func reassigned(k string) func(Asset) bool {
+	return func(a Asset) bool { k = k + "_x"; return a.Metadata[k] != "" }
+}
+
+func appended(k string) func(Asset) bool {
+	return func(a Asset) bool { k += "_x"; return a.Metadata[k] != "" }
+}
+
+func rng(a Asset, k string) bool {
+	for k = range map[string]bool{"real": true} {
+	}
+	return a.Metadata[k] != ""
+}
+
+func via(a Asset, pick func(Asset) string) bool { return pick(a) != "" }
+
+func other(a Asset) string { return "" }
+
+func addressed(k string) func(Asset) bool {
+	return func(a Asset) bool { p := &k; *p = "other"; return a.Metadata[k] != "" }
+}
+
 var _ = fmt.Sprint
 `
 	for name, hook := range map[string]string{
@@ -254,6 +287,17 @@ var _ = fmt.Sprint
 		"imported call":    `func(a Asset) bool { return fmt.Sprint(a) != "" }`,
 		"local closure":    `func(a Asset) bool { pick := func(b Asset) string { return b.Metadata["other"] }; return pick(a) != "" }`,
 		"asset escapes":    `func(a Asset) bool { b := a; return b.Metadata["t"] != "" }`,
+		"reassigned param": `reassigned("t")`,
+		"param += literal": `appended("t")`,
+		"param address":    `addressed("t")`,
+		"name field":       `func(a Asset) bool { return a.Name != "" }`,
+		"tags field":       `func(a Asset) bool { return a.Tags["env"] != "" }`,
+		"region field":     `func(a Asset) bool { return a.Region != "" }`,
+		"method value":     `func(a Asset) bool { f := a.tier; return f() != "" }`,
+		"passed as any":    `func(a Asset) bool { return anyOf(a) != "" }`,
+		"passed as alias":  `func(a Asset) bool { return viaAlias(a) != "" }`,
+		"range assigns":    `func(a Asset) bool { return rng(a, "given") }`,
+		"param like func":  `func(a Asset) bool { return via(a, other) }`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			src := head + "\nvar c = Check{ID: \"c\", Violates: func(a Asset) bool { return a.Metadata[\"v\"] == \"x\" }, Conclusive: " + hook + "}\n"
@@ -262,4 +306,76 @@ var _ = fmt.Sprint
 			require.False(t, r.Dynamic, "Violates is not judged by the hook rules")
 		})
 	}
+}
+
+// A sampled field read is followed, and a recursive helper re-entered with a
+// different literal yields the key each call reads.
+func TestScan_HookShapesTheScanFollows(t *testing.T) {
+	out := scanSrc(t, `package checks
+
+type Check struct {
+	ID         string
+	Violates   func(a Asset) bool
+	Conclusive func(a Asset) bool
+}
+
+type Asset struct {
+	Type, Provider string
+	Metadata       map[string]string
+}
+
+func chain(a Asset, k string) bool {
+	if k == "shallow" {
+		return chain(a, "deep") && a.Metadata[k] != ""
+	}
+	return a.Metadata[k] != ""
+}
+
+var fields = Check{ID: "fields", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" },
+	Conclusive: func(a Asset) bool { return a.Type != "" && a.Provider != "" && a.Metadata["k"] != "" }}
+
+var recursive = Check{ID: "recursive", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" },
+	Conclusive: func(a Asset) bool { return chain(a, "shallow") }}
+`)
+	require.False(t, out["fields"].HookDynamic)
+	require.Equal(t, []string{"k"}, out["fields"].HookKeys)
+	require.False(t, out["recursive"].HookDynamic)
+	require.Equal(t, []string{"deep", "shallow"}, out["recursive"].HookKeys)
+}
+
+// A self-recursive helper called with many distinct literals is walked once
+// per (helper, literals): without the memo every ordering of the literal call
+// sites was walked, factorial in their number.
+func TestScan_RecursiveHelperIsLinear(t *testing.T) {
+	const n = 12
+	var calls strings.Builder
+	for i := range n {
+		fmt.Fprintf(&calls, "\t_ = walk(a, %q)\n", fmt.Sprintf("k%d", i))
+	}
+	src := `package checks
+
+type Check struct {
+	ID         string
+	Violates   func(a Asset) bool
+	Conclusive func(a Asset) bool
+}
+
+type Asset struct{ Metadata map[string]string }
+
+func walk(a Asset, k string) bool {
+` + calls.String() + `	return a.Metadata[k] != ""
+}
+
+var c = Check{ID: "c", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" },
+	Conclusive: func(a Asset) bool { return walk(a, "k0") }}
+`
+	start := time.Now()
+	r := scanSrc(t, src)["c"]
+	require.Less(t, time.Since(start), 100*time.Millisecond)
+	want := make([]string, n)
+	for i := range n {
+		want[i] = fmt.Sprintf("k%d", i)
+	}
+	require.ElementsMatch(t, want, r.HookKeys)
+	require.False(t, r.HookDynamic)
 }

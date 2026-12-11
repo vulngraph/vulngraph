@@ -259,6 +259,13 @@ metadata:
   value: {{ .Values.config.adjudicatorModel | quote }}
 {{- end }}
 {{- end }}
+{{- if and .Values.config.runtimeEventFindings (ne .Values.config.runtimeEventFindings "off") }}
+# Alert-only findings from critical runtime sensor events (ADR 103). serve
+# reads it on delivery; the other pods ignore it. Any value but off or
+# critical stops serve at startup.
+- name: RUNTIME_EVENT_FINDINGS
+  value: {{ .Values.config.runtimeEventFindings | quote }}
+{{- end }}
 {{- if .Values.config.driftAnalysisEnabled }}
 # Advisory LLM drift analysis. The worker builds it, and the scanner reads the
 # flag to schedule the drift sweep (PeriodicConfigFromEnv), so both pods need

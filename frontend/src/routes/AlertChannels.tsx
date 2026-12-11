@@ -28,6 +28,7 @@ const EVENT_TYPE_COPY = {
   connector:   { label: "Connector failure",          hint: "A connector sync failed permanently" },
   query_match: { label: "Saved query match",          hint: "A scheduled saved query matched on its most recent run" },
   suppression_expiry: { label: "Suppression expiring", hint: "A finding suppression expires within 14 days and needs review" },
+  runtime_alert: { label: "Runtime sensor alert", hint: "A critical runtime sensor event, when RUNTIME_EVENT_FINDINGS=critical; unscored, so keep min score at 0" },
 } satisfies Record<EventTypeId, { label: string; hint: string }>;
 
 const EVENT_TYPES: { id: EventTypeId; label: string; hint: string }[] = (

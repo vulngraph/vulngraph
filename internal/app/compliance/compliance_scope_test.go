@@ -327,9 +327,125 @@ func TestEvidenceSpecKeepsEveryHookKey(t *testing.T) {
 	require.Positive(t, hooks)
 }
 
+// hookEvidence seeds, per hooked check, the evidence keys and the values that
+// drive its hooks into their different answers. It is written by hand from the
+// checks' source, not from the derived key sets, so a key the derivation
+// misses is still put on the asset here: the projected sample then loses it
+// and disagrees with the full asset.
+var hookEvidence = map[string]map[string][]string{
+	"aws-elbv2-listener-no-fips-tls": elbv2Evidence,
+	"aws-elbv2-listener-no-pqc-tls":  elbv2Evidence,
+	"aws-cloudfront-no-pqc-tls": {
+		"default_certificate":      {"true", "false"},
+		"minimum_protocol_version": {"TLSv1.3_2025", "TLSv1.2_2021", "TLSv1", "TLSv9_unknown"},
+	},
+	"gcp-cloudrun-unauthenticated": {
+		"public":         {"true", "false"},
+		"public_access":  {asset.PublicAccessConfirmed, asset.PublicAccessPossible, asset.PublicAccessNone, "unknown"},
+		"invoker_public": {"true", "false", "unknown"},
+	},
+	"gcp-cloudsql-public-ip": {
+		"public":                    {"true", "false"},
+		"public_access":             {asset.PublicAccessPossible, asset.PublicAccessNone, "unknown"},
+		"authorized_networks_world": {"true", "false"},
+	},
+	"cloudflare-access-bypass-everyone": cloudflarePolicyEvidence,
+	"cloudflare-access-allow-everyone":  cloudflarePolicyEvidence,
+	"cloudflare-access-no-policies":     cloudflarePolicyEvidence,
+	"cloudflare-tunnel-hostname-no-access-application": {
+		"ingress": {`[{"hostname":"app.example.test","service":"http://localhost:80","access_coverage":"none"}]`,
+			`[{"hostname":"app.example.test","service":"http://localhost:80","access_coverage":"full"}]`, `[]`, `not json`},
+	},
+	"aws-backup-vault-policy-public":             publicPolicyEvidence,
+	"aws-dynamodb-table-policy-public":           publicPolicyEvidence,
+	"aws-efs-policy-public":                      publicPolicyEvidence,
+	"aws-eventbridge-bus-policy-public":          publicPolicyEvidence,
+	"aws-kms-key-policy-public":                  publicPolicyEvidence,
+	"aws-sqs-queue-policy-public":                publicPolicyEvidence,
+	"aws-sns-topic-policy-public":                publicPolicyEvidence,
+	"aws-ecr-repository-policy-public":           publicPolicyEvidence,
+	"aws-secretsmanager-resource-policy-public":  publicPolicyEvidence,
+	"aws-lambda-public-access":                   publicPolicyEvidence,
+	"oci-no-idp-change-notification":             ociEventEvidence,
+	"oci-no-idp-group-mapping-notification":      ociEventEvidence,
+	"oci-no-group-change-notification":           ociEventEvidence,
+	"oci-no-policy-change-notification":          ociEventEvidence,
+	"oci-no-user-change-notification":            ociEventEvidence,
+	"oci-no-vcn-change-notification":             ociEventEvidence,
+	"oci-no-route-table-change-notification":     ociEventEvidence,
+	"oci-no-security-list-change-notification":   ociEventEvidence,
+	"oci-no-nsg-change-notification":             ociEventEvidence,
+	"oci-no-network-gateway-change-notification": ociEventEvidence,
+	"oci-no-local-login-notification":            ociEventEvidence,
+	"oci-cloud-guard-problem-events-missing":     ociCloudGuardEvidence,
+}
+
+// hookEvidenceExempt are hooked checks with no hookEvidence seed, each with a
+// reason. TestHookEvidenceCoversEveryHookedCheck holds the two lists to the
+// registry.
+var hookEvidenceExempt = map[string]string{}
+
+// publicPolicyEvidence drives publicAccessObserved: a read policy settles the
+// check, an unread or undecodable one does not.
+var publicPolicyEvidence = map[string][]string{
+	"public_access": {asset.PublicAccessConfirmed, asset.PublicAccessPossible, asset.PublicAccessNone, "unknown"},
+}
+
+// ociEventTypes are an Events rule's watched types: none, every type, and one
+// no control asks for. A wildcard in the unconfirmed rules only is unknown.
+var ociEventTypes = []string{"", "*", "com.oraclecloud.unrelated.event"}
+
+var ociEventEvidence = map[string][]string{
+	"event_notification_types":             ociEventTypes,
+	"event_notification_unconfirmed_types": ociEventTypes,
+}
+
+var ociCloudGuardEvidence = map[string][]string{
+	"cloud_guard_event_types":             ociEventTypes,
+	"cloud_guard_event_unconfirmed_types": ociEventTypes,
+}
+
+var elbv2Evidence = map[string][]string{
+	"type": {"application", "network", "gateway", "classic", "unknown"},
+	"tls_listener_policies": {"", "HTTPS:443=ELBSecurityPolicy-2016-08",
+		"HTTPS:443=ELBSecurityPolicy-TLS13-1-0-FIPS-PQ-2025-09", "HTTPS:443=ELBSecurityPolicy-TLS13-1-0-PQ-2025-09",
+		"HTTPS:443=ELBSecurityPolicy-TLS13-1-0-FIPS-2023-04", "HTTPS:443=Not-A-Policy",
+		"HTTPS:443=ELBSecurityPolicy-TLS13-1-0-FIPS-PQ-2025-09,TLS:8443=Not-A-Policy"},
+}
+
+var cloudflarePolicyEvidence = map[string][]string{
+	"policies": {`[{"decision":"bypass","include":["everyone"]}]`, `[{"decision":"allow","include":["everyone"]}]`,
+		`[{"decision":"allow","include":["group"]}]`, `[]`, `not json`},
+}
+
+// Every hooked check is seeded in hookEvidence or exempted with a reason, and
+// every seeded or exempted ID is a registered hooked check.
+func TestHookEvidenceCoversEveryHookedCheck(t *testing.T) {
+	reg := checks.Default()
+	hooked := map[string]bool{}
+	for _, chk := range reg.All() {
+		if chk.Conclusive == nil && chk.Settles == nil {
+			continue
+		}
+		hooked[chk.ID] = true
+		_, seeded := hookEvidence[chk.ID]
+		_, exempt := hookEvidenceExempt[chk.ID]
+		require.Truef(t, seeded != exempt, "%s: seed it in hookEvidence or exempt it with a reason, not both or neither", chk.ID)
+	}
+	for id := range hookEvidence {
+		require.Truef(t, hooked[id], "hookEvidence seeds %s, which is not a registered hooked check", id)
+	}
+	for id, reason := range hookEvidenceExempt {
+		require.Truef(t, hooked[id], "hookEvidenceExempt names %s, which is not a registered hooked check", id)
+		require.NotEmptyf(t, reason, "%s: an exemption needs a reason", id)
+	}
+}
+
 // For every check with an evaluability hook, the compliance sample answers
 // Evaluable as the full asset does, over every combination of its evidence
-// keys absent or set to a probe value or a public_access grade. Cloud Run
+// keys absent or set to a seeded value, a probe value or a public_access
+// grade. The keys are the derived ones and hookEvidence's hand-written ones,
+// so a derivation that misses a key a hook reads fails here. Cloud Run
 // {public:true, public_access:possible, invoker_public:unknown} is unevaluable
 // in the runner and was evaluable once projected, before HookKeys.
 func TestReducedEvidenceAgreesWithTheFullAsset(t *testing.T) {
@@ -342,35 +458,49 @@ func TestReducedEvidenceAgreesWithTheFullAsset(t *testing.T) {
 		}
 		t.Run(chk.ID, func(t *testing.T) {
 			spec := svc.evidenceSpec([]string{chk.ID})
+			seeded := hookEvidence[chk.ID]
 			var keys []string
-			for _, k := range append(append([]string(nil), chk.RequiredKeys...), chk.HookKeys...) {
+			for _, k := range slices.Concat(chk.RequiredKeys, chk.HookKeys, slices.Sorted(maps.Keys(seeded))) {
 				if !slices.Contains(keys, k) {
 					keys = append(keys, k)
 				}
 			}
-			values := []string{""}
-			for _, v := range append(append([]string(nil), chk.ProbeValues...), grades...) {
-				if !slices.Contains(values, v) {
-					values = append(values, v)
+			valuesFor := func(k string) []string {
+				vs := []string{""}
+				for _, v := range slices.Concat(seeded[k], chk.ProbeValues, grades) {
+					if !slices.Contains(vs, v) {
+						vs = append(vs, v)
+					}
 				}
+				return vs
 			}
-			// Index len(values) stands for an absent key.
+			values := make([][]string, len(keys))
 			combos := 1
-			for range keys {
-				combos *= len(values) + 1
+			for i, k := range keys {
+				values[i] = valuesFor(k)
+				combos *= len(values[i]) + 1 // the extra index is an absent key
 			}
-			require.LessOrEqual(t, combos, 1<<16, "too many combinations for %d keys", len(keys))
+			require.LessOrEqual(t, combos, 1<<17, "too many combinations for %d keys", len(keys))
+			evaluable := 0
 			for i := 0; i < combos; i++ {
 				meta := map[string]string{}
 				n := i
-				for _, k := range keys {
-					if v := n % (len(values) + 1); v < len(values) {
-						meta[k] = values[v]
+				for j, k := range keys {
+					if v := n % (len(values[j]) + 1); v < len(values[j]) {
+						meta[k] = values[j][v]
 					}
-					n /= len(values) + 1
+					n /= len(values[j]) + 1
 				}
 				full := asset.Asset{Provider: chk.Provider, Type: chk.AssetType, Metadata: meta}
-				require.Equalf(t, chk.Evaluable(full), chk.Evaluable(reduceEvidence(spec, full)), "%s on %v", chk.ID, meta)
+				want := chk.Evaluable(full)
+				if want {
+					evaluable++
+				}
+				require.Equalf(t, want, chk.Evaluable(reduceEvidence(spec, full)), "%s on %v", chk.ID, meta)
+			}
+			if seeded != nil {
+				require.Positive(t, evaluable, "the seeded evidence must reach an evaluable asset")
+				require.Less(t, evaluable, combos, "the seeded evidence must reach an unevaluable asset")
 			}
 		})
 	}

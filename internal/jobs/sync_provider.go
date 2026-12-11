@@ -90,6 +90,31 @@ func reconcileGuardDutyFindings(ctx context.Context, svc providerFindingReconcil
 	}, emittedIDs)
 }
 
+// defenderSource is the finding source the Azure collector records Defender
+// for Cloud alerts under; its listing findings are all of type threat.
+const defenderSource = "azure_defender"
+
+// reconcileDefenderAlerts closes stored Defender for Cloud threat findings that
+// a complete subscription listing stopped returning (aged out of Defender's
+// retention or deleted). A connector is one subscription, so a complete
+// listing covers every finding this connector emitted. Dismissed and resolved
+// alerts are closed with their own reason by reconcileProviderClosures.
+func reconcileDefenderAlerts(ctx context.Context, svc providerFindingReconciler, connectorID string, completed []collect.ScopeEnumeration, emittedIDs map[string]bool) {
+	listed := false
+	for _, se := range completed {
+		if _, family, ok := strings.Cut(se.Scope, "/"); ok && family == collect.DefenderAlertsFamily {
+			listed = true
+		}
+	}
+	if !listed {
+		return
+	}
+	closeUnlistedFindings(ctx, svc, unlistedFeed{
+		name: "defender", source: defenderSource, typ: guardDutyThreatType, provenance: connectorID,
+		inScope: func(string) bool { return true },
+	}, emittedIDs)
+}
+
 // unlistedFeed names one provider listing proven complete: the open findings
 // of source and typ last emitted under provenance (finding.ProvenanceConnectorKey),
 // in a region inScope accepts, are exactly what it could have returned.

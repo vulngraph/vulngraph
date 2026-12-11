@@ -172,6 +172,16 @@ const (
 	GuardDutyFindingType    = "guardduty_finding"
 )
 
+// DefenderAlertsFamily is the scope family ("<subscription>/defender:alerts")
+// an Azure sweep declares complete when it read every Defender for Cloud alert
+// in the subscription; DefenderAlertType is its type label. Like the GuardDuty
+// family it is a finding listing, never an asset enumeration: the sync worker
+// reads it to close stored Defender findings the listing no longer returns.
+const (
+	DefenderAlertsFamily = "defender:alerts"
+	DefenderAlertType    = "defender_alert"
+)
+
 // IaCFindingsFamily is the scope family the GitHub collector declares
 // complete, per repository and per IaC source ("<repository>/github:iac-
 // findings/<source>", the source one of IaCSources), when it read and judged

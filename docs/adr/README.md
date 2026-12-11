@@ -142,7 +142,8 @@ unused). Each ADR's own status line carries the dates and detail.
 | [096](096-opt-in-vm-disk-scanning.md) | Opt-in VM disk scanning, and the one cloud write it needs | accepted |
 | [097](097-retire-external-scanning.md) | Retire active external scanning; preserve opt-in disk inventory | accepted |
 | [098](098-precise-storage-versions.md) | Precise storage versions and verified resumable upgrades | accepted |
-| [099](099-runtime-events-from-existing-sensors.md) | Runtime events from sensors customers already run, kept as context | accepted |
+| [099](099-runtime-events-from-existing-sensors.md) | Runtime events from sensors customers already run, kept as context | superseded in part by 103 |
 | [100](100-federated-agent-sign-in.md) | Federated agent sign-in: a workload's OIDC token exchanged for a short-lived access token that acts as an API key | accepted |
 | [101](101-native-graph-engine.md) | Replace LadybugDB with a native Go graph engine | accepted |
 | [102](102-iac-posture-reuses-the-registry.md) | IaC posture reuses the posture registry; declared findings never close live ones; unknown stays unknown | accepted |
+| [103](103-runtime-events-as-alerts.md) | Critical runtime events can raise alerts, and nothing more | accepted |

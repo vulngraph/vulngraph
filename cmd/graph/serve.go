@@ -461,7 +461,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	runtimeExpectRepo := runtimeevent.NewExpectationPGRepo(pool)
 	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc).WithExpectations(runtimeExpectRepo)
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).
-		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc)
+		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc)
 	var riskTiers []explore.Repo
 	if serveLadybug != nil {
 		riskTiers = append(riskTiers, serveLadybug)
@@ -652,10 +652,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// 120 a minute per key (bursting 240) before the body is read; 60 an hour per key and asset (bursting 10).
 	pkgInvSvc := pkginv.NewService(pkginv.NewPGRepo(pool), assetSvc, connectorSvc, forget.NewPGRepo(pool),
 		adminAudit, auth.NewKeyedLimiter(120, 240), auth.NewKeyedLimiter(1, 10), feeds.AdvisorySources)
-	// Per key: 600 requests a minute, bursting 1200, charged before the body is
-	// read; and 600 stored events a minute, bursting 1200.
-	runtimeEventSvc := runtimeevent.NewService(runtimeEventRepo, assetSvc, adminAudit,
-		auth.NewKeyedLimiter(600, 1200), auth.NewKeyedLimiter(600, 1200))
+	runtimeEventSvc, err := runtimeEventService(getenv, runtimeEventRepo, runtimeExpectRepo, assetSvc, adminAudit, findingSvc, enqueuer)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	runtimeExpectSvc := runtimeevent.NewExpectService(runtimeExpectRepo, assetSvc, runtimeEventRepo, adminAudit)
 	diskScanSvc := serveDiskScan(pool)
 	srv := httpsrv.New(addr, httpsrv.Handlers{
@@ -685,7 +685,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),
 		// 30 plans a minute per key, bursting 5, charged before the body is read.
 		IaCPlan:       iacplan.NewHandler(iacplan.NewService(adminAudit, auth.NewKeyedLimiter(30, 5))),
-		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader).WithExpectations(runtimeExpectSvc),
+		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader.WithImpact(assetCtxSvc)).WithExpectations(runtimeExpectSvc),
 		DiskScan:      newDiskScanHandler(diskScanSvc, connectorSvc, assetSvc),
 		AlertCtx:      alertctx.NewHandler(alertCtxSvc),
 		Explore: func() *explore.Handler {

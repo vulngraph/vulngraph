@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import type { RuntimeEventSummary } from "../lib/api";
+import type { AssetRuntimeEvents, RuntimeEventSummary } from "../lib/api";
 import { openAssistant } from "../lib/assistant";
 import { useAssetRuntimeEvents, useIsAdmin } from "../lib/queries";
 import { timeAgo } from "../lib/format";
@@ -9,6 +9,7 @@ import {
   activityCells,
   expectedKind,
   expectedLast,
+  impactLines,
   ruleTitle,
   seenBeforeLine,
   severityTone,
@@ -40,8 +41,8 @@ const ACCENT: Record<SeverityTone | "none", { edge: string; cell: string; cellFu
   none: { edge: "border-l-border-strong", cell: "bg-text-2/50", cellFull: "bg-text-2" },
 };
 
-// RuntimeEvents shows what the customer's own runtime sensor (Falco, Tetragon)
-// reported for an asset in the last 7 days. The rows are samples, never counts,
+// RuntimeEvents shows what the customer's own runtime sensor (Falco, Tetragon,
+// Sysdig Secure, GuardDuty) reported for an asset in the last 7 days. The rows are samples, never counts,
 // and are context only: they do not change a score. Their text comes from
 // inside the workload, so it is rendered as plain text.
 // A new asset gets a fresh panel: no draft, expanded state or mutation error of
@@ -96,6 +97,7 @@ function RuntimeEventsPanel({ assetId, assetName }: { assetId: string; assetName
   return (
     <div className="flex flex-col gap-2.5">
       {events.length > 0 && <Summary events={events} more={!!q.data?.has_more} />}
+      {events.length > 0 && <Impact impact={q.data?.impact} />}
       <p className="text-[11px] text-text-3">
         Samples reported by your runtime sensor. Context only: they do not change scores.
       </p>
@@ -156,7 +158,28 @@ function RuntimeEventsPanel({ assetId, assetName }: { assetId: string; assetName
   );
 }
 
-const SOURCE_LABEL: Record<string, string> = { falco: "Falco", tetragon: "Tetragon" };
+const SOURCE_LABEL: Record<string, string> = {
+  falco: "Falco",
+  tetragon: "Tetragon",
+  sysdig: "Sysdig Secure",
+  guardduty: "GuardDuty",
+  // Not a sensor: Vulngraph's own check of a sensor's exec against the image.
+  vulngraph_drift: "Vulngraph drift check",
+};
+
+// Impact says what the sampled containers run and how exposed the asset is,
+// from the graph, so a person sees what an event hit without leaving the page.
+function Impact({ impact }: { impact: AssetRuntimeEvents["impact"] }) {
+  const lines = impactLines(impact);
+  if (lines.length === 0) return null;
+  return (
+    <ul aria-label="What these events hit" className="flex flex-col gap-0.5 text-[11px] text-text-2">
+      {lines.map((l) => (
+        <li key={l}>{l}</li>
+      ))}
+    </ul>
+  );
+}
 
 function SourceBadge({ source }: { source: string }) {
   return (

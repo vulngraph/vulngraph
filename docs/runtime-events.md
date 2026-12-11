@@ -1,12 +1,13 @@
-# Runtime events from Falco and Tetragon
+# Runtime events from Falco, Tetragon, Sysdig Secure and GuardDuty
 
-If you already run Falco or Tetragon in a cluster, Vulngraph can show what they report beside the
+If you already run Falco, Tetragon, Sysdig Secure or GuardDuty Runtime Monitoring in a cluster, Vulngraph can show what they report beside the
 workload it happened on. You send each sensor's own JSON to one endpoint; Vulngraph attaches every
 event to a Kubernetes workload, pod or cluster asset and shows it on the asset's page and to the
 investigation chat and MCP clients. Vulngraph does not run a sensor of its own.
 
 Runtime events are context for people and assistants. They never change a risk score, a decision or
-a suppression, and they do not start any action. A source test fails the build if the scoring,
+a suppression, and they do not start any action. If you opt in, a critical event can also raise an
+alert-only finding ([below](#alerts-from-critical-events-opt-in)). A source test fails the build if the scoring,
 enrichment, reasoning or suppression packages import the runtime-events domain; it checks imports,
 not what the other packages do with the data they are handed.
 
@@ -36,10 +37,12 @@ The body is the sensor's native JSON in any of three framings:
 - a JSON array of objects, or
 - newline-delimited JSON objects.
 
-Each object is recognised by its shape: a Falco alert (`rule`, `output`, `priority`, `time`) or a
+Each object is recognised by its shape: a Falco alert (`rule`, `output`, `priority`, `time`), a
 Tetragon event (one of the `process_exec`, `process_kprobe`, `process_tracepoint`,
 `process_uprobe`, `process_loader`, `process_lsm` or `process_usdt` keys, with `time` and
-`node_name`). Tetragon's `process_exit`, `process_throttle`, `rate_limit_info` and `test` objects are
+`node_name`), a Sysdig Secure runtime event (a `content` object with `ruleName`, and a numeric
+`timestamp`), or a GuardDuty finding as EventBridge delivers it (`"source": "aws.guardduty"` with
+the finding under `detail`). Tetragon's `process_exit`, `process_throttle`, `rate_limit_info` and `test` objects are
 accepted and not stored: they are counted as `ignored`. Unknown fields are ignored. An object that
 matches neither shape makes the whole request a 400 that names the event's position, and so does a
 namespace, pod or Tetragon workload name that is not a valid Kubernetes name (lowercase letters,
@@ -47,6 +50,10 @@ digits, `-` and `.`, starting and ending with a letter or digit; a namespace is 
 others 253). These names build asset ids, so they are refused rather than clipped. Rule names longer than 200 bytes are refused to preserve their identity. Falco's priority is
 stored when it is one of Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`,
 `notice`, `informational`, `debug`, in any case) and left empty otherwise; Tetragon has none.
+Sysdig's numeric severity is its own scale, which its Event Forwarding documentation groups as High
+(0 to 3), Medium (4 and 5), Low (6) and Info (7); it is stored as `error`, `warning`, `notice` and
+`informational`, and any other number is left empty. GuardDuty's 1 to 10 severity is stored as
+`critical` from 9, `error` from 7, `warning` from 4 and `notice` below 4.
 
 For a Tetragon `process_kprobe`, `process_lsm`, `process_tracepoint`, `process_uprobe` or
 `process_usdt` event, the stored message is display text that says what the probe saw: the probe's name (the function
@@ -119,7 +126,7 @@ than sending them: they are accepted and not stored, but they still count toward
 and the request budget. Check a first delivery's `202` counts before relying on it.
 
 With Fluent Bit, the `tail` input needs a JSON parser: without one it wraps each line as
-`{"log": "..."}`, and Vulngraph answers 400 `matches neither the Falco nor the Tetragon event shape`.
+`{"log": "..."}`, and Vulngraph answers 400 `matches no supported sensor event shape`.
 The parser sets no `time_key`, so Tetragon's own `time` stays in the event. The `http` output sends
 `json_lines` and `json_date_key false` so it adds no field of its own. Put the key in the
 `RUNTIME_EVENTS_KEY` environment variable:
@@ -160,6 +167,58 @@ Tested with Fluent Bit 4.2.8: a `process_exec`, a `process_kprobe` with a `polic
 `process_exit` were delivered in one request, answered `202` with `{"accepted":3,"matched":2,"unmatched":0,"ignored":1}`,
 and both rules appeared on the workload's page with Tetragon's original timestamps.
 
+### Sysdig Secure through its Event Forwarder
+
+Sysdig Secure's Event Forwarder (Integrations, Event Forwarding) has a Webhook destination that
+POSTs each runtime policy event as JSON and can add custom headers. Set the endpoint to
+`https://vulngraph.example.com/api/runtime-events/prod-eu`, add the header
+`Authorization: Bearer gph_...`, and forward only "Runtime Policy Events". Vulngraph reads the rule
+from `content.ruleName`, the process and container from `content.fields` (Falco's output fields),
+and the namespace, pod and node from those fields or from Sysdig's `labels`
+(`kubernetes.namespace.name`, `kubernetes.pod.name`, `host.hostName`). The `timestamp` is Unix time
+in nanoseconds; microseconds and milliseconds are also read, told apart by size. Use one
+destination per cluster: the cluster is named in the URL. The fixture in the tests was built from
+Sysdig's documented event shape, not captured from a live tenant, so check a first delivery's `202`
+counts.
+
+### GuardDuty Runtime Monitoring through EventBridge
+
+Vulngraph already imports GuardDuty findings through the AWS connector on each sweep. If you want
+EKS runtime detections beside the workload within seconds, an EventBridge rule can also send them
+here. Create an API destination with an API key connection whose header is `Authorization` and
+whose value is `Bearer gph_...`, pointing at `/api/runtime-events/<cluster>`, and a rule per cluster
+with this pattern:
+
+```json
+{
+  "source": ["aws.guardduty"],
+  "detail-type": ["GuardDuty Finding"],
+  "detail": {
+    "resource": {
+      "resourceType": ["EKSCluster"],
+      "eksClusterDetails": { "name": ["prod"] }
+    }
+  }
+}
+```
+
+Vulngraph stores the finding type as the rule, the process's `executablePath` as the binary, the
+first container's name and image, and the title with the EKS cluster name as the message. A
+workload type of `pods` names the pod (with its UID, so an event about an earlier pod of the same
+name stays unmatched); `deployments`, `statefulsets`, `daemonsets` and `jobs` name the workload,
+and the event attaches to it when that workload is in the inventory and live. A GuardDuty finding
+about anything other than an EKS workload (EC2, ECS, S3, IAM) is accepted and counted as
+`ignored`: it names nothing in a cluster, and the connector imports it as a finding anyway.
+
+### Other forwarders
+
+Any forwarder that can POST JSON with a bearer token works: Fluent Bit's `http` output (above),
+Vector's `http` sink with `encoding.codec = "json"` and `framing.method = "newline_delimited"`, or
+Fluentd's `out_http` with `json_array true`. Three rules apply to all of them. Send the sensor's
+JSON unchanged: a forwarder that wraps a line (`{"log": "..."}`, `{"message": "..."}`) or adds
+its own timestamp field makes the shape unrecognisable, and the request is a 400. Keep a request
+to 1,000 objects and 1 MiB. Send each cluster's events to its own URL.
+
 ## How an event finds its asset
 
 Vulngraph reads the event's namespace and pod and looks for assets by exact id. It never matches by
@@ -169,8 +228,9 @@ this cluster as its region and is live. A delayed event stays unmatched if its r
 1. If the pod is in the inventory and live, and its owner is a Deployment, StatefulSet, DaemonSet or
    Job that is live, the event attaches to that **workload**, which outlives the pod.
 2. Otherwise, if the pod is live, it attaches to the **pod**.
-3. For Tetragon, when the pod is gone or no longer live but the event names its workload and that
-   workload is in the inventory and live, it attaches to the workload. A retained pod that is no
+3. For Tetragon and GuardDuty, when the pod is gone or no longer live (or, for GuardDuty, the event
+   names only a workload) but the event names its workload and that workload is in the inventory
+   and live, it attaches to the workload. A retained pod that is no
    longer live is not trusted for its owner.
 4. An event that names no pod and no namespace, a host-level event, attaches to the **cluster**.
 5. Anything else is **unmatched**: stored with no asset, never dropped and never attached to a guess.
@@ -184,6 +244,44 @@ admin can list them with `GET /api/runtime-events/unmatched?cluster=<cluster>` (
 admin key), which returns one entry per namespace, pod, source and rule for the last 7 days.
 Refusals the service makes are in the [audit trail](security-hardening.md#what-is-recorded), at most
 a few rows a minute per caller and reason.
+
+## Container drift
+
+When a sensor reports a process starting in a container, Vulngraph checks whether the executed
+path is a file in the container's image. If it is not, a second sample is stored beside the
+sensor's own, with source `vulngraph_drift` and rule `Executable not in image`. Its card is titled
+"Container drift: executable not in its image", its sensor reads "Vulngraph drift check", and its
+message names the path, the image digest and the sensor that reported the exec. Like every runtime
+event it is context: it changes no score, decision or suppression, and a person can mark it
+expected on a workload.
+
+- **Which events are checked.** Tetragon `process_exec`, and Falco or Sysdig events whose
+  `evt.type` is `execve` or `execveat` and that carry `proc.exepath`. The path must be absolute.
+- **Which image.** The image the Kubernetes inventory says the container runs: the digest the
+  container's status states (`image_digest` on the container asset), never an image name the
+  sensor sent. The container must be in the inventory at `<cluster>/pod/<ns>/<pod>/container/<name>`
+  and live.
+- **What the image holds.** The image scan records every executable path in the image's merged
+  filesystem as it walks the layers: regular files with an execute bit, symlinks and hardlinks,
+  after whiteouts. A path counts as present if it or its merged-`/usr` twin (`/bin/sh` and
+  `/usr/bin/sh`) is in the set. At most 65,536 paths are kept per image (512 KiB); the set lives 30
+  days and is rewritten on every scan.
+- **Unknown is not clean.** Nothing is derived when the image was never scanned, its walk stopped
+  early (stream or entry cap, a corrupt layer), it has more than 65,536 executables, the container
+  states no digest, or a read fails. Nor is it for a path the set cannot answer for: a `/proc` link
+  such as `/proc/self/exe` (some process's own binary), or a path through one of the image's
+  directory symlinks (`/usr/lib/jvm/default-java/bin/java`, `/opt/app` pointing at `/opt/app-1.2`),
+  because the set holds that file under the link target's name. The merged-`/usr` links themselves (`/bin`, `/sbin`, `/lib`, `/lib64`) are not counted as such: a path under them is checked by its `/usr` twin. A card without a drift sample does not mean the workload ran
+  only what its image holds.
+- **Fileless execs.** An exec from an anonymous memory file (`memfd:`) or a file descriptor
+  (`/proc/<pid>/fd/...` or `/dev/fd/...`) is drift whatever the image holds.
+- **Interpreters.** A script run by an interpreter the image ships (`sh -c ...`, `python x.py`,
+  `node x.js`) execs the interpreter, which is in the image, so it is not drift. Neither is a binary
+  started through the image's own dynamic loader (`/lib/ld-linux.so.2 /tmp/x`). Watch for those
+  with the sensor's own rules.
+- **Volumes.** An executable on a mounted volume (a ConfigMap, an `emptyDir`, a `hostPath`) is not
+  in the image and reads as drift. If a workload does that by design, mark the drift rule expected
+  on it, with a reason.
 
 ## What is stored
 
@@ -221,6 +319,13 @@ no events is not evidence that its workload is quiet.
   ago") and has "Ask AI" and,
   for admins, "Mark as expected" buttons. The section shows the first three rules and a "Show all N" button for the rest. It covers
   the window and lists at most 50 rules; when more exist it says so, and the list is not complete.
+- **What the events hit.** Under the header, the section says which images the sampled containers
+  run and, for each, the open findings on its packages (how many are critical, high and known
+  exploited), then the asset's internet exposure: confirmed, possible or no route found. The image
+  comes from the Kubernetes inventory's container row (`image_digest`), never from an image name a
+  sensor sent. Anything that could not be read says "not measured"; an empty list is never "none".
+  It is a view beside the events: nothing scores, decides or suppresses from it. The REST response
+  carries it as `impact` and the investigation as `runtime_impact`.
 - **The investigation** for chat and MCP (`investigate_resource`) carries `runtime_events` and
   `runtime_events_known` for the same 7 days, plus a note that they are samples. `runtime_events_known`
   false means the events could not be read, which is different from an asset that has none. It
@@ -340,8 +445,39 @@ model was shortened and playback is 1.3 times faster than captured. On `checkout
 exist; Vulngraph attributes them to the workload. The marked rule carries the reason and expiry the admin typed in "Edit and mark
 expected", so the card names that admin as who set it and the agent's suggestion is replaced.
 
+## Alerts from critical events (opt in)
+
+With `RUNTIME_EVENT_FINDINGS=critical` (Helm `config.runtimeEventFindings: critical`; the default is
+`off`), a critical event can reach your alert channels. It must come from an authenticated
+`runtime_events` key, attach to an asset (an unmatched event raises nothing), and be critical:
+Falco priority `emergency`, `alert` or `critical`, or a Tetragon event whose policy
+carries the tag `critical`, `severity:critical` or `severity=critical`. GuardDuty events sent
+through EventBridge never raise one (the AWS connector imports GuardDuty findings already), nor do
+Sysdig Secure events (Sysdig's highest severity is High, not critical), nor does a drift sample.
+
+Such an event becomes a finding with source `runtime_sensor`, type `runtime_alert` and severity
+`critical`. There is at most one per asset, sensor, rule and UTC hour of receipt, and an event
+observed more than 15 minutes before it arrived raises none. It names the key, the
+sensor, the rule and the sample's pod, container, image, node and binary. A worker job sends it to
+every alert channel that routes the `runtime_alert` event type, retries it if every such channel
+fails, and records that it went out, so it is sent once. A sweep every five minutes re-sends an
+alert from the last 24 hours that has no such record (its job was lost to a restart, or ran out of
+retries). Keep such a channel's minimum score at 0,
+because the finding has no score, and leave it unscoped by owner and environment. Each key can
+raise 30 alerts at once, then one a minute. Each promotion writes a `runtime_events.promoted` audit
+row.
+
+The finding is an alert and nothing more. It is never scored or enriched, never counted in an
+asset's risk, never adjudicated, and never proposed for remediation. It cannot be suppressed: to
+stop a rule that fires for a known reason, mark it expected on the workload. A confirmed, unexpired
+mark stops new alerts for that rule on that asset; an agent's suggestion does not. An admin
+resolves the finding when it has been handled. See [ADR 103](adr/103-runtime-events-as-alerts.md)
+for the stolen-key threat and its limits.
+
 ## Events never affect scoring
 
-No score, reasoning decision, suppression or proposed action reads a runtime event. Using runtime
-evidence in scoring is not part of this feature. See [known limitations](known-limitations.md) and
-[ADR 099](adr/099-runtime-events-from-existing-sensors.md).
+No score, reasoning decision, suppression or proposed action reads a runtime event. An alert-only
+finding raised from one (above) is refused by each of those paths. Using runtime evidence in
+scoring is not part of this feature. See [known limitations](known-limitations.md),
+[ADR 099](adr/099-runtime-events-from-existing-sensors.md) and
+[ADR 103](adr/103-runtime-events-as-alerts.md).

@@ -38,10 +38,10 @@ func (b Body) Bool(attr string, def bool) (v, ok bool) {
 		if val.Kind == "bool" {
 			return val.Bool, true
 		}
-		if val.Kind == "string" {
-			if parsed, err := strconv.ParseBool(val.Str); err == nil {
-				return parsed, true
-			}
+		// Terraform converts only these two strings to a bool ("1", "T" and
+		// "True" are errors, not values).
+		if val.Kind == "string" && (val.Str == "true" || val.Str == "false") {
+			return val.Str == "true", true
 		}
 	}
 	return false, false

@@ -1,4 +1,4 @@
-import type { RuntimeEventSummary } from "./api";
+import type { AssetRuntimeEvents, RuntimeEventSummary } from "./api";
 
 // Pure helpers behind the runtime events panel. Every input is text a process
 // inside a workload chose to print, so each function falls back to returning
@@ -37,10 +37,16 @@ const TETRAGON_TITLE: Record<string, string> = {
   process_usdt: "USDT probe",
 };
 
+// DRIFT_SOURCE is the source of a sample Vulngraph derived itself: an exec
+// a sensor reported of a path the container's image does not hold.
+export const DRIFT_SOURCE = "vulngraph_drift";
+
 // ruleTitle is the readable title of a rule and, when the title differs from
-// the name, the raw name to show beside it. Only a Tetragon event kind is
-// rewritten; a policy name or any Falco rule is shown as is.
+// the name, the raw name to show beside it. A Tetragon event kind and
+// Vulngraph's drift rule are rewritten; a policy name or any Falco rule is
+// shown as is.
 export function ruleTitle(source: string, rule: string): { title: string; raw?: string } {
+  if (source === DRIFT_SOURCE) return { title: "Container drift: executable not in its image", raw: rule };
   const readable = source === "tetragon" ? TETRAGON_TITLE[rule] : undefined;
   return readable ? { title: readable, raw: rule } : { title: rule };
 }
@@ -224,4 +230,39 @@ function expectedPhrase(e: RuntimeEventSummary, marksKnown: boolean, nowMs: numb
   }
   if (kind === "suggested") return `suggested as expected by an agent, not confirmed by a person: ${reason}`;
   return `a person's mark that was expected until ${until} has lapsed, so the rule is not expected now: ${reason}`;
+}
+
+const EXPOSURE_TEXT: Record<string, string> = {
+  confirmed: "Internet exposure: confirmed.",
+  possible: "Internet exposure: possible, not confirmed.",
+  none: "No internet route found.",
+};
+
+// impactLines is the plain account of what the sampled containers run and how
+// exposed the asset is. Every part the server could not measure says so: an
+// empty image list or a missing exposure is never read as none.
+export function impactLines(impact: AssetRuntimeEvents["impact"]): string[] {
+  if (!impact) return [];
+  const out: string[] = [];
+  if (!impact.images_known) out.push("The images these containers run could not be read.");
+  if (impact.unresolved_containers > 0) {
+    const n = impact.unresolved_containers;
+    out.push(`${n} sampled ${n === 1 ? "container" : "containers"} could not be matched to an image; what ${n === 1 ? "it runs" : "they run"} is not shown.`);
+  }
+  if (impact.omitted_images > 0) out.push(`${impact.omitted_images} more ${impact.omitted_images === 1 ? "image is" : "images are"} not shown.`);
+  for (const img of impact.images) {
+    const name = img.name || img.image_id;
+    if (!img.findings_known) {
+      out.push(`Runs ${name}: findings not measured.`);
+      continue;
+    }
+    const parts = [`${img.open_findings} open ${img.open_findings === 1 ? "finding" : "findings"}`];
+    if (img.critical) parts.push(`${img.critical} critical`);
+    if (img.high) parts.push(`${img.high} high`);
+    if (img.known_exploited) parts.push(`${img.known_exploited} known exploited`);
+    out.push(`Runs ${name}: ${parts.join(", ")}.`);
+  }
+  const exposure = impact.exposure_known || impact.internet_exposure ? EXPOSURE_TEXT[impact.internet_exposure ?? ""] : undefined;
+  out.push(exposure ?? "Internet exposure not measured.");
+  return out;
 }

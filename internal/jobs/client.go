@@ -56,12 +56,19 @@ const (
 	// every graph query, and the saved-query tick is a per-MINUTE schedule,
 	// so sitting behind a backlog would make the graph stale and turn "every minute" into "whenever correlate drains".
 	queueGraph = "graph"
+	// queueAlerts carries runtime alerts (runtime_alert.go): short jobs that
+	// page a person, so they never wait behind a feed refresh or an enrich
+	// backlog.
+	queueAlerts = "alerts"
 	// Image pulls and VM disk reads have separate lanes and bounded concurrency.
 	queueContentScan = "content_scan"
 	// graphWorkers = 2: ladybug_rebuild is unique-gated (see LadybugRebuildArgs
 	// InsertOpts) so at most one ever runs, and the second slot keeps the light
 	// per-minute ticks from queuing behind a 2-4 minute rebuild.
 	graphWorkers = 2
+	// alertWorkers: each runtime alert is one Postgres read, one ClickHouse
+	// read and a channel send; two let one slow webhook not hold up the next.
+	alertWorkers = 2
 	syncWorkers  = 20 // sync is I/O-bound (cloud APIs); most are fingerprint no-ops (Postgres read only).
 	// enrichWorkers: sized against ClickHouse's memory limit and the worker
 	// pod's own memory, which is the binding constraint here, not CPU. Step
@@ -302,6 +309,9 @@ type Deps struct {
 	// Notify dispatches outbound alerts (Slack). Nil disables finding-alert
 	// dispatch in the enrich worker.
 	Notify AlertDispatcher
+	// RuntimeAlerts sends runtime alerts (ADR 103). Nil leaves their jobs
+	// failing and the sweep idle.
+	RuntimeAlerts RuntimeAlertSender
 	// SavedQueries runs scheduled Cypher detections. Nil disables the
 	// SavedQueryWorker + its per-minute schedule tick.
 	SavedQueries SavedQueryScheduler
@@ -312,6 +322,10 @@ type Deps struct {
 	// Nil disables the ImageVulnWorker + its daily sweep — the default
 	// until an ImageSource is configured (a live registry puller / mounted rootfs).
 	ImageVuln ImageVulnScanner
+	// ImageExecutables stores each scanned image's executable set for runtime
+	// drift detection (runtimeevent.CHRepo). Nil records none, so drift is
+	// unknown for every image.
+	ImageExecutables ImageExecutablesRecorder
 	// BaseImageCatalogue is the replacement-base catalogue the base-image
 	// root-cause findings propose from (imagevuln.LoadCatalogue). The zero value
 	// proposes only the bases derived from the lifecycle table.
@@ -460,6 +474,9 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		suppressions: expiringSuppressions(deps.Suppress), notify: noticeDeliverer(deps.Notify),
 	})
 	river.AddWorker(workers, &NotePurgeWorker{notes: deps.Notes})
+	// Always registered: the sweep periodic is unconditional.
+	river.AddWorker(workers, &RuntimeAlertWorker{alerts: deps.RuntimeAlerts})
+	river.AddWorker(workers, &RuntimeAlertSweepWorker{alerts: deps.RuntimeAlerts, inserts: riverRuntimeAlertInserter{}})
 	if deps.FullPass != nil {
 		// Gated on the same dep the reenrich lane is: a pod that must not drive a
 		// corpus-wide re-enrichment must not consume the lane either, and
@@ -487,6 +504,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 			cursor: newImageScanCursor(pool), // per-image scan cursor (image_scan_state)
 			bases:  deps.Assets,
 			edges:  deps.Assets,
+			execs:  deps.ImageExecutables,
 		})
 	}
 	if deps.driftAnalysisOn() {

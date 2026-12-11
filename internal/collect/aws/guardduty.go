@@ -2,19 +2,24 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/guardduty"
 	gdtypes "github.com/aws/aws-sdk-go-v2/service/guardduty/types"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/collect"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -349,7 +354,10 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 		r.EksClusterDetails != nil &&
 		strings.EqualFold(awssdk.ToString(r.KubernetesDetails.KubernetesWorkloadDetails.Type), "Pod"):
 		// Inventory keyed by a bare cluster name cannot establish which account
-		// owns a pod. Use the provider's cluster identity for corroboration.
+		// owns a pod. Use the provider's cluster identity for corroboration;
+		// the sync worker moves the finding onto the Kubernetes connector's pod
+		// when both clusters state the same OIDC issuer
+		// (internal/jobs/guardduty_pods.go).
 		wl := r.KubernetesDetails.KubernetesWorkloadDetails
 		cluster := awssdk.ToString(r.EksClusterDetails.Arn)
 		if cluster == "" || awssdk.ToString(wl.Namespace) == "" || awssdk.ToString(wl.Name) == "" || awssdk.ToString(r.ContainerDetails.Name) == "" {
@@ -429,4 +437,113 @@ func accessKeyPrincipal(d *gdtypes.AccessKeyDetails, accountID, region string) (
 		return "", "iam_role"
 	}
 	return "", "iam_user"
+}
+
+// guardDutyListingUnreadCheckID names the coverage finding an account gets
+// while a region's GuardDuty listing is not proven complete.
+const guardDutyListingUnreadCheckID = "aws-guardduty-listing-unread"
+
+// guardDutyUnread collects, per region, why its GuardDuty listing was not
+// proven complete this sweep, and how many regions' listings were. Safe for
+// the region fan-out.
+//
+// It is not debounced: a single failed sweep opens the (low-severity)
+// coverage finding and the next complete one closes it. The collector holds
+// no state between sweeps, and a flapping listing is worth seeing.
+type guardDutyUnread struct {
+	mu       sync.Mutex
+	regions  map[string]string
+	complete int
+}
+
+func (u *guardDutyUnread) note(region, reason string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.regions[region] = reason
+}
+
+// listed records a region whose listing was complete.
+func (u *guardDutyUnread) listed() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.complete++
+}
+
+// denied marks a region the connector could make no call in at all (a
+// region-deny SCP): its GuardDuty listing is still unread, and says why.
+func (u *guardDutyUnread) denied(region string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if _, ok := u.regions[region]; ok {
+		u.regions[region] = "region denied to the connector (every call refused)"
+	}
+}
+
+// guardDutyErrReason is a listing error as its AWS error code and HTTP
+// status, never the message, which carries a request id that would make the
+// finding change on every sweep.
+func guardDutyErrReason(err error) string {
+	code := awsErrCode(err)
+	status := 0
+	var re *awshttp.ResponseError
+	if errors.As(err, &re) {
+		status = re.HTTPStatusCode()
+	}
+	switch {
+	case code != "" && status != 0:
+		return fmt.Sprintf("%s (HTTP %d)", code, status)
+	case code != "":
+		return code
+	case status != 0:
+		return fmt.Sprintf("HTTP %d", status)
+	}
+	return "the listing could not be read"
+}
+
+// apply adds the account's listing-unread coverage finding when any region's
+// listing was not complete, or the closure of that finding when every region's
+// was. While it is open, GuardDuty threats in those regions are neither closed
+// by the listing reconcile nor for a deleted resource (listing-owned), so an
+// old threat staying open is visible as a broken listing, not as a live threat
+// alone.
+func (u *guardDutyUnread) apply(result *collect.Result, accountID string, now time.Time) {
+	id := dbutil.DeterministicID(guardDutyListingUnreadCheckID, accountID)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if len(u.regions) == 0 {
+		// Closed only by a sweep that read at least one region's listing in
+		// full: one that read none (no credentials, no region) proves nothing.
+		if u.complete > 0 {
+			result.ClosedFindings = append(result.ClosedFindings, collect.FindingClosure{
+				ID: id, Source: "aws_guardduty", Reason: finding.ReasonFixed,
+				Note: fmt.Sprintf("GuardDuty listing read in full in all %d region(s) read", u.complete),
+			})
+		}
+		return
+	}
+	regions := slices.Sorted(maps.Keys(u.regions))
+	lines := make([]string, len(regions))
+	for i, r := range regions {
+		lines[i] = r + ": " + u.regions[r]
+	}
+	result.Findings = append(result.Findings, finding.Finding{
+		ID:       id,
+		Source:   "aws_guardduty",
+		Type:     "coverage",
+		Severity: finding.SeverityLow,
+		Title:    fmt.Sprintf("GuardDuty findings of account %s could not be listed in full in %d region(s)", accountID, len(regions)),
+		Description: "A GuardDuty listing that is not complete closes nothing: threats it would have dropped stay open, " +
+			"including those on resources since deleted, and threats it did not return are not imported. A region with " +
+			"GuardDuty disabled lists no detector and is complete; this is a read that failed or was capped.\n\n" +
+			strings.Join(lines, "\n"),
+		Remediation: "Grant the connector's role guardduty:ListDetectors, ListFindings and GetFindings in these regions, " +
+			"or archive old findings so the listing fits its page cap.",
+		ResourceType: "cloud_account",
+		ResourceID:   "aws:" + accountID,
+		ResourceName: accountID,
+		Region:       "global",
+		CheckID:      guardDutyListingUnreadCheckID,
+		DetectedAt:   now,
+		Metadata:     map[string]string{"guardduty_unread_regions": strings.Join(regions, ",")},
+	})
 }

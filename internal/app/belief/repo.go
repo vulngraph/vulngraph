@@ -64,7 +64,7 @@ LEFT JOIN (
 	WHERE id IN (SELECT finding_id FROM adj)
 	GROUP BY id
 ) fe ON fe.id = f.id
-WHERE adj.st = 'confirmed'
+WHERE adj.st = 'confirmed' AND f.` + finding.NotAlertOnlyCond + `
 GROUP BY f.id, adj.sev, fe.score_band, fe.must_fix_class`
 
 // selectAdjudicationBacklog is the coverage cursor: it returns the eligible
@@ -115,7 +115,7 @@ const selectAdjudicationBacklog = `WITH adj AS (
 	FROM beliefs WHERE provenance = 'adjudicator' GROUP BY finding_id
 ), legacy AS (
 	SELECT id, argMax(resolved_at, synced_at) AS resolved_at
-	FROM findings GROUP BY id
+	FROM findings WHERE ` + finding.NotAlertOnlyCond + ` GROUP BY id
 ), eligible AS (
 	SELECT legacy.id AS id,
 		fe.score AS score,

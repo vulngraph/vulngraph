@@ -398,16 +398,16 @@ func scanFinding(rows driver.Rows) (Finding, error) {
 // Full-table dashboard reads stream current replacements without per-ID
 // aggregation state. Source-filtered queries retain the argMax path. The
 // replacement keys are (source, id) for findings and id for enrichment.
-const summaryLatestRows = `SELECT sev,band,owner,env,count() FROM (
- SELECT legacy.sev AS sev,fe.band AS band,fe.owner AS owner,fe.env AS env
+const summaryLatestRows = `SELECT sev,band,owner,env,counted,count() FROM (
+ SELECT legacy.sev AS sev,fe.band AS band,fe.owner AS owner,fe.env AS env,legacy.counted AS counted
  FROM (
-  SELECT id,severity AS sev FROM findings FINAL
+  SELECT id,severity AS sev,toUInt8(` + NotAlertOnlyCond + `) AS counted FROM findings FINAL
   WHERE resolved_at<toDateTime('2000-01-01 00:00:00')
  ) legacy LEFT JOIN (
   SELECT id,score_band AS band,if(owner_source='none','unowned',owner_team) AS owner,environment AS env
   FROM finding_enrichment FINAL
  ) fe ON legacy.id=fe.id
-) GROUP BY sev,band,owner,env`
+) GROUP BY sev,band,owner,env,counted`
 
 const clustersLatestRows = `SELECT check_id,
  argMax(title,score),argMax(severity,score),any(source),argMax(remediation,score),max(score),
@@ -418,7 +418,7 @@ const clustersLatestRows = `SELECT check_id,
  fe.score AS score,fe.score_band AS score_band,fe.known_exploited AS known_exploited,legacy.detected_at AS detected_at
  FROM (
   SELECT id,check_id,source,resource_id,title,severity,remediation,detected_at FROM findings FINAL
-  WHERE resolved_at<toDateTime('2000-01-01 00:00:00')
+  WHERE resolved_at<toDateTime('2000-01-01 00:00:00') AND ` + NotAlertOnlyCond + `
  ) legacy LEFT JOIN (
   SELECT id,score,score_band,known_exploited FROM finding_enrichment FINAL
  ) fe ON legacy.id=fe.id

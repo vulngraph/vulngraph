@@ -1,6 +1,7 @@
 package note
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -99,4 +100,86 @@ func noteGuardModuleRoot(t *testing.T) string {
 		require.NotEqual(t, dir, parent, "go.mod not found above the test directory")
 		dir = parent
 	}
+}
+
+// alertOnlyWriter is the one reviewed exception to "runtime events never
+// become evidence" (ADR 103): with RUNTIME_EVENT_FINDINGS=critical, this file
+// turns a critical sensor event into an alert-only finding. It is the only
+// file that may build a finding with source runtime_sensor, and the domain it
+// lives in may not import a package that scores, decides or suppresses, so
+// promotion cannot reach them either. What keeps the finding out of those
+// packages is their own finding.AlertOnly chokepoint, each with its own test.
+const alertOnlyWriter = "internal/app/runtimeevent/promote.go"
+
+func TestOnlyThePromotionPathWritesAlertOnlyFindings(t *testing.T) {
+	root := noteGuardModuleRoot(t)
+	var writers []string
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok || !isFindingType(lit.Type) {
+				return true
+			}
+			for _, el := range lit.Elts {
+				kv, ok := el.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "Source" && namesAlertOnly(kv.Value) {
+					rel, _ := filepath.Rel(root, path)
+					writers = append(writers, filepath.ToSlash(rel))
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{alertOnlyWriter}, writers,
+		"only the reviewed promotion path may write an alert-only runtime sensor finding (ADR 103)")
+
+	// The promotion file imports no package that scores, decides or
+	// suppresses: it records and alerts, nothing more.
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, filepath.FromSlash(alertOnlyWriter)), nil, parser.ImportsOnly)
+	require.NoError(t, err)
+	for _, imp := range file.Imports {
+		target, _ := strconv.Unquote(imp.Path.Value)
+		for _, pkg := range noteFreePackages {
+			require.NotEqualf(t, "github.com/vulngraph/vulngraph/"+pkg, target,
+				"%s imports %s: the promotion must not reach a package that scores, decides or suppresses", alertOnlyWriter, target)
+		}
+	}
+}
+
+func isFindingType(e ast.Expr) bool {
+	switch v := e.(type) {
+	case *ast.SelectorExpr:
+		x, ok := v.X.(*ast.Ident)
+		return ok && x.Name == "finding" && v.Sel.Name == "Finding"
+	case *ast.Ident:
+		return v.Name == "Finding"
+	}
+	return false
+}
+
+func namesAlertOnly(e ast.Expr) bool {
+	switch v := e.(type) {
+	case *ast.SelectorExpr:
+		return v.Sel.Name == "AlertOnlySource"
+	case *ast.Ident:
+		return v.Name == "AlertOnlySource"
+	case *ast.BasicLit:
+		return v.Value == `"runtime_sensor"`
+	}
+	return false
 }

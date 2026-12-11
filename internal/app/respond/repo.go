@@ -7,6 +7,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/db"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
@@ -83,7 +84,7 @@ const (
 	// plain (non-deduped) read is version-safe under uniqExact.
 	selectDecisionUniqueResources = `SELECT uniqExact(resource_id)
 		FROM findings
-		WHERE id IN (
+		WHERE ` + finding.NotAlertOnlyCond + ` AND id IN (
 			SELECT DISTINCT target_id FROM audit_events
 			WHERE action = 'decision' AND target_type = 'finding' AND target_id != ''
 		)`

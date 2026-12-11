@@ -285,7 +285,7 @@ export interface paths {
         get?: never;
         /**
          * Judge a Terraform plan with the live posture checks
-         * @description Values are the plan's: what the plan knows only after apply is unknown, and a check that reads it is counted in checks_unknown, never reported clean. A value the plan marks sensitive, or whose attribute name says it is a credential, is dropped unread. Resources the plan deletes are not judged. Each finding names the live check ID the deployed resource would be judged by. Limits: 32 MiB body, 30 requests a minute per key (bursting 5), and three plans judged at once across all keys (429 with a short Retry-After when all are busy).
+         * @description Values are the plan's: what the plan knows only after apply is unknown, and a check that reads it is counted in checks_unknown, never reported clean. A value the plan marks sensitive, or whose attribute name says it is a credential, is dropped unread. Resources the plan deletes are not judged. Each finding names the live check ID the deployed resource would be judged by. Limits: 32 MiB body, 30 requests a minute per key (bursting 5), four plan bodies held and three plans judged at once across all keys (429 with a short Retry-After when all are busy).
          */
         put: operations["putIaCPlan"];
         post?: never;
@@ -306,7 +306,7 @@ export interface paths {
         put?: never;
         /**
          * Deliver runtime sensor events for one cluster
-         * @description The path names the cluster exactly as the Kubernetes connector stores it (asset ids are `<cluster>/...`); a cluster with no live `<cluster>/cluster` asset is 404, with one body for every not-found reason. The body is the sensors' native JSON in any of three framings: one JSON object, a JSON array of objects, or newline-delimited JSON objects. Each object is recognised by shape: a Falco alert (`rule`, `output`, `priority`, `time` strings, optional `hostname` and `output_fields`) or a Tetragon event (exactly one of `process_exec`, `process_kprobe`, `process_tracepoint`, `process_uprobe`, `process_loader`, `process_lsm`, `process_usdt` holding an object with a `process`, plus `time` and `node_name`). `process_exit`, `process_throttle`, `rate_limit_info` and `test` are accepted and not stored (counted as ignored). A Falco priority outside Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`, `notice`, `informational`, `debug`, any case) is stored with no severity. Unknown fields are ignored; an object matching neither shape makes the whole request a 400 naming its index, as does a namespace, pod or Tetragon workload name that is not a valid Kubernetes name (these build asset ids, so they are never clipped). Each event is attached by exact asset id to its pod's owning workload, else the pod, else (for a host-level event) the cluster; the asset found at the id must be of the expected type and record this cluster as its region, and be live. A pod's own owner metadata is used only while the pod is live; for a pod gone from the inventory, Tetragon's workload fields name the owner. An event that finds no asset is stored as unmatched, never attached to a similar name. Nothing is truncated: over 1,000 objects (ignored ones included) is 400, over 1 MiB is 413. Free text is clipped and an event time more than 5 minutes ahead or more than 7 days old is rejected. Stored data is a bounded sample (at most 256 rows per workload, sensor and hour, 8 per rule slot, kept 7 days), not a count. Two rate limits per key, each 600 a minute with a burst of 1200: requests, charged before the body is read, and stored events (ignored ones are not charged). A request over either is refused whole with 429 and Retry-After, and nothing is stored.
+         * @description The path names the cluster exactly as the Kubernetes connector stores it (asset ids are `<cluster>/...`); a cluster with no live `<cluster>/cluster` asset is 404, with one body for every not-found reason. The body is the sensors' native JSON in any of three framings: one JSON object, a JSON array of objects, or newline-delimited JSON objects. Each object is recognised by shape: a Falco alert (`rule`, `output`, `priority`, `time` strings, optional `hostname` and `output_fields`) or a Tetragon event (exactly one of `process_exec`, `process_kprobe`, `process_tracepoint`, `process_uprobe`, `process_loader`, `process_lsm`, `process_usdt` holding an object with a `process`, plus `time` and `node_name`). `process_exit`, `process_throttle`, `rate_limit_info` and `test` are accepted and not stored (counted as ignored). A Sysdig Secure runtime event (a `content` object with `ruleName`, numeric `timestamp`) and a GuardDuty finding as EventBridge delivers it (`source` `aws.guardduty`, the finding under `detail`) are also recognised; a GuardDuty finding that is not about an EKS workload is accepted and ignored. A Falco priority outside Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`, `notice`, `informational`, `debug`, any case) is stored with no severity. Unknown fields are ignored; an object matching neither shape makes the whole request a 400 naming its index, as does a namespace, pod or Tetragon workload name that is not a valid Kubernetes name (these build asset ids, so they are never clipped). Each event is attached by exact asset id to its pod's owning workload, else the pod, else (for a host-level event) the cluster; the asset found at the id must be of the expected type and record this cluster as its region, and be live. A pod's own owner metadata is used only while the pod is live; for a pod gone from the inventory, Tetragon's or GuardDuty's workload fields name the owner. An event that finds no asset is stored as unmatched, never attached to a similar name. Nothing is truncated: over 1,000 objects (ignored ones included) is 400, over 1 MiB is 413. Free text is clipped and an event time more than 5 minutes ahead or more than 7 days old is rejected. Stored data is a bounded sample (at most 256 rows per workload, sensor and hour, 8 per rule slot, kept 7 days), not a count. Two rate limits per key, each 600 a minute with a burst of 1200: requests, charged before the body is read, and stored events (ignored ones are not charged). A request over either is refused whole with 429 and Retry-After, and nothing is stored.
          */
         post: operations["postRuntimeEvents"];
         delete?: never;
@@ -2355,7 +2355,7 @@ export interface components {
             matched: number;
             /** @description Stored with no asset: the pod or workload is not in the inventory. */
             unmatched: number;
-            /** @description Accepted and not stored (Tetragon process_exit, process_throttle, rate_limit_info, test). */
+            /** @description Accepted and not stored (Tetragon process_exit, process_throttle, rate_limit_info, test; GuardDuty findings not about an EKS workload). */
             ignored: number;
         };
         /** @description The mark on this rule. Only a confirmed mark that has not lapsed makes the rule expected; a proposed mark is a suggestion, and a lapsed one is shown so people know the rule was once judged expected. */
@@ -2406,7 +2406,7 @@ export interface components {
         };
         RuntimeEventSummary: {
             /** @enum {string} */
-            source: "falco" | "tetragon";
+            source: "falco" | "tetragon" | "sysdig" | "guardduty" | "vulngraph_drift";
             /** @description The Falco rule, or the Tetragon event kind. */
             rule: string;
             /** @description The most severe of the sensor's own priorities that any kept sample in the window states: the level the list is ordered and shown by. Absent when no sample states one (Tetragon). */
@@ -2436,6 +2436,37 @@ export interface components {
             /** @description True when more groups exist than the 50 returned: the list is a lower bound. */
             has_more: boolean;
         };
+        RuntimeEventImageImpact: {
+            /** @description The container_image asset id, image/sha256:... */
+            image_id: string;
+            name?: string;
+            /** @description The sampled container asset ids that run this image. */
+            containers: string[];
+            /** @description False when the packages or their findings could not be read, or the image has more than 500 packages: the counts are then zero and mean nothing. */
+            findings_known: boolean;
+            open_findings: number;
+            critical: number;
+            high: number;
+            /** @description Open findings on a CVE in the CISA KEV catalogue. */
+            known_exploited: number;
+        };
+        /** @description What the graph holds about what the page's samples hit: the images the sampled containers run (from the inventory's container rows, never from an image name a sensor sent), the open findings on each image's packages, and the asset's internet exposure. A read-side view, context only: it does not change a score or decision. Absent when the page has no events. */
+        RuntimeEventImpact: {
+            /** @description False when the containers or their images could not be read: an empty list then does not mean none. */
+            images_known: boolean;
+            images: components["schemas"]["RuntimeEventImageImpact"][];
+            /** @description Sampled containers that resolved to no image (not in the inventory, or stating no image digest): images says nothing about what they run. */
+            unresolved_containers: number;
+            /** @description Images past the 10 read, left out of images. */
+            omitted_images: number;
+            /**
+             * @description Absent when it was not measured; never none unless every route was read.
+             * @enum {string}
+             */
+            internet_exposure?: "confirmed" | "possible" | "none";
+            /** @description False when an exposure read failed or was cut short. */
+            exposure_known: boolean;
+        };
         AssetRuntimeEvents: {
             asset_id: string;
             /** @description The asset a new expected mark set from this page belongs on: this asset, or for a pod the workload that owns it when that workload is in the inventory. A mark on a pod's workload shows on the pod's page and each mark's own `asset_id` names where it is stored. */
@@ -2447,10 +2478,11 @@ export interface components {
             has_more: boolean;
             /** @description False when the expected marks could not be read: no event then carries an `expected` object, which is not the same as nobody having marked it. Rules a person confirmed expected (not lapsed) come after all others. */
             expectations_known: boolean;
+            impact?: components["schemas"]["RuntimeEventImpact"];
         };
         SetRuntimeEventExpectedRequest: {
             /** @enum {string} */
-            source: "falco" | "tetragon";
+            source: "falco" | "tetragon" | "sysdig" | "guardduty" | "vulngraph_drift";
             rule: string;
             /** @description Why the rule is expected here, 1 to 500 characters. */
             reason: string;
@@ -2462,13 +2494,13 @@ export interface components {
         };
         RuntimeEventExpectedKey: {
             /** @enum {string} */
-            source: "falco" | "tetragon";
+            source: "falco" | "tetragon" | "sysdig" | "guardduty" | "vulngraph_drift";
             rule: string;
         };
         RuntimeEventExpected: components["schemas"]["RuntimeEventExpectedKey"] & components["schemas"]["RuntimeEventExpectedState"];
         ConfirmRuntimeEventExpectedRequest: {
             /** @enum {string} */
-            source: "falco" | "tetragon";
+            source: "falco" | "tetragon" | "sysdig" | "guardduty" | "vulngraph_drift";
             rule: string;
             /**
              * Format: uuid
@@ -2697,6 +2729,8 @@ export interface components {
                 unavailable_reason?: string;
                 /** @description Open findings; a lower bound when truncated. */
                 total: number;
+                /** @description Open runtime sensor alerts on the asset (ADR 103), counted apart: they are not in total, by_severity, must_fix or top. */
+                runtime_alerts: number;
                 by_severity: {
                     [key: string]: number;
                 };
@@ -2926,6 +2960,8 @@ export interface components {
         /** @description Aggregate counts of current findings (total, by severity, by score band, by owner, by environment). The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and is never served once it is more than five minutes old. */
         FindingSummary: {
             total: number;
+            /** @description Open runtime sensor alerts (ADR 103), counted apart: they are not in total or any breakdown. */
+            runtime_alerts: number;
             /**
              * Format: date-time
              * @description When these counts were read from storage.
@@ -4277,7 +4313,7 @@ export interface components {
          * @description What produced a notification; used for per-channel routing.
          * @enum {string}
          */
-        EventType: "phishing" | "finding" | "drift" | "decision" | "approval" | "connector" | "query_match" | "suppression_expiry";
+        EventType: "phishing" | "finding" | "drift" | "decision" | "approval" | "connector" | "query_match" | "suppression_expiry" | "runtime_alert";
         /** @enum {string} */
         RoutingEnvironment: "prod" | "staging" | "dev" | "unknown";
         /** @description Wire shape of a channel — the bot token / webhook URL is never included. */
@@ -5377,7 +5413,7 @@ export interface operations {
     clearRuntimeEventExpected: {
         parameters: {
             query: {
-                source: "falco" | "tetragon";
+                source: "falco" | "tetragon" | "sysdig" | "guardduty" | "vulngraph_drift";
                 rule: string;
                 /** @description The `expected.revision` of the mark as read. */
                 revision: string;

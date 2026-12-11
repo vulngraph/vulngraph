@@ -259,6 +259,25 @@ func TestResolveFindingsForDeletedAssets(t *testing.T) {
 	require.Equal(t, []finding.ResolutionReason{finding.ReasonResourceGone}, svc.reasons)
 }
 
+// GuardDuty, SCC and Defender keep listing a threat after its resource is
+// gone, and their listing reconcile closes it when they stop. Resolving it for
+// the deleted resource would only have the next listing reopen it.
+func TestResolveFindingsForDeletedAssets_LeavesListedThreats(t *testing.T) {
+	svc := &fakeLifecycler{stored: []finding.Finding{
+		{ID: "gd", Source: guardDutySource, Type: "threat", ResourceID: "prod/pod/ns/p"},
+		{ID: "scc", Source: sccSource, Type: "threat", ResourceID: "prod/pod/ns/p"},
+		{ID: "def", Source: defenderSource, Type: "threat", ResourceID: "prod/pod/ns/p"},
+		{ID: "gd-cov", Source: guardDutySource, Type: "coverage", ResourceID: "prod/pod/ns/p"},
+		{ID: "own", Source: "cspm", Type: "misconfiguration", ResourceID: "prod/pod/ns/p"},
+	}}
+	resolveFindingsForDeletedAssets(context.Background(), svc, []string{"prod/pod/ns/p"})
+	ids := make([]string, len(svc.resolved))
+	for i, f := range svc.resolved {
+		ids[i] = f.ID
+	}
+	require.ElementsMatch(t, []string{"gd-cov", "own"}, ids)
+}
+
 // fakeDeletionApplier records the calls applyDeletions makes, in order.
 type fakeDeletionApplier struct {
 	recordErr error

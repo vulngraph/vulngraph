@@ -207,6 +207,26 @@ var mutations = []Mutation{
 		Why: "an undecodable resource policy reads as evaluated-clean and closes the open public-policy finding",
 	},
 	{
+		Guard: "TestEvaluabilityHooksAreAnalysable", Pkg: "./internal/checks",
+		File: "internal/checks/breadth.go",
+		Old:  "\tConclusive: publicAccessObserved,\n", New: "\tConclusive: func(a asset.Asset) bool { m := a.Metadata; return m[\"public_access\"] != publicAccessUnknown },\n",
+		Why: "a hook that reads metadata through an alias gets a short derived key set, and compliance projects its evidence away",
+	},
+	{
+		Guard: "TestRequiredKeysGeneratedIsCurrent", Pkg: "./internal/checks",
+		File: "internal/checks/required_keys_gen.go",
+		Old:  `"gcp-cloudrun-unauthenticated":                     {"invoker_public", "public", "public_access"},`,
+		New:  `"gcp-cloudrun-unauthenticated":                     {"public", "public_access"},`,
+		Why:  "a stale generated hook-key set drops invoker_public, and compliance reads an unread Cloud Run invoker binding as evaluated",
+	},
+	{
+		Guard: "TestReducedEvidenceAgreesWithTheFullAsset", Pkg: "./internal/app/compliance",
+		File: "internal/checks/required_keys_gen.go",
+		Old:  `"gcp-cloudrun-unauthenticated":                     {"invoker_public", "public", "public_access"},`,
+		New:  `"gcp-cloudrun-unauthenticated":                     {"public", "public_access"},`,
+		Why:  "a short hook-key set strips invoker_public from the compliance sample, which then counts an unread invoker binding as evaluated",
+	},
+	{
 		Guard: "TestCloudSQLPublicIPLeavesUnknownUnevaluated", Pkg: "./internal/checks",
 		File: "internal/checks/breadth.go",
 		Old:  "\tConclusive: publicAccessObserved,\n", New: "",
@@ -2268,6 +2288,310 @@ var mutations = []Mutation{
 			"events a customer's sensor sent could then steer a score or a decision",
 	},
 	{
+		Guard: "TestOnlyThePromotionPathWritesAlertOnlyFindings", Pkg: "./internal/app/note",
+		File: "internal/collect/azure/defender_alerts.go",
+		Old:  "\t\tSource:       DefenderSource,\n",
+		New:  "\t\tSource:       finding.AlertOnlySource,\n",
+		Why: "a second producer writes alert-only runtime_sensor findings: rows the scoring paths skip by source would " +
+			"then come from somewhere other than the one reviewed, rate-limited, opt-in promotion path (ADR 103)",
+	},
+	{
+		Guard: "TestOnlyThePromotionPathWritesAlertOnlyFindings", Pkg: "./internal/app/note",
+		File: "internal/app/runtimeevent/promote.go",
+		Old:  "import (\n\t\"context\"\n",
+		New:  "import (\n\t\"context\"\n\n\t_ \"github.com/vulngraph/vulngraph/internal/app/enrich\"\n",
+		Why:  "the promotion path imports the enrich package: a sensor event could then reach scoring directly (ADR 103)",
+	},
+	{
+		Guard: "TestFindingsReadersExcludeAlertOnly", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/repo.go",
+		Old:  "\t\tWHERE resolved_at < toDateTime('2000-01-01 00:00:00') AND ` + NotAlertOnlyCond + ` AND %s\n",
+		New:  "\t\tWHERE resolved_at < toDateTime('2000-01-01 00:00:00') AND %s\n",
+		Why:  "the open-findings CTE behind compliance and the compliance export counts alert-only runtime findings: a rule a runtime_events key names after a real check would fail that control (ADR 103)",
+	},
+	{
+		Guard: "TestPromotion_RuleNameIsNeverACheckID", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/promote.go",
+		Old:  "\t\tCheckID:      alertCheckID(ev.Rule),\n",
+		New:  "\t\tCheckID:      ev.Rule,\n",
+		Why:  "an alert-only finding's check id is the sensor's bare rule name, which a runtime_events key holder chooses: naming it after a real check fails that compliance control and joins its cluster",
+	},
+	{
+		Guard: "TestEnrich_RefusesAlertOnly", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/service.go",
+		Old:  "\tif f.AlertOnly() {\n\t\treturn Score{}, fmt.Errorf(\"Enrich: %s: %w\", f.ID, ErrAlertOnly)\n",
+		New:  "\tif false {\n\t\treturn Score{}, fmt.Errorf(\"Enrich: %s: %w\", f.ID, ErrAlertOnly)\n",
+		Why:  "enrich scores an alert-only runtime sensor finding, whose text a runtime_events key wrote (ADR 103)",
+	},
+	{
+		Guard: "TestEnrichWorker_SkipsAlertOnly", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich.go",
+		Old:  "\tif f.AlertOnly() {\n\t\treturn nil\n\t}\n",
+		New:  "\tif false {\n\t\treturn nil\n\t}\n",
+		Why:  "the enrich worker scores an alert-only runtime sensor finding (ADR 103)",
+	},
+	{
+		Guard: "TestRespondWorker_CancelsAlertOnly", Pkg: "./internal/jobs",
+		File: "internal/jobs/respond.go",
+		Old:  "\tif job.Args.Finding.AlertOnly() {\n",
+		New:  "\tif false {\n",
+		Why:  "the respond worker proposes remediation for an alert-only runtime sensor finding (ADR 103)",
+	},
+	{
+		Guard: "TestAdjudicateWorker_SkipsAlertOnly", Pkg: "./internal/jobs",
+		File: "internal/jobs/adjudicate.go",
+		Old:  "\t\tif f.AlertOnly() {\n\t\t\tcontinue\n\t\t}\n",
+		New:  "\t\tif false {\n\t\t\tcontinue\n\t\t}\n",
+		Why:  "an alert-only runtime sensor finding becomes a belief candidate (ADR 103)",
+	},
+	{
+		Guard: "TestDecide_RefusesAlertOnly", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/service.go",
+		Old:  "\tif f.AlertOnly() {\n\t\treturn Decision{}, fmt.Errorf(\"Decide: %s: %w\", f.ID, ErrAlertOnly)\n",
+		New:  "\tif false {\n\t\treturn Decision{}, fmt.Errorf(\"Decide: %s: %w\", f.ID, ErrAlertOnly)\n",
+		Why:  "respond decides on an alert-only runtime sensor finding (ADR 103)",
+	},
+	{
+		Guard: "TestSuppress_RefusesAlertOnly", Pkg: "./internal/app/suppress",
+		File: "internal/app/suppress/service.go",
+		Old:  "\t\tif finding.AlertOnlyID(id) {\n",
+		New:  "\t\tif false && finding.AlertOnlyID(id) {\n",
+		Why:  "an alert-only runtime sensor finding can be suppressed (ADR 103)",
+	},
+	{
+		Guard: "TestCollectDefenderAlerts_PartialReadClosesNothing", Pkg: "./internal/collect/azure",
+		File: "internal/collect/azure/defender_alerts.go",
+		Old:  "\t\treturn defenderAlerts{}, fmt.Errorf(\"collectDefenderAlerts: %w\", err)\n",
+		New:  "\t\treturn mapDefenderAlerts(alerts, inventory, now), nil\n",
+		Why:  "a Defender listing that failed part-way is used as complete: its findings and closures stand and the listing reconcile closes every alert the failed pages held",
+	},
+	{
+		Guard: "TestMapDefenderAlert_IDIsStable", Pkg: "./internal/collect/azure",
+		File: "internal/collect/azure/defender_alerts.go",
+		Old:  "\tid := dbutil.DeterministicID(DefenderSource, strings.ToLower(alertResourceID(a)), p.AlertType)\n",
+		New:  "\tid := dbutil.DeterministicID(DefenderSource, resourceID, p.AlertType)\n",
+		Why:  "the Defender finding id hashes the inventory's or Defender's spelling of the ARM id, so it changes as the asset comes and goes",
+	},
+	{
+		Guard: "TestAlignGuardDutyPods_RefusesAmbiguityAndErrors", Pkg: "./internal/jobs",
+		File: "internal/jobs/guardduty_pods.go",
+		Old:  "if prev, dup := byIssuer[iss]; dup && prev != c.Region {",
+		New:  "if prev, dup := byIssuer[iss]; false && dup && prev != c.Region {",
+		Why:  "two Kubernetes clusters stating the same OIDC issuer no longer block the join: a GuardDuty finding moves onto a pod in whichever cluster was listed last",
+	},
+	{
+		Guard: "TestAlignGuardDutyPods_JoinsOnIssuer", Pkg: "./internal/jobs",
+		File: "internal/jobs/guardduty_pods.go",
+		Old:  "if !ok || !isLive[id] || p.Region != clusterOf[id] {",
+		New:  "if !ok || p.Region != clusterOf[id] {",
+		Why:  "a first move attaches a GuardDuty finding to a pod row that is not live, such as an older incarnation of a reused StatefulSet pod name",
+	},
+	{
+		Guard: "TestAlignGuardDutyPods_PodDeletedGuardDutyStillListing", Pkg: "./internal/jobs",
+		File: "internal/jobs/guardduty_pods.go",
+		Old:  "\t\t\tout[i] = f.ResourceID\n",
+		New:  "",
+		Why:  "a moved GuardDuty finding moves back to the EKS ARN once its pod dies, reopening under the ARN and going through enrichment and alerting again",
+	},
+	{
+		Guard: "TestResolveFindingsForDeletedAssets_LeavesListedThreats", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_lifecycle.go",
+		Old:  "\t\t\tif !f.Resolved() && !derivedFromGroup(f) && !listingOwned(f) {\n",
+		New:  "\t\t\tif !f.Resolved() && !derivedFromGroup(f) {\n",
+		Why:  "a provider-listed threat is resolved for its deleted resource while the provider still lists it, so the next listing reopens it, changed",
+	},
+	{
+		Guard: "TestDrift_UnknownIsNeverDriftOrClean", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/drift.go",
+		Old:  "\tif execpath.Unresolved(binary) || !set.Complete || set.Present == nil {\n",
+		New:  "\tif execpath.Unresolved(binary) || set.Present == nil {\n",
+		Why:  "an image whose executable set is incomplete gives a drift verdict: a path the set may simply be missing reads as drift",
+	},
+	{
+		Guard: "TestDrift_UnresolvablePathsAreUnknown", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/drift.go",
+		Old:  "\tfor _, v := range append(execpath.Variants(binary), execpath.Ancestors(binary)...) {\n",
+		New:  "\tfor _, v := range execpath.Variants(binary) {\n",
+		Why:  "a path through one of the image's directory symlinks (/usr/lib/jvm/default-java/bin/java) reads as drift",
+	},
+	{
+		Guard: "TestDrift_ChargedToTheEventBudget", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/service.go",
+		Old:  "s.chargedDrift(ctx, p, s.driftRows(ctx, cluster, batch.Events, targets, Row{IngestedAt: now.UTC()}))",
+		New:  "s.driftRows(ctx, cluster, batch.Events, targets, Row{IngestedAt: now.UTC()})",
+		Why:  "derived drift samples are stored without spending the key's stored-events budget",
+	},
+	{
+		Guard: "TestContentScan_UnreadLayerIsAGap", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/imagevuln/layerwalk.go",
+		Old:  "\tif w.incomplete != \"\" {\n\t\tw.content.Incomplete(",
+		New:  "\tif false {\n\t\tw.content.Incomplete(",
+		Why:  "a layer walk that stopped early reports a complete content scan, so an image with unread layers reads as holding no secret",
+	},
+	{
+		Guard: "TestContentScan_SecretDeletedInALaterLayerIsFound", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/imagevuln/layerwalk.go",
+		Old:  "\t\tif hdr.Typeflag == tar.TypeReg {\n\t\t\treturn w.scanRemoved(clean, hdr.Size, tr)\n\t\t}\n",
+		New:  "",
+		Why:  "COPY creds; RUN rm creds: the file a later layer deletes is never searched, although the earlier layer still holds it",
+	},
+	{
+		Guard: "TestPromotion_ReplayedBacklogRaisesOnce", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/promote.go",
+		Old:  "func alertHour(r Row) time.Time { return r.IngestedAt.UTC().Truncate(time.Hour) }",
+		New:  "func alertHour(r Row) time.Time { return r.ObservedAt.UTC().Truncate(time.Hour) }",
+		Why:  "the alert hour is the sensor's timestamp, so a replayed backlog raises one alert per past hour",
+	},
+	{
+		Guard: "TestPromotion_FailedWriteSpendsNoBudget", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/promote.go",
+		Old:  "\t\ts.promote.budget.Refund(p.KeyID, len(out))\n",
+		New:  "",
+		Why:  "alerts whose finding could not be stored still spend the key's promotion budget, so the burst is gone when storage returns",
+	},
+	{
+		Guard: "TestAlertDelivery_SendsOnce", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/alert_delivery.go",
+		Old:  "\tif sent[findingID] {\n",
+		New:  "\tif false && sent[findingID] {\n",
+		Why:  "a runtime alert job ignores its delivery record, so a River retry or the sweep's re-enqueue pages people again",
+	},
+	{
+		Guard: "TestAlertDelivery_FailureIsRetried", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/alert_delivery.go",
+		Old:  "\tif res.Eligible > 0 && res.Delivered == 0 {\n",
+		New:  "\tif false && res.Eligible > 0 && res.Delivered == 0 {\n",
+		Why:  "a runtime alert every accepting channel failed to deliver is recorded as sent and never retried",
+	},
+	{
+		Guard: "TestDecode_SysdigSeverityAndTimestampUnits", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/parse_sensors.go",
+		Old:  "\tcase n >= 0 && n <= 3:\n\t\treturn \"error\"\n",
+		New:  "\tcase n >= 0 && n <= 3:\n\t\treturn severityLevels[n]\n",
+		Why:  "Sysdig's High (0 to 3) is read as Falco's emergency, alert or critical and raises runtime alerts",
+	},
+	{
+		Guard: "TestRuntimeImpact_CountsWhatTheListLeavesOut", Pkg: "./internal/app/assetctx",
+		File: "internal/app/assetctx/runtime_impact.go",
+		Old:  "\t\t\t\tomitted[id] = true\n",
+		New:  "",
+		Why:  "images past the impact cap are dropped silently, so a short list reads as everything the containers run",
+	},
+	{
+		Guard: "TestDrift_MergedUsrRootsAreNotDirectorySymlinks", Pkg: "./internal/app/runtimeevent",
+		File: "internal/execpath/execpath.go",
+		Old:  "\t\tseen[strings.TrimSuffix(d, \"/\")] = true\n",
+		New:  "\t\t_ = d\n",
+		Why:  "on a merged-/usr image /bin and /lib are symlinks in the set, so every exec under /bin, /usr/bin and the library directories gets no drift verdict and a dropped /usr/bin/xmrig is never drift",
+	},
+	{
+		Guard: "TestContentScan_RemovedFilesCannotStarveLiveOnes", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/contentscan/contentscan.go",
+		Old:  "\tif removed {\n\t\tb = &z.removed\n\t}\n",
+		New:  "",
+		Why:  "removed files spend the live files' budget, and layers are read newest-first, so a build tree a later layer deletes starves the base layers the container runs of their secret scan",
+	},
+	{
+		Guard: "TestGuardDutyUnread", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/guardduty.go",
+		Old:  "\tif len(u.regions) == 0 {\n",
+		New:  "\tif true {\n",
+		Why:  "a GuardDuty listing that fails or is capped every sweep leaves its threats, those on deleted resources included, open forever with nothing saying the listing is broken",
+	},
+	{
+		Guard: "TestSCCWorker_FailedFetchIsAVisibleGap", Pkg: "./internal/jobs",
+		File: "internal/jobs/scc.go",
+		Old:  "\t\tw.recordUnread(ctx, err)\n",
+		New:  "",
+		Why:  "an SCC fetch that fails every run leaves its threats, those on deleted resources included, open forever with nothing saying the listing is broken",
+	},
+	{
+		Guard: "TestContentScan_RemovedHitsCannotHideLiveOnes", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/contentscan/contentscan.go",
+		Old:  "\tif h.Removed {\n\t\tb = &z.removed\n\t}\n",
+		New:  "",
+		Why:  "hits on files a later layer deletes spend the live files' hit cap, so ten deleted .env files hide the secret the container ships",
+	},
+	{
+		Guard: "TestRemovedFilesGetHalfTheDeadline", Pkg: "./internal/scanner/contentscan",
+		File: "internal/scanner/contentscan/contentscan.go",
+		Old:  "\t\tdeadline /= 2\n",
+		New:  "",
+		Why:  "removed files may spend the whole content-scan deadline, so a deleted tree read first leaves no time for the live layers",
+	},
+	{
+		Guard: "TestSCCWorker_TimedOutFetchStillOpensTheGap", Pkg: "./internal/jobs",
+		File: "internal/jobs/scc.go",
+		Old:  "recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)",
+		New:  "recordCtx, cancel := context.WithTimeout(ctx, 30*time.Second)",
+		Why:  "the listing-unread finding is written on the job context, which a fetch that timed out has already ended, so the usual SCC failure never opens it",
+	},
+	{
+		Guard: "TestSCCWorker_FailedFetchIsAVisibleGap", Pkg: "./internal/jobs",
+		File: "internal/jobs/scc.go",
+		Old:  "\t\tw.closeUnread(ctx)\n",
+		New:  "",
+		Why:  "the SCC listing-unread finding is never closed once fetches succeed again, so a healed listing reads as broken forever",
+	},
+	{
+		Guard: "TestAlertDelivery_RecordSurvivesCancel", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/alert_delivery.go",
+		Old:  "recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)",
+		New:  "recordCtx, cancel := context.WithTimeout(ctx, 10*time.Second)",
+		Why:  "the delivery record after a send uses the job context, so a slow webhook that ends the job loses it and the retry pages everyone again",
+	},
+	{
+		Guard: "TestAlertOnlyScanProbes", Pkg: "./internal/app/finding",
+		File:        "internal/app/finding/alert_only_scan_test.go",
+		Old:         "\t\t\tif condScopes[s] {\n",
+		New:         "\t\t\tif len(condScopes) > 0 {\n",
+		Why:         "the alert-only scan accepts the condition anywhere in the query, so a condition only in an inner IN subquery passes while the outer read still returns alert-only findings",
+		MutatesTest: true,
+	},
+	{
+		Guard: "TestFindingsReadersExcludeAlertOnly", Pkg: "./internal/app/finding",
+		File: "internal/app/enrich/peers.go",
+		Old:  " WHERE ` + finding.NotAlertOnlyCond + ` AND id IN (SELECT id FROM findings WHERE resource_id IN (%s)\n",
+		New:  " WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s)\n",
+		Why:  "the peers read filters alert-only findings only in its inner IN subquery, so the outer read of findings is not itself filtered",
+	},
+	{
+		Guard: "TestAlertDelivery_UndeliveredRotates", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/alert_delivery.go",
+		Old:  "\tstart := d.cursor\n",
+		New:  "\tstart := \"\"\n\t_ = d.cursor\n",
+		Why:  "every sweep starts from the lowest id, so alerts there that keep failing fill each batch and higher ids are never sent",
+	},
+	{
+		Guard: "TestAlertDelivery_UndeliveredTimeBudget", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/alert_delivery.go",
+		Old:  "\t\tif d.now().Sub(began) > sweepReadBudget {\n",
+		New:  "\t\tif false {\n",
+		Why:  "the sweep reads up to its page bound whatever the time, so a slow ClickHouse runs it past the job's 2-minute timeout and nothing found is enqueued",
+	},
+	{
+		Guard: "TestGuardDutyUnread", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/guardduty.go",
+		Old:  "\t\tu.regions[region] = \"region denied to the connector (every call refused)\"\n",
+		New:  "\t\tdelete(u.regions, region)\n",
+		Why:  "a region denied to the connector as a whole drops out of the GuardDuty listing-unread finding, so threats there stay open with nothing saying the listing was never read",
+	},
+	{
+		Guard: "TestGuardDutyUnread", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/guardduty.go",
+		Old:  "\t\tif u.complete > 0 {\n",
+		New:  "\t\tif true {\n",
+		Why:  "a sweep that read no GuardDuty listing at all (no credentials) closes the listing-unread finding as if every region had been read",
+	},
+	{
+		Guard: "TestChartRuntimeEventFindingsOffByDefault", Pkg: "./cmd/graph",
+		File: "deploy/helm-chart/graph/values.yaml",
+		Old:  "  runtimeEventFindings: \"off\"\n",
+		New:  "  runtimeEventFindings: \"critical\"\n",
+		Why: "the chart turns runtime sensor alerts on by default: every deployment would page on whatever a " +
+			"runtime_events key sends, which ADR 103 makes an explicit operator choice",
+	},
+	{
 		Guard: "TestSuppressIsWiredWithAudit", Pkg: "./cmd/graph",
 		File: "cmd/graph/worker.go",
 		Old:  "suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))",
@@ -3182,12 +3506,12 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCheckJunkRateAlertExcludesGuardDuty", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
-		New: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
+		New: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"gcp_scc\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
 		Why: "drops the aws_guardduty exclusion from the measurable-selector half of GraphCheckJunkRateHigh " +
 			"— aws_guardduty findings have no coded 'fixed' path anywhere in this codebase, so their junk " +
 			"rate sits near 1.0 forever regardless of real detection quality, the same permanently-firing " +
@@ -3199,9 +3523,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCheckJunkRateAlertExcludesEveryNoFixedPathSource", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
 		New: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
 			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\"}[10m])) == 1\n",
@@ -3218,17 +3542,17 @@ var mutations = []Mutation{
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
 		Old: "      - alert: GraphCheckJunkRateHigh\n" +
 			"        expr: |-\n" +
-			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
 			"        for: 24h\n" +
 			"        labels:\n" +
 			"          severity: warning\n",
 		New: "      - alert: GraphCheckJunkRateHigh\n" +
 			"        expr: |-\n" +
-			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
 			"        for: 24h\n" +
 			"        labels:\n" +
 			"          severity: critical\n",
@@ -4749,8 +5073,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestResolveFindingsForDeletedAssets_SkipsDerivedFindings", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_lifecycle.go",
-		Old:  "			if !f.Resolved() && !derivedFromGroup(f) {\n",
-		New:  "			if !f.Resolved() {\n",
+		Old:  "			if !f.Resolved() && !derivedFromGroup(f) && !listingOwned(f) {\n",
+		New:  "			if !f.Resolved() && !listingOwned(f) {\n",
 		Why: "terminating the instance a fleet finding sits on closes the whole fleet's finding, which the " +
 			"next regroup reopens as a fresh alert",
 	},
@@ -5946,8 +6270,14 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSubmit_BusyWhenEverySlotIsInUse", Pkg: "./internal/app/iacplan",
 		File: "internal/app/iacplan/service.go",
-		Old:  "\tdefault:\n\t\treturn Result{}, ErrBusy\n", New: "\tdefault:\n",
-		Why: "with no slot bound, any number of 32 MiB plans decode at once and exhaust the serve pod's memory",
+		Old:  "\tcase s.slots <- struct{}{}:\n\t\tdefer func() { <-s.slots }()\n\tdefault:\n\t\treturn Result{}, ErrBusy\n", New: "\tcase s.slots <- struct{}{}:\n\t\tdefer func() { <-s.slots }()\n\tdefault:\n",
+		Why: "with no judge slot bound, any number of read plans decode and translate at once, each to several times its 32 MiB body",
+	},
+	{
+		Guard: "TestSubmit_BusyWhenEveryBufferIsInUse", Pkg: "./internal/app/iacplan",
+		File: "internal/app/iacplan/service.go",
+		Old:  "\tcase s.buffers <- struct{}{}:\n\t\ts.perKey[key]++\n\t\treturn true\n\tdefault:\n\t\treturn false\n", New: "\tdefault:\n\t\ts.perKey[key]++\n\t\treturn true\n",
+		Why: "with no buffer bound, every in-flight plan request holds its 32 MiB body in memory, bounded only by the request rate",
 	},
 	{
 		Guard: "TestParsePlan_SensitiveAtAnyDepth", Pkg: "./internal/scanner/iac",
@@ -5968,6 +6298,66 @@ var mutations = []Mutation{
 		Why: "a split resource missing from the plan reader leaves its parent reading the provider default",
 	},
 	{
+		Guard: "TestEvalCty_ElementCapOnAssembledValues", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "|| size > maxValueBytes || elementCount(v) > maxElements || numberOutOfRange(v) {", New: "|| size > maxValueBytes || numberOutOfRange(v) {",
+		Why: "a value assembled from large locals past the element bound reaches cty's quadratic comparisons and conversions",
+	},
+	{
+		Guard: "TestEvalCty_DepthCaps", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_bounds.go",
+		Old:  "w.maxDepth > maxExprDepth", New: "w.maxDepth < 0",
+		Why: "an expression nested past the depth cap is evaluated, and evaluation recurses once per level",
+	},
+	{
+		Guard: "TestEvalCty_DepthCaps", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_bounds.go",
+		Old:  "w.maxCalls > maxCallDepth", New: "w.maxCalls < 0",
+		Why: "nested calls past the cap multiply growth (each jsonencode doubles its input) before any value is checked",
+	},
+	{
+		Guard: "TestEvalCty_VariableReadsAreCharged", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\t\t\t\tcost += s.varSize[name]\n", New: "\t\t\t\tcost += 0\n",
+		Why: "a variable read by name or literal key that is not charged lets a 4 KiB template read a large variable hundreds of times for free",
+	},
+	{
+		Guard: "TestEvalCty_VariableReadsAreCharged", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\t\t\t\tcost += s.varSize[n]\n", New: "\t\t\t\tcost += 0\n",
+		Why: "the whole var object read through (var).x or a computed key must be charged as every variable it holds",
+	},
+	{
+		Guard: "TestPreflight_NestingCap", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/preflight.go",
+		Old:  "if nestingDepth(content) > maxNesting {", New: "if false && nestingDepth(content) > maxNesting {",
+		Why: "Terraform nested tens of thousands deep overflows the parser's stack, a fatal error",
+	},
+	{
+		Guard: "TestPreflight_TotalByteCap", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/preflight.go",
+		Old:  "if total+len(content) > maxRepoTerraformBytes {", New: "if false && total+len(content) > maxRepoTerraformBytes {",
+		Why: "a repository's syntax trees cost about a hundred times their source; uncapped, one repository's Terraform holds gigabytes",
+	},
+	{
+		Guard: "TestScan_LimitsKillTheChild", Pkg: "./internal/scanner/iac/sandbox",
+		File: "internal/scanner/iac/sandbox/sandbox.go",
+		Old:  "ctx, cancel := context.WithTimeout(ctx, limits.Wall)", New: "ctx, cancel := context.WithCancel(ctx)",
+		Why: "a sandboxed scan with no deadline holds a worker slot for as long as its input keeps it busy",
+	},
+	{
+		Guard: "TestScan_LimitsKillTheChild", Pkg: "./internal/scanner/iac/sandbox",
+		File: "internal/scanner/iac/sandbox/limits_unix.go",
+		Old:  "&syscall.Rlimit{Cur: sec, Max: sec + 1}", New: "&syscall.Rlimit{Cur: sec * 1000, Max: sec*1000 + 1}",
+		Why: "a child with no effective CPU limit burns CPU until the wall clock kills it",
+	},
+	{
+		Guard: "TestSubmit_OneKeyCannotHoldEveryBuffer", Pkg: "./internal/app/iacplan",
+		File: "internal/app/iacplan/service.go",
+		Old:  "\tif s.perKey[key] >= maxBufferedPlansPerKey {\n\t\treturn false\n\t}\n", New: "",
+		Why: "one CI key could take every plan buffer and refuse every other pipeline",
+	},
+	{
 		Guard: "TestScan_BespokeRulesReportUndecided", Pkg: "./internal/scanner/iac",
 		File: "internal/scanner/iac/iac.go",
 		Old:  "\t\t\tif undecided {\n", New: "\t\t\tif false && undecided {\n",
@@ -5975,27 +6365,45 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestMeter_SpendsTheBudget", Pkg: "./internal/scanner/iac",
-		File: "internal/scanner/iac/terraform_eval.go",
+		File: "internal/scanner/iac/terraform_bounds.go",
 		Old:  "\tm.left -= int64(n)\n", New: "\tm.left -= 0\n",
 		Why: "an IaC scan's evaluation budget that is never spent lets one repository's Terraform burn hours of worker CPU",
 	},
 	{
 		Guard: "TestMeteredFunctions_ChargeQuadraticArguments", Pkg: "./internal/scanner/iac",
-		File: "internal/scanner/iac/terraform_eval.go",
-		Old:  "\t\t\tif !m.charge(cost) {\n", New: "\t\t\tif false && !m.charge(cost) {\n",
+		File: "internal/scanner/iac/terraform_bounds.go",
+		Old:  "\t\t\tif !m.charge(cost) {\n\t\t\t\treturn m.refuse()\n", New: "\t\t\tif false && !m.charge(cost) {\n\t\t\t\treturn m.refuse()\n",
 		Why: "a function call not charged for its arguments lets distinct or a tuple conversion run quadratic work for free",
 	},
 	{
 		Guard: "TestMeteredFunctions_ChargeQuadraticArguments", Pkg: "./internal/scanner/iac",
-		File: "internal/scanner/iac/terraform_eval.go",
-		Old:  "\tif fn == \"distinct\" {\n\t\treturn true\n", New: "\tif fn == \"distinct\" {\n\t\treturn false\n",
+		File: "internal/scanner/iac/terraform_bounds.go",
+		Old:  "\t\t\t\t\tcost += n * n\n", New: "\t\t\t\t\tcost += n\n",
 		Why: "distinct is quadratic in cty; charged by size it costs over a minute per attribute on a 15k-element literal",
+	},
+	{
+		Guard: "TestCollectionSizeGates", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_bounds.go",
+		Old:  "\t\tw.tooWide = w.tooWide || len(e.Exprs) > maxElements\n", New: "\t\tw.tooWide = w.tooWide || len(e.Exprs) < 0\n",
+		Why: "a literal of tens of thousands of elements reaches cty's quadratic conversions and conditionals unbounded (gigabytes in seconds)",
+	},
+	{
+		Guard: "TestCollectionSizeGates", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_bounds.go",
+		Old:  "if !charged || size > maxValueBytes || elementCount(v) > maxElements {", New: "if !charged || size > maxValueBytes {",
+		Why: "a function that builds a collection past the element bound hands a quadratic input to every expression that reads it",
+	},
+	{
+		Guard: "TestParse_DeepExpressionsAreUnknown", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_bounds.go",
+		Old:  " || w.maxTries > maxTryDepth\n", New: "\n",
+		Why: "nested try and can multiply evaluation at every level; uncapped, a short expression runs for minutes",
 	},
 	{
 		Guard: "TestParseHCL_NestedForNotEvaluated", Pkg: "./internal/scanner/iac",
 		File: "internal/scanner/iac/terraform_eval.go",
-		Old:  "\tif hasFor(expr) || tooDeep(expr) {\n\t\treturn cty.NilVal, false\n",
-		New:  "\tif false && hasFor(expr) || tooDeep(expr) {\n\t\treturn cty.NilVal, false\n",
+		Old:  "\tif hasFor(expr) || outOfBounds(expr) {\n\t\treturn cty.NilVal, false\n",
+		New:  "\tif false && hasFor(expr) || outOfBounds(expr) {\n\t\treturn cty.NilVal, false\n",
 		Why: "a few hundred bytes of nested for expressions in a repository's .tf keep the scan evaluating for hours, " +
 			"with no context to cancel it",
 	},
@@ -6138,4 +6546,9 @@ var extraGuards = []string{
 	// Iterates rpmDBPaths: every path is both classified for the layer walker
 	// and read by InventoryPackages.
 	"TestEveryRPMDBPathIsRead",
+	// Read the checks package's source through keyscan.Scan, or iterate the
+	// check registry, so mechanical discovery cannot see them.
+	"TestEvaluabilityHooksAreAnalysable",
+	"TestRequiredKeysGeneratedIsCurrent",
+	"TestReducedEvidenceAgreesWithTheFullAsset",
 }

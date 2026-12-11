@@ -9,6 +9,27 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- Microsoft Defender for Cloud alerts are imported as `azure_defender` threat findings on the resource
+  they name, read with the existing `Reader` role. A dismissed or resolved alert closes its finding, and
+  so does one a complete listing no longer returns; a failed read closes nothing.
+- Runtime events accept Sysdig Secure runtime policy events (Event Forwarder) and GuardDuty Runtime
+  Monitoring findings delivered by EventBridge, beside Falco and Tetragon. A GuardDuty event that names
+  only a workload attaches to it. Sysdig's severity is read on its own documented scale (High 0-3,
+  Medium 4-5, Low 6, Info 7), whose top level is not critical, so a Sysdig event is never promoted to
+  a runtime alert.
+- Container drift: the image scan records each image's executable paths, and an exec a sensor reports
+  of a path its container's image does not hold, or an exec from memory, is shown as a "Container drift"
+  sample on the workload. Kubernetes container assets carry their image digest.
+- The runtime events section, the REST response (`impact`) and the investigation (`runtime_impact`) show
+  the images the sampled containers run, their open, critical, high and known-exploited findings, and the
+  asset's internet exposure.
+- `RUNTIME_EVENT_FINDINGS=critical` (default `off`, Helm `config.runtimeEventFindings`) turns a critical
+  runtime sensor event into an alert-only finding and a `runtime_alert` notification, one per asset,
+  sensor, rule and hour, with the key's provenance and an audit row. It is never scored, prioritised,
+  adjudicated, suppressed or remediated ([ADR 103](docs/adr/103-runtime-events-as-alerts.md)).
+- `IMAGE_CONTENT_SCAN=on` searches the files of every image layer, including files a later layer deletes, for provider credentials, and
+  `IMAGE_MALWARE_SHA256_FILE` matches them against an offline malware hash list. Findings never carry a
+  secret's value, and a scan that reaches a cap opens a coverage finding.
 - vulngraph.ai has a live demo graph: a slice of the bundled demo connector's Acme estate after the correlation
   rules, which you can drag, pan, zoom and inspect, with six guided questions from the example catalogue that
   highlight where their query matches. `go run ./cmd/site-demo-gen` generates it from the demo connector, and
@@ -195,6 +216,13 @@ contain breaking changes; they are called out in its entry.
   it on and `hardened: true` refuses to render without it, so a hardened install whose
   ClickHouse Secret has no `ca.crt` must add one before upgrading.
 
+- Kubernetes container assets now carry `image_digest`, which changes each container asset's content
+  hash once. The first sync after upgrading records every container as changed (one sync's worth of
+  asset change-log rows) and triggers one full graph rebuild; later syncs are unchanged.
+- Runtime alerts and the overview: open alert-only runtime findings are counted apart
+  (`runtime_alerts` on `GET /api/findings/summary` and in the alert context), not in the open
+  finding totals or severity counts.
+
 ### Removed
 
 - Nuclei active scanning, the template editor and template APIs, scan profiles and schedules, the
@@ -207,6 +235,29 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- Container drift on merged-`/usr` images (Debian 12, Fedora): `/bin`, `/sbin`, `/lib` and `/lib64` are
+  symlinks there, and were read as directory symlinks, so no exec under `/bin`, `/usr/bin` or the library
+  directories was ever drift. They are now checked by their `/usr` twin.
+- The runtime alert sweep skips alerts already delivered and sends at most 1,000 a run, instead of
+  failing every run once a day raised more than 10,000 alert-only findings.
+- Image content scan: files a later layer deletes or replaces spend their own budget, so a deleted
+  build tree can no longer stop the scan before the base layers; a known-malware file a later layer
+  deletes says so like a secret does.
+- The GuardDuty listing-unread finding names each region's AWS error code and status (no request id,
+  so it does not change every sweep), keeps a region denied to the connector as such, and is closed
+  only by a sweep that read at least one listing. A timed-out SCC fetch now opens its finding too.
+- Image content scan: hits on files a later layer deletes have their own cap, so they can no longer
+  hide a live secret, and an incomplete scan names every reason it stopped.
+- The runtime alert sweep resumes where the last one stopped and wraps round, so alerts that keep
+  failing cannot starve the rest, and bounds its read to one minute.
+- A GuardDuty or SCC listing that fails or is capped opens a coverage finding
+  (`aws-guardduty-listing-unread` on the account, `gcp-scc-listing-unread`), so threats it leaves open,
+  those on deleted resources included, are visibly unreconciled. `aws_guardduty`, `gcp_scc` and
+  `azure_defender` no longer feed `GraphFindingSourceDark`: a quiet detector is not a dark source, and a
+  broken read has its own finding.
+- A GuardDuty EKS runtime finding now attaches to the Kubernetes connector's pod when exactly one
+  collected cluster states the EKS cluster's OIDC issuer and the pod is live. Before, its ARN-keyed id
+  matched no asset.
 - The graph's `public` and `public_tier` agree: `public` is 1 exactly when the tier is possible (1) or confirmed
   (2). A confirmed or possible grade now stands without a `public` flag, so a DynamoDB table, Backup vault or
   other resource with a public resource policy, an MSK cluster with public brokers and a public EKS or GKE
@@ -256,6 +307,26 @@ contain breaking changes; they are called out in its entry.
   truncated or partial scan, or a check that went unknown, closes nothing. Findings of the
   retired Terraform rules (security group, RDS, EBS, KMS, IAM), and module resources recorded
   under the old address-only ID, close as `provider_closed`.
+- Terraform is now parsed and evaluated in a sandboxed child process with CPU, memory, stack and
+  time limits, so input that crashes the HCL parser (deep nesting overflowed its stack and took the
+  worker down) or exhausts memory ends only the child. A failed or capped scan (more than 4 MiB of
+  Terraform per repository, a file nested more than 256 levels) is partial, closes nothing and
+  raises an `iac-terraform-scan-incomplete` finding naming the reason
+  ([ADR 102](docs/adr/102-iac-posture-reuses-the-registry.md)).
+- Terraform evaluation applies variable `type` constraints (with `optional()` defaults), merges
+  `override.tf` and `*_override.tf`, reads `*.tfvars.json`, and reports `*.tf.json` as unread, so
+  none of them gives a wrong decided value. `var["x"]` and `(var).x` are charged like `var.x`, a
+  number past about 10^10000 is unknown, a fraction where an integer is expected is unknown rather
+  than truncated, and only `"true"`/`"false"` convert to a bool.
+- `PUT /api/iac/plan` lets one API key hold at most two of the four plan body buffers.
+- Terraform functions get their arguments converted to their parameter types again (a regression in
+  the evaluation budget broke `sort`, `distinct`, `compact`, `zipmap`, `upper(5)` and similar, and
+  `try` then decided on its fallback). `try` now takes its first expression or is unknown, never a
+  fallback, and `can` is true or unknown; both nest at most two deep. No tuple, object or value holds
+  more than 1,000 elements: anything larger is unknown, and so is what reads it. `index` is no longer
+  offered (cty's function of that name is the `collection[key]` operator, not Terraform's).
+- The bespoke Terraform rules convert `"true"`/`"false"` strings to bools and numbers or bools to
+  strings, as Terraform does, and are undecided on any other kind.
 - Terraform evaluation charges every built-in function call, nested calls included, to the per-scan
   budget: nested `jsonencode` could allocate gigabytes from a few hundred bytes, and `distinct` or a
   large literal converted to a list cost minutes per attribute. Expressions nest at most 64 nodes and
@@ -264,7 +335,7 @@ contain breaking changes; they are called out in its entry.
   unresolved attribute as undecided, so `acl = var.acl` no longer closes a public-ACL finding as
   fixed.
 - `PUT /api/iac/plan` reads and bounds the body before taking one of its three plan slots, so a slow
-  sender cannot hold a slot. Kustomize directories are recognised by `kustomization.yaml` or
+  sender cannot hold a slot, and holds at most four bodies in memory at once across all keys. Kustomize directories are recognised by `kustomization.yaml` or
   `kustomization.yml`; an extensionless `Kustomization` file is not read.
 - A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
   Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.

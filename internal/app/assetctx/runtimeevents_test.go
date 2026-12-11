@@ -16,16 +16,17 @@ import (
 )
 
 type fakeEvents struct {
-	sums  []runtimeevent.RuleSummary
-	more  bool
-	known bool
-	err   error
-	got   asset.Asset
+	sums   []runtimeevent.RuleSummary
+	more   bool
+	known  bool
+	err    error
+	got    asset.Asset
+	impact *runtimeevent.Impact
 }
 
 func (f *fakeEvents) ForAsset(_ context.Context, a asset.Asset) (runtimeevent.SummaryPage, error) {
 	f.got = a
-	return runtimeevent.SummaryPage{Rules: f.sums, More: f.more, ExpectationsKnown: f.known}, f.err
+	return runtimeevent.SummaryPage{Rules: f.sums, More: f.more, ExpectationsKnown: f.known, Impact: f.impact}, f.err
 }
 
 func summary(rule string) runtimeevent.RuleSummary {

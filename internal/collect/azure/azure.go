@@ -205,6 +205,26 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// gateways, AKS, Databricks, locks, Network Watcher and Bastion.
 	collectResourcePosture(ctx, &result, cred, subscriptionID, now)
 
+	// Defender for Cloud alerts, read last so they join every asset collected
+	// above. A failed read is logged and closes nothing; it does not make the
+	// asset inventory partial. Completeness is declared after the findings are
+	// in the result, as for GuardDuty.
+	// A failed read also opens a coverage finding on the subscription, so a
+	// read that fails every sweep (a 403, a listing past the page cap) is
+	// visible beyond a log line; the next read that succeeds closes it. An
+	// unregistered Microsoft.Security provider is not a failure: readOnlyARM
+	// reads it as an empty listing, since such a subscription has no alerts.
+	if alerts, err := collectDefenderAlerts(ctx, armc, subscriptionID, result.Assets, now); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Int("status", statusCode(err)).
+			Msg("azure defender alerts read skipped; open alerts are unknown this sweep and none are closed")
+		result.Findings = append(result.Findings, defenderUnreadFinding(subscriptionID, err, now))
+	} else {
+		result.Findings = append(result.Findings, alerts.Findings...)
+		result.ClosedFindings = append(result.ClosedFindings, alerts.Closures...)
+		result.ClosedFindings = append(result.ClosedFindings, defenderUnreadClosure(subscriptionID))
+		result.MarkComplete(subscriptionID+"/"+collect.DefenderAlertsFamily, []string{collect.DefenderAlertType}, len(alerts.Findings))
+	}
+
 	return result, nil
 }
 

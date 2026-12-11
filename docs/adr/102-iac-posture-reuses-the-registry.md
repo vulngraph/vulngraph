@@ -39,10 +39,29 @@ template, a Kustomize directory or an unread Dockerfile claims nothing for its s
 that could not evaluate the declaration this sweep is undecided: its stored finding is neither
 raised nor closed.
 
-**Evaluation is bounded per scan.** Every expression's input and output are charged to one
-budget for the whole repository scan, and the sync's context is checked between files and
-resources; a spent budget or a cancelled context leaves the Terraform scan partial, never
-complete. A finding from a retired rule closes as
+**Terraform is parsed and evaluated in a sandboxed child process.** Metering each evaluation
+path kept missing paths, and some failures cannot be metered at all: the HCL parser recurses once
+per nesting level and overflows its stack on deep input, which is fatal to the process, not a
+panic a goroutine can recover. So the collector re-executes its own binary (`graph iac-eval`,
+`internal/scanner/iac/sandbox`) for each repository's scan, passing the files on stdin and
+reading the result as JSON. The child limits itself before it reads anything: CPU time
+(`RLIMIT_CPU`), memory (`GOMEMLIMIT`, and `RLIMIT_DATA` on Linux), and goroutine stacks; the
+parent adds a deadline, caps the output it reads and runs at most two children at once. A child
+that crashes, is killed or exceeds a limit leaves the Terraform scan truncated, so nothing
+closes, and raises the `iac-terraform-scan-incomplete` coverage finding saying why. The parent
+never parses HCL; before the child runs it caps the repository's Terraform at 4 MiB and leaves
+out any file nested more than 256 levels deep (by a byte scan), with the same outcome. Inside the
+child the evaluator keeps its own bounds — the per-scan budget, element and size caps, depth caps,
+a number exponent cap — so a well-formed but expensive repository ends as unknown values rather
+than as a killed child. On macOS (development only) there is no `RLIMIT_DATA`; the deadline and
+`GOMEMLIMIT` bound memory instead.
+
+**What the evaluator does not model is unknown, never decided.** Variable `type` constraints are
+applied (with `optional()` defaults); a constraint that cannot be read, or a value that does not
+convert, is unknown. `override.tf` and `*_override.tf` merge into the configuration as Terraform
+merges them. `*.tfvars.json` and `*.auto.tfvars.json` are read; `*.tf.json` is not evaluated and
+leaves its repository's Terraform scan partial. A fraction where an integer is expected (`count =
+0.5`) is unknown. A finding from a retired rule closes as
 `provider_closed`, not `fixed`. The two sides are linked for people through the Terraform state
 ownership edge (finding detail `code_links`), never merged.
 

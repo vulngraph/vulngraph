@@ -46,6 +46,9 @@ func (f FindingsSection) line() string {
 		return "findings: not measured"
 	}
 	parts := []string{fmt.Sprintf("findings: %d open", f.Open)}
+	if f.RuntimeAlerts > 0 {
+		parts = append(parts, fmt.Sprintf("%d runtime alerts (not counted as findings)", f.RuntimeAlerts))
+	}
 	if s := counts(f.BySeverity, severityOrder); s != "" {
 		parts = append(parts, "severity "+s)
 	}

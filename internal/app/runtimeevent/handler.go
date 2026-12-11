@@ -52,6 +52,9 @@ type AssetEventsResponse struct {
 	// MarkAssetID is the asset a new expected mark set from this page belongs
 	// on: the asset itself, or for a pod the workload that owns it.
 	MarkAssetID string `json:"mark_asset_id"`
+	// Impact is the images the sampled containers run, their open findings,
+	// and the asset's internet exposure. Absent when there are no events.
+	Impact *ImpactView `json:"impact,omitempty"`
 }
 
 // UnmatchedResponse is a cluster's per-pod, per-rule summaries for events that
@@ -103,7 +106,7 @@ func (h *Handler) GetAsset(w http.ResponseWriter, r *http.Request) {
 		writeReadError(w, r, err)
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: AssetViews(page.Rules), HasMore: page.More, ExpectationsKnown: page.ExpectationsKnown, MarkAssetID: page.MarkAssetID})
+	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: AssetViews(page.Rules), HasMore: page.More, ExpectationsKnown: page.ExpectationsKnown, MarkAssetID: page.MarkAssetID, Impact: page.Impact.View()})
 }
 
 // GetUnmatched serves GET /api/runtime-events/unmatched?cluster=...

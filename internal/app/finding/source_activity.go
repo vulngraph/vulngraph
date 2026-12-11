@@ -40,10 +40,8 @@ type SourceActivity struct {
 var ExpectedActivitySources = []string{
 	"cspm",
 	"supply_chain",
-	"aws_guardduty",
 	"ghas_code_scanning",
 	"ghas_secrets",
-	"gcp_scc",
 	"iac",
 	"iac_terraform",
 	"ci_access",
@@ -60,6 +58,18 @@ var ExpectedActivitySources = []string{
 var ExcludedActivitySources = map[string]string{
 	"vm_vuln": "derived VM fleet CVEs (internal/jobs/vmvuln.go) — silent by construction in any estate with no " +
 		"SSM/OS Config inventory or no vulnerable VM package; inventory liveness is the package_inventory stamp's job, not a dark-source alert",
+	"aws_guardduty": "GuardDuty threats (internal/collect/aws/guardduty.go) — only on installs with an AWS connector, and " +
+		"silent by construction in an account with no threats; a listing that fails or is capped opens its own " +
+		"aws-guardduty-listing-unread coverage finding, so a broken read is visible without a dark-source alert",
+	"gcp_scc": "Security Command Center threats (internal/jobs/scc.go) — only with SCC configured, and silent by " +
+		"construction in an organization with no active threats. A fetch that runs and fails opens its own " +
+		"gcp-scc-listing-unread coverage finding; a refresh_scc job that never runs at all opens nothing and is " +
+		"left to the job-queue alerts (a periodic job stuck or failing), not to this one",
+	"azure_defender": "Defender for Cloud alerts (internal/collect/azure/defender_alerts.go) — only on installs with an Azure " +
+		"connector, and silent by construction in a subscription with no alerts; a read that fails opens its own " +
+		"azure-defender-alerts-unread coverage finding, so a broken read is visible without a dark-source alert",
+	"image_content": "secrets and known-malware files inside container images (internal/scanner/imagevuln/content.go) — off unless " +
+		"IMAGE_CONTENT_SCAN=on, and silent by construction in any estate whose images hold no provider credential; scan coverage is its own coverage finding, not a dark-source alert",
 	"base_image": "derived container base-image findings (internal/jobs/baseimage.go) — silent by construction in any estate whose " +
 		"running images are all on supported, CVE-free bases; identification coverage is graph_base_image_running_images' job, not a dark-source alert",
 }

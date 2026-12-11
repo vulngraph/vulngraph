@@ -56,13 +56,17 @@ const (
 	EventQueryMatch EventType = "query_match" // saved Cypher query result changed
 	// EventSuppressionExpiry: finding suppressions are about to expire.
 	EventSuppressionExpiry EventType = "suppression_expiry"
-	EventTest              EventType = "test" // "send test" button
+	// EventRuntimeAlert: a critical runtime sensor event promoted to an
+	// alert-only finding (RUNTIME_EVENT_FINDINGS=critical, ADR 103). Unscored:
+	// it carries Score 0, so a channel with a min_score above 0 never gets it.
+	EventRuntimeAlert EventType = "runtime_alert"
+	EventTest         EventType = "test" // "send test" button
 )
 
 // AllEventTypes is the set offered in the UI for per-channel routing.
 var AllEventTypes = []EventType{
 	EventPhishing, EventFinding, EventDrift, EventDecision, EventApproval, EventConnector, EventQueryMatch,
-	EventSuppressionExpiry,
+	EventSuppressionExpiry, EventRuntimeAlert,
 }
 
 // unwiredEventTypes are advertised in AllEventTypes (so operators can pre-route
@@ -83,10 +87,12 @@ var AllEventTypes = []EventType{
 //     missing piece is a Dispatch call where SyncWorker.Work
 //     (internal/jobs/sync.go) calls recordSync with a non-nil runErr.
 //
-// EventPhishing, EventFinding, EventDecision, EventApproval, EventQueryMatch and
-// EventSuppressionExpiry are all live-dispatched (internal/app/intel/service.go,
-// newFindingNotification in internal/jobs/alerts.go, cmd/graph/alert_adapters.go ×2,
-// cmd/graph/savedquery_wire.go, internal/jobs/suppression_expiry.go).
+// EventPhishing, EventFinding, EventDecision, EventApproval, EventQueryMatch,
+// EventSuppressionExpiry and EventRuntimeAlert are all live-dispatched
+// (internal/app/intel/service.go, newFindingNotification in
+// internal/jobs/alerts.go, cmd/graph/alert_adapters.go ×2,
+// cmd/graph/savedquery_wire.go, internal/jobs/suppression_expiry.go,
+// internal/app/runtimeevent/promote.go).
 var unwiredEventTypes = map[EventType]bool{
 	EventDrift:     true,
 	EventConnector: true,

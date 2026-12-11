@@ -542,6 +542,11 @@ type ReasoningCache struct {
 	BlastRadiusKnown bool
 }
 
+type RuntimeAlertDelivery struct {
+	FindingID   string
+	DeliveredAt time.Time
+}
+
 type RuntimeEventExpectation struct {
 	AssetID     string
 	Source      string

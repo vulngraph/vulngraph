@@ -126,6 +126,10 @@ var (
 	ErrNeedsPerson = errors.New("suppress: this finding can only be suppressed from a signed-in session")
 	// ErrUnknownFinding: the FindingGate found no such finding.
 	ErrUnknownFinding = errors.New("suppress: finding not found")
+	// ErrAlertOnly is a suppression of an alert-only runtime sensor finding
+	// (ADR 103): it is not in the pipeline a suppression silences, and a rule
+	// that fires for a known reason is marked expected on its workload instead.
+	ErrAlertOnly = errors.New("suppress: a runtime sensor alert cannot be suppressed; mark its rule expected on the workload")
 )
 
 // NeedsPersonError is ErrNeedsPerson for one finding, with the reason

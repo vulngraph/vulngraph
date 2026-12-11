@@ -8,6 +8,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
@@ -112,6 +113,7 @@ FROM (
            argMax(type, synced_at)        AS type,
            argMax(resolved_at, synced_at) AS resolved_at
     FROM findings
+    WHERE ` + finding.NotAlertOnlyCond + `
     GROUP BY id
 ) legacy
 LEFT JOIN (
@@ -135,6 +137,7 @@ FROM (
            argMax(resource_type, synced_at) AS resource_type,
            argMax(resolved_at, synced_at)   AS resolved_at
     FROM findings
+    WHERE ` + finding.NotAlertOnlyCond + `
     GROUP BY id
 )
 WHERE resolved_at = toDateTime(0) AND resource_type != ''
@@ -158,6 +161,8 @@ FROM (
 GROUP BY source`
 
 // qOpenFindingsByCheck attributes open findings to the check that emitted them.
+// The open-finding reads here leave alert-only findings out: they are runtime
+// sensor alerts, not check output or enrichment backlog (ADR 103).
 const qOpenFindingsByCheck = `
 SELECT check_id, count() AS open_n
 FROM (
@@ -165,6 +170,7 @@ FROM (
            argMax(check_id, synced_at)    AS check_id,
            argMax(resolved_at, synced_at) AS resolved_at
     FROM findings
+    WHERE ` + finding.NotAlertOnlyCond + `
     GROUP BY id
 )
 WHERE resolved_at = toDateTime(0) AND check_id != ''
@@ -183,6 +189,7 @@ FROM (
            argMax(check_id, synced_at)    AS check_id,
            argMax(resolved_at, synced_at) AS resolved_at
     FROM findings
+    WHERE ` + finding.NotAlertOnlyCond + `
     GROUP BY id
 )
 WHERE resolved_at = toDateTime(0) AND check_id != ''

@@ -1,0 +1,15 @@
+{
+  "version": "0",
+  "id": "d1d1d1d1-0000-0000-0000-000000000000",
+  "detail-type": "GuardDuty Finding",
+  "source": "aws.guardduty",
+  "account": "111122223333",
+  "time": "2026-12-08T10:05:00Z",
+  "region": "eu-west-1",
+  "detail": {
+    "type": "Recon:EC2/PortProbeUnprotectedPort",
+    "resource": {"resourceType": "Instance", "instanceDetails": {"instanceId": "i-0123456789abcdef0"}},
+    "severity": 2,
+    "title": "Unprotected port on EC2 instance is being probed."
+  }
+}

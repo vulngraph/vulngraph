@@ -469,6 +469,11 @@ config:
   # Agentless VM disk scanning (plan and sweep on the worker, disk reads on the
   # scanner). Off by default; every connector must also opt in.
   diskScanEnabled: false
+  # Runtime sensor alerts (ADR 103): "critical" turns an authenticated
+  # critical-priority runtime event into an alert-only finding sent to the
+  # alert channels that route runtime_alert. It is never scored, prioritised,
+  # suppressed or remediated. Off by default.
+  runtimeEventFindings: "off"
   # Scaling knobs past the shipped defaults — all empty/unset by default,
   # meaning "use the binary's own compiled-in default" (see docs/configuration.md
   # for what each one bounds and why). Raise

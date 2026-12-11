@@ -190,8 +190,12 @@ type Findings struct {
 	Availability
 	Total      int
 	BySeverity map[string]int
-	MustFix    []FindingRef
-	Top        []FindingRef
+	// RuntimeAlerts counts the alert-only runtime sensor findings (ADR 103),
+	// which Total, BySeverity, MustFix and Top leave out: an alert is not an
+	// open critical finding to fix.
+	RuntimeAlerts int
+	MustFix       []FindingRef
+	Top           []FindingRef
 	// Truncated: more findings exist than were fetched, so Total and
 	// BySeverity are lower bounds.
 	Truncated bool

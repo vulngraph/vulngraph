@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -107,4 +110,17 @@ func TestSubmit_SecretsNeverLeave(t *testing.T) {
 	require.NotContains(t, out, "lambda-s3cr3t")
 	require.NotContains(t, out, "userdata-s3cr3t")
 	require.NotEmpty(t, res.Findings, "the plan is still judged")
+}
+
+// A body that exceeds the route's limit is refused as too large before any
+// slot is taken.
+func TestSubmit_TooLargeBeforeASlot(t *testing.T) {
+	svc := NewService(&fakeAudit{}, fakeLimiter{})
+	for range maxConcurrentPlans {
+		svc.slots <- struct{}{}
+	}
+	rec := httptest.NewRecorder()
+	body := http.MaxBytesReader(rec, io.NopCloser(strings.NewReader(plan)), 10)
+	_, err := svc.Submit(context.Background(), ciKey, body, "")
+	require.ErrorIs(t, err, ErrTooLarge, "read and bounded first, even with every slot in use")
 }

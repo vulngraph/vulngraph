@@ -252,6 +252,16 @@ contain breaking changes; they are called out in its entry.
   truncated or partial scan, or a check that went unknown, closes nothing. Findings of the
   retired Terraform rules (security group, RDS, EBS, KMS, IAM), and module resources recorded
   under the old address-only ID, close as `provider_closed`.
+- Terraform evaluation charges every built-in function call, nested calls included, to the per-scan
+  budget: nested `jsonencode` could allocate gigabytes from a few hundred bytes, and `distinct` or a
+  large literal converted to a list cost minutes per attribute. Expressions nest at most 64 nodes and
+  16 calls deep. A scan that spends its budget is partial, so its Terraform findings stay open.
+- The bespoke Terraform rules (public ACL, public access block, instance public IP) report an
+  unresolved attribute as undecided, so `acl = var.acl` no longer closes a public-ACL finding as
+  fixed.
+- `PUT /api/iac/plan` reads and bounds the body before taking one of its three plan slots, so a slow
+  sender cannot hold a slot. Kustomize directories are recognised by `kustomization.yaml` or
+  `kustomization.yml`; an extensionless `Kustomization` file is not read.
 - A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
   Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.
 - Workload-token exchange (`POST /api/auth/agent-token`) refuses a token whose header names a `typ`

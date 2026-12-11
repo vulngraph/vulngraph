@@ -156,6 +156,12 @@ func (b *binder) cast(x *cypher.Cast) *cexpr {
 		k = tBool
 	case "INT128":
 		k = tInt128
+	case "DATE":
+		k = tDate
+	case "TIMESTAMP":
+		k = tTimestamp
+	case "INTERVAL":
+		k = tInterval
 	default:
 		unsupported("CAST to " + x.Type)
 	}
@@ -169,12 +175,40 @@ func castValue(v any, k kind) any {
 		return nil
 	}
 	if s, ok := v.(string); ok {
-		if k == tString {
+		switch k {
+		case tString:
 			return s
+		case tDate:
+			return castDate(s)
+		case tTimestamp:
+			return castTimestamp(s)
+		case tInterval:
+			return parseInterval(s)
 		}
 		return castString(s, k)
 	}
 	switch k {
+	case tTimestamp:
+		switch x := v.(type) {
+		case dateVal:
+			return x.ts()
+		case tsVal:
+			return x
+		}
+		fail(ClassRuntime, "Conversion exception: Unsupported casting function from %s to TIMESTAMP.", kindOf(v))
+	case tDate:
+		switch x := v.(type) {
+		case dateVal:
+			return x
+		case tsVal:
+			return dateOf(x.time())
+		}
+		fail(ClassRuntime, "Conversion exception: Unsupported casting function from %s to DATE.", kindOf(v))
+	case tInterval:
+		if x, ok := v.(intervalVal); ok {
+			return x
+		}
+		fail(ClassRuntime, "Conversion exception: Unsupported casting function from %s to INTERVAL.", kindOf(v))
 	case tString:
 		return valueString(v)
 	case tDouble:
@@ -229,6 +263,12 @@ func valueString(v any) string {
 		return floatName(x)
 	case string:
 		return x
+	case dateVal:
+		return dateString(x)
+	case tsVal:
+		return tsString(x)
+	case intervalVal:
+		return intervalString(x)
 	case []any:
 		parts := make([]string, len(x))
 		for i, e := range x {

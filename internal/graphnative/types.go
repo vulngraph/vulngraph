@@ -24,17 +24,23 @@ const (
 	tList
 	tStruct
 	tID
+	tDate
+	tTimestamp
+	tInterval
 )
 
 var kindNames = [...]string{
 	tAny: "ANY", tBool: "BOOL", tInt32: "INT32", tInt64: "INT64", tInt128: "INT128",
 	tDouble: "DOUBLE", tString: "STRING", tNode: "NODE", tRel: "REL", tRecRel: "RECURSIVE_REL",
 	tList: "LIST", tStruct: "STRUCT", tID: "INTERNAL_ID",
+	tDate: "DATE", tTimestamp: "TIMESTAMP", tInterval: "INTERVAL",
 }
 
 func (k kind) String() string { return kindNames[k] }
 
 func (k kind) numeric() bool { return k >= tInt32 && k <= tDouble }
+
+func (k kind) temporal() bool { return k == tDate || k == tTimestamp || k == tInterval }
 
 // numericJoin is the type two numeric operands are both cast to: the wider.
 func numericJoin(a, b kind) kind {
@@ -111,6 +117,12 @@ func kindOf(v any) kind {
 		return tList
 	case *structVal:
 		return tStruct
+	case dateVal:
+		return tDate
+	case tsVal:
+		return tTimestamp
+	case intervalVal:
+		return tInterval
 	}
 	return tID
 }

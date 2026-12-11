@@ -47,6 +47,9 @@ func (b *binder) call(fc *cypher.FunctionCall) *cexpr {
 	if canon, ok := libAliases[name]; ok {
 		name = canon
 	}
+	if canon, ok := timeAliases[name]; ok {
+		name = canon
+	}
 	if name == "CAST" && len(fc.Args) == 2 {
 		if t, ok := fc.Args[1].(*cypher.StringLit); ok {
 			return b.cast(&cypher.Cast{Expr: fc.Args[0], Type: t.Value, Pos: fc.Pos})
@@ -272,6 +275,7 @@ func init() {
 	}
 	addListFuncs(scalarFuncs)
 	addLibFuncs(scalarFuncs)
+	addTimeFuncs(scalarFuncs)
 }
 
 func reverseString(s string) any {

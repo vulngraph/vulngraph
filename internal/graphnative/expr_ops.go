@@ -105,6 +105,10 @@ func comparable(a, b kind) bool {
 		return true
 	case a == tString && (b.numeric() || b == tBool), b == tString && (a.numeric() || a == tBool):
 		return true // STRING casts implicitly, failing at run time
+	case a == tString && b.temporal(), b == tString && a.temporal():
+		return true // measured: EQUALS(TO_DATE(…),CAST(2024-03-15, DATE))
+	case a == tDate && b == tTimestamp, a == tTimestamp && b == tDate:
+		return true
 	}
 	return false
 }
@@ -113,6 +117,16 @@ func comparable(a, b kind) bool {
 // the narrower operand to the wider type.
 func castNames(l, r *cexpr) (string, string) {
 	ln, rn := idName(l), idName(r)
+	switch {
+	case l.k == tString && r.k.temporal():
+		ln = castName(l, r.k)
+	case r.k == tString && l.k.temporal():
+		rn = castName(r, l.k)
+	case l.k == tDate && r.k == tTimestamp:
+		ln = castName(l, tTimestamp)
+	case r.k == tDate && l.k == tTimestamp:
+		rn = castName(r, tTimestamp)
+	}
 	if l.k.numeric() && r.k.numeric() && l.k != r.k {
 		if l.k < r.k {
 			ln = castName(l, r.k)
@@ -138,6 +152,12 @@ func compareOp(op cypher.BinaryOp, a, b any) any {
 		return nil
 	}
 	a, b = coerce(a, b)
+	if x, isIv := a.(intervalVal); isIv && (op == cypher.OpEq || op == cypher.OpNeq) {
+		// Equality compares an interval's parts as written (measured:
+		// 30 days <> 1 month); ordering normalizes them.
+		y, ok := b.(intervalVal)
+		return ok && x == y == (op == cypher.OpEq)
+	}
 	c, ok := compareValues(a, b)
 	if !ok {
 		if op != cypher.OpEq && op != cypher.OpNeq {
@@ -168,6 +188,9 @@ var arithNames = map[cypher.BinaryOp]byte{
 func arithmetic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 	sym := arithNames[op]
 	deps := mergeDeps(l, r)
+	if l.k.temporal() || r.k.temporal() {
+		return temporalArith(op, l, r)
+	}
 	if op == cypher.OpAdd && (l.k == tString || r.k == tString) {
 		if l.k != tString || r.k != tString {
 			fail(ClassRejected, "Binder exception: Cannot match a built-in function for given function +(%s,%s).", l.k, r.k)

@@ -33,6 +33,8 @@ func unify(items []*cexpr, mode unifyMode) kind {
 			target = k
 		case target.numeric() && k.numeric():
 			target = numericJoin(target, k)
+		case target == tDate && k == tTimestamp:
+			target = tTimestamp // measured: [date, timestamp] casts the date
 		}
 	}
 	if target == tAny {
@@ -57,6 +59,7 @@ func castTo(e *cexpr, k kind) *cexpr {
 	case e.k == k || e.k == tAny || k == tAny:
 		return e
 	case e.k.numeric() && k.numeric():
+	case e.k == tDate && k == tTimestamp:
 	case k == tString && e.k != tNode && e.k != tRel && e.k != tRecRel:
 	default:
 		fail(ClassRejected, "Binder exception: Expression %s has data type %s but expected %s. Implicit cast is not supported.", e.name, e.k, k)
@@ -64,8 +67,8 @@ func castTo(e *cexpr, k kind) *cexpr {
 	inner := e
 	return &cexpr{k: k, name: castName(e, k), deps: e.deps, elem: e.elem, eval: func(r *runner, row []any) any {
 		v := inner.eval(r, row)
-		if k == tString {
-			return castValue(v, tString)
+		if k == tString || k.temporal() {
+			return castValue(v, k)
 		}
 		return widen(v, k)
 	}}

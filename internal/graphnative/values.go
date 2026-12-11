@@ -85,6 +85,12 @@ func castString(s string, to kind) any {
 // operand, so the pair can be compared.
 func coerce(a, b any) (any, any) {
 	ka, kb := kindOf(a), kindOf(b)
+	if ka == tString && kb.temporal() {
+		return castValue(a, kb), b
+	}
+	if kb == tString && ka.temporal() {
+		return a, castValue(b, ka)
+	}
 	if ka == tString && (kb.numeric() || kb == tBool) {
 		return castString(a.(string), kb), b
 	}
@@ -101,10 +107,22 @@ func compareValues(a, b any) (c int, ok bool) {
 	switch {
 	case ka.numeric() && kb.numeric():
 		return compareNumbers(a, b, numericJoin(ka, kb)), true
+	case ka == tDate && kb == tTimestamp:
+		return cmp.Compare(a.(dateVal).ts(), b.(tsVal)), true
+	case ka == tTimestamp && kb == tDate:
+		return cmp.Compare(a.(tsVal), b.(dateVal).ts()), true
 	case ka != kb:
 		return 0, false
 	}
 	switch x := a.(type) {
+	case dateVal:
+		return cmp.Compare(x, b.(dateVal)), true
+	case tsVal:
+		return cmp.Compare(x, b.(tsVal)), true
+	case intervalVal:
+		am, ad, au := x.normalized()
+		bm, bd, bu := b.(intervalVal).normalized()
+		return cmp.Or(cmp.Compare(am, bm), cmp.Compare(ad, bd), cmp.Compare(au, bu)), true
 	case bool:
 		y := b.(bool)
 		if x == y {
@@ -224,6 +242,12 @@ func valueKey(b *strings.Builder, v any) {
 			b.WriteByte(',')
 		}
 		b.WriteByte(')')
+	case dateVal:
+		b.WriteString("Dd" + strconv.FormatInt(int64(x), 10))
+	case tsVal:
+		b.WriteString("Dt" + strconv.FormatInt(int64(x), 10))
+	case intervalVal:
+		b.WriteString("Di" + strconv.FormatInt(int64(x.months), 10) + "." + strconv.FormatInt(int64(x.days), 10) + "." + strconv.FormatInt(x.micros, 10))
 	case *structVal:
 		b.WriteString("M(")
 		for i, k := range x.keys {

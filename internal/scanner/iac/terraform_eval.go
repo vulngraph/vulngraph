@@ -19,11 +19,13 @@ var unknownObject = cty.DynamicVal
 // evaluator resolves the variables and locals of every module directory of
 // one repository.
 type evaluator struct {
-	meter    *meter
-	dirs     map[string][]moduleFile
-	callers  map[string][]moduleCall
-	scopes   map[string]*scope
-	visiting map[string]bool
+	meter *meter
+	// variablesUnknown makes every variable unknown (ScanOptions).
+	variablesUnknown bool
+	dirs             map[string][]moduleFile
+	callers          map[string][]moduleCall
+	scopes           map[string]*scope
+	visiting         map[string]bool
 }
 
 // moduleCall is a `module` block whose source is a directory of the same
@@ -140,6 +142,12 @@ func (ev *evaluator) variables(dir string, depth int) map[string]cty.Value {
 	empty := ev.emptyScope()
 	declared := declaredVariables(ev.dirs[dir], empty)
 	out := make(map[string]cty.Value, len(declared))
+	if ev.variablesUnknown {
+		for name := range declared {
+			out[name] = cty.DynamicVal
+		}
+		return out
+	}
 	defaults := make(map[string]cty.Value, len(declared))
 	for name, d := range declared {
 		defaults[name] = cty.DynamicVal

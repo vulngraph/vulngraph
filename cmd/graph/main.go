@@ -60,13 +60,8 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 		applyMemoryBudget(ctx, getenv, bufMB, memlimit.Apply)
 		return serve(ctx, getenv)
 	case "worker":
-		// The sandboxed Terraform scans run in this container too: their
-		// memory is set aside before the worker's own Go budget is derived.
-		plan := sandbox.PlanMemory(memlimit.CgroupLimit(), int64(envInt(getenv, "IAC_SANDBOX_MEMORY_MIB", 0))*memlimit.MiB)
+		plan, _ := applyWorkerMemory(ctx, getenv, memlimit.CgroupLimit(), memlimit.ApplyWorkerWithSandbox)
 		sandbox.Configure(plan)
-		log.FromContext(ctx).Info().Int("children", plan.Children).Int64("child_mib", plan.ChildMemory/memlimit.MiB).
-			Msg("iac sandbox memory: " + plan.Reason)
-		applyMemoryBudget(ctx, getenv, workerLadybugBufferMB(getenv)+int(plan.Total/memlimit.MiB), memlimit.ApplyWorker)
 		return worker(ctx, getenv)
 	case "scanner":
 		applyMemoryBudget(ctx, getenv, 0, memlimit.Apply) // no Ladybug on the scanner pod
@@ -113,10 +108,33 @@ func printVersion(w io.Writer) error {
 // apply is memlimit.ApplyWorker for the process that runs the admission
 // controller and memlimit.Apply for the others.
 func applyMemoryBudget(ctx context.Context, getenv func(string) string, ladybugBufferMB int, apply func(func(string) string, int) memlimit.Budget) {
-	b := apply(getenv, ladybugBufferMB)
+	logMemoryBudget(ctx, apply(getenv, ladybugBufferMB))
+}
+
+// applyWorkerMemory sizes the worker's sandbox for the Terraform scans, which
+// run as child processes in the worker's own container, then applies the
+// worker's Go budget with the sandbox held back as its own reserve. The
+// sandbox never gets more than leaves the worker its Go budget floor beside
+// the Ladybug buffer pool and the reserve (memlimit.WorkerSandboxCeiling), so
+// it can cost the worker children, never its GOMEMLIMIT.
+func applyWorkerMemory(ctx context.Context, getenv func(string) string, cgroupLimit int64,
+	apply func(getenv func(string) string, ladybugBufferMB int, sandboxReserve int64) memlimit.Budget) (sandbox.Plan, memlimit.Budget) {
+	ladybugMB := workerLadybugBufferMB(getenv)
+	ceiling := memlimit.WorkerSandboxCeilingAt(getenv, cgroupLimit, ladybugMB)
+	configured := int64(envInt(getenv, "IAC_SANDBOX_MEMORY_MIB", 0)) * memlimit.MiB
+	plan := sandbox.PlanMemory(cgroupLimit, configured, ceiling)
+	log.FromContext(ctx).Info().Int("children", plan.Children).Int64("child_mib", plan.ChildMemory/memlimit.MiB).
+		Msg("iac sandbox memory: " + plan.Reason)
+	b := apply(getenv, ladybugMB, plan.Total)
+	logMemoryBudget(ctx, b)
+	return plan, b
+}
+
+func logMemoryBudget(ctx context.Context, b memlimit.Budget) {
 	log.FromContext(ctx).Info().
 		Int64("cgroup_mib", b.CgroupLimit/memlimit.MiB).
 		Int64("ladybug_buffer_mib", b.LadybugBuffer/memlimit.MiB).
+		Int64("sandbox_reserve_mib", b.SandboxReserve/memlimit.MiB).
 		Int64("reserve_mib", b.Reserve/memlimit.MiB).
 		Int64("go_limit_mib", b.GoLimit/memlimit.MiB).
 		Bool("applied", b.Applied).

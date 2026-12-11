@@ -74,8 +74,10 @@ func varFileOrder(files []moduleFile) []moduleFile {
 	return out
 }
 
-// parseJSONVars reads a JSON variable file. A value past the value bounds,
-// or holding a template sequence (holdsTemplate), is unknown; ok is false when the file is not a JSON object.
+// parseJSONVars reads a JSON variable file. A value past the value bounds is
+// unknown; ok is false when the file is not a JSON object. A string is
+// literal, "${" included: Terraform reads variable files without an
+// evaluation context, so it does not evaluate them as templates.
 func parseJSONVars(content []byte) (map[string]cty.Value, bool) {
 	ty, err := ctyjson.ImpliedType(content)
 	if err != nil || !ty.IsObjectType() {
@@ -87,27 +89,12 @@ func parseJSONVars(content []byte) (map[string]cty.Value, bool) {
 	}
 	out := map[string]cty.Value{}
 	for name, val := range v.AsValueMap() {
-		if valueSize(val) > maxValueBytes || elementCount(val) > maxElements || numberOutOfRange(val) || holdsTemplate(val) {
+		if valueSize(val) > maxValueBytes || elementCount(val) > maxElements || numberOutOfRange(val) {
 			val = cty.DynamicVal
 		}
 		out[name] = val
 	}
 	return out, true
-}
-
-// holdsTemplate reports whether a JSON value holds a string with a template
-// sequence. Terraform evaluates those strings as templates, which a literal
-// reading would not, so the value is unknown.
-func holdsTemplate(v cty.Value) bool {
-	found := false
-	_ = cty.Walk(v, func(_ cty.Path, e cty.Value) (bool, error) {
-		if e.IsKnown() && !e.IsNull() && e.Type() == cty.String {
-			s := e.AsString()
-			found = found || strings.Contains(s, "${") || strings.Contains(s, "%{")
-		}
-		return !found, nil
-	})
-	return found
 }
 
 // varDecl is one `variable` block.

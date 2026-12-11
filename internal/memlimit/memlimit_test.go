@@ -168,6 +168,29 @@ func TestDeriveWorker(t *testing.T) {
 	})
 }
 
+// The sandbox reserve is held back from the worker's Go budget on both bounds,
+// and the ceiling is what leaves the budget at its floor.
+func TestDeriveWorkerWithSandbox(t *testing.T) {
+	for _, tc := range []struct{ cgroup, reserve int64 }{
+		{16384 * MiB, 1024 * MiB}, // the share binds
+		{4096 * MiB, 1536 * MiB},  // the reserve binds
+	} {
+		plain := DeriveWorker(tc.cgroup, 1280*MiB, tc.reserve, 0)
+		b := DeriveWorkerWithSandbox(tc.cgroup, 1280*MiB, 512*MiB, tc.reserve, 0)
+		require.True(t, b.Applied)
+		require.Equal(t, plain.GoLimit-512*MiB, b.GoLimit)
+		require.Equal(t, 512*MiB, b.SandboxReserve)
+
+		ceiling := WorkerSandboxCeiling(tc.cgroup, 1280*MiB, tc.reserve, 0)
+		atCeiling := DeriveWorkerWithSandbox(tc.cgroup, 1280*MiB, ceiling, tc.reserve, 0)
+		require.True(t, atCeiling.Applied)
+		require.Equal(t, MinGoLimitMiB*MiB, atCeiling.GoLimit)
+		require.False(t, DeriveWorkerWithSandbox(tc.cgroup, 1280*MiB, ceiling+MiB, tc.reserve, 0).Applied)
+	}
+	require.Zero(t, WorkerSandboxCeiling(0, 1280*MiB, 1024*MiB, 0), "no container limit, nothing to derive from")
+	require.Zero(t, WorkerSandboxCeiling(2048*MiB, 1280*MiB, 256*MiB, 0), "no room above the floor")
+}
+
 // Derive must never hand the runtime a non-positive limit, which would be an
 // immediate GC death spiral.
 func TestDerive_NeverAppliesNonPositive(t *testing.T) {

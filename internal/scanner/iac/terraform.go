@@ -97,6 +97,10 @@ type Parsed struct {
 // files and between resources: evaluation itself cannot be interrupted, so
 // each expression is bounded instead.
 func Parse(ctx context.Context, files map[string]string) Parsed {
+	return parse(ctx, files, ScanOptions{})
+}
+
+func parse(ctx context.Context, files map[string]string, opts ScanOptions) Parsed {
 	out := Parsed{ParseErrors: map[string]error{}}
 	dirs := map[string][]moduleFile{}
 	names := make([]string, 0, len(files))
@@ -140,6 +144,7 @@ func Parse(ctx context.Context, files map[string]string) Parsed {
 
 	mergeOverrides(dirs)
 	ev := newEvaluator(ctx, dirs)
+	ev.variablesUnknown = opts.VariablesUnknown
 	dirNames := make([]string, 0, len(dirs))
 	for dir := range dirs {
 		dirNames = append(dirNames, dir)

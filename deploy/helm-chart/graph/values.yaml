@@ -143,11 +143,13 @@ worker:
   # Memory set aside for the sandboxed Terraform scans, in MiB, in all. Each
   # repository's Terraform is parsed in a child process of the worker, in this
   # container, so its memory counts against limits.memory. Unset, the worker
-  # sets aside 20% of its container limit: two children when each gets at
-  # least 512 MiB (capped at 1536 MiB each), one when only one does, none (every
-  # Terraform scan then reports itself partial) below that. At the default 4Gi
-  # that is one child of about 820 MiB. The worker's own Go budget is derived
-  # after this is subtracted (ADR 102).
+  # sets aside 20% of its container limit; set or not, never more than leaves
+  # the worker's own Go budget at its 512 MiB floor. Two children when each
+  # gets a budget of at least 512 MiB (a hard ceiling of at most 1536 MiB each,
+  # a quarter above the budget), one when only one does, none (every Terraform
+  # scan then reports itself partial) below that. At the default 4Gi that is
+  # one child with a 563 MiB budget and an 819 MiB ceiling. The worker's own Go
+  # budget is derived after this is subtracted (ADR 102).
   iacSandboxMemoryMiB: ""
   # Caps glibc's non-main malloc arenas (cgo only; the Go allocator doesn't use
   # malloc). Unset by default. glibc derives the arena count from the NODE's

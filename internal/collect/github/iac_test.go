@@ -220,13 +220,12 @@ func TestIaCScanJudgesDockerfiles(t *testing.T) {
 // closes; the other sources keep theirs.
 func TestIaCScanBudgetSpentWithholdsTheTerraformClaim(t *testing.T) {
 	repo := newDerivationRepo("tree-1")
-	var list strings.Builder
-	list.WriteString("[")
-	for i := range 6000 {
-		fmt.Fprintf(&list, "%d,", i)
+	var heavy strings.Builder
+	heavy.WriteString("locals {\n  b = \"" + strings.Repeat("a", 200<<10) + "\"\n}\nresource \"aws_s3_bucket\" \"b\" {\n")
+	for i := range 200 {
+		fmt.Fprintf(&heavy, "  a%d = upper(local.b)\n", i)
 	}
-	list.WriteString("0]")
-	repo.files["infra/heavy.tf"] = "resource \"aws_s3_bucket\" \"b\" {\n  tags = distinct(" + list.String() + ")\n}\n"
+	repo.files["infra/heavy.tf"] = heavy.String() + "}\n"
 	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
 
 	res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), derivationState())

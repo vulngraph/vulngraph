@@ -65,12 +65,15 @@ func castTo(e *cexpr, k kind) *cexpr {
 		fail(ClassRejected, "Binder exception: Expression %s has data type %s but expected %s. Implicit cast is not supported.", e.name, e.k, k)
 	}
 	inner := e
+	// A numeric cast to a type that is not wider (DOUBLE to INT64, INT64 to
+	// INT8) rounds and range-checks as CAST does; widen would truncate.
+	narrowing := e.k.numeric() && k.numeric() && numericJoin(e.k, k) != k
 	return &cexpr{k: k, name: castName(e, k), deps: e.deps, elem: e.elem, eval: func(r *runner, row []any) any {
 		v := inner.eval(r, row)
 		if k == tString {
 			return r.text(v)
 		}
-		if k.temporal() {
+		if k.temporal() || (narrowing && v != nil) {
 			return r.castValue(v, k)
 		}
 		return widen(v, k)

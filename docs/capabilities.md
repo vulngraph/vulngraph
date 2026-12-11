@@ -46,8 +46,7 @@ ranges are not a general source-address reachability solver. See
 ## Graph engine
 
 An in-memory graph engine written in Go ([ADR 101](adr/101-native-graph-engine.md)) holds a
-projection of the graph for multi-hop Cypher, in the worker process: no native library and
-no cgo. Its Cypher dialect is read-only by construction (the parser has no write clauses).
+projection of the graph for multi-hop Cypher, in the worker process. Its Cypher dialect is read-only by construction (the parser has no write clauses).
 Each correlate sweep re-reads the graph's load set from ClickHouse and rebuilds the
 projection when that set's content digest changes (otherwise it refreshes scores and signals
 in place); the worker writes a snapshot after each full rebuild, and mounting a volume for it

@@ -2,6 +2,7 @@ package graphnative
 
 import (
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -286,16 +287,28 @@ func init() {
 			switch n := v.(type) {
 			case float64:
 				return math.Abs(n)
+			case float32:
+				return float32(math.Abs(float64(n)))
 			case int32:
 				if n < 0 {
 					return -n
 				}
 				return n
 			}
-			if n := toInt64(v); n < 0 {
-				return -n
+			switch x := v.(type) {
+			case uint8, uint16, uint32, uint64:
+				return v
+			case *big.Int:
+				return new(big.Int).Abs(x)
 			}
-			return v
+			n, k := toInt64(v), kindOf(v)
+			if n >= 0 {
+				return v
+			}
+			if n == math.MinInt64 || !fits(-n, k) {
+				fail(ClassRuntime, "Overflow exception: Value %d is not within %s range", n, k)
+			}
+			return narrow(-n, k)
 		}, false)},
 		"FLOOR": {1, 1, numericUnary("FLOOR", func(v any) any { return math.Floor(toFloat(v)) }, true)},
 		"CEIL":  {1, 1, numericUnary("CEIL", func(v any) any { return math.Ceil(toFloat(v)) }, true)},

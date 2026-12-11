@@ -156,7 +156,10 @@ function RuntimeEventsPanel({ assetId, assetName }: { assetId: string; assetName
   );
 }
 
-const SOURCE_LABEL: Record<string, string> = { falco: "Falco", tetragon: "Tetragon", sysdig: "Sysdig Secure", guardduty: "GuardDuty" };
+const SOURCE_LABEL: Record<string, string> = { falco: "Falco", tetragon: "Tetragon", sysdig: "Sysdig Secure", guardduty: "GuardDuty",
+  // Not a sensor: Vulngraph's own check of a sensor's exec against the image.
+  vulngraph_drift: "Vulngraph drift check",
+};
 
 function SourceBadge({ source }: { source: string }) {
   return (

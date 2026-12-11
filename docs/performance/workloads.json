@@ -3905,6 +3905,7 @@
         "module:internal/scanner/imagevuln/baseimage.go",
         "module:internal/scanner/imagevuln/catalogue.go",
         "module:internal/scanner/imagevuln/ecr.go",
+        "module:internal/scanner/imagevuln/execset.go",
         "module:internal/scanner/imagevuln/imagevuln.go",
         "module:internal/scanner/imagevuln/layerwalk.go",
         "module:internal/scanner/imagevuln/osv_adapter.go",
@@ -6164,6 +6165,7 @@
         "migration:migrations/clickhouse/00006_finding_changes.sql",
         "migration:migrations/clickhouse/00007_runtime_events.sql",
         "migration:migrations/clickhouse/00008_declared_tf_target_ids.sql",
+        "migration:migrations/clickhouse/00009_image_executables.sql",
         "migration:migrations/postgres/00001_init.sql",
         "migration:migrations/postgres/00002_drift_analysis.sql",
         "migration:migrations/postgres/00003_disk_scan.sql",
@@ -6378,6 +6380,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/app/runtimeevent/domain.go",
+        "module:internal/app/runtimeevent/drift.go",
         "module:internal/app/runtimeevent/expect.go",
         "module:internal/app/runtimeevent/expect_handler.go",
         "module:internal/app/runtimeevent/expect_repo.go",
@@ -6388,6 +6391,7 @@
         "module:internal/app/runtimeevent/probe.go",
         "module:internal/app/runtimeevent/reader.go",
         "module:internal/app/runtimeevent/repo.go",
+        "module:internal/app/runtimeevent/repo_drift.go",
         "module:internal/app/runtimeevent/service.go",
         "module:internal/app/runtimeevent/view.go"
       ],

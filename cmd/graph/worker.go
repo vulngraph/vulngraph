@@ -29,6 +29,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/app/repocache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/checks"
@@ -499,6 +500,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		Capacity:           capacity,
 		Metrics:            metrics,
 		ImageVuln:          imageVulnScanner,
+		ImageExecutables:   runtimeevent.NewCHRepo(ch),
 		BaseImageCatalogue: baseCatalogue,
 		Connectors:         connectorSvc,
 		Registry:           registry,

@@ -30,6 +30,10 @@ test("ruleTitle rewrites only Tetragon event kinds", () => {
   expect(ruleTitle("tetragon", "process_kprobe")).toEqual({ title: "Kernel probe", raw: "process_kprobe" });
   expect(ruleTitle("tetragon", "network-egress-watch")).toEqual({ title: "network-egress-watch" });
   expect(ruleTitle("falco", "process_exec")).toEqual({ title: "process_exec" });
+  expect(ruleTitle("vulngraph_drift", "Executable not in image")).toEqual({
+    title: "Container drift: executable not in its image",
+    raw: "Executable not in image",
+  });
 });
 
 test("stripFalcoPrefix drops the leading time and priority only when both are there", () => {

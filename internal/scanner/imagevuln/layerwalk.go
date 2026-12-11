@@ -94,6 +94,7 @@ func (s RegistryImageSource) readManifests(img v1.Image) (*manifestWalk, error) 
 		goBudget:    maxGoProbeBytes,
 		maxEntries:  maxWalkEntries,
 		maxPackages: maxWalkPackages,
+		execs:       newExecRecorder(),
 	}
 	if w.maxFile <= 0 {
 		w.maxFile = defaultMaxManifestBytes
@@ -148,6 +149,10 @@ type manifestWalk struct {
 	// languageGap is why some LANGUAGE packages were not inventoried, "" when
 	// none were missed; see markLanguageGap.
 	languageGap string
+
+	// execs records the merged filesystem's executable paths for drift
+	// detection (execset.go); nil records none.
+	execs *execRecorder
 
 	// Tombstones read from the layer currently being walked; see commitWhiteouts.
 	pendingResolved []string
@@ -247,6 +252,9 @@ func (w *manifestWalk) readEntry(hdr *tar.Header, tr io.Reader) error {
 	}
 	if !w.wanted(clean) {
 		return nil
+	}
+	if w.execs != nil {
+		w.execs.note(clean, hdr)
 	}
 	if hdr.Typeflag != tar.TypeReg {
 		// Symlinks, hardlinks and devices are never followed or read, but they

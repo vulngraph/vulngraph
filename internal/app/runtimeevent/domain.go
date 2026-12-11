@@ -135,6 +135,10 @@ type Event struct {
 	// used to find the asset and are not stored.
 	Workload     string
 	WorkloadKind string
+	// Exec is true when the event is a process starting (Tetragon
+	// process_exec; Falco or Sysdig execve with proc.exepath), so Binary is
+	// the path that was executed. Used for drift detection; not stored.
+	Exec bool
 }
 
 // Batch is a decoded delivery.

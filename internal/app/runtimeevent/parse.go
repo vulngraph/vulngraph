@@ -190,7 +190,15 @@ func falcoEvent(raw json.RawMessage) (Event, error) {
 	if tag := field(f, "container.image.tag"); ev.Image != "" && tag != "" {
 		ev.Image += ":" + tag
 	}
+	ev.Exec = execField(f)
 	return ev, nil
+}
+
+// execField reports whether Falco output fields describe a process start with
+// its executable path: evt.type execve or execveat and proc.exepath set.
+func execField(f map[string]any) bool {
+	t := field(f, "evt.type")
+	return (t == "execve" || t == "execveat") && field(f, "proc.exepath") != ""
 }
 
 // falcoSeverities are Falco's eight priorities, lower-cased.
@@ -281,6 +289,7 @@ func tetragonEvent(raw json.RawMessage, kind string) (Event, bool, error) {
 		Rule:   first(inner.PolicyName, kind),
 		Binary: p.Binary, Args: p.Arguments,
 		Message: probeMessage(kind, inner.probeFields, inner.Message),
+		Exec:    kind == "process_exec",
 	}
 	facts := probeStructured(kind, inner.probeFields)
 	ev.Probe, ev.DestAddr, ev.DestPort, ev.Protocol, ev.Path = facts.Probe, facts.DestAddr, facts.DestPort, facts.Protocol, facts.Path

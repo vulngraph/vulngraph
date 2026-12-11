@@ -82,6 +82,7 @@ func sysdigEventFrom(raw json.RawMessage) (Event, error) {
 	if tag := first(field(f, "container.image.tag"), field(l, "container.image.tag")); ev.Image != "" && tag != "" {
 		ev.Image += ":" + tag
 	}
+	ev.Exec = execField(f)
 	if s.Severity != nil && *s.Severity >= 0 && *s.Severity < len(severityLevels) {
 		ev.Severity = severityLevels[*s.Severity]
 	}

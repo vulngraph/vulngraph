@@ -312,6 +312,10 @@ type Deps struct {
 	// Nil disables the ImageVulnWorker + its daily sweep — the default
 	// until an ImageSource is configured (a live registry puller / mounted rootfs).
 	ImageVuln ImageVulnScanner
+	// ImageExecutables stores each scanned image's executable set for runtime
+	// drift detection (runtimeevent.CHRepo). Nil records none, so drift is
+	// unknown for every image.
+	ImageExecutables ImageExecutablesRecorder
 	// BaseImageCatalogue is the replacement-base catalogue the base-image
 	// root-cause findings propose from (imagevuln.LoadCatalogue). The zero value
 	// proposes only the bases derived from the lifecycle table.
@@ -487,6 +491,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 			cursor: newImageScanCursor(pool), // per-image scan cursor (image_scan_state)
 			bases:  deps.Assets,
 			edges:  deps.Assets,
+			execs:  deps.ImageExecutables,
 		})
 	}
 	if deps.driftAnalysisOn() {

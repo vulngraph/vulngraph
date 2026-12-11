@@ -142,6 +142,7 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 	return manifestFS{
 		files: walk.files, packages: walk.packages, annotations: annotations,
 		incomplete: walk.incomplete, languageGap: walk.languageGap,
+		executables: walk.execs.result(walk.incomplete),
 	}, func() {}, nil
 }
 
@@ -284,6 +285,7 @@ type manifestFS struct {
 	annotations map[string]string
 	incomplete  string
 	languageGap string
+	executables Executables
 }
 
 func (m manifestFS) Open(name string) (fs.File, error) {
@@ -325,6 +327,9 @@ func (m manifestFS) IncompleteReason() string { return m.incomplete }
 
 // LanguageGap satisfies PartialInventory.
 func (m manifestFS) LanguageGap() string { return m.languageGap }
+
+// Executables satisfies ExecutableInventory.
+func (m manifestFS) Executables() Executables { return m.executables }
 
 type manifestFile struct {
 	*bytes.Reader

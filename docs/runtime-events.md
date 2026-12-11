@@ -243,6 +243,41 @@ admin key), which returns one entry per namespace, pod, source and rule for the 
 Refusals the service makes are in the [audit trail](security-hardening.md#what-is-recorded), at most
 a few rows a minute per caller and reason.
 
+## Container drift
+
+When a sensor reports a process starting in a container, Vulngraph checks whether the executed
+path is a file in the container's image. If it is not, a second sample is stored beside the
+sensor's own, with source `vulngraph_drift` and rule `Executable not in image`. Its card is titled
+"Container drift: executable not in its image", its sensor reads "Vulngraph drift check", and its
+message names the path, the image digest and the sensor that reported the exec. Like every runtime
+event it is context: it changes no score, decision or suppression, and a person can mark it
+expected on a workload.
+
+- **Which events are checked.** Tetragon `process_exec`, and Falco or Sysdig events whose
+  `evt.type` is `execve` or `execveat` and that carry `proc.exepath`. The path must be absolute.
+- **Which image.** The image the Kubernetes inventory says the container runs: the digest the
+  container's status states (`image_digest` on the container asset), never an image name the
+  sensor sent. The container must be in the inventory at `<cluster>/pod/<ns>/<pod>/container/<name>`
+  and live.
+- **What the image holds.** The image scan records every executable path in the image's merged
+  filesystem as it walks the layers: regular files with an execute bit, symlinks and hardlinks,
+  after whiteouts. A path counts as present if it or its merged-`/usr` twin (`/bin/sh` and
+  `/usr/bin/sh`) is in the set. At most 65,536 paths are kept per image (512 KiB); the set lives 30
+  days and is rewritten on every scan.
+- **Unknown is not clean.** Nothing is derived when the image was never scanned, its walk stopped
+  early (stream or entry cap, a corrupt layer), it has more than 65,536 executables, the container
+  states no digest, or a read fails. A card without a drift sample does not mean the workload ran
+  only what its image holds.
+- **Fileless execs.** An exec from an anonymous memory file (`memfd:`) or through `/proc/...` or
+  `/dev/fd/...` is drift whatever the image holds.
+- **Interpreters.** A script run by an interpreter the image ships (`sh -c ...`, `python x.py`,
+  `node x.js`) execs the interpreter, which is in the image, so it is not drift. Neither is a binary
+  started through the image's own dynamic loader (`/lib/ld-linux.so.2 /tmp/x`). Watch for those
+  with the sensor's own rules.
+- **Volumes.** An executable on a mounted volume (a ConfigMap, an `emptyDir`, a `hostPath`) is not
+  in the image and reads as drift. If a workload does that by design, mark the drift rule expected
+  on it, with a reason.
+
 ## What is stored
 
 Vulngraph stores samples, not a log. After merges at most 256 sample rows are kept per workload (or

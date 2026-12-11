@@ -43,7 +43,7 @@ func (h *Handler) WithRuntimeExpected(w ExpectationWriter) *Handler {
 			"the asset in the last 7 days, and for a pod that belongs to a workload you must name the workload. Admin only.", mcpExpectedMaxDays),
 		InputSchema: objSchema(map[string]any{
 			"asset_id":        strProp("the workload's asset id, as in the runtime events of an investigation"),
-			"source":          strProp("the sensor: falco, tetragon, sysdig or guardduty"),
+			"source":          strProp("the source: falco, tetragon, sysdig, guardduty, or vulngraph_drift for a drift signal"),
 			"rule":            strProp("the rule exactly as the runtime event names it"),
 			"reason":          strProp(fmt.Sprintf("why it is expected, 1-%d characters", runtimeevent.MaxReasonRunes)),
 			"expires_in_days": intProp(fmt.Sprintf("days until the suggestion lapses (1-%d)", mcpExpectedMaxDays)),

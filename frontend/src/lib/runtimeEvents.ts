@@ -37,10 +37,16 @@ const TETRAGON_TITLE: Record<string, string> = {
   process_usdt: "USDT probe",
 };
 
+// DRIFT_SOURCE is the source of a sample Vulngraph derived itself: an exec
+// a sensor reported of a path the container's image does not hold.
+export const DRIFT_SOURCE = "vulngraph_drift";
+
 // ruleTitle is the readable title of a rule and, when the title differs from
-// the name, the raw name to show beside it. Only a Tetragon event kind is
-// rewritten; a policy name or any Falco rule is shown as is.
+// the name, the raw name to show beside it. A Tetragon event kind and
+// Vulngraph's drift rule are rewritten; a policy name or any Falco rule is
+// shown as is.
 export function ruleTitle(source: string, rule: string): { title: string; raw?: string } {
+  if (source === DRIFT_SOURCE) return { title: "Container drift: executable not in its image", raw: rule };
   const readable = source === "tetragon" ? TETRAGON_TITLE[rule] : undefined;
   return readable ? { title: readable, raw: rule } : { title: rule };
 }

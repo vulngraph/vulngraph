@@ -712,7 +712,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// Per key: 600 requests a minute, bursting 1200, charged before the body is
 	// read; and 600 stored events a minute, bursting 1200.
 	runtimeEventSvc := runtimeevent.NewService(runtimeEventRepo, assetSvc, adminAudit,
-		auth.NewKeyedLimiter(600, 1200), auth.NewKeyedLimiter(600, 1200))
+		auth.NewKeyedLimiter(600, 1200), auth.NewKeyedLimiter(600, 1200)).WithDrift(runtimeEventRepo)
 	runtimeExpectSvc := runtimeevent.NewExpectService(runtimeExpectRepo, assetSvc, runtimeEventRepo, adminAudit)
 	diskScanSvc := serveDiskScan(pool)
 	srv := httpsrv.New(addr, httpsrv.Handlers{

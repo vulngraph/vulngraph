@@ -2361,7 +2361,7 @@ export interface components {
         };
         RuntimeEventSummary: {
             /** @enum {string} */
-            source: "falco" | "tetragon" | "sysdig" | "guardduty";
+            source: "falco" | "tetragon" | "sysdig" | "guardduty" | "vulngraph_drift";
             /** @description The Falco rule, or the Tetragon event kind. */
             rule: string;
             /** @description The most severe of the sensor's own priorities that any kept sample in the window states: the level the list is ordered and shown by. Absent when no sample states one (Tetragon). */
@@ -2405,7 +2405,7 @@ export interface components {
         };
         SetRuntimeEventExpectedRequest: {
             /** @enum {string} */
-            source: "falco" | "tetragon" | "sysdig" | "guardduty";
+            source: "falco" | "tetragon" | "sysdig" | "guardduty" | "vulngraph_drift";
             rule: string;
             /** @description Why the rule is expected here, 1 to 500 characters. */
             reason: string;
@@ -2417,13 +2417,13 @@ export interface components {
         };
         RuntimeEventExpectedKey: {
             /** @enum {string} */
-            source: "falco" | "tetragon" | "sysdig" | "guardduty";
+            source: "falco" | "tetragon" | "sysdig" | "guardduty" | "vulngraph_drift";
             rule: string;
         };
         RuntimeEventExpected: components["schemas"]["RuntimeEventExpectedKey"] & components["schemas"]["RuntimeEventExpectedState"];
         ConfirmRuntimeEventExpectedRequest: {
             /** @enum {string} */
-            source: "falco" | "tetragon" | "sysdig" | "guardduty";
+            source: "falco" | "tetragon" | "sysdig" | "guardduty" | "vulngraph_drift";
             rule: string;
             /**
              * Format: uuid
@@ -5272,7 +5272,7 @@ export interface operations {
     clearRuntimeEventExpected: {
         parameters: {
             query: {
-                source: "falco" | "tetragon" | "sysdig" | "guardduty";
+                source: "falco" | "tetragon" | "sysdig" | "guardduty" | "vulngraph_drift";
                 rule: string;
                 /** @description The `expected.revision` of the mark as read. */
                 revision: string;

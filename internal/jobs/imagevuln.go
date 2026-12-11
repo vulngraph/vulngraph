@@ -400,6 +400,14 @@ type ImageVulnWorker struct {
 	// (baseimage.go). Nil records nothing, so every image reads as unscanned
 	// there.
 	bases ImageBaseRecorder
+	// execs stores each scanned image's executable set for drift detection.
+	// Nil records none.
+	execs ImageExecutablesRecorder
+}
+
+// ImageExecutablesRecorder persists one scanned image's executable set.
+type ImageExecutablesRecorder interface {
+	RecordImageExecutables(ctx context.Context, imageID string, hashes []uint64, complete bool, reason string) error
 }
 
 // ImageBaseRecorder persists scanned images' base identities.
@@ -659,6 +667,15 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 	if w.bases != nil {
 		if err := w.bases.RecordImageBases(ctx, []asset.ImageBase{imageBaseOf(target.digest, res.Base)}); err != nil {
 			return 0, false, fmt.Errorf("scanImage: record base: %w", err)
+		}
+	}
+	// Best-effort: a lost set leaves drift unknown for this image until the
+	// next scan, and must not fail the scan's findings.
+	if w.execs != nil {
+		e := res.Executables
+		if err := w.execs.RecordImageExecutables(ctx, collect.ImageAssetID(target.digest), e.Hashes, e.Complete, e.Reason); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("digest", target.digest).
+				Msg("imagevuln: executable set not stored; drift detection is unknown for this image")
 		}
 	}
 	if err := w.resolveCoverage(ctx, target.digest, res); err != nil {

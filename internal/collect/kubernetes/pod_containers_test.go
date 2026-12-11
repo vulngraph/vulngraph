@@ -1,6 +1,7 @@
 package kubernetes
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -77,4 +78,28 @@ func TestPodAsset_AllContainerFamilies(t *testing.T) {
 	pod.Spec.InitContainers[1].Resources = limits
 	a, _, _ = podAsset(pod, "cluster", time.Now())
 	require.Equal(t, "true", a.Metadata["has_resource_limits"], "ordinary init and ephemeral containers do not require steady-state limits")
+}
+
+func TestImageDigest(t *testing.T) {
+	hex := strings.Repeat("ab", 32)
+	for in, want := range map[string]string{
+		"docker-pullable://registry.example.test/web@sha256:" + hex: "sha256:" + hex,
+		"registry.example.test/web@sha256:" + hex:                   "sha256:" + hex,
+		"sha256:" + hex:                 "sha256:" + hex,
+		"sha256:short":                  "",
+		"":                              "",
+		"registry.example.test/web:1.4": "",
+	} {
+		require.Equal(t, want, imageDigest(in), in)
+	}
+}
+
+func TestContainerMetadata_ImageDigestOnlyWhenStated(t *testing.T) {
+	hex := strings.Repeat("cd", 32)
+	pod := corev1.Pod{}
+	with := podContainer{status: &corev1.ContainerStatus{ImageID: "repo@sha256:" + hex}}
+	require.Equal(t, "sha256:"+hex, with.metadata(pod)["image_digest"])
+	without := podContainer{status: &corev1.ContainerStatus{}}
+	_, ok := without.metadata(pod)["image_digest"]
+	require.False(t, ok, "absent, never empty: drift reads absence as unknown")
 }

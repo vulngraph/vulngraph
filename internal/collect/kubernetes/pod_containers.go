@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"strconv"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -68,8 +69,26 @@ func (c podContainer) metadata(pod corev1.Pod) map[string]string {
 	if c.status != nil {
 		m["ready"] = strconv.FormatBool(c.status.Ready)
 		m["restart_count"] = strconv.FormatInt(int64(c.status.RestartCount), 10)
+		// The digest the runtime resolved, the same sha256:<hex> the
+		// container_image asset is keyed by. Present only when the status
+		// states one: runtime drift detection reads it and treats absence as
+		// unknown.
+		if d := imageDigest(c.status.ImageID); d != "" {
+			m["image_digest"] = d
+		}
 	}
 	return m
+}
+
+// imageDigest is the "sha256:<hex>" in a container status ImageID
+// ("docker-pullable://repo@sha256:…", "repo@sha256:…" or a bare digest), ""
+// when it holds none.
+func imageDigest(imageID string) string {
+	i := strings.LastIndex(imageID, "sha256:")
+	if i < 0 || len(imageID)-i != len("sha256:")+64 {
+		return ""
+	}
+	return imageID[i:]
 }
 
 func podImageStatuses(pod corev1.Pod) []corev1.ContainerStatus {

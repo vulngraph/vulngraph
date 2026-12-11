@@ -77,9 +77,10 @@ type Service struct {
 	store    Store
 	assets   Assets
 	audit    Auditor
-	requests Limiter // charged one per request, before the body is read
-	events   Limiter // charged one per stored event
-	refusals Limiter // bounds the audit rows refusals write
+	requests Limiter          // charged one per request, before the body is read
+	events   Limiter          // charged one per stored event
+	refusals Limiter          // bounds the audit rows refusals write
+	images   ImageExecutables // nil => no drift detection (drift.go)
 	now      func() time.Time
 }
 
@@ -146,6 +147,7 @@ func (s *Service) deliver(ctx context.Context, p Principal, cluster string, body
 			counts.Matched++
 		}
 	}
+	rows = append(rows, s.driftRows(ctx, cluster, batch.Events, targets, Row{IngestedAt: now.UTC()})...)
 	if err := s.store.Insert(ctx, rows); err != nil {
 		return Counts{}, total, fmt.Errorf("Deliver: %w", err)
 	}

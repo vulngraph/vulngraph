@@ -119,6 +119,45 @@ func TestImageVulnWorker_RecordsBaseIdentity(t *testing.T) {
 	require.Empty(t, byID["image/sha256:bbb"].BaseOS)
 }
 
+type fakeExecRecorder struct {
+	mu   sync.Mutex
+	sets map[string]imagevuln.Executables
+	err  error
+}
+
+func (f *fakeExecRecorder) RecordImageExecutables(_ context.Context, id string, h []uint64, complete bool, reason string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sets == nil {
+		f.sets = map[string]imagevuln.Executables{}
+	}
+	f.sets[id] = imagevuln.Executables{Hashes: h, Complete: complete, Reason: reason}
+	return f.err
+}
+
+// Each scanned image's executable set is stored, an incomplete one with its
+// reason, and a store failure never fails the scan.
+func TestImageVulnWorker_RecordsExecutables(t *testing.T) {
+	images := &fakeImageStore{imgs: []asset.Asset{
+		{ID: "image/sha256:aaa", Type: "container_image", Metadata: map[string]string{"image_id": "sha256:aaa", "image_ref": "a"}},
+		{ID: "image/sha256:bbb", Type: "container_image", Metadata: map[string]string{"image_id": "sha256:bbb", "image_ref": "b"}},
+	}}
+	scanner := &fakeImageScanner{byDigest: map[string]imagevuln.Result{
+		"sha256:aaa": {Executables: imagevuln.Executables{Hashes: []uint64{1, 2}, Complete: true}},
+		"sha256:bbb": {Executables: imagevuln.Executables{Hashes: []uint64{3}, Reason: "image walk incomplete: x"}},
+	}}
+	execs := &fakeExecRecorder{}
+	w := &ImageVulnWorker{scanner: scanner, images: images, assets: &fakeIngester{}, findings: &fakeFindingStore{}, execs: execs}
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshImageVulnArgs]{}))
+	require.Equal(t, imagevuln.Executables{Hashes: []uint64{1, 2}, Complete: true}, execs.sets["image/sha256:aaa"])
+	require.False(t, execs.sets["image/sha256:bbb"].Complete)
+	require.Equal(t, "image walk incomplete: x", execs.sets["image/sha256:bbb"].Reason)
+
+	execs = &fakeExecRecorder{err: errors.New("ch down")}
+	w.execs = execs
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshImageVulnArgs]{}))
+}
+
 // A digest is immutable, but its coverage finding is not permanent: once a
 // rescan matches the image's OS packages in full — the scanner now reads its
 // rpm database — the finding an older scan opened is resolved as fixed. An image

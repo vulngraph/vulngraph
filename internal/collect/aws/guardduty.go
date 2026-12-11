@@ -2,6 +2,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/guardduty"
 	gdtypes "github.com/aws/aws-sdk-go-v2/service/guardduty/types"
 
@@ -442,10 +444,16 @@ func accessKeyPrincipal(d *gdtypes.AccessKeyDetails, accountID, region string) (
 const guardDutyListingUnreadCheckID = "aws-guardduty-listing-unread"
 
 // guardDutyUnread collects, per region, why its GuardDuty listing was not
-// proven complete this sweep. Safe for the region fan-out.
+// proven complete this sweep, and how many regions' listings were. Safe for
+// the region fan-out.
+//
+// It is not debounced: a single failed sweep opens the (low-severity)
+// coverage finding and the next complete one closes it. The collector holds
+// no state between sweeps, and a flapping listing is worth seeing.
 type guardDutyUnread struct {
-	mu      sync.Mutex
-	regions map[string]string
+	mu       sync.Mutex
+	regions  map[string]string
+	complete int
 }
 
 func (u *guardDutyUnread) note(region, reason string) {
@@ -454,10 +462,42 @@ func (u *guardDutyUnread) note(region, reason string) {
 	u.regions[region] = reason
 }
 
-func (u *guardDutyUnread) drop(region string) {
+// listed records a region whose listing was complete.
+func (u *guardDutyUnread) listed() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	delete(u.regions, region)
+	u.complete++
+}
+
+// denied marks a region the connector could make no call in at all (a
+// region-deny SCP): its GuardDuty listing is still unread, and says why.
+func (u *guardDutyUnread) denied(region string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if _, ok := u.regions[region]; ok {
+		u.regions[region] = "region denied to the connector (every call refused)"
+	}
+}
+
+// guardDutyErrReason is a listing error as its AWS error code and HTTP
+// status, never the message, which carries a request id that would make the
+// finding change on every sweep.
+func guardDutyErrReason(err error) string {
+	code := awsErrCode(err)
+	status := 0
+	var re *awshttp.ResponseError
+	if errors.As(err, &re) {
+		status = re.HTTPStatusCode()
+	}
+	switch {
+	case code != "" && status != 0:
+		return fmt.Sprintf("%s (HTTP %d)", code, status)
+	case code != "":
+		return code
+	case status != 0:
+		return fmt.Sprintf("HTTP %d", status)
+	}
+	return "the listing could not be read"
 }
 
 // apply adds the account's listing-unread coverage finding when any region's
@@ -471,9 +511,14 @@ func (u *guardDutyUnread) apply(result *collect.Result, accountID string, now ti
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if len(u.regions) == 0 {
-		result.ClosedFindings = append(result.ClosedFindings, collect.FindingClosure{
-			ID: id, Source: "aws_guardduty", Reason: finding.ReasonFixed, Note: "every region's GuardDuty listing read in full",
-		})
+		// Closed only by a sweep that read at least one region's listing in
+		// full: one that read none (no credentials, no region) proves nothing.
+		if u.complete > 0 {
+			result.ClosedFindings = append(result.ClosedFindings, collect.FindingClosure{
+				ID: id, Source: "aws_guardduty", Reason: finding.ReasonFixed,
+				Note: fmt.Sprintf("GuardDuty listing read in full in all %d region(s) read", u.complete),
+			})
+		}
 		return
 	}
 	regions := slices.Sorted(maps.Keys(u.regions))

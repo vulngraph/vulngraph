@@ -2570,6 +2570,20 @@ var mutations = []Mutation{
 		Why:  "the sweep reads up to its page bound whatever the time, so a slow ClickHouse runs it past the job's 2-minute timeout and nothing found is enqueued",
 	},
 	{
+		Guard: "TestGuardDutyUnread", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/guardduty.go",
+		Old:  "\t\tu.regions[region] = \"region denied to the connector (every call refused)\"\n",
+		New:  "\t\tdelete(u.regions, region)\n",
+		Why:  "a region denied to the connector as a whole drops out of the GuardDuty listing-unread finding, so threats there stay open with nothing saying the listing was never read",
+	},
+	{
+		Guard: "TestGuardDutyUnread", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/guardduty.go",
+		Old:  "\t\tif u.complete > 0 {\n",
+		New:  "\t\tif true {\n",
+		Why:  "a sweep that read no GuardDuty listing at all (no credentials) closes the listing-unread finding as if every region had been read",
+	},
+	{
 		Guard: "TestChartRuntimeEventFindingsOffByDefault", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/values.yaml",
 		Old:  "  runtimeEventFindings: \"off\"\n",

@@ -180,7 +180,7 @@ LIMIT 40`,
 		Params:      []string{},
 		Query: `
 MATCH (repo:Repo)-[d:DeploysTo]->(app:K8sWorkload)
-MATCH (app {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (app {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 WHERE app.score >= 61
 RETURN repo, d, app
 ORDER BY app.score DESC

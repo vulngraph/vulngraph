@@ -230,6 +230,10 @@ var (
 	ErrQueryTimeout = errors.New("explore: graph query timed out")
 )
 
+// CypherQueryTimeout is the engine's time limit for one caller Cypher query.
+// Declared here so the transports can name it in a timeout message.
+const CypherQueryTimeout = 10 * time.Second
+
 // QueryRejection is a Cypher query the graph engine refused: a parse, binder
 // or catalog error, or the read-only guard. Reason is the engine's message —
 // it can quote the query, which is the caller's own input, so it is safe to

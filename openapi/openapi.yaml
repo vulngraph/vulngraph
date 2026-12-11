@@ -192,6 +192,8 @@ paths:
     $ref: './domains/explore.yaml#/components/pathItems/expandNode'
   /api/graph/cypher:
     $ref: './domains/explore.yaml#/components/pathItems/queryCypher'
+  /api/graph/cypher/validate:
+    $ref: './domains/explore.yaml#/components/pathItems/validateCypher'
   /api/graph/nl:
     $ref: './domains/explore.yaml#/components/pathItems/queryNL'
   /api/graph/status:

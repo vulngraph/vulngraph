@@ -9,6 +9,13 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- `validate_cypher` checks a Cypher query against the read-only guard and the graph schema without running it,
+  as an MCP tool, a chat tool and `POST /api/graph/cypher/validate`. It reports unknown labels, relationships and
+  properties (with a did-you-mean), relationships that are not loaded or are used against their direction, an
+  unescaped `` `Group` ``, the package labels Cypher cannot query, and flags compared to `true`/`false`. A query
+  the engine refuses now reaches an MCP client as invalid params with the reason and those hints instead of
+  "tool execution failed", a timeout says how long the limit is, chat `run_cypher` errors carry the hints, and a
+  400 from `/api/graph/cypher` lists them as `violations`.
 - The graph schema the NL→Cypher prompt, the chat assistant and the MCP and chat `run_cypher` tools describe is
   now generated from one registry, with every node property, its type and its meaning (flags are `= 1`, closed
   value sets such as `trust_entry` are listed). `run_cypher` no longer advertises `Package`, which it rejects,

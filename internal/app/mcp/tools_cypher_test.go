@@ -1,0 +1,98 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/cypherlint"
+	"github.com/vulngraph/vulngraph/pkg/promptfence"
+)
+
+// erringCypher fails every query with err.
+type erringCypher struct{ err error }
+
+func (f erringCypher) RunCypher(context.Context, string, int, int) (explore.Result, error) {
+	return explore.Result{}, f.err
+}
+
+func cypherHandler(cy GraphCypher) *Handler {
+	return NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, cy, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{}).WithCypherLimit(unlimited{})
+}
+
+// A query the engine refuses reaches the agent as invalid params with the
+// engine's reason and the schema linter's hint, not "tool execution failed".
+func TestRunCypher_RejectionIsInvalidParamsWithHints(t *testing.T) {
+	const q = "MATCH (w:K8sWorkload)-[:ExecutesAs]->(r:IamRole) RETURN w LIMIT 1"
+	h := cypherHandler(erringCypher{fmt.Errorf("RunCypher: %w", &explore.QueryRejection{Reason: "Binder exception: no rel table"})})
+	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": q}))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInvalidParams, resp.Error.Code)
+	require.Contains(t, resp.Error.Message, "query rejected: Binder exception: no rel table")
+	require.Contains(t, resp.Error.Message, "Schema check: line 1 col 25:")
+	require.Contains(t, resp.Error.Message, "ExecutesAsK8sWorkload")
+	require.NotContains(t, resp.Error.Message, "RunCypher:", "the wrapping stays in the log")
+}
+
+func TestRunCypher_ReadOnlyRefusalIsInvalidParams(t *testing.T) {
+	h := cypherHandler(&fakeCypher{})
+	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (n:Nope) SET n.x = 1"}))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInvalidParams, resp.Error.Code)
+	require.Contains(t, resp.Error.Message, "only single read-only queries are permitted")
+	require.Contains(t, resp.Error.Message, `node label "Nope" does not exist`)
+}
+
+func TestRunCypher_TimeoutSaysSo(t *testing.T) {
+	h := cypherHandler(erringCypher{fmt.Errorf("RPC /internal/graph/cypher: %w", explore.ErrQueryTimeout)})
+	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (a:Asset) RETURN a"}))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, "query timed out after 10s; add a LIMIT, anchor the MATCH on an id, or bound variable-length paths", resp.Error.Message)
+}
+
+func TestRunCypher_OtherFailuresStayGeneric(t *testing.T) {
+	h := cypherHandler(erringCypher{errors.New("ladybug: segfault at 0xdead")})
+	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (a:Asset) RETURN a LIMIT 1"}))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInternal, resp.Error.Code)
+	require.Equal(t, "tool execution failed", resp.Error.Message)
+}
+
+func validateCypherCall(t *testing.T, h *Handler, q string) map[string]any {
+	t.Helper()
+	resp := rpc(t, h, toolCall(t, toolValidateCypher, map[string]any{"query": q}))
+	require.Nil(t, resp.Error)
+	text := resp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	body := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(text), promptfence.Open), promptfence.Close)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(body)), &out))
+	return out
+}
+
+// validate_cypher needs no graph engine and never runs the query.
+func TestValidateCypherTool(t *testing.T) {
+	h := newHandler() // no CypherRunner wired
+	out := validateCypherCall(t, h, "MATCH (a:Asset) RETURN a LIMIT 1")
+	require.Equal(t, true, out["ok"])
+	require.Empty(t, out["errors"])
+
+	out = validateCypherCall(t, h, "MATCH (g:Group) WHERE g.nme = 'x' RETURN g LIMIT 1")
+	require.Equal(t, false, out["ok"])
+	issues := out["errors"].([]any)
+	require.Len(t, issues, 2)
+	first := issues[0].(map[string]any)
+	require.Equal(t, cypherlint.CodeReservedLabel, first["code"])
+	require.Contains(t, first["hint"], "`Group`")
+	require.Equal(t, "did you mean name?", issues[1].(map[string]any)["hint"])
+
+	resp := rpc(t, h, toolCall(t, toolValidateCypher, map[string]any{}))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInvalidParams, resp.Error.Code)
+}

@@ -52,7 +52,7 @@ func TestNamedQueryRelsAreFedBySync(t *testing.T) {
 	// DeploysToService: that reroute exists in code but no deploys_to_service
 	// edges exist in ClickHouse in practice, so it stays a documented knownUnfed
 	// gap below rather than being marked fed here.
-	for _, rerouted := range []string{"RunsIn", "ExecutesAsK8sWorkload", "DefinedInK8sWorkload", "DefinedInAsset", "DefinedInIamRole", "AccessesK8sWorkload", "RunsImageAsset"} {
+	for _, rerouted := range []string{"RunsIn", "ExecutesAsK8sWorkload", "DefinedInK8sWorkload", "DefinedInAsset", "DefinedInIamRole", "AccessesK8sWorkload", "RunsImageAsset", "ExposedToInternetK8sWorkload"} {
 		fed[rerouted] = true
 	}
 	// knownUnfed: rel tables named queries reference that nothing currently feeds.

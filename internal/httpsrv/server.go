@@ -372,6 +372,8 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("POST /api/graph/translate", authH.RequireAuth(llm(h.Explore.Translate)))
 	mux.HandleFunc("GET /api/graph/expand", authH.RequireAuth(h.Explore.Expand))
 	mux.HandleFunc("POST /api/graph/cypher", authH.RequireAuth(cypherPool(h.Explore.Cypher)))
+	// Validation lints the query without running it, so it spends no engine budget.
+	mux.HandleFunc("POST /api/graph/cypher/validate", authH.RequireAuth(h.Explore.ValidateCypher))
 	mux.HandleFunc("POST /api/graph/nl", authH.RequireAuth(llm(h.Explore.NL)))
 
 	// Data Security (DSPM). Tile counts and the worklist predicate are computed

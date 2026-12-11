@@ -57,6 +57,7 @@ func runCypherDescription() string {
 		"Flag properties (" + strings.Join(graphschema.QueryableFlagProps(), ", ") + ") are INT32: compare with = 1, not = true. " +
 		"Every node has an id; see the graph schema for the other properties. " +
 		"For confirmed direct internet exposure, require exposed = 1 on the source node. Exposure edges also represent possible public access. " +
+		"Check a query first with validate_cypher; a refused query comes back as invalid params with schema hints. " +
 		"Example: MATCH (r:IamRole)-[:CanAssume]->(b:IamRole) WHERE r.privesc_count>0 RETURN r,b LIMIT 20"
 }
 
@@ -322,7 +323,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 					return nil, errors.New("run_cypher: query is required")
 				}
 				if !graphquery.IsReadOnly(q) {
-					return nil, errors.New("run_cypher: only single read-only queries are permitted")
+					return nil, errCypherReadOnly
 				}
 				maxNodes := intArg(args, "max_nodes", 500)
 				maxEdges := intArg(args, "max_edges", 2000)
@@ -355,6 +356,8 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			},
 		})
 	}
+
+	h.registerValidateCypher()
 
 	// ── Investigation tools (investigate_resource: tools_investigate.go) ─────
 
@@ -530,6 +533,11 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 		// Said plainly: the client must not read this as a failure to retry.
 		log.FromContext(ctx).Error().Err(err).Str("tool", p.Name).Msg("mcp execution cut off; outcome unknown")
 		return nil, &rpcError{Code: codeInternal, Message: executor.ErrOutcomeUnknown.Error()}
+	}
+	if p.Name == "run_cypher" && err != nil {
+		if rerr := cypherRPCError(err, p.Arguments); rerr != nil {
+			return nil, rerr
+		}
 	}
 	if errors.Is(err, errInvalidParams) {
 		return nil, &rpcError{Code: codeInvalidParams, Message: err.Error()}

@@ -182,7 +182,8 @@ Every tool the endpoint registers:
 | --- | --- |
 | `get_estate_overview` | A precomputed picture of the estate: open findings, graph readiness, connectors, recent changes and suppressions. A section that was not measured is reported as unknown, never zero. |
 | `graph_query` | Answers a natural-language question about the graph with matching assets and relationships, using the configured server-side model. |
-| `run_cypher` | Runs a read-only Cypher query against the graph. Write statements are rejected. |
+| `run_cypher` | Runs a read-only Cypher query against the graph. Write statements are rejected. A query the engine refuses comes back as invalid params with the reason and the schema check's hints. |
+| `validate_cypher` | Checks a Cypher query against the read-only guard and the graph schema without running it: unknown labels, relationships and properties, unloaded or reversed relationships, an unescaped `Group`, and flags compared to true/false, each with a hint. |
 | `get_graph_stats` | Node counts and whether the graph engine is ready. |
 | `search_assets` | Finds assets by IP, hostname, instance ID, ARN, resource type or free text. |
 | `get_asset_context` | Asset details and blast radius. |

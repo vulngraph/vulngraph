@@ -3949,6 +3949,7 @@
         "module:internal/app/chat/overview.go",
         "module:internal/app/chat/service.go",
         "module:internal/app/chat/tools_assetctx.go",
+        "module:internal/app/chat/tools_cypher.go",
         "module:internal/app/respond/contextpack.go",
         "module:internal/app/respond/cove.go",
         "module:internal/app/respond/domain.go",
@@ -4656,10 +4657,12 @@
         "http:GET /api/graph/stats",
         "http:GET /api/graph/status",
         "http:POST /api/graph/cypher",
+        "http:POST /api/graph/cypher/validate",
         "http:POST /api/graph/nl",
         "http:POST /api/graph/query",
         "http:POST /api/graph/translate",
         "openapi:/api/graph/cypher",
+        "openapi:/api/graph/cypher/validate",
         "openapi:/api/graph/expand",
         "openapi:/api/graph/nl",
         "openapi:/api/graph/queries/health",
@@ -5231,7 +5234,8 @@
       "entries": [
         "mcp:get_graph_stats",
         "mcp:graph_query",
-        "mcp:run_cypher"
+        "mcp:run_cypher",
+        "mcp:validate_cypher"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -5898,6 +5902,7 @@
         "module:internal/app/mcp/tools_alert.go",
         "module:internal/app/mcp/tools_resource_refresh.go",
         "module:internal/app/mcp/tools_cloud.go",
+        "module:internal/app/mcp/tools_cypher.go",
         "module:internal/app/mcp/tools_diskscan.go",
         "module:internal/app/mcp/tools_drift.go",
         "module:internal/app/mcp/tools_inventory.go",

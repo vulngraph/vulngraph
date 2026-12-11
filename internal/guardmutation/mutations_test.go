@@ -57,6 +57,14 @@ var mutations = []Mutation{
 		Why:  "walking an already-inventoried virtual filesystem must not report healthy registry images as incomplete",
 	},
 	{
+		Guard: "TestCypherLintCorpusIsClean", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/named_queries.go",
+		Old:  "MATCH (app {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})",
+		New:  "MATCH (app {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})",
+		Why: "a K8sWorkload matched over the Asset-sourced ExposedToInternet table returns zero rows with no error; " +
+			"the corpus lint is what catches a shipped query typed against the wrong rel table",
+	},
+	{
 		Guard: "TestExposureQueryFailureCannotMeanNotExposed", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/repo_cypher.go",
 		Old:  "return false, fmt.Errorf(\"internetReachable: prepare: %w\", err)", New: "return false, nil",

@@ -101,3 +101,21 @@ func TestWriteHTTPRateLimitError(t *testing.T) {
 	require.Equal(t, 42, resp.RetryAfter)
 	require.Equal(t, "/errors/rate-limited", resp.Type)
 }
+
+func TestWriteHTTPErrorViolations(t *testing.T) {
+	rec := httptest.NewRecorder()
+	ve := &ValidationErrors{}
+	ve.AddViolation("query", "line 1 col 10: unknown label")
+	WriteHTTPErrorViolations(rec, InvalidInput("Binder exception: table Assett does not exist"), ve)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	resp := decode(t, rec)
+	require.Equal(t, "Binder exception: table Assett does not exist", resp.Detail)
+	require.Equal(t, "INVALID_INPUT", resp.ErrCode)
+	require.NotNil(t, resp.ValidationErrors)
+	require.Equal(t, []FieldViolation{{Field: "query", Description: "line 1 col 10: unknown label"}}, resp.Violations)
+
+	rec = httptest.NewRecorder()
+	WriteHTTPErrorViolations(rec, InvalidInput("x"), nil)
+	require.NotContains(t, rec.Body.String(), "violations")
+}

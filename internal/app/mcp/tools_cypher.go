@@ -1,0 +1,79 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/cypherlint"
+)
+
+const toolValidateCypher = "validate_cypher"
+
+// errCypherReadOnly is run_cypher's refusal of a query the read-only guard
+// rejects: the caller's mistake, answered as invalid params.
+var errCypherReadOnly = errors.New("only single read-only queries are permitted")
+
+// validateIssue is one validate_cypher finding on the wire.
+type validateIssue struct {
+	Pos     int    `json:"pos"`
+	Line    int    `json:"line"`
+	Col     int    `json:"col"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+// registerValidateCypher adds validate_cypher. It never runs the query, so it
+// needs no graph engine and spends no Cypher budget.
+func (h *Handler) registerValidateCypher() {
+	h.register(tool{
+		Name: toolValidateCypher,
+		Description: "Check a Cypher query before run_cypher, without running it: the read-only guard plus a schema check " +
+			"for unknown labels, relationships and properties, relationships that are not loaded, a relationship used against " +
+			"its direction, an unescaped `Group`, the package labels Cypher cannot query, and flags compared to true/false. " +
+			"Returns {ok, errors:[{pos, line, col, code, message, hint}]}. ok means no problem was found, not that rows exist.",
+		InputSchema: objSchema(map[string]any{
+			"query": strProp("Ladybug Cypher query to check"),
+		}, "query"),
+		handler: func(_ context.Context, args map[string]any) (any, error) {
+			q, _ := args["query"].(string)
+			if q == "" {
+				return nil, fmt.Errorf("%w: query is required", errInvalidParams)
+			}
+			res := cypherlint.Validate(q)
+			issues := make([]validateIssue, 0, len(res.Errors))
+			for _, is := range res.Errors {
+				issues = append(issues, validateIssue(is))
+			}
+			return map[string]any{"ok": res.OK, "errors": issues}, nil
+		},
+	})
+}
+
+// cypherRPCError maps a Cypher tool's error to what the caller can act on: a
+// query the guard or the engine refused is invalid params, with the refusal's
+// reason and the schema linter's hints for that query; a timeout says so and
+// what to change. It returns nil for any other error, which stays the generic
+// failure so engine internals do not leak.
+func cypherRPCError(err error, args map[string]any) *rpcError {
+	q, _ := args["query"].(string)
+	withHints := func(msg string) string {
+		if s := cypherlint.Summary(cypherlint.Lint(q)); s != "" {
+			msg += ". Schema check: " + s
+		}
+		return msg
+	}
+	var rej *explore.QueryRejection
+	switch {
+	case errors.As(err, &rej):
+		return &rpcError{Code: codeInvalidParams, Message: withHints("query rejected: " + rej.Reason)}
+	case errors.Is(err, errCypherReadOnly):
+		return &rpcError{Code: codeInvalidParams, Message: withHints("run_cypher: " + errCypherReadOnly.Error())}
+	case errors.Is(err, explore.ErrQueryTimeout):
+		return &rpcError{Code: codeInternal, Message: fmt.Sprintf(
+			"query timed out after %s; add a LIMIT, anchor the MATCH on an id, or bound variable-length paths", explore.CypherQueryTimeout)}
+	}
+	return nil
+}

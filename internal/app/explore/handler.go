@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/cypherlint"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -429,7 +430,7 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	// A query the read-only guard rejects is the caller's error (400): refuse
 	// it here, before spending an engine (or worker RPC) round trip.
 	if msg := cypherRejection(req.Query); msg != "" {
-		errs.WriteHTTPError(w, errs.InvalidInput(msg))
+		errs.WriteHTTPErrorViolations(w, errs.InvalidInput(msg), lintViolations(req.Query))
 		return
 	}
 	maxNodes, maxEdges := cypherCaps(req.MaxNodes, req.MaxEdges)
@@ -439,7 +440,7 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &rej):
 		// Syntax/binder/catalog errors carry the engine's reason, in-process or
 		// across the worker RPC; it can quote only the caller's own query.
-		errs.WriteHTTPError(w, errs.InvalidInput(rej.Reason))
+		errs.WriteHTTPErrorViolations(w, errs.InvalidInput(rej.Reason), lintViolations(req.Query))
 		return
 	case errors.Is(err, ErrQueryTimeout):
 		log.FromContext(r.Context()).Warn().Err(err).Msg("graph cypher timed out")
@@ -451,6 +452,61 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(r.Context(), w, http.StatusOK, res.NonNil())
+}
+
+// lintViolations is the schema linter's account of q, attached to a 400 so
+// the caller learns what to change, not only the engine's message. Nil when
+// the linter finds nothing.
+func lintViolations(q string) *errs.ValidationErrors {
+	issues := cypherlint.Lint(q)
+	if len(issues) == 0 {
+		return nil
+	}
+	ve := &errs.ValidationErrors{}
+	for _, is := range issues {
+		ve.AddViolation("query", cypherlint.Summary([]cypherlint.Issue{is}))
+	}
+	return ve
+}
+
+// validateRequest is the body of POST /api/graph/cypher/validate.
+type validateRequest struct {
+	Query string `json:"query"`
+}
+
+// validateIssueResponse is one problem validate found in a query.
+type validateIssueResponse struct {
+	Pos     int    `json:"pos"`
+	Line    int    `json:"line"`
+	Col     int    `json:"col"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+type validateResponse struct {
+	OK     bool                    `json:"ok"`
+	Errors []validateIssueResponse `json:"errors"`
+}
+
+// ValidateCypher checks a Cypher query against the read-only guard and the
+// graph schema without running it. Route: POST /api/graph/cypher/validate.
+func (h *Handler) ValidateCypher(w http.ResponseWriter, r *http.Request) {
+	var req validateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with a query field"))
+		return
+	}
+	if req.Query == "" {
+		errs.WriteHTTPError(w, errs.InvalidInput("query is required"))
+		return
+	}
+	res := cypherlint.Validate(req.Query)
+	resp := validateResponse{OK: res.OK, Errors: make([]validateIssueResponse, 0, len(res.Errors))}
+	for _, is := range res.Errors {
+		resp.Errors = append(resp.Errors, validateIssueResponse(is))
+	}
+	writeJSON(r.Context(), w, http.StatusOK, resp)
 }
 
 // cypherRejection explains why the read-only guard refuses q, or returns ""

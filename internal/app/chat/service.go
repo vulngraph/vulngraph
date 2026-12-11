@@ -34,6 +34,7 @@ var readOnlyTools = map[string]bool{
 	"live_aws_describe":     true, // AWS Describe/Get/List only — see internal/app/mcp/live_aws.go
 	"get_cloudtrail_events": true, // CloudTrail LookupEvents — read-only
 	"run_cypher":            true, // graphquery.IsReadOnly-validated, read-only Cypher
+	"validate_cypher":       true, // lints a query, never runs it
 	"investigate_resource":  true, // exact-match resolution, then read-only asset + finding + blast reads
 	"search_assets":         true, // asset inventory search
 	"get_finding_context":   true, // one finding's context, read-only
@@ -297,7 +298,7 @@ func (s *Service) toolDefs() []llm.Tool {
 				Required: []string{"query"},
 			}.object(),
 		}
-		tools = append(tools, runCypherTool)
+		tools = append(tools, runCypherTool, validateCypherTool)
 	}
 
 	return tools
@@ -318,6 +319,7 @@ func runCypherDescription() string {
 		"An EC2 instance reaches its role through HasRole (its instance profile), other workloads through ExecutesAs: match both.\n" +
 		"Flag fields: use = 1 not = true. Variable-length paths need an upper bound of at most 6 (e.g. -[:CanAssume*1..3]->); prefer explicit rel types. Always include LIMIT.\n" +
 		"RETURN node and edge objects (not individual properties) so results render as a graph — e.g. RETURN a, r, b not RETURN a.name, b.id.\n" +
+		"Call validate_cypher first to check labels, relationships and properties against the schema without running the query.\n" +
 		"If query returns 0 results: retry without WHERE filters to check the data exists, or try K8sWorkload instead of Asset.\n" +
 		"Example: MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id:'internet'}) RETURN a ORDER BY a.score DESC LIMIT 10"
 }
@@ -507,6 +509,8 @@ func (s *Service) callTool(ctx context.Context, name, inputJSON string) (string,
 		return s.toolGetCompliance(ctx)
 	case "run_cypher":
 		return s.toolRunCypher(ctx, inputJSON)
+	case "validate_cypher":
+		return s.toolValidateCypher(inputJSON)
 	case "list_connectors":
 		return s.toolListConnectors(ctx)
 	case "investigate_resource":
@@ -540,7 +544,7 @@ func (s *Service) toolRunCypher(ctx context.Context, inputJSON string) (string, 
 	}
 	result, err := s.cypher.RunCypher(ctx, in.Query)
 	if err != nil {
-		return fmt.Sprintf("cypher error: %v", err), true
+		return cypherErrorText(in.Query, err), true
 	}
 	// Rows/Columns carry the scalar and tabular shape (aggregates like count/sum,
 	// or any RETURN of properties rather than whole nodes) — explore.Result

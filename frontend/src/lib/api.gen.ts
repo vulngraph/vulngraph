@@ -1234,12 +1234,42 @@ export interface paths {
          *     ALTER, or CALL are rejected with 400 (as are multiple statements and
          *     query shapes the engine cannot run safely). A query the engine cannot
          *     parse or bind (syntax error, unknown label, property, variable or
-         *     function) is also a 400, with the engine's message as `detail`. A query
+         *     function) is also a 400, with the engine's message as `detail`. Either
+         *     400 carries the schema linter's findings, when it has any, as
+         *     `violations` (field `query`), the same checks as
+         *     `POST /api/graph/cypher/validate`. A query
          *     that exceeds the engine's per-query timeout is a 504. Results are capped
          *     at max_nodes/max_edges. Returns 503 when the Ladybug graph engine is
          *     unavailable and 500 when it fails.
          */
         post: operations["queryCypher"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/cypher/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a Cypher query against the read-only guard and the graph schema without running it
+         * @description Applies the read-only guard and a schema linter generated from the graph
+         *     schema registry: unknown labels, relationship types and properties,
+         *     relationships that are not loaded, a relationship used against its
+         *     FROM/TO direction, an unescaped reserved label (`Group`), the package
+         *     inventory labels Cypher cannot query, and flags compared to true/false.
+         *     The linter reports only what the pattern pins down, so `ok: true` means
+         *     no problem was found, not that the query returns rows. The query is
+         *     never executed. A missing or empty query is a 400.
+         */
+        post: operations["validateCypher"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3717,6 +3747,27 @@ export interface components {
         };
         TranslateRequest: {
             natural_language: string;
+        };
+        CypherIssue: {
+            /** @description Byte offset of the issue in the query. */
+            pos: number;
+            /** @description 1-based line. */
+            line: number;
+            /** @description 1-based column. */
+            col: number;
+            /**
+             * @description Stable issue code.
+             * @enum {string}
+             */
+            code: "empty_query" | "not_read_only" | "unterminated_literal" | "unknown_label" | "unknown_rel" | "unloaded_rel" | "wrong_direction" | "endpoint_mismatch" | "unknown_property" | "reserved_label_unquoted" | "on_demand_only" | "flag_compared_to_bool";
+            message: string;
+            /** @description What to change, such as a did-you-mean suggestion. */
+            hint?: string;
+        };
+        CypherValidation: {
+            /** @description True when no issue was found. */
+            ok: boolean;
+            errors: components["schemas"]["CypherIssue"][];
         };
         /** @description A graph result plus the Cypher that was generated and run. */
         NLResult: {
@@ -6528,6 +6579,38 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
             504: components["responses"]["GatewayTimeout"];
+        };
+    };
+    validateCypher: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Cypher query string to check.
+                     * @example MATCH (w:K8sWorkload)-[:ExecutesAs]->(r:IamRole) RETURN w LIMIT 10
+                     */
+                    query: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The validation result. `ok` is true when no issue was found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CypherValidation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     queryNL: {

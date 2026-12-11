@@ -3,7 +3,6 @@ package graphnative
 import (
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/graphmem"
@@ -197,8 +196,7 @@ func (cv *converter) value(v any) any {
 	case dateVal:
 		return x.time()
 	case tsVal:
-		// The binding returns a TIMESTAMP in the local zone (measured).
-		return time.UnixMicro(int64(x))
+		return x.time()
 	case intervalVal:
 		return x.duration()
 	case nodeRef:

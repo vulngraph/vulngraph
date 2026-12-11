@@ -309,6 +309,8 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- A Cypher `TIMESTAMP` value comes back in UTC from the native graph engine, whatever the host's time
+  zone: it was returned in the process's local zone, so the same query encoded differently on two hosts.
 - Container drift on merged-`/usr` images (Debian 12, Fedora): `/bin`, `/sbin`, `/lib` and `/lib64` are
   symlinks there, and were read as directory symlinks, so no exec under `/bin`, `/usr/bin` or the library
   directories was ever drift. They are now checked by their `/usr` twin.

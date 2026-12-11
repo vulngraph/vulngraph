@@ -1,9 +1,6 @@
 package graphstore
 
 import (
-	"encoding/csv"
-	"os"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"testing"
@@ -191,61 +188,6 @@ func TestNodeRowValuesLandOnTheRightColumns(t *testing.T) {
 		"id": "ps-1", "name": "AdministratorAccess", "provider": "aws",
 		"account_id": "555", "grants_admin": int32(1),
 	}, rowOf(NodeSSOPermSet, "ps-1"))
-}
-
-// The streamed CSV the COPY loader feeds Ladybug must be exactly what the row maps
-// say — same header, same values, same row count. This is the seam the streaming
-// rewrite introduced: buildNodeRows is still what bulkSync and most tests
-// exercise, so nothing else would notice the two drifting apart.
-func TestNodeCSVSetMatchesRowMaps(t *testing.T) {
-	assets, edges, sigs := copyFixture()
-
-	dir := t.TempDir()
-	csvs := newNodeCSVSet(dir)
-	nodeLabel := map[string]string{}
-	require.NoError(t, streamNodeRows(assets, newReachOverlay(edges), sigs, true, nil, nodeLabel, csvs.write))
-	require.NoError(t, csvs.close())
-
-	byLabel := buildNodeRows(assets, edges, sigs, true)
-	require.Len(t, csvs.labels, len(byLabel), "one CSV per label with rows")
-
-	for label, rows := range byLabel {
-		e := csvs.files[label]
-		require.NotNil(t, e, "no CSV written for label %s", label)
-		assert.Equal(t, len(rows), e.rows)
-
-		f, err := os.Open(filepath.Clean(e.path))
-		require.NoError(t, err)
-		r := csv.NewReader(f)
-		r.Comma = '|'
-		recs, err := r.ReadAll()
-		require.NoError(t, f.Close())
-		require.NoError(t, err)
-
-		cols := nodeCSVCols[label]
-		require.Len(t, recs, len(rows)+1, "header + one line per row for %s", label)
-		assert.Equal(t, cols, recs[0])
-		for i, row := range rows {
-			want := make([]string, len(cols))
-			for j, c := range cols {
-				want[j] = formatCSVValue(row[c])
-			}
-			assert.Equal(t, want, recs[i+1], "%s row %d", label, i)
-		}
-	}
-
-	// nodeLabel is the dedup set AND the rel endpoint index: every emitted node,
-	// exactly once, under the label it was written to.
-	total := 0
-	for _, e := range csvs.files {
-		total += e.rows
-	}
-	assert.Len(t, nodeLabel, total)
-	for label, rows := range byLabel {
-		for _, row := range rows {
-			assert.Equal(t, label, nodeLabel[row["id"].(string)])
-		}
-	}
 }
 
 // The whole point of streaming: the COPY loader must not build a second copy of

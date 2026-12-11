@@ -131,7 +131,7 @@ func TestIngressServicePodGraphPath(t *testing.T) {
 			g := correlate.NewGraph(assets)
 			edges = append(edges, (correlate.K8sServiceTargets{}).Correlate(g)...)
 			edges = append(edges, (correlate.InternetReachability{}).Correlate(g)...)
-			store, err := graphstore.Open("", 64, 0, 0, "")
+			store, err := graphstore.Open(64, 0, "")
 			require.NoError(t, err)
 			t.Cleanup(store.Close)
 			require.NoError(t, store.SyncFromSources(context.Background(), 0, ingressChainAssets(assets), ingressChainEdges(edges), nil))

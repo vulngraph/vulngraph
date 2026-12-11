@@ -81,8 +81,7 @@ var nativeQueryInputs = map[sqlUse]string{
 // sqlc's output, are Postgres and need no entry: there only the kinds Postgres
 // has no syntax for (ALTER TABLE ... DELETE or UPDATE, OPTIMIZE) count.
 var notClickHouse = map[string]string{
-	"internal/app/graphstore/schema.go": "Ladybug's Cypher DDL for the in-memory graph",
-	"internal/migrate/scanner.go":       "the scanner role's Postgres grants (database/sql with the pgx driver)",
+	"internal/migrate/scanner.go": "the scanner role's Postgres grants (database/sql with the pgx driver)",
 }
 
 // dynamicTables are the statements whose table is filled in at run time, with

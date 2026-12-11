@@ -235,7 +235,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	findings := finding.NewService(finding.NewCHRepo(ch)).WithResolveObserver(cache)
 	stable := asset.Asset{ID: "envelope-stable", Name: "stable", Type: "container_image", Provider: asset.ProviderAWS, LastSeen: time.Now()}
 	require.NoError(t, inv.Ingest(ctx, []asset.Asset{stable}, nil))
-	graph, err := graphstore.Open("", 1280, 2, 2, "")
+	graph, err := graphstore.Open(1280, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
 	graph.SetLoadThreads(2)

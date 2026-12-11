@@ -15,6 +15,9 @@
 package graphstore
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -193,30 +196,39 @@ func RelTableFor(edgeType string) (string, bool) {
 	return "Edge", false
 }
 
-// SchemaVersion is bumped whenever the DDL or the loading set (which rows the
-// loader fetches/populates) changes. It gates the PVC snapshot: ReadSnapshot
-// rejects a snapshot built under a different version, forcing a full rebuild
-// from ClickHouse rather than silently loading against a shape the running
-// binary no longer shares. A loading-set-only change needs the bump just as
-// much as a DDL change — restoring an old snapshot after one would serve a
-// different (not merely older) set of rows. (The _SchemaMeta node is written
-// for debugging only — every boot opens a fresh :memory: DB with current DDL,
-// so there is no in-place migration to detect.)
+// SchemaVersion is the registry fingerprint (ADR 101): a hash of the graph
+// schema the projection is built to, the DDL and the internal/graphschema
+// registry it derives from (labels, rels, edge types and the loaded set). It
+// gates the PVC snapshot: ReadSnapshot rejects a snapshot built under another
+// fingerprint, forcing a full rebuild from ClickHouse rather than loading
+// against a shape the running binary no longer shares. A change to the
+// registry or the DDL changes it on its own; a loading-set change made
+// elsewhere (which rows the loader fetches) must change the registry or
+// schemaLoadRevision.
 //
-// A bug class to check on every bump: a node label gets promoted off
+// A bug class to check on every schema change: a node label gets promoted off
 // the generic Asset/K8sWorkload catch-all, but a rel table declared FROM/TO the
 // old label is not rerouted, so the loader's node-match silently discards every
 // edge on that endpoint. See producer_label_test.go and the assetTypeToNode
 // comment above.
-const SchemaVersion = "v5"
+var SchemaVersion = registryFingerprint()
 
-// SchemaDDLChecksum pins a hash of the Ladybug DDL — node/rel CREATE statements plus
-// the UNWIND insert templates. TestSchemaDDLChecksum recomputes it and fails if it
-// drifts, forcing a conscious SchemaVersion bump whenever the schema changes: a
-// stale PVC snapshot or a cross-pod replica would otherwise load against the wrong
-// shape with no error. When you change the DDL, bump SchemaVersion AND update this
-// checksum in the same commit (the test prints the new value on failure).
-const SchemaDDLChecksum = "838d4c7c6f3c71d7"
+// schemaLoadRevision is bumped for a loading-set change the registry and the
+// DDL do not show.
+const schemaLoadRevision = "5"
+
+func registryFingerprint() string {
+	h := sha256.New()
+	h.Write([]byte(schemaLoadRevision + "\x00" + schemaDDL))
+	for _, part := range []any{graphschema.NodeLabels, graphschema.Rels, graphschema.EdgeTypes} {
+		enc, err := json.Marshal(part)
+		if err != nil {
+			panic("graphstore: registry fingerprint: " + err.Error())
+		}
+		h.Write(enc)
+	}
+	return "fp-" + hex.EncodeToString(h.Sum(nil))[:16]
+}
 
 // Sentinel node ID for the internet in ExposedToInternet edges.
 const InternetNodeID = "internet"

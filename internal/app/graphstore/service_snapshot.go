@@ -98,8 +98,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 	if err != nil {
 		return fmt.Errorf("LoadFromSnapshot: %w", err)
 	}
-	threads := s.resolveLoadThreads()
-	ld, err := newDB.Load(threads)
+	ld, err := newDB.Load()
 	if err != nil {
 		newDB.Close()
 		return fmt.Errorf("LoadFromSnapshot: %w", err)
@@ -109,7 +108,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 	// deliberately avoids a ClickHouse round trip, and any endpoint misclassified
 	// as endpoint_absent instead of endpoint_expired for this one load is corrected
 	// within seconds by the background refresh that runs after warm start.
-	loadStats, err := loadGraph(ctx, ld, threads, snap.Assets, snap.Edges, ov, sigByResource, snap.ReachComplete, nil, boosted)
+	loadStats, err := loadGraph(ctx, ld, snap.Assets, snap.Edges, ov, sigByResource, snap.ReachComplete, nil, boosted)
 	if err != nil {
 		ld.Close()
 		newDB.Close()

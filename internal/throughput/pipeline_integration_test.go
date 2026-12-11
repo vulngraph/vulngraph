@@ -136,7 +136,7 @@ func TestPipelineThroughput(t *testing.T) {
 	require.Equal(t, p.coreEdges()+p.Memberships, r.Rows.Edges, "duplicate or missing fixture edges")
 	inv := asset.NewService(asset.NewCHRepo(ch))
 	signals := signalSource{finding.NewService(finding.NewCHRepo(ch))}
-	svc, err := graphstore.Open("", bufferMB, 2, 2, "")
+	svc, err := graphstore.Open(bufferMB, 2, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	svc.SetLoadThreads(2)

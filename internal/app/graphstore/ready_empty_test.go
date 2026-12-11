@@ -14,7 +14,7 @@ import (
 // worker has to come up healthy or `docker compose up --wait` never returns.
 func TestReady_EmptyEstateIsReadyOnceConfirmed(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 

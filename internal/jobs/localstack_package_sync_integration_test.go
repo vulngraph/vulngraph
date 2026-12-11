@@ -324,7 +324,7 @@ func TestLocalStackPackageSync(t *testing.T) {
 // Drive the real correlate-to-rebuild queue handoff. Other periodic queues are outside this timing.
 func verifyMixedGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch *db.CH, inv *asset.Service, findings *finding.Service, started time.Time, checkRefresh func(*graphstore.Service)) {
 	t.Helper()
-	graph, err := graphstore.Open("", 512, 2, 2, "")
+	graph, err := graphstore.Open(512, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
 	graph.SetLoadThreads(2)

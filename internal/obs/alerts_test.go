@@ -93,7 +93,7 @@ func emittableMetricNames(t *testing.T) map[string]bool {
 				TruncatedEdgeTypes: []string{"dns_points_to"},
 				ReachRateReachable: 1, ReachRateTotal: 2,
 				EdgeTypeParity: []EdgeTypeParityStat{{EdgeType: "has_role", Fetched: 1, Loaded: 1}},
-				NodeTableRows:  map[string]int64{"Package": 131073}, NodeGroupRows: 131072,
+				NodeTableRows:  map[string]int64{"Package": 131073},
 			}
 		},
 	})
@@ -522,10 +522,8 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 		// alert's comparison logic.
 		"graph_migration_applied_version": true,
 		"graph_migration_target_version":  true,
-		// The per-table counts and the node-group size behind
-		// GraphLadybugMultiHopMayBeIncomplete, which fires on the derived boolean.
+		// Per-table counts of the served graph, a sizing signal for dashboards.
 		"graph_ladybug_node_table_rows": true,
-		"graph_ladybug_node_group_rows": true,
 	}
 
 	referenced := map[string]bool{}

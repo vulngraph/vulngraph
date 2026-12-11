@@ -28,7 +28,7 @@ func TestLoadFromSnapshot_ReplaysBuildTimeAndCompleteness(t *testing.T) {
 
 	for _, complete := range []bool{true, false} {
 		builtAt := time.Now().Add(-3 * time.Hour).UTC()
-		svc, err := Open("", 64, 0, 0, write(t, builtAt, complete))
+		svc, err := Open(64, 0, write(t, builtAt, complete))
 		require.NoError(t, err)
 		require.NoError(t, svc.LoadFromSnapshot(ctx, stubSignals{sigs}))
 		require.True(t, svc.LastBuiltAt().Equal(builtAt), "LastBuiltAt must be the snapshot's build time, got %s", svc.LastBuiltAt())
@@ -42,7 +42,7 @@ func TestLoadFromSnapshot_ReplaysBuildTimeAndCompleteness(t *testing.T) {
 		"no build time":             {},
 	} {
 		t.Run(name, func(t *testing.T) {
-			svc, err := Open("", 64, 0, 0, write(t, builtAt, true))
+			svc, err := Open(64, 0, write(t, builtAt, true))
 			require.NoError(t, err)
 			defer svc.Close()
 			require.ErrorIs(t, svc.LoadFromSnapshot(ctx, stubSignals{sigs}), ErrSnapshotStale)

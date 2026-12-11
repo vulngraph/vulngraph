@@ -39,7 +39,7 @@ func reachFixture() ([]asset.Asset, []asset.Edge) {
 
 func TestNamedQueries_BlastRadiusDeepRanksByReach(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges := reachFixture()
@@ -53,7 +53,7 @@ func TestNamedQueries_BlastRadiusDeepRanksByReach(t *testing.T) {
 
 func TestNamedQueries_AttackPathCheckReturnsThePath(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges := reachFixture()

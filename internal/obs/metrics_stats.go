@@ -75,11 +75,9 @@ type GraphStats struct {
 	// EdgeTypeParity is the per-edge_type ClickHouse→Ladybug accounting for the last
 	// build. Empty when the process doesn't build the graph.
 	EdgeTypeParity []EdgeTypeParityStat
-	// NodeTableRows is the served graph's row count per node table, and
-	// NodeGroupRows the storage node-group size, not a correctness limit.
-	// Nil NodeTableRows means no build was published: no gauge is emitted.
+	// NodeTableRows is the served graph's row count per node table. Nil means
+	// no build was published: no gauge is emitted.
 	NodeTableRows map[string]int64
-	NodeGroupRows int64
 }
 
 // EdgeTypeParityStat is one edge_type's fetched-vs-loaded accounting for the last

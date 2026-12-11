@@ -46,8 +46,8 @@ type GraphEngine interface {
 	// internal read slot is free.
 	TryRead(timeout time.Duration, fn func(GraphQuerier) error) error
 	// Load opens the loader for this engine's empty graph. It is called at most
-	// once, before the engine is published. threads <= 0 means the default.
-	Load(threads int) (GraphLoader, error)
+	// once, before the engine is published.
+	Load() (GraphLoader, error)
 	// Writer opens an in-place writer over the published graph.
 	Writer() (NodeColumnWriter, error)
 	// Stats reports the engine's counters since it was opened.

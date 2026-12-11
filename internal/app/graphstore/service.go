@@ -104,7 +104,6 @@ type Service struct {
 	db                     GraphEngine
 	newEngine              EngineFactory // opens every replacement graph
 	replacementBytes       int64         // memory a replacement engine reserves before it opens
-	loadThreads            int           // bulk-load parallelism (LADYBUG_LOAD_THREADS); 0 = default
 	snapshotPath           string        // LADYBUG_SNAPSHOT_PATH; empty = snapshots disabled
 	synced                 atomic.Bool   // true once the first full sync has completed
 	// lastLoadVersion and lastLoadAt describe the last successful read of the
@@ -294,19 +293,6 @@ func newService(newEngine EngineFactory, replacementBytes int64, snapshotPath st
 		return nil, err
 	}
 	return &Service{newEngine: newEngine, replacementBytes: replacementBytes, snapshotPath: snapshotPath, db: db}, nil
-}
-
-// SetLoadThreads sets the COPY bulk-load parallelism (LADYBUG_LOAD_THREADS). Pass 0
-// to use the default (min(NumCPU, 4)). Env reading stays in cmd/graph; this keeps
-// graphstore free of os.Getenv.
-func (s *Service) SetLoadThreads(n int) { s.loadThreads = n }
-
-// resolveLoadThreads returns the configured COPY parallelism, or the default.
-func (s *Service) resolveLoadThreads() int {
-	if s.loadThreads > 0 {
-		return s.loadThreads
-	}
-	return defaultLoadThreads()
 }
 
 func (s *Service) Close() {

@@ -27,21 +27,21 @@ func TestNeighbors_FlagsTruncation(t *testing.T) {
 	_, wc := openTestDB(t)
 	require.NoError(t, bulkSync(ctx, wc, assets, edges, nil))
 
-	got, _, truncated, err := neighbors(ladybugQuerier{wc}, lbs[:3], nil, string(explore.DirectionOut), DefaultBudget)
+	got, _, truncated, err := neighbors(wc.querier(), lbs[:3], nil, string(explore.DirectionOut), DefaultBudget)
 	require.NoError(t, err)
 	require.Len(t, got, 3)
 	require.False(t, truncated)
 
-	_, _, truncated, err = neighbors(ladybugQuerier{wc}, lbs[:3], nil, string(explore.DirectionOut), QueryBudget{MaxEdges: 2})
+	_, _, truncated, err = neighbors(wc.querier(), lbs[:3], nil, string(explore.DirectionOut), QueryBudget{MaxEdges: 2})
 	require.NoError(t, err)
 	require.True(t, truncated, "hitting the edge limit is a truncation")
 
-	_, _, truncated, err = neighbors(ladybugQuerier{wc}, lbs, nil, string(explore.DirectionOut), HardBudget)
+	_, _, truncated, err = neighbors(wc.querier(), lbs, nil, string(explore.DirectionOut), HardBudget)
 	require.NoError(t, err)
 	require.True(t, truncated, "a frontier past maxQueryItems is a truncation")
 
 	// matchSeed chunks instead of cutting: the id past maxQueryItems resolves.
-	nodes, err := matchSeed(ladybugQuerier{wc}, lbs, nil, "", 2000)
+	nodes, err := matchSeed(wc.querier(), lbs, nil, "", 2000)
 	require.NoError(t, err)
 	require.Len(t, nodes, len(lbs))
 }

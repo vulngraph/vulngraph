@@ -58,116 +58,17 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// serveSignalSource adapts finding.Service to graphstore.SignalSource for the
-// serve pod's local Ladybug replica. Mirrors graphSignalSource in worker.go but
-// lives here to keep worker.go self-contained.
-type serveSignalSource struct {
-	findings interface {
-		SignalsByResource(ctx context.Context) (map[string]finding.ResourceSignals, error)
-	}
-	// epss is optional: when non-nil, EPSSScore is populated for package nodes.
-	epss interface {
-		Score(cve string) (float64, bool)
-	}
-}
-
-func (s *serveSignalSource) SignalsByResource(ctx context.Context) (map[string]graphstore.NodeSignals, error) {
-	raw, err := s.findings.SignalsByResource(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]graphstore.NodeSignals, len(raw))
-	for id, sig := range raw {
-		// Base on NewNodeSignals so InternetHops defaults to ReachUnknown, not the
-		// zero value 0 (= "directly internet-exposed"). The reach overlay in
-		// prewarmSignalCache is the only code that assigns a real hop count.
-		ns := graphstore.NewNodeSignals()
-		ns.HasKEV = sig.HasKEV
-		ns.Exploitable = sig.Exploitable
-		ns.MaxScore = int(sig.MaxScore)
-		ns.PrivescCount = sig.PrivescCount
-		ns.CveID = sig.CveID
-		if s.epss != nil && sig.CveID != "" {
-			if score, ok := s.epss.Score(sig.CveID); ok {
-				ns.EPSSScore = score
-			}
-		}
-		out[id] = ns
-	}
-	return out, nil
-}
-
-// graphStatsSource picks the graph-engine stats source for /api/graph/{status,stats}
-// and MCP get_graph_stats, mirroring the Cypher tiering: with both tiers, the
-// tier that is serving (TieredStats); otherwise the one that exists. Both
-// arguments may be nil, and the nil-ness MUST be checked on the concrete
-// pointers here rather than by assigning straight into the interface result: a
-// nil *graphstore.Service stored in an interface makes MCP's `stats != nil`
-// registration guard pass, so the tool registers and then panics dereferencing
-// the nil receiver on every call. Returning an untyped nil interface keeps the
-// tool unregistered.
-func graphStatsSource(serveLadybug *graphstore.Service, ladybugRepo *explore.LadybugRPCRepo) explore.NodeStatsProvider {
-	switch {
-	case serveLadybug != nil && ladybugRepo != nil:
-		return explore.NewTieredStats(serveLadybug, ladybugRepo)
-	case serveLadybug != nil:
-		return serveLadybug
-	case ladybugRepo != nil:
-		return ladybugRepo
-	default:
+// graphStatsSource is the graph-engine stats source for /api/graph/{status,stats}
+// and MCP get_graph_stats: the worker's graph over RPC. The nil-ness MUST be
+// checked on the concrete pointer rather than by assigning straight into the
+// interface result: a nil *explore.GraphRPCRepo stored in an interface makes
+// MCP's `stats != nil` registration guard pass, so the tool registers and then
+// panics dereferencing the nil receiver on every call.
+func graphStatsSource(graphRepo *explore.LadybugRPCRepo) explore.NodeStatsProvider {
+	if graphRepo == nil {
 		return nil
 	}
-}
-
-// serveLadybugLoop owns the serve pod's local Ladybug replica lifecycle: warm-start
-// from its own snapshot when available, otherwise a full ClickHouse sync with
-// capped backoff (so an initial failure can't strand the replica until the next
-// 30-min refresh), then periodic refresh. Until the replica is Ready(), Cypher
-// transparently uses the worker RPC tier — so after a deploy the replica is
-// never left empty and unretried.
-func serveLadybugLoop(ctx context.Context, svc *graphstore.Service, snapPath string, assetSvc *asset.Service, signals graphstore.SignalSource) {
-	// 1. Snapshot warm-start (cheap: only the signal rollup query hits CH); any
-	//    topology is accepted as long as the schema version matches.
-	if snapPath != "" {
-		if err := svc.LoadFromSnapshot(ctx, signals); err == nil {
-			log.FromContext(ctx).Info().Msg("serve-ladybug: warm-started from snapshot")
-		}
-	}
-	// 2. Full ClickHouse sync with backoff until Ready(). A short initial delay
-	//    keeps serve off ClickHouse during the worker's boot read; retries then
-	//    run aggressively rather than waiting for the 30-min refresh.
-	if !svc.Ready() {
-		backoff := 15 * time.Second
-		const maxBackoff = 2 * time.Minute
-		for !svc.Ready() {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-			}
-			if svc.Ready() {
-				break
-			}
-			if err := svc.SyncFromSources(ctx, 0, assetSvc, assetSvc, signals); err != nil {
-				log.FromContext(ctx).Warn().Err(err).Dur("next_retry", backoff).Msg("serve-ladybug: initial sync failed — will retry")
-				backoff = min(backoff*2, maxBackoff)
-				continue
-			}
-		}
-	}
-	// 3. Periodic refresh every 30 min (independent of worker correlate).
-	ticker := time.NewTicker(30 * time.Minute)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := svc.SyncFromSources(ctx, 0, assetSvc, assetSvc, signals); err != nil {
-				log.FromContext(ctx).Warn().Err(err).Msg("serve-ladybug: periodic sync failed")
-			}
-		}
-	}
+	return graphRepo
 }
 
 func serve(ctx context.Context, getenv func(string) string) error {
@@ -308,43 +209,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	complianceSvc := compliance.NewService(findingSvc, compliance.NewCHInventory(ch), checks.Default(), connectorSvc).
 		WithRequirements(complianceCatalog, findingSvc)
-	// Serve-pod Ladybug replica — independent of the worker, syncs from ClickHouse
-	// every 30 minutes. Ensures the Graph tab never goes dark when the worker pod
-	// restarts (otherwise Cypher is unavailable until the worker's graph reloads).
-	// Opt-in via SERVE_LADYBUG_ENABLED; disabled by default until memory limits are
-	// raised in helm-values (requires ~512 MB extra on the serve pod).
-	serveLadybug, bufMB, err := openServeGraph(getenv)
-	if err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
-	if serveLadybug != nil {
-		serveLadybug.WithPackageInventory(explore.NewCHRepo(ch).WithDeletionVerifier(assetSvc), assetSvc)
-		serveSnapPath := getenv("SERVE_LADYBUG_SNAPSHOT_PATH")
-		// Same recorder as the worker, so a rebuild here shows on THIS pod's
-		// /metrics. Without it the serve replica could rebuild unobserved.
-		serveLadybug.WithSyncMetrics(metrics)
-		signals := &serveSignalSource{findings: findingSvc}
-		safego(ctx, "serve-ladybug-refresh-loop", func() { serveLadybugLoop(ctx, serveLadybug, serveSnapPath, assetSvc, signals) })
-		log.FromContext(ctx).Info().Int("buffer_mb", bufMB).Msg("serve-ladybug: local Ladybug replica enabled")
-	}
-
 	metrics.RegisterSources(obs.Sources{
 		QueueDepth: func(ctx context.Context) []obs.QueueStat { return jobs.QueueDepths(ctx, pool) },
-		Graph: func() obs.GraphStats {
-			if serveLadybug == nil {
-				return obs.GraphStats{}
-			}
-			var built int64
-			if t := serveLadybug.LastBuiltAt(); !t.IsZero() {
-				built = t.Unix()
-			}
-			tableRows, _ := serveLadybug.NodeTableRows()
-			return obs.GraphStats{
-				Nodes: serveLadybug.NodeCount(), NodeBudget: graphstore.NodeBudget,
-				LastBuiltUnix: built,
-				NodeTableRows: tableRows, NodeGroupRows: graphstore.LadybugNodeGroupRows,
-			}
-		},
 		Connectors: func(ctx context.Context) []obs.ConnectorStat {
 			cs, err := connectorSvc.List(ctx, true)
 			if err != nil {
@@ -387,40 +253,18 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		})
 	}
 
-	// Graph engine — three-tier when both worker and serve Ladybug are active:
-	//   1. Serve Ladybug  (in-process primary; ≤30 min stale, never goes down with the worker)
-	//   2. Worker Ladybug RPC (network hop; covers the serve Ladybug's initial sync window,
-	//      its errors and its empty answers to ID-keyed lookups)
-	//   3. ClickHouse BFS (always available — no Cypher support)
+	// Graph engine: the worker's in-memory graph over RPC, with the ClickHouse
+	// BFS behind it for Explore traversals (Cypher has no fallback).
 	chRepo := explore.NewCHRepo(ch).WithDeletionVerifier(assetSvc)
 	var exploreRepo explore.Repo = chRepo
 	var cypherRunner explore.CypherRunner
 	var ladybugRepo *explore.LadybugRPCRepo // hoisted so serve.go can use it for NodeStats
 	if url := getenv("LADYBUG_RPC_URL"); url != "" {
 		ladybugRepo = explore.NewLadybugRPCRepo(url, getenv("LADYBUG_RPC_SECRET")).WithHealthURL(getenv("LADYBUG_HEALTH_URL"))
-		if serveLadybug != nil {
-			// Serve Ladybug is PRIMARY for all Cypher queries — in-process, zero network hop.
-			// Worker Ladybug RPC is SECONDARY — used during the serve Ladybug's initial sync
-			// window after pod start, and when the serve Ladybug errors (or, for explore,
-			// answers an ID-keyed lookup with nothing). Worker's job is to keep ClickHouse current
-			// (correlate, enrich, BFS scores); the serve pod reads from CH on its own schedule.
-			//
-			// Priority: serve Ladybug (in-process) → worker Ladybug RPC (fresh, network hop) → CH BFS
-			serveRepo := explore.NewLocalLadybugRepo(serveLadybug)
-			exploreRepo = explore.NewTieredRepo(serveRepo, ladybugRepo, chRepo, metrics)
-			cypherRunner = explore.NewTieredCypherRunner(serveLadybug, ladybugRepo)
-		} else {
-			// No serve replica — fall back to worker RPC then ClickHouse BFS.
-			exploreRepo = explore.NewFallbackRepo(ladybugRepo, chRepo, metrics)
-			cypherRunner = ladybugRepo
-		}
-	} else if serveLadybug != nil {
-		// No worker RPC configured — serve replica only, ClickHouse BFS fallback.
-		serveRepo := explore.NewLocalLadybugRepo(serveLadybug)
-		exploreRepo = explore.NewFallbackRepo(serveRepo, chRepo, metrics)
-		cypherRunner = serveLadybug
+		exploreRepo = explore.NewFallbackRepo(ladybugRepo, chRepo, metrics)
+		cypherRunner = ladybugRepo
 	}
-	if msg := serveGraphOffWarning(getenv, serveLadybug != nil); msg != "" {
+	if msg := serveGraphOffWarning(getenv); msg != "" {
 		log.FromContext(ctx).Warn().Msg(msg)
 	}
 	// NL→query translation only when an LLM is configured: the explore
@@ -439,9 +283,6 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// Blast radius uses Ladybug when available (in-memory traversal, far faster than a multi-hop CH BFS).
 	signalRepo := enrich.NewSignalCHRepo(ch)
 	var findingCtxBlast respond.BlastRadiusProvider = assetSvc
-	if serveLadybug != nil {
-		findingCtxBlast = &ladybugBlastProvider{graph: serveLadybug, assets: assetSvc}
-	}
 	findingCtxSvc := findingctx.NewService(
 		findingSvc,
 		respond.NewReadService(findingCtxBlast, findingSvc, assetSvc).
@@ -463,9 +304,6 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).
 		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc)
 	var riskTiers []explore.Repo
-	if serveLadybug != nil {
-		riskTiers = append(riskTiers, serveLadybug)
-	}
 	if ladybugRepo != nil {
 		riskTiers = append(riskTiers, ladybugRepo)
 	}
@@ -598,7 +436,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	liveAudit := executor.NewCHAuditRepo(ch)
 
-	graphStats := graphStatsSource(serveLadybug, ladybugRepo)
+	graphStats := graphStatsSource(ladybugRepo)
 	overviewSvc := overview.NewService(overview.Sources{
 		Findings:     findingSvc,
 		Graph:        graphStats,

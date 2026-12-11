@@ -50,7 +50,7 @@ func (s equivEdges) VerifyDepartedAssets(context.Context, []string) (map[string]
 // break this test, not just drift silently past it.
 func TestLadybugBlastEquivalence_RetainedAdjacencyMatchesCypherCount(t *testing.T) {
 	ctx := context.Background()
-	svc, err := graphstore.Open("", 64, 0, 0, "")
+	svc, err := graphstore.Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 

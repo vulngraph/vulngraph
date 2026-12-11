@@ -14,7 +14,7 @@ import (
 // open stops the worker. Returning nil would be indistinguishable from "no
 // graph configured", and reach and blast-radius signals would silently vanish.
 func TestOpenGraphDB_RequestedEngineThatFailsStopsStartup(t *testing.T) {
-	failing := func(string, int, int, int, string) (*graphstore.Service, error) {
+	failing := func(int, int, string) (*graphstore.Service, error) {
 		return nil, errors.New("buffer pool allocation failed")
 	}
 	env := map[string]string{"LADYBUG_INTERNAL_PORT": "8090"}
@@ -26,7 +26,7 @@ func TestOpenGraphDB_RequestedEngineThatFailsStopsStartup(t *testing.T) {
 
 func TestOpenGraphDB_UnsetPortIsDisabledNotAnError(t *testing.T) {
 	called := false
-	opener := func(string, int, int, int, string) (*graphstore.Service, error) {
+	opener := func(int, int, string) (*graphstore.Service, error) {
 		called = true
 		return nil, errors.New("must not be called")
 	}
@@ -34,65 +34,6 @@ func TestOpenGraphDB_UnsetPortIsDisabledNotAnError(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, db)
 	assert.False(t, called, "no engine is opened when none was requested")
-}
-
-// SERVE_LADYBUG_ENABLED is an on/off switch: "false" must not start a ~512 MB
-// replica, and an unrecognised value stops serve at startup.
-func TestServeLadybugEnabledIsAStrictSwitch(t *testing.T) {
-	cases := []struct {
-		val     string
-		wantMB  int
-		wantErr bool
-	}{
-		{val: "", wantMB: 0},
-		{val: "false", wantMB: 0},
-		{val: "0", wantMB: 0},
-		{val: "off", wantMB: 0},
-		{val: "true", wantMB: defaultServeLadybugBufferMB},
-		{val: "1", wantMB: defaultServeLadybugBufferMB},
-		{val: "YES", wantMB: defaultServeLadybugBufferMB},
-		{val: "ture", wantErr: true},
-		{val: "enabled", wantErr: true},
-	}
-	for _, tc := range cases {
-		getenv := func(k string) string { return map[string]string{"SERVE_LADYBUG_ENABLED": tc.val}[k] }
-		mb, err := serveLadybugBufferMB(getenv)
-		if tc.wantErr {
-			require.ErrorContainsf(t, err, "SERVE_LADYBUG_ENABLED", "value %q", tc.val)
-			continue
-		}
-		require.NoErrorf(t, err, "value %q", tc.val)
-		assert.Equalf(t, tc.wantMB, mb, "value %q", tc.val)
-	}
-}
-
-// A serve replica the operator asked for that fails to open stops serve, the
-// same rule as the worker's engine; an unrequested one is never opened.
-func TestOpenServeReplica(t *testing.T) {
-	failing := func(string, int, int, int, string) (*graphstore.Service, error) {
-		return nil, errors.New("buffer pool allocation failed")
-	}
-	on := func(k string) string { return map[string]string{"SERVE_LADYBUG_ENABLED": "true"}[k] }
-	svc, mb, err := openServeReplica(on, failing)
-	require.ErrorContains(t, err, "SERVE_LADYBUG_ENABLED")
-	require.ErrorContains(t, err, "buffer pool allocation failed")
-	assert.Nil(t, svc)
-	assert.Zero(t, mb)
-
-	called := false
-	opener := func(string, int, int, int, string) (*graphstore.Service, error) {
-		called = true
-		return nil, errors.New("must not be called")
-	}
-	svc, mb, err = openServeReplica(func(string) string { return "" }, opener)
-	require.NoError(t, err)
-	assert.Nil(t, svc)
-	assert.Zero(t, mb)
-	assert.False(t, called, "no replica is opened when none was requested")
-
-	_, _, err = openServeReplica(func(k string) string { return map[string]string{"SERVE_LADYBUG_ENABLED": "ture"}[k] }, opener)
-	require.ErrorContains(t, err, "SERVE_LADYBUG_ENABLED")
-	assert.False(t, called)
 }
 
 // ADJUDICATOR_ENABLED spends LLM budget, so "false" must not turn it on.
@@ -108,23 +49,4 @@ func TestSeverityAdjudicatorSwitch(t *testing.T) {
 		return map[string]string{"ADJUDICATOR_ENABLED": "ture"}[k]
 	}, nil, nil)
 	require.ErrorContains(t, err, "ADJUDICATOR_ENABLED")
-}
-
-// GRAPH_ENGINE picks the engine; Ladybug stays the default, and an unknown
-// value is an error rather than a silent fallback.
-func TestGraphEngineOpener(t *testing.T) {
-	for _, tc := range []struct {
-		value   string
-		wantErr bool
-	}{{"", false}, {"ladybug", false}, {"native", false}, {"Native", true}, {"kuzu", true}} {
-		open, err := graphEngineOpener(func(k string) string { return map[string]string{"GRAPH_ENGINE": tc.value}[k] })
-		if tc.wantErr {
-			require.ErrorContains(t, err, "GRAPH_ENGINE", tc.value)
-			continue
-		}
-		require.NoError(t, err, tc.value)
-		svc, err := open("", 64, 0, 0, "")
-		require.NoError(t, err, tc.value)
-		svc.Close()
-	}
 }

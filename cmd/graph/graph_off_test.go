@@ -18,21 +18,17 @@ func TestServeGraphOffWarning(t *testing.T) {
 	rpcWithSecret := map[string]string{"LADYBUG_RPC_URL": "http://worker:8090", "LADYBUG_RPC_SECRET": "s"}
 	rpcNoSecret := map[string]string{"LADYBUG_RPC_URL": "http://worker:8090"}
 	tests := []struct {
-		name    string
-		env     map[string]string
-		replica bool
-		want    []string
+		name string
+		env  map[string]string
+		want []string
 	}{
 		{name: "worker RPC", env: rpcWithSecret},
-		{name: "own replica", env: map[string]string{}, replica: true},
-		{name: "both", env: rpcWithSecret, replica: true},
-		{name: "neither", env: map[string]string{}, want: []string{"raw Cypher", "NL-to-Cypher"}},
+		{name: "none", env: map[string]string{}, want: []string{"raw Cypher", "NL-to-Cypher"}},
 		{name: "worker RPC without secret", env: rpcNoSecret, want: []string{"LADYBUG_RPC_SECRET unset"}},
-		{name: "both without secret", env: rpcNoSecret, replica: true, want: []string{"LADYBUG_RPC_SECRET unset"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msg := serveGraphOffWarning(envFrom(tt.env), tt.replica)
+			msg := serveGraphOffWarning(envFrom(tt.env))
 			if tt.want == nil {
 				require.Empty(t, msg)
 				return

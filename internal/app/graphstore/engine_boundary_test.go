@@ -3,7 +3,9 @@ package graphstore
 import (
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,54 +14,64 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const ladybugImportPath = "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
-
-// ladybugFiles are the only non-test files that may import the Ladybug binding:
-// the Ladybug GraphEngine. Everything else in graphstore reaches the engine
-// through engine.go's interfaces, so a second engine can replace this one
-// without touching the load, refresh, query or blast logic.
-var ladybugFiles = []string{
-	"ladybug_copy.go",
-	"ladybug_engine.go",
-	"ladybug_pool.go",
-	"ladybug_unwind.go",
+// engineFiles are the only non-test files outside the engine packages that
+// may import them: the GraphEngine adapter. Everything else in graphstore,
+// and every other domain, reaches the graph through engine.go's interfaces
+// and the Service, so the engine stays a replaceable projection (ADR 101).
+var engineFiles = []string{
+	"internal/app/graphstore/native_engine.go",
+	"internal/app/graphstore/native_load.go",
 }
 
-// TestEngineAgnosticFilesDoNotImportLadybug keeps the engine seam: bfs, reach,
-// blast adjacency, the load digest, fidelity, the asset filter, node rows, the
-// data signals, metadata keys, the named-query catalogue, the digest gate and
-// the Service itself must stay engine-neutral.
-func TestEngineAgnosticFilesDoNotImportLadybug(t *testing.T) {
-	names, err := filepath.Glob("*.go")
-	require.NoError(t, err)
-	allowed := map[string]bool{}
-	for _, f := range ladybugFiles {
-		allowed[f] = true
-	}
+var enginePackages = []string{
+	"github.com/vulngraph/vulngraph/internal/graphmem",
+	"github.com/vulngraph/vulngraph/internal/graphnative",
+}
+
+// TestOnlyTheAdapterImportsTheEngine keeps the engine seam across the repo:
+// bfs, reach, blast adjacency, the load digest, fidelity, node rows, the
+// named-query catalogue, the Service and every other domain stay
+// engine-neutral.
+func TestOnlyTheAdapterImportsTheEngine(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
 	var importers []string
-	agnostic := 0
-	for _, name := range names {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
-		require.NoError(t, err, name)
-		imports := false
+		rel, _ := filepath.Rel(root, path)
+		if d.IsDir() {
+			switch {
+			case rel == "internal/graphmem", rel == "internal/graphnative", strings.HasPrefix(rel, "frontend"), strings.HasPrefix(rel, "."):
+				if rel != "." {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
 		for _, imp := range f.Imports {
-			path, err := strconv.Unquote(imp.Path.Value)
-			require.NoError(t, err)
-			imports = imports || path == ladybugImportPath
+			p, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				return err
+			}
+			for _, pkg := range enginePackages {
+				if p == pkg {
+					importers = append(importers, filepath.ToSlash(rel))
+				}
+			}
 		}
-		if imports {
-			importers = append(importers, name)
-		}
-		if !allowed[name] {
-			agnostic++
-			require.Falsef(t, imports, "%s imports the Ladybug binding. Only %v may: move the engine-specific "+
-				"code there and reach it through GraphEngine (engine.go).", name, ladybugFiles)
-		}
-	}
+		return nil
+	})
+	require.NoError(t, err)
 	sort.Strings(importers)
-	require.Equal(t, ladybugFiles, importers, "every listed Ladybug file must still be one")
-	require.Positive(t, agnostic)
+	importers = slices.Compact(importers)
+	require.Equal(t, engineFiles, importers, "only the GraphEngine adapter may import the engine packages; "+
+		"reach the graph through GraphEngine (engine.go) or the Service")
 }

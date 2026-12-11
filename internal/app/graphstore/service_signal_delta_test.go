@@ -43,12 +43,7 @@ func TestSignalDeltaRepairsUnknownStateEvenWhenInputReverts(t *testing.T) {
 	ctx := context.Background()
 	// Simulate a partial native write whose overall operation failed. The next
 	// input can equal the old baseline, so ordinary diffing alone is unsafe.
-	wc, err := svc.db.(*ladybugDB).newWriteConn()
-	require.NoError(t, err)
-	res, err := wc.Query(`MATCH (n:Asset {id:'lb-1'}) SET n.has_kev=0`)
-	require.NoError(t, err)
-	res.Close()
-	wc.Close()
+	setNodeColumns(t, svc.db, NodeAsset, []string{"has_kev"}, []map[string]any{{"id": "lb-1", "has_kev": int32(0)}})
 	svc.signalsDirty = true
 	require.NoError(t, svc.RefreshSignals(ctx, stubSignals{signals}))
 	rows, _ := svc.SignalRefreshStats()

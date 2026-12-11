@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 )
 
 // relTokenRE matches the rel-type tokens inside a Cypher pattern, e.g.
@@ -82,39 +81,6 @@ func TestBuildEdgeRowsAppliesA3(t *testing.T) {
 	require.Contains(t, byRel, "ContainsData", "contains_data must be loaded — the DSPM route queries it")
 }
 
-// openTestDB opens a fresh in-memory Ladybug DB with the schema applied.
-func openTestDB(t *testing.T) (*ladybugDB, *ladybug.Connection) {
-	t.Helper()
-	db, err := openAndInit(64, 0, 0)
-	require.NoError(t, err)
-	t.Cleanup(db.Close)
-	wc, err := db.newWriteConn()
-	require.NoError(t, err)
-	t.Cleanup(wc.Close)
-	return db, wc
-}
-
-func countQuery(t *testing.T, conn *ladybug.Connection, q string) int64 {
-	t.Helper()
-	res, err := conn.Query(q)
-	require.NoError(t, err, q)
-	defer res.Close()
-	require.True(t, res.HasNext(), "no row for %q", q)
-	tup, err := res.Next()
-	require.NoError(t, err)
-	v, err := tup.GetValue(0)
-	require.NoError(t, err)
-	switch n := v.(type) {
-	case int64:
-		return n
-	case uint64:
-		return int64(n)
-	default:
-		t.Fatalf("unexpected count type %T", v)
-		return 0
-	}
-}
-
 // copyFixture is a representative graph touching several node labels and many
 // rel tables, including escaping-prone names.
 func copyFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals) {
@@ -154,7 +120,7 @@ func TestBulkSyncCopyEquivalence(t *testing.T) {
 	require.NoError(t, bulkSync(ctx, wcUnwind, assets, edges, sigs))
 
 	_, wcCopy := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, 4, nil, nil)
+	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
 	require.NoError(t, copyErr)
 
 	checks := []string{
@@ -212,7 +178,7 @@ func TestFederatedAccessRoundTripsProvenance(t *testing.T) {
 	}
 	sigs := map[string]NodeSignals{}
 
-	assertProvenance := func(t *testing.T, conn *ladybug.Connection) {
+	assertProvenance := func(t *testing.T, conn *testConn) {
 		t.Helper()
 		res, err := conn.Query(`MATCH ()-[e:FederatedAccess]->() RETURN e.provenance, e.confidence, e.workflow_path, e.trust_type, e.subject`)
 		require.NoError(t, err)
@@ -242,7 +208,7 @@ func TestFederatedAccessRoundTripsProvenance(t *testing.T) {
 	assertProvenance(t, wcUnwind)
 
 	_, wcCopy := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, 4, nil, nil)
+	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
 	require.NoError(t, copyErr)
 	assertProvenance(t, wcCopy)
 }
@@ -273,7 +239,7 @@ func TestDefinedInIamRoleRoundTripsProvenance(t *testing.T) {
 	}
 	sigs := map[string]NodeSignals{}
 
-	assertProvenance := func(t *testing.T, conn *ladybug.Connection) {
+	assertProvenance := func(t *testing.T, conn *testConn) {
 		t.Helper()
 		res, err := conn.Query(`MATCH ()-[e:DefinedInIamRole]->() RETURN e.provenance, e.confidence`)
 		require.NoError(t, err)
@@ -294,7 +260,7 @@ func TestDefinedInIamRoleRoundTripsProvenance(t *testing.T) {
 	assertProvenance(t, wcUnwind)
 
 	_, wcCopy := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, 4, nil, nil)
+	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
 	require.NoError(t, copyErr)
 	assertProvenance(t, wcCopy)
 }
@@ -386,7 +352,7 @@ func TestBulkSyncCopyEscaping(t *testing.T) {
 	ctx := context.Background()
 	assets, edges, sigs := copyFixture()
 	_, wc := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wc, assets, edges, newReachOverlay(edges), sigs, true, 2, nil, nil)
+	_, copyErr := bulkSyncCopy(ctx, wc, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
 	require.NoError(t, copyErr)
 
 	res, err := wc.Query(`MATCH (a:Asset {id:'lb-1'}) RETURN a.name`)
@@ -432,7 +398,7 @@ func TestBulkSyncCopyControlChars(t *testing.T) {
 			Region: "eu-west-1", AccountID: "999988887777"},
 	}
 	_, wc := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wc, assets, nil, reachOverlay{}, nil, true, 2, nil, nil)
+	_, copyErr := bulkSyncCopy(ctx, wc, assets, nil, reachOverlay{}, nil, true, nil, nil)
 	require.NoError(t, copyErr,
 		"COPY must survive embedded newlines, commas, tabs, and duplicate IDs")
 
@@ -467,12 +433,12 @@ func TestDeploysToLoadsItsConfidence(t *testing.T) {
 	}
 	edges := []asset.Edge{deploys("pod-1", "k8s_pod", "medium"), deploys("fn-1", "lambda_function", "low")}
 
-	load := map[string]func(*testing.T, *ladybug.Connection){
-		"unwind": func(t *testing.T, wc *ladybug.Connection) {
+	load := map[string]func(*testing.T, *testConn){
+		"unwind": func(t *testing.T, wc *testConn) {
 			require.NoError(t, bulkSync(context.Background(), wc, assets, edges, nil))
 		},
-		"copy": func(t *testing.T, wc *ladybug.Connection) {
-			_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 4, nil, nil)
+		"copy": func(t *testing.T, wc *testConn) {
+			_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, nil, nil)
 			require.NoError(t, err)
 		},
 	}

@@ -10,38 +10,34 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-// The count is the engine's own, sentinels included: an estate with one asset
-// fewer than a node group still crosses it once the loader adds its sentinel
-// rows.
+// largeTableRows is a node table size past any small-table fast path.
+const largeTableRows = 131072
+
+// The count is the engine's own, sentinels included: the loader's sentinel
+// rows are counted alongside the assets.
 func TestBulkSyncCopy_CountsNodeTablesFromTheEngine(t *testing.T) {
 	if testing.Short() {
-		t.Skip("loads one node group of rows")
+		t.Skip("loads a large node table")
 	}
 	ctx := context.Background()
-	db, err := openAndInit(256, 0, 0)
-	require.NoError(t, err)
-	defer db.Close()
-	wc, err := db.newWriteConn()
-	require.NoError(t, err)
-	defer wc.Close()
+	_, wc := openTestDB(t)
 
-	n := LadybugNodeGroupRows - 1
+	n := largeTableRows - 1
 	assets := make([]asset.Asset, n)
 	for i := range assets {
 		assets[i] = asset.Asset{ID: fmt.Sprintf("lb-%06d", i), Name: "lb", Type: "load_balancer", Provider: "aws"}
 	}
-	stats, err := bulkSyncCopy(ctx, wc, assets, nil, newReachOverlay(nil), nil, true, 2, nil, nil)
+	stats, err := bulkSyncCopy(ctx, wc, assets, nil, newReachOverlay(nil), nil, true, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(n+2), stats.nodeTableRows[NodeAsset], "assets plus the internet and secret-wildcard sentinels")
-	require.Greater(t, stats.nodeTableRows[NodeAsset], int64(LadybugNodeGroupRows))
+	require.Greater(t, stats.nodeTableRows[NodeAsset], int64(largeTableRows))
 	require.Equal(t, int64(0), stats.nodeTableRows[NodePackage])
 }
 
-// The fixed engine must not mark healthy results incomplete solely because a
-// node table spans multiple groups. The binding tests exercise the real graph.
-func TestMultiHopResultsRemainCompleteAboveNodeGroup(t *testing.T) {
+// Results are never marked incomplete because a node table is large.
+func TestMultiHopResultsRemainCompleteForLargeTables(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -65,9 +61,9 @@ func TestMultiHopResultsRemainCompleteAboveNodeGroup(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res.MultiHopMayBeIncomplete)
 
-	// Exercise the application status with a table spanning two groups.
+	// Exercise the application status with a large node table.
 	svc.mu.Lock()
-	svc.publishNodeTableRows(map[string]int64{NodeAsset: 10, NodePackage: LadybugNodeGroupRows + 7})
+	svc.publishNodeTableRows(map[string]int64{NodeAsset: 10, NodePackage: largeTableRows + 7})
 	svc.mu.Unlock()
 
 	hl, err = svc.GraphHealth(ctx)

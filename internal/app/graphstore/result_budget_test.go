@@ -8,7 +8,7 @@ import (
 )
 
 func TestRunCypher_ResultConversionBudget(t *testing.T) {
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	for _, tc := range []struct {

@@ -10,8 +10,8 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-// Final scores now arrive in COPY. A real staging failure must preserve both
-// the published graph and its score/digest baselines; retry must still load it.
+// Final scores arrive with the load. A failed load must preserve both the
+// published graph and its score/digest baselines; a retry must still load it.
 func TestFailedScoredCopyKeepsPublishedGraph(t *testing.T) {
 	for _, fromSnapshot := range []bool{false, true} {
 		name := "sources"
@@ -21,7 +21,7 @@ func TestFailedScoredCopyKeepsPublishedGraph(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			path := filepath.Join(t.TempDir(), "graph.snapshot")
-			svc, err := Open("", 64, 0, 0, path)
+			svc, err := Open(64, 0, path)
 			require.NoError(t, err)
 			defer svc.Close()
 			assets, edges := boostFixture(10)
@@ -40,12 +40,19 @@ func TestFailedScoredCopyKeepsPublishedGraph(t *testing.T) {
 				}
 				return svc.SyncFromSources(ctx, 0, stubAssets{moved}, stubEdges{edges}, stubSignals{})
 			}
-			t.Setenv("LADYBUG_COPY_TMPDIR", filepath.Join(t.TempDir(), "missing"))
-			require.ErrorContains(t, load(), "temp dir")
+			healthy := svc.newEngine
+			svc.newEngine = func() (GraphEngine, error) {
+				eng, err := healthy()
+				if err != nil {
+					return nil, err
+				}
+				return &faultEngine{GraphEngine: eng, failLoad: true}, nil
+			}
+			require.ErrorIs(t, load(), errInjected)
 			require.Same(t, oldScores, svc.lastScores.Load())
 			require.Same(t, oldDigest, svc.lastDigest.Load())
 			require.Equal(t, oldRole, nodeScore(t, svc, NodeIamRole, "role-1"))
-			t.Setenv("LADYBUG_COPY_TMPDIR", t.TempDir())
+			svc.newEngine = healthy
 			require.NoError(t, load())
 			require.Greater(t, nodeScore(t, svc, NodeIamRole, "role-1"), oldRole)
 			require.Equal(t, int(referenceRiskScores(moved, edges)["role-1"]), nodeScore(t, svc, NodeIamRole, "role-1"))

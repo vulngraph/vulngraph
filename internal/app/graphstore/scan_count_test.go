@@ -11,7 +11,7 @@ import (
 // type, so a failed read looked like an empty graph. Each failure must be an
 // error, and only a real count — zero included — a value.
 func TestScanCount(t *testing.T) {
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 

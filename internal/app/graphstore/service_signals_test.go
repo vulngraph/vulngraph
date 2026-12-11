@@ -37,7 +37,7 @@ func signalFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals) {
 func openSynced(t *testing.T, sigs map[string]NodeSignals) (*Service, []asset.Asset, []asset.Edge) {
 	t.Helper()
 	assets, edges, _ := signalFixture()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
 	require.NoError(t, svc.SyncFromSources(context.Background(), 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
@@ -98,24 +98,13 @@ func TestRefreshSignals_ResourceDroppedFromRollupGetsZeroed(t *testing.T) {
 	})
 }
 
-// holdWriteTx opens a second write transaction on the live graph. Ladybug allows
-// one writer at a time, so every signal-refresh label write fails while it is held.
+// holdWriteTx makes every in-place column write on the live graph fail
+// until it is released.
 func holdWriteTx(t *testing.T, svc *Service) (release func()) {
 	t.Helper()
-	conn, err := svc.db.(*ladybugDB).newWriteConn()
-	require.NoError(t, err)
-	res, err := conn.Query(`BEGIN TRANSACTION`)
-	require.NoError(t, err)
-	res.Close()
-	probe, err := conn.Query(`MATCH (n:Asset {id: 'lb-1'}) SET n.name = 'held'`)
-	require.NoError(t, err)
-	probe.Close()
-	return func() {
-		if r, rErr := conn.Query(`ROLLBACK`); rErr == nil {
-			r.Close()
-		}
-		conn.Close()
-	}
+	f := injectFaults(t, svc)
+	f.failWrites.Store(true)
+	return func() { f.failWrites.Store(false) }
 }
 
 // TestRefreshSignals_FailedLabelWriteFailsAndIsRetried: a label write that fails
@@ -177,7 +166,7 @@ func TestSignalRollupFailure_IsUnknownNotClean(t *testing.T) {
 
 	t.Run("cold rebuild publishes nothing", func(t *testing.T) {
 		assets, edges, _ := signalFixture()
-		svc, err := Open("", 64, 0, 0, "")
+		svc, err := Open(64, 0, "")
 		require.NoError(t, err)
 		defer svc.Close()
 		require.Error(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, failingSignals{}))
@@ -199,12 +188,12 @@ func TestSignalRollupFailure_IsUnknownNotClean(t *testing.T) {
 	t.Run("warm start refuses the snapshot", func(t *testing.T) {
 		assets, edges, _ := signalFixture()
 		path := t.TempDir() + "/graph.snap"
-		first, err := Open("", 64, 0, 0, path)
+		first, err := Open(64, 0, path)
 		require.NoError(t, err)
 		defer first.Close()
 		require.NoError(t, first.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
 
-		second, err := Open("", 64, 0, 0, path)
+		second, err := Open(64, 0, path)
 		require.NoError(t, err)
 		defer second.Close()
 		require.Error(t, second.LoadFromSnapshot(ctx, failingSignals{}))

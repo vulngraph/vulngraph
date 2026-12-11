@@ -31,10 +31,10 @@ func engineCount(t *testing.T, eng GraphEngine, q string) int64 {
 	return n
 }
 
-// A DataClass asset that claims a sentinel id fails the whole sentinel
-// UNWIND in Ladybug: none of the six sentinels is created, the warning names
-// the duplicate, and the internet and secret sentinels are still merged.
-func TestNativeSentinelSeedMatchesLadybug(t *testing.T) {
+// A DataClass asset that claims a sentinel id fails the whole sentinel seed:
+// none of the six DataClass sentinels is created, the warning names the
+// duplicate, and the internet and secret sentinels are still merged.
+func TestNativeSentinelSeed(t *testing.T) {
 	assets := []asset.Asset{
 		{ID: "dataclass:health", Name: "h", Type: "data_class", Provider: "aws"},
 		{ID: "internet", Name: "net", Type: "k8s_pod", Provider: "gcp", RiskScore: 9},
@@ -44,15 +44,17 @@ func TestNativeSentinelSeedMatchesLadybug(t *testing.T) {
 		"MATCH (n:DataClass) RETURN n.id, n.classification, id(n)",
 		"MATCH (n) WHERE n.id IN ['internet', 'secret:*'] RETURN label(n), n, id(n)",
 	}
-	engs := openParityEngines(t, assets, nil, nil)
+	eng := openRegressionEngine(t, assets, nil, nil)
+	g := newGolden(t, "engine/sentinel_seed")
 	for _, q := range queries {
-		assert.Empty(t, diffEngines(engs, q, nil, false), q)
+		g.put(q, answer(q, runParityQuery(eng, q, nil, false)))
 	}
-	assert.EqualValues(t, 1, engineCount(t, engs[1], "MATCH (n:DataClass) RETURN count(n) AS c"))
+	g.check()
+	assert.EqualValues(t, 1, engineCount(t, eng, "MATCH (n:DataClass) RETURN count(n) AS c"))
 
 	native, err := openNative(64, 0)
 	require.NoError(t, err)
-	ld, err := native.Load(1)
+	ld, err := native.Load()
 	require.NoError(t, err)
 	defer ld.Close()
 	require.NoError(t, ld.NodeRow(NodeDataClass, "dataclass:pii", []any{"dataclass:pii", nil}))
@@ -61,11 +63,11 @@ func TestNativeSentinelSeedMatchesLadybug(t *testing.T) {
 		"Found duplicated primary key value dataclass:pii, which violates the uniqueness constraint of the primary key column.")
 }
 
-// SetNodeColumns stores parameter values as given (” stays ”), skips rows
-// with no node, and leaves other labels alone.
-func TestNativeWriterMatchesLadybug(t *testing.T) {
+// SetNodeColumns stores parameter values as given (an empty string stays
+// empty), skips rows with no node, and leaves other labels alone.
+func TestNativeWriter(t *testing.T) {
 	assets, edges, sigs := parityFixture()
-	engs := openParityEngines(t, assets, edges, sigs)
+	engs := []GraphEngine{openRegressionEngine(t, assets, edges, sigs)}
 	rows := []map[string]any{
 		{"id": "role-1", "score": int32(5), "has_kev": int32(1)},
 		{"id": "nope", "score": int32(6), "has_kev": int32(0)},
@@ -78,15 +80,17 @@ func TestNativeWriterMatchesLadybug(t *testing.T) {
 		require.NoError(t, w.SetNodeColumns(NodePackage, []string{"cve_id", "epss_score"}, pkgRows))
 		w.Close()
 	}
+	g := newGolden(t, "engine/writer")
 	for _, q := range []string{"MATCH (n:IamRole) RETURN n", "MATCH (n:Package) RETURN n.cve_id, n.epss_score", "MATCH (n:Asset) RETURN n.score"} {
-		assert.Empty(t, diffEngines(engs, q, nil, false), q)
+		g.put(q, answer(q, runParityQuery(engs[0], q, nil, false)))
 	}
+	g.check()
 }
 
 // The comment-lexing write bypasses are refused through the Service, and
 // the graph is unchanged: the native grammar has no write clause at all.
 func TestNativeRunCypherRefusesWriteBypasses(t *testing.T) {
-	svc, err := OpenNative("", 64, 1, 1, "")
+	svc, err := Open(64, 1, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges, sigs := digestFixture()

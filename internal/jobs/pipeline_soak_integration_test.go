@@ -70,7 +70,7 @@ func TestPipelineSoak(t *testing.T) {
 	cache := enrichcache.NewService(enrichcache.NewPGRepo(pool))
 	findings := finding.NewService(finding.NewCHRepo(ch)).WithResolveObserver(cache)
 	signals := soakSignals{findings}
-	graph, err := graphstore.Open("", 256, 2, 2, "")
+	graph, err := graphstore.Open(256, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
 	graph.SetLoadThreads(2)
@@ -300,7 +300,7 @@ func TestPipelineSoak(t *testing.T) {
 	require.NoError(t, rows.Err())
 	rows.Close()
 	// A new native engine rebuilds from the persisted stores, without a snapshot.
-	fresh, err := graphstore.Open("", 256, 2, 2, "")
+	fresh, err := graphstore.Open(256, 2, "")
 	require.NoError(t, err)
 	defer fresh.Close()
 	fresh.SetLoadThreads(2)

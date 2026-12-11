@@ -7,7 +7,7 @@ import "context"
 // ID-keyed lookup — so the structured graph views stay up if the Ladybug engine is
 // briefly unavailable, and a node Ladybug does not hold (filterLadybugAssets pruned it)
 // is answered from the authoritative store instead of reported absent. See
-// emptyIsMiss in tiered_repo.go for why emptiness must be a miss here.
+// emptyIsMiss for why emptiness must be a miss here.
 type FallbackRepo struct {
 	primary  Repo
 	fallback Repo
@@ -59,4 +59,34 @@ func (r *FallbackRepo) observe(op string) {
 	if r.obs != nil {
 		r.obs.ObserveGraphTierFallthrough(op)
 	}
+}
+
+// TierObserver counts fall-throughs the graph engine caused by answering EMPTY
+// rather than by failing. *obs.Metrics satisfies it (ObserveGraphTierFallthrough),
+// declared here, not imported from internal/obs, so this domain stays free of
+// an infra import.
+//
+// This is the only externally visible difference between "the graph does not
+// contain this node" and "nothing is connected to this node", so it is the
+// metric that proves emptyIsMiss is reached in a deployment.
+type TierObserver interface {
+	ObserveGraphTierFallthrough(op string)
+}
+
+// emptyIsMiss reports whether an empty-but-successful primary answer must be
+// treated as a MISS and passed to the fallback instead of returned.
+//
+// The graph engine holds a filtered projection of ClickHouse: the load prunes
+// any asset with no retention edge and no risk score, which includes large
+// numbers of dns_record and dns_zone assets. Asking the engine about one of
+// those ids returns zero rows and a nil error, byte-identical to "this id does
+// not exist", while ClickHouse still holds the asset and its edges.
+//
+// Zero rows is a finding, not a pass: the honest move is to ask the
+// authoritative store. Only ID-keyed lookups fall through. A selector seed
+// (types/provider with no ids) is deliberately excluded: its empty answer
+// means "no such assets in the traversable graph", which is true, and falling
+// through would seed views with the isolated nodes the prune keeps out.
+func emptyIsMiss(nodeCount int, ids []string) bool {
+	return nodeCount == 0 && len(ids) > 0
 }

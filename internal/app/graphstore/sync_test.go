@@ -41,7 +41,7 @@ func (s stubSignals) SignalsByResource(context.Context) (map[string]NodeSignals,
 // signals, and the build-and-swap (the graph is queryable after sync).
 func TestSyncFromSources_ProjectsSignalsAndEdges(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -106,7 +106,7 @@ func TestSyncFromSources_ProjectsSignalsAndEdges(t *testing.T) {
 // scalar rows; a mixed grouping query yields a labeled column plus its aggregate.
 func TestRunCypher_ScalarResults(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -152,7 +152,7 @@ func TestRunCypher_ScalarResults(t *testing.T) {
 // DSPM page — the exact bug this test exists to catch.
 func TestRunCypher_ContainsDataTraversable(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -183,7 +183,7 @@ func TestRunCypher_ContainsDataTraversable(t *testing.T) {
 // "unencrypted sensitive data" and "publicly-accessible store" queries work.
 func TestRunCypher_EncryptedPublicSignals(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -223,7 +223,7 @@ func TestRunCypher_EncryptedPublicSignals(t *testing.T) {
 // returns must carry its rel-table label.
 func TestNeighbors_ReturnsEdgeLabels(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -270,7 +270,7 @@ func TestNeighbors_ReturnsEdgeLabels(t *testing.T) {
 // an empty graph. This fixture-drives a few representative queries end to end.
 func TestNamedQueries_ReturnGraph(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 128, 0, 0, "") // named-query test runs multiple complex traversals; 128MB avoids OOM in test env
+	svc, err := Open(128, 0, "") // named-query test runs multiple complex traversals; 128MB avoids OOM in test env
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -349,7 +349,7 @@ func TestNamedQueries_ReturnGraph(t *testing.T) {
 // A topology replacement must change counts without retaining a prior generation.
 func TestBlastRadiusCountTracksTopology(t *testing.T) {
 	ctx := t.Context()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges := blastFixture()

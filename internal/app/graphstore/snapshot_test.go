@@ -47,14 +47,14 @@ func TestLoadFromSnapshot_WarmStartSkipsRebuild(t *testing.T) {
 	assets, edges, sigs := digestFixture()
 
 	// First life: full sync writes the snapshot with the digest header.
-	first, err := Open("", 64, 0, 0, path)
+	first, err := Open(64, 0, path)
 	require.NoError(t, err)
 	require.NoError(t, first.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
 	require.Equal(t, syncPathFull, first.LastSyncPath())
 	first.Close()
 
 	// Second life: warm start, then the follow-up sync every warm start schedules.
-	second, err := Open("", 64, 0, 0, path)
+	second, err := Open(64, 0, path)
 	require.NoError(t, err)
 	defer second.Close()
 	require.NoError(t, second.LoadFromSnapshot(ctx, stubSignals{sigs}))
@@ -94,7 +94,7 @@ func TestLoadFromSnapshot_NoDigestHeaderFailsOpen(t *testing.T) {
 		ReachComplete: true,
 	}))
 
-	svc, err := Open("", 64, 0, 0, path)
+	svc, err := Open(64, 0, path)
 	require.NoError(t, err)
 	defer svc.Close()
 	require.NoError(t, svc.LoadFromSnapshot(ctx, stubSignals{sigs}))
@@ -122,7 +122,7 @@ func TestLoadFromSnapshot_HeaderDigestMismatchSeedsNothing(t *testing.T) {
 		ReachComplete: true,
 	}))
 
-	svc, err := Open("", 64, 0, 0, path)
+	svc, err := Open(64, 0, path)
 	require.NoError(t, err)
 	defer svc.Close()
 	require.NoError(t, svc.LoadFromSnapshot(ctx, stubSignals{sigs}))

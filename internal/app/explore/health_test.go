@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 type fakeStats struct {
@@ -47,24 +46,6 @@ func TestWorkerHealthRemainsVisibleBeforeGraphReadiness(t *testing.T) {
 	out = getStatus(t, NewHandler(NewService(graph()), rpc).WithNodeStats(rpc))
 	require.Equal(t, graphStateUnknown, out["state"])
 	require.Equal(t, "unknown", out["worker_capacity"].(map[string]any)["state"])
-}
-
-func TestReadyReplicaDoesNotHideWorkerCapacity(t *testing.T) {
-	built := time.Now().Add(-time.Hour)
-	local := &fakeStats{health: GraphHealth{Ready: true, NodeCount: 7, LastBuiltAt: built}}
-	worker := &fakeStats{health: GraphHealth{WorkerCapacity: &worklimit.Status{State: "throttled", Reason: "memory pressure"}}}
-	stats := NewTieredStats(local, worker)
-	h, err := stats.GraphHealth(t.Context())
-	require.NoError(t, err)
-	require.True(t, h.Ready)
-	require.EqualValues(t, 7, h.NodeCount)
-	require.Equal(t, built, h.LastBuiltAt)
-	require.Equal(t, "throttled", h.WorkerCapacity.State)
-	worker.healthErr = errors.New("worker unavailable")
-	h, err = stats.GraphHealth(t.Context())
-	require.NoError(t, err)
-	require.True(t, h.Ready)
-	require.Equal(t, "unknown", h.WorkerCapacity.State)
 }
 
 func (f *fakeStats) NodeCounts(context.Context) (assets, roles, repos int64, err error) {
@@ -186,30 +167,6 @@ func TestStats_UnreadableBuildStateIs503(t *testing.T) {
 		Stats(rec, httptest.NewRequest(http.MethodGet, "/api/graph/stats", nil))
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 	require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
-}
-
-func TestTieredStats_ReportsTheServingTier(t *testing.T) {
-	ctx := context.Background()
-	primary := &fakeStats{assets: 1}
-	secondary := &fakeStats{assets: 2, health: GraphHealth{Ready: true, NodeCount: 2}}
-	ts := NewTieredStats(primary, secondary)
-
-	hl, err := ts.GraphHealth(ctx)
-	require.NoError(t, err)
-	require.True(t, hl.Ready, "replica still syncing: the worker answers Cypher, so its state is reported")
-	assets, _, _, err := ts.NodeCounts(ctx)
-	require.NoError(t, err)
-	require.EqualValues(t, 2, assets)
-
-	primary.health = GraphHealth{Ready: true, NodeCount: 1}
-	assets, _, _, err = ts.NodeCounts(ctx)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, assets, "a ready replica is primary")
-
-	primary.health = GraphHealth{}
-	secondary.healthErr = errors.New("worker down")
-	_, err = ts.GraphHealth(ctx)
-	require.Error(t, err, "no ready tier and an unreadable worker is unknown, not ready")
 }
 
 func TestStatusCarriesWorkerPressureWithoutCallingGraphUnready(t *testing.T) {

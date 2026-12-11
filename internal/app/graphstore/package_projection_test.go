@@ -23,7 +23,7 @@ func (s packageRiskAssets) PackageRiskByRunner(context.Context) (map[string]uint
 
 func TestPackageProjection_InventorySizeDoesNotGrowResidentGraph(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets := []asset.Asset{{ID: "vm", Type: "ec2_instance", RiskScore: 10}}

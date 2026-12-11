@@ -1,11 +1,6 @@
 package graphstore
 
-// Per-table counts are read from each loaded graph for telemetry. The old
-// LadybugDB node-group bug (ladybug#1341) was fixed in v0.22.0; crossing a
-// node group is no longer a query-correctness warning.
-
-// LadybugNodeGroupRows is a storage layout detail, not a graph size limit.
-const LadybugNodeGroupRows = 131072
+// Per-table counts are read from each loaded graph for telemetry.
 
 // publishNodeTableRows records the per-table row counts of the graph being
 // swapped in. The caller holds s.mu for writing, so a reader holding the read

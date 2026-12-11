@@ -15,36 +15,11 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/errs"
 )
 
-func TestClassifyEngineError(t *testing.T) {
-	cases := []struct {
-		msg     string
-		invalid bool
-		timeout bool
-	}{
-		{msg: "Parser exception: Invalid input <MATCH (n:Asset RETURN>: expected rule oC_SingleQuery", invalid: true},
-		{msg: "Binder exception: Table Nope does not exist.", invalid: true},
-		{msg: "Binder exception: Variable m is not in scope.", invalid: true},
-		{msg: "Catalog exception: function FOO does not exist.", invalid: true},
-		{msg: "Interrupted.", timeout: true},
-		{msg: "Runtime exception: Divide by zero."},
-		{msg: "Buffer manager exception: Unable to allocate memory!"},
-	}
-	for _, c := range cases {
-		err := classifyEngineError(errors.New(c.msg))
-		require.Equal(t, c.invalid, errors.Is(err, explore.ErrInvalidQuery), c.msg)
-		require.Equal(t, c.timeout, errors.Is(err, explore.ErrQueryTimeout), c.msg)
-		var rej *explore.QueryRejection
-		if errors.As(err, &rej) {
-			require.Equal(t, c.msg, rej.Reason)
-		}
-	}
-}
-
 // Pins the prefixes against the linked liblbug: if an engine upgrade rewords
 // its errors, bad Cypher would silently go back to being a 500.
 func TestExecCypher_ClassifiesEngineErrors(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges, sigs := digestFixture()
@@ -72,7 +47,7 @@ func TestExecCypher_ClassifiesEngineErrors(t *testing.T) {
 
 // An already-expired deadline is a timeout, not an engine failure.
 func TestRunCypher_DeadlineIsATimeout(t *testing.T) {
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges, sigs := digestFixture()
@@ -110,7 +85,7 @@ func TestWriteQueryError_StatusAndCode(t *testing.T) {
 // RPC client agree, so a bad query reaches the API layer as a rejection.
 func TestCypherRPC_RejectionSurvivesThePodBoundary(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges, sigs := digestFixture()

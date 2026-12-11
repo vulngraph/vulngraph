@@ -46,7 +46,7 @@ func packageUsageFixture() ([]asset.Asset, []asset.Edge) {
 // and inventory memberships without loading packages into Ladybug.
 func TestPackageUsage_InboundExpandNamesBothHalves(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -99,7 +99,7 @@ func TestPackageUsage_InboundExpandNamesBothHalves(t *testing.T) {
 // nobody asking "where is db-client used" knows which one they mean.
 func TestPackageUsage_NamedQueriesAnswerByName(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -133,7 +133,7 @@ func TestPackageUsage_NamedQueriesAnswerByName(t *testing.T) {
 // purpose, same as the pod: runs_image retention must keep them.
 func TestPackageUsage_NonK8sWorkloadsRunTheImage(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 

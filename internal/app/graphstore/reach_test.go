@@ -607,7 +607,7 @@ func TestPrewarmSignalCache_SignalOnlyRefreshStillCoversAllNodes(t *testing.T) {
 // carrying a finding.
 func TestSyncFromSources_PrewarmsFindingFreeNode(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -663,7 +663,7 @@ func TestFindingOnlyResourceKeepsUnknownReach(t *testing.T) {
 
 func TestNativeUnknownExposureGrade(t *testing.T) {
 	ctx := t.Context()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	nodes := []asset.Asset{{ID: "vm", Type: "load_balancer", RiskScore: 75}}

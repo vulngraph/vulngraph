@@ -13,7 +13,6 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/memlimit"
 	"github.com/vulngraph/vulngraph/internal/migrate"
-	"github.com/vulngraph/vulngraph/pkg/envswitch"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -52,11 +51,7 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 
 	switch args[1] {
 	case "serve":
-		bufMB, err := serveLadybugBufferMB(getenv)
-		if err != nil {
-			return fmt.Errorf("serve: %w", err)
-		}
-		applyMemoryBudget(ctx, getenv, bufMB, memlimit.Apply)
+		applyMemoryBudget(ctx, getenv, 0, memlimit.Apply) // the graph lives on the worker
 		return serve(ctx, getenv)
 	case "worker":
 		applyMemoryBudget(ctx, getenv, workerLadybugBufferMB(getenv), memlimit.ApplyWorker)
@@ -127,24 +122,6 @@ func workerLadybugBufferMB(getenv func(string) string) int {
 		return 0 // graph engine disabled — no cgo pool to account for
 	}
 	return envInt(getenv, "LADYBUG_BUFFER_MB", defaultWorkerLadybugBufferMB)
-}
-
-func serveLadybugBufferMB(getenv func(string) string) (int, error) {
-	on, err := serveLadybugEnabled(getenv)
-	if err != nil || !on {
-		return 0, err
-	}
-	return envInt(getenv, "SERVE_LADYBUG_BUFFER_MB", defaultServeLadybugBufferMB), nil
-}
-
-// serveLadybugEnabled reads SERVE_LADYBUG_ENABLED, the serve pod's opt-in for
-// its own Ladybug replica. An unrecognised value is an error.
-func serveLadybugEnabled(getenv func(string) string) (bool, error) {
-	on, err := envswitch.Parse(getenv, "SERVE_LADYBUG_ENABLED")
-	if err != nil {
-		return false, fmt.Errorf("serveLadybugEnabled: %w", err)
-	}
-	return on, nil
 }
 
 func envInt(getenv func(string) string, key string, fallback int) int {

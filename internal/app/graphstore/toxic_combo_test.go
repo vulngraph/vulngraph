@@ -287,7 +287,7 @@ func toxicWorkload(t *testing.T, svc *Service, id string) bool {
 // and through RefreshSignals directly.
 func TestToxicCombo_CypherAndSignalRefresh(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
@@ -19,7 +20,7 @@ import (
 // last_rebuilt: now), and after one, ready with the real build time.
 func TestInternalHealth_RoundTripsThroughRPCRepo(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	mux := http.NewServeMux()
@@ -52,10 +53,9 @@ func TestInternalHealth_RoundTripsThroughRPCRepo(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, nAssets)
 
-	// The upgraded worker must not send legacy incomplete warnings just
-	// because a table spans more than one storage node group.
+	// The worker never sends an incomplete warning because a table is large.
 	svc.mu.Lock()
-	svc.publishNodeTableRows(map[string]int64{NodePackage: LadybugNodeGroupRows + 1})
+	svc.publishNodeTableRows(map[string]int64{NodePackage: largeTableRows + 1})
 	svc.mu.Unlock()
 	hl, err = rpc.GraphHealth(ctx)
 	require.NoError(t, err)
@@ -73,21 +73,25 @@ func TestInternalHealth_RoundTripsThroughRPCRepo(t *testing.T) {
 // must interpret NULL and invalid values identically to seed and Cypher reads.
 func TestGraphRoutesPreserveReachEvidence(t *testing.T) {
 	ctx := t.Context()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges, sigs := digestFixture()
 	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
-	conn, err := svc.db.(*ladybugDB).newWriteConn()
-	require.NoError(t, err)
-	qr, err := conn.Query(`CREATE (:Asset {id:'reach-direct', internet_hops:0, exposed:1}),
- (:Asset {id:'reach-inherited', internet_hops:0, exposed:0}),
- (:Asset {id:'reach-none', internet_hops:-1}), (:Asset {id:'reach-unknown', internet_hops:-2}),
- (:Asset {id:'reach-null'}), (:Asset {id:'reach-invalid', internet_hops:99}),
- (:Asset {id:'reach-transitive', internet_hops:2})`)
-	require.NoError(t, err)
-	qr.Close()
-	conn.Close()
+	ids := []string{"reach-direct", "reach-inherited", "reach-none", "reach-unknown", "reach-null", "reach-invalid", "reach-transitive"}
+	for _, id := range ids {
+		assets = append(assets, asset.Asset{ID: id, Type: "ec2_instance", Provider: "aws", RiskScore: 1})
+	}
+	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
+	setNodeColumns(t, svc.db, NodeAsset, []string{"internet_hops", "exposed"}, []map[string]any{
+		{"id": "reach-direct", "internet_hops": int32(0), "exposed": int32(1)},
+		{"id": "reach-inherited", "internet_hops": int32(0), "exposed": int32(0)},
+		{"id": "reach-none", "internet_hops": int32(-1), "exposed": nil},
+		{"id": "reach-unknown", "internet_hops": int32(-2), "exposed": nil},
+		{"id": "reach-null", "internet_hops": nil, "exposed": nil},
+		{"id": "reach-invalid", "internet_hops": int32(99), "exposed": nil},
+		{"id": "reach-transitive", "internet_hops": int32(2), "exposed": nil},
+	})
 	want := map[string]int{"reach-direct": 0, "reach-inherited": 0, "reach-none": -1, "reach-unknown": -2, "reach-null": -2, "reach-invalid": -2, "reach-transitive": 2}
 	t.Run("point", func(t *testing.T) {
 		for id, hops := range want {

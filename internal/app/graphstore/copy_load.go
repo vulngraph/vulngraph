@@ -3,7 +3,6 @@ package graphstore
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -18,20 +17,6 @@ import (
 // row loads only when both endpoints were loaded under the labels its rel table
 // declares, replicating UNWIND MATCH's "skip silently when an endpoint is
 // absent", and every dropped row is counted by reason (copyStats).
-
-// defaultLoadThreads is the COPY parallelism when LADYBUG_LOAD_THREADS is unset.
-// Capped at 4: the worker pod's CPU limit is small, and COPY's partitioned
-// rel-batch insert saturates a handful of cores well before diminishing returns.
-func defaultLoadThreads() int {
-	n := runtime.NumCPU()
-	if n > 4 {
-		n = 4
-	}
-	if n < 1 {
-		n = 1
-	}
-	return n
-}
 
 // nodeCSVCols is the CSV header (and value order) per node label. It MUST match
 // the schemaDDL column order exactly — COPY maps CSV columns to table columns by
@@ -161,9 +146,8 @@ type expiredEphemeralVerifier func(ctx context.Context, ids []string) (map[strin
 // reachComplete=false degrades not-reached nodes to ReachUnknown (see
 // buildNodeRows). verifyExpired may be nil (see expiredEphemeralVerifier).
 // boosted overrides only asset-risk columns; nil loads base scores for
-// reference tests. Source assets remain unchanged. threads is the loader's
-// parallelism, logged.
-func loadGraph(ctx context.Context, ld GraphLoader, threads int, assets []asset.Asset, edges []asset.Edge, ov reachOverlay, sigByResource map[string]NodeSignals, reachComplete bool, verifyExpired expiredEphemeralVerifier, boosted map[string]uint8) (copyStats, error) {
+// reference tests. Source assets remain unchanged.
+func loadGraph(ctx context.Context, ld GraphLoader, assets []asset.Asset, edges []asset.Edge, ov reachOverlay, sigByResource map[string]NodeSignals, reachComplete bool, verifyExpired expiredEphemeralVerifier, boosted map[string]uint8) (copyStats, error) {
 	logger := log.FromContext(ctx)
 
 	// ── Nodes ────────────────────────────────────────────────────────────────
@@ -314,8 +298,7 @@ func loadGraph(ctx context.Context, ld GraphLoader, threads int, assets []asset.
 		Int("dropped_not_loaded", stats.droppedNotLoaded).
 		Int("dropped_endpoint_missing", stats.droppedEndpointMiss).
 		Int("dropped_endpoint_expired", stats.droppedEndpointGone).
-		Int("dropped_label_mismatch", stats.droppedLabelMismatch).
-		Int("threads", threads)
+		Int("dropped_label_mismatch", stats.droppedLabelMismatch)
 	if stats.droppedUnsafeID > 0 {
 		logger.Warn().Int("dropped_unsafe_id", stats.droppedUnsafeID).
 			Msg("graphstore: assets whose id contains a pipe or line break were not loaded into Ladybug (the COPY format cannot carry them); their edges drop as endpoint-missing")

@@ -95,7 +95,7 @@ func TestSyncFromSources_RefusedIdentityClaimIsNotTraversable(t *testing.T) {
 	const role = "arn:aws:iam::111122223333:role/prod-admin"
 	rolesReached := func(roleHop string) (int, NodeSignals) {
 		ctx := context.Background()
-		svc, err := Open("", 64, 0, 0, "")
+		svc, err := Open(64, 0, "")
 		require.NoError(t, err)
 		defer svc.Close()
 		assets, edges := refusedClaimGraph(roleHop)

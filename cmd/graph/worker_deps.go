@@ -40,28 +40,10 @@ import (
 // never configured for a graph, with reach and blast-radius signals silently
 // gone.
 func openGraphDB(getenv func(string) string) (*graphstore.Service, error) {
-	open, err := graphEngineOpener(getenv)
-	if err != nil {
-		return nil, fmt.Errorf("openGraphDB: %w", err)
-	}
-	return openGraphDBWith(getenv, open)
+	return openGraphDBWith(getenv, graphstore.Open)
 }
 
-type graphOpener func(path string, bufferPoolMB, poolSize, queryThreads int, snapshotPath string) (*graphstore.Service, error)
-
-// graphEngineOpener picks the graph engine GRAPH_ENGINE names (ADR 101):
-// ladybug, the default, or native. Any other value is an error, so a typo
-// cannot silently run the engine the operator did not choose.
-func graphEngineOpener(getenv func(string) string) (graphOpener, error) {
-	switch v := getenv("GRAPH_ENGINE"); v {
-	case "", "ladybug":
-		return graphstore.Open, nil
-	case "native":
-		return graphstore.OpenNative, nil
-	default:
-		return nil, fmt.Errorf("GRAPH_ENGINE=%q: want ladybug or native", v)
-	}
-}
+type graphOpener func(bufferPoolMB, poolSize int, snapshotPath string) (*graphstore.Service, error)
 
 func openGraphDBWith(getenv func(string) string, open graphOpener) (*graphstore.Service, error) {
 	if getenv("LADYBUG_INTERNAL_PORT") == "" {
@@ -79,12 +61,6 @@ func openGraphDBWith(getenv func(string) string, open graphOpener) (*graphstore.
 			poolSize = n
 		}
 	}
-	queryThreads := 0 // 0 = use graphstore default (2)
-	if v := getenv("LADYBUG_QUERY_THREADS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			queryThreads = n
-		}
-	}
 	// LADYBUG_SNAPSHOT_PATH: where topology snapshots are written after each full
 	// rebuild and read at startup. Unset or empty uses /data/ladybug/snapshot.gz.
 	// Snapshots cannot be disabled, so mount a writable volume there (the chart's
@@ -94,47 +70,11 @@ func openGraphDBWith(getenv func(string) string, open graphOpener) (*graphstore.
 	if snapshotPath == "" {
 		snapshotPath = "/data/ladybug/snapshot.gz"
 	}
-	db, err := open("", bufferMB, poolSize, queryThreads, snapshotPath)
+	db, err := open(bufferMB, poolSize, snapshotPath)
 	if err != nil {
 		return nil, fmt.Errorf("openGraphDB: LADYBUG_INTERNAL_PORT is set but the graph engine failed to open: %w", err)
 	}
-	// LADYBUG_LOAD_THREADS: COPY bulk-load parallelism. 0 = graphstore default
-	// (min(NumCPU,4)). The COPY loader partitions rel-table inserts across these.
-	if v := getenv("LADYBUG_LOAD_THREADS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			db.SetLoadThreads(n)
-		}
-	}
 	return db, nil
-}
-
-// openServeGraph is openServeReplica on the engine GRAPH_ENGINE names.
-func openServeGraph(getenv func(string) string) (*graphstore.Service, int, error) {
-	open, err := graphEngineOpener(getenv)
-	if err != nil {
-		return nil, 0, fmt.Errorf("openServeGraph: %w", err)
-	}
-	return openServeReplica(getenv, open)
-}
-
-// openServeReplica opens the serve pod's own Ladybug replica when
-// SERVE_LADYBUG_ENABLED is on, and returns nil when it is off. A replica the
-// operator asked for that fails to open is an error: serving on without it
-// would look like a pod that was never configured for one.
-func openServeReplica(getenv func(string) string, open graphOpener) (*graphstore.Service, int, error) {
-	// Smaller than the worker's pool — serve is read-only, no BFS. Resolved via
-	// serveLadybugBufferMB so the memory budget and the pool agree.
-	bufMB, err := serveLadybugBufferMB(getenv)
-	if err != nil || bufMB == 0 {
-		return nil, 0, err
-	}
-	// SERVE_LADYBUG_SNAPSHOT_PATH (optional) lets the serve replica warm-start from
-	// its own snapshot on a container restart instead of a full ClickHouse read.
-	svc, err := open("", bufMB, 0, 0, getenv("SERVE_LADYBUG_SNAPSHOT_PATH"))
-	if err != nil {
-		return nil, 0, fmt.Errorf("openServeReplica: SERVE_LADYBUG_ENABLED is set but the replica failed to open: %w", err)
-	}
-	return svc, bufMB, nil
 }
 
 // severityAdjudicator builds the belief-grounded severity adjudicator when

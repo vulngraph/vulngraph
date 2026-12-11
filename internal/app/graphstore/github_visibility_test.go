@@ -27,7 +27,7 @@ func TestGitHubVisibilityGraphKeepsScopeAndEvidence(t *testing.T) {
 	for _, copyPath := range []bool{false, true} {
 		_, conn := openTestDB(t)
 		if copyPath {
-			_, err := bulkSyncCopy(t.Context(), conn, assets, edges, newReachOverlay(edges), nil, true, 4, nil, nil)
+			_, err := bulkSyncCopy(t.Context(), conn, assets, edges, newReachOverlay(edges), nil, true, nil, nil)
 			require.NoError(t, err)
 		} else {
 			require.NoError(t, bulkSync(t.Context(), conn, assets, edges, nil))
@@ -39,7 +39,7 @@ func TestGitHubVisibilityGraphKeepsScopeAndEvidence(t *testing.T) {
 		row, err := result.Next()
 		require.NoError(t, err)
 		for i, want := range []string{"potential_path", "unknown", "unverified", `{"contents":"read"}`, "conditional", "installation"} {
-			got, err := row.GetValue(uint64(i))
+			got, err := row.GetValue(i)
 			require.NoError(t, err)
 			require.Equal(t, want, got)
 		}

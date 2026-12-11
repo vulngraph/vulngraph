@@ -47,7 +47,7 @@ func (s truncatedEdges) AllEdges(ctx context.Context, p asset.SyncProjection) (a
 
 func syncCatalogueFixture(t *testing.T, assets []asset.Asset, edges EdgeSource, sigs map[string]NodeSignals) *Service {
 	t.Helper()
-	svc, err := Open("", 128, 0, 0, "")
+	svc, err := Open(128, 0, "")
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
 	require.NoError(t, svc.SyncFromSources(t.Context(), 0, stubAssets{assets}, edges, stubSignals{sigs}))
@@ -480,7 +480,7 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 	// -2 only reaches a served graph on a cold start: the fidelity gate refuses
 	// a truncated fetch and publishes the same shape only once the refusal is
 	// older than minRepeatAge with nothing else being served.
-	partial, err := Open("", 128, 0, 0, "")
+	partial, err := Open(128, 0, "")
 	require.NoError(t, err)
 	t.Cleanup(partial.Close)
 	ringAssets, ringEdges = catalogueReachFixture()

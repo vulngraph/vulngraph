@@ -6,80 +6,9 @@ import (
 
 // ─── Schema DDL ───────────────────────────────────────────────────────────────
 //
-// This file is purely the Ladybug DDL + UNWIND insert templates;
-// ladybug_unwind.go applies and runs them.
-
-// dropDDL drops all rel tables (before node tables — Ladybug constraint) then node
-// tables. Used during schema upgrades so column changes take effect. On a fresh
-// database the IF EXISTS clauses make every statement a no-op.
-const dropDDL = `
-DROP TABLE IF EXISTS GitHubAppInstallation;
-DROP TABLE IF EXISTS GitHubInstallationGrant;
-DROP TABLE IF EXISTS GitHubGrantRepository;
-DROP TABLE IF EXISTS GitHubWorkflow;
-DROP TABLE IF EXISTS GitHubWorkflowToken;
-DROP TABLE IF EXISTS GitHubTokenGrant;
-DROP TABLE IF EXISTS GitHubTokenRepository;
-DROP TABLE IF EXISTS GitHubWorkflowCall;
-
-DROP TABLE IF EXISTS AssignedTo;
-DROP TABLE IF EXISTS GrantsAccessTo;
-DROP TABLE IF EXISTS GrantsAdmin;
-DROP TABLE IF EXISTS DefinedInK8sWorkload;
-DROP TABLE IF EXISTS DefinedInAsset;
-DROP TABLE IF EXISTS DefinedInIamRole;
-DROP TABLE IF EXISTS PermissionSet;
-DROP TABLE IF EXISTS ` + "`Group`" + `;
-DROP TABLE IF EXISTS RunsIn;
-DROP TABLE IF EXISTS DeployedBy;
-DROP TABLE IF EXISTS CanEscalateTo;
-DROP TABLE IF EXISTS Accesses;
-DROP TABLE IF EXISTS RunsPackage;
-DROP TABLE IF EXISTS ExecutesAs;
-DROP TABLE IF EXISTS ExecutesAsK8sWorkload;
-DROP TABLE IF EXISTS ExecutesAsK8sServiceAccount;
-DROP TABLE IF EXISTS MemberOf;
-DROP TABLE IF EXISTS MemberOfGroup;
-DROP TABLE IF EXISTS AccessesK8sWorkload;
-DROP TABLE IF EXISTS ExposedToInternet;
-DROP TABLE IF EXISTS ExposedToInternetK8sWorkload;
-DROP TABLE IF EXISTS HasRole;
-DROP TABLE IF EXISTS ConnectedViaSG;
-DROP TABLE IF EXISTS AllowsFrom;
-DROP TABLE IF EXISTS FederatedAccess;
-DROP TABLE IF EXISTS FederatedAccessK8sWorkload;
-DROP TABLE IF EXISTS FederatedAccessAsset;
-DROP TABLE IF EXISTS OwnsAsset;
-DROP TABLE IF EXISTS PeeredWith;
-DROP TABLE IF EXISTS Binds;
-DROP TABLE IF EXISTS BindsK8sWorkload;
-DROP TABLE IF EXISTS AccessesSecret;
-DROP TABLE IF EXISTS InVPC;
-DROP TABLE IF EXISTS DependsOn;
-DROP TABLE IF EXISTS DeploysTo;
-DROP TABLE IF EXISTS DeploysToService;
-DROP TABLE IF EXISTS CanAssume;
-DROP TABLE IF EXISTS ProtectedBy;
-DROP TABLE IF EXISTS DnsPointsTo;
-DROP TABLE IF EXISTS Owns;
-DROP TABLE IF EXISTS HasPolicy;
-DROP TABLE IF EXISTS InSubnet;
-DROP TABLE IF EXISTS MemberOfZone;
-DROP TABLE IF EXISTS AllowsAction;
-DROP TABLE IF EXISTS ContainsData;
-DROP TABLE IF EXISTS RunsImage;
-DROP TABLE IF EXISTS RunsImageAsset;
-DROP TABLE IF EXISTS RunsContainer;
-DROP TABLE IF EXISTS Edge;
-DROP TABLE IF EXISTS Asset;
-DROP TABLE IF EXISTS Package;
-DROP TABLE IF EXISTS Repo;
-DROP TABLE IF EXISTS IamRole;
-DROP TABLE IF EXISTS K8sWorkload;
-DROP TABLE IF EXISTS Subnet;
-DROP TABLE IF EXISTS DataClass;
-DROP TABLE IF EXISTS _SchemaMeta;
-`
+// This file is the graph schema DDL, parsed once into the native engine's
+// catalog, and the per-label and per-rel insert templates whose keys declare
+// the loaded set.
 
 // Signal columns (exposed/has_kev/exploitable/toxic_combo/max_score/privesc_count)
 // are INT32, not BOOL: the bool flags are stored as 0/1 and queried as

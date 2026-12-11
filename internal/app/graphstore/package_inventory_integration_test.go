@@ -48,7 +48,7 @@ func TestPackageInventory_ResidentCoreAndOnDemandQueries(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, versions, 1)
 
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	svc.WithPackageInventory(explore.NewCHRepo(ch), inv)
@@ -130,7 +130,7 @@ func TestPackageInventory_ExposedHostIsTheImageOfAConfirmedWorkload(t *testing.T
 	})
 	require.NoError(t, inv.Ingest(ctx, assets, edges))
 
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	svc.WithPackageInventory(explore.NewCHRepo(ch), inv)

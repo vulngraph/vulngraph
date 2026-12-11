@@ -216,3 +216,7 @@ func (r *LadybugRPCRepo) get(ctx context.Context, path string, out any) error {
 	}
 	return nil
 }
+
+func unknownWorkerCapacity() *worklimit.Status {
+	return &worklimit.Status{State: "unknown", Reason: "worker capacity status is unavailable"}
+}

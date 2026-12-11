@@ -77,15 +77,10 @@ func TestBulkSyncCopyScale(t *testing.T) {
 
 	t.Logf("scale fixture: %d nodes, %d edges", len(assets), len(edges))
 
-	db, err := openAndInit(2048, 4, 4)
-	require.NoError(t, err)
-	defer db.Close()
-	wc, err := db.newWriteConn()
-	require.NoError(t, err)
-	defer wc.Close()
+	_, wc := openTestDB(t)
 
 	start := time.Now()
-	_, copyErr := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 4, nil, nil)
+	_, copyErr := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, nil, nil)
 	require.NoError(t, copyErr)
 	elapsed := time.Since(start)
 	t.Logf("COPY bulk load of %d nodes / %d edges took %s", len(assets), len(edges), elapsed)
@@ -148,12 +143,7 @@ func TestBulkSyncCopyScaleVerifiedExpiredCost(t *testing.T) {
 		})
 	}
 
-	db, err := openAndInit(2048, 4, 4)
-	require.NoError(t, err)
-	defer db.Close()
-	wc, err := db.newWriteConn()
-	require.NoError(t, err)
-	defer wc.Close()
+	_, wc := openTestDB(t)
 
 	var verifyCalls int
 	var verifyIDs int
@@ -169,7 +159,7 @@ func TestBulkSyncCopyScaleVerifiedExpiredCost(t *testing.T) {
 	}
 
 	start := time.Now()
-	stats, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 4, verifier, nil)
+	stats, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, verifier, nil)
 	require.NoError(t, err)
 	elapsed := time.Since(start)
 	t.Logf("COPY bulk load with verified-expiry check: %d nodes / %d edges / %d candidate ids / %d verify call(s) took %s",

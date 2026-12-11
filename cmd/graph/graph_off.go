@@ -16,17 +16,17 @@ func workerGraphOffWarning(getenv func(string) string) string {
 // serveGraphOffWarning names what serve runs without when it has neither the
 // worker's graph RPC nor its own replica, or when it dials the RPC without the
 // secret the worker requires; it returns "" otherwise.
-func serveGraphOffWarning(getenv func(string) string, replica bool) string {
+func serveGraphOffWarning(getenv func(string) string) string {
 	rpc := getenv("LADYBUG_RPC_URL") != ""
 	if rpc && getenv("LADYBUG_RPC_SECRET") == "" {
 		return "serve: LADYBUG_RPC_URL set but LADYBUG_RPC_SECRET unset: the worker serves no graph RPC " +
 			"without the secret unless it runs with LADYBUG_RPC_INSECURE=true (dev only), so calls to it fail " +
 			"(docs/configuration.md#ladybug-graph-engine)"
 	}
-	if replica || rpc {
+	if rpc {
 		return ""
 	}
-	return "serve: no graph engine (LADYBUG_RPC_URL unset, SERVE_LADYBUG_ENABLED off): raw Cypher, " +
+	return "serve: no graph engine (LADYBUG_RPC_URL unset): raw Cypher, " +
 		"saved-query runs and NL-to-Cypher are unavailable; Explore traversals use the ClickHouse BFS " +
 		"(docs/configuration.md#ladybug-graph-engine)"
 }

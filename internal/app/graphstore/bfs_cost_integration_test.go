@@ -94,10 +94,9 @@ func runNativeRiskCosts(t *testing.T, refresh bool) {
 	})
 	var refreshService *Service
 	if refresh {
-		refreshService, err = Open("", 1280, 2, 2, "")
+		refreshService, err = Open(1280, 2, "")
 		require.NoError(t, err)
 		defer refreshService.Close()
-		refreshService.SetLoadThreads(2)
 		require.NoError(t, refreshService.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{}))
 		report.Scope = append(report.Scope, "one untimed initial native build; each measured score-only refresh changes at most1000 base scores, with a complete persisted-score oracle")
 	} else {
@@ -108,10 +107,9 @@ func runNativeRiskCosts(t *testing.T, refresh bool) {
 			svc := refreshService
 			var e error
 			if !refresh {
-				svc, e = Open("", 1280, 2, 2, "")
+				svc, e = Open(1280, 2, "")
 				require.NoError(t, e)
 				defer svc.Close()
-				svc.SetLoadThreads(2)
 			} else {
 				for i := 0; i < min(1000, n); i++ {
 					at := (i * 997) % n

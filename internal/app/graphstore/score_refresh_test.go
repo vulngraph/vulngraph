@@ -10,60 +10,12 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-// TestPropagateRiskReportsWriteFailure is the guard for a defect found in the
-// shipped gate: propagateRisk was "best-effort", so a failed BFS write
-// returned the full boost map anyway, the caller stashed boosts the graph never
-// received, every later sweep no-op'd against the wrong live value, and refreshScores'
-// own diff then skipped those nodes because the stash already agreed.
-//
-// Before the gate a transient write failure self-healed on the next full rebuild.
-// After it, the damage was permanent until an unrelated topology change — and the
-// likely trigger (Ladybug write errors under memory pressure) is a realistic
-// situation for a memory-constrained worker. So the boolean is load-bearing, not cosmetic.
-func TestPropagateRiskReportsWriteFailure(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("a failing UNWIND SET must report failure", func(t *testing.T) {
-		// A Ladybug db with NO schema applied: the node tables do not exist, so every
-		// `MATCH (n:Asset ...)` returns a real error. This exercises the same error
-		// return that a Ladybug write failure under memory pressure would take, without
-		// the native segfault that operating on a closed handle causes.
-		db, err := openLadybug(":memory:", 64, 0, 0)
-		require.NoError(t, err)
-		defer db.Close()
-
-		assets := []asset.Asset{
-			{ID: "lb-1", Type: "load_balancer", Provider: "aws", RiskScore: 50},
-			{ID: "role-1", Type: "iam_role", Provider: "aws", RiskScore: 10},
-		}
-		edges := []asset.Edge{{SrcID: "lb-1", SrcType: "load_balancer", DstID: "role-1",
-			DstType: "iam_role", EdgeType: "has_role", Properties: map[string]string{}}}
-
-		boosted, applied, err := legacyPropagateRisk(ctx, db, assets, edges)
-		require.NoError(t, err)
-		require.NotEmpty(t, boosted, "fixture must produce at least one boost to be meaningful")
-		require.False(t, applied,
-			"a BFS write that errored must report failure, or the caller stashes scores "+
-				"the graph never received and no later sweep ever repairs them")
-	})
-
-	t.Run("nothing to write is not a failure", func(t *testing.T) {
-		db, err := openAndInit(64, 0, 0)
-		require.NoError(t, err)
-		defer db.Close()
-		// No edges means no boosts, so there is nothing that could fail to land.
-		_, applied, err := legacyPropagateRisk(ctx, db, nil, nil)
-		require.NoError(t, err)
-		require.True(t, applied)
-	})
-}
-
 // TestRefreshScoresRefusesOversizedDiff pins the cap that keeps the in-place path from
 // being the worse option. The UNWIND SET runs under the reader-blocking swap lock, and
 // the row maps are a large transient allocation — both unbounded before this. Past the
 // cap the off-side full rebuild is strictly better: it never holds the read lock.
 func TestRefreshScoresRefusesOversizedDiff(t *testing.T) {
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 

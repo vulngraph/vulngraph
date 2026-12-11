@@ -64,7 +64,7 @@ func runAWSProtocolEstate(t *testing.T, mode string) {
 	wait := make(chan struct{})
 	go func() { defer close(wait); capacity.Monitor(monitorCtx) }()
 	defer func() { finish(); <-wait }()
-	graph, err := graphstore.Open("", 1280, 2, 2, "")
+	graph, err := graphstore.Open(1280, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
 	graph.WithWorkCapacity(capacity)

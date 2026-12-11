@@ -299,13 +299,12 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	if err != nil {
 		return fmt.Errorf("SyncFromSources: %w", err)
 	}
-	threads := s.resolveLoadThreads()
-	ld, err := newDB.Load(threads)
+	ld, err := newDB.Load()
 	if err != nil {
 		newDB.Close()
 		return fmt.Errorf("SyncFromSources: %w", err)
 	}
-	loadStats, err := loadGraph(ctx, ld, threads, allAssets, allEdges, ov, sigByResource, reachComplete, edges.VerifyDepartedAssets, boosted)
+	loadStats, err := loadGraph(ctx, ld, allAssets, allEdges, ov, sigByResource, reachComplete, edges.VerifyDepartedAssets, boosted)
 	if err != nil {
 		ld.Close()
 		newDB.Close()

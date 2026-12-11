@@ -101,7 +101,7 @@ func TestTrackedProjectFirewallLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	inv := asset.NewService(asset.NewCHRepo(ch))
 	fs := finding.NewService(finding.NewCHRepo(ch))
-	graph, err := graphstore.Open("", 512, 2, 2, "")
+	graph, err := graphstore.Open(512, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
 	graph.SetLoadThreads(2)

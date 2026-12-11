@@ -21,18 +21,18 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// OpenNative opens graphstore on the native engine. Its arguments are
-// Open's, so cmd/graph can choose either engine with one signature:
-// bufferPoolMB is the memory a replacement graph is checked against and
-// sizes the result cap, poolSize the internal read lane (0 = 8 slots), and
-// queryThreads is unused (a native query runs on its caller's goroutine).
-func OpenNative(_ string, bufferPoolMB, poolSize, _ int, snapshotPath string) (*Service, error) {
+// Open opens graphstore on the native graph engine (ADR 101). bufferPoolMB
+// is the memory a replacement graph is checked against, and it sizes the
+// result cap and the query memory pool; poolSize is the internal read lane
+// (0 = 8 slots); snapshotPath is the PVC snapshot for warm restarts, empty
+// to disable snapshots.
+func Open(bufferPoolMB, poolSize int, snapshotPath string) (*Service, error) {
 	if bufferPoolMB <= 0 {
 		bufferPoolMB = 256
 	}
 	svc, err := newService(nativeFactory(bufferPoolMB, poolSize), int64(bufferPoolMB)<<20, snapshotPath)
 	if err != nil {
-		return nil, fmt.Errorf("graphstore.OpenNative: %w", err)
+		return nil, fmt.Errorf("graphstore.Open: %w", err)
 	}
 	return svc, nil
 }
@@ -47,6 +47,17 @@ func nativeFactory(bufferMB, poolSize int) EngineFactory {
 		return openNative(bufferMB, poolSize)
 	}
 }
+
+// defaultPoolSize is the number of concurrent internal reads when the pool
+// size is not set: enough headroom above the enrich worker count that
+// simultaneous cache misses across workers don't wait for a slot.
+const defaultPoolSize = 8
+
+// cypherPoolSize is the number of slots reserved for caller-supplied Cypher
+// (API, NL→Cypher, MCP, saved queries, chat), apart from the internal reads
+// so a burst of slow user queries exhausts only its own slots, and small so
+// at most this many user queries hold the swap lock's read side at once.
+const cypherPoolSize = 2
 
 // nativeCellBytes approximates the memory one held result value costs, so
 // a result is capped where Ladybug's buffer pool would have filled.
@@ -172,7 +183,7 @@ func (e *nativeEngine) TryRead(timeout time.Duration, fn func(GraphQuerier) erro
 	return fn(q)
 }
 
-func (e *nativeEngine) Load(_ int) (GraphLoader, error) {
+func (e *nativeEngine) Load() (GraphLoader, error) {
 	if !e.loaded.CompareAndSwap(false, true) {
 		return nil, errors.New("native engine: already loaded")
 	}

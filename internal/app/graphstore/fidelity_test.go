@@ -213,7 +213,7 @@ func (f *fidelityEdges) VerifyDepartedAssets(context.Context, []string) (map[str
 // topology, and nothing that marks a successful build was touched.
 func TestSyncFromSources_AbandonsADegradedRebuild(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -293,7 +293,7 @@ func TestSyncFromSources_AbandonsADegradedRebuild(t *testing.T) {
 // look survivable but the fetch told us it failed.
 func TestSyncFromSources_RefusesASelfReportedPartialFetch(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -326,7 +326,7 @@ func TestSyncFromSources_RefusesASelfReportedPartialFetch(t *testing.T) {
 // names the asset truncation rather than labelling it an edge-fetch problem.
 func TestSyncFromSources_RefusesATruncatedAssetLoad(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -405,7 +405,7 @@ func TestLoadFromSnapshot_SchemaBumpArmsBaselineFromShapeNotGraph(t *testing.T) 
 		Edges:         edges,
 	}))
 
-	svc, err := Open("", 64, 0, 0, path)
+	svc, err := Open(64, 0, path)
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -469,7 +469,7 @@ func TestCheckFidelity_ColdStartEscapesLayer1OnRepeat(t *testing.T) {
 // flips false and a further partial fetch goes back to refusing unconditionally.
 func TestSyncFromSources_ColdStartPublishesADegradedGraphOnRepeat(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -700,7 +700,7 @@ func TestLoadFromSnapshot_RearmsAPendingRefusalAfterACrash(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ladybug.snap")
 	assets, edges, sigs := digestFixture()
 
-	first, err := Open("", 64, 0, 0, path)
+	first, err := Open(64, 0, path)
 	require.NoError(t, err)
 	require.NoError(t, first.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
 	require.NoError(t, first.LoadFromSnapshot(ctx, stubSignals{sigs})) // no-op path aside; ensures a snapshot exists (already written by the full sync above)
@@ -715,7 +715,7 @@ func TestLoadFromSnapshot_RearmsAPendingRefusalAfterACrash(t *testing.T) {
 	first.Close() // simulate the crash: this process's in-memory fidelityState is gone
 
 	// Second life: a brand-new Service, fresh in-memory state.
-	second, err := Open("", 64, 0, 0, path)
+	second, err := Open(64, 0, path)
 	require.NoError(t, err)
 	defer second.Close()
 	require.NoError(t, second.LoadFromSnapshot(ctx, stubSignals{sigs}))

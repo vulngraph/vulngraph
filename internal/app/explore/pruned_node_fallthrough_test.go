@@ -67,31 +67,6 @@ func TestFallbackRepo_PrunedNodeReachesClickHouse(t *testing.T) {
 		"the fall-through must be counted — a zero rate on graph_explore_tier_empty_fallthrough_total is how this ships inert")
 }
 
-func TestTieredRepo_PrunedNodeReachesClickHouse(t *testing.T) {
-	ctx := context.Background()
-	pruned := "arn:aws:route53:::record/foo.example.com/CNAME"
-
-	var chCalls int
-	ch := graphRepo{
-		nodes: []Node{{ID: pruned, Type: "dns_record"}},
-		edges: []Edge{{SrcID: pruned, DstID: "zone-1", EdgeType: "member_of_zone"}},
-		calls: &chCalls,
-	}
-	obs := &countingObserver{}
-	r := NewTieredRepo(graphRepo{}, graphRepo{}, ch, obs)
-
-	seeds, err := r.MatchSeed(ctx, NodeMatch{IDs: []string{pruned}}, 1)
-	require.NoError(t, err)
-	require.Len(t, seeds, 1, "both Ladybug tiers answering empty must not short-circuit the ClickHouse tier")
-
-	edges, _, _, err := r.Neighbors(ctx, []string{pruned}, nil, DirectionBoth)
-	require.NoError(t, err)
-	require.Len(t, edges, 1)
-
-	require.Equal(t, 2, chCalls)
-	require.Equal(t, []string{"seed", "neighbors"}, obs.ops)
-}
-
 // A loaded node whose Ladybug answer is legitimately populated must NOT pay for a
 // ClickHouse round-trip, and a SELECTOR seed (types/provider, no ids) must keep
 // its empty answer: "no such assets in the traversable graph" is a true statement

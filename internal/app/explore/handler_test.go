@@ -246,21 +246,6 @@ func TestCypherHandler_EngineErrorStatuses(t *testing.T) {
 	}
 }
 
-// A rejected query is rejected by every tier: the secondary is not retried.
-func TestTieredCypherRunner_RejectionDoesNotFallThrough(t *testing.T) {
-	const q = "MATCH (n:Nope) RETURN n"
-	primary := &perQueryCypher{errFor: map[string]error{q: &QueryRejection{Reason: "Binder exception"}}}
-	secondary := &countingCypher{}
-	_, err := NewTieredCypherRunner(primary, secondary).RunCypher(context.Background(), q, 1, 1)
-	require.ErrorIs(t, err, ErrInvalidQuery)
-	require.Zero(t, secondary.calls)
-
-	primary.errFor[q] = errors.New("ladybug down")
-	_, err = NewTieredCypherRunner(primary, secondary).RunCypher(context.Background(), q, 1, 1)
-	require.NoError(t, err)
-	require.Equal(t, 1, secondary.calls, "an engine failure still falls through")
-}
-
 type countingCypher struct{ calls int }
 
 func (c *countingCypher) RunCypher(context.Context, string, int, int) (Result, error) {

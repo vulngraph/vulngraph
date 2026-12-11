@@ -356,7 +356,7 @@ func TestLoadDigest_SchemaVersionParticipates(t *testing.T) {
 // can never match, turning every sync into a full rebuild.
 func TestSyncFromSources_GateTakesEachPath(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -450,7 +450,7 @@ func nodeScore(t *testing.T, svc *Service, label, id string) int {
 // gauge that reads stale on a correctly-skipped sweep would page for nothing.
 func TestSyncFromSources_NoopStampsFreshness(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 

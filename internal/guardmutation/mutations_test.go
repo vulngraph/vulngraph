@@ -5874,6 +5874,12 @@ var mutations = []Mutation{
 		Why:  "a zstd layer's frame header can make the scanner allocate the library's 512 MiB default window",
 	},
 	{
+		Guard: "TestScan_BespokeRulesReportUndecided", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/iac.go",
+		Old:  "\t\t\tif undecided {\n", New: "\t\t\tif false && undecided {\n",
+		Why: "a bespoke IaC rule silent on an unresolved attribute would read as fixed and close its finding",
+	},
+	{
 		Guard: "TestMeter_SpendsTheBudget", Pkg: "./internal/scanner/iac",
 		File: "internal/scanner/iac/terraform_eval.go",
 		Old:  "\tm.left -= int64(n)\n", New: "\tm.left -= 0\n",

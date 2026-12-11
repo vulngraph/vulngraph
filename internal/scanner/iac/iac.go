@@ -73,7 +73,12 @@ func Scan(ctx context.Context, files map[string]string) Result {
 			continue
 		}
 		for _, rule := range bespokeRules {
-			issues = append(issues, rule(r)...)
+			found, undecided := rule.run(r)
+			issues = append(issues, found...)
+			if undecided {
+				p.Undecided = append(p.Undecided, IssueKey{Resource: r.ResourceKey(), RuleID: rule.id})
+				p.Unknown++
+			}
 		}
 	}
 	sort.Slice(issues, func(i, j int) bool {

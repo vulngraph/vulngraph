@@ -178,3 +178,34 @@ resource "aws_db_instance" "db" {
 		t.Fatal("ParseHCL evaluated the nested for expression")
 	}
 }
+
+// A bespoke rule that stays silent on an attribute it could not read did not
+// decide: its finding is undecided, never fixed.
+func TestScan_BespokeRulesReportUndecided(t *testing.T) {
+	res := Scan(context.Background(), map[string]string{"main.tf": `
+variable "acl" {}
+variable "pub" {}
+resource "aws_s3_bucket" "b" { acl = var.acl }
+resource "aws_s3_bucket_public_access_block" "p" {
+  bucket            = "b"
+  block_public_acls = var.pub
+}
+resource "aws_instance" "i" { associate_public_ip_address = var.pub }
+resource "aws_instance" "ok" { associate_public_ip_address = false }
+`})
+	undecided := map[IssueKey]bool{}
+	for _, k := range res.Undecided {
+		undecided[k] = true
+	}
+	for _, k := range []IssueKey{
+		{"aws_s3_bucket.b", "iac-tf-s3-public-acl"},
+		{"aws_s3_bucket_public_access_block.p", "iac-tf-s3-public-access-block-disabled"},
+		{"aws_instance.i", "iac-tf-instance-public-ip"},
+	} {
+		require.True(t, undecided[k], "%v", k)
+	}
+	require.False(t, undecided[IssueKey{"aws_instance.ok", "iac-tf-instance-public-ip"}], "a known value decides")
+	for _, r := range bespokeRules {
+		require.True(t, BespokeRuleIDs[r.id], r.id)
+	}
+}

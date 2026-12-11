@@ -2658,6 +2658,21 @@ var mutations = []Mutation{
 			"serving the old rows for every repository whose tree does not change",
 	},
 	{
+		Guard: "TestCorpusIsFresh", Pkg: "./internal/cypher",
+		File: "internal/app/graphstore/named_queries.go",
+		Old:  "WHERE a.score >= 61\nRETURN a, e, net", New: "WHERE a.score >= 60\nRETURN a, e, net",
+		Why: "a shipped query edited without regenerating the corpus leaves the differential harness running " +
+			"both engines over a query the product no longer sends",
+	},
+	{
+		Guard: "TestCorpusParses", Pkg: "./internal/cypher",
+		File: "internal/cypher/parser_pattern.go",
+		Old:  "\tcase p.acceptWord(\"SHORTEST\"):\n\t\trec.Kind = RecursiveShortest\n\tcase p.acceptWord(\"TRAIL\"):",
+		New:  "\tcase p.acceptWord(\"TRAIL\"):",
+		Why: "a parser that drops a construct a shipped query uses (Kùzu's * SHORTEST, in path_between) " +
+			"breaks a query that ran on Ladybug",
+	},
+	{
 		Guard: "TestCorpusSourceAlertsOutlastTheRefreshInterval", Pkg: "./internal/obs",
 		File: "internal/obs/metrics.go",
 		Old:  "const corpusSourceTTL = 5 * time.Minute", New: "const corpusSourceTTL = 10 * time.Minute",

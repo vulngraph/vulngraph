@@ -18,7 +18,7 @@ import (
 const (
 	// defaultQueryTimeout caps ordinary Cypher queries (named queries, RunCypher).
 	// Prevents a runaway traversal from holding the Ladybug read pool indefinitely.
-	defaultQueryTimeout = 10 * time.Second
+	defaultQueryTimeout = explore.CypherQueryTimeout
 
 	// blastRadiusTimeout is used for known-expensive blast_radius* named queries
 	// that fan out across many hops. 3× the default gives headroom without

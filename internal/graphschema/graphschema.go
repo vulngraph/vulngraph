@@ -194,6 +194,7 @@ type Rel struct {
 	Expand     bool   // part of the structured expand view (neighborRels)
 	DropReason string // required when a synced edge type feeds it but Loaded=false
 	Doc        string // one-line description used by the NL prompts and frontend
+	Props      []Prop // property columns, in DDL order (rel_props.go)
 }
 
 // defaultWeight is the BFS propagation weight for edges with no specific entry.
@@ -612,39 +613,39 @@ var EdgeTypes = []EdgeType{
 // Rels is the registry of every Ladybug rel table reachable from the edge
 // pipeline (edgeUnwindQ keys). Order is kept in derived slices.
 var Rels = []Rel{
-	{Name: "GitHubAppInstallation", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties."},
-	{Name: "GitHubInstallationGrant", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties."},
-	{Name: "GitHubGrantRepository", From: NodeAsset, To: NodeRepo, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties."},
-	{Name: "GitHubWorkflow", From: NodeRepo, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties."},
-	{Name: "GitHubWorkflowToken", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties."},
-	{Name: "GitHubTokenGrant", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties."},
-	{Name: "GitHubTokenRepository", From: NodeAsset, To: NodeRepo, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties."},
-	{Name: "GitHubWorkflowCall", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties."},
+	{Name: "GitHubAppInstallation", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties.", Props: relPropsGitHubVisibility},
+	{Name: "GitHubInstallationGrant", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties.", Props: relPropsGitHubVisibility},
+	{Name: "GitHubGrantRepository", From: NodeAsset, To: NodeRepo, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties.", Props: relPropsGitHubVisibility},
+	{Name: "GitHubWorkflow", From: NodeRepo, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties.", Props: relPropsGitHubVisibility},
+	{Name: "GitHubWorkflowToken", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties.", Props: relPropsGitHubVisibility},
+	{Name: "GitHubTokenGrant", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties.", Props: relPropsGitHubVisibility},
+	{Name: "GitHubTokenRepository", From: NodeAsset, To: NodeRepo, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties.", Props: relPropsGitHubVisibility},
+	{Name: "GitHubWorkflowCall", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties.", Props: relPropsGitHubVisibility},
 	{Name: "ExposedToInternet", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "internet-reachable asset"},
+		Doc: "internet-reachable asset", Props: relPropsVia},
 	{Name: "ExposedToInternetK8sWorkload", From: NodeK8sWorkload, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "internet-reachable k8s workload — src is :K8sWorkload, not :Asset. Split of `exposed_to_internet`, which defaults to ExposedToInternet (Asset→Asset); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. A missing split shows up as label_mismatch on graph_ladybug_edge_type_rows{edge_type=\"exposed_to_internet\"}; neither the reach-rel WARN (exposed_to_internet is the BFS SEED, not a Reach movement edge) nor the loaded=0 alert (Asset-labelled rows keep the table non-empty) would catch it."},
+		Doc: "internet-reachable k8s workload — src is :K8sWorkload, not :Asset. Split of `exposed_to_internet`, which defaults to ExposedToInternet (Asset→Asset); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. A missing split shows up as label_mismatch on graph_ladybug_edge_type_rows{edge_type=\"exposed_to_internet\"}; neither the reach-rel WARN (exposed_to_internet is the BFS SEED, not a Reach movement edge) nor the loaded=0 alert (Asset-labelled rows keep the table non-empty) would catch it.", Props: relPropsVia},
 	{Name: "DnsPointsTo", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "DNS record resolves to this asset"},
+		Doc: "DNS record resolves to this asset", Props: relPropsDNSMatched},
 	{Name: "ConnectedViaSG", From: NodeAsset, To: NodeAsset, Loaded: true,
-		Doc: "SG membership, asset→security_group. Sharing an SG is NOT a network path; for SG reachability walk AllowsFrom between memberships: (a)-[:ConnectedViaSG]->(s:Asset), (t:Asset)-[:AllowsFrom]->(s), (b)-[:ConnectedViaSG]->(t) — a reaches b (t = s when the SG admits its own members)"},
+		Doc: "SG membership, asset→security_group. Sharing an SG is NOT a network path; for SG reachability walk AllowsFrom between memberships: (a)-[:ConnectedViaSG]->(s:Asset), (t:Asset)-[:AllowsFrom]->(s), (b)-[:ConnectedViaSG]->(t) — a reaches b (t = s when the SG admits its own members)", Props: relPropsVia},
 	{Name: "AllowsFrom", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "firewall/SG rule: A allows ingress from B, so B can reach A (attacker movement runs dst→src). AWS: security_group→security_group, a self-loop when an SG admits its own members; GCP: gce_instance→gce_instance"},
+		Doc: "firewall/SG rule: A allows ingress from B, so B can reach A (attacker movement runs dst→src). AWS: security_group→security_group, a self-loop when an SG admits its own members; GCP: gce_instance→gce_instance", Props: relPropsVia},
 	{Name: "PeeredWith", From: NodeAsset, To: NodeAsset,
 		DropReason: "bfs_only: VPC peering is context topology — kept in the Go edge slice for BFS risk propagation, not query-traversable",
-		Doc:        "VPC peering connection"},
+		Doc:        "VPC peering connection", Props: relPropsVia},
 	// ProtectedBy's rows are (instance|load_balancer)-[:ProtectedBy]->(security_group)
 	// in every producer. It sits inside NOT EXISTS clauses in
 	// unprotected_internet_facing_lbs and zombie_lbs, where an always-absent edge
 	// does not merely return empty — it stops those clauses from excluding anything.
 	{Name: "ProtectedBy", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "(instance|load_balancer)-[:ProtectedBy]->(security_group) — the protected resource is the source node"},
+		Doc: "(instance|load_balancer)-[:ProtectedBy]->(security_group) — the protected resource is the source node", Props: relPropsVia},
 	{Name: "HasRole", From: NodeAsset, To: NodeIamRole, Loaded: true, Expand: true,
-		Doc: "IAM role attached to asset"},
+		Doc: "IAM role attached to asset", Props: relPropsVia},
 	{Name: "ExecutesAs", From: NodeAsset, To: NodeIamRole, Loaded: true, Expand: true,
-		Doc: "workload uses this IAM identity"},
+		Doc: "workload uses this IAM identity", Props: relPropsVia},
 	{Name: "ExecutesAsK8sWorkload", From: NodeK8sWorkload, To: NodeIamRole, Loaded: true, Expand: true,
-		Doc: "k8s pod/deployment → cloud IAM role. Expand-traversable like ExecutesAs (the Asset-sourced half of the same edge type), so expanding a pod shows its IAM role just as expanding an EC2 instance does."},
+		Doc: "k8s pod/deployment → cloud IAM role. Expand-traversable like ExecutesAs (the Asset-sourced half of the same edge type), so expanding a pod shows its IAM role just as expanding an EC2 instance does.", Props: relPropsVia},
 	// ExecutesAsK8sServiceAccount is the pod→ServiceAccount hop: every k8s_pod
 	// asset carries the ServiceAccount it runs under in
 	// Metadata["service_account"] (collect/kubernetes/kubernetes.go). Without
@@ -659,33 +660,33 @@ var Rels = []Rel{
 	// be executes_as (ExecutesAs rule for the IRSA annotation, GCPWorkloadIdentity
 	// for the GKE one) — the parallel federated_access edge is not Reach.
 	{Name: "ExecutesAsK8sServiceAccount", From: NodeK8sWorkload, To: NodeK8sWorkload, Loaded: true, Expand: true,
-		Doc: "k8s pod runs under this in-cluster ServiceAccount — both endpoints are :K8sWorkload (k8s_pod and k8s_service_account both promote to that label), so neither the default ExecutesAs (Asset→IamRole) nor ExecutesAsK8sWorkload (K8sWorkload→IamRole) can hold these rows"},
+		Doc: "k8s pod runs under this in-cluster ServiceAccount — both endpoints are :K8sWorkload (k8s_pod and k8s_service_account both promote to that label), so neither the default ExecutesAs (Asset→IamRole) nor ExecutesAsK8sWorkload (K8sWorkload→IamRole) can hold these rows", Props: relPropsVia},
 	{Name: "AccessesK8sWorkload", From: NodeAsset, To: NodeK8sWorkload, Loaded: true, Expand: true,
-		Doc: "k8s service targets workload (selector match, last hop) — dst is :K8sWorkload, not :Asset. Split of `targets`, which defaults to Accesses (Asset→Asset) in the EdgeTypes table; buildEdgeRows reroutes here when the destination is K8sWorkload-labeled."},
+		Doc: "k8s service targets workload (selector match, last hop) — dst is :K8sWorkload, not :Asset. Split of `targets`, which defaults to Accesses (Asset→Asset) in the EdgeTypes table; buildEdgeRows reroutes here when the destination is K8sWorkload-labeled.", Props: relPropsVia},
 	{Name: "CanAssume", From: NodeIamRole, To: NodeIamRole, Loaded: true, Expand: true,
-		Doc: "role A can assume role B"},
+		Doc: "role A can assume role B", Props: relPropsVia},
 	{Name: "CanEscalateTo", From: NodeIamRole, To: NodeIamRole, Loaded: true, Expand: true,
-		Doc: "CIEM privilege escalation path"},
+		Doc: "CIEM privilege escalation path", Props: relPropsVia},
 	{Name: "DeploysTo", From: NodeRepo, To: NodeK8sWorkload, Loaded: true, Expand: true,
-		Doc: "CI/CD deploys to this k8s pod/deployment (dst is :K8sWorkload, NOT :Asset)"},
+		Doc: "CI/CD deploys to this k8s pod/deployment (dst is :K8sWorkload, NOT :Asset)", Props: relPropsConfidence},
 	{Name: "DeploysToService", From: NodeRepo, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "CI/CD deploys to a non-k8s service (ECS/Lambda/Cloud Run/load balancer)"},
+		Doc: "CI/CD deploys to a non-k8s service (ECS/Lambda/Cloud Run/load balancer)", Props: relPropsConfidence},
 	{Name: "DependsOn", From: NodeRepo, To: NodePackage,
 		DropReason: "on_demand: package inventory is queried from ClickHouse",
-		Doc:        "SBOM repo dependency"},
+		Doc:        "SBOM repo dependency", Props: relPropsVia},
 	{Name: "InVPC", From: NodeAsset, To: NodeAsset,
 		DropReason: "unfed: in_vpc is TierUnsynced, so nothing reaches this table — and nothing ever did, because every in_vpc destination type is in NeverSyncTypes (fetched but never loaded). The DDL stays because dropping a rel table is a checksum change with no benefit",
-		Doc:        "asset lives in this VPC"},
+		Doc:        "asset lives in this VPC", Props: relPropsVia},
 	{Name: "Binds", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "k8s RBAC binding (ClusterRoleBinding→ClusterRole)"},
+		Doc: "k8s RBAC binding (ClusterRoleBinding→ClusterRole)", Props: relPropsVia},
 	{Name: "BindsK8sWorkload", From: NodeK8sWorkload, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "k8s ServiceAccount → ClusterRoleBinding — src is :K8sWorkload, not :Asset. Split of `binds`, which defaults to Binds (Asset→Asset); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. Without this split every SA→binding row would be discarded at COPY (k8s_service_account is K8sWorkload-labeled), so no query could reach a ClusterRole from the identity that holds it."},
+		Doc: "k8s ServiceAccount → ClusterRoleBinding — src is :K8sWorkload, not :Asset. Split of `binds`, which defaults to Binds (Asset→Asset); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. Without this split every SA→binding row would be discarded at COPY (k8s_service_account is K8sWorkload-labeled), so no query could reach a ClusterRole from the identity that holds it.", Props: relPropsVia},
 	{Name: "AccessesSecret", From: NodeIamRole, To: NodeAsset, Loaded: true,
-		Doc: "IAM role can read this GCP secret"},
+		Doc: "IAM role can read this GCP secret", Props: relPropsVia},
 	{Name: "FederatedAccess", From: NodeRepo, To: NodeIamRole, Loaded: true,
-		Doc: "GitHub Actions OIDC → cloud role"},
+		Doc: "GitHub Actions OIDC → cloud role", Props: relPropsFederated},
 	{Name: "FederatedAccessK8sWorkload", From: NodeK8sWorkload, To: NodeIamRole, Loaded: true,
-		Doc: "GKE Workload Identity / IRSA: k8s ServiceAccount → cloud role — src is :K8sWorkload, not :Repo. Split of `federated_access`, which defaults to FederatedAccess (Repo→IamRole); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. Without the split every k8s_service_account→gcp_service_account edge would be discarded at COPY while the github_repo-sourced edges load fine — a label mismatch the drop detector cannot see, because it only reports rel tables that lose SOME rows, not ALL of one producer's."},
+		Doc: "GKE Workload Identity / IRSA: k8s ServiceAccount → cloud role — src is :K8sWorkload, not :Repo. Split of `federated_access`, which defaults to FederatedAccess (Repo→IamRole); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. Without the split every k8s_service_account→gcp_service_account edge would be discarded at COPY while the github_repo-sourced edges load fine — a label mismatch the drop detector cannot see, because it only reports rel tables that lose SOME rows, not ALL of one producer's.", Props: relPropsFederated},
 	// FederatedAccessAsset: correlate/human_identity.go emits
 	// human_identity -[federated_access]-> iam_role; human_identity is absent
 	// from graphstore.assetTypeToNode, so it falls back to :Asset, while the
@@ -699,22 +700,22 @@ var Rels = []Rel{
 	// can't hold. Typed on the Asset LABEL, not the human_identity type, so any
 	// future Asset-labelled federated_access producer lands here too.
 	{Name: "FederatedAccessAsset", From: NodeAsset, To: NodeIamRole, Loaded: true,
-		Doc: "a human identity (Okta/Google) federates into this cloud role — src is :Asset, not :Repo. Split of `federated_access`, which defaults to FederatedAccess (Repo→IamRole); buildEdgeRows reroutes here when the source carries the catch-all Asset label."},
+		Doc: "a human identity (Okta/Google) federates into this cloud role — src is :Asset, not :Repo. Split of `federated_access`, which defaults to FederatedAccess (Repo→IamRole); buildEdgeRows reroutes here when the source carries the catch-all Asset label.", Props: relPropsFederated},
 	// The identity chain (see the member_of entry in EdgeTypes for why it is
 	// critical-tier). Both are Expand: a group node whose only inbound edge is
 	// invisible to the expand view can't answer "who is in this group?".
 	{Name: "MemberOf", From: NodeAsset, To: NodeSSOGroup, Loaded: true, Expand: true,
-		Doc: "human identity is a member of this identity-provider group (src is :Asset — human_identity has no dedicated node label)"},
+		Doc: "human identity is a member of this identity-provider group (src is :Asset — human_identity has no dedicated node label)", Props: relPropsVia},
 	{Name: "MemberOfGroup", From: NodeSSOGroup, To: NodeSSOGroup, Loaded: true, Expand: true,
-		Doc: "Okta group maps to the AWS Identity Center group of the same name (SCIM display-name match) — the join that connects a person to a permission set"},
+		Doc: "Okta group maps to the AWS Identity Center group of the same name (SCIM display-name match) — the join that connects a person to a permission set", Props: relPropsVia},
 	{Name: "RunsPackage", From: NodeAsset, To: NodePackage,
 		DropReason: "on_demand: runtime package inventory is queried from ClickHouse",
-		Doc:        "asset runs this package; available through bounded inventory exploration"},
+		Doc:        "asset runs this package; available through bounded inventory exploration", Props: relPropsVia},
 	{Name: "RunsIn", From: NodePackage, To: NodeAsset,
 		DropReason: "bfs_only: package→asset placement from scanner feeds — no named query traverses it; kept for BFS",
-		Doc:        "package runs in this asset"},
+		Doc:        "package runs in this asset", Props: relPropsVia},
 	{Name: "Accesses", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "generic containment/topology (runs_in, targets, routes_to). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (its only emitter, k8s ingress collection, always targets a k8s_service, which stays generic Asset) so it never needs the reroute."},
+		Doc: "generic containment/topology (runs_in, targets, routes_to). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (its only emitter, k8s ingress collection, always targets a k8s_service, which stays generic Asset) so it never needs the reroute.", Props: relPropsVia},
 	// RunsImage is Loaded, with endpoints declared K8sWorkload→Asset rather than
 	// generic Asset→Asset. It is the only edge from a container_image back to a
 	// running workload, and RunsPackage is the only edge from an image to a
@@ -726,9 +727,9 @@ var Rels = []Rel{
 	// bulk producer); the ECS and Cloud Run collectors emit the same edge from
 	// Asset-labelled services, which RunsImageAsset holds.
 	{Name: "RunsImage", From: NodeK8sWorkload, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "k8s pod runs this container image — the image side of the supply-chain chain (pod →RunsImage→ container_image →RunsPackage→ package)"},
+		Doc: "k8s pod runs this container image — the image side of the supply-chain chain (pod →RunsImage→ container_image →RunsPackage→ package)", Props: relPropsImageRef},
 	{Name: "RunsImageAsset", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "ECS service / Cloud Run service runs this container image — src is :Asset, not :K8sWorkload. Split of `runs_image`, which defaults to RunsImage (K8sWorkload→Asset); buildEdgeRows reroutes here when the source is not K8sWorkload-labeled, or every non-k8s workload→image row would be discarded at COPY."},
+		Doc: "ECS service / Cloud Run service runs this container image — src is :Asset, not :K8sWorkload. Split of `runs_image`, which defaults to RunsImage (K8sWorkload→Asset); buildEdgeRows reroutes here when the source is not K8sWorkload-labeled, or every non-k8s workload→image row would be discarded at COPY.", Props: relPropsImageRef},
 	// RunsContainer stays unloaded: `container` is a large asset population that
 	// always scores 0 and carries no open findings (image vulnerabilities key on
 	// `package` instead), so retaining it would blow the node budget to add nodes
@@ -736,10 +737,10 @@ var Rels = []Rel{
 	// containment closure.
 	{Name: "RunsContainer", From: NodeAsset, To: NodeAsset,
 		DropReason: "inherit_only: workload→container containment — consumed by the internetHops closure, never traversed. Unlike RunsImage (loaded) there is nothing at the far end to traverse TO: its destination type `container` is deliberately not retained in Ladybug (a very large asset population, all score 0, zero findings), and the package inventory hangs off container_image, not off `container`",
-		Doc:        "ecs_service/k8s_pod runs this container"},
+		Doc:        "ecs_service/k8s_pod runs this container", Props: relPropsVia},
 	{Name: "Owns", From: NodeCloudAccount, To: NodeAsset,
 		DropReason: "bfs_only: account ownership is inventory context, not an attack edge; kept for BFS",
-		Doc:        "cloud account owns asset (collect/aws/aws.go: cloud_account -> ec2_instance)"},
+		Doc:        "cloud account owns asset (collect/aws/aws.go: cloud_account -> ec2_instance)", Props: relPropsVia},
 	// OwnsAsset is the human_identity-sourced half of `owns`: it emits
 	// human_identity -[owns]-> github_repo, and human_identity carries the
 	// catch-all Asset label while github_repo maps to NodeRepo — neither
@@ -750,33 +751,33 @@ var Rels = []Rel{
 	// declared FROM.
 	{Name: "OwnsAsset", From: NodeAsset, To: NodeRepo,
 		DropReason: "bfs_only: same reasoning as Owns — account/identity ownership is inventory context, not an attack edge; kept for BFS",
-		Doc:        "human identity owns this github repo (src is :Asset — human_identity has no dedicated node label; correlate/human_identity.go). Split of `owns`, which defaults to Owns (CloudAccount→Asset); buildEdgeRows reroutes here when the source carries the catch-all Asset label."},
+		Doc:        "human identity owns this github repo (src is :Asset — human_identity has no dedicated node label; correlate/human_identity.go). Split of `owns`, which defaults to Owns (CloudAccount→Asset); buildEdgeRows reroutes here when the source carries the catch-all Asset label.", Props: relPropsVia},
 	{Name: "HasPolicy", From: NodeIamRole, To: NodeIamPolicy,
 		DropReason: "bfs_only: policy attachment detail — CIEM queries use CanAssume/CanEscalateTo instead; kept for BFS",
-		Doc:        "role/user has policy attached"},
+		Doc:        "role/user has policy attached", Props: relPropsVia},
 	{Name: "AllowsAction", From: NodeIamRole, To: NodeIamPolicy,
 		DropReason: "bfs_only: permission-category detail — surfaced through findings, not graph traversal; kept for BFS",
-		Doc:        "policy grants dangerous permission"},
+		Doc:        "policy grants dangerous permission", Props: relPropsAllowsAction},
 	{Name: "InSubnet", From: NodeAsset, To: NodeSubnet,
 		DropReason: "unfed: in_subnet is TierUnsynced, so nothing reaches this table — the DDL stays only because Subnet is still a node label",
-		Doc:        "asset lives inside this subnet"},
+		Doc:        "asset lives inside this subnet", Props: relPropsVia},
 	{Name: "MemberOfZone", From: NodeAsset, To: NodeDNSZone,
 		DropReason: "unfed: member_of_zone is TierUnsynced, so nothing reaches this table — the DDL stays only because DNSZone is still a node label",
-		Doc:        "DNS record belongs to this zone"},
+		Doc:        "DNS record belongs to this zone", Props: relPropsVia},
 	{Name: "ContainsData", From: NodeAsset, To: NodeDataClass, Loaded: true,
-		Doc: "storage asset holds this data classification (DSPM). DataClass(id, classification); ids: dataclass:pii|financial|credentials|health|pci|internal"},
+		Doc: "storage asset holds this data classification (DSPM). DataClass(id, classification); ids: dataclass:pii|financial|credentials|health|pci|internal", Props: relPropsContainsData},
 	{Name: "AssignedTo", From: NodeSSOGroup, To: NodeSSOPermSet, Loaded: true, Expand: true,
-		Doc: "SSO group → permission set"},
+		Doc: "SSO group → permission set", Props: relPropsOwnership},
 	{Name: "GrantsAccessTo", From: NodeSSOPermSet, To: NodeCloudAccount, Loaded: true, Expand: true,
-		Doc: "permission set → account it is provisioned to"},
+		Doc: "permission set → account it is provisioned to", Props: relPropsOwnership},
 	{Name: "GrantsAdmin", From: NodeSSOPermSet, To: NodeCloudAccount, Loaded: true, Expand: true,
-		Doc: "permission set → account it grants admin on"},
+		Doc: "permission set → account it grants admin on", Props: relPropsOwnership},
 	{Name: "DefinedInK8sWorkload", From: NodeK8sWorkload, To: NodeRepo, Loaded: true, Expand: true,
-		Doc: "live k8s workload (pod/deployment/statefulset/daemonset/job) is declared in this repo — IaC ownership from a parsed manifest"},
+		Doc: "live k8s workload (pod/deployment/statefulset/daemonset/job) is declared in this repo — IaC ownership from a parsed manifest", Props: relPropsManifestOwnership},
 	{Name: "DefinedInAsset", From: NodeAsset, To: NodeRepo, Loaded: true, Expand: true,
-		Doc: "live asset (k8s_service, container_image, Terraform-declared resources) is declared in this repo — IaC ownership"},
+		Doc: "live asset (k8s_service, container_image, Terraform-declared resources) is declared in this repo — IaC ownership", Props: relPropsManifestOwnership},
 	{Name: "DefinedInIamRole", From: NodeIamRole, To: NodeRepo, Loaded: true, Expand: true,
-		Doc: "IAM role is declared in this repo — IAM-role ownership (Terraform state, identifier harvest)"},
+		Doc: "IAM role is declared in this repo — IAM-role ownership (Terraform state, identifier harvest)", Props: relPropsOwnership},
 }
 
 // ── Derivations ──────────────────────────────────────────────────────────────

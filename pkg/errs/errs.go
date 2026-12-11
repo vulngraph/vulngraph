@@ -297,12 +297,20 @@ func WriteHTTPErrorMsg(w http.ResponseWriter, detail string, status int) {
 // WriteHTTPError writes an RFC 9457 Problem Details response from any error.
 // If the error is an *errs.Error, the HTTP status and err_code are derived from it.
 func WriteHTTPError(w http.ResponseWriter, err error) {
+	WriteHTTPErrorViolations(w, err, nil)
+}
+
+// WriteHTTPErrorViolations is WriteHTTPError with field-level violations
+// attached, for an error whose detail is one message and whose violations say
+// where in the input it applies. A nil ve writes no violations.
+func WriteHTTPErrorViolations(w http.ResponseWriter, err error, ve *ValidationErrors) {
 	status := HTTPStatus(err)
 	resp := ErrorResponse{
-		Type:   problemType(status),
-		Title:  problemTitle(status),
-		Status: status,
-		Detail: err.Error(),
+		Type:             problemType(status),
+		Title:            problemTitle(status),
+		Status:           status,
+		Detail:           err.Error(),
+		ValidationErrors: ve,
 	}
 	var e *Error
 	if errors.As(err, &e) {

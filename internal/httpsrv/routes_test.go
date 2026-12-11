@@ -166,15 +166,16 @@ var ungatedWriteRoutes = map[string]string{
 	"DELETE /api/keys/{id}": "self-scoped — deletes the caller's own key",
 
 	// POST because the query travels in the body, not because anything is
-	// written. All four are read paths over the caller's existing visibility.
+	// written. All of them are read paths over the caller's existing visibility.
 	// chat, nl and translate spend LLM tokens and are budgeted per user
 	// (auth.RateLimitPerUser), not role-gated.
-	"POST /api/chat":            "read-only assistant, no state change",
-	"POST /api/graph/cypher":    "read-only Cypher, validated by graphquery.IsReadOnly — write Cypher is never exposed",
-	"POST /api/graph/nl":        "read-only natural-language query, compiles to the same read-only Cypher",
-	"POST /api/graph/query":     "read-only named query by id",
-	"POST /api/graph/translate": "read-only — translates a question to Cypher without running it",
-	"POST /api/context/alert":   "read-only alert-context lookup; POST only because the identifier list travels in the body",
+	"POST /api/chat":                  "read-only assistant, no state change",
+	"POST /api/graph/cypher":          "read-only Cypher, validated by graphquery.IsReadOnly — write Cypher is never exposed",
+	"POST /api/graph/cypher/validate": "lints a Cypher query against the schema without running it",
+	"POST /api/graph/nl":              "read-only natural-language query, compiles to the same read-only Cypher",
+	"POST /api/graph/query":           "read-only named query by id",
+	"POST /api/graph/translate":       "read-only — translates a question to Cypher without running it",
+	"POST /api/context/alert":         "read-only alert-context lookup; POST only because the identifier list travels in the body",
 
 	// Credentials that are not a session, each carrying its own gate.
 	"POST /api/mcp":                        "JSON-RPC seam behind RequireAuth; its admin-gated tools self-check the session role",

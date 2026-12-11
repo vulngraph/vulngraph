@@ -9,6 +9,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/internal/llm"
 	"github.com/vulngraph/vulngraph/internal/llm/toolloop"
 	"github.com/vulngraph/vulngraph/internal/reason"
@@ -33,6 +34,8 @@ var readOnlyTools = map[string]bool{
 	"live_aws_describe":     true, // AWS Describe/Get/List only — see internal/app/mcp/live_aws.go
 	"get_cloudtrail_events": true, // CloudTrail LookupEvents — read-only
 	"run_cypher":            true, // graphquery.IsReadOnly-validated, read-only Cypher
+	"validate_cypher":       true, // lints a query, never runs it
+	"get_graph_schema":      true, // static schema text
 	"investigate_resource":  true, // exact-match resolution, then read-only asset + finding + blast reads
 	"search_assets":         true, // asset inventory search
 	"get_finding_context":   true, // one finding's context, read-only
@@ -51,8 +54,8 @@ const (
 )
 
 // systemPrompt is assembled at init. The node-label and relationship sections
-// are generated from the graphschema registry (reason.NodeLabelBlock,
-// reason.RelSchemaBlock), so the prompt can never advertise a label with no
+// are generated from the graphschema registry (graphschema.NodeLabelBlock,
+// graphschema.RelSchemaBlock), so the prompt can never advertise a label with no
 // node table or a rel that is not loaded into Ladybug — either one teaches
 // queries that silently return zero rows. TestSystemPromptSchemaIsLoaded pins it.
 var systemPrompt = "You are a cloud security analyst for a single-tenant security graph platform. " +
@@ -101,14 +104,10 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"person can mark a rule expected, in the workload's Runtime events panel: you cannot, so never say you did. Keep the " +
 	"answer under about 220 words, in plain language, without restating raw field lists.\n\n" +
 	"## Ladybug graph schema\n\n" +
-	reason.NodeLabelBlock() + "\n" +
+	graphschema.NodeLabelBlock() + "\n" +
 	"Special sentinel: Asset {id:'internet'} — the target of confirmed and possible exposure edges. For confirmed direct exposure, require exposed = 1 on the source node.\n\n" +
-	reason.RelSchemaBlock() + "\n" +
-	"IamRole node (Cypher-queryable) fields: id, name, provider, account_id, score, type, region,\n" +
-	"  exposed (INT32), has_kev (INT32), exploitable (INT32), max_score, privesc_count,\n" +
-	"  trust_entry (STRING: who can assume the role — 'public' wildcard, 'mixed', 'federated'\n" +
-	"  = IdP-only entry via Okta/Identity Center/OIDC, 'cross_account', 'same_account', 'service'\n" +
-	"  = AWS services only, no human entry). trust_entry describes WHO can assume the role; it\n" +
+	graphschema.RelSchemaBlock() + "\n" +
+	"IamRole.trust_entry describes WHO can assume the role (values above); it\n" +
 	"  is NOT by itself a compensating control, and you must not treat it as one:\n" +
 	"    - 'service' means only an AWS service can assume it. That is the definition of a\n" +
 	"      workload role, not a gate on it — it is exactly the credential an attacker obtains\n" +
@@ -124,7 +123,7 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"  active_key_count, policies), use get_asset(id) — these fields live in asset metadata,\n" +
 	"  not in the Ladybug graph. Filter by u.type = 'iam_user' in Cypher to scope to human users.\n\n" +
 	"Cypher constraints:\n" +
-	"- Booleans stored as INT32: use = 1 not = true (for graph signal fields like exposed, has_kev)\n" +
+	"- " + graphschema.FlagRule() + "\n" +
 	"- String metadata: use = 'true' / = 'false' for string-stored booleans (iam_user fields)\n" +
 	"- Variable-length paths need an explicit upper bound of at most 6 (e.g. -[:CanAssume*1..3]->); prefer explicit rel types\n" +
 	"- Always include LIMIT\n" +
@@ -288,17 +287,8 @@ func (s *Service) toolDefs() []llm.Tool {
 	// Add Cypher graph tools when the Ladybug engine is available.
 	if s.cypher != nil {
 		runCypherTool := llm.Tool{
-			Name: "run_cypher",
-			Description: "Run a read-only Ladybug Cypher query against the security graph. " +
-				"Returns nodes and edges (attack paths, exposed assets, IAM escalation chains, etc.).\n" +
-				"Node labels: Asset (EC2/S3/RDS/VMs/LBs/cloud resources), IamRole, Repo (GitHub), Package (SBOM), K8sWorkload (k8s pods and deployments — use K8sWorkload NOT Asset for k8s).\n" +
-				"Key rels: ExposedToInternet (Asset→sentinel), ExecutesAs and HasRole (Asset→IamRole; HasRole is an EC2 instance profile — match both), CanAssume (IamRole→IamRole), " +
-				"DeploysTo (Repo→K8sWorkload), FederatedAccess (Repo→IamRole), CanEscalateTo (IamRole→IamRole), DnsPointsTo, " +
-				"ConnectedViaSG (Asset→security group membership; sharing an SG is not a network path), AllowsFrom (A admits ingress from B, so B reaches A; SG→SG, a self-loop when an SG admits its members).\n" +
-				"Boolean fields: use = 1 not = true. Variable-length paths need an upper bound of at most 6 (e.g. -[:CanAssume*1..3]->); prefer explicit rel types. Always include LIMIT.\n" +
-				"RETURN node and edge objects (not individual properties) so results render as a graph — e.g. RETURN a, r, b not RETURN a.name, b.id.\n" +
-				"If query returns 0 results: retry without WHERE filters to check the data exists, or try K8sWorkload instead of Asset.\n" +
-				"Example: MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id:'internet'}) RETURN a ORDER BY a.score DESC LIMIT 10",
+			Name:        "run_cypher",
+			Description: runCypherDescription(),
 			InputSchema: toolSchema{
 				Properties: map[string]any{
 					"query": map[string]any{
@@ -309,10 +299,30 @@ func (s *Service) toolDefs() []llm.Tool {
 				Required: []string{"query"},
 			}.object(),
 		}
-		tools = append(tools, runCypherTool)
+		tools = append(tools, runCypherTool, validateCypherTool, graphSchemaTool)
 	}
 
 	return tools
+}
+
+// runCypherDescription is the run_cypher tool description. Its label list is
+// derived from the graphschema registry; the properties and relationships are
+// in the system prompt's generated schema section, not repeated here.
+func runCypherDescription() string {
+	labels := make([]string, 0, len(graphschema.QueryableNodeLabels()))
+	for _, l := range graphschema.QueryableNodeLabels() {
+		labels = append(labels, graphschema.CypherLabel(l))
+	}
+	return "Run a read-only Ladybug Cypher query against the security graph. " +
+		"Returns nodes and edges (attack paths, exposed assets, IAM escalation chains, etc.).\n" +
+		"Queryable node labels: " + strings.Join(labels, ", ") + " (no others; k8s workloads are K8sWorkload, NOT Asset). " +
+		"Every label's properties and every traversable relationship are in the graph schema section of the system prompt; get_graph_schema returns one label in full.\n" +
+		"An EC2 instance reaches its role through HasRole (its instance profile), other workloads through ExecutesAs: match both.\n" +
+		"Flag fields: use = 1 not = true. Variable-length paths need an upper bound of at most 6 (e.g. -[:CanAssume*1..3]->); prefer explicit rel types. Always include LIMIT.\n" +
+		"RETURN node and edge objects (not individual properties) so results render as a graph — e.g. RETURN a, r, b not RETURN a.name, b.id.\n" +
+		"Call validate_cypher first to check labels, relationships and properties against the schema without running the query.\n" +
+		"If query returns 0 results: retry without WHERE filters to check the data exists, or try K8sWorkload instead of Asset.\n" +
+		"Example: MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id:'internet'}) RETURN a ORDER BY a.score DESC LIMIT 10"
 }
 
 // toolSchema is the JSON Schema object a tool's input is declared with.
@@ -500,6 +510,10 @@ func (s *Service) callTool(ctx context.Context, name, inputJSON string) (string,
 		return s.toolGetCompliance(ctx)
 	case "run_cypher":
 		return s.toolRunCypher(ctx, inputJSON)
+	case "validate_cypher":
+		return s.toolValidateCypher(inputJSON)
+	case "get_graph_schema":
+		return s.toolGetGraphSchema(inputJSON)
 	case "list_connectors":
 		return s.toolListConnectors(ctx)
 	case "investigate_resource":
@@ -533,7 +547,7 @@ func (s *Service) toolRunCypher(ctx context.Context, inputJSON string) (string, 
 	}
 	result, err := s.cypher.RunCypher(ctx, in.Query)
 	if err != nil {
-		return fmt.Sprintf("cypher error: %v", err), true
+		return cypherErrorText(in.Query, err), true
 	}
 	// Rows/Columns carry the scalar and tabular shape (aggregates like count/sum,
 	// or any RETURN of properties rather than whole nodes) — explore.Result

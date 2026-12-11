@@ -52,7 +52,10 @@ components:
           ALTER, or CALL are rejected with 400 (as are multiple statements and
           query shapes the engine cannot run safely). A query the engine cannot
           parse or bind (syntax error, unknown label, property, variable or
-          function) is also a 400, with the engine's message as `detail`. A query
+          function) is also a 400, with the engine's message as `detail`. Either
+          400 carries the schema linter's findings, when it has any, as
+          `violations` (field `query`), the same checks as
+          `POST /api/graph/cypher/validate`. A query
           that exceeds the engine's per-query timeout is a 504. Results are capped
           at max_nodes/max_edges. Returns 503 when the Ladybug graph engine is
           unavailable and 500 when it fails.
@@ -85,6 +88,41 @@ components:
           '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
           '504': { $ref: '../openapi.yaml#/components/responses/GatewayTimeout' }
+
+    validateCypher:
+      post:
+        operationId: validateCypher
+        tags: [explore]
+        summary: Check a Cypher query against the read-only guard and the graph schema without running it
+        description: |
+          Applies the read-only guard and a schema linter generated from the graph
+          schema registry: unknown labels, relationship types and properties,
+          relationships that are not loaded, a relationship used against its
+          FROM/TO direction, an unescaped reserved label (`Group`), the package
+          inventory labels Cypher cannot query, and flags compared to true/false.
+          The linter reports only what the pattern pins down, so `ok: true` means
+          no problem was found, not that the query returns rows. The query is
+          never executed. A missing or empty query is a 400.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [query]
+                properties:
+                  query:
+                    type: string
+                    description: Cypher query string to check.
+                    example: "MATCH (w:K8sWorkload)-[:ExecutesAs]->(r:IamRole) RETURN w LIMIT 10"
+        responses:
+          '200':
+            description: The validation result. `ok` is true when no issue was found.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/CypherValidation' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 
     queryNL:
       post:
@@ -197,6 +235,46 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
+    graphSchema:
+      get:
+        operationId: getGraphSchema
+        tags: [graph]
+        summary: The graph schema and worked Cypher examples, for people and agents
+        description: |
+          The node labels with their properties (type, meaning, closed value sets),
+          the relationship tables with their FROM/TO labels, properties and whether
+          they are loaded (traversable), the edge types, and the worked Cypher
+          examples: the console's catalogue plus the named queries that run as
+          Cypher. `format=digest` returns the agent-sized Markdown digest instead:
+          the query rules, queryable labels and properties, loaded relationships
+          and ten worked examples. The body is static per build; send its `ETag`
+          back as `If-None-Match` to get a 304.
+        parameters:
+          - name: format
+            in: query
+            required: false
+            schema: { type: string, enum: [json, digest], default: json }
+          - name: If-None-Match
+            in: header
+            required: false
+            schema: { type: string }
+        responses:
+          '200':
+            description: The schema document, or the Markdown digest for format=digest.
+            headers:
+              ETag:
+                description: Hash of the body; changes whenever the schema or examples change.
+                schema: { type: string }
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/GraphSchemaDocument' }
+              text/markdown:
+                schema: { type: string }
+          '304':
+            description: The caller's copy (If-None-Match) is current.
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+
     dspmSummary:
       get:
         operationId: getDSPMSummary
@@ -243,6 +321,99 @@ components:
           '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
 
   schemas:
+    GraphSchemaDocument:
+      type: object
+      required: [schema, examples]
+      properties:
+        schema: { $ref: '#/components/schemas/GraphSchemaExport' }
+        examples:
+          type: array
+          items: { $ref: '#/components/schemas/CypherExampleEntry' }
+    GraphSchemaExport:
+      type: object
+      description: The registry export, the same document as the frontend's generated graph-schema.json.
+      required: [fingerprint, nodes, rels, edge_types]
+      properties:
+        fingerprint: { type: string, description: First 16 hex characters of the SHA-256 of the export. }
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [name, doc, queryable, props]
+            properties:
+              name: { type: string }
+              doc: { type: string }
+              queryable: { type: boolean, description: True when a loaded relationship reaches the label. }
+              reserved: { type: boolean, description: True when the label must be backtick-quoted. }
+              asset_types: { type: array, items: { type: string } }
+              props:
+                type: array
+                items: { $ref: '#/components/schemas/GraphSchemaProp' }
+        rels:
+          type: array
+          items:
+            type: object
+            required: [name, from, to, loaded, expand, doc, props]
+            properties:
+              name: { type: string }
+              from: { type: string }
+              to: { type: string }
+              loaded: { type: boolean, description: True when the relationship is traversable. }
+              expand: { type: boolean }
+              doc: { type: string }
+              props:
+                type: array
+                items: { $ref: '#/components/schemas/GraphSchemaProp' }
+        edge_types:
+          type: array
+          items:
+            type: object
+            required: [type, tier, doc]
+            properties:
+              type: { type: string }
+              rel: { type: string }
+              tier: { type: string }
+              doc: { type: string }
+    GraphSchemaProp:
+      type: object
+      required: [name, type, doc]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [string, int, flag, float], description: 'flag is an INT32 that is 1 for yes and 0 for no.' }
+        doc: { type: string }
+        values: { type: array, items: { type: string } }
+    CypherExampleEntry:
+      type: object
+      required: [id, title, description, category, cypher, source]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        category: { type: string }
+        cypher: { type: string }
+        params: { type: array, items: { type: string }, description: Parameters the query needs bound. }
+        source: { type: string, enum: [catalogue, named_query] }
+    CypherValidation:
+      type: object
+      required: [ok, errors]
+      properties:
+        ok: { type: boolean, description: True when no issue was found. }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/CypherIssue' }
+    CypherIssue:
+      type: object
+      required: [pos, line, col, code, message]
+      properties:
+        pos: { type: integer, description: Byte offset of the issue in the query. }
+        line: { type: integer, description: 1-based line. }
+        col: { type: integer, description: 1-based column. }
+        code:
+          type: string
+          description: Stable issue code.
+          enum: [empty_query, not_read_only, unterminated_literal, unknown_label, unknown_rel, unloaded_rel, wrong_direction, endpoint_mismatch, unknown_property, reserved_label_unquoted, on_demand_only, flag_compared_to_bool]
+        message: { type: string }
+        hint: { type: string, description: 'What to change, such as a did-you-mean suggestion.' }
     DSPMSummary:
       type: object
       required: [stores, confidence, exposure, encryption, classes, method, caveat]

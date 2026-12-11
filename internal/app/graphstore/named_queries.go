@@ -28,10 +28,11 @@ type NamedQuery struct {
 //     endpoints, but that path is not wired through named queries.)
 //   - Enumerate explicit rel types rather than an untyped -[]->: the rel list is
 //     what decides which relationships a query follows.
-//   - RunsIn rel table (Package→Asset) is never populated — runs_in edge_type rows
-//     map to Accesses (topology). Use RunsPackage (Asset→Package)
-//     for asset-to-package traversals instead.
-//   - Accesses rel table is Asset→Asset only — Package cannot be its source.
+//   - Package traversals (RunsPackage, DependsOn) are not loaded into Ladybug:
+//     those entries are Inventory, served from ClickHouse, and their Query only
+//     documents the pattern. Which rels are loaded, and their FROM/TO labels,
+//     is the graphschema registry; TestCypherLintCorpusIsClean lints every
+//     executable entry against it.
 //   - ProtectedBy is Asset→Asset, written by collectors from the protected resource to its
 //     security group: (instance|load_balancer)-[:ProtectedBy]->(security_group).
 //   - A workload's IAM role is ExecutesAs OR HasRole (an EC2 instance profile):
@@ -180,7 +181,7 @@ LIMIT 40`,
 		Params:      []string{},
 		Query: `
 MATCH (repo:Repo)-[d:DeploysTo]->(app:K8sWorkload)
-MATCH (app {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (app {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 WHERE app.score >= 61
 RETURN repo, d, app
 ORDER BY app.score DESC

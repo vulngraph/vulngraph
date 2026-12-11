@@ -129,7 +129,7 @@ func assertPromptSchemaIsLoaded(t *testing.T, prompt string) {
 		loaded[r.Name] = true
 	}
 	labels := map[string]bool{}
-	for _, l := range QueryableNodeLabels() {
+	for _, l := range graphschema.QueryableNodeLabels() {
 		labels[l] = true
 	}
 	for _, m := range promptRelToken.FindAllStringSubmatch(prompt, -1) {
@@ -149,23 +149,60 @@ func TestCypherPromptLabelsExist(t *testing.T) {
 	}
 }
 
-// Every queryable label is worded, and every worded label is queryable — a
-// doc for a label nothing loaded reaches would be advertised by nobody, and a
-// queryable label without one would render as a bare name.
-func TestNodeLabelDocsMatchQueryableLabels(t *testing.T) {
-	queryable := map[string]bool{}
-	for _, l := range QueryableNodeLabels() {
-		queryable[l] = true
-		assert.NotEmpty(t, nodeLabelDocs[l], "queryable label %q has no prompt doc", l)
+// propRef matches a property read (a.score) and a property-map key in a node
+// pattern ({exposed: 1}).
+var (
+	propRead   = regexp.MustCompile(`\b[a-z]\w*\.([a-z_]\w*)\b`)
+	propMapKey = regexp.MustCompile(`\(\s*\w*\s*(?::\s*` + "`?" + `\w+` + "`?" + `)?\s*\{([^}]*)\}`)
+)
+
+// registryPropNames is every node and rel property name in the registry.
+func registryPropNames() map[string]bool {
+	names := map[string]bool{}
+	for _, n := range graphschema.NodeLabels {
+		for _, p := range n.Props {
+			names[p.Name] = true
+		}
 	}
-	for l := range nodeLabelDocs {
-		assert.True(t, queryable[l], "nodeLabelDocs words %q, which no loaded rel reaches", l)
+	for _, r := range graphschema.Rels {
+		for _, p := range r.Props {
+			names[p.Name] = true
+		}
 	}
-	for _, unfed := range []string{graphschema.NodeSubnet, graphschema.NodeDNSZone, graphschema.NodeIamPolicy} {
-		assert.False(t, queryable[unfed], "%s is reached by no loaded rel", unfed)
+	return names
+}
+
+// promptPropRefs returns the property names prompt Cypher reads, skipping
+// dotted prose (e.g. "e.g.") the read pattern also matches.
+func promptPropRefs(prompt string) []string {
+	var refs []string
+	for _, m := range propRead.FindAllStringSubmatch(prompt, -1) {
+		if len(m[1]) > 1 {
+			refs = append(refs, m[1])
+		}
 	}
-	block := NodeLabelBlock()
-	for l := range queryable {
-		assert.Contains(t, block, "- "+l+": ")
+	for _, m := range propMapKey.FindAllStringSubmatch(prompt, -1) {
+		for kv := range strings.SplitSeq(m[1], ",") {
+			if k, _, ok := strings.Cut(kv, ":"); ok {
+				refs = append(refs, strings.TrimSpace(k))
+			}
+		}
+	}
+	return refs
+}
+
+// TestPromptPropertiesExist: every property the NL→Cypher prompt's examples
+// and rules read is declared in the registry, so an example cannot teach a
+// column the DDL lacks.
+func TestPromptPropertiesExist(t *testing.T) {
+	known := registryPropNames()
+	refs := promptPropRefs(cypherSystemPrompt)
+	require.NotEmpty(t, refs, "no property references found — extraction regex rotted")
+	for _, ref := range refs {
+		assert.True(t, known[ref], "cypherSystemPrompt reads property %q, which the registry does not declare", ref)
+	}
+	assert.Contains(t, cypherSystemPrompt, graphschema.FlagRule())
+	for _, f := range graphschema.QueryableFlagProps() {
+		assert.Contains(t, graphschema.FlagRule(), f)
 	}
 }

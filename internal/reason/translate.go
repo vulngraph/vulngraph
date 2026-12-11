@@ -33,37 +33,23 @@ func NewCypherTranslator(client llm.Client) *CypherTranslator {
 	return &CypherTranslator{doer: &llmDoer{client: client}}
 }
 
-// cypherSystemPrompt is assembled at init: the relationship-table section is
-// generated from the graphschema registry so the prompt can never advertise
-// an unloaded rel (a rel that exists in the DDL but is not loaded returns
-// zero rows silently). TestCypherPromptRelsAreLoaded pins the examples too.
-var cypherSystemPrompt = cypherPromptHead + RelSchemaBlock() + cypherPromptTail
+// cypherSystemPrompt is assembled at init: the node-label, property and
+// relationship-table sections and the flag rule are generated from the
+// graphschema registry, so the prompt can never advertise an unloaded rel, a
+// label nothing loaded reaches, or a property the DDL lacks.
+// TestCypherPromptRelsAreLoaded and TestPromptPropertiesExist pin the examples too.
+var cypherSystemPrompt = cypherPromptHead + "SCHEMA — " + graphschema.NodeLabelBlock() + "\n" + cypherPromptSentinel +
+	graphschema.RelSchemaBlock() + cypherPromptExamples + cypherPromptRules + "- " + graphschema.FlagRule() + "\n" + cypherPromptRulesTail
 
 const cypherPromptHead = `You are a Ladybug graph database expert. Convert the security analyst's natural-language question into a valid Ladybug Cypher query.
 
-SCHEMA — Node tables:
-  Asset(id, name, type, provider, region, account_id, score INT,
-        exposed INT32, has_kev INT32, exploitable INT32, toxic_combo INT32,
-        privesc_count INT32, expires_at STRING, days_until_expiry INT32, expiring_soon INT32)
-    Common types: ec2_instance, rds_instance, s3_bucket, lambda_function, load_balancer,
-    gce_instance, cloudsql_instance, cloudrun_service, cloud_function,
-    azure_vm, azure_webapp, azure_sql_server, k8s_pod, k8s_deployment, k8s_service,
-    security_group, gcp_firewall, dns_record, elastic_ip, ecs_service,
-    k8s_certificate, acm_certificate, gcp_ssl_certificate
-  K8sWorkload(id, name, type, provider, region, account_id, score INT)
-  IamRole(id, name, provider, account_id, score INT, type, region)
-    Types: iam_role, iam_user, iam_group, gcp_service_account, azure_service_principal
-  Repo(id, name, provider)
-  DataClass(id, classification)  — DSPM sensitivity classes; ids like 'dataclass:pii'
-  ` + "`Group`" + `(id, name, provider)  — SSO groups (e.g. Okta groups). RESERVED label: MUST be escaped as ` + "`Group`" + `
-  PermissionSet(id, name, provider, account_id, grants_admin INT32)  — AWS Identity Center permission sets
-  CloudAccount(id, name, provider, account_id)  — an AWS account; the target SSO access is granted to
+`
 
-Special sentinel: Asset {id: 'internet'} — the target of confirmed and possible exposure edges. For confirmed direct exposure require exposed: 1 on the source node. A positive internet_hops value is a weighted reach distance and can also represent possible public access.
+const cypherPromptSentinel = `Special sentinel: Asset {id: 'internet'} — the target of confirmed and possible exposure edges. For confirmed direct exposure require exposed: 1 on the source node. A positive internet_hops value is a weighted reach distance and can also represent possible public access.
 
 `
 
-const cypherPromptTail = `
+const cypherPromptExamples = `
 EXAMPLES:
 Q: show all internet-exposed assets with high risk
 A: MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -151,6 +137,9 @@ MATCH (ps)-[:GrantsAdmin]->(a:CloudAccount)
 RETURN g.name AS grp, ps.name AS permission_set, collect(a.name) AS accounts
 ORDER BY grp
 
+`
+
+const cypherPromptRules = `
 RULES:
 - Return ONLY the Cypher query — no explanation, no markdown fences
 - For "how many"/"count"/"total"/"average" questions, use an aggregate (count/sum/avg/min/max) with an AS alias and RETURN the scalar — do NOT return whole nodes. Aggregate results come back as a table, not a graph. An aggregate RETURN needs no LIMIT
@@ -158,11 +147,13 @@ RULES:
 - Always add LIMIT (max 200) for queries that RETURN nodes/edges
 - Use ORDER BY score DESC unless another sort is more meaningful
 - score is 0–100 (higher = more risk)
-- Boolean/signal fields (exposed, has_kev, exploitable, toxic_combo, expiring_soon) are INT32 — use = 1 not = true
-- Variable-length paths need an explicit upper bound of at most 6, e.g. (a:IamRole)-[:CanAssume*1..3]->(b:IamRole). The engine caps path depth at 6: a larger upper bound is rejected, and a bare [*] stops at 6 hops
+`
+
+const cypherPromptRulesTail = `- Variable-length paths need an explicit upper bound of at most 6, e.g. (a:IamRole)-[:CanAssume*1..3]->(b:IamRole). The engine caps path depth at 6: a larger upper bound is rejected, and a bare [*] stops at 6 hops
 - Prefer explicit rel types, e.g. -[:CanAssume|CanEscalateTo]->, over untyped (n)-[]->(m) patterns — typed traversal is cheaper and states the question's intent
 - ExposedToInternet rel is Asset→Asset only — EC2 instances and security groups are :Asset nodes (filter by type); for a k8s workload source use ExposedToInternetK8sWorkload
 - The Group node label is a Ladybug RESERVED keyword — ALWAYS write it backtick-escaped: (g:` + "`Group`" + `), never bare (g:Group), which fails to parse. Never use "group" as a RETURN alias or ORDER BY key either — alias it (e.g. AS grp)
+- Package is NOT queryable here: package inventory is served on demand, and a query naming Package, RunsPackage or DependsOn is rejected
 - ProtectedBy direction is (instance|load_balancer)-[:ProtectedBy]->(security_group/NSG) — the protected resource is the source node
 - Never use CREATE, MERGE, SET, DELETE, DROP, COPY, ALTER, CALL, or any write operation`
 

@@ -12,9 +12,10 @@
 // row satisfies); that class is handled by curating presets not to gate an
 // attack-path query on a sparse score (see queryLibrary.ts).
 import { describe, expect, it } from "vitest";
+import examples from "../generated/cypher-examples.json";
 import schema from "../generated/graph-schema.json";
 
-const sources = import.meta.glob(["../routes/*.tsx", "./queryLibrary.ts"], {
+const sources = import.meta.glob(["../routes/*.tsx"], {
   query: "?raw",
   import: "default",
   eager: true,
@@ -129,6 +130,8 @@ describe("frontend Cypher presets are structurally valid vs the loaded schema", 
   for (const [file, src] of Object.entries(sources)) {
     for (const tmpl of cypherTemplates(src)) templates.push({ file, tmpl });
   }
+  // The example library is generated from internal/graphschema/examples.json.
+  for (const ex of examples.examples) templates.push({ file: `examples:${ex.id}`, tmpl: ex.cypher });
 
   it("extraction finds templates (guards against regex rot)", () => {
     expect(templates.length).toBeGreaterThan(10);

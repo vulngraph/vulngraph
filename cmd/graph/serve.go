@@ -737,7 +737,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithRuntimeExpected(runtimeExpectSvc).
 			WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
 			WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
-			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}),
+			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),
 		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader).WithExpectations(runtimeExpectSvc),
@@ -749,7 +749,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			for i, q := range graphstore.NamedQueries {
 				qs[i] = explore.NamedQueryEntry{Name: q.Name, Query: q.Query, Params: q.Params, Inventory: q.Inventory}
 			}
-			return h.WithNamedQueries(qs).WithNodeStats(graphStats)
+			return h.WithNamedQueries(qs).WithNodeStats(graphStats).WithExamples(graphstore.AgentExamples())
 		}(),
 		ChangeWebhook: webhook.NewChangeHandler(connectorSvc, enqueuer),
 		Webhook:       webhook.NewHandler(connectorSvc, enqueuer),

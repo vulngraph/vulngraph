@@ -57,6 +57,14 @@ var mutations = []Mutation{
 		Why:  "walking an already-inventoried virtual filesystem must not report healthy registry images as incomplete",
 	},
 	{
+		Guard: "TestCypherLintCorpusIsClean", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/named_queries.go",
+		Old:  "MATCH (app {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})",
+		New:  "MATCH (app {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})",
+		Why: "a K8sWorkload matched over the Asset-sourced ExposedToInternet table returns zero rows with no error; " +
+			"the corpus lint is what catches a shipped query typed against the wrong rel table",
+	},
+	{
 		Guard: "TestExposureQueryFailureCannotMeanNotExposed", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/repo_cypher.go",
 		Old:  "return false, fmt.Errorf(\"internetReachable: prepare: %w\", err)", New: "return false, nil",
@@ -157,7 +165,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestGitHubInvestigationsReturnExactPaths", Pkg: "./internal/app/graphstore",
-		File: "frontend/src/lib/queryLibrary.ts",
+		File: "internal/graphschema/examples.json",
 		Old:  "coalesce(scope.coverage, 'unknown') AS coverage",
 		New:  "coalesce(scope.coverage, 'complete') AS coverage",
 		Why:  "presents an unresolved GitHub App token target as completely observed in the evidence table",
@@ -680,6 +688,20 @@ var mutations = []Mutation{
 		Old:  "\"runs_image\"",
 		New:  "\"runs_imagez\"",
 		Why:  "the committed frontend derivation drifting from the registry — a frontend reading a stale edge-type set, silently",
+	},
+	{
+		Guard: "TestMarkdownDocIsCurrent", Pkg: "./internal/graphschema",
+		File: "docs/graph-schema.md",
+		Old:  "\n### IamRole\n",
+		New:  "\n### IamRoles\n",
+		Why:  "the human schema reference drifting from the registry agents read — a doc that names a label the graph lacks",
+	},
+	{
+		Guard: "TestExportExamplesJSONIsFresh", Pkg: "./internal/graphschema",
+		File: "frontend/src/generated/cypher-examples.json",
+		Old:  "\"id\": \"iam-roles-owner\"",
+		New:  "\"id\": \"iam-roles-owner-stale\"",
+		Why:  "the console's example library drifting from the catalogue agents are shown — two copies that disagree, silently",
 	},
 	{
 		Guard: "TestExportBandsJSONIsFresh", Pkg: "./internal/app/enrich",

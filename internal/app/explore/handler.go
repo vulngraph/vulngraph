@@ -2,6 +2,8 @@ package explore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/cypherlint"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 
@@ -48,6 +52,7 @@ type Handler struct {
 	cypher       CypherRunner      // optional; nil when Ladybug is not running
 	nodeStats    NodeStatsProvider // optional; nil when no graph engine is configured
 	namedQueries []NamedQueryEntry
+	examples     []graphschema.Example // worked examples served with the schema
 	now          func() time.Time
 
 	// healthMu also serialises probing, so concurrent callers share one run.
@@ -61,7 +66,14 @@ type Handler struct {
 const queryHealthTTL = time.Minute
 
 func NewHandler(svc *Service, cypher CypherRunner) *Handler {
-	return &Handler{svc: svc, cypher: cypher, now: time.Now}
+	return &Handler{svc: svc, cypher: cypher, examples: graphschema.CypherExamples(), now: time.Now}
+}
+
+// WithExamples sets the worked examples GET /api/graph/schema serves; the
+// catalogue alone by default (serve adds the named queries).
+func (h *Handler) WithExamples(ex []graphschema.Example) *Handler {
+	h.examples = ex
+	return h
 }
 
 // WithNodeStats wires the NodeStatsProvider behind GET /api/graph/{status,stats}.
@@ -429,7 +441,7 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	// A query the read-only guard rejects is the caller's error (400): refuse
 	// it here, before spending an engine (or worker RPC) round trip.
 	if msg := cypherRejection(req.Query); msg != "" {
-		errs.WriteHTTPError(w, errs.InvalidInput(msg))
+		errs.WriteHTTPErrorViolations(w, errs.InvalidInput(msg), lintViolations(req.Query))
 		return
 	}
 	maxNodes, maxEdges := cypherCaps(req.MaxNodes, req.MaxEdges)
@@ -439,7 +451,7 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &rej):
 		// Syntax/binder/catalog errors carry the engine's reason, in-process or
 		// across the worker RPC; it can quote only the caller's own query.
-		errs.WriteHTTPError(w, errs.InvalidInput(rej.Reason))
+		errs.WriteHTTPErrorViolations(w, errs.InvalidInput(rej.Reason), lintViolations(req.Query))
 		return
 	case errors.Is(err, ErrQueryTimeout):
 		log.FromContext(r.Context()).Warn().Err(err).Msg("graph cypher timed out")
@@ -451,6 +463,120 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(r.Context(), w, http.StatusOK, res.NonNil())
+}
+
+// graphSchemaResponse is GET /api/graph/schema: the registry export
+// (graph-schema.json's document) and the worked examples.
+type graphSchemaResponse struct {
+	Schema   json.RawMessage   `json:"schema"`
+	Examples []exampleResponse `json:"examples"`
+}
+
+type exampleResponse struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Category    string   `json:"category"`
+	Cypher      string   `json:"cypher"`
+	Params      []string `json:"params,omitempty"`
+	Source      string   `json:"source"`
+}
+
+// GraphSchema serves the graph schema: the full JSON document with worked
+// examples, or with format=digest the agent-sized Markdown digest. The body is
+// static per build, so its hash is a strong ETag and If-None-Match answers 304.
+// Route: GET /api/graph/schema.
+func (h *Handler) GraphSchema(w http.ResponseWriter, r *http.Request) {
+	var body []byte
+	contentType := "application/json"
+	switch format := r.URL.Query().Get("format"); format {
+	case "digest":
+		body, contentType = []byte(graphschema.Digest()), "text/markdown; charset=utf-8"
+	case "", "json":
+		schema, err := graphschema.ExportJSON()
+		if err != nil {
+			log.FromContext(r.Context()).Error().Err(err).Msg("graph schema export failed")
+			errs.WriteHTTPError(w, errs.Internal("graph schema export failed"))
+			return
+		}
+		resp := graphSchemaResponse{Schema: schema, Examples: make([]exampleResponse, 0, len(h.examples))}
+		for _, ex := range h.examples {
+			resp.Examples = append(resp.Examples, exampleResponse(ex))
+		}
+		if body, err = json.Marshal(resp); err != nil {
+			errs.WriteHTTPError(w, errs.Internal("graph schema export failed"))
+			return
+		}
+	default:
+		errs.WriteHTTPError(w, errs.InvalidInput(fmt.Sprintf("format %q is not supported: use json or digest", format)))
+		return
+	}
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body) // a failed write is the client's closed connection
+}
+
+// lintViolations is the schema linter's account of q, attached to a 400 so
+// the caller learns what to change, not only the engine's message. Nil when
+// the linter finds nothing.
+func lintViolations(q string) *errs.ValidationErrors {
+	issues := cypherlint.Lint(q)
+	if len(issues) == 0 {
+		return nil
+	}
+	ve := &errs.ValidationErrors{}
+	for _, is := range issues {
+		ve.AddViolation("query", cypherlint.Summary([]cypherlint.Issue{is}))
+	}
+	return ve
+}
+
+// validateRequest is the body of POST /api/graph/cypher/validate.
+type validateRequest struct {
+	Query string `json:"query"`
+}
+
+// validateIssueResponse is one problem validate found in a query.
+type validateIssueResponse struct {
+	Pos     int    `json:"pos"`
+	Line    int    `json:"line"`
+	Col     int    `json:"col"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+type validateResponse struct {
+	OK     bool                    `json:"ok"`
+	Errors []validateIssueResponse `json:"errors"`
+}
+
+// ValidateCypher checks a Cypher query against the read-only guard and the
+// graph schema without running it. Route: POST /api/graph/cypher/validate.
+func (h *Handler) ValidateCypher(w http.ResponseWriter, r *http.Request) {
+	var req validateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with a query field"))
+		return
+	}
+	if req.Query == "" {
+		errs.WriteHTTPError(w, errs.InvalidInput("query is required"))
+		return
+	}
+	res := cypherlint.Validate(req.Query)
+	resp := validateResponse{OK: res.OK, Errors: make([]validateIssueResponse, 0, len(res.Errors))}
+	for _, is := range res.Errors {
+		resp.Errors = append(resp.Errors, validateIssueResponse(is))
+	}
+	writeJSON(r.Context(), w, http.StatusOK, resp)
 }
 
 // cypherRejection explains why the read-only guard refuses q, or returns ""

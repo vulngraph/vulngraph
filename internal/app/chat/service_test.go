@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
-	"github.com/vulngraph/vulngraph/internal/reason"
 )
 
 // TestPageContextBlock_FencesUntrustedContent is the regression guard for the
@@ -99,7 +98,7 @@ func TestSystemPromptSchemaIsLoaded(t *testing.T) {
 		require.Contains(t, systemPrompt, "  "+r.Name+" ", "loaded rel %q missing from the prompt", r.Name)
 	}
 	labels := map[string]bool{}
-	for _, l := range reason.QueryableNodeLabels() {
+	for _, l := range graphschema.QueryableNodeLabels() {
 		labels[l] = true
 	}
 	relToken := regexp.MustCompile(`\[\s*\w*\s*:\s*([A-Za-z_|]+)\s*\]`)
@@ -120,4 +119,23 @@ func TestSystemPromptSchemaIsLoaded(t *testing.T) {
 	for _, gone := range []string{"EC2Instance", "SecurityGroup"} {
 		require.NotContains(t, systemPrompt, gone, "%s has no node table", gone)
 	}
+}
+
+// TestRunCypherDescriptionFromRegistry: the run_cypher tool names exactly the
+// queryable labels, Group backticked, and never Package, which run_cypher
+// rejects. The system prompt's generated schema carries every property.
+func TestRunCypherDescriptionFromRegistry(t *testing.T) {
+	desc := runCypherDescription()
+	require.NotContains(t, desc, "Package", "run_cypher rejects Package; the tool must not advertise it")
+	for _, l := range graphschema.QueryableNodeLabels() {
+		require.Contains(t, desc, graphschema.CypherLabel(l), "queryable label %q missing", l)
+	}
+	require.Contains(t, desc, "`Group`")
+	for _, l := range graphschema.QueryableNodeLabels() {
+		n, _ := graphschema.NodeLabelByName(l)
+		for _, p := range n.Props {
+			require.Contains(t, systemPrompt, p.Name+" ", "system prompt lacks %s.%s", l, p.Name)
+		}
+	}
+	require.NotContains(t, systemPrompt, "IamRole node (Cypher-queryable) fields", "the hand-written field list is generated now")
 }

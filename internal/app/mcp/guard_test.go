@@ -10,6 +10,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/executor"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 type fakeCypher struct{ ran []string }
@@ -113,4 +114,27 @@ func TestToolsCall_ExecuteAction_AdminOnly(t *testing.T) {
 	resp := rpcCtx(t, adminCtx(), h, toolCall(t, "execute_action", args))
 	require.Nil(t, resp.Error)
 	require.Equal(t, 1, ex.calls)
+}
+
+// TestRunCypherDescriptionFromRegistry: run_cypher advertises exactly the
+// queryable labels and loaded rels, Group backticked, and never Package, which
+// it rejects. The description once listed Package and omitted Group,
+// PermissionSet, DataClass and CloudAccount.
+func TestRunCypherDescriptionFromRegistry(t *testing.T) {
+	desc := runCypherDescription()
+	require.NotContains(t, desc, "Package", "run_cypher rejects Package; the tool must not advertise it")
+	for _, l := range graphschema.QueryableNodeLabels() {
+		require.Contains(t, desc, graphschema.CypherLabel(l), "queryable label %q missing", l)
+	}
+	for _, r := range graphschema.Rels {
+		entry := r.Name + " (" + r.From + "→" + r.To + ")"
+		if r.Loaded {
+			require.Contains(t, desc, entry, "loaded rel %q missing", r.Name)
+		} else {
+			require.NotContains(t, desc, entry, "unloaded rel %q advertised", r.Name)
+		}
+	}
+	for _, f := range graphschema.QueryableFlagProps() {
+		require.Contains(t, desc, f)
+	}
 }

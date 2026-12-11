@@ -2,11 +2,13 @@
 
 The Graph page offers Cypher investigations and point-and-click presets.
 Pick one from **Browse all queries**, or paste a Cypher example into an MCP client's `run_cypher` tool.
-They are read-only and run against the graph Vulngraph builds from your connectors. Node labels are
-`Asset`, `IamRole`, `Repo` and `K8sWorkload`; [`architecture.md`](architecture.md) describes the graph.
+They are read-only and run against the graph Vulngraph builds from your connectors. The queryable
+node labels are `Asset`, `IamRole`, `Repo`, `K8sWorkload`, `` `Group` ``, `PermissionSet`, `DataClass`
+and `CloudAccount`; [`architecture.md`](architecture.md) describes the graph.
 Score thresholds are the current bands (page 81, high 61, pipeline 50).
 
-The UI catalogue is in `frontend/src/lib/queryLibrary.ts`. The examples below cover
+The UI catalogue is `internal/graphschema/examples.json`, the same list agents are offered. Every
+entry is checked against the graph schema in CI. The examples below cover
 common investigations; the GitHub examples are also tested against the native graph.
 
 Package inventory is queried on demand. Use the structured graph query/expand

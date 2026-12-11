@@ -366,12 +366,16 @@ func newMux(h Handlers) *http.ServeMux {
 	// return rows is itself information about the estate.
 	mux.HandleFunc("GET /api/graph/queries/health", authH.RequireAuth(cypherPool(h.Explore.QueryHealth)))
 	mux.HandleFunc("GET /api/graph/stats", authH.RequireAuth(h.Explore.Stats))
+	// Auth required like every graph route; the schema is static per build.
+	mux.HandleFunc("GET /api/graph/schema", authH.RequireAuth(h.Explore.GraphSchema))
 	// Each spec is up to steps x hops neighbour reads, so it spends from the
 	// same per-user budget as caller Cypher.
 	mux.HandleFunc("POST /api/graph/query", authH.RequireAuth(cypherPool(h.Explore.Query)))
 	mux.HandleFunc("POST /api/graph/translate", authH.RequireAuth(llm(h.Explore.Translate)))
 	mux.HandleFunc("GET /api/graph/expand", authH.RequireAuth(h.Explore.Expand))
 	mux.HandleFunc("POST /api/graph/cypher", authH.RequireAuth(cypherPool(h.Explore.Cypher)))
+	// Validation lints the query without running it, so it spends no engine budget.
+	mux.HandleFunc("POST /api/graph/cypher/validate", authH.RequireAuth(h.Explore.ValidateCypher))
 	mux.HandleFunc("POST /api/graph/nl", authH.RequireAuth(llm(h.Explore.NL)))
 
 	// Data Security (DSPM). Tile counts and the worklist predicate are computed

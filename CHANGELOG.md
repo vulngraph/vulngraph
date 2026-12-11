@@ -9,6 +9,26 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- Agents can read the graph schema and the worked Cypher examples. `GET /api/graph/schema` returns every label,
+  property, relationship and example as JSON, or a short Markdown digest with `?format=digest`, with an `ETag`.
+  The MCP tools `get_graph_schema` (one label in full with `label`) and `list_graph_examples`, the MCP resources
+  `vulngraph://graph/schema`, `vulngraph://graph/schema.json` and `vulngraph://graph/examples`, and a chat
+  `get_graph_schema` tool serve the same content, and [the graph schema reference](docs/graph-schema.md) is
+  generated from it. The MCP server instructions now say to read the schema and validate a query before running it.
+- The Graph page's Cypher examples are one catalogue, `internal/graphschema/examples.json`, shared with the API and
+  MCP and checked against the schema in CI.
+- `validate_cypher` checks a Cypher query against the read-only guard and the graph schema without running it,
+  as an MCP tool, a chat tool and `POST /api/graph/cypher/validate`. It reports unknown labels, relationships and
+  properties (with a did-you-mean), relationships that are not loaded or are used against their direction, an
+  unescaped `` `Group` ``, the package labels Cypher cannot query, and flags compared to `true`/`false`. A query
+  the engine refuses now reaches an MCP client as invalid params with the reason and those hints instead of
+  "tool execution failed", a timeout says how long the limit is, chat `run_cypher` errors carry the hints, and a
+  400 from `/api/graph/cypher` lists them as `violations`.
+- The graph schema the NL→Cypher prompt, the chat assistant and the MCP and chat `run_cypher` tools describe is
+  now generated from one registry, with every node property, its type and its meaning (flags are `= 1`, closed
+  value sets such as `trust_entry` are listed). `run_cypher` no longer advertises `Package`, which it rejects,
+  and now lists `` `Group` ``, `PermissionSet`, `DataClass` and `CloudAccount`. `graph-schema.json` gains node
+  labels, properties and a fingerprint.
 - Deeper Cloudflare coverage. An Access application now carries its policies in precedence order
   (decision and the kinds of selector in include, exclude and require; no selector values are stored),
   with three checks: `cloudflare-access-bypass-everyone`, `cloudflare-access-allow-everyone` and

@@ -1234,12 +1234,42 @@ export interface paths {
          *     ALTER, or CALL are rejected with 400 (as are multiple statements and
          *     query shapes the engine cannot run safely). A query the engine cannot
          *     parse or bind (syntax error, unknown label, property, variable or
-         *     function) is also a 400, with the engine's message as `detail`. A query
+         *     function) is also a 400, with the engine's message as `detail`. Either
+         *     400 carries the schema linter's findings, when it has any, as
+         *     `violations` (field `query`), the same checks as
+         *     `POST /api/graph/cypher/validate`. A query
          *     that exceeds the engine's per-query timeout is a 504. Results are capped
          *     at max_nodes/max_edges. Returns 503 when the Ladybug graph engine is
          *     unavailable and 500 when it fails.
          */
         post: operations["queryCypher"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/cypher/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a Cypher query against the read-only guard and the graph schema without running it
+         * @description Applies the read-only guard and a schema linter generated from the graph
+         *     schema registry: unknown labels, relationship types and properties,
+         *     relationships that are not loaded, a relationship used against its
+         *     FROM/TO direction, an unescaped reserved label (`Group`), the package
+         *     inventory labels Cypher cannot query, and flags compared to true/false.
+         *     The linter reports only what the pattern pins down, so `ok: true` means
+         *     no problem was found, not that the query returns rows. The query is
+         *     never executed. A missing or empty query is a 400.
+         */
+        post: operations["validateCypher"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1296,6 +1326,33 @@ export interface paths {
         };
         /** Graph node counts and readiness */
         get: operations["getGraphStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The graph schema and worked Cypher examples, for people and agents
+         * @description The node labels with their properties (type, meaning, closed value sets),
+         *     the relationship tables with their FROM/TO labels, properties and whether
+         *     they are loaded (traversable), the edge types, and the worked Cypher
+         *     examples: the console's catalogue plus the named queries that run as
+         *     Cypher. `format=digest` returns the agent-sized Markdown digest instead:
+         *     the query rules, queryable labels and properties, loaded relationships
+         *     and ten worked examples. The body is static per build; send its `ETag`
+         *     back as `If-None-Match` to get a 304.
+         */
+        get: operations["getGraphSchema"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3718,6 +3775,27 @@ export interface components {
         TranslateRequest: {
             natural_language: string;
         };
+        CypherIssue: {
+            /** @description Byte offset of the issue in the query. */
+            pos: number;
+            /** @description 1-based line. */
+            line: number;
+            /** @description 1-based column. */
+            col: number;
+            /**
+             * @description Stable issue code.
+             * @enum {string}
+             */
+            code: "empty_query" | "not_read_only" | "unterminated_literal" | "unknown_label" | "unknown_rel" | "unloaded_rel" | "wrong_direction" | "endpoint_mismatch" | "unknown_property" | "reserved_label_unquoted" | "on_demand_only" | "flag_compared_to_bool";
+            message: string;
+            /** @description What to change, such as a did-you-mean suggestion. */
+            hint?: string;
+        };
+        CypherValidation: {
+            /** @description True when no issue was found. */
+            ok: boolean;
+            errors: components["schemas"]["CypherIssue"][];
+        };
         /** @description A graph result plus the Cypher that was generated and run. */
         NLResult: {
             nodes: components["schemas"]["GraphNode"][];
@@ -3819,6 +3897,62 @@ export interface components {
             multi_hop_may_be_incomplete: boolean | null;
             /** @description The node tables above one node group, sorted by label; empty when there are none or nothing was measured. */
             oversized_node_tables: components["schemas"]["OversizedNodeTable"][];
+        };
+        GraphSchemaProp: {
+            name: string;
+            /**
+             * @description flag is an INT32 that is 1 for yes and 0 for no.
+             * @enum {string}
+             */
+            type: "string" | "int" | "flag" | "float";
+            doc: string;
+            values?: string[];
+        };
+        /** @description The registry export, the same document as the frontend's generated graph-schema.json. */
+        GraphSchemaExport: {
+            /** @description First 16 hex characters of the SHA-256 of the export. */
+            fingerprint: string;
+            nodes: {
+                name: string;
+                doc: string;
+                /** @description True when a loaded relationship reaches the label. */
+                queryable: boolean;
+                /** @description True when the label must be backtick-quoted. */
+                reserved?: boolean;
+                asset_types?: string[];
+                props: components["schemas"]["GraphSchemaProp"][];
+            }[];
+            rels: {
+                name: string;
+                from: string;
+                to: string;
+                /** @description True when the relationship is traversable. */
+                loaded: boolean;
+                expand: boolean;
+                doc: string;
+                props: components["schemas"]["GraphSchemaProp"][];
+            }[];
+            edge_types: {
+                type: string;
+                rel?: string;
+                tier: string;
+                doc: string;
+            }[];
+        };
+        CypherExampleEntry: {
+            id: string;
+            title: string;
+            description: string;
+            category: string;
+            cypher: string;
+            /** @description Parameters the query needs bound. */
+            params?: string[];
+            /** @enum {string} */
+            source: "catalogue" | "named_query";
+        };
+        GraphSchemaDocument: {
+            schema: components["schemas"]["GraphSchemaExport"];
+            examples: components["schemas"]["CypherExampleEntry"][];
         };
         QueryHealth: {
             name: string;
@@ -6530,6 +6664,38 @@ export interface operations {
             504: components["responses"]["GatewayTimeout"];
         };
     };
+    validateCypher: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Cypher query string to check.
+                     * @example MATCH (w:K8sWorkload)-[:ExecutesAs]->(r:IamRole) RETURN w LIMIT 10
+                     */
+                    query: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The validation result. `ok` is true when no issue was found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CypherValidation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
     queryNL: {
         parameters: {
             query?: never;
@@ -6609,6 +6775,42 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getGraphSchema: {
+        parameters: {
+            query?: {
+                format?: "json" | "digest";
+            };
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The schema document, or the Markdown digest for format=digest. */
+            200: {
+                headers: {
+                    /** @description Hash of the body; changes whenever the schema or examples change. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphSchemaDocument"];
+                    "text/markdown": string;
+                };
+            };
+            /** @description The caller's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     getGraphQueriesHealth: {

@@ -214,6 +214,8 @@ var (
 	ErrInvalidQuery = errors.New("explore: invalid graph query")
 	// ErrQueryTimeout is a Cypher query that ran out of time in the engine.
 	ErrQueryTimeout = errors.New("explore: graph query timed out")
+	// ErrQueryResourceLimit matches every *QueryResourceLimit.
+	ErrQueryResourceLimit = errors.New("explore: graph query exceeded a resource limit")
 )
 
 // CypherQueryTimeout is the engine's time limit for one caller Cypher query.
@@ -230,3 +232,16 @@ func (e *QueryRejection) Error() string { return "explore: invalid graph query: 
 
 // Is makes errors.Is(err, ErrInvalidQuery) match any rejection.
 func (e *QueryRejection) Is(target error) bool { return target == ErrInvalidQuery }
+
+// QueryResourceLimit is a Cypher query the engine stopped for outgrowing a
+// bound it keeps: its memory pool or result cap, or the value nesting
+// depth. The query was valid; its shape asks for more than the engine
+// gives one query. Reason is the engine's message, safe to return.
+type QueryResourceLimit struct{ Reason string }
+
+func (e *QueryResourceLimit) Error() string {
+	return "explore: graph query exceeded a resource limit: " + e.Reason
+}
+
+// Is makes errors.Is(err, ErrQueryResourceLimit) match any resource limit.
+func (e *QueryResourceLimit) Is(target error) bool { return target == ErrQueryResourceLimit }

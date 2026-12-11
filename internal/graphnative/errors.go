@@ -26,6 +26,10 @@ const (
 	// ClassRuntime is any other failure while the query ran, such as a
 	// division by zero or a failed implicit cast.
 	ClassRuntime
+	// ClassResourceLimit is a query that outgrew a bound the engine keeps
+	// on its resources: its memory pool or result cap (the buffer-pool
+	// message), or the value nesting depth.
+	ClassResourceLimit
 )
 
 // Error is every error a plan returns.

@@ -266,6 +266,12 @@ func TestHostileQueriesStayBounded(t *testing.T) {
 			cases = append(cases, hostileCase{name: fmt.Sprintf("%d x %s", terms, f.name), query: q})
 		}
 	}
+	// WITH * projects every variable in scope: thousands of variables under
+	// thousands of stars, the longest query the parser accepts.
+	head := starHead(2700, "")
+	stars := (cypher.MaxQueryBytes - len(head) - len("RETURN v0")) / len("WITH * ")
+	cases = append(cases, hostileCase{name: "many vars x WITH *", mustFail: true,
+		query: head + strings.Repeat("WITH * ", stars) + "RETURN v0"})
 	const deadline = time.Second
 	depthCap := h.hasValueDepthCap()
 	for _, tc := range cases {
@@ -276,6 +282,63 @@ func TestHostileQueriesStayBounded(t *testing.T) {
 			h.check(t, tc.name, deadline, h.run(tc.query, deadline), tc.mustFail)
 		})
 	}
+	t.Run("many cached star variants", func(t *testing.T) { h.checkPlanCacheBounded(t) })
+}
+
+// starHead is a WITH binding n variables, named with tag so heads differ.
+func starHead(n int, tag string) string {
+	vs := make([]string, n)
+	for i := range vs {
+		vs[i] = fmt.Sprintf("1 AS v%s%d", tag, i)
+	}
+	return "WITH " + strings.Join(vs, ", ") + " "
+}
+
+// checkPlanCacheBounded runs distinct cacheable queries whose plans are
+// large for their text, far past the cache's plan count and size budget,
+// and checks the cache stays within its budget and the heap with it.
+func (h *hostileHarness) checkPlanCacheBounded(t *testing.T) {
+	// The heap is measured after a full GC, so the harness's low GC target
+	// only slows the loop.
+	defer debug.SetGCPercent(debug.SetGCPercent(100))
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	runtime.GC()
+	base := heapObjects(sample)
+	start := time.Now()
+	var peakCache int64
+	// Past the plan count cap; the race build runs fewer, still several
+	// times the size budget.
+	n := 1100
+	if raceSlowdown > 1 {
+		n = 300
+	}
+	for i := range n {
+		var q string
+		switch i % 3 {
+		case 0: // as wide as the cache takes: 960 slots
+			q = starHead(160, fmt.Sprint(i)) + strings.Repeat("WITH * ", 5) + "RETURN 1 AS s"
+		case 1: // wider than the cache takes: 1,120 slots
+			q = starHead(160, fmt.Sprint(i)) + strings.Repeat("WITH * ", 6) + "RETURN 1 AS s"
+		default: // a 4 KB expression
+			q = fmt.Sprintf("RETURN %d", i) + strings.Repeat("+1", 2030) + " AS s"
+		}
+		require.LessOrEqual(t, len(q), maxCachedQueryBytes)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, err := h.svc.RunCypher(ctx, q, 0, 0)
+		cancel()
+		require.NoError(t, err, "query %d", i)
+		if i%3 == 1 {
+			_, cached := h.eng.plans.Load(planKey(q, cypherMaxPathDepth, nil))
+			require.False(t, cached, "a plan wider than maxCachedPlanSlots was cached")
+		}
+		peakCache = max(peakCache, h.eng.planBytes.Load())
+	}
+	runtime.GC()
+	grown := heapObjects(sample) - base
+	t.Logf("%d cacheable plans in %s: cache estimate peak %.1f MB, %d plans held, heap grown %.1f MB",
+		n, time.Since(start).Round(time.Millisecond), float64(peakCache)/(1<<20), h.eng.planCount.Load(), float64(grown)/(1<<20))
+	assert.LessOrEqual(t, peakCache, int64(maxCachedPlanBytes), "plan cache estimate past its budget")
+	assert.LessOrEqual(t, grown, int64(maxCachedPlanBytes)+h.poolBytes, "plans held past the cache's budget")
 }
 
 // hostileGen composes the hostile building blocks at random: big strings,

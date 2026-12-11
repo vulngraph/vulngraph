@@ -54,7 +54,7 @@ var errTooDeep = fmt.Errorf("value nested deeper than %d levels", maxValueDepth)
 // checkDepth refuses a value, or a walk, d levels deep past the cap.
 func checkDepth(d int) {
 	if d > maxValueDepth {
-		fail(ClassRuntime, "Runtime exception: value nested deeper than %d levels.", maxValueDepth)
+		fail(ClassResourceLimit, "Runtime exception: value nested deeper than %d levels.", maxValueDepth)
 	}
 }
 

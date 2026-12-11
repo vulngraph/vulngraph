@@ -45,7 +45,7 @@ func bindRange(_ *binder, args []*cexpr) *cexpr {
 		}
 		n := rangeLen(from, to, step)
 		if n > maxRange {
-			fail(ClassRuntime, bufferFullMessage)
+			fail(ClassResourceLimit, bufferFullMessage)
 		}
 		// Each item is a slot and its boxed INT64; the list is charged
 		// once built (charged).
@@ -79,7 +79,7 @@ func rangeLen(from, to, step int64) int64 {
 // the check divides, so a huge n cannot wrap the product.
 func repeatBytes(s, n int64) int64 {
 	if s > 0 && n > maxRange/s {
-		fail(ClassRuntime, bufferFullMessage)
+		fail(ClassResourceLimit, bufferFullMessage)
 	}
 	return s * n
 }

@@ -1257,7 +1257,12 @@ export interface paths {
          *     function) is also a 400, with the engine's message as `detail`. Either
          *     400 carries the schema linter's findings, when it has any, as
          *     `violations` (field `query`), the same checks as
-         *     `POST /api/graph/cypher/validate`. A query
+         *     `POST /api/graph/cypher/validate`. A query over 65536 bytes, or one
+         *     past the engine's structural caps (syntax nodes, pattern elements,
+         *     bound variables and projected items), is a 400 without `violations`.
+         *     A valid query that outgrows a resource limit the engine keeps on one
+         *     query (its memory pool or result cap, or the value nesting depth) is
+         *     a 422, with the engine's reason in `detail`. A query
          *     that exceeds the engine's per-query timeout is a 504. Results are capped
          *     at max_nodes/max_edges. Returns 503 when the in-memory graph engine is
          *     unavailable and 500 when it fails.
@@ -1287,7 +1292,8 @@ export interface paths {
          *     inventory labels Cypher cannot query, and flags compared to true/false.
          *     The linter reports only what the pattern pins down, so `ok: true` means
          *     no problem was found, not that the query returns rows. The query is
-         *     never executed. A missing or empty query is a 400.
+         *     never executed. A missing or empty query, or one over 65536 bytes, is
+         *     a 400.
          */
         post: operations["validateCypher"];
         delete?: never;
@@ -4679,7 +4685,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Unprocessable entity — request body is well-formed JSON but fails validation. */
+        /** @description Unprocessable content — the request is well-formed but cannot be carried out (fails validation, or exceeds a resource limit). */
         UnprocessableEntity: {
             headers: {
                 [name: string]: unknown;
@@ -6782,6 +6788,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            422: components["responses"]["UnprocessableEntity"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
             504: components["responses"]["GatewayTimeout"];

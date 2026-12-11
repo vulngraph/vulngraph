@@ -312,7 +312,7 @@ func TestExecutorResultCaps(t *testing.T) {
 	_, err = p.Run(context.Background(), snap, nil, RunOptions{MaxCells: 3})
 	var ne *Error
 	require.ErrorAs(t, err, &ne)
-	assert.Equal(t, ClassRuntime, ne.Class)
+	assert.Equal(t, ClassResourceLimit, ne.Class)
 	assert.Equal(t, bufferFullMessage, ne.Message)
 
 	rows, err := p.Run(context.Background(), snap, nil, RunOptions{})

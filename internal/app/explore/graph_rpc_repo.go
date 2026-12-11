@@ -114,13 +114,16 @@ func (r *EngineRPCRepo) post(ctx context.Context, client *http.Client, path stri
 // rpcError decodes the worker's problem+json failure back into the sentinel
 // the worker classified it as (graphstore's writeQueryError), keyed on the
 // typed err_code rather than the message: a rejected query stays the caller's
-// 400 and an engine timeout stays a timeout across the pod boundary.
+// 400, a query past a resource limit its 422, and an engine timeout a
+// timeout across the pod boundary.
 func rpcError(path string, resp *http.Response) error {
 	var p errs.ErrorResponse
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&p)
 	switch p.ErrCode {
 	case errs.CodeInvalidInput.String():
 		return &QueryRejection{Reason: p.Detail}
+	case errs.CodeUnprocessable.String():
+		return &QueryResourceLimit{Reason: p.Detail}
 	case errs.CodeTimeout.String():
 		return fmt.Errorf("RPC %s: %w", path, ErrQueryTimeout)
 	}

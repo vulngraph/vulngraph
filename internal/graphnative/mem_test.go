@@ -89,7 +89,7 @@ func TestPoolBoundsBuiltValues(t *testing.T) {
 			start := time.Now()
 			alloc, held, err := runPooled(t, q, 10*time.Second)
 			require.Error(t, err)
-			assert.Equal(t, ClassRuntime, errClass(t, err), "%v", err)
+			assert.Equal(t, ClassResourceLimit, errClass(t, err), "%v", err)
 			assert.Equal(t, bufferFullMessage, err.Error())
 			assertAllocBounded(t, alloc)
 			assert.Zero(t, held, "the pool must be released")

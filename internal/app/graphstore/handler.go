@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -48,12 +49,17 @@ func internalErr(w http.ResponseWriter, err error) {
 // writeQueryError maps a Cypher failure to the problem+json status and
 // err_code that explore.EngineRPCRepo decodes back into the same sentinel on the
 // serve pod: a rejected query is INVALID_INPUT (400) carrying the engine's
-// reason, an engine timeout TIMEOUT (504); anything else is a 500.
+// reason, a query past a resource limit UNPROCESSABLE (422) carrying it, an
+// engine timeout TIMEOUT (504); anything else is a 500.
 func writeQueryError(w http.ResponseWriter, r *http.Request, err error, msg string) {
 	var rej *explore.QueryRejection
+	var lim *explore.QueryResourceLimit
 	switch {
 	case errors.As(err, &rej):
 		badRequest(w, rej.Reason)
+	case errors.As(err, &lim):
+		log.FromContext(r.Context()).Warn().Err(err).Msg(msg)
+		errs.WriteHTTPError(w, errs.Unprocessable(lim.Reason))
 	case errors.Is(err, explore.ErrQueryTimeout):
 		log.FromContext(r.Context()).Warn().Err(err).Msg(msg)
 		errs.WriteHTTPError(w, errs.Timeout("graph query timed out"))
@@ -168,6 +174,11 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The parser's length cap, before the guard lexes the text.
+	if msg := cypher.LengthRefusal(req.Query); msg != "" {
+		badRequest(w, msg)
+		return
+	}
 	// Safety: allowlist read-only Cypher (see graphquery.IsReadOnly). This is
 	// defense-in-depth — the service chokepoint validates again.
 	if !graphquery.IsReadOnly(req.Query) {

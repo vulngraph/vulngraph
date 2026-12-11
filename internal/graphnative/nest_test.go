@@ -29,7 +29,7 @@ func TestDepthCapRefusesDeepValues(t *testing.T) {
 			start := time.Now()
 			_, held, err := runPooled(t, q, 10*time.Second)
 			require.Error(t, err)
-			assert.Equal(t, ClassRuntime, errClass(t, err))
+			assert.Equal(t, ClassResourceLimit, errClass(t, err))
 			assert.Equal(t, deepMessage, err.Error())
 			assert.Zero(t, held)
 			assert.Less(t, time.Since(start), time.Second)

@@ -3,6 +3,7 @@ package graphnative
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/cypher"
@@ -21,6 +22,16 @@ type Options struct {
 	// their types only. A parameter absent here binds as NULL.
 	Params map[string]any
 }
+
+// MaxPlanSlots caps the slots a query binds across its branches: one per
+// variable, projected item, aggregate and lambda parameter. Each costs the
+// plan a few hundred bytes, and WITH * multiplies them (every star projects
+// every variable in scope), so the parser's syntax-node cap does not bound
+// them. The shipped corpus binds at most 26.
+const MaxPlanSlots = 10_000
+
+// tooManySlotsMessage refuses a query past MaxPlanSlots.
+var tooManySlotsMessage = fmt.Sprintf("Binder exception: the query binds more than %d variables and projected items, the limit.", MaxPlanSlots)
 
 // readOnlyMessage is the reason a write is refused with.
 const readOnlyMessage = "the engine plans this query as a write; only read-only queries are permitted"
@@ -160,7 +171,12 @@ type binder struct {
 	fold *runner
 }
 
+// newSlot allocates a row slot, refusing the query past MaxPlanSlots.
 func (b *binder) newSlot() int {
+	if b.plan.slots >= MaxPlanSlots {
+		fail(ClassRejected, "%s", tooManySlotsMessage)
+	}
+	b.plan.slots++
 	b.nslots++
 	return b.nslots - 1
 }
@@ -219,7 +235,10 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 	}
 	var items []item
 	if p.Items.Star {
+		// newSlot counts each of the star's items against MaxPlanSlots as
+		// it binds them, so the expansion is refused as it passes the cap.
 		for _, name := range b.sc.order {
+			b.fold.tick()
 			items = append(items, item{expr: &cypher.Variable{Name: name}, alias: name, text: name})
 		}
 		if len(items) == 0 {
@@ -441,7 +460,7 @@ func (b *binder) constantValue(e *cexpr) (v any) {
 			if _, full := rec.(foldBudget); !full {
 				panic(rec)
 			}
-			fail(ClassRuntime, bufferFullMessage)
+			fail(ClassResourceLimit, bufferFullMessage)
 		}
 	}()
 	m := b.fold.mark()

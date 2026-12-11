@@ -61,9 +61,8 @@ func (s *Service) Neighbors(ctx context.Context, ids, edgeTypes []string, dir ex
 func (s *Service) RunCypherBudget(ctx context.Context, query string, budget QueryBudget) (explore.Result, error) {
 	// The parser's length cap, applied before the read-only checks lex the
 	// text: a multi-megabyte query is refused in constant time.
-	if len(query) > cypher.MaxQueryBytes {
-		return explore.Result{}, fmt.Errorf("RunCypherBudget: %w", &explore.QueryRejection{
-			Reason: fmt.Sprintf("the query is %d bytes long, over the limit of %d bytes", len(query), cypher.MaxQueryBytes)})
+	if msg := cypher.LengthRefusal(query); msg != "" {
+		return explore.Result{}, fmt.Errorf("RunCypherBudget: %w", &explore.QueryRejection{Reason: msg})
 	}
 	if !graphquery.IsReadOnly(query) {
 		reason := "only single read-only queries are permitted"

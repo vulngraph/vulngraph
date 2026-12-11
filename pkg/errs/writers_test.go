@@ -14,6 +14,7 @@ func TestCode_String(t *testing.T) {
 	cases := map[Code]string{
 		CodeNotFound: "NOT_FOUND", CodeForbidden: "FORBIDDEN", CodeInvalidInput: "INVALID_INPUT",
 		CodeConflict: "CONFLICT", CodeTimeout: "TIMEOUT", CodeInternal: "INTERNAL", CodeUnknown: "UNKNOWN",
+		CodeUnprocessable: "UNPROCESSABLE",
 	}
 	for code, want := range cases {
 		require.Equal(t, want, code.String())
@@ -49,6 +50,18 @@ func TestWriteHTTPError_Timeout(t *testing.T) {
 	require.Equal(t, "graph query timed out", resp.Detail)
 	require.Equal(t, "/errors/timeout", resp.Type)
 	require.Equal(t, "TIMEOUT", resp.ErrCode)
+}
+
+func TestWriteHTTPError_Unprocessable(t *testing.T) {
+	rec := httptest.NewRecorder()
+	WriteHTTPError(rec, Unprocessable("query exceeded a resource limit"))
+
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	resp := decode(t, rec)
+	require.Equal(t, "query exceeded a resource limit", resp.Detail)
+	require.Equal(t, "/errors/unprocessable", resp.Type)
+	require.Equal(t, "Unprocessable Content", resp.Title)
+	require.Equal(t, "UNPROCESSABLE", resp.ErrCode)
 }
 
 func TestWriteHTTPError_FromPlainError(t *testing.T) {

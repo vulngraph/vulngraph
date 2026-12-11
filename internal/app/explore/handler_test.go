@@ -1,6 +1,7 @@
 package explore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -218,7 +219,8 @@ func TestCypherHandler_RejectedQuery_400(t *testing.T) {
 }
 
 // Engine outcomes map to distinct statuses: a rejection is the caller's 400
-// with the engine's reason, a timeout 504, anything else an opaque 500.
+// with the engine's reason, a resource limit 422 with it, a timeout 504,
+// anything else an opaque 500.
 func TestCypherHandler_EngineErrorStatuses(t *testing.T) {
 	const q = "MATCH (n:Asset) RETURN n"
 	cases := []struct {
@@ -228,7 +230,14 @@ func TestCypherHandler_EngineErrorStatuses(t *testing.T) {
 	}{
 		{fmt.Errorf("RunCypher: %w", &QueryRejection{Reason: "Binder exception: Table Nope does not exist."}),
 			http.StatusBadRequest, "Binder exception: Table Nope does not exist."},
+		{fmt.Errorf("RunCypher: %w", &QueryRejection{Reason: "Binder exception: the query binds more than 10000 variables and projected items, the limit."}),
+			http.StatusBadRequest, "more than 10000 variables"},
+		{fmt.Errorf("RunCypher: %w", &QueryResourceLimit{Reason: "Buffer manager exception: Unable to allocate memory! The buffer pool is full and no memory could be freed!"}),
+			http.StatusUnprocessableEntity, "query exceeded a resource limit: Buffer manager exception: Unable to allocate memory!"},
+		{fmt.Errorf("RunCypher: %w", &QueryResourceLimit{Reason: "Runtime exception: value nested deeper than 64 levels."}),
+			http.StatusUnprocessableEntity, "query exceeded a resource limit: Runtime exception: value nested deeper than 64 levels."},
 		{fmt.Errorf("RPC /internal/graph/cypher: %w", ErrQueryTimeout), http.StatusGatewayTimeout, "graph query timed out"},
+		{errors.New("Runtime exception: internal error: executor bug"), http.StatusInternalServerError, "graph cypher failed"},
 		{errors.New("RPC /internal/graph/cypher: HTTP 500"), http.StatusInternalServerError, "graph cypher failed"},
 	}
 	for _, c := range cases {
@@ -243,7 +252,38 @@ func TestCypherHandler_EngineErrorStatuses(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
 		require.Contains(t, p.Detail, c.detail)
 		require.NotContains(t, p.Detail, "RPC /internal", "transport internals stay in the log")
+		require.NotContains(t, p.Detail, "executor bug", "internal errors stay in the log")
 	}
+}
+
+// A query over the parser's length cap is refused before the read-only
+// guard or the linter lexes it, by both Cypher endpoints.
+func TestCypherEndpoints_RefuseOverlongQueryUnlexed(t *testing.T) {
+	body, err := json.Marshal(map[string]string{"query": "RETURN 1" + strings.Repeat(" + 1", 512<<10) + " AS s"})
+	require.NoError(t, err)
+	runner := &countingCypher{}
+	h := NewHandler(NewService(&fakeRepo{}), runner)
+	for _, c := range []struct {
+		path  string
+		serve http.HandlerFunc
+	}{
+		{"/api/graph/cypher", h.Cypher},
+		{"/api/graph/cypher/validate", h.ValidateCypher},
+	} {
+		rec := httptest.NewRecorder()
+		start := time.Now()
+		c.serve(rec, httptest.NewRequest(http.MethodPost, c.path, bytes.NewReader(body)))
+		took := time.Since(start)
+		require.Equal(t, http.StatusBadRequest, rec.Code, c.path)
+		var p errs.ErrorResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+		require.Contains(t, p.Detail, "bytes long, over the limit of 65536 bytes", c.path)
+		require.Nil(t, p.ValidationErrors, "%s: the linter saw the text", c.path)
+		// Decoding the 2 MB body is most of it (tens of ms under the race
+		// detector); lexing it took 230-850 ms.
+		require.Less(t, took, 200*time.Millisecond, c.path)
+	}
+	require.Zero(t, runner.calls, "an overlong query reached the engine")
 }
 
 type countingCypher struct{ calls int }
@@ -262,6 +302,8 @@ func TestEngineRPCRepo_DecodesTypedErrors(t *testing.T) {
 			errs.WriteHTTPError(w, errs.InvalidInput("Parser exception: bad"))
 		case http.StatusGatewayTimeout:
 			errs.WriteHTTPError(w, errs.Timeout("graph query timed out"))
+		case http.StatusUnprocessableEntity:
+			errs.WriteHTTPError(w, errs.Unprocessable("Runtime exception: value nested deeper than 64 levels."))
 		default:
 			errs.WriteHTTPError(w, errs.Internal("Runtime exception: boom"))
 		}
@@ -280,11 +322,20 @@ func TestEngineRPCRepo_DecodesTypedErrors(t *testing.T) {
 	require.ErrorIs(t, err, ErrQueryTimeout)
 	require.NotErrorIs(t, err, ErrInvalidQuery)
 
+	status = http.StatusUnprocessableEntity
+	_, err = rpc.RunCypher(context.Background(), "q", 1, 1)
+	var lim *QueryResourceLimit
+	require.ErrorAs(t, err, &lim)
+	require.Equal(t, "Runtime exception: value nested deeper than 64 levels.", lim.Reason)
+	require.ErrorIs(t, err, ErrQueryResourceLimit)
+	require.NotErrorIs(t, err, ErrInvalidQuery)
+
 	status = http.StatusInternalServerError
 	_, err = rpc.RunCypher(context.Background(), "q", 1, 1)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrInvalidQuery)
 	require.NotErrorIs(t, err, ErrQueryTimeout)
+	require.NotErrorIs(t, err, ErrQueryResourceLimit)
 }
 
 // fakeCypher satisfies CypherRunner for handler tests.

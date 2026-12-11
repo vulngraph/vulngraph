@@ -29,6 +29,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
+	cypherparse "github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -312,6 +313,10 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				q, _ := args["query"].(string)
 				if q == "" {
 					return nil, errors.New("run_cypher: query is required")
+				}
+				// The parser's length cap, before the guard lexes the text.
+				if msg := cypherparse.LengthRefusal(q); msg != "" {
+					return nil, fmt.Errorf("run_cypher: %w: %s", errInvalidParams, msg)
 				}
 				if !graphquery.IsReadOnly(q) {
 					return nil, errCypherReadOnly

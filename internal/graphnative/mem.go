@@ -119,7 +119,7 @@ func (r *runner) checkFits(n int64) {
 		if r.folding {
 			panic(foldBudget{})
 		}
-		fail(ClassRuntime, bufferFullMessage)
+		fail(ClassResourceLimit, bufferFullMessage)
 	}
 }
 

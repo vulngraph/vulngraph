@@ -79,7 +79,7 @@ func addLibFuncs(m map[string]scalarFunc) {
 		most := r.itemLimit(splitPartBytes, len(s)+1)
 		parts := re.Split(s, most+1)
 		if len(parts) > most {
-			fail(ClassRuntime, bufferFullMessage)
+			fail(ClassResourceLimit, bufferFullMessage)
 		}
 		return stringsToList(parts)
 	})}
@@ -419,7 +419,7 @@ func regexExtractAll(r *runner, re *regexp.Regexp, s string, opts []any) any {
 	most := r.itemLimit(regexpMatchBytes+stringBytes*int64(re.NumSubexp())+slotBytes+stringBytes, len(s)+1)
 	matches := re.FindAllStringSubmatch(s, most+1)
 	if len(matches) > most {
-		fail(ClassRuntime, bufferFullMessage)
+		fail(ClassResourceLimit, bufferFullMessage)
 	}
 	out := make([]any, len(matches))
 	for i, m := range matches {

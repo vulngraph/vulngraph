@@ -36,11 +36,20 @@ func Parse(q string) (*Query, error) {
 	return ParseContext(context.Background(), q)
 }
 
+// LengthRefusal is why q is refused for its length, or "" when it is
+// within MaxQueryBytes. It reads only len(q), so a transport checks it
+// before anything lexes the text.
+func LengthRefusal(q string) string {
+	if len(q) <= MaxQueryBytes {
+		return ""
+	}
+	return "the query is " + strconv.Itoa(len(q)) + " bytes long, over the limit of " + strconv.Itoa(MaxQueryBytes) + " bytes"
+}
+
 // ParseContext is Parse, stopped with ctx's error once ctx is done.
 func ParseContext(ctx context.Context, q string) (*Query, error) {
-	if len(q) > MaxQueryBytes {
-		return nil, &Error{Pos: Pos{Line: 1, Col: 1}, Code: CodeTooComplex,
-			Message: "the query is " + strconv.Itoa(len(q)) + " bytes long, over the limit of " + strconv.Itoa(MaxQueryBytes) + " bytes"}
+	if msg := LengthRefusal(q); msg != "" {
+		return nil, &Error{Pos: Pos{Line: 1, Col: 1}, Code: CodeTooComplex, Message: msg}
 	}
 	toks, lerr := lex(q)
 	if lerr != nil {

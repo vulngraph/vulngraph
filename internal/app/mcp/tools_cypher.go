@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/cypherlint"
 )
 
@@ -42,6 +43,9 @@ func (h *Handler) registerValidateCypher() {
 			if q == "" {
 				return nil, fmt.Errorf("%w: query is required", errInvalidParams)
 			}
+			if msg := cypher.LengthRefusal(q); msg != "" {
+				return nil, fmt.Errorf("%w: %s", errInvalidParams, msg)
+			}
 			res := cypherlint.Validate(q)
 			issues := make([]validateIssue, 0, len(res.Errors))
 			for _, is := range res.Errors {
@@ -66,7 +70,11 @@ func cypherRPCError(err error, args map[string]any) *rpcError {
 		return msg
 	}
 	var rej *explore.QueryRejection
+	var lim *explore.QueryResourceLimit
 	switch {
+	case errors.As(err, &lim):
+		return &rpcError{Code: codeInternal, Message: "query exceeded a resource limit: " + lim.Reason +
+			" Add a LIMIT, anchor the MATCH on an id, or aggregate fewer values."}
 	case errors.As(err, &rej):
 		return &rpcError{Code: codeInvalidParams, Message: withHints("query rejected: " + rej.Reason)}
 	case errors.Is(err, errCypherReadOnly):

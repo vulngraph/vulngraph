@@ -117,14 +117,29 @@ type nativeEngine struct {
 	loaded     atomic.Bool
 	plans      sync.Map // planKey -> *graphnative.Plan
 	planCount  atomic.Int64
+	planBytes  atomic.Int64 // the cached plans' planCost, summed
 }
 
-// maxCachedPlans bounds the plan cache; past it the cache is emptied.
-const maxCachedPlans = 1024
+const (
+	// maxCachedPlans and maxCachedPlanBytes bound the plan cache by count
+	// and by estimated size; past either the cache is emptied.
+	maxCachedPlans     = 1024
+	maxCachedPlanBytes = 64 << 20
+	// maxCachedQueryBytes and maxCachedPlanSlots keep long query texts and
+	// wide plans, which only callers write, out of the cache.
+	maxCachedQueryBytes = 4096
+	maxCachedPlanSlots  = 1000
+	// planSlotBytes and planQueryByteCost estimate a plan's retained size:
+	// measured, a slot (WITH * items) retains about 410-700 bytes and a byte
+	// of query text up to about 310 (a 4 KB chain of + holds 1.3 MB).
+	planSlotBytes     = 512
+	planQueryByteCost = 320
+)
 
-// maxCachedQueryBytes keeps long query texts, which only callers write, out
-// of the cache, so its keys stay small.
-const maxCachedQueryBytes = 4096
+// planCost estimates the bytes a cached plan and its key retain.
+func planCost(key string, p *graphnative.Plan) int64 {
+	return int64(p.Slots())*planSlotBytes + int64(len(key))*planQueryByteCost
+}
 
 func (e *nativeEngine) Read(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
 	return e.runBounded(ctx, e.readSlots, e.pool, timeout, graphnative.DefaultMaxPathDepth, fn)
@@ -228,12 +243,14 @@ func (e *nativeEngine) plan(ctx context.Context, cypher string, depth int, param
 	if err != nil {
 		return nil, fmt.Errorf("compile: %w", err)
 	}
-	if len(cypher) > maxCachedQueryBytes {
+	if len(cypher) > maxCachedQueryBytes || p.Slots() > maxCachedPlanSlots {
 		return p, nil
 	}
-	if e.planCount.Add(1) > maxCachedPlans {
+	cost := planCost(key, p)
+	if e.planCount.Add(1) > maxCachedPlans || e.planBytes.Add(cost) > maxCachedPlanBytes {
 		e.plans.Clear()
 		e.planCount.Store(1)
+		e.planBytes.Store(cost)
 	}
 	e.plans.Store(key, p)
 	return p, nil
@@ -354,6 +371,8 @@ func classifyNativeError(err error) error {
 		return fmt.Errorf("%w: %w", ErrReadOnly, &explore.QueryRejection{Reason: ne.Message})
 	case graphnative.ClassInterrupted:
 		return fmt.Errorf("%w: %s", explore.ErrQueryTimeout, ne.Message)
+	case graphnative.ClassResourceLimit:
+		return &explore.QueryResourceLimit{Reason: ne.Message}
 	}
 	return errors.New(ne.Message)
 }

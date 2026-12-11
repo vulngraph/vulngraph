@@ -166,6 +166,15 @@ contain breaking changes; they are called out in its entry.
 
 ### Changed
 
+- Graph: a query that binds more than 10,000 variables and projected items is refused (400): `WITH *`
+  repeats every variable in scope, so a 64 KiB query could build a plan of several gigabytes. The plan
+  cache leaves out plans wider than 1,000 slots and holds at most about 64 MB of estimated plan size
+  as well as 1,024 plans.
+- Cypher API and MCP: a query over 64 KiB is refused before any lexing by `POST /api/graph/cypher`,
+  `POST /api/graph/cypher/validate`, MCP `run_cypher` and `validate_cypher` and the worker's graph RPC.
+- Cypher API: a valid query that fills its memory pool or result cap, or nests a value deeper than 64
+  levels, gets a 422 with the engine's reason instead of a 500 "graph cypher failed", over the worker
+  RPC too; MCP `run_cypher` says which limit was hit. Internal engine errors are still a 500.
 - Graph: caller-supplied Cypher (API, NL-to-Cypher, MCP, saved queries, chat) has its own memory pool,
   half of `GRAPH_MEMORY_MB`, apart from internal graph reads, so a user query that fills it can no
   longer make blast-radius walks or named queries fail with "buffer pool is full".

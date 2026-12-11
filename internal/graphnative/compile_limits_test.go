@@ -160,3 +160,37 @@ func TestCompile_StopsOnceTheContextIsDone(t *testing.T) {
 		assert.Equal(t, ClassInterrupted, ne.Class)
 	}
 }
+
+// withStars is a WITH binding vars variables, then stars WITH *s.
+func withStars(vars, stars int) string {
+	vs := make([]string, vars)
+	for i := range vs {
+		vs[i] = fmt.Sprintf("1 AS v%d", i)
+	}
+	return "WITH " + strings.Join(vs, ", ") + " " + strings.Repeat("WITH * ", stars) + "RETURN v0"
+}
+
+// WITH * projects every variable in scope, so variables times stars is
+// what a plan holds; the slot cap refuses the product before it is built
+// (2,700 variables under 4,650 stars once took 6.4 s and 5.4 GB).
+func TestCompile_StarExpansionIsCapped(t *testing.T) {
+	cat := testCatalog(t)
+	q := withStars(2700, 4650)
+	require.LessOrEqual(t, len(q), cypher.MaxQueryBytes)
+	took, alloc, err := compileCost(t, cat, q)
+	var ne *Error
+	require.ErrorAs(t, err, &ne)
+	assert.Equal(t, ClassRejected, ne.Class)
+	assert.Equal(t, tooManySlotsMessage, ne.Message)
+	assert.Less(t, took, 100*time.Millisecond*raceSlowdown)
+	assert.Less(t, alloc, uint64(64<<20))
+
+	// Up to the cap a star query compiles: 100 variables in 99 projections
+	// and the returned one; one more star passes the cap.
+	plan, err := Compile(context.Background(), cat, withStars(100, 98), Options{})
+	require.NoError(t, err)
+	assert.Equal(t, 100*99+1, plan.Slots())
+	_, err = Compile(context.Background(), cat, withStars(100, 99), Options{})
+	require.ErrorAs(t, err, &ne)
+	assert.Equal(t, tooManySlotsMessage, ne.Message)
+}

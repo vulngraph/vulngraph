@@ -332,7 +332,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     UnprocessableEntity:
-      description: Unprocessable entity — request body is well-formed JSON but fails validation.
+      description: Unprocessable content — the request is well-formed but cannot be carried out (fails validation, or exceeds a resource limit).
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

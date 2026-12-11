@@ -42,10 +42,17 @@ type Plan struct {
 	// params are the parameters the query reads; a run without one of them
 	// fails, as the graph engine's execute does.
 	params []string
+	// slots counts the slots every branch binds, against MaxPlanSlots.
+	slots int
 }
 
 // Columns are the result's column names.
 func (p *Plan) Columns() []string { return p.cols }
+
+// Slots is the number of slots the plan binds across its branches: its
+// variables, projected items, aggregates and lambda parameters. A plan's
+// retained size grows with it.
+func (p *Plan) Slots() int { return p.slots }
 
 // runner is one run's state.
 type runner struct {
@@ -124,6 +131,9 @@ func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[stri
 	r.params = make(map[string]any, len(params))
 	for k, v := range params {
 		pv, perr := paramValue(v)
+		if errors.Is(perr, errTooDeep) {
+			return nil, newError(ClassResourceLimit, "Runtime exception: parameter %s: %v", k, perr)
+		}
 		if perr != nil {
 			return nil, newError(ClassRuntime, "Runtime exception: parameter %s: %v", k, perr)
 		}
@@ -192,7 +202,7 @@ func (c *collector) push(row []any) bool {
 	c.r.result += c.r.keepRow(vals)
 	c.r.cells += len(vals)
 	if c.r.maxCells > 0 && c.r.cells > c.r.maxCells {
-		fail(ClassRuntime, bufferFullMessage)
+		fail(ClassResourceLimit, bufferFullMessage)
 	}
 	c.r.out = append(c.r.out, vals)
 	return true

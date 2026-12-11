@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/cypherlint"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -406,6 +407,11 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("query is required"))
 		return
 	}
+	// The parser's length cap, before the guard and the linter lex the text.
+	if msg := cypher.LengthRefusal(req.Query); msg != "" {
+		errs.WriteHTTPError(w, errs.InvalidInput(msg))
+		return
+	}
 	// A query the read-only guard rejects is the caller's error (400): refuse
 	// it here, before spending an engine (or worker RPC) round trip.
 	if msg := cypherRejection(req.Query); msg != "" {
@@ -415,11 +421,16 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	maxNodes, maxEdges := cypherCaps(req.MaxNodes, req.MaxEdges)
 	res, err := h.cypher.RunCypher(r.Context(), req.Query, maxNodes, maxEdges)
 	var rej *QueryRejection
+	var lim *QueryResourceLimit
 	switch {
 	case errors.As(err, &rej):
 		// Syntax/binder/catalog errors carry the engine's reason, in-process or
 		// across the worker RPC; it can quote only the caller's own query.
 		errs.WriteHTTPErrorViolations(w, errs.InvalidInput(rej.Reason), lintViolations(req.Query))
+		return
+	case errors.As(err, &lim):
+		log.FromContext(r.Context()).Warn().Err(err).Msg("graph cypher exceeded a resource limit")
+		errs.WriteHTTPError(w, errs.Unprocessable(cypherLimitMessage(lim.Reason)))
 		return
 	case errors.Is(err, ErrQueryTimeout):
 		log.FromContext(r.Context()).Warn().Err(err).Msg("graph cypher timed out")
@@ -539,12 +550,22 @@ func (h *Handler) ValidateCypher(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("query is required"))
 		return
 	}
+	if msg := cypher.LengthRefusal(req.Query); msg != "" {
+		errs.WriteHTTPError(w, errs.InvalidInput(msg))
+		return
+	}
 	res := cypherlint.Validate(req.Query)
 	resp := validateResponse{OK: res.OK, Errors: make([]validateIssueResponse, 0, len(res.Errors))}
 	for _, is := range res.Errors {
 		resp.Errors = append(resp.Errors, validateIssueResponse(is))
 	}
 	writeJSON(r.Context(), w, http.StatusOK, resp)
+}
+
+// cypherLimitMessage is the detail of a query stopped at a resource limit:
+// the engine's reason and what to change.
+func cypherLimitMessage(reason string) string {
+	return "query exceeded a resource limit: " + reason + " Narrow the MATCH, add a LIMIT, or aggregate fewer values."
 }
 
 // cypherRejection explains why the read-only guard refuses q, or returns ""

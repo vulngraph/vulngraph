@@ -9,9 +9,9 @@ import "strings"
 type tokenKind int
 
 const (
-	tokEOF tokenKind = iota
-	tokWord          // bare identifier or keyword
-	tokQuoted        // backtick-quoted name; never a keyword
+	tokEOF    tokenKind = iota
+	tokWord             // bare identifier or keyword
+	tokQuoted           // backtick-quoted name; never a keyword
 	tokString
 	tokInt
 	tokFloat
@@ -115,19 +115,28 @@ var reservedWords = wordSet("ACYCLIC ANY ALL AND ASC ASCENDING CASE CAST COLUMN 
 	"NULL ON ONLY OPTIONS OPTIONAL OR ORDER PRIMARY PROFILE ROLLBACK_SKIP_CHECKPOINT SORTED " +
 	"SHORTEST STARTS TABLE THEN TRAIL TRUE UNION UNWIND WHEN WHERE WITH WSHORTEST XOR SINGLE")
 
-// keywordWords is every word the dialect gives a meaning to. The printer
-// backtick-quotes a name that matches one, so printed output never depends on
-// a keyword being read as a name.
-var keywordWords = wordSet("ADD ALL ALTER ANALYZE AND ANY AS ASC ASCENDING ATTACH BEGIN BY " +
-	"CALL CASE CAST CHECKPOINT COLUMN COMMENT COMMIT CONTAINS COPY COUNT CREATE CSR CYCLE " +
-	"DATABASE DBTYPE DECIMAL DEFAULT DELETE DESC DESCENDING DETACH DISTINCT DROP ELSE END ENDS " +
-	"EXISTS EXPLAIN EXPORT EXTENSION FALSE FOR FORCE FOREACH FROM GLOB GRAPH GROUP HASH HEADERS " +
-	"HINT IF IMPORT IN INCREMENT INDEX INSTALL IS JOIN KEY LIMIT LIST LOAD LOGICAL MACRO MAP " +
-	"MATCH MAXVALUE MERGE MINVALUE MULTI_JOIN NO NODE NONE NOT NULL ON ONLY OPTIONAL OPTIONS OR " +
-	"ORDER PARTITION PARTITIONS PASSWORD PRIMARY PROFILE PROJECT RANGE READ REL REMOVE RENAME " +
-	"RETURN ROLE ROLLBACK SEQUENCE SET SHORTEST SINGLE SKIP SORTED START STARTS STRUCT TABLE " +
-	"THEN TO TRAIL TRANSACTION TRUE TYPE UNINSTALL UNION UNWIND UPDATE USE USER WHEN WHERE WITH " +
-	"WRITE WSHORTEST XOR YIELD COMMIT_SKIP_CHECKPOINT ROLLBACK_SKIP_CHECKPOINT")
+// quoteName returns name bare when it lexes as a plain identifier that is
+// neither reserved nor forbidden, and backtick-quoted otherwise. Non-reserved
+// keywords (count, type, limit, …) print bare: the parser reads every
+// position a name is printed in as a name.
+func quoteName(name string) string {
+	if name == "" {
+		return ""
+	}
+	if up := strings.ToUpper(name); isPlainIdent(name) && !reservedWords[up] && !forbiddenWords[up] {
+		return name
+	}
+	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+}
+
+func isPlainIdent(s string) bool {
+	for i, r := range s {
+		if i == 0 && !isIdentStart(r) || i > 0 && !isIdentPart(r) {
+			return false
+		}
+	}
+	return s != ""
+}
 
 func wordSet(s string) map[string]bool {
 	m := map[string]bool{}

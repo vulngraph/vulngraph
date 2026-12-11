@@ -158,11 +158,11 @@ func (l *lexer) lexString(start Pos) (token, *Error) {
 	i := l.off + 1
 	for i < len(l.src) {
 		c := l.src[i]
-		switch {
-		case c == quote:
+		switch c {
+		case quote:
 			l.advance(i + 1 - l.off)
 			return token{kind: tokString, text: b.String(), pos: start, end: l.off}, nil
-		case c == '\\':
+		case '\\':
 			r, n, ok := decodeEscape(l.src[i+1:])
 			if !ok {
 				l.advance(i - l.off)

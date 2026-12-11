@@ -1,0 +1,154 @@
+package graphstore
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/explore"
+)
+
+// The loader, writer and lanes of the native engine, each against the
+// Ladybug behaviour it replicates.
+
+// engineCount runs a trusted count query on eng.
+func engineCount(t *testing.T, eng GraphEngine, q string) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, eng.Read(context.Background(), time.Second, func(gq GraphQuerier) error {
+		res, err := gq.Query(q, nil)
+		if err != nil {
+			return err
+		}
+		defer res.Close()
+		n, err = scanCount(res)
+		return err
+	}))
+	return n
+}
+
+// A DataClass asset that claims a sentinel id fails the whole sentinel
+// UNWIND in Ladybug: none of the six sentinels is created, the warning names
+// the duplicate, and the internet and secret sentinels are still merged.
+func TestNativeSentinelSeedMatchesLadybug(t *testing.T) {
+	assets := []asset.Asset{
+		{ID: "dataclass:health", Name: "h", Type: "data_class", Provider: "aws"},
+		{ID: "internet", Name: "net", Type: "k8s_pod", Provider: "gcp", RiskScore: 9},
+		{ID: "secret:*", Name: "sec", Type: "s3_bucket", Provider: "aws", Region: "r", AccountID: "a", RiskScore: 7},
+	}
+	queries := []string{
+		"MATCH (n:DataClass) RETURN n.id, n.classification, id(n)",
+		"MATCH (n) WHERE n.id IN ['internet', 'secret:*'] RETURN label(n), n, id(n)",
+	}
+	engs := openParityEngines(t, assets, nil, nil)
+	for _, q := range queries {
+		a, b := runParityQuery(engs[0], q, nil, false), runParityQuery(engs[1], q, nil, false)
+		assert.Empty(t, compareParity(q, a, b), q)
+	}
+	assert.EqualValues(t, 1, engineCount(t, engs[1], "MATCH (n:DataClass) RETURN count(n) AS c"))
+
+	native, err := openNative(64, 0)
+	require.NoError(t, err)
+	ld, err := native.Load(1)
+	require.NoError(t, err)
+	defer ld.Close()
+	require.NoError(t, ld.NodeRow(NodeDataClass, "dataclass:pii", []any{"dataclass:pii", nil}))
+	require.NoError(t, ld.CommitNodes())
+	require.EqualError(t, ld.SeedSentinels(1, 2), "dataclass sentinels: unwindInsert execute batch 0: Runtime exception: "+
+		"Found duplicated primary key value dataclass:pii, which violates the uniqueness constraint of the primary key column.")
+}
+
+// SetNodeColumns stores parameter values as given (” stays ”), skips rows
+// with no node, and leaves other labels alone.
+func TestNativeWriterMatchesLadybug(t *testing.T) {
+	assets, edges, sigs := parityFixture()
+	engs := openParityEngines(t, assets, edges, sigs)
+	rows := []map[string]any{
+		{"id": "role-1", "score": int32(5), "has_kev": int32(1)},
+		{"id": "nope", "score": int32(6), "has_kev": int32(0)},
+	}
+	pkgRows := []map[string]any{{"id": "pkg-1", "cve_id": "", "epss_score": 0.25}}
+	for _, eng := range engs {
+		w, err := eng.Writer()
+		require.NoError(t, err)
+		require.NoError(t, w.SetNodeColumns(NodeIamRole, []string{"score", "has_kev"}, rows))
+		require.NoError(t, w.SetNodeColumns(NodePackage, []string{"cve_id", "epss_score"}, pkgRows))
+		w.Close()
+	}
+	for _, q := range []string{"MATCH (n:IamRole) RETURN n", "MATCH (n:Package) RETURN n.cve_id, n.epss_score", "MATCH (n:Asset) RETURN n.score"} {
+		a, b := runParityQuery(engs[0], q, nil, false), runParityQuery(engs[1], q, nil, false)
+		assert.Empty(t, compareParity(q, a, b), q)
+	}
+}
+
+// The comment-lexing write bypasses are refused through the Service, and
+// the graph is unchanged: the native grammar has no write clause at all.
+func TestNativeRunCypherRefusesWriteBypasses(t *testing.T) {
+	svc, err := OpenNative("", 64, 1, 1, "")
+	require.NoError(t, err)
+	defer svc.Close()
+	assets, edges, sigs := digestFixture()
+	require.NoError(t, svc.SyncFromSources(context.Background(), 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
+	before, _, _, err := svc.NodeCounts(context.Background())
+	require.NoError(t, err)
+	for _, q := range []string{
+		`MATCH (n:Asset) /* **/ ' */ DETACH DELETE n //'`,
+		`RETURN 1 /* **/ ' */; CREATE (:Asset {id:'evil'}) //'`,
+		`MATCH (n) DETACH DELETE n`,
+		`CREATE (:Asset {id: 'evil'})`,
+	} {
+		_, err := svc.RunCypherBudget(context.Background(), q, QueryBudget{})
+		require.ErrorIs(t, err, ErrReadOnly, q)
+		require.ErrorIs(t, err, explore.ErrInvalidQuery, q)
+	}
+	after, _, _, err := svc.NodeCounts(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}
+
+// The lanes keep Ladybug's slot counts: TryRead refuses at once when every
+// internal slot is held, the cypher lane has its own two slots, and the
+// counters say so.
+func TestNativeReadLanes(t *testing.T) {
+	eng, err := openNative(64, 1)
+	require.NoError(t, err)
+	held := make(chan struct{})
+	release, finished := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		_ = eng.Read(context.Background(), time.Minute, func(GraphQuerier) error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	require.ErrorIs(t, eng.TryRead(time.Second, func(GraphQuerier) error { return nil }), ErrPoolBusy)
+	require.NoError(t, eng.ReadCypher(context.Background(), time.Second, func(GraphQuerier) error { return nil }),
+		"the cypher lane is separate from the internal one")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, eng.Read(ctx, time.Second, func(GraphQuerier) error { return nil }), context.Canceled)
+	close(release)
+	<-finished
+	require.NoError(t, eng.TryRead(time.Second, func(GraphQuerier) error { return nil }))
+	st := eng.Stats()
+	assert.EqualValues(t, 2, st.PoolBusyHits, "one TryRead refusal and one cancelled wait")
+	assert.EqualValues(t, 3, st.Queries, "the held read, the cypher read and the last TryRead")
+	assert.Equal(t, cypherPoolSize, cap(eng.cypherSlots))
+}
+
+// An expired deadline on the cypher lane is a timeout, as on Ladybug.
+func TestNativeTimeoutIsATimeout(t *testing.T) {
+	assets, edges, sigs := syntheticGraph(1, 40, 60)
+	eng, err := openNative(64, 0)
+	require.NoError(t, err)
+	loadEngine(t, eng, assets, edges, sigs)
+	q := &nativeQuerier{e: eng, snap: eng.store.Current(), ctx: context.Background(), deadline: time.Now().Add(-time.Second), depth: cypherMaxPathDepth}
+	_, err = q.QueryUntrusted("MATCH (a)-[*1..6]-(b) RETURN count(*)", cypherResultBudget)
+	require.ErrorIs(t, err, explore.ErrQueryTimeout)
+}

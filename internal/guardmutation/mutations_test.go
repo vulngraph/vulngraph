@@ -2665,6 +2665,13 @@ var mutations = []Mutation{
 			"both engines over a query the product no longer sends",
 	},
 	{
+		Guard: "TestEngineParity_Corpus", Pkg: "./internal/app/graphstore",
+		File: "internal/graphnative/output.go",
+		Old:  "\tfor _, cs := range cols {", New: "\tfor _, cs := range cols[:1] {",
+		Why: "a native node value carrying only its first table's columns, where Ladybug renders the union of every " +
+			"table the variable could bind to, changes the JSON of every shipped query that returns an unlabelled node",
+	},
+	{
 		Guard: "TestCorpusParses", Pkg: "./internal/cypher",
 		File: "internal/cypher/parser_pattern.go",
 		Old:  "\tcase p.acceptWord(\"SHORTEST\"):\n\t\trec.Kind = RecursiveShortest\n\tcase p.acceptWord(\"TRAIL\"):",

@@ -1,0 +1,293 @@
+package graphstore
+
+// native_engine.go — the native engine (ADR 101) as a GraphEngine: a
+// graphmem store holding the graph, internal/graphnative executing Cypher
+// over it, and the same read lanes, timeouts and error classes as the
+// Ladybug engine (ladybug_engine.go, ladybug_pool.go).
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/graphmem"
+	"github.com/vulngraph/vulngraph/internal/graphnative"
+	"github.com/vulngraph/vulngraph/pkg/log"
+)
+
+// OpenNative opens graphstore on the native engine. Its arguments are
+// Open's, so cmd/graph can choose either engine with one signature:
+// bufferPoolMB is the memory a replacement graph is checked against and
+// sizes the result cap, poolSize the internal read lane (0 = 8 slots), and
+// queryThreads is unused (a native query runs on its caller's goroutine).
+func OpenNative(_ string, bufferPoolMB, poolSize, _ int, snapshotPath string) (*Service, error) {
+	if bufferPoolMB <= 0 {
+		bufferPoolMB = 256
+	}
+	svc, err := newService(nativeFactory(bufferPoolMB, poolSize), int64(bufferPoolMB)<<20, snapshotPath)
+	if err != nil {
+		return nil, fmt.Errorf("graphstore.OpenNative: %w", err)
+	}
+	return svc, nil
+}
+
+// nativeCatalog is the DDL compiled for the executor once: the tables, their
+// table ids and columns are fixed by schemaDDL.
+var nativeCatalogDefs = sync.OnceValues(func() ([]graphnative.TableDef, error) { return parseSchemaDDL(schemaDDL) })
+
+// nativeFactory opens fresh native engines.
+func nativeFactory(bufferMB, poolSize int) EngineFactory {
+	return func() (GraphEngine, error) {
+		return openNative(bufferMB, poolSize)
+	}
+}
+
+// nativeCellBytes approximates the memory one held result value costs, so
+// a result is capped where Ladybug's buffer pool would have filled.
+const nativeCellBytes = 64
+
+func openNative(bufferMB, poolSize int) (*nativeEngine, error) {
+	if poolSize <= 0 {
+		poolSize = defaultPoolSize
+	}
+	defs, err := nativeCatalogDefs()
+	if err != nil {
+		return nil, fmt.Errorf("openNative: schema: %w", err)
+	}
+	// _SchemaMeta is the one row applySchema writes on every fresh Ladybug
+	// database; an unlabelled MATCH (n) finds it there, so it does here.
+	cat, err := graphnative.NewCatalog(defs, []graphnative.MetaNode{{Table: "_SchemaMeta", Values: map[string]string{
+		"id": "schema", "version": SchemaVersion, "built_at": time.Now().UTC().Format(time.RFC3339),
+	}}})
+	if err != nil {
+		return nil, fmt.Errorf("openNative: %w", err)
+	}
+	e := &nativeEngine{
+		cat:         cat,
+		readSlots:   make(chan struct{}, poolSize),
+		cypherSlots: make(chan struct{}, cypherPoolSize),
+		maxCells:    bufferMB << 20 / nativeCellBytes,
+	}
+	empty, err := graphmem.NewBuilder().Build()
+	if err != nil {
+		return nil, fmt.Errorf("openNative: %w", err)
+	}
+	if _, err := e.store.Publish(empty); err != nil {
+		return nil, fmt.Errorf("openNative: %w", err)
+	}
+	return e, nil
+}
+
+// nativeEngine is one native graph generation.
+type nativeEngine struct {
+	cat          *graphnative.Catalog
+	store        graphmem.Store
+	readSlots    chan struct{}
+	cypherSlots  chan struct{}
+	poolBusyHits atomic.Int64
+	queryCount   atomic.Int64
+	maxCells     int
+	loaded       atomic.Bool
+	plans        sync.Map // planKey -> *graphnative.Plan
+	planCount    atomic.Int64
+}
+
+// maxCachedPlans bounds the plan cache; past it the cache is emptied.
+const maxCachedPlans = 1024
+
+func (e *nativeEngine) Read(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
+	return e.runBounded(ctx, e.readSlots, timeout, graphnative.DefaultMaxPathDepth, fn)
+}
+
+func (e *nativeEngine) ReadCypher(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
+	return e.runBounded(ctx, e.cypherSlots, timeout, cypherMaxPathDepth, fn)
+}
+
+// runBounded is ladybug_pool.go's runBounded: wait for a slot (giving up when
+// ctx is done), bound the queries by timeout or ctx's earlier deadline, and
+// stop them when ctx is cancelled.
+func (e *nativeEngine) runBounded(ctx context.Context, slots chan struct{}, timeout time.Duration, depth int, fn func(GraphQuerier) error) (err error) {
+	waitStart := time.Now()
+	select {
+	case slots <- struct{}{}:
+	case <-ctx.Done():
+		e.poolBusyHits.Add(1)
+		return fmt.Errorf("ladybug: waiting for a read connection: %w", ctx.Err())
+	}
+	defer func() {
+		e.queryCount.Add(1)
+		<-slots
+	}()
+	if waitElapsed := time.Since(waitStart); waitElapsed > 20*time.Millisecond {
+		log.FromContext(ctx).Warn().
+			Dur("pool_wait", waitElapsed).
+			Int64("pool_busy_total", e.poolBusyHits.Load()).
+			Msg("ladybug: read pool contention")
+	}
+	if d, ok := ctx.Deadline(); ok && time.Until(d) < timeout {
+		timeout = time.Until(d)
+	}
+	if timeout <= 0 {
+		return fmt.Errorf("ladybug: no time left for the query: %w", context.DeadlineExceeded)
+	}
+	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: ctx, deadline: time.Now().Add(max(timeout, time.Millisecond)), depth: depth}
+	err = fn(q)
+	if ctx.Err() != nil {
+		// As runInterruptible: a query the context stopped is not trusted.
+		if err == nil {
+			err = errors.New("ladybug: query interrupted")
+		}
+		err = fmt.Errorf("%w: %w", err, ctx.Err())
+	}
+	return err
+}
+
+func (e *nativeEngine) TryRead(timeout time.Duration, fn func(GraphQuerier) error) error {
+	select {
+	case e.readSlots <- struct{}{}:
+	default:
+		e.poolBusyHits.Add(1)
+		return ErrPoolBusy
+	}
+	defer func() {
+		e.queryCount.Add(1)
+		<-e.readSlots
+	}()
+	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: context.Background(),
+		deadline: time.Now().Add(max(timeout, time.Millisecond)), depth: graphnative.DefaultMaxPathDepth}
+	return fn(q)
+}
+
+func (e *nativeEngine) Load(_ int) (GraphLoader, error) {
+	if !e.loaded.CompareAndSwap(false, true) {
+		return nil, errors.New("native engine: already loaded")
+	}
+	return &nativeLoader{e: e, b: graphmem.NewBuilder(), dataClass: map[string]bool{}}, nil
+}
+
+func (e *nativeEngine) Writer() (NodeColumnWriter, error) { return nativeWriter{e}, nil }
+
+func (e *nativeEngine) Stats() EngineStats {
+	return EngineStats{PoolBusyHits: e.poolBusyHits.Load(), Queries: e.queryCount.Load()}
+}
+
+func (e *nativeEngine) Close() {}
+
+// plan compiles a query once per text, path cap and parameter types.
+func (e *nativeEngine) plan(cypher string, depth int, params map[string]any) (*graphnative.Plan, error) {
+	key := planKey(cypher, depth, params)
+	if p, ok := e.plans.Load(key); ok {
+		return p.(*graphnative.Plan), nil
+	}
+	p, err := graphnative.Compile(e.cat, cypher, graphnative.Options{MaxPathDepth: depth, Params: params})
+	if err != nil {
+		return nil, fmt.Errorf("compile: %w", err)
+	}
+	if e.planCount.Add(1) > maxCachedPlans {
+		e.plans.Clear()
+		e.planCount.Store(1)
+	}
+	e.plans.Store(key, p)
+	return p, nil
+}
+
+func planKey(cypher string, depth int, params map[string]any) string {
+	names := make([]string, 0, len(params))
+	for k := range params {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d\x00%s", depth, cypher)
+	for _, n := range names {
+		v := params[n]
+		elem := ""
+		if l, ok := v.([]any); ok && len(l) > 0 {
+			elem = fmt.Sprintf("%T", l[0])
+		}
+		fmt.Fprintf(&b, "\x00%s:%T:%s", n, v, elem)
+	}
+	return b.String()
+}
+
+// nativeQuerier runs queries on one snapshot, inside one Read.
+type nativeQuerier struct {
+	e        *nativeEngine
+	snap     *graphmem.Snapshot
+	ctx      context.Context
+	deadline time.Time
+	depth    int
+}
+
+// Query runs trusted graphstore Cypher; errors are the engine's own.
+func (q *nativeQuerier) Query(cypher string, params map[string]any) (ResultRows, error) {
+	p, err := q.e.plan(cypher, q.depth, params)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := p.Run(q.ctx, q.snap, params, graphnative.RunOptions{Deadline: q.deadline, MaxCells: q.e.maxCells})
+	if err != nil {
+		return nil, fmt.Errorf("run: %w", err)
+	}
+	return &nativeRows{rows: rows}, nil
+}
+
+// QueryUntrusted runs caller-supplied Cypher, read-only by construction:
+// internal/cypher has no write grammar.
+func (q *nativeQuerier) QueryUntrusted(cypher string, budget ResultBudget) (ResultRows, error) {
+	p, err := q.e.plan(cypher, q.depth, nil)
+	if err != nil {
+		return nil, classifyNativeError(err)
+	}
+	rows, err := p.Run(q.ctx, q.snap, nil, graphnative.RunOptions{Deadline: q.deadline, MaxCells: q.e.maxCells})
+	if err != nil {
+		return nil, classifyNativeError(err)
+	}
+	rows.SetBudget(&graphnative.Budget{
+		Bytes: budget.Bytes, Values: budget.Values, MaxCellBytes: budget.MaxCellBytes,
+		MaxCollectionItems: budget.MaxCollectionItems, MaxDepth: budget.MaxDepth,
+	})
+	return &nativeRows{rows: rows}, nil
+}
+
+// classifyNativeError maps the executor's classes to the explore sentinels,
+// as classifyEngineError does for liblbug's messages.
+func classifyNativeError(err error) error {
+	var ne *graphnative.Error
+	if !errors.As(err, &ne) {
+		return err
+	}
+	switch ne.Class {
+	case graphnative.ClassRejected:
+		return &explore.QueryRejection{Reason: ne.Message}
+	case graphnative.ClassReadOnly:
+		return fmt.Errorf("%w: %w", ErrReadOnly, &explore.QueryRejection{Reason: ne.Message})
+	case graphnative.ClassInterrupted:
+		return fmt.Errorf("%w: %s", explore.ErrQueryTimeout, ne.Message)
+	}
+	return errors.New(ne.Message)
+}
+
+// nativeRows is ResultRows over a computed native result.
+type nativeRows struct{ rows *graphnative.Rows }
+
+func (r *nativeRows) Columns() []string { return r.rows.Columns() }
+func (r *nativeRows) HasNext() bool     { return r.rows.HasNext() }
+func (r *nativeRows) Close()            {}
+
+func (r *nativeRows) Next() ([]any, error) {
+	vals, err := r.rows.Next()
+	if errors.Is(err, graphnative.ErrResultLimit) {
+		return nil, ErrResultLimit
+	}
+	if err != nil {
+		return nil, fmt.Errorf("next row: %w", err)
+	}
+	return vals, nil
+}

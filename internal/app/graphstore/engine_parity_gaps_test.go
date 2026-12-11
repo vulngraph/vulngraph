@@ -123,6 +123,11 @@ var gapQueries = []string{
 	"MATCH (n:Asset) WHERE n.score > $p RETURN count(*)",
 }
 
+// Known corpus difference, not a dialect gap: on the synthetic graph the
+// shipped named query shared_iam_identity differs between the engines only
+// in which rows tie on score at its WITH … ORDER BY … LIMIT cut. The query
+// stays as shipped; the differential harness's comparator owns the rule for
+// tie groups at a LIMIT.
 func TestEngineParity_Gaps(t *testing.T) {
 	assets, edges, sigs := parityFixture()
 	engs := openParityEngines(t, assets, edges, sigs)

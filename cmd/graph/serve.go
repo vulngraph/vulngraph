@@ -518,7 +518,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	runtimeExpectRepo := runtimeevent.NewExpectationPGRepo(pool)
 	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc).WithExpectations(runtimeExpectRepo)
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).
-		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc)
+		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc)
 	var riskTiers []explore.Repo
 	if serveLadybug != nil {
 		riskTiers = append(riskTiers, serveLadybug)
@@ -740,7 +740,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),
-		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader).WithExpectations(runtimeExpectSvc),
+		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader.WithImpact(assetCtxSvc)).WithExpectations(runtimeExpectSvc),
 		DiskScan:      newDiskScanHandler(diskScanSvc, connectorSvc, assetSvc),
 		AlertCtx:      alertctx.NewHandler(alertCtxSvc),
 		Explore: func() *explore.Handler {

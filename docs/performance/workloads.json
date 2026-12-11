@@ -5374,6 +5374,7 @@
       "entries": [
         "module:internal/app/assetctx/domain.go",
         "module:internal/app/assetctx/findings.go",
+        "module:internal/app/assetctx/runtime_impact.go",
         "module:internal/app/assetctx/service.go",
         "module:internal/app/assetctx/workload.go",
         "module:internal/app/assetctx/workload_exposure.go",
@@ -6386,6 +6387,7 @@
         "module:internal/app/runtimeevent/expect_repo.go",
         "module:internal/app/runtimeevent/expect_service.go",
         "module:internal/app/runtimeevent/handler.go",
+        "module:internal/app/runtimeevent/impact.go",
         "module:internal/app/runtimeevent/parse.go",
         "module:internal/app/runtimeevent/parse_sensors.go",
         "module:internal/app/runtimeevent/probe.go",

@@ -1,4 +1,4 @@
-import type { RuntimeEventSummary } from "./api";
+import type { AssetRuntimeEvents, RuntimeEventSummary } from "./api";
 
 // Pure helpers behind the runtime events panel. Every input is text a process
 // inside a workload chose to print, so each function falls back to returning
@@ -230,4 +230,34 @@ function expectedPhrase(e: RuntimeEventSummary, marksKnown: boolean, nowMs: numb
   }
   if (kind === "suggested") return `suggested as expected by an agent, not confirmed by a person: ${reason}`;
   return `a person's mark that was expected until ${until} has lapsed, so the rule is not expected now: ${reason}`;
+}
+
+const EXPOSURE_TEXT: Record<string, string> = {
+  confirmed: "Internet exposure: confirmed.",
+  possible: "Internet exposure: possible, not confirmed.",
+  none: "No internet route found.",
+};
+
+// impactLines is the plain account of what the sampled containers run and how
+// exposed the asset is. Every part the server could not measure says so: an
+// empty image list or a missing exposure is never read as none.
+export function impactLines(impact: AssetRuntimeEvents["impact"]): string[] {
+  if (!impact) return [];
+  const out: string[] = [];
+  if (!impact.images_known) out.push("The images these containers run could not be read.");
+  for (const img of impact.images) {
+    const name = img.name || img.image_id;
+    if (!img.findings_known) {
+      out.push(`Runs ${name}: findings not measured.`);
+      continue;
+    }
+    const parts = [`${img.open_findings} open ${img.open_findings === 1 ? "finding" : "findings"}`];
+    if (img.critical) parts.push(`${img.critical} critical`);
+    if (img.high) parts.push(`${img.high} high`);
+    if (img.known_exploited) parts.push(`${img.known_exploited} known exploited`);
+    out.push(`Runs ${name}: ${parts.join(", ")}.`);
+  }
+  const exposure = impact.exposure_known || impact.internet_exposure ? EXPOSURE_TEXT[impact.internet_exposure ?? ""] : undefined;
+  out.push(exposure ?? "Internet exposure not measured.");
+  return out;
 }

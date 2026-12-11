@@ -2391,6 +2391,33 @@ export interface components {
             /** @description True when more groups exist than the 50 returned: the list is a lower bound. */
             has_more: boolean;
         };
+        RuntimeEventImageImpact: {
+            /** @description The container_image asset id, image/sha256:... */
+            image_id: string;
+            name?: string;
+            /** @description The sampled container asset ids that run this image. */
+            containers: string[];
+            /** @description False when the packages or their findings could not be read, or the image has more than 500 packages: the counts are then zero and mean nothing. */
+            findings_known: boolean;
+            open_findings: number;
+            critical: number;
+            high: number;
+            /** @description Open findings on a CVE in the CISA KEV catalogue. */
+            known_exploited: number;
+        };
+        /** @description What the graph holds about what the page's samples hit: the images the sampled containers run (from the inventory's container rows, never from an image name a sensor sent), the open findings on each image's packages, and the asset's internet exposure. A read-side view, context only: it does not change a score or decision. Absent when the page has no events. */
+        RuntimeEventImpact: {
+            /** @description False when the containers or their images could not be read: an empty list then does not mean none. */
+            images_known: boolean;
+            images: components["schemas"]["RuntimeEventImageImpact"][];
+            /**
+             * @description Absent when it was not measured; never none unless every route was read.
+             * @enum {string}
+             */
+            internet_exposure?: "confirmed" | "possible" | "none";
+            /** @description False when an exposure read failed or was cut short. */
+            exposure_known: boolean;
+        };
         AssetRuntimeEvents: {
             asset_id: string;
             /** @description The asset a new expected mark set from this page belongs on: this asset, or for a pod the workload that owns it when that workload is in the inventory. A mark on a pod's workload shows on the pod's page and each mark's own `asset_id` names where it is stored. */
@@ -2402,6 +2429,7 @@ export interface components {
             has_more: boolean;
             /** @description False when the expected marks could not be read: no event then carries an `expected` object, which is not the same as nobody having marked it. Rules a person confirmed expected (not lapsed) come after all others. */
             expectations_known: boolean;
+            impact?: components["schemas"]["RuntimeEventImpact"];
         };
         SetRuntimeEventExpectedRequest: {
             /** @enum {string} */

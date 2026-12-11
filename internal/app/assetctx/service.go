@@ -57,6 +57,7 @@ type Service struct {
 	notes        Notes         // nil => notes unknown
 	events       RuntimeEvents // nil => runtime events unknown
 	workloads    *workloadReader
+	impact       ImpactAssets // nil => runtime impact unknown (runtime_impact.go)
 }
 
 func NewService(assets BlastReader, findings FindingLister) *Service {
@@ -253,6 +254,9 @@ func (s *Service) addRuntimeEvents(ctx context.Context, out map[string]any, a as
 	}
 	out["runtime_events"], out["runtime_events_known"] = runtimeevent.Views(sums), true
 	out["runtime_events_note"] = RuntimeEventsNote
+	if page.Impact != nil {
+		out["runtime_impact"] = page.Impact.View()
+	}
 	out["runtime_expectations_known"] = page.ExpectationsKnown
 	if !page.ExpectationsKnown {
 		out["runtime_expectations_reason"] = "the expected marks could not be read; no rule is shown as expected"

@@ -314,6 +314,13 @@ no events is not evidence that its workload is quiet.
   ago") and has "Ask AI" and,
   for admins, "Mark as expected" buttons. The section shows the first three rules and a "Show all N" button for the rest. It covers
   the window and lists at most 50 rules; when more exist it says so, and the list is not complete.
+- **What the events hit.** Under the header, the section says which images the sampled containers
+  run and, for each, the open findings on its packages (how many are critical, high and known
+  exploited), then the asset's internet exposure: confirmed, possible or no route found. The image
+  comes from the Kubernetes inventory's container row (`image_digest`), never from an image name a
+  sensor sent. Anything that could not be read says "not measured"; an empty list is never "none".
+  It is a view beside the events: nothing scores, decides or suppresses from it. The REST response
+  carries it as `impact` and the investigation as `runtime_impact`.
 - **The investigation** for chat and MCP (`investigate_resource`) carries `runtime_events` and
   `runtime_events_known` for the same 7 days, plus a note that they are samples. `runtime_events_known`
   false means the events could not be read, which is different from an asset that has none. It

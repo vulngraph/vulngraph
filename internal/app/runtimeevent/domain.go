@@ -219,6 +219,9 @@ type SummaryPage struct {
 	// MarkAssetID is the asset a mark set from this page belongs on; empty for
 	// the unmatched page, which has no asset.
 	MarkAssetID string
+	// Impact is the read-side join of what the samples hit; nil when it is
+	// not wired or the page has no rules.
+	Impact *Impact
 }
 
 // Principal is the authenticated API key a delivery arrives with.

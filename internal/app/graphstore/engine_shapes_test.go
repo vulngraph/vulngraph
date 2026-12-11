@@ -9,19 +9,19 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
-	"github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
+	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
-// These tests pin the query shapes the previous engine fork crashed or misanswered on
-// (ADR 095) against the LadybugDB engine Vulngraph now links, on Vulngraph's real schema
-// and loader. Each asserts the answer, not just the absence of a crash, so a
-// LadybugDB upgrade that regresses one fails here instead of in production.
+// These tests pin query shapes an earlier engine crashed or misanswered on,
+// against the native engine, on Vulngraph's real schema and loader. Each
+// asserts the answer, not just the absence of a crash, so an engine change
+// that regresses one fails here instead of in production.
 
-func loadShapesFixture(t *testing.T) *ladybug.Connection {
+func loadShapesFixture(t *testing.T) *testConn {
 	t.Helper()
 	assets, edges, sigs := copyFixture()
 	_, wc := openTestDB(t)
-	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), sigs, true, 4, nil, nil)
+	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
 	require.NoError(t, err)
 	return wc
 }
@@ -68,31 +68,10 @@ func reachWithin(edges []asset.Edge, seed string, depth int) int {
 	return len(seen)
 }
 
-func rows(t *testing.T, res *ladybug.QueryResult) [][]any {
-	t.Helper()
-	defer res.Close()
-	var out [][]any
-	for res.HasNext() {
-		tup, err := res.Next()
-		require.NoError(t, err)
-		vals, err := tup.GetAsSlice()
-		require.NoError(t, err)
-		out = append(out, vals)
-	}
-	return out
-}
-
-func queryRows(t *testing.T, conn *ladybug.Connection, q string) [][]any {
-	t.Helper()
-	res, err := conn.Query(q)
-	require.NoError(t, err, q)
-	return rows(t, res)
-}
-
 func TestEngineShapes_VariableLengthPathOnDenseGraph(t *testing.T) {
 	assets, edges := denseFixture(20000, 8)
 	_, wc := openTestDB(t)
-	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 4, nil, nil)
+	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, nil, nil)
 	require.NoError(t, err)
 
 	for _, depth := range []int{2, 4} {
@@ -104,17 +83,24 @@ func TestEngineShapes_VariableLengthPathOnDenseGraph(t *testing.T) {
 func TestEngineShapes_CypherPoolCapsPathDepth(t *testing.T) {
 	assets, edges := denseFixture(2000, 4)
 	db, wc := openTestDB(t)
-	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, 4, nil, nil)
+	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, nil, nil)
 	require.NoError(t, err)
 
 	cypher := func(q string) ([][]any, error) {
 		var out [][]any
-		err := db.withCypher(context.Background(), 10*time.Second, func(conn *ladybug.Connection) error {
-			res, err := conn.Query(q)
+		err := db.ReadCypher(context.Background(), 10*time.Second, func(gq GraphQuerier) error {
+			res, err := gq.QueryUntrusted(q, cypherResultBudget)
 			if err != nil {
 				return err
 			}
-			out = rows(t, res)
+			defer res.Close()
+			for res.HasNext() {
+				vals, err := res.Next()
+				if err != nil {
+					return err
+				}
+				out = append(out, vals)
+			}
 			return nil
 		})
 		return out, err
@@ -136,17 +122,14 @@ func TestEngineShapes_LabelFunction(t *testing.T) {
 
 func TestEngineShapes_UnionAllWithInParam(t *testing.T) {
 	wc := loadShapesFixture(t)
-	stmt, err := wc.Prepare(`MATCH (a:Asset) WHERE a.id IN $ids RETURN a.id AS id
-UNION ALL MATCH (r:IamRole) WHERE r.id IN $ids RETURN r.id AS id`)
-	require.NoError(t, err)
-	defer stmt.Close()
-
-	// Executed twice: the fork's crash was in prepare, and LadybugDB caches the plan.
+	q := `MATCH (a:Asset) WHERE a.id IN $ids RETURN a.id AS id
+UNION ALL MATCH (r:IamRole) WHERE r.id IN $ids RETURN r.id AS id`
+	// Run twice: the second run reuses the cached plan.
 	for range 2 {
-		res, err := wc.Execute(stmt, map[string]any{"ids": []any{"lb-1", "role-1", "absent"}})
+		res, err := wc.QueryParams(q, map[string]any{"ids": []any{"lb-1", "role-1", "absent"}})
 		require.NoError(t, err)
 		var ids []string
-		for _, r := range rows(t, res) {
+		for _, r := range res.rows {
 			ids = append(ids, r[0].(string))
 		}
 		sort.Strings(ids)
@@ -158,7 +141,7 @@ func TestEngineShapes_UntypedRelationshipAcrossLabels(t *testing.T) {
 	assets, edges, sigs := copyFixture()
 	edges = append(edges, asset.Edge{SrcID: "lb-1", SrcType: "load_balancer", DstID: "repo-1", DstType: "github_repo", EdgeType: "defined_in"})
 	_, wc := openTestDB(t)
-	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), sigs, true, 4, nil, nil)
+	_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
 	require.NoError(t, err)
 	// lb-1 has one loaded edge into each of three labels: Asset (internet),
 	// IamRole and Repo. The fork could silently drop the cross-label rows.
@@ -174,20 +157,18 @@ func TestEngineShapes_ColumnNamesAndMapsOnEveryValueShape(t *testing.T) {
 	res, err := wc.Query(`MATCH (a:Asset {id: 'lb-1'})-[r:HasRole]->(b:IamRole)
 RETURN a, r, b, a.id AS id, 'literal' AS tag, 1 AS one`)
 	require.NoError(t, err)
-	require.Equal(t, []string{"a", "r", "b", "id", "tag", "one"}, res.GetColumnNames())
+	require.Equal(t, []string{"a", "r", "b", "id", "tag", "one"}, res.cols)
+	require.Len(t, res.rows, 1)
+	m := map[string]any{}
+	for i, c := range res.cols {
+		m[c] = res.rows[0][i]
+	}
 
-	require.True(t, res.HasNext())
-	tup, err := res.Next()
-	require.NoError(t, err)
-	m, err := tup.GetAsMap()
-	require.NoError(t, err)
-	res.Close()
-
-	require.Equal(t, "Asset", m["a"].(ladybug.Node).Label)
-	rel := m["r"].(ladybug.Relationship)
+	require.Equal(t, "Asset", m["a"].(explore.NodeValue).Label)
+	rel := m["r"].(explore.RelValue)
 	require.Equal(t, "HasRole", rel.Label)
-	require.Equal(t, m["a"].(ladybug.Node).ID, rel.SourceID)
-	require.Equal(t, m["b"].(ladybug.Node).ID, rel.DestinationID)
+	require.Equal(t, m["a"].(explore.NodeValue).ID, rel.SourceID)
+	require.Equal(t, m["b"].(explore.NodeValue).ID, rel.DestinationID)
 	require.Equal(t, "lb-1", m["id"])
 	require.Equal(t, "literal", m["tag"])
 	require.EqualValues(t, 1, m["one"])
@@ -195,14 +176,10 @@ RETURN a, r, b, a.id AS id, 'literal' AS tag, 1 AS one`)
 
 func TestEngineShapes_BoolParameter(t *testing.T) {
 	wc := loadShapesFixture(t)
-	stmt, err := wc.Prepare(`MATCH (a:Asset) WHERE $flag = true OR a.id = 'lb-1' RETURN count(a)`)
-	require.NoError(t, err)
-	defer stmt.Close()
-
 	count := func(all bool) any {
-		res, err := wc.Execute(stmt, map[string]any{"flag": all})
+		res, err := wc.QueryParams(`MATCH (a:Asset) WHERE $flag = true OR a.id = 'lb-1' RETURN count(a)`, map[string]any{"flag": all})
 		require.NoError(t, err)
-		return rows(t, res)[0][0]
+		return res.rows[0][0]
 	}
 	require.EqualValues(t, 1, count(false))
 	require.Equal(t, countQuery(t, wc, `MATCH (a:Asset) RETURN count(a)`), count(true))

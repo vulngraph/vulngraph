@@ -112,7 +112,7 @@ var planOutputSchema = map[string]any{
 // Reason gets the same doJSON adaptive-thinking/larger-token-budget treatment
 // as Sample (adjudicate.go), but unlike Sample has no timeout isolated to
 // this one call — it runs under whatever ctx its caller (respond/service.go)
-// passes through, sharing RespondWorker's job timeout with the Ladybug BFS +
+// passes through, sharing RespondWorker's job timeout with the graph engine BFS +
 // ContextPack assembly that precede it.
 //
 // It gives itself exactly one bounded retry, only when the failure is

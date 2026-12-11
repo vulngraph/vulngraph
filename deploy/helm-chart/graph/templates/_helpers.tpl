@@ -67,7 +67,7 @@ carries would leave every spot node eligible.
 {{- end }}
 affinity:
   nodeAffinity:
-    # Keep this pod off preemptible/spot nodes. The worker holds the in-memory Ladybug
+    # Keep this pod off preemptible/spot nodes. The worker holds the in-memory
     # graph (minutes to rebuild) and Postgres/ClickHouse are stateful — a spot
     # preemption is a real outage + reschedule storm, not a cheap restart.
     # NotIn admits a node without the label and a node whose value is not
@@ -107,8 +107,8 @@ Pod labels the vmagent maps onto every sample from this pod. Its labelmap keeps
 `app` and `component` but NOT app.kubernetes.io/component (the regex is fully
 anchored), so without these two the worker's and the serve pod's series are
 indistinguishable — and they must be distinguished, because serve registers only
-a subset of the metric sources and reports a structural graph_ladybug_node_count of
-0 that would otherwise be aggregated against the worker's real one.
+a subset of the metric sources and, holding no graph, reports a structural
+graph_engine_node_count of 0 that would otherwise be aggregated against the worker's real one.
 Call with (dict "component" "<name>" "Values" .Values).
 */}}
 {{- define "graph.metricsLabels" -}}
@@ -329,19 +329,13 @@ metadata:
 - name: GOOGLE_MAX_PAGES
   value: {{ .Values.config.googleMaxPages | quote }}
 {{- end }}
-{{- if and .Values.ladybug.enabled (not (.scanner | default false)) }}
-- name: LADYBUG_RPC_URL
-  value: http://graph-ladybug-internal:8090
-- name: LADYBUG_HEALTH_URL
-  value: http://graph-ladybug-status:8090
-- name: LADYBUG_RPC_SECRET
-  valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: ladybug-rpc-secret } }
-{{- end }}
-{{- if .Values.serveLadybug.enabled }}
-- name: SERVE_LADYBUG_ENABLED
-  value: "true"
-- name: SERVE_LADYBUG_BUFFER_MB
-  value: {{ .Values.serveLadybug.bufferMB | default 512 | quote }}
+{{- if and .Values.graphEngine.enabled (not (.scanner | default false)) }}
+- name: GRAPH_RPC_URL
+  value: http://graph-engine-internal:8090
+- name: GRAPH_HEALTH_URL
+  value: http://graph-engine-status:8090
+- name: GRAPH_RPC_SECRET
+  valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: {{ include "graph.rpcSecretKey" . }} } }
 {{- end }}
 {{- if .Values.config.oauth2Proxy }}
 {{- if not (and .Values.networkPolicy.enabled .Values.networkPolicy.ingressNamespace) }}
@@ -455,6 +449,18 @@ Usage: {{ include "graph.datastoreEnv" (dict "migrate" true "Values" .Values) }}
 {{- end -}}
 
 {{/*
+The Secret data key holding the graph engine RPC secret (secret.graphRpcSecretKey):
+the key secret.yaml writes and the one serve and the worker read.
+*/}}
+{{- define "graph.rpcSecretKey" -}}
+{{- $key := .Values.secret.graphRpcSecretKey | default "graph-rpc-secret" -}}
+{{- if not (regexMatch "^[-._a-zA-Z0-9]+$" $key) -}}
+{{- fail (printf "secret.graphRpcSecretKey %q is not a valid Secret data key (letters, digits, '-', '_' and '.')" $key) -}}
+{{- end -}}
+{{- $key -}}
+{{- end }}
+
+{{/*
 Application secrets: the credential master key (connector configs, alert
 channels, TOTP seeds, the second-admin grant key), the LLM provider and the
 approval / decision-webhook signing secrets. serve, migrate and worker get
@@ -539,8 +545,8 @@ the manifest SAID so, which means nothing enforced it: a rebuilt or swapped
 image running as root would have been admitted silently. runAsNonRoot makes the
 kubelet refuse such an image outright.
 
-fsGroup is passed in by the caller because only the two pods with a PVC need it
-(it makes the Ladybug snapshot file group-writable by the nonroot user); adding it
+fsGroup is passed in by the caller because only the pods with a PVC need it
+(it makes the graph snapshot file group-writable by the nonroot user); adding it
 where there is no volume changes nothing but reads as though it does.
 
 Usage: {{- include "graph.podSecurityContext" (dict "fsGroup" 65532 "Values" .Values) | nindent 6 }}
@@ -566,18 +572,16 @@ securityContext:
 Container-level security context.
 
 readOnlyRootFilesystem is the load-bearing one and the one with a real failure
-mode: the binary DOES write outside its volumes — the worker stages Ladybug COPY
-CSVs in os.TempDir() when /dev/shm has no headroom (graphstore/copy_load.go
-copyTmpDir), and disk readers stage bounded temporary data. Every deployment that uses this helper
-therefore also mounts graph.tmpVolume at /tmp; a read-only root without that
-mount turns a graph rebuild into a crash loop.
+mode: the binary DOES write outside its volumes — the correlate sweep stages its
+snapshot files in os.TempDir() (correlate/repo_staged.go), and disk readers stage
+bounded temporary data. Every deployment that uses this helper therefore also
+mounts graph.tmpVolume at /tmp; a read-only root without that mount turns a
+correlate sweep into a failure.
 
 Paths the app writes, and where they come from:
-  /tmp              emptyDir (graph.tmpVolume) — worker CSV staging, disk-reader scratch files
+  /tmp              emptyDir (graph.tmpVolume) — correlate staging, disk-reader scratch files
   /home/nonroot     emptyDir (graph.tmpVolume) — runtime library scratch files
-  /dev/shm          provided by the container runtime, unaffected by this flag
-  /data/ladybug        PVC, group-owned via fsGroup
-  /data/serve-ladybug  PVC, group-owned via fsGroup
+  /data/graph       PVC (worker), group-owned via fsGroup — the graph snapshot
 
 securityContext.readOnlyRootFilesystem is a separate value from
 securityContext.enabled so it can be turned off alone if a future writer is
@@ -596,7 +600,7 @@ securityContext:
 
 {{/*
 The writable scratch volume that makes readOnlyRootFilesystem survivable.
-Disk-backed (not tmpfs) because the worker's CSV staging can be large; capped so
+Disk-backed (not tmpfs) because the correlate staging can be large; capped so
 a runaway write cannot fill the node's ephemeral storage.
 */}}
 {{- define "graph.tmpVolume" -}}

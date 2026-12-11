@@ -25,7 +25,7 @@ func TestDerivedExposurePublicationAtFreshnessBoundary(t *testing.T) {
 	require.NoError(t, err)
 	defer ch.Close()
 	svc := asset.NewService(asset.NewCHRepo(ch))
-	graph, err := graphstore.Open("", 256, 2, 1, "")
+	graph, err := graphstore.Open(256, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
 	now := time.Now().UTC()

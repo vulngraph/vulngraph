@@ -88,7 +88,7 @@ def measurements(root):
         "environment": env, "profile": graph["profile"],
         "versions": [graph["fixture_version"], sync["fixture_version"], soak["fixture_version"]],
         "go_version": graph["go_version"], "gomaxprocs": graph["gomaxprocs"],
-        "ladybug_buffer_mb": graph["ladybug_buffer_mb"],
+        "engine_buffer_mb": graph["engine_buffer_mb"],
         "sync_counts": sorted((m["connector"], m["scenario"], m["verified_assets"], m["verified_edges"]) for m in sync["measurements"]),
         "soak_counts": [soak["verified_assets"], soak["verified_edges"], soak["verified_enrichments"]],
         "request_delay_ms": int(collection_env[0].split("=", 1)[1]),

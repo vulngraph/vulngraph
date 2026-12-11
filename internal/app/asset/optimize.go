@@ -16,7 +16,7 @@ const (
 	// liveAssetIDs returns the subset of the given ids that are LIVE — present in
 	// the assets table AND passing the ephemeral-liveness gate. EphemeralLivenessCond
 	// is embedded verbatim so there is exactly ONE definition of "this pod still
-	// exists" in the codebase, matching what the Ladybug load and the correlate
+	// exists" in the codebase, matching what the graph engine load and the correlate
 	// LoadView apply (asset/liveness_test.go pins that).
 	//
 	// The inner GROUP BY collapses ReplacingMergeTree versions and aliases the two
@@ -352,7 +352,7 @@ func (s *Service) LiveIDs(ctx context.Context, ids []string) ([]string, error) {
 }
 
 // VerifyExpiredEphemeral checks a batch of ids against the asset table (see
-// the repo method). The Ladybug rebuild uses it so "endpoint_expired" reflects a
+// the repo method). The graph engine rebuild uses it so "endpoint_expired" reflects a
 // row this process itself confirmed is a corpse, rather than trusting the
 // edge's own declared endpoint type.
 func (s *Service) VerifyExpiredEphemeral(ctx context.Context, ids []string) (map[string]bool, error) {

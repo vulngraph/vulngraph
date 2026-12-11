@@ -11,7 +11,7 @@ import (
 )
 
 // TestEdgeUnwindTemplatesMatchRelEndpoints closes a hole the checksum gate cannot
-// see. TestLadybugRelSpecMatchesDDL pins every loaded rel's endpoints to its CREATE
+// see. TestEngineRelSpecMatchesDDL pins every loaded rel's endpoints to its CREATE
 // REL TABLE statement, but nothing pinned the UNWIND templates to the same
 // endpoints — and RunsImage's DDL once moved to FROM K8sWorkload while its template
 // kept matching (s:Asset {id: r.src}), so the reference loader bound the wrong
@@ -21,12 +21,12 @@ import (
 // buildEdgeRows must produce that key. RunsImage read r.via, which buildEdgeRows
 // never populates for that rel, so the image_ref column was written empty.
 func TestEdgeUnwindTemplatesMatchRelEndpoints(t *testing.T) {
-	for rel, spec := range ladybugRelSpec {
+	for rel, spec := range engineRelSpec {
 		q, ok := edgeUnwindQ[rel]
 		require.True(t, ok, "loaded rel %q has no UNWIND template", rel)
 		require.Contains(t, q, fmt.Sprintf("(s:%s {id: r.src})", quoteLabel(spec.from)),
 			"rel %q: UNWIND template binds a different FROM label than its DDL declares — "+
-				"the MATCH finds nothing and Ladybug silently skips every row", rel)
+				"the MATCH finds nothing and the graph engine silently skips every row", rel)
 		require.Contains(t, q, fmt.Sprintf("(d:%s {id: r.dst})", quoteLabel(spec.to)),
 			"rel %q: UNWIND template binds a different TO label than its DDL declares", rel)
 		for _, p := range spec.prop {
@@ -38,7 +38,7 @@ func TestEdgeUnwindTemplatesMatchRelEndpoints(t *testing.T) {
 }
 
 // TestRunsImageCarriesTheImageReference pins the other half of that defect: the
-// COPY path reads the image_ref row key (ladybugRelProps), and a buildEdgeRows
+// COPY path reads the image_ref row key (engineRelProps), and a buildEdgeRows
 // that falls through to the default {src,dst,via} shape loads every RunsImage
 // row with an empty image_ref.
 func TestRunsImageCarriesTheImageReference(t *testing.T) {
@@ -51,7 +51,7 @@ func TestRunsImageCarriesTheImageReference(t *testing.T) {
 	require.Equal(t, "registry/app:v1", rows[RelRunsImage].rows[0]["image_ref"])
 
 	// And the COPY writer must look for it under that same key.
-	require.Equal(t, []relProp{{"image_ref", "image_ref"}}, ladybugRelSpec[RelRunsImage].prop)
+	require.Equal(t, []relProp{{"image_ref", "image_ref"}}, engineRelSpec[RelRunsImage].prop)
 }
 
 // The identity-graph reroutes. All three carry the same shape as the earlier
@@ -87,7 +87,7 @@ func TestFederatedAccessFromHumanIdentityReroutesToAssetTable(t *testing.T) {
 	require.Equal(t, "oidc_email", rows[RelFederatedAccessAsset].rows[0]["trust_type"])
 	require.Equal(t, "ada@example.com", rows[RelFederatedAccessAsset].rows[0]["subject"])
 
-	spec := ladybugRelSpec[RelFederatedAccessAsset]
+	spec := engineRelSpec[RelFederatedAccessAsset]
 	require.Equal(t, NodeLabelFor("human_identity"), spec.from)
 	require.Equal(t, NodeLabelFor("iam_role"), spec.to)
 }
@@ -107,10 +107,10 @@ func TestMemberOfRoutesBothIdentityShapes(t *testing.T) {
 	require.Len(t, rows[RelMemberOf].rows, 1, "human_identity→group must route to the Asset→Group table")
 	require.Len(t, rows[RelMemberOfGroup].rows, 1, "group→group must route to the Group→Group table")
 
-	require.Equal(t, NodeLabelFor("human_identity"), ladybugRelSpec[RelMemberOf].from)
-	require.Equal(t, NodeLabelFor("sso_group"), ladybugRelSpec[RelMemberOf].to)
-	require.Equal(t, NodeLabelFor("sso_group"), ladybugRelSpec[RelMemberOfGroup].from)
-	require.Equal(t, NodeLabelFor("sso_group"), ladybugRelSpec[RelMemberOfGroup].to)
+	require.Equal(t, NodeLabelFor("human_identity"), engineRelSpec[RelMemberOf].from)
+	require.Equal(t, NodeLabelFor("sso_group"), engineRelSpec[RelMemberOf].to)
+	require.Equal(t, NodeLabelFor("sso_group"), engineRelSpec[RelMemberOfGroup].from)
+	require.Equal(t, NodeLabelFor("sso_group"), engineRelSpec[RelMemberOfGroup].to)
 }
 
 // TestExecutesAsPodToServiceAccountRoutesToItsOwnTable pins the pod→SA hop
@@ -136,7 +136,7 @@ func TestExecutesAsPodToServiceAccountRoutesToItsOwnTable(t *testing.T) {
 	require.Len(t, rows["ExecutesAsK8sWorkload"].rows, 1)
 	require.Len(t, rows["ExecutesAs"].rows, 1)
 
-	spec := ladybugRelSpec[RelExecutesAsK8sServiceAccount]
+	spec := engineRelSpec[RelExecutesAsK8sServiceAccount]
 	require.Equal(t, NodeLabelFor("k8s_pod"), spec.from)
 	require.Equal(t, NodeLabelFor("k8s_service_account"), spec.to)
 }
@@ -150,7 +150,7 @@ func TestPodServiceAccountHopIsReachable(t *testing.T) {
 		"ExecutesAsK8sServiceAccount must be a reach rel — it is the pod's only path to its ServiceAccount")
 	require.True(t, reachEdgeTypes["executes_as"])
 	require.True(t, retentionEdgeTypes["executes_as"],
-		"pod and ServiceAccount endpoints must survive filterLadybugAssets or the edge drops as endpointAbsent")
+		"pod and ServiceAccount endpoints must survive filterEngineAssets or the edge drops as endpointAbsent")
 	require.True(t, retentionEdgeTypes["member_of"],
 		"score-0 Okta group nodes are not in alwaysKeepTypes — without retention every membership edge drops")
 }

@@ -9,13 +9,13 @@ import (
 // many rows came out of ClickHouse and what became of each of them.
 //
 // This is the standing per-edge-type parity signal: it compares "fresh in
-// ClickHouse" against "loaded in Ladybug" at the granularity where the two can
+// ClickHouse" against "loaded in the graph engine" at the granularity where the two can
 // actually diverge. Aggregate counters alone cannot — a type losing 100% of
 // its rows is invisible inside a six-figure total.
 type edgeTypeLoad struct {
 	fetched        int // rows in the edge slice handed to this build
-	loaded         int // rel rows actually COPY'd into Ladybug
-	labelMismatch  int // endpoint node IS in Ladybug, under a different label — a bug
+	loaded         int // rel rows actually COPY'd into the graph engine
+	labelMismatch  int // endpoint node IS in the graph engine, under a different label — a bug
 	endpointAbsent int // endpoint node is not in the inventory at all — dangling
 	// endpointExpired is the absent-endpoint rows explained by ephemeral expiry:
 	// the missing endpoint's declared type is one of asset.EphemeralTypes, so the
@@ -24,7 +24,7 @@ type edgeTypeLoad struct {
 	endpointExpired int
 }
 
-// notLoaded is the residue: rows whose rel table is gated out of Ladybug entirely
+// notLoaded is the residue: rows whose rel table is gated out of the graph engine entirely
 // (declared bfs_only in the registry) or whose edge_type has no rel mapping.
 func (l edgeTypeLoad) notLoaded() int {
 	return l.fetched - l.loaded - l.labelMismatch - l.endpointAbsent - l.endpointExpired
@@ -54,11 +54,11 @@ func (l edgeTypeLoad) expiredShare() float64 {
 	return float64(l.endpointExpired) / float64(l.fetched)
 }
 
-// copyStats summarises one bulk load: how many edges entered Ladybug vs how many
+// copyStats summarises one bulk load: how many edges entered the graph engine vs how many
 // were dropped at each gate. Exported to /metrics so silent drops are visible —
-// the ladybugRelSpec gate discarded whole edge classes for months with no signal.
+// the engineRelSpec gate discarded whole edge classes for months with no signal.
 type copyStats struct {
-	edgesLoaded          int // rel rows actually COPY'd into Ladybug
+	edgesLoaded          int // rel rows actually COPY'd into the graph engine
 	droppedNotLoaded     int // edge_type unmapped, or its rel table not Loaded (bfs_only)
 	droppedEndpointMiss  int // FROM/TO node genuinely absent from the inventory — dangling
 	droppedEndpointGone  int // FROM/TO node is an expired ephemeral resource — a corpse edge
@@ -82,7 +82,7 @@ type copyStats struct {
 // droppedSecurityEdges reports whether this build discarded rows from a rel
 // table the attack-path queries depend on BECAUSE OF A LABEL MISMATCH: a
 // producer emits an edge whose endpoint type has been promoted off the label
-// its rel table declares, the loader's typed MATCH finds nothing, and Ladybug
+// its rel table declares, the loader's typed MATCH finds nothing, and the graph engine
 // drops the row with no error, no warning and no metric.
 //
 // It counts ONLY label mismatches, deliberately excluding genuinely dangling
@@ -94,7 +94,7 @@ type copyStats struct {
 // What it does NOT invalidate is internet_hops: internetHops() runs in Go over
 // the full fetched edge slice before COPY, so reach is computed on complete
 // data and the existing reachComplete flag (ClickHouse fetch truncation) still
-// covers it. What it DOES invalidate is anything read back OUT of Ladybug — blast
+// covers it. What it DOES invalidate is anything read back OUT of the graph engine — blast
 // radius (blastRadiusCount), Cypher traversal, expand, named queries. Blast
 // radius gates must_fix (`blast >= mustFixBlastThreshold`).
 func (s copyStats) droppedSecurityEdges() bool { return len(s.reachRelsMismatched) > 0 }
@@ -121,7 +121,7 @@ func (s copyStats) droppedSecurityEdges() bool { return len(s.reachRelsMismatche
 //
 // The suppression is not reliably bounded to the boot window: when
 // LoadFromSnapshot's warm-start follow-up sync finds ClickHouse still matches
-// the snapshot, it takes syncPathNoop and never calls bulkSyncCopy at all, so
+// the snapshot, it takes syncPathNoop and never calls loadGraph at all, so
 // verifiedExpiry can stay false for as long as the topology digest keeps
 // matching. This is accepted, not a bug: the seed that causes it exists to
 // avoid a needless full rebuild on every restart, and this guard can only ever
@@ -190,10 +190,10 @@ func (s copyStats) expiredShareStepChanges(prev copyStats) map[string]float64 {
 }
 
 // EdgeTypeParity reports, per edge_type, how many rows the last build fetched
-// from ClickHouse and what became of each: loaded into Ladybug, dropped because the
+// from ClickHouse and what became of each: loaded into the graph engine, dropped because the
 // endpoint carries a different node label than the rel declares (always a bug),
 // dropped because the endpoint is not in the graph at all (expected attrition),
-// or never offered to Ladybug because the rel is gated out (declared bfs_only).
+// or never offered to the graph engine because the rel is gated out (declared bfs_only).
 //
 // It returns the obs type directly rather than a graphstore mirror of it: the
 // two would be field-for-field identical, and a hand-copied parallel struct is

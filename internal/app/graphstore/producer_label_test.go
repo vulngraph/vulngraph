@@ -19,7 +19,7 @@ import (
 // to their own node table — `ec2_instance` → `EC2Instance`,
 // `k8s_service_account` → `K8sWorkload`, `security_group` → `SecurityGroup`. When
 // a producer emits an edge whose `SrcType`/`DstType` promotes off the label its
-// rel table expects, the MATCH finds nothing and **Ladybug silently skips the row**.
+// rel table expects, the MATCH finds nothing and **the graph engine silently skips the row**.
 // No error, no warning, no metric — the edge simply never exists, and every query
 // that traverses it returns empty or, worse, satisfies a `NOT EXISTS` clause and
 // manufactures a false positive.
@@ -66,7 +66,7 @@ var producerEdges = []producerEdge{
 	{"can_assume", "iam_role", "iam_role", "correlate/iam.go"},
 	// allows_action (iam_role→iam_policy, correlate/iam_permissions.go) is
 	// deliberately absent: its AllowsAction rel is declared bfs_only in the
-	// registry, so it is never routed into Ladybug by design. See knownBrokenProducers.
+	// registry, so it is never routed into the graph engine by design. See knownBrokenProducers.
 	{"accesses_secret", "iam_role", "secretsmanager_secret", "correlate/secret_access.go"},
 	{"can_escalate_to", "iam_role", "iam_role", "jobs/sync.go:255"},
 	{"exposed_to_internet", "ec2_instance", "internet", "correlate/reachability.go:145"},
@@ -249,7 +249,7 @@ var producerEdges = []producerEdge{
 
 // knownBrokenProducers is EMPTY, and must stay that way.
 //
-// It previously held 8 triples that were silently discarded at Ladybug load. Seven of
+// It previously held 8 triples that were silently discarded at the graph engine load. Seven of
 // them traced to exactly two label promotions — `ec2_instance` → EC2Instance and
 // `security_group` → SecurityGroup — and both labels were removed rather than adding
 // seven reroute tables, so the class is fixed at its root: those column lists were
@@ -263,7 +263,7 @@ var producerEdges = []producerEdge{
 // where the registry's own DropReason is the documentation.
 //
 // Never add an entry here. A producer triple that does not route to a matching rel
-// table is an edge that Ladybug discards with no error, no warning and no metric — the
+// table is an edge that graph engine discards with no error, no warning and no metric — the
 // bug class that recurred before this guard existed. Fix the routing or
 // the label, not the test.
 var knownBrokenProducers = map[string]bool{}
@@ -290,7 +290,7 @@ func TestProducerEdgesCoverEveryLoadedEdgeType(t *testing.T) {
 		tables := append([]string{et.Rel}, et.Reroutes...)
 		loaded := false
 		for _, tbl := range tables {
-			if tbl != "" && ladybugQueryableRelTable(tbl) {
+			if tbl != "" && engineQueryableRelTable(tbl) {
 				loaded = true
 			}
 		}
@@ -310,7 +310,7 @@ func TestProducerEdgesCoverEveryLoadedEdgeType(t *testing.T) {
 // TestProducerEdgeLabelsMatchRelTables is the class guard. For every triple a
 // producer emits, route it exactly as the loader would and assert the row lands in
 // a rel table whose declared endpoints match the labels those asset types actually
-// promote to. A mismatch here is an edge that Ladybug will silently discard.
+// promote to. A mismatch here is an edge that graph engine will silently discard.
 func TestProducerEdgeLabelsMatchRelTables(t *testing.T) {
 	for _, pe := range producerEdges {
 		key := pe.edgeType + "/" + pe.srcType + "->" + pe.dstType
@@ -328,7 +328,7 @@ func TestProducerEdgeLabelsMatchRelTables(t *testing.T) {
 				t.Skipf("%s: endpoint type is in asset.NeverSyncTypes — excluded from the graph by design, so this can never be a label mismatch", pe.producer)
 			}
 			if knownBrokenProducers[key] {
-				t.Skipf("KNOWN BROKEN — edge silently discarded at Ladybug load. "+
+				t.Skipf("KNOWN BROKEN — edge silently discarded at the graph engine load. "+
 					"%s. See knownBrokenProducers for the root cause and the fix.", pe.producer)
 			}
 			rows := buildEdgeRows([]asset.Edge{{
@@ -347,13 +347,13 @@ func TestProducerEdgeLabelsMatchRelTables(t *testing.T) {
 				"%s: edge_type %q is not routed to any loaded rel table — it never reaches the graph",
 				pe.producer, pe.edgeType)
 
-			spec, ok := ladybugRelSpec[relTable]
-			require.True(t, ok, "%s: rel table %q is not loaded into Ladybug", pe.producer, relTable)
+			spec, ok := engineRelSpec[relTable]
+			require.True(t, ok, "%s: rel table %q is not loaded into the graph engine", pe.producer, relTable)
 
 			wantFrom, wantTo := NodeLabelFor(pe.srcType), NodeLabelFor(pe.dstType)
 			require.Equal(t, spec.from, wantFrom,
 				"%s: %s emits SrcType %q which is labelled %s, but rel table %s expects FROM %s — "+
-					"the loader's MATCH will find nothing and Ladybug will SILENTLY DISCARD every such edge. "+
+					"the loader's MATCH will find nothing and the graph engine will SILENTLY DISCARD every such edge. "+
 					"Fix by adding a reroute in buildEdgeRows to a rel table typed %s→%s (see the "+
 					"executes_as/targets/binds precedents), not by changing the producer.",
 				pe.producer, pe.edgeType, pe.srcType, wantFrom, relTable, spec.from, wantFrom, wantTo)
@@ -371,7 +371,7 @@ func TestProducerEdgeLabelsMatchRelTables(t *testing.T) {
 // The existing guards check that a producer's endpoint TYPE promotes to the node LABEL
 // its rel table declares. They cannot see the other way an endpoint goes missing: the
 // asset type being excluded from the sync at the SQL level by asset.NeverSyncTypes. That
-// exclusion happens before filterLadybugAssets runs, so retentionEdgeTypes — the mechanism
+// exclusion happens before filterEngineAssets runs, so retentionEdgeTypes — the mechanism
 // that exists precisely to keep an edge's endpoints alive — is powerless against it, and
 // the edge is discarded at COPY as endpointAbsent, the one drop reason operators are
 // explicitly told is normal attrition.
@@ -398,7 +398,7 @@ func TestProducerEndpointsAreNotSyncExcluded(t *testing.T) {
 			require.Falsef(t, excluded[ep.ty],
 				"%s emits %s edges with %s type %q, and %q is in asset.NeverSyncTypes. "+
 					"%s is a retention edge, so the graph promises to keep its endpoints — but "+
-					"NeverSyncTypes excludes them at the SQL level, before filterLadybugAssets can, "+
+					"NeverSyncTypes excludes them at the SQL level, before filterEngineAssets can, "+
 					"so every one of these edges is dropped at COPY as endpointAbsent: silently, "+
 					"and under the drop reason operators are told to ignore. Either remove %q from "+
 					"NeverSyncTypes, or stop declaring the edge a retention edge.",
@@ -410,14 +410,14 @@ func TestProducerEndpointsAreNotSyncExcluded(t *testing.T) {
 // TestOwnsProducersMatchDeclaredRelEndpoints guards the declared-vs-emitted
 // endpoint mismatch specifically for "owns", the one edge type
 // TestProducerEdgeLabelsMatchRelTables cannot check: Owns/OwnsAsset are
-// declared bfs_only (DropReason), so neither is in ladybugRelSpec,
+// declared bfs_only (DropReason), so neither is in engineRelSpec,
 // relTableForEdge returns "" for every owns edge today, and the class guard
 // above deliberately skips it — same as allows_action. That is correct for
 // BEHAVIOR (nothing loads, so nothing can be silently discarded) but it means
 // the registry's declared From/To for owns could drift from what the
 // producers actually emit with nothing catching it until the day Owns (or
 // OwnsAsset) is promoted to Loaded. This test checks the DECLARATION itself
-// directly against graphschema.Rels — not graphstore.ladybugRelSpec, which is
+// directly against graphschema.Rels — not graphstore.engineRelSpec, which is
 // empty for owns today — so it holds regardless of Owns' load status.
 func TestOwnsProducersMatchDeclaredRelEndpoints(t *testing.T) {
 	relsByName := map[string]graphschema.Rel{}

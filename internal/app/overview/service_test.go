@@ -88,7 +88,7 @@ func goodSources() (Sources, *fakeFindings) {
 	older := t0.Add(-30 * time.Hour)
 	return Sources{
 		Findings: ff,
-		Graph:    fakeGraph{health: explore.GraphHealth{Ready: true, NodeCount: 730, LastBuiltAt: t0.Add(-time.Hour), NodeTablesMeasured: true}},
+		Graph:    fakeGraph{health: explore.GraphHealth{Ready: true, NodeCount: 730, LastBuiltAt: t0.Add(-time.Hour)}},
 		Connectors: fakeConnectors{list: []connector.Connector{
 			{Type: "aws", Enabled: true, SyncStatus: connector.SyncOK, LastSuccessAt: &done},
 			{Type: "aws", Enabled: true, SyncStatus: connector.SyncError, LastSuccessAt: &older},
@@ -130,8 +130,6 @@ func TestGet_AssemblesEverySection(t *testing.T) {
 	require.True(t, ov.Graph.Ready)
 	require.EqualValues(t, 700, ov.Graph.Assets)
 	require.NotNil(t, ov.Graph.LastBuiltAt)
-	require.True(t, ov.Graph.MultiHopKnown)
-	require.False(t, ov.Graph.MultiHopMayBeIncomplete)
 
 	c := ov.Connectors
 	require.Equal(t, ConnectorsSection{

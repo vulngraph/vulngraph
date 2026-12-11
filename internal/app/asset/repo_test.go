@@ -61,13 +61,13 @@ func TestClampExternalLimit(t *testing.T) {
 
 // TestNeverSyncTypes_ExcludesDeclaredK8sWorkload pins that the
 // manifest-ingest intermediate is a correlate-only join input and must never
-// become a Ladybug Asset node (graphstore.neverKeepTypes derives from this list).
+// become a graph engine Asset node (graphstore.neverKeepTypes derives from this list).
 func TestNeverSyncTypes_ExcludesDeclaredK8sWorkload(t *testing.T) {
 	require.Contains(t, NeverSyncTypes, "declared_k8s_workload")
 }
 
 // TestNeverSyncTypes_ExcludesDeclaredCIAccess pins that the workflow-parse
-// intermediate is a correlate-only join input and must never become a Ladybug
+// intermediate is a correlate-only join input and must never become a graph engine
 // Asset node (graphstore.neverKeepTypes derives from this list).
 func TestNeverSyncTypes_ExcludesDeclaredCIAccess(t *testing.T) {
 	require.Contains(t, NeverSyncTypes, "declared_ci_access")
@@ -78,7 +78,7 @@ func TestNeverSyncTypes_ExcludesDeclaredCIAccess(t *testing.T) {
 // declared_image_build are IaC/CI declarations exactly like the four above, but
 // were the only ones missing from this list — so the graph never had them while
 // the Assets page counted them as inventory. Both are consumed by correlate
-// through its own load query, never through the Ladybug sync.
+// through its own load query, never through the graph engine sync.
 func TestNeverSyncTypes_ExcludesGitHubHarvestIntermediates(t *testing.T) {
 	require.Contains(t, NeverSyncTypes, "declared_cloud_identity")
 	require.Contains(t, NeverSyncTypes, "declared_image_build")

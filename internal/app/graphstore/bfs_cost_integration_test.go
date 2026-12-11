@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/db"
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 	"github.com/vulngraph/vulngraph/internal/perfassurance"
 )
 
@@ -50,7 +49,7 @@ func runNativeRiskCosts(t *testing.T, refresh bool) {
 	admin, err := db.NewCH(ctx, os.Getenv("PERF_CLICKHOUSE_URL"), 1)
 	require.NoError(t, err)
 	defer admin.Close()
-	bootstrap, bootstrapErr := perfassurance.BootstrapWorker(ctx, app, admin, 1280, perfassurance.WorkerDatabaseQueries{
+	bootstrap, bootstrapErr := perfassurance.BootstrapWorker(ctx, app, admin, perfassurance.WorkerDatabaseQueries{
 		Session: `SELECT name,value FROM system.settings WHERE name IN ('max_threads','max_memory_usage','max_execution_time','max_block_size','enable_shared_storage_snapshot_in_query')`,
 		Server:  `SELECT name,value FROM system.server_settings WHERE name IN ('max_server_memory_usage','max_concurrent_queries')`,
 	})
@@ -95,10 +94,9 @@ func runNativeRiskCosts(t *testing.T, refresh bool) {
 	})
 	var refreshService *Service
 	if refresh {
-		refreshService, err = Open("", 1280, 2, 2, "")
+		refreshService, err = Open(1280, 2, "")
 		require.NoError(t, err)
 		defer refreshService.Close()
-		refreshService.SetLoadThreads(2)
 		require.NoError(t, refreshService.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{}))
 		report.Scope = append(report.Scope, "one untimed initial native build; each measured score-only refresh changes at most1000 base scores, with a complete persisted-score oracle")
 	} else {
@@ -109,10 +107,9 @@ func runNativeRiskCosts(t *testing.T, refresh bool) {
 			svc := refreshService
 			var e error
 			if !refresh {
-				svc, e = Open("", 1280, 2, 2, "")
+				svc, e = Open(1280, 2, "")
 				require.NoError(t, e)
 				defer svc.Close()
-				svc.SetLoadThreads(2)
 			} else {
 				for i := 0; i < min(1000, n); i++ {
 					at := (i * 997) % n
@@ -171,23 +168,15 @@ func runNativeRiskCosts(t *testing.T, refresh bool) {
 }
 
 func verifyNativeRiskScores(ctx context.Context, svc *Service, want map[string]uint8) error {
-	return svc.withRead(ctx, time.Minute, func(conn *ladybug.Connection) error {
-		result, err := conn.Query(`MATCH (n:IamRole) WHERE starts_with(n.id,'risk-') RETURN n.id,n.score`)
+	return svc.withRead(ctx, time.Minute, func(q GraphQuerier) error {
+		result, err := q.Query(`MATCH (n:IamRole) WHERE starts_with(n.id,'risk-') RETURN n.id,n.score`, nil)
 		if err != nil {
 			return err
 		}
 		defer result.Close()
 		seen := make(map[string]bool, len(want))
 		for result.HasNext() {
-			tuple, e := result.Next()
-			if e != nil {
-				if tuple != nil {
-					tuple.Close()
-				}
-				return e
-			}
-			row, e := tuple.GetAsSlice()
-			tuple.Close()
+			row, e := result.Next()
 			if e != nil {
 				return e
 			}

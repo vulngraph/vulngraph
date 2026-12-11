@@ -56,7 +56,7 @@ type GraphStats struct {
 	// TruncatedEdgeTypes are edge types whose last fetch hit a row cap —
 	// context-edge coverage is partial for them.
 	TruncatedEdgeTypes []string
-	// Edge accounting for the last build: rows loaded into Ladybug, and rows
+	// Edge accounting for the last build: rows loaded into the graph engine, and rows
 	// dropped at each gate. A drift between fetched and loaded that isn't
 	// explained by these two reasons is a new bug class.
 	EdgesLoaded              int64
@@ -72,14 +72,12 @@ type GraphStats struct {
 	// Both 0 when the process doesn't build the graph.
 	ReachRateReachable int64
 	ReachRateTotal     int64
-	// EdgeTypeParity is the per-edge_type ClickHouse→Ladybug accounting for the last
+	// EdgeTypeParity is the per-edge_type ClickHouse→graph engine accounting for the last
 	// build. Empty when the process doesn't build the graph.
 	EdgeTypeParity []EdgeTypeParityStat
-	// NodeTableRows is the served graph's row count per node table, and
-	// NodeGroupRows the storage node-group size, not a correctness limit.
-	// Nil NodeTableRows means no build was published: no gauge is emitted.
+	// NodeTableRows is the served graph's row count per node table. Nil means
+	// no build was published: no gauge is emitted.
 	NodeTableRows map[string]int64
-	NodeGroupRows int64
 }
 
 // EdgeTypeParityStat is one edge_type's fetched-vs-loaded accounting for the last
@@ -93,7 +91,7 @@ type GraphStats struct {
 // Nothing else can see it. The aggregate edges_loaded/edges_dropped gauges are
 // six-figure totals in which an edge type losing 100% of its rows is invisible,
 // and rel-level counts cannot help either because several edge types share one rel
-// table. Per edge_type is the granularity at which ClickHouse and Ladybug diverge.
+// table. Per edge_type is the granularity at which ClickHouse and the graph engine diverge.
 //
 // Alert on LabelMismatch: it is a bug in every case, unlike EndpointAbsent, which
 // is permanent irreducible reality (cross-account root principals that are not
@@ -115,7 +113,7 @@ type EdgeTypeParityStat struct {
 	LabelMismatch   int64 // endpoint present under a DIFFERENT label — always a bug
 	EndpointAbsent  int64 // endpoint not in the inventory at all — a dangling reference
 	EndpointExpired int64 // endpoint is an expired ephemeral resource — a corpse edge
-	NotLoaded       int64 // rel deliberately gated out of Ladybug (bfs_only) or unmapped
+	NotLoaded       int64 // rel deliberately gated out of the graph engine (bfs_only) or unmapped
 	// OverDanglingBudget is the worker's own verdict on EndpointAbsent for this
 	// type, against the budget declared in internal/graphschema. It is computed
 	// where the budget lives rather than in a PromQL expression so the declared

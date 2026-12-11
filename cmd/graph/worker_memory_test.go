@@ -19,24 +19,24 @@ func TestApplyWorkerMemoryKeepsGOMEMLIMIT(t *testing.T) {
 		cgroup int64
 		env    map[string]string
 	}{
-		"default chart, 4Gi": {4096 * mib, map[string]string{"LADYBUG_INTERNAL_PORT": "8090"}},
-		"3Gi":                {3072 * mib, map[string]string{"LADYBUG_INTERNAL_PORT": "8090"}},
-		"large sandbox":      {4096 * mib, map[string]string{"LADYBUG_INTERNAL_PORT": "8090", "IAC_SANDBOX_MEMORY_MIB": "4000"}},
-		"no ladybug":         {4096 * mib, map[string]string{}},
+		"default chart, 4Gi": {4096 * mib, map[string]string{"GRAPH_RPC_PORT": "8090"}},
+		"3Gi":                {3072 * mib, map[string]string{"GRAPH_RPC_PORT": "8090"}},
+		"large sandbox":      {4096 * mib, map[string]string{"GRAPH_RPC_PORT": "8090", "IAC_SANDBOX_MEMORY_MIB": "4000"}},
+		"no graph engine":    {4096 * mib, map[string]string{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			getenv := func(k string) string { return tc.env[k] }
 			var gotReserve int64
-			apply := func(getenv func(string) string, ladybugMB int, sandboxReserve int64) memlimit.Budget {
+			apply := func(getenv func(string) string, sandboxReserve int64) memlimit.Budget {
 				gotReserve = sandboxReserve
-				return memlimit.DeriveWorkerWithSandbox(tc.cgroup, int64(ladybugMB)*mib, sandboxReserve, memlimit.DefaultReserveMiB*mib, 0)
+				return memlimit.DeriveWorkerWithSandbox(tc.cgroup, sandboxReserve, memlimit.DefaultReserveMiB*mib, 0)
 			}
 			plan, b := applyWorkerMemory(context.Background(), getenv, tc.cgroup, apply)
 			require.Equal(t, plan.Total, gotReserve, "the sandbox is held back as its own reserve")
 			require.Equal(t, plan.Total, b.SandboxReserve)
 			require.True(t, b.Applied, "GOMEMLIMIT is never given up for the sandbox: %s", b.Reason)
 			require.GreaterOrEqual(t, b.GoLimit, memlimit.MinGoLimitMiB*mib)
-			require.LessOrEqual(t, b.GoLimit+b.LadybugBuffer+b.SandboxReserve, tc.cgroup)
+			require.LessOrEqual(t, b.GoLimit+b.SandboxReserve+b.Reserve, tc.cgroup)
 		})
 	}
 }

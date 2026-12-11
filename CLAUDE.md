@@ -132,24 +132,31 @@ warning, and returns a value indistinguishable from a good one.*
   queries and their upstream defaults ignore `max_server_memory_usage` — cap them in the chart.
 - `db.CHIn` for IN clauses.
 
-## Ladybug (graph engine)
+## Native graph engine
 
-ClickHouse is the source of truth; Ladybug is an in-memory traversal engine in the worker pod.
-Every correlate sweep re-reads its load set from ClickHouse: the graph is rebuilt in full when
-the load set's content digest changes (below), and otherwise its scores and signals are
-refreshed in place. An optional PVC snapshot only speeds up a restart. Treat it as a
-disposable projection — never store anything in Ladybug that ClickHouse can't reproduce.
+ClickHouse is the source of truth; the graph is an in-memory Go projection in the worker pod
+(ADR 101). Every correlate sweep re-reads its load set from ClickHouse: the graph is rebuilt
+in full when the load set's content digest changes (below), and otherwise its scores and
+signals are refreshed in place. A PVC snapshot only speeds up a restart. Treat it as a
+disposable projection — never store anything in the graph that ClickHouse can't reproduce.
 
-- **The engine is upstream LadybugDB, unmodified (ADR 095).** Vulngraph links the prebuilt
-  `liblbug` of the release pinned (with sha256s) in `scripts/fetch-ladybug.sh`; no engine
-  source is vendored (only its licence texts, in `licenses/ladybug`) and there are no engine
-  patches or C++ extensions. An upgrade bumps the version, source commit and checksums,
-  replaces `internal/graphdb/ladybug/lbug.h`, regenerates the licence texts
-  (`scripts/fetch-ladybug.sh --licenses-dir licenses/ladybug`), and bumps `SchemaVersion`.
-
-- **Bump `SchemaVersion` (`graphstore/domain.go`) on ANY Ladybug DDL or loading-set change.**
-  It gates the PVC snapshot (stale snapshots are rejected and rebuilt from ClickHouse) —
-  there is no in-place Ladybug migration, and there must not be one.
+- **The engine is first-party Go:** `internal/graphmem` (the projection, published as an
+  immutable generation), `internal/cypher` (the read-only dialect's parser) and
+  `internal/graphnative` (planner and executor). Only the graphstore adapter
+  (`native_engine.go`, `native_load.go`) imports them (`TestOnlyTheAdapterImportsTheEngine`).
+  There is no cgo and no native library: `CGO_ENABLED=0 go build ./...` must keep working.
+- **`SchemaVersion` (`graphstore/domain.go`) is the registry fingerprint:** a hash of the
+  schema DDL, the graphschema node labels, rels and edge types, and `schemaLoadRevision`.
+  A registry or DDL change moves it on its own; bump `schemaLoadRevision` only when the load
+  semantics change without one. It gates the PVC snapshot (a gzip of the load set; a stale
+  one is rejected and rebuilt from ClickHouse) — there is no in-place migration, and there
+  must not be one.
+- **A behaviour change updates the goldens in the same commit.** The regression suite
+  (`graphstore/regression_*_test.go`) checks the query corpus, generated queries, pinned
+  quirks/gaps/functions and a service battery against `graphstore/testdata/golden/*.json`
+  over four worlds. Regenerate with `go test ./internal/app/graphstore/ -run
+  TestGraphRegression -update-golden` (and `cmd/graph`'s `-update-golden` for its goldens);
+  a golden diff is a change to review, never noise to re-record.
 - **`internal/graphschema` is the single source of truth for the edge pipeline:**
   edge types, sync tiers, rel mappings, the loaded/traversable set, expand view, reach set,
   and BFS weights are all DECLARED there and derived everywhere else (asset tiers, graphstore
@@ -170,7 +177,7 @@ disposable projection — never store anything in Ladybug that ClickHouse can't 
   `TestAssetReadersApplyLiveness` enforces it for `repo.go`, `repo_packages.go` and `optimize.go`
   in `internal/app/asset` (exemptions are listed with reasons); readers in other domains must
   apply it by hand.
-- The Ladybug rebuild is gated by a **content digest of the load set** (`loaddigest.go`),
+- The graph rebuild is gated by a **content digest of the load set** (`loaddigest.go`),
   never by an edge count (edges are re-stamped
   unconditionally, so the count is always positive). The digest must stay
   order-independent: ClickHouse read order is not stable, and an order-dependent digest
@@ -199,14 +206,15 @@ disposable projection — never store anything in Ladybug that ClickHouse can't 
   its confirm cutoff by `forget.StampLag`); a new stamp reader with a window shorter
   than `TestRestampWriteIntervalFitsEveryStampReader` allows must be added to it.
 - Risk is a **score on the node**, propagated by BFS (`graphstore/bfs.go`), never a self-loop
-  edge — BFS ignores self-loops. The post-BFS score lives ONLY in Ladybug, which
+  edge — BFS ignores self-loops. The post-BFS score lives ONLY in the graph, which
   serves it; there is no ClickHouse copy of node scores (nothing would read one), and
   `TestNoGraphNodesWriter` keeps a `graph.nodes` write-back from appearing.
 - Cypher exposed via the API is **read-only**: pre-baked entries in `named_queries.go`, validated
-  by `graphquery.IsReadOnly`. Never expose write Cypher. Caller-supplied Cypher runs on the
-  cypher pool, where the engine caps variable-length paths at `cypherMaxPathDepth`.
+  by `graphquery.IsReadOnly`, and the parser has no write clauses at all. Never add one.
+  Caller-supplied Cypher runs on its own lanes, where the engine caps variable-length paths
+  at `cypherMaxPathDepth`.
 - Layering: `graphstore` is the only writer (worker pod); `explore` is the only reader (serve pod,
-  over RPC, with a ClickHouse-BFS fallback). Other domains never touch Ladybug directly.
+  over RPC, with a ClickHouse-BFS fallback). Other domains never touch the engine directly.
 
 ## HTTP clients
 
@@ -275,6 +283,6 @@ The API is plain REST over JSON — no proto/gRPC/ConnectRPC.
   it for Go only; frontend files have no length limit.
 - Match the style of surrounding code; read before you write.
 - `go vet` and `golangci-lint run` clean before every commit. lefthook's pre-commit runs
-  `golangci-lint run` (its standard set includes `govet`) and `go test ./... -count=1`, at
-  the root and in the `internal/graphdb/ladybug` module; it runs no standalone `go vet`, so
-  run `go vet -tags=integration` on the packages you touched yourself.
+  `golangci-lint run` (its standard set includes `govet`) and `go test ./... -count=1`; it
+  runs no standalone `go vet`, so run `go vet -tags=integration` on the packages you
+  touched yourself.

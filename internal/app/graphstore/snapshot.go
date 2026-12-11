@@ -2,7 +2,7 @@ package graphstore
 
 // snapshot.go — fast graph startup via a serialised topology cache on the PVC.
 //
-// Ladybug's native OpenDatabase(path) requires mmap(MAP_SHARED), which some
+// the graph engine's native OpenDatabase(path) requires mmap(MAP_SHARED), which some
 // container runtimes' default seccomp profiles block. This file provides an alternative: after
 // each full topology rebuild, write the asset+edge data to a gob+gzip file on
 // the PVC via regular os.Open/os.Create (no mmap, so unaffected by the seccomp
@@ -111,7 +111,7 @@ func ReadSnapshot(path, schemaVersion string) (GraphSnapshot, error) {
 // WITHOUT checking SchemaVersion, for exactly one purpose: arming the fidelity
 // gate's Layer-2 baseline (fidelity.go, case 1) across a version bump. It must
 // never seed the served GRAPH — that still goes through ReadSnapshot, whose
-// version check stands: there is no in-place Ladybug migration.
+// version check stands: there is no in-place the graph engine migration.
 //
 // The old shape is projected onto the current loading set before comparison.
 // Deliberately moved inventory does not count as missing resident topology.
@@ -125,7 +125,7 @@ func ReadSnapshotShapeAnyVersion(path string) (fidelityShape, bool) {
 		return fidelityShape{}, false
 	}
 	// Compare the resident projection across loading-set upgrades. Inventory
-	// memberships intentionally moved out of Ladybug must not look like a
+	// memberships intentionally moved out of the graph engine must not look like a
 	// failed fetch, while the remaining topology still arms the fidelity gate.
 	coreEdges := snap.Edges[:0]
 	for _, e := range snap.Edges {

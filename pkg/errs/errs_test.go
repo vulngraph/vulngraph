@@ -130,6 +130,7 @@ func TestError_HTTPStatus(t *testing.T) {
 		{CodeInvalidInput, 400},
 		{CodeConflict, 409},
 		{CodeTimeout, 504},
+		{CodeUnprocessable, 422},
 		{CodeInternal, 500},
 		{CodeUnknown, 500},
 	}

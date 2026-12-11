@@ -70,10 +70,9 @@ func TestPipelineSoak(t *testing.T) {
 	cache := enrichcache.NewService(enrichcache.NewPGRepo(pool))
 	findings := finding.NewService(finding.NewCHRepo(ch)).WithResolveObserver(cache)
 	signals := soakSignals{findings}
-	graph, err := graphstore.Open("", 256, 2, 2, "")
+	graph, err := graphstore.Open(256, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
-	graph.SetLoadThreads(2)
 	require.NoError(t, graph.SyncFromSources(ctx, 0, inv, inv, signals))
 	require.NoError(t, soakGraphRead(ctx, graph))
 	registry := collect.NewRegistry()
@@ -116,14 +115,14 @@ func TestPipelineSoak(t *testing.T) {
 		enrich.BaseSeverity{}, enrich.KEV{}, enrich.ExposureType{}, enrich.BlastRadius{Counter: blast, Provider: blast},
 	})
 	observed := &soakEnricher{service: enrichment, values: map[string]soakEnrichmentValue{}}
-	syncGraph := LadybugSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, signals) })
+	syncGraph := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, signals) })
 	newClient := func() *river.Client[pgx.Tx] {
 		workers := river.NewWorkers()
 		river.AddWorker(workers, &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default()})
 		river.AddWorker(workers, &EnrichWorker{enrich: observed, findings: newEnrichFindingFetcher(findings), cache: cache})
 		river.AddWorker(workers, &EnrichSweepWorker{findings: findings})
-		river.AddWorker(workers, &CorrelateWorker{correlate: correlation, ladybug: syncGraph})
-		river.AddWorker(workers, &LadybugRebuildWorker{ladybug: syncGraph})
+		river.AddWorker(workers, &CorrelateWorker{correlate: correlation, engine: syncGraph})
+		river.AddWorker(workers, &EngineRebuildWorker{engine: syncGraph})
 		addRescueOnlyWorkers(workers)
 		queues := map[string]river.QueueConfig{}
 		for _, name := range soakQueues {
@@ -300,10 +299,9 @@ func TestPipelineSoak(t *testing.T) {
 	require.NoError(t, rows.Err())
 	rows.Close()
 	// A new native engine rebuilds from the persisted stores, without a snapshot.
-	fresh, err := graphstore.Open("", 256, 2, 2, "")
+	fresh, err := graphstore.Open(256, 2, "")
 	require.NoError(t, err)
 	defer fresh.Close()
-	fresh.SetLoadThreads(2)
 	require.NoError(t, fresh.SyncFromSources(ctx, 0, inv, inv, signals))
 	require.NoError(t, soakGraphRead(ctx, fresh))
 	require.Equal(t, graph.NodeCount(), fresh.NodeCount())

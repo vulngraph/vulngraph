@@ -207,7 +207,7 @@ func readDeployment(t *testing.T, ctx context.Context, handler *explore.Handler,
 func (d *deploymentObservation) observe(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch *db.CH, client *river.Client[pgx.Tx], cipher *connector.Cipher, findings *finding.Service, inv *asset.Service, graph *graphstore.Service) {
 	t.Helper()
 	repo := explore.NewCHRepo(ch).WithDeletionVerifier(inv)
-	handler := explore.NewHandler(explore.NewService(explore.NewFallbackRepo(explore.NewLocalLadybugRepo(graph), repo)), graph)
+	handler := explore.NewHandler(explore.NewService(explore.NewFallbackRepo(graph, repo)), graph)
 	fh := finding.NewHandler(findings, nil)
 	id := uuid.NewString()
 	config, err := cipher.EncryptWithAAD([]byte(`{}`), []byte("connector:"+id))

@@ -124,9 +124,9 @@ func (f fakeCounter) BlastRadiusCount(_ context.Context, _ string, _ int) (int, 
 }
 
 // Below blastAccountCap, no breakdown could possibly change the score (see
-// blastAccountCap doc) — Ladybug's raw count is used directly and the
+// blastAccountCap doc) — the graph engine's raw count is used directly and the
 // ClickHouse confirmatory call is skipped entirely.
-func TestBlastRadius_LadybugBelowCap_NoConfirmationCall(t *testing.T) {
+func TestBlastRadius_EngineBelowCap_NoConfirmationCall(t *testing.T) {
 	src := BlastRadius{
 		Counter:  fakeCounter{count: blastAccountCap},
 		Provider: fakeBlast{err: errors.New("should never be called")},
@@ -139,22 +139,22 @@ func TestBlastRadius_LadybugBelowCap_NoConfirmationCall(t *testing.T) {
 }
 
 // Above blastAccountCap, ClickHouse's OWN breakdown (and its own total) is
-// authoritative — a mismatched Ladybug count is never rescaled onto it or
+// authoritative — a mismatched the graph engine count is never rescaled onto it or
 // trusted over it. Otherwise a dominant cluster from a DIFFERENT engine's walk than the one that
 // produced n would wrongly discount (or, as scaled here, fail to discount) a
 // finding whose own reach never had that cluster.
 func TestBlastRadius_ClickHouseAuthoritativeAboveCap(t *testing.T) {
 	f := finding.Finding{ResourceID: "r-1"}
 
-	// ClickHouse-only, no Ladybug: 5 reachable assets, no shared account (each a
+	// ClickHouse-only, no graph engine: 5 reachable assets, no shared account (each a
 	// singleton) — nothing over the cap, so the score reflects the raw count.
 	chOnly, _, err := BlastRadius{Provider: fakeBlast{count: 5}}.Evaluate(context.Background(), f)
 	require.NoError(t, err)
 
-	// Ladybug reports a totally different count (11, itself above the cap so a
+	// The graph engine reports a totally different count (11, itself above the cap so a
 	// confirmation IS fetched) but ClickHouse's own walk resolves the same 5
 	// singleton assets as above. The finding must score exactly as the
-	// ClickHouse-only case did — Ladybug's mismatched 11 must never leak into
+	// ClickHouse-only case did — the graph engine's mismatched 11 must never leak into
 	// the score once ClickHouse's own breakdown is available.
 	mismatched, applied, err := BlastRadius{
 		Provider: fakeBlast{count: 5},
@@ -163,7 +163,7 @@ func TestBlastRadius_ClickHouseAuthoritativeAboveCap(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.Equal(t, chOnly.Points, mismatched.Points,
-		"ClickHouse's own total must replace Ladybug's mismatched count, not be rescaled against it")
+		"ClickHouse's own total must replace the graph engine's mismatched count, not be rescaled against it")
 }
 
 // Counter errors: fall back to the full ClickHouse walk (fail-open), which
@@ -175,23 +175,23 @@ func TestBlastRadius_CounterErrorFallsBackToCH(t *testing.T) {
 
 	fallback, applied, err := BlastRadius{
 		Provider: fakeBlast{count: 5},
-		Counter:  fakeCounter{err: errors.New("ladybug down")},
+		Counter:  fakeCounter{err: errors.New("graph engine down")},
 	}.Evaluate(context.Background(), f)
 	require.NoError(t, err)
 	require.True(t, applied)
-	require.Equal(t, chOnly.Points, fallback.Points, "Ladybug error must fall back to the CH count")
+	require.Equal(t, chOnly.Points, fallback.Points, "The graph engine error must fall back to the CH count")
 }
 
 // TestBlastRadius_BlastRadiusCountFallsBackToCH proves BlastRadius itself
-// satisfies BlastRadiusCounter through the same Ladybug-primary/CH-fallback path
+// satisfies BlastRadiusCounter through the same graph-engine-primary/CH-fallback path
 // Evaluate uses, not a bare, fallback-less count — this is what lets
 // cmd/graph/worker.go wire the whole BlastRadius source into
-// enrich.WithMustFixProviders instead of its bare Ladybug Counter, so must-fix
+// enrich.WithMustFixProviders instead of its bare the graph engine Counter, so must-fix
 // classification inherits the same resilience scoring already has.
 func TestBlastRadius_BlastRadiusCountFallsBackToCH(t *testing.T) {
 	b := BlastRadius{
 		Provider: fakeBlast{count: 7},
-		Counter:  fakeCounter{err: errors.New("ladybug down")},
+		Counter:  fakeCounter{err: errors.New("graph engine down")},
 	}
 	n, err := b.BlastRadiusCount(context.Background(), "r-1", 2)
 	require.NoError(t, err, "a Counter error must fall back to Provider, not surface")
@@ -199,13 +199,13 @@ func TestBlastRadius_BlastRadiusCountFallsBackToCH(t *testing.T) {
 }
 
 // TestBlastRadius_BlastRadiusCountPropagatesFailure proves the caller sees a
-// real error (and can therefore keep blastKnown=false) when BOTH the Ladybug
+// real error (and can therefore keep blastKnown=false) when BOTH the graph engine
 // counter and its ClickHouse fallback fail — the must-fix classifier must
 // never read this as "0 reachable assets".
 func TestBlastRadius_BlastRadiusCountPropagatesFailure(t *testing.T) {
 	b := BlastRadius{
 		Provider: fakeBlast{err: errors.New("ch down")},
-		Counter:  fakeCounter{err: errors.New("ladybug down")},
+		Counter:  fakeCounter{err: errors.New("graph engine down")},
 	}
 	_, err := b.BlastRadiusCount(context.Background(), "r-1", 2)
 	require.Error(t, err)
@@ -320,7 +320,7 @@ func TestBlastPoints_Monotonic(t *testing.T) {
 
 // TestBlastRadius_GCPServiceAccountMeshRegression reproduces the exact
 // reported scenario end to end through Evaluate: a privesc finding whose seed
-// reaches many (here 60) service accounts, all within one GCP project, via Ladybug as the
+// reaches many (here 60) service accounts, all within one GCP project, via the graph engine as the
 // primary count. Before any fix the finding scored blast_radius=20 (top
 // tier, indistinguishable from a genuinely broad cross-account blast
 // radius); after, the same-account fan-out is capped.
@@ -372,14 +372,14 @@ func TestBlastRadius_BroadCrossAccountStaysHigh(t *testing.T) {
 
 // TestBlastRadius_Determinism pins engine independence:
 // identical underlying reachability data must score identically whether it
-// is reached via the Ladybug-primary path or the ClickHouse-only fallback path.
+// is reached via the graph-engine-primary path or the ClickHouse-only fallback path.
 func TestBlastRadius_Determinism(t *testing.T) {
 	accountIDs := make([]string, 60)
 	for i := range accountIDs {
 		accountIDs[i] = "gcp-project-x"
 	}
 
-	viaLadybug, _, err := BlastRadius{
+	viaEngine, _, err := BlastRadius{
 		Counter:  fakeCounter{count: 60},
 		Provider: fakeBlast{accountIDs: accountIDs},
 	}.Evaluate(context.Background(), finding.Finding{ResourceID: "sa-seed"})
@@ -390,14 +390,14 @@ func TestBlastRadius_Determinism(t *testing.T) {
 	}.Evaluate(context.Background(), finding.Finding{ResourceID: "sa-seed"})
 	require.NoError(t, err)
 
-	require.Equal(t, viaCHOnly.Points, viaLadybug.Points,
-		"identical data must score identically whether Ladybug was up or down")
+	require.Equal(t, viaCHOnly.Points, viaEngine.Points,
+		"identical data must score identically whether the graph engine was up or down")
 
-	// Also true below the cap, where Ladybug's raw count is used without any CH
+	// Also true below the cap, where the graph engine's raw count is used without any CH
 	// confirmation at all — the CH-only path (which must fetch to learn n)
 	// still agrees, because no breakdown shape below the cap can differ.
 	smallIDs := []string{"acct-x", "acct-x"}
-	viaLadybugSmall, _, err := BlastRadius{
+	viaEngineSmall, _, err := BlastRadius{
 		Counter:  fakeCounter{count: len(smallIDs)},
 		Provider: fakeBlast{accountIDs: smallIDs},
 	}.Evaluate(context.Background(), finding.Finding{ResourceID: "small-seed"})
@@ -406,7 +406,7 @@ func TestBlastRadius_Determinism(t *testing.T) {
 		Provider: fakeBlast{accountIDs: smallIDs},
 	}.Evaluate(context.Background(), finding.Finding{ResourceID: "small-seed"})
 	require.NoError(t, err)
-	require.Equal(t, viaCHOnlySmall.Points, viaLadybugSmall.Points)
+	require.Equal(t, viaCHOnlySmall.Points, viaEngineSmall.Points)
 }
 
 type fakeConf struct {

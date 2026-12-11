@@ -223,7 +223,7 @@ set in a running pod. This prints variable names only:
 ```sh
 for c in serve worker scanner; do
   kubectl -n graph exec deploy/graph-$c -c $c -- env | cut -d= -f1 | grep -xE \
-    'BYPASS_AUTH.*|COOKIE_INSECURE|LADYBUG_RPC_INSECURE|SCAN_ALLOW_INTERNAL_TARGETS|OAUTH_REDIRECT_FROM_HOST|.*_ALLOW_ANY_DOMAIN|.*_ALLOW_UNSIGNED|SMTP_ALLOW_PLAINTEXT|OAUTH2_PROXY_TRUST_GROUPS|OAUTH2_PROXY_OIDC_ALLOW_UNVERIFIED_EMAIL|PPROF_PORT|PASSWORD_LOGIN_BREAK_GLASS'
+    'BYPASS_AUTH.*|COOKIE_INSECURE|GRAPH_RPC_INSECURE|SCAN_ALLOW_INTERNAL_TARGETS|OAUTH_REDIRECT_FROM_HOST|.*_ALLOW_ANY_DOMAIN|.*_ALLOW_UNSIGNED|SMTP_ALLOW_PLAINTEXT|OAUTH2_PROXY_TRUST_GROUPS|OAUTH2_PROXY_OIDC_ALLOW_UNVERIFIED_EMAIL|PPROF_PORT|PASSWORD_LOGIN_BREAK_GLASS'
 done
 kubectl -n graph logs deploy/graph-serve -c serve | grep 'SECURITY:'
 ```
@@ -284,7 +284,7 @@ Verify: each connector's Test button (Settings → Connectors, or
 
 The chart backs up nothing. Postgres holds users, connectors (sealed under
 `GRAPH_SECRET_KEY`) and jobs. ClickHouse holds the inventory, findings, graph
-edges and the audit trail. The Ladybug graph is rebuilt from ClickHouse and
+edges and the audit trail. The in-memory graph is rebuilt from ClickHouse and
 needs no backup. Back up both datastores on a schedule, for example with CSI
 `VolumeSnapshot`s of `data-graph-postgres-0` and `data-graph-clickhouse-0`, or
 with the tools below. Keep a copy of the `graph-secrets` values with the

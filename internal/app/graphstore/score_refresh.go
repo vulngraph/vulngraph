@@ -28,7 +28,7 @@ import (
 // a refresh of that size holds the lock too long.
 const maxScoreRefreshRows = 25_000
 
-// CarriesRiskScore reports whether the Ladybug `score` column of an asset of this
+// CarriesRiskScore reports whether the graph engine `score` column of an asset of this
 // type holds its post-BFS risk score. Package's holds a finding severity, so a
 // reader taking node.score as a risk score must check this first.
 func CarriesRiskScore(assetType string) bool {
@@ -38,7 +38,7 @@ func CarriesRiskScore(assetType string) bool {
 
 // finalRiskScores is the post-BFS score per node for the labels whose score
 // column holds asset.RiskScore: the base score overlaid with the BFS boost.
-// This is exactly what COPY loads into the graph, computed without touching Ladybug.
+// This is exactly what COPY loads into the graph, computed without touching the graph engine.
 // Deduped first-occurrence-wins to mirror streamNodeRows: the loader emits one
 // node per id, so the stash must too.
 func finalRiskScores(assets []asset.Asset, boosted map[string]uint8) map[string]uint8 {
@@ -60,12 +60,11 @@ func finalRiskScores(assets []asset.Asset, boosted map[string]uint8) map[string]
 	return finals
 }
 
-// scoreSetQuery updates risk scores on the in-place path. Fresh builds use COPY.
-func scoreSetQuery(label string) string {
-	return fmt.Sprintf(`UNWIND $rows AS r MATCH (n:%s {id: r.id}) SET n.score = r.score`, label)
-}
+// scoreCols is the column the in-place score refresh writes. Fresh builds load
+// the final scores directly.
+var scoreCols = []string{"score"}
 
-// scoreRowsByLabel partitions score-write rows by the Ladybug label the LOADER gives
+// scoreRowsByLabel partitions score-write rows by the graph engine label the LOADER gives
 // each asset, so every row is MATCHed exactly once instead of once per label.
 //
 // The label rule is NodeLabelFor(a.Type) restricted to riskScoreColIdx (the labels
@@ -157,9 +156,9 @@ func (s *Service) refreshScores(ctx context.Context, assets []asset.Asset, edges
 		s.mu.Lock()
 		if s.db == nil {
 			s.mu.Unlock()
-			return ErrLadybugUnavailable
+			return ErrEngineUnavailable
 		}
-		wc, err := s.db.newWriteConn()
+		wc, err := s.db.Writer()
 		if err != nil {
 			s.mu.Unlock()
 			return fmt.Errorf("refreshScores: write conn: %w", err)
@@ -169,7 +168,7 @@ func (s *Service) refreshScores(ctx context.Context, assets []asset.Asset, edges
 			if len(rows) == 0 {
 				continue
 			}
-			if _, uErr := unwindInsert(wc, scoreSetQuery(label), rows); uErr != nil {
+			if uErr := wc.SetNodeColumns(label, scoreCols, rows); uErr != nil {
 				wc.Close()
 				s.mu.Unlock()
 				return fmt.Errorf("refreshScores: %s: %w", label, uErr)

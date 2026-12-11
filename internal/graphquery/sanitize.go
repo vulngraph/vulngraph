@@ -7,11 +7,9 @@ import "strings"
 // what lets the keyword checks ignore literal content: a query like
 // MATCH (n) WHERE n.name = 'DROP everything' RETURN n is read-only.
 //
-// It returns ok=false for any input whose lexing could differ from Ladybug's lexer
-// (src/antlr4/Cypher.g4 in the LadybugDB source at the tag pinned in
-// scripts/fetch-ladybug.sh, e.g. v0.22.3:
-// https://github.com/LadybugDB/ladybug/blob/v0.22.3/src/antlr4/Cypher.g4).
-// Every such divergence is a potential
+// It returns ok=false for any input whose lexing could differ from the
+// dialect's reference Cypher.g4 grammar (ADR 101 names its source and
+// version), which internal/cypher's lexer follows. Every such divergence is a potential
 // bypass: if the guard believes a region is a comment or literal while the
 // engine lexes it as code, the hidden region executes unchecked. Two such
 // inputs:
@@ -74,7 +72,7 @@ func sanitize(q string) (string, bool) {
 //	MATCH (`n\`) DETACH DELETE n RETURN 1
 //	MATCH (`n\`) RETURN 1; EXPORT DATABASE 'http://evil/x'
 //
-// Ladybug executes every ';'-separated statement in one call
+// The graph engine executes every ';'-separated statement in one call
 // (ClientContext::queryNoLock), and oC_Statement admits INSTALL/LOAD
 // EXTENSION, EXPORT DATABASE, ATTACH and DROP.
 func literalEnd(r []byte, start int) (int, bool) {

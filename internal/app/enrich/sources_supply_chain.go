@@ -11,7 +11,7 @@ import (
 // maxSupplyChainRepos caps how many dependent repos a single package's
 // traversal considers. A heavily-depended-on package (golang.org/x/net has
 // hundreds of live dependents) would otherwise turn one finding's enrich into
-// an unbounded fan-out of edge/Ladybug lookups. Beyond the cap the traversal is a
+// an unbounded fan-out of edge/the graph engine lookups. Beyond the cap the traversal is a
 // best-effort sample, not exhaustive — the same truncate-the-slice pattern
 // used for every other bounded graph read in this codebase (graphstore's
 // maxQueryItems, asset.Service's maxNodeBudget), not a new mechanism.
@@ -55,13 +55,13 @@ type deployExposure struct {
 	lineage, deployed, exposed, truncated bool
 }
 
-// LadybugDeployGraph queries Ladybug for workloads deployed from repos and their
+// EngineDeployGraph queries the graph engine for workloads deployed from repos and their
 // internet-exposure status via the pre-computed Exposed node signal. Replaces
-// steps 2+3 of the SupplyChainExposure CH traversal with a single Ladybug call.
+// steps 2+3 of the SupplyChainExposure CH traversal with a single graph engine call.
 // Optional — nil falls back to the CH lineage path (EdgesOutBatch).
-type LadybugDeployGraph interface {
+type EngineDeployGraph interface {
 	// DeployedExposure returns whether any workload deployed from repoIDs exists
-	// and whether any such workload is internet-exposed (Ladybug Exposed signal).
+	// and whether any such workload is internet-exposed (graph engine Exposed signal).
 	DeployedExposure(ctx context.Context, repoIDs []string) (anyDeployed, anyExposed bool, err error)
 }
 
@@ -73,7 +73,7 @@ type LadybugDeployGraph interface {
 //	repo:  package ← depends_on ← repo → deploys_to → workload → exposed_to_internet
 //	image: package ← runs_package ← container_image ← runs_image ← workload → exposed_to_internet
 //
-// Ladybug (optional): when set, steps 2+3 (repos → workloads → exposure) use Ladybug
+// The graph engine (optional): when set, steps 2+3 (repos → workloads → exposure) use the graph engine
 // node signals instead of CH edge queries, eliminating 2 of 3 sequential CH hops.
 //
 // A confirmed malicious package (isMaliciousPackage) is deliberately exempt
@@ -81,8 +81,8 @@ type LadybugDeployGraph interface {
 // and assessSupplyChainMustFix (mustfix.go) for where its urgency/score come
 // from instead. Do not add a MAL-* branch here too.
 type SupplyChainExposure struct {
-	Graph   LineageProvider    // CH: depends_on edges into the package (always CH)
-	Ladybug LadybugDeployGraph // optional Ladybug: deploys_to + Exposed signal (nil = CH path)
+	Graph  LineageProvider   // CH: depends_on edges into the package (always CH)
+	Engine EngineDeployGraph // optional the graph engine: deploys_to + Exposed signal (nil = CH path)
 	// Fleets lists the per-fleet vm_vuln findings and the base-image root-cause
 	// findings (optional; nil = a package finding always speaks for its runners
 	// too). See FleetCanonical and AlertCarrier.
@@ -213,7 +213,7 @@ func (s SupplyChainExposure) packageDeployExposure(ctx context.Context, packageI
 // repoDeployExposure is the SBOM lineage: package ← depends_on ← repo →
 // deploys_to → workload → exposed_to_internet.
 func (s SupplyChainExposure) repoDeployExposure(ctx context.Context, packageID string) (deployExposure, error) {
-	// Step 1: package ← repo (depends_on edges always from CH — not in Ladybug).
+	// Step 1: package ← repo (depends_on edges always from CH — not in the graph engine).
 	depEdges, truncated, err := s.Graph.LineageSources(ctx, []string{packageID}, "depends_on", maxSupplyChainRepos)
 	if err != nil {
 		return deployExposure{}, err
@@ -239,13 +239,13 @@ func (s SupplyChainExposure) repoDeployExposure(ctx context.Context, packageID s
 // (which reaches these repos through a package's depends_on edges) and
 // RepoDeployExposure (whose finding names the repo directly).
 func (s SupplyChainExposure) reposDeployExposure(ctx context.Context, repoIDs []string) (deployExposure, error) {
-	// Ladybug path: single Neighbors call returning nodes with Exposed signal.
-	if s.Ladybug != nil {
-		wDeployed, wExposed, kErr := s.Ladybug.DeployedExposure(ctx, repoIDs)
+	// The graph engine path: single Neighbors call returning nodes with Exposed signal.
+	if s.Engine != nil {
+		wDeployed, wExposed, kErr := s.Engine.DeployedExposure(ctx, repoIDs)
 		if kErr == nil && wExposed {
 			return deployExposure{lineage: true, deployed: wDeployed, exposed: wExposed}, nil
 		}
-		// Ladybug error → fall through to CH path below.
+		// The graph engine error → fall through to CH path below.
 	}
 
 	// CH fallback: steps 2+3 as typed reads.

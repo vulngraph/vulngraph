@@ -5,57 +5,18 @@ This repository is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 It also contains, or depends on, third-party software under separate licenses.
 
-== LadybugDB (liblbug) ==
-
-Vulngraph's embedded in-memory graph engine is LadybugDB
-(https://github.com/LadybugDB/ladybug), the community-maintained successor of
-Kùzu (https://github.com/kuzudb/kuzu, archived), used unmodified
-as the prebuilt shared library of a pinned release (scripts/fetch-ladybug.sh,
-docs/adr/095-upstream-ladybugdb.md).
-LadybugDB's license carries the copyright notices of both Kùzu Inc. and
-Ladybug Memory Inc.
-This repository contains no LadybugDB source: only its C header
-(internal/graphdb/ladybug/lbug.h) and its MIT license (internal/graphdb/LICENSE).
-The Go binding in internal/graphdb/ladybug started from the upstream LadybugDB
-Go binding and is MIT-licensed under the same upstream copyright notices
-(internal/graphdb/ladybug/LICENSE).
-
-The library bundles LadybugDB's own third-party C++ dependencies (DuckDB-derived
-code, {fmt}, ANTLR and the openCypher grammar, zstd, mbedtls, re2, utf8proc
-and others), each under its own license. They are listed in the upstream
-repository at the pinned tag:
-https://github.com/LadybugDB/ladybug/tree/v0.22.3/third_party. The library links
-OpenSSL 3 dynamically; it is provided by the operating system (Debian libssl3t64),
-not shipped by this project.
-
 == License texts in the container image ==
 
 The image ships the license texts of everything it distributes under
 /usr/share/doc/graph/, next to this NOTICE, LICENSE and THIRD_PARTY_LICENSES.md.
 The Go and npm texts are collected at build time (Dockerfile,
 scripts/collect-licenses.sh), and the build fails if a linked component has
-none. The LadybugDB texts are committed under licenses/ladybug, generated from
-the pinned source commit by scripts/fetch-ladybug.sh --licenses-dir, which
-fails if a bundled component has none:
+none:
 
   licenses/go/<module path>/       every Go module linked into /graph
   licenses/go-stdlib-LICENSE       the Go standard library and runtime
   licenses/npm/<package>/          every npm package that can reach the
                                    embedded web UI (production dependencies)
-  licenses/ladybug/LICENSE         LadybugDB (liblbug)
-  licenses/ladybug/third_party/    the C++ components bundled in liblbug, from
-                                   the pinned source commit; for
-                                   single-header components and adapted files
-                                   that carry their notice inline, the notice
-                                   is extracted into <file>.NOTICE; where that
-                                   notice is not the full licence text
-                                   (cpp-httplib, fast_float, and the DuckDB and
-                                   robin-hood-hashing code in checksum.cpp), the
-                                   upstream LICENSE at the bundled version is
-                                   shipped beside it; the Cypher parser in
-                                   third_party/antlr4_cypher/ ships the
-                                   openCypher grammar's Apache-2.0 licence
-                                   (openCypher-LICENSE) and its NOTICE (openCypher-NOTICE)
 
 The MPL-2.0 modules listed under "Go dependencies" are shipped unmodified;
 their source is available from the upstream locations given there.

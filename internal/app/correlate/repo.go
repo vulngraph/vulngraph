@@ -126,7 +126,7 @@ var correlationTypes = []string{
 // as a Go map), 600k rows is ~3 GiB, which fits a 35% view budget only with a
 // Go limit near 8 GiB (a worker cgroup of ~10 GiB, set via worker.resources
 // and worker.goMemLimit in the Helm values). The default worker (4Gi limit,
-// 1280Mi Ladybug pool, 1024Mi reserve: a ~1.8 GiB Go limit, see
+// 1280Mi the graph engine pool, 1024Mi reserve: a ~1.8 GiB Go limit, see
 // internal/memlimit) can run out of memory before this breaker trips.
 //
 // Raising it trades silent truncation for a worker OOM. The metadata-key

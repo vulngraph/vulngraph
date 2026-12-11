@@ -40,22 +40,10 @@ func TestComputeBoostedScores_CancelledContextIsAnError(t *testing.T) {
 	require.Nil(t, boosted)
 }
 
-func TestPropagateRisk_CancelledContextIsAnError(t *testing.T) {
-	db, err := openAndInit(64, 0, 0)
-	require.NoError(t, err)
-	defer db.close()
-	assets, edges := boostFixture(10)
-
-	boosted, applied, err := legacyPropagateRisk(cancelledContext(), db, assets, edges)
-	require.ErrorIs(t, err, context.Canceled)
-	require.False(t, applied)
-	require.Nil(t, boosted)
-}
-
 // The in-place path writes nothing and leaves the stash alone, so the live
 // graph keeps the scores it had.
 func TestRefreshScores_CancelledBFSKeepsPreviousScores(t *testing.T) {
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges := boostFixture(10)
@@ -71,7 +59,7 @@ func TestRefreshScores_CancelledBFSKeepsPreviousScores(t *testing.T) {
 // stash and its digest are the previous sweep's, so the next sweep repairs.
 func TestSyncFromSources_CancelledBFSKeepsPreviousGraph(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges := boostFixture(10)

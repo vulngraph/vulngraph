@@ -630,7 +630,7 @@ func enqueueEnrichPriority(ctx context.Context, found []finding.Finding, priorit
 // queue exceeds this depth, new decide inserts are silently dropped — the
 // agent will re-evaluate on the next enrichment sweep once it drains.
 // Without this, a single enrichment sweep can queue tens of thousands of LLM jobs, saturating
-// the Ladybug connection pool and blocking everything else for hours.
+// the graph engine connection pool and blocking everything else for hours.
 const respondQueueMax = 500
 
 // respondQueueDepth measures the respond (decide) backlog, capped at

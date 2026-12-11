@@ -16,7 +16,7 @@ func (expiredTraversalEdges) VerifyDepartedAssets(context.Context, []string) (ma
 
 func TestExpiredPodDoesNotTransmitInternetReach(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open("", 64, 0, 0, "")
+	s, err := Open(64, 0, "")
 	require.NoError(t, err)
 	t.Cleanup(s.Close)
 	as := []asset.Asset{

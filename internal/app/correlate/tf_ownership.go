@@ -8,13 +8,13 @@ import (
 )
 
 // tfOwnershipSafeLiveTypes restricts TFOwnership to the live asset types
-// whose Ladybug node label is SAFE to be a defined_in edge SOURCE — verified
+// whose the graph engine node label is SAFE to be a defined_in edge SOURCE — verified
 // against graphstore.assetTypeToNode (buildEdgeRows routes a defined_in edge
 // by NodeLabelFor(src.Type): IamRole→DefinedInIamRole,
 // K8sWorkload→DefinedInK8sWorkload, anything else falls through to the default
 // DefinedInAsset (Asset→Repo) table, where a source carrying any label other
-// than Asset is dropped by Ladybug's endpoint label constraint) and against asset.NeverSyncTypes (a type excluded from
-// Ladybug bulk sync never becomes a node at all, regardless of edge routing).
+// than Asset is dropped by the graph engine's endpoint label constraint) and against asset.NeverSyncTypes (a type excluded from
+// The graph engine bulk sync never becomes a node at all, regardless of edge routing).
 //
 // A declared_tf_resource can name literally any Terraform-managed resource, so
 // this list is deliberately an ALLOW-list hand-verified against both facts
@@ -22,14 +22,14 @@ import (
 // type this list has never seen stays excluded until someone checks it.
 //
 // Cross-package note: correlate deliberately does not import graphstore (it
-// is the worker-only Ladybug writer, per CLAUDE.md's layering rule), so this is
+// is the worker-only the graph engine writer, per CLAUDE.md's layering rule), so this is
 // a manually-verified, hand-copied subset — re-verified by
 // TestTFOwnershipSafeLiveTypes_ExcludesUnsafeRoutes, which pins the excluded
 // types so a future assetTypeToNode/NeverSyncTypes change is caught here too.
 //
 // subnet (→NodeSubnet) and elastic_ip (→NodeElasticIP) are excluded because each
 // maps to its OWN node label in assetTypeToNode, not the NodeAsset catch-all, so a
-// defined_in edge sourced from either would mis-route and silently drop at Ladybug
+// defined_in edge sourced from either would mis-route and silently drop at the graph engine
 // COPY.
 //
 // security_group and ec2_instance stay excluded too, but as a deliberate scope
@@ -117,7 +117,7 @@ func (TFOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 			if !ok || !tfOwnershipSafeLiveTypes[m.Type] {
 				// No live match, or a live match whose type has no safe defined_in
 				// route (e.g. security_group) — skip rather than emit an edge that
-				// would silently drop at Ladybug load.
+				// would silently drop at the graph engine load.
 				continue
 			}
 

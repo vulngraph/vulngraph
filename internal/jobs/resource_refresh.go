@@ -117,7 +117,7 @@ func refreshJobMatches(j *rivertype.JobRow, stage string, id int64) bool {
 		var a CorrelateArgs
 		return j.Kind == a.Kind() && json.Unmarshal(j.EncodedArgs, &a) == nil && a.RefreshID == id && (stage == "partial_correlation" && len(a.ChangedIDs) == 1 || stage == "full_correlation" && len(a.ChangedIDs) == 0)
 	default:
-		var a LadybugRebuildArgs
+		var a EngineRebuildArgs
 		return j.Kind == a.Kind() && json.Unmarshal(j.EncodedArgs, &a) == nil && a.RefreshID == id
 	}
 }

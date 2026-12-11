@@ -52,7 +52,7 @@ func TestFederatedAccessFromServiceAccountReroutesToK8sWorkloadTable(t *testing.
 
 	// And the endpoints the reroute target declares must match the labels those
 	// asset types actually promote to, or COPY drops the rows again.
-	spec := ladybugRelSpec[RelFederatedAccessK8sWorkload]
+	spec := engineRelSpec[RelFederatedAccessK8sWorkload]
 	require.Equal(t, NodeLabelFor("k8s_service_account"), spec.from)
 	require.Equal(t, NodeLabelFor("gcp_service_account"), spec.to)
 	require.Equal(t, NodeLabelFor("iam_role"), spec.to, "the IRSA destination shares this table's TO label")

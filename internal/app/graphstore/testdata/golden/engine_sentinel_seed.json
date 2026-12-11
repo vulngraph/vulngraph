@@ -1,0 +1,4 @@
+{
+  "MATCH (n) WHERE n.id IN ['internet', 'secret:*'] RETURN label(n), n, id(n)": "ok [\"LABEL(n._ID,[Asset,Package,Repo,IamRole,K8sWorkload,Subnet,_SchemaMeta,CloudAccount,DNSZone,IamPolicy,DataClass,Group,PermissionSet])\",\"n\",\"n._ID\"] rows=3 sha=fd1bb8def07d22ce",
+  "MATCH (n:DataClass) RETURN n.id, n.classification, id(n)": "ok [\"n.id\",\"n.classification\",\"n._ID\"] rows=1 sha=2536dca304e8bcd0"
+}

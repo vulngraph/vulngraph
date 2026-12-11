@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, type GraphResult, type GraphStatus, type NLResult } from "../lib/api";
-import { graphMultiHopNotice, graphNotReadyNotice } from "../lib/graphStatus";
+import { graphNotReadyNotice } from "../lib/graphStatus";
 import { Empty, ErrorNote, KevBadge } from "../components/ui";
 import { scoreTone } from "../lib/format";
 import { NLQBar } from "../components/NLQBar";
@@ -118,7 +118,7 @@ function buildSuggestions(result: GraphResult | undefined): CypherExample[] {
 
 // Default query shown on first open — privilege escalation paths exist in every
 // real environment and immediately demonstrate the graph's value.
-// Multi-label [r:CanAssume|CanEscalateTo] doesn't return edge vars in Ladybug — nodes render
+// Multi-label [r:CanAssume|CanEscalateTo] doesn't return edge vars in the graph engine — nodes render
 // but edges are absent. CanEscalateTo is also Identity→Identity (no Identity nodes exist).
 // Use single-label CanAssume so the edge binding r is populated.
 const DEFAULT_QUERY =
@@ -208,7 +208,7 @@ export function Explore() {
   const cypherErr = runCypher.error as { status?: number; message?: string } | null;
 
   // Poll graph readiness so we can show "warming up" instead of empty silence.
-  // After a pod restart the worker restores its snapshot or rebuilds Ladybug from CH.
+  // After a pod restart the worker restores its snapshot or rebuilds the graph engine from CH.
   // A missing engine does not come back by polling, so it is polled slowly too.
   const graphStatus = useQuery({
     queryKey: ["graph-status"],
@@ -221,14 +221,13 @@ export function Explore() {
   const graphNotice = graphNotReadyNotice(
     graphStatus.isError ? { ready: false, state: "unknown" } : graphStatus.data,
   );
-  const multiHopNotice = graphMultiHopNotice(graphStatus.data);
 
   // Track which library queries errored this session. A crashing query poisons
-  // Ladybug for all subsequent queries, so we mark it and prevent re-clicking.
-  // Lazy — no upfront probing, zero extra Ladybug load.
+  // the session for all subsequent queries, so we mark it and prevent re-clicking.
+  // Lazy — no upfront probing, zero extra graph engine load.
   const [failedQueryIds, setFailedQueryIds] = useState<Set<string>>(new Set());
 
-  // Compute query suggestions from the current graph result. Only shown when Ladybug
+  // Compute query suggestions from the current graph result. Only shown when the graph engine
   // is ready and the graph has returned nodes so we have type information to match on.
   const suggestions = useMemo(
     () => (graphStatus.data?.ready ? buildSuggestions(result) : []),
@@ -410,13 +409,6 @@ export function Explore() {
         </div>
       )}
 
-      {/* Engine-limit banner — a node table above one node group (ladybug#1341) */}
-      {multiHopNotice && (
-        <div role="alert" className="mt-3 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber">
-          {multiHopNotice}
-        </div>
-      )}
-
       {/* Empty state */}
       {!result && !runCypher.isPending && !runCypher.isError && (
         <div className="mt-6 rounded-lg border border-dashed border-border-subtle py-14 text-center">
@@ -493,10 +485,7 @@ function mergeGraph(base: GraphResult, extraNodes: GResultNode[], extraEdges: GR
     const k = `${e.src_id}|${e.dst_id}|${e.edge_type}`;
     if (!seenE.has(k)) { seenE.add(k); edges.push(e); }
   }
-  return {
-    nodes, edges, truncated: base.truncated, columns: base.columns, rows: base.rows,
-    multi_hop_may_be_incomplete: base.multi_hop_may_be_incomplete,
-  };
+  return { nodes, edges, truncated: base.truncated, columns: base.columns, rows: base.rows };
 }
 
 function GraphResult({ result, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: GraphResult; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
@@ -576,12 +565,6 @@ function GraphResult({ result, centerId, navigate, onQueryFromNode, onLimit50 }:
 
       {expand.isError && <ErrorNote message={(expand.error as Error).message} />}
 
-      {merged.multi_hop_may_be_incomplete && (
-        <div role="alert" className="mb-2 rounded-lg border border-amber/30 bg-amber/10 px-3 py-2 text-[11px] text-amber">
-          May be incomplete: a graph node table holds more than 131,072 rows, so any multi-hop or variable-length match in this query can have missed relationships. An empty or short result here is not proof that no path exists.
-        </div>
-      )}
-
       {merged.truncated && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber/30 bg-amber/10 px-3 py-2 text-[11px] text-amber">
           <span>Results capped at {isScalar ? scalarRows.length : merged.nodes.length}. Narrow the query with a tighter <code className="font-mono">WHERE</code> clause, or cap it below.</span>
@@ -597,7 +580,7 @@ function GraphResult({ result, centerId, navigate, onQueryFromNode, onLimit50 }:
       {isScalar ? (
         <ScalarResult columns={merged.columns ?? []} rows={scalarRows} />
       ) : merged.nodes.length === 0 ? (
-        <Empty message="No results. Try a different query or check the Ladybug schema — node labels include Asset, Repo, IamRole and K8sWorkload." />
+        <Empty message="No results. Try a different query or check the graph schema — node labels include Asset, Repo, IamRole and K8sWorkload." />
       ) : viewMode === "table" ? (
         <ResultTable nodes={merged.nodes} edges={merged.edges} navigate={navigate} />
       ) : tooMany ? (

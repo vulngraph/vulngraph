@@ -67,7 +67,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestExposureQueryFailureCannotMeanNotExposed", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/repo_cypher.go",
-		Old:  "return false, fmt.Errorf(\"internetReachable: prepare: %w\", err)", New: "return false, nil",
+		Old:  "return false, fmt.Errorf(\"internetReachable: query: %w\", err)", New: "return false, nil",
 		Why: "the exposure-query helper must distinguish a failed query from measured non-exposure",
 	},
 	{
@@ -152,7 +152,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNativeHeadroomRefusalPreservesServingGraphAndRetry", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/service_sync.go",
-		Old:  "\tif err := s.replacementHeadroom(ctx); err != nil {\n\t\treturn err\n\t}\n",
+		Old:  "\tif err := s.replacementHeadroom(ctx, sourceRows); err != nil {\n\t\treturn err\n\t}\n",
 		New:  "",
 		Why:  "starting an unadmitted native replacement can kill the worker and replace the serving graph despite a refused allocation",
 	},
@@ -292,6 +292,14 @@ var mutations = []Mutation{
 		New:  "        source: secrets-app\n        target: /secrets\n",
 		Why: "the postgres container reads the app's secrets volume, so a compromised datastore holds " +
 			"the credential encryption key — each container must see only the file generated for it",
+	},
+	{
+		Guard: "TestComposeInitSecretsAddsRPCSecretOnUpgrade", Pkg: "./cmd/graph",
+		File: "deploy/docker-compose/init-secrets.sh",
+		Old:  "grep -q '^GRAPH_RPC_SECRET=' \"$root/app/env\" && exit 0",
+		New:  "exit 0",
+		Why: "an existing compose stack keeps its generated app secrets, so without the upgrade step it never " +
+			"gets GRAPH_RPC_SECRET and serve cannot authenticate to the worker's graph RPC",
 	},
 	// ── goroutine safety ────────────────────────────────────────────────
 	{
@@ -528,22 +536,22 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAlertRulesReferenceOnlyEmittableMetrics", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "(max_over_time(graph_ladybug_edge_dangling_over_budget{namespace",
-		New:  "(max_over_time(graph_ladybug_edge_dangling_over_budget_total{namespace",
+		Old:  "(max_over_time(graph_engine_edge_dangling_over_budget{namespace",
+		New:  "(max_over_time(graph_engine_edge_dangling_over_budget_total{namespace",
 		Why:  "an alert on a metric name nothing emits evaluates to an empty vector forever and never fires, which reads as healthy",
 	},
 	{
 		Guard: "TestAlertAnnotationsNameRealMetrics", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "(graph_ladybug_edge_expired_share_step_delta shows the signed change)",
-		New:  "(graph_ladybug_edge_expired_share_step_deltas shows the signed change)",
+		Old:  "(graph_engine_edge_expired_share_step_delta shows the signed change)",
+		New:  "(graph_engine_edge_expired_share_step_deltas shows the signed change)",
 		Why:  "an annotation that names a metric which does not exist sends the person paged to a query that returns nothing",
 	},
 	{
 		Guard: "TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_ladybug_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_ladybug_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0",
+		Old:  "max_over_time(graph_engine_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0",
 		Why:  "the worker's dangling-budget verdict would be emitted with no rule reading it and no contextOnly entry saying why",
 	},
 	{
@@ -586,8 +594,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDanglingBudgetAlertReadsTheWorkerVerdict", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_ladybug_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_ladybug_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"endpoint_expired\"}[30m])) > 0",
+		Old:  "max_over_time(graph_engine_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"endpoint_expired\"}[30m])) > 0",
 		Why: "alarming on endpoint_expired is the permanently-firing alarm this rule set already had to un-break once: " +
 			"absent rows are dominated by edges to pods dead past the liveness cut, " +
 			"and re-deriving the per-type budget in PromQL puts a second copy of a declared graphschema number in a dashboard",
@@ -595,8 +603,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestExpiredShareStepAlertReadsTheWorkerVerdict", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_ladybug_edge_expired_share_step_change{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_ladybug_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"endpoint_expired\"}[30m])) > 0",
+		Old:  "max_over_time(graph_engine_edge_expired_share_step_change{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"endpoint_expired\"}[30m])) > 0",
 		Why: "alarming on a LEVEL of endpoint_expired instead of the worker's step-change verdict is exactly the " +
 			"permanently-firing shape this alert exists to avoid — endpoint_expired sits near 100% of some edge " +
 			"types' drops by design, and re-deriving the per-type step budget in PromQL puts a second copy of a " +
@@ -605,18 +613,18 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAlertRulesWrapInstantVectorsAgainstRestartGap", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max by (namespace, edge_type) (max_over_time(graph_ladybug_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0",
-		New:  "max by (namespace, edge_type) (graph_ladybug_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}) > 0",
+		Old:  "max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0",
+		New:  "max by (namespace, edge_type) (graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}) > 0",
 		Why: "an unwrapped instant-vector comparison on a component=\"worker\" gauge with for: >= 30m has its pending " +
 			"clock silently reset by every routine graph-worker redeploy (replicas:1, maxSurge:0 — a genuine total " +
 			"scrape gap), the same class an earlier fix only partially closed",
 	},
 	{
-		Guard: "TestLadybugColdStartGatedAlertsUseWidenedWindow", Pkg: "./internal/obs",
+		Guard: "TestEngineColdStartGatedAlertsUseWidenedWindow", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_ladybug_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_ladybug_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"worker\"}[10m])) > 0",
-		Why: "graph_ladybug_identity_zero_hop is absent, not zero, until the worker's first Ladybug build completes " +
+		Old:  "max_over_time(graph_engine_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"worker\"}[10m])) > 0",
+		Why: "graph_engine_identity_zero_hop is absent, not zero, until the worker's first the graph engine build completes " +
 			"after a restart, which can take tens of minutes on a cold start under ClickHouse pressure. Narrowing the " +
 			"window back to the file's 10m default doesn't bridge that gap, it just moves the restart-gap bug " +
 			"this whole change exists to fix from \"pending clock resets\" to \"window closes empty\"",
@@ -700,7 +708,7 @@ var mutations = []Mutation{
 		File: "internal/graphschema/graphschema.go",
 		Old:  "{Type: \"runs_container\", Rel: \"RunsContainer\", Tier: TierCritical, Inherit: true,",
 		New:  "{Type: \"runs_container\", Rel: \"RunsContainer\", Tier: TierBulk, Inherit: true,",
-		Why:  "a registry edit that changes what Ladybug loads/traverses must break the conscious pin, not slide through",
+		Why:  "a registry edit that changes what the graph engine loads/traverses must break the conscious pin, not slide through",
 	},
 	// The label-promotion class guard, and the guard on ITS input. The class has
 	// recurred repeatedly, including with the class guard already in the tree,
@@ -714,7 +722,7 @@ var mutations = []Mutation{
 		Old: "\t} else if e.EdgeType == \"federated_access\" && NodeLabelFor(e.SrcType) == NodeAsset {\n",
 		New: "\t} else if e.EdgeType == \"federated_access\" && NodeLabelFor(e.SrcType) == \"NeverMatches\" {\n",
 		Why: "removing a reroute sends a producer's rows to a rel table whose declared endpoints do not match the " +
-			"labels those asset types promote to — Ladybug discards every one with no error, no warning and no metric",
+			"labels those asset types promote to — the graph engine discards every one with no error, no warning and no metric",
 	},
 	{
 		Guard: "TestProducerEdgesCoverEveryLoadedEdgeType", Pkg: "./internal/app/graphstore",
@@ -860,7 +868,7 @@ var mutations = []Mutation{
 	// verifies once per guard. Deleting the return is not a hypothetical shape: it is
 	// what asset.AllEdgesForSync once did (set BulkPassFailed, log a warning,
 	// carry on) when ClickHouse ran out of memory, publishing a graph missing a
-	// large share of its edges and nodes while graph_ladybug_reach_complete read 1.
+	// large share of its edges and nodes while graph_engine_reach_complete read 1.
 	{
 		Guard: "TestSyncFromSources_AbandonsADegradedRebuild", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/service_sync.go",
@@ -924,14 +932,14 @@ var mutations = []Mutation{
 		Old:  "\t\t\tif !inCurrent && !inLast {\n",
 		New:  "\t\t\tif false && !inCurrent && !inLast {\n",
 		Why: "a reachable workload with no rollup row of its own is never revisited when its role gains a " +
-			"privesc path, so Ladybug keeps serving toxic_combo = 0 on it",
+			"privesc path, so the graph engine keeps serving toxic_combo = 0 on it",
 	},
 	{
 		Guard: "TestToxicCombo_CypherAndSignalRefresh", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/service_signal_delta.go",
 		Old:  "\t\tif s.lastSignals[id] == current[id] && ov.toxicCombo(id, s.lastSignals) != ov.toxicCombo(id, current) {\n",
 		New:  "\t\tif false && s.lastSignals[id] == current[id] && ov.toxicCombo(id, s.lastSignals) != ov.toxicCombo(id, current) {\n",
-		Why: "Ladybug is rewritten but the signal cache NodeSignals serves keeps the old toxic_combo for every " +
+		Why: "The graph engine is rewritten but the signal cache NodeSignals serves keeps the old toxic_combo for every " +
 			"workload whose own rollup row did not change",
 	},
 	{
@@ -2697,12 +2705,12 @@ var mutations = []Mutation{
 			"const upsertNodesQ = `INSERT INTO graph.nodes (id, type, label, risk_score, last_seen)`\n\n" +
 			"// AssetSource provides all assets for the bulk sync.",
 		Why: "a graph.nodes write-back is a large row volume on the rebuild's critical path against zero " +
-			"reads (Ladybug serves the post-BFS score), and its rows go stale without anyone noticing because " +
+			"reads (graph engine serves the post-BFS score), and its rows go stale without anyone noticing because " +
 			"nobody reads them. An INSERT-only path with no reader breaks nothing when it drifts, which is " +
 			"exactly why adding one has to fail loudly",
 	},
 
-	// ── ladybug rebuild gate: the load digest ───────────
+	// ── graph engine rebuild gate: the load digest ───────────
 	{
 		Guard: "TestLoadDigest_RiskScoreChangeMovesOnlyScoresHalf", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/loaddigest.go",
@@ -2826,7 +2834,7 @@ var mutations = []Mutation{
 		File: "internal/app/asset/repo.go",
 		Old:  "\t\"vpc_peering_connection\", \"gcp_firewall\",\n",
 		New:  "\t\"vpc_peering_connection\", \"gcp_firewall\", \"elastic_ip\",\n",
-		Why: "NeverSyncTypes excludes at the SQL level, BEFORE filterLadybugAssets, so retentionEdgeTypes " +
+		Why: "NeverSyncTypes excludes at the SQL level, BEFORE filterEngineAssets, so retentionEdgeTypes " +
 			"cannot rescue the endpoint and the edge is discarded at COPY as endpointAbsent — the one drop " +
 			"reason operators are told is normal attrition. elastic_ip in this list, for example, drops " +
 			"dns_points_to edges and starves dns_chain_exposure of its input",
@@ -2872,9 +2880,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestScoredCopySentinelLabelRouting", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/copy_load.go",
-		Old:  "seedSentinels(conn, internetScore, secretScore)",
-		New:  "seedSentinels(conn, internetScore-internetScore, secretScore-secretScore)",
+		Old:  "ld.SeedSentinels(internetScore, secretScore)",
+		New:  "ld.SeedSentinels(internetScore-internetScore, secretScore-secretScore)",
 		Why:  "sentinel seeding follows COPY and must not erase a supplied reserved node's boosted score before the digest is latched",
+	},
+	{
+		Guard: "TestOnlyTheAdapterImportsTheEngine", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/engine.go",
+		Old:  "\t\"errors\"\n\t\"time\"\n)",
+		New:  "\t\"errors\"\n\t\"time\"\n\n\t_ \"github.com/vulngraph/vulngraph/internal/graphmem\"\n)",
+		Why:  "an engine-neutral file importing the engine packages couples graphstore to the engine's internals instead of the GraphEngine seam the adapter implements",
 	},
 	{
 		Guard: "TestRiskPropagationAllocationBudget", Pkg: "./internal/app/graphstore",
@@ -2895,28 +2910,28 @@ var mutations = []Mutation{
 	// ── pruned nodes must stay distinguishable from genuine negatives ────
 	{
 		Guard: "TestFallbackRepo_PrunedNodeReachesClickHouse", Pkg: "./internal/app/explore",
-		File: "internal/app/explore/tiered_repo.go",
+		File: "internal/app/explore/fallback_repo.go",
 		Old:  "\treturn nodeCount == 0 && len(ids) > 0\n",
 		New:  "\treturn false\n",
-		Why: "Ladybug is a FILTERED projection — filterLadybugAssets prunes every asset with no retention edge and " +
+		Why: "The graph engine is a FILTERED projection — filterEngineAssets prunes every asset with no retention edge and " +
 			"no risk score (a very large number of dns_record and dns_zone assets) — so its zero-rows-nil-error " +
-			"answer for an id is byte-identical to \"no such asset\". With emptiness not a miss, both tier " +
-			"wrappers switch on err alone and the pruned node short-circuits the ClickHouse tier that still " +
+			"answer for an id is byte-identical to \"no such asset\". With emptiness not a miss, the fallback " +
+			"wrapper switches on err alone and the pruned node short-circuits the ClickHouse tier that still " +
 			"holds it AND its edges: /api/graph/expand answers 200 {\"nodes\":[],\"edges\":[]} and a seeded view " +
 			"answers 400 ErrNoSeed for an asset the inventory lists",
 	},
 	{
-		Guard: "TestLadybugBlastProvider_PrunedSeedFallsBackToClickHouse", Pkg: "./cmd/graph",
-		File: "cmd/graph/ladybug_blast.go",
+		Guard: "TestEngineBlastProvider_PrunedSeedFallsBackToClickHouse", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_blast.go",
 		// Restores the exact pre-fix form (a silent typeless seed), not a broken
 		// condition — a mutation that panics on a nil map lookup would fail the
 		// guard for the wrong reason. Updated when BlastRadius was
-		// retargeted off Ladybug onto the retained Go adjacency (BlastSeed replaces
+		// retargeted off the graph engine onto the retained Go adjacency (BlastSeed replaces
 		// MatchSeed) — same bug shape, same fix, new call.
 		Old: "\tseed, ok := k.graph.BlastSeed(seedID)\n" +
 			"\tif !ok {\n" +
 			"\t\tlog.FromContext(ctx).Debug().Str(\"seed_id\", seedID).\n" +
-			"\t\t\tMsg(\"ladybug_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS\")\n" +
+			"\t\t\tMsg(\"engine_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS\")\n" +
 			"\t\treturn k.assets.BlastRadius(ctx, seedID, maxDepth)\n" +
 			"\t}\n",
 		New: "\tseed := asset.Asset{ID: seedID}\n" +
@@ -3044,6 +3059,372 @@ var mutations = []Mutation{
 		Old:  "const harvestMaxImagesPerRepo = 100", New: "const harvestMaxImagesPerRepo = 200",
 		Why: "a change to what is derived from a repository, shipped without reviewing derivationVersion, keeps " +
 			"serving the old rows for every repository whose tree does not change",
+	},
+	{
+		Guard: "TestCorpusIsFresh", Pkg: "./internal/cypher",
+		File: "internal/app/graphstore/named_queries.go",
+		Old:  "WHERE a.score >= 61\nRETURN a, e, net", New: "WHERE a.score >= 60\nRETURN a, e, net",
+		Why: "a shipped query edited without regenerating the corpus leaves the regression suite pinning " +
+			"golden answers for a query the product no longer sends",
+	},
+	{
+		Guard: "TestGraphRegression_Corpus", Pkg: "./internal/app/graphstore",
+		File: "internal/graphnative/output.go",
+		Old:  "\tfor _, cs := range cols {", New: "\tfor _, cs := range cols[:1] {",
+		Why: "a native node value carrying only its first table's columns, where the golden answers hold the union of every " +
+			"table the variable could bind to, changes the JSON of every shipped query that returns an unlabelled node",
+	},
+	{
+		Guard: "TestGraphRegression_Generated", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_engine.go",
+		Old:  "\tcase graphnative.ClassRejected:\n\t\treturn &explore.QueryRejection{Reason: ne.Message}",
+		New:  "\tcase graphnative.ClassRejected:\n\t\treturn errors.New(ne.Message)",
+		Why: "a native rejection that is no longer a QueryRejection turns a caller's 400 into an engine failure (500), " +
+			"where the golden answer for the same malformed query is a 400",
+	},
+	{
+		Guard: "TestGraphRegression_Service", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_load.go",
+		Old:  "\t\tbatch.Rows = append(batch.Rows, u)", New: "\t\tbatch.Rows = append(batch.Rows[:0], u)",
+		Why: "an in-place score or signal refresh that writes only its last row leaves the native graph serving " +
+			"stale scores and signals the golden refresh answers replaced",
+	},
+	{
+		Guard: "TestPoolBoundsBuiltValues", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/exec.go",
+		Old:  "\tc.r.result += c.r.keepRow(vals)\n", New: "\tc.r.result += slotBytes * int64(len(vals))\n",
+		Why: "a result row charged a slot per cell whatever its values hold lets a 16 MB string per row fill " +
+			"the worker's heap while the pool reads almost empty",
+	},
+	{
+		Guard: "TestPoolReleasesEachRowsValues", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/mem.go",
+		Old:  "\tr.pool.used.Add(m - r.scratch)\n\tr.scratch = m\n}", New: "\t_ = m\n}",
+		Why: "values a row's expressions built, never released once the row has passed on, charge a scan " +
+			"for every row it ever read, so a large graph fails with the buffer-pool error",
+	},
+	{
+		Guard: "TestHugeSizesAreRefused", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/funcs_more.go",
+		Old:  "\tif s > 0 && n > maxRange/s {", New: "\tif s*n > maxRange {",
+		Why: "a repeat size computed as a product wraps for a huge count and passes the cap, and the " +
+			"allocation panics the worker",
+	},
+	{
+		Guard: "TestDeadlineStopsLongFunction", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/funcs_lib.go",
+		Old:  "\t\t\tr.work(len(b) + 1)\n", New: "\t\t\t_ = r\n",
+		Why: "a function that computes for seconds without allocating never checks the query's deadline, " +
+			"so a timed-out query keeps its slot and its CPU",
+	},
+	{
+		Guard: "TestPanicIsQueryError", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/exec.go",
+		Old:  "\t\t\trows, err = nil, recovered(ctx, rec)", New: "\t\t\tpanic(rec)",
+		Why: "an executor panic re-raised from Run takes the worker down with every query it serves",
+	},
+	{
+		Guard: "TestFoldRunsNoFunction", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/bind.go",
+		Old:  "\tif !isConstant(x) || hasFunctionCall(x) {", New: "\tif !isConstant(x) {",
+		Why: "a constant function call folded at bind time runs with no deadline and no pool under the " +
+			"compile, so levenshtein or lpad of a huge constant stalls or exhausts the worker",
+	},
+	{
+		Guard: "TestCompileHonoursContext", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/expr.go",
+		Old:  "\tb.fold.tick() // a long expression's binding stops with the compile's context\n", New: "",
+		Why: "a compile that never checks its context binds a huge expression past the query's deadline",
+	},
+	{
+		Guard: "TestCompileLongExpressionIsLinear", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/expr_ops.go",
+		Old:  "name: nameOf(string(sym)+\"(\", ln, \",\", rn, \")\"), deps",
+		New:  "name: nameOf(string(sym) + \"(\" + ln.String() + \",\" + rn.String() + \")\"), deps",
+		Why: "a name rendered into a string at every level copies each operand's name into its parent's, " +
+			"and a 200k-term expression takes seconds to bind",
+	},
+	{
+		Guard: "TestSlowQueryDoesNotBlockWriter", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service.go",
+		Old:  "\treturn db.ReadCypher(ctx, defaultQueryTimeout, fn)",
+		New:  "\ts.mu.RLock()\n\tdefer s.mu.RUnlock()\n\treturn db.ReadCypher(ctx, defaultQueryTimeout, fn)",
+		Why: "a caller query that holds the swap lock while it compiles and runs blocks every score " +
+			"refresh, signal refresh and graph swap behind it, and every reader behind them",
+	},
+	{
+		Guard: "TestNativeCompileHonoursContext", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_engine.go",
+		Old:  "graphnative.Compile(ctx, e.cat,", New: "graphnative.Compile(context.Background(), e.cat,",
+		Why: "a compile outside the query's deadline can bind for as long as the caller's text makes it",
+	},
+	{
+		Guard: "TestParse_LongPatternIsRefusedAtTheElementCap", Pkg: "./internal/cypher",
+		File: "internal/cypher/parser.go",
+		Old:  "if p.elements > MaxPatternElements {",
+		New:  "if false {",
+		Why:  "a pattern past the element cap reaches the binder, whose cost grows with the pattern's length",
+	},
+	{
+		Guard: "TestParse_LargeASTIsRefusedAtTheNodeCap", Pkg: "./internal/cypher",
+		File: "internal/cypher/parser.go",
+		Old:  "if p.nodes > MaxASTNodes {",
+		New:  "if false {",
+		Why:  "a query of tens of thousands of syntax nodes is built and bound in full before anything refuses it",
+	},
+	{
+		Guard: "TestParse_LongTextIsRefusedBeforeLexing", Pkg: "./internal/cypher",
+		File: "internal/cypher/parser.go",
+		Old:  "if len(q) <= MaxQueryBytes {",
+		New:  "if true {",
+		Why:  "a multi-megabyte query is lexed in full, holding a cypher slot while it does",
+	},
+	{
+		Guard: "TestParseContext_StopsOnceTheContextIsDone", Pkg: "./internal/cypher",
+		File: "internal/cypher/parser.go",
+		Old:  "if p.nodes%ctxCheckEvery == 0 && p.done.Err() != nil {",
+		New:  "if false {",
+		Why:  "a parse outlives its query's deadline",
+	},
+	{
+		Guard: "TestCompile_LongestLegalPatternIsFast", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/bind_pattern.go",
+		Old:  "plan.orders = make([]lazyOrder, len(plan.nodes))",
+		New:  "plan.orders = make([]lazyOrder, len(plan.nodes)); for a := range plan.nodes { plan.order(a) }",
+		Why:  "building every anchor's step order at compile time makes compile quadratic in the pattern's length",
+	},
+	{
+		Guard: "TestAnchorChecksMatchTheOrders", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/bind_pattern.go",
+		Old:  "case slot < 0 || d == slot:",
+		New:  "case slot < 0:",
+		Why:  "the anchor chooser would rank anchors on first-step conditions their built orders do not run",
+	},
+	{
+		Guard: "TestCompile_StopsOnceTheContextIsDone", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/exec.go",
+		Old:  "func (r *runner) tick() { r.work(1) }",
+		New:  "func (r *runner) tick() {}",
+		Why:  "the binder and the run stop checking the deadline, so a long compile or scan runs past it",
+	},
+	{
+		Guard: "TestDepthCapRefusesDeepValues", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/nest.go",
+		Old:  "if d > maxValueDepth {",
+		New:  "if false {",
+		Why:  "a value nested past the cap overflows the Go stack in the recursive walks, which kills the worker",
+	},
+	{
+		Guard: "TestDepthCapRefusesDeepValues", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/nest.go",
+		Old:  "return &listVal{items: items, depth: nestedDepth(items)}",
+		New:  "return &listVal{items: items, depth: 1}",
+		Why:  "a list that does not learn its depth from its items lets nesting grow past the cap unseen",
+	},
+	{
+		Guard: "TestDepthCheckedWalks", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/mem.go",
+		Old:  "\tcase *listVal:\n\t\tcheckDepth(depth)\n\t\treturn r.itemsBytes(listBoxBytes",
+		New:  "\tcase *listVal:\n\t\treturn r.itemsBytes(listBoxBytes",
+		Why:  "the size walk must refuse a value deeper than the cap whatever depth it records",
+	},
+	{
+		Guard: "TestDepthCheckedWalks", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/expr_forms.go",
+		Old:  "\t\tcheckDepth(depth)\n\t\tparts := make([]string, len(x.items))",
+		New:  "\t\tparts := make([]string, len(x.items))",
+		Why:  "the string walk must refuse a value deeper than the cap whatever depth it records",
+	},
+	{
+		Guard: "TestDepthCapRefusesDeepParameters", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/types.go",
+		Old:  "\tcase []any:\n\t\tif depth > maxValueDepth {",
+		New:  "\tcase []any:\n\t\tif false {",
+		Why:  "a caller's deeply nested parameter reaches the walks unbounded",
+	},
+	{
+		Guard: "TestDeadlineStopsListScans", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/expr_ops.go",
+		Old:  "\tfor _, e := range list.items {\n\t\tr.tick()",
+		New:  "\tfor _, e := range list.items {",
+		Why:  "IN over a long list per row runs seconds past its deadline while holding a cypher slot",
+	},
+	{
+		Guard: "TestDeadlineStopsListScans", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/values.go",
+		Old:  "\t\tfor i := 0; i < len(xs) && i < len(ys); i++ {\n\t\t\tr.tick()",
+		New:  "\t\tfor i := 0; i < len(xs) && i < len(ys); i++ {",
+		Why:  "comparing long lists per row runs past the deadline",
+	},
+	{
+		Guard: "TestRegexpGroupIsValidated", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/funcs_lib.go",
+		Old:  "if g < 0 || g > int64(re.NumSubexp()) {",
+		New:  "if false {",
+		Why:  "a negative or missing group indexes past the match and panics instead of failing the query",
+	},
+	{
+		Guard: "TestPoolBoundsBuiltValues", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/funcs_lib.go",
+		Old:  "const splitPartBytes = regexpMatchBytes + 2*stringBytes + slotBytes + stringBytes",
+		New:  "const splitPartBytes = 2 * slotBytes",
+		Why:  "a split charged below its real cost per part lets the heap pass the pool",
+	},
+	{
+		Guard: "TestResultHeldUntilConverted", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/exec.go",
+		Old:  "rows.pool, rows.charge = r.pool, r.releaseWorking()",
+		New:  "r.release()",
+		Why:  "the result is released to the pool before it is converted, so another query can take memory it still holds",
+	},
+	{
+		Guard: "TestCypherLaneCannotStarveInternalReads", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_engine.go",
+		Old:  "\tempty, err := graphmem.NewBuilder().Build()",
+		New:  "\te.cypherPool = e.pool\n\tempty, err := graphmem.NewBuilder().Build()",
+		Why:  "with one pool shared by both lanes, a user query holding it fails internal blast and named reads with buffer-full",
+	},
+	{
+		Guard: "TestRunCypherRefusesOverlongQueryUnlexed", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_query.go",
+		Old:  "\tif msg := cypher.LengthRefusal(query); msg != \"\" {",
+		New:  "\tif msg := cypher.LengthRefusal(query); false && msg != \"\" {",
+		Why:  "a multi-megabyte query is lexed by the read-only checks before the parser refuses it, holding a cypher slot for seconds",
+	},
+	{
+		Guard: "TestCypherEndpoints_RefuseOverlongQueryUnlexed", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/handler.go",
+		Old:  "the linter lex the text.\n\tif msg := cypher.LengthRefusal(req.Query); msg != \"\" {",
+		New:  "the linter lex the text.\n\tif msg := cypher.LengthRefusal(req.Query); false && msg != \"\" {",
+		Why:  "POST /api/graph/cypher lexes a multi-megabyte query in the read-only guard and sends it to the engine",
+	},
+	{
+		Guard: "TestCypherEndpoints_RefuseOverlongQueryUnlexed", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/handler.go",
+		Old:  "\tif msg := cypher.LengthRefusal(req.Query); msg != \"\" {\n\t\terrs.WriteHTTPError(w, errs.InvalidInput(msg))\n\t\treturn\n\t}\n\tres := cypherlint.Validate",
+		New:  "\tif msg := cypher.LengthRefusal(req.Query); false && msg != \"\" {\n\t\terrs.WriteHTTPError(w, errs.InvalidInput(msg))\n\t\treturn\n\t}\n\tres := cypherlint.Validate",
+		Why:  "POST /api/graph/cypher/validate lexes a multi-megabyte query in the guard and the linter",
+	},
+	{
+		Guard: "TestCypherTools_RefuseOverlongQueryUnlexed", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/mcp.go",
+		Old:  "if msg := cypherparse.LengthRefusal(q); msg != \"\" {",
+		New:  "if msg := cypherparse.LengthRefusal(q); false && msg != \"\" {",
+		Why:  "MCP run_cypher lexes a multi-megabyte query in the read-only guard and sends it to the engine",
+	},
+	{
+		Guard: "TestCypherTools_RefuseOverlongQueryUnlexed", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_cypher.go",
+		Old:  "if msg := cypher.LengthRefusal(q); msg != \"\" {",
+		New:  "if msg := cypher.LengthRefusal(q); false && msg != \"\" {",
+		Why:  "MCP validate_cypher lexes a multi-megabyte query in the guard and the linter",
+	},
+	{
+		Guard: "TestCompile_StarExpansionIsCapped", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/bind.go",
+		Old:  "if b.plan.slots >= MaxPlanSlots {",
+		New:  "if false {",
+		Why:  "WITH * under thousands of variables binds variables times stars items: 6.4 s and 5.4 GB for one 64 KB query",
+	},
+	{
+		Guard: "TestHostileQueriesStayBounded", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_engine.go",
+		Old:  "if len(cypher) > maxCachedQueryBytes || p.Slots() > maxCachedPlanSlots {",
+		New:  "if len(cypher) > maxCachedQueryBytes {",
+		Why:  "a wide star plan, megabytes for a 4 KB query, is cached",
+	},
+	{
+		Guard: "TestHostileQueriesStayBounded", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_engine.go",
+		Old:  "e.planCount.Add(1) > maxCachedPlans || e.planBytes.Add(cost) > maxCachedPlanBytes {",
+		New:  "e.planCount.Add(1) > maxCachedPlans {",
+		Why:  "1,024 cached plans of up to 1.3 MB each hold over a gigabyte (572 MB measured for the hostile row)",
+	},
+	{
+		Guard: "TestPoolBoundsBuiltValues", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/mem.go",
+		Old:  "fail(ClassResourceLimit, bufferFullMessage)",
+		New:  "fail(ClassRuntime, bufferFullMessage)",
+		Why:  "a query that fills its memory pool is a generic engine failure, a 500, not the caller's 422",
+	},
+	{
+		Guard: "TestDepthCapRefusesDeepValues", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/nest.go",
+		Old:  "fail(ClassResourceLimit, \"Runtime exception: value nested deeper",
+		New:  "fail(ClassRuntime, \"Runtime exception: value nested deeper",
+		Why:  "a value past the depth cap is a generic engine failure, a 500, not the caller's 422",
+	},
+	{
+		Guard: "TestExecCypher_ClassifiesEngineErrors", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_engine.go",
+		Old:  "\tcase graphnative.ClassResourceLimit:\n\t\treturn &explore.QueryResourceLimit{Reason: ne.Message}\n",
+		New:  "",
+		Why:  "a resource-limit refusal loses its class and surfaces as a 500 \"graph cypher failed\"",
+	},
+	{
+		Guard: "TestWriteQueryError_StatusAndCode", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/handler.go",
+		Old:  "case errors.As(err, &lim):",
+		New:  "case errors.As(err, &lim) && false:",
+		Why:  "the worker answers a resource-limit refusal with a 500, which the serve pod cannot tell from an engine fault",
+	},
+	{
+		Guard: "TestEngineRPCRepo_DecodesTypedErrors", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/graph_rpc_repo.go",
+		Old:  "\tcase errs.CodeUnprocessable.String():\n\t\treturn &QueryResourceLimit{Reason: p.Detail}\n",
+		New:  "",
+		Why:  "a resource-limit refusal from the worker becomes a 500 on the serve pod",
+	},
+	{
+		Guard: "TestCypherHandler_EngineErrorStatuses", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/handler.go",
+		Old:  "case errors.As(err, &lim):",
+		New:  "case errors.As(err, &lim) && false:",
+		Why:  "POST /api/graph/cypher answers a query past a resource limit with a generic 500",
+	},
+	{
+		Guard: "TestRunCypher_ResourceLimitSaysSo", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_cypher.go",
+		Old:  "case errors.As(err, &lim):",
+		New:  "case errors.As(err, &lim) && false:",
+		Why:  "MCP run_cypher answers a query past a resource limit with \"tool execution failed\"",
+	},
+	{
+		Guard: "TestError_HTTPStatus", Pkg: "./pkg/errs",
+		File: "pkg/errs/errs.go",
+		Old:  "\tcase CodeUnprocessable:\n\t\treturn http.StatusUnprocessableEntity\n",
+		New:  "",
+		Why:  "an Unprocessable error is written as a 500",
+	},
+	{
+		Guard: "TestRunStatus", Pkg: "./internal/app/savedquery",
+		File: "internal/app/savedquery/domain.go",
+		Old:  "\tcase \"\", legacyMultiHopIncomplete:",
+		New:  "\tcase \"\":",
+		Why:  "runs the former engine stored with its multi-hop warning returned rows; they would read as failed",
+	},
+	{
+		Guard: "TestToResponse_LegacyIncompleteRunIsOK", Pkg: "./internal/app/savedquery",
+		File: "internal/app/savedquery/handler.go",
+		Old:  "\t\tif out.LastAttemptStatus != RunStatusOK {\n\t\t\tout.LastAttemptError = a.Error\n\t\t}",
+		New:  "\t\tout.LastAttemptError = a.Error",
+		Why:  "an ok run would carry the former engine's warning as its error, against the contract's absent-when-it-succeeded",
+	},
+	{
+		Guard: "TestSavedQueryDetectionKeys", Pkg: "./cmd/graph",
+		File: "internal/app/graphstore/native_load.go",
+		Old:  "\tif err := l.b.AddRel(relTable, src, dst, vs); err != nil {",
+		New:  "\tif relTable == \"GrantsAdmin\" {\n\t\treturn nil\n\t}\n\tif err := l.b.AddRel(relTable, src, dst, vs); err != nil {",
+		Why: "a rel table the native loader drops changes the detection keys of every saved query that walks it, " +
+			"so each would alert once on the next sweep",
+	},
+	{
+		Guard: "TestCorpusParses", Pkg: "./internal/cypher",
+		File: "internal/cypher/parser_pattern.go",
+		Old:  "\tcase p.acceptWord(\"SHORTEST\"):\n\t\trec.Kind = RecursiveShortest\n\tcase p.acceptWord(\"TRAIL\"):",
+		New:  "\tcase p.acceptWord(\"TRAIL\"):",
+		Why: "a parser that drops a construct a shipped query uses (the dialect's * SHORTEST, in path_between) " +
+			"breaks a query that ran on the graph engine",
 	},
 	{
 		Guard: "TestCorpusSourceAlertsOutlastTheRefreshInterval", Pkg: "./internal/obs",
@@ -3177,7 +3558,7 @@ var mutations = []Mutation{
 		File: "internal/memlimit/memlimit_test.go",
 		Old:  "\treferenceGoMemLimitMiB = 8192\n",
 		New:  "\treferenceGoMemLimitMiB = 18000\n",
-		Why: "loosens the reference worker.goMemLimit past the derived budget (cgroup 20480MiB − ladybug 2048MiB − reserve " +
+		Why: "loosens the reference worker.goMemLimit past the derived budget (cgroup 20480MiB − graph engine 2048MiB − reserve " +
 			"1024MiB = 17408MiB derived; 18000MiB exceeds it), which memlimit.Derive is supposed to catch by " +
 			"applying whichever of the two is TIGHTER — a goMemLimit raised past the derived ceiling without " +
 			"re-deriving is exactly how the original defect (GOMEMLIMIT and the cgroup limit drifting " +
@@ -3216,7 +3597,7 @@ var mutations = []Mutation{
 		Old:  "\tcase declines(s, *f.refused):\n\t\tf.declineStreak++\n\tcase withinTolerance(s.TotalEdges, f.refused.TotalEdges) && withinTolerance(s.Assets, f.refused.Assets):",
 		New:  "\tcase declines(s, *f.refused):\n\t\tf.declineStreak++\n\tcase false:",
 		Why: "removes the no-op branch for a retry that reproduces the last refused shape, so it falls through to " +
-			"the default (reset to 1) exactly like the original bug \u2014 River retries ladybug_rebuild within seconds " +
+			"the default (reset to 1) exactly like the original bug \u2014 River retries graph_rebuild within seconds " +
 			"of every real refusal, so the streak would be reset right before the next real sweep's check reads " +
 			"it, and a genuine multi-day monotonic decline could never accumulate declineStreak past 1",
 	},
@@ -3312,8 +3693,8 @@ var mutations = []Mutation{
 
 	// ── Cross-verification sweep: worker sync + CH query + graph consistency ──
 	{
-		Guard: "TestLadybugGraphCtx_NotFoundFallsBackToClickHouse", Pkg: "./cmd/graph",
-		File: "cmd/graph/ladybug_blast.go",
+		Guard: "TestEngineGraphCtx_NotFoundFallsBackToClickHouse", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_blast.go",
 		Old: "\t\tsig, err := g.graph.TryNodeSignals(ctx, resourceID)\n" +
 			"\t\tif err == nil && sig.InternetHops != graphstore.ReachUnknown {\n" +
 			"\t\t\treturn sig.Exposed, nil",
@@ -3326,8 +3707,8 @@ var mutations = []Mutation{
 			"for the sweep's lifetime, fingerprinting a genuinely exposed resource as clean",
 	},
 	{
-		Guard: "TestLadybugGraphCtx_NotFoundFallsBackToClickHouse", Pkg: "./cmd/graph",
-		File: "cmd/graph/ladybug_blast.go",
+		Guard: "TestEngineGraphCtx_NotFoundFallsBackToClickHouse", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_blast.go",
 		Old: "\t\tsig, err := g.graph.TryNodeSignals(ctx, resourceID)\n" +
 			"\t\tif err == nil && sig.InternetHops != graphstore.ReachUnknown {\n" +
 			"\t\t\treturn enrichcache.PrivescBucketFor(sig.PrivescCount), nil",
@@ -3544,9 +3925,9 @@ var mutations = []Mutation{
 
 	{
 		Guard: "TestNoHTTPClientConstructedOutsideSafenet", Pkg: "./pkg/safenet",
-		File: "internal/app/explore/ladybug_rpc_repo.go",
-		Old:  "\t\tclient:  safenet.NewInternal(LadybugRPCTimeout),",
-		New:  "\t\tclient:  &http.Client{Timeout: LadybugRPCTimeout},",
+		File: "internal/app/explore/graph_rpc_repo.go",
+		Old:  "\t\tclient:  safenet.NewInternal(EngineRPCTimeout),",
+		New:  "\t\tclient:  &http.Client{Timeout: EngineRPCTimeout},",
 		Why: "a hand-built client bypasses the safenet factories, so the next copy of it pointed at a " +
 			"connector-supplied URL dials private addresses with no SSRF guard",
 	},
@@ -5823,14 +6204,14 @@ var mutations = []Mutation{
 		File: "deploy/helm-chart/graph/templates/secret.yaml",
 		Old: "  {{- if .Values.config.diskScanEnabled }}\n" +
 			"  # Seals disk-scan credentials for the scanner pod. Derived from secretKey, like\n" +
-			"  # the ladybug RPC secret, so it reveals nothing about it: the whole 64-hex\n" +
+			"  # the graph engine RPC secret, so it reveals nothing about it: the whole 64-hex\n" +
 			"  # SHA-256 digest, which the binary reads as the 32 key bytes. Set\n" +
 			"  # secret.diskScanEnvelopeKey (base64 of 32 bytes) for an independent one.\n" +
 			"  # Rendered only when disk scanning is on: off means no key exists at all.\n" +
 			"  disk-scan-envelope-key: {{ default (printf \"disk-scan-envelope|%s\" .Values.secret.secretKey | sha256sum) .Values.secret.diskScanEnvelopeKey | quote }}\n" +
 			"  {{- end }}\n",
 		New: "  # Seals disk-scan credentials for the scanner pod. Derived from secretKey, like\n" +
-			"  # the ladybug RPC secret, so it reveals nothing about it: the whole 64-hex\n" +
+			"  # the graph engine RPC secret, so it reveals nothing about it: the whole 64-hex\n" +
 			"  # SHA-256 digest, which the binary reads as the 32 key bytes. Set\n" +
 			"  # secret.diskScanEnvelopeKey (base64 of 32 bytes) for an independent one.\n" +
 			"  # Rendered only when disk scanning is on: off means no key exists at all.\n" +
@@ -6427,19 +6808,19 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDeriveWorkerWithSandbox", Pkg: "./internal/memlimit",
 		File: "internal/memlimit/memlimit.go",
-		Old:  "derived := cgroupLimit - ladybugBuffer - sandboxReserve - reserve", New: "derived := cgroupLimit - ladybugBuffer - reserve",
+		Old:  "derived := cgroupLimit - sandboxReserve - reserve", New: "derived := cgroupLimit - reserve",
 		Why: "the worker's Go budget would count the sandbox children's memory as its own, and the two together exceed the container",
 	},
 	{
 		Guard: "TestDeriveWorkerWithSandbox", Pkg: "./internal/memlimit",
 		File: "internal/memlimit/memlimit.go",
-		Old:  "share := cgroupLimit*sharePercent/100 - ladybugBuffer - sandboxReserve;", New: "share := cgroupLimit*sharePercent/100 - ladybugBuffer;",
+		Old:  "share := cgroupLimit*sharePercent/100 - sandboxReserve;", New: "share := cgroupLimit * sharePercent / 100;",
 		Why: "on a large worker the share bound would leave no room for the sandbox children, and the container would OOM-kill the worker",
 	},
 	{
 		Guard: "TestApplyWorkerMemoryKeepsGOMEMLIMIT", Pkg: "./cmd/graph",
 		File: "cmd/graph/main.go",
-		Old:  "\tb := apply(getenv, ladybugMB, plan.Total)\n", New: "\tb := apply(getenv, ladybugMB, 0)\n",
+		Old:  "\tb := apply(getenv, plan.Total)\n", New: "\tb := apply(getenv, 0)\n",
 		Why: "the worker's Go budget would leave no room for the sandbox children it starts",
 	},
 	{

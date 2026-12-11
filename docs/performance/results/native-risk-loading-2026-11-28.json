@@ -10,7 +10,7 @@
   "runtime": {
     "production_memory_policy": {
       "CgroupLimit": 4294967296,
-      "LadybugBuffer": 1342177280,
+      "EngineBuffer": 1342177280,
       "Reserve": 1073741824,
       "GoLimit": 1879048192,
       "Applied": true,

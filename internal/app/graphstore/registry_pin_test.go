@@ -13,7 +13,7 @@ import (
 
 // TestRegistryDerivationsMatchLegacy pins the graphschema-derived lists to the
 // exact hand-maintained literals they replaced. A registry edit that
-// changes what Ladybug loads/traverses must consciously update this pin — that is
+// changes what the graph engine loads/traverses must consciously update this pin — that is
 // the point: no more silent drift between the fetch, mapping, and load layers.
 func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 	// has_role moved bulk→critical: it is a reach edge, and
@@ -103,7 +103,7 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		"BindsK8sWorkload",
 		// RunsImage: the pod→container_image hop, loaded so the supply-chain
 		// chain package ← RunsPackage ← container_image ← RunsImage ← k8s_pod is
-		// traversable in Ladybug. Its DDL endpoints moved Asset→Asset ⇒ K8sWorkload→Asset
+		// traversable in the graph engine. Its DDL endpoints moved Asset→Asset ⇒ K8sWorkload→Asset
 		// in the same version (its only producer emits k8s_pod sources).
 		// RunsImageAsset: the same hop from the Asset-labelled ECS / Cloud
 		// Run services, which RunsImage's K8sWorkload source would drop at COPY.
@@ -118,10 +118,10 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"runs_package", "depends_on"}, graphschema.OnDemandEdgeTypes())
 	var gotLoaded []string
-	for rel := range ladybugRelSpec {
+	for rel := range engineRelSpec {
 		gotLoaded = append(gotLoaded, rel)
 	}
-	assert.ElementsMatch(t, wantLoaded, gotLoaded, "ladybugRelSpec (loaded set) drifted")
+	assert.ElementsMatch(t, wantLoaded, gotLoaded, "engineRelSpec (loaded set) drifted")
 
 	// routes_to + targets added: the internet→ingress→service→pod
 	// exposure chain is now attacker-movement, so the internet-hops BFS crosses it.
@@ -138,7 +138,7 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 	}, reachEdgeTypes, "reach edge set drifted")
 
 	// PeeredWith removed from the expand view: it is not loaded into
-	// Ladybug, so its branch always returned zero rows — pure dead traversal.
+	// The graph engine, so its branch always returned zero rows — pure dead traversal.
 	wantExpand := []string{
 		"GitHubAppInstallation", "GitHubInstallationGrant", "GitHubGrantRepository", "GitHubWorkflow", "GitHubWorkflowToken", "GitHubTokenGrant", "GitHubTokenRepository", "GitHubWorkflowCall",
 		"ExposedToInternet", "ExposedToInternetK8sWorkload", "AllowsFrom", "ProtectedBy",
@@ -181,13 +181,13 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 
 // TestFederatedAccessCoversRepoToGCPServiceAccount pins the invariant the
 // CI-workflow→federated_access rule depends on: a GCP service account is
-// NOT a separate Ladybug node type — assetTypeToNode maps "gcp_service_account"
+// NOT a separate the graph engine node type — assetTypeToNode maps "gcp_service_account"
 // to the same IamRole node table as "iam_role"/"iam_user" — and the existing
 // Repo→IamRole FederatedAccess rel is already loaded. So a correlate rule that
 // emits a federated_access edge from a github_repo to a gcp_service_account
 // lands on this same rel table (as k8s_service_account→gcp_service_account
 // already does in gcp_wif.go, and as the gcp_oidc_federation named query
-// already assumes). No new Rel, no SchemaVersion bump, no Ladybug DDL change is
+// already assumes). No new Rel, no SchemaVersion bump, no graph engine DDL change is
 // needed for that endpoint pair.
 func TestFederatedAccessCoversRepoToGCPServiceAccount(t *testing.T) {
 	require.Equal(t, NodeIamRole, assetTypeToNode["gcp_service_account"],
@@ -203,14 +203,14 @@ func TestFederatedAccessCoversRepoToGCPServiceAccount(t *testing.T) {
 	assert.True(t, found, "Repo->gcp_service_account (IamRole) FederatedAccess rel must exist and be loaded")
 }
 
-// TestLadybugRelSpecMatchesDDL pins every loaded rel's endpoints AND property
+// TestEngineRelSpecMatchesDDL pins every loaded rel's endpoints AND property
 // column names to its CREATE REL TABLE statement. A wrong From/To here would
 // silently drop every row at the COPY endpoint pre-filter; a wrong prop column
 // aborts the COPY. This closes the gap TestNeighborRelsMatchSchema only covered
 // for the expand subset.
-func TestLadybugRelSpecMatchesDDL(t *testing.T) {
-	for rel, spec := range ladybugRelSpec {
-		// quoteLabel backtick-escapes "Group": Ladybug's Cypher parser
+func TestEngineRelSpecMatchesDDL(t *testing.T) {
+	for rel, spec := range engineRelSpec {
+		// quoteLabel backtick-escapes "Group": the graph engine's Cypher parser
 		// rejects the keyword bare anywhere it appears as an identifier, so
 		// schemaDDL's actual CREATE REL TABLE text carries the escaped form.
 		decl := fmt.Sprintf("CREATE REL TABLE IF NOT EXISTS %s(FROM %s TO %s", rel, quoteLabel(spec.from), quoteLabel(spec.to))
@@ -227,8 +227,8 @@ func TestLadybugRelSpecMatchesDDL(t *testing.T) {
 	}
 	// Every prop override must target a loaded rel — a stale key here means the
 	// registry dropped a rel but copy_load kept its column spec.
-	for rel := range ladybugRelProps {
-		_, ok := ladybugRelSpec[rel]
-		assert.True(t, ok, "ladybugRelProps has entry for %q which is not a loaded rel", rel)
+	for rel := range engineRelProps {
+		_, ok := engineRelSpec[rel]
+		assert.True(t, ok, "engineRelProps has entry for %q which is not a loaded rel", rel)
 	}
 }

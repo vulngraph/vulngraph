@@ -28,7 +28,7 @@ type NamedQuery struct {
 //     endpoints, but that path is not wired through named queries.)
 //   - Enumerate explicit rel types rather than an untyped -[]->: the rel list is
 //     what decides which relationships a query follows.
-//   - Package traversals (RunsPackage, DependsOn) are not loaded into Ladybug:
+//   - Package traversals (RunsPackage, DependsOn) are not loaded into the graph engine:
 //     those entries are Inventory, served from ClickHouse, and their Query only
 //     documents the pattern. Which rels are loaded, and their FROM/TO labels,
 //     is the graphschema registry; TestCypherLintCorpusIsClean lints every
@@ -73,9 +73,9 @@ LIMIT 25`,
 		Params:      []string{"id"},
 		// This is Go-orchestrated (RunNamedQuery dispatches to blastRadiusGraph in
 		// repo_cypher.go), not executed as raw Cypher — a raw MATCH here only ever
-		// seeds the generic Asset label, so a seed of any other Ladybug node type
+		// seeds the generic Asset label, so a seed of any other the graph engine node type
 		// would silently return empty. blastRadiusGraph seeds and traverses across
-		// all 6 Ladybug node labels safely. The Query field below documents the
+		// all 6 the graph engine node labels safely. The Query field below documents the
 		// approximated shape (single-hop outbound from seed); it is not executed.
 		Query: `
 MATCH (seed:Asset {id: $id})-[r]->(reached)
@@ -331,7 +331,7 @@ LIMIT 50`,
 		Description: "IAM roles executed by multiple workloads — compromising one workload compromises all",
 		Params:      []string{},
 		// A pairwise self-join (w1,w2 both -[:ExecutesAs|HasRole]->role, pair-enumerated
-		// before LIMIT) exhausts Ladybug's buffer pool once a role has hundreds of
+		// before LIMIT) exhausts the graph engine's buffer pool once a role has hundreds of
 		// executors. Aggregate the executor list per role instead (linear cost),
 		// filter/sort/limit on the aggregate, then unwind — no pairwise blowup.
 		Query: `

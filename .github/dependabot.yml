@@ -21,17 +21,6 @@ updates:
       aws-sdk:
         patterns: ["github.com/aws/*"]
 
-  - package-ecosystem: "gomod"
-    directory: "/internal/graphdb/ladybug"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 1
-    cooldown:
-      default-days: 7
-    groups:
-      ladybug-dependencies:
-        patterns: ["*"]
-
   # bun.lock is not readable by the npm ecosystem; Dependabot's bun ecosystem is.
   - package-ecosystem: "bun"
     directory: "/frontend"

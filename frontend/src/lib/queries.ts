@@ -641,7 +641,7 @@ export interface SavedQuery {
   last_result_count: number;
   // The newest run of any outcome; absent when the query never ran.
   last_attempt_at?: string;
-  last_attempt_status?: "ok" | "truncated" | "incomplete" | "failed";
+  last_attempt_status?: "ok" | "truncated" | "failed";
   last_attempt_error?: string;
   last_attempt_trigger?: "manual" | "schedule";
 }
@@ -1076,7 +1076,7 @@ export function useUpdatePolicy() {
 
 // useEscalationPaths counts the high-risk roles (risk score >= 70) a resource's
 // role can assume. Risk score ranks findings and reachability, not the
-// permissions a role holds. Uses RETURN target (not count()) so the Ladybug
+// permissions a role holds. Uses RETURN target (not count()) so the graph engine
 // Cypher engine returns typed nodes that execCypher can process; the chain
 // count is the number of distinct target nodes returned.
 export function useEscalationPaths(resourceId: string | undefined) {

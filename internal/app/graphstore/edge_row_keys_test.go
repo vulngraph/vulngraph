@@ -15,7 +15,7 @@ import (
 //
 // buildEdgeRows hand-writes a row map per rel table (RunsImage gets "image_ref",
 // FederatedAccess gets five trust keys, the default branch gets "via"), and
-// writeRelCSV then reads those maps back by ladybugRelSpec[rel].prop[].rowKey. If the two
+// writeRelCSV then reads those maps back by engineRelSpec[rel].prop[].rowKey. If the two
 // ever disagree the column silently loads empty — which is exactly what happened to
 // RunsImage.image_ref, empty on every row loaded once the rel became traversable.
 //
@@ -46,8 +46,8 @@ func TestEdgeRowKeysMatchRelSpec(t *testing.T) {
 				require.Len(t, rr.rows, 1, "%s: expected one row", relTable)
 				row := rr.rows[0]
 
-				spec, ok := ladybugRelSpec[relTable]
-				require.True(t, ok, "rel table %q has rows but no ladybugRelSpec entry — "+
+				spec, ok := engineRelSpec[relTable]
+				require.True(t, ok, "rel table %q has rows but no engineRelSpec entry — "+
 					"writeRelCSV would emit a header with no property columns", relTable)
 
 				want := map[string]bool{"src": true, "dst": true}
@@ -56,7 +56,7 @@ func TestEdgeRowKeysMatchRelSpec(t *testing.T) {
 				}
 				for k := range row {
 					require.True(t, want[k],
-						"rel %q row carries key %q, which ladybugRelSpec does not list as a "+
+						"rel %q row carries key %q, which engineRelSpec does not list as a "+
 							"rowKey — writeRelCSV never reads it, so whatever it holds is dropped "+
 							"silently. Either add the column to the spec or stop setting the key.",
 						relTable, k)

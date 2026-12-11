@@ -16,7 +16,7 @@ func blastWalkDir(edgeType string) graphschema.Direction {
 	return graphschema.AttackDirection(edgeType)
 }
 
-// relWalk reports whether a blast walk follows a Ladybug rel table outbound
+// relWalk reports whether a blast walk follows a graph engine rel table outbound
 // (src→dst) and/or inbound (dst→src). A rel table carrying several edge types
 // is followed in every direction any of them is.
 func relWalk(relTable string) (out, in bool) {
@@ -41,7 +41,7 @@ func relWalk(relTable string) (out, in bool) {
 	return out, in
 }
 
-// blastHopQueries are the one-hop Ladybug queries a blast walk runs per frontier:
+// blastHopQueries are the one-hop the graph engine queries a blast walk runs per frontier:
 // for every node label, one query over the loaded rel tables it is followed
 // OUT of and one over those it is followed IN to. Typed rel lists (never an
 // untyped -[]->) are what lets direction be chosen per rel table. Each query
@@ -51,7 +51,7 @@ var blastHopQueries = buildBlastHopQueries()
 func buildBlastHopQueries() []string {
 	outRels := map[string][]string{} // source label → rels walked src→dst
 	inRels := map[string][]string{}  // destination label → rels walked dst→src
-	for rel, spec := range ladybugRelSpec {
+	for rel, spec := range engineRelSpec {
 		out, in := relWalk(rel)
 		if out {
 			outRels[spec.from] = append(outRels[spec.from], rel)

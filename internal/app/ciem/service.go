@@ -13,7 +13,7 @@ import (
 // AnalysisResult is the output of AnalyzeIAMAssets.
 // ScoredAssets are the input IAM assets with RiskScore bumped based on worst
 // detected privesc severity. The caller folds their scores into the current observation before its single
-// inventory write and fingerprint. When the Ladybug graph is rebuilt, BFS then
+// inventory write and fingerprint. When the in-memory graph is rebuilt, BFS then
 // propagates the elevated risk outward to adjacent EC2/Lambda/etc. nodes.
 type AnalysisResult struct {
 	ScoredAssets               []asset.Asset

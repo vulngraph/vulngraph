@@ -1,7 +1,6 @@
 package graphstore
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,43 +8,6 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
-
-// writeRelCSV must tell the two reasons a row is dropped apart. A dangling
-// endpoint is permanent, irreducible reality — most CanAssume drops
-// are typically AWS cross-account root principals
-// (arn:aws:iam::…:root) that are not assets and never will be. A label mismatch
-// is always a bug. Summing them meant the drop alarm fired identically on every
-// single build, so a real mismatch arriving underneath it would have changed
-// nothing an operator could see.
-func TestWriteRelCSVSeparatesLabelMismatchFromAbsentEndpoint(t *testing.T) {
-	spec := relEndpoints{from: NodeAsset, to: NodeIamRole, prop: []relProp{{"via", "via"}}}
-	var rr relRows
-	rr.add(asset.Edge{EdgeType: "has_role", SrcID: "ec2-1", SrcType: "ec2_instance", DstID: "role-1", DstType: "iam_role"},
-		map[string]any{"src": "ec2-1", "dst": "role-1"}) // both endpoints fine
-	rr.add(asset.Edge{EdgeType: "has_role", SrcID: "ec2-1", SrcType: "ec2_instance", DstID: "arn:…:root", DstType: "iam_user"},
-		map[string]any{"src": "ec2-1", "dst": "arn:…:root"}) // dst not in the graph
-	rr.add(asset.Edge{EdgeType: "has_role", SrcID: "pod-1", SrcType: "k8s_pod", DstID: "role-1", DstType: "iam_role"},
-		map[string]any{"src": "pod-1", "dst": "role-1"}) // src is loaded, but as K8sWorkload
-	rr.add(asset.Edge{EdgeType: "can_assume", SrcID: "ec2-1", SrcType: "ec2_instance", DstID: "role-mislabel", DstType: "iam_role"},
-		map[string]any{"src": "ec2-1", "dst": "role-mislabel"}) // dst loaded as Asset, not IamRole
-
-	nodeLabel := map[string]string{
-		"ec2-1":         NodeAsset,
-		"role-1":        NodeIamRole,
-		"pod-1":         NodeK8sWorkload,
-		"role-mislabel": NodeAsset,
-	}
-	stats, err := writeRelCSV(filepath.Join(t.TempDir(), "rel.csv"), spec, rr, nodeLabel, map[string]bool{})
-	require.NoError(t, err)
-
-	assert.Equal(t, 1, stats.written)
-	assert.Equal(t, 2, stats.labelMismatch, "pod-1 (K8sWorkload) and role-mislabel (Asset) are both mislabelled, not absent")
-	assert.Equal(t, 1, stats.endpointAbsent, "the cross-account root principal is genuinely not in the graph")
-	assert.Zero(t, stats.endpointExpired, "no endpoint here is a departed ephemeral resource")
-
-	assert.Equal(t, edgeTypeLoad{loaded: 1, labelMismatch: 1, endpointAbsent: 1}, stats.byType["has_role"])
-	assert.Equal(t, edgeTypeLoad{labelMismatch: 1}, stats.byType["can_assume"])
-}
 
 // The third drop reason, and the one that made the other two readable. An edge
 // whose missing endpoint is a DEPARTED EPHEMERAL resource is not a dangling
@@ -69,8 +31,8 @@ func TestDropClassificationSeparatesExpiredEphemeralFromDangling(t *testing.T) {
 		"sa-1":   NodeK8sWorkload,
 	}
 	verifiedExpired := map[string]bool{"dead-1": true, "dead-2": true}
-	set := newRelCSVSet(t.TempDir())
-	t.Cleanup(func() { _ = set.closeAll() })
+	set := newRelLoadSet()
+	discard := func(string, string, string, []any) error { return nil }
 
 	edges := []asset.Edge{
 		// targets → a pod that is still live: loads.
@@ -83,12 +45,12 @@ func TestDropClassificationSeparatesExpiredEphemeralFromDangling(t *testing.T) {
 		{EdgeType: "binds", SrcID: "gone-sa", SrcType: "k8s_service_account", DstID: "svc-1", DstType: "k8s_cluster_role_binding"},
 	}
 	for i := range edges {
-		require.NoError(t, set.add(&edges[i], nodeLabel, verifiedExpired))
+		require.NoError(t, set.add(&edges[i], nodeLabel, verifiedExpired, discard))
 	}
 
 	got := map[string]edgeTypeLoad{}
-	for _, rw := range set.writers {
-		for et, l := range rw.stats.byType {
+	for _, st := range set.stats {
+		for et, l := range st.byType {
 			agg := got[et]
 			agg.loaded += l.loaded
 			agg.labelMismatch += l.labelMismatch

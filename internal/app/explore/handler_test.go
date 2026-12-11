@@ -1,6 +1,7 @@
 package explore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -119,10 +120,10 @@ func TestExpandHandler_OK(t *testing.T) {
 // Cypher is a read-only endpoint gated by RequireAuth (any authenticated user),
 // not RequireRole(Admin) — there is no NonAdmin_403 to enforce here. Auth is
 // verified at the mux layer in httpsrv/server.go. These tests cover the handler
-// logic: 503 when Ladybug is unavailable and 400 for malformed input.
+// logic: 503 when the graph engine is unavailable and 400 for malformed input.
 
 func TestCypherHandler_Unavailable_503(t *testing.T) {
-	// nil CypherRunner → Ladybug not configured → 503 (errs.Unavailable).
+	// nil CypherRunner → the graph engine not configured → 503 (errs.Unavailable).
 	h := NewHandler(NewService(&fakeRepo{}), nil)
 	req := httptest.NewRequest(http.MethodPost, "/api/graph/cypher", strings.NewReader(`{"query":"MATCH (n) RETURN n"}`))
 	rec := httptest.NewRecorder()
@@ -218,7 +219,8 @@ func TestCypherHandler_RejectedQuery_400(t *testing.T) {
 }
 
 // Engine outcomes map to distinct statuses: a rejection is the caller's 400
-// with the engine's reason, a timeout 504, anything else an opaque 500.
+// with the engine's reason, a resource limit 422 with it, a timeout 504,
+// anything else an opaque 500.
 func TestCypherHandler_EngineErrorStatuses(t *testing.T) {
 	const q = "MATCH (n:Asset) RETURN n"
 	cases := []struct {
@@ -228,7 +230,14 @@ func TestCypherHandler_EngineErrorStatuses(t *testing.T) {
 	}{
 		{fmt.Errorf("RunCypher: %w", &QueryRejection{Reason: "Binder exception: Table Nope does not exist."}),
 			http.StatusBadRequest, "Binder exception: Table Nope does not exist."},
+		{fmt.Errorf("RunCypher: %w", &QueryRejection{Reason: "Binder exception: the query binds more than 10000 variables and projected items, the limit."}),
+			http.StatusBadRequest, "more than 10000 variables"},
+		{fmt.Errorf("RunCypher: %w", &QueryResourceLimit{Reason: "Buffer manager exception: Unable to allocate memory! The buffer pool is full and no memory could be freed!"}),
+			http.StatusUnprocessableEntity, "query exceeded a resource limit: Buffer manager exception: Unable to allocate memory!"},
+		{fmt.Errorf("RunCypher: %w", &QueryResourceLimit{Reason: "Runtime exception: value nested deeper than 64 levels."}),
+			http.StatusUnprocessableEntity, "query exceeded a resource limit: Runtime exception: value nested deeper than 64 levels."},
 		{fmt.Errorf("RPC /internal/graph/cypher: %w", ErrQueryTimeout), http.StatusGatewayTimeout, "graph query timed out"},
+		{errors.New("Runtime exception: internal error: executor bug"), http.StatusInternalServerError, "graph cypher failed"},
 		{errors.New("RPC /internal/graph/cypher: HTTP 500"), http.StatusInternalServerError, "graph cypher failed"},
 	}
 	for _, c := range cases {
@@ -243,22 +252,38 @@ func TestCypherHandler_EngineErrorStatuses(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
 		require.Contains(t, p.Detail, c.detail)
 		require.NotContains(t, p.Detail, "RPC /internal", "transport internals stay in the log")
+		require.NotContains(t, p.Detail, "executor bug", "internal errors stay in the log")
 	}
 }
 
-// A rejected query is rejected by every tier: the secondary is not retried.
-func TestTieredCypherRunner_RejectionDoesNotFallThrough(t *testing.T) {
-	const q = "MATCH (n:Nope) RETURN n"
-	primary := &perQueryCypher{errFor: map[string]error{q: &QueryRejection{Reason: "Binder exception"}}}
-	secondary := &countingCypher{}
-	_, err := NewTieredCypherRunner(primary, secondary).RunCypher(context.Background(), q, 1, 1)
-	require.ErrorIs(t, err, ErrInvalidQuery)
-	require.Zero(t, secondary.calls)
-
-	primary.errFor[q] = errors.New("ladybug down")
-	_, err = NewTieredCypherRunner(primary, secondary).RunCypher(context.Background(), q, 1, 1)
+// A query over the parser's length cap is refused before the read-only
+// guard or the linter lexes it, by both Cypher endpoints.
+func TestCypherEndpoints_RefuseOverlongQueryUnlexed(t *testing.T) {
+	body, err := json.Marshal(map[string]string{"query": "RETURN 1" + strings.Repeat(" + 1", 512<<10) + " AS s"})
 	require.NoError(t, err)
-	require.Equal(t, 1, secondary.calls, "an engine failure still falls through")
+	runner := &countingCypher{}
+	h := NewHandler(NewService(&fakeRepo{}), runner)
+	for _, c := range []struct {
+		path  string
+		serve http.HandlerFunc
+	}{
+		{"/api/graph/cypher", h.Cypher},
+		{"/api/graph/cypher/validate", h.ValidateCypher},
+	} {
+		rec := httptest.NewRecorder()
+		start := time.Now()
+		c.serve(rec, httptest.NewRequest(http.MethodPost, c.path, bytes.NewReader(body)))
+		took := time.Since(start)
+		require.Equal(t, http.StatusBadRequest, rec.Code, c.path)
+		var p errs.ErrorResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+		require.Contains(t, p.Detail, "bytes long, over the limit of 65536 bytes", c.path)
+		require.Nil(t, p.ValidationErrors, "%s: the linter saw the text", c.path)
+		// Decoding the 2 MB body is most of it (tens of ms under the race
+		// detector); lexing it took 230-850 ms.
+		require.Less(t, took, 200*time.Millisecond, c.path)
+	}
+	require.Zero(t, runner.calls, "an overlong query reached the engine")
 }
 
 type countingCypher struct{ calls int }
@@ -269,7 +294,7 @@ func (c *countingCypher) RunCypher(context.Context, string, int, int) (Result, e
 }
 
 // The worker's typed err_code, not its message, decides the sentinel.
-func TestLadybugRPCRepo_DecodesTypedErrors(t *testing.T) {
+func TestEngineRPCRepo_DecodesTypedErrors(t *testing.T) {
 	status := http.StatusBadRequest
 	write := func(w http.ResponseWriter, _ *http.Request) {
 		switch status {
@@ -277,13 +302,15 @@ func TestLadybugRPCRepo_DecodesTypedErrors(t *testing.T) {
 			errs.WriteHTTPError(w, errs.InvalidInput("Parser exception: bad"))
 		case http.StatusGatewayTimeout:
 			errs.WriteHTTPError(w, errs.Timeout("graph query timed out"))
+		case http.StatusUnprocessableEntity:
+			errs.WriteHTTPError(w, errs.Unprocessable("Runtime exception: value nested deeper than 64 levels."))
 		default:
 			errs.WriteHTTPError(w, errs.Internal("Runtime exception: boom"))
 		}
 	}
 	srv := httptest.NewServer(http.HandlerFunc(write))
 	defer srv.Close()
-	rpc := NewLadybugRPCRepo(srv.URL, "")
+	rpc := NewEngineRPCRepo(srv.URL, "")
 
 	_, err := rpc.RunCypher(context.Background(), "q", 1, 1)
 	var rej *QueryRejection
@@ -295,11 +322,20 @@ func TestLadybugRPCRepo_DecodesTypedErrors(t *testing.T) {
 	require.ErrorIs(t, err, ErrQueryTimeout)
 	require.NotErrorIs(t, err, ErrInvalidQuery)
 
+	status = http.StatusUnprocessableEntity
+	_, err = rpc.RunCypher(context.Background(), "q", 1, 1)
+	var lim *QueryResourceLimit
+	require.ErrorAs(t, err, &lim)
+	require.Equal(t, "Runtime exception: value nested deeper than 64 levels.", lim.Reason)
+	require.ErrorIs(t, err, ErrQueryResourceLimit)
+	require.NotErrorIs(t, err, ErrInvalidQuery)
+
 	status = http.StatusInternalServerError
 	_, err = rpc.RunCypher(context.Background(), "q", 1, 1)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrInvalidQuery)
 	require.NotErrorIs(t, err, ErrQueryTimeout)
+	require.NotErrorIs(t, err, ErrQueryResourceLimit)
 }
 
 // fakeCypher satisfies CypherRunner for handler tests.
@@ -329,7 +365,7 @@ func TestQueryHealth_DoesNotEchoRawErrors(t *testing.T) {
 	cypher := &perQueryCypher{
 		byQuery: map[string]Result{},
 		errFor: map[string]error{
-			"BROKEN": errors.New("ladybug: binder error near MATCH (a:SecretTable)"),
+			"BROKEN": errors.New("graph engine: binder error near MATCH (a:SecretTable)"),
 			"SLOW":   fmt.Errorf("run: %w", context.DeadlineExceeded),
 		},
 	}
@@ -357,7 +393,7 @@ func TestQueryHealth_DoesNotEchoRawErrors(t *testing.T) {
 // two defects: QueryHealth reported healthy for any query
 // that merely parsed, so the three CIEM queries built on CanEscalateTo (zero such
 // edges ever written) and every query traversing HasRole/ProtectedBy (dropped at
-// Ladybug load) all looked fine. A query that runs and can never return anything
+// The graph engine load) all looked fine. A query that runs and can never return anything
 // must be visible as empty, and an unprobeable entry must not claim health.
 func TestQueryHealth_ReportsEmptyNotHealthy(t *testing.T) {
 	cypher := &perQueryCypher{

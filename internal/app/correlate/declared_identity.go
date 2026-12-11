@@ -47,7 +47,7 @@ const (
 //     that role's trust policy is inferred from sharing a file, so it is
 //     medium confidence, pairing=inferred_same_file.
 //
-// Both reuse existing rels so this adds no Ladybug schema.
+// Both reuse existing rels so this adds no graph schema.
 //
 // A harvested identity with no live match is skipped, not guessed at: it usually
 // means the account is not collected, or the reference is stale. The count is

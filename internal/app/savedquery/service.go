@@ -40,9 +40,6 @@ type QueryResult struct {
 	// Truncated: the runner cut the result at its budget; the projection is
 	// partial and its hash says nothing about the full result set.
 	Truncated bool
-	// MultiHopMayBeIncomplete: the graph engine flagged the result
-	// (ErrMultiHopMayBeIncomplete).
-	MultiHopMayBeIncomplete bool
 }
 
 // CypherRunner executes read-only Cypher and returns the result projection.
@@ -255,9 +252,6 @@ func (s *Service) Run(ctx context.Context, q SavedQuery, trigger string) (Run, e
 		return run, s.recordFailed(ctx, run, fmt.Errorf("Run: %w", ErrResultTruncated))
 	}
 	run.ResultHash = hashResult(res)
-	if res.MultiHopMayBeIncomplete {
-		run.Error = ErrMultiHopMayBeIncomplete.Error()
-	}
 
 	if trigger != TriggerSchedule {
 		if err := s.repo.RecordRun(ctx, run, false); err != nil {
@@ -272,11 +266,11 @@ func (s *Service) Run(ctx context.Context, q SavedQuery, trigger string) (Run, e
 		err := s.alerter.AlertQueryChange(ctx, q, run.NodeCount, q.LastResultCount)
 		switch {
 		case errors.Is(err, ErrAlertNoRecipients):
-			run.Error = appendRunError(run.Error, "change alert reached no channel, baseline advanced: "+err.Error())
+			run.Error = "change alert reached no channel, baseline advanced: " + err.Error()
 			log.FromContext(ctx).Warn().Str("saved_query", q.ID).Str("name", q.Name).
 				Msg("savedquery: change alert matched no channel's routing — nobody was told")
 		case err != nil:
-			run.Error = appendRunError(run.Error, "change alert not delivered, baseline kept: "+err.Error())
+			run.Error = "change alert not delivered, baseline kept: " + err.Error()
 			return run, s.recordFailed(ctx, run, fmt.Errorf("Run: alert: %w", err))
 		}
 	}
@@ -354,13 +348,4 @@ func writeSorted(h hash.Hash, vals []string) {
 		h.Write([]byte(v))
 		h.Write([]byte{0})
 	}
-}
-
-// appendRunError adds msg to a run's error without losing what is already
-// there: an alert failure must not hide that the result may be incomplete.
-func appendRunError(prev, msg string) string {
-	if prev == "" {
-		return msg
-	}
-	return prev + "; " + msg
 }

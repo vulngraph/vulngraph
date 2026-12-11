@@ -57,7 +57,7 @@ func TestEnvelopeGraphSourceCosts(t *testing.T) {
 	app, err := db.NewCH(ctx, os.Getenv("PERF_APP_CLICKHOUSE_URL"), 2)
 	require.NoError(t, err)
 	defer app.Close()
-	budget := memlimit.Apply(os.Getenv, 1280)
+	budget := memlimit.Apply(os.Getenv)
 	traceFile, err := os.Create(filepath.Join(os.Getenv("PERF_ENVELOPE_DIR"), "worker-timeline.jsonl"))
 	require.NoError(t, err)
 	defer traceFile.Close()

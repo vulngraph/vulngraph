@@ -12,7 +12,7 @@ const (
 	PropFloat  PropType = "float"
 )
 
-// DDLType is the Ladybug column type the property is declared with.
+// DDLType is the graph engine column type the property is declared with.
 func (t PropType) DDLType() string {
 	switch t {
 	case PropString:
@@ -25,7 +25,7 @@ func (t PropType) DDLType() string {
 	return ""
 }
 
-// Prop describes one column of a Ladybug node or rel table.
+// Prop describes one column of a graph engine node or rel table.
 type Prop struct {
 	Name   string
 	Type   PropType
@@ -33,7 +33,7 @@ type Prop struct {
 	Values []string // the closed set of values, when one exists
 }
 
-// NodeLabel describes one Ladybug node table. Props are in DDL column order:
+// NodeLabel describes one graph engine node table. Props are in DDL column order:
 // graphstore's TestNodeAndRelPropsMatchDDL pins them to schemaDDL and to the
 // COPY column specs, so a column added in one place and not the other fails.
 type NodeLabel struct {
@@ -72,7 +72,7 @@ var (
 	resourceHeader = []Prop{propID, propName, propType, propProvider, propRegion, propAccountID, propRiskScore}
 )
 
-// NodeLabels is the registry of every Ladybug node table, in DDL order.
+// NodeLabels is the registry of every graph engine node table, in DDL order.
 // _SchemaMeta is engine bookkeeping, not graph data, and is not listed.
 // NodeElasticIP has no node table and is not listed either.
 var NodeLabels = []NodeLabel{

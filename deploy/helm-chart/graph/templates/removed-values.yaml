@@ -1,0 +1,29 @@
+{{- /*
+Fails the render, naming the replacement, when a values file still sets a value
+this chart no longer reads, so an upgrade cannot silently drop a setting (an
+unset graphEngine.memoryMB or graphRpcSecret falls back to a default without a
+word). Renders nothing otherwise.
+
+The former graph engine's names appear in this file, and only here in the chart:
+it is the one deliberate exception to keeping them out of the tree. Presence
+fails, even with an empty value, so a copied old values file is caught whole.
+*/ -}}
+{{- $v := .Values }}
+{{- $checks := list
+  (list $v "ladybug" "ladybug is now graphEngine: move enabled, storage, storageClass, snapshotEnabled and snapshotPath there, and ladybug.bufferPoolMB to graphEngine.memoryMB (ladybug.engine is gone: the native engine is the only one)")
+  (list $v "serveLadybug" "serveLadybug is removed: serve holds no graph and reads the worker's over the RPC; delete the block")
+  (list $v "serveEngine" "serveEngine is removed: serve holds no graph and reads the worker's over the RPC; delete it")
+  (list ($v.secret | default dict) "ladybugRpcSecret" "secret.ladybugRpcSecret is now secret.graphRpcSecret: move the value there, or the chart derives a new RPC secret")
+  (list ($v.graphEngine | default dict) "bufferPoolMB" "graphEngine.bufferPoolMB is now graphEngine.memoryMB: move the value there")
+  (list ($v.graphEngine | default dict) "engine" "graphEngine.engine is removed: the native engine is the only one; delete it")
+  (list ($v.worker | default dict) "mallocArenaMax" "worker.mallocArenaMax is removed: the binary no longer links C code, so MALLOC_ARENA_MAX has no effect; delete it")
+}}
+{{- $set := list }}
+{{- range $checks }}
+{{- if hasKey (index . 0) (index . 1) }}
+{{- $set = append $set (index . 2) }}
+{{- end }}
+{{- end }}
+{{- with $set }}
+{{- fail (printf "values this chart no longer reads are set (see CHANGELOG.md):\n- %s" (join "\n- " .)) }}
+{{- end }}

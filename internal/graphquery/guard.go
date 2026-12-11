@@ -8,7 +8,7 @@
 // keyword denylist for the rest of the query (forbiddenRe). graphstore backs it
 // with the engine's own prepared-statement read-only check (IsReadOnly on the
 // prepared statement) before executing. The opening-clause allowlist is what
-// stops statements no write-keyword denylist names. LadybugDB's grammar accepts
+// stops statements no write-keyword denylist names. The dialect's grammar accepts
 // more than MATCH/RETURN: LOAD FROM '<path|url>' (server-side
 // file/HTTP read), INSTALL … FROM '<url>' + LOAD EXTENSION (remote code load in
 // the worker pod), ATTACH (outbound DB connection), and EXPORT/IMPORT DATABASE

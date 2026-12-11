@@ -179,7 +179,7 @@ Where the repository maps that check to CIS, the fixture verifies the provider, 
 control and check ID against the embedded matrix.
 
 To replay a change that arrives during a sync, run the focused integration test from the
-repository root with Docker and the repository's Linux Ladybug library installed:
+repository root with Docker installed:
 
 ```sh
 PERF_ENVELOPE_TEST='^TestTrackedProjectFirewallLifecycle$' \

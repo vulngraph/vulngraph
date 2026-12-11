@@ -54,7 +54,7 @@ func propNames(props []graphschema.Prop) []string {
 }
 
 // TestNodeAndRelPropsMatchDDL pins the graphschema registry, which the prompts,
-// tool descriptions and graph-schema.json are generated from, to the Ladybug
+// tool descriptions and graph-schema.json are generated from, to the graph engine
 // DDL and the COPY column specs, in both directions and with types. A column
 // the registry lacks is invisible to agents; one the DDL lacks is advertised
 // and fails at query time.
@@ -113,12 +113,12 @@ func TestNodeAndRelPropsMatchDDL(t *testing.T) {
 			assert.Equal(t, propNames(n.Props), cols, "nodeCSVCols[%s] differs from the registry", label)
 		}
 	}
-	for rel, spec := range ladybugRelSpec {
+	for rel, spec := range engineRelSpec {
 		cols := make([]string, 0, len(spec.prop))
 		for _, p := range spec.prop {
 			cols = append(cols, p.col)
 		}
-		assert.Equal(t, propNames(rels[rel].Props), cols, "ladybugRelSpec[%s] columns differ from the registry", rel)
+		assert.Equal(t, propNames(rels[rel].Props), cols, "engineRelSpec[%s] columns differ from the registry", rel)
 	}
 }
 

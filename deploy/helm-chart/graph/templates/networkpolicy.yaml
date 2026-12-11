@@ -75,10 +75,10 @@ spec:
       {{- include "graph.selectorLabels" (dict "component" "worker") | nindent 6 }}
   policyTypes:
     - Ingress
-  {{- if or .Values.ladybug.enabled .Values.metrics.enabled }}
+  {{- if or .Values.graphEngine.enabled .Values.metrics.enabled }}
   ingress:
-    {{- if .Values.ladybug.enabled }}
-    # The graph RPC (graph-ladybug-internal:8090): serve's Cypher and Explore
+    {{- if .Values.graphEngine.enabled }}
+    # The graph RPC (graph-engine-internal:8090): serve's Cypher and Explore
     # reads. Its shared secret
     # is by default derived (one-way hash, see secret.yaml) from
     # GRAPH_SECRET_KEY, so it is only as private as that key; no other pod

@@ -1,89 +1,14 @@
 package graphstore
 
 import (
-	"fmt"
 	"strings"
-	"time"
-
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 )
 
 // ─── Schema DDL ───────────────────────────────────────────────────────────────
 //
-// This file is purely the Ladybug DDL + UNWIND insert templates; repo.go keeps
-// the connection lifecycle and bulk-sync logic that uses them.
-
-// dropDDL drops all rel tables (before node tables — Ladybug constraint) then node
-// tables. Used during schema upgrades so column changes take effect. On a fresh
-// database the IF EXISTS clauses make every statement a no-op.
-const dropDDL = `
-DROP TABLE IF EXISTS GitHubAppInstallation;
-DROP TABLE IF EXISTS GitHubInstallationGrant;
-DROP TABLE IF EXISTS GitHubGrantRepository;
-DROP TABLE IF EXISTS GitHubWorkflow;
-DROP TABLE IF EXISTS GitHubWorkflowToken;
-DROP TABLE IF EXISTS GitHubTokenGrant;
-DROP TABLE IF EXISTS GitHubTokenRepository;
-DROP TABLE IF EXISTS GitHubWorkflowCall;
-
-DROP TABLE IF EXISTS AssignedTo;
-DROP TABLE IF EXISTS GrantsAccessTo;
-DROP TABLE IF EXISTS GrantsAdmin;
-DROP TABLE IF EXISTS DefinedInK8sWorkload;
-DROP TABLE IF EXISTS DefinedInAsset;
-DROP TABLE IF EXISTS DefinedInIamRole;
-DROP TABLE IF EXISTS PermissionSet;
-DROP TABLE IF EXISTS ` + "`Group`" + `;
-DROP TABLE IF EXISTS RunsIn;
-DROP TABLE IF EXISTS DeployedBy;
-DROP TABLE IF EXISTS CanEscalateTo;
-DROP TABLE IF EXISTS Accesses;
-DROP TABLE IF EXISTS RunsPackage;
-DROP TABLE IF EXISTS ExecutesAs;
-DROP TABLE IF EXISTS ExecutesAsK8sWorkload;
-DROP TABLE IF EXISTS ExecutesAsK8sServiceAccount;
-DROP TABLE IF EXISTS MemberOf;
-DROP TABLE IF EXISTS MemberOfGroup;
-DROP TABLE IF EXISTS AccessesK8sWorkload;
-DROP TABLE IF EXISTS ExposedToInternet;
-DROP TABLE IF EXISTS ExposedToInternetK8sWorkload;
-DROP TABLE IF EXISTS HasRole;
-DROP TABLE IF EXISTS ConnectedViaSG;
-DROP TABLE IF EXISTS AllowsFrom;
-DROP TABLE IF EXISTS FederatedAccess;
-DROP TABLE IF EXISTS FederatedAccessK8sWorkload;
-DROP TABLE IF EXISTS FederatedAccessAsset;
-DROP TABLE IF EXISTS OwnsAsset;
-DROP TABLE IF EXISTS PeeredWith;
-DROP TABLE IF EXISTS Binds;
-DROP TABLE IF EXISTS BindsK8sWorkload;
-DROP TABLE IF EXISTS AccessesSecret;
-DROP TABLE IF EXISTS InVPC;
-DROP TABLE IF EXISTS DependsOn;
-DROP TABLE IF EXISTS DeploysTo;
-DROP TABLE IF EXISTS DeploysToService;
-DROP TABLE IF EXISTS CanAssume;
-DROP TABLE IF EXISTS ProtectedBy;
-DROP TABLE IF EXISTS DnsPointsTo;
-DROP TABLE IF EXISTS Owns;
-DROP TABLE IF EXISTS HasPolicy;
-DROP TABLE IF EXISTS InSubnet;
-DROP TABLE IF EXISTS MemberOfZone;
-DROP TABLE IF EXISTS AllowsAction;
-DROP TABLE IF EXISTS ContainsData;
-DROP TABLE IF EXISTS RunsImage;
-DROP TABLE IF EXISTS RunsImageAsset;
-DROP TABLE IF EXISTS RunsContainer;
-DROP TABLE IF EXISTS Edge;
-DROP TABLE IF EXISTS Asset;
-DROP TABLE IF EXISTS Package;
-DROP TABLE IF EXISTS Repo;
-DROP TABLE IF EXISTS IamRole;
-DROP TABLE IF EXISTS K8sWorkload;
-DROP TABLE IF EXISTS Subnet;
-DROP TABLE IF EXISTS DataClass;
-DROP TABLE IF EXISTS _SchemaMeta;
-`
+// This file is the graph schema DDL, parsed once into the native engine's
+// catalog, and the per-label and per-rel insert templates whose keys declare
+// the loaded set.
 
 // Signal columns (exposed/has_kev/exploitable/toxic_combo/max_score/privesc_count)
 // are INT32, not BOOL: the bool flags are stored as 0/1 and queried as
@@ -194,35 +119,7 @@ CREATE REL TABLE IF NOT EXISTS DefinedInAsset(FROM Asset TO Repo, confidence STR
 CREATE REL TABLE IF NOT EXISTS DefinedInIamRole(FROM IamRole TO Repo, confidence STRING, provenance STRING);
 `
 
-func applySchema(conn *ladybug.Connection, version string) error {
-	// Drop all tables before recreating — ensures column changes (e.g. new IamRole
-	// fields) take effect. IF EXISTS makes this a no-op on a fresh database.
-	for _, stmt := range splitDDL(dropDDL) {
-		res, err := conn.Query(stmt)
-		if err != nil {
-			return fmt.Errorf("applySchema drop %s: %w", stmt[:minLen(40, len(stmt))], err)
-		}
-		res.Close()
-	}
-	for _, stmt := range splitDDL(schemaDDL) {
-		res, err := conn.Query(stmt)
-		if err != nil {
-			return fmt.Errorf("applySchema %s: %w", stmt[:minLen(40, len(stmt))], err)
-		}
-		res.Close()
-	}
-	res, err := conn.Query(fmt.Sprintf(
-		`CREATE (:_SchemaMeta {id: 'schema', version: '%s', built_at: '%s'})`,
-		version, time.Now().UTC().Format(time.RFC3339),
-	))
-	if err != nil {
-		return fmt.Errorf("applySchema: version insert: %w", err)
-	}
-	res.Close()
-	return nil
-}
-
-// cypherReservedLabels are node/rel table names that collide with a Ladybug Cypher
+// cypherReservedLabels are node/rel table names that collide with a Cypher
 // keyword and must be backtick-quoted anywhere they appear as a bare identifier —
 // CREATE TABLE, MATCH, and COPY all reject it unescaped. "Group" collides with
 // GROUP BY. Every static DDL/UNWIND string literal referencing Group is
@@ -253,11 +150,6 @@ func splitDDL(ddl string) []string {
 
 // ─── Bulk sync insert templates ────────────────────────────────────────────────
 
-// unwindBatchSize is the max rows per UNWIND execution. Ladybug holds the full
-// list in memory during execution; 5k rows keeps peak RSS low while still
-// eliminating per-row CGO overhead (vs one Prepare per row).
-const unwindBatchSize = 5000
-
 // nodeUnwindQ is the UNWIND CREATE template per node label.
 // All field names match the schema DDL columns exactly.
 var nodeUnwindQ = map[string]string{
@@ -272,7 +164,7 @@ var nodeUnwindQ = map[string]string{
 	// node through it, and GrantsAccessTo/GrantsAdmin target CloudAccount, so an
 	// unwired label would drop those edges at the COPY endpoint pre-filter.
 	NodeCloudAccount: `UNWIND $rows AS r CREATE (:CloudAccount {id: r.id, name: r.name, provider: r.provider, account_id: r.account_id})`,
-	// NodeSSOGroup is "Group" — a Ladybug Cypher keyword (GROUP BY) the parser
+	// NodeSSOGroup is "Group" — a Cypher keyword (GROUP BY) the parser
 	// rejects unescaped as a bare identifier. Every reference backtick-quotes it.
 	NodeSSOGroup:   "UNWIND $rows AS r CREATE (:`Group` {id: r.id, name: r.name, provider: r.provider})",
 	NodeSSOPermSet: `UNWIND $rows AS r CREATE (:PermissionSet {id: r.id, name: r.name, provider: r.provider, account_id: r.account_id, grants_admin: r.grants_admin})`,
@@ -280,7 +172,7 @@ var nodeUnwindQ = map[string]string{
 
 // edgeUnwindQ is the UNWIND MATCH+CREATE template per rel table.
 // MATCH inside UNWIND skips silently when src/dst nodes are absent — correct
-// behaviour since edge datasets may reference nodes not in the Ladybug graph.
+// behaviour since edge datasets may reference nodes not in the in-memory graph.
 var edgeUnwindQ = map[string]string{
 	"GitHubAppInstallation":   `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:GitHubAppInstallation {evidence: r.evidence, coverage: r.coverage, execution: r.execution, permissions: r.permissions, condition: r.condition, scope: r.scope}]->(d)`,
 	"GitHubInstallationGrant": `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:GitHubInstallationGrant {evidence: r.evidence, coverage: r.coverage, execution: r.execution, permissions: r.permissions, condition: r.condition, scope: r.scope}]->(d)`,
@@ -343,35 +235,4 @@ var edgeUnwindQ = map[string]string{
 	"DefinedInK8sWorkload": `UNWIND $rows AS r MATCH (s:K8sWorkload {id: r.src}), (d:Repo {id: r.dst}) CREATE (s)-[:DefinedInK8sWorkload {confidence: r.confidence, provenance: r.provenance, path: r.path}]->(d)`,
 	"DefinedInAsset":       `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Repo {id: r.dst}) CREATE (s)-[:DefinedInAsset {confidence: r.confidence, provenance: r.provenance, path: r.path}]->(d)`,
 	"DefinedInIamRole":     `UNWIND $rows AS r MATCH (s:IamRole {id: r.src}), (d:Repo {id: r.dst}) CREATE (s)-[:DefinedInIamRole {confidence: r.confidence, provenance: r.provenance}]->(d)`,
-}
-
-// unwindInsert prepares once and executes in batches of unwindBatchSize.
-// Returns total rows successfully queued (Ladybug skips individual MATCH failures
-// silently; only a Prepare/Execute structural error is returned).
-func unwindInsert(conn *ladybug.Connection, query string, rows []map[string]any) (int, error) {
-	if len(rows) == 0 {
-		return 0, nil
-	}
-	prepared, err := conn.Prepare(query)
-	if err != nil {
-		return 0, fmt.Errorf("unwindInsert prepare: %w", err)
-	}
-	defer prepared.Close()
-
-	total := 0
-	for i := 0; i < len(rows); i += unwindBatchSize {
-		end := min(i+unwindBatchSize, len(rows))
-		batch := rows[i:end]
-		rowList := make([]any, len(batch))
-		for j, r := range batch {
-			rowList[j] = r
-		}
-		res, err := conn.Execute(prepared, map[string]any{"rows": rowList})
-		if err != nil {
-			return total, fmt.Errorf("unwindInsert execute batch %d: %w", i/unwindBatchSize, err)
-		}
-		res.Close()
-		total += len(batch)
-	}
-	return total, nil
 }

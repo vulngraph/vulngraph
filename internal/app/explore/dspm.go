@@ -440,7 +440,7 @@ func (h *Handler) DSPMStores(w http.ResponseWriter, r *http.Request) {
 	writeJSON(r.Context(), w, http.StatusOK, res.NonNil())
 }
 
-// rowInt reads a numeric scalar out of a Cypher row. Ladybug/JSON round-trips
+// rowInt reads a numeric scalar out of a Cypher row. the graph engine/JSON round-trips
 // integers as float64 or int64 depending on the path, and a wrong type here would
 // silently zero a tile.
 func rowInt(v any) int {

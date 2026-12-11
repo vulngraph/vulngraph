@@ -22,7 +22,7 @@ func TestEnvelopeDenseNativePagesPastQueryBudget(t *testing.T) {
 	sizes := []int{2501, 2001, 1518}
 	plan, err := newEnvelopeDense("20", sizes)
 	require.NoError(t, err)
-	graph, err := graphstore.Open("", 128, 2, 2, "")
+	graph, err := graphstore.Open(128, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
 	for _, wave := range []int{0, 2, 4, 5} {

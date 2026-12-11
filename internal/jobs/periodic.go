@@ -231,7 +231,7 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 		// RunOnStart: true — ClickHouse compaction (optimize.go); same never-fires
 		// risk as the other RunOnStart:false + long-interval periodics above on a
 		// worker that restarts more often than the interval. Offset 22 minutes so
-		// it lands after the sync, correlate, Ladybug-rebuild and feed-refresh boot
+		// it lands after the sync, correlate, graph-engine-rebuild and feed-refresh boot
 		// storm has drained — a merge competing with the first write wave is the
 		// worst possible time for it.
 		river.NewPeriodicJob(
@@ -340,7 +340,7 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 		// lives in memory, lost on every restart, so it MUST re-fetch on boot: unlike
 		// KEV/OSV/SCC (whose findings are durable in ClickHouse), a missed boot fetch
 		// here leaves the in-memory catalog empty until the next interval elapses.
-		// Fire on every boot, offset 10 min past the sync/correlate/Ladybug-rebuild boot
+		// Fire on every boot, offset 10 min past the sync/correlate/graph-engine-rebuild boot
 		// storm.
 		periodic = append(periodic, river.NewPeriodicJob(
 			river.PeriodicInterval(epssInterval),

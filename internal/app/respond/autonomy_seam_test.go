@@ -15,7 +15,7 @@ import (
 )
 
 // unwalkableBlast fails every walk and resolves nothing — a ClickHouse error, a
-// pruned Ladybug seed, or a resource id the graph has never heard of.
+// pruned the graph engine seed, or a resource id the graph has never heard of.
 type unwalkableBlast struct{ walks int }
 
 func (b *unwalkableBlast) BlastRadius(context.Context, string, int) (asset.BlastRadius, error) {

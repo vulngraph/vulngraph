@@ -26,7 +26,7 @@ import (
 )
 
 // refusalRecordPath derives the durable-refusal sidecar path from the topology
-// snapshot path. Empty when snapshots are disabled (LADYBUG_SNAPSHOT_PATH unset) —
+// snapshot path. Empty when snapshots are disabled (GRAPH_SNAPSHOT_PATH unset) —
 // nothing survives a pod restart in that mode anyway, so there is nothing worth
 // persisting.
 func refusalRecordPath(snapshotPath string) string {

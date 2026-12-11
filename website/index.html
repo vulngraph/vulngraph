@@ -118,14 +118,14 @@
                   <li class="band"><span class="num">2</span><div><h3>Collectors <em>worker pod</em></h3><p>Scheduled full syncs plus supported webhook triggers. Every field change is written to an append-only change log.</p></div></li>
                   <li class="band truth"><span class="num">3</span><div><h3>ClickHouse <em>source of truth</em></h3><p>Assets, every graph edge, findings, change history and audit events. Postgres holds users, connectors and jobs.</p></div><span class="wire" aria-hidden="true">fallback</span></li>
                   <li class="band"><span class="num">4</span><div><h3>Correlate and score <em>worker pod</em></h3><p>Rules derive internet exposure, role assumption, package use and other relationships. Each finding gets a 0&ndash;100 score from blast radius, exploitability and graph context.</p></div></li>
-                  <li class="band"><span class="num">5</span><div><h3>LadybugDB graph <em>in memory, worker pod</em></h3><p>A disposable projection, rebuilt from ClickHouse on every correlation sweep. Multi-hop traversal runs here.</p><ul class="trace" aria-label="Illustrative graph path"><li>internet</li><li>web server</li><li>IAM role</li><li>admin role</li></ul><p class="trace-note">Illustrative path, not live data.</p></div><span class="wire" aria-hidden="true">RPC</span></li>
+                  <li class="band"><span class="num">5</span><div><h3>Graph engine <em>in memory, worker pod</em></h3><p>Pure Go, no cgo. A disposable projection, rebuilt from ClickHouse on every correlation sweep. Multi-hop traversal runs here.</p><ul class="trace" aria-label="Illustrative graph path"><li>internet</li><li>web server</li><li>IAM role</li><li>admin role</li></ul><p class="trace-note">Illustrative path, not live data.</p></div><span class="wire" aria-hidden="true">RPC</span></li>
                 </ol>
                 <div class="outs">
                   <p class="zone-label">6 · Interfaces <em>serve pod</em></p>
                   <ul aria-label="Interfaces">
-                    <li><b>Web UI</b><span>Embedded in the binary. Graph views read LadybugDB over RPC, with a ClickHouse traversal fallback.</span></li>
+                    <li><b>Web UI</b><span>Embedded in the binary. Graph views read the worker's graph over RPC, with a ClickHouse traversal fallback.</span></li>
                     <li><b>REST and OpenAPI</b><span>The same surface the UI uses. Writes are role-gated.</span></li>
-                    <li><b>Read-only Cypher</b><span>Runs on LadybugDB. Write queries are rejected, and it returns an error if the graph is unavailable.</span></li>
+                    <li><b>Read-only Cypher</b><span>Read-only by construction: the dialect has no write clauses. It returns an error if the graph is unavailable.</span></li>
                     <li><b>MCP endpoint</b><span>For your own agents. Scoped <code>gph_</code> API keys, no cloud credentials.</span></li>
                   </ul>
                 </div>

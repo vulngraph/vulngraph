@@ -21,7 +21,7 @@ func TestBlastCountAdjacencyMatchesNative(t *testing.T) {
 	adj := buildBlastAdjacency(assets, edges)
 	for _, seed := range []string{"lb-a", "lb-c", "role-1", "missing"} {
 		for _, depth := range []int{-1, 1, 2, 3, 5, 6} {
-			want, err := blastRadiusCount(conn, seed, depth)
+			want, err := blastRadiusCount(conn.querier(), seed, depth)
 			require.NoError(t, err)
 			got, err := adj.count(t.Context(), seed, depth)
 			require.NoError(t, err)
@@ -44,7 +44,7 @@ func TestBlastCountAdjacencyMatchesNativeCap(t *testing.T) {
 	}
 	_, conn := openTestDB(t)
 	require.NoError(t, bulkSync(t.Context(), conn, assets, edges, nil))
-	want, err := blastRadiusCount(conn, "hub", 2)
+	want, err := blastRadiusCount(conn.querier(), "hub", 2)
 	require.NoError(t, err)
 	got, err := buildBlastAdjacency(assets, edges).count(t.Context(), "hub", 2)
 	require.NoError(t, err)
@@ -53,8 +53,12 @@ func TestBlastCountAdjacencyMatchesNativeCap(t *testing.T) {
 }
 
 func TestBlastRadiusMissingSeedIsNotMeasuredZero(t *testing.T) {
-	s, conn := openSeededGraph(t)
-	require.NoError(t, runQuery(conn, "CREATE (:`"+NodeSSOGroup+"` {id:'isolated-group'})"))
+	s, err := Open(128, 1, "")
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+	groupAssets := []asset.Asset{{ID: "a1", Type: "load_balancer", RiskScore: 7}, {ID: "isolated-group", Type: "sso_group", RiskScore: 1}}
+	exposure := []asset.Edge{{SrcID: "a1", SrcType: "load_balancer", DstID: InternetNodeID, DstType: "internet", EdgeType: "exposed_to_internet"}}
+	require.NoError(t, s.SyncFromSources(t.Context(), 0, stubAssets{groupAssets}, stubEdges{exposure}, stubSignals{}))
 	groupCount, err := s.BlastRadiusCount(t.Context(), "isolated-group", 2)
 	require.NoError(t, err)
 	require.Zero(t, groupCount)
@@ -65,7 +69,7 @@ func TestBlastRadiusMissingSeedIsNotMeasuredZero(t *testing.T) {
 	_, err = s.BlastRadiusCount(t.Context(), "a1", 2)
 	require.NoError(t, err)
 	assets := []asset.Asset{{ID: "isolated", Type: "ec2_instance", RiskScore: 10}, {ID: "outside-projection", Type: "ec2_instance"}}
-	require.NoError(t, s.SyncFromSources(t.Context(), 0, stubAssets{assets}, stubEdges{}, nil))
+	require.NoError(t, s.SyncFromSources(t.Context(), 0, stubAssets{append(assets, groupAssets[0])}, stubEdges{exposure}, nil))
 	n, err := s.BlastRadiusCount(t.Context(), "isolated", 2)
 	require.NoError(t, err)
 	require.Zero(t, n)

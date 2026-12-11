@@ -91,15 +91,24 @@ func TestRunStatus(t *testing.T) {
 	}{
 		{"", RunStatusOK},
 		{ErrResultTruncated.Error(), RunStatusTruncated},
-		{ErrMultiHopMayBeIncomplete.Error(), RunStatusIncomplete},
 		{"change alert not delivered, baseline kept: smtp down", RunStatusFailed},
 		{"change alert reached no channel, baseline advanced: none", RunStatusFailed},
 		{"cypher syntax error", RunStatusFailed},
-		{appendRunError(ErrMultiHopMayBeIncomplete.Error(), "change alert not delivered, baseline kept: smtp down"), RunStatusFailed},
+		{legacyMultiHopIncomplete, RunStatusOK},
+		{"savedquery: multi-hop results may be incomplete", RunStatusFailed},
 	}
 	for _, tt := range tests {
 		require.Equal(t, tt.want, Run{Error: tt.err}.Status(), tt.err)
 	}
+}
+
+// A run the former engine recorded with its multi-hop warning returned its
+// rows: it reads as ok, with no error beside it, not as a failure.
+func TestToResponse_LegacyIncompleteRunIsOK(t *testing.T) {
+	ranAt := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	resp := toResponse(SavedQuery{ID: "q1", LastAttempt: &Run{RanAt: ranAt, Trigger: TriggerSchedule, Error: legacyMultiHopIncomplete}})
+	require.Equal(t, RunStatusOK, resp.LastAttemptStatus)
+	require.Empty(t, resp.LastAttemptError)
 }
 
 // A manual run while the graph is loading ran nothing. It is a 503 the caller

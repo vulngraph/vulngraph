@@ -39,8 +39,6 @@ func TestText_IsDeterministic(t *testing.T) {
 func TestText_GraphNotReadyShowsNoCounts(t *testing.T) {
 	g := GraphSection{Known: true, Ready: false, Assets: 5}
 	require.Equal(t, "graph: not ready (never built); node counts are not meaningful", g.line())
-	g = GraphSection{Known: true, Ready: true, Assets: 5, MultiHopKnown: true, MultiHopMayBeIncomplete: true}
-	require.Contains(t, g.line(), "multi-hop results may be incomplete")
 }
 
 func TestText_ZeroOverviewIsAllNotMeasured(t *testing.T) {
@@ -83,7 +81,7 @@ func TestText_StaysUnderTheByteCapForALargeEstate(t *testing.T) {
 	ov := Overview{
 		GeneratedAt:  t0,
 		Findings:     FindingsSection{Known: true, Open: 1 << 40, BySeverity: many("s"), ByBand: many("b"), TopOwners: owners, TopEnvironments: owners},
-		Graph:        GraphSection{Known: true, Ready: true, Assets: 1 << 40, Roles: 1 << 40, Repos: 1 << 40, LastBuiltAt: &oldest, MultiHopKnown: true, MultiHopMayBeIncomplete: true},
+		Graph:        GraphSection{Known: true, Ready: true, Assets: 1 << 40, Roles: 1 << 40, Repos: 1 << 40, LastBuiltAt: &oldest},
 		Connectors:   ConnectorsSection{Known: true, Total: 1 << 30, Enabled: 1 << 30, SyncOK: 1 << 30, NeverSucceeded: 1 << 30, ByType: many("t"), OldestSuccessAt: &oldest},
 		Changes:      ChangesSection{Known: true, ByKind: many("k"), CountsAtLeast: true, Events: events},
 		Suppressions: SuppressionsSection{Known: true, Active: 1 << 30, ExpiringSoon: 1 << 30, Expired: 1 << 30},

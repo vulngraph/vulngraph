@@ -41,9 +41,9 @@ type Metrics struct {
 
 	notifyDelivery *prometheus.CounterVec
 
-	ladybugSync          *prometheus.CounterVec
+	engineSync           *prometheus.CounterVec
 	graphTierEmpty       *prometheus.CounterVec
-	ladybugPhase         *prometheus.HistogramVec
+	enginePhase          *prometheus.HistogramVec
 	correlateSweeps      *prometheus.CounterVec
 	correlateLastFull    prometheus.Gauge
 	correlateViewRows    prometheus.Gauge
@@ -96,8 +96,8 @@ func New() *Metrics {
 			Buckets: prometheus.ExponentialBuckets(0.05, 3, 11),
 		}, []string{"worker"}),
 		rebuildDur: prometheus.NewHistogram(prometheus.HistogramOpts{
-			Namespace: namespace, Subsystem: "ladybug", Name: "rebuild_duration_seconds",
-			Help:    "Ladybug graph rebuild (SyncFromSources) wall time.",
+			Namespace: namespace, Subsystem: "engine", Name: "rebuild_duration_seconds",
+			Help:    "in-memory graph rebuild (SyncFromSources) wall time.",
 			Buckets: prometheus.ExponentialBuckets(1, 2, 10), // 1s … ~17min
 		}),
 		feedRefresh: prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -132,17 +132,17 @@ func New() *Metrics {
 			Namespace: namespace, Subsystem: "check", Name: "applicable_assets",
 			Help: "Number of collected assets each CSPM check applies to — the denominator of graph_check_evaluable_ratio. Without it a 0.0 ratio on a two-asset population is indistinguishable from one on tens of thousands of pods.",
 		}, []string{"check_id"}),
-		ladybugSync: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Namespace: namespace, Subsystem: "ladybug", Name: "sync_total",
-			Help: "Ladybug graph syncs by path (full = COPY load + BFS + snapshot; signals = signal columns updated in place; noop = load set unchanged, nothing done). A rate of 0 on both cheap paths while full keeps climbing means the load digest is picking up churn on every sweep — suspect an unstable field in its topology half before suspecting the gate.",
+		engineSync: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: "engine", Name: "sync_total",
+			Help: "in-memory graph syncs by path (full = COPY load + BFS + snapshot; signals = signal columns updated in place; noop = load set unchanged, nothing done). A rate of 0 on both cheap paths while full keeps climbing means the load digest is picking up churn on every sweep — suspect an unstable field in its topology half before suspecting the gate.",
 		}, []string{"path"}),
 		graphTierEmpty: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: namespace, Subsystem: "explore", Name: "tier_empty_fallthrough_total",
-			Help: "ID-keyed graph lookups (op=seed|neighbors) where a Ladybug tier answered EMPTY and the ClickHouse tier was consulted because of it — NOT counted for ordinary tier errors. Ladybug is a filtered projection: filterLadybugAssets prunes any asset with no retention edge and no risk score, and Ladybug's zero-rows-nil-error answer for such an id is byte-identical to \"no such asset\". A rate of ZERO here means the emptiness check is not being reached and pruned nodes are being reported absent.",
+			Help: "ID-keyed graph lookups (op=seed|neighbors) where a graph engine tier answered EMPTY and the ClickHouse tier was consulted because of it — NOT counted for ordinary tier errors. The graph engine is a filtered projection: filterEngineAssets prunes any asset with no retention edge and no risk score, and the graph engine's zero-rows-nil-error answer for such an id is byte-identical to \"no such asset\". A rate of ZERO here means the emptiness check is not being reached and pruned nodes are being reported absent.",
 		}, []string{"op"}),
-		ladybugPhase: prometheus.NewHistogramVec(prometheus.HistogramOpts{
-			Namespace: namespace, Subsystem: "ladybug", Name: "rebuild_phase_seconds",
-			Help:    "Wall time of each phase of a Ladybug sync: load (concurrent ClickHouse read of assets+edges+signal rollup), filter (filterLadybugAssets), reach (exposure set + attacker-movement BFS), digest (the change gate's pre-pass over the whole corpus), copy (CSV generation + COPY into a fresh in-memory engine), bfs (risk propagation and its per-label score writes), swap (graph swap + signal-cache prewarm), snapshot (gob+gzip to the PVC). The first four are recorded on EVERY sync because they run before the gate decides; the last four only on a full rebuild, where together they partition rebuild_duration_seconds — a gap between the sum and the total means a step is unattributed.",
+		enginePhase: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: namespace, Subsystem: "engine", Name: "rebuild_phase_seconds",
+			Help:    "Wall time of each phase of a graph engine sync: load (concurrent ClickHouse read of assets+edges+signal rollup), filter (filterEngineAssets), reach (exposure set + attacker-movement BFS), digest (the change gate's pre-pass over the whole corpus), copy (CSV generation + COPY into a fresh in-memory engine), bfs (risk propagation and its per-label score writes), swap (graph swap + signal-cache prewarm), snapshot (gob+gzip to the PVC). The first four are recorded on EVERY sync because they run before the gate decides; the last four only on a full rebuild, where together they partition rebuild_duration_seconds — a gap between the sum and the total means a step is unattributed.",
 			Buckets: prometheus.ExponentialBuckets(0.1, 3, 9), // 100ms … ~11min
 		}, []string{"phase"}),
 		correlateSweeps: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -198,7 +198,7 @@ func New() *Metrics {
 		m.sweepOutcome, m.sweepLast, m.checkEvaluable, m.checkApplicable, m.reasonCache,
 		m.correlateSweeps, m.correlateLastFull, m.correlateViewRows, m.correlateViewCap,
 		m.correlateBufferUsed, m.correlateBufferLimit,
-		m.ladybugSync, m.graphTierEmpty, m.ladybugPhase,
+		m.engineSync, m.graphTierEmpty, m.enginePhase,
 		m.costCollect, m.costLastSuccess, m.costSnapshotRows,
 		m.notifyDelivery, m.baseImageRunning, m.packageDepartures,
 	)
@@ -216,27 +216,27 @@ func (m *Metrics) ObserveFeedRefresh(feed string, unixSeconds float64) {
 	m.feedRefresh.WithLabelValues(feed).Set(unixSeconds)
 }
 
-// ObserveLadybugSync records which path a Ladybug sync took and how long it ran.
+// ObserveEngineSync records which path a graph engine sync took and how long it ran.
 // Recorded from inside graphstore, not from a caller's closure, so a serve-pod
 // rebuild is visible on that pod's own /metrics.
-func (m *Metrics) ObserveLadybugSync(path string, seconds float64) {
+func (m *Metrics) ObserveEngineSync(path string, seconds float64) {
 	if m == nil {
 		return
 	}
-	m.ladybugSync.WithLabelValues(path).Inc()
+	m.engineSync.WithLabelValues(path).Inc()
 	if path == "full" {
 		m.rebuildDur.Observe(seconds)
 	}
 }
 
-// ObserveLadybugPhase attributes one phase of a full Ladybug rebuild. Called once per
-// phase per rebuild from inside graphstore, for the same reason ObserveLadybugSync is:
-// a serve-pod rebuild must be visible on that pod's own /metrics.
-func (m *Metrics) ObserveLadybugPhase(phase string, seconds float64) {
+// ObserveEnginePhase attributes one phase of a full graph engine rebuild. Called once per
+// phase per rebuild from inside graphstore, for the same reason ObserveEngineSync is:
+// only the service sees the phases of a rebuild.
+func (m *Metrics) ObserveEnginePhase(phase string, seconds float64) {
 	if m == nil {
 		return
 	}
-	m.ladybugPhase.WithLabelValues(phase).Observe(seconds)
+	m.enginePhase.WithLabelValues(phase).Observe(seconds)
 }
 
 // ObserveCorrelateSweep records the outcome of one correlation sweep. mode is
@@ -338,7 +338,7 @@ func (m *Metrics) ObserveJob(queue, worker, status string, seconds float64) {
 	m.jobDuration.WithLabelValues(worker).Observe(seconds)
 }
 
-// ObserveRebuild records one Ladybug rebuild's wall time.
+// ObserveRebuild records one graph engine rebuild's wall time.
 func (m *Metrics) ObserveRebuild(seconds float64) {
 	if m == nil {
 		return
@@ -371,7 +371,7 @@ func (m *Metrics) ObserveReasonCacheLookup(hit bool) {
 }
 
 // ObserveGraphTierFallthrough records one ID-keyed graph lookup that fell through
-// to ClickHouse because a Ladybug tier answered empty rather than because it failed.
+// to ClickHouse because a graph engine tier answered empty rather than because it failed.
 // op is "seed" or "neighbors". Satisfies explore.TierObserver.
 func (m *Metrics) ObserveGraphTierFallthrough(op string) {
 	if m == nil {
@@ -589,7 +589,7 @@ func (c *liveCollector) emitSourceHealth(ch chan<- prometheus.Metric) {
 
 var (
 	descQueueDepth = prometheus.NewDesc(namespace+"_river_queue_depth", "River jobs pending by queue and state (the enrich/respond queues are the enrichment/reasoning backlog signal).", []string{"queue", "state"}, nil)
-	// descGraphNodes, descNodeBudget, descGraphBuilt and the rest of the Ladybug
+	// descGraphNodes, descNodeBudget, descGraphBuilt and the rest of the graph engine
 	// fidelity descriptors live in metrics_graph_fidelity.go.
 	descConnStale = prometheus.NewDesc(namespace+"_connector_stale", "1 when a connector's last successful sync is older than its staleness window.", []string{"connector"}, nil)
 	// descConnPartialStreak exists because graph_connector_stale is blind to this

@@ -192,7 +192,7 @@ func TestSyncEdgePropertyKeysCoverEveryReader(t *testing.T) {
 	}
 
 	// Every rel spec's rowKey must be present: those are the CSV property columns.
-	for relTable, spec := range ladybugRelSpec {
+	for relTable, spec := range engineRelSpec {
 		for _, p := range spec.prop {
 			require.True(t, declared[p.rowKey],
 				"rel %q declares property column %q (rowKey %q) but SyncEdgePropertyKeys does "+

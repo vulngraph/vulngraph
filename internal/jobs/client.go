@@ -46,13 +46,13 @@ const (
 	// backlog can't starve them (CLAUDE.md: "periodic work must never starve
 	// agent runs").
 	queueFeeds = "feeds"
-	// queueGraph is the dedicated lane for the Ladybug rebuild and the per-minute
+	// queueGraph is the dedicated lane for the graph engine rebuild and the per-minute
 	// saved-query tick. They must not ride the correlate queue, which has exactly
 	// ONE worker by design (a whole-graph join at a time) and runs near
 	// saturation.
 	//
 	// Correlate itself tolerates that — it is a steady background join. These
-	// tenants cannot: ladybug_rebuild is what makes a topology change visible to
+	// tenants cannot: graph_rebuild is what makes a topology change visible to
 	// every graph query, and the saved-query tick is a per-MINUTE schedule,
 	// so sitting behind a backlog would make the graph stale and turn "every minute" into "whenever correlate drains".
 	queueGraph = "graph"
@@ -62,7 +62,7 @@ const (
 	queueAlerts = "alerts"
 	// Image pulls and VM disk reads have separate lanes and bounded concurrency.
 	queueContentScan = "content_scan"
-	// graphWorkers = 2: ladybug_rebuild is unique-gated (see LadybugRebuildArgs
+	// graphWorkers = 2: graph_rebuild is unique-gated (see EngineRebuildArgs
 	// InsertOpts) so at most one ever runs, and the second slot keeps the light
 	// per-minute ticks from queuing behind a 2-4 minute rebuild.
 	graphWorkers = 2
@@ -179,7 +179,7 @@ const (
 	// Stop deadline cuts a 100s soft stop to 30s).
 	//
 	// Worker shutdown = WorkerStopTimeout (30s) + the correlate coalescer's
-	// final flush (correlateCoalesceFlushTimeout, 10s) + closing Ladybug/DB
+	// final flush (correlateCoalesceFlushTimeout, 10s) + closing the graph engine/DB
 	// pools: deployment-worker.yaml's grace period is 50s to cover it.
 	// TestShutdownFitsTerminationGracePeriod pins both charts to these.
 	WorkerStopTimeout  = workerSoftStopTimeout + hardStopDrain
@@ -296,11 +296,11 @@ type Deps struct {
 	// GraphContext supplies graph-derived inputs (IsExposed, PrivescBucket) for
 	// the enrichment fingerprint. Nil disables graph context in fingerprint.
 	GraphContext GraphContextProvider
-	// LadybugSync rebuilds the Ladybug embedded graph after each correlate sweep.
-	// Nil disables Ladybug sync. See ladybugSyncFn in worker.go.
-	LadybugSync LadybugSyncer
+	// EngineSync rebuilds the graph engine embedded graph after each correlate sweep.
+	// Nil disables the graph engine sync. See engineSyncFn in worker.go.
+	EngineSync EngineSyncer
 	// LoadSet records correlation sweeps against the graph load-set marker, so
-	// the Ladybug sync can skip reading a load set no writer changed. Nil
+	// the graph engine sync can skip reading a load set no writer changed. Nil
 	// disables recording; the sync closure must then not gate on the marker.
 	LoadSet LoadSetStreams
 	// Intel drives domain squatting / phishing domain monitoring. Nil disables
@@ -458,7 +458,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		assets:        deps.ExposedAssets,
 		findings:      deps.ExposedFindings,
 		enrichCache:   deps.EnrichCacheInvalidator,
-		ladybug:       deps.LadybugSync,
+		engine:        deps.EngineSync,
 		loadSet:       deps.LoadSet,
 		findingsList:  deps.Findings,
 		derivedAssets: deps.Assets,
@@ -468,7 +468,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	if deps.LiveAWS != nil && deps.Connectors != nil && deps.Assets != nil && deps.Findings != nil {
 		river.AddWorker(workers, NewVerifyCIRoleWorker(deps.LiveAWS, deps.Connectors, deps.Assets, deps.Findings))
 	}
-	river.AddWorker(workers, &LadybugRebuildWorker{ladybug: deps.LadybugSync})
+	river.AddWorker(workers, &EngineRebuildWorker{engine: deps.EngineSync})
 	// Always registered, like the dangling sweep: the periodic is unconditional.
 	river.AddWorker(workers, &SuppressionExpiryWorker{
 		suppressions: expiringSuppressions(deps.Suppress), notify: noticeDeliverer(deps.Notify),

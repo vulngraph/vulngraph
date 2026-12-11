@@ -17,7 +17,7 @@ import (
 // FIRST: position. A behavioural test proves the gate refuses today's side effects.
 // It cannot prove that a side effect added TOMORROW lands below the gate rather than
 // above it — and above is exactly where a new pre-flight step naturally goes, since
-// the gate sits at the top of the function next to filterLadybugAssets. Anything that
+// the gate sits at the top of the function next to filterEngineAssets. Anything that
 // publishes, stamps or latches must be downstream of the decision to abandon, or the
 // candidate has already changed the world before it was judged.
 //
@@ -49,9 +49,9 @@ func TestFidelityGateAbandonsBeforeAnySideEffect(t *testing.T) {
 	// refused build's fingerprints on the next sweep's decisions.
 	sideEffects := map[string]string{
 		"computeLoadDigest(":         "the digest gate can route a degraded load set onto the cheap signal path, which publishes without ever building",
-		"openAndInit(":               "allocating the replacement database is the first cost, and the first thing a refusal should avoid paying",
+		"s.newEngine(":               "allocating the replacement database is the first cost, and the first thing a refusal should avoid paying",
 		"s.db = newDB":               "the swap itself",
-		"s.lastBuiltAt.Store(":       "stamping freshness for a graph that was never published makes GraphLadybugRebuildStalled blind to a gate that is refusing every sweep",
+		"s.lastBuiltAt.Store(":       "stamping freshness for a graph that was never published makes GraphEngineRebuildStalled blind to a gate that is refusing every sweep",
 		"s.lastDigest.Store(":        "latching a baseline for a load set that never loaded makes the NEXT sweep skip the rebuild that would repair it",
 		"s.nodeCount.Store(":         "the readiness and node-budget gauges",
 		"s.synced.Store(":            "readiness",

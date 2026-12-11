@@ -133,7 +133,7 @@ type AssetSummary struct {
 	Domain      string
 	RiskScore   uint8
 	// RiskScoreSource says which score RiskScore is: the graph-propagated one
-	// Ladybug serves, or the pre-propagation value on the ClickHouse asset row.
+	// The graph engine serves, or the pre-propagation value on the ClickHouse asset row.
 	RiskScoreSource RiskScoreSource
 	LastSeen        time.Time
 }
@@ -142,9 +142,9 @@ type AssetSummary struct {
 type RiskScoreSource string
 
 const (
-	// RiskSourceLadybug: the post-BFS score Ladybug serves, raised by the risk of
+	// RiskSourceEngine: the post-BFS score the graph engine serves, raised by the risk of
 	// what the asset can reach.
-	RiskSourceLadybug RiskScoreSource = "ladybug"
+	RiskSourceEngine RiskScoreSource = "graph engine"
 	// RiskSourceStored: the ClickHouse asset row's score, without propagation;
 	// served when the graph engine is unavailable or does not hold the asset.
 	RiskSourceStored RiskScoreSource = "stored"

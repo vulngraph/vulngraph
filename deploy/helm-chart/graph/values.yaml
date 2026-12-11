@@ -64,7 +64,7 @@ extraEnv: []
 extraEnvFrom: []
 
 # avoidSpotNodes pins the worker, serve, and the Postgres/ClickHouse StatefulSets
-# off preemptible/spot nodes. The worker holds the in-memory Ladybug graph and the
+# off preemptible/spot nodes. The worker holds the in-memory graph and the
 # datastores are stateful, so a spot preemption is an outage + reschedule storm,
 # not a cheap restart. Off by default; enable for a production deploy.
 avoidSpotNodes: false
@@ -102,13 +102,13 @@ securityContext:
   enabled: true
   runAsUser: 65532            # matches the image's `USER nonroot` (Dockerfile)
   readOnlyRootFilesystem: true
-  tmpSizeLimit: 2Gi           # /tmp emptyDir cap — Ladybug CSV staging is the big writer
+  tmpSizeLimit: 2Gi           # /tmp emptyDir cap — the correlate sweep's staged snapshot files are the big writer
   # Bounded writable home for runtime libraries under a read-only root.
   homeSizeLimit: 1Gi
 
 serve:
-  # serve scales horizontally, except with serveLadybug.snapshotEnabled (one
-  # ReadWriteOnce snapshot claim): the render fails on replicas > 1 there.
+  # serve holds no graph of its own (it reaches the worker's over RPC), so it
+  # scales horizontally.
   replicas: 1
   resources:
     requests: { cpu: "500m", memory: "512Mi" }
@@ -132,11 +132,11 @@ serve:
 
 worker:
   enabled: true
-  # Must stay 1 while ladybug.enabled (the render fails otherwise): the worker
-  # is the graph's single writer and owns the ReadWriteOnce graph-ladybug claim.
+  # Must stay 1 while graphEngine.enabled (the render fails otherwise): the worker
+  # is the graph's single writer and owns the ReadWriteOnce graph-engine claim.
   replicas: 1
   resources:
-    requests: { cpu: "500m", memory: "2Gi" }   # includes 1280Mi for the Ladybug buffer pool (ladybug.bufferPoolMB)
+    requests: { cpu: "500m", memory: "2Gi" }   # includes 1280Mi for the in-memory graph (graphEngine.memoryMB)
     limits: { cpu: "1", memory: "4Gi" }
   # See serve.goMemLimit above — same knob, worker pod.
   goMemLimit: ""
@@ -151,12 +151,6 @@ worker:
   # one child with a 563 MiB budget and an 819 MiB ceiling. The worker's own Go
   # budget is derived after this is subtracted (ADR 102).
   iacSandboxMemoryMiB: ""
-  # Caps glibc's non-main malloc arenas (cgo only; the Go allocator doesn't use
-  # malloc). Unset by default. glibc derives the arena count from the NODE's
-  # core count, not the container's CPU limit, so on a large or oversubscribed
-  # node the default can create a hundred-plus 64MiB arena heaps; set this
-  # explicitly to bound that.
-  mallocArenaMax: ""
   # Enables Go's net/http/pprof on this port when set. Unset (disabled) by
   # default — only turn this on for a debugging session, not standing config.
   pprofPort: ""
@@ -178,12 +172,16 @@ scanner:
   extraEnv: []
   extraEnvFrom: []
 
-# Ladybug embedded graph engine — the in-memory security graph.
-# Worker owns the DB (single writer); serve queries via internal RPC (:8090).
-ladybug:
+# The embedded graph engine — the in-memory security graph, rebuilt from
+# ClickHouse. The worker owns it (single writer); serve queries it over the
+# internal RPC (:8090) and falls back to a ClickHouse BFS when it is down.
+graphEngine:
   enabled: true
-  bufferPoolMB: 1280   # too small risks SIGSEGV; too large OOMs a 4Gi worker at peak load; 1280MB leaves headroom
-  storage: 10Gi        # PVC for the data directory (disposable cache)
+  # GRAPH_MEMORY_MB: the memory a rebuilt graph is checked against, which also
+  # sizes the query result cap and memory pool. Too small refuses to publish a
+  # large graph; too large OOMs a 4Gi worker at peak load. 1280MB leaves headroom.
+  memoryMB: 1280
+  storage: 10Gi        # PVC for the snapshot directory (disposable cache)
   # Pick an SSD-backed storageClass rather than trusting the cluster default.
   # Some clouds default to HDD-backed classes (e.g. GCE pd-standard) where
   # throughput scales with provisioned GiB, so a small claim gets only a couple
@@ -200,37 +198,12 @@ ladybug:
   # bound to a different class, blocking every deploy until it is resolved.
   # Set it ONLY when creating a fresh claim, or after deleting the existing one.
   storageClass: ""
-  # snapshotEnabled mounts the graph-ladybug PVC at /data/ladybug and enables snapshot
+  # snapshotEnabled mounts the graph-engine PVC at /data/graph and enables snapshot
   # writes after each full rebuild. Without this the PVC exists but is never mounted —
-  # the binary defaults to /data/ladybug/snapshot.gz and logs "mkdir /data: permission
+  # the binary defaults to /data/graph/snapshot.gz and logs "mkdir /data: permission
   # denied" every restart, forcing a cold rebuild from ClickHouse each time.
   snapshotEnabled: true
-  snapshotPath: /data/ladybug/snapshot.gz
-
-# serveLadybug: independent Ladybug replica in the serve pod.
-# Eliminates the multi-minute Cypher gap while the worker restarts.
-# When enabled, the serve pod maintains its own Ladybug synced from ClickHouse
-# every 30 min — no network hop, no worker dependency for Graph queries.
-# Requires ~512 MB extra memory on the serve pod (raise limits before enabling).
-serveLadybug:
-  enabled: false    # opt-in; enable in helm-values after raising serve pod memory
-  bufferMB: 512     # much smaller than worker's 1280 MB — no BFS, read-only
-  # snapshotEnabled mounts a small PVC at /data/serve-ladybug so the serve replica
-  # warm-starts its Ladybug from disk (seconds) on a deploy instead of a full
-  # ClickHouse read (minutes on a large graph). Under the serve pod's Recreate strategy the old pod releases
-  # the RWO PVC before the new one mounts it, so the snapshot survives the deploy —
-  # this is what keeps Cypher available within seconds of a serve restart.
-  snapshotEnabled: false
-  snapshotPath: /data/serve-ladybug/snapshot.gz
-  storage: 2Gi      # tens of thousands of nodes gzipped is a few MB; 2Gi is generous headroom
-  # Same reasoning as ladybug.storageClass above, and it matters more at this size:
-  # on a per-GiB-throughput HDD class a 2Gi claim gets well under 1 MBps.
-  # Immutable — switching means deleting and recreating the claim.
-  # Unset by default: storageClassName is IMMUTABLE on a bound PVC, so shipping a
-  # value here makes `helm diff`/upgrade fail against any existing claim that
-  # bound to a different class, blocking every deploy until it is resolved.
-  # Set it ONLY when creating a fresh claim, or after deleting the existing one.
-  storageClass: ""
+  snapshotPath: /data/graph/snapshot.gz
 
 service:
   port: 8080
@@ -552,7 +525,7 @@ postgres:
   storage: 20Gi
   # Unset by default (cluster default storage class). Set this if your
   # cluster's default is HDD-backed (or there is no default class) — the same
-  # IOPS/throughput gap ladybug.storageClass's comment describes applies here,
+  # IOPS/throughput gap graphEngine.storageClass's comment describes applies here,
   # more so: this PVC holds the actual source of record, not a disposable
   # cache. storageClassName is IMMUTABLE on a bound PVC, so pin it before
   # first install, not after.
@@ -714,12 +687,17 @@ secret:
   llmApiKey: ""
   # Deprecated alias for llmApiKey (Anthropic only); used when llmApiKey is empty.
   anthropicApiKey: ""
-  # Shared secret for the serve→worker Ladybug RPC (:8090). Empty = derived from
+  # Shared secret for the serve→worker graph engine RPC (:8090). Empty = derived from
   # secretKey (a one-way hash, see templates/secret.yaml), so the RPC is
   # authenticated out of the box; set a dedicated
   # random string to rotate it independently. The worker refuses to serve an
-  # unauthenticated RPC (LADYBUG_RPC_INSECURE=true is a local-dev-only escape).
-  ladybugRpcSecret: ""
+  # unauthenticated RPC (GRAPH_RPC_INSECURE=true is a local-dev-only escape).
+  graphRpcSecret: ""
+  # The Secret data key serve and the worker read GRAPH_RPC_SECRET from, and the
+  # key this chart writes it under. With create=false, set it to the key your
+  # externally managed Secret holds the RPC secret in (a Secret made for an
+  # earlier release holds it under the key it had then: see CHANGELOG.md).
+  graphRpcSecretKey: graph-rpc-secret
   # HMAC key signing DECISION_WEBHOOK_URL posts (X-Graph-Signature). Required
   # for config.decisionWebhookUrl to send, unless decisionWebhookAllowUnsigned.
   decisionWebhookSecret: ""

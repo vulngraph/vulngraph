@@ -55,7 +55,7 @@ func TestHealthcheck_NothingListeningFails(t *testing.T) {
 	require.Error(t, healthcheck(context.Background(), nil, getenv))
 }
 
-// The worker's exec readiness probe hits Ladybug readiness on the internal port,
+// The worker's exec readiness probe hits the graph engine readiness on the internal port,
 // so the NetworkPolicy need not admit node addresses to that port.
 func TestHealthcheck_Worker(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +69,7 @@ func TestHealthcheck_Worker(t *testing.T) {
 	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
 	require.NoError(t, err)
 	getenv := func(k string) string {
-		if k == "LADYBUG_INTERNAL_PORT" {
+		if k == "GRAPH_RPC_PORT" {
 			return port
 		}
 		return ""

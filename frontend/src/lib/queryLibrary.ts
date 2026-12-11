@@ -99,7 +99,7 @@ export const PRESET_CATEGORIES: PresetCategory[] = [
         desc: "Services and the workloads behind them",
         icon: "☸",
         // k8s_namespace is in asset.NeverSyncTypes (pure topology, excluded at the SQL
-        // fetch level) so it can never exist as a Ladybug node — this seed could never
+        // fetch level) so it can never exist as a graph engine node — this seed could never
         // return a single row. k8s_service is the closest real, populated seed to
         // "K8s services".
         spec: { seed: { types: ["k8s_service"] }, traverse: [{ max_hops: 2 }], max_nodes: 300 },

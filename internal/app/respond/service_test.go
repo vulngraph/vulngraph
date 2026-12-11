@@ -183,7 +183,7 @@ func TestDecide_NoResourceSkipsBlastRadius(t *testing.T) {
 }
 
 // fakeErrBlast always fails both the walk and the resolve fallback — the
-// "ladybug/CH both down" shape blastRadiusFor's known=false branch guards.
+// "graph engine/CH both down" shape blastRadiusFor's known=false branch guards.
 type fakeErrBlast struct{ err error }
 
 func (f fakeErrBlast) BlastRadius(context.Context, string, int) (asset.BlastRadius, error) {
@@ -205,7 +205,7 @@ func TestDecide_BlastRadiusUnknown_PropagatesToDecisionAndAudit(t *testing.T) {
 		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it"}},
 		fakeGate{decision: policy.Decision{Escalate: true}},
 		fakeConfidence{band: memory.BandInsufficient},
-		fakeErrBlast{err: errors.New("ladybug and ch both down")},
+		fakeErrBlast{err: errors.New("graph engine and ch both down")},
 		audit, nil, nil, nil,
 	)
 	svc.now = func() time.Time { return time.Unix(0, 0).UTC() }

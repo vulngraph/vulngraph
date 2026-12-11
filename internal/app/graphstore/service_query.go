@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
-
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 )
 
@@ -17,7 +16,7 @@ import (
 
 const (
 	// defaultQueryTimeout caps ordinary Cypher queries (named queries, RunCypher).
-	// Prevents a runaway traversal from holding the Ladybug read pool indefinitely.
+	// Prevents a runaway traversal from holding the graph engine read pool indefinitely.
 	defaultQueryTimeout = explore.CypherQueryTimeout
 
 	// blastRadiusTimeout is used for known-expensive blast_radius* named queries
@@ -31,9 +30,9 @@ const (
 // MatchSeed implements explore.Repo.MatchSeed.
 func (s *Service) MatchSeed(ctx context.Context, m explore.NodeMatch, limit int) ([]explore.Node, error) {
 	var nodes []explore.Node
-	err := s.withRead(ctx, defaultQueryTimeout, func(conn *ladybug.Connection) error {
+	err := s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
 		var e error
-		nodes, e = matchSeed(conn, m.IDs, m.Types, m.Provider, limit)
+		nodes, e = matchSeed(q, m.IDs, m.Types, m.Provider, limit)
 		return e
 	})
 	return nodes, err
@@ -44,9 +43,9 @@ func (s *Service) Neighbors(ctx context.Context, ids, edgeTypes []string, dir ex
 	var edges []explore.Edge
 	var nodes []explore.Node
 	var truncated bool
-	err := s.withRead(ctx, defaultQueryTimeout, func(conn *ladybug.Connection) error {
+	err := s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
 		var e error
-		edges, nodes, truncated, e = neighbors(conn, ids, edgeTypes, string(dir), DefaultBudget)
+		edges, nodes, truncated, e = neighbors(q, ids, edgeTypes, string(dir), DefaultBudget)
 		return e
 	})
 	return edges, nodes, truncated, err
@@ -55,12 +54,16 @@ func (s *Service) Neighbors(ctx context.Context, ids, edgeTypes []string, dir ex
 // RunCypherBudget executes raw Cypher with an explicit budget struct.
 //
 // Read-only enforcement lives HERE, at the service chokepoint, not only in the
-// worker RPC handler: when the serve pod runs an in-process Ladybug replica its
-// cypher runner is wired straight to this Service, bypassing the RPC handler's
-// guard. Validating here means every transport (RPC and in-process) rejects
-// writes, so an authenticated user cannot DETACH DELETE / SET the graph via the
-// public /api/graph/cypher endpoint.
+// worker RPC handler: in-process callers in the worker (saved-query runs) are
+// wired straight to this Service, bypassing the RPC handler's guard. Validating here means every transport rejects writes, so an
+// authenticated user cannot DETACH DELETE / SET the graph via the public
+// /api/graph/cypher endpoint.
 func (s *Service) RunCypherBudget(ctx context.Context, query string, budget QueryBudget) (explore.Result, error) {
+	// The parser's length cap, applied before the read-only checks lex the
+	// text: a multi-megabyte query is refused in constant time.
+	if msg := cypher.LengthRefusal(query); msg != "" {
+		return explore.Result{}, fmt.Errorf("RunCypherBudget: %w", &explore.QueryRejection{Reason: msg})
+	}
 	if !graphquery.IsReadOnly(query) {
 		reason := "only single read-only queries are permitted"
 		if kw := graphquery.Forbidden(query); kw != "" {
@@ -72,9 +75,9 @@ func (s *Service) RunCypherBudget(ctx context.Context, query string, budget Quer
 		return explore.Result{}, &explore.QueryRejection{Reason: "package inventory is queried on demand; use a package named query or the structured graph query/expand API"}
 	}
 	var res explore.Result
-	err := s.withCypher(ctx, func(conn *ladybug.Connection) error {
+	err := s.withCypher(ctx, func(q GraphQuerier) error {
 		var e error
-		res, e = execCypher(conn, query, budget.Clamp())
+		res, e = execCypher(q, query, budget.Clamp())
 		return e
 	})
 	// Running out of time waiting for a connection, or before the engine's own
@@ -97,7 +100,7 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 	adj := s.blastAdj.Load()
 	s.mu.RUnlock()
 	if !open {
-		return 0, ErrLadybugUnavailable
+		return 0, ErrEngineUnavailable
 	}
 	if adj != nil {
 		if _, loaded := adj.meta[seedID]; !loaded {
@@ -106,13 +109,8 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 		return adj.count(ctx, seedID, depth)
 	}
 	var count int
-	err := s.withRead(ctx, blastRadiusTimeout, func(conn *ladybug.Connection) error {
-		stmt, err := conn.Prepare(`MATCH (n) WHERE n.id = $id RETURN n.id LIMIT 1`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		rows, err := conn.Execute(stmt, map[string]any{"id": seedID})
+	err := s.withRead(ctx, blastRadiusTimeout, func(q GraphQuerier) error {
+		rows, err := q.Query(`MATCH (n) WHERE n.id = $id RETURN n.id LIMIT 1`, map[string]any{"id": seedID})
 		if err != nil {
 			return err
 		}
@@ -121,7 +119,7 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 		if !present {
 			return ErrBlastSeedMissing
 		}
-		count, err = blastRadiusCount(conn, seedID, depth)
+		count, err = blastRadiusCount(q, seedID, depth)
 		return err
 	})
 	return count, err
@@ -138,7 +136,7 @@ func (s *Service) RunCypher(ctx context.Context, query string, maxNodes, maxEdge
 // NodeCounts returns the count of Asset, IamRole, and Repo nodes in the graph.
 // Called by the explore handler's GET /api/graph/stats endpoint.
 func (s *Service) NodeCounts(ctx context.Context) (assets, roles, repos int64, err error) {
-	err = s.withRead(ctx, defaultQueryTimeout, func(conn *ladybug.Connection) error {
+	err = s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
 		for _, entry := range []struct {
 			query string
 			dst   *int64
@@ -147,7 +145,7 @@ func (s *Service) NodeCounts(ctx context.Context) (assets, roles, repos int64, e
 			{`MATCH (n:IamRole) RETURN count(n) AS c LIMIT 1`, &roles},
 			{`MATCH (n:Repo) RETURN count(n) AS c LIMIT 1`, &repos},
 		} {
-			res, qErr := conn.Query(entry.query)
+			res, qErr := q.Query(entry.query, nil)
 			if qErr != nil {
 				return fmt.Errorf("NodeCounts: %w", qErr)
 			}
@@ -166,19 +164,15 @@ func (s *Service) NodeCounts(ctx context.Context) (assets, roles, repos int64, e
 // scanCount reads the single `c` column of a count query. A missing row, a row
 // or map error, or an unexpected type is an error: a count of 0 must mean the
 // engine counted zero, never that the read failed.
-func scanCount(res *ladybug.QueryResult) (int64, error) {
+func scanCount(res ResultRows) (int64, error) {
 	if !res.HasNext() {
 		return 0, errors.New("count query returned no row")
 	}
-	row, err := res.Next()
+	vals, err := res.Next()
 	if err != nil {
-		return 0, fmt.Errorf("read count row: %w", err)
+		return 0, fmt.Errorf("count row: %w", err)
 	}
-	m, err := row.GetAsMap()
-	row.Close()
-	if err != nil {
-		return 0, fmt.Errorf("map count row: %w", err)
-	}
+	m := rowMap(res.Columns(), vals)
 	switch v := m["c"].(type) {
 	case int64:
 		return v, nil
@@ -211,8 +205,7 @@ func (s *Service) RunNamedQuery(ctx context.Context, name string, params map[str
 	}
 
 	// blast_radius and full_blast_radius_3hop are Go-orchestrated — see
-	// runBlastRadiusNamedQuery (repo_cypher.go) for why. Their walk is one hop
-	// per query, which ladybug#1341 does not affect, so they carry no flag.
+	// runBlastRadiusNamedQuery (repo_cypher.go) for why.
 	if handled, ns, es, tr, rerr := s.runBlastRadiusNamedQuery(ctx, name, params); handled {
 		return explore.Result{Nodes: ns, Edges: es, Truncated: tr}, rerr
 	}
@@ -223,15 +216,12 @@ func (s *Service) RunNamedQuery(ctx context.Context, name string, params map[str
 	}
 
 	var res explore.Result
-	err = s.withRead(ctx, defaultQueryTimeout, func(conn *ladybug.Connection) error {
+	err = s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
 		var e error
-		res, e = execCypher(conn, cypher, HardBudget)
+		res, e = execCypher(q, cypher, HardBudget)
 		return e
 	})
-	return explore.Result{
-		Nodes: res.Nodes, Edges: res.Edges, Truncated: res.Truncated,
-		MultiHopMayBeIncomplete: res.MultiHopMayBeIncomplete,
-	}, err
+	return explore.Result{Nodes: res.Nodes, Edges: res.Edges, Truncated: res.Truncated}, err
 }
 
 // substituteParams replaces $name placeholders in a query template with
@@ -328,9 +318,9 @@ func replaceQueryParam(query, name, val string) string {
 // IsExposedEdge reports whether id has an ExposedToInternet edge.
 func (s *Service) IsExposedEdge(ctx context.Context, id string) (bool, error) {
 	var exposed bool
-	err := s.withRead(ctx, defaultQueryTimeout, func(conn *ladybug.Connection) error {
+	err := s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
 		var e error
-		exposed, e = internetReachable(conn, id)
+		exposed, e = internetReachable(q, id)
 		return e
 	})
 	return exposed, err
@@ -338,12 +328,12 @@ func (s *Service) IsExposedEdge(ctx context.Context, id string) (bool, error) {
 
 // NodeSignals returns the finding-derived signal columns for an asset: whether
 // it is internet-exposed, its highest finding score, and its privilege-escalation
-// finding count. These are pre-computed during Ladybug sync from the finding rollup
+// finding count. These are pre-computed during the graph engine sync from the finding rollup
 // so this is a single in-memory point lookup with no ClickHouse reads.
 // Returns zero-values when the node is not found (best-effort).
 //
 // Results are cached in nodeSignalsCache for the lifetime of the current graph.
-// This eliminates redundant Ladybug mutex serialisation when the same resourceID is
+// This eliminates redundant the graph engine mutex serialisation when the same resourceID is
 // looked up multiple times per finding enrichment (fingerprint + AttackPaths +
 // ToxicCombo all call this for the same ID). Cache is cleared on SyncFromSources.
 //
@@ -355,8 +345,8 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 	}
 	sig := NodeSignals{InternetHops: ReachUnknown}
 	found := false
-	err := s.withRead(ctx, defaultQueryTimeout, func(conn *ladybug.Connection) error {
-		n, ok, err := nodeSignalByID(conn, id)
+	err := s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
+		n, ok, err := nodeSignalByID(q, id)
 		if err != nil || !ok {
 			return err
 		}
@@ -382,19 +372,19 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 }
 
 // TryNodeSignals is the non-blocking variant of NodeSignals: it returns
-// ErrPoolBusy immediately when every Ladybug connection is in use, instead of
+// ErrPoolBusy immediately when every graph engine connection is in use, instead of
 // blocking. The enrichment fingerprint path uses it so 16 enrich workers can't
 // saturate the 8-connection pool and stall the enrich queue for minutes — on
 // ErrPoolBusy the caller falls back to ClickHouse (authoritative anyway). Cache
 // hits (the common case post-sync) never touch the pool.
-func (s *Service) TryNodeSignals(_ context.Context, id string) (NodeSignals, error) {
+func (s *Service) TryNodeSignals(ctx context.Context, id string) (NodeSignals, error) {
 	if v, ok := s.nodeSignalsCache.Load(id); ok {
 		return v.(NodeSignals), nil
 	}
 	sig := NodeSignals{InternetHops: ReachUnknown}
 	found := false
-	err := s.withTryRead(func(conn *ladybug.Connection) error {
-		n, ok, err := nodeSignalByID(conn, id)
+	err := s.withTryRead(ctx, func(q GraphQuerier) error {
+		n, ok, err := nodeSignalByID(q, id)
 		if err != nil || !ok {
 			return err
 		}
@@ -429,9 +419,9 @@ func (s *Service) TryNodeSignals(_ context.Context, id string) (NodeSignals, err
 // skipped once the first finds an exposed workload.
 func (s *Service) DeployedWorkloadExposed(ctx context.Context, repoIDs []string) (anyDeployed, anyExposed bool, err error) {
 	if !s.synced.Load() || len(repoIDs) == 0 {
-		return false, false, fmt.Errorf("ladybug not ready or no repos")
+		return false, false, fmt.Errorf("graph engine not ready or no repos")
 	}
-	err = s.withRead(ctx, defaultQueryTimeout, func(conn *ladybug.Connection) error {
+	err = s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
 		ids := repoIDs
 		if len(ids) > maxQueryItems {
 			ids = ids[:maxQueryItems]
@@ -440,24 +430,21 @@ func (s *Service) DeployedWorkloadExposed(ctx context.Context, repoIDs []string)
 		for i, id := range ids {
 			idList[i] = id
 		}
-		scan := func(q string) error {
-			prepared, prepErr := conn.Prepare(q)
-			if prepErr != nil {
-				return prepErr
-			}
-			defer prepared.Close()
-			res, execErr := conn.Execute(prepared, map[string]any{"ids": idList})
-			if execErr != nil {
-				return execErr
+		scan := func(query string) error {
+			res, qErr := q.Query(query, map[string]any{"ids": idList})
+			if qErr != nil {
+				return qErr
 			}
 			defer res.Close()
+			cols := res.Columns()
 			for res.HasNext() {
-				row, rowErr := res.Next()
-				if rowErr != nil {
+				// A row the engine failed to read ends the scan; a value that
+				// failed to convert reads as absent.
+				vals, rowErr := res.Next()
+				if rowErr != nil && vals == nil {
 					break
 				}
-				m, _ := row.GetAsMap()
-				row.Close()
+				m := rowMap(cols, vals)
 				if strVal(m["wid"]) != "" {
 					anyDeployed = true
 					if intVal(m["wexposed"]) != 0 {

@@ -1248,8 +1248,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Execute a raw Cypher query against the Ladybug graph engine
-         * @description Runs a Cypher query directly against the embedded Ladybug property graph.
+         * Execute a raw Cypher query against the in-memory graph engine
+         * @description Runs a Cypher query directly against the in-memory property graph.
          *     Read-only: queries containing CREATE, MERGE, SET, DELETE, DROP, COPY,
          *     ALTER, or CALL are rejected with 400 (as are multiple statements and
          *     query shapes the engine cannot run safely). A query the engine cannot
@@ -1257,9 +1257,14 @@ export interface paths {
          *     function) is also a 400, with the engine's message as `detail`. Either
          *     400 carries the schema linter's findings, when it has any, as
          *     `violations` (field `query`), the same checks as
-         *     `POST /api/graph/cypher/validate`. A query
+         *     `POST /api/graph/cypher/validate`. A query over 65536 bytes, or one
+         *     past the engine's structural caps (syntax nodes, pattern elements,
+         *     bound variables and projected items), is a 400 without `violations`.
+         *     A valid query that outgrows a resource limit the engine keeps on one
+         *     query (its memory pool or result cap, or the value nesting depth) is
+         *     a 422, with the engine's reason in `detail`. A query
          *     that exceeds the engine's per-query timeout is a 504. Results are capped
-         *     at max_nodes/max_edges. Returns 503 when the Ladybug graph engine is
+         *     at max_nodes/max_edges. Returns 503 when the in-memory graph engine is
          *     unavailable and 500 when it fails.
          */
         post: operations["queryCypher"];
@@ -1287,7 +1292,8 @@ export interface paths {
          *     inventory labels Cypher cannot query, and flags compared to true/false.
          *     The linter reports only what the pattern pins down, so `ok: true` means
          *     no problem was found, not that the query returns rows. The query is
-         *     never executed. A missing or empty query is a 400.
+         *     never executed. A missing or empty query, or one over 65536 bytes, is
+         *     a 400.
          */
         post: operations["validateCypher"];
         delete?: never;
@@ -1307,11 +1313,11 @@ export interface paths {
         put?: never;
         /**
          * Ask a question in natural language; get Cypher + results
-         * @description Translates a natural-language question into a read-only Ladybug Cypher
+         * @description Translates a natural-language question into a read-only Cypher
          *     query via the configured LLM, runs it against the graph, and returns both the
          *     results and the generated Cypher so the analyst can see, copy, and
          *     refine exactly what ran. Returns 400 when translation is unavailable
-         *     (no LLM provider configured) or 503 when the Ladybug engine is unavailable.
+         *     (no LLM provider configured) or 503 when the graph engine is unavailable.
          */
         post: operations["queryNL"];
         delete?: never;
@@ -1809,7 +1815,7 @@ export interface paths {
         put?: never;
         /**
          * Execute a saved query now (admin only)
-         * @description Manual trigger; records a run in the history. A manual run never alerts and never moves the change-detection baseline (last_run_at / last_result_count), which only a complete scheduled run advances. A result truncated at the row budget is returned with the truncation in `error`, and so is a result the graph engine flagged multi-hop-may-be-incomplete (a node table above one engine node group on an older worker, ladybug#1341; fixed in the pinned v0.22.3 engine).
+         * @description Manual trigger; records a run in the history. A manual run never alerts and never moves the change-detection baseline (last_run_at / last_result_count), which only a complete scheduled run advances. A result truncated at the row budget is returned with the truncation in `error`.
          */
         post: operations["runSavedQuery"];
         delete?: never;
@@ -2680,10 +2686,10 @@ export interface components {
             domain: string;
             risk_score: number;
             /**
-             * @description ladybug = the graph-propagated (post-BFS) score; stored = the asset row's pre-propagation score, served when the graph engine is unavailable or does not hold the asset.
+             * @description graph = the graph-propagated (post-BFS) score; stored = the asset row's pre-propagation score, served when the graph engine is unavailable or does not hold the asset.
              * @enum {string}
              */
-            risk_score_source: "ladybug" | "stored";
+            risk_score_source: "graph engine" | "stored";
             /** Format: date-time */
             last_seen: string;
         };
@@ -3866,8 +3872,6 @@ export interface components {
             rows: {
                 [key: string]: unknown;
             }[];
-            /** @description Legacy warning from an older worker affected by ladybug#1341 (see GraphStatus). The pinned v0.22.3 engine fixes the bug and no longer sets this flag. */
-            multi_hop_may_be_incomplete?: boolean;
         };
         TranslateRequest: {
             natural_language: string;
@@ -3904,8 +3908,6 @@ export interface components {
             rows: {
                 [key: string]: unknown;
             }[];
-            /** @description Legacy warning from an older worker affected by ladybug#1341 (see GraphStatus). The pinned v0.22.3 engine fixes the bug and no longer sets this flag. */
-            multi_hop_may_be_incomplete?: boolean;
             /** @description The Cypher query Claude generated and executed. */
             generated_cypher: string;
         };
@@ -3947,12 +3949,6 @@ export interface components {
             /** Format: int64 */
             deferred: number;
         };
-        OversizedNodeTable: {
-            /** @description Graph node table, e.g. Package. */
-            label: string;
-            /** @description Rows in the table after the last load. */
-            rows: number;
-        };
         GraphStatus: {
             /** @description A graph engine is configured AND reports a completed build that loaded at least one node. A configured engine alone is not ready. */
             ready: boolean;
@@ -3961,7 +3957,7 @@ export interface components {
              * @enum {string}
              */
             state: "not_configured" | "unknown" | "not_ready" | "ready";
-            /** @description Capacity of the graph-owning worker. Absent for old/unreachable workers or a serving replica without worker capacity instrumentation; absence is not evidence of spare capacity. */
+            /** @description Capacity of the graph-owning worker. Absent when the worker is unreachable or reports no capacity; absence is not evidence of spare capacity. */
             worker_capacity?: components["schemas"]["WorkerCapacity"];
             /** @description Asset nodes in the loaded graph. Absent when the state is not_configured or unknown. */
             node_count?: number;
@@ -3972,10 +3968,6 @@ export interface components {
             last_built_at?: string;
             /** @description Seconds since last_built_at; absent with it. */
             stale_seconds?: number;
-            /** @description Legacy warning from workers using an engine before v0.22.0 (ladybug#1341). The pinned v0.22.3 engine fixes this bug and reports false after loading a graph. Absent when no build has recorded its table sizes, or the state is unknown. This field does not measure other forms of incompleteness. */
-            multi_hop_may_be_incomplete?: boolean;
-            /** @description Legacy warnings from older workers, sorted by label. Upgraded workers return none because v0.22.3 fixes the node-group bug. Absent when there are none or nothing was measured. */
-            oversized_node_tables?: components["schemas"]["OversizedNodeTable"][];
         };
         GraphStats: {
             nodes: {
@@ -3990,10 +3982,6 @@ export interface components {
             last_rebuilt: string | null;
             /** @description The engine reports a completed build that loaded at least one node. */
             ready: boolean;
-            /** @description As in GraphStatus; null when no build has recorded its table sizes. */
-            multi_hop_may_be_incomplete: boolean | null;
-            /** @description The node tables above one node group, sorted by label; empty when there are none or nothing was measured. */
-            oversized_node_tables: components["schemas"]["OversizedNodeTable"][];
         };
         GraphSchemaProp: {
             name: string;
@@ -4410,10 +4398,10 @@ export interface components {
              */
             last_attempt_at?: string;
             /**
-             * @description Outcome of the latest run: ok, truncated (hit the row budget; its counts are partial and did not move the baseline), incomplete (the graph engine has a node table above one engine node group, so multi-hop and variable-length matches may have missed relationships; the run still counts and may move the baseline) or failed (the query errored, or its change alert was not delivered or matched no channel). Absent when it has never run.
+             * @description Outcome of the latest run: ok, truncated (hit the row budget; its counts are partial and did not move the baseline) or failed (the query errored, or its change alert was not delivered or matched no channel). Absent when it has never run.
              * @enum {string}
              */
-            last_attempt_status?: "ok" | "truncated" | "incomplete" | "failed";
+            last_attempt_status?: "ok" | "truncated" | "failed";
             /** @description The latest run's error; absent when it succeeded or never ran. */
             last_attempt_error?: string;
             /**
@@ -4697,7 +4685,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Unprocessable entity — request body is well-formed JSON but fails validation. */
+        /** @description Unprocessable content — the request is well-formed but cannot be carried out (fails validation, or exceeds a resource limit). */
         UnprocessableEntity: {
             headers: {
                 [name: string]: unknown;
@@ -6800,6 +6788,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            422: components["responses"]["UnprocessableEntity"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
             504: components["responses"]["GatewayTimeout"];

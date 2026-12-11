@@ -46,8 +46,8 @@ func registerMetricsSources(
 			fid := graphDB.FidelityStats()
 			tableRows, _ := graphDB.NodeTableRows()
 			return obs.GraphStats{
-				NodeTableRows: tableRows, NodeGroupRows: graphstore.LadybugNodeGroupRows,
-				Nodes: graphDB.NodeCount(), NodeBudget: graphstore.NodeBudget,
+				NodeTableRows: tableRows,
+				Nodes:         graphDB.NodeCount(), NodeBudget: graphstore.NodeBudget,
 				LastBuiltUnix: built,
 				ReachComplete: &reachOK, TruncatedEdgeTypes: truncated,
 				EdgeFetchComplete:                graphDB.EdgeFetchComplete(),

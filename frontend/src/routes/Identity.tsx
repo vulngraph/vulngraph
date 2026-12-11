@@ -31,7 +31,7 @@ type Badge = "human" | "machine" | "attack" | "mixed";
 type ColorKey = "sky" | "teal" | "purple" | "amber" | "red" | "orange";
 
 // mergeGraphResults unions several graph results into one, deduping nodes by id
-// and edges by (src,dst,type). Used to assemble multi-source presets that Ladybug
+// and edges by (src,dst,type). Used to assemble multi-source presets that graph engine
 // can't express as a single UNION ALL query.
 function mergeGraphResults(results: GraphResult[]): GraphResult {
   const nodes = new Map<string, GraphResult["nodes"][number]>();
@@ -67,7 +67,7 @@ const PRESETS = [
     color: "purple" as ColorKey,
     badge: "mixed" as Badge,
     // Two source shapes (machine via ExecutesAs/HasRole, human/CI via FederatedAccess
-    // which is typed Repo→IamRole). Ladybug's engine 500s on UNION ALL, so the two
+    // which is typed Repo→IamRole). the former engine failed on UNION ALL, so the two
     // are run as separate statements (split on ";;") and merged client-side.
     cypher: `MATCH (src:Asset)-[r:ExecutesAs|HasRole]->(role:IamRole)
 RETURN src, r, role
@@ -153,7 +153,7 @@ LIMIT 25`,
     badge: "machine" as Badge,
     // Pre-aggregate to multi-executor roles before expanding: the naive
     // (w1)-[:ExecutesAs|HasRole]->(role)<-[:ExecutesAs|HasRole]-(w2) self-join fans out over
-    // every workload pair and times out on a large Ladybug graph; this shape
+    // every workload pair and times out on a large in-memory graph; this shape
     // answers quickly.
     cypher: `MATCH (w1:Asset)-[:ExecutesAs|HasRole]->(role:IamRole)
 WITH role, count(w1) AS execs
@@ -188,7 +188,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
   const [nlqLabel, setNlqLabel] = useState<string | null>(null); // set when AI generates a query
   const [result, setResult] = useState<GraphResult | undefined>();
 
-  // A preset may carry multiple statements joined by ";;" (Ladybug 500s on UNION
+  // A preset may carry multiple statements joined by ";;" (the former engine failed on UNION
   // ALL, so multi-source graphs are fetched separately and merged). Failed
   // branches are dropped rather than failing the whole view.
   const runQuery = useMutation({

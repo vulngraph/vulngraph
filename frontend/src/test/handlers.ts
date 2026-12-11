@@ -12,12 +12,11 @@ export function meHandler(role: "admin" | "analyst" | "viewer" = "viewer") {
 // Tests can override these with their own handler before the default.
 export const defaultHandlers = [
   http.get("/api/graph/status", () =>
-    HttpResponse.json({ ready: true, state: "ready", multi_hop_may_be_incomplete: false }),
+    HttpResponse.json({ ready: true, state: "ready" }),
   ),
   http.get("/api/graph/stats", () =>
     HttpResponse.json({
       nodes: { assets: 0, roles: 0, repos: 0 }, last_rebuilt: null, ready: true,
-      multi_hop_may_be_incomplete: false, oversized_node_tables: [],
     }),
   ),
   http.get("/api/notes", () => HttpResponse.json([])),

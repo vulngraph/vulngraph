@@ -243,7 +243,6 @@ require (
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect
 	github.com/tidwall/sjson v1.2.5 // indirect
-	github.com/vulngraph/vulngraph/internal/graphdb/ladybug v0.1.0
 	github.com/x448/float16 v0.8.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
@@ -278,4 +277,3 @@ require (
 	sigs.k8s.io/yaml v1.6.0
 )
 
-replace github.com/vulngraph/vulngraph/internal/graphdb/ladybug => ./internal/graphdb/ladybug

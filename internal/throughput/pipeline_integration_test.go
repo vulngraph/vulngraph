@@ -42,25 +42,25 @@ type measurement struct {
 	Error             string             `json:"error,omitempty"`
 }
 
-func (*measurement) ObserveLadybugSync(_ string, _ float64)              {}
-func (m *measurement) ObserveLadybugPhase(phase string, seconds float64) { m.Phases[phase] += seconds }
+func (*measurement) ObserveEngineSync(_ string, _ float64)              {}
+func (m *measurement) ObserveEnginePhase(phase string, seconds float64) { m.Phases[phase] += seconds }
 
 type report struct {
-	Passed          bool                  `json:"passed"`
-	Version         int                   `json:"format_version"`
-	FixtureVersion  int                   `json:"fixture_version"`
-	Commit          string                `json:"commit"`
-	GoVersion       string                `json:"go_version"`
-	Platform        string                `json:"platform"`
-	GoMaxProcs      int                   `json:"gomaxprocs"`
-	LadybugBufferMB int                   `json:"ladybug_buffer_mb"`
-	Started         time.Time             `json:"started_at"`
-	Profile         profile               `json:"profile"`
-	SeedSeconds     float64               `json:"seed_seconds"`
-	Rows            rowCounts             `json:"rows"`
-	Measurements    []*measurement        `json:"measurements"`
-	Lineage         []lineageMeasurement  `json:"lineage"`
-	Deletion        []deletionMeasurement `json:"deletion"`
+	Passed         bool                  `json:"passed"`
+	Version        int                   `json:"format_version"`
+	FixtureVersion int                   `json:"fixture_version"`
+	Commit         string                `json:"commit"`
+	GoVersion      string                `json:"go_version"`
+	Platform       string                `json:"platform"`
+	GoMaxProcs     int                   `json:"gomaxprocs"`
+	GraphMemoryMB  int                   `json:"engine_buffer_mb"`
+	Started        time.Time             `json:"started_at"`
+	Profile        profile               `json:"profile"`
+	SeedSeconds    float64               `json:"seed_seconds"`
+	Rows           rowCounts             `json:"rows"`
+	Measurements   []*measurement        `json:"measurements"`
+	Lineage        []lineageMeasurement  `json:"lineage"`
+	Deletion       []deletionMeasurement `json:"deletion"`
 }
 
 // This adapter changes only the result shape. The expensive rollup is the real
@@ -99,7 +99,7 @@ func TestPipelineThroughput(t *testing.T) {
 	if p.Workloads >= 600000 {
 		bufferMB = 1280
 	}
-	if v := os.Getenv("PERF_LADYBUG_MB"); v != "" {
+	if v := os.Getenv("PERF_GRAPH_MB"); v != "" {
 		bufferMB, err = strconv.Atoi(v)
 		require.NoError(t, err)
 	}
@@ -109,7 +109,7 @@ func TestPipelineThroughput(t *testing.T) {
 	require.True(t, isolatedURL(pgDSN, "postgres") && isolatedURL(chDSN, "clickhouse"), "benchmark requires loopback URLs to the vg_perf database")
 	require.NotEmpty(t, os.Getenv("PERF_REPORT"))
 	r := report{Version: 1, FixtureVersion: 1, Commit: os.Getenv("PERF_COMMIT"), GoVersion: runtime.Version(),
-		Platform: runtime.GOOS + "/" + runtime.GOARCH, GoMaxProcs: runtime.GOMAXPROCS(0), LadybugBufferMB: bufferMB, Started: time.Now().UTC(), Profile: p}
+		Platform: runtime.GOOS + "/" + runtime.GOARCH, GoMaxProcs: runtime.GOMAXPROCS(0), GraphMemoryMB: bufferMB, Started: time.Now().UTC(), Profile: p}
 	t.Cleanup(func() {
 		b, e := json.MarshalIndent(r, "", "  ")
 		require.NoError(t, e)
@@ -136,10 +136,9 @@ func TestPipelineThroughput(t *testing.T) {
 	require.Equal(t, p.coreEdges()+p.Memberships, r.Rows.Edges, "duplicate or missing fixture edges")
 	inv := asset.NewService(asset.NewCHRepo(ch))
 	signals := signalSource{finding.NewService(finding.NewCHRepo(ch))}
-	svc, err := graphstore.Open("", bufferMB, 2, 2, "")
+	svc, err := graphstore.Open(bufferMB, 2, "")
 	require.NoError(t, err)
 	defer svc.Close()
-	svc.SetLoadThreads(2)
 	for _, scenario := range []struct{ name, path string }{
 		{"initial_build", "full"}, {"unchanged_1", "noop"}, {"unchanged_2", "noop"},
 		{"finding_update", "signals"}, {"topology_update_1pct", "full"}, {"unchanged_after_update", "noop"},

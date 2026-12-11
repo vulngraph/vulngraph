@@ -101,8 +101,8 @@ func TestCHRepo_LiveIDsAppliesEphemeralLiveness(t *testing.T) {
 // client-side (there is no true bind-parameter form for a plain IN list over
 // CH's native/HTTP protocol, unlike Postgres). One unchunked query over a
 // couple of thousand such ids exceeds max_query_size (262,144 bytes) with a
-// syntax error, and every ladybug_rebuild attempt then fails identically — the
-// Ladybug graph never refreshes, because the whole rebuild aborts on this one
+// syntax error, and every graph_rebuild attempt then fails identically — the
+// in-memory graph never refreshes, because the whole rebuild aborts on this one
 // query.
 //
 // This seeds two real dead pods on opposite sides of a >1,000-id candidate

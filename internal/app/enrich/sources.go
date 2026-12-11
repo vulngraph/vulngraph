@@ -125,7 +125,7 @@ type blastAccountProvider interface {
 // excluding the seed — versus the ClickHouse provider's len(Assets), which walks all
 // edge types and includes the seed.
 //
-// BlastRadiusCounter deliberately stays a plain count, not a breakdown: Ladybug's
+// BlastRadiusCounter deliberately stays a plain count, not a breakdown: the graph engine's
 // immutable adjacency supplies a bounded count without reading ClickHouse.
 // See countWithBreakdown for how the providers' different load sets are combined.
 type BlastRadiusCounter interface {
@@ -135,22 +135,22 @@ type BlastRadiusCounter interface {
 // BlastRadius scores how many assets a finding's resource can reach — a wider
 // blast radius is riskier.
 //
-// Counter (Ladybug) is the primary when set. Provider (ClickHouse) confirms the
-// account distribution for larger counts and is the fallback when Ladybug is
+// Counter (graph engine) is the primary when set. Provider (ClickHouse) confirms the
+// account distribution for larger counts and is the fallback when the graph engine is
 // unavailable or returns an error. Set Counter = graphstore.Service in
-// production; leave nil for tests or when Ladybug is disabled.
+// production; leave nil for tests or when the graph engine is disabled.
 type BlastRadius struct {
 	Provider BlastRadiusProvider // CH BFS fallback (asset.Service)
-	Counter  BlastRadiusCounter  // Ladybug primary (graphstore.Service); nil → use Provider
+	Counter  BlastRadiusCounter  // The graph engine primary (graphstore.Service); nil → use Provider
 }
 
 func (BlastRadius) Name() string { return sourceBlastRadius }
 
 // BlastRadiusCount answers the plain-count question through the same
-// Ladybug-primary/ClickHouse-fallback traversal countWithBreakdown already runs
+// graph-engine-primary/ClickHouse-fallback traversal countWithBreakdown already runs
 // for scoring, discarding the breakdown. This makes BlastRadius itself satisfy
 // BlastRadiusCounter, so a caller wires the whole source rather than the bare
-// Ladybug Counter (no fallback, unmeasured whenever Ladybug is down) — must-fix
+// The graph engine Counter (no fallback, unmeasured whenever the graph engine is down) — must-fix
 // classification then measures blast radius via the exact same traversal
 // scoring uses, and the two can never disagree about HOW
 // it was measured, only (if at all) the resulting count.
@@ -230,21 +230,21 @@ func breakdownFromAssets(seedID string, assets []asset.Asset) BlastBreakdown {
 }
 
 // countWithBreakdown returns the reachable-asset count and, when available,
-// its per-account breakdown. Ladybug's immutable adjacency drives the count
+// its per-account breakdown. the graph engine's immutable adjacency drives the count
 // when set; ClickHouse's BFS is the
-// fallback when Ladybug is unavailable or errors.
+// fallback when the graph engine is unavailable or errors.
 //
-// The breakdown itself always comes from ClickHouse — Ladybug's
+// The breakdown itself always comes from ClickHouse — the graph engine's
 // BlastRadiusCounter deliberately stays a plain count with no per-account
 // dimension (see its doc) — but WHENEVER a ClickHouse breakdown is fetched at
 // all, its own total REPLACES n as the score's count (see confirmBreakdown):
 // a breakdown is never stitched onto a count from a different walk, which
 // would let a same-VPC cluster that exists only in ClickHouse's edge set
-// wrongly demote a Ladybug-measured, genuinely broad finding. The two paths
+// wrongly demote a graph-engine-measured, genuinely broad finding. The two paths
 // below therefore reach the identical (n, bd) pair for identical underlying
 // data regardless of which one ran.
 //
-// When no breakdown is available at all (Provider unset, Ladybug
+// When no breakdown is available at all (Provider unset, the graph engine
 // count within blastAccountCap, or the confirmatory call errors), bd is nil
 // and blastPoints scores on the raw count unchanged — absence of breakdown
 // evidence must never manufacture a discount.
@@ -258,7 +258,7 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 			return n, nil, nil
 		}
 		log.FromContext(ctx).Warn().Err(err).Str("resource_id", resourceID).
-			Msg("blast_radius: ladybug count failed, falling back to ClickHouse")
+			Msg("blast_radius: graph engine count failed, falling back to ClickHouse")
 	}
 	if b.Provider == nil {
 		return 0, nil, nil
@@ -275,12 +275,12 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 	return bd.Total, &bd, nil
 }
 
-// confirmBreakdown fetches the ClickHouse account breakdown for a Ladybug-driven
+// confirmBreakdown fetches the ClickHouse account breakdown for a graph-engine-driven
 // count. It skips the round trip only when n is already at or below
 // blastAccountCap — an exact bound (see blastAccountCap doc), not a magic
 // count threshold: no breakdown shape can discount a count that low, so
 // skipping there can never diverge from the un-skipped answer. Errors are
-// swallowed to a nil breakdown: the Ladybug count already stands as the score,
+// swallowed to a nil breakdown: the graph engine count already stands as the score,
 // and a failed confirmation must not block or degrade it (see
 // countWithBreakdown doc). A truncated walk is also insufficient evidence for
 // discounting: its account sample may omit independent targets.
@@ -333,7 +333,7 @@ func (b BlastRadius) accountBreakdown(ctx context.Context, resourceID string) (B
 // below some magic count" branch here at all — bd is either present (score
 // from its capped per-account sum) or absent (score from the raw count); see
 // countWithBreakdown for why that is the only distinction that can ever
-// arise from a Ladybug-up/Ladybug-down difference.
+// arise from a graph-engine-up/graph-engine-down difference.
 func blastPoints(n int, bd *BlastBreakdown) (points int, detail string) {
 	total := n
 	if bd != nil {

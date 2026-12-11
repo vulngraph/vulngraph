@@ -54,7 +54,7 @@ func TestNativeHeadroomRefusalPreservesServingGraphAndRetry(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			path := filepath.Join(t.TempDir(), "graph.snapshot")
-			svc, err := Open("", 64, 0, 0, path)
+			svc, err := Open(64, 0, path)
 			require.NoError(t, err)
 			defer svc.Close()
 			assets, edges := boostFixture(10)

@@ -46,7 +46,7 @@ type gateFixture struct {
 
 func newGateFixture(t *testing.T) *gateFixture {
 	t.Helper()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
 	f := &gateFixture{svc: svc, marker: &stubMarker{version: 7}}

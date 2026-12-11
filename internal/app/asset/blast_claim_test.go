@@ -11,7 +11,7 @@ import (
 // admits only `prod:admin` holds a claim the cloud refuses (claims_identity).
 // No blast radius may reach the role through it, from the ServiceAccount or
 // from the pod that runs under it: not the attacker walk (enrichment, the
-// responder, MCP, the ClickHouse fallback for the Ladybug walk), and not the
+// responder, MCP, the ClickHouse fallback for the graph engine walk), and not the
 // structural walks behind the asset page's "Reaches N assets".
 func TestBlastRadius_DoesNotFollowARefusedIdentityClaim(t *testing.T) {
 	repo := newFakeRepo()

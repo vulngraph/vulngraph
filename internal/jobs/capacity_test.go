@@ -42,7 +42,7 @@ func TestCapacityGraphOwnsItsLeaseAndPressureIsNotFeedSuccess(t *testing.T) {
 	})
 	controller.Refresh()
 	mw := newCapacityMiddleware(controller)
-	require.NoError(t, mw.Work(context.Background(), &rivertype.JobRow{Kind: LadybugRebuildArgs{}.Kind()}, func(ctx context.Context) error {
+	require.NoError(t, mw.Work(context.Background(), &rivertype.JobRow{Kind: EngineRebuildArgs{}.Kind()}, func(ctx context.Context) error {
 		return controller.Run(ctx, worklimit.Graph, func(context.Context) error { return nil })
 	}), "graph service must not be nested inside another capacity lease")
 	for _, returned := range []error{nil, context.Canceled, worklimit.ErrDeferred} {

@@ -106,7 +106,7 @@ const maxFirewallReachEdgesPerRule = 2000
 // SecurityGroupAllows. A firewall rule that admits ingress from instances it
 // names by source tag or source service account means each governed instance
 // "permits ingress from" each source instance; that lateral adjacency
-// is invisible today because gcp_firewall is never loaded into Ladybug as a node.
+// is invisible today because gcp_firewall is never loaded into the graph engine as a node.
 // World-open ingress (0.0.0.0/0) is deliberately NOT emitted here — that is
 // internet exposure, owned by InternetReachability, not lateral movement.
 //

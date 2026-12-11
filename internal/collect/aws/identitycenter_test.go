@@ -244,7 +244,7 @@ func TestCollectSSO_AdminPermissionSet(t *testing.T) {
 	require.True(t, got["assigned_to sso_group:platform-admins -> "+ps])
 	// …the user gets a node, not an assigned_to edge: that rel is declared
 	// SSOGroup→SSOPermSet in graphschema and a human_identity source would
-	// silently drop at Ladybug load (the label-promotion defect class).
+	// silently drop at the graph engine load (the label-promotion defect class).
 	for k := range got {
 		require.NotContains(t, k, "alice")
 	}

@@ -29,7 +29,7 @@ func TestRefreshStatusRequiresCompletedLinkedStages(t *testing.T) {
 	}
 	jobs := refreshRows{1: row(1, SyncConnectorArgs{TrackRefresh: true, SecurityGroupChange: &aws.SecurityGroupChange{}}, 2),
 		2: row(2, CorrelateArgs{ChangedIDs: []string{"sg-example"}, RefreshID: 1}, 3),
-		3: row(3, LadybugRebuildArgs{RefreshID: 1}, "worker_graph_ready")}
+		3: row(3, EngineRebuildArgs{RefreshID: 1}, "worker_graph_ready")}
 	status := func(stage, state string) {
 		t.Helper()
 		s, v, err := groupRefreshStatus(t.Context(), jobs, 1)
@@ -46,11 +46,11 @@ func TestRefreshStatusRequiresCompletedLinkedStages(t *testing.T) {
 	jobs[2].State = rivertype.JobStateCompleted
 	jobs[3].State = rivertype.JobStateRunning
 	status("worker_graph", "running")
-	jobs[3] = row(3, LadybugRebuildArgs{RefreshID: 1}, "graph_disabled")
+	jobs[3] = row(3, EngineRebuildArgs{RefreshID: 1}, "graph_disabled")
 	status("worker_graph", "graph_disabled")
 	jobs[3].Metadata = []byte("{}")
 	status("worker_graph", "unconfirmed")
-	jobs[3] = row(3, LadybugRebuildArgs{RefreshID: 123}, "worker_graph_ready")
+	jobs[3] = row(3, EngineRebuildArgs{RefreshID: 123}, "worker_graph_ready")
 	_, _, err := groupRefreshStatus(t.Context(), jobs, 1)
 	require.Error(t, err)
 	_, _, err = groupRefreshStatus(t.Context(), jobs, 2)
@@ -63,7 +63,7 @@ func TestRefreshStatusRequiresCompletedLinkedStages(t *testing.T) {
 	jobs[2].State = rivertype.JobStateRetryable
 	status("full_correlation", "retryable")
 	jobs[2].State = rivertype.JobStateCompleted
-	jobs[3] = row(3, LadybugRebuildArgs{RefreshID: 1}, "worker_graph_ready")
+	jobs[3] = row(3, EngineRebuildArgs{RefreshID: 1}, "worker_graph_ready")
 	status("worker_graph", "worker_graph_ready")
 	jobs[1] = row(1, SyncConnectorArgs{ConnectorID: "project", ConnectorReceipt: true}, "partial_inventory")
 	status("connector_inventory", "partial_inventory")

@@ -9,9 +9,9 @@ import (
 
 // RunCypherBudget must reject write/DDL Cypher before touching the engine, so
 // the public /api/graph/cypher endpoint cannot mutate the graph regardless of
-// whether it routes through the in-process replica or the worker RPC.
+// whether it reaches the Service in-process or through the worker RPC.
 func TestRunCypherBudget_RejectsWrites(t *testing.T) {
-	s := &Service{} // guard runs before any field access; no live Ladybug needed.
+	s := &Service{} // guard runs before any field access; no live graph engine needed.
 	writes := []string{
 		"MATCH (n) DETACH DELETE n",
 		"MATCH (a:Asset) SET a.score = 100",

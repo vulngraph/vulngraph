@@ -6,17 +6,16 @@ import (
 	"fmt"
 	"sort"
 
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
-
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
 )
 
-// savedQueryCypherAdapter adapts any explore.CypherRunner (the worker's Ladybug
-// primary or the serve pod's tiered runner) to savedquery.CypherRunner. It runs
-// the saved query's read-only Cypher and projects the result down to node IDs,
-// edge keys and scalar rows the service needs for counting and change detection.
+// savedQueryCypherAdapter adapts any explore.CypherRunner (the worker's graph
+// service, or the serve pod's runner over the worker RPC) to
+// savedquery.CypherRunner. It runs the saved query's read-only Cypher and
+// projects the result down to node IDs, edge keys and scalar rows the service
+// needs for counting and change detection.
 type savedQueryCypherAdapter struct {
 	runner explore.CypherRunner
 }
@@ -28,11 +27,10 @@ func (a savedQueryCypherAdapter) RunForSavedQuery(ctx context.Context, cypher st
 		return savedquery.QueryResult{}, fmt.Errorf("RunForSavedQuery: %w", err)
 	}
 	res := savedquery.QueryResult{
-		NodeIDs:                 make([]string, 0, len(out.Nodes)),
-		EdgeKeys:                make([]string, 0, len(out.Edges)),
-		Rows:                    make([]string, 0, len(out.Rows)),
-		Truncated:               out.Truncated,
-		MultiHopMayBeIncomplete: out.MultiHopMayBeIncomplete,
+		NodeIDs:   make([]string, 0, len(out.Nodes)),
+		EdgeKeys:  make([]string, 0, len(out.Edges)),
+		Rows:      make([]string, 0, len(out.Rows)),
+		Truncated: out.Truncated,
 	}
 	for _, n := range out.Nodes {
 		res.NodeIDs = append(res.NodeIDs, n.ID)
@@ -43,7 +41,7 @@ func (a savedQueryCypherAdapter) RunForSavedQuery(ctx context.Context, cypher st
 	// One id map for the whole result: RETURN a, collect(r) or a bare
 	// collect(r) can carry a relationship whose endpoint node sits in another
 	// column or another row.
-	ids := map[ladybug.InternalID]string{}
+	ids := map[explore.ElementID]string{}
 	for _, row := range out.Rows {
 		for _, v := range row {
 			collectNodeIDs(v, ids)
@@ -67,7 +65,7 @@ func (a savedQueryCypherAdapter) RunForSavedQuery(ctx context.Context, cypher st
 // per-sweep properties (score, signal rollups) are dropped — they change on
 // every rebuild without the result changing. ids maps internal node IDs to
 // stable ids across the whole result (collectNodeIDs).
-func stableRow(row map[string]any, ids map[ladybug.InternalID]string) map[string]any {
+func stableRow(row map[string]any, ids map[explore.ElementID]string) map[string]any {
 	out := make(map[string]any, len(row))
 	for k, v := range row {
 		out[k] = stableValue(v, ids)
@@ -77,11 +75,11 @@ func stableRow(row map[string]any, ids map[ladybug.InternalID]string) map[string
 
 // collectNodeIDs maps every nested node's internal ID to its stable id, so a
 // relationship anywhere in the result can name its endpoints.
-func collectNodeIDs(v any, ids map[ladybug.InternalID]string) {
+func collectNodeIDs(v any, ids map[explore.ElementID]string) {
 	switch t := v.(type) {
-	case ladybug.Node:
+	case explore.NodeValue:
 		ids[t.ID] = nodeKey(t)
-	case ladybug.RecursiveRelationship:
+	case explore.PathValue:
 		for _, n := range t.Nodes {
 			ids[n.ID] = nodeKey(n)
 		}
@@ -96,13 +94,13 @@ func collectNodeIDs(v any, ids map[ladybug.InternalID]string) {
 	}
 }
 
-func stableValue(v any, ids map[ladybug.InternalID]string) any {
+func stableValue(v any, ids map[explore.ElementID]string) any {
 	switch t := v.(type) {
-	case ladybug.Node:
+	case explore.NodeValue:
 		return nodeKey(t)
-	case ladybug.Relationship:
+	case explore.RelValue:
 		return relKey(t, ids)
-	case ladybug.RecursiveRelationship:
+	case explore.PathValue:
 		nodes := make([]any, len(t.Nodes))
 		for i, n := range t.Nodes {
 			nodes[i] = nodeKey(n)
@@ -113,15 +111,14 @@ func stableValue(v any, ids map[ladybug.InternalID]string) any {
 		}
 		return map[string]any{"nodes": nodes, "rels": rels}
 	case []any:
+		// Every list hashes as a multiset: collect() returns entities in scan
+		// order and scalars in hash-table order on the graph engine, input order on
+		// the native engine, and either reshuffles on a rebuild.
 		out := make([]any, len(t))
-		entities := len(t) > 0
 		for i, e := range t {
 			out[i] = stableValue(e, ids)
-			entities = entities && isEntity(e)
 		}
-		if entities {
-			sortByEncoding(out)
-		}
+		sortByEncoding(out)
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(t))
@@ -134,17 +131,7 @@ func stableValue(v any, ids map[ladybug.InternalID]string) any {
 	}
 }
 
-// isEntity reports a graph entity: collect() lists of these come back in
-// engine scan order, which a rebuild reshuffles, so they hash as a set.
-func isEntity(v any) bool {
-	switch v.(type) {
-	case ladybug.Node, ladybug.Relationship, ladybug.RecursiveRelationship:
-		return true
-	}
-	return false
-}
-
-// sortByEncoding orders normalised entities by their printed form (fmt sorts
+// sortByEncoding orders normalised values by their printed form (fmt sorts
 // map keys, so equal values print identically).
 func sortByEncoding(vals []any) {
 	type keyed struct {
@@ -161,7 +148,7 @@ func sortByEncoding(vals []any) {
 	}
 }
 
-func nodeKey(n ladybug.Node) string {
+func nodeKey(n explore.NodeValue) string {
 	id, _ := n.Properties["id"].(string)
 	return n.Label + ":" + id
 }
@@ -171,12 +158,12 @@ func nodeKey(n ladybug.Node) string {
 // node is nowhere in the result falls back to its internal ID: a rebuild
 // renumbers it (one spurious alert), which beats hashing every endpoint
 // change of the same type and count identically (a missed one).
-func relKey(r ladybug.Relationship, ids map[ladybug.InternalID]string) map[string]any {
+func relKey(r explore.RelValue, ids map[explore.ElementID]string) map[string]any {
 	typ := r.Label
 	if et, ok := r.Properties["edge_type"].(string); ok && et != "" {
 		typ = et
 	}
-	endpoint := func(id ladybug.InternalID) string {
+	endpoint := func(id explore.ElementID) string {
 		if s, ok := ids[id]; ok {
 			return s
 		}

@@ -64,11 +64,10 @@ func runAWSProtocolEstate(t *testing.T, mode string) {
 	wait := make(chan struct{})
 	go func() { defer close(wait); capacity.Monitor(monitorCtx) }()
 	defer func() { finish(); <-wait }()
-	graph, err := graphstore.Open("", 1280, 2, 2, "")
+	graph, err := graphstore.Open(1280, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
 	graph.WithWorkCapacity(capacity)
-	graph.SetLoadThreads(2)
 	mock := new(awsEstate)
 	api := httptest.NewServer(mock)
 	defer api.Close()
@@ -93,10 +92,10 @@ func runAWSProtocolEstate(t *testing.T, mode string) {
 		_, err = pool.Exec(ctx, "INSERT INTO connectors(id,type,name,config_enc) VALUES($1,'aws',$2,$3)", id, fmt.Sprintf("fixture-%03d", i), config)
 		require.NoError(t, err)
 	}
-	rebuild := LadybugSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{findings}) })
+	rebuild := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{findings}) })
 	deps := Deps{Capacity: capacity, Connectors: conns, Registry: reg, Assets: inv, Findings: findings, Checks: checks.Default(),
 		Enrich: enrich.NewService(findings, enrich.NewSignalCHRepo(ch), []enrich.Source{enrich.BaseSeverity{}}), EnrichCache: cache,
-		Correlate: correlate.NewService(correlate.NewCHRepo(ch), inv, envelopeCorrelationRules()).WithStagedViews(correlate.DefaultStagedViewLimits()), LadybugSync: rebuild}
+		Correlate: correlate.NewService(correlate.NewCHRepo(ch), inv, envelopeCorrelationRules()).WithStagedViews(correlate.DefaultStagedViewLimits()), EngineSync: rebuild}
 	var product *deploymentObservation
 	if mode != "inventory" {
 		product = newDeploymentObservation(t)

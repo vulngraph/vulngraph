@@ -16,7 +16,7 @@ import (
 // itself. blastRadiusGraph must resolve a seed under every label matchSeed
 // does. Note: EC2Instance/SecurityGroup/Subnet have no rel table declaring
 // them as an OUTBOUND source today (every generic rel table is FROM Asset,
-// and EC2Instance/SecurityGroup/Subnet are distinct Ladybug labels from Asset) —
+// and EC2Instance/SecurityGroup/Subnet are distinct the graph engine labels from Asset) —
 // a separate, already-documented, out-of-scope gap (same class as the
 // ProtectedBy Asset/SecurityGroup mismatch found earlier). So
 // the meaningful assertion for those three labels is "the seed itself
@@ -40,7 +40,7 @@ func TestBlastRadiusGraph_SeedsAcrossAllLabels(t *testing.T) {
 	require.NoError(t, bulkSync(ctx, wc, assets, edges, nil))
 
 	for _, seed := range []string{"i-1", "sg-1", "subnet-1"} {
-		res, err := blastRadiusGraph(wc, seed, 1, HardBudget)
+		res, err := blastRadiusGraph(wc.querier(), seed, 1, HardBudget)
 		require.NoError(t, err, seed)
 		ids := map[string]bool{}
 		for _, n := range res.Nodes {
@@ -51,7 +51,7 @@ func TestBlastRadiusGraph_SeedsAcrossAllLabels(t *testing.T) {
 
 	// k8s_pod seed (K8sWorkload label) — ExecutesAsK8sWorkload is a real
 	// outbound edge for this label, so traversal should reach role-1.
-	res, err := blastRadiusGraph(wc, "pod-1", 1, HardBudget)
+	res, err := blastRadiusGraph(wc.querier(), "pod-1", 1, HardBudget)
 	require.NoError(t, err)
 	ids := map[string]bool{}
 	for _, n := range res.Nodes {
@@ -61,7 +61,7 @@ func TestBlastRadiusGraph_SeedsAcrossAllLabels(t *testing.T) {
 	require.True(t, ids["role-1"], "expected role-1 reachable from pod-1 via executes_as")
 
 	// Unknown seed id — fails open (empty result, not an error), matching matchSeed's contract.
-	res, err = blastRadiusGraph(wc, "does-not-exist", 1, HardBudget)
+	res, err = blastRadiusGraph(wc.querier(), "does-not-exist", 1, HardBudget)
 	require.NoError(t, err)
 	require.Empty(t, res.Nodes)
 }
@@ -85,7 +85,7 @@ func TestBlastRadiusGraph_MultiHopCrossesLabelBoundary(t *testing.T) {
 	require.NoError(t, bulkSync(ctx, wc, assets, edges, nil))
 
 	// 1 hop only reaches role-a, not role-b.
-	res, err := blastRadiusGraph(wc, "pod-1", 1, HardBudget)
+	res, err := blastRadiusGraph(wc.querier(), "pod-1", 1, HardBudget)
 	require.NoError(t, err)
 	ids := map[string]bool{}
 	for _, n := range res.Nodes {
@@ -95,7 +95,7 @@ func TestBlastRadiusGraph_MultiHopCrossesLabelBoundary(t *testing.T) {
 	require.False(t, ids["role-b"], "1-hop should not reach role-b")
 
 	// 2 hops crosses the label boundary (K8sWorkload -> IamRole -> IamRole) to role-b.
-	res, err = blastRadiusGraph(wc, "pod-1", 2, HardBudget)
+	res, err = blastRadiusGraph(wc.querier(), "pod-1", 2, HardBudget)
 	require.NoError(t, err)
 	ids = map[string]bool{}
 	for _, n := range res.Nodes {
@@ -120,7 +120,7 @@ func TestBlastRadiusGraph_RespectsNodeBudget(t *testing.T) {
 	_, wc := openTestDB(t)
 	require.NoError(t, bulkSync(ctx, wc, assets, edges, nil))
 
-	res, err := blastRadiusGraph(wc, "hub", 1, QueryBudget{MaxNodes: 5, MaxEdges: 5})
+	res, err := blastRadiusGraph(wc.querier(), "hub", 1, QueryBudget{MaxNodes: 5, MaxEdges: 5})
 	require.NoError(t, err)
 	require.True(t, res.Truncated, "exceeding the node budget must report truncated")
 	require.LessOrEqual(t, len(res.Nodes), 5)

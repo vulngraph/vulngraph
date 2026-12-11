@@ -6,8 +6,8 @@ import (
 )
 
 // retentionEdgeTypes are the edge types whose endpoints must survive
-// filterLadybugAssets — an endpoint dropped here has its edge silently discarded at
-// Ladybug insert (copyStats.droppedEndpointMiss). It is seeded from the graphschema
+// filterEngineAssets — an endpoint dropped here has its edge silently discarded at
+// The graph engine insert (copyStats.droppedEndpointMiss). It is seeded from the graphschema
 // registry's Reach edge types so it can NEVER drift from them again: a reachable
 // node that is pruned breaks the very attack-path/reachability queries the graph
 // exists to answer — this registry is the single source of truth for the edge
@@ -42,7 +42,7 @@ var retentionEdgeTypes = func() map[string]bool {
 		// endpointAbsent, silently losing a large share of the DSPM graph.
 		"contains_data",
 		// SSO access graph: the ONLY reason sso_group/sso_permission_set/
-		// cloud_account nodes (score-0, not always-keep) exist in Ladybug.
+		// cloud_account nodes (score-0, not always-keep) exist in the graph engine.
 		"assigned_to",
 		"grants_access_to",
 		// defined_in: IaC ownership, so a declaring repo survives the prune
@@ -98,10 +98,10 @@ var alwaysKeepTypes = map[string]bool{
 	// asset API like any other pruned type.
 	//
 	// Every consumer that scores or acts on dns_record findings is
-	// Ladybug-free: the three layers of subdomain-takeover detection are a
+	// graph-engine-free: the three layers of subdomain-takeover detection are a
 	// check predicate over the collected asset, a live DNS/HTTP probe, and a
 	// ClickHouse finding rollup keyed by resource id, not graph membership, so
-	// none of them depend on dns_record being a Ladybug node.
+	// none of them depend on dns_record being a graph engine node.
 	//
 	// Caveat that matters for the NEXT type someone prunes: the `RiskScore > 0`
 	// arm below is NOT a "has a finding" safety net. assets.risk_score is
@@ -111,7 +111,7 @@ var alwaysKeepTypes = map[string]bool{
 }
 
 // neverKeepTypes mirrors asset.NeverSyncTypes as a set for O(1) lookup.
-// These types are excluded from Ladybug both at the SQL fetch level (asset.NeverSyncTypes)
+// These types are excluded from the graph engine both at the SQL fetch level (asset.NeverSyncTypes)
 // and here as a second-pass guard. The single source of truth is asset.NeverSyncTypes.
 var neverKeepTypes = func() map[string]bool {
 	m := make(map[string]bool, len(asset.NeverSyncTypes))
@@ -128,7 +128,7 @@ var neverKeepTypes = func() map[string]bool {
 // pod) on the strength of a proxy this comment calls weak below, and trimming
 // would silently drop real topology. Crossing it is an alert, not an error.
 //
-// It is exported and emitted as graph_ladybug_node_budget so nodes-vs-budget is a
+// It is exported and emitted as graph_engine_node_budget so nodes-vs-budget is a
 // gauge with an alert, not just a sentence in a comment — a stale budget that
 // nothing compares against the live graph is worse than no budget at all.
 //
@@ -145,7 +145,7 @@ var neverKeepTypes = func() map[string]bool {
 // values to this arithmetic, so neither can move alone. When the cgroup limit,
 // GOMEMLIMIT, or the per-node non-Go cost changes, re-run the whole
 // table rather than nudging the constant — a prediction that doesn't model
-// filterLadybugAssets' edge coupling (pruning a node population also drops the
+// filterEngineAssets' edge coupling (pruning a node population also drops the
 // retention edges that were keeping other nodes alive) will miss.
 //
 // It is still not a promise about RAM: node count is a WEAK proxy, since
@@ -155,8 +155,8 @@ var neverKeepTypes = func() map[string]bool {
 // was sized for".
 const NodeBudget = 430_000
 
-// filterLadybugAssets removes assets that add no value to the in-memory Ladybug graph.
-// The goal is to keep Ladybug's node count under NodeBudget so it fits its memory
+// filterEngineAssets removes assets that add no value to the in-memory in-memory graph.
+// The goal is to keep the graph engine's node count under NodeBudget so it fits its memory
 // allowance as the inventory grows.
 //
 // An asset is retained if ALL of the following are true:
@@ -165,9 +165,9 @@ const NodeBudget = 430_000
 //     OR its type is in alwaysKeepTypes
 //
 // Assets excluded by this filter are still in ClickHouse and returned by the
-// asset API; they are simply not traversable via Ladybug Cypher. No named query
+// asset API; they are simply not traversable via Cypher. No named query
 // may reference a never-keep type.
-func filterLadybugAssets(assets []asset.Asset, edges []asset.Edge) []asset.Asset {
+func filterEngineAssets(assets []asset.Asset, edges []asset.Edge) []asset.Asset {
 	if len(assets) == 0 {
 		return assets
 	}
@@ -187,7 +187,7 @@ func filterLadybugAssets(assets []asset.Asset, edges []asset.Edge) []asset.Asset
 	out := assets[:0]
 	for _, a := range assets {
 		if neverKeepTypes[a.Type] {
-			continue // hard exclude — never loaded into Ladybug
+			continue // hard exclude — never loaded into the graph engine
 		}
 		if hasSecurityEdge[a.ID] || a.RiskScore > 0 || alwaysKeepTypes[a.Type] {
 			out = append(out, a)

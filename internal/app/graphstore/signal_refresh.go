@@ -1,9 +1,7 @@
 package graphstore
 
 import (
-	"fmt"
 	"sort"
-	"strings"
 )
 
 // signalRefreshCols names, per node label, the columns a signal-only refresh may
@@ -40,7 +38,7 @@ var signalRefreshCols = map[string][]string{
 var topologyOnlyNodeCols = []string{"exposed", "internet_hops"}
 
 // signalRefreshLabels returns the labels to refresh, in a stable order so the
-// per-label UNWIND statements run deterministically (map iteration is randomised,
+// per-label writes run deterministically (map iteration is randomised,
 // and a nondeterministic write order makes a partial failure hard to reason about).
 func signalRefreshLabels() []string {
 	labels := make([]string, 0, len(signalRefreshCols))
@@ -49,16 +47,4 @@ func signalRefreshLabels() []string {
 	}
 	sort.Strings(labels)
 	return labels
-}
-
-// signalRefreshQuery builds the UNWIND ... SET statement for one label from
-// signalRefreshCols, so the statement cannot drift from the declaration.
-func signalRefreshQuery(label string) string {
-	cols := signalRefreshCols[label]
-	sets := make([]string, 0, len(cols))
-	for _, c := range cols {
-		sets = append(sets, fmt.Sprintf("n.%s = r.%s", c, c))
-	}
-	return fmt.Sprintf("UNWIND $rows AS r MATCH (n:%s {id: r.id}) SET %s",
-		label, strings.Join(sets, ", "))
 }

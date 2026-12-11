@@ -6,7 +6,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
-// Ladybug resolves table names case-insensitively, so a label or rel type
+// The graph engine resolves table names case-insensitively, so a label or rel type
 // written in another case is the same table, not an unknown one.
 
 func canonLabel(s string) (string, bool) {

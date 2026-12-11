@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -46,14 +47,19 @@ func internalErr(w http.ResponseWriter, err error) {
 }
 
 // writeQueryError maps a Cypher failure to the problem+json status and
-// err_code that explore.LadybugRPCRepo decodes back into the same sentinel on the
+// err_code that explore.EngineRPCRepo decodes back into the same sentinel on the
 // serve pod: a rejected query is INVALID_INPUT (400) carrying the engine's
-// reason, an engine timeout TIMEOUT (504); anything else is a 500.
+// reason, a query past a resource limit UNPROCESSABLE (422) carrying it, an
+// engine timeout TIMEOUT (504); anything else is a 500.
 func writeQueryError(w http.ResponseWriter, r *http.Request, err error, msg string) {
 	var rej *explore.QueryRejection
+	var lim *explore.QueryResourceLimit
 	switch {
 	case errors.As(err, &rej):
 		badRequest(w, rej.Reason)
+	case errors.As(err, &lim):
+		log.FromContext(r.Context()).Warn().Err(err).Msg(msg)
+		errs.WriteHTTPError(w, errs.Unprocessable(lim.Reason))
 	case errors.Is(err, explore.ErrQueryTimeout):
 		log.FromContext(r.Context()).Warn().Err(err).Msg(msg)
 		errs.WriteHTTPError(w, errs.Timeout("graph query timed out"))
@@ -65,7 +71,7 @@ func writeQueryError(w http.ResponseWriter, r *http.Request, err error, msg stri
 
 // Handler exposes the graphstore service over an internal HTTP mux.
 // It is mounted on the worker pod's internal listener (port 8090, not Ingress-reachable)
-// and called by explore.LadybugRPCRepo in the serve pod via safenet.NewInternal.
+// and called by explore.EngineRPCRepo in the serve pod via safenet.NewInternal.
 type Handler struct {
 	svc *Service
 }
@@ -81,7 +87,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /internal/graph/queries/{name}", h.RunQuery)
 	// Readiness: 200 once the initial graph sync has completed; 503 while still
 	// loading. Used by the Kubernetes readinessProbe so the serve pod only routes
-	// Ladybug traffic after the graph is actually queryable.
+	// The graph engine traffic after the graph is actually queryable.
 	mux.HandleFunc("GET /internal/graph/ready", h.Ready)
 	// Stats: node counts for the serve pod's /api/graph/stats.
 	mux.HandleFunc("GET /internal/graph/stats", h.Stats)
@@ -90,7 +96,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /internal/graph/health", h.Health)
 }
 
-// Ready returns 200 once the Ladybug graph has completed its initial sync from
+// Ready returns 200 once the in-memory graph has completed its initial sync from
 // ClickHouse, 503 otherwise. This prevents the serve pod routing Cypher
 // requests to a worker that is still rebuilding its in-memory graph.
 func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
@@ -126,10 +132,6 @@ type internalHealthResponse struct {
 	Ready          bool              `json:"ready"`
 	NodeCount      int64             `json:"node_count"`
 	LastBuilt      *time.Time        `json:"last_built,omitempty"`
-	// NodeTablesMeasured is false until a build is published; the serve pod
-	// then reports the multi-hop guard as unknown, never as clean.
-	NodeTablesMeasured  bool             `json:"node_tables_measured"`
-	OversizedNodeTables map[string]int64 `json:"oversized_node_tables,omitempty"`
 }
 
 // Health returns the worker graph's build state for the serve pod.
@@ -138,7 +140,6 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 	resp := internalHealthResponse{
 		WorkerCapacity: hl.WorkerCapacity,
 		Ready:          hl.Ready, NodeCount: hl.NodeCount,
-		NodeTablesMeasured: hl.NodeTablesMeasured, OversizedNodeTables: hl.OversizedNodeTables,
 	}
 	if t := hl.LastBuiltAt; !t.IsZero() {
 		resp.LastBuilt = &t
@@ -156,12 +157,11 @@ type cypherRequest struct {
 
 // graphResponse is the common response shape — same as the public explore API.
 type graphResponse struct {
-	Nodes                   []explore.Node   `json:"nodes"`
-	Edges                   []explore.Edge   `json:"edges"`
-	Truncated               bool             `json:"truncated"`
-	Columns                 []string         `json:"columns,omitempty"`
-	Rows                    []map[string]any `json:"rows,omitempty"`
-	MultiHopMayBeIncomplete bool             `json:"multi_hop_may_be_incomplete"`
+	Nodes     []explore.Node   `json:"nodes"`
+	Edges     []explore.Edge   `json:"edges"`
+	Truncated bool             `json:"truncated"`
+	Columns   []string         `json:"columns,omitempty"`
+	Rows      []map[string]any `json:"rows,omitempty"`
 }
 
 // Cypher handles POST /internal/graph/cypher.
@@ -174,6 +174,11 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The parser's length cap, before the guard lexes the text.
+	if msg := cypher.LengthRefusal(req.Query); msg != "" {
+		badRequest(w, msg)
+		return
+	}
 	// Safety: allowlist read-only Cypher (see graphquery.IsReadOnly). This is
 	// defense-in-depth — the service chokepoint validates again.
 	if !graphquery.IsReadOnly(req.Query) {
@@ -193,12 +198,11 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, graphResponse{
-		Nodes:                   coalesceNodes(res.Nodes),
-		Edges:                   coalesceEdges(res.Edges),
-		Truncated:               res.Truncated,
-		Columns:                 res.Columns,
-		Rows:                    res.Rows,
-		MultiHopMayBeIncomplete: res.MultiHopMayBeIncomplete,
+		Nodes:     coalesceNodes(res.Nodes),
+		Edges:     coalesceEdges(res.Edges),
+		Truncated: res.Truncated,
+		Columns:   res.Columns,
+		Rows:      res.Rows,
 	})
 }
 
@@ -267,18 +271,18 @@ func (h *Handler) Neighbors(w http.ResponseWriter, r *http.Request) {
 // StartInternalServer starts the internal RPC listener on addr (e.g. ":8090").
 // Called from cmd/graph/worker.go. secret is the shared secret required on every
 // route except the readiness probe. Empty secret is fail-closed: the listener
-// refuses to start unless LADYBUG_RPC_INSECURE=true explicitly opts into an
+// refuses to start unless GRAPH_RPC_INSECURE=true explicitly opts into an
 // unauthenticated RPC (dev/docker-compose) — mirroring the BYPASS_AUTH pattern.
 // An unauthenticated RPC lets any in-cluster pod query the graph.
 func StartInternalServer(ctx context.Context, h *Handler, addr, secret string) error {
 	mux := http.NewServeMux()
 	h.Register(mux)
 	if secret == "" {
-		if os.Getenv("LADYBUG_RPC_INSECURE") != "true" {
-			return errors.New("graphstore: LADYBUG_RPC_SECRET unset — refusing to serve an unauthenticated internal RPC; set the secret or explicitly set LADYBUG_RPC_INSECURE=true (dev only)")
+		if os.Getenv("GRAPH_RPC_INSECURE") != "true" {
+			return errors.New("graphstore: GRAPH_RPC_SECRET unset — refusing to serve an unauthenticated internal RPC; set the secret or explicitly set GRAPH_RPC_INSECURE=true (dev only)")
 		}
 		log.FromContext(ctx).Warn().Msg(
-			"SECURITY: LADYBUG_RPC_INSECURE=true — internal RPC is unauthenticated; any in-cluster pod can query the graph")
+			"SECURITY: GRAPH_RPC_INSECURE=true — internal RPC is unauthenticated; any in-cluster pod can query the graph")
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -319,7 +323,7 @@ const (
 	rpcReadHeaderTimeout = 5 * time.Second
 	rpcReadTimeout       = 10 * time.Second
 	rpcWriteTimeout      = max(defaultQueryTimeout, blastRadiusTimeout,
-		explore.LadybugRPCTimeout, explore.LadybugRPCCypherTimeout) + 10*time.Second
+		explore.EngineRPCTimeout, explore.EngineRPCCypherTimeout) + 10*time.Second
 	// Longer than the serve side's idle-connection timeout (safenet, 60s), so
 	// the client retires an idle connection before the server closes it under
 	// a request that is already on the wire.
@@ -349,7 +353,7 @@ func requireRPCSecret(secret string, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get(explore.LadybugRPCAuthHeader)), []byte(secret)) != 1 {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get(explore.EngineRPCAuthHeader)), []byte(secret)) != 1 {
 			errs.WriteHTTPError(w, errs.Forbidden("internal RPC: invalid or missing auth"))
 			return
 		}
@@ -408,10 +412,9 @@ func (h *Handler) RunQuery(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, graphResponse{
-		Nodes:                   coalesceNodes(res.Nodes),
-		Edges:                   coalesceEdges(res.Edges),
-		Truncated:               res.Truncated,
-		MultiHopMayBeIncomplete: res.MultiHopMayBeIncomplete,
+		Nodes:     coalesceNodes(res.Nodes),
+		Edges:     coalesceEdges(res.Edges),
+		Truncated: res.Truncated,
 	})
 }
 

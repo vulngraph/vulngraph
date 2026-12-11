@@ -39,7 +39,7 @@ func reachFixture() ([]asset.Asset, []asset.Edge) {
 
 func TestNamedQueries_BlastRadiusDeepRanksByReach(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges := reachFixture()
@@ -48,12 +48,11 @@ func TestNamedQueries_BlastRadiusDeepRanksByReach(t *testing.T) {
 	res, err := svc.RunNamedQuery(ctx, "blast_radius_deep", nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"lb-a", "lb-b"}, nodeIDs(res.Nodes))
-	require.False(t, res.MultiHopMayBeIncomplete, "no table of this fixture is above one node group")
 }
 
 func TestNamedQueries_AttackPathCheckReturnsThePath(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges := reachFixture()

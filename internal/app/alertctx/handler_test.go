@@ -34,7 +34,7 @@ func TestHandler_OK_SnakeCaseAndNeverNull(t *testing.T) {
 	fc := &fakeContexter{res: Result{
 		Summary:     "1 of 1 identifiers resolved to 1 assets.",
 		Identifiers: []Resolution{{Input: "i-1", Status: StatusResolved, Matches: []Match{{AssetID: "i-1", MatchType: MatchInstanceID, Confidence: ConfExact}}}},
-		Assets:      []AssetContext{{Asset: AssetSummary{ID: "i-1", RiskScore: 7, RiskScoreSource: RiskSourceLadybug}}},
+		Assets:      []AssetContext{{Asset: AssetSummary{ID: "i-1", RiskScore: 7, RiskScoreSource: RiskSourceEngine}}},
 	}}
 	rec := post(NewHandler(fc), `{"identifiers":["i-1"]}`)
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -52,7 +52,7 @@ func TestHandler_OK_SnakeCaseAndNeverNull(t *testing.T) {
 	assert.Equal(t, map[string]any{}, a["findings"].(map[string]any)["by_severity"])
 	assert.Equal(t, []any{}, a["findings"].(map[string]any)["must_fix"])
 	assert.Equal(t, float64(7), a["asset"].(map[string]any)["risk_score"])
-	assert.Equal(t, "ladybug", a["asset"].(map[string]any)["risk_score_source"])
+	assert.Equal(t, "graph engine", a["asset"].(map[string]any)["risk_score_source"])
 }
 
 func TestHandler_PrivilegesAndUnavailableReason(t *testing.T) {

@@ -48,16 +48,14 @@ type FindingsSection struct {
 
 // GraphSection is the graph engine's size and build state. LastBuiltAt is nil
 // when the graph was never built. The node counts mean nothing while Ready is
-// false. MultiHopKnown is false until a build recorded its table sizes.
+// false.
 type GraphSection struct {
-	Known                   bool       `json:"known"`
-	Ready                   bool       `json:"ready"`
-	Assets                  int64      `json:"assets"`
-	Roles                   int64      `json:"roles"`
-	Repos                   int64      `json:"repos"`
-	LastBuiltAt             *time.Time `json:"last_built_at"`
-	MultiHopKnown           bool       `json:"multi_hop_known"`
-	MultiHopMayBeIncomplete bool       `json:"multi_hop_may_be_incomplete"`
+	Known       bool       `json:"known"`
+	Ready       bool       `json:"ready"`
+	Assets      int64      `json:"assets"`
+	Roles       int64      `json:"roles"`
+	Repos       int64      `json:"repos"`
+	LastBuiltAt *time.Time `json:"last_built_at"`
 }
 
 // ConnectorsSection summarises configured connectors. SyncOK and NeverSucceeded

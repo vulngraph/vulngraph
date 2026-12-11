@@ -235,14 +235,13 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	findings := finding.NewService(finding.NewCHRepo(ch)).WithResolveObserver(cache)
 	stable := asset.Asset{ID: "envelope-stable", Name: "stable", Type: "container_image", Provider: asset.ProviderAWS, LastSeen: time.Now()}
 	require.NoError(t, inv.Ingest(ctx, []asset.Asset{stable}, nil))
-	graph, err := graphstore.Open("", 1280, 2, 2, "")
+	graph, err := graphstore.Open(1280, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
-	graph.SetLoadThreads(2)
 	graph.WithSyncMetrics(trace)
 	graph.WithWorkCapacity(envelopeGraphCapacity{capacity, trace})
 	signals := soakSignals{findings}
-	syncGraph := LadybugSyncFn(func(ctx context.Context) error {
+	syncGraph := EngineSyncFn(func(ctx context.Context) error {
 		finish := trace.begin("graph", "")
 		err := graph.SyncIfLoadSetChanged(ctx, envelopeLoadSetMarker{loadSet}, inv, inv, signals)
 		finish(err)
@@ -293,8 +292,8 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &envelopeSyncWorker{SyncWorker: &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default()}, trace: trace})
 	registerEnrichmentWorkers(workers, pool, &EnrichWorker{enrich: &envelopeEnricher{soakEnricher: observed, trace: trace}, findings: newEnrichFindingFetcher(findings), cache: cache, graph: envelopeGraphContext{graph}}, findings)
-	river.AddWorker(workers, &CorrelateWorker{correlate: correlation, assets: inv, findings: findings, enrichCache: cache, ladybug: syncGraph, findingsList: findings, derivedAssets: inv, loadSet: inv})
-	river.AddWorker(workers, &LadybugRebuildWorker{ladybug: syncGraph})
+	river.AddWorker(workers, &CorrelateWorker{correlate: correlation, assets: inv, findings: findings, enrichCache: cache, engine: syncGraph, findingsList: findings, derivedAssets: inv, loadSet: inv})
+	river.AddWorker(workers, &EngineRebuildWorker{engine: syncGraph})
 	river.AddWorker(workers, &InventoryRetirementWorker{proofs: conns, assets: inv, findings: findings})
 	river.AddWorker(workers, &DanglingSweepWorker{findings: findings, assets: inv})
 	addRescueOnlyWorkers(workers)
@@ -379,7 +378,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 		envelopeWaitOverlap(t, ctx, pool, trace, r, start, n, wave == 0 || wave == 2)
 		_, err = client.Insert(ctx, CorrelateArgs{}, fullCorrelateOpts())
 		require.NoError(t, err)
-		_, err = client.Insert(ctx, LadybugRebuildArgs{}, nil)
+		_, err = client.Insert(ctx, EngineRebuildArgs{}, nil)
 		require.NoError(t, err)
 		envelopeDrain(t, ctx, pool, ch, trace, r)
 		partialCorrelateCoalescer.flushWithAdmission(ctx, client, client, true)
@@ -636,7 +635,7 @@ func envelopeBootstrapRuntime(t *testing.T, ctx context.Context, app *db.CH) per
 	admin, err := db.NewCH(ctx, os.Getenv("PERF_CLICKHOUSE_URL"), 1)
 	require.NoError(t, err)
 	defer admin.Close()
-	manifest, bootstrapErr := perfassurance.BootstrapWorker(ctx, app, admin, 1280, perfassurance.WorkerDatabaseQueries{
+	manifest, bootstrapErr := perfassurance.BootstrapWorker(ctx, app, admin, perfassurance.WorkerDatabaseQueries{
 		Session: `SELECT name,value FROM system.settings WHERE name IN ('max_threads','max_memory_usage','max_execution_time','max_block_size','enable_shared_storage_snapshot_in_query')`,
 		Server:  `SELECT name,value FROM system.server_settings WHERE name IN ('max_server_memory_usage','max_concurrent_queries')`,
 	})
@@ -697,13 +696,13 @@ func envelopeCorrelationRules() []correlate.Rule {
 }
 
 // envelopeGraphContext gives enrichment the graph inputs the worker reads in
-// production (cmd/graph ladybugGraphCtx), without its ClickHouse fallback: a
+// production (cmd/graph engineGraphCtx), without its ClickHouse fallback: a
 // node the graph does not hold is unmeasured, so the last value carries forward.
 type envelopeGraphContext struct{ graph *graphstore.Service }
 
 func (g envelopeGraphContext) signals(ctx context.Context, id string) (graphstore.NodeSignals, error) {
 	if !g.graph.Ready() {
-		return graphstore.NodeSignals{}, graphstore.ErrLadybugUnavailable
+		return graphstore.NodeSignals{}, graphstore.ErrEngineUnavailable
 	}
 	sig, err := g.graph.TryNodeSignals(ctx, id)
 	if err == nil && sig.InternetHops == graphstore.ReachUnknown {

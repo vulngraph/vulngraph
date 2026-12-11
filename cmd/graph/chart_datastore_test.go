@@ -263,7 +263,7 @@ func TestComposeSecretsAreGeneratedAndScoped(t *testing.T) {
 	raw, err := base64.StdEncoding.DecodeString(app["GRAPH_SECRET_KEY"])
 	require.NoError(t, err)
 	require.Len(t, raw, 32)
-	require.Len(t, app["LADYBUG_RPC_SECRET"], 64)
+	require.Len(t, app["GRAPH_RPC_SECRET"], 64)
 
 	// The app files hold neither the superuser, scanner nor schema credentials.
 	appFile := strings.Join(slices.Sorted(maps.Values(app)), "\n")

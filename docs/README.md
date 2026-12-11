@@ -89,6 +89,7 @@ covers adding a source; ADRs record design decisions.
 - [Contributing](../CONTRIBUTING.md)
 - [Connector SDK](connector-sdk.md)
 - [Architecture decisions](adr/README.md)
+- [Graph engine regression suite](graph-engine-parity.md)
 - [Feature specifications](specs/README.md)
 - [Governance](../GOVERNANCE.md)
 

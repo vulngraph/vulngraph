@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 type fakeStats struct {
@@ -24,18 +23,18 @@ func TestWorkerHealthRemainsVisibleBeforeGraphReadiness(t *testing.T) {
 	query := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		queryCalls++
 		require.Equal(t, "/internal/graph/stats", r.URL.Path)
-		require.Equal(t, "secret", r.Header.Get(LadybugRPCAuthHeader))
+		require.Equal(t, "secret", r.Header.Get(EngineRPCAuthHeader))
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer query.Close()
 	status := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		healthCalls++
 		require.Equal(t, "/internal/graph/health", r.URL.Path)
-		require.Equal(t, "secret", r.Header.Get(LadybugRPCAuthHeader))
+		require.Equal(t, "secret", r.Header.Get(EngineRPCAuthHeader))
 		_, _ = w.Write([]byte(`{"ready":false,"worker_capacity":{"state":"capacity_blocked","reason":"replacement needs headroom"}}`))
 	}))
 	defer status.Close()
-	rpc := NewLadybugRPCRepo(query.URL, "secret").WithHealthURL(status.URL)
+	rpc := NewEngineRPCRepo(query.URL, "secret").WithHealthURL(status.URL)
 	out := getStatus(t, NewHandler(NewService(graph()), rpc).WithNodeStats(rpc))
 	require.Equal(t, graphStateNotReady, out["state"])
 	require.Equal(t, "capacity_blocked", out["worker_capacity"].(map[string]any)["state"])
@@ -47,24 +46,6 @@ func TestWorkerHealthRemainsVisibleBeforeGraphReadiness(t *testing.T) {
 	out = getStatus(t, NewHandler(NewService(graph()), rpc).WithNodeStats(rpc))
 	require.Equal(t, graphStateUnknown, out["state"])
 	require.Equal(t, "unknown", out["worker_capacity"].(map[string]any)["state"])
-}
-
-func TestReadyReplicaDoesNotHideWorkerCapacity(t *testing.T) {
-	built := time.Now().Add(-time.Hour)
-	local := &fakeStats{health: GraphHealth{Ready: true, NodeCount: 7, LastBuiltAt: built}}
-	worker := &fakeStats{health: GraphHealth{WorkerCapacity: &worklimit.Status{State: "throttled", Reason: "memory pressure"}}}
-	stats := NewTieredStats(local, worker)
-	h, err := stats.GraphHealth(t.Context())
-	require.NoError(t, err)
-	require.True(t, h.Ready)
-	require.EqualValues(t, 7, h.NodeCount)
-	require.Equal(t, built, h.LastBuiltAt)
-	require.Equal(t, "throttled", h.WorkerCapacity.State)
-	worker.healthErr = errors.New("worker unavailable")
-	h, err = stats.GraphHealth(t.Context())
-	require.NoError(t, err)
-	require.True(t, h.Ready)
-	require.Equal(t, "unknown", h.WorkerCapacity.State)
 }
 
 func (f *fakeStats) NodeCounts(context.Context) (assets, roles, repos int64, err error) {
@@ -144,7 +125,7 @@ func fakeWorker(t *testing.T, health string) *httptest.Server {
 func TestStats_RPCProvider_ReportsWorkerBuildState(t *testing.T) {
 	get := func(t *testing.T, health string) map[string]any {
 		t.Helper()
-		rpc := NewLadybugRPCRepo(fakeWorker(t, health).URL, "")
+		rpc := NewEngineRPCRepo(fakeWorker(t, health).URL, "")
 		h := NewHandler(NewService(graph()), rpc).WithNodeStats(rpc)
 		rec := httptest.NewRecorder()
 		h.Stats(rec, httptest.NewRequest(http.MethodGet, "/api/graph/stats", nil))
@@ -168,7 +149,7 @@ func TestStats_RPCProvider_ReportsWorkerBuildState(t *testing.T) {
 func TestStatus_RPCProvider_UnreachableWorkerIsUnknown(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler()) // e.g. an older worker without /internal/graph/health
 	t.Cleanup(srv.Close)
-	rpc := NewLadybugRPCRepo(srv.URL, "")
+	rpc := NewEngineRPCRepo(srv.URL, "")
 	out := getStatus(t, NewHandler(NewService(graph()), rpc).WithNodeStats(rpc))
 	require.Equal(t, false, out["ready"])
 	require.Equal(t, graphStateUnknown, out["state"])
@@ -180,7 +161,7 @@ func TestStatus_RPCProvider_UnreachableWorkerIsUnknown(t *testing.T) {
 func TestStats_UnreadableBuildStateIs503(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(srv.Close)
-	rpc := NewLadybugRPCRepo(srv.URL, "")
+	rpc := NewEngineRPCRepo(srv.URL, "")
 	rec := httptest.NewRecorder()
 	NewHandler(NewService(graph()), rpc).WithNodeStats(rpc).
 		Stats(rec, httptest.NewRequest(http.MethodGet, "/api/graph/stats", nil))
@@ -188,39 +169,15 @@ func TestStats_UnreadableBuildStateIs503(t *testing.T) {
 	require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
 }
 
-func TestTieredStats_ReportsTheServingTier(t *testing.T) {
-	ctx := context.Background()
-	primary := &fakeStats{assets: 1}
-	secondary := &fakeStats{assets: 2, health: GraphHealth{Ready: true, NodeCount: 2}}
-	ts := NewTieredStats(primary, secondary)
-
-	hl, err := ts.GraphHealth(ctx)
-	require.NoError(t, err)
-	require.True(t, hl.Ready, "replica still syncing: the worker answers Cypher, so its state is reported")
-	assets, _, _, err := ts.NodeCounts(ctx)
-	require.NoError(t, err)
-	require.EqualValues(t, 2, assets)
-
-	primary.health = GraphHealth{Ready: true, NodeCount: 1}
-	assets, _, _, err = ts.NodeCounts(ctx)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, assets, "a ready replica is primary")
-
-	primary.health = GraphHealth{}
-	secondary.healthErr = errors.New("worker down")
-	_, err = ts.GraphHealth(ctx)
-	require.Error(t, err, "no ready tier and an unreadable worker is unknown, not ready")
-}
-
 func TestStatusCarriesWorkerPressureWithoutCallingGraphUnready(t *testing.T) {
-	rpc := NewLadybugRPCRepo(fakeWorker(t, `{"ready":true,"node_count":5,"last_built":"2026-10-01T12:00:00Z","worker_capacity":{"state":"capacity_blocked","reason":"graph replacement needs more memory","memory_limit_bytes":4096,"memory_used_bytes":3000,"required_free_bytes":2048}}`).URL, "")
+	rpc := NewEngineRPCRepo(fakeWorker(t, `{"ready":true,"node_count":5,"last_built":"2026-10-01T12:00:00Z","worker_capacity":{"state":"capacity_blocked","reason":"graph replacement needs more memory","memory_limit_bytes":4096,"memory_used_bytes":3000,"required_free_bytes":2048}}`).URL, "")
 	out := getStatus(t, NewHandler(NewService(graph()), rpc).WithNodeStats(rpc))
 	require.Equal(t, true, out["ready"], "last good graph remains available")
 	capacity, ok := out["worker_capacity"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "capacity_blocked", capacity["state"])
 	require.Equal(t, 2048., capacity["required_free_bytes"])
-	old := NewLadybugRPCRepo(fakeWorker(t, `{"ready":true,"node_count":5}`).URL, "")
+	old := NewEngineRPCRepo(fakeWorker(t, `{"ready":true,"node_count":5}`).URL, "")
 	unknown := getStatus(t, NewHandler(NewService(graph()), old).WithNodeStats(old))
 	require.NotContains(t, unknown, "worker_capacity", "an old worker does not fabricate spare capacity")
 }

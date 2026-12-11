@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -57,8 +58,49 @@ func TestRunCypher_TimeoutSaysSo(t *testing.T) {
 	require.Equal(t, "query timed out after 10s; add a LIMIT, anchor the MATCH on an id, or bound variable-length paths", resp.Error.Message)
 }
 
+// A query past an engine resource limit says which, with what to change.
+func TestRunCypher_ResourceLimitSaysSo(t *testing.T) {
+	h := cypherHandler(erringCypher{fmt.Errorf("RunCypher: %w",
+		&explore.QueryResourceLimit{Reason: "Runtime exception: value nested deeper than 64 levels."})})
+	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (a:Asset) RETURN a"}))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInternal, resp.Error.Code)
+	require.Equal(t, "query exceeded a resource limit: Runtime exception: value nested deeper than 64 levels. "+
+		"Add a LIMIT, anchor the MATCH on an id, or aggregate fewer values.", resp.Error.Message)
+}
+
+// countingCypher counts the queries that reach it.
+type countingCypher struct{ calls int }
+
+func (c *countingCypher) RunCypher(context.Context, string, int, int) (explore.Result, error) {
+	c.calls++
+	return explore.Result{}, nil
+}
+
+// A query over the parser's length cap is refused as invalid params by
+// run_cypher and validate_cypher before the guard or the linter lexes it.
+func TestCypherTools_RefuseOverlongQueryUnlexed(t *testing.T) {
+	q := "RETURN 1" + strings.Repeat(" + 1", 512<<10) + " AS s"
+	runner := &countingCypher{}
+	h := cypherHandler(runner)
+	for _, tool := range []string{"run_cypher", toolValidateCypher} {
+		call := toolCall(t, tool, map[string]any{"query": q})
+		start := time.Now()
+		resp := rpc(t, h, call)
+		took := time.Since(start)
+		require.NotNil(t, resp.Error, tool)
+		require.Equal(t, codeInvalidParams, resp.Error.Code, tool)
+		require.Contains(t, resp.Error.Message, "bytes long, over the limit of 65536 bytes", tool)
+		require.NotContains(t, resp.Error.Message, "Schema check", "%s: the linter saw the text", tool)
+		// Decoding the 2 MB call is most of it (tens of ms under the race
+		// detector); lexing it took 230-850 ms.
+		require.Less(t, took, 200*time.Millisecond, tool)
+	}
+	require.Zero(t, runner.calls, "an overlong query reached the engine")
+}
+
 func TestRunCypher_OtherFailuresStayGeneric(t *testing.T) {
-	h := cypherHandler(erringCypher{errors.New("ladybug: segfault at 0xdead")})
+	h := cypherHandler(erringCypher{errors.New("graph engine: segfault at 0xdead")})
 	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (a:Asset) RETURN a LIMIT 1"}))
 	require.NotNil(t, resp.Error)
 	require.Equal(t, codeInternal, resp.Error.Code)

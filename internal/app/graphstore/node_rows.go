@@ -7,15 +7,15 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
-// Node row construction for the Ladybug loaders: one pass over the asset slice that
-// emits each node's property values in nodeCSVCols order. bulkSyncCopy streams
-// those values straight into the per-label COPY CSVs; bulkSync (the reference
+// Node row construction for the graph loaders: one pass over the asset slice that
+// emits each node's property values in nodeCSVCols order. loadGraph streams
+// those values straight to the engine's GraphLoader; bulkSync (the reference
 // UNWIND loader) and the tests zip them back into row maps via buildNodeRows.
 
-// buildNodeRows groups assets by Ladybug node label and constructs the per-row
+// buildNodeRows groups assets by the graph engine node label and constructs the per-row
 // property maps (keyed on DDL column names). Used by bulkSync (the reference
-// UNWIND loader) and by tests; bulkSyncCopy streams the same rows straight to
-// CSV via streamNodeRows and never materialises these maps — at large scale
+// UNWIND loader) and by tests; loadGraph streams the same rows straight to
+// the loader via streamNodeRows and never materialises these maps — at large scale
 // (over a million nodes) a map per node is gigabytes of live heap held concurrently
 // with the asset slice it is built from.
 func buildNodeRows(assets []asset.Asset, edges []asset.Edge, sigByResource map[string]NodeSignals, reachComplete bool) map[string][]map[string]any {
@@ -78,9 +78,9 @@ func exposedSeedSet(edges []asset.Edge) map[string]bool {
 //
 // nodeLabel is filled with id→label for every emitted node AND doubles as the
 // dedup set: the same logical asset can surface under two type variants (e.g. a
-// serviceaccount under both an old and a canonical type) that map to one Ladybug
+// serviceaccount under both an old and a canonical type) that map to one graph engine
 // label + primary key, and COPY aborts the whole table on a duplicate primary
-// key, so first occurrence wins. Callers that need the index (bulkSyncCopy, for
+// key, so first occurrence wins. Callers that need the index (loadGraph, for
 // the rel endpoint pre-filter) get it for free instead of building a second and
 // third copy of every ID.
 //
@@ -96,7 +96,7 @@ func streamNodeRows(assets []asset.Asset, ov reachOverlay, sigByResource map[str
 	//
 	// `exposed` is an assertion, not a distance: it labels the node in the UI and
 	// it is the independent witness the adjudicator corroborates a demotion
-	// against (cmd/graph/ladybug_blast.go IsExposedEdge).
+	// against (cmd/graph/engine_blast.go IsExposedEdge).
 	// The possible tier also produces an exposed_to_internet edge, but only so
 	// the BFS can start from it one hop in (seedDepthFor) — not to claim observed
 	// unauthenticated exposure. The tier grades the claim; it does not decide

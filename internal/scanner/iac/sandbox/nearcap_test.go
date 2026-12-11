@@ -37,7 +37,7 @@ func TestScan_NearCapRepositoryFitsTheDefaultPlan(t *testing.T) {
 	files := nearCapRepository()
 	kept, gaps := iac.Preflight(files)
 	require.Empty(t, gaps)
-	plan := PlanMemory(4<<30, 0, 1280<<20) // the default chart: 4Gi, Ladybug 1280 MiB
+	plan := PlanMemory(4<<30, 0, 2560<<20) // the default chart: 4Gi, the ceiling memlimit.WorkerSandboxCeiling gives
 	require.Equal(t, 1, plan.Children)
 	limits := CurrentLimits()
 	limits.Memory = plan.ChildMemory

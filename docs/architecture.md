@@ -16,7 +16,7 @@ a person's approval (ADR 087).
 ```
 AWS + GCP + Azure + GitHub + Kubernetes (+ Okta / Google Workspace identity,
   + Oracle Cloud / Cloudflare inventory)
-  → asset inventory → ClickHouse + LadybugDB graph (Cypher)
+  → asset inventory → ClickHouse + in-memory graph (Cypher)
     → posture checks + CIEM techniques + CISA-KEV/EPSS/OSV intel
       → UI / REST / read-only Cypher / MCP investigation tools
         → optional LLM explanation and proposals → human approval → audit trail
@@ -39,20 +39,20 @@ The stages run over three stores.
 |---|---|---|
 | **Postgres** | Transactional state: users, connectors, River jobs, governance decisions, the verdict ledger | Mutable, relational, ACID |
 | **ClickHouse** | **Source of truth**: assets, every graph edge, findings, signals, audit, change log | Columnar, append-only writes; `ReplacingMergeTree` + TTL on every state table (the audit tables `audit_events` and `asset_change_log` are plain MergeTree with a 7-year TTL) |
-| **LadybugDB** | In-memory property graph for multi-hop Cypher traversal | Attack-path queries the other two cannot do efficiently |
+| **Graph engine** | In-memory Go property graph in the worker, for multi-hop Cypher traversal ([ADR 101](adr/101-native-graph-engine.md)) | Attack-path queries the other two cannot do efficiently |
 
-**LadybugDB is a disposable projection, never a store of record**
+**The graph is a disposable projection, never a store of record**
 ([ADR-003](adr/003-postgres-clickhouse.md),
-[ADR-074](adr/074-ladybug-rebuild-gate-is-a-content-digest.md)). It is rebuilt from
+[ADR-074](adr/074-graph-engine-rebuild-gate-is-a-content-digest.md)). It is rebuilt from
 ClickHouse on correlate sweeps, gated by a content digest of the load set.
-`graph_ladybug_rebuild_phase_seconds{phase}` exposes the read/build/risk-BFS/snapshot split.
+`graph_engine_rebuild_phase_seconds{phase}` exposes the read/build/risk-BFS/snapshot split.
 A pod restart warm-loads its PVC snapshot instead of rebuilding, and deleting the PVC is safe because
 ClickHouse can reproduce it (`internal/app/graphstore`).
 
-**Rebuilds do not interrupt reads.** The new graph is built in a fresh in-memory database.
-Only once it is fully populated does `SyncFromSources` take the write lock, drain in-flight
-reads and swap databases. Readiness is `synced AND nodeCount > 0`, so the serve path never
-queries an empty or half-built graph. If LadybugDB is unavailable, traversal reads fall back
+**Rebuilds do not interrupt reads.** The new graph is built off to the side as a separate,
+immutable generation. Only once it is fully built does `SyncFromSources` take the write lock,
+drain in-flight reads and swap it in. Readiness is `synced AND nodeCount > 0`, so the serve path never
+queries an empty or half-built graph. If the graph is unavailable, traversal reads fall back
 to a ClickHouse BFS (`explore/tiered_repo.go`, `explore/fallback_repo.go`); raw Cypher returns
 an error.
 

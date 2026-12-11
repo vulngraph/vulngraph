@@ -30,17 +30,17 @@ func TestFallbackRepo_UsesPrimaryThenFallsBack(t *testing.T) {
 	// Primary healthy → fallback never consulted.
 	var fbCalls int
 	r := NewFallbackRepo(
-		stubRepo{nodes: []Node{{ID: "from-ladybug"}}},
+		stubRepo{nodes: []Node{{ID: "from-graph-engine"}}},
 		stubRepo{nodes: []Node{{ID: "from-ch"}}, calls: &fbCalls},
 	)
 	got, err := r.MatchSeed(ctx, NodeMatch{}, 10)
 	require.NoError(t, err)
-	require.Equal(t, "from-ladybug", got[0].ID)
+	require.Equal(t, "from-graph-engine", got[0].ID)
 	require.Zero(t, fbCalls, "fallback not consulted when primary succeeds")
 
 	// Primary errors → fallback serves the result.
 	r = NewFallbackRepo(
-		stubRepo{err: errors.New("ladybug down")},
+		stubRepo{err: errors.New("graph engine down")},
 		stubRepo{nodes: []Node{{ID: "from-ch"}}},
 	)
 	got, err = r.MatchSeed(ctx, NodeMatch{}, 10)

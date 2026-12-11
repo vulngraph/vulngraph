@@ -11,8 +11,8 @@ func sanitized(q string) string {
 }
 
 // Every query here was (or would be) lexed differently by the guard and by
-// Ladybug's Cypher.g4 lexer, so the guard saw a comment/literal where the engine
-// saw code. The first two executed writes against real liblbug before the fix.
+// the graph engine's Cypher.g4 lexer, so the guard saw a comment/literal where the engine
+// saw code. The first two executed writes against the former engine before the fix.
 func TestIsReadOnly_LexerDivergenceCannotHideAWrite(t *testing.T) {
 	bypasses := []struct{ name, query string }{
 		{"block comment closed late by the grammar", `MATCH (n) /* **/ ' */ DETACH DELETE n //'`},

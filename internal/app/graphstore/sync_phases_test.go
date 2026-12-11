@@ -24,11 +24,11 @@ type fakeSyncRecorder struct {
 	phases []recordedPhase
 }
 
-func (f *fakeSyncRecorder) ObserveLadybugSync(path string, _ float64) {
+func (f *fakeSyncRecorder) ObserveEngineSync(path string, _ float64) {
 	f.paths = append(f.paths, path)
 }
 
-func (f *fakeSyncRecorder) ObserveLadybugPhase(phase string, seconds float64) {
+func (f *fakeSyncRecorder) ObserveEnginePhase(phase string, seconds float64) {
 	f.phases = append(f.phases, recordedPhase{phase, seconds})
 }
 
@@ -134,7 +134,7 @@ func TestSyncPhasesWarnIfUnattributed(t *testing.T) {
 // layer up — a signal that exists but cannot move.
 //
 // Source-level because there is no seam to run a full SyncFromSources against
-// ClickHouse and Ladybug in a unit test, and the natural way to add a phase is to
+// ClickHouse and the graph engine in a unit test, and the natural way to add a phase is to
 // declare the constant and forget the call.
 func TestEveryDeclaredPhaseIsMarked(t *testing.T) {
 	body := serviceSource(t)

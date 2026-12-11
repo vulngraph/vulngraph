@@ -20,10 +20,10 @@ const (
 
 	// edgesOut/edgesIn fetch one hop; %s is the db.CHIn placeholder list.
 	// Freshness: same window every graph_edges reader applies — a stale edge the
-	// Ladybug graph does not load must not resurface through the fallback.
+	// in-memory graph does not load must not resurface through the fallback.
 	// Grouped by edge_type too: two nodes joined by several edge types (an
 	// instance that both has_role and executes_as the same role) are several
-	// edges, as they are in Ladybug — grouping by the pair alone would keep one
+	// edges, as they are in the graph engine — grouping by the pair alone would keep one
 	// arbitrary type and drop the rest.
 	edgesOut = `SELECT src_id, dst_id, edge_type
 		FROM graph_edges WHERE src_id IN (%s) %s AND ` + graphschema.EdgeFreshnessCond + `
@@ -34,7 +34,7 @@ const (
 )
 
 // Both seed reads apply asset.InventoryReadCond: the ClickHouse
-// fallback is taken routinely (any node Ladybug pruned, not just outages), and
+// fallback is taken routinely (any node the graph engine pruned, not just outages), and
 // without the gate it resurrects dead pods/containers and IaC declared_* rows
 // as live graph nodes — the same rule every UI-facing assets reader applies.
 // The predicate references the assets table's own type/last_seen columns,
@@ -126,11 +126,11 @@ func chEdgeTypes(edgeTypes []string) []string {
 	return out
 }
 
-// expandEdgeTypes is the snake_case equivalent of the Ladybug expand view: the
+// expandEdgeTypes is the snake_case equivalent of the graph engine expand view: the
 // edge types feeding Expand-flagged rels. Applied when the caller sets no edge
 // filter, so an untyped expand answers the SAME question on both engines —
 // walking ALL edge types (a superset) on the ClickHouse path would return a
-// different neighbourhood than Ladybug.
+// different neighbourhood than the graph engine.
 var expandEdgeTypes = func() []string {
 	var out []string
 	for _, rel := range graphschema.ExpandRels() {

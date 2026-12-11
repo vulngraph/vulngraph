@@ -172,10 +172,10 @@ func TestDNSPointsTo_NeverTargetsADNSZone(t *testing.T) {
 // TestDNSPointsTo_IgnoresTypesOutsideItsOwnTargetSet is the regression guard
 // for the dormant label-promotion landmine: NewGraph's byPublicIP/byDomain
 // index is NOT restricted to InterestedIn's type list — ANY non-DNS-name
-// asset with a PublicIP or Domain gets indexed, promoted Ladybug node label or
+// asset with a PublicIP or Domain gets indexed, promoted the graph engine node label or
 // not — so if this rule emitted every match unfiltered, a future promoted
 // type (K8sWorkload, SSOGroup, ...) that starts carrying either field would
-// become a silent Ladybug-load drop the moment it matches a DNS record's value
+// become a silent graph-engine-load drop the moment it matches a DNS record's value
 // (DnsPointsTo's Rel is plain Asset→Asset with no reroute). k8s_pod is
 // already promoted today (to K8sWorkload) — using it here proves the filter
 // works against a REAL promoted type, not a hypothetical one.

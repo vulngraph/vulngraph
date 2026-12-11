@@ -24,7 +24,7 @@ func TestComputeBFSBoost_OneHopDecay(t *testing.T) {
 }
 
 // TestEdgeWeightCasing pins the contract that broke silently once: BFS edge
-// weights key on the snake_case ClickHouse edge_type, NOT the PascalCase Ladybug
+// weights key on the snake_case ClickHouse edge_type, NOT the PascalCase the graph engine
 // rel name. A PascalCase key must fall back to the 0.5 default; the registry's
 // differentiated weights must come through for snake_case keys.
 func TestEdgeWeightCasing(t *testing.T) {

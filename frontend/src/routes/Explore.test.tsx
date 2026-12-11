@@ -91,25 +91,6 @@ test("aggregate query renders a scalar value, not an empty graph", async () => {
   expect(screen.queryByText(/No results/)).not.toBeInTheDocument();
 });
 
-test("a result the engine flags as possibly incomplete says so", async () => {
-  server.use(
-    meHandler("viewer"),
-    http.post("/api/graph/cypher", () =>
-      HttpResponse.json({
-        nodes: [{ id: "i-1", type: "ec2_instance", name: "web", provider: "aws" }],
-        edges: [],
-        truncated: false,
-        multi_hop_may_be_incomplete: true,
-      }),
-    ),
-  );
-
-  renderApp("/investigate/graph");
-  fireEvent.click((await screen.findAllByRole("button", { name: /High-risk exposed/ }))[0]);
-
-  expect(await screen.findByText(/An empty or short result here is not proof that no path exists/)).toBeInTheDocument();
-});
-
 test("cypher console explains when the graph engine is unavailable", async () => {
   server.use(
     meHandler("viewer"),
@@ -145,24 +126,9 @@ test("names a missing graph engine as not configured", async () => {
   expect(await screen.findByText(/No graph engine configured/)).toBeInTheDocument();
 });
 
-test("warns that multi-hop results may be incomplete when a node table is oversized", async () => {
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/graph/status", () =>
-      HttpResponse.json({
-        ready: true,
-        state: "ready",
-        multi_hop_may_be_incomplete: true,
-        oversized_node_tables: [{ label: "Package", rows: 140000 }],
-      })),
-  );
-  renderApp("/investigate/graph");
-  expect(await screen.findByText(/Multi-hop results may be incomplete: Package \(140,000 rows\)/)).toBeInTheDocument();
-});
-
 test("shows no banner when a built graph is serving", async () => {
   server.use(meHandler("viewer"));
   renderApp("/investigate/graph");
   expect(await screen.findByText(/read-only/)).toBeInTheDocument();
-  expect(screen.queryByText(/Graph engine not ready|No graph engine configured|state unknown|may be incomplete/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Graph engine not ready|No graph engine configured|state unknown/)).not.toBeInTheDocument();
 });

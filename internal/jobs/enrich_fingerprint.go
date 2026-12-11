@@ -90,7 +90,7 @@ func observationDiff(changedAssets map[string]bool) finding.ObservationDiff {
 // static fields with graph context when a GraphContextProvider is wired, and
 // returns the graph context to store beside it.
 //
-// A graph read that errors — or a reachability lookup Ladybug cannot answer
+// A graph read that errors — or a reachability lookup the graph engine cannot answer
 // because the node is missing mid-rebuild — is not a measurement: that field
 // carries prev's last measured value forward (enrichcache.CarryForward). Hashing
 // its zero value instead ("not exposed", "" reach) would change the
@@ -99,13 +99,13 @@ func observationDiff(changedAssets map[string]bool) finding.ObservationDiff {
 //
 // IsExposedEdge and PrivescBucket run in parallel to halve wait time on pool
 // contention. After nodeSignalsCache pre-population in SyncFromSources, both
-// are typically cache hits (zero Ladybug latency), but parallelism guards cold starts.
+// are typically cache hits (zero the graph engine latency), but parallelism guards cold starts.
 func (w *EnrichWorker) fingerprintFor(ctx context.Context, f finding.Finding, prev enrichcache.GraphContext) (enrichcache.FingerprintInput, enrichcache.GraphContext) {
 	in := fingerprintInput(f)
 	if w.graph == nil || f.ResourceID == "" {
 		return in, enrichcache.GraphContext{}
 	}
-	// A panic in any w.graph.* call (nil-map access, Ladybug driver panic) must not
+	// A panic in any w.graph.* call (nil-map access, the graph engine driver panic) must not
 	// take down the enrich worker — the parent frame isn't on the goroutine stack.
 	recoverSignal := func(name string) {
 		if p := recover(); p != nil {
@@ -133,7 +133,7 @@ func (w *EnrichWorker) fingerprintFor(ctx context.Context, f finding.Finding, pr
 			in.PrivescBucket, m.Privesc = bucket, true
 		}
 	}()
-	// Reachability bucket — only when the provider supports it (Ladybug). The non-Ladybug
+	// Reachability bucket — only when the provider supports it (graph engine). The non-graph-engine
 	// fallback doesn't, so ReachBucket stays "" and never churns the cache there.
 	if r, ok := w.graph.(interface {
 		InternetHops(context.Context, string) (int, bool, error)

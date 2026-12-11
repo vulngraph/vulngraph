@@ -1,16 +1,12 @@
 package graphstore
 
 import (
-	"context"
 	"fmt"
 	"strings"
-
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
-	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // secretWildcardID and secretWildcardType are the sentinel node a role with a
@@ -28,47 +24,11 @@ var dataClassSentinelIDs = []string{
 	"dataclass:health", "dataclass:pci", "dataclass:internal",
 }
 
-// bulkSync loads nodes+edges into the (empty) write connection via per-row
-// UNWIND…MATCH…CREATE. Retained for tests and as a reference loader; production
-// rebuilds use bulkSyncCopy. Both share buildNodeRows/buildEdgeRows.
-func bulkSync(ctx context.Context, conn *ladybug.Connection, assets []asset.Asset, edges []asset.Edge, sigByResource map[string]NodeSignals) error {
-	logger := log.FromContext(ctx)
-
-	// Test/reference loader: assume a complete reach edge set (production goes
-	// through bulkSyncCopy, which receives the real flag).
-	byLabel := buildNodeRows(assets, edges, sigByResource, true)
-	inserted := 0
-	for label, rows := range byLabel {
-		n, err := unwindInsert(conn, nodeUnwindQ[label], rows)
-		if err != nil {
-			logger.Warn().Err(err).Str("label", label).Msg("graphstore: node unwind failed")
-		}
-		inserted += n
-	}
-
-	if err := seedSentinels(conn, 0, 0); err != nil {
-		logger.Warn().Err(err).Msg("graphstore: sentinel seed")
-	}
-
-	byRel := buildEdgeRows(edges)
-	edgeCount := 0
-	for relTable, rr := range byRel {
-		n, err := unwindInsert(conn, edgeUnwindQ[relTable], rr.rows)
-		if err != nil {
-			logger.Warn().Err(err).Str("rel", relTable).Msg("graphstore: edge unwind failed")
-		}
-		edgeCount += n
-	}
-
-	logger.Info().Int("nodes", inserted).Int("edges", edgeCount).Msg("graphstore: bulk sync complete")
-	return nil
-}
-
 // relRows is one rel table's output from buildEdgeRows: the property rows plus,
 // index-parallel, the edge_type each row came from. The edge types are kept
 // alongside the rows rather than inside them so nothing extra leaks into the
 // COPY CSV or the UNWIND payload, while the per-edge_type load accounting behind
-// the CH-vs-Ladybug parity gauge stays exact — several edge types share one rel
+// the CH-vs-graph-engine parity gauge stays exact — several edge types share one rel
 // table (runs_in/targets/routes_to all land in Accesses), so rel-level counts
 // cannot answer "did THIS edge type make it in".
 type relRows struct {
@@ -81,8 +41,8 @@ func (r *relRows) add(e asset.Edge, row map[string]any) {
 	r.edgeTypes = append(r.edgeTypes, e.EdgeType)
 }
 
-// buildEdgeRows groups edges by Ladybug rel table and constructs per-row maps
-// (keyed "src","dst", plus prop keys). Rel tables not loaded into Ladybug (
+// buildEdgeRows groups edges by the graph engine rel table and constructs per-row maps
+// (keyed "src","dst", plus prop keys). Rel tables not loaded into the graph engine (
 // high-volume/topology context edges with no named-query usage) are skipped here
 // — they remain in the Go edge slice for risk computation and the snapshot.
 func buildEdgeRows(edges []asset.Edge) map[string]relRows {
@@ -93,7 +53,7 @@ func buildEdgeRows(edges []asset.Edge) map[string]relRows {
 			continue
 		}
 		row := map[string]any{"src": e.SrcID, "dst": e.DstID}
-		for _, p := range ladybugRelSpec[relTable].prop {
+		for _, p := range engineRelSpec[relTable].prop {
 			row[p.rowKey] = edgeRowValue(e, p.rowKey)
 		}
 		rr := byRel[relTable]
@@ -103,8 +63,8 @@ func buildEdgeRows(edges []asset.Edge) map[string]relRows {
 	return byRel
 }
 
-// relTableForEdge resolves the Ladybug rel table an edge loads into, or "" when the edge
-// does not load at all (no UNWIND template, or a rel deliberately gated out of Ladybug).
+// relTableForEdge resolves the graph engine rel table an edge loads into, or "" when the edge
+// does not load at all (no UNWIND template, or a rel deliberately gated out of the graph engine).
 //
 // This is the routing authority, factored out of buildEdgeRows so the streaming
 // CSV writer routes identically instead of reimplementing the chain. Every
@@ -136,7 +96,7 @@ func relTableForEdge(e asset.Edge) string {
 	} else if e.EdgeType == "executes_as" && NodeLabelFor(e.SrcType) == NodeK8sWorkload {
 		// executes_as from a K8sWorkload source routes to the dedicated K8sWorkload→IamRole
 		// rel table. The standard ExecutesAs REL TABLE is typed Asset→IamRole and will
-		// silently drop K8sWorkload sources because Ladybug checks endpoint label constraints.
+		// silently drop K8sWorkload sources because the graph engine checks endpoint label constraints.
 		relTable = RelExecutesAsK8sWorkload
 	} else if e.EdgeType == "defined_in" && NodeLabelFor(e.SrcType) == NodeIamRole {
 		// defined_in from an IamRole source (repo-declared role) routes to the
@@ -182,8 +142,8 @@ func relTableForEdge(e asset.Edge) string {
 		// github_repo (correlate/human_identity.go). The default Owns table is
 		// CloudAccount→Asset (the real cloud_account→ec2_instance producer) and
 		// would drop these on the source label. Dormant today because Owns is
-		// bfs_only (neither Owns nor OwnsAsset is in ladybugRelSpec, so
-		// ladybugQueryableRelTable rejects both below) — kept correct so promoting
+		// bfs_only (neither Owns nor OwnsAsset is in engineRelSpec, so
+		// engineQueryableRelTable rejects both below) — kept correct so promoting
 		// either to Loaded does not silently reintroduce the mismatch.
 		relTable = RelOwnsAsset
 	} else if e.EdgeType == "member_of" && NodeLabelFor(e.SrcType) == NodeSSOGroup {
@@ -212,8 +172,8 @@ func relTableForEdge(e asset.Edge) string {
 	if _, ok := edgeUnwindQ[relTable]; !ok {
 		return ""
 	}
-	if !ladybugQueryableRelTable(relTable) {
-		return "" // not traversed by any named query — keep out of Ladybug
+	if !engineQueryableRelTable(relTable) {
+		return "" // not traversed by any named query — keep out of the graph engine
 	}
 	return relTable
 }
@@ -225,7 +185,7 @@ func relTableForEdge(e asset.Edge) string {
 // exception: "via" falls back through origin and then matched (dns_points_to stamps
 // "matched"). TestEdgeRowKeysMatchRelSpec pins that over 233 rel-table routings, keys
 // AND values, which is what makes it safe for both the map form above and the streaming
-// CSV writer to derive rows from ladybugRelSpec rather than hand-writing a map per rel.
+// CSV writer to derive rows from engineRelSpec rather than hand-writing a map per rel.
 func edgeRowValue(e asset.Edge, rowKey string) any {
 	if rowKey != "via" {
 		return e.Properties[rowKey]
@@ -238,40 +198,6 @@ func edgeRowValue(e asset.Edge, rowKey string) any {
 		via = e.Properties["matched"] // dns_points_to
 	}
 	return via
-}
-
-// seedSentinels creates the synthetic nodes that edges MATCH against: the
-// internet exposure target, the wildcard-secret target, and the DSPM DataClass
-// classification targets. The two scores preserve post-BFS values when those
-// Asset IDs were supplied by the source. Absent/unboosted sentinels stay zero.
-// Idempotent (MERGE / fresh-DB CREATE).
-func seedSentinels(conn *ladybug.Connection, internetScore, secretScore uint8) error {
-	if res, err := conn.Query(fmt.Sprintf(
-		`MERGE (n:Asset {id: '%s'}) `+
-			`SET n.name = '%s', n.type = 'internet', n.provider = '', `+
-			`n.region = '', n.account_id = '', n.score = %d`, InternetNodeID, InternetNodeID, internetScore)); err != nil {
-		return fmt.Errorf("internet sentinel: %w", err)
-	} else {
-		res.Close()
-	}
-
-	if res, err := conn.Query(fmt.Sprintf(
-		`MERGE (n:Asset {id: '%s'}) `+
-			`SET n.name = 'all secrets (wildcard)', n.type = '%s', n.provider = '', `+
-			`n.region = '', n.account_id = '', n.score = %d`, secretWildcardID, secretWildcardType, secretScore)); err != nil {
-		return fmt.Errorf("secret-wildcard sentinel: %w", err)
-	} else {
-		res.Close()
-	}
-
-	rows := make([]map[string]any, len(dataClassSentinelIDs))
-	for i, id := range dataClassSentinelIDs {
-		rows[i] = map[string]any{"id": id, "classification": id[len("dataclass:"):]}
-	}
-	if _, err := unwindInsert(conn, nodeUnwindQ[NodeDataClass], rows); err != nil {
-		return fmt.Errorf("dataclass sentinels: %w", err)
-	}
-	return nil
 }
 
 // b2i maps a bool to the INT32 0/1 the signal columns store.
@@ -288,38 +214,24 @@ const maxQueryItems = 500 // hard cap on IN-list length to prevent huge Cypher s
 
 // nodeSignalByID looks up signal columns for a single asset ID: one id point
 // lookup per table (Asset, then IamRole), stopping at the first hit, with the row
-// read by index via GetAsSlice.
+// read by index.
 //
 // Column indices are fixed by seedCols (order must match):
 //
 //	0=nid 1=nname 2=ntype 3=nprov 4=nreg 5=nacct 6=nscore
 //	7=exposed 8=has_kev 9=exploitable 10=toxic_combo 11=max_score 12=privesc_count 13=internet_hops
-func nodeSignalByID(conn *ladybug.Connection, id string) (explore.Node, bool, error) {
+func nodeSignalByID(q GraphQuerier, id string) (explore.Node, bool, error) {
 	tables := []string{"Asset", "IamRole"}
 	for _, table := range tables {
-		q := fmt.Sprintf(`MATCH (n:%s) WHERE n.id = $id RETURN %s LIMIT 1`, table, seedCols)
-		prepared, err := conn.Prepare(q)
+		res, err := q.Query(fmt.Sprintf(`MATCH (n:%s) WHERE n.id = $id RETURN %s LIMIT 1`, table, seedCols), map[string]any{"id": id})
 		if err != nil {
-			return explore.Node{}, false, fmt.Errorf("nodeSignalByID prepare (%s): %w", table, err)
-		}
-		res, err := conn.Execute(prepared, map[string]any{"id": id})
-		prepared.Close()
-		if err != nil {
-			return explore.Node{}, false, fmt.Errorf("nodeSignalByID execute (%s): %w", table, err)
+			return explore.Node{}, false, fmt.Errorf("nodeSignalByID (%s): %w", table, err)
 		}
 		if res.HasNext() {
-			row, rowErr := res.Next()
-			if rowErr != nil {
-				res.Close()
-				return explore.Node{}, false, fmt.Errorf("nodeSignalByID next row (%s): %w", table, rowErr)
-			}
-			// Read row values BEFORE closing res — res.Close() frees the backing
-			// memory that row references.
-			vals, sliceErr := row.GetAsSlice()
-			row.Close()
+			vals, rowErr := res.Next()
 			res.Close()
-			if sliceErr != nil {
-				return explore.Node{}, false, fmt.Errorf("nodeSignalByID read row (%s): %w", table, sliceErr)
+			if rowErr != nil {
+				return explore.Node{}, false, fmt.Errorf("nodeSignalByID (%s): %w", table, rowErr)
 			}
 			if len(vals) < 14 {
 				continue
@@ -401,7 +313,7 @@ func encryptionState(m map[string]any) string {
 
 // readSignals maps the six projected signal columns (INT32 0/1 for the flags) from
 // a column/property map into the explore.Node. Works for both row.GetAsMap output
-// (matchSeed, neighbors — aliased to schema names) and ladybug.Node.Properties (execCypher).
+// (matchSeed, neighbors — aliased to schema names) and explore.NodeValue.Properties (execCypher).
 func readSignals(n *explore.Node, m map[string]any) {
 	n.Exposed = intVal(m["exposed"]) != 0
 	n.HasKEV = intVal(m["has_kev"]) != 0
@@ -455,7 +367,7 @@ var seedLabelCols = []struct {
 // not queried here: they are anchor/sentinel labels no GraphQuerySpec seeds on and
 // no loaded rel points at from a seedable label. Add a seedLabelCols entry if one
 // starts to.
-func matchSeed(conn *ladybug.Connection, ids []string, types []string, provider string, limit int) ([]explore.Node, error) {
+func matchSeed(q GraphQuerier, ids []string, types []string, provider string, limit int) ([]explore.Node, error) {
 	if limit <= 0 || limit > 2000 {
 		limit = 500
 	}
@@ -521,31 +433,22 @@ func matchSeed(conn *ladybug.Connection, ids []string, types []string, provider 
 
 	var out []explore.Node
 	for _, qs := range queries {
-		prepared, err := conn.Prepare(qs.q)
+		res, err := q.Query(qs.q, qs.args)
 		if err != nil {
-			return nil, fmt.Errorf("matchSeed prepare: %w", err)
+			return nil, fmt.Errorf("matchSeed: %w", err)
 		}
-		res, err := conn.Execute(prepared, qs.args)
-		prepared.Close()
-		if err != nil {
-			return nil, fmt.Errorf("matchSeed execute: %w", err)
-		}
+		cols := res.Columns()
 		for res.HasNext() {
 			if len(out) >= limit {
 				res.Close()
 				return out, nil
 			}
-			row, err := res.Next()
+			vals, err := res.Next()
 			if err != nil {
 				res.Close()
-				return nil, fmt.Errorf("matchSeed %s: next row: %w", qs.label, err)
+				return nil, fmt.Errorf("matchSeed %s: %w", qs.label, err)
 			}
-			m, err := row.GetAsMap()
-			row.Close()
-			if err != nil {
-				res.Close()
-				return nil, fmt.Errorf("matchSeed %s: read row: %w", qs.label, err)
-			}
+			m := rowMap(cols, vals)
 			n := explore.Node{
 				ID:        strVal(m["nid"]),
 				Name:      strVal(m["nname"]),
@@ -578,7 +481,7 @@ const neighborNodeCols = `m.id AS m_id, m.name AS m_name, m.type AS m_type, m.pr
 // neighborNodeColsMinimal is for labels lacking the shape above — the SSO graph's
 // Group/PermissionSet/CloudAccount/Repo Expand endpoints have no type/region/
 // account_id/score/signal columns, so projecting neighborNodeCols against them
-// is a Ladybug binder error ("Cannot find property exposed for m"), not a
+// is a graph engine binder error ("Cannot find property exposed for m"), not a
 // zero-row result — it would abort the whole neighbors() call. Fields absent
 // here read back as zero-value on explore.Node.
 const neighborNodeColsMinimal = `m.id AS m_id, m.name AS m_name, m.provider AS m_prov`
@@ -594,7 +497,7 @@ var neighborFullShapeLabels = map[string]bool{NodeAsset: true, NodeIamRole: true
 // neighborNodeColsPackage is the Package endpoint projection. Package is the one
 // expand endpoint that has no `provider` column either (schema.go gives it
 // id/name/ecosystem/version/score/has_kev/exploitable/cve_id/epss_score), so even
-// neighborNodeColsMinimal is a Ladybug binder error against it — "Cannot find
+// neighborNodeColsMinimal is a graph engine binder error against it — "Cannot find
 // property provider for m", which aborts the whole neighbors() call rather than
 // returning zero rows for that one branch.
 const neighborNodeColsPackage = `m.id AS m_id, m.name AS m_name, m.score AS m_score, ` +
@@ -634,7 +537,7 @@ func buildNeighborRels() []relSpec {
 	return out
 }
 
-func neighbors(conn *ladybug.Connection, ids []string, edgeTypes []string, dir string, budget QueryBudget) ([]explore.Edge, []explore.Node, bool, error) {
+func neighbors(q GraphQuerier, ids []string, edgeTypes []string, dir string, budget QueryBudget) ([]explore.Edge, []explore.Node, bool, error) {
 	if len(ids) == 0 {
 		return nil, nil, false, nil
 	}
@@ -664,7 +567,7 @@ func neighbors(conn *ladybug.Connection, ids []string, edgeTypes []string, dir s
 		includeOut = true
 	}
 
-	// edgeTypes (Ladybug rel-table labels, e.g. "ExposedToInternet") narrows the branch
+	// edgeTypes (graph engine rel-table labels, e.g. "ExposedToInternet") narrows the branch
 	// set, so the LIMIT applies after filtering — no over-fetch, no post-hoc Go filter.
 	var wantTypes map[string]bool
 	if len(edgeTypes) > 0 {
@@ -691,28 +594,20 @@ func neighbors(conn *ladybug.Connection, ids []string, edgeTypes []string, dir s
 		if len(outEdges) >= limit {
 			return nil
 		}
-		q := fmt.Sprintf(`%s WHERE n.id IN $ids RETURN n.id AS src_id, %s LIMIT %d`,
+		query := fmt.Sprintf(`%s WHERE n.id IN $ids RETURN n.id AS src_id, %s LIMIT %d`,
 			pattern, neighborColsFor(mLabel), limit)
-		prepared, err := conn.Prepare(q)
+		res, err := q.Query(query, args)
 		if err != nil {
-			return fmt.Errorf("neighbors prepare %s: %w", label, err)
-		}
-		defer prepared.Close()
-		res, err := conn.Execute(prepared, args)
-		if err != nil {
-			return fmt.Errorf("neighbors execute %s: %w", label, err)
+			return fmt.Errorf("neighbors %s: %w", label, err)
 		}
 		defer res.Close()
+		cols := res.Columns()
 		for res.HasNext() {
-			row, err := res.Next()
+			vals, err := res.Next()
 			if err != nil {
-				return fmt.Errorf("neighbors %s: next row: %w", label, err)
+				return fmt.Errorf("neighbors %s: %w", label, err)
 			}
-			m, err := row.GetAsMap()
-			row.Close()
-			if err != nil {
-				return fmt.Errorf("neighbors %s: read row: %w", label, err)
-			}
+			m := rowMap(cols, vals)
 			seedID := strVal(m["src_id"])
 			nodeID := strVal(m["m_id"])
 			e := explore.Edge{SrcID: seedID, DstID: nodeID, EdgeType: label}

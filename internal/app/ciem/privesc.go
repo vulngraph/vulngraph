@@ -9,7 +9,7 @@ import (
 // whose target is "any principal" rather than one concrete identity (e.g. a
 // grant that lets the holder assign roles to anyone). It is NOT a real graph
 // node — edge writers must skip it so they don't emit a can_escalate_to edge to
-// a nonexistent node that would be dropped at Ladybug insert.
+// a nonexistent node that would be dropped at the graph engine insert.
 const AnyPrincipal = "(any principal)"
 
 // principalTargetingActions are the actions whose resource scope names another

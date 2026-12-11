@@ -98,7 +98,7 @@ and rate limits independently of the synthetic fixture timings below.
 
 AWS/GCP cloud target declarations continue to join live inventory, now also from
 the workflow node. Edges retain declaration/unknown/execution conditions through
-Ladybug loading. Azure login client/tenant IDs are inventoried, but the existing
+graph loading. Azure login client/tenant IDs are inventoried, but the existing
 Azure connector supplies principal object IDs and role grants without the client
 ID/tenant mapping or federated credentials. Azure workflow identity resolution is
 explicitly unknown; no object-ID/client-ID guess or trust confirmation is made.
@@ -139,7 +139,7 @@ and retains previous inventory; it does not assert deletion from failed auth.
 
 No Postgres or ClickHouse columns/tables are added: versioned assets, JSON metadata,
 edge properties and the existing Goose retirement migrations provide the required
-storage. The Ladybug DDL and snapshot schema are bumped and the generated graph
+storage. The graph DDL and snapshot schema are bumped and the generated graph
 contract is regenerated. Storage integration tests exercise round trips, unknown
 observations, grant retirement and replay on a fresh migrated database.
 
@@ -385,7 +385,7 @@ that a complete live sync fits a single quota window or the current job deadline
 ## Validation completed
 
 Pinned Go 1.26.11 and golangci-lint 2.12.2 root/nested-module checks pass,
-including 110 root unit packages, nested Ladybug tests, integration-tag vet on
+including 110 root unit packages, the then-nested graph-engine binding tests, integration-tag vet on
 changed packages and targeted race tests for repository read reuse. Fresh isolated
 Postgres/ClickHouse migrations and the complete integration suite pass, including
 snapshot/unknown-edge persistence and idempotent grant retirement. Bun 1.4.5 lint,

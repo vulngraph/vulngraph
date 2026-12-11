@@ -47,21 +47,6 @@ test("a truncated latest run is flagged as incomplete", async () => {
   expect(screen.getByText("No baseline yet: no scheduled run has completed")).toBeInTheDocument();
 });
 
-test("a run on an oversized graph is flagged as possibly incomplete, never ok", async () => {
-  serve([
-    {
-      ...base,
-      last_attempt_at: "2026-10-20T00:00:00Z",
-      last_attempt_status: "incomplete",
-      last_attempt_error: "savedquery: multi-hop results may be incomplete",
-      last_attempt_trigger: "schedule",
-    },
-  ]);
-  const status = await screen.findByRole("status");
-  expect(status).toHaveTextContent(/may be incomplete: savedquery: multi-hop results may be incomplete/);
-  expect(status).not.toHaveTextContent(/: ok/);
-});
-
 test("a manual-only query that ran shows its latest run instead of 'never run'", async () => {
   serve([
     { ...base, schedule: "", last_attempt_at: "2026-10-20T00:00:00Z", last_attempt_status: "ok", last_attempt_trigger: "manual" },

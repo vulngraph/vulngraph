@@ -56,7 +56,7 @@ const (
 // systemPrompt is assembled at init. The node-label and relationship sections
 // are generated from the graphschema registry (graphschema.NodeLabelBlock,
 // graphschema.RelSchemaBlock), so the prompt can never advertise a label with no
-// node table or a rel that is not loaded into Ladybug — either one teaches
+// node table or a rel that is not loaded into the graph engine — either one teaches
 // queries that silently return zero rows. TestSystemPromptSchemaIsLoaded pins it.
 var systemPrompt = "You are a cloud security analyst for a single-tenant security graph platform. " +
 	"You investigate security issues using a combination of graph data and live cloud APIs.\n\n" +
@@ -103,7 +103,7 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"marked expected. Never recommend marking a critical, alert or emergency rule expected on recurrence alone. Only a " +
 	"person can mark a rule expected, in the workload's Runtime events panel: you cannot, so never say you did. Keep the " +
 	"answer under about 220 words, in plain language, without restating raw field lists.\n\n" +
-	"## Ladybug graph schema\n\n" +
+	"## In-memory graph schema\n\n" +
 	graphschema.NodeLabelBlock() + "\n" +
 	"Special sentinel: Asset {id:'internet'} — the target of confirmed and possible exposure edges. For confirmed direct exposure, require exposed = 1 on the source node.\n\n" +
 	graphschema.RelSchemaBlock() + "\n" +
@@ -121,7 +121,7 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"  collected, non-admin sso_permission_set; must_fix_class = 'controlled' means one of those.\n" +
 	"  For iam_user specifics (inactive, mfa_enabled, console_access, password_last_used_days,\n" +
 	"  active_key_count, policies), use get_asset(id) — these fields live in asset metadata,\n" +
-	"  not in the Ladybug graph. Filter by u.type = 'iam_user' in Cypher to scope to human users.\n\n" +
+	"  not in the in-memory graph. Filter by u.type = 'iam_user' in Cypher to scope to human users.\n\n" +
 	"Cypher constraints:\n" +
 	"- " + graphschema.FlagRule() + "\n" +
 	"- String metadata: use = 'true' / = 'false' for string-stored booleans (iam_user fields)\n" +
@@ -143,7 +143,7 @@ type Service struct {
 	findings   FindingLister
 	assets     AssetReader
 	compliance ComplianceReader
-	cypher     CypherRunner    // optional; nil when Ladybug graph is not available
+	cypher     CypherRunner    // optional; nil when in-memory graph is not available
 	live       LiveCaller      // optional; nil when live cloud tools are disabled
 	connectors ConnectorLister // optional; nil when connector listing is disabled
 	liveRole   auth.Role       // minimum role for the live tools (live_gate.go)
@@ -284,7 +284,7 @@ func (s *Service) toolDefs() []llm.Tool {
 		tools = append(tools, cloudtrailTool)
 	}
 
-	// Add Cypher graph tools when the Ladybug engine is available.
+	// Add Cypher graph tools when the graph engine is available.
 	if s.cypher != nil {
 		runCypherTool := llm.Tool{
 			Name:        "run_cypher",
@@ -293,7 +293,7 @@ func (s *Service) toolDefs() []llm.Tool {
 				Properties: map[string]any{
 					"query": map[string]any{
 						"type":        "string",
-						"description": "Read-only Ladybug Cypher query. Must start with MATCH and include RETURN and LIMIT.",
+						"description": "Read-only Cypher query. Must start with MATCH and include RETURN and LIMIT.",
 					},
 				},
 				Required: []string{"query"},
@@ -313,7 +313,7 @@ func runCypherDescription() string {
 	for _, l := range graphschema.QueryableNodeLabels() {
 		labels = append(labels, graphschema.CypherLabel(l))
 	}
-	return "Run a read-only Ladybug Cypher query against the security graph. " +
+	return "Run a read-only Cypher query against the security graph. " +
 		"Returns nodes and edges (attack paths, exposed assets, IAM escalation chains, etc.).\n" +
 		"Queryable node labels: " + strings.Join(labels, ", ") + " (no others; k8s workloads are K8sWorkload, NOT Asset). " +
 		"Every label's properties and every traversable relationship are in the graph schema section of the system prompt; get_graph_schema returns one label in full.\n" +
@@ -534,7 +534,7 @@ func (s *Service) callTool(ctx context.Context, name, inputJSON string) (string,
 
 func (s *Service) toolRunCypher(ctx context.Context, inputJSON string) (string, bool) {
 	if s.cypher == nil {
-		return "graph engine not available — Ladybug is not running", true
+		return "graph engine not available — the graph engine is not running", true
 	}
 	var in struct {
 		Query string `json:"query"`
@@ -555,7 +555,7 @@ func (s *Service) toolRunCypher(ctx context.Context, inputJSON string) (string, 
 	// every aggregate query look like an empty graph: `MATCH (n) RETURN labels(n),
 	// count(*)` came back as {"nodes":[],"count":0}, and the model reasonably
 	// concluded the graph was empty and told the user attack-path analysis was
-	// unavailable — while Ladybug held a large, populated graph. The HTTP path was
+	// unavailable — while the graph engine held a large, populated graph. The HTTP path was
 	// fixed for this; this consumer was not. count reflects whichever shape the
 	// query actually produced.
 	count := len(result.Nodes)
@@ -563,27 +563,16 @@ func (s *Service) toolRunCypher(ctx context.Context, inputJSON string) (string, 
 		count = len(result.Rows)
 	}
 	payload := map[string]any{
-		"nodes":                       result.Nodes,
-		"edges":                       result.Edges,
-		"columns":                     result.Columns,
-		"rows":                        result.Rows,
-		"truncated":                   result.Truncated,
-		"count":                       count,
-		"multi_hop_may_be_incomplete": result.MultiHopMayBeIncomplete,
-	}
-	if result.MultiHopMayBeIncomplete {
-		payload["warning"] = multiHopWarning
+		"nodes":     result.Nodes,
+		"edges":     result.Edges,
+		"columns":   result.Columns,
+		"rows":      result.Rows,
+		"truncated": result.Truncated,
+		"count":     count,
 	}
 	out, _ := json.Marshal(payload)
 	return string(out), false
 }
-
-// multiHopWarning goes to the model with a result the graph engine flagged, so
-// it does not report a possibly short multi-hop answer as the whole picture.
-const multiHopWarning = "A graph node table is above one engine node group (ladybug#1341): " +
-	"multi-hop and variable-length matches in this query may have missed relationships, so " +
-	"fewer paths than exist may be listed. Single-hop matches are unaffected. Tell the user " +
-	"the result may be incomplete; never present a missing path as proof there is none."
 
 func (s *Service) toolListFindings(ctx context.Context, inputJSON string) (string, bool) {
 	var in struct {

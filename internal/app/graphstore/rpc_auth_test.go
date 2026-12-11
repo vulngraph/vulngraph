@@ -37,7 +37,7 @@ func TestRequireRPCSecret(t *testing.T) {
 	t.Run("wrong secret is rejected", func(t *testing.T) {
 		h := requireRPCSecret("s3cr3t", ok)
 		req := httptest.NewRequest(http.MethodPost, "/internal/graph/cypher", nil)
-		req.Header.Set(explore.LadybugRPCAuthHeader, "wrong")
+		req.Header.Set(explore.EngineRPCAuthHeader, "wrong")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusForbidden, rec.Code)
@@ -46,7 +46,7 @@ func TestRequireRPCSecret(t *testing.T) {
 	t.Run("correct secret passes", func(t *testing.T) {
 		h := requireRPCSecret("s3cr3t", ok)
 		req := httptest.NewRequest(http.MethodPost, "/internal/graph/cypher", nil)
-		req.Header.Set(explore.LadybugRPCAuthHeader, "s3cr3t")
+		req.Header.Set(explore.EngineRPCAuthHeader, "s3cr3t")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code)

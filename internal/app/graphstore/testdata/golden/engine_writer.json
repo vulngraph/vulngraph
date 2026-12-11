@@ -1,0 +1,5 @@
+{
+  "MATCH (n:Asset) RETURN n.score": "ok [\"n.score\"] rows=7 sha=ba44eaabd2c82e82",
+  "MATCH (n:IamRole) RETURN n": "ok [\"n\"] rows=2 sha=5c5a430e34617336",
+  "MATCH (n:Package) RETURN n.cve_id, n.epss_score": "ok [\"n.cve_id\",\"n.epss_score\"] rows=1 sha=7671121bde842add"
+}

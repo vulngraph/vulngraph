@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
-	"github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
+	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
 // Each catalogue question below runs through RunCypherBudget, the path the
@@ -47,7 +47,7 @@ func (s truncatedEdges) AllEdges(ctx context.Context, p asset.SyncProjection) (a
 
 func syncCatalogueFixture(t *testing.T, assets []asset.Asset, edges EdgeSource, sigs map[string]NodeSignals) *Service {
 	t.Helper()
-	svc, err := Open("", 128, 0, 0, "")
+	svc, err := Open(128, 0, "")
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
 	require.NoError(t, svc.SyncFromSources(t.Context(), 0, stubAssets{assets}, edges, stubSignals{sigs}))
@@ -77,19 +77,38 @@ func catalogueGraph(t *testing.T, svc *Service, id string) (nodes, edges []strin
 func catalogueNodeTuples(t *testing.T, svc *Service, id string) []string {
 	t.Helper()
 	var out []string
-	require.NoError(t, svc.withCypher(t.Context(), func(conn *ladybug.Connection) error {
-		for _, row := range queryRows(t, conn, uiCypherExample(t, id)) {
+	require.NoError(t, svc.withCypher(t.Context(), func(q GraphQuerier) error {
+		rows, err := querierRows(q, uiCypherExample(t, id))
+		for _, row := range rows {
 			var ids []string
 			for _, v := range row {
-				if n, ok := v.(ladybug.Node); ok {
+				if n, ok := v.(explore.NodeValue); ok {
 					ids = append(ids, strVal(n.Properties["id"]))
 				}
 			}
 			out = append(out, strings.Join(ids, " "))
 		}
-		return nil
+		return err
 	}), id)
 	return out
+}
+
+// querierRows reads every row of a caller-supplied query.
+func querierRows(q GraphQuerier, cypher string) ([][]any, error) {
+	res, err := q.QueryUntrusted(cypher, cypherResultBudget)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Close()
+	var out [][]any
+	for res.HasNext() {
+		row, err := res.Next()
+		if err != nil {
+			return out, err
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 // catalogueRow is one expected result row: the node ids it returns, in RETURN
@@ -391,11 +410,12 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 		// Base scores 50, 50, 40, 30; the served score is after BFS propagation,
 		// so the order is pinned, with the gsa-1 tie, rather than the values.
 		var scores []int64
-		require.NoError(t, svc.withCypher(t.Context(), func(conn *ladybug.Connection) error {
-			for _, row := range queryRows(t, conn, uiCypherExample(t, q)) {
-				scores = append(scores, int64(row[3].(ladybug.Node).Properties["score"].(int32)))
+		require.NoError(t, svc.withCypher(t.Context(), func(gq GraphQuerier) error {
+			rows, err := querierRows(gq, uiCypherExample(t, q))
+			for _, row := range rows {
+				scores = append(scores, int64(row[3].(explore.NodeValue).Properties["score"].(int32)))
 			}
-			return nil
+			return err
 		}))
 		require.Len(t, scores, 4)
 		require.Equal(t, scores[0], scores[1], "both gsa-1 rows carry its score")
@@ -460,7 +480,7 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 	// -2 only reaches a served graph on a cold start: the fidelity gate refuses
 	// a truncated fetch and publishes the same shape only once the refusal is
 	// older than minRepeatAge with nothing else being served.
-	partial, err := Open("", 128, 0, 0, "")
+	partial, err := Open(128, 0, "")
 	require.NoError(t, err)
 	t.Cleanup(partial.Close)
 	ringAssets, ringEdges = catalogueReachFixture()

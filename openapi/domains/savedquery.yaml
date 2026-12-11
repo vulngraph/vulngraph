@@ -1,5 +1,5 @@
 # Savedquery domain (internal/app/savedquery). Named, optionally-scheduled Cypher
-# detections over the Ladybug graph; admin-only writes. Queries must be read-only
+# detections over the in-memory graph; admin-only writes. Queries must be read-only
 # Cypher — write operations are rejected at create/update.
 components:
   pathItems:
@@ -76,9 +76,7 @@ components:
           Manual trigger; records a run in the history. A manual run never alerts and
           never moves the change-detection baseline (last_run_at / last_result_count),
           which only a complete scheduled run advances. A result truncated at the row
-          budget is returned with the truncation in `error`, and so is a result the
-          graph engine flagged multi-hop-may-be-incomplete (a node table above one
-          engine node group on an older worker, ladybug#1341; fixed in the pinned v0.22.3 engine).
+          budget is returned with the truncation in `error`.
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         responses:
           '200':
@@ -139,13 +137,10 @@ components:
             Absent when it has never run.
         last_attempt_status:
           type: string
-          enum: [ok, truncated, incomplete, failed]
+          enum: [ok, truncated, failed]
           description: >-
             Outcome of the latest run: ok, truncated (hit the row budget; its
-            counts are partial and did not move the baseline), incomplete (the
-            graph engine has a node table above one engine node group, so
-            multi-hop and variable-length matches may have missed relationships;
-            the run still counts and may move the baseline) or failed (the
+            counts are partial and did not move the baseline) or failed (the
             query errored, or its change alert was not delivered or matched no
             channel). Absent when it has never run.
         last_attempt_error: { type: string, description: The latest run's error; absent when it succeeded or never ran. }

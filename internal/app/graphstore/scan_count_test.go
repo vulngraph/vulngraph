@@ -5,15 +5,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 )
 
 // scanCount used to leave the count at 0 on a missing row or an unexpected
 // type, so a failed read looked like an empty graph. Each failure must be an
 // error, and only a real count — zero included — a value.
 func TestScanCount(t *testing.T) {
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -30,8 +28,8 @@ func TestScanCount(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var n int64
 			var cErr error
-			require.NoError(t, svc.withRead(context.Background(), defaultQueryTimeout, func(conn *ladybug.Connection) error {
-				res, qErr := conn.Query(tc.query)
+			require.NoError(t, svc.withRead(context.Background(), defaultQueryTimeout, func(q GraphQuerier) error {
+				res, qErr := q.Query(tc.query, nil)
 				if qErr != nil {
 					return qErr
 				}

@@ -62,7 +62,7 @@ func TestSupplyChainExposure_NonK8sWorkloads(t *testing.T) {
 // TestAssessMustFix_ExposedECSServiceWithKEVPackage is the end-to-end case the
 // ECS image coverage exists for: a KEV-listed CVE in a package inside an image
 // that a publicly reachable ECS service runs must classify elevated — through
-// the ClickHouse lineage alone (Ladybug down) and through the internet-hops BFS
+// the ClickHouse lineage alone (graph engine down) and through the internet-hops BFS
 // alone (an ALB-fronted service, whose exposure is one routes_to hop away and
 // so only the BFS sees it).
 func TestAssessMustFix_ExposedECSServiceWithKEVPackage(t *testing.T) {

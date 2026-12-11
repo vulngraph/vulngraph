@@ -1,6 +1,8 @@
 # ADR 095 — Run upstream LadybugDB, unmodified
 
-**Status:** accepted (2026-10-22)
+> Superseded by [ADR 101](101-native-graph-engine.md): LadybugDB is replaced by a native Go graph engine. The remainder is historical.
+
+**Status:** superseded by [ADR 101](101-native-graph-engine.md) (accepted 2026-10-22)
 
 ## Context
 

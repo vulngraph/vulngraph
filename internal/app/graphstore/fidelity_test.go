@@ -37,7 +37,7 @@ func largeEstateShapes() (healthy, degraded fidelityShape) {
 	}
 	// The degraded build: every bulk-tier type at exactly zero, critical tier intact
 	// (a few rows of ordinary churn), and the node loss that follows from it once
-	// filterLadybugAssets prunes the newly edgeless packages and DNS records.
+	// filterEngineAssets prunes the newly edgeless packages and DNS records.
 	degraded = fidelityShape{Assets: 246000, TotalEdges: 624000, ByType: map[string]int{}}
 	for et, n := range healthy.ByType {
 		degraded.ByType[et] = n
@@ -152,7 +152,7 @@ func TestCheckFidelity_AcceptOnRepeat(t *testing.T) {
 	require.False(t, second.Refuse)
 	assert.Contains(t, second.Reason, "PUBLISHED ON REPEAT")
 
-	// The River retry. A refusal returns an error, so ladybug_rebuild is retried within
+	// The River retry. A refusal returns an error, so graph_rebuild is retried within
 	// seconds; that retry produces an identical shape and must NOT count as a second
 	// independent observation, or the safety valve becomes a 30-second bypass.
 	retry := &pendingRefusal{shape: degraded, age: 20 * time.Second}
@@ -213,7 +213,7 @@ func (f *fidelityEdges) VerifyDepartedAssets(context.Context, []string) (map[str
 // topology, and nothing that marks a successful build was touched.
 func TestSyncFromSources_AbandonsADegradedRebuild(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -293,7 +293,7 @@ func TestSyncFromSources_AbandonsADegradedRebuild(t *testing.T) {
 // look survivable but the fetch told us it failed.
 func TestSyncFromSources_RefusesASelfReportedPartialFetch(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -310,7 +310,7 @@ func TestSyncFromSources_RefusesASelfReportedPartialFetch(t *testing.T) {
 	err = svc.SyncFromSources(ctx, 0, stubAssets{assets}, src, stubSignals{nil})
 	require.ErrorIs(t, err, ErrRebuildRefused)
 	assert.False(t, svc.EdgeFetchComplete(),
-		"graph_ladybug_edge_fetch_complete must read 0 after a self-reported partial fetch")
+		"graph_engine_edge_fetch_complete must read 0 after a self-reported partial fetch")
 	assert.Equal(t, int64(1), svc.FidelityStats().Refusals)
 
 	// Repetition does not buy it a publish, unlike a Layer-2 shape change.
@@ -326,7 +326,7 @@ func TestSyncFromSources_RefusesASelfReportedPartialFetch(t *testing.T) {
 // names the asset truncation rather than labelling it an edge-fetch problem.
 func TestSyncFromSources_RefusesATruncatedAssetLoad(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -339,7 +339,7 @@ func TestSyncFromSources_RefusesATruncatedAssetLoad(t *testing.T) {
 	err = svc.SyncFromSources(ctx, 0, truncatedAssets{assets}, src, stubSignals{nil})
 	require.ErrorIs(t, err, ErrRebuildRefused)
 	assert.False(t, svc.AssetFetchComplete(),
-		"graph_ladybug_asset_fetch_complete must read 0 after a truncated asset load")
+		"graph_engine_asset_fetch_complete must read 0 after a truncated asset load")
 	assert.True(t, svc.EdgeFetchComplete(), "the edge fetch itself was whole")
 	stats := svc.FidelityStats()
 	assert.Equal(t, int64(1), stats.Refusals)
@@ -373,13 +373,13 @@ func TestCheckFidelity_NoBaselineButSnapshotShapeArmsLayer2(t *testing.T) {
 
 // TestLoadFromSnapshot_SchemaBumpArmsBaselineFromShapeNotGraph proves the
 // LoadFromSnapshot half of case 1 end-to-end: a snapshot written under an OLD
-// SchemaVersion cannot warm-start the graph (ErrSnapshotStale, no in-place Ladybug
+// SchemaVersion cannot warm-start the graph (ErrSnapshotStale, no in-place the graph engine
 // migration), but its shape must still arm the fidelity baseline, so the very next
 // SyncFromSources — the first build after the deploy — has a Layer-2 opinion instead
 // of the empty-baseline fail-open.
 func TestLoadFromSnapshot_SchemaBumpArmsBaselineFromShapeNotGraph(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "ladybug.snap")
+	path := filepath.Join(t.TempDir(), "graph engine.snap")
 
 	// A small but realistic pre-deploy shape: a bulk-tier type well above
 	// minTypeBaselineRows (contains_data) plus a critical-tier type that survives the
@@ -405,13 +405,13 @@ func TestLoadFromSnapshot_SchemaBumpArmsBaselineFromShapeNotGraph(t *testing.T) 
 		Edges:         edges,
 	}))
 
-	svc, err := Open("", 64, 0, 0, path)
+	svc, err := Open(64, 0, path)
 	require.NoError(t, err)
 	defer svc.Close()
 
 	err = svc.LoadFromSnapshot(ctx, stubSignals{nil})
 	require.ErrorIs(t, err, ErrSnapshotStale,
-		"a schema-version mismatch must still refuse to warm-start the GRAPH — there is no in-place Ladybug migration")
+		"a schema-version mismatch must still refuse to warm-start the GRAPH — there is no in-place the graph engine migration")
 	require.False(t, svc.Ready(), "the graph itself must not come up from a stale-schema snapshot")
 
 	// The baseline is armed from the snapshot's shape even though the graph load
@@ -424,7 +424,7 @@ func TestLoadFromSnapshot_SchemaBumpArmsBaselineFromShapeNotGraph(t *testing.T) 
 	require.False(t, baseline.empty(), "LoadFromSnapshot must arm the fidelity baseline even on ErrSnapshotStale (case 1)")
 
 	degraded := fidelityShape{
-		Assets:     baseline.Assets - 200, // os_package/host rows fall out once edgeless, mirroring filterLadybugAssets
+		Assets:     baseline.Assets - 200, // os_package/host rows fall out once edgeless, mirroring filterEngineAssets
 		TotalEdges: 100,
 		ByType:     map[string]int{"contains_data": 0, "has_role": 100},
 	}
@@ -469,7 +469,7 @@ func TestCheckFidelity_ColdStartEscapesLayer1OnRepeat(t *testing.T) {
 // flips false and a further partial fetch goes back to refusing unconditionally.
 func TestSyncFromSources_ColdStartPublishesADegradedGraphOnRepeat(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -603,7 +603,7 @@ func TestFidelityState_RecordRefusal_RetryDoesNotResetTheAgeClock(t *testing.T) 
 	const episodeStart = int64(1_000_000)
 	f.recordRefusal(shrink(0.60), "original refusal", episodeStart)
 
-	// River retries ladybug_rebuild seconds later, re-reading ClickHouse and hitting
+	// River retries graph_rebuild seconds later, re-reading ClickHouse and hitting
 	// the identical refused shape again.
 	f.recordRefusal(shrink(0.60), "retry", episodeStart+5)
 	f.recordRefusal(shrink(0.60), "retry", episodeStart+30)
@@ -656,7 +656,7 @@ func TestFidelityState_RecordRefusal_NewEpisodeResetsTheAgeClock(t *testing.T) {
 // round-trips a written record, and a cleared or never-written path reads back as
 // "nothing pending" rather than erroring.
 func TestFidelityPersist_WriteReadClearRoundTrip(t *testing.T) {
-	path := refusalRecordPath(filepath.Join(t.TempDir(), "ladybug.snap"))
+	path := refusalRecordPath(filepath.Join(t.TempDir(), "graph engine.snap"))
 	require.NotEmpty(t, path)
 
 	_, ok := readRefusalRecord(path)
@@ -697,10 +697,10 @@ func TestFidelityPersist_EmptySnapshotPathIsANoOp(t *testing.T) {
 // clock over from the new process's zero state.
 func TestLoadFromSnapshot_RearmsAPendingRefusalAfterACrash(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "ladybug.snap")
+	path := filepath.Join(t.TempDir(), "graph engine.snap")
 	assets, edges, sigs := digestFixture()
 
-	first, err := Open("", 64, 0, 0, path)
+	first, err := Open(64, 0, path)
 	require.NoError(t, err)
 	require.NoError(t, first.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
 	require.NoError(t, first.LoadFromSnapshot(ctx, stubSignals{sigs})) // no-op path aside; ensures a snapshot exists (already written by the full sync above)
@@ -715,7 +715,7 @@ func TestLoadFromSnapshot_RearmsAPendingRefusalAfterACrash(t *testing.T) {
 	first.Close() // simulate the crash: this process's in-memory fidelityState is gone
 
 	// Second life: a brand-new Service, fresh in-memory state.
-	second, err := Open("", 64, 0, 0, path)
+	second, err := Open(64, 0, path)
 	require.NoError(t, err)
 	defer second.Close()
 	require.NoError(t, second.LoadFromSnapshot(ctx, stubSignals{sigs}))

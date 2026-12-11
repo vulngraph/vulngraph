@@ -1,0 +1,40 @@
+{{- if .Values.graphEngine.enabled }}
+# Internal ClusterIP service exposing the worker's graph engine RPC on :8090.
+# Reachable only within the cluster; serve pod queries it via GRAPH_RPC_URL.
+apiVersion: v1
+kind: Service
+metadata:
+  name: graph-engine-internal
+  labels:
+    {{- include "graph.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: graph
+    app.kubernetes.io/component: worker
+  ports:
+    - name: rpc
+      port: 8090
+      targetPort: 8090
+      protocol: TCP
+---
+# Health must remain reachable when native graph readiness is false. The RPC
+# secret is still required; query clients use the ready-only service above.
+apiVersion: v1
+kind: Service
+metadata:
+  name: graph-engine-status
+  labels:
+    {{- include "graph.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: graph
+    app.kubernetes.io/component: worker
+  ports:
+    - name: status
+      port: 8090
+      targetPort: 8090
+      protocol: TCP
+{{- end }}

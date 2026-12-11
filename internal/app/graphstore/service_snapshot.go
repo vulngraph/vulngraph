@@ -48,7 +48,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 		// (ErrSnapshotStale). Layer 2 must still get a baseline here, or the very
 		// first post-deploy build — exactly the moment a producer regression is
 		// most likely — would go unchecked. The snapshot cannot seed the GRAPH across a version bump (no
-		// in-place Ladybug migration). Project its shape onto the current load set
+		// in-place the graph engine migration). Project its shape onto the current load set
 		// so deliberately excluded inventory does not look like lost topology.
 		// See ReadSnapshotShapeAnyVersion.
 		if errors.Is(err, ErrSnapshotStale) {
@@ -83,7 +83,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 		}
 	}
 
-	snap.Assets = filterLadybugAssets(snap.Assets, snap.Edges)
+	snap.Assets = filterEngineAssets(snap.Assets, snap.Edges)
 	ov := newReachOverlay(snap.Edges)
 
 	boosted, bfsErr := computeBoostedScores(ctx, snap.Assets, snap.Edges)
@@ -91,44 +91,47 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 		return fmt.Errorf("LoadFromSnapshot: %w", bfsErr)
 	}
 
-	if err := s.replacementHeadroom(ctx); err != nil {
+	sourceRows := int64(len(snap.Assets) + len(snap.Edges))
+	if err := s.replacementHeadroom(ctx, sourceRows); err != nil {
 		return err
 	}
-	newDB, err := openAndInit(s.bufferMB, s.poolSize, s.queryThreads)
+	newDB, err := s.newEngine()
 	if err != nil {
 		return fmt.Errorf("LoadFromSnapshot: %w", err)
 	}
-	wc, err := newDB.newWriteConn()
+	ld, err := newDB.Load()
 	if err != nil {
-		newDB.close()
-		return fmt.Errorf("LoadFromSnapshot: write conn: %w", err)
+		newDB.Close()
+		return fmt.Errorf("LoadFromSnapshot: %w", err)
 	}
 	s.reachComplete.Store(snap.ReachComplete)
 	// verifyExpired is nil here on purpose: the fast-boot path from a PVC snapshot
 	// deliberately avoids a ClickHouse round trip, and any endpoint misclassified
 	// as endpoint_absent instead of endpoint_expired for this one load is corrected
 	// within seconds by the background refresh that runs after warm start.
-	loadStats, err := bulkSyncCopy(ctx, wc, snap.Assets, snap.Edges, ov, sigByResource, snap.ReachComplete, s.resolveLoadThreads(), nil, boosted)
+	loadStats, err := loadGraph(ctx, ld, snap.Assets, snap.Edges, ov, sigByResource, snap.ReachComplete, nil, boosted)
 	if err != nil {
-		wc.Close()
-		newDB.close()
-		return fmt.Errorf("LoadFromSnapshot: bulkSyncCopy: %w", err)
+		ld.Close()
+		newDB.Close()
+		return fmt.Errorf("LoadFromSnapshot: %w", err)
 	}
 	s.storeLoadStats(ctx, loadStats)
-	wc.Close()
+	ld.Close()
 
 	// COPY has stored the final scores; the snapshot's base observations remain
 	// unchanged for digest verification and the next source comparison.
 	finals := finalRiskScores(snap.Assets, boosted)
 	s.lastScores.Store(&finals)
+	size := graphSize{bytes: newDB.MemoryBytes(), sourceRows: sourceRows}
 
 	s.mu.Lock()
 	old := s.db
 	s.db = newDB
 	s.publishNodeTableRows(loadStats.nodeTableRows)
+	s.liveSize.Store(&size)
 	s.mu.Unlock()
 	if old != nil {
-		old.close()
+		old.Close()
 	}
 
 	// Seed the load-digest gate from the header so the follow-up sync can skip

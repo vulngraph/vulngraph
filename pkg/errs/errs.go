@@ -40,6 +40,9 @@ const (
 	CodeTimeout      Code = 5
 	CodeInternal     Code = 6
 	CodeUnavailable  Code = 7
+	// CodeUnprocessable is a well-formed request the server will not carry
+	// out, such as a query past a resource limit (422).
+	CodeUnprocessable Code = 8
 )
 
 func (c Code) String() string {
@@ -58,6 +61,8 @@ func (c Code) String() string {
 		return "INTERNAL"
 	case CodeUnavailable:
 		return "UNAVAILABLE"
+	case CodeUnprocessable:
+		return "UNPROCESSABLE"
 	default:
 		return "UNKNOWN"
 	}
@@ -118,6 +123,8 @@ func (e *Error) HTTPStatus() int {
 		return http.StatusGatewayTimeout
 	case CodeUnavailable:
 		return http.StatusServiceUnavailable
+	case CodeUnprocessable:
+		return http.StatusUnprocessableEntity
 	default:
 		return http.StatusInternalServerError
 	}
@@ -147,6 +154,11 @@ func Unavailable(msg string) error { return &Error{code: CodeUnavailable, msg: m
 // Timeout creates a gateway-timeout error (504) — an upstream engine or
 // service did not answer within its deadline.
 func Timeout(msg string) error { return &Error{code: CodeTimeout, msg: msg} }
+
+// Unprocessable creates an unprocessable-content error (422) — a valid
+// request that exceeded a limit the server keeps, such as a graph query's
+// memory pool.
+func Unprocessable(msg string) error { return &Error{code: CodeUnprocessable, msg: msg} }
 
 // Wrap wraps an error with a context message, preserving the error chain.
 func Wrap(err error, msg string) error {
@@ -239,6 +251,8 @@ func problemType(status int) string {
 		return "/errors/conflict"
 	case http.StatusRequestEntityTooLarge:
 		return "/errors/payload-too-large"
+	case http.StatusUnprocessableEntity:
+		return "/errors/unprocessable"
 	case http.StatusTooManyRequests:
 		return "/errors/rate-limited"
 	case http.StatusServiceUnavailable:
@@ -265,6 +279,8 @@ func problemTitle(status int) string {
 		return "Conflict"
 	case http.StatusRequestEntityTooLarge:
 		return "Payload Too Large"
+	case http.StatusUnprocessableEntity:
+		return "Unprocessable Content"
 	case http.StatusTooManyRequests:
 		return "Too Many Requests"
 	case http.StatusServiceUnavailable:

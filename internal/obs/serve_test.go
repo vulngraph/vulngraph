@@ -32,8 +32,8 @@ func TestListenAndServeExposesMetrics(t *testing.T) {
 
 	body := getWithRetry(t, "http://"+addr+"/metrics")
 	for _, want := range []string{
-		"graph_river_queue_depth", "graph_ladybug_node_count", "graph_connector_stale",
-		"graph_job_runs_total", "graph_ladybug_rebuild_duration_seconds", "go_goroutines",
+		"graph_river_queue_depth", "graph_engine_node_count", "graph_connector_stale",
+		"graph_job_runs_total", "graph_engine_rebuild_duration_seconds", "go_goroutines",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics output missing %q", want)

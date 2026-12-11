@@ -280,7 +280,7 @@ type PackageRunner struct {
 	InventoryAt time.Time
 }
 
-// AssetSyncResult is the outcome of the bulk asset fetch for the Ladybug sync.
+// AssetSyncResult is the outcome of the bulk asset fetch for the graph engine sync.
 // Truncated is set when the fetch hit syncAssetLimit: the graph may be
 // missing assets, so the build must treat its coverage as incomplete.
 type AssetSyncResult struct {
@@ -288,7 +288,7 @@ type AssetSyncResult struct {
 	Truncated bool
 }
 
-// EdgeSyncResult is the outcome of a bulk edge fetch for the Ladybug sync: the
+// EdgeSyncResult is the outcome of a bulk edge fetch for the graph engine sync: the
 // edges plus completeness accounting, so the graph build can distinguish "this
 // node has no attack path" from "we didn't fetch the edges that would show one".
 type EdgeSyncResult struct {

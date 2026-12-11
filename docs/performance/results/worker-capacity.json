@@ -171,13 +171,13 @@
         "count": "2"
       },
       {
-        "kind": "ladybug_rebuild",
+        "kind": "graph_rebuild",
         "queue": "graph",
         "state": "available",
         "count": "1"
       },
       {
-        "kind": "ladybug_rebuild",
+        "kind": "graph_rebuild",
         "queue": "graph",
         "state": "completed",
         "count": "10"
@@ -253,7 +253,7 @@
       "enrich_sweep": 11,
       "enrich": 1010,
       "correlate": 0,
-      "ladybug_rebuild": 14
+      "graph_rebuild": 14
     },
     "completed_jobs_created_to_completed": {
       "sync_connector": {
@@ -277,7 +277,7 @@
         "p99_seconds": 29.387356996536255,
         "max_seconds": 29.387356996536255
       },
-      "ladybug_rebuild": {
+      "graph_rebuild": {
         "count": 10,
         "p50_seconds": 5.6779420375823975,
         "p95_seconds": 17.825613975524902,

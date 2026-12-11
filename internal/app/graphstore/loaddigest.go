@@ -10,7 +10,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-// loadDigest is a content fingerprint of everything a Ladybug rebuild loads, split so
+// loadDigest is a content fingerprint of everything a graph engine rebuild loads, split so
 // the cheap paths can be told apart:
 //
 //	Topo unchanged  => the rebuilt graph would be identical in every column that is
@@ -26,7 +26,7 @@ import (
 // never. RiskScore IS a BFS input, so a Scores change still can't be ignored —
 // it takes the refreshScores path, which re-runs the in-memory BFS and
 // rewrites the score column in place. A RiskScore flip that changes graph
-// MEMBERSHIP (filterLadybugAssets keeps score>0 assets) still lands in Topo,
+// MEMBERSHIP (filterEngineAssets keeps score>0 assets) still lands in Topo,
 // because the digest is computed over the post-filter slice.
 //
 // A simple "bump a counter after every sweep" version signal doesn't work
@@ -77,7 +77,7 @@ var riskScoreColIdx = func() map[string]int {
 }()
 
 // computeLoadDigest fingerprints the load set. It must be called with the same values
-// bulkSyncCopy will receive — in particular the POST-filterLadybugAssets asset slice,
+// loadGraph will receive — in particular the POST-filterEngineAssets asset slice,
 // which drops a large share of assets and depends on the edge set.
 //
 // The topology half is derived by running streamNodeRows with NIL signals. That is the
@@ -252,15 +252,15 @@ const (
 // satisfies it — declared here rather than imported so graphstore keeps no infra
 // dependency, and wired from cmd/graph.
 //
-// Recorded INSIDE the service, not in the caller's closure: an observation in the
-// worker's ladybug-sync closure would never see a serve-pod rebuild, even though
-// both pods expose /metrics.
+// Recorded INSIDE the service, not in the caller's closure: only the service
+// knows which path (full, signals, noop) a sync took and how long each phase of
+// a full rebuild ran.
 type SyncRecorder interface {
-	ObserveLadybugSync(path string, seconds float64)
-	// ObserveLadybugPhase attributes one phase of a full rebuild. Without it the
+	ObserveEngineSync(path string, seconds float64)
+	// ObserveEnginePhase attributes one phase of a full rebuild. Without it the
 	// only rebuild signal is the total, which makes tuning a guessing game
 	// since the log line that would carry the decomposition rotates away.
-	ObserveLadybugPhase(phase string, seconds float64)
+	ObserveEnginePhase(phase string, seconds float64)
 }
 
 // WithSyncMetrics wires sync-path reporting. Optional; nil disables it.
@@ -273,7 +273,7 @@ func (s *Service) WithSyncMetrics(r SyncRecorder) *Service {
 func (s *Service) recordSyncPath(path string, elapsed time.Duration) {
 	s.lastSyncPath.Store(path)
 	if s.syncRecorder != nil {
-		s.syncRecorder.ObserveLadybugSync(path, elapsed.Seconds())
+		s.syncRecorder.ObserveEngineSync(path, elapsed.Seconds())
 	}
 }
 

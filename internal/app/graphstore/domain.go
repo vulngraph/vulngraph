@@ -1,20 +1,23 @@
-// Package graphstore holds the in-memory LadybugDB projection of the graph
+// Package graphstore holds the in-memory projection of the graph
 // (upstream engine, linked unmodified; ADR 095). It serves multi-hop Cypher
 // (pre-baked named queries in named_queries.go plus read-only caller queries
 // checked by graphquery.IsReadOnly) and directed risk propagation computed in Go
 // (bfs.go). explore falls back to a ClickHouse BFS when the RPC is unavailable.
 //
 // Architecture:
-//   - Ladybug lives in the worker pod (single writer, ReadWriteOnce PVC safe).
+//   - The graph engine lives in the worker pod (single writer, ReadWriteOnce PVC safe).
 //   - serve queries it via an internal RPC (handler.go exposes :8090).
-//   - ClickHouse stays the authoritative source of truth; Ladybug is rebuilt from
+//   - ClickHouse stays the authoritative source of truth; the graph engine is rebuilt from
 //     it after each correlate sweep (duration is reported by
-//     graph_ladybug_rebuild_duration_seconds, per phase in sync_phases.go). The
+//     graph_engine_rebuild_duration_seconds, per phase in sync_phases.go). The
 //     PVC is a disposable cache: delete it and the next correlate sweep rebuilds
 //     it from ClickHouse.
 package graphstore
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -123,14 +126,14 @@ const (
 )
 
 // edgeTypeToRel maps the edge_type values produced by correlate/collectors to
-// Ladybug rel table names. Unknown edge types fall back to the generic Edge table.
+// The graph engine rel table names. Unknown edge types fall back to the generic Edge table.
 // Derived from the internal/graphschema registry — edit the registry,
 // not this map. Routing rationale lives there: sg_allows_from→AllowsFrom (trust
 // direction), runs_in/targets/routes_to→Accesses (generic containment; the
 // package-sourced runs_in reroute to RunsIn happens in buildEdgeRows).
 var edgeTypeToRel = graphschema.EdgeTypeToRel()
 
-// assetTypeToNode maps asset type strings to Ladybug node table names.
+// assetTypeToNode maps asset type strings to the graph engine node table names.
 // All asset types not listed here map to NodeAsset (the catch-all).
 //
 // Adding an entry here is a load-time hazard, not a cosmetic choice: promoting a
@@ -176,7 +179,7 @@ var assetTypeToNode = map[string]string{
 	"sso_permission_set": NodeSSOPermSet,
 }
 
-// NodeLabelFor returns the Ladybug node table for a given asset type.
+// NodeLabelFor returns the graph engine node table for a given asset type.
 func NodeLabelFor(assetType string) string {
 	if label, ok := assetTypeToNode[assetType]; ok {
 		return label
@@ -184,7 +187,7 @@ func NodeLabelFor(assetType string) string {
 	return NodeAsset
 }
 
-// RelTableFor returns the Ladybug rel table for a given edge type, plus whether
+// RelTableFor returns the graph engine rel table for a given edge type, plus whether
 // it was a known type (false = falls back to generic Edge table).
 func RelTableFor(edgeType string) (string, bool) {
 	if rel, ok := edgeTypeToRel[edgeType]; ok {
@@ -193,42 +196,51 @@ func RelTableFor(edgeType string) (string, bool) {
 	return "Edge", false
 }
 
-// SchemaVersion is bumped whenever the DDL or the loading set (which rows the
-// loader fetches/populates) changes. It gates the PVC snapshot: ReadSnapshot
-// rejects a snapshot built under a different version, forcing a full rebuild
-// from ClickHouse rather than silently loading against a shape the running
-// binary no longer shares. A loading-set-only change needs the bump just as
-// much as a DDL change — restoring an old snapshot after one would serve a
-// different (not merely older) set of rows. (The _SchemaMeta node is written
-// for debugging only — every boot opens a fresh :memory: DB with current DDL,
-// so there is no in-place migration to detect.)
+// SchemaVersion is the registry fingerprint (ADR 101): a hash of the graph
+// schema the projection is built to, the DDL and the internal/graphschema
+// registry it derives from (labels, rels, edge types and the loaded set). It
+// gates the PVC snapshot: ReadSnapshot rejects a snapshot built under another
+// fingerprint, forcing a full rebuild from ClickHouse rather than loading
+// against a shape the running binary no longer shares. A change to the
+// registry or the DDL changes it on its own; a loading-set change made
+// elsewhere (which rows the loader fetches) must change the registry or
+// schemaLoadRevision.
 //
-// A bug class to check on every bump: a node label gets promoted off
+// A bug class to check on every schema change: a node label gets promoted off
 // the generic Asset/K8sWorkload catch-all, but a rel table declared FROM/TO the
 // old label is not rerouted, so the loader's node-match silently discards every
 // edge on that endpoint. See producer_label_test.go and the assetTypeToNode
 // comment above.
-const SchemaVersion = "v5"
+var SchemaVersion = registryFingerprint()
 
-// SchemaDDLChecksum pins a hash of the Ladybug DDL — node/rel CREATE statements plus
-// the UNWIND insert templates. TestSchemaDDLChecksum recomputes it and fails if it
-// drifts, forcing a conscious SchemaVersion bump whenever the schema changes: a
-// stale PVC snapshot or a cross-pod replica would otherwise load against the wrong
-// shape with no error. When you change the DDL, bump SchemaVersion AND update this
-// checksum in the same commit (the test prints the new value on failure).
-const SchemaDDLChecksum = "838d4c7c6f3c71d7"
+// schemaLoadRevision is bumped for a loading-set change the registry and the
+// DDL do not show.
+const schemaLoadRevision = "5"
+
+func registryFingerprint() string {
+	h := sha256.New()
+	h.Write([]byte(schemaLoadRevision + "\x00" + schemaDDL))
+	for _, part := range []any{graphschema.NodeLabels, graphschema.Rels, graphschema.EdgeTypes} {
+		enc, err := json.Marshal(part)
+		if err != nil {
+			panic("graphstore: registry fingerprint: " + err.Error())
+		}
+		h.Write(enc)
+	}
+	return "fp-" + hex.EncodeToString(h.Sum(nil))[:16]
+}
 
 // Sentinel node ID for the internet in ExposedToInternet edges.
 const InternetNodeID = "internet"
 
 var (
-	ErrBlastSeedMissing   = errors.New("graphstore: blast seed outside loaded topology")
-	ErrLadybugUnavailable = errors.New("graphstore: ladybug unavailable")
-	ErrSchemaMismatch     = errors.New("graphstore: schema version mismatch — rebuild required")
-	ErrReadOnly           = errors.New("graphstore: write operations not permitted on query connection")
-	ErrBudgetExceeded     = errors.New("graphstore: node/edge budget exceeded")
-	ErrSnapshotMissing    = errors.New("graphstore: snapshot file not found — cold start from ClickHouse")
-	ErrSnapshotStale      = errors.New("graphstore: snapshot schema or topology version mismatch — rebuild required")
+	ErrBlastSeedMissing  = errors.New("graphstore: blast seed outside loaded topology")
+	ErrEngineUnavailable = errors.New("graphstore: graph engine unavailable")
+	ErrSchemaMismatch    = errors.New("graphstore: schema version mismatch — rebuild required")
+	ErrReadOnly          = errors.New("graphstore: write operations not permitted on query connection")
+	ErrBudgetExceeded    = errors.New("graphstore: node/edge budget exceeded")
+	ErrSnapshotMissing   = errors.New("graphstore: snapshot file not found — cold start from ClickHouse")
+	ErrSnapshotStale     = errors.New("graphstore: snapshot schema or topology version mismatch — rebuild required")
 	// ErrRebuildRefused means a candidate rebuild failed the fidelity gate and was
 	// ABANDONED: the previous graph is still serving, unchanged. It is deliberately
 	// an error and not a silent skip — the correlate job must fail visibly, because

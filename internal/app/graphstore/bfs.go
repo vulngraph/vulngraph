@@ -3,7 +3,7 @@ package graphstore
 // bfs.go — weighted BFS risk propagation over the graph.
 //
 // Runs entirely in memory using the edge slice already loaded by SyncFromSources —
-// no Ladybug reads during propagation. The adjacency index is built once and
+// no graph engine reads during propagation. The adjacency index is built once and
 // shared read-only. Fresh builds write final scores during COPY; the in-place
 // refresh path applies only changed scores through a single write connection.
 
@@ -28,7 +28,7 @@ const (
 	bfsMaxBoost   = 30.0
 )
 
-// bfsScoreLabels are the Ladybug node labels whose `score` column holds
+// bfsScoreLabels are the graph engine node labels whose `score` column holds
 // asset.Asset.RiskScore and which therefore receive risk-score refreshes.
 // Fresh COPY uses riskScoreColIdx to identify the same columns.
 //
@@ -119,7 +119,7 @@ type scoreUpdate struct {
 
 // computeBoostedScores is the pure computation phase of risk propagation: parallel BFS
 // over an in-memory adjacency index, returning only the nodes whose score the
-// boost RAISED (id → boosted score). No Ladybug I/O. Fresh and snapshot builds
+// boost RAISED (id → boosted score). No the graph engine I/O. Fresh and snapshot builds
 // run it before COPY; refreshScores uses it on the in-place sync path.
 //
 // A context cancelled before every node's walk was started is an error, not a

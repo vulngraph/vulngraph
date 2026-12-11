@@ -118,7 +118,7 @@ func TestK8sServiceTargets_NamespaceIsolation(t *testing.T) {
 // "/deployment/<ns>/<name>" — an id no asset has.
 //
 // Such edges, all exposed_to_internet and including ingress controllers, were
-// rewritten every sweep. They dangle, are pruned at Ladybug load as endpoint_missing, and inflate the drop counters.
+// rewritten every sweep. They dangle, are pruned at the graph engine load as endpoint_missing, and inflate the drop counters.
 // Internet exposure is the single most important signal in the platform; it must never
 // be attached to an id that cannot resolve.
 func TestOwnerWorkloadRef_DerivesClusterFromPodID(t *testing.T) {

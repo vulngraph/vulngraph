@@ -13,10 +13,10 @@ import (
 const healthcheckTimeout = 2 * time.Second
 
 // healthcheck probes the local serve process's /healthz (`/graph healthcheck`)
-// or the worker's Ladybug readiness (`/graph healthcheck worker`) and fails
+// or the worker's the graph engine readiness (`/graph healthcheck worker`) and fails
 // unless it answers 2xx. It exists so container probes need no wget/curl in
 // the slim runtime image, and so kubelet probes need no network path: an exec
-// probe lets the NetworkPolicy keep node addresses off the Ladybug RPC port.
+// probe lets the NetworkPolicy keep node addresses off the graph engine RPC port.
 func healthcheck(ctx context.Context, args []string, getenv func(string) string) error {
 	var target string
 	switch {
@@ -27,7 +27,7 @@ func healthcheck(ctx context.Context, args []string, getenv func(string) string)
 		}
 		target = u
 	case args[0] == "worker":
-		port := envOr(getenv, "LADYBUG_INTERNAL_PORT", "8090")
+		port := envOr(getenv, "GRAPH_RPC_PORT", "8090")
 		target = "http://" + net.JoinHostPort("127.0.0.1", port) + "/internal/graph/ready"
 	default:
 		return fmt.Errorf("healthcheck: unknown target %q (want: worker, or none for serve)", args[0])

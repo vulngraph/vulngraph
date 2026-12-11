@@ -13,7 +13,7 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// SyncFromSources rebuilds the Ladybug graph from ClickHouse and swaps it in.
+// SyncFromSources rebuilds the in-memory graph from ClickHouse and swaps it in.
 // Called post-correlate when topology has changed (new/removed edges or assets).
 // signals is optional (nil → no finding source is wired, and asset nodes keep
 // zero-valued signal props). A wired source that FAILS fails the sync: see below.
@@ -138,12 +138,12 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	// Filter out zero-value assets that add no graph utility: score=0, no edges,
 	// and not a security-sensitive type. Cuts a large share of assets (k8s_configmap,
 	// orphaned subnets, placeholder records) without losing any attack-path data.
-	allAssets = filterLadybugAssets(allAssets, allEdges)
+	allAssets = filterEngineAssets(allAssets, allEdges)
 	phases.mark(phaseFilter)
 	logger.Info().
 		Int("assets", len(allAssets)).
 		Int("edges", len(allEdges)).
-		Msg("graphstore: asset set ready for Ladybug sync")
+		Msg("graphstore: asset set ready for the graph engine sync")
 
 	// ── The fidelity gate ────────────────────────────────────────────────────
 	//
@@ -212,9 +212,9 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	ov := newReachOverlay(allEdges)
 	phases.mark(phaseReach)
 
-	// The load-digest gate. Computed here — after filterLadybugAssets, which drops
+	// The load-digest gate. Computed here — after filterEngineAssets, which drops
 	// a large share of assets and depends on the edge set — so it fingerprints exactly what
-	// bulkSyncCopy is about to load.
+	// loadGraph is about to load.
 	//
 	// Topo match means the rebuilt graph would be identical in every column the
 	// cheap paths cannot rewrite; only the signal columns (applySignals) and the
@@ -292,52 +292,56 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	phases.mark(phaseBFS)
 
 	// Build the replacement graph in a fresh in-memory database.
-	if err := s.replacementHeadroom(ctx); err != nil {
+	sourceRows := int64(len(allAssets) + len(allEdges))
+	if err := s.replacementHeadroom(ctx, sourceRows); err != nil {
 		return err
 	}
-	newDB, err := openAndInit(s.bufferMB, s.poolSize, s.queryThreads)
+	newDB, err := s.newEngine()
 	if err != nil {
 		return fmt.Errorf("SyncFromSources: %w", err)
 	}
-	wc, err := newDB.newWriteConn()
+	ld, err := newDB.Load()
 	if err != nil {
-		newDB.close()
-		return fmt.Errorf("SyncFromSources: write conn: %w", err)
+		newDB.Close()
+		return fmt.Errorf("SyncFromSources: %w", err)
 	}
-	loadStats, err := bulkSyncCopy(ctx, wc, allAssets, allEdges, ov, sigByResource, reachComplete, s.resolveLoadThreads(), edges.VerifyDepartedAssets, boosted)
+	loadStats, err := loadGraph(ctx, ld, allAssets, allEdges, ov, sigByResource, reachComplete, edges.VerifyDepartedAssets, boosted)
 	if err != nil {
-		wc.Close()
-		newDB.close()
+		ld.Close()
+		newDB.Close()
 		return fmt.Errorf("SyncFromSources: %w", err)
 	}
 	s.storeLoadStats(ctx, loadStats)
-	// COPY has stored final scores. Release its write connection before publication.
-	wc.Close()
+	// The load has stored final scores. Release the loader before publication.
+	ld.Close()
 	phases.mark(phaseCopy)
 
 	// Successful COPY already stored every final risk score. Only now may the
 	// score stash describe this replacement graph.
 	finals := finalRiskScores(allAssets, boosted)
 	s.lastScores.Store(&finals)
+	size := graphSize{bytes: newDB.MemoryBytes(), sourceRows: sourceRows}
 
-	// Swap the new graph in. The write lock waits for in-flight reads to drain, so
-	// the old database has no readers by the time we close it.
+	// Swap the new graph in. A read still running on the old graph finishes on
+	// its own snapshot: closing the old engine frees nothing it uses
+	// (GraphEngine.Close).
 	s.beginSignalChange()
 	s.mu.Lock()
 	old := s.db
 	s.db = newDB
 	s.publishNodeTableRows(loadStats.nodeTableRows)
+	s.liveSize.Store(&size)
 	s.mu.Unlock()
 	if old != nil {
-		old.close()
+		old.Close()
 	}
 
 	// Evict the old NodeSignals cache entries, then immediately pre-populate EVERY
 	// loaded node (sigByResource's finding-bearing entries plus every other node in
 	// allAssets — already loaded from CH above, zero extra ClickHouse cost). This
-	// prevents a burst of Ladybug pool acquisitions when enrich workers run after
+	// prevents a burst of the graph engine pool acquisitions when enrich workers run after
 	// correlate: without pre-population every job cache-misses into several
-	// serialised Ladybug queries and the pool saturates.
+	// serialised the graph engine queries and the pool saturates.
 	s.identityZeroHop.Store(int64(ov.identityDropped))
 	adj := buildBlastAdjacency(allAssets, allEdges)
 	s.blastAdj.Store(adj)
@@ -413,8 +417,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 		logger.Error().Uint64("load_version", loadVersion).
 			Msg("graphstore: sync produced ZERO nodes — graph stays not-ready; check ClickHouse/filters")
 	}
-	busyHits := newDB.poolBusyHits.Load()
-	queryCount := newDB.queryCount.Load()
+	engineStats := newDB.Stats()
 	elapsed := time.Since(start)
 	phases.warnIfUnattributed(logger, elapsed)
 	phases.logTo(logger.Info().
@@ -423,8 +426,8 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 		Int("edges", len(allEdges)).
 		Int("boosted", len(boosted)).
 		Uint64("load_version", loadVersion).
-		Int64("pool_busy_hits", busyHits).
-		Int64("pool_queries", queryCount)).
+		Int64("pool_busy_hits", engineStats.PoolBusyHits).
+		Int64("pool_queries", engineStats.Queries)).
 		Msg("graphstore: sync complete")
 	return nil
 }

@@ -3,7 +3,7 @@ package enrich
 import "context"
 
 // workloadExposure consults runtime nodes, so package reachability does not
-// require projecting every installed package membership into Ladybug.
+// require projecting every installed package membership into the graph engine.
 func (s SupplyChainExposure) workloadExposure(ctx context.Context, ids []string) (exposed, unknown bool, err error) {
 	direct, err := s.Graph.AnyConfirmedExposure(ctx, ids)
 	if err != nil {

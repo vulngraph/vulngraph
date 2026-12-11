@@ -20,7 +20,7 @@ import (
 //
 // The pod carries RiskScore 0 deliberately: pods with a runs_image edge are
 // commonly score-0 with no other retention edge, so if runs_image is not
-// in retentionEdgeTypes filterLadybugAssets prunes the pod and the edge disappears as
+// in retentionEdgeTypes filterEngineAssets prunes the pod and the edge disappears as
 // endpointAbsent — the runtime half of the answer silently going missing for a large share of
 // pods. This fixture fails that way if the retention entry is removed.
 func packageUsageFixture() ([]asset.Asset, []asset.Edge) {
@@ -43,10 +43,10 @@ func packageUsageFixture() ([]asset.Asset, []asset.Edge) {
 }
 
 // TestPackageUsage_InboundExpandNamesBothHalves spans resident runtime topology
-// and inventory memberships without loading packages into Ladybug.
+// and inventory memberships without loading packages into the graph engine.
 func TestPackageUsage_InboundExpandNamesBothHalves(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -99,7 +99,7 @@ func TestPackageUsage_InboundExpandNamesBothHalves(t *testing.T) {
 // nobody asking "where is db-client used" knows which one they mean.
 func TestPackageUsage_NamedQueriesAnswerByName(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -133,7 +133,7 @@ func TestPackageUsage_NamedQueriesAnswerByName(t *testing.T) {
 // purpose, same as the pod: runs_image retention must keep them.
 func TestPackageUsage_NonK8sWorkloadsRunTheImage(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 

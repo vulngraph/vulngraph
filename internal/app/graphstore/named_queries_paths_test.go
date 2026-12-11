@@ -31,7 +31,7 @@ func runNamedQueryIDs(t *testing.T, svc *Service, name string) map[string]bool {
 // return that path.
 func TestNamedQueries_EC2InstanceRoleOnAttackPaths(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
@@ -117,7 +117,7 @@ func sgFixture() ([]asset.Asset, []asset.Edge) {
 
 func TestNamedQueries_SGReachabilityFollowsAllowRules(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges := sgFixture()
@@ -139,7 +139,7 @@ func TestNamedQueries_SGReachabilityFollowsAllowRules(t *testing.T) {
 // distinct from a function whose URL is confirmed public.
 func TestNamedDirectExposureRequiresConfirmedEntry(t *testing.T) {
 	ctx := t.Context()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	var assets []asset.Asset
@@ -173,7 +173,7 @@ func TestNamedDirectExposureRequiresConfirmedEntry(t *testing.T) {
 
 func TestNamedPackageExposureUsesDirectEvidence(t *testing.T) {
 	ctx := t.Context()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	const pkg = "pkg:npm/sample@1"

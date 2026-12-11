@@ -20,7 +20,7 @@ package graphschema
 //   - A claim edge (IsClaimEdge) is walked in neither direction: the cloud
 //     refuses it, so holding the source gets the attacker nothing.
 //
-// Both the Ladybug walk (internal/app/graphstore) and the ClickHouse fallback
+// Both the graph engine walk (internal/app/graphstore) and the ClickHouse fallback
 // (internal/app/asset) use this one classification, so the two paths agree.
 // TestAttackDirectionClassifiesEveryReverseType fails when a new DirReverse
 // type is added without being placed in one of the two sets.

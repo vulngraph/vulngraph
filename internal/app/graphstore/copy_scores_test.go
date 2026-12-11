@@ -28,7 +28,7 @@ func (s cancelDuringCopyEdges) VerifyDepartedAssets(context.Context, []string) (
 
 func TestScoredCopyLateCancellationKeepsPublishedGraph(t *testing.T) {
 	ctx := context.Background()
-	svc, err := Open("", 64, 0, 0, "")
+	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets, edges := boostFixture(10)
@@ -57,7 +57,7 @@ func TestScoredCopyHonorsCancellationWithoutVerifier(t *testing.T) {
 	// native calls to return and its replacement database remains private.
 	_, conn := openTestDB(t)
 	assets := []asset.Asset{{ID: "r", Type: "iam_role", RiskScore: 10}}
-	_, err := bulkSyncCopy(cancelledContext(), conn, assets, nil, reachOverlay{}, nil, true, 2, nil, map[string]uint8{"r": 20})
+	_, err := bulkSyncCopy(cancelledContext(), conn, assets, nil, reachOverlay{}, nil, true, nil, map[string]uint8{"r": 20})
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, int64(1), countQuery(t, conn, "MATCH (n:IamRole {id:'r'}) WHERE n.score=20 RETURN count(n)"))
 }
@@ -78,7 +78,7 @@ func TestCopyLoadsFinalRiskWithoutChangingInputs(t *testing.T) {
 	digest, err := computeLoadDigest(assets, nil, reachOverlay{}, sigs, true)
 	require.NoError(t, err)
 	_, conn := openTestDB(t)
-	_, err = bulkSyncCopy(context.Background(), conn, assets, nil, reachOverlay{}, sigs, true, 2, nil, boosted)
+	_, err = bulkSyncCopy(context.Background(), conn, assets, nil, reachOverlay{}, sigs, true, nil, boosted)
 	require.NoError(t, err)
 	for _, row := range []struct {
 		label, id string
@@ -95,60 +95,6 @@ func TestCopyLoadsFinalRiskWithoutChangingInputs(t *testing.T) {
 	after, err := computeLoadDigest(assets, nil, reachOverlay{}, sigs, true)
 	require.NoError(t, err)
 	require.Equal(t, digest, after, "the digest still describes unmodified base observations")
-}
-
-func TestScoredCopySentinelsMatchLegacy(t *testing.T) {
-	ctx := context.Background()
-	assets := []asset.Asset{
-		{ID: InternetNodeID, Type: "internet", RiskScore: 10},
-		{ID: secretWildcardID, Type: "secret_wildcard", RiskScore: 10},
-		{ID: "neighbor", Type: "ec2_instance", RiskScore: 90},
-	}
-	edges := []asset.Edge{
-		{SrcID: InternetNodeID, SrcType: "internet", DstID: "neighbor", DstType: "ec2_instance", EdgeType: "dns_points_to"},
-		{SrcID: secretWildcardID, SrcType: "secret_wildcard", DstID: "neighbor", DstType: "ec2_instance", EdgeType: "dns_points_to"},
-	}
-	boosted := referenceRiskScores(assets, edges)
-	for _, id := range []string{InternetNodeID, secretWildcardID} {
-		require.Greater(t, boosted[id], uint8(10), "fixture must boost both supplied sentinels")
-	}
-	legacy, oldConn := openTestDB(t)
-	_, err := bulkSyncCopy(ctx, oldConn, assets, edges, newReachOverlay(edges), nil, true, 2, nil, nil)
-	require.NoError(t, err)
-	oldConn.Close()
-	_, applied, err := legacyPropagateRisk(ctx, legacy, assets, edges)
-	require.NoError(t, err)
-	require.True(t, applied)
-	oldConn, err = legacy.newWriteConn()
-	require.NoError(t, err)
-	defer oldConn.Close()
-	_, newConn := openTestDB(t)
-	_, err = bulkSyncCopy(ctx, newConn, assets, edges, newReachOverlay(edges), nil, true, 2, nil, boosted)
-	require.NoError(t, err)
-	for _, id := range []string{InternetNodeID, secretWildcardID} {
-		q := fmt.Sprintf("MATCH (n:Asset {id:'%s'}) WHERE n.score=%d RETURN count(n)", id, boosted[id])
-		require.Equal(t, int64(1), countQuery(t, oldConn, q))
-		require.Equal(t, int64(1), countQuery(t, newConn, q))
-	}
-	svc, err := Open("", 64, 0, 0, "")
-	require.NoError(t, err)
-	defer svc.Close()
-	for repeat := range 2 {
-		require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{}))
-		for _, id := range []string{InternetNodeID, secretWildcardID} {
-			require.Equal(t, int(boosted[id]), nodeScore(t, svc, NodeAsset, id))
-		}
-		if repeat == 1 {
-			require.Equal(t, syncPathNoop, svc.LastSyncPath())
-		}
-	}
-	assets[2].RiskScore = 30
-	boosted = referenceRiskScores(assets, edges)
-	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{}))
-	require.Equal(t, syncPathSignals, svc.LastSyncPath())
-	for _, id := range []string{InternetNodeID, secretWildcardID} {
-		require.Equal(t, int(boosted[id]), nodeScore(t, svc, NodeAsset, id))
-	}
 }
 
 func TestScoredCopySentinelLabelRouting(t *testing.T) {
@@ -177,7 +123,7 @@ func TestScoredCopySentinelLabelRouting(t *testing.T) {
 					boosted[id] = tc.boost
 				}
 				_, oldConn := openTestDB(t)
-				_, err := bulkSyncCopy(context.Background(), oldConn, assets, nil, reachOverlay{}, nil, true, 2, nil, nil)
+				_, err := bulkSyncCopy(context.Background(), oldConn, assets, nil, reachOverlay{}, nil, true, nil, nil)
 				require.NoError(t, err)
 				rows, _, err := scoreRowsByLabel(assets, func(id string) (int32, bool) {
 					score, ok := boosted[id]
@@ -185,11 +131,10 @@ func TestScoredCopySentinelLabelRouting(t *testing.T) {
 				}, 0)
 				require.NoError(t, err)
 				for label, batch := range rows {
-					_, err = unwindInsert(oldConn, scoreSetQuery(label), batch)
-					require.NoError(t, err)
+					setNodeColumns(t, oldConn.eng, label, scoreCols, batch)
 				}
 				_, newConn := openTestDB(t)
-				_, err = bulkSyncCopy(context.Background(), newConn, assets, nil, reachOverlay{}, nil, true, 2, nil, boosted)
+				_, err = bulkSyncCopy(context.Background(), newConn, assets, nil, reachOverlay{}, nil, true, nil, boosted)
 				require.NoError(t, err)
 				q := fmt.Sprintf("MATCH (n:Asset {id:'%s'}) WHERE n.score=%d RETURN count(n)", id, tc.want)
 				require.Equal(t, int64(1), countQuery(t, oldConn, q))

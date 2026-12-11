@@ -13,7 +13,7 @@ import (
 // Execute the UI's actual snippets as well as the named API queries. Labels,
 // direction and returned edge objects must survive the production COPY loader.
 func TestGitHubInvestigationsReturnExactPaths(t *testing.T) {
-	svc, err := Open("", 128, 0, 0, "")
+	svc, err := Open(128, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 	assets := []asset.Asset{}

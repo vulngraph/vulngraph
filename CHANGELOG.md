@@ -166,6 +166,75 @@ contain breaking changes; they are called out in its entry.
 
 ### Changed
 
+- Graph: a query that binds more than 10,000 variables and projected items is refused (400): `WITH *`
+  repeats every variable in scope, so a 64 KiB query could build a plan of several gigabytes. The plan
+  cache leaves out plans wider than 1,000 slots and holds at most about 64 MB of estimated plan size
+  as well as 1,024 plans.
+- Cypher API and MCP: a query over 64 KiB is refused before any lexing by `POST /api/graph/cypher`,
+  `POST /api/graph/cypher/validate`, MCP `run_cypher` and `validate_cypher` and the worker's graph RPC.
+- Cypher API: a valid query that fills its memory pool or result cap, or nests a value deeper than 64
+  levels, gets a 422 with the engine's reason instead of a 500 "graph cypher failed", over the worker
+  RPC too; MCP `run_cypher` says which limit was hit. Internal engine errors are still a 500.
+- Graph: caller-supplied Cypher (API, NL-to-Cypher, MCP, saved queries, chat) has its own memory pool,
+  half of `GRAPH_MEMORY_MB`, apart from internal graph reads, so a user query that fills it can no
+  longer make blast-radius walks or named queries fail with "buffer pool is full".
+- Graph: Cypher is refused with a 400 when it is over 64 KiB, has more than 50,000 syntax nodes or has
+  more than 256 nodes and relationships across its patterns, and a query that builds a value nested
+  deeper than 64 levels fails. Shipped queries stay far below every limit.
+- Saved queries: a run the former graph engine recorded with its "multi-hop results may be incomplete"
+  warning reads as `ok`, with no error.
+- The worker's replacement-graph headroom check uses the served graph's measured size, scaled by the
+  incoming asset and edge rows; `GRAPH_MEMORY_MB` is used only before the first graph is built.
+- **Breaking:** the in-memory graph runs on a native Go engine ([ADR 101](docs/adr/101-native-graph-engine.md)),
+  which replaces LadybugDB. The binary is built with `CGO_ENABLED=0` and ships no native library. The
+  graph is Go heap, so the worker's derived `GOMEMLIMIT` no longer subtracts `GRAPH_MEMORY_MB`. On the
+  first start the PVC snapshot is rejected (its schema version is now the registry fingerprint) and the
+  graph is rebuilt from ClickHouse once. Renamed, with no fallback to the old names:
+  - environment: `LADYBUG_INTERNAL_PORT` → `GRAPH_RPC_PORT`, `LADYBUG_BUFFER_MB` → `GRAPH_MEMORY_MB`,
+    `LADYBUG_POOL_SIZE` → `GRAPH_POOL_SIZE`, `LADYBUG_SNAPSHOT_PATH` → `GRAPH_SNAPSHOT_PATH`,
+    `LADYBUG_RPC_URL` → `GRAPH_RPC_URL`, `LADYBUG_RPC_SECRET` → `GRAPH_RPC_SECRET`,
+    `LADYBUG_RPC_INSECURE` → `GRAPH_RPC_INSECURE`, `LADYBUG_HEALTH_URL` → `GRAPH_HEALTH_URL`;
+    the RPC header `X-Ladybug-Auth` → `X-Graph-RPC-Auth`;
+  - metrics `graph_ladybug_*` → `graph_engine_*`, and alerts `GraphLadybug*` → `GraphEngine*`; update
+    dashboards and silences;
+  - the River job kind `ladybug_rebuild` → `graph_rebuild`. A `ladybug_rebuild` job still queued at the
+    upgrade fails as an unknown kind; the next correlate sweep enqueues its replacement;
+  - the alert-context `risk_score_source` value `ladybug` → `graph`;
+  - Helm values `ladybug` → `graphEngine`, `ladybug.bufferPoolMB` → `graphEngine.memoryMB` and
+    `secret.ladybugRpcSecret` → `secret.graphRpcSecret`; `ladybug.engine` and `worker.mallocArenaMax`
+    are removed. A values file that still sets any of them, or `serveLadybug`, fails the render and
+    names the replacement. When `secret.graphRpcSecret` is unset, the chart derives the
+    RPC secret from a new label, so it changes once on upgrade; serve and worker roll together, and
+    until both have restarted graph views answer from ClickHouse;
+  - Helm objects: the Secret data key `ladybug-rpc-secret` → `graph-rpc-secret` (now named by
+    `secret.graphRpcSecretKey`), the Services `graph-ladybug-internal` → `graph-engine-internal` and
+    `graph-ladybug-status` → `graph-engine-status`, the worker's container port `ladybug-rpc` →
+    `graph-engine-rpc`, and the snapshot PVC `graph-ladybug` → `graph-engine`, mounted at `/data/graph`
+    (was `/data/ladybug`).
+
+  Upgrading:
+  - With `secret.create=false` (External Secrets, Sealed Secrets, a Secret you create yourself), serve
+    and the worker read the RPC secret from the key `graph-rpc-secret`. Before upgrading, add that key to
+    your Secret, or set `secret.graphRpcSecretKey=ladybug-rpc-secret` to keep reading the old one.
+    Otherwise both pods fail to start with `CreateContainerConfigError`.
+  - Move each renamed value before upgrading; the render fails until you do. A `ladybug.storageClass`
+    moves to `graphEngine.storageClass`: the `graph-engine` claim is new, so pinning its class is safe on
+    this upgrade (it is immutable only once the claim is bound).
+  - `helm upgrade` deletes the `graph-ladybug` and `graph-serve-ladybug` claims, which are no longer in
+    the release, and creates `graph-engine`; the graph is rebuilt from ClickHouse on the first start in
+    any case. A GitOps tool that does not prune leaves the old claims behind: delete them yourself.
+  - Point anything outside the chart that names the old Services or port at the new names: your own
+    NetworkPolicies, ServiceMonitors or PodMonitors, mesh policies. The chart's NetworkPolicies select
+    pods and port 8090 and need nothing.
+  - Docker Compose: on the next `docker compose up` the init service adds `GRAPH_RPC_SECRET` to the
+    generated secrets of an existing stack, keeping the rest. A `LADYBUG_RPC_SECRET` set in `app.env`
+    has no effect: rename it to `GRAPH_RPC_SECRET`. The snapshot volume is now `vulngraph_graph-data`;
+    remove the old one with `docker volume rm vulngraph_ladybug`.
+
+- A saved-query detection now hashes every list in a result row as a set, a `collect()` of names or
+  ids included, not only lists of nodes and relationships. The order such a list came back in was the
+  graph engine's hash-table order and could change on a rebuild. After upgrading, a detection whose
+  query returns a scalar `collect()` may alert once, on either graph engine, and is then stable.
 - `POST /api/mcp` accepts request bodies up to 4 MiB plus 64 KiB (was 1 MiB), so
   `submit_package_inventory` takes the same inventory size as the REST routes. The larger cap applies to
   every MCP tool call.
@@ -217,6 +286,19 @@ contain breaking changes; they are called out in its entry.
 
 ### Removed
 
+- **Breaking (API):** the former engine's multi-hop completeness warning, which the native engine never
+  set: `multi_hop_may_be_incomplete` and `oversized_node_tables` (and the `OversizedNodeTable` schema)
+  on `GET /api/graph/status` and `GET /api/graph/stats`; `multi_hop_may_be_incomplete` on Cypher,
+  named-query and NL-to-Cypher results; the `incomplete` value of a saved query's
+  `last_attempt_status` (now `ok`, `truncated` or `failed`; a stored run that recorded the warning reads
+  as `failed` until the query runs again); the same fields in the MCP `get_graph_stats` and `run_cypher`
+  tools, the chat `run_cypher` tool and the overview; and the Explore banners.
+- The serve-pod graph replica (`SERVE_LADYBUG_ENABLED`, `SERVE_LADYBUG_BUFFER_MB`,
+  `SERVE_LADYBUG_SNAPSHOT_PATH`, Helm `serveLadybug`): serve reads the graph over the worker RPC, with
+  the ClickHouse fallback for graph views. Also removed: `GRAPH_ENGINE`, `LADYBUG_LOAD_THREADS`,
+  `LADYBUG_QUERY_THREADS`, `LADYBUG_COPY_TMPDIR`, the `graph_ladybug_node_group_rows` and
+  `graph_ladybug_multihop_may_be_incomplete` gauges and the `GraphLadybugMultiHopMayBeIncomplete` alert,
+  which described the former engine. Setting a removed variable has no effect.
 - Nuclei active scanning, the template editor and template APIs, scan profiles and schedules, the
   generic scan-import API and the MCP `start_profile_scan` tool
   ([ADR 097](docs/adr/097-retire-external-scanning.md)). The removed endpoints answer 404.

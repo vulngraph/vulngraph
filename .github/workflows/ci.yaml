@@ -69,31 +69,9 @@ jobs:
           echo "skip_heavy=$skip_heavy" >> "$GITHUB_OUTPUT"
           echo "docs_only=$docs_only skip_heavy=$skip_heavy"
 
-  # ── Fetch liblbug.so once, share via artifact ───────────────────────────
-  # All jobs that need CGO against LadybugDB download this artifact: the pinned
-  # prebuilt release, sha256-verified by scripts/fetch-ladybug.sh.
-  fetch-ladybug:
-    name: Fetch liblbug.so
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Fetch pinned LadybugDB release
-        run: scripts/fetch-ladybug.sh --install-dir "$RUNNER_TEMP/ladybug" linux-amd64
-
-      - name: Upload liblbug artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: liblbug-so
-          path: ${{ runner.temp }}/ladybug/
-          retention-days: 1
-
   # ── Go lint ────────────────────────────────────────────────────────────
   lint:
     name: golangci-lint (v2)
-    needs: fetch-ladybug
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,14 +109,6 @@ jobs:
           go-version: "1.26.12"
           cache: true
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: liblbug-so
-          path: /tmp/ladybug
-
-      - name: Install liblbug
-        run: sudo cp -P /tmp/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
-
       # golangci-lint keeps a per-package analysis cache; restoring the last run's makes
       # the next run re-analyse only what changed.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -166,20 +136,10 @@ jobs:
             "golangci-lint-${VERSION}-linux-amd64/golangci-lint"
 
       - run: '"$(go env GOPATH)/bin/golangci-lint" run'
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
-
-      # The cgo binding is its own module, which the root run does not lint.
-      - name: golangci-lint (LadybugDB binding module)
-        working-directory: internal/graphdb/ladybug
-        run: '"$(go env GOPATH)/bin/golangci-lint" run ./...'
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
 
   # ── Go unit tests ──────────────────────────────────────────────────────
   unit:
     name: go test
-    needs: fetch-ladybug
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -204,32 +164,12 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-${{ github.sha }}
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-test-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-
+            go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-test-${{ runner.os }}-
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: liblbug-so
-          path: /tmp/ladybug
-
-      - name: Install liblbug
-        run: sudo cp -P /tmp/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
-
       - run: go test ./... -count=1
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
-
-      # The cgo binding is its own module (internal/graphdb/ladybug/go.mod), and
-      # `./...` above does not descend into nested modules, so its tests (the
-      # native-heap leak checks, NULL scans, C++ exceptions as Go errors) run here
-      # (internal/graphdb/ladybug/README.md#tests).
-      - name: LadybugDB binding tests
-        working-directory: internal/graphdb/ladybug
-        run: go vet ./... && go test ./... -count=1
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
 
       - name: Save the Go caches
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
@@ -244,7 +184,7 @@ jobs:
   # the slowest after the guards; as separate jobs they overlap with it.
   race:
     name: go test (race detector)
-    needs: [fetch-ladybug, changes]
+    needs: changes
     if: needs.changes.outputs.skip_heavy != 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -264,29 +204,19 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-race-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-${{ github.sha }}
+          key: go-race-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-race-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-
+            go-race-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-race-${{ runner.os }}-
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: liblbug-so
-          path: /tmp/ladybug
-
-      - name: Install liblbug
-        run: sudo cp -P /tmp/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
 
       # The tests in these packages drive concurrent code (collector fan-outs,
       # the correlate coalescer and job dispatch, the LLM budget reservation,
       # parallel tool calls, enrich's concurrent stages, the webhook replay guard,
-      # shared registry credentials, the metrics scrape budget). A data race in
-      # that code is reported only under the race detector; the plain `go test` job
-      # would pass them. internal/app/graphstore is not listed: its tests run
-      # the Ladybug engine in-process, and beside a live engine the race
-      # runtime aborts ("too many address space collisions for -race mode") on
-      # macOS and is unproven on this runner. The CGO_LDFLAGS below link liblbug
-      # into every test binary here; linking it alone does not trip the abort.
+      # shared registry credentials, the metrics scrape budget, the graph engine's
+      # generation swap and read lanes, and the native engine's readers running
+      # while graphmem refreshes scores in place and publishes new snapshots).
+      # A data race in that code is reported only under the race detector; the
+      # plain `go test` job would pass them.
       - name: Race detector on the packages with concurrency tests
         run: >-
           go test -race -timeout=20m -count=1
@@ -295,9 +225,8 @@ jobs:
           ./internal/app/auth ./internal/app/executor
           ./internal/app/correlate ./internal/jobs ./internal/app/llmusage
           ./internal/llm/toolloop ./internal/app/enrich ./internal/app/webhook
-          ./internal/scanner/imagevuln ./internal/obs
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
+          ./internal/scanner/imagevuln ./internal/obs ./internal/app/graphstore
+          ./internal/graphnative ./internal/graphmem
 
       - name: Save the Go caches
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
@@ -310,7 +239,6 @@ jobs:
 
   generated:
     name: generated files are current
-    needs: fetch-ladybug
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -320,14 +248,6 @@ jobs:
         with:
           go-version: "1.26.12"
           cache: true
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: liblbug-so
-          path: /tmp/ladybug
-
-      - name: Install liblbug
-        run: sudo cp -P /tmp/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
 
       - name: Verify CI event policy and aggregate gate
         run: python3 -m unittest discover -s scripts -p ci_policy_test.py
@@ -351,8 +271,6 @@ jobs:
         run: |
           go run ./cmd/graphschema-gen
           git diff --exit-code frontend/src/generated/graph-schema.json
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
 
       # frontend/src/generated/score-bands.json carries enrich's band thresholds to
       # every UI filter, legend and colour. Same gate as graph-schema.json above
@@ -361,8 +279,6 @@ jobs:
         run: |
           go run ./cmd/scoreband-gen
           git diff --exit-code frontend/src/generated/score-bands.json
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
 
       # docs/cspm-coverage.md is the published benchmark-coverage answer, rendered
       # from internal/checks/benchmarks/*.yaml. Same gate as graph-schema.json
@@ -374,7 +290,7 @@ jobs:
 
   govulncheck:
     name: govulncheck
-    needs: [fetch-ladybug, changes]
+    needs: changes
     if: needs.changes.outputs.skip_heavy != 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -386,14 +302,6 @@ jobs:
           go-version: "1.26.12"
           cache: true
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: liblbug-so
-          path: /tmp/ladybug
-
-      - name: Install liblbug
-        run: sudo cp -P /tmp/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
-
       # Known-vulnerability gate on the shipped binary. Binary mode, because
       # source-mode govulncheck peaks near 20 GB RSS on this dependency graph
       # and gets OOM-killed on a standard runner. See scripts/govulncheck.sh.
@@ -402,8 +310,6 @@ jobs:
           go build -o /tmp/graph ./cmd/graph
           go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
           scripts/govulncheck.sh /tmp/graph
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
 
   # ── Structural-guard mutation audit ────────────────────────────────────
   # This repo's most valuable tests are the guards catalogued in
@@ -425,7 +331,6 @@ jobs:
 
   guard-mutation:
     name: structural guards bite (${{ matrix.shard }}/5)
-    needs: fetch-ladybug
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # The harness mutates one guard at a time (about 5 seconds each, after a build
@@ -454,38 +359,26 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-${{ github.sha }}
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-test-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-
+            go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-test-${{ runner.os }}-
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: liblbug-so
-          path: /tmp/ladybug
-
-      - name: Install liblbug
-        run: sudo cp -P /tmp/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
 
       # Warm the build cache BEFORE the harness. Each guard is run as its own
       # `go test` subprocess under a 10-minute guardTimeout, and on a cold runner
-      # the first guard that touches cmd/graph spends that entire budget linking
-      # liblbug rather than evaluating anything. That timeout then surfaces as
+      # the first guard that touches cmd/graph spends that entire budget compiling
+      # rather than evaluating anything. That timeout then surfaces as
       # "baseline is not green on the unmutated tree" with EMPTY output, which
       # reads as a broken guard rather than a slow build. Compiling every test binary up front (without running
       # a single test) makes the timeout measure the guard, which is what it is
       # for.
       - name: Warm the build cache
         run: go test -run NONE -count=1 ./cmd/... ./internal/... > /dev/null
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
 
       # Each mutation runs ONLY the guard under test (`go test -run '^Name$'`);
       # the full suite per mutation would take hours and says nothing extra.
       - name: Every structural guard fails under its own mutation
         run: go test -tags=guardmutation ./internal/guardmutation -run TestGuardsBite -v -count=1 -timeout 40m
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
 
       # The harness auditing itself: a fixture module holding one real guard and
       # one deliberately toothless one, which the driver must tell apart. Without
@@ -494,8 +387,6 @@ jobs:
       - name: The harness itself detects a non-biting guard
         if: matrix.shard == 0
         run: go test -tags=guardmutation ./internal/guardmutation -run TestHarnessDetectsANonBitingGuard -v -count=1
-        env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
 
   # ── Migration numbering ────────────────────────────────────────────────
   # goose runs in strict order, so a migration numbered below one main already
@@ -592,7 +483,7 @@ jobs:
         run: bun run lint
       - run: bun run test
       # web/'s SPA and CSP tests skip without a built bundle, and no other job
-      # builds one. web/ has no cgo dependency, so plain Go runs them here.
+      # builds one, so plain Go runs them here.
       - run: bun run build
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -604,7 +495,7 @@ jobs:
   # ── Integration + OpenAPI contract ─────────────────────────────────────
   integration:
     name: integration + spec contract
-    needs: [fetch-ladybug, changes]
+    needs: changes
     if: needs.changes.outputs.skip_heavy != 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -624,18 +515,10 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-${{ github.sha }}
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-test-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-
+            go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-test-${{ runner.os }}-
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: liblbug-so
-          path: /tmp/ladybug
-
-      - name: Install liblbug
-        run: sudo cp -P /tmp/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
 
       - name: Start infra
         run: docker compose up -d
@@ -660,7 +543,6 @@ jobs:
       - name: Apply migrations
         run: go run ./cmd/graph migrate
         env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
           DATABASE_URL: postgres://graph:graph@localhost:5432/graph?sslmode=disable
           CLICKHOUSE_URL: clickhouse://graph:graph@localhost:9000/graph
 
@@ -674,7 +556,6 @@ jobs:
         # package's setup/teardown/migration talks to.
         run: go test -tags=integration -p 1 ./... -count=1
         env:
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
           TEST_DATABASE_URL: postgres://graph:graph@localhost:5432/graph?sslmode=disable
           TEST_CLICKHOUSE_URL: clickhouse://graph:graph@localhost:9000/graph
 
@@ -1098,16 +979,12 @@ jobs:
             --set-string secret.retiredSecretKeys=ci-old-key > /dev/null 2>&1; then
             echo "a retiredSecretKeys entry that is not base64 of 32 bytes rendered" >&2; exit 1
           fi
-          # The single-writer graph and the RWO snapshot claims cannot scale out.
+          # The single-writer graph and its RWO snapshot claim cannot scale out.
           if helm template graph "$CHART" --set-string "$SECRETS" --set worker.replicas=2 > /dev/null 2>&1; then
-            echo "worker.replicas=2 rendered with ladybug.enabled" >&2; exit 1
+            echo "worker.replicas=2 rendered with graphEngine.enabled" >&2; exit 1
           fi
-          helm template graph "$CHART" --set-string "$SECRETS" --set worker.replicas=2 --set ladybug.enabled=false > /dev/null
-          if helm template graph "$CHART" --set-string "$SECRETS" --set serve.replicas=2 \
-            --set serveLadybug.enabled=true --set serveLadybug.snapshotEnabled=true > /dev/null 2>&1; then
-            echo "serve.replicas=2 rendered with serveLadybug.snapshotEnabled" >&2; exit 1
-          fi
-          helm template graph "$CHART" --set-string "$SECRETS" --set serve.replicas=2 --set serveLadybug.enabled=true > /dev/null
+          helm template graph "$CHART" --set-string "$SECRETS" --set worker.replicas=2 --set graphEngine.enabled=false > /dev/null
+          helm template graph "$CHART" --set-string "$SECRETS" --set serve.replicas=2 > /dev/null
           # serve leaves the Service when it cannot reach Postgres (/readyz) but is
           # restarted only when the process itself stops answering (/healthz).
           SERVE=$(helm template graph "$CHART" --set-string "$SECRETS" --show-only templates/deployment-serve.yaml)
@@ -1181,15 +1058,15 @@ jobs:
           cache-from: type=gha,scope=ci-image-${{ matrix.arch }}
           cache-to: type=gha,scope=ci-image-${{ matrix.arch }},mode=min
 
-      # `version` needs no database, so a non-zero exit here is a load failure
-      # (a missing or mismatched shared library), not missing infrastructure.
-      - name: Smoke test — shared libs load
+      # `version` needs no database, so a non-zero exit here is a binary that
+      # cannot start (wrong architecture, a broken build), not missing infrastructure.
+      - name: Smoke test — binary starts
         env:
           ARCH: ${{ matrix.arch }}
         run: |
           test "$(docker image inspect graph:ci-smoke --format '{{.Architecture}}')" = "$ARCH"
           docker run --rm graph:ci-smoke version
-          echo "OK: binary loads its shared libraries (graph version exited 0)"
+          echo "OK: the binary starts (graph version exited 0)"
 
       # The Debian packages in the runtime image. govulncheck covers the Go
       # binary and the frontend job audits bun.lock; nothing else reads these.
@@ -1265,7 +1142,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [changes, fetch-ladybug, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review]
+    needs: [changes, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every applicable check to pass
@@ -1277,7 +1154,7 @@ jobs:
           python3 - <<'PYCODE'
           import json, os, sys
           results = json.loads(os.environ["RESULTS"])
-          required = {"changes", "fetch-ladybug", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
+          required = {"changes", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
           pr_only = {"dependency-review", "migration-order", "docker-build", "pipeline-throughput"}
           skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
           skip_heavy = os.environ.get("SKIP_HEAVY") == "true"

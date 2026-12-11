@@ -96,7 +96,7 @@ func TestImageOwnership_DeclaredButNotRunningEmitsNothing(t *testing.T) {
 
 // A declaration whose repo is not in the inventory (uncollected org, deleted
 // repo) must not produce an edge into a node that does not exist — a dangling
-// dst is dropped at Ladybug load and reads as an unexplained edge loss.
+// dst is dropped at the graph engine load and reads as an unexplained edge loss.
 func TestImageOwnership_UnknownRepoEmitsNothing(t *testing.T) {
 	g := NewGraph([]asset.Asset{
 		liveImage("image/sha256:aaa", "eu.gcr.io/example-x/svc:v1"),

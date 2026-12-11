@@ -1,6 +1,6 @@
 // Package loadset is the durable "the graph load set changed" marker.
 //
-// The load set is everything a Ladybug rebuild reads from ClickHouse: asset
+// The load set is everything a graph engine rebuild reads from ClickHouse: asset
 // rows, graph edges, the finding-risk generation and package risk. Reading it
 // is the expensive half of a rebuild, so the graph worker reads it only when
 // this marker says something may have changed.

@@ -29,6 +29,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
+	cypherparse "github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -49,7 +50,7 @@ func runCypherDescription() string {
 	for _, r := range loaded {
 		rels = append(rels, fmt.Sprintf("%s (%s→%s)", r.Name, r.From, r.To))
 	}
-	return "Execute a read-only Ladybug Cypher query against the security asset graph. " +
+	return "Execute a read-only Cypher query against the security asset graph. " +
 		"Returns nodes and edges (relationships between them). " +
 		"Use for precise graph pattern queries: privilege escalation paths, supply-chain exposure, blast radius, DNS chains. " +
 		"Queryable node labels: " + strings.Join(labels, ", ") + "; no others exist for Cypher. " +
@@ -86,13 +87,13 @@ type (
 		Translate(ctx context.Context, nl string) (explore.GraphQuerySpec, error)
 		Run(ctx context.Context, spec explore.GraphQuerySpec) (explore.Result, error)
 		// TranslateAndRunCypher falls back to NL→Cypher when structured traversal
-		// fails (e.g. ErrNoSeed when Ladybug has no matching seed node).
+		// fails (e.g. ErrNoSeed when the graph engine has no matching seed node).
 		// explore.CypherRunner and mcp.GraphCypher are structurally identical;
 		// any value satisfying GraphCypher also satisfies explore.CypherRunner.
 		TranslateAndRunCypher(ctx context.Context, runner explore.CypherRunner, nl string, maxNodes, maxEdges int) (explore.Result, string, error)
 	}
-	// GraphCypher executes raw read-only Cypher against the Ladybug graph.
-	// explore.CypherRunner (and explore.LadybugRPCRepo) implement this.
+	// GraphCypher executes raw read-only Cypher against the in-memory graph.
+	// explore.CypherRunner (and explore.EngineRPCRepo) implement this.
 	// Nil when the graph engine is not running.
 	GraphCypher interface {
 		RunCypher(ctx context.Context, query string, maxNodes, maxEdges int) (explore.Result, error)
@@ -171,9 +172,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				if !errors.Is(runErr, explore.ErrNoSeed) {
 					return nil, runErr
 				}
-				// ErrNoSeed: Ladybug has no matching seed node — fall through to NL Cypher.
+				// ErrNoSeed: The graph engine has no matching seed node — fall through to NL Cypher.
 			}
-			// Fallback: NL → Ladybug Cypher via the configured LLM provider (handles open-ended questions,
+			// Fallback: NL → Cypher via the configured LLM provider (handles open-ended questions,
 			// multi-hop patterns, and queries that don't fit the BFS seed model).
 			if cypher == nil {
 				return nil, errors.New("graph_query: graph engine not available")
@@ -256,7 +257,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	if stats != nil {
 		h.register(tool{
 			Name:        "get_graph_stats",
-			Description: "Returns node counts (assets, IAM roles, repos) in the security knowledge graph, whether the graph engine has a completed, non-empty build loaded (ready), when it was last built (last_built_at, null if never built), and multi_hop_may_be_incomplete: true when a node table (listed in oversized_node_tables) is above one engine node group, so multi-hop and variable-length Cypher can miss relationships and fewer attack paths than exist may come back (null when no build was measured). Use to gauge graph coverage before running Cypher queries.",
+			Description: "Returns node counts (assets, IAM roles, repos) in the security knowledge graph, whether the graph engine has a completed, non-empty build loaded (ready), and when it was last built (last_built_at, null if never built). Use to gauge graph coverage before running Cypher queries.",
 			InputSchema: objSchema(nil),
 			handler: func(ctx context.Context, _ map[string]any) (any, error) {
 				hl, err := stats.GraphHealth(ctx)
@@ -272,24 +273,14 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 					t := hl.LastBuiltAt.UTC()
 					lastBuilt = &t
 				}
-				var multiHop *bool
-				if incomplete, known := hl.MultiHopMayBeIncomplete(); known {
-					multiHop = &incomplete
-				}
-				oversized := hl.OversizedNodeTables
-				if oversized == nil {
-					oversized = map[string]int64{}
-				}
 				return map[string]any{
 					"nodes": map[string]int64{
 						"assets": assets,
 						"roles":  roles,
 						"repos":  repos,
 					},
-					"ready":                       hl.Ready,
-					"last_built_at":               lastBuilt,
-					"multi_hop_may_be_incomplete": multiHop,
-					"oversized_node_tables":       oversized,
+					"ready":         hl.Ready,
+					"last_built_at": lastBuilt,
 				}, nil
 			},
 		})
@@ -313,7 +304,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			Name:        "run_cypher",
 			Description: runCypherDescription(),
 			InputSchema: objSchema(map[string]any{
-				"query":     strProp("Ladybug Cypher query (read-only; CREATE/MERGE/SET/DELETE rejected)"),
+				"query":     strProp("Cypher query (read-only; CREATE/MERGE/SET/DELETE rejected)"),
 				"max_nodes": intProp("max nodes to return (default 500, max 2000)"),
 				"max_edges": intProp("max edges to return (default 2000, max 5000)"),
 			}, "query"),
@@ -322,6 +313,10 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				q, _ := args["query"].(string)
 				if q == "" {
 					return nil, errors.New("run_cypher: query is required")
+				}
+				// The parser's length cap, before the guard lexes the text.
+				if msg := cypherparse.LengthRefusal(q); msg != "" {
+					return nil, fmt.Errorf("run_cypher: %w: %s", errInvalidParams, msg)
 				}
 				if !graphquery.IsReadOnly(q) {
 					return nil, errCypherReadOnly
@@ -343,9 +338,6 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 					"edges":     res.Edges,
 					"truncated": res.Truncated,
 					"count":     map[string]int{"nodes": len(res.Nodes), "edges": len(res.Edges)},
-					// True when a multi-hop or variable-length match here may
-					// have missed relationships (see get_graph_stats).
-					"multi_hop_may_be_incomplete": res.MultiHopMayBeIncomplete,
 				}
 				// Scalar/aggregate results (count/sum/…) — surface so the model can
 				// answer "how many …?" instead of seeing an empty node set.

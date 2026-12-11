@@ -1,8 +1,8 @@
 package graphstore
 
-// sync_phases.go — per-phase attribution of a full Ladybug rebuild.
+// sync_phases.go — per-phase attribution of a full graph engine rebuild.
 //
-// graph_ladybug_rebuild_duration_seconds times the whole of SyncFromSources,
+// graph_engine_rebuild_duration_seconds times the whole of SyncFromSources,
 // which cannot answer the question that matters when deciding what to optimize:
 // WHICH phase costs the time. Log lines aren't a substitute either: at high log
 // volume, retention may not span many sweeps, so a phase visible only in a log
@@ -20,10 +20,10 @@ import (
 // that no phase claims.
 const (
 	phaseLoad     = "load"     // concurrent ClickHouse read: assets, edges, signal rollup
-	phaseFilter   = "filter"   // filterLadybugAssets
+	phaseFilter   = "filter"   // filterEngineAssets
 	phaseReach    = "reach"    // newReachOverlay: exposure set + attacker-movement BFS
 	phaseDigest   = "digest"   // computeLoadDigest (the load-digest gate's pre-pass)
-	phaseCopy     = "copy"     // openAndInit + bulkSyncCopy (CSV generation + COPY)
+	phaseCopy     = "copy"     // newEngine + loadGraph (the graph engine: CSV generation + COPY)
 	phaseBFS      = "bfs"      // in-memory risk computation before COPY; final scores load with nodes
 	phaseSwap     = "swap"     // graph swap, cache prewarm, score stash
 	phaseSnapshot = "snapshot" // WriteSnapshot (gob+gzip to the PVC)
@@ -60,7 +60,7 @@ func (p *syncPhases) mark(name string) {
 	}
 	p.dur[name] += d
 	if p.rec != nil {
-		p.rec.ObserveLadybugPhase(name, d.Seconds())
+		p.rec.ObserveEnginePhase(name, d.Seconds())
 	}
 }
 

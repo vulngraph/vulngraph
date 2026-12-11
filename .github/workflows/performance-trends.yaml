@@ -33,8 +33,6 @@ jobs:
         with:
           go-version: "1.26.12"
           cache: true
-      - name: Fetch pinned LadybugDB
-        run: scripts/fetch-ladybug.sh
       - name: Repeat on fresh databases
         env:
           PERF_CONNECTOR_MAX: "1000"

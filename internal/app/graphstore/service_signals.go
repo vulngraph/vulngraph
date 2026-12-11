@@ -37,13 +37,13 @@ func (s *Service) SignalGeneration() (generation uint64, ok bool) {
 	return s.signalGen.Load(), s.Ready()
 }
 
-// RefreshSignals updates finding-derived signal columns in the live Ladybug graph and
+// RefreshSignals updates finding-derived signal columns in the live in-memory graph and
 // refreshes the in-memory caches without a full topology rebuild. Called by
 // SyncIfLoadSetChanged when the load-set marker shows no write since the load
 // set was last read.
 //
 // Signal refresh is safe to call concurrently with read queries: the write lock is
-// held only for the Ladybug SET operations, not for the ClickHouse read. The
+// held only for the graph engine SET operations, not for the ClickHouse read. The
 // hold is unmeasured and grows with the loaded node count; a hold over 200ms is
 // logged with lock_held.
 func (s *Service) RefreshSignals(ctx context.Context, signals SignalSource) error {
@@ -105,11 +105,11 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 	lockStart := time.Now()
 	if s.db == nil {
 		s.mu.Unlock()
-		return ErrLadybugUnavailable
+		return ErrEngineUnavailable
 	}
 	var writeErrs []error
 	if count > 0 {
-		wc, err := s.db.newWriteConn()
+		wc, err := s.db.Writer()
 		if err != nil {
 			writeErrs = append(writeErrs, err)
 		} else {
@@ -121,7 +121,7 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 					writeErrs = append(writeErrs, err)
 					break
 				}
-				if _, uErr := unwindInsert(wc, signalRefreshQuery(label), rows[label]); uErr != nil {
+				if uErr := wc.SetNodeColumns(label, signalRefreshCols[label], rows[label]); uErr != nil {
 					writeErrs = append(writeErrs, fmt.Errorf("%s: %w", label, uErr))
 				}
 			}

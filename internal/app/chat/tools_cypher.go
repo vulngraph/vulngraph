@@ -19,7 +19,7 @@ var validateCypherTool = llm.Tool{
 		"Returns {ok, errors:[{line, col, code, message, hint}]}; ok means no problem was found, not that rows exist.",
 	InputSchema: toolSchema{
 		Properties: map[string]any{
-			"query": map[string]any{"type": "string", "description": "Ladybug Cypher query to check."},
+			"query": map[string]any{"type": "string", "description": "Cypher query to check."},
 		},
 		Required: []string{"query"},
 	}.object(),

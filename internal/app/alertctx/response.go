@@ -57,7 +57,7 @@ type AssetSummaryResponse struct {
 	PrivateIP   string `json:"private_ip"`
 	Domain      string `json:"domain"`
 	RiskScore   int    `json:"risk_score"`
-	// RiskScoreSource is "ladybug" (graph-propagated) or "stored" (the asset
+	// RiskScoreSource is "graph" (graph-propagated) or "stored" (the asset
 	// row's pre-propagation score).
 	RiskScoreSource string    `json:"risk_score_source"`
 	LastSeen        time.Time `json:"last_seen"`

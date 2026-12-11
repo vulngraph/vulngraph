@@ -6224,7 +6224,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSubmit_BusyWhenEveryBufferIsInUse", Pkg: "./internal/app/iacplan",
 		File: "internal/app/iacplan/service.go",
-		Old:  "\tcase s.buffers <- struct{}{}:\n\t\tdefer func() { <-s.buffers }()\n\tdefault:\n\t\treturn Result{}, ErrBusy\n", New: "\tcase s.buffers <- struct{}{}:\n\t\tdefer func() { <-s.buffers }()\n\tdefault:\n",
+		Old:  "\tcase s.buffers <- struct{}{}:\n\t\ts.perKey[key]++\n\t\treturn true\n\tdefault:\n\t\treturn false\n", New: "\tdefault:\n\t\ts.perKey[key]++\n\t\treturn true\n",
 		Why: "with no buffer bound, every in-flight plan request holds its 32 MiB body in memory, bounded only by the request rate",
 	},
 	{

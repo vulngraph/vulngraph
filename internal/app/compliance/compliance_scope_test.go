@@ -356,6 +356,53 @@ var hookEvidence = map[string]map[string][]string{
 		"ingress": {`[{"hostname":"app.example.test","service":"http://localhost:80","access_coverage":"none"}]`,
 			`[{"hostname":"app.example.test","service":"http://localhost:80","access_coverage":"full"}]`, `[]`, `not json`},
 	},
+	"aws-backup-vault-policy-public":             publicPolicyEvidence,
+	"aws-dynamodb-table-policy-public":           publicPolicyEvidence,
+	"aws-efs-policy-public":                      publicPolicyEvidence,
+	"aws-eventbridge-bus-policy-public":          publicPolicyEvidence,
+	"aws-kms-key-policy-public":                  publicPolicyEvidence,
+	"aws-sqs-queue-policy-public":                publicPolicyEvidence,
+	"aws-sns-topic-policy-public":                publicPolicyEvidence,
+	"aws-ecr-repository-policy-public":           publicPolicyEvidence,
+	"aws-secretsmanager-resource-policy-public":  publicPolicyEvidence,
+	"aws-lambda-public-access":                   publicPolicyEvidence,
+	"oci-no-idp-change-notification":             ociEventEvidence,
+	"oci-no-idp-group-mapping-notification":      ociEventEvidence,
+	"oci-no-group-change-notification":           ociEventEvidence,
+	"oci-no-policy-change-notification":          ociEventEvidence,
+	"oci-no-user-change-notification":            ociEventEvidence,
+	"oci-no-vcn-change-notification":             ociEventEvidence,
+	"oci-no-route-table-change-notification":     ociEventEvidence,
+	"oci-no-security-list-change-notification":   ociEventEvidence,
+	"oci-no-nsg-change-notification":             ociEventEvidence,
+	"oci-no-network-gateway-change-notification": ociEventEvidence,
+	"oci-no-local-login-notification":            ociEventEvidence,
+	"oci-cloud-guard-problem-events-missing":     ociCloudGuardEvidence,
+}
+
+// hookEvidenceExempt are hooked checks with no hookEvidence seed, each with a
+// reason. TestHookEvidenceCoversEveryHookedCheck holds the two lists to the
+// registry.
+var hookEvidenceExempt = map[string]string{}
+
+// publicPolicyEvidence drives publicAccessObserved: a read policy settles the
+// check, an unread or undecodable one does not.
+var publicPolicyEvidence = map[string][]string{
+	"public_access": {asset.PublicAccessConfirmed, asset.PublicAccessPossible, asset.PublicAccessNone, "unknown"},
+}
+
+// ociEventTypes are an Events rule's watched types: none, every type, and one
+// no control asks for. A wildcard in the unconfirmed rules only is unknown.
+var ociEventTypes = []string{"", "*", "com.oraclecloud.unrelated.event"}
+
+var ociEventEvidence = map[string][]string{
+	"event_notification_types":             ociEventTypes,
+	"event_notification_unconfirmed_types": ociEventTypes,
+}
+
+var ociCloudGuardEvidence = map[string][]string{
+	"cloud_guard_event_types":             ociEventTypes,
+	"cloud_guard_event_unconfirmed_types": ociEventTypes,
 }
 
 var elbv2Evidence = map[string][]string{
@@ -369,6 +416,29 @@ var elbv2Evidence = map[string][]string{
 var cloudflarePolicyEvidence = map[string][]string{
 	"policies": {`[{"decision":"bypass","include":["everyone"]}]`, `[{"decision":"allow","include":["everyone"]}]`,
 		`[{"decision":"allow","include":["group"]}]`, `[]`, `not json`},
+}
+
+// Every hooked check is seeded in hookEvidence or exempted with a reason, and
+// every seeded or exempted ID is a registered hooked check.
+func TestHookEvidenceCoversEveryHookedCheck(t *testing.T) {
+	reg := checks.Default()
+	hooked := map[string]bool{}
+	for _, chk := range reg.All() {
+		if chk.Conclusive == nil && chk.Settles == nil {
+			continue
+		}
+		hooked[chk.ID] = true
+		_, seeded := hookEvidence[chk.ID]
+		_, exempt := hookEvidenceExempt[chk.ID]
+		require.Truef(t, seeded != exempt, "%s: seed it in hookEvidence or exempt it with a reason, not both or neither", chk.ID)
+	}
+	for id := range hookEvidence {
+		require.Truef(t, hooked[id], "hookEvidence seeds %s, which is not a registered hooked check", id)
+	}
+	for id, reason := range hookEvidenceExempt {
+		require.Truef(t, hooked[id], "hookEvidenceExempt names %s, which is not a registered hooked check", id)
+		require.NotEmptyf(t, reason, "%s: an exemption needs a reason", id)
+	}
 }
 
 // For every check with an evaluability hook, the compliance sample answers

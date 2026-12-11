@@ -129,9 +129,16 @@ func TestBoundsMakeTheScanIncomplete(t *testing.T) {
 			require.True(t, z.Done() || name == "read error")
 		})
 	}
-	z := New(Limits{Deadline: time.Nanosecond}, nil).Start()
-	z.now = func() time.Time { return z.start.Add(time.Second) }
-	_ = z.File("a", 1, strings.NewReader("x"))
+	// The deadline runs from the first file: time before it (the registry
+	// pull) is not charged, time after it is.
+	clock := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	z := New(Limits{Deadline: time.Minute}, nil).Start()
+	z.now = func() time.Time { return clock }
+	clock = clock.Add(time.Hour)
+	require.NoError(t, z.File("a", 1, strings.NewReader("x")))
+	require.True(t, z.Result().Complete, "an hour of pulling before the first file costs nothing")
+	clock = clock.Add(2 * time.Minute)
+	require.NoError(t, z.File("b", 1, strings.NewReader("x")))
 	require.False(t, z.Result().Complete)
 }
 

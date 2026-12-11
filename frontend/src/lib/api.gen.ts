@@ -2684,6 +2684,8 @@ export interface components {
                 unavailable_reason?: string;
                 /** @description Open findings; a lower bound when truncated. */
                 total: number;
+                /** @description Open runtime sensor alerts on the asset (ADR 103), counted apart: they are not in total, by_severity, must_fix or top. */
+                runtime_alerts: number;
                 by_severity: {
                     [key: string]: number;
                 };
@@ -2913,6 +2915,8 @@ export interface components {
         /** @description Aggregate counts of current findings (total, by severity, by score band, by owner, by environment). The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and is never served once it is more than five minutes old. */
         FindingSummary: {
             total: number;
+            /** @description Open runtime sensor alerts (ADR 103), counted apart: they are not in total or any breakdown. */
+            runtime_alerts: number;
             /**
              * Format: date-time
              * @description When these counts were read from storage.

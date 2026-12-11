@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -117,11 +118,22 @@ type Result struct {
 type Scanner struct {
 	lim     Limits
 	malware map[[32]byte]string
+	// malwareGap is why a configured malware list is not in use, "" when it
+	// is or none was configured. Every scan is then incomplete with it.
+	malwareGap string
 }
 
 // New builds a scanner. malware may be nil (no list).
 func New(lim Limits, malware map[[32]byte]string) *Scanner {
 	return &Scanner{lim: lim.withDefaults(), malware: malware}
+}
+
+// WithMalwareUnavailable records that a configured malware list could not be
+// used: every image's scan is then incomplete for that reason, so no image
+// reads as free of known malware when nothing was matched.
+func (s *Scanner) WithMalwareUnavailable(reason string) *Scanner {
+	s.malware, s.malwareGap = nil, reason
+	return s
 }
 
 // maxMalwareEntries bounds the list read from disk.
@@ -132,7 +144,7 @@ const maxMalwareEntries = 10_000_000
 // blank lines and lines starting with # are skipped. Nothing is fetched. A
 // malformed line fails the load, so a truncated list is never used as whole.
 func LoadMalwareList(path string) (map[[32]byte]string, error) {
-	f, err := os.Open(path) //nolint:gosec // an operator-configured path
+	f, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return nil, fmt.Errorf("LoadMalwareList: %w", err)
 	}
@@ -173,7 +185,7 @@ func parseMalwareList(r io.Reader) (map[[32]byte]string, error) {
 // Session scans one image.
 type Session struct {
 	s        *Scanner
-	start    time.Time
+	start    time.Time // the first file's time; zero before it
 	now      func() time.Time
 	res      Result
 	hashed   int64
@@ -183,8 +195,12 @@ type Session struct {
 
 // Start begins one image's scan.
 func (s *Scanner) Start() *Session {
-	return &Session{s: s, start: time.Now(), now: time.Now, res: Result{Complete: true, MalwareListed: len(s.malware) > 0},
+	z := &Session{s: s, now: time.Now, res: Result{Complete: true, MalwareListed: len(s.malware) > 0},
 		seenHits: map[string]bool{}}
+	if s.malwareGap != "" {
+		z.Incomplete(s.malwareGap)
+	}
+	return z
 }
 
 func (z *Session) stop(reason string) {
@@ -219,6 +235,11 @@ func (z *Session) file(path string, size int64, r io.Reader, removed bool) error
 		return nil
 	}
 	lim := z.s.lim
+	// The deadline runs from the first file, not from Start: the walk's own
+	// registry pull and decompression are not the content scan's time.
+	if z.start.IsZero() {
+		z.start = z.now()
+	}
 	if z.now().Sub(z.start) > lim.Deadline {
 		z.stop(fmt.Sprintf("the content scan ran past its %s deadline", lim.Deadline))
 		return nil

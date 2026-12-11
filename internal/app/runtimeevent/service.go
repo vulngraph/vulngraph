@@ -148,7 +148,7 @@ func (s *Service) deliver(ctx context.Context, p Principal, cluster string, body
 			counts.Matched++
 		}
 	}
-	rows = append(rows, s.driftRows(ctx, cluster, batch.Events, targets, Row{IngestedAt: now.UTC()})...)
+	rows = append(rows, s.chargedDrift(ctx, p, s.driftRows(ctx, cluster, batch.Events, targets, Row{IngestedAt: now.UTC()}))...)
 	if err := s.store.Insert(ctx, rows); err != nil {
 		return Counts{}, total, fmt.Errorf("Deliver: %w", err)
 	}

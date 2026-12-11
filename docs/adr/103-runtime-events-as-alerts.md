@@ -107,9 +107,10 @@ apply:
 - An alert-only finding stays open until an admin resolves it (`POST /api/findings/{id}/resolve`);
   no sweep closes it, and the findings TTL drops it after a year. A person who wants a rule to
   stop alerting marks it expected on the workload.
-- Finding lists, the finding count on an asset page and the overview counts include these
-  findings, because people need to see them. They have no score, so they sort below every scored
-  finding.
+- Finding lists and the finding detail include these findings, because people need to see them.
+  They have no score, so they sort below every scored finding. The overview summary and an asset's
+  alert context count them apart, as `runtime_alerts`, never in the open-finding total or the
+  critical count.
 - Alerts are deduplicated twice: promotion skips an id already stored, and the job is unique by
   finding id and checks the delivery record. Two serve replicas that take the same event in the
   same hour may both write the finding (the same row), but the alert goes out once.

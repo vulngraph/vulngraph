@@ -165,8 +165,16 @@ func summarizeBlast(seedID string, br asset.BlastRadius) Blast {
 }
 
 func summarizeFindings(list []finding.Finding, truncated bool) Findings {
-	f := Findings{Availability: Availability{Known: true}, Total: len(list), BySeverity: map[string]int{}, Truncated: truncated}
-	sorted := append([]finding.Finding(nil), list...)
+	f := Findings{Availability: Availability{Known: true}, BySeverity: map[string]int{}, Truncated: truncated}
+	sorted := make([]finding.Finding, 0, len(list))
+	for _, x := range list {
+		if x.AlertOnly() {
+			f.RuntimeAlerts++
+			continue
+		}
+		sorted = append(sorted, x)
+	}
+	f.Total = len(sorted)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Score > sorted[j].Score })
 	for _, x := range sorted {
 		f.BySeverity[string(x.Severity)]++

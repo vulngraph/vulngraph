@@ -142,8 +142,6 @@ var alertOnlyExempt = map[string]string{
 	"app/finding/repo_read.go:selectFindingsArgMax":                             "the finding list and ByIDs: lists show runtime alerts, and promotion dedupes through ByIDs",
 	"app/finding/repo_read.go:byResourceIDsQuery":                               "an asset's findings include its runtime alerts; the lifecycle callers act by id and enqueueEnrich drops alert-only findings",
 	"app/finding/repo_read.go:openKeysByConnectorQ":                             "keyed by one source and one connector's provenance tag; an alert-only finding carries no connector tag",
-	"app/finding/repo_read.go:summaryLatestRows":                                "overview counts show runtime alerts (ADR 103)",
-	"app/finding/summary.go:summaryOpenFindings":                                "overview counts show runtime alerts (ADR 103)",
 	"app/finding/repo.go:listKeyProjectionQuery":                                "the finding list shows runtime alerts (ADR 103)",
 	"app/finding/repo.go:selectFindingBaseKeys":                                 "the finding list shows runtime alerts (ADR 103)",
 	"app/finding/repo_ranked_page.go:rankedPageKeys":                            "the risk-sorted finding list shows runtime alerts; they carry no score and sort last",

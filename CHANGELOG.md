@@ -186,6 +186,13 @@ contain breaking changes; they are called out in its entry.
   it on and `hardened: true` refuses to render without it, so a hardened install whose
   ClickHouse Secret has no `ca.crt` must add one before upgrading.
 
+- Kubernetes container assets now carry `image_digest`, which changes each container asset's content
+  hash once. The first sync after upgrading records every container as changed (one sync's worth of
+  asset change-log rows) and triggers one full graph rebuild; later syncs are unchanged.
+- Runtime alerts and the overview: open alert-only runtime findings are counted apart
+  (`runtime_alerts` on `GET /api/findings/summary` and in the alert context), not in the open
+  finding totals or severity counts.
+
 ### Removed
 
 - Nuclei active scanning, the template editor and template APIs, scan profiles and schedules, the

@@ -362,7 +362,7 @@ func imageVulnSource(ctx context.Context, getenv func(string) string, feeds jobs
 	if err != nil {
 		return nil, fmt.Errorf("imageVulnSource: %w", err)
 	}
-	content, err := imageContentScanner(getenv)
+	content, err := imageContentScanner(ctx, getenv)
 	if err != nil {
 		return nil, fmt.Errorf("imageVulnSource: %w", err)
 	}
@@ -379,9 +379,11 @@ func imageVulnSource(ctx context.Context, getenv func(string) string, feeds jobs
 // imageContentScanner reads IMAGE_CONTENT_SCAN (off by default; on searches
 // each image's files for provider secrets) and IMAGE_MALWARE_SHA256_FILE (an
 // optional offline list of known-malware hashes, read once at startup;
-// nothing is fetched). A list that cannot be read stops the worker rather
-// than scan as if it were empty.
-func imageContentScanner(getenv func(string) string) (*contentscan.Scanner, error) {
+// nothing is fetched). A list that cannot be read does not stop the worker,
+// whose other jobs do not need it: malware matching is off, the error is
+// logged, and every image's content scan reports itself incomplete for that
+// reason, so no image reads as free of known malware.
+func imageContentScanner(ctx context.Context, getenv func(string) string) (*contentscan.Scanner, error) {
 	switch v := strings.ToLower(strings.TrimSpace(getenv("IMAGE_CONTENT_SCAN"))); v {
 	case "", "off", "false", "0":
 		return nil, nil
@@ -389,15 +391,18 @@ func imageContentScanner(getenv func(string) string) (*contentscan.Scanner, erro
 	default:
 		return nil, fmt.Errorf("imageContentScanner: IMAGE_CONTENT_SCAN must be on or off, not %q", v)
 	}
-	var malware map[[32]byte]string
-	if path := strings.TrimSpace(getenv("IMAGE_MALWARE_SHA256_FILE")); path != "" {
-		list, err := contentscan.LoadMalwareList(path)
-		if err != nil {
-			return nil, fmt.Errorf("imageContentScanner: %w", err)
-		}
-		malware = list
+	path := strings.TrimSpace(getenv("IMAGE_MALWARE_SHA256_FILE"))
+	if path == "" {
+		return contentscan.New(contentscan.Limits{}, nil), nil
 	}
-	return contentscan.New(contentscan.Limits{}, malware), nil
+	list, err := contentscan.LoadMalwareList(path)
+	if err != nil {
+		log.FromContext(ctx).Error().Err(err).Str("path", path).
+			Msg("IMAGE_MALWARE_SHA256_FILE could not be used; malware matching is off and every image content scan reports itself incomplete")
+		return contentscan.New(contentscan.Limits{}, nil).
+			WithMalwareUnavailable("the malware hash list IMAGE_MALWARE_SHA256_FILE could not be read, so no file was matched against it"), nil
+	}
+	return contentscan.New(contentscan.Limits{}, list), nil
 }
 
 // imageScanMaxStream reads IMAGE_SCAN_MAX_STREAM_GIB, the uncompressed layer

@@ -250,9 +250,10 @@ components:
         Aggregate counts of current findings (total, by severity, by score band, by owner, by environment).
         The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and
         is never served once it is more than five minutes old.
-      required: [total, by_severity, by_band, by_owner, by_environment, computed_at]
+      required: [total, by_severity, by_band, by_owner, by_environment, runtime_alerts, computed_at]
       properties:
         total: { type: integer }
+        runtime_alerts: { type: integer, description: 'Open runtime sensor alerts (ADR 103), counted apart: they are not in total or any breakdown.' }
         computed_at:
           type: string
           format: date-time

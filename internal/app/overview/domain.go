@@ -41,6 +41,9 @@ type FindingsSection struct {
 	ByBand          map[string]int `json:"by_band"`
 	TopOwners       []NameCount    `json:"top_owners"`
 	TopEnvironments []NameCount    `json:"top_environments"`
+	// RuntimeAlerts are the open runtime sensor alerts (ADR 103), counted
+	// apart from Open and the breakdowns.
+	RuntimeAlerts int `json:"runtime_alerts"`
 }
 
 // GraphSection is the graph engine's size and build state. LastBuiltAt is nil

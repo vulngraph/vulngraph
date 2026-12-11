@@ -20,9 +20,9 @@ func TestCHRepo_ImageExecutables(t *testing.T) {
 	t.Cleanup(func() {
 		require.NoError(t, ch.Exec(ctx, "ALTER TABLE image_executables DELETE WHERE image_id = ? SETTINGS mutations_sync=1", img))
 	})
-	require.NoError(t, repo.RecordImageExecutables(ctx, img, []uint64{1, 2, 1 << 63}, false, "image walk incomplete"))
-	time.Sleep(5 * time.Millisecond)
-	require.NoError(t, repo.RecordImageExecutables(ctx, img, []uint64{2, 3, 1 << 63}, true, ""))
+	at := time.Now()
+	require.NoError(t, repo.recordImageExecutables(ctx, img, []uint64{1, 2, 1 << 63}, false, "image walk incomplete", at))
+	require.NoError(t, repo.recordImageExecutables(ctx, img, []uint64{2, 3, 1 << 63}, true, "", at.Add(time.Second)))
 
 	got, err := repo.Present(ctx, []string{img, img + "-never"}, []uint64{1, 3, 1 << 63, 9})
 	require.NoError(t, err)

@@ -146,6 +146,22 @@ func (s *Service) driftRows(ctx context.Context, cluster string, events []Event,
 	return out
 }
 
+// chargedDrift charges the derived drift samples to the key's stored-events
+// budget like the events they came from. Over budget, they are dropped and
+// logged: the delivery's own events are already charged and stored, and a
+// drift sample is derived, so dropping it loses no sensor data.
+func (s *Service) chargedDrift(ctx context.Context, p Principal, rows []Row) []Row {
+	if len(rows) == 0 {
+		return nil
+	}
+	if ok, _ := s.events.AllowN(p.KeyID, len(rows)); !ok {
+		log.FromContext(ctx).Warn().Str("runtime_events_key_id", p.KeyID).Int("drift_samples", len(rows)).
+			Msg("runtimeevent: stored-events budget spent; drift samples for this delivery not stored")
+		return nil
+	}
+	return rows
+}
+
 // driftVerdict decides one exec against its image's stored set. A missing or
 // incomplete set is no verdict, and so is a path the set cannot answer for: a
 // /proc exe link, or a path through a directory symlink of the image.

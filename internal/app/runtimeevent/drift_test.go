@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/execpath"
 )
 
@@ -189,4 +190,24 @@ func TestDrift_SourceCannotBeSent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, SourceFalco, b.Events[0].Source)
 	require.True(t, ValidSource(SourceDrift), "a person can mark a drift rule expected")
+}
+
+// Drift samples are stored rows, so they spend the key's stored-events budget
+// like the events they come from; over budget they are dropped, the events kept.
+func TestDrift_ChargedToTheEventBudget(t *testing.T) {
+	img := "image/" + driftDigest
+	r := driftRig(&fakeImages{sets: map[string][]string{img: {"/usr/bin/bash"}}, whole: map[string]bool{img: true}})
+	r.svc.events = auth.NewKeyedLimiter(1, 2)
+	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(execBody("/tmp/miner")))
+	require.NoError(t, err)
+	require.Len(t, driftRowsOf(r), 1, "one event and one drift sample: two of two")
+	_, err = r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(execBody("/tmp/miner")))
+	require.Error(t, err, "the budget is spent: the delivery itself is refused")
+
+	r = driftRig(&fakeImages{sets: map[string][]string{img: {"/usr/bin/bash"}}, whole: map[string]bool{img: true}})
+	r.svc.events = auth.NewKeyedLimiter(1, 1)
+	_, err = r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(execBody("/tmp/miner")))
+	require.NoError(t, err)
+	require.Empty(t, driftRowsOf(r), "no budget left for the derived sample")
+	require.Len(t, r.store.rows, 1, "the event itself is stored")
 }

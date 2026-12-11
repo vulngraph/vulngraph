@@ -29,3 +29,6 @@ docs/COVERAGE.md
 /.site/
 /.venv-docs/
 __pycache__/
+
+# Saved queries exported by `graph savedquery export --scrub` for the parity harness: local only, never committed
+/internal/cypher/testdata/corpus/saved/

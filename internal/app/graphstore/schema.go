@@ -1,17 +1,13 @@
 package graphstore
 
 import (
-	"fmt"
 	"strings"
-	"time"
-
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 )
 
 // ─── Schema DDL ───────────────────────────────────────────────────────────────
 //
-// This file is purely the Ladybug DDL + UNWIND insert templates; repo.go keeps
-// the connection lifecycle and bulk-sync logic that uses them.
+// This file is purely the Ladybug DDL + UNWIND insert templates;
+// ladybug_unwind.go applies and runs them.
 
 // dropDDL drops all rel tables (before node tables — Ladybug constraint) then node
 // tables. Used during schema upgrades so column changes take effect. On a fresh
@@ -194,34 +190,6 @@ CREATE REL TABLE IF NOT EXISTS DefinedInAsset(FROM Asset TO Repo, confidence STR
 CREATE REL TABLE IF NOT EXISTS DefinedInIamRole(FROM IamRole TO Repo, confidence STRING, provenance STRING);
 `
 
-func applySchema(conn *ladybug.Connection, version string) error {
-	// Drop all tables before recreating — ensures column changes (e.g. new IamRole
-	// fields) take effect. IF EXISTS makes this a no-op on a fresh database.
-	for _, stmt := range splitDDL(dropDDL) {
-		res, err := conn.Query(stmt)
-		if err != nil {
-			return fmt.Errorf("applySchema drop %s: %w", stmt[:minLen(40, len(stmt))], err)
-		}
-		res.Close()
-	}
-	for _, stmt := range splitDDL(schemaDDL) {
-		res, err := conn.Query(stmt)
-		if err != nil {
-			return fmt.Errorf("applySchema %s: %w", stmt[:minLen(40, len(stmt))], err)
-		}
-		res.Close()
-	}
-	res, err := conn.Query(fmt.Sprintf(
-		`CREATE (:_SchemaMeta {id: 'schema', version: '%s', built_at: '%s'})`,
-		version, time.Now().UTC().Format(time.RFC3339),
-	))
-	if err != nil {
-		return fmt.Errorf("applySchema: version insert: %w", err)
-	}
-	res.Close()
-	return nil
-}
-
 // cypherReservedLabels are node/rel table names that collide with a Ladybug Cypher
 // keyword and must be backtick-quoted anywhere they appear as a bare identifier —
 // CREATE TABLE, MATCH, and COPY all reject it unescaped. "Group" collides with
@@ -252,11 +220,6 @@ func splitDDL(ddl string) []string {
 }
 
 // ─── Bulk sync insert templates ────────────────────────────────────────────────
-
-// unwindBatchSize is the max rows per UNWIND execution. Ladybug holds the full
-// list in memory during execution; 5k rows keeps peak RSS low while still
-// eliminating per-row CGO overhead (vs one Prepare per row).
-const unwindBatchSize = 5000
 
 // nodeUnwindQ is the UNWIND CREATE template per node label.
 // All field names match the schema DDL columns exactly.
@@ -343,35 +306,4 @@ var edgeUnwindQ = map[string]string{
 	"DefinedInK8sWorkload": `UNWIND $rows AS r MATCH (s:K8sWorkload {id: r.src}), (d:Repo {id: r.dst}) CREATE (s)-[:DefinedInK8sWorkload {confidence: r.confidence, provenance: r.provenance, path: r.path}]->(d)`,
 	"DefinedInAsset":       `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Repo {id: r.dst}) CREATE (s)-[:DefinedInAsset {confidence: r.confidence, provenance: r.provenance, path: r.path}]->(d)`,
 	"DefinedInIamRole":     `UNWIND $rows AS r MATCH (s:IamRole {id: r.src}), (d:Repo {id: r.dst}) CREATE (s)-[:DefinedInIamRole {confidence: r.confidence, provenance: r.provenance}]->(d)`,
-}
-
-// unwindInsert prepares once and executes in batches of unwindBatchSize.
-// Returns total rows successfully queued (Ladybug skips individual MATCH failures
-// silently; only a Prepare/Execute structural error is returned).
-func unwindInsert(conn *ladybug.Connection, query string, rows []map[string]any) (int, error) {
-	if len(rows) == 0 {
-		return 0, nil
-	}
-	prepared, err := conn.Prepare(query)
-	if err != nil {
-		return 0, fmt.Errorf("unwindInsert prepare: %w", err)
-	}
-	defer prepared.Close()
-
-	total := 0
-	for i := 0; i < len(rows); i += unwindBatchSize {
-		end := min(i+unwindBatchSize, len(rows))
-		batch := rows[i:end]
-		rowList := make([]any, len(batch))
-		for j, r := range batch {
-			rowList[j] = r
-		}
-		res, err := conn.Execute(prepared, map[string]any{"rows": rowList})
-		if err != nil {
-			return total, fmt.Errorf("unwindInsert execute batch %d: %w", i/unwindBatchSize, err)
-		}
-		res.Close()
-		total += len(batch)
-	}
-	return total, nil
 }

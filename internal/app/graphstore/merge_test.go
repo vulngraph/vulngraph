@@ -17,7 +17,7 @@ func TestMergeWorksInLadybug(t *testing.T) {
 	defer svc.Close()
 
 	svc.mu.Lock()
-	db := svc.db
+	db := svc.db.(*ladybugDB)
 	svc.mu.Unlock()
 	require.NotNil(t, db, "Ladybug db not initialised")
 

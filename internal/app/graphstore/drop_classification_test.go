@@ -69,8 +69,8 @@ func TestDropClassificationSeparatesExpiredEphemeralFromDangling(t *testing.T) {
 		"sa-1":   NodeK8sWorkload,
 	}
 	verifiedExpired := map[string]bool{"dead-1": true, "dead-2": true}
-	set := newRelCSVSet(t.TempDir())
-	t.Cleanup(func() { _ = set.closeAll() })
+	set := newRelLoadSet()
+	discard := func(string, string, string, []any) error { return nil }
 
 	edges := []asset.Edge{
 		// targets → a pod that is still live: loads.
@@ -83,12 +83,12 @@ func TestDropClassificationSeparatesExpiredEphemeralFromDangling(t *testing.T) {
 		{EdgeType: "binds", SrcID: "gone-sa", SrcType: "k8s_service_account", DstID: "svc-1", DstType: "k8s_cluster_role_binding"},
 	}
 	for i := range edges {
-		require.NoError(t, set.add(&edges[i], nodeLabel, verifiedExpired))
+		require.NoError(t, set.add(&edges[i], nodeLabel, verifiedExpired, discard))
 	}
 
 	got := map[string]edgeTypeLoad{}
-	for _, rw := range set.writers {
-		for et, l := range rw.stats.byType {
+	for _, st := range set.stats {
+		for et, l := range st.byType {
 			agg := got[et]
 			agg.loaded += l.loaded
 			agg.labelMismatch += l.labelMismatch

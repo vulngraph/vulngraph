@@ -75,7 +75,7 @@ func legacyPropagateRisk(ctx context.Context, db *ladybugDB, assets []asset.Asse
 		if len(rows) == 0 {
 			continue
 		}
-		if _, err := unwindInsert(wc, scoreSetQuery(label), rows); err != nil {
+		if _, err := unwindInsert(wc, setColumnsQuery(label, scoreCols), rows); err != nil {
 			logger.Warn().Err(err).Str("label", label).Msg("graphstore: bfs score update failed")
 			applied = false
 		}

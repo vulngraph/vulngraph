@@ -23,7 +23,7 @@ const (
 	phaseFilter   = "filter"   // filterLadybugAssets
 	phaseReach    = "reach"    // newReachOverlay: exposure set + attacker-movement BFS
 	phaseDigest   = "digest"   // computeLoadDigest (the load-digest gate's pre-pass)
-	phaseCopy     = "copy"     // openAndInit + bulkSyncCopy (CSV generation + COPY)
+	phaseCopy     = "copy"     // newEngine + loadGraph (Ladybug: CSV generation + COPY)
 	phaseBFS      = "bfs"      // in-memory risk computation before COPY; final scores load with nodes
 	phaseSwap     = "swap"     // graph swap, cache prewarm, score stash
 	phaseSnapshot = "snapshot" // WriteSnapshot (gob+gzip to the PVC)

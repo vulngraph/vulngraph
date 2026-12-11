@@ -102,7 +102,7 @@ func TestRefreshSignals_ResourceDroppedFromRollupGetsZeroed(t *testing.T) {
 // one writer at a time, so every signal-refresh label write fails while it is held.
 func holdWriteTx(t *testing.T, svc *Service) (release func()) {
 	t.Helper()
-	conn, err := svc.db.newWriteConn()
+	conn, err := svc.db.(*ladybugDB).newWriteConn()
 	require.NoError(t, err)
 	res, err := conn.Query(`BEGIN TRANSACTION`)
 	require.NoError(t, err)

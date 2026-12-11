@@ -8,7 +8,6 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 )
 
 const inventorySeedLimit = 100
@@ -223,12 +222,12 @@ func (s *Service) imagesOfExposedWorkloads(ctx context.Context, ids []string) (m
 	for i, id := range ids {
 		idList[i] = id
 	}
-	err := s.withRead(ctx, defaultQueryTimeout, func(conn *ladybug.Connection) error {
-		for _, q := range []string{
+	err := s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
+		for _, query := range []string{
 			"MATCH (w:K8sWorkload)-[:RunsImage]->(img:Asset) WHERE img.id IN $ids AND w.exposed = 1 RETURN DISTINCT img.id AS id",
 			"MATCH (w:Asset)-[:RunsImageAsset]->(img:Asset) WHERE img.id IN $ids AND w.exposed = 1 RETURN DISTINCT img.id AS id",
 		} {
-			if err := scanIDs(conn, q, idList, exposed); err != nil {
+			if err := scanIDs(q, query, idList, exposed); err != nil {
 				return err
 			}
 		}
@@ -240,34 +239,19 @@ func (s *Service) imagesOfExposedWorkloads(ctx context.Context, ids []string) (m
 	return exposed, nil
 }
 
-func scanIDs(conn *ladybug.Connection, query string, ids []any, into map[string]bool) error {
-	prepared, err := conn.Prepare(query)
+func scanIDs(q GraphQuerier, query string, ids []any, into map[string]bool) error {
+	res, err := q.Query(query, map[string]any{"ids": ids})
 	if err != nil {
-		if prepared != nil {
-			prepared.Close()
-		}
-		return fmt.Errorf("prepare: %w", err)
-	}
-	defer prepared.Close()
-	res, err := conn.Execute(prepared, map[string]any{"ids": ids})
-	if err != nil {
-		if res != nil {
-			res.Close()
-		}
-		return fmt.Errorf("execute: %w", err)
+		return err
 	}
 	defer res.Close()
+	cols := res.Columns()
 	for res.HasNext() {
-		row, err := res.Next()
+		vals, err := res.Next()
 		if err != nil {
-			return fmt.Errorf("next row: %w", err)
+			return err
 		}
-		m, err := row.GetAsMap()
-		row.Close()
-		if err != nil {
-			return fmt.Errorf("read row: %w", err)
-		}
-		if id := strVal(m["id"]); id != "" {
+		if id := strVal(rowMap(cols, vals)["id"]); id != "" {
 			into[id] = true
 		}
 	}

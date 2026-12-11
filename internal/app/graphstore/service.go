@@ -2,12 +2,9 @@ package graphstore
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
@@ -81,7 +78,7 @@ type SignalSource interface {
 	SignalsByResource(ctx context.Context) (map[string]NodeSignals, error)
 }
 
-// Service manages the Ladybug lifecycle: schema, sync, and query execution.
+// Service manages the graph engine's lifecycle: sync, and query execution.
 //
 // The live graph is held behind mu so SyncFromSources can build a replacement
 // in-memory database off to the side and swap it in atomically. Readers take
@@ -103,13 +100,12 @@ type Service struct {
 	packageNames           PackageNameReader
 	packageSeeds           atomic.Pointer[packageSeedSet]
 	mu                     sync.RWMutex
-	db                     *ladybugDB
-	bufferMB               int         // remembered so SyncFromSources can build a fresh DB
-	poolSize               int         // connection pool depth (LADYBUG_POOL_SIZE)
-	queryThreads           int         // per-connection Ladybug threads (LADYBUG_QUERY_THREADS)
-	loadThreads            int         // COPY-load parallelism (LADYBUG_LOAD_THREADS); 0 = default
-	snapshotPath           string      // LADYBUG_SNAPSHOT_PATH; empty = snapshots disabled
-	synced                 atomic.Bool // true once the first full sync has completed
+	db                     GraphEngine
+	newEngine              EngineFactory // opens every replacement graph
+	replacementBytes       int64         // memory a replacement engine reserves before it opens
+	loadThreads            int           // bulk-load parallelism (LADYBUG_LOAD_THREADS); 0 = default
+	snapshotPath           string        // LADYBUG_SNAPSHOT_PATH; empty = snapshots disabled
+	synced                 atomic.Bool   // true once the first full sync has completed
 	// lastLoadVersion and lastLoadAt describe the last successful read of the
 	// whole load set, whichever path it then took: the load-set marker version
 	// read BEFORE that read, and when it finished. See SyncIfLoadSetChanged.
@@ -143,7 +139,7 @@ type Service struct {
 	// EdgeTypeParity's step-change check (copyStats.expiredShareStepChanges) — a
 	// step is only meaningful build-over-build, and a snapshot boot or a
 	// signal-only refresh (LoadFromSnapshot, refreshScores) never calls
-	// storeLoadStats at all, so this only ever advances on a real bulkSyncCopy.
+	// storeLoadStats at all, so this only ever advances on a real loadGraph.
 	prevLoadStats atomic.Value // copyStats, one build behind lastLoadStats
 	// lastDigest fingerprints the load set of the last successful build. It is the
 	// change signal that decides full rebuild vs signal-only refresh vs no-op
@@ -183,7 +179,7 @@ type Service struct {
 	lastReachDone bool
 	// lastNodeIDs is every node id loaded into Ladybug by the most recent topology
 	// build, taken from the asset slice after filterLadybugAssets so it matches what
-	// bulkSyncCopy actually inserted. A signal-only refresh rebuilds no topology of
+	// loadGraph actually inserted. A signal-only refresh rebuilds no topology of
 	// its own, so prewarmSignalCache reuses this list to pre-warm nodeSignalsCache
 	// for every loaded node, not only the finding-bearing ones sigByResource carries.
 	lastNodeIDs []string
@@ -286,31 +282,16 @@ func (s *Service) GraphHealth(_ context.Context) (explore.GraphHealth, error) {
 	return h, nil
 }
 
-// Open opens the Ladybug graph engine. In-memory mode is used unconditionally (the
-// path argument is ignored): file-backed mode can fail in some container
-// runtimes (see ADR 071), and the graph is rebuilt from ClickHouse
-// post-correlate, so persistence is not needed — in-memory also avoids disk I/O.
-//
-// poolSize and queryThreads are runtime-tunable via LADYBUG_POOL_SIZE and
-// LADYBUG_QUERY_THREADS; pass 0 to use defaults (8 and 2 respectively).
-// snapshotPath is the LADYBUG_SNAPSHOT_PATH for PVC-backed fast restarts; empty
-// disables snapshots.
-func Open(_ string, bufferPoolMB, poolSize, queryThreads int, snapshotPath string) (*Service, error) {
-	if bufferPoolMB <= 0 {
-		bufferPoolMB = 256
-	}
-	db, err := openAndInit(bufferPoolMB, poolSize, queryThreads)
+// newService opens the first, empty graph engine through newEngine.
+// replacementBytes is the memory each replacement engine is checked against
+// (WorkCapacity.CheckHeadroom) before it opens. snapshotPath is the
+// LADYBUG_SNAPSHOT_PATH for PVC-backed fast restarts; empty disables snapshots.
+func newService(newEngine EngineFactory, replacementBytes int64, snapshotPath string) (*Service, error) {
+	db, err := newEngine()
 	if err != nil {
-		return nil, fmt.Errorf("graphstore.Open: %w", err)
+		return nil, err
 	}
-	svc := &Service{
-		bufferMB:     bufferPoolMB,
-		poolSize:     poolSize,
-		queryThreads: queryThreads,
-		snapshotPath: snapshotPath,
-		db:           db,
-	}
-	return svc, nil
+	return &Service{newEngine: newEngine, replacementBytes: replacementBytes, snapshotPath: snapshotPath, db: db}, nil
 }
 
 // SetLoadThreads sets the COPY bulk-load parallelism (LADYBUG_LOAD_THREADS). Pass 0
@@ -326,34 +307,13 @@ func (s *Service) resolveLoadThreads() int {
 	return defaultLoadThreads()
 }
 
-// openAndInit opens a fresh in-memory Ladybug database and applies the current
-// schema DDL to it. Used both at startup and for every SyncFromSources rebuild,
-// so the new graph is always at SchemaVersion before any rows are inserted.
-func openAndInit(bufferMB, poolSize, queryThreads int) (*ladybugDB, error) {
-	db, err := openLadybug(":memory:", bufferMB, poolSize, queryThreads)
-	if err != nil {
-		return nil, fmt.Errorf("openAndInit: in-memory failed: %w", err)
-	}
-	wc, err := db.newWriteConn()
-	if err != nil {
-		db.close()
-		return nil, fmt.Errorf("openAndInit: write conn: %w", err)
-	}
-	defer wc.Close()
-	if err := applySchema(wc, SchemaVersion); err != nil {
-		db.close()
-		return nil, fmt.Errorf("openAndInit: schema: %w", err)
-	}
-	return db, nil
-}
-
 func (s *Service) Close() {
 	s.mu.Lock()
 	old := s.db
 	s.db = nil
 	s.mu.Unlock()
 	if old != nil {
-		old.close()
+		old.Close()
 	}
 }
 
@@ -362,34 +322,34 @@ func (s *Service) Close() {
 // mid-query. Returns ErrLadybugUnavailable if the graph is not open. The pool wait
 // honours ctx and the query is interrupted after timeout or on ctx cancellation,
 // so no reader can hold the swap lock unboundedly.
-func (s *Service) withRead(ctx context.Context, timeout time.Duration, fn func(*ladybug.Connection) error) error {
+func (s *Service) withRead(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.db == nil {
 		return ErrLadybugUnavailable
 	}
-	return s.db.withRead(ctx, timeout, fn)
+	return s.db.Read(ctx, timeout, fn)
 }
 
 // withCypher is withRead for caller-supplied Cypher: it runs on the dedicated
 // cypherPool so user queries cannot starve internal reads.
-func (s *Service) withCypher(ctx context.Context, fn func(*ladybug.Connection) error) error {
+func (s *Service) withCypher(ctx context.Context, fn func(GraphQuerier) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.db == nil {
 		return ErrLadybugUnavailable
 	}
-	return s.db.withCypher(ctx, defaultQueryTimeout, fn)
+	return s.db.ReadCypher(ctx, defaultQueryTimeout, fn)
 }
 
 // withTryRead is the non-blocking variant: returns ErrPoolBusy immediately
-// if all Ladybug connections are in use. Used by blast-radius walks in the
+// if every read slot is in use. Used by blast-radius walks in the
 // respond agent to fall back to ClickHouse instead of waiting minutes.
-func (s *Service) withTryRead(fn func(*ladybug.Connection) error) error {
+func (s *Service) withTryRead(fn func(GraphQuerier) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.db == nil {
 		return ErrLadybugUnavailable
 	}
-	return s.db.withTryRead(defaultQueryTimeout, fn)
+	return s.db.TryRead(defaultQueryTimeout, fn)
 }

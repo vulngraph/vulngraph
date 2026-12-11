@@ -77,7 +77,7 @@ var riskScoreColIdx = func() map[string]int {
 }()
 
 // computeLoadDigest fingerprints the load set. It must be called with the same values
-// bulkSyncCopy will receive — in particular the POST-filterLadybugAssets asset slice,
+// loadGraph will receive — in particular the POST-filterLadybugAssets asset slice,
 // which drops a large share of assets and depends on the edge set.
 //
 // The topology half is derived by running streamNodeRows with NIL signals. That is the

@@ -20,7 +20,7 @@ func TestBulkSyncCopy_CountsNodeTablesFromTheEngine(t *testing.T) {
 	ctx := context.Background()
 	db, err := openAndInit(256, 0, 0)
 	require.NoError(t, err)
-	defer db.close()
+	defer db.Close()
 	wc, err := db.newWriteConn()
 	require.NoError(t, err)
 	defer wc.Close()

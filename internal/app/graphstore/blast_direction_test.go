@@ -87,11 +87,11 @@ func TestBlastWalks_GoAndLadybugAgreeOnDirection(t *testing.T) {
 	for depth, ids := range want {
 		require.Equal(t, ids, goBlastReach(t, svc, "lb-a", depth), "Go adjacency, depth %d", depth)
 
-		n, err := blastRadiusCount(wc, "lb-a", depth)
+		n, err := blastRadiusCount(ladybugQuerier{wc}, "lb-a", depth)
 		require.NoError(t, err)
 		require.Equal(t, len(ids), n, "Ladybug blastRadiusCount, depth %d", depth)
 
-		res, err := blastRadiusGraph(wc, "lb-a", depth, HardBudget)
+		res, err := blastRadiusGraph(ladybugQuerier{wc}, "lb-a", depth, HardBudget)
 		require.NoError(t, err)
 		got := map[string]bool{}
 		for _, nd := range res.Nodes {

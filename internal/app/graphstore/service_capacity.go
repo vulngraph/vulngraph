@@ -30,8 +30,9 @@ func (s *Service) replacementHeadroom(ctx context.Context) error {
 	if s.capacity == nil {
 		return ctx.Err()
 	}
-	// The serving engine remains alive. Reserve the replacement buffer pool
-	// before opening it; the controller separately leaves a container margin.
-	// This is a conservative preflight, not an upper bound on all native memory.
-	return s.capacity.CheckHeadroom(ctx, int64(s.bufferMB)<<20)
+	// The serving engine remains alive. Reserve the replacement engine's
+	// memory before opening it; the controller separately leaves a container
+	// margin. This is a conservative preflight, not an upper bound on all
+	// native memory.
+	return s.capacity.CheckHeadroom(ctx, s.replacementBytes)
 }

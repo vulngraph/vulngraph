@@ -121,7 +121,7 @@ func (s copyStats) droppedSecurityEdges() bool { return len(s.reachRelsMismatche
 //
 // The suppression is not reliably bounded to the boot window: when
 // LoadFromSnapshot's warm-start follow-up sync finds ClickHouse still matches
-// the snapshot, it takes syncPathNoop and never calls bulkSyncCopy at all, so
+// the snapshot, it takes syncPathNoop and never calls loadGraph at all, so
 // verifiedExpiry can stay false for as long as the topology digest keeps
 // matching. This is accepted, not a bug: the seed that causes it exists to
 // avoid a needless full rebuild on every restart, and this guard can only ever

@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/db"
-	ladybug "github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 	"github.com/vulngraph/vulngraph/internal/perfassurance"
 )
 
@@ -171,23 +170,15 @@ func runNativeRiskCosts(t *testing.T, refresh bool) {
 }
 
 func verifyNativeRiskScores(ctx context.Context, svc *Service, want map[string]uint8) error {
-	return svc.withRead(ctx, time.Minute, func(conn *ladybug.Connection) error {
-		result, err := conn.Query(`MATCH (n:IamRole) WHERE starts_with(n.id,'risk-') RETURN n.id,n.score`)
+	return svc.withRead(ctx, time.Minute, func(q GraphQuerier) error {
+		result, err := q.Query(`MATCH (n:IamRole) WHERE starts_with(n.id,'risk-') RETURN n.id,n.score`, nil)
 		if err != nil {
 			return err
 		}
 		defer result.Close()
 		seen := make(map[string]bool, len(want))
 		for result.HasNext() {
-			tuple, e := result.Next()
-			if e != nil {
-				if tuple != nil {
-					tuple.Close()
-				}
-				return e
-			}
-			row, e := tuple.GetAsSlice()
-			tuple.Close()
+			row, e := result.Next()
 			if e != nil {
 				return e
 			}

@@ -55,7 +55,7 @@ type blastNodeMeta struct {
 //  1. relTableForEdge(e) != "" — it is a rel table actually loaded into Ladybug
 //     (reusing relTableForEdge, the same routing authority buildEdgeRows uses).
 //  2. both endpoints are in the loaded node set (post filterLadybugAssets) — the
-//     same gate bulkSyncCopy's COPY step applies. Skipping this would let the
+//     same gate loadGraph's rel filter applies. Skipping this would let the
 //     Go adjacency reach nodes real Ladybug traversal never could, since COPY
 //     silently drops any edge whose endpoint asset was pruned.
 type blastAdjacency struct {

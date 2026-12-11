@@ -25,7 +25,7 @@ func runQuery(conn *ladybug.Connection, q string) error {
 func TestRunBounded_EngineTimeoutInterruptsSlowQuery(t *testing.T) {
 	db, err := openLadybug(":memory:", 64, 1, 1)
 	require.NoError(t, err)
-	defer db.close()
+	defer db.Close()
 
 	start := time.Now()
 	err = db.withRead(context.Background(), 200*time.Millisecond, func(c *ladybug.Connection) error {
@@ -43,7 +43,7 @@ func TestRunBounded_EngineTimeoutInterruptsSlowQuery(t *testing.T) {
 func TestRunBounded_ContextCancelInterruptsSlowQuery(t *testing.T) {
 	db, err := openLadybug(":memory:", 64, 1, 1)
 	require.NoError(t, err)
-	defer db.close()
+	defer db.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(200*time.Millisecond, cancel)
@@ -65,7 +65,7 @@ func TestRunBounded_ContextCancelInterruptsSlowQuery(t *testing.T) {
 func TestRunBounded_ImmediateCancelInterruptsSlowQuery(t *testing.T) {
 	db, err := openLadybug(":memory:", 64, 1, 1)
 	require.NoError(t, err)
-	defer db.close()
+	defer db.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -80,7 +80,7 @@ func TestRunBounded_ImmediateCancelInterruptsSlowQuery(t *testing.T) {
 func TestRunBounded_PoolAcquisitionHonoursContext(t *testing.T) {
 	db, err := openLadybug(":memory:", 64, 1, 1)
 	require.NoError(t, err)
-	defer db.close()
+	defer db.Close()
 
 	// Hold every untrusted-Cypher slot.
 	held := make([]*ladybug.Connection, 0, cypherPoolSize)

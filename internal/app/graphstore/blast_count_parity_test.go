@@ -21,7 +21,7 @@ func TestBlastCountAdjacencyMatchesNative(t *testing.T) {
 	adj := buildBlastAdjacency(assets, edges)
 	for _, seed := range []string{"lb-a", "lb-c", "role-1", "missing"} {
 		for _, depth := range []int{-1, 1, 2, 3, 5, 6} {
-			want, err := blastRadiusCount(conn, seed, depth)
+			want, err := blastRadiusCount(ladybugQuerier{conn}, seed, depth)
 			require.NoError(t, err)
 			got, err := adj.count(t.Context(), seed, depth)
 			require.NoError(t, err)
@@ -44,7 +44,7 @@ func TestBlastCountAdjacencyMatchesNativeCap(t *testing.T) {
 	}
 	_, conn := openTestDB(t)
 	require.NoError(t, bulkSync(t.Context(), conn, assets, edges, nil))
-	want, err := blastRadiusCount(conn, "hub", 2)
+	want, err := blastRadiusCount(ladybugQuerier{conn}, "hub", 2)
 	require.NoError(t, err)
 	got, err := buildBlastAdjacency(assets, edges).count(t.Context(), "hub", 2)
 	require.NoError(t, err)

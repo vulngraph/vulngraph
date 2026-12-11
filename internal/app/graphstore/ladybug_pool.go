@@ -24,12 +24,6 @@ const defaultPoolSize = 8
 // user queries can hold the swap lock's read side at once.
 const cypherPoolSize = 2
 
-// cypherMaxPathDepth caps variable-length paths in caller-supplied Cypher. The
-// engine enforces it per connection: a deeper upper bound is a binder error and
-// an unbounded [*] stops at it. Without the cap one dense [*1..20] fills the
-// buffer pool and fails every concurrent query with it.
-const cypherMaxPathDepth = 6
-
 // defaultQueryThreads is the per-connection Ladybug query parallelism when
 // LADYBUG_QUERY_THREADS is not set. Kept low deliberately: the workload is many
 // short BFS hops, not long analytical scans, so more connections at fewer
@@ -74,13 +68,13 @@ func openLadybug(path string, bufferPoolMB, poolSize, queryThreads int) (*ladybu
 		for i := 0; i < cap(pool); i++ {
 			conn, connErr := ladybug.OpenConnection(db)
 			if connErr != nil {
-				k.close()
+				k.Close()
 				return nil, fmt.Errorf("openLadybug: connection %d: %w", i, connErr)
 			}
 			if pool == k.cypherPool {
 				if err := capPathDepth(conn); err != nil {
 					conn.Close()
-					k.close()
+					k.Close()
 					return nil, fmt.Errorf("openLadybug: %w", err)
 				}
 			}
@@ -189,10 +183,6 @@ func runInterruptible(ctx context.Context, interrupt func(), query func() error)
 // has not stopped yet.
 const interruptRetry = 50 * time.Millisecond
 
-// ErrPoolBusy is returned by withTryRead when no connection is immediately
-// available. Callers that can fall back to ClickHouse should check for this.
-var ErrPoolBusy = fmt.Errorf("ladybug: connection pool busy")
-
 // withTryRead is a non-blocking variant of withRead. It returns ErrPoolBusy
 // immediately if all connections are in use, rather than blocking indefinitely.
 // Used by blast-radius walks in the respond agent so that a saturated pool
@@ -214,7 +204,7 @@ func (k *ladybugDB) withTryRead(timeout time.Duration, fn func(*ladybug.Connecti
 	}
 }
 
-func (k *ladybugDB) close() {
+func (k *ladybugDB) Close() {
 	for _, pool := range []chan *ladybug.Connection{k.readPool, k.cypherPool} {
 		for len(pool) > 0 {
 			(<-pool).Close()

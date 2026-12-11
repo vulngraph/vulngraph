@@ -49,7 +49,7 @@ func TestFidelityGateAbandonsBeforeAnySideEffect(t *testing.T) {
 	// refused build's fingerprints on the next sweep's decisions.
 	sideEffects := map[string]string{
 		"computeLoadDigest(":         "the digest gate can route a degraded load set onto the cheap signal path, which publishes without ever building",
-		"openAndInit(":               "allocating the replacement database is the first cost, and the first thing a refusal should avoid paying",
+		"s.newEngine(":               "allocating the replacement database is the first cost, and the first thing a refusal should avoid paying",
 		"s.db = newDB":               "the swap itself",
 		"s.lastBuiltAt.Store(":       "stamping freshness for a graph that was never published makes GraphLadybugRebuildStalled blind to a gate that is refusing every sweep",
 		"s.lastDigest.Store(":        "latching a baseline for a load set that never loaded makes the NEXT sweep skip the rebuild that would repair it",

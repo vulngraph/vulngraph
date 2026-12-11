@@ -77,10 +77,9 @@ func TestBulkSyncCopyScale(t *testing.T) {
 
 	t.Logf("scale fixture: %d nodes, %d edges", len(assets), len(edges))
 
-	cfg := newScaleService(t)
-	db, err := openAndInit(cfg.bufferMB, cfg.poolSize, cfg.queryThreads)
+	db, err := openAndInit(2048, 4, 4)
 	require.NoError(t, err)
-	defer db.close()
+	defer db.Close()
 	wc, err := db.newWriteConn()
 	require.NoError(t, err)
 	defer wc.Close()
@@ -149,10 +148,9 @@ func TestBulkSyncCopyScaleVerifiedExpiredCost(t *testing.T) {
 		})
 	}
 
-	cfg := newScaleService(t)
-	db, err := openAndInit(cfg.bufferMB, cfg.poolSize, cfg.queryThreads)
+	db, err := openAndInit(2048, 4, 4)
 	require.NoError(t, err)
-	defer db.close()
+	defer db.Close()
 	wc, err := db.newWriteConn()
 	require.NoError(t, err)
 	defer wc.Close()
@@ -189,9 +187,4 @@ func TestBulkSyncCopyScaleVerifiedExpiredCost(t *testing.T) {
 	// set) is not itself a second bottleneck stacked on top of the network cost.
 	require.Less(t, elapsed-500*time.Millisecond, 20*time.Second,
 		"verified-expiry Go-side overhead (excluding the simulated CH round trip) is too large")
-}
-
-func newScaleService(t *testing.T) *Service {
-	t.Helper()
-	return &Service{bufferMB: 2048, poolSize: 4, queryThreads: 4}
 }

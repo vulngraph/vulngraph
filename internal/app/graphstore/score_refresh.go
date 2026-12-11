@@ -60,10 +60,9 @@ func finalRiskScores(assets []asset.Asset, boosted map[string]uint8) map[string]
 	return finals
 }
 
-// scoreSetQuery updates risk scores on the in-place path. Fresh builds use COPY.
-func scoreSetQuery(label string) string {
-	return fmt.Sprintf(`UNWIND $rows AS r MATCH (n:%s {id: r.id}) SET n.score = r.score`, label)
-}
+// scoreCols is the column the in-place score refresh writes. Fresh builds load
+// the final scores directly.
+var scoreCols = []string{"score"}
 
 // scoreRowsByLabel partitions score-write rows by the Ladybug label the LOADER gives
 // each asset, so every row is MATCHed exactly once instead of once per label.
@@ -159,7 +158,7 @@ func (s *Service) refreshScores(ctx context.Context, assets []asset.Asset, edges
 			s.mu.Unlock()
 			return ErrLadybugUnavailable
 		}
-		wc, err := s.db.newWriteConn()
+		wc, err := s.db.Writer()
 		if err != nil {
 			s.mu.Unlock()
 			return fmt.Errorf("refreshScores: write conn: %w", err)
@@ -169,7 +168,7 @@ func (s *Service) refreshScores(ctx context.Context, assets []asset.Asset, edges
 			if len(rows) == 0 {
 				continue
 			}
-			if _, uErr := unwindInsert(wc, scoreSetQuery(label), rows); uErr != nil {
+			if uErr := wc.SetNodeColumns(label, scoreCols, rows); uErr != nil {
 				wc.Close()
 				s.mu.Unlock()
 				return fmt.Errorf("refreshScores: %s: %w", label, uErr)

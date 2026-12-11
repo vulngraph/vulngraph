@@ -45,7 +45,7 @@ func TestGitHubVisibilityFixtureReplay(t *testing.T) {
 			start := time.Now()
 			db, err := openAndInit(512, 1, 1)
 			require.NoError(t, err)
-			defer db.close()
+			defer db.Close()
 			conn, err := db.newWriteConn()
 			require.NoError(t, err)
 			defer conn.Close()

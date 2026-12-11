@@ -94,28 +94,29 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 	if err := s.replacementHeadroom(ctx); err != nil {
 		return err
 	}
-	newDB, err := openAndInit(s.bufferMB, s.poolSize, s.queryThreads)
+	newDB, err := s.newEngine()
 	if err != nil {
 		return fmt.Errorf("LoadFromSnapshot: %w", err)
 	}
-	wc, err := newDB.newWriteConn()
+	threads := s.resolveLoadThreads()
+	ld, err := newDB.Load(threads)
 	if err != nil {
-		newDB.close()
-		return fmt.Errorf("LoadFromSnapshot: write conn: %w", err)
+		newDB.Close()
+		return fmt.Errorf("LoadFromSnapshot: %w", err)
 	}
 	s.reachComplete.Store(snap.ReachComplete)
 	// verifyExpired is nil here on purpose: the fast-boot path from a PVC snapshot
 	// deliberately avoids a ClickHouse round trip, and any endpoint misclassified
 	// as endpoint_absent instead of endpoint_expired for this one load is corrected
 	// within seconds by the background refresh that runs after warm start.
-	loadStats, err := bulkSyncCopy(ctx, wc, snap.Assets, snap.Edges, ov, sigByResource, snap.ReachComplete, s.resolveLoadThreads(), nil, boosted)
+	loadStats, err := loadGraph(ctx, ld, threads, snap.Assets, snap.Edges, ov, sigByResource, snap.ReachComplete, nil, boosted)
 	if err != nil {
-		wc.Close()
-		newDB.close()
-		return fmt.Errorf("LoadFromSnapshot: bulkSyncCopy: %w", err)
+		ld.Close()
+		newDB.Close()
+		return fmt.Errorf("LoadFromSnapshot: %w", err)
 	}
 	s.storeLoadStats(ctx, loadStats)
-	wc.Close()
+	ld.Close()
 
 	// COPY has stored the final scores; the snapshot's base observations remain
 	// unchanged for digest verification and the next source comparison.
@@ -128,7 +129,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 	s.publishNodeTableRows(loadStats.nodeTableRows)
 	s.mu.Unlock()
 	if old != nil {
-		old.close()
+		old.Close()
 	}
 
 	// Seed the load-digest gate from the header so the follow-up sync can skip

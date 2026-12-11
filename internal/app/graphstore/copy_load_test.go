@@ -87,7 +87,7 @@ func openTestDB(t *testing.T) (*ladybugDB, *ladybug.Connection) {
 	t.Helper()
 	db, err := openAndInit(64, 0, 0)
 	require.NoError(t, err)
-	t.Cleanup(db.close)
+	t.Cleanup(db.Close)
 	wc, err := db.newWriteConn()
 	require.NoError(t, err)
 	t.Cleanup(wc.Close)

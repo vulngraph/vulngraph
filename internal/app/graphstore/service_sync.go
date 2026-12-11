@@ -214,7 +214,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 
 	// The load-digest gate. Computed here — after filterLadybugAssets, which drops
 	// a large share of assets and depends on the edge set — so it fingerprints exactly what
-	// bulkSyncCopy is about to load.
+	// loadGraph is about to load.
 	//
 	// Topo match means the rebuilt graph would be identical in every column the
 	// cheap paths cannot rewrite; only the signal columns (applySignals) and the
@@ -295,24 +295,25 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	if err := s.replacementHeadroom(ctx); err != nil {
 		return err
 	}
-	newDB, err := openAndInit(s.bufferMB, s.poolSize, s.queryThreads)
+	newDB, err := s.newEngine()
 	if err != nil {
 		return fmt.Errorf("SyncFromSources: %w", err)
 	}
-	wc, err := newDB.newWriteConn()
+	threads := s.resolveLoadThreads()
+	ld, err := newDB.Load(threads)
 	if err != nil {
-		newDB.close()
-		return fmt.Errorf("SyncFromSources: write conn: %w", err)
+		newDB.Close()
+		return fmt.Errorf("SyncFromSources: %w", err)
 	}
-	loadStats, err := bulkSyncCopy(ctx, wc, allAssets, allEdges, ov, sigByResource, reachComplete, s.resolveLoadThreads(), edges.VerifyDepartedAssets, boosted)
+	loadStats, err := loadGraph(ctx, ld, threads, allAssets, allEdges, ov, sigByResource, reachComplete, edges.VerifyDepartedAssets, boosted)
 	if err != nil {
-		wc.Close()
-		newDB.close()
+		ld.Close()
+		newDB.Close()
 		return fmt.Errorf("SyncFromSources: %w", err)
 	}
 	s.storeLoadStats(ctx, loadStats)
-	// COPY has stored final scores. Release its write connection before publication.
-	wc.Close()
+	// The load has stored final scores. Release the loader before publication.
+	ld.Close()
 	phases.mark(phaseCopy)
 
 	// Successful COPY already stored every final risk score. Only now may the
@@ -329,7 +330,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	s.publishNodeTableRows(loadStats.nodeTableRows)
 	s.mu.Unlock()
 	if old != nil {
-		old.close()
+		old.Close()
 	}
 
 	// Evict the old NodeSignals cache entries, then immediately pre-populate EVERY
@@ -413,8 +414,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 		logger.Error().Uint64("load_version", loadVersion).
 			Msg("graphstore: sync produced ZERO nodes — graph stays not-ready; check ClickHouse/filters")
 	}
-	busyHits := newDB.poolBusyHits.Load()
-	queryCount := newDB.queryCount.Load()
+	engineStats := newDB.Stats()
 	elapsed := time.Since(start)
 	phases.warnIfUnattributed(logger, elapsed)
 	phases.logTo(logger.Info().
@@ -423,8 +423,8 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 		Int("edges", len(allEdges)).
 		Int("boosted", len(boosted)).
 		Uint64("load_version", loadVersion).
-		Int64("pool_busy_hits", busyHits).
-		Int64("pool_queries", queryCount)).
+		Int64("pool_busy_hits", engineStats.PoolBusyHits).
+		Int64("pool_queries", engineStats.Queries)).
 		Msg("graphstore: sync complete")
 	return nil
 }

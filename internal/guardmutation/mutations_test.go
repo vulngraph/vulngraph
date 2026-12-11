@@ -67,7 +67,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestExposureQueryFailureCannotMeanNotExposed", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/repo_cypher.go",
-		Old:  "return false, fmt.Errorf(\"internetReachable: prepare: %w\", err)", New: "return false, nil",
+		Old:  "return false, fmt.Errorf(\"internetReachable: query: %w\", err)", New: "return false, nil",
 		Why: "the exposure-query helper must distinguish a failed query from measured non-exposure",
 	},
 	{
@@ -2477,9 +2477,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestScoredCopySentinelLabelRouting", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/copy_load.go",
-		Old:  "seedSentinels(conn, internetScore, secretScore)",
-		New:  "seedSentinels(conn, internetScore-internetScore, secretScore-secretScore)",
+		Old:  "ld.SeedSentinels(internetScore, secretScore)",
+		New:  "ld.SeedSentinels(internetScore-internetScore, secretScore-secretScore)",
 		Why:  "sentinel seeding follows COPY and must not erase a supplied reserved node's boosted score before the digest is latched",
+	},
+	{
+		Guard: "TestEngineAgnosticFilesDoNotImportLadybug", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/engine.go",
+		Old:  "\t\"fmt\"\n\t\"time\"\n)",
+		New:  "\t\"fmt\"\n\t\"time\"\n\n\t_ \"github.com/vulngraph/vulngraph/internal/graphdb/ladybug\"\n)",
+		Why:  "an engine-neutral file importing the Ladybug binding re-couples graphstore to one engine, so a second engine can no longer replace it behind GraphEngine",
 	},
 	{
 		Guard: "TestRiskPropagationAllocationBudget", Pkg: "./internal/app/graphstore",

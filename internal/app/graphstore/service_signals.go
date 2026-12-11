@@ -109,7 +109,7 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 	}
 	var writeErrs []error
 	if count > 0 {
-		wc, err := s.db.newWriteConn()
+		wc, err := s.db.Writer()
 		if err != nil {
 			writeErrs = append(writeErrs, err)
 		} else {
@@ -121,7 +121,7 @@ func (s *Service) applySignals(ctx context.Context, sigByResource map[string]Nod
 					writeErrs = append(writeErrs, err)
 					break
 				}
-				if _, uErr := unwindInsert(wc, signalRefreshQuery(label), rows[label]); uErr != nil {
+				if uErr := wc.SetNodeColumns(label, signalRefreshCols[label], rows[label]); uErr != nil {
 					writeErrs = append(writeErrs, fmt.Errorf("%s: %w", label, uErr))
 				}
 			}

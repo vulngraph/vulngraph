@@ -185,7 +185,7 @@ func TestScoredCopySentinelLabelRouting(t *testing.T) {
 				}, 0)
 				require.NoError(t, err)
 				for label, batch := range rows {
-					_, err = unwindInsert(oldConn, scoreSetQuery(label), batch)
+					_, err = unwindInsert(oldConn, setColumnsQuery(label, scoreCols), batch)
 					require.NoError(t, err)
 				}
 				_, newConn := openTestDB(t)

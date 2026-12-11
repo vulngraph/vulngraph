@@ -78,7 +78,7 @@ func TestGraphRoutesPreserveReachEvidence(t *testing.T) {
 	defer svc.Close()
 	assets, edges, sigs := digestFixture()
 	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
-	conn, err := svc.db.newWriteConn()
+	conn, err := svc.db.(*ladybugDB).newWriteConn()
 	require.NoError(t, err)
 	qr, err := conn.Query(`CREATE (:Asset {id:'reach-direct', internet_hops:0, exposed:1}),
  (:Asset {id:'reach-inherited', internet_hops:0, exposed:0}),

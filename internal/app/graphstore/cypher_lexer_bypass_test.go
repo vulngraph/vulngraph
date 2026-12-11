@@ -20,7 +20,7 @@ func countAssetNodes(t *testing.T, s *Service) int64 {
 func countRows(t *testing.T, s *Service, query string) int64 {
 	t.Helper()
 	var n int64
-	require.NoError(t, s.withRead(context.Background(), defaultQueryTimeout, func(conn *ladybug.Connection) error {
+	require.NoError(t, s.db.(*ladybugDB).withRead(context.Background(), defaultQueryTimeout, func(conn *ladybug.Connection) error {
 		res, err := conn.Query(query)
 		if err != nil {
 			return err
@@ -55,7 +55,7 @@ func TestRunCypherBudget_LexerBypassesWriteNothing(t *testing.T) {
 			s, err := Open("", 64, 1, 1, "")
 			require.NoError(t, err)
 			defer s.Close()
-			wc, err := s.db.newWriteConn()
+			wc, err := s.db.(*ladybugDB).newWriteConn()
 			require.NoError(t, err)
 			defer wc.Close()
 			res, err := wc.Query("CREATE (:Asset {id:'a1'})")
@@ -85,7 +85,7 @@ func openSeededGraph(t *testing.T) (*Service, *ladybug.Connection) {
 	s, err := Open("", 128, 1, 1, "")
 	require.NoError(t, err)
 	t.Cleanup(s.Close)
-	wc, err := s.db.newWriteConn()
+	wc, err := s.db.(*ladybugDB).newWriteConn()
 	require.NoError(t, err)
 	t.Cleanup(wc.Close)
 	for _, q := range []string{
@@ -127,8 +127,8 @@ func TestExecCypher_EngineRefusesWrites(t *testing.T) {
 		t.Run(q, func(t *testing.T) {
 			s, _ := openSeededGraph(t)
 			before := graphFingerprint(t, s)
-			err := s.withCypher(context.Background(), func(conn *ladybug.Connection) error {
-				_, e := execCypher(conn, q, DefaultBudget)
+			err := s.withCypher(context.Background(), func(gq GraphQuerier) error {
+				_, e := execCypher(gq, q, DefaultBudget)
 				return e
 			})
 			require.ErrorIs(t, err, ErrReadOnly)

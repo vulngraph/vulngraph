@@ -13,7 +13,7 @@ func TestExposureQueryFailureCannotMeanNotExposed(t *testing.T) {
 	exposed, err := svc.IsExposedEdge(t.Context(), "missing")
 	require.NoError(t, err, "an observed empty edge set is valid")
 	require.False(t, exposed)
-	conn, err := svc.db.newWriteConn()
+	conn, err := svc.db.(*ladybugDB).newWriteConn()
 	require.NoError(t, err)
 	defer conn.Close()
 	require.NoError(t, runQuery(conn, "CREATE (:Asset {id: 'visible'}), (:Asset {id: 'internet'})"))

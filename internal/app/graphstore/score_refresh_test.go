@@ -30,7 +30,7 @@ func TestPropagateRiskReportsWriteFailure(t *testing.T) {
 		// the native segfault that operating on a closed handle causes.
 		db, err := openLadybug(":memory:", 64, 0, 0)
 		require.NoError(t, err)
-		defer db.close()
+		defer db.Close()
 
 		assets := []asset.Asset{
 			{ID: "lb-1", Type: "load_balancer", Provider: "aws", RiskScore: 50},
@@ -50,7 +50,7 @@ func TestPropagateRiskReportsWriteFailure(t *testing.T) {
 	t.Run("nothing to write is not a failure", func(t *testing.T) {
 		db, err := openAndInit(64, 0, 0)
 		require.NoError(t, err)
-		defer db.close()
+		defer db.Close()
 		// No edges means no boosts, so there is nothing that could fail to land.
 		_, applied, err := legacyPropagateRisk(ctx, db, nil, nil)
 		require.NoError(t, err)

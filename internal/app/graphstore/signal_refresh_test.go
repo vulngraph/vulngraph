@@ -120,7 +120,7 @@ func TestSignalRefreshNeverWritesTopologyColumns(t *testing.T) {
 // from signalRefreshCols the way the two hardcoded statements drifted from the loader.
 func TestSignalRefreshQueryMatchesDeclaration(t *testing.T) {
 	for label, cols := range signalRefreshCols {
-		q := signalRefreshQuery(label)
+		q := setColumnsQuery(label, cols)
 		require.Contains(t, q, "MATCH (n:"+label+" {id: r.id})")
 		for _, c := range cols {
 			require.Containsf(t, q, "n."+c+" = r."+c, "%s: column %q missing from the SET clause", label, c)

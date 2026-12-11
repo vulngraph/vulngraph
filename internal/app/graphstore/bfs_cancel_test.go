@@ -43,7 +43,7 @@ func TestComputeBoostedScores_CancelledContextIsAnError(t *testing.T) {
 func TestPropagateRisk_CancelledContextIsAnError(t *testing.T) {
 	db, err := openAndInit(64, 0, 0)
 	require.NoError(t, err)
-	defer db.close()
+	defer db.Close()
 	assets, edges := boostFixture(10)
 
 	boosted, applied, err := legacyPropagateRisk(cancelledContext(), db, assets, edges)

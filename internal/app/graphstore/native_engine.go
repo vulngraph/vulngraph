@@ -105,6 +105,10 @@ type nativeEngine struct {
 // maxCachedPlans bounds the plan cache; past it the cache is emptied.
 const maxCachedPlans = 1024
 
+// maxCachedQueryBytes keeps long query texts, which only callers write, out
+// of the cache, so its keys stay small.
+const maxCachedQueryBytes = 4096
+
 func (e *nativeEngine) Read(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
 	return e.runBounded(ctx, e.readSlots, timeout, graphnative.DefaultMaxPathDepth, fn)
 }
@@ -193,6 +197,9 @@ func (e *nativeEngine) plan(cypher string, depth int, params map[string]any) (*g
 	if err != nil {
 		return nil, fmt.Errorf("compile: %w", err)
 	}
+	if len(cypher) > maxCachedQueryBytes {
+		return p, nil
+	}
 	if e.planCount.Add(1) > maxCachedPlans {
 		e.plans.Clear()
 		e.planCount.Store(1)
@@ -212,8 +219,14 @@ func planKey(cypher string, depth int, params map[string]any) string {
 	for _, n := range names {
 		v := params[n]
 		elem := ""
-		if l, ok := v.([]any); ok && len(l) > 0 {
-			elem = fmt.Sprintf("%T", l[0])
+		if l, ok := v.([]any); ok {
+			// The binder types a list by its first non-NULL element.
+			for _, x := range l {
+				if x != nil {
+					elem = fmt.Sprintf("%T", x)
+					break
+				}
+			}
 		}
 		fmt.Fprintf(&b, "\x00%s:%T:%s", n, v, elem)
 	}

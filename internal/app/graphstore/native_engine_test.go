@@ -231,3 +231,13 @@ func TestNativeMemoryPoolBoundsWorkingMemory(t *testing.T) {
 	assert.ErrorContains(t, err, "The buffer pool is full")
 	assert.Zero(t, eng.pool.Used())
 }
+
+// Plans are cached by parameter types as the binder sees them: a list by
+// its first non-NULL element.
+func TestNativePlanKeyTypesListsByFirstNonNull(t *testing.T) {
+	q := "RETURN $l"
+	strs := planKey(q, 6, map[string]any{"l": []any{nil, "a"}})
+	ints := planKey(q, 6, map[string]any{"l": []any{nil, int64(1)}})
+	assert.NotEqual(t, strs, ints)
+	assert.Equal(t, strs, planKey(q, 6, map[string]any{"l": []any{"b"}}))
+}

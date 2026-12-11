@@ -104,6 +104,8 @@ jobs:
       # base-image tags and the workflows' setup-go versions repeat it (setup-go
       # cannot read that file), so a bump that misses one of them fails here
       # rather than leaving the release built with a different Go than CI tests.
+      # setup-node reads the file itself; ci_policy_test.py checks that every
+      # job running node uses it.
       - name: Toolchain pins match .tool-versions
         run: |
           set -euo pipefail
@@ -333,6 +335,9 @@ jobs:
       - name: Verify connector event relays
         run: python3 -m unittest discover -s deploy/change-events
 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
       - name: Verify PR labeling and fork safety
         run: node --test scripts/pr_labels.test.mjs
 
@@ -580,6 +585,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .tool-versions
+      # node runs the website demo test with this job's jsdom (^22.22.2 || ^24.15.0).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
       - run: bun install --frozen-lockfile
       # Every package in bun.lock. GitHub's dependency graph, and so Dependabot
       # alerts, see only the packages package.json names. Accept an advisory

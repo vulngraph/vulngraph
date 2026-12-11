@@ -86,6 +86,7 @@ there is one maintainer, nobody else reviews the maintainer's own changes
 - **Go** -- the version pinned in [`.tool-versions`](.tool-versions)
   (`asdf install` / `mise install` picks it up).
 - **bun** -- for the frontend (also pinned in `.tool-versions`).
+- **Node.js** -- runs `scripts/*.test.mjs` (also pinned in `.tool-versions`).
 - **Docker** (with Compose) -- runs Postgres and ClickHouse locally.
 - **golangci-lint** -- version pinned in `.tool-versions`; required, since
   some layering rules (the storage-import bans and SDK quarantines) are

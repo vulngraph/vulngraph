@@ -30,17 +30,24 @@ const (
 	refusalAuditBurst     = 3
 )
 
+// maxConcurrentPlans bounds the plans decoded and judged at once across every
+// key: one plan can hold MaxBodyBytes and decode to several times that, so a
+// per-key request rate alone does not bound the serve pod's memory.
+const maxConcurrentPlans = 3
+
 // Service judges submitted plans.
 type Service struct {
 	audit    Auditor
 	keys     Limiter // per key, charged before the body is read
 	refusals Limiter
+	slots    chan struct{}
 }
 
 // NewService wires a Service. keys is the per-key request budget, charged
 // before the body is decoded.
 func NewService(audit Auditor, keys Limiter) *Service {
-	return &Service{audit: audit, keys: keys, refusals: auth.NewKeyedLimiter(refusalAuditPerMinute, refusalAuditBurst)}
+	return &Service{audit: audit, keys: keys, refusals: auth.NewKeyedLimiter(refusalAuditPerMinute, refusalAuditBurst),
+		slots: make(chan struct{}, maxConcurrentPlans)}
 }
 
 // Submit decodes the plan in body — only once the key may submit and is
@@ -65,6 +72,12 @@ func (s *Service) submit(p Principal, body io.Reader, failOn string) (Result, er
 	}
 	if failOn != "" && !ValidFailOn(failOn) {
 		return Result{}, fmt.Errorf("%w: fail_on must be one of info, low, medium, high, critical", ErrInvalid)
+	}
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	default:
+		return Result{}, ErrBusy
 	}
 	resources, err := iac.ParsePlan(body)
 	if err != nil {
@@ -124,6 +137,8 @@ func rejectReason(err error) string {
 		return "rate_limited"
 	case errors.Is(err, ErrTooLarge):
 		return "too_large"
+	case errors.Is(err, ErrBusy):
+		return "busy"
 	case errors.Is(err, ErrInvalid):
 		return "invalid"
 	default:

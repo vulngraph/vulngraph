@@ -18,6 +18,8 @@ var (
 	ErrInvalid     = errors.New("iacplan: invalid plan")
 	ErrRateLimited = errors.New("iacplan: rate limited")
 	ErrTooLarge    = errors.New("iacplan: plan too large")
+	// ErrBusy: every plan slot is in use; retry shortly.
+	ErrBusy = errors.New("iacplan: busy")
 )
 
 // Principal is the authenticated API key a submission arrives with. UserID is

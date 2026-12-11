@@ -77,3 +77,34 @@ func TestSubmit_Refusals(t *testing.T) {
 		})
 	}
 }
+
+// Every plan slot in use refuses the next plan rather than decoding it.
+func TestSubmit_BusyWhenEverySlotIsInUse(t *testing.T) {
+	svc := NewService(&fakeAudit{}, fakeLimiter{})
+	for range maxConcurrentPlans {
+		svc.slots <- struct{}{}
+	}
+	_, err := svc.Submit(context.Background(), ciKey, strings.NewReader(plan), "")
+	require.ErrorIs(t, err, ErrBusy)
+	<-svc.slots
+	_, err = svc.Submit(context.Background(), ciKey, strings.NewReader(plan), "")
+	require.NoError(t, err)
+}
+
+// Secrets in a planned resource — a sensitive Lambda environment variable,
+// unmarked user_data — never reach the result or the audit row.
+func TestSubmit_SecretsNeverLeave(t *testing.T) {
+	body := `{"format_version":"1.2","resource_changes":[
+ {"mode":"managed","type":"aws_lambda_function","name":"f","change":{"actions":["create"],
+  "after":{"runtime":"python3.6","environment":[{"variables":{"DB_PASSWORD":"lambda-s3cr3t","MODE":"prod"}}]},
+  "after_sensitive":{"environment":[{"variables":{"DB_PASSWORD":true}}]}}},
+ {"mode":"managed","type":"aws_instance","name":"i","change":{"actions":["create"],
+  "after":{"user_data":"export TOKEN=userdata-s3cr3t","associate_public_ip_address":true}}}]}`
+	audit := &fakeAudit{}
+	res, err := NewService(audit, fakeLimiter{}).Submit(context.Background(), ciKey, strings.NewReader(body), "low")
+	require.NoError(t, err)
+	out := fmt.Sprintf("%+v %+v", res, audit.rows)
+	require.NotContains(t, out, "lambda-s3cr3t")
+	require.NotContains(t, out, "userdata-s3cr3t")
+	require.NotEmpty(t, res.Findings, "the plan is still judged")
+}

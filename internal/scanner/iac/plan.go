@@ -17,9 +17,10 @@ var ErrInvalidPlan = errors.New("iac: not a Terraform JSON plan")
 
 // planDoc is the part of `terraform show -json <planfile>` this package reads.
 // Like the Terraform state reader (internal/collect/iac/tfstate.go) it is
-// decoded narrowly: a planned resource's values are decoded only for a type of
-// a provider the translators read, and a value the plan marks sensitive, or
-// whose attribute name says it is a credential, is dropped unread.
+// decoded narrowly: a planned resource's values are decoded only for a type a
+// translator reads (planReadType), and an attribute the plan marks sensitive
+// anywhere within it, or whose name says it is a credential, is dropped
+// unread.
 type planDoc struct {
 	FormatVersion   string           `json:"format_version"`
 	ResourceChanges []planChange     `json:"resource_changes"`
@@ -80,7 +81,7 @@ func ParsePlan(r io.Reader) ([]Resource, error) {
 		if rc.Mode != "managed" || !planKeeps(rc.Change.Actions) {
 			continue
 		}
-		if !planProviderType(rc.Type) {
+		if !planReadType(rc.Type) {
 			continue
 		}
 		body, err := planBody(rc.Change.After, rc.Change.AfterUnknown, rc.Change.AfterSensitive, 0)
@@ -101,14 +102,29 @@ func ParsePlan(r io.Reader) ([]Resource, error) {
 	return out, nil
 }
 
-// planProviderType reports whether a resource type belongs to a provider the
-// translators read: a translated type, or a split resource one merges in.
-// Anything else (random_password, tls_private_key, …) is never decoded.
-func planProviderType(t string) bool {
-	if _, ok := translators[t]; ok {
-		return true
-	}
-	return strings.HasPrefix(t, "aws_") || strings.HasPrefix(t, "google_") || strings.HasPrefix(t, "azurerm_")
+// planSplitTypes are the resource types a translator merges into another's
+// declared asset (Index.Attached and the by-type lookups in translate_*.go):
+// their values are read, not translated on their own.
+var planSplitTypes = map[string]bool{
+	"aws_alb_listener": true, "aws_alb_listener_rule": true, "aws_lb_listener": true, "aws_lb_listener_rule": true,
+	"aws_ecr_lifecycle_policy": true, "aws_ecr_repository_policy": true, "aws_lambda_function_url": true,
+	"aws_network_interface_attachment": true, "aws_rds_cluster_instance": true,
+	"aws_s3_bucket_acl": true, "aws_s3_bucket_lifecycle_configuration": true, "aws_s3_bucket_logging": true,
+	"aws_s3_bucket_public_access_block": true, "aws_s3_bucket_server_side_encryption_configuration": true,
+	"aws_s3_bucket_versioning": true, "aws_s3_bucket_website_configuration": true,
+	"aws_secretsmanager_secret_rotation": true, "aws_security_group_rule": true, "aws_sqs_queue_policy": true,
+	"aws_vpc_security_group_egress_rule": true, "aws_vpc_security_group_ingress_rule": true,
+	"azurerm_kubernetes_cluster_node_pool": true, "azurerm_monitor_diagnostic_setting": true,
+	"azurerm_network_security_rule": true, "azurerm_storage_account_network_rules": true,
+	"google_container_node_pool": true,
+}
+
+// planReadType reports whether a planned resource's values are read: a
+// translated type or one merged into it. Every other type (random_password,
+// tls_private_key, aws_secretsmanager_secret_version, …) is never decoded.
+func planReadType(t string) bool {
+	_, translated := translators[t]
+	return translated || planSplitTypes[t]
 }
 
 // planKeeps reports whether a change leaves the resource existing.
@@ -178,8 +194,9 @@ var planSecretAttr = regexp.MustCompile(`(?i)(password|secret|token|private_key|
 const maxPlanDepth = 8
 
 // planBody converts one planned object. An attribute the plan marks unknown
-// is Unknown; one it marks sensitive, or whose name says it is a credential,
-// is Unknown too and its value is never decoded. A list of objects is a list
+// is Unknown; one it marks sensitive at any depth (a single sensitive
+// environment variable, one item of a block list), or whose name says it is a
+// credential, is Unknown too and its value is never decoded. A list of objects is a list
 // of nested blocks.
 func planBody(after, unknown, sensitive json.RawMessage, depth int) (Body, error) {
 	out := Body{Attrs: map[string]Value{}, Unknown: map[string]bool{}}
@@ -193,6 +210,13 @@ func planBody(after, unknown, sensitive json.RawMessage, depth int) (Body, error
 	if err := json.Unmarshal(after, &vals); err != nil {
 		return out, err
 	}
+	if planFlag(sensitive) {
+		// The whole object is sensitive: every attribute is unknown, none read.
+		for name := range vals {
+			out.Unknown[name] = true
+		}
+		return out, nil
+	}
 	unk := planObject(unknown)
 	sens := planObject(sensitive)
 	for name := range unk {
@@ -204,7 +228,7 @@ func planBody(after, unknown, sensitive json.RawMessage, depth int) (Body, error
 		if out.Unknown[name] {
 			continue
 		}
-		if planFlag(sens[name]) || planSecretAttr.MatchString(name) {
+		if planPartlyFlagged(sens[name]) || planSecretAttr.MatchString(name) {
 			out.Unknown[name] = true
 			continue
 		}
@@ -217,7 +241,7 @@ func planBody(after, unknown, sensitive json.RawMessage, depth int) (Body, error
 			out.Blocks = append(out.Blocks, blocks...)
 			continue
 		}
-		if planPartlyFlagged(unk[name]) || planPartlyFlagged(sens[name]) {
+		if planPartlyFlagged(unk[name]) {
 			out.Unknown[name] = true
 			continue
 		}

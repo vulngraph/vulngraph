@@ -114,3 +114,31 @@ func FuzzParsePlan(f *testing.F) {
 		_, _ = ParsePlan(strings.NewReader(body))
 	})
 }
+
+// A value marked sensitive anywhere inside an attribute leaves the whole
+// attribute unknown and unread; a wholly sensitive resource leaves everything
+// unknown; a type no translator reads is never decoded.
+func TestParsePlan_SensitiveAtAnyDepth(t *testing.T) {
+	body := `{"format_version":"1.2","resource_changes":[
+ {"mode":"managed","type":"aws_lambda_function","name":"f","change":{"actions":["create"],
+  "after":{"runtime":"python3.12","environment":[{"variables":{"DB_PASSWORD":"x","MODE":"prod"}}]},
+  "after_sensitive":{"environment":[{"variables":{"DB_PASSWORD":true}}]}}},
+ {"mode":"managed","type":"aws_ebs_volume","name":"v","change":{"actions":["create"],
+  "after":{"encrypted":false},"after_sensitive":true}},
+ {"mode":"managed","type":"aws_secretsmanager_secret_version","name":"s","change":{"actions":["create"],"after":{"secret_string":"x"}}}]}`
+	rs, err := ParsePlan(strings.NewReader(body))
+	require.NoError(t, err)
+	by := map[string]Resource{}
+	for _, r := range rs {
+		by[r.Address] = r
+	}
+	require.NotContains(t, by, "aws_secretsmanager_secret_version.s")
+	f := by["aws_lambda_function.f"]
+	require.True(t, f.Unknown["environment"])
+	envBlocks, _ := f.BlocksOf("environment")
+	require.Empty(t, envBlocks)
+	require.Equal(t, "python3.12", f.Attrs["runtime"].Str)
+	v := by["aws_ebs_volume.v"]
+	require.True(t, v.Unknown["encrypted"])
+	require.Empty(t, v.Attrs)
+}

@@ -25,8 +25,12 @@ type Handler struct {
 
 func NewHandler(svc Submitter) *Handler { return &Handler{svc: svc} }
 
-// rateLimitRetrySeconds is the Retry-After for a key over its budget.
-const rateLimitRetrySeconds = 60
+// rateLimitRetrySeconds is the Retry-After for a key over its budget, and
+// busyRetrySeconds for a request that found every plan slot in use.
+const (
+	rateLimitRetrySeconds = 60
+	busyRetrySeconds      = 5
+)
 
 // FindingResponse is one violated check.
 type FindingResponse struct {
@@ -92,6 +96,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		errs.WriteHTTPError(w, errs.InvalidInput(strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")))
 	case errors.Is(err, ErrRateLimited):
 		errs.WriteHTTPRateLimitError(r.Context(), w, rateLimitRetrySeconds)
+	case errors.Is(err, ErrBusy):
+		errs.WriteHTTPRateLimitError(r.Context(), w, busyRetrySeconds)
 	default:
 		log.FromContext(r.Context()).Error().Err(err).Msg("iac plan submit failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to judge the plan"))

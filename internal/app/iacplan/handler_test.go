@@ -2,6 +2,7 @@ package iacplan
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,4 +44,18 @@ func TestPut_NonAdmin_403(t *testing.T) {
 func TestPut_InvalidPlan_400(t *testing.T) {
 	rec := putPlan(t, &auth.APIKeyRecord{ID: "k1", Scope: auth.ScopeIaC, OwnerRole: auth.RoleAdmin}, "nope")
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+type busySubmitter struct{}
+
+func (busySubmitter) Submit(context.Context, Principal, io.Reader, string) (Result, error) {
+	return Result{}, ErrBusy
+}
+
+func TestPut_Busy_429(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPut, "/api/iac/plan", strings.NewReader(plan))
+	rec := httptest.NewRecorder()
+	NewHandler(busySubmitter{}).Put(rec, req)
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	require.NotEmpty(t, rec.Header().Get("Retry-After"))
 }

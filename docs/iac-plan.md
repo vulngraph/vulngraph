@@ -38,7 +38,7 @@ With `fail_on` set to a severity, `failed` is true when any finding is at or abo
 
 Values the plan marks sensitive, and attributes whose name says they hold a credential, are
 dropped without being read. Resources the plan deletes are not judged. The body limit is 32 MiB
-and a key may submit 30 plans a minute; split a very large plan per root module.
+and a key may submit 30 plans a minute (bursting 5), and three plans are judged at once across all keys (a busy server answers 429 with a short `Retry-After`); split a very large plan per root module.
 
 ## GitHub Actions
 

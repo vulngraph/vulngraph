@@ -728,8 +728,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),
-		// 30 plans a minute per key, bursting 60, charged before the body is read.
-		IaCPlan:       iacplan.NewHandler(iacplan.NewService(adminAudit, auth.NewKeyedLimiter(30, 60))),
+		// 30 plans a minute per key, bursting 5, charged before the body is read.
+		IaCPlan:       iacplan.NewHandler(iacplan.NewService(adminAudit, auth.NewKeyedLimiter(30, 5))),
 		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader).WithExpectations(runtimeExpectSvc),
 		DiskScan:      newDiskScanHandler(diskScanSvc, connectorSvc, assetSvc),
 		AlertCtx:      alertctx.NewHandler(alertCtxSvc),

@@ -168,6 +168,7 @@ func Scan(dir string) (map[string]Result, error) {
 			if id == "" {
 				return true
 			}
+			s.memo = map[string]memoResult{}
 			logic, clock := s.logicOf(cl)
 			var r Result
 			for _, h := range hooks {
@@ -236,9 +237,10 @@ func checkFields(cl *ast.CompositeLit) (string, ast.Expr, []ast.Expr) {
 type scanner struct {
 	fset     *token.FileSet
 	funcs    map[string]*ast.FuncDecl
-	values   map[string]ast.Node // package-level const/var name → its ValueSpec
-	imports  map[string]bool     // every package name an import binds in this package
-	pkgLogic map[string]string   // import name of a logicPackages package → its source digest
+	values   map[string]ast.Node   // package-level const/var name → its ValueSpec
+	imports  map[string]bool       // every package name an import binds in this package
+	pkgLogic map[string]string     // import name of a logicPackages package → its source digest
+	memo     map[string]memoResult // completed callKeys walks for the check being scanned
 }
 
 // packageDigest digests every non-test .go file in dir as normalized tokens,

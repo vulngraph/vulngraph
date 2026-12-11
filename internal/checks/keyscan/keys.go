@@ -3,6 +3,7 @@ package keyscan
 import (
 	"go/ast"
 	"go/token"
+	"maps"
 	"strconv"
 )
 
@@ -74,6 +75,13 @@ func (s *scanner) keysIn(body *ast.BlockStmt, ftype *ast.FuncType, bound map[str
 		return nil, true
 	}
 	locals := declaredNames(body)
+	// shadow adds the func's own parameters: a parameter named like a package
+	// func (pick func(Asset) string) is not that func when called. It is not
+	// used for binding, since bound names are those parameters.
+	shadow := maps.Clone(locals)
+	for _, n := range funcTypeParams(ftype) {
+		shadow[n] = true
+	}
 	assets := assetParams(ftype, body)
 	indexKeys := func(idx ast.Expr) ([]string, bool) {
 		switch v := idx.(type) {
@@ -125,21 +133,21 @@ func (s *scanner) keysIn(body *ast.BlockStmt, ftype *ast.FuncType, bound map[str
 				}
 			}
 		case *ast.Ident:
-			if strict && assets[node.Name] && !assetUseFollowed(node, parent, grand, s.funcs, locals) {
+			if strict && assets[node.Name] && !assetUseFollowed(node, parent, grand, s.funcs, shadow) {
 				dynamic = true
 			}
 		case *ast.CallExpr:
 			switch fun := node.Fun.(type) {
 			case *ast.Ident:
 				fd, ok := s.funcs[fun.Name]
-				if !ok || locals[fun.Name] {
+				if !ok || shadow[fun.Name] {
 					return true // builtin, imported or local: strict mode judges its arguments as asset uses
 				}
 				sub, subDyn := s.callKeys(fd, fun.Name, node.Args, seen, strict)
 				keys = append(keys, sub...)
 				dynamic = dynamic || subDyn
 			case *ast.SelectorExpr:
-				if pkg, ok := fun.X.(*ast.Ident); ok && s.imports[pkg.Name] && !locals[pkg.Name] {
+				if pkg, ok := fun.X.(*ast.Ident); ok && s.imports[pkg.Name] && !shadow[pkg.Name] {
 					return true // imported call: an asset argument is judged as an asset use
 				}
 				if strict && mentions(fun.X, assets) {
@@ -290,11 +298,11 @@ func declaredNames(body *ast.BlockStmt) map[string]bool {
 				out[id.Name] = true
 			}
 		case *ast.RangeStmt:
-			if v.Tok == token.DEFINE {
-				for _, e := range []ast.Expr{v.Key, v.Value} {
-					if id, ok := e.(*ast.Ident); ok {
-						out[id.Name] = true
-					}
+			// for k := range and for k = range alike: either way k stops
+			// holding the caller's value.
+			for _, e := range []ast.Expr{v.Key, v.Value} {
+				if id, ok := e.(*ast.Ident); ok {
+					out[id.Name] = true
 				}
 			}
 		case *ast.FuncLit:
@@ -328,9 +336,30 @@ func (s *scanner) callKeys(fd *ast.FuncDecl, name string, args []ast.Expr, seen 
 	if seen[call] {
 		return nil, false
 	}
+	memoKey := call
+	if strict {
+		memoKey += "\x00strict"
+	}
+	if r, ok := s.memo[memoKey]; ok {
+		return r.keys, r.dynamic
+	}
 	seen[call] = true
 	defer delete(seen, call)
+	keys, dynamic := s.boundCallKeys(fd, args, seen, strict)
+	s.memo[memoKey] = memoResult{keys: keys, dynamic: dynamic}
+	return keys, dynamic
+}
 
+// memoResult is one completed callKeys walk. Scan resets the memo for every
+// check, so a result that a recursion cut left without the keys of a call
+// still on the walk is only ever reused inside the walk that collects them.
+type memoResult struct {
+	keys    []string
+	dynamic bool
+}
+
+// boundCallKeys binds the literal arguments of a call to fd and walks its body.
+func (s *scanner) boundCallKeys(fd *ast.FuncDecl, args []ast.Expr, seen map[string]bool, strict bool) ([]string, bool) {
 	bound := map[string][]string{}
 	for i, pname := range paramNames(fd) {
 		if i >= len(args) {
@@ -345,6 +374,20 @@ func (s *scanner) callKeys(fd *ast.FuncDecl, name string, args []ast.Expr, seen 
 		}
 	}
 	return s.keysIn(fd.Body, fd.Type, bound, seen, strict)
+}
+
+// funcTypeParams are a func type's parameter names.
+func funcTypeParams(ft *ast.FuncType) []string {
+	var out []string
+	if ft == nil || ft.Params == nil {
+		return out
+	}
+	for _, f := range ft.Params.List {
+		for _, n := range f.Names {
+			out = append(out, n.Name)
+		}
+	}
+	return out
 }
 
 // paramNames flattens a func's parameter names in declaration order ("_" and

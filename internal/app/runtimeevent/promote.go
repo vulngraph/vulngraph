@@ -240,12 +240,17 @@ func alertFinding(id string, r Row, p Principal, now time.Time) finding.Finding 
 		ResourceType: assetTypeOf(ev.Cluster, r.AssetID),
 		ResourceID:   r.AssetID,
 		Region:       ev.Cluster,
-		CheckID:      ev.Rule,
+		CheckID:      alertCheckID(ev.Rule),
 		Remediation:  "Investigate the workload. If the rule fires for a known reason, mark it expected on the workload; that stops further alerts for it.",
 		DetectedAt:   now,
 		Metadata:     meta,
 	}
 }
+
+// alertCheckID namespaces the sensor's rule name. The key holder chooses that
+// name, so used bare it could equal a real check id ("aws-s3-public-bucket")
+// and fail that compliance control or join that check's cluster.
+func alertCheckID(rule string) string { return finding.AlertOnlySource + ":" + rule }
 
 func alertNotification(f finding.Finding) notify.Notification {
 	return notify.Notification{
@@ -257,7 +262,7 @@ func alertNotification(f finding.Finding) notify.Notification {
 			{Label: "Sensor", Value: f.Metadata["sensor"], Short: true},
 			{Label: "Cluster", Value: f.Region, Short: true},
 			{Label: "Resource", Value: f.ResourceID},
-			{Label: "Rule", Value: f.CheckID},
+			{Label: "Rule", Value: f.Metadata["rule"]},
 			{Label: "Key", Value: f.Metadata["runtime_events_key_id"], Short: true},
 		},
 	}

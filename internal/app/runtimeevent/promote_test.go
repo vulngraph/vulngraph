@@ -109,6 +109,7 @@ func TestPromotion_CriticalBecomesAlertOnlyFinding(t *testing.T) {
 	require.Equal(t, "k8s_deployment", f.ResourceType)
 	require.Equal(t, "key-a", f.Metadata["runtime_events_key_id"])
 	require.Equal(t, "falco", f.Metadata["sensor"])
+	require.Equal(t, "runtime_sensor:Shell", f.CheckID, "never the bare rule name")
 	require.Len(t, fd.sent, 1)
 	require.Equal(t, notify.EventRuntimeAlert, fd.sent[0].EventType)
 	require.Zero(t, fd.sent[0].Score, "unscored")
@@ -147,7 +148,7 @@ func TestPromotion_ExpectedMarkHoldsBackOnlyItsRule(t *testing.T) {
 	require.NoError(t, err)
 	var rules []string
 	for _, f := range fw.recorded {
-		rules = append(rules, f.CheckID)
+		rules = append(rules, f.Metadata["rule"])
 	}
 	require.ElementsMatch(t, []string{"Proposed", "Lapsed"}, rules)
 
@@ -205,4 +206,16 @@ func TestTetragonSeverityFromPolicyTags(t *testing.T) {
 	require.Equal(t, "critical", tetragonSeverity([]string{"critical"}))
 	require.Empty(t, tetragonSeverity([]string{"high", "severity:high"}))
 	require.Empty(t, tetragonSeverity(nil))
+}
+
+// The key holder names the rule. Used bare as the check id, a rule named like a
+// real check would fail that compliance control and join its cluster.
+func TestPromotion_RuleNameIsNeverACheckID(t *testing.T) {
+	r, fw, fd := promoteRig(PromoteCritical, nil)
+	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("aws-s3-public-bucket", "Critical", "2026-12-08T10:00:00Z")))
+	require.NoError(t, err)
+	require.Len(t, fw.recorded, 1)
+	require.Equal(t, "runtime_sensor:aws-s3-public-bucket", fw.recorded[0].CheckID)
+	require.Equal(t, "aws-s3-public-bucket", fw.recorded[0].Metadata["rule"])
+	require.Equal(t, "aws-s3-public-bucket", fd.sent[0].Fields[3].Value, "the alert names the sensor's rule")
 }

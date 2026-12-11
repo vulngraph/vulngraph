@@ -489,7 +489,7 @@ var costAtRiskFrom = `
 			FROM (
 				SELECT id, resource_id
 				FROM findings
-				WHERE resource_id != ''
+				WHERE resource_id != '' AND ` + NotAlertOnlyCond + `
 				GROUP BY source, id, resource_id
 				HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
 			) legacy

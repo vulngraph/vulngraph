@@ -113,6 +113,7 @@ const mustFixCoverageBySource = `SELECT src,
 		SELECT id, source AS src,
 			argMax(resolved_at, synced_at) AS resolved_at
 		FROM findings
+		WHERE ` + NotAlertOnlyCond + `
 		GROUP BY source, id
 		HAVING resolved_at < toDateTime('2000-01-01 00:00:00')
 	) legacy

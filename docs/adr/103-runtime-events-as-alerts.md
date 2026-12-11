@@ -52,7 +52,8 @@ filter `finding.NotAlertOnlyCond`):
 | Path | Guard | Test |
 |---|---|---|
 | Enrichment and scoring | `enrich.Service.Enrich` and `EnrichBatch` return `ErrAlertOnly`; the enrich, batch and sweep-check workers skip it; `enqueueEnrich` drops it | `TestEnrich_RefusesAlertOnly`, `TestEnrichWorker_SkipsAlertOnly` |
-| Asset risk and prioritisation | the base-risk, signal, per-resource risk and riskiest-resource reads, the unenriched backlog and the re-enrich sweep exclude the source | `TestRiskAndEnrichmentReadsExcludeAlertOnly` |
+| Asset risk and prioritisation | the base-risk, signal, per-resource risk, riskiest-resource and cost-at-risk reads, the unenriched backlog, the re-enrich and enrichment sweeps, peers and clusters exclude the source | `TestFindingsReadersExcludeAlertOnly` |
+| Compliance and coverage | the check id is `runtime_sensor:` + the rule, never the bare rule name, so a rule named like a real check cannot match it; the open-finding reads behind compliance, the compliance export, check quality and the coverage report exclude the source as well | `TestPromotion_RuleNameIsNeverACheckID`, `TestFindingsReadersExcludeAlertOnly` |
 | Belief | the adjudicate worker skips it before it becomes a candidate | `TestAdjudicateWorker_SkipsAlertOnly` |
 | Suppression | `SuppressUntil`, `SuppressMany` and `Review` return `ErrAlertOnly` (400), and `CarryForward` never carries one | `TestSuppress_RefusesAlertOnly` |
 | Remediation | `respond.Service.Decide` returns `ErrAlertOnly`; the respond worker cancels the job | `TestDecide_RefusesAlertOnly`, `TestRespondWorker_CancelsAlertOnly` |
@@ -62,8 +63,11 @@ forbids the scoring, deciding and suppressing packages from importing the runtim
 and nothing in this ADR loosens that. It adds one rule: `internal/app/runtimeevent/promote.go` is
 the only file that may build a finding with source `runtime_sensor`, and that file may not import
 any of those packages (`TestOnlyThePromotionPathWritesAlertOnlyFindings`). The guard still checks
-code, not data, so the exclusions above are what keep the finding's text out of a score. A new
-consumer of findings has to add its own check.
+code, not data, so the exclusions above are what keep the finding's text out of a score.
+`TestFindingsReadersExcludeAlertOnly` finds every query that reads the findings table, anywhere
+under `internal/`, and fails unless it applies `finding.NotAlertOnlyCond` or is listed as an
+exemption with the reason runtime alerts belong in its result (the finding list, the detail page,
+the write path's reads by id). A new findings read has to make that choice.
 
 ## The stolen key, and what limits it
 

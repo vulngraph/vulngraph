@@ -418,7 +418,7 @@ const clustersLatestRows = `SELECT check_id,
  fe.score AS score,fe.score_band AS score_band,fe.known_exploited AS known_exploited,legacy.detected_at AS detected_at
  FROM (
   SELECT id,check_id,source,resource_id,title,severity,remediation,detected_at FROM findings FINAL
-  WHERE resolved_at<toDateTime('2000-01-01 00:00:00')
+  WHERE resolved_at<toDateTime('2000-01-01 00:00:00') AND ` + NotAlertOnlyCond + `
  ) legacy LEFT JOIN (
   SELECT id,score,score_band,known_exploited FROM finding_enrichment FINAL
  ) fe ON legacy.id=fe.id

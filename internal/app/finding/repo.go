@@ -593,12 +593,15 @@ const distinctCheckIDs = openFindingsCTE + `
 // LIMIT 1 BY reads the winning row in table order (source, id) and keeps no
 // per-finding aggregate state, unlike argMax over a tuple of strings, which
 // is the larger part of this read's memory on a popular check.
+//
+// An alert-only finding is never compliance or check evidence: its check id
+// carries a rule name a runtime events key chose (ADR 103).
 const openFindingsCTE = `WITH open_findings AS (
 		SELECT check_id, resource_id FROM (
-			SELECT check_id, resource_id, resolved_at FROM findings %s
+			SELECT source, check_id, resource_id, resolved_at FROM findings %s
 			ORDER BY source, id, synced_at DESC LIMIT 1 BY source, id
 		)
-		WHERE resolved_at < toDateTime('2000-01-01 00:00:00') AND %s
+		WHERE resolved_at < toDateTime('2000-01-01 00:00:00') AND ` + NotAlertOnlyCond + ` AND %s
 	)`
 
 // checkCandidates narrows the read to findings that have ever carried one of

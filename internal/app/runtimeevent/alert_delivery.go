@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -37,6 +38,9 @@ const (
 	undeliveredPage = 1000
 	maxUndelivered  = 1000
 	maxSweepPages   = 100
+	// sweepReadBudget keeps the read well inside the sweep job's 2-minute
+	// timeout, leaving time to enqueue what it found.
+	sweepReadBudget = time.Minute
 )
 
 // ErrAlertNotSent is a delivery that no accepting channel took: the job is
@@ -72,6 +76,9 @@ type AlertDelivery struct {
 	notify   AlertNotifier
 	ledger   DeliveryLedger
 	now      func() time.Time
+
+	mu     sync.Mutex
+	cursor string // where the next sweep resumes; "" is the start
 }
 
 // NewAlertDelivery builds the delivery service.
@@ -128,23 +135,52 @@ func (d *AlertDelivery) Deliver(ctx context.Context, findingID string) error {
 // Undelivered returns up to maxUndelivered open alert-only findings from the
 // last AlertRetryWindow with no delivery record, and prunes records past their
 // retention. A failed prune is logged; the sweep goes on. A read error is an
-// error; reaching a bound is logged and returns the bounded batch.
+// error; reaching a bound is logged and returns the batch so far.
+//
+// Each sweep resumes after the last id the previous one returned and wraps
+// round to the start, so alerts that keep failing at the low end of the id
+// range cannot starve the rest, and a sweep that stops at its page or time
+// bound does not reread the same delivered ids next time. The cursor is per
+// process: a restart, or another worker winning the sweep, starts again from
+// the lowest id, which costs rereads, never a skipped alert.
 func (d *AlertDelivery) Undelivered(ctx context.Context) ([]string, error) {
 	logger := log.FromContext(ctx)
-	now := d.now()
-	if err := d.ledger.PruneDelivered(ctx, now.Add(-deliveryRetention)); err != nil {
+	began := d.now()
+	if err := d.ledger.PruneDelivered(ctx, began.Add(-deliveryRetention)); err != nil {
 		logger.Warn().Err(err).Msg("runtimeevent: old runtime alert delivery records not pruned")
 	}
-	since := now.Add(-AlertRetryWindow)
+	since := began.Add(-AlertRetryWindow)
+	d.mu.Lock()
+	start := d.cursor
+	d.mu.Unlock()
 	var out []string
-	after := ""
+	after, wrapped := start, start == ""
+	resume := func(next string) []string {
+		d.mu.Lock()
+		d.cursor = next
+		d.mu.Unlock()
+		return out
+	}
 	for range maxSweepPages {
+		if d.now().Sub(began) > sweepReadBudget {
+			logger.Warn().Dur("budget", sweepReadBudget).Int("alerts", len(out)).
+				Msg("runtimeevent: runtime alert sweep read past its time budget; the next sweep resumes where this one stopped")
+			return resume(after), nil
+		}
 		ids, err := d.findings.OpenAlertOnlySince(ctx, since, after, undeliveredPage)
 		if err != nil {
 			return nil, fmt.Errorf("Undelivered: %w", err)
 		}
+		if wrapped && start != "" {
+			// Past the starting point again: this sweep has seen every id.
+			ids = slices.DeleteFunc(ids, func(id string) bool { return id > start })
+		}
 		if len(ids) == 0 {
-			return out, nil
+			if wrapped {
+				return resume(""), nil
+			}
+			after, wrapped = "", true
+			continue
 		}
 		sent, err := d.ledger.Delivered(ctx, ids)
 		if err != nil {
@@ -154,21 +190,24 @@ func (d *AlertDelivery) Undelivered(ctx context.Context) ([]string, error) {
 			if sent[id] {
 				continue
 			}
+			out = append(out, id)
 			if len(out) == maxUndelivered {
 				logger.Warn().Int("alerts", len(out)).
 					Msg("runtimeevent: more unsent runtime alerts than one sweep sends; the rest go out on the next sweeps")
-				return out, nil
+				return resume(id), nil
 			}
-			out = append(out, id)
-		}
-		if len(ids) < undeliveredPage {
-			return out, nil
 		}
 		after = ids[len(ids)-1]
+		if len(ids) < undeliveredPage {
+			if wrapped {
+				return resume(""), nil
+			}
+			after, wrapped = "", true
+		}
 	}
 	logger.Warn().Int("pages", maxSweepPages).Int("alerts", len(out)).
-		Msg("runtimeevent: runtime alert sweep read its page bound; older unsent alerts wait for the next sweep")
-	return out, nil
+		Msg("runtimeevent: runtime alert sweep read its page bound; the next sweep resumes where this one stopped")
+	return resume(after), nil
 }
 
 func alertNotification(f finding.Finding) notify.Notification {

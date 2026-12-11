@@ -226,7 +226,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	seenPackages := map[string]bool{}
 
 	// gdUnread is the regions whose GuardDuty listing was not proven complete;
-	// a region denied to the connector as a whole is dropped from it.
+	// a region denied to the connector as a whole stays in it, saying so.
 	gdUnread := &guardDutyUnread{regions: map[string]string{}}
 	regionalStarted := time.Now()
 	for _, region := range regions {
@@ -503,7 +503,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					gd, listed, err := collectGuardDuty(ctx, rcfg, region, now)
 					if err != nil {
 						regionSkip(err, region, "guardduty")
-						gdUnread.note(region, err.Error())
+						gdUnread.note(region, guardDutyErrReason(err))
 						return
 					}
 					resultMu.Lock()
@@ -511,6 +511,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					resultMu.Unlock()
 					if listed {
 						complete(region, collect.GuardDutyFindingsFamily, []string{collect.GuardDutyFindingType}, len(gd))
+						gdUnread.listed()
 					} else {
 						gdUnread.note(region, "the finding listing reached its page cap")
 					}
@@ -565,7 +566,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)
 		ledger.warnWithdrawn(ctx, region)
 		if denied {
-			gdUnread.drop(region)
+			gdUnread.denied(region)
 			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).
 				Int("calls", len(tasks)).Err(failures[0].err).
 				Msg("region denied to the connector (every call refused, typically a region-deny SCP); excluded from coverage — nothing in it is marked complete, so its stored inventory is left alone")

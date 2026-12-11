@@ -211,7 +211,7 @@ const openPeersSQL = `WITH (t,s) -> (t IN ('ciem_privesc','threat') OR (s='cspm'
 SELECT id, v.1, v.2, v.3, v.4, v.5, v.7 FROM (
  SELECT id, argMax(tuple(resource_id,type,check_id,source,severity,resolved_at,if(check_id='gcp-gke-public-endpoint',tags['` + finding.GKEOpenEndpointKey + `'],'')), synced_at) AS v
  FROM findings
- WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s)
+ WHERE ` + finding.NotAlertOnlyCond + ` AND id IN (SELECT id FROM findings WHERE resource_id IN (%s)
    AND relevant(type,source) AND ` + finding.NotAlertOnlyCond + `)
  GROUP BY id)
  WHERE v.1 IN (%s) AND toYear(v.6)<=2000

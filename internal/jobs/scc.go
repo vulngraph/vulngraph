@@ -218,7 +218,11 @@ func (w *SCCWorker) recordUnread(ctx context.Context, err error) {
 		DetectedAt:   time.Now(),
 	}}
 	stampFindingProvenance(cov, scope)
-	if rerr := w.findings.RecordObserved(ctx, cov); rerr != nil {
+	// The usual failure is the fetch running out the job's own deadline, so
+	// the record cannot use the job's context: it is already done.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if rerr := w.findings.RecordObserved(recordCtx, cov); rerr != nil {
 		log.FromContext(ctx).Warn().Err(rerr).Msg("scc: listing-unread coverage finding not recorded")
 	}
 }

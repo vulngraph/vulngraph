@@ -269,7 +269,7 @@ const riskByResourceForIDs = `SELECT resource_id,
 			argMax(score, enriched_at)      AS inner_score,
 			argMax(score_band, enriched_at) AS worst_band
 		FROM finding_enrichment
-		WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s))
+		WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s) AND ` + NotAlertOnlyCond + `)
 		GROUP BY id
 	) fe ON legacy.id = fe.id
 	GROUP BY resource_id`
@@ -498,7 +498,7 @@ var costAtRiskFrom = `
 				FROM finding_enrichment
 				WHERE id IN (
 					SELECT id FROM findings
-					WHERE resource_id IN (SELECT id FROM assets WHERE type IN (%s) AND ` + asset.InventoryReadCond + `)
+					WHERE resource_id IN (SELECT id FROM assets WHERE type IN (%s) AND ` + asset.InventoryReadCond + `) AND ` + NotAlertOnlyCond + `
 				)
 				GROUP BY id
 			) fe ON legacy.id = fe.id

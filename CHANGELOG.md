@@ -239,6 +239,13 @@ contain breaking changes; they are called out in its entry.
 - Image content scan: files a later layer deletes or replaces spend their own budget, so a deleted
   build tree can no longer stop the scan before the base layers; a known-malware file a later layer
   deletes says so like a secret does.
+- The GuardDuty listing-unread finding names each region's AWS error code and status (no request id,
+  so it does not change every sweep), keeps a region denied to the connector as such, and is closed
+  only by a sweep that read at least one listing. A timed-out SCC fetch now opens its finding too.
+- Image content scan: hits on files a later layer deletes have their own cap, so they can no longer
+  hide a live secret, and an incomplete scan names every reason it stopped.
+- The runtime alert sweep resumes where the last one stopped and wraps round, so alerts that keep
+  failing cannot starve the rest, and bounds its read to one minute.
 - A GuardDuty or SCC listing that fails or is capped opens a coverage finding
   (`aws-guardduty-listing-unread` on the account, `gcp-scc-listing-unread`), so threats it leaves open,
   those on deleted resources included, are visibly unreconciled. `aws_guardduty`, `gcp_scc` and

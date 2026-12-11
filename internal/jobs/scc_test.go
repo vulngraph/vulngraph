@@ -223,3 +223,25 @@ func TestSCCWorker_FailedFetchIsAVisibleGap(t *testing.T) {
 	require.Equal(t, []string{cov.ID}, resolvedIDs(closer.resolved))
 	require.Equal(t, []finding.ResolutionReason{finding.ReasonFixed}, closer.reasons)
 }
+
+// ctxCheckingStore records only under a live context, like a real store.
+type ctxCheckingStore struct{ fakeFindingStore }
+
+func (s *ctxCheckingStore) RecordObserved(ctx context.Context, fs []finding.Finding) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.fakeFindingStore.RecordObserved(ctx, fs)
+}
+
+// A fetch that ran out the job's deadline still opens the coverage finding:
+// the record does not use the expired job context.
+func TestSCCWorker_TimedOutFetchStillOpensTheGap(t *testing.T) {
+	store := &ctxCheckingStore{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := &SCCWorker{fetcher: fakeSCCFetcher{err: context.DeadlineExceeded}, findings: store, closer: &fakeProviderReconciler{}}
+	require.Error(t, w.Work(ctx, nil))
+	require.Len(t, store.recorded, 1)
+	require.Equal(t, "coverage", store.recorded[0].Type)
+}

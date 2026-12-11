@@ -359,6 +359,16 @@ jobs:
         env:
           CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
 
+      # website/demo-graph.json is the vulngraph.ai live demo, generated from the
+      # demo connector and the correlation rules (TestDemoGraphIsFresh fails the
+      # same drift inside go test).
+      - name: demo-graph.json is regenerated from the demo connector
+        run: |
+          go run ./cmd/site-demo-gen
+          git diff --exit-code website/demo-graph.json
+        env:
+          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
+
       # docs/cspm-coverage.md is the published benchmark-coverage answer, rendered
       # from internal/checks/benchmarks/*.yaml. Same gate as graph-schema.json
       # above (TestCoverageDocIsCurrent fails the same drift inside go test).

@@ -176,6 +176,7 @@ If you touch what a file is derived from, regenerate it and commit the result:
 |---|---|---|
 | `frontend/src/generated/graph-schema.json` | `internal/graphschema` registry | `go run ./cmd/graphschema-gen` |
 | `frontend/src/generated/score-bands.json` | enrich score-band thresholds | `go run ./cmd/scoreband-gen` |
+| `website/demo-graph.json` | the demo connector (`internal/collect/demo`), correlation rules and graph schema | `go run ./cmd/site-demo-gen` |
 | `docs/cspm-coverage.md` | benchmark matrices and framework mappings in `internal/checks` | `go run ./cmd/cspm-coverage` |
 | `internal/checks/required_keys_gen.go` | the checks' `Violates` predicates | `go run ./cmd/checkkeys-gen` |
 | `frontend/src/lib/api.gen.ts` | `openapi/` | `cd frontend && bun run gen:api` |

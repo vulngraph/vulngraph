@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
-	"github.com/vulngraph/vulngraph/internal/reason"
 )
 
 // TestPageContextBlock_FencesUntrustedContent is the regression guard for the
@@ -99,7 +98,7 @@ func TestSystemPromptSchemaIsLoaded(t *testing.T) {
 		require.Contains(t, systemPrompt, "  "+r.Name+" ", "loaded rel %q missing from the prompt", r.Name)
 	}
 	labels := map[string]bool{}
-	for _, l := range reason.QueryableNodeLabels() {
+	for _, l := range graphschema.QueryableNodeLabels() {
 		labels[l] = true
 	}
 	relToken := regexp.MustCompile(`\[\s*\w*\s*:\s*([A-Za-z_|]+)\s*\]`)

@@ -129,7 +129,7 @@ func assertPromptSchemaIsLoaded(t *testing.T, prompt string) {
 		loaded[r.Name] = true
 	}
 	labels := map[string]bool{}
-	for _, l := range QueryableNodeLabels() {
+	for _, l := range graphschema.QueryableNodeLabels() {
 		labels[l] = true
 	}
 	for _, m := range promptRelToken.FindAllStringSubmatch(prompt, -1) {
@@ -149,17 +149,15 @@ func TestCypherPromptLabelsExist(t *testing.T) {
 	}
 }
 
-// Every queryable label is worded, and every worded label is queryable — a
-// doc for a label nothing loaded reaches would be advertised by nobody, and a
-// queryable label without one would render as a bare name.
+// Every queryable label is worded from the registry, and the block advertises
+// nothing a loaded rel does not reach.
 func TestNodeLabelDocsMatchQueryableLabels(t *testing.T) {
 	queryable := map[string]bool{}
-	for _, l := range QueryableNodeLabels() {
+	for _, l := range graphschema.QueryableNodeLabels() {
 		queryable[l] = true
-		assert.NotEmpty(t, nodeLabelDocs[l], "queryable label %q has no prompt doc", l)
-	}
-	for l := range nodeLabelDocs {
-		assert.True(t, queryable[l], "nodeLabelDocs words %q, which no loaded rel reaches", l)
+		n, ok := graphschema.NodeLabelByName(l)
+		require.True(t, ok, "queryable label %q has no registry entry", l)
+		assert.NotEmpty(t, n.Doc, "queryable label %q has no Doc", l)
 	}
 	for _, unfed := range []string{graphschema.NodeSubnet, graphschema.NodeDNSZone, graphschema.NodeIamPolicy} {
 		assert.False(t, queryable[unfed], "%s is reached by no loaded rel", unfed)
@@ -168,4 +166,5 @@ func TestNodeLabelDocsMatchQueryableLabels(t *testing.T) {
 	for l := range queryable {
 		assert.Contains(t, block, "- "+l+": ")
 	}
+	assert.Contains(t, block, "backtick-escaped as `Group`")
 }

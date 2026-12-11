@@ -241,3 +241,16 @@ func TestNativePlanKeyTypesListsByFirstNonNull(t *testing.T) {
 	assert.NotEqual(t, strs, ints)
 	assert.Equal(t, strs, planKey(q, 6, map[string]any{"l": []any{"b"}}))
 }
+
+// A refreshed row whose id is not a string is an error, not a skipped row:
+// a skip would leave the node's columns stale and read as refreshed.
+func TestNativeSetNodeColumnsRefusesNonStringID(t *testing.T) {
+	eng, err := openNative(64, 0)
+	require.NoError(t, err)
+	loadEngine(t, eng, nil, nil, nil)
+	w, err := eng.Writer()
+	require.NoError(t, err)
+	defer w.Close()
+	err = w.SetNodeColumns(NodeAsset, []string{"score"}, []map[string]any{{"id": 7, "score": int32(1)}})
+	require.ErrorContains(t, err, "not a string")
+}

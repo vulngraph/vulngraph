@@ -175,7 +175,9 @@ func (w nativeWriter) SetNodeColumns(label string, cols []string, rows []map[str
 	for _, r := range rows {
 		id, ok := r["id"].(string)
 		if !ok {
-			continue
+			// A row without a string id cannot be applied; skipping it would
+			// leave the node's columns stale and read as refreshed.
+			return fmt.Errorf("SetNodeColumns %s: row id %v is %T, not a string", label, r["id"], r["id"])
 		}
 		u := graphmem.NodeUpdate{ID: id, Values: make([]graphmem.Value, len(cols))}
 		for i, c := range cols {

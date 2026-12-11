@@ -187,14 +187,14 @@ func blastHop(q GraphQuerier, frontier []string, seen map[string]bool, limit int
 	for _, query := range blastHopQueries {
 		res, err := q.Query(query, args)
 		if err != nil {
-			return nil, false, err
+			return nil, false, fmt.Errorf("blastHop query: %w", err)
 		}
 		for res.HasNext() {
 			// Each hop query projects a single column (m.id), read by index.
 			vals, rowErr := res.Next()
 			if rowErr != nil {
 				res.Close()
-				return nil, false, rowErr
+				return nil, false, fmt.Errorf("blastHop next row: %w", rowErr)
 			}
 			if len(vals) == 0 {
 				continue

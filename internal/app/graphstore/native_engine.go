@@ -37,7 +37,7 @@ func OpenNative(_ string, bufferPoolMB, poolSize, _ int, snapshotPath string) (*
 	return svc, nil
 }
 
-// nativeCatalog is the DDL compiled for the executor once: the tables, their
+// nativeCatalogDefs is the DDL parsed for the executor once: the tables, their
 // table ids and columns are fixed by schemaDDL.
 var nativeCatalogDefs = sync.OnceValues(func() ([]graphnative.TableDef, error) { return parseSchemaDDL(schemaDDL) })
 
@@ -126,7 +126,7 @@ func (e *nativeEngine) runBounded(ctx context.Context, slots chan struct{}, time
 	case slots <- struct{}{}:
 	case <-ctx.Done():
 		e.poolBusyHits.Add(1)
-		return fmt.Errorf("ladybug: waiting for a read connection: %w", ctx.Err())
+		return fmt.Errorf("native: waiting for a read slot: %w", ctx.Err())
 	}
 	defer func() {
 		e.queryCount.Add(1)
@@ -136,20 +136,20 @@ func (e *nativeEngine) runBounded(ctx context.Context, slots chan struct{}, time
 		log.FromContext(ctx).Warn().
 			Dur("pool_wait", waitElapsed).
 			Int64("pool_busy_total", e.poolBusyHits.Load()).
-			Msg("ladybug: read pool contention")
+			Msg("native: read pool contention")
 	}
 	if d, ok := ctx.Deadline(); ok && time.Until(d) < timeout {
 		timeout = time.Until(d)
 	}
 	if timeout <= 0 {
-		return fmt.Errorf("ladybug: no time left for the query: %w", context.DeadlineExceeded)
+		return fmt.Errorf("native: no time left for the query: %w", context.DeadlineExceeded)
 	}
 	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: ctx, timeout: max(timeout, time.Millisecond), depth: depth}
 	err = fn(q)
 	if ctx.Err() != nil {
 		// As runInterruptible: a query the context stopped is not trusted.
 		if err == nil {
-			err = errors.New("ladybug: query interrupted")
+			err = errors.New("native: query interrupted")
 		}
 		err = fmt.Errorf("%w: %w", err, ctx.Err())
 	}

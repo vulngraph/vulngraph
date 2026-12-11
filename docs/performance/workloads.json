@@ -6241,6 +6241,7 @@
         "module:cmd/graph/migrate_wait.go",
         "module:cmd/graph/safego.go",
         "module:cmd/graph/serve.go",
+        "module:cmd/graph/serve_adapters.go",
         "module:cmd/graph/worker.go",
         "module:cmd/graph/worker_aws_events.go"
       ],

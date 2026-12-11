@@ -169,51 +169,6 @@ func serveLadybugLoop(ctx context.Context, svc *graphstore.Service, snapPath str
 	}
 }
 
-// chatConnectorAdapter adapts connector.Service to chat.ConnectorLister.
-type chatConnectorAdapter struct{ svc *connector.Service }
-
-func (a chatConnectorAdapter) ListForChat(ctx context.Context) ([]chat.ConnInfo, error) {
-	all, err := a.svc.List(ctx, false)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]chat.ConnInfo, len(all))
-	for i, c := range all {
-		out[i] = chat.ConnInfo{
-			ID:   c.ID,
-			Name: c.Name,
-			Type: string(c.Type),
-			OK:   string(c.SyncStatus) == "ok",
-		}
-	}
-	return out, nil
-}
-
-// chatCypherAdapter adapts explore.CypherRunner to chat.CypherRunner.
-// The explore interface takes explicit node/edge limits; the chat interface
-// uses sensible defaults (100 nodes, 500 edges) so the AI can use it simply.
-type chatCypherAdapter struct{ r explore.CypherRunner }
-
-func (a chatCypherAdapter) RunCypher(ctx context.Context, query string) (explore.Result, error) {
-	return a.r.RunCypher(ctx, query, 100, 500)
-}
-
-// governPolicyAdapter adapts policy.Service to the narrow govern.PolicyReader
-// interface, translating policy.ActionMode values to their string equivalents.
-type governPolicyAdapter struct{ svc *policy.Service }
-
-func (a *governPolicyAdapter) Get(ctx context.Context) (govern.PolicySnapshot, error) {
-	p, err := a.svc.Get(ctx)
-	if err != nil {
-		return govern.PolicySnapshot{}, fmt.Errorf("governPolicyAdapter: %w", err)
-	}
-	rules := make(map[string]string, len(p.ActionRules))
-	for k, v := range p.ActionRules {
-		rules[k] = string(v)
-	}
-	return govern.PolicySnapshot{SuggestThreshold: p.SuggestThreshold, ActionRules: rules}, nil
-}
-
 // remediationGuide adapts executor.GuideFor to respond's RemediationGuide seam,
 // which never names an executor type (layering).
 func remediationGuide(f finding.Finding, actionClass string) (respond.Remediation, bool) {

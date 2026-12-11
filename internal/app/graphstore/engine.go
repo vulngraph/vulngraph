@@ -8,7 +8,6 @@ package graphstore
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -20,7 +19,7 @@ const cypherMaxPathDepth = 6
 
 // ErrPoolBusy is returned by GraphEngine.TryRead when no read slot is free.
 // Callers that can fall back to ClickHouse should check for it.
-var ErrPoolBusy = fmt.Errorf("ladybug: connection pool busy")
+var ErrPoolBusy = errors.New("graphstore: connection pool busy")
 
 // ErrResultLimit means a caller-supplied query's rows did not fit the
 // ResultBudget. execCypher reports it as truncation, never as an error.

@@ -11,7 +11,6 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
-	"github.com/vulngraph/vulngraph/internal/app/notify"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -20,7 +19,7 @@ import (
 // RUNTIME_EVENT_FINDINGS=critical, an authenticated event of critical
 // priority that attached to an asset becomes an alert-only finding (source
 // finding.AlertOnlySource) and is sent to the alert channels that route
-// runtime_alert. The finding is an alert and nothing more: the enrich,
+// runtime_alert, through a job (alert_delivery.go). The finding is an alert and nothing more: the enrich,
 // risk, prioritisation, belief, suppression and respond paths each refuse it
 // at their own chokepoint (finding.AlertOnly). This is the only place that
 // writes one; the trust guard in internal/app/note keeps it that way.
@@ -75,23 +74,30 @@ type FindingWriter interface {
 	RecordObserved(ctx context.Context, fs []finding.Finding) error
 }
 
-// AlertDispatcher routes a notification to the configured channels.
-// *notify.Service implements it.
-type AlertDispatcher interface {
-	Dispatch(ctx context.Context, n notify.Notification)
+// AlertEnqueuer enqueues the job that sends each new alert (AlertDelivery).
+// *jobs.Enqueuer implements it.
+type AlertEnqueuer interface {
+	EnqueueRuntimeAlerts(ctx context.Context, findingIDs []string) error
+}
+
+// RefundingLimiter is a Limiter that can give back tokens it took.
+// *auth.KeyedLimiter implements it.
+type RefundingLimiter interface {
+	Limiter
+	Refund(key string, n int)
 }
 
 type promotion struct {
 	findings FindingWriter
-	alerts   AlertDispatcher
+	alerts   AlertEnqueuer
 	expects  Expectations
-	budget   Limiter
+	budget   RefundingLimiter
 }
 
 // WithPromotion turns on alerting from critical events. mode off (or a nil
 // writer) leaves it off. alerts may be nil (findings only); expects may be
 // nil, and then no mark can hold a promotion back.
-func (s *Service) WithPromotion(mode PromotionMode, findings FindingWriter, alerts AlertDispatcher, expects Expectations) *Service {
+func (s *Service) WithPromotion(mode PromotionMode, findings FindingWriter, alerts AlertEnqueuer, expects Expectations) *Service {
 	s.promote = nil
 	if mode == PromoteCritical && findings != nil {
 		s.promote = &promotion{findings: findings, alerts: alerts, expects: expects,
@@ -152,16 +158,25 @@ func (s *Service) promoteRows(ctx context.Context, p Principal, rows []Row) {
 		return
 	}
 	if err := s.promote.findings.RecordObserved(ctx, out); err != nil {
+		// Nothing was raised, so nothing is charged: a later delivery of the
+		// same event in the same hour can still raise it.
+		s.promote.budget.Refund(p.KeyID, len(out))
 		logger.Warn().Err(err).Msg("runtimeevent: alert findings not recorded; no alert raised")
 		return
 	}
-	for _, f := range out {
+	ids = make([]string, len(out))
+	for i, f := range out {
+		ids[i] = f.ID
 		s.audit.Record(ctx, AuditActionPromoted, "finding", f.ID, map[string]any{
 			"runtime_events_key_id": p.KeyID, "asset_id": f.ResourceID, "sensor": f.Metadata["sensor"],
 		})
-		if s.promote.alerts != nil {
-			s.promote.alerts.Dispatch(ctx, alertNotification(f))
-		}
+	}
+	if s.promote.alerts == nil {
+		return
+	}
+	if err := s.promote.alerts.EnqueueRuntimeAlerts(ctx, ids); err != nil {
+		logger.Warn().Err(err).Int("alerts", len(ids)).
+			Msg("runtimeevent: runtime alert jobs not enqueued; the delivery sweep sends them")
 	}
 }
 
@@ -251,19 +266,3 @@ func alertFinding(id string, r Row, p Principal, now time.Time) finding.Finding 
 // name, so used bare it could equal a real check id ("aws-s3-public-bucket")
 // and fail that compliance control or join that check's cluster.
 func alertCheckID(rule string) string { return finding.AlertOnlySource + ":" + rule }
-
-func alertNotification(f finding.Finding) notify.Notification {
-	return notify.Notification{
-		EventType: notify.EventRuntimeAlert,
-		Severity:  notify.SeverityCritical,
-		Title:     f.Title,
-		Message:   "Alert only, not scored. " + f.Metadata["sensor"] + " reported a critical event on " + f.ResourceID + ".",
-		Fields: []notify.Field{
-			{Label: "Sensor", Value: f.Metadata["sensor"], Short: true},
-			{Label: "Cluster", Value: f.Region, Short: true},
-			{Label: "Resource", Value: f.ResourceID},
-			{Label: "Rule", Value: f.Metadata["rule"]},
-			{Label: "Key", Value: f.Metadata["runtime_events_key_id"], Short: true},
-		},
-	}
-}

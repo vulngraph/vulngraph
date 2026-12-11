@@ -5005,6 +5005,7 @@
         "schedule:RefreshOSVArgs",
         "schedule:RefreshSCCArgs",
         "schedule:RunSavedQueriesArgs",
+        "schedule:RuntimeAlertSweepArgs",
         "schedule:SuppressionExpiryArgs",
         "worker:AdjudicateWorker",
         "worker:BaseImageWorker",
@@ -5029,6 +5030,8 @@
         "worker:OptimizeAssetsWorker",
         "worker:ReenrichWorker",
         "worker:RespondWorker",
+        "worker:RuntimeAlertSweepWorker",
+        "worker:RuntimeAlertWorker",
         "worker:SCCWorker",
         "worker:SavedQueryWorker",
         "worker:SuppressionExpiryWorker",
@@ -5618,6 +5621,7 @@
         "module:internal/app/finding/quality.go",
         "module:internal/app/finding/reenrich.go",
         "module:internal/app/finding/repo.go",
+        "module:internal/app/finding/repo_alert_only.go",
         "module:internal/app/finding/repo_base_risk.go",
         "module:internal/app/finding/repo_compliance.go",
         "module:internal/app/finding/repo_enrichment.go",
@@ -5635,6 +5639,7 @@
         "module:internal/app/finding/risk.go",
         "module:internal/app/finding/routing.go",
         "module:internal/app/finding/service.go",
+        "module:internal/app/finding/service_alert_only.go",
         "module:internal/app/finding/service_base_risk.go",
         "module:internal/app/finding/service_enrichment_checks.go",
         "module:internal/app/finding/service_enrichment_page.go",
@@ -6146,6 +6151,7 @@
         "module:internal/db/sqlcgen/pattern_verdicts.sql.go",
         "module:internal/db/sqlcgen/pkginv.sql.go",
         "module:internal/db/sqlcgen/reasoncache.sql.go",
+        "module:internal/db/sqlcgen/runtime_alert_delivery.sql.go",
         "module:internal/db/sqlcgen/runtime_event_expectation.sql.go",
         "module:internal/db/sqlcgen/suppress.sql.go"
       ],
@@ -6196,6 +6202,7 @@
         "migration:migrations/postgres/00022_disk_scan_bundled_image_source.sql",
         "migration:migrations/postgres/00023_runtime_event_expectations.sql",
         "migration:migrations/postgres/00024_agent_identities.sql",
+        "migration:migrations/postgres/00025_runtime_alert_deliveries.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"
@@ -6385,6 +6392,10 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "job:runtime_alert",
+        "job:runtime_alert_sweep",
+        "module:internal/app/runtimeevent/alert_delivery.go",
+        "module:internal/app/runtimeevent/alert_repo.go",
         "module:internal/app/runtimeevent/domain.go",
         "module:internal/app/runtimeevent/drift.go",
         "module:internal/app/runtimeevent/expect.go",
@@ -6401,7 +6412,8 @@
         "module:internal/app/runtimeevent/repo.go",
         "module:internal/app/runtimeevent/repo_drift.go",
         "module:internal/app/runtimeevent/service.go",
-        "module:internal/app/runtimeevent/view.go"
+        "module:internal/app/runtimeevent/view.go",
+        "module:internal/jobs/runtime_alert.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

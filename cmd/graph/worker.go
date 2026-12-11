@@ -553,6 +553,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		LoadSet:       assetSvc,
 		Intel:         domainMonitor(feeds, pool, ch, llmUsage.Client(llmClient, llmusage.PurposeCTTriage)),
 		Notify:        notifySvc,
+		RuntimeAlerts: runtimeevent.NewAlertDelivery(findingSvc, notifySvc, runtimeevent.NewAlertDeliveryPGRepo(pool)),
 		SavedQueries:  savedQuerySvc,
 		Adjudicator:   adjudicator,
 		DriftAnalysis: driftAnalysis,

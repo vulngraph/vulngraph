@@ -42,7 +42,13 @@ when all of these hold:
 finding has source `runtime_sensor`, type `runtime_alert` (not `threat`, which the threat band
 floors read) and severity `critical`. Its metadata records the key id, the sensor, the rule, the
 cluster, the pod, container, image, node and binary, and when the event happened. It is sent to
-the alert channels that route the new `runtime_alert` event type. It carries no score, so a
+the alert channels that route the new `runtime_alert` event type, by a `runtime_alert` River job
+the ingest enqueues after storing the finding, not inside the ingest request. The job records each
+alert it sent in Postgres (`runtime_alert_deliveries`), so a second run sends nothing, and fails
+(and is retried) while every accepting channel fails. ClickHouse cannot join the enqueue's
+transaction, so the `runtime_alert_sweep` job re-enqueues, every five minutes, any open alert-only
+finding from the last 24 hours with no delivery record (`TestAlertDelivery_*`,
+`TestRuntimeAlertWorker_RetriesAFailedDelivery`). It carries no score, so a
 channel with a `min_score` above 0 never receives it. It names no owner or environment, so it
 reaches only channels with no owner or environment scope.
 
@@ -95,8 +101,8 @@ apply:
 - Finding lists, the finding count on an asset page and the overview counts include these
   findings, because people need to see them. They have no score, so they sort below every scored
   finding.
-- Alerts are deduplicated through the findings store, so two serve replicas that take the same
-  event in the same hour may both send it if their reads race. This is rare and bounded by the
-  hour key.
+- Alerts are deduplicated twice: promotion skips an id already stored, and the job is unique by
+  finding id and checks the delivery record. Two serve replicas that take the same event in the
+  same hour may both write the finding (the same row), but the alert goes out once.
 - The rest of ADR 099 stands: events and drift samples are still context, and runtime evidence in
   scoring is still a separate decision that would need its own ADR.

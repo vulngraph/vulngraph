@@ -11,9 +11,9 @@ import (
 // a minute (bursting 1200) charged before the body is read and 600 stored
 // events a minute (bursting 1200); container drift detection; and, when
 // RUNTIME_EVENT_FINDINGS=critical, alert-only findings from critical events
-// sent to the alert channels (ADR 103). Off is the default.
+// sent to the alert channels by a worker job (ADR 103). Off is the default.
 func runtimeEventService(getenv func(string) string, repo *runtimeevent.CHRepo, expects runtimeevent.Expectations,
-	assets runtimeevent.Assets, audit runtimeevent.Auditor, findings runtimeevent.FindingWriter, alerts runtimeevent.AlertDispatcher,
+	assets runtimeevent.Assets, audit runtimeevent.Auditor, findings runtimeevent.FindingWriter, alerts runtimeevent.AlertEnqueuer,
 ) (*runtimeevent.Service, error) {
 	mode, err := runtimeevent.ParsePromotionMode(getenv("RUNTIME_EVENT_FINDINGS"))
 	if err != nil {

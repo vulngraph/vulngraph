@@ -19,6 +19,7 @@ type fakeFindingWriter struct {
 	stored   map[string]finding.Finding
 	recorded []finding.Finding
 	readErr  error
+	writeErr error
 }
 
 func (f *fakeFindingWriter) ByIDs(_ context.Context, ids []string) ([]finding.Finding, error) {
@@ -37,6 +38,9 @@ func (f *fakeFindingWriter) ByIDs(_ context.Context, ids []string) ([]finding.Fi
 func (f *fakeFindingWriter) RecordObserved(_ context.Context, fs []finding.Finding) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.writeErr != nil {
+		return f.writeErr
+	}
 	if f.stored == nil {
 		f.stored = map[string]finding.Finding{}
 	}
@@ -47,10 +51,23 @@ func (f *fakeFindingWriter) RecordObserved(_ context.Context, fs []finding.Findi
 	return nil
 }
 
-type fakeDispatcher struct{ sent []notify.Notification }
+// fakeEnqueuer records the enqueued ids, and the alert each job would send.
+type fakeEnqueuer struct {
+	findings *fakeFindingWriter
+	ids      []string
+	sent     []notify.Notification
+	err      error
+}
 
-func (f *fakeDispatcher) Dispatch(_ context.Context, n notify.Notification) {
-	f.sent = append(f.sent, n)
+func (f *fakeEnqueuer) EnqueueRuntimeAlerts(_ context.Context, ids []string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.ids = append(f.ids, ids...)
+	for _, id := range ids {
+		f.sent = append(f.sent, alertNotification(f.findings.stored[id]))
+	}
+	return nil
 }
 
 type fakeMarks struct {
@@ -66,9 +83,10 @@ func critical(rule, priority, at string) string {
 	return `{"rule":"` + rule + `","output":"o","priority":"` + priority + `","time":"` + at + `","output_fields":{"k8s.ns.name":"shop","k8s.pod.name":"web-5d8f7c9b6-x2k4q"}}`
 }
 
-func promoteRig(mode PromotionMode, marks Expectations) (*rig, *fakeFindingWriter, *fakeDispatcher) {
+func promoteRig(mode PromotionMode, marks Expectations) (*rig, *fakeFindingWriter, *fakeEnqueuer) {
 	r := newRig()
-	fw, fd := &fakeFindingWriter{}, &fakeDispatcher{}
+	fw := &fakeFindingWriter{}
+	fd := &fakeEnqueuer{findings: fw}
 	r.svc.WithPromotion(mode, fw, fd, marks)
 	return r, fw, fd
 }
@@ -218,4 +236,35 @@ func TestPromotion_RuleNameIsNeverACheckID(t *testing.T) {
 	require.Equal(t, "runtime_sensor:aws-s3-public-bucket", fw.recorded[0].CheckID)
 	require.Equal(t, "aws-s3-public-bucket", fw.recorded[0].Metadata["rule"])
 	require.Equal(t, "aws-s3-public-bucket", fd.sent[0].Fields[3].Value, "the alert names the sensor's rule")
+}
+
+// A finding that could not be stored raised nothing, so it is not charged to
+// the key's budget: the same burst can still be raised once storage is back.
+func TestPromotion_FailedWriteSpendsNoBudget(t *testing.T) {
+	r, fw, fd := promoteRig(PromoteCritical, nil)
+	var b strings.Builder
+	for i := range promotionBurst {
+		b.WriteString(critical("rule-"+string(rune('a'+i%26))+string(rune('a'+i/26)), "Critical", "2026-12-08T10:00:00Z") + "\n")
+	}
+	fw.writeErr = errors.New("ch down")
+	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(b.String()))
+	require.NoError(t, err, "the events are stored; promotion is best-effort")
+	require.Empty(t, fd.ids)
+
+	fw.writeErr = nil
+	_, err = r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(b.String()))
+	require.NoError(t, err)
+	require.Len(t, fw.recorded, promotionBurst, "the whole burst is still there")
+	require.Len(t, fd.ids, promotionBurst)
+}
+
+// The alert job could not be enqueued: the finding is stored and the delivery
+// succeeds; the delivery sweep finds the unsent alert (TestAlertDelivery_Undelivered).
+func TestPromotion_EnqueueFailureKeepsTheFinding(t *testing.T) {
+	r, fw, fd := promoteRig(PromoteCritical, nil)
+	fd.err = errors.New("pg down")
+	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T10:00:00Z")))
+	require.NoError(t, err)
+	require.Len(t, fw.recorded, 1)
+	require.Empty(t, fd.ids)
 }

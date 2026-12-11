@@ -709,7 +709,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// 120 a minute per key (bursting 240) before the body is read; 60 an hour per key and asset (bursting 10).
 	pkgInvSvc := pkginv.NewService(pkginv.NewPGRepo(pool), assetSvc, connectorSvc, forget.NewPGRepo(pool),
 		adminAudit, auth.NewKeyedLimiter(120, 240), auth.NewKeyedLimiter(1, 10), feeds.AdvisorySources)
-	runtimeEventSvc, err := runtimeEventService(getenv, runtimeEventRepo, runtimeExpectRepo, assetSvc, adminAudit, findingSvc, notifySvc)
+	runtimeEventSvc, err := runtimeEventService(getenv, runtimeEventRepo, runtimeExpectRepo, assetSvc, adminAudit, findingSvc, enqueuer)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}

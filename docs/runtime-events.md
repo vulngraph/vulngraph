@@ -453,8 +453,11 @@ neither does a drift sample.
 
 Such an event becomes a finding with source `runtime_sensor`, type `runtime_alert` and severity
 `critical`. There is at most one per asset, sensor, rule and UTC hour. It names the key, the
-sensor, the rule and the sample's pod, container, image, node and binary. It is sent once to every
-alert channel that routes the `runtime_alert` event type. Keep such a channel's minimum score at 0,
+sensor, the rule and the sample's pod, container, image, node and binary. A worker job sends it to
+every alert channel that routes the `runtime_alert` event type, retries it if every such channel
+fails, and records that it went out, so it is sent once. A sweep every five minutes re-sends an
+alert from the last 24 hours that has no such record (its job was lost to a restart, or ran out of
+retries). Keep such a channel's minimum score at 0,
 because the finding has no score, and leave it unscoped by owner and environment. Each key can
 raise 30 alerts at once, then one a minute. Each promotion writes a `runtime_events.promoted` audit
 row.

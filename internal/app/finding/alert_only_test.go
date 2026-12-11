@@ -156,5 +156,6 @@ var alertOnlyExempt = map[string]string{
 	"app/finding/repo_sweep_candidates.go:sweepCandidateRowsQ":                  "keyed by a source from SweepRanges, whose sweepSourceRanges applies the condition",
 	"app/finding/repo_sweep_candidates.go:sweepSeverityPresenceQ":               "keyed by a source from SweepRanges, whose sweepSourceRanges applies the condition",
 	"app/finding/repo_sweep_keys.go:sweepSourceKeys":                            "keyed by a source from SweepRanges, whose sweepSourceRanges applies the condition",
+	"app/finding/repo_alert_only.go:openAlertOnlySince":                         "selects the alert-only findings on purpose, for the runtime alert delivery sweep",
 	"app/finding/repo_sweep_keys.go:sweepEligibleKeys":                          "keyed by a source from SweepRanges, whose sweepSourceRanges applies the condition",
 }

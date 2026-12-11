@@ -83,6 +83,19 @@ func (l *KeyedLimiter) AllowN(key string, n int) (bool, time.Duration) {
 	return false, wait
 }
 
+// Refund gives n tokens back to key's bucket, up to the burst: for a caller
+// that took them for work that then did not happen.
+func (l *KeyedLimiter) Refund(key string, n int) {
+	if l == nil || l.perSec <= 0 || n <= 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b, ok := l.buckets[key]; ok {
+		b.tokens = math.Min(l.burst, b.tokens+float64(n))
+	}
+}
+
 // evictIfFull drops the least recently touched quarter of the buckets once
 // the map reaches maxKeys. Called with mu held.
 func (l *KeyedLimiter) evictIfFull() {

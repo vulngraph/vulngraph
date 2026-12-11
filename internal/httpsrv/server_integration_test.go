@@ -31,6 +31,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
 	"github.com/vulngraph/vulngraph/internal/app/forget"
 	"github.com/vulngraph/vulngraph/internal/app/govern"
+	"github.com/vulngraph/vulngraph/internal/app/iacplan"
 	"github.com/vulngraph/vulngraph/internal/app/intel"
 	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
 	"github.com/vulngraph/vulngraph/internal/app/llmusage"
@@ -145,6 +146,8 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		// A session (viewer or admin) is refused with 403 before any dependency is touched.
 		PkgInv: pkginv.NewHandler(pkginv.NewService(pkginv.NewPGRepo(pool), assetSvc, connSvc, forget.NewPGRepo(pool),
 			audit.NewService(audit.NewCHRepo(ch)), auth.NewKeyedLimiter(120, 240), auth.NewKeyedLimiter(1, 10), func() distro.Sources { return nil })),
+		// A session is refused with 403 before any dependency is touched; the iac scope is checked in the handler.
+		IaCPlan: iacplan.NewHandler(iacplan.NewService(audit.NewService(audit.NewCHRepo(ch)), auth.NewKeyedLimiter(30, 5))),
 		// A session is refused with 403 before any dependency is touched.
 		RuntimeEvents: runtimeevent.NewHandler(runtimeevent.NewService(runtimeevent.NewCHRepo(ch), assetSvc,
 			audit.NewService(audit.NewCHRepo(ch)), auth.NewKeyedLimiter(1, 25), auth.NewKeyedLimiter(600, 1200)),

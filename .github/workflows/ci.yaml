@@ -592,6 +592,9 @@ jobs:
       - name: typecheck
         run: bun run lint
       - run: bun run test
+      # website/demo.js, the vulngraph.ai live demo, borrows this job's jsdom.
+      - name: website demo behaviour
+        run: node --test ../scripts/website_demo.test.mjs
       # web/'s SPA and CSP tests skip without a built bundle, and no other job
       # builds one. web/ has no cgo dependency, so plain Go runs them here.
       - run: bun run build

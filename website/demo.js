@@ -173,6 +173,7 @@
     var PAN = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] };
     var ZOOM = { "+": "in", "=": "in", "-": "out", "0": "reset" };
     svg.addEventListener("keydown", function (ev) {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return; // browser zoom, back and forward
       if (PAN[ev.key]) {
         view.x += PAN[ev.key][0]; view.y += PAN[ev.key][1];
         applyView();

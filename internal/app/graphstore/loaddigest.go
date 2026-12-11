@@ -199,9 +199,10 @@ func schemaAndReachDigest(reachComplete bool) uint64 {
 
 // signalsDigest fingerprints the finding rollup — and ONLY the fields a signal-only
 // refresh can apply (signalRefreshCols). Exposed, ToxicCombo and InternetHops are
-// deliberately absent: they are topology-derived, no SignalSource populates them, and
-// including them would make the signals half depend on values that are always zero
-// here.
+// deliberately absent: no SignalSource populates them, so they are always zero here.
+// Exposed and InternetHops are topology (the Topo half). ToxicCombo is derived from
+// the stashed overlay plus the PrivescCount hashed below, so this half still moves
+// whenever it can change.
 func signalsDigest(sigByResource map[string]NodeSignals) uint64 {
 	var sum uint64
 	for id, s := range sigByResource {

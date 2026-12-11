@@ -14,6 +14,7 @@ import (
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/awspolicy"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -153,8 +154,8 @@ func customerPolicyAsset(p iamtypes.ManagedPolicyDetail, accountID string, now t
 			doc = decodePolicyDocument(awssdk.ToString(v.Document))
 		}
 	}
-	if facts, ok := identityGrantFacts(doc); ok {
-		maps.Copy(meta, policyGrantMetadata(facts))
+	if facts, ok := awspolicy.IdentityGrants(doc); ok {
+		maps.Copy(meta, awspolicy.GrantMetadata(facts))
 	}
 	return asset.Asset{
 		ID: arn, Name: name, Type: "iam_policy", Provider: asset.ProviderAWS,
@@ -212,7 +213,7 @@ func (p *principalPolicies) addGroupManaged(name, arn, doc string, read bool) {
 	if aws && strings.HasSuffix(arn, ":policy/AWSCloudShellFullAccess") {
 		p.cloudShell = true
 	}
-	if facts, ok := identityGrantFacts(doc); read && ok && facts.fullAdmin {
+	if facts, ok := awspolicy.IdentityGrants(doc); read && ok && facts.FullAdmin {
 		if aws {
 			p.otherFullAdmin = true
 		} else {

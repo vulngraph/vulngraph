@@ -291,34 +291,6 @@ func TestCredentialReportStopsOnContext(t *testing.T) {
 	require.Equal(t, 1, f.genCalls, "a cancelled sweep does not keep polling")
 }
 
-func TestIdentityGrantFacts(t *testing.T) {
-	tests := []struct {
-		name string
-		doc  string
-		want grantFacts
-		ok   bool
-	}{
-		{"full admin", `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}`, grantFacts{fullAdmin: true, kmsDecryptAll: true}, true},
-		{"*:* is full admin", `{"Statement":[{"Effect":"Allow","Action":"*:*","Resource":"*"}]}`, grantFacts{fullAdmin: true, kmsDecryptAll: true}, true},
-		{"admin scoped to a resource is not full admin", `{"Statement":{"Effect":"Allow","Action":["*"],"Resource":"arn:aws:s3:::b"}}`, grantFacts{}, true},
-		{"service wildcards", `{"Statement":[{"Effect":"Allow","Action":["S3:*","ec2:Describe*","iam:*","s3:*"],"Resource":"arn:aws:s3:::b"}]}`, grantFacts{serviceWildcards: []string{"iam:*", "s3:*"}}, true},
-		{"kms decrypt on all keys", `{"Statement":[{"Effect":"Allow","Action":"kms:Decrypt","Resource":["*"]}]}`, grantFacts{kmsDecryptAll: true}, true},
-		{"kms wildcard covers decrypt", `{"Statement":[{"Effect":"Allow","Action":"kms:*","Resource":"*"}]}`, grantFacts{kmsDecryptAll: true, serviceWildcards: []string{"kms:*"}}, true},
-		{"kms decrypt on one key", `{"Statement":[{"Effect":"Allow","Action":"kms:Decrypt","Resource":"arn:aws:kms:us-east-1:111:key/k"}]}`, grantFacts{}, true},
-		{"deny is not a grant", `{"Statement":[{"Effect":"Deny","Action":"*","Resource":"*"}]}`, grantFacts{}, true},
-		{"NotAction is not read as *", `{"Statement":[{"Effect":"Allow","NotAction":"iam:*","Resource":"*"}]}`, grantFacts{}, true},
-		{"unparseable", `{`, grantFacts{}, false},
-		{"empty", ``, grantFacts{}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := identityGrantFacts(tt.doc)
-			require.Equal(t, tt.ok, ok)
-			require.Equal(t, tt.want, got)
-		})
-	}
-}
-
 func TestPrincipalGrantMetadata(t *testing.T) {
 	require.Nil(t, (&principalPolicies{complete: false}).grantMetadata(), "an incomplete set supports nothing")
 	require.Equal(t, map[string]string{"cloudshell_full_access": "true"},

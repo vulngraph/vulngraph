@@ -144,9 +144,12 @@ func eksClusterAsset(c *ekstypes.Cluster, name, region, accountID string, now ti
 		// A public API server endpoint whose allowlist is the whole internet is
 		// the `possible` tier (a kubeconfig credential is still required),
 		// matching the GKE collector's convention. When the endpoint is public
-		// but the CIDR list came back empty the allowlist is UNKNOWN, so
-		// public_access is omitted rather than guessed either way.
-		if vpc.EndpointPublicAccess && anyOpenCIDR(vpc.PublicAccessCidrs) {
+		// but the CIDR list came back empty the allowlist is UNKNOWN, and so
+		// is the tier: neither possible nor not public.
+		switch {
+		case vpc.EndpointPublicAccess && len(vpc.PublicAccessCidrs) == 0:
+			meta["public_access"] = publicAccessUnknown
+		case vpc.EndpointPublicAccess && anyOpenCIDR(vpc.PublicAccessCidrs):
 			meta["public_access"] = asset.PublicAccessPossible
 		}
 	}

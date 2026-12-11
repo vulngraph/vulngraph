@@ -98,6 +98,7 @@ func TestNodeRowValuesLandOnTheRightColumns(t *testing.T) {
 			Region: "eu-west-1", AccountID: "222", RiskScore: 7,
 			Metadata: map[string]string{"trust_entry": "federated"},
 		},
+		{ID: "role-2", Name: "unused", Type: "iam_role", Provider: "aws", AccountID: "222", RiskScore: 3},
 		{
 			ID: "pkg-1", Name: "lodash", Type: "package", Provider: "github",
 			Metadata: map[string]string{"ecosystem": "npm", "version": "4.17.21"},
@@ -121,11 +122,12 @@ func TestNodeRowValuesLandOnTheRightColumns(t *testing.T) {
 		"pkg-1":   {HasKEV: true, MaxScore: 80, CveID: "CVE-2021-23337", EPSSScore: 0.42},
 		"pod-1":   {MaxScore: 30},
 	}
-	// asset-1 is internet-exposed (and privesc-capable → toxic combo); pod-1 is one
-	// hop behind it.
+	// asset-1 is internet-exposed and runs as role-1, whose privesc count makes
+	// asset-1 a toxic combo; pod-1 and role-1 are one hop behind it.
 	edges := []asset.Edge{
 		{SrcID: "asset-1", SrcType: "s3_bucket", DstID: InternetNodeID, EdgeType: "exposed_to_internet"},
 		{SrcID: "asset-1", SrcType: "s3_bucket", DstID: "pod-1", DstType: "k8s_pod", EdgeType: "targets"},
+		{SrcID: "asset-1", SrcType: "s3_bucket", DstID: "role-1", DstType: "iam_role", EdgeType: "executes_as"},
 	}
 
 	byLabel := buildNodeRows(assets, edges, sigs, true)
@@ -153,9 +155,12 @@ func TestNodeRowValuesLandOnTheRightColumns(t *testing.T) {
 		"id": "role-1", "name": "deployer", "provider": "aws", "account_id": "222",
 		"score": int32(7), "type": "iam_role", "region": "eu-west-1",
 		"exposed": int32(0), "has_kev": int32(0), "exploitable": int32(0), "toxic_combo": int32(0),
-		"max_score": int32(55), "privesc_count": int32(3), "internet_hops": int32(ReachNone),
+		"max_score": int32(55), "privesc_count": int32(3), "internet_hops": int32(1),
 		"trust_entry": "federated",
 	}, rowOf(NodeIamRole, "role-1"))
+
+	// A role nothing reaches is measured unreachable (the edge set is complete).
+	assert.Equal(t, int32(ReachNone), rowOf(NodeIamRole, "role-2")["internet_hops"])
 
 	assert.Equal(t, map[string]any{
 		"id": "pkg-1", "name": "lodash", "ecosystem": "npm", "version": "4.17.21",

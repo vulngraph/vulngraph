@@ -42,7 +42,7 @@ func TestSecretAccess_IAMEvaluation(t *testing.T) {
 	}{
 		{"Allow * with Deny secretsmanager:* reads no secret, only SSM",
 			[]map[string]any{allow("*", "*"), deny("secretsmanager:*", "*")},
-			[]string{secretWildcardID}},
+			[]string{SecretWildcardID}},
 		{"resource-scoped Deny carves the wildcard into per-secret edges",
 			[]map[string]any{allow("secretsmanager:GetSecretValue", "*"), deny("secretsmanager:*", "arn:aws:secretsmanager:*:*:secret:prod-*")},
 			[]string{secA}},

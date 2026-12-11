@@ -197,6 +197,7 @@ func TestCollectRDSSnapshots_AttributeErrorOmitsPublic(t *testing.T) {
 	require.Len(t, got, 1, "the snapshot itself was listed and is still emitted")
 	_, present := got[0].Metadata["public"]
 	require.False(t, present)
+	require.Equal(t, publicAccessUnknown, got[0].Metadata["public_access"])
 }
 
 // Aurora cluster snapshots were never collected, so a cluster snapshot shared
@@ -222,6 +223,7 @@ func TestCollectRDSSnapshots_ClusterSnapshots(t *testing.T) {
 	require.Equal(t, "rds_snapshot", shared.Type)
 	require.Equal(t, "arn:aws:rds:eu-west-1:111:cluster-snapshot:aurora-shared", shared.ID)
 	require.Equal(t, "true", shared.Metadata["public"])
+	require.Equal(t, asset.PublicAccessConfirmed, shared.Metadata["public_access"])
 	require.Equal(t, "cluster", shared.Metadata["snapshot_kind"])
 	require.Equal(t, "orders", shared.Metadata["db_cluster"])
 	require.Equal(t, "true", shared.Metadata["encrypted"])

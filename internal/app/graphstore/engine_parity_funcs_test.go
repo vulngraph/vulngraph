@@ -216,9 +216,7 @@ func TestEngineParity_Functions(t *testing.T) {
 	assets, edges, sigs := parityFixture()
 	engs := openParityEngines(t, assets, edges, sigs)
 	for _, q := range funcQueries {
-		a := runParityQuery(engs[0], q, nil, true)
-		b := runParityQuery(engs[1], q, nil, true)
-		if diff := compareParity(q, a, b); diff != "" {
+		if diff := diffEngines(engs, q, nil, true); diff != "" {
 			t.Errorf("%s\n%s", q, diff)
 		}
 	}

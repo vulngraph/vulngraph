@@ -80,6 +80,19 @@ func TestCollectEKSClusters_RestrictedPublicEndpointIsNotPublic(t *testing.T) {
 	require.Equal(t, "true", got[0].Metadata["endpoint_public_access"])
 }
 
+// A public endpoint whose allowlist came back empty is graded unknown, so the
+// graph counts it as unobserved rather than not public.
+func TestCollectEKSClusters_UnreadAllowlistIsUnknown(t *testing.T) {
+	c := fullEKSCluster()
+	c.ResourcesVpcConfig.PublicAccessCidrs = nil
+	f := &fakeEKS{names: []string{"prod"}, clusters: map[string]*ekstypes.Cluster{"prod": c}}
+
+	got, _, err := collectEKSClusters(context.Background(), f, "eu-west-1", "111", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, publicAccessUnknown, got[0].Metadata["public_access"])
+	require.NotContains(t, got[0].Metadata, "public_access_cidrs")
+}
+
 // Unknown must stay unknown: an undescribed field is an OMITTED key, never a
 // fabricated "false"/"none".
 func TestCollectEKSClusters_UnobservedFieldsAreOmitted(t *testing.T) {

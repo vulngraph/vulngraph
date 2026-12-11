@@ -48,7 +48,7 @@ RUN mkdir /prod && cp package.json bun.lock /prod/ && \
 # of the dependency graph is most of this image's build time).
 FROM scratch AS gocache
 
-FROM golang:1.26.11-trixie@sha256:f9e99477a80ccd7adfb69780510b22c7249ce9169885f18aa762cd886e75e018 AS builder
+FROM golang:1.26.12-trixie@sha256:d4ca7b1da911392371dfaa6475e733b7a6426da36ab8d28ccc7b0899c8191cf9 AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates git && \
     rm -rf /var/lib/apt/lists/*

@@ -121,9 +121,7 @@ func TestEngineParity_Time(t *testing.T) {
 	assets, edges, sigs := parityFixture()
 	engs := openParityEngines(t, assets, edges, sigs)
 	for _, q := range timeQueries {
-		a := runParityQuery(engs[0], q, nil, true)
-		b := runParityQuery(engs[1], q, nil, true)
-		if diff := compareParity(q, a, b); diff != "" {
+		if diff := diffEngines(engs, q, nil, true); diff != "" {
 			t.Errorf("%s\n%s", q, diff)
 		}
 	}
@@ -142,7 +140,7 @@ func TestEngineParity_TimestampOffsetDeviation(t *testing.T) {
 		`"2024-03-15 08:20:30" | "2024-03-15 11:50:30"`,
 	} {
 		res := runParityQuery(engs[i], q, nil, true)
-		if res.class != "ok" || len(res.rows) != 1 || res.rows[0] != want {
+		if res.class != "ok" || len(res.rows) != 1 || rowText(res.rows[0]) != want {
 			t.Errorf("%s: got %s %v, want %s", parityEngines[i].name, res.class, res.rows, want)
 		}
 	}

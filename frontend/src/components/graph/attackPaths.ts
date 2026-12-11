@@ -4,7 +4,8 @@ import { SCORE_THRESHOLDS } from "../../lib/format";
 // Attack-path storytelling, computed client-side from the rendered subgraph.
 // We have no dedicated attack-paths endpoint, so we enumerate candidate chains
 // here: shortest directed path from each internet-exposed entry to the nearest
-// target (a high-risk or toxic-combination node, or one named "admin"),
+// target (a high-risk node, one named "admin", or the identity a toxic-combination
+// workload runs as),
 // following the directed relationship edges. Pure — no React, no DOM — so it's unit-testable.
 
 export type AttackHop = {
@@ -37,9 +38,34 @@ const TRAVERSABLE = new Set([
   "sg_allows_from",
 ]);
 
-function isTarget(n: GraphViewNode | undefined): boolean {
+// toxicCombo marks a reachable workload that runs as an identity with a
+// privilege-escalation path. The workload is where the attacker gets in, not
+// where they are heading, so the target is the identity it runs as. For a pod
+// that runs as a ServiceAccount which itself runs as a cloud role, the target is
+// that role (the graph's two-hop pod → ServiceAccount → role step).
+const RUNS_AS = new Set(["executes_as", "has_role"]);
+
+function toxicIdentitiesOf(byId: Map<string, GraphViewNode>, edges: GraphViewEdge[]): Set<string> {
+  const runsAs = new Map<string, string[]>();
+  for (const e of edges) {
+    if (!RUNS_AS.has(e.label ?? "")) continue;
+    (runsAs.get(e.source) ?? runsAs.set(e.source, []).get(e.source)!).push(e.target);
+  }
+  const out = new Set<string>();
+  for (const [src, dsts] of runsAs) {
+    if (!byId.get(src)?.toxicCombo) continue;
+    for (const d of dsts) {
+      const onward = runsAs.get(d);
+      if (onward?.length) onward.forEach((o) => out.add(o));
+      else out.add(d);
+    }
+  }
+  return out;
+}
+
+function isTarget(n: GraphViewNode | undefined, toxicIdentities: Set<string>): boolean {
   if (!n) return false;
-  if (n.toxicCombo) return true;
+  if (toxicIdentities.has(n.id)) return true;
   if ((n.risk ?? 0) >= SCORE_THRESHOLDS.page) return true;
   const s = `${n.label} ${n.sub ?? ""}`.toLowerCase();
   return s.includes("admin");
@@ -77,6 +103,8 @@ export function computeAttackPaths(nodes: GraphViewNode[], edges: GraphViewEdge[
   const exposedSources = new Set<string>();
   for (const e of edges) if (e.label === "exposed_to_internet") exposedSources.add(e.source);
 
+  const toxicIdentities = toxicIdentitiesOf(byId, edges);
+
   // Directed adjacency over traversable edges, carrying the edge key + type.
   const adj = new Map<string, { target: string; key: string; via: string }[]>();
   edges.forEach((e, i) => {
@@ -99,7 +127,7 @@ export function computeAttackPaths(nodes: GraphViewNode[], edges: GraphViewEdge[
     let hit: string | null = null;
     while (queue.length) {
       const cur = queue.shift()!;
-      if (cur !== entry.id && isTarget(byId.get(cur))) {
+      if (cur !== entry.id && isTarget(byId.get(cur), toxicIdentities)) {
         hit = cur;
         break;
       }
@@ -148,7 +176,11 @@ export function computeAttackPaths(nodes: GraphViewNode[], edges: GraphViewEdge[
       edgeKeys.add(`${e.source}->${e.target}-${exposure}`);
     }
     const targetRisk = byId.get(hit)?.risk ?? 80;
-    paths.push({ id: seqKey, hops, edgeKeys, severity: severityFor(targetRisk), targetRisk });
+    let severity = severityFor(targetRisk);
+    // The combination is the point: a low-risk role a reachable workload runs as,
+    // with a privilege-escalation path, is still at least high.
+    if (toxicIdentities.has(hit) && severity === "medium") severity = "high";
+    paths.push({ id: seqKey, hops, edgeKeys, severity, targetRisk });
   }
 
   const rank = { critical: 0, high: 1, medium: 2 };

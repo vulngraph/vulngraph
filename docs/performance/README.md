@@ -12,8 +12,8 @@ GitHub App/workflow and async SBOM modules are included in the reconciled invent
 Their synthetic fixture results are supporting evidence, not accepted full-profile credit.
 
 ```sh
-GOTOOLCHAIN=go1.26.11 go run ./cmd/perf-inventory -check
-GOTOOLCHAIN=go1.26.11 go test ./internal/perfassurance
+GOTOOLCHAIN=go1.26.12 go run ./cmd/perf-inventory -check
+GOTOOLCHAIN=go1.26.12 go test ./internal/perfassurance
 # Inspect the discovered entry points without assigning them to a family:
 go run ./cmd/perf-inventory
 ```

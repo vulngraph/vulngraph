@@ -132,6 +132,11 @@ var awsCloudFrontNoPQCTLS = Check{
 	Provider:    asset.ProviderAWS,
 	AssetType:   "cloudfront_distribution",
 	Violates:    cloudFrontNoPQC,
+	// An unfamiliar policy can suppress emission, but cannot prove that a
+	// previously observed viewer policy now requires TLS 1.3.
+	Settles: func(a asset.Asset) (bool, bool) {
+		return cloudFrontNoPQC(a) || (a.Metadata["default_certificate"] == "false" && a.Metadata["minimum_protocol_version"] == "TLSv1.3_2025"), true
+	},
 	TableProbes: []string{"true"},
 	EvidenceFor: func(a asset.Asset) map[string]string {
 		return edgeEvidence(a, "default_certificate", "minimum_protocol_version")
@@ -193,6 +198,10 @@ var awsELBv2ListenerNoFIPS = Check{
 		violates, _ := elbv2ListenerPolicyPosture(a, elbv2FIPSPolicy)
 		return violates
 	},
+	Settles: func(a asset.Asset) (bool, bool) {
+		_, conclusive := elbv2ListenerPolicyPosture(a, elbv2FIPSPolicy)
+		return conclusive, true
+	},
 	TableProbes: []string{"HTTPS:443=ELBSecurityPolicy-2016-08"},
 	EvidenceFor: tlsPolicyEvidence,
 }
@@ -209,6 +218,10 @@ var awsELBv2ListenerNoPQC = Check{
 	Violates: func(a asset.Asset) bool {
 		violates, _ := elbv2ListenerPolicyPosture(a, elbv2PQCPolicy)
 		return violates
+	},
+	Settles: func(a asset.Asset) (bool, bool) {
+		_, conclusive := elbv2ListenerPolicyPosture(a, elbv2PQCPolicy)
+		return conclusive, true
 	},
 	TableProbes: []string{"HTTPS:443=ELBSecurityPolicy-2016-08"},
 	EvidenceFor: tlsPolicyEvidence,

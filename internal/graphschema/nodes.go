@@ -63,7 +63,7 @@ var (
 	propExposed    = Prop{Name: "exposed", Type: PropFlag, Doc: "1 = confirmed direct internet exposure (a confirmed-tier ExposedToInternet edge leaves this node), 0 = not confirmed. Identities are never exposed"}
 	propHasKEV     = Prop{Name: "has_kev", Type: PropFlag, Doc: "1 = an open finding on it is a CISA known-exploited vulnerability (KEV), 0 = none"}
 	propExploit    = Prop{Name: "exploitable", Type: PropFlag, Doc: "1 = an active scan confirmed a high or critical exposure on it, 0 = not confirmed"}
-	propToxic      = Prop{Name: "toxic_combo", Type: PropFlag, Doc: "1 = exposed = 1 and privesc_count > 0 (internet-exposed with a privilege-escalation path), 0 = otherwise"}
+	propToxic      = Prop{Name: "toxic_combo", Type: PropFlag, Doc: "1 = a workload within 2 hops of the internet (internet_hops 0-2) that executes as an identity (ExecutesAs, HasRole, ExecutesAsK8sWorkload, or via its ServiceAccount) with privesc_count > 0. Never 1 on an identity. The bound is on the workload; finding enrichment bounds the identity at 2 hops instead, so a workload at hop 2 can be flagged while its identity's privesc finding is not floored. 0 = not observed or not reachable within 2 hops, including internet_hops = -2 (reach not measured), so 0 is not proof of safety"}
 	propMaxScore   = Prop{Name: "max_score", Type: PropInt, Doc: "worst enriched finding score on the resource, 0-100; 0 when it has no findings"}
 	propPrivesc    = Prop{Name: "privesc_count", Type: PropInt, Doc: "number of open ciem_privesc findings (privilege-escalation techniques) on the resource"}
 	propInetHops   = Prop{Name: "internet_hops", Type: PropInt, Values: []string{"-2", "-1", "0", "1", "2", "3"}, Doc: "attacker-movement distance from the internet: 0 = directly exposed, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable)"}
@@ -82,8 +82,8 @@ var NodeLabels = []NodeLabel{
 		"Filter by type (e.g. {type:'security_group'}). The sentinel Asset {id:'internet'} is the target of exposure edges",
 		Props: concat(resourceHeader, signalColumns, []Prop{
 			{Name: "encrypted", Type: PropInt, Values: []string{"0", "1", "2"}, Doc: "encryption at rest for storage: 0 = observed unencrypted, 1 = observed encrypted, 2 = not observed (unknown). Test = 0 for an alarm"},
-			{Name: "public", Type: PropFlag, Doc: "1 = configuration makes the store public (S3 public policy/ACL, publicly accessible RDS/CloudSQL), 0 = not public or not observed. Distinct from exposed"},
-			{Name: "public_tier", Type: PropInt, Values: []string{"0", "1", "2", "3"}, Doc: "grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (public policy/ACL or publicly accessible database), 3 = unknown (exposure reads failed)"},
+			{Name: "public", Type: PropFlag, Doc: "1 = public_tier is 1 or 2: configuration makes it public or possibly public (a public S3 or GCS bucket, a public resource policy, a publicly accessible RDS/CloudSQL instance), 0 = not public or not observed. Distinct from exposed"},
+			{Name: "public_tier", Type: PropInt, Values: []string{"0", "1", "2", "3"}, Doc: "grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (a public policy, ACL or IAM binding; a publicly accessible database is 1), 3 = unknown (exposure reads failed)"},
 			{Name: "expires_at", Type: PropString, Doc: "certificate expiry, RFC 3339 UTC; empty for non-certificates"},
 			{Name: "days_until_expiry", Type: PropInt, Doc: "days until the certificate expires; also 0 for non-certificates, so filter on type or expires_at <> ''"},
 			{Name: "expiring_soon", Type: PropFlag, Doc: "1 = the collector flagged the certificate as expiring soon, 0 = not flagged or not a certificate"},

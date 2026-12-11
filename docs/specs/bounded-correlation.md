@@ -176,12 +176,12 @@ relationship tuple/property, one terminal source query and publication costs.
 Wall-clock timings are evidence, not shared-runner gates.
 
 ```sh
-GOTOOLCHAIN=go1.26.11 go test ./internal/app/correlate
+GOTOOLCHAIN=go1.26.12 go test ./internal/app/correlate
 export PERF_LINUX_GO_CACHE=/absolute/path/to/isolated-linux-go-cache
 export PERF_ENVELOPE_PACKAGE=./internal/app/correlate
 export PERF_ENVELOPE_TEST='^TestBoundedCorrelationCosts$'
-GOTOOLCHAIN=go1.26.11 scripts/benchmark-connector-envelope.sh target /fresh/output
-CORRELATE_INDEX_MIB=512 CORRELATE_OUTPUT_MIB=768 GOTOOLCHAIN=go1.26.11 \
+GOTOOLCHAIN=go1.26.12 scripts/benchmark-connector-envelope.sh target /fresh/output
+CORRELATE_INDEX_MIB=512 CORRELATE_OUTPUT_MIB=768 GOTOOLCHAIN=go1.26.12 \
   scripts/benchmark-connector-envelope.sh million /another/fresh/output
 ```
 

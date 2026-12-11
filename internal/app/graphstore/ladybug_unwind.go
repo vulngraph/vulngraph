@@ -121,18 +121,18 @@ func bulkSync(ctx context.Context, conn *ladybug.Connection, assets []asset.Asse
 // Idempotent (MERGE / fresh-DB CREATE).
 func seedSentinels(conn *ladybug.Connection, internetScore, secretScore uint8) error {
 	if res, err := conn.Query(fmt.Sprintf(
-		`MERGE (n:Asset {id: 'internet'}) `+
-			`SET n.name = 'internet', n.type = 'internet', n.provider = '', `+
-			`n.region = '', n.account_id = '', n.score = %d`, internetScore)); err != nil {
+		`MERGE (n:Asset {id: '%s'}) `+
+			`SET n.name = '%s', n.type = 'internet', n.provider = '', `+
+			`n.region = '', n.account_id = '', n.score = %d`, InternetNodeID, InternetNodeID, internetScore)); err != nil {
 		return fmt.Errorf("internet sentinel: %w", err)
 	} else {
 		res.Close()
 	}
 
 	if res, err := conn.Query(fmt.Sprintf(
-		`MERGE (n:Asset {id: 'secret:*'}) `+
-			`SET n.name = 'all secrets (wildcard)', n.type = 'secret_wildcard', n.provider = '', `+
-			`n.region = '', n.account_id = '', n.score = %d`, secretScore)); err != nil {
+		`MERGE (n:Asset {id: '%s'}) `+
+			`SET n.name = 'all secrets (wildcard)', n.type = '%s', n.provider = '', `+
+			`n.region = '', n.account_id = '', n.score = %d`, secretWildcardID, secretWildcardType, secretScore)); err != nil {
 		return fmt.Errorf("secret-wildcard sentinel: %w", err)
 	} else {
 		res.Close()

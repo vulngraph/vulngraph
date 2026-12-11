@@ -180,8 +180,8 @@ printf "stage=compile-worker time=%s\n" "$(date -u +%FT%TZ)"
 bounded 900 docker run --rm --name "$builder" --cpus 4 --memory 8g \
  --user "$(id -u):$(id -g)" -v "$root:/workspace:ro" -v "$modules:/go/pkg/mod" -v "$cache:/go-cache" -v "$output:/evidence" -w /workspace \
  -e GOTOOLCHAIN=local -e GOMAXPROCS=4 -e GOCACHE=/go-cache -e GOFLAGS=-buildvcs=false \
- golang:1.26.11-trixie go test -c -tags=integration -o /evidence/envelope.test "$test_package" > "$output/compile.log" 2>&1
-bounded 10 docker image inspect golang:1.26.11-trixie --format '{{.Id}} {{json .RepoDigests}}' > "$output/worker-image.txt"
+ golang:1.26.12-trixie go test -c -tags=integration -o /evidence/envelope.test "$test_package" > "$output/compile.log" 2>&1
+bounded 10 docker image inspect golang:1.26.12-trixie --format '{{.Id}} {{json .RepoDigests}}' > "$output/worker-image.txt"
 python3 scripts/sample-container-resources.py "$ch" > "$output/clickhouse-resources.jsonl" &
 resources_pid=$!
 python3 scripts/sample-container-resources.py "$pg" > "$output/postgres-resources.jsonl" &
@@ -208,7 +208,7 @@ bounded "$((run_seconds + 200))" docker run --name "$worker" --network "$suffix"
  -e PERF_POSTGRES_URL="postgres://bench:$password@$pg:5432/vg_query_perf?sslmode=disable" \
  -e PERF_APP_CLICKHOUSE_URL="clickhouse://graph:$app_password@$ch:9000/vg_query_perf" \
  -e PERF_CLICKHOUSE_URL="clickhouse://bench:$password@$ch:9000/vg_query_perf" \
- golang:1.26.11-trixie /evidence/envelope.test -test.run "${PERF_ENVELOPE_TEST:-^TestConnectorMemoryEnvelope$}" -test.v -test.timeout="$((run_seconds + 180))s" \
+ golang:1.26.12-trixie /evidence/envelope.test -test.run "${PERF_ENVELOPE_TEST:-^TestConnectorMemoryEnvelope$}" -test.v -test.timeout="$((run_seconds + 180))s" \
  > "$output/run.log" 2>&1
 completed=1
 printf "stage=complete time=%s\n" "$(date -u +%FT%TZ)"

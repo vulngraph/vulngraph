@@ -29,6 +29,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/forget"
 	"github.com/vulngraph/vulngraph/internal/app/govern"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
+	"github.com/vulngraph/vulngraph/internal/app/iacplan"
 	"github.com/vulngraph/vulngraph/internal/app/identity"
 	"github.com/vulngraph/vulngraph/internal/app/intel"
 	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
@@ -167,19 +168,6 @@ func serveLadybugLoop(ctx context.Context, svc *graphstore.Service, snapPath str
 			}
 		}
 	}
-}
-
-// remediationGuide adapts executor.GuideFor to respond's RemediationGuide seam,
-// which never names an executor type (layering).
-func remediationGuide(f finding.Finding, actionClass string) (respond.Remediation, bool) {
-	g, ok := executor.GuideFor(f.ResourceType, f.ResourceID, f.Region, actionClass)
-	if !ok {
-		return respond.Remediation{}, false
-	}
-	return respond.Remediation{
-		Action: string(g.Action), Change: g.Change, Destructive: g.Destructive,
-		Reversible: g.Reversible, Rollback: g.Rollback, CLI: g.CLI,
-	}, true
 }
 
 func serve(ctx context.Context, getenv func(string) string) error {
@@ -462,7 +450,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		reasonCacheSvc,
 		signalRepo,
 	).WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
-	findingCtxSvc.WithNotes(noteSvc)
+	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc)
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
 	// graph context. Same blast provider as finding detail (Ladybug when available).
 	// Risk score is the Ladybug-served post-BFS one where a Ladybug tier holds the asset.
@@ -695,6 +683,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),
+		// 30 plans a minute per key, bursting 5, charged before the body is read.
+		IaCPlan:       iacplan.NewHandler(iacplan.NewService(adminAudit, auth.NewKeyedLimiter(30, 5))),
 		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader).WithExpectations(runtimeExpectSvc),
 		DiskScan:      newDiskScanHandler(diskScanSvc, connectorSvc, assetSvc),
 		AlertCtx:      alertctx.NewHandler(alertCtxSvc),

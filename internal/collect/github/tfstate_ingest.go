@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -100,10 +101,14 @@ type tfStateInputs struct {
 // parseTFStateInputs returns sorted, de-duplicated inputs so the result does
 // not depend on map iteration order.
 func parseTFStateInputs(files map[string]string) tfStateInputs {
-	in := tfStateInputs{HasFiles: len(files) > 0}
+	var in tfStateInputs
 	declared := map[string]bool{}
 	seenBackend := map[string]bool{}
-	for _, content := range files {
+	for name, content := range files {
+		if !strings.HasSuffix(name, ".tf") {
+			continue // a variable file declares no resource and no backend
+		}
+		in.HasFiles = true
 		b := []byte(content)
 		for _, addr := range iac.ParseTFResourceAddresses(b) {
 			if !declared[addr] {

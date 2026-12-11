@@ -1,6 +1,8 @@
 package graphstore
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -132,9 +134,7 @@ func TestEngineParity_Gaps(t *testing.T) {
 	assets, edges, sigs := parityFixture()
 	engs := openParityEngines(t, assets, edges, sigs)
 	for _, q := range gapQueries {
-		a := runParityQuery(engs[0], q, nil, true)
-		b := runParityQuery(engs[1], q, nil, true)
-		if diff := compareParity(q, a, b); diff != "" {
+		if diff := diffEngines(engs, q, nil, true); diff != "" {
 			t.Errorf("%s\n%s", q, diff)
 		}
 	}
@@ -160,9 +160,18 @@ func TestEngineParity_AcyclicDeviation(t *testing.T) {
 	for _, c := range cases {
 		for i, want := range []string{c.ladybug, c.nativ} {
 			res := runParityQuery(engs[i], c.q, nil, true)
-			if res.class != "ok" || len(res.rows) != 1 || res.rows[0] != want {
+			if res.class != "ok" || len(res.rows) != 1 || rowText(res.rows[0]) != want {
 				t.Errorf("%s on %s: got %s %v, want %s", c.q, parityEngines[i].name, res.class, res.rows, want)
 			}
 		}
 	}
+}
+
+// rowText renders a row's values as %#v, joined by " | ".
+func rowText(vals []any) string {
+	parts := make([]string, len(vals))
+	for i, v := range vals {
+		parts[i] = fmt.Sprintf("%#v", v)
+	}
+	return strings.Join(parts, " | ")
 }

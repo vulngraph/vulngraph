@@ -1,6 +1,7 @@
 package graphstore
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,41 +10,52 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
+// TestAssetPublicTier grades each collector's encoding. public is asserted
+// beside the tier because the PUBLIC badge reads it and the DSPM tiers read
+// public_tier: the two must agree on every row.
 func TestAssetPublicTier(t *testing.T) {
 	tests := []struct {
-		name string
-		meta map[string]string
-		want int32
+		name       string
+		meta       map[string]string
+		want       int32
+		wantPublic int32
 	}{
-		{"not public", map[string]string{"public": "false"}, publicTierNone},
-		{"no metadata", map[string]string{}, publicTierNone},
-		{"s3 confirmed", map[string]string{"public": "true", "public_access": "confirmed"}, publicTierConfirmed},
-		{"s3 possible (no PAB)", map[string]string{"public": "true", "public_access": "possible"}, publicTierPossible},
-		{"rds publicly_accessible is network-only → possible", map[string]string{"publicly_accessible": "true"}, publicTierPossible},
-		{"cloudsql public with possible tier", map[string]string{"public": "true", "public_access": "possible"}, publicTierPossible},
-		{"lambda wildcard policy is confirmed", map[string]string{"public": "true", "public_access": "confirmed"}, publicTierConfirmed},
-		// The default case does not promote to confirmed. This shape —
-		// public=true with no tier key — is a stale-metadata artifact from a
-		// collector that predates tier grading, not an observed open bucket.
-		{"legacy public without tier is unproven, not confirmed", map[string]string{"public": "true"}, publicTierPossible},
-		{"unrecognised tier value is unproven", map[string]string{"public": "true", "public_access": "banana"}, publicTierPossible},
-		{"observed-not-public", map[string]string{"public": "false", "public_access": asset.PublicAccessNone}, publicTierNone},
+		{"not public", map[string]string{"public": "false"}, publicTierNone, 0},
+		{"no metadata", map[string]string{}, publicTierNone, 0},
+		{"s3 confirmed", map[string]string{"public": "true", "public_access": "confirmed"}, publicTierConfirmed, 1},
+		{"s3 possible (no PAB)", map[string]string{"public": "true", "public_access": "possible"}, publicTierPossible, 1},
+		{"s3 observed not public", map[string]string{"public": "false", "public_access": asset.PublicAccessNone}, publicTierNone, 0},
+		{"rds publicly_accessible is network-only → possible", map[string]string{"publicly_accessible": "true", "public_access": "possible"}, publicTierPossible, 1},
+		{"rds not publicly accessible", map[string]string{"publicly_accessible": "false"}, publicTierNone, 0},
+		{"cloudsql public IP is possible", map[string]string{"public": "true", "public_access": "possible"}, publicTierPossible, 1},
+		{"cloudsql private", map[string]string{"public": "false", "public_access": asset.PublicAccessNone}, publicTierNone, 0},
+		{"lambda wildcard policy is confirmed", map[string]string{"public": "true", "public_access": "confirmed"}, publicTierConfirmed, 1},
+		// GCS buckets, images and snapshots grade from their IAM policy:
+		// confirmed for an allUsers or allAuthenticatedUsers binding.
+		{"gcs allUsers binding", map[string]string{"public": "true", "public_access": "confirmed"}, publicTierConfirmed, 1},
+		{"gcs without a public binding", map[string]string{"public": "false", "public_access": asset.PublicAccessNone}, publicTierNone, 0},
+		{"gcs IAM unread", map[string]string{"public_access": PublicAccessUnknown}, publicTierUnknown, 0},
+		// DynamoDB and Backup write only the tier from their resource policy.
+		{"dynamodb public resource policy", map[string]string{"public_access": "confirmed"}, publicTierConfirmed, 1},
+		{"dynamodb without a resource policy", map[string]string{"public_access": asset.PublicAccessNone}, publicTierNone, 0},
+		{"dynamodb resource policy unread", map[string]string{"public_access": PublicAccessUnknown}, publicTierUnknown, 0},
+		// EKS/GKE endpoints, MSK and others write possible without the flag.
+		{"possible tier without the public flag", map[string]string{"public_access": "possible"}, publicTierPossible, 1},
+		// With no tier key a legacy flag is unproven, never confirmed: this
+		// shape is stale metadata from a collector that predates tier grading.
+		{"legacy public without tier is unproven, not confirmed", map[string]string{"public": "true"}, publicTierPossible, 1},
+		{"unrecognised tier value is unproven", map[string]string{"public": "true", "public_access": "banana"}, publicTierPossible, 1},
 		// A collector that could not read the exposure config at all reports
 		// unknown. That is a coverage gap, not an exposure — it must not be public
 		// and must not be graded possible (which would badge AccessDenied S3
 		// buckets as PUBLIC? in the UI).
-		{"unreadable exposure config is unknown", map[string]string{"public": "false", "public_access": PublicAccessUnknown}, publicTierUnknown},
-		{"unknown wins over a stale public=true", map[string]string{"public": "true", "public_access": PublicAccessUnknown}, publicTierUnknown},
-		// GCS bucket, image or snapshot whose IAM policy read failed: the
-		// collector omits "public" entirely and writes only the unknown tier.
-		{"unread IAM policy without a public key is unknown", map[string]string{"public_access": PublicAccessUnknown}, publicTierUnknown},
-		// public_access without public=true never happens, but the tier must
-		// follow the public signal, not the tier key alone.
-		{"tier key without public", map[string]string{"public_access": "possible"}, publicTierNone},
+		{"unreadable exposure config is unknown", map[string]string{"public": "false", "public_access": PublicAccessUnknown}, publicTierUnknown, 0},
+		{"unknown wins over a stale public=true", map[string]string{"public": "true", "public_access": PublicAccessUnknown}, publicTierUnknown, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, assetPublicTier(tt.meta))
+			require.Equal(t, tt.wantPublic, assetPublic(tt.meta))
 		})
 	}
 }
@@ -60,15 +72,21 @@ func TestAssetPublicNeverPublicOnUnknown(t *testing.T) {
 	}))
 }
 
-// TestPublicAccessUnknownLiteral pins the wire value shared with the collectors.
-// graphstore cannot import internal/collect, so the string is duplicated there;
-// this test is the contract. If it changes, change collect/aws/s3.go,
-// collect/gcp/cloudsql.go and collect/azure/helpers.go (publicAccessUnknown)
-// in the same commit.
+// TestPublicAccessUnknownLiteral pins the wire value shared with the collectors
+// and the posture checks. graphstore imports neither, so each holds its own
+// publicAccessUnknown; this test reads every copy.
 func TestPublicAccessUnknownLiteral(t *testing.T) {
 	require.Equal(t, "unknown", PublicAccessUnknown)
 	require.NotEqual(t, asset.PublicAccessNone, PublicAccessUnknown,
 		"unknown (not observed) and none (observed, nothing public) must stay distinct")
+	for _, f := range []string{
+		"../../collect/aws/s3.go", "../../collect/gcp/cloudsql.go", "../../collect/azure/helpers.go",
+		"../../checks/checks.go",
+	} {
+		src, err := os.ReadFile(f)
+		require.NoError(t, err)
+		require.Contains(t, string(src), `const publicAccessUnknown = "`+PublicAccessUnknown+`"`, f)
+	}
 }
 
 func TestAssetEncrypted(t *testing.T) {

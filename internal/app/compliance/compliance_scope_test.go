@@ -304,3 +304,97 @@ func TestReduceEvidence_KeepsOCIEventDeliveryValues(t *testing.T) {
 	settled := asset.Asset{Provider: asset.ProviderOCI, Type: "oci_tenancy", Metadata: map[string]string{"event_notification_types": idp, "event_notification_unconfirmed_types": ""}}
 	require.True(t, chk.Evaluable(reduceEvidence(spec, settled)))
 }
+
+// Every key an evaluability hook reads reaches the sample with its value. A
+// hook can read keys its Violates does not, and a sample projected to
+// RequiredKeys alone hands the hook an asset stripped of the evidence it judges.
+func TestEvidenceSpecKeepsEveryHookKey(t *testing.T) {
+	reg := checks.Default()
+	svc := NewService(fakeFindings{}, &fakeInventory{}, reg, &fakeConnectors{})
+	hooks := 0
+	for _, chk := range reg.All() {
+		if chk.Conclusive == nil && chk.Settles == nil {
+			continue
+		}
+		hooks++
+		require.NotEmptyf(t, chk.HookKeys, "%s: hook keys were not derived", chk.ID)
+		spec := svc.evidenceSpec([]string{chk.ID})
+		for _, k := range chk.HookKeys {
+			require.Containsf(t, spec.Keys, k, "%s", chk.ID)
+			require.Containsf(t, spec.ValueKeys, k, "%s", chk.ID)
+		}
+	}
+	require.Positive(t, hooks)
+}
+
+// For every check with an evaluability hook, the compliance sample answers
+// Evaluable as the full asset does, over every combination of its evidence
+// keys absent or set to a probe value or a public_access grade. Cloud Run
+// {public:true, public_access:possible, invoker_public:unknown} is unevaluable
+// in the runner and was evaluable once projected, before HookKeys.
+func TestReducedEvidenceAgreesWithTheFullAsset(t *testing.T) {
+	reg := checks.Default()
+	svc := NewService(fakeFindings{}, &fakeInventory{}, reg, &fakeConnectors{})
+	grades := []string{"true", "false", asset.PublicAccessConfirmed, asset.PublicAccessPossible, asset.PublicAccessNone, "unknown"}
+	for _, chk := range reg.All() {
+		if chk.Conclusive == nil && chk.Settles == nil {
+			continue
+		}
+		t.Run(chk.ID, func(t *testing.T) {
+			spec := svc.evidenceSpec([]string{chk.ID})
+			var keys []string
+			for _, k := range append(append([]string(nil), chk.RequiredKeys...), chk.HookKeys...) {
+				if !slices.Contains(keys, k) {
+					keys = append(keys, k)
+				}
+			}
+			values := []string{""}
+			for _, v := range append(append([]string(nil), chk.ProbeValues...), grades...) {
+				if !slices.Contains(values, v) {
+					values = append(values, v)
+				}
+			}
+			// Index len(values) stands for an absent key.
+			combos := 1
+			for range keys {
+				combos *= len(values) + 1
+			}
+			require.LessOrEqual(t, combos, 1<<16, "too many combinations for %d keys", len(keys))
+			for i := 0; i < combos; i++ {
+				meta := map[string]string{}
+				n := i
+				for _, k := range keys {
+					if v := n % (len(values) + 1); v < len(values) {
+						meta[k] = values[v]
+					}
+					n /= len(values) + 1
+				}
+				full := asset.Asset{Provider: chk.Provider, Type: chk.AssetType, Metadata: meta}
+				require.Equalf(t, chk.Evaluable(full), chk.Evaluable(reduceEvidence(spec, full)), "%s on %v", chk.ID, meta)
+			}
+		})
+	}
+	run, ok := reg.ByID("gcp-cloudrun-unauthenticated")
+	require.True(t, ok)
+	repro := asset.Asset{Provider: asset.ProviderGCP, Type: "cloudrun_service",
+		Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessPossible, "invoker_public": "unknown"}}
+	require.False(t, run.Evaluable(repro))
+	require.False(t, run.Evaluable(reduceEvidence(svc.evidenceSpec([]string{run.ID}), repro)))
+}
+
+// A Cloud SQL instance returned without its IP configuration is recorded
+// public=false beside public_access=unknown: the public-IP control has no
+// evidence for it, so compliance must not count it as evaluated.
+func TestCloudSQLUnknownExposureIsUnevaluated(t *testing.T) {
+	reg := checks.Default()
+	const id = "gcp-cloudsql-public-ip"
+	svc := NewService(fakeFindings{}, &fakeInventory{}, reg, &fakeConnectors{})
+	spec := svc.evidenceSpec([]string{id})
+	instance := func(meta map[string]string) asset.Asset {
+		return reduceEvidence(spec, asset.Asset{Provider: asset.ProviderGCP, Type: "cloudsql_instance", Metadata: meta})
+	}
+	unknown := instance(map[string]string{"public": "false", "public_access": "unknown"})
+	require.Equal(t, evUnevaluated, svc.classify(id, []asset.Asset{unknown}))
+	private := instance(map[string]string{"public": "false", "public_access": asset.PublicAccessNone, "authorized_networks_world": "false"})
+	require.Equal(t, evEvaluated, svc.classify(id, []asset.Asset{private}))
+}

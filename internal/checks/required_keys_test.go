@@ -28,8 +28,12 @@ func TestRequiredKeysGeneratedIsCurrent(t *testing.T) {
 	wantDynamic := map[string]bool{}
 	wantLogic := map[string]string{}
 	wantClock := map[string]bool{}
+	wantHooks := map[string][]string{}
 	for id, r := range scanned {
 		wantLogic[id] = r.Logic
+		if len(r.HookKeys) > 0 {
+			wantHooks[id] = r.HookKeys
+		}
 		if r.TimeDependent {
 			wantClock[id] = true
 		}
@@ -53,6 +57,8 @@ func TestRequiredKeysGeneratedIsCurrent(t *testing.T) {
 		"internal/checks/required_keys_gen.go is stale — run: go run ./cmd/checkkeys-gen")
 	require.Equal(t, wantClock, derivedTimeDependent,
 		"internal/checks/required_keys_gen.go is stale — run: go run ./cmd/checkkeys-gen")
+	require.Equal(t, wantHooks, derivedHookKeys,
+		"internal/checks/required_keys_gen.go is stale — run: go run ./cmd/checkkeys-gen")
 }
 
 // TestEveryRegisteredCheckWasScanned proves the derivation covers the catalogue.
@@ -72,6 +78,26 @@ func TestEveryRegisteredCheckWasScanned(t *testing.T) {
 // is added here.
 var importedComparandValues = map[string]string{
 	"asset.PublicAccessConfirmed": asset.PublicAccessConfirmed,
+}
+
+// TestEvaluabilityHooksAreAnalysable: every registered Settles and Conclusive
+// hook has its keys derived. A consumer that projects metadata before calling
+// Evaluable keeps RequiredKeys and HookKeys, so a hook the scanner cannot
+// follow would judge an asset stripped of its evidence.
+func TestEvaluabilityHooksAreAnalysable(t *testing.T) {
+	scanned, err := keyscan.Scan(".")
+	require.NoError(t, err)
+	hooks := 0
+	for _, c := range Default().All() {
+		if c.Conclusive == nil && c.Settles == nil {
+			continue
+		}
+		hooks++
+		res := scanned[c.ID]
+		require.Falsef(t, res.HookDynamic, "check %q: an evaluability hook is not statically analysable", c.ID)
+		require.NotEmptyf(t, c.HookKeys, "check %q: its evaluability hooks read no metadata the scanner can see", c.ID)
+	}
+	require.Positive(t, hooks)
 }
 
 // TestUnresolvedComparandsHaveTableProbes: a predicate that compares metadata

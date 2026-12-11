@@ -9,9 +9,14 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
-// secretWildcardID is the sentinel node a role with a wildcard ("*") secret grant
-// points to, instead of fanning an accesses_secret edge to every secret.
-const secretWildcardID = "secret:*"
+// secretWildcardID and secretWildcardType are the sentinel node a role with a
+// wildcard ("*") secret grant points to, instead of fanning an accesses_secret
+// edge to every secret. TestSentinelIDsMatchCorrelate pins them to the ids the
+// secret_access rule writes.
+const (
+	secretWildcardID   = "secret:*"
+	secretWildcardType = "secret_wildcard"
+)
 
 // dataClassSentinelIDs are the synthetic DSPM classification target node IDs.
 var dataClassSentinelIDs = []string{
@@ -92,7 +97,7 @@ func relTableForEdge(e asset.Edge) string {
 		// executes_as from a K8sWorkload source routes to the dedicated K8sWorkload→IamRole
 		// rel table. The standard ExecutesAs REL TABLE is typed Asset→IamRole and will
 		// silently drop K8sWorkload sources because Ladybug checks endpoint label constraints.
-		relTable = "ExecutesAsK8sWorkload"
+		relTable = RelExecutesAsK8sWorkload
 	} else if e.EdgeType == "defined_in" && NodeLabelFor(e.SrcType) == NodeIamRole {
 		// defined_in from an IamRole source (repo-declared role) routes to the
 		// typed IamRole→Repo table; the default DefinedInAsset is Asset→Repo

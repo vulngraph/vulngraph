@@ -29,7 +29,7 @@ import (
 //
 // TestDerivationInputsPinned fails when one of the files that hold these
 // changes without the pin beside this version being reviewed.
-const derivationVersion = 9
+const derivationVersion = 20
 
 const (
 	derivationSources = "sources"
@@ -92,6 +92,8 @@ type sourceDerivation struct {
 	// the one thing it can record short of complete is a file skipped for its
 	// size, which every read of the same tree skips.
 	Coverage map[string]string
+	// IaCPosture is what the IaC scan of the tree could evaluate.
+	IaCPosture iacPosture
 }
 
 // UnmarshalJSON restores what the workflow encoding drops: the parser always

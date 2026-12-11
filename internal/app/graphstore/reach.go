@@ -142,6 +142,9 @@ func seedDepthFor(e asset.Edge) int {
 type reachOverlay struct {
 	exposed map[string]bool
 	hops    map[string]int
+	// runsAs maps each internet-reachable workload to the identities it executes
+	// as — the cross-node join toxic_combo needs (toxic_combo.go).
+	runsAs map[string][]string
 	// identityDropped is the INV-1 count: exposed_to_internet edges whose source is
 	// an identity, which can never be a 0-hop seed. Feeds the identity_zero_hop gauge.
 	identityDropped int
@@ -153,15 +156,17 @@ type reachOverlay struct {
 // full pass over the edge slice and a fourth chance for the two predicates to drift.
 func newReachOverlay(edges []asset.Edge) reachOverlay {
 	hops, dropped := internetHops(edges)
-	return reachOverlay{exposed: exposedSeedSet(edges), hops: hops, identityDropped: dropped}
+	return reachOverlay{exposed: exposedSeedSet(edges), hops: hops, runsAs: runsAsIdentities(edges, hops), identityDropped: dropped}
 }
 
 // signalsFor overlays the topology-derived fields onto a resource's finding-derived
 // signals. notReached is ReachNone when the edge fetch was complete and ReachUnknown
-// when it was not (fail open — see streamNodeRows).
-func (o reachOverlay) signalsFor(id string, s NodeSignals, notReached int) NodeSignals {
+// when it was not (fail open — see streamNodeRows). rollup is the whole finding
+// rollup s came from: toxic_combo reads the privesc count of the identities the
+// node executes as, not its own.
+func (o reachOverlay) signalsFor(id string, s NodeSignals, rollup map[string]NodeSignals, notReached int) NodeSignals {
 	s.Exposed = o.exposed[id]
-	s.ToxicCombo = s.Exposed && s.PrivescCount > 0
+	s.ToxicCombo = o.toxicCombo(id, rollup)
 	if h, ok := o.hops[id]; ok {
 		s.InternetHops = h
 	} else {
@@ -315,12 +320,12 @@ func (s *Service) prewarmSignalCache(sigByResource map[string]NodeSignals) {
 	// so a reader never finds the cache empty for a node it holds.
 	fresh := make(map[string]struct{}, len(sigByResource)+len(nodeIDs))
 	for _, id := range nodeIDs {
-		s.nodeSignalsCache.Store(id, ov.cachedSignals(id, sigByResource[id], notReached, true))
+		s.nodeSignalsCache.Store(id, ov.cachedSignals(id, sigByResource[id], sigByResource, notReached, true))
 		fresh[id] = struct{}{}
 	}
 	for id, sig := range sigByResource {
 		if _, loaded := fresh[id]; !loaded {
-			s.nodeSignalsCache.Store(id, ov.cachedSignals(id, sig, notReached, false))
+			s.nodeSignalsCache.Store(id, ov.cachedSignals(id, sig, sigByResource, notReached, false))
 			fresh[id] = struct{}{}
 		}
 	}
@@ -354,8 +359,8 @@ func (s *Service) lastReach() (reachOverlay, bool, []string) {
 
 // cachedSignals keeps rollup evidence for resources outside topology without
 // treating their absence as proof of safety.
-func (o reachOverlay) cachedSignals(id string, sig NodeSignals, notReached int, loaded bool) NodeSignals {
-	sig = o.signalsFor(id, sig, notReached)
+func (o reachOverlay) cachedSignals(id string, sig NodeSignals, rollup map[string]NodeSignals, notReached int, loaded bool) NodeSignals {
+	sig = o.signalsFor(id, sig, rollup, notReached)
 	if !loaded || strings.HasPrefix(id, "pkg:") {
 		sig.InternetHops = ReachUnknown
 	}

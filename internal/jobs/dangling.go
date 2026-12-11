@@ -92,8 +92,9 @@ type danglingJoinSpec struct {
 //     (which IS the github_repo asset id), but GitHub asset collection can be
 //     rate-limit starved, so a missing repo asset does not reliably mean deletion.
 //     GHAS findings close when GitHub reports the alert closed
-//     (reconcileProviderClosures), and on a repo a complete repo listing stops
-//     returning through sync-time deletion, not here.
+//     (reconcileProviderClosures), IaC findings when a complete scan of the
+//     repository stops raising them (reconcileIaCFindings), and on a repo a
+//     complete repo listing stops returning through sync-time deletion, not here.
 //   - cspm: sync-time reconciliation (sync_deletion_scope.go's findDeletedAssets)
 //     only resolves a resource-deletion finding when the asset's stored
 //     (region, type) was proven fully enumerated by a completed scope this

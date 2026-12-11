@@ -51,7 +51,7 @@ func TestSecretAccess_WildcardCollapsesToSentinel(t *testing.T) {
 	})
 	edges := SecretAccess{}.Correlate(g)
 	require.Len(t, edges, 1, "wildcard role must collapse to one sentinel edge, not fan out to every secret")
-	require.Equal(t, secretWildcardID, edges[0].DstID)
+	require.Equal(t, SecretWildcardID, edges[0].DstID)
 	require.Equal(t, "wildcard", edges[0].Properties["scope"])
 	require.Equal(t, "arn:aws:iam::1:role/admin", edges[0].SrcID)
 }

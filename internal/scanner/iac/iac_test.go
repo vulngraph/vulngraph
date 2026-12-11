@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -69,33 +70,36 @@ resource "aws_instance" "web" {
   associate_public_ip_address = true
 }
 `
-	issues, parseErrs := Scan(map[string]string{"main.tf": tf})
-	require.Nil(t, parseErrs)
-	got := ruleIDs(issues)
+	res := Scan(context.Background(), map[string]string{"main.tf": tf})
+	require.Nil(t, res.ParseErrors)
+	got := ruleIDs(res.Issues)
 
 	for _, want := range []string{
 		"iac-tf-s3-public-acl",
 		"iac-tf-s3-public-access-block-disabled",
-		"iac-tf-sg-open-ingress",
-		"iac-tf-rds-public",
-		"iac-tf-rds-unencrypted",
-		"iac-tf-ebs-unencrypted",
-		"iac-tf-kms-no-rotation",
-		"iac-tf-iam-wildcard-admin",
+		"aws-security-group-world-open-admin-port",
+		"aws-rds-publicly-accessible",
+		"aws-rds-not-encrypted",
+		"aws-ebs-unencrypted",
+		"aws-kms-rotation-disabled",
+		"aws-iam-policy-full-admin",
 		"iac-tf-instance-public-ip",
 	} {
 		require.Contains(t, got, want, "expected rule %s to fire", want)
 	}
 
-	// SSH open to the world is escalated to High with a specific detail.
-	require.Equal(t, SeverityHigh, got["iac-tf-sg-open-ingress"].Severity)
-	require.Contains(t, got["iac-tf-sg-open-ingress"].Detail, "SSH")
-	require.Equal(t, "aws_security_group.open_ssh", got["iac-tf-sg-open-ingress"].Resource)
-	require.Equal(t, "main.tf", got["iac-tf-sg-open-ingress"].File)
+	// The world-open SSH rule is judged by the live check, with its ID.
+	sg := got["aws-security-group-world-open-admin-port"]
+	require.Equal(t, "aws_security_group.open_ssh", sg.Resource)
+	require.Equal(t, "security_group", sg.AssetType)
+	require.Equal(t, "main.tf", sg.File)
+	require.Positive(t, sg.Line)
+	require.Positive(t, res.Evaluated)
+	require.Positive(t, res.Unknown, "runtime-only checks are unknown on a declaration, never clean")
 }
 
-// Conservative-by-design: attributes that reference variables cannot be read
-// statically, so no issue fires (no false positive on a variable-driven config).
+// Conservative-by-design: an attribute that references a variable with no
+// value is unknown, so no rule fires on a guess about it.
 func TestScan_IgnoresUnreadableAndSafeConfigs(t *testing.T) {
 	tf := `
 variable "public" { type = bool }
@@ -107,7 +111,7 @@ resource "aws_s3_bucket" "safe" {
 
 resource "aws_db_instance" "safe" {
   identifier          = "prod"
-  publicly_accessible = var.public   # interpolated → not statically readable
+  publicly_accessible = var.public
   storage_encrypted   = true
 }
 
@@ -120,23 +124,21 @@ resource "aws_security_group" "internal" {
   }
 }
 `
-	issues, parseErrs := Scan(map[string]string{"safe.tf": tf})
-	require.Nil(t, parseErrs)
-	require.Empty(t, issues, "no misconfig should fire on safe / variable-driven config, got %+v", issues)
+	res := Scan(context.Background(), map[string]string{"safe.tf": tf})
+	require.Nil(t, res.ParseErrors)
+	got := ruleIDs(res.Issues)
+	for _, absent := range []string{
+		"iac-tf-s3-public-acl", "aws-rds-publicly-accessible", "aws-rds-not-encrypted",
+		"aws-security-group-world-open-admin-port", "aws-sg-open-all-ports",
+	} {
+		require.NotContains(t, got, absent)
+	}
 }
 
 func TestScan_ReportsParseErrors(t *testing.T) {
-	issues, parseErrs := Scan(map[string]string{"broken.tf": `resource "aws_s3_bucket" "x" {`})
-	require.Empty(t, issues)
-	require.Contains(t, parseErrs, "broken.tf")
-}
-
-func TestPolicyGrantsWildcardAdmin(t *testing.T) {
-	require.True(t, policyGrantsWildcardAdmin(`{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}`))
-	require.True(t, policyGrantsWildcardAdmin(`{"Statement":{"Effect":"Allow","Action":["*"],"Resource":["*"]}}`))
-	require.False(t, policyGrantsWildcardAdmin(`{"Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}`))
-	require.False(t, policyGrantsWildcardAdmin(`{"Statement":[{"Effect":"Deny","Action":"*","Resource":"*"}]}`))
-	require.False(t, policyGrantsWildcardAdmin(`not json`))
+	res := Scan(context.Background(), map[string]string{"broken.tf": `resource "aws_s3_bucket" "x" {`})
+	require.Empty(t, res.Issues)
+	require.Contains(t, res.ParseErrors, "broken.tf")
 }
 
 // Nested literal for expressions expand exponentially: evaluated, this
@@ -174,5 +176,36 @@ resource "aws_db_instance" "db" {
 		require.Equal(t, Value{Kind: "bool", Bool: true}, rs[0].Attrs["publicly_accessible"])
 	case <-time.After(5 * time.Second):
 		t.Fatal("ParseHCL evaluated the nested for expression")
+	}
+}
+
+// A bespoke rule that stays silent on an attribute it could not read did not
+// decide: its finding is undecided, never fixed.
+func TestScan_BespokeRulesReportUndecided(t *testing.T) {
+	res := Scan(context.Background(), map[string]string{"main.tf": `
+variable "acl" {}
+variable "pub" {}
+resource "aws_s3_bucket" "b" { acl = var.acl }
+resource "aws_s3_bucket_public_access_block" "p" {
+  bucket            = "b"
+  block_public_acls = var.pub
+}
+resource "aws_instance" "i" { associate_public_ip_address = var.pub }
+resource "aws_instance" "ok" { associate_public_ip_address = false }
+`})
+	undecided := map[IssueKey]bool{}
+	for _, k := range res.Undecided {
+		undecided[k] = true
+	}
+	for _, k := range []IssueKey{
+		{"aws_s3_bucket.b", "iac-tf-s3-public-acl"},
+		{"aws_s3_bucket_public_access_block.p", "iac-tf-s3-public-access-block-disabled"},
+		{"aws_instance.i", "iac-tf-instance-public-ip"},
+	} {
+		require.True(t, undecided[k], "%v", k)
+	}
+	require.False(t, undecided[IssueKey{"aws_instance.ok", "iac-tf-instance-public-ip"}], "a known value decides")
+	for _, r := range bespokeRules {
+		require.True(t, BespokeRuleIDs[r.id], r.id)
 	}
 }

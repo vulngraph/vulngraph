@@ -189,6 +189,30 @@ var mutations = []Mutation{
 		Why: "registers a slice-only producer that cannot stop before accumulating its output", MutatesTest: true,
 	},
 	{
+		Guard: "TestUndeclaredExposedExampleListsTheDeclarableTypes", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/tf_ownership.go",
+		Old:  "\t\"api_gateway\":           true,\n", New: "\t\"api_gateway\":           true,\n\t\"kinesis_stream\": true,\n",
+		Why: "starts declaring a type the undeclared-exposed-assets question never lists, hiding every exposed one",
+	},
+	{
+		Guard: "TestPublicAccessUnknownLiteral", Pkg: "./internal/app/graphstore",
+		File: "internal/checks/checks.go",
+		Old:  `const publicAccessUnknown = "unknown"`, New: `const publicAccessUnknown = "unread"`,
+		Why: "drifts the checks' copy of the unknown tier, so an unread or undecodable resource policy reads as evaluated-clean and closes its finding",
+	},
+	{
+		Guard: "TestResourcePolicyChecksLeaveUnknownUnevaluated", Pkg: "./internal/checks",
+		File: "internal/checks/checks.go",
+		Old:  `return a.Metadata["public_access"] != publicAccessUnknown`, New: `return true`,
+		Why: "an undecodable resource policy reads as evaluated-clean and closes the open public-policy finding",
+	},
+	{
+		Guard: "TestCloudSQLPublicIPLeavesUnknownUnevaluated", Pkg: "./internal/checks",
+		File: "internal/checks/breadth.go",
+		Old:  "\tConclusive: publicAccessObserved,\n", New: "",
+		Why: "a Cloud SQL instance returned without its IP configuration reads public=false as evaluated-clean and closes the public-IP finding",
+	},
+	{
 		Guard: "TestEveryConnectorTypeIsDocumented", Pkg: "./internal/app/connector",
 		File: "docs/connecting.md",
 		Old:  "## Oracle Cloud Infrastructure\n", New: "## Another provider\n",
@@ -461,8 +485,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestUnresolvedComparandsHaveTableProbes", Pkg: "./internal/checks",
 		File: "internal/checks/aws_app_integration.go",
-		Old:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tTableProbes: []string{asset.PublicAccessConfirmed},\n}",
-		New:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n}",
+		Old:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tTableProbes: []string{asset.PublicAccessConfirmed},\n\tConclusive:  publicAccessObserved,\n}",
+		New:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tConclusive:  publicAccessObserved,\n}",
 		Why:  "an EventBridge bus whose policy could not be read leaves public_access out, and the public-bus finding closes as fixed",
 	},
 
@@ -697,6 +721,13 @@ var mutations = []Mutation{
 		Why:  "the human schema reference drifting from the registry agents read — a doc that names a label the graph lacks",
 	},
 	{
+		Guard: "TestDemoGraphIsFresh", Pkg: "./cmd/site-demo-gen",
+		File: "website/demo-graph.json",
+		Old:  "\"rel\": \"CanEscalateTo\"",
+		New:  "\"rel\": \"CanAssume\"",
+		Why:  "the website's demo graph drifting from what the demo connector and correlation produce — a hand-edited demo showing a path the product would not find",
+	},
+	{
 		Guard: "TestExportExamplesJSONIsFresh", Pkg: "./internal/graphschema",
 		File: "frontend/src/generated/cypher-examples.json",
 		Old:  "\"id\": \"iam-roles-owner\"",
@@ -840,8 +871,55 @@ var mutations = []Mutation{
 		Old: "\t\tif asset.ExposureEdgeTier(e.Properties) != asset.PublicAccessConfirmed {\n" +
 			"\t\t\tcontinue\n\t\t}\n",
 		New: "",
-		Why: "the possible tier asserting observed exposure: `exposed` labels the node in the UI, gates " +
-			"toxic_combo, and is the independent witness the adjudicator corroborates a demotion against",
+		Why: "the possible tier asserting observed exposure: `exposed` labels the node in the UI and " +
+			"is the independent witness the adjudicator corroborates a demotion against",
+	},
+	{
+		Guard: "TestToxicCombo_JoinsReachableWorkloadToItsIdentity", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/reach.go",
+		Old:  "\ts.ToxicCombo = o.toxicCombo(id, rollup)\n",
+		New:  "\ts.ToxicCombo = s.Exposed && s.PrivescCount > 0\n",
+		Why: "the original defect: both halves read off one node, but privesc lands on the principal and " +
+			"exposure never does, so the flag is 0 on every node and every `toxic_combo = 1` query is empty",
+	},
+	{
+		Guard: "TestToxicCombo_JoinsReachableWorkloadToItsIdentity", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/toxic_combo.go",
+		Old:  "\t\tif h, ok := hops[e.SrcID]; !ok || h < 0 || h > toxicMaxHops {\n",
+		New:  "\t\tif h, ok := hops[e.SrcID]; !ok || h != 0 {\n",
+		Why: "the workload half narrowed back to direct exposure: the pods behind ingress → service and the " +
+			"ECS services behind a load balancer, the workloads that actually run as roles, never qualify",
+	},
+	{
+		Guard: "TestToxicCombo_JoinsReachableWorkloadToItsIdentity", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/toxic_combo.go",
+		Old:  "\t\t\tsaHop[e.SrcID] = append(saHop[e.SrcID], e.DstID)\n\t\t\tcontinue\n",
+		New:  "\t\t\tsaHop[e.SrcID] = append(saHop[e.SrcID], e.DstID)\n",
+		Why:  "a reachable ServiceAccount becomes a candidate itself, so the identity carries the flag its pod should",
+	},
+	{
+		Guard: "TestToxicCombo_CypherAndSignalRefresh", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_signal_delta.go",
+		Old:  "\t\t\tov.toxicCombo(id, s.lastSignals) == toxic {\n",
+		New:  "\t\t\ttrue {\n",
+		Why: "a role gaining or losing its privesc path rewrites only the role's row; the workloads that run " +
+			"as it keep serving the previous toxic_combo until the next full rebuild",
+	},
+	{
+		Guard: "TestToxicCombo_CypherAndSignalRefresh", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_signal_delta.go",
+		Old:  "\t\t\tif !inCurrent && !inLast {\n",
+		New:  "\t\t\tif false && !inCurrent && !inLast {\n",
+		Why: "a reachable workload with no rollup row of its own is never revisited when its role gains a " +
+			"privesc path, so Ladybug keeps serving toxic_combo = 0 on it",
+	},
+	{
+		Guard: "TestToxicCombo_CypherAndSignalRefresh", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_signal_delta.go",
+		Old:  "\t\tif s.lastSignals[id] == current[id] && ov.toxicCombo(id, s.lastSignals) != ov.toxicCombo(id, current) {\n",
+		New:  "\t\tif false && s.lastSignals[id] == current[id] && ov.toxicCombo(id, s.lastSignals) != ov.toxicCombo(id, current) {\n",
+		Why: "Ladybug is rewritten but the signal cache NodeSignals serves keeps the old toxic_combo for every " +
+			"workload whose own rollup row did not change",
 	},
 	{
 		Guard: "TestInternetReachability_ManagedPublic", Pkg: "./internal/app/correlate",
@@ -5848,10 +5926,76 @@ var mutations = []Mutation{
 		Why:  "a zstd layer's frame header can make the scanner allocate the library's 512 MiB default window",
 	},
 	{
+		Guard: "TestIaCScanBudgetSpentWithholdsTheTerraformClaim", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/iac.go",
+		Old:  "repositoryCache(ctx).degrade(coveragePartial, kindIaCTFEval)", New: "_ = kindIaCTFEval",
+		Why: "a Terraform scan that ran out of budget would claim complete, and every finding it never reached would close as fixed",
+	},
+	{
+		Guard: "TestReconcileIaCFindings_UndecidedStaysOpen", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_iac.go",
+		Old:  "emittedIDs[f.ID] || held[f.ID] ||", New: "emittedIDs[f.ID] ||",
+		Why: "a finding whose check went unknown this sweep would close as fixed on the strength of missing evidence",
+	},
+	{
+		Guard: "TestReconcileIaCFindings_PerSource", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_iac.go",
+		Old:  " || !scans[f.ResourceID][iacSourceOf(f)] {", New: " {",
+		Why: "a complete Terraform scan would close manifest findings whose own scan was partial",
+	},
+	{
+		Guard: "TestSubmit_BusyWhenEverySlotIsInUse", Pkg: "./internal/app/iacplan",
+		File: "internal/app/iacplan/service.go",
+		Old:  "\tdefault:\n\t\treturn Result{}, ErrBusy\n", New: "\tdefault:\n",
+		Why: "with no slot bound, any number of 32 MiB plans decode at once and exhaust the serve pod's memory",
+	},
+	{
+		Guard: "TestParsePlan_SensitiveAtAnyDepth", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/plan.go",
+		Old:  "if planPartlyFlagged(sens[name]) || planSecretAttr.MatchString(name) {", New: "if planFlag(sens[name]) || planSecretAttr.MatchString(name) {",
+		Why: "a secret nested inside a plan attribute (one environment variable) would be decoded and read",
+	},
+	{
+		Guard: "TestParsePlan_SensitiveAtAnyDepth", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/plan.go",
+		Old:  "\tif planFlag(sensitive) {\n", New: "\tif false && planFlag(sensitive) {\n",
+		Why: "a wholly sensitive planned resource would be decoded, and its unread attributes taken as provider defaults",
+	},
+	{
+		Guard: "TestPlanSplitTypesCoverTranslatorLookups", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/plan.go",
+		Old:  "\"aws_sqs_queue_policy\": true,", New: "",
+		Why: "a split resource missing from the plan reader leaves its parent reading the provider default",
+	},
+	{
+		Guard: "TestScan_BespokeRulesReportUndecided", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/iac.go",
+		Old:  "\t\t\tif undecided {\n", New: "\t\t\tif false && undecided {\n",
+		Why: "a bespoke IaC rule silent on an unresolved attribute would read as fixed and close its finding",
+	},
+	{
+		Guard: "TestMeter_SpendsTheBudget", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\tm.left -= int64(n)\n", New: "\tm.left -= 0\n",
+		Why: "an IaC scan's evaluation budget that is never spent lets one repository's Terraform burn hours of worker CPU",
+	},
+	{
+		Guard: "TestMeteredFunctions_ChargeQuadraticArguments", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\t\t\tif !m.charge(cost) {\n", New: "\t\t\tif false && !m.charge(cost) {\n",
+		Why: "a function call not charged for its arguments lets distinct or a tuple conversion run quadratic work for free",
+	},
+	{
+		Guard: "TestMeteredFunctions_ChargeQuadraticArguments", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\tif fn == \"distinct\" {\n\t\treturn true\n", New: "\tif fn == \"distinct\" {\n\t\treturn false\n",
+		Why: "distinct is quadratic in cty; charged by size it costs over a minute per attribute on a 15k-element literal",
+	},
+	{
 		Guard: "TestParseHCL_NestedForNotEvaluated", Pkg: "./internal/scanner/iac",
-		File: "internal/scanner/iac/terraform.go",
-		Old:  "\t\tif hasFor(attr.Expr) {\n",
-		New:  "\t\tif false && hasFor(attr.Expr) {\n",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\tif hasFor(expr) || tooDeep(expr) {\n\t\treturn cty.NilVal, false\n",
+		New:  "\tif false && hasFor(expr) || tooDeep(expr) {\n\t\treturn cty.NilVal, false\n",
 		Why: "a few hundred bytes of nested for expressions in a repository's .tf keep the scan evaluating for hours, " +
 			"with no context to cancel it",
 	},

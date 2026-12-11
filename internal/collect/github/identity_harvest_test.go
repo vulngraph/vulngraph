@@ -24,7 +24,7 @@ func TestCollectIdentityHarvest_ProjectsFileIdentifiers(t *testing.T) {
 	}
 	repos := []repo{{FullName: "example-org/iam-config", Name: "iam-config", DefaultBranch: "main"}}
 
-	assets := c.collectRepoHarvest(context.Background(), "", "", repos)
+	assets, _ := c.collectRepoHarvest(context.Background(), "", "", repos)
 
 	got := map[string]string{} // value -> kind
 	for _, a := range assets {
@@ -51,6 +51,7 @@ func TestCollectIdentityHarvest_SkipsArchived(t *testing.T) {
 		},
 	}
 	repos := []repo{{FullName: "org/old", Name: "old", DefaultBranch: "main", Archived: true}}
-	require.Empty(t, c.collectRepoHarvest(context.Background(), "", "", repos))
+	harvested, _ := c.collectRepoHarvest(context.Background(), "", "", repos)
+	require.Empty(t, harvested)
 	require.False(t, called)
 }

@@ -35,7 +35,8 @@ type EdgeSource interface {
 
 // NodeSignals is the per-asset security context projected onto the Asset node so
 // Cypher can filter on it directly (e.g. WHERE n.has_kev AND n.exploitable).
-// Exposed/ToxicCombo are derived from graph topology at sync time; the rest come
+// Exposed and InternetHops are derived from graph topology at sync time;
+// ToxicCombo joins that topology to the rollup (toxic_combo.go); the rest come
 // from the finding rollup (SignalSource).
 type NodeSignals struct {
 	Exposed      bool
@@ -171,8 +172,9 @@ type Service struct {
 	// lastOverlay holds the reach overlay (exposure set + internet-hop map) from the
 	// most recent topology build. SignalsByResource does not carry InternetHops, so
 	// the signal-rollup struct defaults it to 0 — the "internet seed" value, not
-	// "unknown" — and toxic_combo is topology-derived too (exposed && privesc_count
-	// > 0), so a signal-only refresh (no edges) can't recompute either. The pre-warm
+	// "unknown" — and toxic_combo joins the topology too (a reachable workload's
+	// runs-as identities, toxic_combo.go), so a signal-only refresh (no edges) can't
+	// recompute either. The pre-warm
 	// overlays both from this stash instead of trusting the raw rollup's zero values.
 	lastHopsMu    sync.RWMutex
 	lastOverlay   reachOverlay

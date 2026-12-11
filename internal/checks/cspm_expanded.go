@@ -153,6 +153,7 @@ var awsLambdaPublicAccess = Check{
 		return a.Metadata["public_access"] == asset.PublicAccessConfirmed
 	},
 	TableProbes: []string{asset.PublicAccessConfirmed},
+	Conclusive:  publicAccessObserved,
 }
 
 var awsLambdaNoVPC = Check{
@@ -223,6 +224,7 @@ var awsKMSKeyPolicyPublic = Check{
 		return a.Metadata["public_access"] == asset.PublicAccessConfirmed
 	},
 	TableProbes: []string{asset.PublicAccessConfirmed},
+	Conclusive:  publicAccessObserved,
 }
 
 var awsSQSQueuePolicyPublic = Check{
@@ -240,6 +242,7 @@ var awsSQSQueuePolicyPublic = Check{
 	// The tier is a constant the key derivation cannot read: without it an
 	// unread policy would count as evaluated-clean and close the finding.
 	TableProbes: []string{asset.PublicAccessConfirmed},
+	Conclusive:  publicAccessObserved,
 }
 
 var awsSNSTopicPolicyPublic = Check{
@@ -257,6 +260,7 @@ var awsSNSTopicPolicyPublic = Check{
 	// The tier is a constant the key derivation cannot read: without it an
 	// unread policy would count as evaluated-clean and close the finding.
 	TableProbes: []string{asset.PublicAccessConfirmed},
+	Conclusive:  publicAccessObserved,
 }
 
 var awsECRRepositoryPolicyPublic = Check{
@@ -272,6 +276,7 @@ var awsECRRepositoryPolicyPublic = Check{
 		return a.Metadata["public_access"] == asset.PublicAccessConfirmed
 	},
 	TableProbes: []string{asset.PublicAccessConfirmed},
+	Conclusive:  publicAccessObserved,
 }
 
 var awsSecretsManagerResourcePolicyPublic = Check{
@@ -287,6 +292,7 @@ var awsSecretsManagerResourcePolicyPublic = Check{
 		return a.Metadata["public_access"] == asset.PublicAccessConfirmed
 	},
 	TableProbes: []string{asset.PublicAccessConfirmed},
+	Conclusive:  publicAccessObserved,
 }
 
 // ── IAM (batch 2) ─────────────────────────────────────────────────────────────
@@ -365,7 +371,22 @@ var gcpCloudRunUnauthenticated = Check{
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["public_access"] == asset.PublicAccessConfirmed
 	},
+	Settles:     cloudRunInvokerSettled,
 	TableProbes: []string{asset.PublicAccessConfirmed},
+}
+
+// cloudRunInvokerSettled: internal ingress excludes gcp-cloudrun-unauthenticated,
+// so it is evaluated clean. Public ingress whose invoker binding was unread or
+// conditional, or that service-level IAP gates, settles nothing: silence cannot
+// close an earlier confirmed grant. Anything else takes the required-keys test.
+func cloudRunInvokerSettled(a asset.Asset) (evaluable, settled bool) {
+	if a.Metadata["public"] == "false" {
+		return true, true
+	}
+	if a.Metadata["public_access"] == asset.PublicAccessPossible && a.Metadata["invoker_public"] != "false" {
+		return false, true
+	}
+	return false, false
 }
 
 var awsIAMRootActiveKey = Check{

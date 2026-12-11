@@ -21,13 +21,15 @@ type repositorySources struct {
 	// Coverage is each repository's coverage per declared kind. A repository
 	// is absent when its sources were never reached.
 	Coverage map[string]map[string]string
+	// IaCPosture is each scanned repository's IaC posture counts.
+	IaCPosture map[string]iacPosture
 }
 
 // Finish the source readers for each repository before releasing its raw read
 // cache. Eight admitted repositories bound retained data independently of the
 // total repository count. Existing readers keep their parsing/error semantics.
 func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token string, repos []repo, prior map[string]map[string]string, apps appInventory, stateAccountID string, cache derivationCache) repositorySources {
-	out := repositorySources{Workflows: workflowInventory{Metadata: map[string]map[string]string{}, Complete: true}, TreeSHAs: map[string]string{}, Coverage: map[string]map[string]string{}}
+	out := repositorySources{Workflows: workflowInventory{Metadata: map[string]map[string]string{}, Complete: true}, TreeSHAs: map[string]string{}, Coverage: map[string]map[string]string{}, IaCPosture: map[string]iacPosture{}}
 	index := newAppScopeIndex(apps.Snapshot, repos)
 	sem := make(chan struct{}, workflowConcurrency)
 	var mu sync.Mutex
@@ -54,11 +56,12 @@ func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token
 			}()
 			repoCtx, reads := withRepositoryReadCache(ctx)
 			defer reads.close()
-			assets, findings, workflows, coverage := c.repositorySourcesFor(repoCtx, baseURL, token, r, prior, index, stateAccountID, cache)
+			assets, findings, workflows, coverage, posture := c.repositorySourcesFor(repoCtx, baseURL, token, r, prior, index, stateAccountID, cache)
 			treeSHA, _ := reads.observed()
 			mu.Lock()
 			defer mu.Unlock()
 			out.Coverage[r.FullName] = coverage
+			out.IaCPosture[r.FullName] = posture
 			out.Assets = append(out.Assets, assets...)
 			out.Findings = append(out.Findings, findings...)
 			out.Workflows.Assets = append(out.Workflows.Assets, workflows.Assets...)
@@ -85,23 +88,29 @@ func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token
 // The map is the repository's coverage per declared kind. A stored derivation
 // carries the coverage of the read that produced it, so re-emitted rows prove
 // exactly what that read proved about the same tree.
-func (c *Collector) repositorySourcesFor(ctx context.Context, baseURL, token string, r repo, prior map[string]map[string]string, index appScopeIndex, stateAccountID string, cache derivationCache) ([]asset.Asset, []finding.Finding, workflowInventory, map[string]string) {
+func (c *Collector) repositorySourcesFor(ctx context.Context, baseURL, token string, r repo, prior map[string]map[string]string, index appScopeIndex, stateAccountID string, cache derivationCache) ([]asset.Asset, []finding.Finding, workflowInventory, map[string]string, iacPosture) {
 	tfState := tfStateEnabled(c.tfStateObj, c.tfStateBucketAcct, c.tfStateConn, stateAccountID)
 	if cache.enabled() && !r.Archived && r.DefaultBranch != "" {
 		if tree, ok := c.repoTree(ctx, baseURL, token, r); ok && !tree.Truncated {
 			var stored sourceDerivation
 			if cache.load(ctx, r, derivationSources, tree.SHA, 0, &stored) && (stored.TFStateKnown || !tfState) {
 				assets, findings, workflows, stateCoverage := c.storedRepositorySources(ctx, baseURL, r, stored, index, stateAccountID)
-				return assets, findings, workflows, declaredCoverage(r, stored.Coverage, stateCoverage)
+				return assets, findings, workflows, declaredCoverage(r, stored.Coverage, stateCoverage), stored.IaCPosture
 			}
 		}
 	}
 
 	one := []repo{r}
-	derived := sourceDerivation{Findings: c.collectIaC(ctx, baseURL, token, one)}
-	derived.Assets = c.collectK8sManifests(ctx, baseURL, token, one)
+	iacFindings, posture := c.collectIaC(ctx, baseURL, token, one)
+	derived := sourceDerivation{Findings: iacFindings, IaCPosture: posture[r.FullName]}
+	k8sAssets, k8sFindings, k8sPosture := c.collectK8sManifests(ctx, baseURL, token, one)
+	derived.Assets = k8sAssets
+	derived.Findings = append(derived.Findings, k8sFindings...)
+	derived.IaCPosture = derived.IaCPosture.add(k8sPosture[r.FullName])
 	workflows := c.collectWorkflowVisibilityIndexed(ctx, baseURL, token, one, prior, index)
-	derived.Assets = append(derived.Assets, c.collectRepoHarvest(ctx, baseURL, token, one)...)
+	harvestAssets, dockerFindings := c.collectRepoHarvest(ctx, baseURL, token, one)
+	derived.Assets = append(derived.Assets, harvestAssets...)
+	derived.Findings = append(derived.Findings, dockerFindings...)
 	stateAssets, stateFindings, stateCoverage := tfStateFromInputs(ctx, one, func(r repo) tfStateInputs {
 		derived.TFState = parseTFStateInputs(c.tfStateFiles(ctx, baseURL, token, r))
 		derived.TFStateKnown = true
@@ -114,7 +123,7 @@ func (c *Collector) repositorySourcesFor(ctx context.Context, baseURL, token str
 		storeDerivation(ctx, cache, r, derivationSources, treeSHA, withoutObservationTimes(derived))
 	}
 	coverage := declaredCoverage(r, derived.Coverage, stateCoverageFor(stateCoverage, r))
-	return append(derived.Assets, stateAssets...), append(derived.Findings, stateFindings...), workflows, coverage
+	return append(derived.Assets, stateAssets...), append(derived.Findings, stateFindings...), workflows, coverage, derived.IaCPosture
 }
 
 // stateCoverageFor is one repository's Terraform state coverage. No entry

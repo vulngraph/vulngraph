@@ -376,6 +376,9 @@ func TestInternetReachability_ManagedClusterEndpoints(t *testing.T) {
 		// declined to grade it. No key, no seed — unproven is not exposed.
 		{ID: "arn:eks/ungraded", Type: "eks_cluster", Metadata: map[string]string{
 			"endpoint_public_access": "true"}},
+		// The collector now says so: unknown is not a seed either.
+		{ID: "arn:eks/unknown", Type: "eks_cluster", Metadata: map[string]string{
+			"endpoint_public_access": "true", "public_access": "unknown"}},
 		// Private endpoint.
 		{ID: "arn:eks/private", Type: "eks_cluster", Metadata: map[string]string{
 			"endpoint_public_access": "false"}},
@@ -391,6 +394,7 @@ func TestInternetReachability_ManagedClusterEndpoints(t *testing.T) {
 	require.Equal(t, asset.PublicAccessPossible, tier["gke/open"])
 	require.NotContains(t, tier, "arn:eks/ungraded",
 		"an ungraded endpoint is unproven, and must not be seeded")
+	require.NotContains(t, tier, "arn:eks/unknown", "an unknown tier is unproven, and must not be seeded")
 	require.NotContains(t, tier, "arn:eks/private")
 }
 

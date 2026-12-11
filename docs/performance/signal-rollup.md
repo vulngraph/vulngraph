@@ -92,7 +92,7 @@ that database with its normal SELECT-capable application account:
 mkdir -p /tmp/signal-rollup-results
 PERF_SIGNAL_ROLLUP_DENSE=1 \
 PERF_SIGNAL_ROLLUP_DIR=/tmp/signal-rollup-results \
-GOTOOLCHAIN=go1.26.11 GOMAXPROCS=2 GOGC=60 GOMEMLIMIT=1GiB \
+GOTOOLCHAIN=go1.26.12 GOMAXPROCS=2 GOGC=60 GOMEMLIMIT=1GiB \
 go test -tags=integration ./internal/app/finding \
   -run '^TestSignalRollupDenseBudget$' -count=1 -timeout=4m
 ```

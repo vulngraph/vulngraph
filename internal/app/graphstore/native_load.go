@@ -95,7 +95,7 @@ func (l *nativeLoader) SeedSentinels(internetScore, secretScore uint8) error {
 		score         uint8
 	}{
 		{InternetNodeID, "internet", "internet", internetScore},
-		{secretWildcardID, "all secrets (wildcard)", "secret_wildcard", secretScore},
+		{secretWildcardID, "all secrets (wildcard)", secretWildcardType, secretScore},
 	} {
 		err := l.b.MergeNode(NodeAsset, s.id, map[string]graphmem.Value{
 			"name": graphmem.Str(s.name), "type": graphmem.Str(s.typ), "provider": graphmem.Str(""),

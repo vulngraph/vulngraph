@@ -171,7 +171,9 @@ func (s *Service) signalRowLimit() int {
 	return signalRefreshMaxRows
 }
 
-func signalRow(id string, sig NodeSignals, exposed bool) map[string]any {
+// toxic is the node's toxic_combo, computed by the caller from the reach overlay
+// and the whole rollup (reachOverlay.toxicCombo) — it is not a function of sig.
+func signalRow(id string, sig NodeSignals, toxic bool) map[string]any {
 	// epss_score is only meaningful alongside a CVE — appendNodeValues zeroes it
 	// the same way on a full load, and signalsDigest hashes it the same way.
 	epss := float64(0)
@@ -182,7 +184,7 @@ func signalRow(id string, sig NodeSignals, exposed bool) map[string]any {
 		"id":            id,
 		"has_kev":       boolToInt32(sig.HasKEV),
 		"exploitable":   boolToInt32(sig.Exploitable),
-		"toxic_combo":   boolToInt32(exposed && sig.PrivescCount > 0),
+		"toxic_combo":   boolToInt32(toxic),
 		"max_score":     int32(sig.MaxScore),     //nolint:gosec
 		"privesc_count": int32(sig.PrivescCount), //nolint:gosec
 		// Package's `score` column holds sig.MaxScore, NOT asset.RiskScore — see

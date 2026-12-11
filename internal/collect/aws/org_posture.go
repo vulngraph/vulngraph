@@ -19,6 +19,7 @@ import (
 	orgtypes "github.com/aws/aws-sdk-go-v2/service/organizations/types"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/awspolicy"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -240,7 +241,7 @@ func policyManagementDelegated(ctx context.Context, c orgPostureAPI) (string, er
 		if !strings.EqualFold(s.Effect, "Allow") || len(s.Principal) == 0 {
 			continue
 		}
-		for _, p := range resourcePolicyActionPatterns(s.Action) {
+		for _, p := range awspolicy.ActionPatterns(s.Action) {
 			for _, a := range orgPolicyManagementActions {
 				if ok, _ := path.Match(p, a); ok {
 					return "true", nil

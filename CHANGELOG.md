@@ -9,6 +9,10 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- vulngraph.ai has a live demo graph: a slice of the bundled demo connector's Acme estate after the correlation
+  rules, which you can drag, pan, zoom and inspect, with six guided questions from the example catalogue that
+  highlight where their query matches. `go run ./cmd/site-demo-gen` generates it from the demo connector, and
+  `scripts/check-site.py` now allows relative same-origin script files and nothing else.
 - Agents can read the graph schema and the worked Cypher examples. `GET /api/graph/schema` returns every label,
   property, relationship and example as JSON, or a short Markdown digest with `?format=digest`, with an `ETag`.
   The MCP tools `get_graph_schema` (one label in full with `label`) and `list_graph_examples`, the MCP resources

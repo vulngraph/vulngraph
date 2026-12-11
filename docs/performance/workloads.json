@@ -5438,6 +5438,7 @@
         "module:internal/app/ciem/azure_rbac.go",
         "module:internal/app/ciem/azure_scope.go",
         "module:internal/app/ciem/domain.go",
+        "module:internal/app/ciem/escalation_edges.go",
         "module:internal/app/ciem/evaluator.go",
         "module:internal/app/ciem/evaluator_scp.go",
         "module:internal/app/ciem/parser_aws.go",

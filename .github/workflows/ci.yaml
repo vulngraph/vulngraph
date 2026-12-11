@@ -104,6 +104,8 @@ jobs:
       # base-image tags and the workflows' setup-go versions repeat it (setup-go
       # cannot read that file), so a bump that misses one of them fails here
       # rather than leaving the release built with a different Go than CI tests.
+      # setup-node reads the file itself; ci_policy_test.py checks that every
+      # job running node uses it.
       - name: Toolchain pins match .tool-versions
         run: |
           set -euo pipefail
@@ -333,6 +335,9 @@ jobs:
       - name: Verify connector event relays
         run: python3 -m unittest discover -s deploy/change-events
 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
       - name: Verify PR labeling and fork safety
         run: node --test scripts/pr_labels.test.mjs
 
@@ -356,6 +361,16 @@ jobs:
         run: |
           go run ./cmd/scoreband-gen
           git diff --exit-code frontend/src/generated/score-bands.json
+        env:
+          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
+
+      # website/demo-graph.json is the vulngraph.ai live demo, generated from the
+      # demo connector and the correlation rules (TestDemoGraphIsFresh fails the
+      # same drift inside go test).
+      - name: demo-graph.json is regenerated from the demo connector
+        run: |
+          go run ./cmd/site-demo-gen
+          git diff --exit-code website/demo-graph.json
         env:
           CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
 
@@ -570,6 +585,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .tool-versions
+      # node runs the website demo test with this job's jsdom (^22.22.2 || ^24.15.0).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
       - run: bun install --frozen-lockfile
       # Every package in bun.lock. GitHub's dependency graph, and so Dependabot
       # alerts, see only the packages package.json names. Accept an advisory
@@ -582,6 +601,9 @@ jobs:
       - name: typecheck
         run: bun run lint
       - run: bun run test
+      # website/demo.js, the vulngraph.ai live demo, borrows this job's jsdom.
+      - name: website demo behaviour
+        run: node --test ../scripts/website_demo.test.mjs
       # web/'s SPA and CSP tests skip without a built bundle, and no other job
       # builds one. web/ has no cgo dependency, so plain Go runs them here.
       - run: bun run build
@@ -1225,7 +1247,9 @@ jobs:
           python -m unittest discover -s scripts -p docs_links_test.py
           python -m mkdocs build --strict
       - name: Check the website
-        run: python scripts/check-site.py
+        run: |
+          python -m unittest discover -s scripts -p check_site_test.py
+          python scripts/check-site.py
 
   # Fails a pull request that adds or moves to a dependency version with a known
   # high or critical advisory (Go modules, package.json, workflow actions). It

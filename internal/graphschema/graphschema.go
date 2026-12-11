@@ -409,7 +409,7 @@ var EdgeTypes = []EdgeType{
 	// itself a higher-value target. Forward would give the elevation to the
 	// secret, which is not a thing anyone remediates.
 	{Type: "accesses_secret", Rel: "AccessesSecret", Tier: TierCritical, Reach: true, Weight: defaultWeight, Dir: DirReverse,
-		Doc: "IAM role can read this secret"},
+		Doc: "IAM role, IAM user or GCP service account can read this secret; dst is the secret:* sentinel for a grant on every secret"},
 	// DirReverse: every producer (collect/aws/elb.go, collect/aws/instances.go,
 	// collect/azure/vms.go) emits src=the protected resource, dst=the control, so
 	// reverse is "a permissive control raises what it guards". The forward reading
@@ -682,7 +682,7 @@ var Rels = []Rel{
 	{Name: "BindsK8sWorkload", From: NodeK8sWorkload, To: NodeAsset, Loaded: true, Expand: true,
 		Doc: "k8s ServiceAccount → ClusterRoleBinding — src is :K8sWorkload, not :Asset. Split of `binds`, which defaults to Binds (Asset→Asset); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. Without this split every SA→binding row would be discarded at COPY (k8s_service_account is K8sWorkload-labeled), so no query could reach a ClusterRole from the identity that holds it.", Props: relPropsVia},
 	{Name: "AccessesSecret", From: NodeIamRole, To: NodeAsset, Loaded: true,
-		Doc: "IAM role can read this GCP secret", Props: relPropsVia},
+		Doc: "identity can read this secret: an IAM role or IAM user reads a Secrets Manager secret or SSM SecureString (secret_access rule), or a GCP service account reads a Secret Manager secret (GCP collector); dst is the secret:* sentinel when a grant covers every secret", Props: relPropsVia},
 	{Name: "FederatedAccess", From: NodeRepo, To: NodeIamRole, Loaded: true,
 		Doc: "GitHub Actions OIDC → cloud role", Props: relPropsFederated},
 	{Name: "FederatedAccessK8sWorkload", From: NodeK8sWorkload, To: NodeIamRole, Loaded: true,
@@ -700,7 +700,7 @@ var Rels = []Rel{
 	// can't hold. Typed on the Asset LABEL, not the human_identity type, so any
 	// future Asset-labelled federated_access producer lands here too.
 	{Name: "FederatedAccessAsset", From: NodeAsset, To: NodeIamRole, Loaded: true,
-		Doc: "a human identity (Okta/Google) federates into this cloud role — src is :Asset, not :Repo. Split of `federated_access`, which defaults to FederatedAccess (Repo→IamRole); buildEdgeRows reroutes here when the source carries the catch-all Asset label.", Props: relPropsFederated},
+		Doc: "an Asset-labeled identity federates into this cloud role: a human identity (Okta/Google) or a GitHub workflow declaring the role — src is :Asset, not :Repo. Split of `federated_access`, which defaults to FederatedAccess (Repo→IamRole); buildEdgeRows reroutes here when the source carries the catch-all Asset label.", Props: relPropsFederated},
 	// The identity chain (see the member_of entry in EdgeTypes for why it is
 	// critical-tier). Both are Expand: a group node whose only inbound edge is
 	// invisible to the expand view can't answer "who is in this group?".

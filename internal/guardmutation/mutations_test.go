@@ -697,6 +697,13 @@ var mutations = []Mutation{
 		Why:  "the human schema reference drifting from the registry agents read — a doc that names a label the graph lacks",
 	},
 	{
+		Guard: "TestDemoGraphIsFresh", Pkg: "./cmd/site-demo-gen",
+		File: "website/demo-graph.json",
+		Old:  "\"rel\": \"CanEscalateTo\"",
+		New:  "\"rel\": \"CanAssume\"",
+		Why:  "the website's demo graph drifting from what the demo connector and correlation produce — a hand-edited demo showing a path the product would not find",
+	},
+	{
 		Guard: "TestExportExamplesJSONIsFresh", Pkg: "./internal/graphschema",
 		File: "frontend/src/generated/cypher-examples.json",
 		Old:  "\"id\": \"iam-roles-owner\"",

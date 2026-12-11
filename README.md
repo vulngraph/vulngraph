@@ -56,7 +56,7 @@ notifications from your cloud providers.
   local models. [Outbound connections](https://docs.vulngraph.ai/configuration/#network-egress) are documented.
 
 Connects to AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Cloudflare, Okta and Google Workspace.
-[See it in action](https://docs.vulngraph.ai/examples/).
+[See it in action](https://docs.vulngraph.ai/examples/), or [try the demo graph](https://vulngraph.ai/#demo) in your browser.
 
 ## Quickstart
 

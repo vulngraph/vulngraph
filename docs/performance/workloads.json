@@ -3891,6 +3891,8 @@
         "module:internal/scanner/iac/posture_meta.go",
         "module:internal/scanner/iac/posture_objects.go",
         "module:internal/scanner/iac/preflight.go",
+        "module:internal/scanner/iac/preflight_scan.go",
+        "module:internal/scanner/iac/sandbox/budget.go",
         "module:internal/scanner/iac/sandbox/limits_linux.go",
         "module:internal/scanner/iac/sandbox/limits_other.go",
         "module:internal/scanner/iac/sandbox/limits_unix.go",

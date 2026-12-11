@@ -42,24 +42,39 @@ raised nor closed.
 **Terraform is parsed and evaluated in a sandboxed child process.** Metering each evaluation
 path kept missing paths, and some failures cannot be metered at all: the HCL parser recurses once
 per nesting level and overflows its stack on deep input, which is fatal to the process, not a
-panic a goroutine can recover. So the collector re-executes its own binary (`graph iac-eval`,
-`internal/scanner/iac/sandbox`) for each repository's scan, passing the files on stdin and
-reading the result as JSON. The child limits itself before it reads anything: CPU time
-(`RLIMIT_CPU`), memory (`GOMEMLIMIT`, and `RLIMIT_DATA` on Linux), and goroutine stacks; the
-parent adds a deadline, caps the output it reads and runs at most two children at once. A child
-that crashes, is killed or exceeds a limit leaves the Terraform scan truncated, so nothing
-closes, and raises the `iac-terraform-scan-incomplete` coverage finding saying why. The parent
-never parses HCL; before the child runs it caps the repository's Terraform at 4 MiB and leaves
-out any file nested more than 256 levels deep (by a byte scan), with the same outcome. Inside the
+panic a goroutine can recover. So the collector re-executes its own binary (`/proc/self/exe iac-eval` on Linux,
+`internal/scanner/iac/sandbox`) for each repository's scan, with an environment of nothing but
+its limits (no credential of the worker's), passing the files on stdin and reading the result as
+JSON. The child limits itself before it reads anything: CPU time (`RLIMIT_CPU`, which the child
+turns into an exit on SIGXCPU), memory (`RLIMIT_DATA` on Linux as the hard ceiling, `GOMEMLIMIT`
+at three quarters of it), and goroutine stacks; the parent adds a deadline and caps the output it
+reads. A child that crashes, is killed or exceeds a limit leaves the Terraform scan truncated, so
+nothing closes, and raises the `iac-terraform-scan-incomplete` coverage finding saying why, and
+the repository's `iac_checks_*` counts are not published. The scan is then retried per module
+directory (at most eight, within three minutes) and the directories that pass are scanned
+together, so one bad file leaves out only its own module; that result is still partial, since a
+module scanned without its caller reads its variables as a root module would. The parent never
+parses HCL; before the child runs it caps the repository's Terraform at 4 MiB and leaves out any
+file a lexical scan finds nested more than 256 levels deep — brackets, interpolations and
+template directives outside strings and comments, and the operator, conditional and splat
+chains the parser recurses into — with the same outcome.
+
+The children's memory comes out of the worker's container. The worker sets aside 20% of its
+cgroup limit (or `IAC_SANDBOX_MEMORY_MIB`, chart value `worker.iacSandboxMemoryMiB`): two
+children when each gets at least 512 MiB (capped at 1.5 GiB each), one when only one does, none
+below that, and derives its own Go budget after subtracting it, so every child at its ceiling and
+the parent at its budget still fit the limit a container OOM kill would enforce. Inside the
 child the evaluator keeps its own bounds — the per-scan budget, element and size caps, depth caps,
 a number exponent cap — so a well-formed but expensive repository ends as unknown values rather
-than as a killed child. On macOS (development only) there is no `RLIMIT_DATA`; the deadline and
-`GOMEMLIMIT` bound memory instead.
+than as a killed child. On macOS (development only) there is no `RLIMIT_DATA`, and `GOMEMLIMIT`
+is soft — the runtime collects harder near it but keeps allocating — so only the deadline bounds
+a child's memory there.
 
 **What the evaluator does not model is unknown, never decided.** Variable `type` constraints are
 applied (with `optional()` defaults); a constraint that cannot be read, or a value that does not
 convert, is unknown. `override.tf` and `*_override.tf` merge into the configuration as Terraform
-merges them. `*.tfvars.json` and `*.auto.tfvars.json` are read; `*.tf.json` is not evaluated and
+merges them, module inputs included, with a `dynamic "X"` block counted as an X block. `*.tfvars.json` and `*.auto.tfvars.json` are read (a string holding `${` or `%{`,
+which Terraform evaluates as a template, is unknown); `*.tf.json` is not evaluated and
 leaves its repository's Terraform scan partial. A fraction where an integer is expected (`count =
 0.5`) is unknown. A finding from a retired rule closes as
 `provider_closed`, not `fixed`. The two sides are linked for people through the Terraform state

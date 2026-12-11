@@ -13,6 +13,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/memlimit"
 	"github.com/vulngraph/vulngraph/internal/migrate"
+	"github.com/vulngraph/vulngraph/internal/scanner/iac/sandbox"
 	"github.com/vulngraph/vulngraph/pkg/envswitch"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -59,7 +60,13 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 		applyMemoryBudget(ctx, getenv, bufMB, memlimit.Apply)
 		return serve(ctx, getenv)
 	case "worker":
-		applyMemoryBudget(ctx, getenv, workerLadybugBufferMB(getenv), memlimit.ApplyWorker)
+		// The sandboxed Terraform scans run in this container too: their
+		// memory is set aside before the worker's own Go budget is derived.
+		plan := sandbox.PlanMemory(memlimit.CgroupLimit(), int64(envInt(getenv, "IAC_SANDBOX_MEMORY_MIB", 0))*memlimit.MiB)
+		sandbox.Configure(plan)
+		log.FromContext(ctx).Info().Int("children", plan.Children).Int64("child_mib", plan.ChildMemory/memlimit.MiB).
+			Msg("iac sandbox memory: " + plan.Reason)
+		applyMemoryBudget(ctx, getenv, workerLadybugBufferMB(getenv)+int(plan.Total/memlimit.MiB), memlimit.ApplyWorker)
 		return worker(ctx, getenv)
 	case "scanner":
 		applyMemoryBudget(ctx, getenv, 0, memlimit.Apply) // no Ladybug on the scanner pod

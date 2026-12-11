@@ -303,6 +303,14 @@ contain breaking changes; they are called out in its entry.
   truncated or partial scan, or a check that went unknown, closes nothing. Findings of the
   retired Terraform rules (security group, RDS, EBS, KMS, IAM), and module resources recorded
   under the old address-only ID, close as `provider_closed`.
+- The Terraform sandbox sizes its children from the worker's memory limit (20% of it, or
+  `worker.iacSandboxMemoryMiB`), so a child at its ceiling can no longer push the container into an
+  OOM kill, and the worker's own Go budget leaves room for it. The child starts with only its
+  limits in its environment. A failed scan is retried per module directory, so one bad file leaves
+  out only its module, and its `iac_checks_*` counts are no longer published as zero. The pre-parse
+  nesting scan skips strings, comments and heredocs and counts template directives, conditionals,
+  operator and splat chains. Override files merge module inputs and treat `dynamic "X"` as an X
+  block, and a JSON variable string holding a template sequence is unknown.
 - Terraform is now parsed and evaluated in a sandboxed child process with CPU, memory, stack and
   time limits, so input that crashes the HCL parser (deep nesting overflowed its stack and took the
   worker down) or exhausts memory ends only the child. A failed or capped scan (more than 4 MiB of

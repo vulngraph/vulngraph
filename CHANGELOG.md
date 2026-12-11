@@ -309,6 +309,11 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- Cypher on the native graph engine: under a projection that does not count rows (DISTINCT, or only
+  DISTINCT, MIN or MAX aggregates), a partial match equal to an earlier one on every variable still to be
+  read is skipped, chains run their fixed hops before a variable-length walk, and a walk's endpoints are
+  swept once per start node. A chain with an unread middle no longer joins every prefix row with every
+  walk endpoint: the DataClass chain in `TestNativeVarLengthChainsStayFast` drops from about 2 s to 0.6 s.
 - A Cypher `TIMESTAMP` value comes back in UTC from the native graph engine, whatever the host's time
   zone: it was returned in the process's local zone, so the same query encoded differently on two hosts.
 - Container drift on merged-`/usr` images (Debian 12, Fedora): `/bin`, `/sbin`, `/lib` and `/lib64` are

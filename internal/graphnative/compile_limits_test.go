@@ -30,6 +30,12 @@ func namedChain(hops int) string {
 	return b.String()
 }
 
+// refuseBound is how long refusing an oversized query may take. The quadratic
+// work the caps prevent took seconds to minutes, and the allocation bounds
+// pin it exactly; a wall-clock bound much tighter than this measures the CI
+// runner's load, not the parser (50 ms failed on shared runners at 57-63 ms).
+const refuseBound = 500 * time.Millisecond
+
 // compileCost compiles q and returns its wall time, the bytes it allocated
 // and its error.
 func compileCost(t *testing.T, cat *Catalog, q string) (time.Duration, uint64, error) {
@@ -69,7 +75,7 @@ func TestCompile_OversizedQueriesAreRefusedBeforeBinding(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			took, alloc, err := compileCost(t, cat, c.q)
 			requireRejected(t, err, c.msg)
-			assert.Less(t, took, 50*time.Millisecond*raceSlowdown)
+			assert.Less(t, took, refuseBound*raceSlowdown)
 			assert.Less(t, alloc, c.maxAlloc)
 		})
 	}

@@ -59,8 +59,13 @@ type step struct {
 	checks   []int // conjuncts that become decidable after this step
 }
 
-// order is the step sequence for one anchor choice.
-type order struct{ steps []step }
+// order is the step sequence for one anchor choice. live is set when the
+// stage matches under set semantics (dedupe.go): by step, the slots whose
+// values decide everything from that step on.
+type order struct {
+	steps []step
+	live  [][]int
+}
 
 // lazyOrder is an order built the first time a run anchors there: building
 // every anchor's order at compile time is quadratic in the pattern's length.
@@ -81,6 +86,7 @@ type partPlan struct {
 	// there checks at its first step, known without building the order.
 	anchorChecks [][]int
 	unread       []bool // by node position: anonymous or never read
+	relRead      []bool // by rel position: named and read
 	// ix is the part's position in its clause, and conj the clause's
 	// conjuncts placed in it: what its orders are built from.
 	ix    int
@@ -91,6 +97,10 @@ type partPlan struct {
 // matchStage is MATCH or OPTIONAL MATCH.
 type matchStage struct {
 	optional bool
+	// dedupe is set when nothing after the stage counts its rows
+	// (dedupe.go): a partial match equal to an earlier one on every slot
+	// still to be read is skipped.
+	dedupe   bool
 	parts    []*partPlan
 	conj     []*cexpr
 	pre      []int // conjuncts decidable before any part runs
@@ -115,7 +125,7 @@ func (b *binder) bindMatch(m *cypher.Match) stage {
 }
 
 func (b *binder) bindPatternMatch(parts []*cypher.PatternPart, where cypher.Expr, hint *cypher.JoinNode, optional bool) *matchStage {
-	ms := &matchStage{optional: optional, partOf: map[int]int{}, outer: map[int]bool{}}
+	ms := &matchStage{optional: optional, dedupe: b.setSemantics && !optional, partOf: map[int]int{}, outer: map[int]bool{}}
 	for _, v := range b.sc.vars {
 		ms.outer[v.slot] = true
 	}
@@ -295,11 +305,24 @@ func buildOrder(p *partPlan, a int) order {
 		}
 		steps = append(steps, st)
 	}
-	for i := a; i < len(p.rels); i++ {
-		add(step{rel: i, from: i, to: i + 1, leaf: i == len(p.rels)-1})
+	right := func() {
+		for i := a; i < len(p.rels); i++ {
+			add(step{rel: i, from: i, to: i + 1, leaf: i == len(p.rels)-1})
+		}
 	}
-	for i := a - 1; i >= 0; i-- {
-		add(step{rel: i, from: i + 1, to: i, reverse: true, leaf: i == 0})
+	left := func() {
+		for i := a - 1; i >= 0; i-- {
+			add(step{rel: i, from: i + 1, to: i, reverse: true, leaf: i == 0})
+		}
+	}
+	// Deduplicated, a chain is cheapest with its walks last: the states
+	// before a walk collapse first, and each is walked once (dedupe.go).
+	if p.stage.dedupe && p.path == nil && hasWalk(p.rels[a:]) && !hasWalk(p.rels[:a]) {
+		left()
+		right()
+	} else {
+		right()
+		left()
 	}
 	if p.path != nil {
 		stepOf[p.path.slot] = len(steps) - 1
@@ -318,7 +341,21 @@ func buildOrder(p *partPlan, a int) order {
 			steps[k].checks = append(steps[k].checks, ci)
 		}
 	}
-	return order{steps: steps}
+	o := order{steps: steps}
+	if p.stage.dedupe && p.path == nil {
+		o.live = liveSlots(p, steps)
+	}
+	return o
+}
+
+// hasWalk reports whether any of rels is variable-length.
+func hasWalk(rels []*relPos) bool {
+	for _, rp := range rels {
+		if rp.rec != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // anchorAST is an id predicate found in the pattern or WHERE.
@@ -384,6 +421,7 @@ func (b *binder) bindPart(pp *cypher.PatternPart, ms *matchStage, anchors *[]anc
 		b.fold.tick()
 		pos := b.bindRelVar(rp)
 		pos.valued = rp.Variable != "" || pp.Variable != ""
+		plan.relRead = append(plan.relRead, !b.unread(rp.Variable) || rp.Properties != nil)
 		pos.setWalk = b.setSemantics && pp.Variable == "" && b.unread(rp.Variable) &&
 			pos.rec != nil && pos.rec.kind == cypher.RecursiveWalk
 		left, right := el.Nodes[i].Variable, el.Nodes[i+1].Variable

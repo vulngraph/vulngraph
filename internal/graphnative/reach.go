@@ -136,6 +136,42 @@ func setSemanticsAfter(clauses []cypher.Clause, i int) bool {
 	return false
 }
 
+// reachKey names one start node's endpoint set: the walk, its direction, the
+// node it ends at, and whether only the first endpoint is wanted.
+type reachKey struct {
+	walk  walkKey
+	first bool
+}
+
+// reachEnds is reach, kept for the rest of the run when no recursive filter
+// reads the row: a chain reaches the same start node from many rows (every
+// row of the pattern before it), and its endpoints are the same each time.
+// Without it each of those rows sweeps the same walks again.
+func (s *matchSink) reachEnds(from nodeRef, rp *relPos, dirs []graphmem.Direction, reverse bool, to *nodePos, first bool, yield func(rel any, nbr nodeRef) bool) bool {
+	if rp.rec.filter != nil {
+		return s.reach(from, rp, dirs, to, first, yield)
+	}
+	k := reachKey{walk: walkKey{rp: rp, reverse: reverse, to: to, from: nodeKey(from)}, first: first}
+	ends, ok := s.reachMemo[k]
+	if !ok {
+		s.reach(from, rp, dirs, to, first, func(_ any, n nodeRef) bool {
+			ends = append(ends, n)
+			return true
+		})
+		if s.reachMemo == nil {
+			s.reachMemo = map[reachKey][]nodeRef{}
+		}
+		s.r.charge(entryBytes * int64(1+len(ends)))
+		s.reachMemo[k] = ends
+	}
+	for _, n := range ends {
+		if !yield(nil, n) {
+			return false
+		}
+	}
+	return true
+}
+
 // reach yields each endpoint of rp's walks from from once, with no walk
 // value; with first set, only one endpoint. Level sets follow the walk's
 // semantics: a node may be reached again at a later depth, and a recursive

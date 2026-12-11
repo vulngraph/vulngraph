@@ -258,12 +258,14 @@ func TestNativeSetNodeColumnsRefusesNonStringID(t *testing.T) {
 }
 
 // Chains of variable-length hops stay fast on the native engine: a
-// selective filter far down the chain anchors it, and a walk nothing reads,
+// selective filter far down the chain anchors it, a walk nothing reads,
 // under a projection that does not count rows, expands as a set of
-// endpoints. Enumerating the walks instead does not finish inside the
-// deadline, so the bound has headroom for a loaded CI runner (the slowest
-// query takes about 0.5s on a laptop and 2.4s on a shared runner) while a
-// lost set expansion still fails it.
+// endpoints, and the partial matches before it collapse to their distinct
+// live states (graphnative/dedupe.go). The slowest query, the DataClass
+// chain, took 2-5 s on a shared runner while its 1,270 prefix rows were
+// each joined with every endpoint; deduplicated it takes about 0.5 s on a
+// 2-CPU container. Enumerating the walks does not finish inside the
+// deadline at all.
 func TestNativeVarLengthChainsStayFast(t *testing.T) {
 	if testing.Short() {
 		t.Skip("loads the large synthetic graph")
@@ -289,6 +291,6 @@ func TestNativeVarLengthChainsStayFast(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err, q)
-		assert.Less(t, time.Since(start), 5*time.Second*raceSlowdown, q)
+		assert.Less(t, time.Since(start), 2*time.Second*raceSlowdown, q)
 	}
 }

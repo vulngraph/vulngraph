@@ -22,8 +22,10 @@ type matchSink struct {
 	// weight is how many identical rows the current row stands for: the
 	// row pushed in times the walks counted on the way (walkcount.go).
 	weight int64
-	// walkMemo keeps counted walks for the run (walkcount.go).
-	walkMemo map[walkKey]memoEnds
+	// walkMemo keeps counted walks for the run (walkcount.go), and
+	// reachMemo walks' endpoint sets (reach.go).
+	walkMemo  map[walkKey]memoEnds
+	reachMemo map[reachKey][]nodeRef
 	// limit stops after this many matches (EXISTS); 0 is unbounded.
 	limit int
 	// row is the row being matched, which a recursive filter evaluates
@@ -32,6 +34,9 @@ type matchSink struct {
 	// filtered caches, per part and node position, the nodes passing that
 	// node's own WHERE conjuncts, so the anchor choice can count them.
 	filtered map[anchorKey][]nodeRef
+	// states are the partial matches the pushed row reached (dedupe.go).
+	states     map[stateKey]bool
+	stateBytes int64
 }
 
 func (ms *matchStage) open(r *runner, next sink) sink { return &matchSink{r: r, st: ms, next: next} }
@@ -44,6 +49,7 @@ func (s *matchSink) pushN(row []any, n int64) bool {
 	s.emitted = 0
 	s.weight = n
 	s.row = row
+	s.resetStates()
 	if s.checks(s.st.pre, row) {
 		if !s.part(0, row) {
 			return false
@@ -215,6 +221,9 @@ func (r *runner) lookup(t int, id string) (nodeRef, bool) {
 
 // step runs o.steps[k:] then the parts after pi.
 func (s *matchSink) step(pi int, o *order, k int, row []any) bool {
+	if o.live != nil && s.seenState(o, k, row) {
+		return true
+	}
 	p := s.st.parts[pi]
 	if k == len(o.steps) {
 		if p.path != nil {
@@ -236,7 +245,7 @@ func (s *matchSink) step(pi int, o *order, k int, row []any) bool {
 	case rp.setWalk && !st.toBound:
 		first := st.leaf && p.unread[st.to]
 		expand = func(from nodeRef, rp *relPos, reverse bool, to *nodePos, yield func(rel any, nbr nodeRef) bool) bool {
-			return s.reach(from, rp, directions(rp.dir, reverse), to, first, yield)
+			return s.reachEnds(from, rp, directions(rp.dir, reverse), reverse, to, first, yield)
 		}
 	case s.countedWalk(rp):
 		expand = s.expandCounted

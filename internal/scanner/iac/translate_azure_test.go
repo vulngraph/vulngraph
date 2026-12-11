@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -350,4 +351,20 @@ func TestPosture_AzureEvaluatedSet(t *testing.T) {
 	requireEvaluated(t, `resource "azurerm_key_vault" "kv" { enable_rbac_authorization = true }`, kv,
 		"azure-keyvault-policy-key-no-expiry", "azure-keyvault-policy-secret-no-expiry")
 	requirePosture(t, `resource "azurerm_key_vault" "kv" {}`, kv, "azure-keyvault-policy-key-no-expiry", OutcomeUnknown)
+}
+
+// A FileStorage account has no blob service: the blob checks never apply to
+// it live, so a declaration must not raise them either.
+func TestPosture_AzureFileStorageHasNoBlobService(t *testing.T) {
+	tf := `resource "azurerm_storage_account" "sa" {
+  name                     = "sa"
+  account_kind             = "FileStorage"
+  account_tier             = "Premium"
+  account_replication_type = "LRS"
+}`
+	got := postureOutcomes(t, map[string]string{"main.tf": tf})["azurerm_storage_account.sa"]
+	for _, id := range []string{"azure-storage-blob-soft-delete-off", "azure-storage-container-soft-delete-off", "azure-storage-blob-versioning-off"} {
+		require.NotEqual(t, OutcomeViolates, got[id], id)
+	}
+	requirePosture(t, strings.Replace(tf, "FileStorage", "StorageV2", 1), "azurerm_storage_account.sa", "azure-storage-blob-soft-delete-off", OutcomeViolates)
 }

@@ -258,11 +258,24 @@ func containsString(list []string, v string) bool {
 // resources (an S3 bucket's public access block, a security group's rules)
 // that configure one live resource from separate Terraform blocks.
 type Index struct {
-	byType map[string][]Resource
+	byType   map[string][]Resource
+	attached map[[2]string]*attachIndex // (child type, attr) → its children, indexed once
+}
+
+// attachIndex is one (child type, attr) pair's children, indexed so Attached
+// is a lookup rather than a scan of every child for every parent.
+type attachIndex struct {
+	byRef     map[[2]string][]Resource // (module, referenced address)
+	byLiteral map[string][]Resource
+	// anyLiteral: some child names its parent by a known literal.
+	anyLiteral bool
+	// anyUnknown: some child's attr is set to a value neither known nor a
+	// resolvable reference.
+	anyUnknown bool
 }
 
 func newIndex(resources []Resource) *Index {
-	ix := &Index{byType: map[string][]Resource{}}
+	ix := &Index{byType: map[string][]Resource{}, attached: map[[2]string]*attachIndex{}}
 	for _, r := range resources {
 		if r.Mode == "resource" {
 			ix.byType[r.Type] = append(ix.byType[r.Type], r)
@@ -272,6 +285,30 @@ func newIndex(resources []Resource) *Index {
 		sort.Slice(rs, func(i, j int) bool { return rs[i].ResourceKey() < rs[j].ResourceKey() })
 	}
 	return ix
+}
+
+func (ix *Index) attachIndexFor(childType, attr string) *attachIndex {
+	k := [2]string{childType, attr}
+	if a, ok := ix.attached[k]; ok {
+		return a
+	}
+	a := &attachIndex{byRef: map[[2]string][]Resource{}, byLiteral: map[string][]Resource{}}
+	for _, c := range ix.byType[childType] {
+		if ref, ok := c.Refs[attr]; ok {
+			// A reference resolves in its own module only.
+			a.byRef[[2]string{c.Module, ref}] = append(a.byRef[[2]string{c.Module, ref}], c)
+			continue
+		}
+		switch {
+		case c.Attrs[attr].Kind == "string":
+			a.anyLiteral = true
+			a.byLiteral[c.Attrs[attr].Str] = append(a.byLiteral[c.Attrs[attr].Str], c)
+		case c.Unknown[attr]:
+			a.anyUnknown = true
+		}
+	}
+	ix.attached[k] = a
+	return a
 }
 
 // Attached returns the resources of childType that configure parent through
@@ -284,30 +321,20 @@ func newIndex(resources []Resource) *Index {
 // resolves — it may configure parent, so what parent's merged settings are is
 // unknown and the caller must leave the keys it would merge out.
 func (ix *Index) Attached(parent Resource, childType, attr, key string) (children []Resource, uncertain bool) {
+	a := ix.attachIndexFor(childType, attr)
 	var literal string
 	if key != "" {
 		if v, ok := parent.Attrs[key]; ok && v.Kind == "string" && v.Str != "" {
 			literal = v.Str
 		}
 	}
-	for _, c := range ix.byType[childType] {
-		if ref, ok := c.Refs[attr]; ok {
-			// A reference resolves in its own module only.
-			if c.Module == parent.Module && ref == parent.Address {
-				children = append(children, c)
-			}
-			continue
-		}
-		switch {
-		case c.Attrs[attr].Kind == "string":
-			if literal != "" && c.Attrs[attr].Str == literal {
-				children = append(children, c)
-			} else if literal == "" && key != "" {
-				uncertain = true // parent's own name is unknown, so any literal may be it
-			}
-		case c.Unknown[attr]:
-			uncertain = true
-		}
+	children = append(children, a.byRef[[2]string{parent.Module, parent.Address}]...)
+	switch {
+	case literal != "":
+		children = append(children, a.byLiteral[literal]...)
+	case key != "" && a.anyLiteral:
+		uncertain = true // parent's own name is unknown, so any literal may be it
 	}
-	return children, uncertain
+	sort.Slice(children, func(i, j int) bool { return children[i].ResourceKey() < children[j].ResourceKey() })
+	return children, uncertain || a.anyUnknown
 }

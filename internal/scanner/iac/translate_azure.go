@@ -75,8 +75,8 @@ func azEnabled(on bool) string {
 func azStorageAccount(r Resource, ix *Index) (translation, bool) {
 	m := meta{}
 	tr := translation{Meta: m, Name: name(r, "name"), Tags: knownTags(r)}
-	kind, ok := r.Str("account_kind", "StorageV2", true)
-	m.str("kind", kind, ok)
+	kind, kindOK := r.Str("account_kind", "StorageV2", true)
+	m.str("kind", kind, kindOK)
 	tier, tok := r.Str("account_tier", "", false)
 	repl, rok := r.Str("account_replication_type", "", false)
 	m.str("sku", tier+"_"+repl, tok && rok)
@@ -104,7 +104,10 @@ func azStorageAccount(r Resource, ix *Index) (translation, bool) {
 	m.boolean("hns_enabled", hns, ok)
 	azStorageNetworkRules(m, r, ix)
 
-	if bp, present, ok := gcpBlock(r.Body, "blob_properties"); ok {
+	// A FileStorage account has no blob service, so the collector writes no
+	// blob key for it; an unknown kind may be one.
+	blobService := kindOK && kind != "FileStorage"
+	if bp, present, ok := gcpBlock(r.Body, "blob_properties"); ok && blobService {
 		for key, block := range map[string]string{"blob_soft_delete": "delete_retention_policy", "container_soft_delete": "container_delete_retention_policy"} {
 			on, bok := false, true
 			if present {

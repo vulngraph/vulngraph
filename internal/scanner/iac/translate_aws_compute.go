@@ -335,14 +335,12 @@ func awsNetEKSCluster(r Resource, _ *Index) (translation, bool) {
 		}
 	}
 
-	if acs, ok := r.BlocksOf("access_config"); ok {
-		switch len(acs) {
-		case 0:
-			m["authentication_mode"] = "CONFIG_MAP"
-		case 1:
-			mode, ok := acs[0].Str("authentication_mode", "CONFIG_MAP", true)
-			m.str("authentication_mode", mode, ok)
-		}
+	// Only an explicit authentication mode is written. What EKS picks for a
+	// cluster created without one has changed with API and console versions,
+	// and the provider marks the attribute computed, so unset is unknown.
+	if acs, ok := r.BlocksOf("access_config"); ok && len(acs) == 1 {
+		mode, ok := acs[0].Str("authentication_mode", "", false)
+		m.str("authentication_mode", mode, ok)
 	}
 
 	if ecs, ok := r.BlocksOf("encryption_config"); ok {

@@ -2,7 +2,10 @@ package iac
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -91,4 +94,18 @@ func ParseHCL(filename, content string) ([]Resource, error) {
 		return nil, err
 	}
 	return rs, nil
+}
+
+// Merging split resources is a lookup per parent, not a scan of every child:
+// thousands of groups with a rule each translate quickly.
+func TestTranslate_AttachedScales(t *testing.T) {
+	var b strings.Builder
+	for i := range 8000 {
+		fmt.Fprintf(&b, "resource \"aws_security_group\" \"g%d\" {}\nresource \"aws_security_group_rule\" \"r%d\" {\n  type = \"ingress\"\n  security_group_id = aws_security_group.g%d.id\n  from_port = 443\n  to_port = 443\n  protocol = \"tcp\"\n  cidr_blocks = [\"10.0.0.0/8\"]\n}\n", i, i, i)
+	}
+	rs, errs := parseFiles(map[string]string{"main.tf": b.String()})
+	require.Nil(t, errs)
+	start := time.Now()
+	require.Len(t, Translate(rs), 8000)
+	require.Less(t, time.Since(start), 2*time.Second)
 }

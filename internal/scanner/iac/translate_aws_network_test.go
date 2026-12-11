@@ -399,10 +399,11 @@ resource "aws_eks_cluster" "c" {
 }`, "aws_eks_cluster.c", map[string]Outcome{
 		"aws-eks-public-endpoint":           awsNetV, // the API default allowlist is 0.0.0.0/0
 		"aws-eks-private-endpoint-disabled": awsNetV,
-		"aws-eks-auth-configmap-only":       awsNetV,
-		"aws-eks-secrets-not-encrypted":     awsNetV,
-		"aws-eks-audit-logging-disabled":    awsNetV,
-		"aws-eks-unsupported-version":       awsNetV,
+		// Unset, EKS picks the authentication mode, and its default has changed.
+		"aws-eks-auth-configmap-only":    awsNetU,
+		"aws-eks-secrets-not-encrypted":  awsNetV,
+		"aws-eks-audit-logging-disabled": awsNetV,
+		"aws-eks-unsupported-version":    awsNetV,
 	})
 	awsNetRequire(t, `
 resource "aws_eks_cluster" "c" {
@@ -434,7 +435,8 @@ resource "aws_eks_cluster" "c" {
 resource "aws_eks_cluster" "c" {
   vpc_config { subnet_ids = ["a"] }
   enabled_cluster_log_types = ["audit"]
-}`, "aws_eks_cluster.c", map[string]Outcome{"aws-eks-control-plane-logs-incomplete": awsNetV})
+  access_config { authentication_mode = "CONFIG_MAP" }
+}`, "aws_eks_cluster.c", map[string]Outcome{"aws-eks-control-plane-logs-incomplete": awsNetV, "aws-eks-auth-configmap-only": awsNetV})
 	awsNetRequire(t, `
 variable "public" {}
 variable "mode" {}

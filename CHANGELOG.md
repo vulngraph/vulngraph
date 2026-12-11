@@ -178,6 +178,10 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- Go 1.26.12 and `golang.org/x/net` v0.64.0 (with `golang.org/x/crypto` v0.60.0), for
+  GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http` and
+  `x/net`.
+
 - A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
   Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.
 - Workload-token exchange (`POST /api/auth/agent-token`) refuses a token whose header names a `typ`

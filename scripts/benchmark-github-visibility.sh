@@ -11,7 +11,7 @@ if [[ -e "$output/environment.txt" ]]; then
   exit 2
 fi
 cd "$root"
-export GOTOOLCHAIN=go1.26.11 GOMAXPROCS="${GOMAXPROCS:-4}"
+export GOTOOLCHAIN=go1.26.12 GOMAXPROCS="${GOMAXPROCS:-4}"
 export PERF_CONNECTORS=1 PERF_CONNECTOR_DIR="$output"
 {
   uname -srm

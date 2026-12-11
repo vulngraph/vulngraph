@@ -53,7 +53,7 @@ LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
 
 ## More queries
 
-[`queries.md`](queries.md) lists 46 Cypher queries, most of them from the Graph page's 54 examples, grouped by what they answer.
+[`queries.md`](queries.md) lists 70 Cypher queries, most of them from the Graph page's 78 examples, grouped by what they answer.
 
 ## Check the graph first, then verify live
 

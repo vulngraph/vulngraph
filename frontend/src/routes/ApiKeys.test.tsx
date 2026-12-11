@@ -188,3 +188,14 @@ test("only an admin is offered the runtime_events scope, with what it can do", a
   fireEvent.change(option.closest("select")!, { target: { value: "runtime_events" } });
   expect(screen.getByText(/Falco or Tetragon forwarder/)).toBeInTheDocument();
 });
+
+test("only an admin is offered the iac scope, with what it can do", async () => {
+  server.use(meHandler("admin"), http.get("/api/keys", () => HttpResponse.json([])));
+
+  renderApp("/settings?sub=apikeys");
+
+  const option = await screen.findByRole("option", { name: "iac" });
+  expect(screen.queryByText(/For a CI job/)).not.toBeInTheDocument();
+  fireEvent.change(option.closest("select")!, { target: { value: "iac" } });
+  expect(screen.getByText(/For a CI job/)).toBeInTheDocument();
+});

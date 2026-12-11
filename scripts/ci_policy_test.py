@@ -77,7 +77,40 @@ def performance_policy_errors(ci, pipeline, trends):
     return errors
 
 
+SETUP_NODE = re.compile(
+    r"^      - uses: actions/setup-node@[0-9a-f]{40} # v[0-9.]+\n        with:\n          node-version-file: \.tool-versions\n", re.M)
+RUNS_NODE = re.compile(r"^ +(?:- )?run: .*\bnode ", re.M)
+
+
+def node_pin_errors(workflows, tool_versions):
+    """Every job that runs node selects the .tool-versions node with a SHA-pinned setup-node."""
+    errors = []
+    if not re.search(r"^nodejs \d+\.\d+\.\d+$", tool_versions, re.M):
+        errors.append(".tool-versions has no exact nodejs version")
+    for name, source in workflows.items():
+        if re.search(r"^ +node-version:", source, re.M):
+            errors.append(f"{name}: node-version instead of node-version-file")
+        for job, body in workflow_jobs(source).items():
+            uses = SETUP_NODE.search(body)
+            runs = RUNS_NODE.search(body)
+            if runs and not (uses and uses.start() < runs.start()):
+                errors.append(f"{name} {job}: runs node without the pinned setup-node first")
+    return errors
+
+
 class CIPolicyTest(unittest.TestCase):
+    def test_node_comes_from_tool_versions(self):
+        workflows = {p.name: p.read_text() for p in WORKFLOWS.glob("*.yaml")}
+        tool_versions = (WORKFLOWS.parents[1] / ".tool-versions").read_text()
+        self.assertEqual([], node_pin_errors(workflows, tool_versions))
+        setup = "      - uses: actions/setup-node@" + "a" * 40 + " # v7.1.0\n        with:\n          node-version-file: .tool-versions\n"
+        job = "on: push\njobs:\n  t:\n    steps:\n%s      - run: node --test x.mjs\n"
+        self.assertEqual([], node_pin_errors({"w": job % setup}, "nodejs 24.22.3\n"))
+        self.assertEqual(["w t: runs node without the pinned setup-node first"], node_pin_errors({"w": job % ""}, "nodejs 24.22.3\n"))
+        self.assertTrue(node_pin_errors({"w": job % setup.replace("a" * 40, "v7")}, "nodejs 24.22.3\n"))
+        self.assertEqual([".tool-versions has no exact nodejs version"], node_pin_errors({}, "bun 1.4.5\n"))
+        self.assertTrue(node_pin_errors({"w": job % setup + "          node-version: 24\n"}, "nodejs 24.22.3\n"))
+
     @classmethod
     def setUpClass(cls):
         cls.ci = (WORKFLOWS / "ci.yaml").read_text()

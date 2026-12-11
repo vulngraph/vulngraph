@@ -71,6 +71,11 @@ type response struct {
 	NotesKnown bool       `json:"notes_known"`
 	Notes      []noteResp `json:"notes,omitempty"`
 
+	// Code-to-cloud: the same check's finding on the other side of a
+	// Terraform ownership edge. code_links_known=false means not read.
+	CodeLinksKnown bool           `json:"code_links_known"`
+	CodeLinks      []codeLinkResp `json:"code_links,omitempty"`
+
 	// Narrative is the deterministic plain-English risk story (see narrative.go).
 	Narrative         string                 `json:"narrative,omitempty"`
 	RepositoryLineage *repositoryLineageResp `json:"repository_lineage,omitempty"`
@@ -279,6 +284,8 @@ func toResponse(fc FindingContext) response {
 		ExceptionExpired: fc.Suppression.Expired,
 		NotesKnown:       fc.NotesKnown,
 		Notes:            noteResponses(fc.Notes),
+		CodeLinksKnown:   fc.CodeLinksKnown,
+		CodeLinks:        codeLinkResponses(fc.CodeLinks),
 		Exposure: exposureResp{
 			PeersKnown:     fc.Exposure.PeersKnown,
 			InternetFacing: fc.Exposure.InternetFacing,
@@ -379,4 +386,25 @@ func writeJSON(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.FromContext(ctx).Error().Err(err).Msg("write response failed")
 	}
+}
+
+type codeLinkResp struct {
+	FindingID string `json:"finding_id"`
+	Source    string `json:"source"`
+	Repo      string `json:"repo"`
+	Resource  string `json:"resource"`
+	File      string `json:"file,omitempty"`
+	Line      int    `json:"line,omitempty"`
+	Resolved  bool   `json:"resolved"`
+}
+
+func codeLinkResponses(links []CodeLink) []codeLinkResp {
+	if len(links) == 0 {
+		return nil
+	}
+	out := make([]codeLinkResp, 0, len(links))
+	for _, l := range links {
+		out = append(out, codeLinkResp(l))
+	}
+	return out
 }

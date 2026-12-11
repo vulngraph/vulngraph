@@ -1,0 +1,315 @@
+package iac
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/zclconf/go-cty/cty"
+)
+
+// parsed parses files and returns the resources by address within module dir.
+func parsed(t *testing.T, files map[string]string) map[string]Resource {
+	t.Helper()
+	parsedRes := Parse(context.Background(), files)
+	rs, errs := parsedRes.Resources, parsedRes.ParseErrors
+	require.Nil(t, errs)
+	out := map[string]Resource{}
+	for _, r := range rs {
+		out[r.Module+"/"+r.Address] = r
+	}
+	return out
+}
+
+func TestParse_VariablesDefaultsAndVariableFiles(t *testing.T) {
+	main := `
+variable "public" { default = false }
+variable "encrypted" { default = true }
+variable "class" {}
+variable "from_file" { default = "default" }
+variable "from_auto" { default = "default" }
+variable "from_env_file" { default = "default" }
+resource "aws_db_instance" "db" {
+  publicly_accessible = var.public
+  storage_encrypted   = var.encrypted
+  instance_class      = var.class
+  a = var.from_file
+  b = var.from_auto
+  c = var.from_env_file
+}
+`
+	rs := parsed(t, map[string]string{
+		"infra/main.tf":              main,
+		"infra/terraform.tfvars":     "public = true\nfrom_file = \"tfvars\"\nfrom_auto = \"tfvars\"\n",
+		"infra/z.auto.tfvars":        "from_auto = \"auto\"\n",
+		"infra/prod.tfvars":          "from_env_file = \"prod\"\n",
+		"elsewhere/terraform.tfvars": "public = false\n",
+	})
+	db := rs["infra/aws_db_instance.db"]
+	require.Equal(t, Value{Kind: "bool", Bool: true}, db.Attrs["publicly_accessible"], "terraform.tfvars overrides the default")
+	require.Equal(t, Value{Kind: "bool", Bool: true}, db.Attrs["storage_encrypted"], "the default applies when no file sets it")
+	require.True(t, db.Unknown["instance_class"], "a variable with no value is unknown, not unset")
+	require.NotContains(t, db.Attrs, "instance_class")
+	require.Equal(t, "tfvars", db.Attrs["a"].Str)
+	require.Equal(t, "auto", db.Attrs["b"].Str, "*.auto.tfvars loads after terraform.tfvars")
+	require.Equal(t, "default", db.Attrs["c"].Str, "a -var-file is a per-run choice, not read")
+}
+
+func TestParse_LocalsAndFunctions(t *testing.T) {
+	tf := `
+variable "env" { default = "prod" }
+locals {
+  name   = "${var.env}-data"
+  tags   = merge({ team = "core" }, { env = var.env })
+  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = "*", Resource = "*" }] })
+  upper  = upper(local.name)
+  a      = local.b
+  b      = local.a
+  bucket = aws_s3_bucket.other.id
+  fmt    = format("%s", "x")
+}
+resource "aws_s3_bucket" "b" {
+  bucket = local.upper
+  tags   = local.tags
+  cyclic = local.a
+  ref    = local.bucket
+  fmt    = local.fmt
+  other  = aws_s3_bucket.other.id
+  null_v = null
+}
+resource "aws_iam_policy" "admin" { policy = local.policy }
+`
+	rs := parsed(t, map[string]string{"main.tf": tf})
+	b := rs["./aws_s3_bucket.b"]
+	require.Equal(t, "PROD-DATA", b.Attrs["bucket"].Str)
+	require.Equal(t, map[string]Value{"team": {Kind: "string", Str: "core"}, "env": {Kind: "string", Str: "prod"}}, b.Attrs["tags"].Map, "maps are kept")
+	for _, attr := range []string{"cyclic", "ref", "fmt", "other"} {
+		require.True(t, b.Unknown[attr], attr)
+		require.NotContains(t, b.Attrs, attr, attr)
+	}
+	require.Equal(t, "aws_s3_bucket.other", b.Refs["other"])
+	require.NotContains(t, b.Attrs, "null_v")
+	require.False(t, b.Unknown["null_v"], "an explicit null leaves the provider default")
+
+	issues := Scan(context.Background(), map[string]string{"main.tf": tf}).Issues
+	require.Contains(t, ruleIDs(issues), "aws-iam-policy-full-admin", "a jsonencode policy is readable")
+}
+
+func TestParse_ModuleInputs(t *testing.T) {
+	module := `
+variable "public" { default = false }
+variable "size" { default = 10 }
+resource "aws_db_instance" "db" {
+  publicly_accessible = var.public
+  allocated_storage   = var.size
+}
+`
+	one := parsed(t, map[string]string{
+		"main.tf": `module "db" {
+  source = "./modules/db"
+  public = true
+}`,
+		"modules/db/main.tf":          module,
+		"modules/db/terraform.tfvars": "public = false\n",
+	})
+	db := one["modules/db/aws_db_instance.db"]
+	require.Equal(t, Value{Kind: "bool", Bool: true}, db.Attrs["publicly_accessible"], "the caller's value wins; a called module's tfvars are not loaded")
+	require.Equal(t, int64(10), db.Attrs["allocated_storage"].Num, "the default applies when no caller passes it")
+
+	two := parsed(t, map[string]string{
+		"a/main.tf": `module "db" {
+  source = "../modules/db"
+  public = true
+}`,
+		"b/main.tf": `module "db" {
+  source = "../modules/db"
+  public = false
+}`,
+		"modules/db/main.tf": module,
+	})
+	require.True(t, two["modules/db/aws_db_instance.db"].Unknown["publicly_accessible"], "callers that disagree leave it unknown")
+
+	cycle := parsed(t, map[string]string{
+		"a/main.tf": `variable "x" { default = 1 }` + "\n" + `module "b" {
+  source = "../b"
+  x = var.x
+}` + "\n" + `resource "r" "a" { v = var.x }`,
+		"b/main.tf": `variable "x" { default = 2 }` + "\n" + `module "a" {
+  source = "../a"
+  x = var.x
+}` + "\n" + `resource "r" "b" { v = var.x }`,
+	})
+	require.Len(t, cycle, 2, "a module cycle terminates")
+}
+
+func TestParse_CountZeroAndDynamicBlocks(t *testing.T) {
+	tf := `
+variable "enabled" { default = false }
+resource "aws_instance" "off" {
+  count = var.enabled ? 1 : 0
+  associate_public_ip_address = true
+}
+resource "aws_security_group" "sg" {
+  dynamic "ingress" {
+    for_each = var.rules
+    content { cidr_blocks = ["0.0.0.0/0"] }
+  }
+  egress { cidr_blocks = ["10.0.0.0/8"] }
+}
+`
+	rs := parsed(t, map[string]string{"main.tf": tf})
+	require.NotContains(t, rs, "./aws_instance.off", "count = 0 declares nothing")
+	sg := rs["./aws_security_group.sg"]
+	require.True(t, sg.Dynamic["ingress"])
+	require.Len(t, sg.Blocks, 1)
+	require.Equal(t, "egress", sg.Blocks[0].Type)
+	require.Greater(t, sg.Line, 0)
+}
+
+// A chain of locals that each double the last would reach 2^64 bytes. A
+// template value over the cap is unknown; a function call that builds one is
+// amplification and spends the scan's budget, so the scan is truncated.
+func TestParse_DoublingLocalsAreBounded(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("locals {\n  l0 = \"" + strings.Repeat("x", 1024) + "\"\n")
+	for i := 1; i <= 64; i++ {
+		fmt.Fprintf(&b, "  l%d = \"${local.l%d}${local.l%d}\"\n", i, i-1, i-1)
+	}
+	b.WriteString("  list0 = [\"a\", \"b\"]\n")
+	for i := 1; i <= 64; i++ {
+		fmt.Fprintf(&b, "  list%d = concat(local.list%d, local.list%d)\n", i, i-1, i-1)
+	}
+	b.WriteString("}\nresource \"aws_s3_bucket\" \"b\" {\n  bucket = local.l64\n  tags = local.list64\n  ok = local.l3\n}\n")
+
+	done := make(chan Parsed, 1)
+	go func() { done <- Parse(context.Background(), map[string]string{"main.tf": b.String()}) }()
+	select {
+	case p := <-done:
+		require.True(t, p.Truncated)
+	case <-time.After(10 * time.Second):
+		t.Fatal("doubling locals were not bounded")
+	}
+
+	templates := strings.Split(b.String(), "  list0")[0] + "}\nresource \"aws_s3_bucket\" \"b\" {\n  bucket = local.l64\n  ok = local.l3\n}\n"
+	r := parsed(t, map[string]string{"main.tf": templates})["./aws_s3_bucket.b"]
+	require.True(t, r.Unknown["bucket"])
+	require.Len(t, r.Attrs["ok"].Str, 8*1024)
+}
+
+// FuzzParse: no input may panic or hang the parser.
+func FuzzParse(f *testing.F) {
+	f.Add(`locals { a = local.b
+ b = local.a }`, `x = 1`)
+	f.Add(`variable "v" { default = [1, 2] }
+resource "a" "b" { c = concat(var.v, var.v) }`, `v = ["x"]`)
+	f.Add(`module "m" { source = "./" }`, ``)
+	f.Add(`resource "a" "b" { dynamic "x" { content {} } }`, `y = jsondecode("{}")`)
+	f.Fuzz(func(t *testing.T, tf, vars string) {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = Parse(context.Background(), map[string]string{"m/main.tf": tf, "m/terraform.tfvars": vars, "m/sub/main.tf": tf})
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("Parse did not return")
+		}
+	})
+}
+
+// One large local read by tens of thousands of attributes is a little source
+// and a lot of work. The scan's budget is cumulative, so evaluation stops
+// within bounded time, everything after is unknown, and the scan says so.
+func TestParse_ScanBudgetBoundsAmplification(t *testing.T) {
+	for _, fn := range []string{`split("", local.b)`, "upper(local.b)", "jsonencode(local.b)"} {
+		var sb strings.Builder
+		sb.WriteString("locals {\n b = \"" + strings.Repeat("a", 200<<10) + "\"\n}\nresource \"aws_s3_bucket\" \"x\" {\n")
+		for n := 0; sb.Len() < 1<<20; n++ {
+			fmt.Fprintf(&sb, "a%d = %s\n", n, fn)
+		}
+		sb.WriteString("}\n")
+		start := time.Now()
+		p := Parse(context.Background(), map[string]string{"main.tf": sb.String()})
+		require.Less(t, time.Since(start), 20*time.Second, fn)
+		require.True(t, p.Truncated, "%s: a spent budget is reported, never silent", fn)
+	}
+}
+
+// A cancelled scan stops and reports itself truncated.
+func TestParse_CancelledContextStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p := Parse(ctx, map[string]string{"main.tf": `resource "aws_ebs_volume" "v" { encrypted = false }`})
+	require.True(t, p.Truncated)
+	require.Empty(t, p.Resources)
+	res := Scan(ctx, map[string]string{"main.tf": `resource "aws_ebs_volume" "v" { encrypted = false }`})
+	require.True(t, res.Truncated)
+}
+
+// Growth inside one expression is metered too. Nested jsonencode doubles its
+// input at every level from a few hundred bytes of literal, and distinct is
+// quadratic in its list; both stop fast and leave the scan truncated.
+func TestParse_FunctionCallsAreMetered(t *testing.T) {
+	nested := `"` + strings.Repeat(`\"`, 8) + `"`
+	for range maxCallDepth {
+		nested = "jsonencode(" + nested + ")"
+	}
+	var list strings.Builder
+	list.WriteString("[")
+	for i := range 15000 {
+		fmt.Fprintf(&list, "%d,", i)
+	}
+	list.WriteString("0]")
+	for name, expr := range map[string]string{
+		"nested jsonencode":  nested,
+		"quadratic distinct": "distinct(" + list.String() + ")",
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			p := Parse(context.Background(), map[string]string{"main.tf": "resource \"aws_s3_bucket\" \"b\" {\n  a = " + expr + "\n}\n"})
+			require.Less(t, time.Since(start), 5*time.Second)
+			require.True(t, p.Truncated)
+		})
+	}
+}
+
+// A literal nested deeper than the caps is unknown, never evaluated: 26
+// nested jsonencode calls would build gigabytes.
+func TestParse_DeepExpressionsAreUnknown(t *testing.T) {
+	calls := `"` + strings.Repeat(`\"`, 8) + `"`
+	for range 26 {
+		calls = "jsonencode(" + calls + ")"
+	}
+	r := parsed(t, map[string]string{"main.tf": "resource \"aws_s3_bucket\" \"b\" {\n  a = " + calls + "\n  b = upper(upper(\"x\"))\n  c = try(var.nope, \"fallback\")\n}\n"})["./aws_s3_bucket.b"]
+	require.True(t, r.Unknown["a"])
+	require.Equal(t, "X", r.Attrs["b"].Str)
+	require.Equal(t, "fallback", r.Attrs["c"].Str, "try still works through the metered table")
+}
+
+// The meter takes what each evaluation costs and stops once it is spent.
+func TestMeter_SpendsTheBudget(t *testing.T) {
+	m := newMeter(context.Background())
+	m.left = 100
+	require.True(t, m.charge(60))
+	require.False(t, m.charge(60))
+	require.True(t, m.stopped())
+}
+
+// A function's arguments are charged before it runs: distinct over a few
+// hundred elements is charged the square, which exceeds a small budget even
+// though its result is small.
+func TestMeteredFunctions_ChargeQuadraticArguments(t *testing.T) {
+	m := newMeter(context.Background())
+	m.left = 50_000
+	items := make([]cty.Value, 300)
+	for i := range items {
+		items[i] = cty.NumberIntVal(int64(i))
+	}
+	_, err := m.funcs["distinct"].Call([]cty.Value{cty.TupleVal(items)})
+	require.ErrorIs(t, err, errBudget)
+	require.True(t, m.stopped())
+}

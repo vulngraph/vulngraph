@@ -483,6 +483,7 @@
         "module:internal/checks/frameworks/frameworks.go",
         "module:internal/checks/frameworks/render.go",
         "module:internal/checks/hygiene.go",
+        "module:internal/checks/keyscan/keys.go",
         "module:internal/checks/keyscan/keyscan.go",
         "module:internal/checks/parity_other.go",
         "module:internal/checks/required_keys_gen.go",
@@ -2576,7 +2577,8 @@
       ],
       "status": "unmeasured",
       "entries": [
-        "module:internal/collect/iac/k8s_manifest.go"
+        "module:internal/collect/iac/k8s_manifest.go",
+        "module:internal/collect/iac/k8s_posture.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -2789,6 +2791,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/collect/kubernetes/declared.go",
         "module:internal/collect/kubernetes/pod_containers.go",
         "module:internal/collect/kubernetes/pods.go",
         "module:internal/collect/kubernetes/pods_hardening.go",
@@ -3881,8 +3884,24 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/scanner/iac/checks.go",
+        "module:internal/scanner/iac/dockerfile.go",
         "module:internal/scanner/iac/iac.go",
-        "module:internal/scanner/iac/terraform.go"
+        "module:internal/scanner/iac/plan.go",
+        "module:internal/scanner/iac/posture.go",
+        "module:internal/scanner/iac/posture_meta.go",
+        "module:internal/scanner/iac/posture_objects.go",
+        "module:internal/scanner/iac/terraform.go",
+        "module:internal/scanner/iac/terraform_eval.go",
+        "module:internal/scanner/iac/translate_aws_compute.go",
+        "module:internal/scanner/iac/translate_aws_database.go",
+        "module:internal/scanner/iac/translate_aws_ebs.go",
+        "module:internal/scanner/iac/translate_aws_iam.go",
+        "module:internal/scanner/iac/translate_aws_network.go",
+        "module:internal/scanner/iac/translate_aws_services.go",
+        "module:internal/scanner/iac/translate_aws_storage.go",
+        "module:internal/scanner/iac/translate_azure.go",
+        "module:internal/scanner/iac/translate_gcp.go",
+        "module:internal/scanner/iac/translate_gcp_gke.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -4197,6 +4216,7 @@
         "module:internal/app/graphstore/signal_refresh.go",
         "module:internal/app/graphstore/snapshot.go",
         "module:internal/app/graphstore/sync_phases.go",
+        "module:internal/app/graphstore/toxic_combo.go",
         "module:internal/app/graphstore/traversal_liveness.go",
         "module:internal/app/loadset/domain.go",
         "module:internal/app/loadset/loadsettest/repo.go",
@@ -4790,7 +4810,9 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "http:PUT /api/iac/plan",
         "http:PUT /api/package-inventory",
+        "openapi:/api/iac/plan",
         "openapi:/api/package-inventory"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -5085,6 +5107,7 @@
         "module:internal/jobs/sync_diskscan.go",
         "module:internal/jobs/sync_findings.go",
         "module:internal/jobs/sync_held.go",
+        "module:internal/jobs/sync_iac.go",
         "module:internal/jobs/sync_lifecycle.go",
         "module:internal/jobs/sync_provider.go",
         "module:internal/jobs/sync_recheck.go",
@@ -5449,6 +5472,7 @@
         "module:internal/app/ciem/azure_rbac.go",
         "module:internal/app/ciem/azure_scope.go",
         "module:internal/app/ciem/domain.go",
+        "module:internal/app/ciem/escalation_edges.go",
         "module:internal/app/ciem/evaluator.go",
         "module:internal/app/ciem/evaluator_scp.go",
         "module:internal/app/ciem/parser_aws.go",
@@ -5592,6 +5616,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/findingctx/codelinks.go",
         "module:internal/app/findingctx/domain.go",
         "module:internal/app/findingctx/handler.go",
         "module:internal/app/findingctx/narrative.go",
@@ -6371,6 +6396,9 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/iacplan/domain.go",
+        "module:internal/app/iacplan/handler.go",
+        "module:internal/app/iacplan/service.go",
         "module:internal/app/pkginv/domain.go",
         "module:internal/app/pkginv/handler.go",
         "module:internal/app/pkginv/repo.go",

@@ -71,7 +71,7 @@ func s3PolicyGrades(doc, bucket, accountID string) (tlsEnforced, crossAccountWri
 
 // coversAllS3Actions reports whether an Action field names every S3 action.
 func coversAllS3Actions(raw json.RawMessage) bool {
-	return slices.ContainsFunc(resourcePolicyActionPatterns(raw), func(a string) bool { return a == "*" || a == "s3:*" })
+	return slices.ContainsFunc(awspolicy.ActionPatterns(raw), func(a string) bool { return a == "*" || a == "s3:*" })
 }
 
 // coversBucketAndObjects reports whether a Resource field covers both the

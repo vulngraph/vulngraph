@@ -85,6 +85,8 @@ func collectBackupVaults(ctx context.Context, client backupAPI, region, accountI
 		case errors.As(err, &notFound):
 			v.meta["public_access"] = asset.PublicAccessNone
 		default:
+			// Unread, not absent: the graph grades an absent tier not public.
+			v.meta["public_access"] = publicAccessUnknown
 			policyFailed.Add(1)
 		}
 		if n, ok := unencryptedRecoveryPoints(ctx, client, v.member); ok {

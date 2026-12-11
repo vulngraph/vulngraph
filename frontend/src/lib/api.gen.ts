@@ -275,6 +275,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/iac/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Judge a Terraform plan with the live posture checks
+         * @description Values are the plan's: what the plan knows only after apply is unknown, and a check that reads it is counted in checks_unknown, never reported clean. A value the plan marks sensitive, or whose attribute name says it is a credential, is dropped unread. Resources the plan deletes are not judged. Each finding names the live check ID the deployed resource would be judged by. Limits: 32 MiB body, 30 requests a minute per key (bursting 5), and three plans judged at once across all keys (429 with a short Retry-After when all are busy).
+         */
+        put: operations["putIaCPlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runtime-events/{cluster}": {
         parameters: {
             query?: never;
@@ -1848,7 +1868,7 @@ export interface paths {
         put?: never;
         /**
          * Create a new API key
-         * @description A key may not carry more privilege than its creator's role, and the scope must be one of read/write/admin/inventory/runtime_events. An inventory key may only submit package inventory (PUT /api/assets/{id}/package-inventory, PUT /api/package-inventory, MCP submit_package_inventory) and only an admin can create one. A runtime_events key may only deliver runtime sensor events (POST /api/runtime-events/{cluster}), reads nothing, and only an admin can create one. Every key expires: omit `expires_at` to get the maximum lifetime (API_KEY_MAX_LIFETIME_DAYS, default 90 days); an `expires_at` in the past or beyond the maximum is 400. Creating a key needs a session: a request authenticated with an API key gets 403, so a leaked key cannot mint successors. Requests made with a key act as the key's owner (audit identity is the owning user), with the key's scope capped at the owner's current role; a disabled owner's keys stop working.
+         * @description A key may not carry more privilege than its creator's role, and the scope must be one of read/write/admin/inventory/runtime_events/iac. An inventory key may only submit package inventory (PUT /api/assets/{id}/package-inventory, PUT /api/package-inventory, MCP submit_package_inventory) and only an admin can create one. A runtime_events key may only deliver runtime sensor events (POST /api/runtime-events/{cluster}), reads nothing, and only an admin can create one. An iac key may only submit a Terraform plan (PUT /api/iac/plan), reads nothing, and only an admin can create one. Every key expires: omit `expires_at` to get the maximum lifetime (API_KEY_MAX_LIFETIME_DAYS, default 90 days); an `expires_at` in the past or beyond the maximum is 400. Creating a key needs a session: a request authenticated with an API key gets 403, so a leaked key cannot mint successors. Requests made with a key act as the key's owner (audit identity is the owning user), with the key's scope capped at the owner's current role; a disabled owner's keys stop working.
          */
         post: operations["createAPIKey"];
         delete?: never;
@@ -2302,6 +2322,31 @@ export interface components {
             cve_matchable_known: boolean;
             /** @description Empty when known. byoa_incomplete, byoa_stale, unknown_release, or an asset.CVEGap* value such as no_advisory_source, advisory_source_disabled, eol_distro, no_source_package_names. */
             gap: string;
+        };
+        IaCPlanFinding: {
+            /** @description The live posture check ID. */
+            check_id: string;
+            title: string;
+            /** @enum {string} */
+            severity: "info" | "low" | "medium" | "high" | "critical";
+            /** @description Plan address, e.g. module.net.aws_security_group.web[0]. */
+            resource: string;
+            /** @description The live asset type the check judged. */
+            asset_type: string;
+            remediation: string;
+        };
+        IaCPlanResult: {
+            findings: components["schemas"]["IaCPlanFinding"][];
+            /** @description Planned resources a translator read. */
+            resources: number;
+            /** @description Resource and check pairs a check settled. */
+            checks_evaluated: number;
+            /** @description Resource and check pairs a check could not settle before apply. Not clean. */
+            checks_unknown: number;
+            /** @description The fail_on threshold asked for; empty for none. */
+            fail_on: string;
+            /** @description Whether a finding is at or above fail_on; false without a threshold. */
+            failed: boolean;
         };
         RuntimeEventsResult: {
             /** @description Objects in the request (matched + unmatched + ignored). */
@@ -3006,6 +3051,18 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        FindingCodeLink: {
+            finding_id: string;
+            /** @enum {string} */
+            source: "iac" | "cspm";
+            /** @description The declaring repository. */
+            repo: string;
+            /** @description The IaC resource key, or the live resource ID. */
+            resource: string;
+            file?: string;
+            line?: number;
+            resolved: boolean;
+        };
         /** @description Full assembled detail for one finding — the connected-graph context plus reasoning and score factors. */
         FindingContext: {
             id: string;
@@ -3066,6 +3123,10 @@ export interface components {
             notes_known: boolean;
             /** @description Unexpired notes people (or agents, until confirmed) attached to the finding, newest first. Context only: they never change the score or the suppression. Absent when notes_known is false or there are none. */
             notes?: components["schemas"]["FindingNote"][];
+            /** @description False when the code-to-cloud links could not be read. code_links is then absent, which is not the same as there being no link. */
+            code_links_known: boolean;
+            /** @description The same check's finding across a Terraform state ownership (defined_in) edge: for a live finding, the IaC findings in the repository that declares the resource, matched by Terraform type and name; for an IaC finding, the live findings on the resources it declares. A declared finding never closes a live one. Absent when code_links_known is false or there are none. */
+            code_links?: components["schemas"]["FindingCodeLink"][];
             /** @description Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing. */
             narrative?: string;
             /** @description Scanner-native: the exact URL/endpoint the check matched (including historical external-scanner evidence). */
@@ -3765,7 +3826,7 @@ export interface components {
             has_kev?: boolean;
             /** @description Historical active-scan evidence recorded a high/critical exposure on the asset. */
             exploitable?: boolean;
-            /** @description Internet-exposed and carries a privilege-escalation path. */
+            /** @description Workload within 2 hops of the internet that executes as an identity with a privilege-escalation path. Never set on the identity itself; false also covers unmeasured reach. */
             toxic_combo?: boolean;
             /** @description Worst enriched finding score on the asset (0-100). */
             max_score?: number;
@@ -3776,9 +3837,9 @@ export interface components {
              * @enum {string}
              */
             encryption?: "unencrypted" | "encrypted" | "unknown";
-            /** @description Config-level public accessibility of a data store (public S3 bucket, publicly-accessible RDS/CloudSQL); distinct from exposed. */
+            /** @description Config-level public accessibility (public_tier 1 or 2): a public S3 or GCS bucket, a public resource policy, a publicly accessible RDS/CloudSQL instance; distinct from exposed. */
             public?: boolean;
-            /** @description Grades public: 0 not public, 1 possible (S3 public-access-block missing/unlocked, no public policy/ACL observed), 2 confirmed unauthenticated access. */
+            /** @description Grades public: 0 not public, 1 possible (configuration permits it, e.g. S3 public-access-block missing/unlocked or a publicly accessible database), 2 confirmed (a public policy, ACL or IAM binding such as allUsers), 3 unknown (the exposure reads failed; neither public nor private). */
             public_tier?: number;
             /** @description Graph reach distance. -2 means unmeasured (also assumed for an omitted legacy field), -1 means no path within the measured depth, and 0–3 means reachable. Zero may be inherited and does not by itself prove direct public exposure. */
             internet_hops?: number;
@@ -4422,7 +4483,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        APIKeyScope: "read" | "write" | "admin" | "inventory" | "runtime_events";
+        APIKeyScope: "read" | "write" | "admin" | "inventory" | "runtime_events" | "iac";
         APIKey: {
             id: string;
             name: string;
@@ -5170,6 +5231,50 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             /** @description Body over 4 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    putIaCPlan: {
+        parameters: {
+            query?: {
+                /** @description The lowest severity that makes `failed` true. */
+                fail_on?: "info" | "low" | "medium" | "high" | "critical";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    format_version: string;
+                    resource_changes?: Record<string, never>[];
+                    configuration?: Record<string, never>;
+                };
+            };
+        };
+        responses: {
+            /** @description The plan's findings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IaCPlanResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Body over 32 MiB. */
             413: {
                 headers: {
                     [name: string]: unknown;

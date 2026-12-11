@@ -59,6 +59,14 @@ type Result struct {
 	// predicate, severity grading or wording forces one full-asset re-check per
 	// connector instead of leaving the edit dark on every unchanged asset.
 	Logic string
+	// HookKeys are the asset metadata keys the check's evaluability hooks
+	// (Conclusive, Settles) read, sorted and deduped; nil when it has none. A
+	// consumer that projects an asset's metadata down to the keys a check needs
+	// must keep these too, or a hook judges a projection that lost its evidence.
+	HookKeys []string
+	// HookDynamic is true when a hook could not be analysed statically.
+	// TestEvaluabilityHooksAreAnalysable keeps it false everywhere.
+	HookDynamic bool
 	// TimeDependent is true when the check reads the wall clock (time.Now,
 	// time.Since, time.Until) anywhere it reaches. Its answer on an unchanged
 	// asset can change from one day to the next, so the sync worker re-evaluates
@@ -156,21 +164,32 @@ func Scan(dir string) (map[string]Result, error) {
 			if !isCheckType(cl.Type) && !elided[cl] {
 				return true
 			}
-			id, violates := checkFields(cl)
+			id, violates, hooks := checkFields(cl)
 			if id == "" {
 				return true
 			}
 			logic, clock := s.logicOf(cl)
+			var r Result
+			for _, h := range hooks {
+				keys, dynamic := s.hookKeys(h)
+				r.HookKeys = append(r.HookKeys, keys...)
+				r.HookDynamic = r.HookDynamic || dynamic
+			}
+			sort.Strings(r.HookKeys)
+			r.HookKeys = dedupe(r.HookKeys)
+			r.Logic, r.TimeDependent = logic, clock
 			if violates == nil {
-				out[id] = Result{Dynamic: true, Logic: logic, TimeDependent: clock}
+				r.Dynamic = true
+				out[id] = r
 				return true
 			}
-			keys, dynamic := s.keysOf(violates, map[string]bool{})
+			keys, dynamic := s.keysOf(violates, map[string]bool{}, false)
 			sort.Strings(keys)
 			probes, unresolved := s.probesOf(violates, map[string]bool{})
 			sort.Strings(probes)
 			sort.Strings(unresolved)
-			out[id] = Result{Keys: dedupe(keys), Dynamic: dynamic, Probes: dedupe(probes), Unresolved: dedupe(unresolved), Logic: logic, TimeDependent: clock}
+			r.Keys, r.Dynamic, r.Probes, r.Unresolved = dedupe(keys), dynamic, dedupe(probes), dedupe(unresolved)
+			out[id] = r
 			return false // a Check literal never nests another
 		})
 	}
@@ -182,11 +201,13 @@ func isCheckType(e ast.Expr) bool {
 	return ok && id.Name == "Check"
 }
 
-// checkFields pulls the literal ID and the Violates expression out of a Check
-// composite literal. A non-literal ID yields "" (the caller skips it).
-func checkFields(cl *ast.CompositeLit) (string, ast.Expr) {
+// checkFields pulls the literal ID, the Violates expression and the
+// evaluability hooks (Conclusive, Settles) out of a Check composite literal. A
+// non-literal ID yields "" (the caller skips it).
+func checkFields(cl *ast.CompositeLit) (string, ast.Expr, []ast.Expr) {
 	var id string
 	var violates ast.Expr
+	var hooks []ast.Expr
 	for _, el := range cl.Elts {
 		kv, ok := el.(*ast.KeyValueExpr)
 		if !ok {
@@ -205,9 +226,11 @@ func checkFields(cl *ast.CompositeLit) (string, ast.Expr) {
 			}
 		case "Violates":
 			violates = kv.Value
+		case "Conclusive", "Settles":
+			hooks = append(hooks, kv.Value)
 		}
 	}
-	return id, violates
+	return id, violates, hooks
 }
 
 type scanner struct {
@@ -361,128 +384,6 @@ func normalizedTokens(src []byte) string {
 	return strings.Join(toks, " ")
 }
 
-// keysOf walks an expression (a func literal, or an identifier naming a
-// package-level func) and returns every metadata key it reads.
-func (s *scanner) keysOf(e ast.Expr, seen map[string]bool) ([]string, bool) {
-	switch v := e.(type) {
-	case *ast.FuncLit:
-		return s.keysIn(v.Body, nil, seen)
-	case *ast.Ident:
-		fd, ok := s.funcs[v.Name]
-		if !ok {
-			return nil, true // not a package-level func — unanalysable
-		}
-		if seen[v.Name] {
-			return nil, false
-		}
-		seen[v.Name] = true
-		return s.keysIn(fd.Body, nil, seen)
-	default:
-		return nil, true
-	}
-}
-
-// keysIn walks a function body. bound maps a parameter name to the string
-// literals the caller passed for it, so a helper that indexes Metadata with its
-// own parameter (observedNone(a, "encryption")) still resolves to a real key.
-func (s *scanner) keysIn(body *ast.BlockStmt, bound map[string][]string, seen map[string]bool) ([]string, bool) {
-	if body == nil {
-		return nil, true
-	}
-	var keys []string
-	dynamic := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.IndexExpr:
-			if !isMetadataSelector(node.X) {
-				return true
-			}
-			switch idx := node.Index.(type) {
-			case *ast.BasicLit:
-				if idx.Kind == token.STRING {
-					if v, err := strconv.Unquote(idx.Value); err == nil {
-						keys = append(keys, v)
-					}
-					return true
-				}
-				dynamic = true
-			case *ast.Ident:
-				if vals, ok := bound[idx.Name]; ok {
-					keys = append(keys, vals...)
-					return true
-				}
-				dynamic = true
-			default:
-				dynamic = true
-			}
-		case *ast.CallExpr:
-			id, ok := node.Fun.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			fd, ok := s.funcs[id.Name]
-			if !ok {
-				return true // builtin or imported: cannot read this asset's metadata
-			}
-			sub, subDyn := s.callKeys(fd, id.Name, node.Args, seen)
-			keys = append(keys, sub...)
-			dynamic = dynamic || subDyn
-		}
-		return true
-	})
-	return keys, dynamic
-}
-
-// callKeys resolves a call to a package-level func, binding string-literal
-// arguments to their parameter names before descending.
-func (s *scanner) callKeys(fd *ast.FuncDecl, name string, args []ast.Expr, seen map[string]bool) ([]string, bool) {
-	if seen[name] {
-		return nil, false
-	}
-	seen[name] = true
-	defer delete(seen, name)
-
-	bound := map[string][]string{}
-	for i, pname := range paramNames(fd) {
-		if i >= len(args) {
-			break
-		}
-		lit, ok := args[i].(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			continue
-		}
-		if v, err := strconv.Unquote(lit.Value); err == nil {
-			bound[pname] = append(bound[pname], v)
-		}
-	}
-	return s.keysIn(fd.Body, bound, seen)
-}
-
-// paramNames flattens a func's parameter names in declaration order ("_" and
-// unnamed params included as placeholders so positions stay aligned).
-func paramNames(fd *ast.FuncDecl) []string {
-	var out []string
-	if fd.Type.Params == nil {
-		return out
-	}
-	for _, f := range fd.Type.Params.List {
-		if len(f.Names) == 0 {
-			out = append(out, "")
-			continue
-		}
-		for _, n := range f.Names {
-			out = append(out, n.Name)
-		}
-	}
-	return out
-}
-
-// isMetadataSelector reports whether e is an X.Metadata selector.
-func isMetadataSelector(e ast.Expr) bool {
-	sel, ok := e.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "Metadata"
-}
-
 func dedupe(in []string) []string {
 	if len(in) == 0 {
 		return nil
@@ -571,6 +472,25 @@ func Render(scanned map[string]Result) []byte {
 		if scanned[id].Dynamic {
 			fmt.Fprintf(&b, "\t%q: true,\n", id)
 		}
+	}
+	b.WriteString("}\n\n")
+	b.WriteString(`// derivedHookKeys maps a check ID to the asset metadata keys its evaluability
+// hooks (Conclusive, Settles) read. Register stamps them onto Check.HookKeys.
+`)
+	b.WriteString("var derivedHookKeys = map[string][]string{\n")
+	for _, id := range ids {
+		r := scanned[id]
+		if len(r.HookKeys) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\t%q: {", id)
+		for i, k := range r.HookKeys {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "%q", k)
+		}
+		b.WriteString("},\n")
 	}
 	b.WriteString("}\n\n")
 	b.WriteString(`// derivedLogicDigests maps a check ID to a digest of its literal and every

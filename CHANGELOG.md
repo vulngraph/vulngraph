@@ -28,7 +28,31 @@ contain breaking changes; they are called out in its entry.
 - `IMAGE_CONTENT_SCAN=on` searches the files of every image layer, including files a later layer deletes, for provider credentials, and
   `IMAGE_MALWARE_SHA256_FILE` matches them against an offline malware hash list. Findings never carry a
   secret's value, and a scan that reaches a cap opens a coverage finding.
-
+- vulngraph.ai has a live demo graph: a slice of the bundled demo connector's Acme estate after the correlation
+  rules, which you can drag, pan, zoom and inspect, with six guided questions from the example catalogue that
+  highlight where their query matches. `go run ./cmd/site-demo-gen` generates it from the demo connector, and
+  `scripts/check-site.py` now allows relative same-origin script files and nothing else.
+- 24 more worked graph questions in the Cypher catalogue: roles anyone can assume, people who federate into
+  escalating or secret-reading roles, the second ring of assets, identities and k8s workloads 1–3 hops from
+  the internet, exposure that was not measured, public, unencrypted or unread stores holding sensitive data,
+  pods holding cluster-admin or a cloud role, Okta users' admin reach, internet-reachable workloads running
+  KEV images, and exposed assets no repo declares. Each is tested on the graph engine against rows it must and
+  must not return.
+- IaC posture uses the live checks. Terraform resources are translated onto the asset types the
+  cloud collectors produce and judged by the posture registry, so 235 checks across AWS, GCP and
+  Azure settle a declaration and the finding carries the live check ID, the file and the line.
+  Terraform is evaluated with variable defaults, auto-loaded `.tfvars`, local module inputs,
+  locals and built-in functions. A check that needs a value known only after apply is counted
+  unknown (`iac_checks_unknown` on the repository), never clean
+  ([ADR 102](docs/adr/102-iac-posture-reuses-the-registry.md)).
+- Kubernetes manifests get the workload and RBAC checks; Helm templates are reported as a
+  coverage gap.
+- Dockerfile checks: root user, `ADD` from a URL, unpinned base image, piping a download to a
+  shell, disabled TLS verification and baked-in credentials.
+- `PUT /api/iac/plan` judges a `terraform show -json` plan from CI and can fail the build
+  (`fail_on`), with a new admin-minted `iac` API key scope ([guide](docs/iac-plan.md)).
+- Finding detail and MCP `get_finding_context` link a live finding and the IaC finding of the
+  same check through Terraform state ownership (`code_links`).
 - Agents can read the graph schema and the worked Cypher examples. `GET /api/graph/schema` returns every label,
   property, relationship and example as JSON, or a short Markdown digest with `?format=digest`, with an `ETag`.
   The MCP tools `get_graph_schema` (one label in full with `label`) and `list_graph_examples`, the MCP resources
@@ -208,7 +232,65 @@ contain breaking changes; they are called out in its entry.
 - A GuardDuty EKS runtime finding now attaches to the Kubernetes connector's pod when exactly one
   collected cluster states the EKS cluster's OIDC issuer and the pod is live. Before, its ARN-keyed id
   matched no asset.
-
+- The graph's `public` and `public_tier` agree: `public` is 1 exactly when the tier is possible (1) or confirmed
+  (2). A confirmed or possible grade now stands without a `public` flag, so a DynamoDB table, Backup vault or
+  other resource with a public resource policy, an MSK cluster with public brokers and a public EKS or GKE
+  endpoint read public where they read 0. GCS buckets, GCP images and disk snapshots, EBS and RDS snapshots and
+  AMIs now record `public_access` (confirmed or none) beside `public`, so a bucket with an `allUsers` or
+  `allAuthenticatedUsers` binding grades 2, not 1. A DynamoDB table or Backup vault whose resource policy could
+  not be read, an EBS or RDS snapshot whose share attribute could not be read, and an EKS cluster whose public
+  endpoint's allowlist came back empty record `public_access=unknown` (tier 3) instead of reading as not public.
+  The DSPM summary, its public lenses and the worklist count from these columns, so their counts can change. The
+  schema notes said a publicly accessible database is tier 2; it is 1.
+- Every resource-policy public check (DynamoDB, Backup, EFS, EventBridge, KMS, SQS, SNS, ECR, Secrets Manager
+  and Lambda) and `gcp-cloudsql-public-ip` now stay unevaluated on `public_access=unknown`. The EFS,
+  EventBridge, KMS, SQS, SNS, ECR and Secrets Manager collectors already recorded it for a policy they could not
+  decode, and a Cloud SQL instance returned without its IP configuration recorded it beside `public=false`;
+  those checks read both as clean, so the finding closed. It no longer does, and compliance evidence now keeps
+  every key a check's evaluability hooks read, so the controls those checks map to report unknown rather than
+  evaluated for such assets.
+- Compliance evidence agreed with the check runner only for keys a check's `Violates` reads. The ELBv2 FIPS and
+  PQC listener checks, the CloudFront PQC check and `gcp-cloudrun-unauthenticated` decided evaluability in
+  special cases the derivation could not see; they now declare it as hooks with derived keys, unchanged in
+  behaviour. A Cloud Run service with public ingress and an unread invoker binding now reads unknown in
+  compliance, as it already did for the finding. The key derivation marks a hook it cannot follow (a metadata
+  alias, the map passed to a helper, a method on the asset, a range over metadata) as unanalysable, and CI
+  fails on one, instead of deriving a short key set.
+- One-time costs after upgrading: the changed logic of those 15 checks changes the check registry fingerprint,
+  so each connector runs one full-asset check backfill; the new `public_access` keys change the metadata hash of
+  every snapshot, AMI, GCS bucket and GCP image, and of every EKS cluster that gains `public_access=unknown`, so
+  those assets are rewritten once; and private snapshots, AMIs, buckets and images, now graded `none`, join the
+  stale-exposure probes (more ClickHouse batches per sweep, bounded).
+- Go 1.26.12 and `golang.org/x/net` v0.64.0 (with `golang.org/x/crypto` v0.60.0), for
+  GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http` and
+  `x/net`.
+- The graph's `toxic_combo` flag is set again. It required internet exposure and a privilege-escalation
+  finding on the same node, but privilege-escalation findings sit on the identity and identities are
+  never internet-exposed, so the flag was 0 everywhere and `MATCH (a:Asset {toxic_combo: 1})` returned
+  nothing. It is now 1 on a workload (Asset or K8sWorkload) within 2 hops of the internet
+  (`internet_hops` 0-2) that executes as an identity with `privesc_count > 0`, through `ExecutesAs`,
+  `HasRole`, `ExecutesAsK8sWorkload`, or a pod's ServiceAccount. That covers a pod behind ingress and service, and an ECS service behind its load
+  balancer. The flag is never set on an identity. 0 means not observed or not reachable within 2 hops,
+  including nodes whose reach was not measured. The bound is on the workload: the enrichment
+  `toxic_combo` factor bounds the identity at 2 hops (so the workload at 1), so the flag can mark a pod
+  behind ingress and service whose role's finding the factor does not floor. Finding scores are
+  unchanged: the factor does not read the flag. Where the attack-path view can traverse the chain, it
+  now ends such a path at the identity the workload runs as rather than at the workload.
+- IaC findings now resolve when the code is fixed: a complete scan of the finding's source
+  (Terraform, manifests or Dockerfiles) in the repository that no longer raises it closes it. A
+  truncated or partial scan, or a check that went unknown, closes nothing. Findings of the
+  retired Terraform rules (security group, RDS, EBS, KMS, IAM), and module resources recorded
+  under the old address-only ID, close as `provider_closed`.
+- Terraform evaluation charges every built-in function call, nested calls included, to the per-scan
+  budget: nested `jsonencode` could allocate gigabytes from a few hundred bytes, and `distinct` or a
+  large literal converted to a list cost minutes per attribute. Expressions nest at most 64 nodes and
+  16 calls deep. A scan that spends its budget is partial, so its Terraform findings stay open.
+- The bespoke Terraform rules (public ACL, public access block, instance public IP) report an
+  unresolved attribute as undecided, so `acl = var.acl` no longer closes a public-ACL finding as
+  fixed.
+- `PUT /api/iac/plan` reads and bounds the body before taking one of its three plan slots, so a slow
+  sender cannot hold a slot. Kustomize directories are recognised by `kustomization.yaml` or
+  `kustomization.yml`; an extensionless `Kustomization` file is not read.
 - A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
   Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.
 - Workload-token exchange (`POST /api/auth/agent-token`) refuses a token whose header names a `typ`

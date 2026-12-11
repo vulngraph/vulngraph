@@ -104,6 +104,12 @@ type Result struct {
 	// matching stored finding with the closure's reason
 	// (internal/jobs/sync_provider.go reconcileProviderClosures).
 	ClosedFindings []FindingClosure
+
+	// UndecidedFindings are the IDs of findings their producer could neither
+	// raise nor clear this sweep: an IaC check that could not evaluate the
+	// declaration. The lifecycle treats them as observed, so a stored finding
+	// among them is not closed on the strength of a check that went unknown.
+	UndecidedFindings []string
 }
 
 // FindingClosure is a provider's report that one of its findings is closed.
@@ -175,6 +181,28 @@ const (
 	DefenderAlertsFamily = "defender:alerts"
 	DefenderAlertType    = "defender_alert"
 )
+
+// IaCFindingsFamily is the scope family the GitHub collector declares
+// complete, per repository and per IaC source ("<repository>/github:iac-
+// findings/<source>", the source one of IaCSources), when it read and judged
+// every file of that source on the default branch, so the IaC findings of that
+// source it emitted are everything the scan finds there; IaCFindingType is its
+// type label. Like the GuardDuty family it is a finding listing, never an
+// asset enumeration: forget does not list it, and the sync worker reads it only
+// to close stored IaC findings the scan no longer raises
+// (internal/jobs/sync_iac.go). The finding's iac_source metadata names its
+// source; one without it is a Terraform finding from before sources existed.
+const (
+	IaCFindingsFamily = "github:iac-findings"
+	IaCFindingType    = "iac_finding"
+)
+
+// IaCSources are the IaC sources claimed separately, so a templated manifest
+// does not keep a fixed Terraform finding open.
+var IaCSources = []string{"terraform", "kubernetes", "dockerfile"}
+
+// IaCSourceKey is the finding metadata key naming the IaC source.
+const IaCSourceKey = "iac_source"
 
 // MarkComplete records a proven-complete enumeration. It is the ONLY writer of
 // Result.CompletedEnumerations — a hand-rolled append bypasses the validation

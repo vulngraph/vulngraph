@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/vulngraph/vulngraph/internal/app/iacplan"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 )
@@ -25,6 +26,8 @@ var routeBodyLimits = map[string]int64{
 	// which the tool itself caps at pkginv.MaxBodyBytes; the headroom is the
 	// JSON-RPC envelope. This raises the cap for every MCP tool call.
 	"/api/mcp": pkginv.MaxBodyBytes + mcpEnvelopeBytes,
+	// A CI job's `terraform show -json` plan.
+	"/api/iac/plan": iacplan.MaxBodyBytes,
 }
 
 // mcpEnvelopeBytes is room for the JSON-RPC request around a tool's arguments.

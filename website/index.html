@@ -1,6 +1,11 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <!-- The browser enforces what scripts/check-site.py checks: only same-origin
+       scripts, styles and fetches, plus the star badge image. It also blocks
+       scripts the Cloudflare proxy injects (its challenge platform); the site
+       does not rely on them. check-site.py requires exactly this policy. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://img.shields.io; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Vulngraph is an open-source, self-hosted security graph for your cloud. Map assets, identities and vulnerabilities, then query access, exposure and software dependencies for product security, cloud security, and detection and response.">
@@ -21,6 +26,7 @@
   <header class="header wrap">
     <a class="brand" href="./" aria-label="Vulngraph home"><img src="assets/mark.svg" width="34" height="34" alt="">vulngraph</a>
     <nav aria-label="Main navigation">
+      <a class="nav-use-cases" href="#demo">Live demo</a>
       <a class="nav-use-cases" href="#architecture">Architecture</a>
       <a href="https://docs.vulngraph.ai/">Docs</a>
       <a class="github-link" href="https://github.com/vulngraph/vulngraph"><span>GitHub</span><img src="https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&amp;label=stars&amp;color=6ce3ca&amp;labelColor=172326" width="66" height="20" alt="Vulngraph repository star count" referrerpolicy="no-referrer"></a>
@@ -67,6 +73,21 @@
         <div class="product-bar"><div class="product-title"><img src="assets/mark.svg" alt="" width="22" height="22"><span>Graph explorer</span></div><span class="demo-label">Synthetic demo</span></div>
         <a class="product-image" href="assets/supply-chain.png" aria-label="Open the full-size graph explorer screenshot"><img src="assets/supply-chain.png" width="2000" height="1432" loading="lazy" alt="Actual Vulngraph graph explorer: a repository connects to the api-gateway service, its container image, the litellm package and internet exposure."></a>
         <figcaption><span>Actual product UI. Synthetic data.</span><a href="https://docs.vulngraph.ai/examples/">Query examples</a></figcaption>
+      </figure>
+    </section>
+    <section class="wrap section live-demo" id="demo" aria-labelledby="demo-title">
+      <div class="section-heading"><div><h2 id="demo-title">Try the demo graph</h2></div><p>A slice of what the bundled demo connector produces, after the same correlation rules a real install runs. Drag nodes, pan and zoom, select anything, or pick a question to highlight its path.</p></div>
+      <figure class="product">
+        <div class="product-bar"><div class="product-title"><img src="assets/mark.svg" alt="" width="22" height="22"><span>Acme demo graph</span></div><span class="demo-label">Demo data from the fictional Acme estate</span></div>
+        <div class="demo-body">
+          <div class="demo-stage">
+            <div class="demo-fallback"><p>The interactive graph needs JavaScript.</p><p><a href="https://docs.vulngraph.ai/getting-started/">Run the demo locally</a> or read the <a href="https://docs.vulngraph.ai/examples/">query examples</a>.</p></div>
+            <p class="demo-status sr-only" role="status"></p>
+            <div class="demo-zoom" role="group" aria-label="Zoom"><button type="button" data-zoom="in" aria-label="Zoom in">+</button><button type="button" data-zoom="out" aria-label="Zoom out">&minus;</button><button type="button" data-zoom="reset">Reset</button></div>
+          </div>
+          <div class="demo-panel"><div class="demo-panel-inner"><p class="demo-kicker">Guided questions</p><h3>Ask the graph</h3><p class="demo-note">With JavaScript on, pick a question from the product&rsquo;s example catalogue to highlight where it matches, or select a node to see its properties and relationships.</p></div></div>
+        </div>
+        <figcaption><span class="demo-legend" aria-hidden="true"><span class="kind-code">Code</span><span class="kind-internet">Internet</span><span class="kind-compute">Compute</span><span class="kind-network">Network</span><span class="kind-identity">Identity</span><span class="kind-data">Data</span></span><span>Generated from the demo connector. Risk scores need a running instance and are not shown. Ctrl or &#8984; + scroll, or pinch, to zoom; with the graph focused, arrow keys pan.</span><a href="#start-title">Run it locally</a></figcaption>
       </figure>
     </section>
     <section class="wrap section runtime" id="runtime" aria-labelledby="runtime-title">
@@ -211,5 +232,6 @@ docker compose exec serve /graph user create \
     <aside class="wrap scope"><span class="scope-label">Current scope</span><p>The graph models collected configuration. It is not a runtime sensor: it shows the events your Falco or Tetragon sensor reports, on the workload they happened on. Scheduled collection, change notifications and webhooks keep it current; see the <a href="https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md">roadmap</a> for what is next. Read the <a href="https://docs.vulngraph.ai/capabilities/">capabilities</a> and <a href="https://docs.vulngraph.ai/known-limitations/">current limitations</a>.</p></aside>
   </main>
   <footer class="wrap footer"><div><a class="brand" href="./"><img src="assets/mark.svg" width="28" height="28" alt="">vulngraph</a><p>Apache-2.0 · Self-hosted security graph</p></div><nav aria-label="Project links"><a href="https://docs.vulngraph.ai/">Documentation</a><a href="https://github.com/vulngraph/vulngraph/blob/main/CONTRIBUTING.md">Contribute</a><a href="https://github.com/vulngraph/vulngraph/blob/main/SECURITY.md">Security</a><a href="https://github.com/vulngraph/vulngraph/discussions">Discussions</a></nav></footer>
+  <script src="demo.js" defer></script>
 </body>
 </html>

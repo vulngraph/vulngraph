@@ -10,6 +10,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/app/iacplan"
 	"github.com/vulngraph/vulngraph/internal/app/mcp"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
@@ -27,6 +28,7 @@ func TestRestrictedScopeRoutesAreRegistered(t *testing.T) {
 		MCP:           mcp.NewHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
 		PkgInv:        pkginv.NewHandler(nil),
 		RuntimeEvents: runtimeevent.NewHandler(nil, nil),
+		IaCPlan:       iacplan.NewHandler(nil),
 	})
 	served := func(pattern string) string {
 		method, path, _ := strings.Cut(pattern, " ")
@@ -40,6 +42,7 @@ func TestRestrictedScopeRoutesAreRegistered(t *testing.T) {
 	scopes := auth.RestrictedScopeRoutes()
 	require.Contains(t, scopes, auth.ScopeRuntimeEvents)
 	require.Contains(t, scopes, auth.ScopeInventory)
+	require.Contains(t, scopes, auth.ScopeIaC)
 	for scope, patterns := range scopes {
 		require.NotEmpty(t, patterns, scope)
 		for _, pattern := range patterns {

@@ -304,3 +304,157 @@ func TestReduceEvidence_KeepsOCIEventDeliveryValues(t *testing.T) {
 	settled := asset.Asset{Provider: asset.ProviderOCI, Type: "oci_tenancy", Metadata: map[string]string{"event_notification_types": idp, "event_notification_unconfirmed_types": ""}}
 	require.True(t, chk.Evaluable(reduceEvidence(spec, settled)))
 }
+
+// Every key an evaluability hook reads reaches the sample with its value. A
+// hook can read keys its Violates does not, and a sample projected to
+// RequiredKeys alone hands the hook an asset stripped of the evidence it judges.
+func TestEvidenceSpecKeepsEveryHookKey(t *testing.T) {
+	reg := checks.Default()
+	svc := NewService(fakeFindings{}, &fakeInventory{}, reg, &fakeConnectors{})
+	hooks := 0
+	for _, chk := range reg.All() {
+		if chk.Conclusive == nil && chk.Settles == nil {
+			continue
+		}
+		hooks++
+		require.NotEmptyf(t, chk.HookKeys, "%s: hook keys were not derived", chk.ID)
+		spec := svc.evidenceSpec([]string{chk.ID})
+		for _, k := range chk.HookKeys {
+			require.Containsf(t, spec.Keys, k, "%s", chk.ID)
+			require.Containsf(t, spec.ValueKeys, k, "%s", chk.ID)
+		}
+	}
+	require.Positive(t, hooks)
+}
+
+// hookEvidence seeds, per hooked check, the evidence keys and the values that
+// drive its hooks into their different answers. It is written by hand from the
+// checks' source, not from the derived key sets, so a key the derivation
+// misses is still put on the asset here: the projected sample then loses it
+// and disagrees with the full asset.
+var hookEvidence = map[string]map[string][]string{
+	"aws-elbv2-listener-no-fips-tls": elbv2Evidence,
+	"aws-elbv2-listener-no-pqc-tls":  elbv2Evidence,
+	"aws-cloudfront-no-pqc-tls": {
+		"default_certificate":      {"true", "false"},
+		"minimum_protocol_version": {"TLSv1.3_2025", "TLSv1.2_2021", "TLSv1", "TLSv9_unknown"},
+	},
+	"gcp-cloudrun-unauthenticated": {
+		"public":         {"true", "false"},
+		"public_access":  {asset.PublicAccessConfirmed, asset.PublicAccessPossible, asset.PublicAccessNone, "unknown"},
+		"invoker_public": {"true", "false", "unknown"},
+	},
+	"gcp-cloudsql-public-ip": {
+		"public":                    {"true", "false"},
+		"public_access":             {asset.PublicAccessPossible, asset.PublicAccessNone, "unknown"},
+		"authorized_networks_world": {"true", "false"},
+	},
+	"cloudflare-access-bypass-everyone": cloudflarePolicyEvidence,
+	"cloudflare-access-allow-everyone":  cloudflarePolicyEvidence,
+	"cloudflare-access-no-policies":     cloudflarePolicyEvidence,
+	"cloudflare-tunnel-hostname-no-access-application": {
+		"ingress": {`[{"hostname":"app.example.test","service":"http://localhost:80","access_coverage":"none"}]`,
+			`[{"hostname":"app.example.test","service":"http://localhost:80","access_coverage":"full"}]`, `[]`, `not json`},
+	},
+}
+
+var elbv2Evidence = map[string][]string{
+	"type": {"application", "network", "gateway", "classic", "unknown"},
+	"tls_listener_policies": {"", "HTTPS:443=ELBSecurityPolicy-2016-08",
+		"HTTPS:443=ELBSecurityPolicy-TLS13-1-0-FIPS-PQ-2025-09", "HTTPS:443=ELBSecurityPolicy-TLS13-1-0-PQ-2025-09",
+		"HTTPS:443=ELBSecurityPolicy-TLS13-1-0-FIPS-2023-04", "HTTPS:443=Not-A-Policy",
+		"HTTPS:443=ELBSecurityPolicy-TLS13-1-0-FIPS-PQ-2025-09,TLS:8443=Not-A-Policy"},
+}
+
+var cloudflarePolicyEvidence = map[string][]string{
+	"policies": {`[{"decision":"bypass","include":["everyone"]}]`, `[{"decision":"allow","include":["everyone"]}]`,
+		`[{"decision":"allow","include":["group"]}]`, `[]`, `not json`},
+}
+
+// For every check with an evaluability hook, the compliance sample answers
+// Evaluable as the full asset does, over every combination of its evidence
+// keys absent or set to a seeded value, a probe value or a public_access
+// grade. The keys are the derived ones and hookEvidence's hand-written ones,
+// so a derivation that misses a key a hook reads fails here. Cloud Run
+// {public:true, public_access:possible, invoker_public:unknown} is unevaluable
+// in the runner and was evaluable once projected, before HookKeys.
+func TestReducedEvidenceAgreesWithTheFullAsset(t *testing.T) {
+	reg := checks.Default()
+	svc := NewService(fakeFindings{}, &fakeInventory{}, reg, &fakeConnectors{})
+	grades := []string{"true", "false", asset.PublicAccessConfirmed, asset.PublicAccessPossible, asset.PublicAccessNone, "unknown"}
+	for _, chk := range reg.All() {
+		if chk.Conclusive == nil && chk.Settles == nil {
+			continue
+		}
+		t.Run(chk.ID, func(t *testing.T) {
+			spec := svc.evidenceSpec([]string{chk.ID})
+			seeded := hookEvidence[chk.ID]
+			var keys []string
+			for _, k := range slices.Concat(chk.RequiredKeys, chk.HookKeys, slices.Sorted(maps.Keys(seeded))) {
+				if !slices.Contains(keys, k) {
+					keys = append(keys, k)
+				}
+			}
+			valuesFor := func(k string) []string {
+				vs := []string{""}
+				for _, v := range slices.Concat(seeded[k], chk.ProbeValues, grades) {
+					if !slices.Contains(vs, v) {
+						vs = append(vs, v)
+					}
+				}
+				return vs
+			}
+			values := make([][]string, len(keys))
+			combos := 1
+			for i, k := range keys {
+				values[i] = valuesFor(k)
+				combos *= len(values[i]) + 1 // the extra index is an absent key
+			}
+			require.LessOrEqual(t, combos, 1<<17, "too many combinations for %d keys", len(keys))
+			evaluable := 0
+			for i := 0; i < combos; i++ {
+				meta := map[string]string{}
+				n := i
+				for j, k := range keys {
+					if v := n % (len(values[j]) + 1); v < len(values[j]) {
+						meta[k] = values[j][v]
+					}
+					n /= len(values[j]) + 1
+				}
+				full := asset.Asset{Provider: chk.Provider, Type: chk.AssetType, Metadata: meta}
+				want := chk.Evaluable(full)
+				if want {
+					evaluable++
+				}
+				require.Equalf(t, want, chk.Evaluable(reduceEvidence(spec, full)), "%s on %v", chk.ID, meta)
+			}
+			if seeded != nil {
+				require.Positive(t, evaluable, "the seeded evidence must reach an evaluable asset")
+				require.Less(t, evaluable, combos, "the seeded evidence must reach an unevaluable asset")
+			}
+		})
+	}
+	run, ok := reg.ByID("gcp-cloudrun-unauthenticated")
+	require.True(t, ok)
+	repro := asset.Asset{Provider: asset.ProviderGCP, Type: "cloudrun_service",
+		Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessPossible, "invoker_public": "unknown"}}
+	require.False(t, run.Evaluable(repro))
+	require.False(t, run.Evaluable(reduceEvidence(svc.evidenceSpec([]string{run.ID}), repro)))
+}
+
+// A Cloud SQL instance returned without its IP configuration is recorded
+// public=false beside public_access=unknown: the public-IP control has no
+// evidence for it, so compliance must not count it as evaluated.
+func TestCloudSQLUnknownExposureIsUnevaluated(t *testing.T) {
+	reg := checks.Default()
+	const id = "gcp-cloudsql-public-ip"
+	svc := NewService(fakeFindings{}, &fakeInventory{}, reg, &fakeConnectors{})
+	spec := svc.evidenceSpec([]string{id})
+	instance := func(meta map[string]string) asset.Asset {
+		return reduceEvidence(spec, asset.Asset{Provider: asset.ProviderGCP, Type: "cloudsql_instance", Metadata: meta})
+	}
+	unknown := instance(map[string]string{"public": "false", "public_access": "unknown"})
+	require.Equal(t, evUnevaluated, svc.classify(id, []asset.Asset{unknown}))
+	private := instance(map[string]string{"public": "false", "public_access": asset.PublicAccessNone, "authorized_networks_world": "false"})
+	require.Equal(t, evEvaluated, svc.classify(id, []asset.Asset{private}))
+}

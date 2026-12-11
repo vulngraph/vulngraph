@@ -417,7 +417,10 @@ func NewGraph(assets []asset.Asset) Graph {
 			// so it is never `confirmed`). Keyed on public_access rather than
 			// `public` because these collectors grade the tier and never set the
 			// boolean.
-			if a.Metadata["public_access"] != "" {
+			// An unknown tier (an EKS endpoint whose allowlist was not
+			// returned) is no evidence of an entry point.
+			switch a.Metadata["public_access"] {
+			case asset.PublicAccessPossible, asset.PublicAccessConfirmed:
 				g.publicManaged = append(g.publicManaged, a)
 			}
 		case "human_identity":

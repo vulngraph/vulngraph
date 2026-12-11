@@ -56,7 +56,7 @@ notifications from your cloud providers.
   local models. [Outbound connections](https://docs.vulngraph.ai/configuration/#network-egress) are documented.
 
 Connects to AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Cloudflare, Okta and Google Workspace.
-[See it in action](https://docs.vulngraph.ai/examples/).
+[See it in action](https://docs.vulngraph.ai/examples/), or [try the demo graph](https://vulngraph.ai/#demo) in your browser.
 
 ## Quickstart
 
@@ -84,6 +84,7 @@ with no database, see [quick scan](https://docs.vulngraph.ai/quick-scan/).
 |---|---|
 | **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity, and Oracle Cloud (object storage, compute, Kubernetes Engine, volumes, networking, Vault, IAM) and Cloudflare (DNS records, Access applications and policies, Tunnels). |
 | **Posture and identity** | About 900 checks across AWS, GCP, Azure, Oracle Cloud, Cloudflare and Kubernetes, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](https://docs.vulngraph.ai/cspm-coverage/)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
+| **Infrastructure as code** | Terraform, Kubernetes manifests and Dockerfiles in connected repositories, judged by the same posture checks as the deployed resource (235 checks settle a Terraform declaration), plus a CI endpoint for Terraform plans ([IaC](https://docs.vulngraph.ai/capabilities/#iac), [plans in CI](https://docs.vulngraph.ai/iac-plan/)). |
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
 | **Runtime context** | Events from the Falco, Tetragon, Sysdig Secure or GuardDuty sensors you already run, attached to the workload they happened on, with container drift and the image findings and exposure of what they hit, shown on the asset page and given to the assistant and MCP. GuardDuty, GCP SCC and Defender for Cloud detections are imported as findings. A person can mark a rule as expected, and critical events can raise alert-only findings if you opt in. ([How](https://docs.vulngraph.ai/runtime-events/).) |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |

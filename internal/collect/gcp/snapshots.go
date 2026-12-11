@@ -84,6 +84,7 @@ func publicMetadata(ctx context.Context, kind, name, selfLink, status string, pu
 		return md
 	}
 	md["public"] = fmt.Sprintf("%t", p)
+	md["public_access"] = publicAccessTier(p)
 	return md
 }
 

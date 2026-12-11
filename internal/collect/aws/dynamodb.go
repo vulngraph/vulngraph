@@ -160,6 +160,8 @@ func readDynamoDBTable(ctx context.Context, client dynamodbAPI, name string, sca
 	case errors.As(err, &notFound):
 		meta["public_access"] = asset.PublicAccessNone
 	default:
+		// Unread, not absent: the graph grades an absent tier not public.
+		meta["public_access"] = publicAccessUnknown
 		ok = false
 	}
 	return ok

@@ -355,7 +355,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// Runs on skipped sweeps too: the can_escalate_to edges must keep being
 	// re-stamped (freshness eviction, see above).
 	if runErr == nil {
-		ciemEdges, dangling := ciemEscalationEdges(ciemInput, ciemResult.Paths)
+		ciemEdges, dangling := ciem.EscalationEdges(ciemInput, ciemResult.Paths)
 		if dangling > 0 {
 			log.FromContext(ctx).Debug().Int("dangling", dangling).
 				Msg("ciem: escalation targets outside this sweep's asset set, not written")
@@ -495,6 +495,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		reconcileGuardDutyFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
 		reconcileDefenderAlerts(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
 		reconcileProviderClosures(ctx, w.findings, c.ID, res.ClosedFindings, recorded.emitted)
+		reconcileIaCFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted, res.UndecidedFindings)
 	}
 
 	// On a successful full ingest (not skipped), store the new fingerprint so the

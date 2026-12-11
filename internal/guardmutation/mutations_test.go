@@ -2672,6 +2672,29 @@ var mutations = []Mutation{
 			"table the variable could bind to, changes the JSON of every shipped query that returns an unlabelled node",
 	},
 	{
+		Guard: "TestEngineParity_Generated", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_engine.go",
+		Old:  "\tcase graphnative.ClassRejected:\n\t\treturn &explore.QueryRejection{Reason: ne.Message}",
+		New:  "\tcase graphnative.ClassRejected:\n\t\treturn errors.New(ne.Message)",
+		Why: "a native rejection that is no longer a QueryRejection turns a caller's 400 into an engine failure (500), " +
+			"where Ladybug answers the same malformed query with a 400",
+	},
+	{
+		Guard: "TestEngineParity_Service", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_load.go",
+		Old:  "\t\tbatch.Rows = append(batch.Rows, u)", New: "\t\tbatch.Rows = append(batch.Rows[:0], u)",
+		Why: "an in-place score or signal refresh that writes only its last row leaves the native graph serving " +
+			"stale scores and signals that Ladybug's refresh replaced",
+	},
+	{
+		Guard: "TestSavedQueryDetectionKeys_EngineParity", Pkg: "./cmd/graph",
+		File: "internal/app/graphstore/native_load.go",
+		Old:  "\tif err := l.b.AddRel(relTable, src, dst, vs); err != nil {",
+		New:  "\tif relTable == \"GrantsAdmin\" {\n\t\treturn nil\n\t}\n\tif err := l.b.AddRel(relTable, src, dst, vs); err != nil {",
+		Why: "a rel table the native loader drops changes the detection keys of every saved query that walks it, " +
+			"so each would alert once on the engine switch",
+	},
+	{
 		Guard: "TestCorpusParses", Pkg: "./internal/cypher",
 		File: "internal/cypher/parser_pattern.go",
 		Old:  "\tcase p.acceptWord(\"SHORTEST\"):\n\t\trec.Kind = RecursiveShortest\n\tcase p.acceptWord(\"TRAIL\"):",

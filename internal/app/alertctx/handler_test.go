@@ -52,7 +52,7 @@ func TestHandler_OK_SnakeCaseAndNeverNull(t *testing.T) {
 	assert.Equal(t, map[string]any{}, a["findings"].(map[string]any)["by_severity"])
 	assert.Equal(t, []any{}, a["findings"].(map[string]any)["must_fix"])
 	assert.Equal(t, float64(7), a["asset"].(map[string]any)["risk_score"])
-	assert.Equal(t, "graph engine", a["asset"].(map[string]any)["risk_score_source"])
+	assert.Equal(t, "graph", a["asset"].(map[string]any)["risk_score_source"])
 }
 
 func TestHandler_PrivilegesAndUnavailableReason(t *testing.T) {

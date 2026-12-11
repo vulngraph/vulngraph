@@ -178,7 +178,7 @@ func engineSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc *
 	svc.WithSyncMetrics(metrics)
 
 	return jobs.EngineSyncFn(func(ctx context.Context) error {
-		ctx, end := obs.SpanJob(ctx, "graph engine.rebuild")
+		ctx, end := obs.SpanJob(ctx, "graph.rebuild")
 		defer end()
 		return svc.SyncIfLoadSetChanged(ctx, loadSetMarker{marker}, assetSvc, assetSvc, signals)
 	})

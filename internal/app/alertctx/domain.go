@@ -144,7 +144,7 @@ type RiskScoreSource string
 const (
 	// RiskSourceEngine: the post-BFS score the graph engine serves, raised by the risk of
 	// what the asset can reach.
-	RiskSourceEngine RiskScoreSource = "graph engine"
+	RiskSourceEngine RiskScoreSource = "graph"
 	// RiskSourceStored: the ClickHouse asset row's score, without propagation;
 	// served when the graph engine is unavailable or does not hold the asset.
 	RiskSourceStored RiskScoreSource = "stored"

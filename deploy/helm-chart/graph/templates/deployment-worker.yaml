@@ -4,6 +4,10 @@
 {{ include "graph.datastoreEnv" (dict "Values" .Values) }}
 {{ include "graph.appSecretEnv" . }}
 {{ include "graph.awsEnv" . }}
+{{- with .Values.worker.iacSandboxMemoryMiB }}
+- name: IAC_SANDBOX_MEMORY_MIB
+  value: {{ . | quote }}
+{{- end }}
 {{- if .Values.ladybug.enabled }}
 {{- with .Values.ladybug.bufferPoolMB }}
 - name: LADYBUG_BUFFER_MB

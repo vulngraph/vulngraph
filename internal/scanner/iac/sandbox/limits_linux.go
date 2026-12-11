@@ -8,16 +8,17 @@ import (
 	"syscall"
 )
 
-// applyLimits bounds this process: CPU time, memory (the runtime's soft limit,
-// and RLIMIT_DATA above it so a runaway allocation fails rather than taking
-// the pod's memory), and goroutine stacks.
+// applyLimits bounds this process: CPU time, memory (RLIMIT_DATA at the hard
+// ceiling, so a runaway allocation fails in this process rather than taking
+// the pod's memory, and the runtime's soft limit below it), and goroutine
+// stacks.
 func applyLimits(l Limits) error {
 	debug.SetMaxStack(l.Stack)
-	debug.SetMemoryLimit(l.Memory)
+	debug.SetMemoryLimit(softLimit(l.Memory))
 	if err := setCPU(l); err != nil {
 		return err
 	}
-	data := uint64(l.Memory) + 512<<20 // headroom for the runtime above its soft limit
+	data := uint64(l.Memory)
 	if err := syscall.Setrlimit(syscall.RLIMIT_DATA, &syscall.Rlimit{Cur: data, Max: data}); err != nil {
 		return fmt.Errorf("applyLimits: RLIMIT_DATA: %w", err)
 	}

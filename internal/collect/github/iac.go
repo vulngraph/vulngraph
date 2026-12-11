@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	neturl "net/url"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,10 +70,12 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 			if len(files) == 0 {
 				return
 			}
-			scan, gaps := scanTerraform(ctx, r, files)
+			scan, gaps, failed := scanTerraform(ctx, r, files)
 			issues, parseErrs := scan.Issues, scan.ParseErrors
 			mu.Lock()
-			posture[r.FullName] = newIaCPosture(r, scan.Evaluated, scan.Unknown, scan.Undecided)
+			p := newIaCPosture(r, scan.Evaluated, scan.Unknown, scan.Undecided)
+			p.TerraformFailed = failed
+			posture[r.FullName] = p
 			mu.Unlock()
 			if scan.Truncated {
 				repositoryCache(ctx).degrade(coveragePartial, kindIaCTFEval)
@@ -105,11 +108,18 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 
 // scanTerraform runs one repository's Terraform scan: the byte-level caps in
 // this process, then the parse and evaluation in a sandboxed child. It returns
-// the scan and, sorted, why it is incomplete: a file left out before parsing
-// leaves the files' coverage partial, and a child that failed leaves the
-// whole Terraform scan truncated. Either way nothing the scan might have
-// raised closes.
-func scanTerraform(ctx context.Context, r repo, files map[string]string) (iac.Result, []string) {
+// the scan, why it is incomplete (sorted), and whether a child failed. A file
+// left out before parsing leaves the files' coverage partial.
+//
+// When the whole scan fails, each module directory (Terraform's unit of
+// evaluation) is scanned on its own to find the ones that fail, and the rest
+// are scanned again together, so one bad file leaves out only its own module.
+// That result is partial (Truncated): a module scanned without the one that
+// calls it reads its variables as a root module would, so it may raise what
+// the caller's inputs would not, and nothing closes on it. At most
+// maxDirRetries directories are retried, within retryWindow; past either,
+// the whole scan stays truncated.
+func scanTerraform(ctx context.Context, r repo, files map[string]string) (iac.Result, []string, bool) {
 	kept, left := iac.Preflight(files)
 	var gaps []string
 	for name, why := range left {
@@ -118,19 +128,79 @@ func scanTerraform(ctx context.Context, r repo, files map[string]string) (iac.Re
 	if len(left) > 0 {
 		repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
 	}
-	scan, err := sandbox.Scan(ctx, kept, sandbox.DefaultLimits)
-	if err != nil {
-		var f *sandbox.Failure
-		reason := err.Error()
-		if errors.As(err, &f) {
-			reason = "the scan " + f.Reason
-		}
-		gaps = append(gaps, reason)
-		scan = iac.Result{Truncated: true}
-		log.FromContext(ctx).Warn().Err(err).Str("repo", r.FullName).Msg("iac: sandboxed terraform scan failed — the scan is partial")
+	limits := sandbox.CurrentLimits()
+	run := func(ctx context.Context, files map[string]string) (iac.Result, error) {
+		return sandbox.Scan(ctx, files, limits)
+	}
+	scan, err := run(ctx, kept)
+	if err == nil {
+		sort.Strings(gaps)
+		return scan, gaps, false
+	}
+	log.FromContext(ctx).Warn().Err(err).Str("repo", r.FullName).Msg("iac: sandboxed terraform scan failed — retrying per module directory")
+	scan, failed := retryByDirectory(ctx, kept, run)
+	if len(failed) == 0 {
+		gaps = append(gaps, "the scan "+failureReason(err))
+	}
+	for dir, reason := range failed {
+		gaps = append(gaps, dir+"/: the scan "+reason)
 	}
 	sort.Strings(gaps)
-	return scan, gaps
+	scan.Truncated = true
+	return scan, gaps, true
+}
+
+// Retry bounds: directories retried one by one, and the time they may take.
+const (
+	maxDirRetries = 8
+	retryWindow   = 3 * time.Minute
+)
+
+// retryByDirectory scans each module directory on its own, then the ones
+// that succeeded together. failed names each directory left out and why; it
+// is empty, and the result too, when the retry could not narrow anything
+// down (one directory, too many, or every one failing).
+func retryByDirectory(ctx context.Context, files map[string]string, scan func(context.Context, map[string]string) (iac.Result, error)) (iac.Result, map[string]string) {
+	dirs := map[string]map[string]string{}
+	for name, content := range files {
+		d := path.Dir(name)
+		if dirs[d] == nil {
+			dirs[d] = map[string]string{}
+		}
+		dirs[d][name] = content
+	}
+	if len(dirs) < 2 || len(dirs) > maxDirRetries {
+		return iac.Result{}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, retryWindow)
+	defer cancel()
+	failed := map[string]string{}
+	good := map[string]string{}
+	for d, set := range dirs {
+		if _, err := scan(ctx, set); err != nil {
+			failed[d] = failureReason(err)
+			continue
+		}
+		for name, content := range set {
+			good[name] = content
+		}
+	}
+	if len(good) == 0 || len(failed) == 0 {
+		return iac.Result{}, nil
+	}
+	res, err := scan(ctx, good)
+	if err != nil {
+		return iac.Result{}, nil
+	}
+	return res, failed
+}
+
+func failureReason(err error) string {
+	var f *sandbox.Failure
+	if errors.As(err, &f) {
+		return f.Reason
+	}
+	return err.Error()
 }
 
 // scanIncompleteIssue is the coverage finding naming why a repository's
@@ -153,9 +223,13 @@ func scanIncompleteIssue(gaps []string) iac.Issue {
 //
 // Undecided holds the finding IDs of the unknown pairs: the lifecycle must
 // neither raise nor close those.
+//
+// TerraformFailed records that a sandboxed Terraform scan failed: the counts
+// then do not measure the repository, and are not published.
 type iacPosture struct {
 	Evaluated, Unknown int
 	Undecided          []string
+	TerraformFailed    bool
 }
 
 func newIaCPosture(r repo, evaluated, unknown int, undecided []iac.IssueKey) iacPosture {
@@ -167,7 +241,8 @@ func newIaCPosture(r repo, evaluated, unknown int, undecided []iac.IssueKey) iac
 }
 
 func (p iacPosture) add(o iacPosture) iacPosture {
-	return iacPosture{Evaluated: p.Evaluated + o.Evaluated, Unknown: p.Unknown + o.Unknown, Undecided: append(p.Undecided, o.Undecided...)}
+	return iacPosture{Evaluated: p.Evaluated + o.Evaluated, Unknown: p.Unknown + o.Unknown, Undecided: append(p.Undecided, o.Undecided...),
+		TerraformFailed: p.TerraformFailed || o.TerraformFailed}
 }
 
 // iacPostureMetadata is the github_repo metadata for a repository's scan. A
@@ -178,8 +253,8 @@ func iacPostureMetadata(coverage map[string]string, p iacPosture) map[string]str
 	for _, kind := range iacCoverageKinds {
 		read = read || coverage[kind] == coverageComplete || coverage[kind] == coveragePartial
 	}
-	if !read {
-		return nil
+	if !read || p.TerraformFailed {
+		return nil // unmeasured, not zero
 	}
 	return map[string]string{
 		"iac_checks_evaluated": strconv.Itoa(p.Evaluated),

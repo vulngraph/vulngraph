@@ -27,6 +27,12 @@ SRCSET_ATTRS = ("srcset", "imagesrcset")
 # Browsers drop ASCII whitespace and control characters inside a URL scheme.
 URL_IGNORED = re.compile(r"[\x00-\x20\x7f]")
 SCRIPT_TEXT = re.compile(r"<\s*script", re.I)
+# The browser-enforced policy the page must declare, first in <head>. The rules
+# below are defence in depth: this policy is what stops a parser differential.
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://img.shields.io; "
+       "connect-src 'self'; base-uri 'none'; form-action 'none'")
+# A CSS url() in an attribute (SVG fill, filter, mask) that leaves the page.
+EXTERNAL_CSS_URL = re.compile(r"url\(\s*['\"]?\s*(?:[a-z][a-z0-9+.-]*:|//|\\\\)", re.I)
 STAR_BADGE = "https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&label=stars&color=6ce3ca&labelColor=172326"
 
 
@@ -39,6 +45,9 @@ class Page(HTMLParser):
         self.script_tags = 0
         self.in_script = False
         self.svg = 0
+        self.head = False
+        self.head_first = None
+        self.csp = 0
         self.h1 = 0
         self.viewport = False
         self.description = False
@@ -50,6 +59,9 @@ class Page(HTMLParser):
         names = [name for name, _ in attrs]
         assert len(names) == len(set(names)), f"Duplicate attribute on <{tag}>: {names}"
         attrs = dict(attrs)
+        if self.head and self.head_first is None:
+            self.head_first = (tag, attrs)
+        self.head |= tag == "head"
         if tag == "html":
             self.lang = attrs.get("lang") == "en"
         if tag == "title":
@@ -59,7 +71,8 @@ class Page(HTMLParser):
         assert tag not in BANNED_TAGS, f"Unexpected active content: {tag}"
         for name, value in attrs.items():
             assert not name.startswith("on"), f"Inline event handler: {name}"
-            assert name not in {"style", "http-equiv"}, f"Unexpected attribute: {name}"
+            assert name != "style", f"Unexpected attribute: {name}"
+            assert not EXTERNAL_CSS_URL.search(value or ""), f"External url() in {name}"
             scheme = URL_IGNORED.sub("", value or "").lower()
             assert not scheme.startswith(("javascript:", "vbscript:")), f"Script URL in {name}"
         if tag == "script":
@@ -76,6 +89,10 @@ class Page(HTMLParser):
         if "id" in attrs:
             assert attrs["id"] not in self.ids, f"Duplicate ID: {attrs['id']}"
             self.ids.add(attrs["id"])
+        if "http-equiv" in attrs:
+            # The one http-equiv is the policy; refresh and the rest stay banned.
+            assert tag == "meta" and attrs == {"http-equiv": "Content-Security-Policy", "content": CSP}, f"Unexpected http-equiv: {attrs}"
+            self.csp += 1
         if tag == "meta":
             self.viewport |= attrs.get("name") == "viewport"
             self.description |= attrs.get("name") == "description" and bool(attrs.get("content"))
@@ -90,8 +107,7 @@ class Page(HTMLParser):
                 self.urls.append((tag, key, attrs[key], canonical, self.svg > 0))
         for key in SRCSET_ATTRS:
             for candidate in (attrs.get(key) or "").split(","):
-                url = candidate.strip().split(" ")[0]
-                if url:
+                for url in candidate.split()[:1]:
                     self.urls.append((tag, key, url, False, self.svg > 0))
 
     def handle_startendtag(self, tag, attrs):
@@ -108,12 +124,17 @@ class Page(HTMLParser):
 
     def handle_data(self, data):
         assert not (self.in_script and data.strip()), "Inline script content"
+        # An SVG <title> is an HTML integration point: a browser parses markup
+        # in it, while this parser reads it as text.
+        assert not (self.svg and self.lasttag == "title" and "<" in data), "Markup inside an SVG <title>"
 
 
 def check(html, root=ROOT):
     """Assert every rule over one page; returns the parsed page."""
     # Cloudflare, in front of the site, rewrites any address outside email_off into
     # "[email protected]", which breaks a copied command.
+    # A browser ends "<![CDATA[" in HTML content at the first ">", this parser at "]]>".
+    assert "<![" not in html, "CDATA or other <![ markup"
     outside = re.sub(r"<!--email_off-->.*?<!--/email_off-->", "", html, flags=re.S)
     for address in EMAIL.findall(outside):
         raise AssertionError(f"Wrap {address} in <!--email_off-->...<!--/email_off--> or Cloudflare rewrites it")
@@ -125,6 +146,8 @@ def check(html, root=ROOT):
     # CDATA, a title, a broken tag) is markup this check cannot vouch for.
     assert len(SCRIPT_TEXT.findall(html)) == page.script_tags, "Script markup outside a script element"
     assert page.h1 == 1 and page.title and page.viewport and page.description and page.lang
+    assert page.csp == 1, f"Expected exactly one Content-Security-Policy meta, found {page.csp}"
+    assert page.head_first == ("meta", {"http-equiv": "Content-Security-Policy", "content": CSP}), "The policy must be the first element in <head>"
     for tag, attr, url, canonical, in_svg in page.urls:
         parsed = urlsplit(url)
         # A backslash reads as a slash, so "\\host" and "/\\host" are external.

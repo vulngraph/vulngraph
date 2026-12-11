@@ -17,7 +17,11 @@ async function load({ reduceMotion = true } = {}) {
   const dom = new JSDOM(html.replace('<script src="demo.js" defer></script>', ''), { runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   w.matchMedia = (q) => ({ matches: reduceMotion && q.includes('reduce') });
-  w.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve(structuredClone(graph)) });
+  const requests = [];
+  w.fetch = (url) => {
+    requests.push(String(url));
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(structuredClone(graph)) });
+  };
   w.SVGElement.prototype.setPointerCapture = () => {};
   w.SVGElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, width: 900, height: 514 });
   for (const [prop, size] of [['clientWidth', 900], ['clientHeight', 514]]) {
@@ -25,9 +29,14 @@ async function load({ reduceMotion = true } = {}) {
   }
   w.eval(script);
   const d = w.document;
-  for (let i = 0; i < 100 && !d.querySelector('.demo-stage.is-ready'); i++) await new Promise((r) => setTimeout(r, 5));
-  assert.ok(d.querySelector('.demo-stage.is-ready'), 'the demo started');
-  return { w, d, $: (sel) => d.querySelector(sel) };
+  await until(d, '.demo-stage.is-ready', 'the demo started');
+  return { w, d, requests, $: (sel) => d.querySelector(sel) };
+}
+
+// Waits for a selector to match, polling for up to two seconds.
+async function until(d, selector, what) {
+  for (let i = 0; i < 400 && !d.querySelector(selector); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(d.querySelector(selector), what);
 }
 
 function key(w, target, k, init = {}) {
@@ -123,10 +132,28 @@ test('a plain wheel scrolls the page; ctrl+wheel zooms', async () => {
   assert.doesNotMatch($('.demo-graph > g').getAttribute('transform'), /scale\(1\)$/);
 });
 
-test('the animated settle ends inside the stage', async () => {
+test('the animated settle finishes inside the stage', async () => {
   const { d } = await load({ reduceMotion: false });
-  await new Promise((r) => setTimeout(r, 300));
-  for (const n of d.querySelectorAll('.demo-node')) assert.doesNotMatch(n.getAttribute('transform'), /NaN/);
+  assert.equal(d.querySelector('.demo-stage.is-settled'), null, 'animating, not yet settled');
+  await until(d, '.demo-stage.is-settled', 'the layout settled');
+  for (const n of d.querySelectorAll('.demo-node')) {
+    const [x, y] = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(n.getAttribute('transform')).slice(1).map(Number);
+    assert.ok(x >= 0 && x <= 900 && y >= 0 && y <= 514, `${n.getAttribute('aria-label')} at ${x},${y}`);
+  }
+});
+
+test('the page declares its policy first and the demo fetches only its own graph', async () => {
+  const { d, requests } = await load();
+  const first = d.head.firstElementChild;
+  assert.equal(first.getAttribute('http-equiv'), 'Content-Security-Policy');
+  assert.match(first.getAttribute('content'), /^default-src 'none'; script-src 'self';/);
+  for (const q of d.querySelectorAll('.demo-question')) q.click();
+  for (const n of d.querySelectorAll('.demo-node')) n.dispatchEvent(new d.defaultView.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.deepEqual(requests, ['demo-graph.json']);
+  for (const el of d.querySelectorAll('#demo [src], #demo [href]')) {
+    const url = el.getAttribute('src') ?? el.getAttribute('href');
+    assert.ok(!/^[a-z][a-z0-9+.-]*:|^\/\//i.test(url) || url.startsWith('https://docs.vulngraph.ai/'), `${el.tagName} ${url}`);
+  }
 });
 
 test('builds its DOM without HTML strings or eval', () => {

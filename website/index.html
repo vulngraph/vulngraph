@@ -1,6 +1,11 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <!-- The browser enforces what scripts/check-site.py checks: only same-origin
+       scripts, styles and fetches, plus the star badge image. It also blocks
+       scripts the Cloudflare proxy injects (its challenge platform); the site
+       does not rely on them. check-site.py requires exactly this policy. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://img.shields.io; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Vulngraph is an open-source, self-hosted security graph for your cloud. Map assets, identities and vulnerabilities, then query access, exposure and software dependencies for product security, cloud security, and detection and response.">

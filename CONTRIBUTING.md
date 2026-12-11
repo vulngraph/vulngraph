@@ -188,8 +188,9 @@ frontend build yourself.
 ### The website
 
 `website/` is the source of [vulngraph.ai](https://vulngraph.ai/): static HTML and CSS, no build step. The
-one script, `website/demo.js`, draws the live demo from `website/demo-graph.json`; `check-site.py` allows only
-relative same-origin script files, with no inline code, handlers or external hosts. Change the site in the
+one script, `website/demo.js`, draws the live demo from `website/demo-graph.json`. The page declares a
+Content-Security-Policy that limits scripts, styles and fetches to the site itself (and images to it and the star
+badge); `check-site.py` requires that exact policy and rejects inline code, handlers and external hosts as well. Change the site in the
 same pull request as the feature it describes, and check it with `python3 scripts/check-site.py`. A connector type that the page does not name fails
 `TestEveryConnectorTypeIsDocumented`. The `vulngraph.github.io` repository publishes the directory from
 `main` every hour, and the "Website published" workflow fails if the live site falls behind.

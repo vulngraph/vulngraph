@@ -63,16 +63,18 @@
     H = Math.max(320, stage.clientHeight);
     build();
     place();
+    // The stage is marked settled once the layout stops moving.
     if (reduceMotion) {
       settle(ITERATIONS);
       draw();
+      stage.classList.add("is-settled");
     } else {
       var left = ITERATIONS;
       (function frame() {
         settle(Math.min(8, left));
         left -= 8;
         draw();
-        if (left > 0) window.requestAnimationFrame(frame);
+        if (left > 0) window.requestAnimationFrame(frame); else stage.classList.add("is-settled");
       })();
     }
     stage.classList.add("is-ready");

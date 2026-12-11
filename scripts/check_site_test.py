@@ -7,7 +7,7 @@ spec = importlib.util.spec_from_file_location("check_site", Path(__file__).with_
 check_site = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_site)
 
-HEAD = '<html lang="en"><head><meta name="viewport" content="x"><meta name="description" content="x"><title>x</title></head><body><h1>x</h1>'
+HEAD = '<html lang="en"><head>' + f'<meta http-equiv="Content-Security-Policy" content="{check_site.CSP}">' + '<meta name="viewport" content="x"><meta name="description" content="x"><title>x</title></head><body><h1>x</h1>'
 
 
 class CheckSiteTest(unittest.TestCase):
@@ -114,6 +114,39 @@ class CheckSiteTest(unittest.TestCase):
             '<a href="data:text/html,x">x</a>',
             '<meta http-equiv="Content-Security-Policy" content="script-src *">',
         )
+
+    def test_the_content_security_policy_is_required_exactly(self):
+        policy = f'<meta http-equiv="Content-Security-Policy" content="{check_site.CSP}">'
+        bare = HEAD.replace(policy, "")
+        for html in (
+            bare,
+            bare.replace("<head>", '<head><meta http-equiv="Content-Security-Policy" content="script-src *">'),
+            bare.replace("<head>", "<head>" + policy.replace("'none'", "'self'", 1)),
+            bare.replace("<head>", "<head>" + policy.replace("Content-Security-Policy", "content-security-policy")),
+            bare.replace("<head>", '<head><meta charset="utf-8">' + policy),
+            HEAD + policy,
+        ):
+            with self.subTest(html=html[:120]), self.assertRaises(AssertionError):
+                check_site.check(html + "</body></html>", self.root)
+        self.rejects(
+            '<meta http-equiv="refresh" content="0; url=https://evil.example/">',
+            '<meta http-equiv="set-cookie" content="a=b">',
+        )
+
+    def test_parser_differentials_are_rejected(self):
+        self.page('<svg><title id="t">A plain SVG title</title></svg>')
+        self.rejects(
+            # A browser ends this at the first ">", which this parser does not.
+            '<![CDATA[ > <img src="https://evil.example/x.png" alt="" width="1" height="1"> ]]>',
+            '<![if !IE]>x<![endif]>',
+            # An SVG <title> is an HTML integration point; this parser reads text.
+            '<svg><title><img src=https://evil.example/x.png><a href=javascript:alert(1)>y</a></title></svg>',
+            '<svg><title><script src="//evil.example/x.js"></script></title></svg>',
+            '<svg><rect fill="url(https://evil.example/x.svg#a)"/></svg>',
+            '<svg><rect filter="url( //evil.example/x.svg#a)"/></svg>',
+            '<svg><rect mask="url(\'data:image/svg+xml,x\')"/></svg>',
+        )
+        self.page('<svg><rect fill="url(#grid)"/></svg>')
 
     def test_svg_animation_is_banned(self):
         self.rejects(

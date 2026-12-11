@@ -251,6 +251,7 @@ func init() {
 		"LIST_SORT":     {1, 1, bindListSort},
 		"LIST_DISTINCT": {1, 1, bindListDistinct},
 		"RIGHT":         {2, 2, bindLeftRight(false)},
+		"PROPERTIES":    {2, 2, bindProperties},
 	}
 }
 
@@ -339,17 +340,20 @@ func bindLabel(b *binder, args []*cexpr) *cexpr {
 	for id, n := range ids {
 		parts[id] = n
 	}
-	e := unary(tString, func(v any) any {
-		switch x := v.(type) {
-		case nodeRef:
-			return b.cat.nodes[x.t].name
-		case relRef:
-			return b.cat.rels[x.t].name
-		}
-		return nil
-	})(b, args)
+	e := unary(tString, func(v any) any { return b.labelOf(v) })(b, args)
 	e.name = "LABEL(" + idName(a) + ",[" + strings.Join(parts, ",") + "])"
 	return e
+}
+
+// labelOf is a node's or rel's table name.
+func (b *binder) labelOf(v any) any {
+	switch x := v.(type) {
+	case nodeRef:
+		return b.cat.nodes[x.t].name
+	case relRef:
+		return b.cat.rels[x.t].name
+	}
+	return nil
 }
 
 func bindID(b *binder, args []*cexpr) *cexpr {
@@ -381,7 +385,14 @@ func bindPathList(nodes bool) func(*binder, []*cexpr) *cexpr {
 		if nodes {
 			k = tNode
 		}
-		return &cexpr{k: tList, elem: k, eval: func(r *runner, row []any) any {
+		elemSet := 0
+		if a.v != nil && a.v.recLen == a.v.name+"._LENGTH" {
+			elemSet = a.v.set + 1
+			if nodes {
+				elemSet = a.v.midSet + 1
+			}
+		}
+		return &cexpr{k: tList, elem: k, elemSet: elemSet, eval: func(r *runner, row []any) any {
 			v := a.eval(r, row)
 			if v == nil {
 				return nil

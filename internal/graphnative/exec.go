@@ -39,6 +39,9 @@ type Plan struct {
 	unionAll []bool
 	sets     *propSets
 	cat      *Catalog
+	// params are the parameters the query reads; a run without one of them
+	// fails, as Ladybug's execute does.
+	params []string
 }
 
 // Columns are the result's column names.
@@ -100,6 +103,11 @@ func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[stri
 			return nil, newError(ClassRuntime, "Runtime exception: parameter %s: %v", k, perr)
 		}
 		r.params[k] = pv
+	}
+	for _, name := range p.params {
+		if _, ok := r.params[name]; !ok {
+			return nil, newError(ClassRuntime, "Parameter %s not found.", name)
+		}
 	}
 	defer func() {
 		if rec := recover(); rec != nil {

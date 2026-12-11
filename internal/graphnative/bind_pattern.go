@@ -26,6 +26,7 @@ type relPos struct {
 type recSpec struct {
 	kind     cypher.RecursiveKind
 	min, max int
+	filter   *recFilter // nil without a recursive filter
 }
 
 // idAnchor is an id equality (or IN) on a node, usable to look the node up
@@ -72,13 +73,10 @@ type matchStage struct {
 // pattern predicates, with sub set: their variables stay out of the scope
 // that follows.
 func (b *binder) bindMatch(m *cypher.Match) stage {
-	if m.Hint != nil {
-		unsupported("a join hint")
-	}
-	return b.bindPatternMatch(m.Pattern, m.Where, m.Optional)
+	return b.bindPatternMatch(m.Pattern, m.Where, m.Hint, m.Optional)
 }
 
-func (b *binder) bindPatternMatch(parts []*cypher.PatternPart, where cypher.Expr, optional bool) *matchStage {
+func (b *binder) bindPatternMatch(parts []*cypher.PatternPart, where cypher.Expr, hint *cypher.JoinNode, optional bool) *matchStage {
 	ms := &matchStage{optional: optional}
 	outer := map[int]bool{}
 	for _, v := range b.sc.vars {
@@ -102,6 +100,9 @@ func (b *binder) bindPatternMatch(parts []*cypher.PatternPart, where cypher.Expr
 			partOfSlot[plan.path.slot] = pi
 		}
 		ms.parts = append(ms.parts, plan)
+	}
+	if hint != nil {
+		b.checkHint(hint, parts)
 	}
 	if where != nil {
 		for _, c := range splitAnd(where) {
@@ -286,7 +287,7 @@ func idAnchorAST(e cypher.Expr) (anchorAST, bool) {
 // clause's conjuncts.
 func (b *binder) bindPart(pp *cypher.PatternPart, ms *matchStage, anchors *[]anchorAST, _ int) *partPlan {
 	if pp.Shortest != cypher.PathPlain {
-		unsupported("shortestPath(); use * SHORTEST")
+		b.rejectPathFunction(pp)
 	}
 	el := pp.Element
 	plan := &partPlan{anchors: map[int]idAnchor{}}
@@ -452,6 +453,9 @@ func (b *binder) bindRelVar(rp *cypher.RelPattern) *relPos {
 		}
 		sort.Ints(mids)
 		v.midSet = b.sets.intern(b.cat, true, mids)
+		if f := rp.Recursive.Filter; f != nil {
+			pos.rec.filter = b.bindRecFilter(f, v, tables, mids)
+		}
 	}
 	if rp.Variable != "" {
 		b.sc.declare(v)
@@ -464,10 +468,7 @@ func (b *binder) recursive(rp *cypher.RelPattern) *recSpec {
 	rec := rp.Recursive
 	switch rec.Kind {
 	case cypher.RecursiveWShortest, cypher.RecursiveAllWShortest:
-		unsupported("weighted shortest paths")
-	}
-	if rec.Filter != nil {
-		unsupported("a recursive relationship filter")
+		b.rejectWeight(rp, rec.WeightProperty)
 	}
 	spec := &recSpec{kind: rec.Kind, min: 1, max: b.opts.MaxPathDepth}
 	if rec.Min != nil {
@@ -481,6 +482,9 @@ func (b *binder) recursive(rp *cypher.RelPattern) *recSpec {
 	}
 	if spec.min < 0 || spec.min > spec.max {
 		fail(ClassRejected, "Binder exception: Lower bound of rel %s is greater than upperBound.", rp.Variable)
+	}
+	if (rec.Kind == cypher.RecursiveShortest || rec.Kind == cypher.RecursiveAllShortest) && spec.min != 1 {
+		fail(ClassRejected, "Binder exception: Lower bound of shortest/all_shortest path must be 1.")
 	}
 	return spec
 }

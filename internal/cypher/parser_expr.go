@@ -353,6 +353,14 @@ func (p *parser) parseFunctionCall() Expr {
 // parseArgument parses a function argument: an expression, a Kùzu lambda
 // (x -> body, (x, y) -> body) or a named argument (name := value).
 func (p *parser) parseArgument() Expr {
+	e := p.parseArgumentExpr()
+	if l, ok := e.(*Lambda); ok {
+		l.Text = strings.TrimSpace(p.src[l.Pos.Offset:p.toks[p.i-1].end])
+	}
+	return e
+}
+
+func (p *parser) parseArgumentExpr() Expr {
 	start := p.peek()
 	if p.isNameStart() {
 		switch {
@@ -453,7 +461,9 @@ func (p *parser) parseQuantifier() Expr {
 		p.expectWord("IN")
 		q.List = p.parseExpr()
 		p.expectWord("WHERE")
+		start := p.peek().pos.Offset
 		q.Where = p.parseExpr()
+		q.WhereText = strings.TrimSpace(p.src[start:p.toks[p.i-1].end])
 	})
 	p.expect(tokRParen, "')' to close "+t.upper()+"(…)")
 	return q

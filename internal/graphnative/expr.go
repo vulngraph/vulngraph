@@ -20,6 +20,11 @@ type cexpr struct {
 	// elemV describes a list's node or rel elements (collect(n)), so UNWIND
 	// can bind them with n's tables.
 	elemV *varInfo
+	// elemSet is 1 + the property set of a list's node or rel elements
+	// when they all share one (nodes(r) of a variable-length rel), else 0.
+	elemSet int
+	// fields are a struct's keys, when known at bind time.
+	fields []string
 	// konst is set for a literal, with its value.
 	konst bool
 	val   any
@@ -31,7 +36,7 @@ func constExpr(v any, k kind, name string) *cexpr {
 
 func varExpr(v *varInfo) *cexpr {
 	slot := v.slot
-	return &cexpr{eval: func(_ *runner, row []any) any { return row[slot] }, k: v.k, elem: v.elem, name: v.name, deps: []int{slot}, v: v}
+	return &cexpr{eval: func(_ *runner, row []any) any { return row[slot] }, k: v.k, elem: v.elem, name: v.name, deps: []int{slot}, v: v, fields: v.fields}
 }
 
 func mergeDeps(es ...*cexpr) []int {
@@ -120,12 +125,9 @@ func (b *binder) expr(e cypher.Expr) *cexpr {
 	case *cypher.Quantifier:
 		return b.quantifier(x)
 	case *cypher.PatternExpr:
-		return b.existsPattern([]*cypher.PatternPart{{Element: x.Element}}, nil, cypher.SubqueryExists, cypher.FormatExpr(x))
+		return b.existsPattern([]*cypher.PatternPart{{Element: x.Element}}, nil, nil, cypher.SubqueryExists, cypher.FormatExpr(x))
 	case *cypher.Subquery:
-		if x.Hint != nil {
-			unsupported("a join hint")
-		}
-		return b.existsPattern(x.Pattern, x.Where, x.Kind, cypher.FormatExpr(x))
+		return b.existsPattern(x.Pattern, x.Where, x.Hint, x.Kind, cypher.FormatExpr(x))
 	case *cypher.LabelCheck:
 		fail(ClassRejected, "Parser exception: a label predicate (n:Label) is not supported; use label(n) = 'Label'")
 	}
@@ -140,6 +142,9 @@ func unsupported(what string) {
 
 func (b *binder) param(x *cypher.Parameter) *cexpr {
 	name := x.Name
+	if !slices.Contains(b.plan.params, name) {
+		b.plan.params = append(b.plan.params, name)
+	}
 	k, elem := tAny, tAny
 	if v, ok := b.params[name]; ok {
 		k = kindOf(v)
@@ -152,13 +157,23 @@ func (b *binder) param(x *cypher.Parameter) *cexpr {
 
 func (b *binder) property(x *cypher.PropertyAccess) *cexpr {
 	if x.Key == "*" {
-		unsupported("n.*")
+		fail(ClassRejected, "Binder exception: Cannot bind %s.* as a single property expression.", cypher.FormatExpr(x.Subject))
 	}
 	s := b.expr(x.Subject)
 	key := x.Key
 	name := s.name + "." + key
 	if s.v != nil && s.v.unwound {
 		name = "STRUCT_EXTRACT(" + s.name + "," + key + ")"
+		switch key {
+		case "_ID":
+			e := bindID(b, []*cexpr{s})
+			e.name = name
+			return e
+		case "_LABEL":
+			e := unary(tString, func(v any) any { return b.labelOf(v) })(b, []*cexpr{s})
+			e.name, e.deps = name, s.deps
+			return e
+		}
 	}
 	switch s.k {
 	case tNode, tRel:
@@ -259,10 +274,11 @@ func (b *binder) list(x *cypher.ListLit) *cexpr {
 		}
 	}
 	var elemV *varInfo
+	var fields []string
 	if len(items) > 0 {
-		elemV = items[0].v
+		elemV, fields = items[0].v, items[0].fields
 	}
-	return &cexpr{k: tList, elem: elem, elemV: elemV, name: "LIST_CREATION(" + strings.Join(names, ",") + ")", deps: mergeDeps(items...),
+	return &cexpr{k: tList, elem: elem, elemV: elemV, fields: fields, name: "LIST_CREATION(" + strings.Join(names, ",") + ")", deps: mergeDeps(items...),
 		eval: func(r *runner, row []any) any {
 			out := make([]any, len(items))
 			for i, it := range items {
@@ -285,7 +301,7 @@ func (b *binder) mapLit(x *cypher.MapLit) *cexpr {
 		vals[i] = b.expr(en.Value)
 		names[i] = vals[i].name
 	}
-	return &cexpr{k: tStruct, name: "STRUCT_PACK(" + strings.Join(names, ",") + ")", deps: mergeDeps(vals...),
+	return &cexpr{k: tStruct, fields: keys, name: "STRUCT_PACK(" + strings.Join(names, ",") + ")", deps: mergeDeps(vals...),
 		eval: func(r *runner, row []any) any {
 			sv := &structVal{keys: keys, vals: make([]any, len(vals))}
 			for i, v := range vals {

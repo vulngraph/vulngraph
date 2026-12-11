@@ -55,7 +55,7 @@ func Compile(cat *Catalog, query string, opts Options) (plan *Plan, err error) {
 	}
 	branches := append([]*cypher.SingleQuery{q.Head}, unionQueries(q)...)
 	for i, sq := range branches {
-		b := &binder{cat: cat, opts: opts, sets: plan.sets, params: params, sc: newScope()}
+		b := &binder{cat: cat, opts: opts, sets: plan.sets, params: params, sc: newScope(), src: query, plan: plan}
 		sp, cols := b.bindSingle(sq)
 		if i == 0 {
 			plan.cols = cols
@@ -96,6 +96,8 @@ type varInfo struct {
 	// an unwound node as a struct field, and names it STRUCT_EXTRACT(w,id)
 	// (measured).
 	unwound bool
+	// fields are a struct variable's keys, when known at bind time.
+	fields []string
 }
 
 type scope struct {
@@ -121,6 +123,8 @@ type binder struct {
 	nslots int
 	sc     *scope
 	agg    *aggCollector // set while binding an aggregating projection's items
+	src    string        // the query text, for messages that quote it
+	plan   *Plan
 }
 
 func (b *binder) newSlot() int {
@@ -140,7 +144,7 @@ func (b *binder) bindSingle(sq *cypher.SingleQuery) (*singlePlan, []string) {
 			if e.k != tList && e.k != tAny {
 				fail(ClassRejected, "Binder exception: %s has data type %s but LIST was expected.", e.name, e.k)
 			}
-			v := &varInfo{name: c.Variable, slot: b.newSlot(), k: e.elem}
+			v := &varInfo{name: c.Variable, slot: b.newSlot(), k: e.elem, fields: e.fields}
 			if e.elemV != nil {
 				cp := *e.elemV
 				cp.name, cp.slot = c.Variable, v.slot
@@ -186,6 +190,15 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 		}
 	}
 	for _, it := range p.Items.Items {
+		if star := b.starItems(it.Expr); star != nil {
+			if !isReturn {
+				fail(ClassRejected, "Binder exception: Expression in WITH must be aliased (use AS).")
+			}
+			for _, pa := range star {
+				items = append(items, item{expr: pa})
+			}
+			continue
+		}
 		items = append(items, item{expr: it.Expr, alias: it.Alias, text: it.Text})
 	}
 	aggregating := false
@@ -222,7 +235,7 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 			}
 			name = e.name
 		}
-		v := &varInfo{name: name, slot: b.newSlot(), k: e.k, elem: e.elem}
+		v := &varInfo{name: name, slot: b.newSlot(), k: e.k, elem: e.elem, fields: e.fields}
 		if e.v != nil {
 			cp := *e.v
 			cp.name, cp.slot = name, v.slot

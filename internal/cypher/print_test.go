@@ -28,7 +28,10 @@ func stripSpelling(v reflect.Value) {
 		}
 		for i := 0; i < v.NumField(); i++ {
 			f := v.Field(i)
-			if v.Type() == reflect.TypeOf(ProjectionItem{}) && v.Type().Field(i).Name == "Text" {
+			name := v.Type().Field(i).Name
+			if (v.Type() == reflect.TypeOf(ProjectionItem{}) && name == "Text") ||
+				(v.Type() == reflect.TypeOf(Lambda{}) && name == "Text") ||
+				(v.Type() == reflect.TypeOf(Quantifier{}) && name == "WhereText") {
 				f.SetString("")
 				continue
 			}

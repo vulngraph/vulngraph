@@ -21,12 +21,16 @@ type matchSink struct {
 	emitted int
 	// limit stops after this many matches (EXISTS); 0 is unbounded.
 	limit int
+	// row is the row being matched, which a recursive filter evaluates
+	// its predicates in.
+	row []any
 }
 
 func (ms *matchStage) open(r *runner, next sink) sink { return &matchSink{r: r, st: ms, next: next} }
 
 func (s *matchSink) push(row []any) bool {
 	s.emitted = 0
+	s.row = row
 	if s.checks(s.st.pre, row) {
 		if !s.part(0, row) {
 			return false
@@ -252,32 +256,47 @@ func (s *matchSink) step(pi int, o *order, k int, row []any) bool {
 }
 
 // assemblePath builds a part's path value in pattern order, every element
-// rendered with the path's own property sets.
+// rendered with the path's own property sets, except the rels and nodes of
+// a variable-length rel whose recursive filter projects properties: those
+// keep the projection (measured).
 func (s *matchSink) assemblePath(p *partPlan, row []any) *pathVal {
 	pv := &pathVal{}
-	defer func() {
-		for i := range pv.nodes {
-			pv.nodes[i].set = p.path.midSet
-		}
-		for i := range pv.rels {
-			pv.rels[i].set = p.path.set
-		}
-	}()
+	node := func(n nodeRef, set int) {
+		n.set = set
+		pv.nodes = append(pv.nodes, n)
+	}
+	rel := func(r relRef, set int) {
+		r.set = set
+		pv.rels = append(pv.rels, r)
+	}
 	for i, np := range p.nodes {
 		n, ok := row[np.v.slot].(nodeRef)
 		if !ok {
 			return nil
 		}
-		pv.nodes = append(pv.nodes, n)
+		node(n, p.path.midSet)
 		if i == len(p.rels) {
 			break
 		}
 		switch r := row[p.rels[i].v.slot].(type) {
 		case relRef:
-			pv.rels = append(pv.rels, r)
+			rel(r, p.path.set)
 		case *pathVal:
-			pv.nodes = append(pv.nodes, r.nodes...)
-			pv.rels = append(pv.rels, r.rels...)
+			nodeSet, relSet := p.path.midSet, p.path.set
+			if f := p.rels[i].rec.filter; f != nil {
+				if f.projectsNodes {
+					nodeSet = p.rels[i].v.midSet
+				}
+				if f.projectsRels {
+					relSet = p.rels[i].v.set
+				}
+			}
+			for _, m := range r.nodes {
+				node(m, nodeSet)
+			}
+			for _, e := range r.rels {
+				rel(e, relSet)
+			}
 		}
 	}
 	return pv
@@ -359,9 +378,11 @@ type walkHop struct {
 }
 
 // walk enumerates every walk of rp.rec.min..max hops from from (TRAIL: no
-// repeated rel; ACYCLIC: no repeated node).
+// repeated rel; ACYCLIC: no repeated node). A recursive filter's node
+// predicate holds for the nodes between the ends, not the ends (measured).
 func (s *matchSink) walk(from nodeRef, rp *relPos, dirs []graphmem.Direction, reverse bool, to *nodePos, yield func(rel any, nbr nodeRef) bool) bool {
 	spec := rp.rec
+	f := spec.filter
 	var stack []walkHop
 	var visit func(cur nodeRef, depth int) bool
 	visit = func(cur nodeRef, depth int) bool {
@@ -372,10 +393,13 @@ func (s *matchSink) walk(from nodeRef, rp *relPos, dirs []graphmem.Direction, re
 				return false
 			}
 		}
-		if depth == spec.max {
+		if depth == spec.max || (depth > 0 && !s.nodeOK(f, cur)) {
 			return true
 		}
 		return s.hop(cur, rp, dirs, func(e relRef, nbr nodeRef) bool {
+			if !s.relOK(f, e) {
+				return true
+			}
 			switch spec.kind {
 			case cypher.RecursiveTrail:
 				if slices.ContainsFunc(stack, func(h walkHop) bool { return h.rel.t == e.t && h.rel.edge == e.edge }) {
@@ -437,9 +461,11 @@ func nodeKey(n nodeRef) bfsKey { return bfsKey{t: n.t, row: n.row} }
 
 // shortest is * SHORTEST and * ALL SHORTEST: a breadth-first search from
 // from, then one shortest path (or every one) to each node it reached
-// within the bounds.
+// within the bounds. A recursive filter's node predicate holds for every
+// node but the source, the far end included (measured).
 func (s *matchSink) shortest(from nodeRef, rp *relPos, dirs []graphmem.Direction, reverse bool, to *nodePos, yield func(rel any, nbr nodeRef) bool) bool {
 	spec := rp.rec
+	f := spec.filter
 	all := spec.kind == cypher.RecursiveAllShortest
 	dist := map[bfsKey]int{nodeKey(from): 0}
 	parents := map[bfsKey][]bfsParent{}
@@ -451,6 +477,9 @@ func (s *matchSink) shortest(from nodeRef, rp *relPos, dirs []graphmem.Direction
 		for _, cur := range frontier {
 			ck := nodeKey(cur)
 			s.hop(cur, rp, dirs, func(e relRef, nbr nodeRef) bool {
+				if !s.relOK(f, e) || !s.nodeOK(f, nbr) {
+					return true
+				}
 				nk := nodeKey(nbr)
 				d, seen := dist[nk]
 				switch {
@@ -509,14 +538,14 @@ func (s *matchSink) pathsTo(nk bfsKey, suffix []walkHop, parents map[bfsKey][]bf
 
 // existsPattern binds a pattern predicate, EXISTS or COUNT subquery: a
 // MATCH over the current row whose variables do not escape.
-func (b *binder) existsPattern(parts []*cypher.PatternPart, where cypher.Expr, k cypher.SubqueryKind, name string) *cexpr {
+func (b *binder) existsPattern(parts []*cypher.PatternPart, where cypher.Expr, hint *cypher.JoinNode, k cypher.SubqueryKind, name string) *cexpr {
 	saved := b.sc
 	inner := newScope()
 	for _, n := range saved.order {
 		inner.declare(saved.vars[n])
 	}
 	b.sc = inner
-	ms := b.bindPatternMatch(parts, where, false)
+	ms := b.bindPatternMatch(parts, where, hint, false)
 	b.sc = saved
 	var deps []int
 	outer := map[int]bool{}

@@ -206,66 +206,18 @@ func (b *binder) withLocal(name string, k kind, elemV *varInfo, e cypher.Expr) (
 	return b.expr(e), v.slot
 }
 
+// comprehension refuses [x IN l WHERE p | m] as Ladybug does: its grammar
+// has no list comprehension, so a WHERE is a parser exception, and
+// [x IN l | m] is a one-element list of the bitwise OR (x IN l) | m, which
+// never binds: x IN l is BOOL (measured).
 func (b *binder) comprehension(x *cypher.ListComprehension) *cexpr {
-	if x.Where != nil && x.Map != nil {
-		// Ladybug's grammar has no [x IN l WHERE p | m] (measured: a parser
-		// exception).
-		fail(ClassRejected, "Parser exception: a list comprehension with both WHERE and | is not supported")
+	if x.Where != nil {
+		fail(ClassRejected, "Parser exception: Invalid input <%s WHERE>: a list comprehension is not supported; use list_filter(list, x -> predicate)", x.Variable)
 	}
-	list := b.expr(x.List)
-	where, slot := b.withLocal(x.Variable, list.elem, list.elemV, x.Where)
-	var mapE *cexpr
-	if x.Map != nil {
-		mapE, _ = b.withLocalSlot(x.Variable, slot, list, x.Map)
-	}
-	if where != nil {
-		requireBool(where)
-	}
-	k := list.elem
-	if mapE != nil {
-		k = mapE.k
-	}
-	deps := withoutSlot(mergeDeps(list, where, mapE), slot)
-	return &cexpr{k: tList, elem: k, name: cypher.FormatExpr(x), deps: deps, eval: func(r *runner, row []any) any {
-		lv := list.eval(r, row)
-		if lv == nil {
-			return nil
-		}
-		var out []any
-		for _, e := range lv.([]any) {
-			row[slot] = e
-			if where != nil && where.eval(r, row) != true {
-				continue
-			}
-			if mapE != nil {
-				e = mapE.eval(r, row)
-			}
-			out = append(out, e)
-		}
-		if out == nil {
-			out = []any{}
-		}
-		return out
-	}}
-}
-
-// withLocalSlot binds e with name bound to an already allocated slot.
-func (b *binder) withLocalSlot(name string, slot int, list *cexpr, e cypher.Expr) (*cexpr, int) {
-	saved := b.sc
-	inner := newScope()
-	for _, n := range saved.order {
-		inner.declare(saved.vars[n])
-	}
-	v := &varInfo{name: name, slot: slot, k: list.elem}
-	if list.elemV != nil {
-		cp := *list.elemV
-		cp.name, cp.slot = name, slot
-		v = &cp
-	}
-	inner.declare(v)
-	b.sc = inner
-	defer func() { b.sc = saved }()
-	return b.expr(e), slot
+	b.expr(&cypher.Binary{Op: cypher.OpIn, Left: &cypher.Variable{Name: x.Variable, Pos: x.Pos}, Right: x.List, Pos: x.Pos})
+	m := b.expr(x.Map)
+	fail(ClassRejected, "Binder exception: Function BITWISE_OR did not receive correct arguments:\nActual:   (BOOL,%s)\nExpected: (INT64,INT64) -> INT64", m.k)
+	return nil
 }
 
 func withoutSlot(deps []int, slot int) []int {
@@ -277,7 +229,11 @@ func (b *binder) quantifier(x *cypher.Quantifier) *cexpr {
 	where, slot := b.withLocal(x.Variable, list.elem, list.elemV, x.Where)
 	requireBool(where)
 	kindQ := x.Kind
-	return &cexpr{k: tBool, name: cypher.FormatExpr(x), deps: withoutSlot(mergeDeps(list, where), slot), eval: func(r *runner, row []any) any {
+	// Kùzu rewrites a quantifier to a lambda function, and names it so
+	// (measured: ALL(LIST_CREATION(1,2),x->x > 0), None(…), Single(…)).
+	fn := [...]string{cypher.QuantAll: "ALL", cypher.QuantAny: "ANY", cypher.QuantNone: "None", cypher.QuantSingle: "Single"}[kindQ]
+	name := fn + "(" + list.name + "," + x.Variable + "->" + x.WhereText + ")"
+	return &cexpr{k: tBool, name: name, deps: withoutSlot(mergeDeps(list, where), slot), eval: func(r *runner, row []any) any {
 		lv := list.eval(r, row)
 		if lv == nil {
 			return nil
@@ -285,6 +241,7 @@ func (b *binder) quantifier(x *cypher.Quantifier) *cexpr {
 		n := 0
 		items := lv.([]any)
 		for _, e := range items {
+			r.tick()
 			row[slot] = e
 			if where.eval(r, row) == true {
 				n++

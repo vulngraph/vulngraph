@@ -172,7 +172,10 @@ type FunctionCall struct {
 type Lambda struct {
 	Params []string
 	Body   Expr
-	Pos    Pos
+	// Text is the lambda's source text as written, which Kùzu names its
+	// function call's column by.
+	Text string
+	Pos  Pos
 }
 
 // NamedArg is a Kùzu named function argument: name := value.
@@ -222,7 +225,9 @@ type Quantifier struct {
 	Variable string
 	List     Expr
 	Where    Expr
-	Pos      Pos
+	// WhereText is Where's source text, which Kùzu names the column by.
+	WhereText string
+	Pos       Pos
 }
 
 // ListComprehension is [Variable IN List WHERE Where | Map]. Where or Map

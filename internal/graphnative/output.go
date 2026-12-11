@@ -31,6 +31,12 @@ type propSets struct {
 func newPropSets() *propSets { return &propSets{byKey: map[string]int{}} }
 
 func (ps *propSets) intern(cat *Catalog, node bool, tables []int) int {
+	return ps.internNames(cat, node, tables, nil)
+}
+
+// internNames is intern restricted to names, in that order: a recursive
+// filter's projection. nil names keeps every column.
+func (ps *propSets) internNames(cat *Catalog, node bool, tables []int, names []string) int {
 	var b strings.Builder
 	if node {
 		b.WriteString("n:")
@@ -39,6 +45,9 @@ func (ps *propSets) intern(cat *Catalog, node bool, tables []int) int {
 	}
 	for _, t := range tables {
 		b.WriteString(strconv.Itoa(t) + ",")
+	}
+	if names != nil {
+		b.WriteString("|" + strings.Join(names, ","))
 	}
 	key := b.String()
 	if id, ok := ps.byKey[key]; ok {
@@ -66,6 +75,9 @@ func (ps *propSets) intern(cat *Catalog, node bool, tables []int) int {
 				s.names = append(s.names, c.Name)
 			}
 		}
+	}
+	if names != nil {
+		s.names = names
 	}
 	for i, t := range tables {
 		ix := map[string]int{}

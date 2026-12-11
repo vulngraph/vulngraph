@@ -187,7 +187,7 @@ func appendNodeValues(vals []any, label string, a *asset.Asset, sig NodeSignals)
 	default: // NodeAsset
 		vals = append(vals, a.ID, a.Name, a.Type, string(a.Provider), a.Region, a.AccountID, int32(a.RiskScore))
 		vals = appendSignalValues(vals, sig)
-		vals = append(vals, assetEncrypted(a.Metadata), assetPublic(a.Metadata), assetPublicTier(a.Metadata))
+		vals = append(vals, assetEncrypted(a.Metadata), assetPublic(a.Metadata), assetPublicTier(a.Type, a.Metadata))
 		return appendCertValues(vals, a.Metadata)
 	}
 }

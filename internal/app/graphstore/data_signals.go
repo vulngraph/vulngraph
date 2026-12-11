@@ -83,7 +83,7 @@ const PublicAccessUnknown = "unknown"
 const (
 	publicTierNone      int32 = 0
 	publicTierPossible  int32 = 1 // S3: public-access-block missing/not locked, no public policy/ACL
-	publicTierConfirmed int32 = 2 // public policy/ACL, or publicly_accessible DB
+	publicTierConfirmed int32 = 2 // public policy/ACL/IAM binding; a publicly accessible DB is possible
 	// publicTierUnknown is a measurement gap, not a grade: the collector's
 	// exposure calls all failed, so this store's public status is unobserved. It
 	// sorts LAST in the DSPM worklist (see the explicit CASE in the DSPM summary
@@ -101,18 +101,20 @@ const (
 // Confirmation is something a collector has to SAY, never something an absent
 // key implies — defaulting an unrecognised tier on a public signal to confirmed
 // would promote stale metadata (a public flag with no tier key) to a confirmed
-// exposure. Every storage collector that sets
-// `public`/`publicly_accessible` also sets `public_access`, so the only assets
-// affected by grading these as possible instead are ones whose tier nobody
-// ever recorded.
-func assetPublicTier(meta map[string]string) int32 {
-	if meta["public_access"] == PublicAccessUnknown {
+// exposure. Collectors say it two ways:
+//   - public_access=confirmed, with or without a public flag: the DynamoDB,
+//     Backup and resource-policy collectors write the tier and no flag.
+//   - public=true on a gcs_bucket, which the GCS collector writes only for an
+//     allUsers or allAuthenticatedUsers IAM binding and never pairs with a tier.
+func assetPublicTier(assetType string, meta map[string]string) int32 {
+	switch {
+	case meta["public_access"] == PublicAccessUnknown:
 		return publicTierUnknown
-	}
-	if assetPublic(meta) == 0 {
+	case meta["public_access"] == asset.PublicAccessConfirmed:
+		return publicTierConfirmed
+	case assetPublic(meta) == 0:
 		return publicTierNone
-	}
-	if meta["public_access"] == asset.PublicAccessConfirmed {
+	case assetType == "gcs_bucket" && meta["public_access"] == "":
 		return publicTierConfirmed
 	}
 	// Possible, explicitly graded or inferred: an unrecognised/absent tier on a

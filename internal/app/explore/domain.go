@@ -86,10 +86,10 @@ type Node struct {
 	// bucket, publicly_accessible RDS, CloudSQL public IP) — distinct from Exposed
 	// (a graph ExposedToInternet path). See graphstore.assetPublic.
 	Public bool `json:"public,omitempty"`
-	// PublicTier grades Public: 0 not public, 1 possible (S3 public-access-block
-	// missing/unlocked but no public policy/ACL observed), 2 confirmed
-	// (unauthenticated access per policy status / ACL, or publicly_accessible DB).
-	// See graphstore.assetPublicTier.
+	// PublicTier grades public exposure: 0 not public, 1 possible (S3
+	// public-access-block missing/unlocked but no public policy/ACL observed, or a
+	// publicly_accessible DB), 2 confirmed (a public policy, ACL or IAM binding),
+	// 3 unknown (the exposure reads failed). See graphstore.assetPublicTier.
 	PublicTier int `json:"public_tier,omitempty"`
 	// TrustEntry classifies WHO can assume an IAM role (inbound assumability,
 	// from its trust policy): "public" (wildcard), "mixed", "federated" (IdP-only:

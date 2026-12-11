@@ -2,12 +2,15 @@ package graphstore
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphdb/ladybug"
 )
 
 // Each catalogue question below runs through RunCypherBudget, the path the
@@ -45,16 +48,69 @@ func syncCatalogueFixture(t *testing.T, assets []asset.Asset, edges EdgeSource, 
 	return svc
 }
 
-func catalogueNodeIDs(t *testing.T, svc *Service, id string) []string {
+// catalogueGraph runs a catalogue question through RunCypherBudget and returns
+// its node ids and its "src -Rel-> dst" edges, both deduplicated as the
+// console receives them.
+func catalogueGraph(t *testing.T, svc *Service, id string) (nodes, edges []string) {
 	t.Helper()
 	res, err := svc.RunCypherBudget(t.Context(), uiCypherExample(t, id), DefaultBudget)
 	require.NoError(t, err, id)
 	require.False(t, res.Truncated, id)
-	ids := make([]string, 0, len(res.Nodes))
 	for _, n := range res.Nodes {
-		ids = append(ids, n.ID)
+		nodes = append(nodes, n.ID)
 	}
-	return ids
+	for _, e := range res.Edges {
+		edges = append(edges, e.SrcID+" -"+e.EdgeType+"-> "+e.DstID)
+	}
+	return nodes, edges
+}
+
+// catalogueNodeTuples runs a catalogue question on the cypher pool and returns
+// each row's node ids in RETURN order. The console view deduplicates nodes and
+// edges; these tuples keep every row, so wrong pairings and duplicates show.
+func catalogueNodeTuples(t *testing.T, svc *Service, id string) []string {
+	t.Helper()
+	var out []string
+	require.NoError(t, svc.withCypher(t.Context(), func(conn *ladybug.Connection) error {
+		for _, row := range queryRows(t, conn, uiCypherExample(t, id)) {
+			var ids []string
+			for _, v := range row {
+				if n, ok := v.(ladybug.Node); ok {
+					ids = append(ids, strVal(n.Properties["id"]))
+				}
+			}
+			out = append(out, strings.Join(ids, " "))
+		}
+		return nil
+	}), id)
+	return out
+}
+
+// catalogueRow is one expected result row: the node ids it returns, in RETURN
+// order, and the relationship between each consecutive pair.
+type catalogueRow struct {
+	ids  []string
+	rels []string
+}
+
+func row(ids []string, rels ...string) catalogueRow { return catalogueRow{ids: ids, rels: rels} }
+
+// expected derives the console's node and edge sets and the per-row tuples.
+func expected(rows []catalogueRow) (nodes, edges, tuples []string) {
+	for _, r := range rows {
+		for i, id := range r.ids {
+			if !slices.Contains(nodes, id) {
+				nodes = append(nodes, id)
+			}
+			if i < len(r.rels) {
+				if e := id + " -" + r.rels[i] + "-> " + r.ids[i+1]; !slices.Contains(edges, e) {
+					edges = append(edges, e)
+				}
+			}
+		}
+		tuples = append(tuples, strings.Join(r.ids, " "))
+	}
+	return nodes, edges, tuples
 }
 
 func catalogueRows(t *testing.T, svc *Service, id string) []map[string]any {
@@ -85,7 +141,10 @@ func catalogueMainFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals
 		a("b-pub-internal", "s3_bucket", map[string]string{"public": "true", "public_access": "confirmed", "encryption": "AES256"}),
 		a("b-unenc", "s3_bucket", map[string]string{"encryption": ""}),
 		a("b-unenc-internal", "s3_bucket", map[string]string{"encryption": ""}),
-		a("rds-unknown-enc", "rds_instance", nil),
+		a("ddb-unknown-enc", "dynamodb_table", map[string]string{"public_access": "none"}),
+		a("rds-unenc", "rds_instance", map[string]string{"storage_encrypted": "false", "publicly_accessible": "false"}),
+		a("gcs-pub", "gcs_bucket", map[string]string{"public": "true"}),
+		a("ddb-pub", "dynamodb_table", map[string]string{"public_access": "confirmed"}),
 		a("b-unknown", "s3_bucket", map[string]string{"public_access": "unknown", "encryption": "AES256"}),
 		a("b-unknown-internal", "s3_bucket", map[string]string{"public_access": "unknown", "encryption": "AES256"}),
 		a("b-pub-unenc-noclass", "s3_bucket", map[string]string{"public": "true", "public_access": "possible", "encryption": ""}),
@@ -124,9 +183,9 @@ func catalogueMainFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals
 		{ID: "aws:222", Name: "staging", Type: "cloud_account", RiskScore: 10},
 		{ID: "aws:333", Name: "billing", Type: "cloud_account", RiskScore: 10},
 	}
-	assets[slicesIndex(assets, "okta:alice")].Name = "alice"
-	assets[slicesIndex(assets, "okta:carol")].Name = "carol"
-	assets[slicesIndex(assets, "okta:bob")].Name = "bob"
+	for _, user := range []string{"alice", "carol", "bob"} {
+		assets[slicesIndex(assets, "okta:"+user)].Name = user + "@example.com" // the Okta collector names a user by email
+	}
 
 	types := map[string]string{}
 	for _, x := range assets {
@@ -153,12 +212,13 @@ func catalogueMainFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals
 		e("repo-a", "federated_access", "role-public"), e("repo-b", "federated_access", "role-fed"),
 		e("b-pub", "contains_data", "dataclass:pii"), e("b-poss", "contains_data", "dataclass:financial"),
 		e("b-pub-internal", "contains_data", "dataclass:internal"), e("b-unenc", "contains_data", "dataclass:credentials"),
-		e("b-unenc-internal", "contains_data", "dataclass:internal"), e("rds-unknown-enc", "contains_data", "dataclass:pii"),
+		e("b-unenc-internal", "contains_data", "dataclass:internal"), e("ddb-unknown-enc", "contains_data", "dataclass:pii"), e("rds-unenc", "contains_data", "dataclass:pii"),
+		e("gcs-pub", "contains_data", "dataclass:pii"), e("ddb-pub", "contains_data", "dataclass:financial"),
 		e("b-unknown", "contains_data", "dataclass:health"), e("b-unknown-internal", "contains_data", "dataclass:internal"),
 		e("b-priv-enc", "contains_data", "dataclass:pii"),
 		e("svc-lb", "targets", "pod-behind"),
 		e("sa-wif", "executes_as", "gsa-1"), e("sa-wif", "federated_access", "gsa-1"),
-		e("sa-irsa", "federated_access", "role-irsa"), e("sa-cold", "federated_access", "role-cold"),
+		e("sa-irsa", "federated_access", "role-irsa"), e("sa-irsa", "executes_as", "role-irsa"), e("sa-cold", "federated_access", "role-cold"),
 		e("pod-wif", "executes_as", "sa-wif"), e("pod-irsa", "executes_as", "sa-irsa"), e("pod-cold", "executes_as", "sa-cold"),
 		e("pod-kev", "runs_image", "img-kev"), e("svc-lb", "targets", "pod-kev-behind"), e("pod-kev-behind", "runs_image", "img-kev"), e("pod-int", "runs_image", "img-kev2"), e("pod-exp-clean", "runs_image", "img-clean"),
 		e("ecs-kev", "runs_image", "img-kev"), e("lb-front", "routes_to", "ecs-behind"), e("ecs-behind", "runs_image", "img-kev"), e("ecs-int", "runs_image", "img-kev2"), e("ecs-clean", "runs_image", "img-clean"),
@@ -199,25 +259,37 @@ func slicesIndex(assets []asset.Asset, id string) int {
 	panic(id)
 }
 
-// catalogueReachFixture is an exposure ring: lb-ring (confirmed, 0 hops)
+// catalogueReachFixture is an exposure ring. lb-ring (confirmed, 0 hops)
 // routes through h1..h4, so h4 sits past the 3-hop cap; bucket-poss is a
-// possible-tier entry point; sg-1 takes h1's distance as h1's security group;
-// iso is reached by nothing.
+// possible-tier entry point; sg-1 takes h1's distance as h1's security group.
+// lb-ring routes to a k8s Service whose pod (2 hops) runs as a ServiceAccount
+// (3); lb-ring and h2 run as roles (1 and 3 hops) and h3's role is past the
+// cap. exp-pod is directly exposed; iso and cold-pod are reached by nothing.
 func catalogueReachFixture() ([]asset.Asset, []asset.Edge) {
 	a := catalogueAsset
 	assets := []asset.Asset{
 		a("lb-ring", "load_balancer", nil), a("h1", "load_balancer", nil), a("h2", "load_balancer", nil),
 		a("h3", "load_balancer", nil), a("h4", "load_balancer", nil), a("bucket-poss", "s3_bucket", nil),
 		a("sg-1", "security_group", nil), a("iso", "load_balancer", nil),
+		a("ksvc", "k8s_service", nil), a("ring-pod", "k8s_pod", nil), a("ring-sa", "k8s_service_account", nil),
+		a("exp-pod", "k8s_pod", nil), a("cold-pod", "k8s_pod", nil),
+		a("ring-role", "iam_role", nil), a("role-3", "iam_role", nil), a("far-role", "iam_role", nil),
 	}
 	edges := []asset.Edge{
 		exposedEdge("lb-ring", "load_balancer", nil),
 		exposedEdge("bucket-poss", "s3_bucket", map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessPossible}),
+		exposedEdge("exp-pod", "k8s_pod", nil),
 		pathEdge("lb-ring", "load_balancer", "h1", "load_balancer", "routes_to"),
 		pathEdge("h1", "load_balancer", "h2", "load_balancer", "routes_to"),
 		pathEdge("h2", "load_balancer", "h3", "load_balancer", "routes_to"),
 		pathEdge("h3", "load_balancer", "h4", "load_balancer", "routes_to"),
 		pathEdge("h1", "load_balancer", "sg-1", "security_group", "connected_via_sg"),
+		pathEdge("lb-ring", "load_balancer", "ksvc", "k8s_service", "routes_to"),
+		pathEdge("ksvc", "k8s_service", "ring-pod", "k8s_pod", "targets"),
+		pathEdge("ring-pod", "k8s_pod", "ring-sa", "k8s_service_account", "executes_as"),
+		pathEdge("lb-ring", "load_balancer", "ring-role", "iam_role", "executes_as"),
+		pathEdge("h2", "load_balancer", "role-3", "iam_role", "executes_as"),
+		pathEdge("h3", "load_balancer", "far-role", "iam_role", "executes_as"),
 	}
 	return assets, edges
 }
@@ -226,67 +298,103 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 	assets, edges, sigs := catalogueMainFixture()
 	svc := syncCatalogueFixture(t, assets, stubEdges{edges}, sigs)
 
+	clusterAdmin := func(pod, sa, binding string) catalogueRow {
+		return row([]string{pod, sa, binding, "cr-admin"}, "ExecutesAsK8sServiceAccount", "BindsK8sWorkload", "Binds")
+	}
+	oktaAdmin := func(user, oktaGroup, group, permSet, account string) catalogueRow {
+		return row([]string{user, oktaGroup, group, permSet, account}, "MemberOf", "MemberOfGroup", "AssignedTo", "GrantsAdmin")
+	}
+	contains := func(store, class string) catalogueRow {
+		return row([]string{store, "dataclass:" + class}, "ContainsData")
+	}
+	one := func(id string) catalogueRow { return row([]string{id}) }
 	for _, tc := range []struct {
-		id    string
-		nodes []string
+		id   string
+		rows []catalogueRow
 	}{
-		{"exposed-running-as-escalating-identity", []string{"ec2-esc", "role-esc"}},
-		{"roles-anyone-can-assume", []string{"role-public", "role-public-clean"}},
-		{"public-trust-roles-that-escalate", []string{"role-public"}},
-		{"identities-most-escalation-findings", []string{"user-esc", "role-public", "role-esc"}},
-		{"people-federating-into-escalating-roles", []string{"fed-alice", "role-fed", "role-admin"}},
-		{"repos-federating-into-public-roles", []string{"repo-a", "role-public"}},
-		{"public-stores-sensitive-data", []string{"b-pub", "dataclass:pii", "b-poss", "dataclass:financial"}},
-		{"unencrypted-stores-sensitive-data", []string{"b-poss", "dataclass:financial", "b-unenc", "dataclass:credentials"}},
-		{"public-unencrypted-stores", []string{"b-poss", "b-pub-unenc-noclass"}},
-		{"store-exposure-unknown", []string{"b-unknown", "dataclass:health"}},
-		{"k8s-pods-cluster-admin", []string{"pod-admin", "sa-admin", "crb-admin", "pod-exp-admin", "sa-exp", "crb-exp",
-			"pod-behind", "sa-behind", "crb-behind", "cr-admin"}},
-		{"k8s-reachable-pods-cluster-admin", []string{"pod-exp-admin", "sa-exp", "crb-exp", "pod-behind", "sa-behind",
-			"crb-behind", "cr-admin"}},
-		{"k8s-reachable-pods-cloud-role", []string{"pod-wif", "sa-wif", "gsa-1", "pod-irsa", "sa-irsa", "role-irsa"}},
-		{"sso-okta-users-cloud-admin", []string{"okta:alice", "okta:carol", "okta:group:g1", "okta:group:g3",
-			"sso_group:Admins", "sso_group:Billing", "ps-admin", "ps-billing-admin", "aws:111", "aws:222", "aws:333"}},
-		{"people-who-can-read-secrets", []string{"fed-erin", "role-secret", "secret-1"}},
-		{"reachable-pods-kev-images", []string{"pod-kev", "pod-kev-behind", "img-kev"}},
-		{"reachable-services-kev-images", []string{"ecs-kev", "ecs-behind", "img-kev"}},
-		{"exposed-assets-no-declaring-repo", []string{"lb-undeclared"}},
+		{"exposed-running-as-escalating-identity", []catalogueRow{row([]string{"ec2-esc", "role-esc"}, "HasRole")}},
+		{"roles-anyone-can-assume", []catalogueRow{one("role-public"), one("role-public-clean")}},
+		{"public-trust-roles-that-escalate", []catalogueRow{one("role-public")}},
+		{"identities-most-escalation-findings", []catalogueRow{one("user-esc"), one("role-public"), one("role-esc")}},
+		{"people-federating-into-escalating-roles", []catalogueRow{
+			row([]string{"fed-alice", "role-fed", "role-admin"}, "FederatedAccessAsset", "CanEscalateTo")}},
+		{"repos-federating-into-public-roles", []catalogueRow{row([]string{"repo-a", "role-public"}, "FederatedAccess")}},
+		{"public-stores-sensitive-data", []catalogueRow{
+			contains("b-pub", "pii"), contains("gcs-pub", "pii"), contains("ddb-pub", "financial"), contains("b-poss", "financial")}},
+		{"unencrypted-stores-sensitive-data", []catalogueRow{
+			contains("b-poss", "financial"), contains("b-unenc", "credentials"), contains("rds-unenc", "pii")}},
+		{"public-unencrypted-stores", []catalogueRow{one("b-poss"), one("b-pub-unenc-noclass")}},
+		{"store-exposure-unknown", []catalogueRow{contains("b-unknown", "health")}},
+		{"k8s-pods-cluster-admin", []catalogueRow{clusterAdmin("pod-admin", "sa-admin", "crb-admin"),
+			clusterAdmin("pod-exp-admin", "sa-exp", "crb-exp"), clusterAdmin("pod-behind", "sa-behind", "crb-behind")}},
+		{"k8s-reachable-pods-cluster-admin", []catalogueRow{
+			clusterAdmin("pod-exp-admin", "sa-exp", "crb-exp"), clusterAdmin("pod-behind", "sa-behind", "crb-behind")}},
+		// sa-wif and sa-irsa each carry an executes_as beside the federation
+		// edge, as the GKE and IRSA correlators emit; still one row per pod.
+		{"k8s-reachable-pods-cloud-role", []catalogueRow{
+			row([]string{"pod-wif", "sa-wif", "gsa-1"}, "ExecutesAsK8sServiceAccount", "FederatedAccessK8sWorkload"),
+			row([]string{"pod-irsa", "sa-irsa", "role-irsa"}, "ExecutesAsK8sServiceAccount", "FederatedAccessK8sWorkload")}},
+		{"sso-okta-users-cloud-admin", []catalogueRow{
+			oktaAdmin("okta:alice", "okta:group:g1", "sso_group:Admins", "ps-admin", "aws:111"),
+			oktaAdmin("okta:alice", "okta:group:g1", "sso_group:Admins", "ps-admin", "aws:222"),
+			oktaAdmin("okta:carol", "okta:group:g1", "sso_group:Admins", "ps-admin", "aws:111"),
+			oktaAdmin("okta:carol", "okta:group:g1", "sso_group:Admins", "ps-admin", "aws:222"),
+			oktaAdmin("okta:carol", "okta:group:g3", "sso_group:Billing", "ps-billing-admin", "aws:333")}},
+		{"people-who-can-read-secrets", []catalogueRow{
+			row([]string{"fed-erin", "role-secret", "secret-1"}, "FederatedAccessAsset", "AccessesSecret")}},
+		{"reachable-pods-kev-images", []catalogueRow{
+			row([]string{"pod-kev", "img-kev"}, "RunsImage"), row([]string{"pod-kev-behind", "img-kev"}, "RunsImage")}},
+		{"reachable-services-kev-images", []catalogueRow{
+			row([]string{"ecs-kev", "img-kev"}, "RunsImageAsset"), row([]string{"ecs-behind", "img-kev"}, "RunsImageAsset")}},
+		{"exposed-assets-no-declaring-repo", []catalogueRow{one("lb-undeclared")}},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
-			require.ElementsMatch(t, tc.nodes, catalogueNodeIDs(t, svc, tc.id))
+			wantNodes, wantEdges, wantTuples := expected(tc.rows)
+			nodes, edges := catalogueGraph(t, svc, tc.id)
+			require.ElementsMatch(t, wantNodes, nodes)
+			require.ElementsMatch(t, wantEdges, edges)
+			require.ElementsMatch(t, wantTuples, catalogueNodeTuples(t, svc, tc.id))
 		})
 	}
 
+	t.Run("identities-most-escalation-findings order", func(t *testing.T) {
+		nodes, _ := catalogueGraph(t, svc, "identities-most-escalation-findings")
+		require.Equal(t, []string{"user-esc", "role-public", "role-esc"}, nodes)
+	})
 	t.Run("sso-people-admin-reach", func(t *testing.T) {
 		rows := catalogueRows(t, svc, "sso-people-admin-reach")
 		require.Len(t, rows, 2)
-		require.Equal(t, "carol", rows[0]["person"])
+		require.Equal(t, "carol@example.com", rows[0]["person"])
 		require.EqualValues(t, 3, rows[0]["admin_accounts"])
 		require.ElementsMatch(t, []any{"prod", "staging", "billing"}, rows[0]["accounts"])
-		require.Equal(t, "alice", rows[1]["person"])
+		require.Equal(t, "alice@example.com", rows[1]["person"])
 		require.EqualValues(t, 2, rows[1]["admin_accounts"])
 		require.ElementsMatch(t, []any{"prod", "staging"}, rows[1]["accounts"])
 	})
 	t.Run("sso-admin-reach-per-account", func(t *testing.T) {
-		rows := catalogueRows(t, svc, "sso-admin-reach-per-account")
-		got := make([][2]any, 0, len(rows))
-		for _, r := range rows {
-			got = append(got, [2]any{r["account"], r["admins"]})
+		var got [][3]any
+		for _, r := range catalogueRows(t, svc, "sso-admin-reach-per-account") {
+			got = append(got, [3]any{r["account_id"], r["account"], r["admins"]})
 		}
-		require.Equal(t, [][2]any{{"prod", int64(2)}, {"staging", int64(2)}, {"billing", int64(1)}}, got)
-	})
-	t.Run("identities-most-escalation-findings order", func(t *testing.T) {
-		require.Equal(t, []string{"user-esc", "role-public", "role-esc"},
-			catalogueNodeIDs(t, svc, "identities-most-escalation-findings"))
+		require.Equal(t, [][3]any{{"aws:111", "prod", int64(2)}, {"aws:222", "staging", int64(2)}, {"aws:333", "billing", int64(1)}}, got)
 	})
 
 	ringAssets, ringEdges := catalogueReachFixture()
 	ring := syncCatalogueFixture(t, ringAssets, stubEdges{ringEdges}, nil)
-	t.Run("second-ring-reachable", func(t *testing.T) {
-		require.ElementsMatch(t, []string{"h1", "h2", "h3", "bucket-poss"}, catalogueNodeIDs(t, ring, "second-ring-reachable"))
-	})
+	secondRings := func(t *testing.T, svc *Service) {
+		t.Helper()
+		for id, want := range map[string][]string{
+			"second-ring-reachable":     {"h1", "h2", "h3", "bucket-poss", "ksvc"},
+			"second-ring-identities":    {"ring-role", "role-3"},
+			"second-ring-k8s-workloads": {"ring-pod", "ring-sa"},
+		} {
+			nodes, _ := catalogueGraph(t, svc, id)
+			require.ElementsMatch(t, want, nodes, id)
+		}
+	}
+	t.Run("second rings on a complete build", func(t *testing.T) { secondRings(t, ring) })
 	t.Run("exposure-not-measured on a complete build", func(t *testing.T) {
-		require.Empty(t, catalogueNodeIDs(t, ring, "exposure-not-measured"))
+		require.Empty(t, catalogueRows(t, ring, "exposure-not-measured"))
 	})
 
 	// -2 only reaches a served graph on a cold start: the fidelity gate refuses
@@ -303,7 +411,15 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 	ringAssets, ringEdges = catalogueReachFixture()
 	require.NoError(t, partial.SyncFromSources(t.Context(), 0, stubAssets{ringAssets}, truncatedEdges{stubEdges{ringEdges}}, nil))
 	t.Run("exposure-not-measured on a truncated build", func(t *testing.T) {
-		require.ElementsMatch(t, []string{"h4", "iso"}, catalogueNodeIDs(t, partial, "exposure-not-measured"))
-		require.ElementsMatch(t, []string{"h1", "h2", "h3", "bucket-poss"}, catalogueNodeIDs(t, partial, "second-ring-reachable"))
+		var got [][3]any
+		for _, r := range catalogueRows(t, partial, "exposure-not-measured") {
+			got = append(got, [3]any{r["label"], r["type"], r["n"]})
+		}
+		require.ElementsMatch(t, [][3]any{
+			{"Asset", "load_balancer", int64(2)}, // h4, iso
+			{"IamRole", "iam_role", int64(1)},    // far-role
+			{"K8sWorkload", "k8s_pod", int64(1)}, // cold-pod
+		}, got)
 	})
+	t.Run("second rings on a truncated build", func(t *testing.T) { secondRings(t, partial) })
 }

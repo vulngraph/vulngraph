@@ -1,8 +1,11 @@
 package correlate
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,7 +17,28 @@ import (
 // types a defined_in edge can leave on the Asset label. A type the ownership
 // rules start declaring must join that list, or the question hides it; a type
 // they stop declaring must leave it, or every exposed one reads as unowned.
+//
+// The types come from the rules' InterestedIn. DeclaredIdentityOwnership also
+// emits defined_in, but only from principals (IamRole label, DefinedInIamRole),
+// so it adds none. A new file emitting EdgeDefinedIn fails the producer pin
+// until it is classified here.
 func TestUndeclaredExposedExampleListsTheDeclarableTypes(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	require.NoError(t, err)
+	var producers []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "domain.go" {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		require.NoError(t, err)
+		if strings.Contains(string(src), "EdgeDefinedIn") {
+			producers = append(producers, f)
+		}
+	}
+	require.ElementsMatch(t, []string{"tf_ownership.go", "k8s_manifest_ownership.go", "image_ownership.go",
+		"declared_identity.go"}, producers, "a defined_in producer changed: classify its source types here")
+
 	notAssetSources := map[string]bool{
 		"declared_tf_resource": true, "declared_k8s_workload": true, "declared_image_build": true,
 		"github_repo": true, "iam_role": true, // IamRole label: DefinedInIamRole

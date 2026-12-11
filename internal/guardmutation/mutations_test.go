@@ -189,6 +189,12 @@ var mutations = []Mutation{
 		Why: "registers a slice-only producer that cannot stop before accumulating its output", MutatesTest: true,
 	},
 	{
+		Guard: "TestUndeclaredExposedExampleListsTheDeclarableTypes", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/tf_ownership.go",
+		Old:  "\t\"api_gateway\":           true,\n", New: "\t\"api_gateway\":           true,\n\t\"kinesis_stream\": true,\n",
+		Why: "starts declaring a type the undeclared-exposed-assets question never lists, hiding every exposed one",
+	},
+	{
 		Guard: "TestEveryConnectorTypeIsDocumented", Pkg: "./internal/app/connector",
 		File: "docs/connecting.md",
 		Old:  "## Oracle Cloud Infrastructure\n", New: "## Another provider\n",

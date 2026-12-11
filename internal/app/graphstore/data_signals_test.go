@@ -11,39 +11,47 @@ import (
 
 func TestAssetPublicTier(t *testing.T) {
 	tests := []struct {
-		name string
-		meta map[string]string
-		want int32
+		name      string
+		assetType string
+		meta      map[string]string
+		want      int32
 	}{
-		{"not public", map[string]string{"public": "false"}, publicTierNone},
-		{"no metadata", map[string]string{}, publicTierNone},
-		{"s3 confirmed", map[string]string{"public": "true", "public_access": "confirmed"}, publicTierConfirmed},
-		{"s3 possible (no PAB)", map[string]string{"public": "true", "public_access": "possible"}, publicTierPossible},
-		{"rds publicly_accessible is network-only → possible", map[string]string{"publicly_accessible": "true"}, publicTierPossible},
-		{"cloudsql public with possible tier", map[string]string{"public": "true", "public_access": "possible"}, publicTierPossible},
-		{"lambda wildcard policy is confirmed", map[string]string{"public": "true", "public_access": "confirmed"}, publicTierConfirmed},
+		{"not public", "s3_bucket", map[string]string{"public": "false"}, publicTierNone},
+		{"no metadata", "s3_bucket", map[string]string{}, publicTierNone},
+		{"s3 confirmed", "s3_bucket", map[string]string{"public": "true", "public_access": "confirmed"}, publicTierConfirmed},
+		{"s3 possible (no PAB)", "s3_bucket", map[string]string{"public": "true", "public_access": "possible"}, publicTierPossible},
+		{"rds publicly_accessible is network-only → possible", "rds_instance", map[string]string{"publicly_accessible": "true", "public_access": "possible"}, publicTierPossible},
+		{"rds not publicly accessible", "rds_instance", map[string]string{"publicly_accessible": "false"}, publicTierNone},
+		{"cloudsql public IP is possible", "cloudsql_instance", map[string]string{"public": "true", "public_access": "possible"}, publicTierPossible},
+		{"cloudsql private", "cloudsql_instance", map[string]string{"public": "false", "public_access": asset.PublicAccessNone}, publicTierNone},
+		{"lambda wildcard policy is confirmed", "lambda_function", map[string]string{"public": "true", "public_access": "confirmed"}, publicTierConfirmed},
+		// The GCS collector writes public=true only for an allUsers or
+		// allAuthenticatedUsers binding, and never a tier key beside it.
+		{"gcs allUsers binding is confirmed", "gcs_bucket", map[string]string{"public": "true"}, publicTierConfirmed},
+		{"gcs without a public binding", "gcs_bucket", map[string]string{"public": "false"}, publicTierNone},
+		{"gcs IAM unread", "gcs_bucket", map[string]string{"public_access": PublicAccessUnknown}, publicTierUnknown},
+		// DynamoDB writes the tier from its resource policy and no public flag.
+		{"dynamodb public resource policy is confirmed", "dynamodb_table", map[string]string{"public_access": "confirmed"}, publicTierConfirmed},
+		{"dynamodb without a resource policy", "dynamodb_table", map[string]string{"public_access": asset.PublicAccessNone}, publicTierNone},
 		// The default case does not promote to confirmed. This shape —
 		// public=true with no tier key — is a stale-metadata artifact from a
 		// collector that predates tier grading, not an observed open bucket.
-		{"legacy public without tier is unproven, not confirmed", map[string]string{"public": "true"}, publicTierPossible},
-		{"unrecognised tier value is unproven", map[string]string{"public": "true", "public_access": "banana"}, publicTierPossible},
-		{"observed-not-public", map[string]string{"public": "false", "public_access": asset.PublicAccessNone}, publicTierNone},
+		{"legacy public without tier is unproven, not confirmed", "s3_bucket", map[string]string{"public": "true"}, publicTierPossible},
+		{"unrecognised tier value is unproven", "s3_bucket", map[string]string{"public": "true", "public_access": "banana"}, publicTierPossible},
+		{"observed-not-public", "s3_bucket", map[string]string{"public": "false", "public_access": asset.PublicAccessNone}, publicTierNone},
 		// A collector that could not read the exposure config at all reports
 		// unknown. That is a coverage gap, not an exposure — it must not be public
 		// and must not be graded possible (which would badge AccessDenied S3
 		// buckets as PUBLIC? in the UI).
-		{"unreadable exposure config is unknown", map[string]string{"public": "false", "public_access": PublicAccessUnknown}, publicTierUnknown},
-		{"unknown wins over a stale public=true", map[string]string{"public": "true", "public_access": PublicAccessUnknown}, publicTierUnknown},
-		// GCS bucket, image or snapshot whose IAM policy read failed: the
-		// collector omits "public" entirely and writes only the unknown tier.
-		{"unread IAM policy without a public key is unknown", map[string]string{"public_access": PublicAccessUnknown}, publicTierUnknown},
-		// public_access without public=true never happens, but the tier must
-		// follow the public signal, not the tier key alone.
-		{"tier key without public", map[string]string{"public_access": "possible"}, publicTierNone},
+		{"unreadable exposure config is unknown", "s3_bucket", map[string]string{"public": "false", "public_access": PublicAccessUnknown}, publicTierUnknown},
+		{"unknown wins over a stale public=true", "s3_bucket", map[string]string{"public": "true", "public_access": PublicAccessUnknown}, publicTierUnknown},
+		// A possible tier without a public signal stays not public: only a
+		// confirmed tier stands on its own.
+		{"possible tier without public", "eks_cluster", map[string]string{"public_access": "possible"}, publicTierNone},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, assetPublicTier(tt.meta))
+			require.Equal(t, tt.want, assetPublicTier(tt.assetType, tt.meta))
 		})
 	}
 }

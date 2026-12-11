@@ -9,7 +9,7 @@ Score thresholds are the current bands (page 81, high 61, pipeline 50).
 
 The UI catalogue is `internal/graphschema/examples.json`, the same list agents are offered. Every
 entry is checked against the graph schema in CI. The examples below cover
-common investigations. The GitHub examples, and the 22 questions on public-trust roles, the second ring,
+common investigations. The GitHub examples, and the 24 questions on public-trust roles, the second ring,
 store exposure, cluster-admin pods, SSO admins, KEV images and undeclared assets, also run against the
 native graph in tests, each with rows it must return and near misses it must not.
 
@@ -278,7 +278,7 @@ ORDER BY role.score DESC
 LIMIT 30
 ```
 
-### Second ring: reachable, not exposed
+### Second ring: reachable assets, not exposed
 
 Assets 1–3 attacker hops from the internet, including entry points that are only possibly exposed (one unverified control in the way). Security groups, which take their members' distance, are left out.
 
@@ -290,16 +290,43 @@ ORDER BY a.internet_hops, a.score DESC
 LIMIT 50
 ```
 
-### Exposure not measured
+### Second ring: reachable identities
 
-Assets whose internet reachability could not be measured. Unknown is not the same as safe. Non-empty only when a graph was published from an incomplete edge read, which happens only on a cold start with nothing else to serve: fix the build, not the assets.
+IAM roles, users and service accounts 1–3 attacker hops from the internet, typically the identity an exposed workload runs as. Identities are never directly exposed.
 
 ```cypher
-MATCH (a:Asset)
-WHERE a.internet_hops = -2
-RETURN a
-ORDER BY a.score DESC
+MATCH (r:IamRole)
+WHERE r.internet_hops >= 1 AND r.internet_hops <= 3
+RETURN r
+ORDER BY r.internet_hops, r.score DESC
 LIMIT 50
+```
+
+### Second ring: reachable k8s workloads
+
+Pods, deployments and ServiceAccounts 1–3 attacker hops from the internet without being directly exposed, such as a pod behind an exposed Service.
+
+```cypher
+MATCH (w:K8sWorkload)
+WHERE w.internet_hops >= 1 AND w.internet_hops <= 3
+RETURN w
+ORDER BY w.internet_hops, w.score DESC
+LIMIT 50
+```
+
+### Exposure not measured
+
+How many assets, identities and k8s workloads have internet reachability that could not be measured, by label and type. Unknown is not the same as safe. Non-empty only when a graph was published from an incomplete edge read, which happens only on a cold start with nothing else to serve: fix the build, not the assets.
+
+```cypher
+MATCH (a:Asset) WHERE a.internet_hops = -2
+RETURN 'Asset' AS label, a.type AS type, count(*) AS n
+UNION ALL
+MATCH (r:IamRole) WHERE r.internet_hops = -2
+RETURN 'IamRole' AS label, r.type AS type, count(*) AS n
+UNION ALL
+MATCH (w:K8sWorkload) WHERE w.internet_hops = -2
+RETURN 'K8sWorkload' AS label, w.type AS type, count(*) AS n
 ```
 
 ## IAM / Privilege escalation
@@ -411,7 +438,7 @@ LIMIT 50
 
 ### Roles anyone can assume
 
-AWS roles whose trust policy admits a wildcard principal with no condition pinning the caller, or GitHub or Google OIDC with no subject pinned to your org.
+AWS roles whose trust policy admits a wildcard principal with no condition pinning the caller, or GitHub or Google OIDC whose subject condition is missing or a wildcard (for GitHub, a repo pattern with no literal owner).
 
 ```cypher
 MATCH (r:IamRole)
@@ -544,7 +571,7 @@ LIMIT 30
 
 ### Exposed workloads running as an escalating identity
 
-Internet-exposed workloads running as an identity with open privilege-escalation findings, including self-escalation techniques that have no escalation edge.
+Cloud workloads (EC2, Lambda, ECS and the like) with confirmed direct internet exposure that run as an identity with open privilege-escalation findings. Unlike the escalation-path questions it needs no escalation edge, so self-escalation techniques count, and unlike the high-risk-role question it does not depend on the score.
 
 ```cypher
 MATCH (a:Asset {exposed: 1})-[r:ExecutesAs|HasRole]->(role:IamRole)
@@ -692,13 +719,13 @@ LIMIT 50
 
 ### Internet-reachable pods → cloud role through their ServiceAccount
 
-Pods within 3 attacker hops of the internet whose ServiceAccount maps to a cloud identity (EKS IRSA or GKE Workload Identity).
+Pods within 3 attacker hops of the internet whose ServiceAccount federates into a cloud identity (EKS IRSA trust or GKE Workload Identity).
 
 ```cypher
 MATCH (p:K8sWorkload)-[x:ExecutesAsK8sServiceAccount]->(sa:K8sWorkload)
-      -[e:ExecutesAsK8sWorkload|FederatedAccessK8sWorkload]->(r:IamRole)
+      -[f:FederatedAccessK8sWorkload]->(r:IamRole)
 WHERE p.internet_hops >= 0 AND p.internet_hops <= 3
-RETURN p, x, sa, e, r
+RETURN p, x, sa, f, r
 ORDER BY r.score DESC
 LIMIT 50
 ```
@@ -707,7 +734,7 @@ LIMIT 50
 
 ### Public stores holding sensitive data
 
-Public or possibly-public storage (2 = public policy/ACL, 1 = publicly accessible database or unlocked bucket) whose name or tags suggest PII, financial, credential, health or card data. Check c.confidence.
+Public or possibly-public storage (2 = a public policy, ACL or IAM binding; 1 = a publicly accessible database or an unlocked bucket) whose name or tags suggest PII, financial, credential, health or card data. Check c.confidence.
 
 ```cypher
 MATCH (s:Asset)-[c:ContainsData]->(d:DataClass)
@@ -719,7 +746,7 @@ LIMIT 50
 
 ### Unencrypted stores holding sensitive data
 
-S3 buckets and RDS instances observed unencrypted at rest whose name or tags suggest sensitive data. Stores whose encryption was not observed are left out.
+S3 buckets and RDS instances observed unencrypted at rest whose name or tags suggest sensitive data. In practice mostly RDS: S3 has encrypted new objects by default since January 2023. Stores whose encryption was not observed are left out.
 
 ```cypher
 MATCH (s:Asset)-[c:ContainsData]->(d:DataClass)
@@ -894,8 +921,8 @@ AWS accounts ranked by how many Okta users hold admin on them, through an Okta g
 ```cypher
 MATCH (h:Asset)-[:MemberOf]->(:`Group`)-[:MemberOfGroup]->(:`Group`)
       -[:AssignedTo]->(:PermissionSet)-[:GrantsAdmin]->(acct:CloudAccount)
-RETURN acct.name AS account, count(DISTINCT h.id) AS admins
-ORDER BY admins DESC, account
+RETURN acct.id AS account_id, acct.name AS account, count(DISTINCT h.id) AS admins
+ORDER BY admins DESC, account_id
 LIMIT 50
 ```
 
@@ -967,7 +994,7 @@ ORDER BY repo LIMIT 200
 
 ### Exposed assets no repo declares
 
-Internet-facing resources of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. EC2 instances and security groups are never tied to a repo, so they are left out; exposed k8s workloads carry their own label.
+Internet-facing resources of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. It needs Terraform state or manifest ingest configured; without it every exposed asset of these types is listed. EC2 instances and security groups are never tied to a repo, so they are left out; exposed k8s workloads carry their own label.
 
 ```cypher
 MATCH (a:Asset {exposed: 1})

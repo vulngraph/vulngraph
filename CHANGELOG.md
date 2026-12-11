@@ -19,6 +19,12 @@ contain breaking changes; they are called out in its entry.
   cloud role, Okta users' admin reach, internet-reachable workloads running KEV images, and exposed assets no
   repo declares. Each is tested on the graph engine against rows it must and must not return. The
   `public_tier` schema note now says a publicly accessible database is tier 1, not 2.
+- 24 more worked graph questions in the Cypher catalogue: roles anyone can assume, people who federate into
+  escalating or secret-reading roles, the second ring of assets, identities and k8s workloads 1–3 hops from
+  the internet, exposure that was not measured, public, unencrypted or unread stores holding sensitive data,
+  pods holding cluster-admin or a cloud role, Okta users' admin reach, internet-reachable workloads running
+  KEV images, and exposed assets no repo declares. Each is tested on the graph engine against rows it must and
+  must not return.
 - Agents can read the graph schema and the worked Cypher examples. `GET /api/graph/schema` returns every label,
   property, relationship and example as JSON, or a short Markdown digest with `?format=digest`, with an `ETag`.
   The MCP tools `get_graph_schema` (one label in full with `label`) and `list_graph_examples`, the MCP resources
@@ -188,6 +194,10 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- The graph's `public_tier` now grades a DynamoDB table or other resource with a confirmed public resource
+  policy as 2 (it read 0, because those collectors record the grade without a `public` flag) and a GCS bucket
+  with an `allUsers` or `allAuthenticatedUsers` binding as 2 (it read 1). The schema notes said a publicly
+  accessible database is tier 2; it is 1.
 - Go 1.26.12 and `golang.org/x/net` v0.64.0 (with `golang.org/x/crypto` v0.60.0), for
   GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http` and
   `x/net`.
@@ -203,6 +213,9 @@ contain breaking changes; they are called out in its entry.
   behind ingress and service whose role's finding the factor does not floor. Finding scores are
   unchanged: the factor does not read the flag. Where the attack-path view can traverse the chain, it
   now ends such a path at the identity the workload runs as rather than at the workload.
+  GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http`,
+  `mime/multipart` and `x/net`.
+
 - A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
   Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.
 - Workload-token exchange (`POST /api/auth/agent-token`) refuses a token whose header names a `typ`

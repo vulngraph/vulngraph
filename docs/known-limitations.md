@@ -12,7 +12,10 @@ limits are in [capabilities](capabilities.md).
   its variable defaults, as if applied as a root module, so a reusable module meant for other
   repositories can raise findings its callers would not. Kustomize directories are not rendered
   and count as a gap, like Helm charts. A repository whose Terraform evaluation exceeds the
-  per-scan budget is scanned partially and its Terraform findings stay open. Terraform resources
+  per-scan budget is scanned partially and its Terraform findings stay open. A value with more
+  than 1,000 elements, a `try` that would fall back (Terraform takes the fallback; the scanner
+  cannot tell its own limits from a real failure) and a `can` that would be false are unknown, and
+  `index` is not evaluated. Terraform resources
   whose type has no translator are not judged,
   and Terraform state drift (`declared_not_live` for a state resource with no live asset) is
   not reported.

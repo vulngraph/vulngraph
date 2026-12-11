@@ -3,10 +3,14 @@ package iac
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/stretchr/testify/require"
 	"github.com/zclconf/go-cty/cty"
 )
@@ -169,9 +173,9 @@ resource "aws_security_group" "sg" {
 	require.Greater(t, sg.Line, 0)
 }
 
-// A chain of locals that each double the last would reach 2^64 bytes. A
-// template value over the cap is unknown; a function call that builds one is
-// amplification and spends the scan's budget, so the scan is truncated.
+// A chain of locals that each double the last would reach 2^64 bytes. Every
+// value is bounded, so the chain stops at the bound and what reads past it is
+// unknown, within bounded time.
 func TestParse_DoublingLocalsAreBounded(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("locals {\n  l0 = \"" + strings.Repeat("x", 1024) + "\"\n")
@@ -182,21 +186,20 @@ func TestParse_DoublingLocalsAreBounded(t *testing.T) {
 	for i := 1; i <= 64; i++ {
 		fmt.Fprintf(&b, "  list%d = concat(local.list%d, local.list%d)\n", i, i-1, i-1)
 	}
-	b.WriteString("}\nresource \"aws_s3_bucket\" \"b\" {\n  bucket = local.l64\n  tags = local.list64\n  ok = local.l3\n}\n")
+	b.WriteString("}\nresource \"aws_s3_bucket\" \"b\" {\n  bucket = local.l64\n  tags = local.list64\n  ok = local.l3\n  small = local.list3\n}\n")
 
-	done := make(chan Parsed, 1)
-	go func() { done <- Parse(context.Background(), map[string]string{"main.tf": b.String()}) }()
+	done := make(chan map[string]Resource, 1)
+	go func() { done <- parsed(t, map[string]string{"main.tf": b.String()}) }()
 	select {
-	case p := <-done:
-		require.True(t, p.Truncated)
+	case rs := <-done:
+		r := rs["./aws_s3_bucket.b"]
+		require.True(t, r.Unknown["bucket"])
+		require.True(t, r.Unknown["tags"])
+		require.Len(t, r.Attrs["ok"].Str, 8*1024)
+		require.Len(t, r.Attrs["small"].Items, 16)
 	case <-time.After(10 * time.Second):
 		t.Fatal("doubling locals were not bounded")
 	}
-
-	templates := strings.Split(b.String(), "  list0")[0] + "}\nresource \"aws_s3_bucket\" \"b\" {\n  bucket = local.l64\n  ok = local.l3\n}\n"
-	r := parsed(t, map[string]string{"main.tf": templates})["./aws_s3_bucket.b"]
-	require.True(t, r.Unknown["bucket"])
-	require.Len(t, r.Attrs["ok"].Str, 8*1024)
 }
 
 // FuzzParse: no input may panic or hang the parser.
@@ -250,29 +253,24 @@ func TestParse_CancelledContextStops(t *testing.T) {
 	require.True(t, res.Truncated)
 }
 
-// Growth inside one expression is metered too. Nested jsonencode doubles its
-// input at every level from a few hundred bytes of literal, and distinct is
-// quadratic in its list; both stop fast and leave the scan truncated.
-func TestParse_FunctionCallsAreMetered(t *testing.T) {
+// Growth inside one expression is bounded too. Nested jsonencode doubles its
+// input at every level from a few hundred bytes of literal, and a literal of
+// tens of thousands of elements makes cty's conversions and distinct
+// quadratic; both are unknown, fast.
+func TestParse_FunctionCallsAreBounded(t *testing.T) {
 	nested := `"` + strings.Repeat(`\"`, 8) + `"`
 	for range maxCallDepth {
 		nested = "jsonencode(" + nested + ")"
 	}
-	var list strings.Builder
-	list.WriteString("[")
-	for i := range 15000 {
-		fmt.Fprintf(&list, "%d,", i)
-	}
-	list.WriteString("0]")
 	for name, expr := range map[string]string{
 		"nested jsonencode":  nested,
-		"quadratic distinct": "distinct(" + list.String() + ")",
+		"quadratic distinct": "distinct(" + probeTuple(15000, false) + ")",
 	} {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
-			p := Parse(context.Background(), map[string]string{"main.tf": "resource \"aws_s3_bucket\" \"b\" {\n  a = " + expr + "\n}\n"})
-			require.Less(t, time.Since(start), 5*time.Second)
-			require.True(t, p.Truncated)
+			r := parsed(t, map[string]string{"main.tf": "resource \"aws_s3_bucket\" \"b\" {\n  a = " + expr + "\n}\n"})["./aws_s3_bucket.b"]
+			require.Less(t, time.Since(start), time.Second)
+			require.True(t, r.Unknown["a"])
 		})
 	}
 }
@@ -284,10 +282,11 @@ func TestParse_DeepExpressionsAreUnknown(t *testing.T) {
 	for range 26 {
 		calls = "jsonencode(" + calls + ")"
 	}
-	r := parsed(t, map[string]string{"main.tf": "resource \"aws_s3_bucket\" \"b\" {\n  a = " + calls + "\n  b = upper(upper(\"x\"))\n  c = try(var.nope, \"fallback\")\n}\n"})["./aws_s3_bucket.b"]
+	r := parsed(t, map[string]string{"main.tf": "resource \"aws_s3_bucket\" \"b\" {\n  a = " + calls + "\n  b = upper(upper(\"x\"))\n  c = try(try(\"x\"))\n  d = try(try(try(\"x\")))\n}\n"})["./aws_s3_bucket.b"]
 	require.True(t, r.Unknown["a"])
 	require.Equal(t, "X", r.Attrs["b"].Str)
-	require.Equal(t, "fallback", r.Attrs["c"].Str, "try still works through the metered table")
+	require.Equal(t, "x", r.Attrs["c"].Str)
+	require.True(t, r.Unknown["d"], "try nests at most maxTryDepth deep")
 }
 
 // The meter takes what each evaluation costs and stops once it is spent.
@@ -312,4 +311,168 @@ func TestMeteredFunctions_ChargeQuadraticArguments(t *testing.T) {
 	_, err := m.funcs["distinct"].Call([]cty.Value{cty.TupleVal(items)})
 	require.ErrorIs(t, err, errBudget)
 	require.True(t, m.stopped())
+}
+
+// probeTuple writes an n-element tuple literal, alternating numbers and
+// strings when mixed.
+func probeTuple(n int, mixed bool) string {
+	var b strings.Builder
+	b.WriteString("[")
+	for i := range n {
+		if mixed && i%2 == 1 {
+			fmt.Fprintf(&b, "\"s%d\",", i)
+		} else {
+			fmt.Fprintf(&b, "%d,", i)
+		}
+	}
+	b.WriteString("0]")
+	return b.String()
+}
+
+// Functions receive their arguments converted to their parameter types, as
+// HCL converts them: a tuple to a list or set, a number or bool to a string.
+func TestParse_FunctionArgumentsAreConverted(t *testing.T) {
+	r := parsed(t, map[string]string{"main.tf": `resource "aws_s3_bucket" "b" {
+  sort     = sort(["b", "a"])
+  distinct = distinct(["a", "a"])
+  compact  = compact(["a", ""])
+  zipmap   = zipmap(["a"], ["b"])
+  element  = element(["a"], 0)
+  upper    = upper(5)
+  max      = max(1, "2")
+  toset    = toset(["a", "a"])
+}`})["./aws_s3_bucket.b"]
+	require.Empty(t, r.Unknown)
+	require.Equal(t, []string{"a", "b"}, r.Attrs["sort"].List)
+	require.Equal(t, []string{"a"}, r.Attrs["distinct"].List)
+	require.Equal(t, []string{"a"}, r.Attrs["compact"].List)
+	require.Equal(t, "b", r.Attrs["zipmap"].Map["a"].Str)
+	require.Equal(t, "a", r.Attrs["element"].Str)
+	require.Equal(t, "5", r.Attrs["upper"].Str)
+	require.Equal(t, int64(2), r.Attrs["max"].Num)
+}
+
+// try and can never turn a failure into a decided value: a fallback here may
+// stand in for a function this scanner does not offer or a bound it hit, so
+// the attribute is unknown, and a count that would read 0 leaves the resource
+// declared (its existence unknown), never absent.
+func TestParse_TryNeverDecidesOnAFallback(t *testing.T) {
+	res := Scan(context.Background(), map[string]string{"main.tf": `
+locals { acls = ["public-read"] }
+resource "aws_s3_bucket" "b" { acl = try(sort(local.acls)[0], "private") }
+resource "aws_s3_bucket" "c" {
+  count = try(length(compact(["x"])), 0)
+  acl   = "public-read"
+}
+resource "aws_s3_bucket" "d" { acl = try(format("%s", "public-read"), "private") }
+resource "aws_s3_bucket" "e" { acl = can(format("%s", "x")) ? "private" : "public-read" }
+`})
+	got := map[string]bool{}
+	for _, is := range res.Issues {
+		got[is.Resource+" "+is.RuleID] = true
+	}
+	require.True(t, got["aws_s3_bucket.b iac-tf-s3-public-acl"], "sort works, so try takes its first expression")
+	require.True(t, got["aws_s3_bucket.c iac-tf-s3-public-acl"])
+	undecided := map[IssueKey]bool{}
+	for _, k := range res.Undecided {
+		undecided[k] = true
+	}
+	require.True(t, undecided[IssueKey{"aws_s3_bucket.d", "iac-tf-s3-public-acl"}], "an unavailable function in try is unknown, not the fallback")
+	require.True(t, undecided[IssueKey{"aws_s3_bucket.e", "iac-tf-s3-public-acl"}])
+}
+
+// Each review probe finishes in well under a second and adds little heap: a
+// nested try, a conditional unifying a huge mixed tuple, conversions of huge
+// literals, and many attributes comparing two huge locals.
+func TestParse_ReviewProbesAreBounded(t *testing.T) {
+	nestedTry := func(depth int) string {
+		leaf := `"x"`
+		for range depth {
+			leaf = "try(" + leaf + ")"
+		}
+		return leaf
+	}
+	big := probeTuple(15000, true)
+	var o strings.Builder
+	o.WriteString("{\n")
+	for i := range 15000 {
+		fmt.Fprintf(&o, "k%d = %d\n", i, i)
+	}
+	obj := o.String() + "}"
+	var many strings.Builder
+	many.WriteString("locals {\n  t = " + probeTuple(15000, false) + "\n  u = " + probeTuple(15000, false) + "\n}\n")
+	for i := range 200 {
+		fmt.Fprintf(&many, "resource \"aws_s3_bucket\" \"b%d\" {\n  a = local.t == local.u\n}\n", i)
+	}
+	one := func(expr string) string { return "resource \"aws_s3_bucket\" \"b\" {\n  a = " + expr + "\n}\n" }
+	for name, src := range map[string]string{
+		"try depth 8":         one(nestedTry(8)),
+		"try depth 16":        one(nestedTry(16)),
+		"conditional 30k":     one("(true ? " + probeTuple(30000, true) + " : tolist([])) == null"),
+		"tolist 15k":          one("length(tolist(" + big + "))"),
+		"toset 15k":           one("length(toset(" + big + "))"),
+		"tomap 15k":           one("length(tomap(" + obj + "))"),
+		"repeated attributes": many.String(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			runtime.GC()
+			var base runtime.MemStats
+			runtime.ReadMemStats(&base)
+			var peak atomic.Uint64
+			stop := make(chan struct{})
+			sampled := make(chan struct{})
+			go func() {
+				defer close(sampled)
+				var ms runtime.MemStats
+				for {
+					runtime.ReadMemStats(&ms)
+					if ms.HeapInuse > peak.Load() {
+						peak.Store(ms.HeapInuse)
+					}
+					select {
+					case <-stop:
+						return
+					case <-time.After(2 * time.Millisecond):
+					}
+				}
+			}()
+			start := time.Now()
+			p := Parse(context.Background(), map[string]string{"main.tf": src})
+			elapsed := time.Since(start)
+			close(stop)
+			<-sampled
+			require.Less(t, elapsed, time.Second)
+			require.Less(t, peak.Load()-min(peak.Load(), base.HeapInuse), uint64(50<<20), "heap grown during the parse")
+			for _, r := range p.Resources {
+				require.True(t, r.Unknown["a"] || p.Truncated, "%s: %v", r.Address, r.Attrs["a"])
+			}
+		})
+	}
+}
+
+// No collection holds more than maxElements elements: a literal that does is
+// unknown before it is evaluated, and so is a value a function builds past it.
+func TestParse_CollectionSizeGate(t *testing.T) {
+	r := parsed(t, map[string]string{"main.tf": "locals {\n  big = concat(" + probeTuple(600, false) + ", " + probeTuple(600, false) + ")\n}\n" +
+		"resource \"aws_s3_bucket\" \"b\" {\n  literal = " + probeTuple(maxElements+1, false) + "\n  built = local.big\n  ok = " + probeTuple(maxElements-1, false) + "\n}\n"})["./aws_s3_bucket.b"]
+	require.True(t, r.Unknown["literal"])
+	require.True(t, r.Unknown["built"])
+	require.Len(t, r.Attrs["ok"].Items, maxElements)
+}
+
+// Each size gate on its own: a literal past maxElements is out of bounds
+// before evaluation, and a function result past it is refused.
+func TestCollectionSizeGates(t *testing.T) {
+	expr, diags := hclsyntax.ParseExpression([]byte(probeTuple(maxElements+1, false)), "x.tf", hcl.Pos{Line: 1, Column: 1})
+	require.False(t, diags.HasErrors())
+	require.True(t, outOfBounds(expr))
+
+	m := newMeter(context.Background())
+	half := make([]cty.Value, 600)
+	for i := range half {
+		half[i] = cty.NumberIntVal(int64(i))
+	}
+	_, err := m.funcs["concat"].Call([]cty.Value{cty.TupleVal(half), cty.TupleVal(half)})
+	require.ErrorIs(t, err, errBudget)
+	require.False(t, m.stopped(), "an oversized value is unknown; it does not spend the scan")
 }

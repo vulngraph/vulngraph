@@ -3891,6 +3891,7 @@
         "module:internal/scanner/iac/posture_meta.go",
         "module:internal/scanner/iac/posture_objects.go",
         "module:internal/scanner/iac/terraform.go",
+        "module:internal/scanner/iac/terraform_bounds.go",
         "module:internal/scanner/iac/terraform_eval.go",
         "module:internal/scanner/iac/translate_aws_compute.go",
         "module:internal/scanner/iac/translate_aws_database.go",

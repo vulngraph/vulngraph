@@ -2,232 +2,14 @@ package iac
 
 import (
 	"context"
-	"errors"
 	"path"
 	"sort"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
-	"github.com/hashicorp/hcl/v2/ext/tryfunc"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
-	"github.com/zclconf/go-cty/cty/function"
-	"github.com/zclconf/go-cty/cty/function/stdlib"
 )
-
-// Evaluation bounds. The scanner reads repositories it does not control, and
-// expression evaluation takes no context to cancel it, so every input is
-// bounded before it is evaluated rather than after:
-//   - for expressions are never evaluated (hasFor): nested ones expand
-//     exponentially;
-//   - only functions whose output is linear in their input are available, so
-//     an expression's output is bounded by what it reads;
-//   - an expression reading more than maxEvalInput bytes of variables and
-//     locals is not evaluated, and a value over maxValueBytes is unknown, so a
-//     chain of locals that each double the last stops at the cap;
-//   - module calls nest at most maxModuleDepth deep.
-//   - every evaluation is charged, input read and output built, against one
-//     budget for the whole scan (maxScanWork): per-expression caps alone let a
-//     large local referenced by thousands of attributes cost far more work
-//     than the source is long. Every function call is charged the same way,
-//     nested ones included (meteredFunctions), and refused once the budget is
-//     spent or its result would exceed maxValueBytes, so a value cannot grow
-//     inside one expression (nested jsonencode doubles at each level). Once
-//     the budget is spent every further expression is unknown and the scan
-//     reports itself truncated;
-//   - an expression nests at most maxExprDepth nodes and maxCallDepth
-//     function calls deep.
-const (
-	maxEvalInput   = 1 << 20
-	maxValueBytes  = 256 << 10
-	maxModuleDepth = 8
-	maxScanWork    = 32 << 20
-	maxExprDepth   = 64
-	maxCallDepth   = 16
-)
-
-// meter is a scan's evaluation budget and its cancellation, and the function
-// table charged against it.
-type meter struct {
-	ctx   context.Context
-	left  int64
-	spent bool
-	funcs map[string]function.Function
-}
-
-func newMeter(ctx context.Context) *meter {
-	m := &meter{ctx: ctx, left: maxScanWork}
-	m.funcs = meteredFunctions(m)
-	return m
-}
-
-// errBudget refuses a function call the scan's budget cannot cover.
-var errBudget = errors.New("iac: evaluation budget spent")
-
-// meteredFunctions wraps every function so each call, however deeply nested,
-// is charged its arguments before it runs and its result after, and refused
-// when the budget is spent or the result exceeds maxValueBytes.
-//
-// The wrapper takes its arguments untyped and leaves the conversion to the
-// wrapped function, after the charge: converting a tuple to a list or set
-// unifies its element types pairwise, so a 15,000-element literal costs
-// seconds before any function body runs, and cty's distinct then compares
-// every element with every element kept. Both are charged at n²
-// (quadraticArg). try and can keep their own parameters, which capture
-// unevaluated expressions.
-func meteredFunctions(m *meter) map[string]function.Function {
-	out := make(map[string]function.Function, len(functions))
-	for name, inner := range functions {
-		spec := &function.Spec{Params: inner.Params(), VarParam: inner.VarParam(), Type: inner.ReturnTypeForValues}
-		if name != "try" && name != "can" {
-			spec.Params = make([]function.Parameter, len(spec.Params))
-			for i, p := range inner.Params() {
-				spec.Params[i] = untyped(p)
-			}
-			if vp := inner.VarParam(); vp != nil {
-				u := untyped(*vp)
-				spec.VarParam = &u
-			}
-			spec.Type = function.StaticReturnType(cty.DynamicPseudoType)
-		}
-		spec.Impl = func(args []cty.Value, _ cty.Type) (cty.Value, error) {
-			cost := 1
-			for i, a := range args {
-				cost += valueSize(a)
-				if quadraticArg(name, paramType(inner, i), a) {
-					n := a.LengthInt()
-					cost += n * n
-				}
-			}
-			if !m.charge(cost) {
-				return cty.NilVal, errBudget
-			}
-			v, err := inner.Call(args)
-			if err != nil {
-				return cty.NilVal, err
-			}
-			// A call that builds more than maxValueBytes is the shape of
-			// amplification (each nested jsonencode doubles its input), not
-			// of configuration: it spends the scan's budget.
-			size := valueSize(v)
-			if size > maxValueBytes {
-				m.spent = true
-			}
-			if !m.charge(size) {
-				return cty.NilVal, errBudget
-			}
-			return v, nil
-		}
-		out[name] = function.New(spec)
-	}
-	return out
-}
-
-// quadraticArg reports whether passing a to a parameter of type pt costs the
-// square of its length: every distinct argument, and a tuple or object the
-// call must convert to a list, set or map.
-func quadraticArg(fn string, pt cty.Type, a cty.Value) bool {
-	if !a.IsKnown() || a.IsNull() || !a.CanIterateElements() {
-		return false
-	}
-	if fn == "distinct" {
-		return true
-	}
-	ty := a.Type()
-	return (ty.IsTupleType() || ty.IsObjectType()) && (pt.IsListType() || pt.IsSetType() || pt.IsMapType())
-}
-
-// paramType is the declared type of fn's i-th argument.
-func paramType(fn function.Function, i int) cty.Type {
-	if ps := fn.Params(); i < len(ps) {
-		return ps[i].Type
-	}
-	if vp := fn.VarParam(); vp != nil {
-		return vp.Type
-	}
-	return cty.DynamicPseudoType
-}
-
-// untyped is p accepting any value, so conversion to p's type happens inside
-// the wrapped call, after it is charged.
-func untyped(p function.Parameter) function.Parameter {
-	p.Type = cty.DynamicPseudoType
-	p.AllowDynamicType = true
-	return p
-}
-
-// stopped reports whether evaluation must stop: the budget is spent or the
-// scan was cancelled.
-func (m *meter) stopped() bool {
-	if m.spent {
-		return true
-	}
-	if m.ctx.Err() != nil {
-		m.spent = true
-	}
-	return m.spent
-}
-
-// charge takes n units of work; false once the budget cannot cover them.
-func (m *meter) charge(n int) bool {
-	if m.stopped() {
-		return false
-	}
-	m.left -= int64(n)
-	if m.left < 0 {
-		m.spent = true
-		return false
-	}
-	return true
-}
-
-// functions is the built-in function table: the pure Terraform functions whose
-// result size is linear in their arguments. format, formatlist, join, replace,
-// range, setproduct and pow can each build an output far larger than their
-// input from a few bytes of source, and file, templatefile and the like read
-// outside the configuration, so none of them is offered and a call to one is
-// unknown.
-var functions = map[string]function.Function{
-	"abs":          stdlib.AbsoluteFunc,
-	"can":          tryfunc.CanFunc,
-	"coalesce":     stdlib.CoalesceFunc,
-	"coalescelist": stdlib.CoalesceListFunc,
-	"compact":      stdlib.CompactFunc,
-	"concat":       stdlib.ConcatFunc,
-	"contains":     stdlib.ContainsFunc,
-	"distinct":     stdlib.DistinctFunc,
-	"element":      stdlib.ElementFunc,
-	"flatten":      stdlib.FlattenFunc,
-	"index":        stdlib.IndexFunc,
-	"jsondecode":   stdlib.JSONDecodeFunc,
-	"jsonencode":   stdlib.JSONEncodeFunc,
-	"keys":         stdlib.KeysFunc,
-	"length":       stdlib.LengthFunc,
-	"lookup":       stdlib.LookupFunc,
-	"lower":        stdlib.LowerFunc,
-	"max":          stdlib.MaxFunc,
-	"merge":        stdlib.MergeFunc,
-	"min":          stdlib.MinFunc,
-	"reverse":      stdlib.ReverseListFunc,
-	"slice":        stdlib.SliceFunc,
-	"sort":         stdlib.SortFunc,
-	"split":        stdlib.SplitFunc,
-	"substr":       stdlib.SubstrFunc,
-	"tobool":       stdlib.MakeToFunc(cty.Bool),
-	"tolist":       stdlib.MakeToFunc(cty.List(cty.DynamicPseudoType)),
-	"tomap":        stdlib.MakeToFunc(cty.Map(cty.DynamicPseudoType)),
-	"tonumber":     stdlib.MakeToFunc(cty.Number),
-	"toset":        stdlib.MakeToFunc(cty.Set(cty.DynamicPseudoType)),
-	"tostring":     stdlib.MakeToFunc(cty.String),
-	"trim":         stdlib.TrimFunc,
-	"trimprefix":   stdlib.TrimPrefixFunc,
-	"trimspace":    stdlib.TrimSpaceFunc,
-	"trimsuffix":   stdlib.TrimSuffixFunc,
-	"try":          tryfunc.TryFunc,
-	"upper":        stdlib.UpperFunc,
-	"values":       stdlib.ValuesFunc,
-	"zipmap":       stdlib.ZipmapFunc,
-}
 
 // unknownObject stands in for count, each, path and terraform: a reference
 // to one evaluates to unknown rather than failing.
@@ -530,7 +312,7 @@ func (s *scope) eval(expr hclsyntax.Expression) (Value, bool) {
 // undeclared name fails evaluation, and an unknown variable or local makes
 // the result unknown.
 func (s *scope) evalCty(expr hclsyntax.Expression) (cty.Value, bool) {
-	if hasFor(expr) || tooDeep(expr) {
+	if hasFor(expr) || outOfBounds(expr) {
 		return cty.NilVal, false
 	}
 	cost := 0
@@ -564,46 +346,18 @@ func (s *scope) evalCty(expr hclsyntax.Expression) (cty.Value, bool) {
 		},
 		Functions: s.meter.funcs,
 	}
+	refusals := s.meter.refusals
 	v, diags := expr.Value(ctx)
-	if diags.HasErrors() || v == cty.NilVal {
+	if diags.HasErrors() || v == cty.NilVal || s.meter.refusals != refusals {
+		// A refused call inside try or can would otherwise read as that
+		// expression's error and let a fallback stand as the decided value.
 		return cty.NilVal, false
 	}
 	size := valueSize(v)
-	if !s.meter.charge(size) || !v.IsWhollyKnown() || size > maxValueBytes {
+	if !s.meter.charge(size) || !v.IsWhollyKnown() || size > maxValueBytes || elementCount(v) > maxElements {
 		return cty.NilVal, false
 	}
 	return v, true
-}
-
-// depthWalker measures an expression's node depth and function-call depth.
-type depthWalker struct {
-	depth, calls, maxDepth, maxCalls int
-}
-
-func (w *depthWalker) Enter(n hclsyntax.Node) hcl.Diagnostics {
-	w.depth++
-	w.maxDepth = max(w.maxDepth, w.depth)
-	if _, ok := n.(*hclsyntax.FunctionCallExpr); ok {
-		w.calls++
-		w.maxCalls = max(w.maxCalls, w.calls)
-	}
-	return nil
-}
-
-func (w *depthWalker) Exit(n hclsyntax.Node) hcl.Diagnostics {
-	w.depth--
-	if _, ok := n.(*hclsyntax.FunctionCallExpr); ok {
-		w.calls--
-	}
-	return nil
-}
-
-// tooDeep reports whether expr nests deeper than maxExprDepth nodes or
-// maxCallDepth function calls.
-func tooDeep(expr hclsyntax.Expression) bool {
-	w := &depthWalker{}
-	_ = hclsyntax.Walk(expr, w)
-	return w.maxDepth > maxExprDepth || w.maxCalls > maxCallDepth
 }
 
 // valueSize is an estimate of v's size in bytes, counted only up to just past

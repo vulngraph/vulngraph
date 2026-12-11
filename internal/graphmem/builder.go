@@ -120,7 +120,7 @@ func (t *nodeTable) addID(label string, id Value) (uint32, error) {
 	if len(t.ids) >= math.MaxUint32 {
 		return 0, fmt.Errorf("%w: %s: row limit reached", ErrBadRow, label)
 	}
-	row := uint32(len(t.ids)) //nolint:gosec // bounded above
+	row := uint32(len(t.ids))
 	t.ids = append(t.ids, id.S)
 	t.index[id.S] = row
 	return row, nil
@@ -255,7 +255,7 @@ func groupEdges(endpoint []uint32, rows int) (off, edges []uint32) {
 	edges = make([]uint32, len(endpoint))
 	next := slices.Clone(off[:rows])
 	for e, r := range endpoint {
-		edges[next[r]] = uint32(e) //nolint:gosec // edge count bounded in AddRel
+		edges[next[r]] = uint32(e)
 		next[r]++
 	}
 	return off, edges

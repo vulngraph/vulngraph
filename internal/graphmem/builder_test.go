@@ -34,7 +34,7 @@ func fixtureValue(p graphschema.Prop, prefix string, n int) Value {
 	case graphschema.PropFloat:
 		return Float(float64(n) + 0.25)
 	}
-	return Int(int32(n)) //nolint:gosec // small test values
+	return Int(int32(n))
 }
 
 func fixtureRelValues(r RelID, edge int) []Value {
@@ -62,7 +62,7 @@ func buildFixture(t *testing.T) *Snapshot {
 	t.Helper()
 	b := NewBuilder()
 	for l := range LabelCount() {
-		lid := LabelID(l) //nolint:gosec // small
+		lid := LabelID(l)
 		for row := range fixtureRows {
 			vals := make([]Value, len(lid.Props()))
 			for i := range vals {
@@ -72,7 +72,7 @@ func buildFixture(t *testing.T) *Snapshot {
 		}
 	}
 	for r := range RelCount() {
-		rid := RelID(r) //nolint:gosec // small
+		rid := RelID(r)
 		if !rid.Loaded() {
 			continue
 		}
@@ -92,7 +92,7 @@ func TestFixtureCoversRegistry(t *testing.T) {
 	assert.Equal(t, len(graphschema.Rels), RelCount())
 	loaded := 0
 	for r := range RelCount() {
-		if RelID(r).Loaded() { //nolint:gosec // small
+		if RelID(r).Loaded() {
 			loaded++
 		}
 	}
@@ -104,7 +104,7 @@ func TestFixtureNodes(t *testing.T) {
 	counts := snap.NodeCounts()
 	require.Len(t, counts, LabelCount())
 	for l := range LabelCount() {
-		lid := LabelID(l) //nolint:gosec // small
+		lid := LabelID(l)
 		assert.EqualValues(t, fixtureRows, counts[lid.Name()], lid.Name())
 		var scanned []uint32
 		for n := range snap.LabelScan(lid) {
@@ -114,7 +114,7 @@ func TestFixtureNodes(t *testing.T) {
 		for row := range fixtureRows {
 			n, ok := snap.Lookup(lid, fixtureID(lid, row))
 			require.True(t, ok)
-			assert.Equal(t, uint32(row), n.Row) //nolint:gosec // small
+			assert.Equal(t, uint32(row), n.Row)
 			assert.Equal(t, fixtureID(lid, row), snap.NodeID(n))
 			for i := range lid.Props() {
 				assert.Equal(t, fixtureNodeValue(lid, row, i), snap.NodeProp(n, i), "%s row %d %s", lid.Name(), row, lid.Props()[i].Name)
@@ -144,7 +144,7 @@ func TestFixtureRels(t *testing.T) {
 	counts := snap.RelCounts()
 	require.Len(t, counts, RelCount())
 	for r := range RelCount() {
-		rid := RelID(r) //nolint:gosec // small
+		rid := RelID(r)
 		if !rid.Loaded() {
 			assert.Zero(t, counts[rid.Name()], "unloaded rel %s exists empty", rid.Name())
 			continue
@@ -154,10 +154,10 @@ func TestFixtureRels(t *testing.T) {
 		require.EqualValues(t, len(ends), counts[rid.Name()], rid.Name())
 
 		for e, end := range ends {
-			ref := EdgeRef{Rel: rid, Edge: uint32(e)} //nolint:gosec // small
+			ref := EdgeRef{Rel: rid, Edge: uint32(e)}
 			src, dst := snap.RelEndpoints(ref)
-			assert.Equal(t, NodeRef{Label: from, Row: uint32(end[0])}, src) //nolint:gosec // small
-			assert.Equal(t, NodeRef{Label: to, Row: uint32(end[1])}, dst)   //nolint:gosec // small
+			assert.Equal(t, NodeRef{Label: from, Row: uint32(end[0])}, src)
+			assert.Equal(t, NodeRef{Label: to, Row: uint32(end[1])}, dst)
 			for i, want := range fixtureRelValues(rid, e) {
 				assert.Equal(t, want, snap.RelProp(ref, i), "%s edge %d", rid.Name(), e)
 			}

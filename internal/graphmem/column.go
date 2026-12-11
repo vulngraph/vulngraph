@@ -55,7 +55,7 @@ func (c *column) code(s string) uint32 {
 		return code
 	}
 	c.dict = append(c.dict, s)
-	code := uint32(len(c.dict)) //nolint:gosec // a column holds far fewer than 2^32 distinct values
+	code := uint32(len(c.dict))
 	c.intern[s] = code
 	return code
 }
@@ -149,7 +149,7 @@ func (c *column) cloneForWrite() *column {
 	if c.kind == KindString {
 		out.intern = make(map[string]uint32, len(c.dict))
 		for i, s := range c.dict {
-			out.intern[s] = uint32(i + 1) //nolint:gosec // see code()
+			out.intern[s] = uint32(i + 1)
 		}
 	}
 	return out

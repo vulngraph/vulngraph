@@ -70,9 +70,9 @@ func scaleValue(rng *rand.Rand, p graphschema.Prop, label string, row int) Value
 		}
 		return Null()
 	case "score", "max_score":
-		return Int(int32(rng.IntN(101))) //nolint:gosec // 0-100
+		return Int(int32(rng.IntN(101)))
 	case "internet_hops":
-		return Int(int32(rng.IntN(6)) - 2) //nolint:gosec // -2..3
+		return Int(int32(rng.IntN(6)) - 2)
 	case "encrypted":
 		return Int(2)
 	}
@@ -82,9 +82,9 @@ func scaleValue(rng *rand.Rand, p graphschema.Prop, label string, row int) Value
 	case graphschema.PropFloat:
 		return Float(rng.Float64())
 	case graphschema.PropFlag:
-		return Int(int32(rng.IntN(20) / 19)) //nolint:gosec // 0 or 1
+		return Int(int32(rng.IntN(20) / 19))
 	}
-	return Int(int32(rng.IntN(5))) //nolint:gosec // small
+	return Int(int32(rng.IntN(5)))
 }
 
 func mustCopy(s string) Value {
@@ -101,7 +101,7 @@ func scaleID(label string, row int) string {
 
 func buildScaleGraph(t *testing.T) *Snapshot {
 	t.Helper()
-	rng := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // deterministic test data
+	rng := rand.New(rand.NewPCG(1, 2))
 	b := NewBuilder()
 	for _, l := range graphschema.NodeLabels {
 		lid, _ := LabelByName(l.Name)
@@ -180,7 +180,7 @@ func TestScale430k(t *testing.T) {
 	start = time.Now()
 	walked, probes := 0, 0
 	for r := range RelCount() {
-		rid := RelID(r) //nolint:gosec // small
+		rid := RelID(r)
 		from, to := rid.Endpoints()
 		for n := range snap.LabelScan(from) {
 			probes++

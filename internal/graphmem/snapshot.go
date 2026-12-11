@@ -48,7 +48,7 @@ func (s *Snapshot) LabelScan(l LabelID) iter.Seq[NodeRef] {
 	n := len(s.nodes[l].ids)
 	return func(yield func(NodeRef) bool) {
 		for r := range n {
-			if !yield(NodeRef{Label: l, Row: uint32(r)}) { //nolint:gosec // rows fit uint32 (AddNode)
+			if !yield(NodeRef{Label: l, Row: uint32(r)}) {
 				return
 			}
 		}
@@ -69,7 +69,7 @@ func (s *Snapshot) LookupAny(id string) iter.Seq[NodeRef] {
 	return func(yield func(NodeRef) bool) {
 		for l, t := range s.nodes {
 			if r, ok := t.index[id]; ok {
-				if !yield(NodeRef{Label: LabelID(l), Row: r}) { //nolint:gosec // label count bounded in compileSchema
+				if !yield(NodeRef{Label: LabelID(l), Row: r}) {
 					return
 				}
 			}
@@ -98,7 +98,7 @@ func (s *Snapshot) RelScan(r RelID) iter.Seq[EdgeRef] {
 	n := len(s.rels[r].src)
 	return func(yield func(EdgeRef) bool) {
 		for e := range n {
-			if !yield(EdgeRef{Rel: r, Edge: uint32(e)}) { //nolint:gosec // edges fit uint32 (AddRel)
+			if !yield(EdgeRef{Rel: r, Edge: uint32(e)}) {
 				return
 			}
 		}

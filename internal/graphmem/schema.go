@@ -76,7 +76,7 @@ func compileSchema(labels []graphschema.NodeLabel, rels []graphschema.Rel) (*sch
 		if err != nil {
 			return nil, err
 		}
-		s.labelIx[l.Name] = LabelID(i) //nolint:gosec // bounded by the check above
+		s.labelIx[l.Name] = LabelID(i)
 		s.labels = append(s.labels, labelSchema{name: l.Name, props: l.Props, propIx: ix})
 	}
 	for i, r := range rels {
@@ -95,7 +95,7 @@ func compileSchema(labels []graphschema.NodeLabel, rels []graphschema.Rel) (*sch
 		if err != nil {
 			return nil, err
 		}
-		s.relIx[r.Name] = RelID(i) //nolint:gosec // bounded by the check above
+		s.relIx[r.Name] = RelID(i)
 		s.rels = append(s.rels, relSchema{name: r.Name, from: from, to: to, loaded: r.Loaded, props: r.Props, propIx: ix})
 	}
 	return s, nil

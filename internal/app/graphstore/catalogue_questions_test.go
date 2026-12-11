@@ -229,6 +229,8 @@ func catalogueMainFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals
 		e("sa-wif", "executes_as", "gsa-1"), e("sa-wif", "federated_access", "gsa-1"),
 		e("sa-irsa", "federated_access", "role-irsa"), e("sa-irsa", "executes_as", "role-irsa"), e("sa-cold", "federated_access", "role-cold"),
 		e("pod-annot", "executes_as", "sa-annot"), e("sa-annot", "executes_as", "role-annot"),
+		// The same claim recorded twice, as two correlation rules can: via names it once.
+		withProps(e("sa-annot", "executes_as", "role-annot"), map[string]string{"rule": "repeat"}),
 		e("pod-wif", "executes_as", "sa-wif"), e("pod-wif2", "executes_as", "sa-wif"), e("pod-irsa", "executes_as", "sa-irsa"), e("pod-cold", "executes_as", "sa-cold"),
 		e("pod-kev", "runs_image", "img-kev"), e("svc-lb", "targets", "pod-kev-behind"), e("pod-kev-behind", "runs_image", "img-kev"), e("pod-int", "runs_image", "img-kev2"), e("pod-exp-clean", "runs_image", "img-clean"),
 		e("ecs-kev", "runs_image", "img-kev"), e("lb-front", "routes_to", "ecs-behind"), e("ecs-behind", "runs_image", "img-kev"), e("ecs-int", "runs_image", "img-kev2"), e("ecs-clean", "runs_image", "img-clean"),
@@ -258,6 +260,11 @@ func catalogueMainFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals
 		"img-kev2":    {HasKEV: true},
 	}
 	return assets, edges, sigs
+}
+
+func withProps(e asset.Edge, props map[string]string) asset.Edge {
+	e.Properties = props
+	return e
 }
 
 func slicesIndex(assets []asset.Asset, id string) int {
@@ -370,13 +377,31 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 	}
 
 	// sa-wif and sa-irsa each carry an executes_as beside the federation edge,
-	// as the GKE and IRSA correlators emit, and sa-annot only the executes_as;
-	// pod-wif and pod-wif2 share sa-wif. One row per pod and identity, each
-	// carrying the federation link when there is one.
+	// as the GKE and IRSA correlators emit, and sa-annot only executes_as, twice;
+	// pod-wif and pod-wif2 share sa-wif. One row per pod and identity, in
+	// identity-score order, each carrying the federation link when there is one
+	// and naming each kind of link once.
 	t.Run("k8s-reachable-pods-cloud-role", func(t *testing.T) {
 		const q = "k8s-reachable-pods-cloud-role"
-		require.ElementsMatch(t, []string{"pod-wif sa-wif gsa-1", "pod-wif2 sa-wif gsa-1", "pod-irsa sa-irsa role-irsa",
-			"pod-annot sa-annot role-annot"}, catalogueNodeTuples(t, svc, q))
+		tuples := catalogueNodeTuples(t, svc, q)
+		require.Len(t, tuples, 4)
+		require.ElementsMatch(t, []string{"pod-wif sa-wif gsa-1", "pod-wif2 sa-wif gsa-1"}, tuples[:2], "the two gsa-1 rows tie on score")
+		require.Equal(t, []string{"pod-irsa sa-irsa role-irsa", "pod-annot sa-annot role-annot"}, tuples[2:])
+
+		// Base scores 50, 50, 40, 30; the served score is after BFS propagation,
+		// so the order is pinned, with the gsa-1 tie, rather than the values.
+		var scores []int64
+		require.NoError(t, svc.withCypher(t.Context(), func(conn *ladybug.Connection) error {
+			for _, row := range queryRows(t, conn, uiCypherExample(t, q)) {
+				scores = append(scores, int64(row[3].(ladybug.Node).Properties["score"].(int32)))
+			}
+			return nil
+		}))
+		require.Len(t, scores, 4)
+		require.Equal(t, scores[0], scores[1], "both gsa-1 rows carry its score")
+		require.Greater(t, scores[1], scores[2])
+		require.Greater(t, scores[2], scores[3])
+
 		nodes, edges := catalogueGraph(t, svc, q)
 		require.ElementsMatch(t, []string{"pod-wif", "pod-wif2", "sa-wif", "gsa-1", "pod-irsa", "sa-irsa", "role-irsa",
 			"pod-annot", "sa-annot", "role-annot"}, nodes)
@@ -392,7 +417,8 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 			via = append(via, r["via"].([]any))
 		}
 		both := []any{"ExecutesAsK8sWorkload", "FederatedAccessK8sWorkload"}
-		require.ElementsMatch(t, [][]any{both, both, both, {"ExecutesAsK8sWorkload"}}, via)
+		require.Equal(t, []any{"ExecutesAsK8sWorkload"}, via[3], "two executes_as links to role-annot are named once")
+		require.Equal(t, [][]any{both, both, both}, via[:3])
 	})
 	t.Run("sso-people-admin-reach", func(t *testing.T) {
 		rows := catalogueRows(t, svc, "sso-people-admin-reach")

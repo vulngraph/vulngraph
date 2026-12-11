@@ -268,7 +268,7 @@
   {
     "id": "k8s-reachable-pods-cloud-role",
     "title": "Internet-reachable pods → cloud role through their ServiceAccount",
-    "description": "Pods within 3 attacker hops of the internet whose ServiceAccount maps to a cloud identity: EKS IRSA (trust-verified, or by annotation when the trust policy could not be read) or GKE Workload Identity. One row per pod and identity; e is the federation link when there is one, else the annotation link, and via names every kind of link.",
+    "description": "Pods within 3 attacker hops of the internet whose ServiceAccount maps to a cloud identity: EKS IRSA (trust-verified, or by annotation when the trust policy could not be read) or GKE Workload Identity. One row per pod and identity; e is the federation link when there is one, else the executes_as link, and via names every kind of link.",
     "category": "Kubernetes",
     "cypher": "MATCH (p:K8sWorkload)-[x:ExecutesAsK8sServiceAccount]->(sa:K8sWorkload)\n      -[e:ExecutesAsK8sWorkload|FederatedAccessK8sWorkload]->(r:IamRole)\nWHERE p.internet_hops >= 0 AND p.internet_hops <= 3\nWITH p, x, sa, r, collect(e) AS links\nRETURN p, x, sa, r,\n  list_extract(list_concat(list_filter(links, l -> label(l) = 'FederatedAccessK8sWorkload'),\n    list_filter(links, l -> label(l) <> 'FederatedAccessK8sWorkload')), 1) AS e,\n  list_sort(list_distinct(list_transform(links, l -> label(l)))) AS via\nORDER BY r.score DESC\nLIMIT 50"
   },

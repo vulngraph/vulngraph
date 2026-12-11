@@ -104,6 +104,13 @@ func TestRunStatus(t *testing.T) {
 
 // A run the former engine recorded with its multi-hop warning returned its
 // rows: it reads as ok, with no error beside it, not as a failure.
+// The legacy error is what stored runs hold; renaming it reads them as failed.
+func TestLegacyMultiHopIncompleteMatchesStoredRuns(t *testing.T) {
+	stored := "savedquery: multi-hop results may be incomplete — a graph node table is above one engine node group (ladybug#1341)"
+	require.Equal(t, stored, legacyMultiHopIncomplete)
+	require.Equal(t, RunStatusOK, Run{Error: stored}.Status())
+}
+
 func TestToResponse_LegacyIncompleteRunIsOK(t *testing.T) {
 	ranAt := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	resp := toResponse(SavedQuery{ID: "q1", LastAttempt: &Run{RanAt: ranAt, Trigger: TriggerSchedule, Error: legacyMultiHopIncomplete}})

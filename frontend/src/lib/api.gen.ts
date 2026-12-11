@@ -2689,7 +2689,7 @@ export interface components {
              * @description graph = the graph-propagated (post-BFS) score; stored = the asset row's pre-propagation score, served when the graph engine is unavailable or does not hold the asset.
              * @enum {string}
              */
-            risk_score_source: "graph engine" | "stored";
+            risk_score_source: "graph" | "stored";
             /** Format: date-time */
             last_seen: string;
         };

@@ -13,6 +13,12 @@ contain breaking changes; they are called out in its entry.
   rules, which you can drag, pan, zoom and inspect, with six guided questions from the example catalogue that
   highlight where their query matches. `go run ./cmd/site-demo-gen` generates it from the demo connector, and
   `scripts/check-site.py` now allows relative same-origin script files and nothing else.
+- 22 more worked graph questions in the Cypher catalogue: roles anyone can assume, people who federate into
+  escalating or secret-reading roles, the second ring of assets 1–3 hops from the internet, exposure that was
+  not measured, public, unencrypted or unread stores holding sensitive data, pods holding cluster-admin or a
+  cloud role, Okta users' admin reach, internet-reachable workloads running KEV images, and exposed assets no
+  repo declares. Each is tested on the graph engine against rows it must and must not return. The
+  `public_tier` schema note now says a publicly accessible database is tier 1, not 2.
 - Agents can read the graph schema and the worked Cypher examples. `GET /api/graph/schema` returns every label,
   property, relationship and example as JSON, or a short Markdown digest with `?format=digest`, with an `ETag`.
   The MCP tools `get_graph_schema` (one label in full with `label`) and `list_graph_examples`, the MCP resources

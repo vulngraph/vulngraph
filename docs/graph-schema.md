@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `1010d9da43a8a402`.
+Schema fingerprint: `8c8ec38108ba8a83`.
 
 ## Query rules
 
@@ -43,7 +43,7 @@ generic cloud resources: every asset type without its own label. Common types: e
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable) | -2, -1, 0, 1, 2, 3 |
 | `encrypted` | int | encryption at rest for storage: 0 = observed unencrypted, 1 = observed encrypted, 2 = not observed (unknown). Test = 0 for an alarm | 0, 1, 2 |
 | `public` | flag | 1 = configuration makes the store public (S3 public policy/ACL, publicly accessible RDS/CloudSQL), 0 = not public or not observed. Distinct from exposed |  |
-| `public_tier` | int | grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (public policy/ACL or publicly accessible database), 3 = unknown (exposure reads failed) | 0, 1, 2, 3 |
+| `public_tier` | int | grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (public policy/ACL; a publicly accessible database is 1), 3 = unknown (exposure reads failed) | 0, 1, 2, 3 |
 | `expires_at` | string | certificate expiry, RFC 3339 UTC; empty for non-certificates |  |
 | `days_until_expiry` | int | days until the certificate expires; also 0 for non-certificates, so filter on type or expires_at <> '' |  |
 | `expiring_soon` | flag | 1 = the collector flagged the certificate as expiring soon, 0 = not flagged or not a certificate |  |
@@ -524,6 +524,15 @@ ORDER BY target.score DESC
 LIMIT 30
 ```
 
+**Repos federating into roles anyone can assume** (`repos-federating-into-public-roles`). Repos linked by OIDC federation to a role whose trust policy is public, so callers other than that repo can assume the role too.
+
+```cypher
+MATCH (repo:Repo)-[f:FederatedAccess]->(r:IamRole)
+WHERE r.trust_entry = 'public'
+RETURN repo, f, r
+LIMIT 50
+```
+
 ### Attack chains
 
 **Internet → workload → IAM → escalation target** (`internet-to-escalation`). End-to-end attack path: internet entry point through an IAM role that can escalate to or assume another role — highest-risk target first
@@ -558,6 +567,16 @@ MATCH (entry)-[r:ConnectedViaSG|ExecutesAs|HasRole|Accesses|DnsPointsTo|Protecte
 RETURN entry, r, reached
 ORDER BY entry.score DESC
 LIMIT 30
+```
+
+**Exposed workloads running as an escalating identity** (`exposed-running-as-escalating-identity`). Internet-exposed workloads running as an identity with open privilege-escalation findings, including self-escalation techniques that have no escalation edge.
+
+```cypher
+MATCH (a:Asset {exposed: 1})-[r:ExecutesAs|HasRole]->(role:IamRole)
+WHERE role.privesc_count > 0
+RETURN a, r, role
+ORDER BY role.privesc_count DESC, a.score DESC
+LIMIT 50
 ```
 
 ### Supply chain
@@ -600,6 +619,26 @@ ORDER BY role.score DESC
 LIMIT 40
 ```
 
+**Internet-reachable pods running KEV images** (`reachable-pods-kev-images`). Pods within 3 attacker hops of the internet running a container image with a known-exploited (CISA KEV) vulnerability.
+
+```cypher
+MATCH (w:K8sWorkload)-[ri:RunsImage]->(img:Asset)
+WHERE img.has_kev = 1 AND w.internet_hops >= 0 AND w.internet_hops <= 3
+RETURN w, ri, img
+ORDER BY w.internet_hops, img.score DESC
+LIMIT 50
+```
+
+**Internet-reachable services running KEV images** (`reachable-services-kev-images`). ECS and Cloud Run services within 3 attacker hops of the internet running a container image with a known-exploited (CISA KEV) vulnerability.
+
+```cypher
+MATCH (svc:Asset)-[ri:RunsImageAsset]->(img:Asset)
+WHERE img.has_kev = 1 AND svc.internet_hops >= 0 AND svc.internet_hops <= 3
+RETURN svc, ri, img
+ORDER BY svc.internet_hops, img.score DESC
+LIMIT 50
+```
+
 ### Kubernetes
 
 **Exposed K8s services** (`k8s-internet-exposed-services`). LoadBalancer and Ingress services directly reachable from the internet
@@ -632,6 +671,39 @@ ORDER BY target.score DESC
 LIMIT 30
 ```
 
+**Pods running as cluster-admin** (`k8s-pods-cluster-admin`). Pods whose ServiceAccount a ClusterRoleBinding binds to the cluster-admin ClusterRole. A namespaced RoleBinding to cluster-admin grants it in one namespace only and is not listed.
+
+```cypher
+MATCH (p:K8sWorkload)-[x:ExecutesAsK8sServiceAccount]->(sa:K8sWorkload)
+      -[b1:BindsK8sWorkload]->(b:Asset)-[b2:Binds]->(cr:Asset)
+WHERE b.type = 'k8s_cluster_role_binding' AND cr.type = 'k8s_cluster_role' AND cr.name = 'cluster-admin'
+RETURN p, x, sa, b1, b, b2, cr
+LIMIT 50
+```
+
+**Internet-reachable pods with cluster-admin** (`k8s-reachable-pods-cluster-admin`). Pods on an internet path (behind a public LoadBalancer, or within 3 attacker hops) whose ServiceAccount holds cluster-admin through a ClusterRoleBinding.
+
+```cypher
+MATCH (p:K8sWorkload)-[x:ExecutesAsK8sServiceAccount]->(sa:K8sWorkload)
+      -[b1:BindsK8sWorkload]->(b:Asset)-[b2:Binds]->(cr:Asset)
+WHERE b.type = 'k8s_cluster_role_binding' AND cr.type = 'k8s_cluster_role' AND cr.name = 'cluster-admin'
+  AND p.internet_hops >= 0 AND p.internet_hops <= 3
+RETURN p, x, sa, b1, b, b2, cr
+ORDER BY p.internet_hops
+LIMIT 50
+```
+
+**Internet-reachable pods → cloud role through their ServiceAccount** (`k8s-reachable-pods-cloud-role`). Pods within 3 attacker hops of the internet whose ServiceAccount maps to a cloud identity (EKS IRSA or GKE Workload Identity).
+
+```cypher
+MATCH (p:K8sWorkload)-[x:ExecutesAsK8sServiceAccount]->(sa:K8sWorkload)
+      -[e:ExecutesAsK8sWorkload|FederatedAccessK8sWorkload]->(r:IamRole)
+WHERE p.internet_hops >= 0 AND p.internet_hops <= 3
+RETURN p, x, sa, e, r
+ORDER BY r.score DESC
+LIMIT 50
+```
+
 ### Data
 
 **Databases reachable from internet** (`exposed-databases`). Databases whose security group admits an internet-exposed asset's security group
@@ -645,6 +717,46 @@ WHERE db.id <> entry.id AND db.type IN ['rds_instance', 'redshift_cluster']
 RETURN entry, c1, src, a, dst, c2, db
 ORDER BY db.score DESC
 LIMIT 40
+```
+
+**Public stores holding sensitive data** (`public-stores-sensitive-data`). Public or possibly-public storage (2 = public policy/ACL, 1 = publicly accessible database or unlocked bucket) whose name or tags suggest PII, financial, credential, health or card data. Check c.confidence.
+
+```cypher
+MATCH (s:Asset)-[c:ContainsData]->(d:DataClass)
+WHERE s.public_tier IN [1, 2] AND d.classification <> 'internal'
+RETURN s, c, d
+ORDER BY s.public_tier DESC, s.score DESC
+LIMIT 50
+```
+
+**Unencrypted stores holding sensitive data** (`unencrypted-stores-sensitive-data`). S3 buckets and RDS instances observed unencrypted at rest whose name or tags suggest sensitive data. Stores whose encryption was not observed are left out.
+
+```cypher
+MATCH (s:Asset)-[c:ContainsData]->(d:DataClass)
+WHERE s.encrypted = 0 AND d.classification <> 'internal'
+RETURN s, c, d
+ORDER BY s.score DESC
+LIMIT 50
+```
+
+**Public and unencrypted stores** (`public-unencrypted-stores`). Storage that is public or possibly public and observed unencrypted at rest, whatever data it holds.
+
+```cypher
+MATCH (s:Asset)
+WHERE s.public_tier IN [1, 2] AND s.encrypted = 0
+RETURN s
+ORDER BY s.public_tier DESC, s.score DESC
+LIMIT 50
+```
+
+**Store exposure unknown** (`store-exposure-unknown`). Storage whose name or tags suggest sensitive data but whose public exposure could not be read. Unknown is not the same as private.
+
+```cypher
+MATCH (s:Asset)-[c:ContainsData]->(d:DataClass)
+WHERE s.public_tier = 3 AND d.classification <> 'internal'
+RETURN s, c, d
+ORDER BY s.score DESC
+LIMIT 50
 ```
 
 ### Permissions & Secrets
@@ -667,6 +779,15 @@ MATCH (r)-[:AccessesSecret]->(secret:Asset)
 RETURN w, r, secret
 ORDER BY w.score DESC
 LIMIT 30
+```
+
+**People who can read secrets** (`people-who-can-read-secrets`). People whose email is an OIDC subject in a role's trust policy, where that role can read a secret.
+
+```cypher
+MATCH (h:Asset)-[f:FederatedAccessAsset]->(r:IamRole)-[s:AccessesSecret]->(sec:Asset)
+WHERE h.type = 'human_identity'
+RETURN h, f, r, s, sec
+LIMIT 50
 ```
 
 ### Network
@@ -748,6 +869,45 @@ ORDER BY role.score DESC
 LIMIT 50
 ```
 
+**Roles anyone can assume** (`roles-anyone-can-assume`). AWS roles whose trust policy admits a wildcard principal with no condition pinning the caller, or GitHub or Google OIDC with no subject pinned to your org.
+
+```cypher
+MATCH (r:IamRole)
+WHERE r.trust_entry = 'public'
+RETURN r
+ORDER BY r.score DESC
+LIMIT 50
+```
+
+**Public-trust roles that can escalate** (`public-trust-roles-that-escalate`). Roles anyone can assume that also carry open privilege-escalation findings, most techniques first.
+
+```cypher
+MATCH (r:IamRole)
+WHERE r.trust_entry = 'public' AND r.privesc_count > 0
+RETURN r
+ORDER BY r.privesc_count DESC, r.score DESC
+LIMIT 50
+```
+
+**Identities with the most escalation techniques** (`identities-most-escalation-findings`). IAM roles, users, groups and service accounts ranked by their number of open privilege-escalation findings.
+
+```cypher
+MATCH (r:IamRole)
+WHERE r.privesc_count > 0
+RETURN r
+ORDER BY r.privesc_count DESC, r.score DESC
+LIMIT 30
+```
+
+**People who federate into an escalating role** (`people-federating-into-escalating-roles`). People whose email is an OIDC subject in a role's trust policy, where that role can escalate to another role.
+
+```cypher
+MATCH (h:Asset)-[f:FederatedAccessAsset]->(r:IamRole)-[e:CanEscalateTo]->(t:IamRole)
+WHERE h.type = 'human_identity'
+RETURN h, f, r, e, t
+LIMIT 50
+```
+
 ### DNS
 
 **DNS resolution chains** (`dns-points-to`). DNS records and what they resolve to — track your external DNS footprint
@@ -778,6 +938,26 @@ MATCH (r:Repo)-[:DeploysTo]->(w:K8sWorkload)
 MATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN r, w
 ORDER BY w.score DESC
+LIMIT 50
+```
+
+**Second ring: reachable, not exposed** (`second-ring-reachable`). Assets 1–3 attacker hops from the internet, including entry points that are only possibly exposed (one unverified control in the way). Security groups, which take their members' distance, are left out.
+
+```cypher
+MATCH (a:Asset)
+WHERE a.internet_hops >= 1 AND a.internet_hops <= 3 AND a.type <> 'security_group'
+RETURN a
+ORDER BY a.internet_hops, a.score DESC
+LIMIT 50
+```
+
+**Exposure not measured** (`exposure-not-measured`). Assets whose internet reachability could not be measured. Unknown is not the same as safe. Non-empty only when a graph was published from an incomplete edge read, which happens only on a cold start with nothing else to serve: fix the build, not the assets.
+
+```cypher
+MATCH (a:Asset)
+WHERE a.internet_hops = -2
+RETURN a
+ORDER BY a.score DESC
 LIMIT 50
 ```
 
@@ -829,6 +1009,35 @@ MATCH (g:`Group` {name: 'Cloud Admins'})-[:AssignedTo]->(ps:PermissionSet)-[:Gra
 RETURN g, ps, a
 ```
 
+**People ranked by admin reach** (`sso-people-admin-reach`). Okta users ranked by how many AWS accounts they hold admin on, through an Okta group matched by name to an Identity Center group.
+
+```cypher
+MATCH (h:Asset)-[:MemberOf]->(:`Group`)-[:MemberOfGroup]->(:`Group`)
+      -[:AssignedTo]->(:PermissionSet)-[:GrantsAdmin]->(acct:CloudAccount)
+RETURN h.name AS person, count(DISTINCT acct.id) AS admin_accounts, collect(DISTINCT acct.name) AS accounts
+ORDER BY admin_accounts DESC, person
+LIMIT 100
+```
+
+**Admin reach per account** (`sso-admin-reach-per-account`). AWS accounts ranked by how many Okta users hold admin on them, through an Okta group matched by name to an Identity Center group.
+
+```cypher
+MATCH (h:Asset)-[:MemberOf]->(:`Group`)-[:MemberOfGroup]->(:`Group`)
+      -[:AssignedTo]->(:PermissionSet)-[:GrantsAdmin]->(acct:CloudAccount)
+RETURN acct.name AS account, count(DISTINCT h.id) AS admins
+ORDER BY admins DESC, account
+LIMIT 50
+```
+
+**Okta users who are cloud admins** (`sso-okta-users-cloud-admin`). Okta users, their Okta group matched by name to an Identity Center group, and the accounts where that group's permission set grants admin.
+
+```cypher
+MATCH (h:Asset)-[m:MemberOf]->(og:`Group`)-[mg:MemberOfGroup]->(g:`Group`)
+      -[a:AssignedTo]->(ps:PermissionSet)-[ga:GrantsAdmin]->(acct:CloudAccount)
+RETURN h, m, og, mg, g, a, ps, ga, acct
+LIMIT 100
+```
+
 ### IaC / Ownership
 
 **k8s workloads → owning repo (from manifests)** (`iac-workload-owner`). Live k8s workloads and the repo whose manifest declares them, with match confidence.
@@ -872,4 +1081,18 @@ MATCH (a)-[e:DefinedInAsset|DefinedInIamRole]->(r:Repo)
 WHERE e.provenance = 'iac_terraform'
 RETURN a.name AS resource, a.type AS type, r.name AS repo, e.confidence AS confidence
 ORDER BY repo LIMIT 200
+```
+
+**Exposed assets no repo declares** (`exposed-assets-no-declaring-repo`). Internet-facing resources of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. EC2 instances and security groups are never tied to a repo, so they are left out; exposed k8s workloads carry their own label.
+
+```cypher
+MATCH (a:Asset {exposed: 1})
+WHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',
+    'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',
+    'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',
+    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'ssm_parameter']
+  AND NOT (a)-[:DefinedInAsset]->(:Repo)
+RETURN a
+ORDER BY a.score DESC
+LIMIT 50
 ```

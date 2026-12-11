@@ -57,6 +57,9 @@ func (s *Service) EnrichBatch(ctx context.Context, rows []finding.Finding) ([]Sc
 		if f.Resolved() {
 			return nil, fmt.Errorf("EnrichBatch: resolved finding %q", f.ID)
 		}
+		if f.AlertOnly() {
+			return nil, fmt.Errorf("EnrichBatch: %s: %w", f.ID, ErrAlertOnly)
+		}
 	}
 	sources := s.scoringSources(ctx, rows)
 	prepared := make([]preparedEnrichment, 0, len(rows))

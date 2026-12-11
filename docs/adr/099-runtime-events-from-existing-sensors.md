@@ -1,6 +1,7 @@
 # ADR 099 — Runtime events from sensors customers already run
 
-**Status:** accepted
+**Status:** accepted · superseded in part by [ADR 103](103-runtime-events-as-alerts.md): with
+`RUNTIME_EVENT_FINDINGS=critical`, a critical event can raise an alert-only finding
 
 ## Context
 

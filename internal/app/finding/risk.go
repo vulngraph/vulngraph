@@ -91,7 +91,7 @@ FROM (
             argMax(type, synced_at)     AS type,
             argMax(severity, synced_at) AS severity
         FROM findings
-        WHERE resource_id != ''
+        WHERE resource_id != '' AND ` + NotAlertOnlyCond + `
         GROUP BY source, id, resource_id
         HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
     ) legacy
@@ -260,7 +260,7 @@ const riskByResourceForIDs = `SELECT resource_id,
 	FROM (
 		SELECT id, resource_id
 		FROM findings
-		WHERE resource_id IN (%s)
+		WHERE resource_id IN (%s) AND ` + NotAlertOnlyCond + `
 		GROUP BY id, resource_id
 		HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
 	) legacy
@@ -327,7 +327,7 @@ const riskiestResources = `SELECT resource_id,
 	FROM (
 		SELECT id, resource_id
 		FROM findings
-		WHERE resource_id != ''
+		WHERE resource_id != '' AND ` + NotAlertOnlyCond + `
 		GROUP BY source, id, resource_id
 		HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
 	) legacy

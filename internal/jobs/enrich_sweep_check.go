@@ -71,7 +71,7 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 			if err := ctx.Err(); err != nil {
 				return finding.SweepKeyPage{}, nil, fmt.Errorf("check enrichment inputs: %w", err)
 			}
-			if f.Resolved() {
+			if f.Resolved() || f.AlertOnly() {
 				continue
 			}
 			cached, hit := cache[f.ID]

@@ -327,3 +327,15 @@ func TestChartDerivedEnvelopeKeyKeepsTheFullDigest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want[:], k[:], "the binary reads the rendered value as the full digest")
 }
+
+// TestChartRuntimeEventFindingsOffByDefault: runtime sensor alerts are opt in
+// (ADR 103). The default renders no RUNTIME_EVENT_FINDINGS, so serve runs with
+// them off; "critical" renders it.
+func TestChartRuntimeEventFindingsOffByDefault(t *testing.T) {
+	cfg, ok := chartValues(t)["config"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "off", cfg["runtimeEventFindings"])
+	assert.NotContains(t, helmRender(t), "RUNTIME_EVENT_FINDINGS")
+	on := helmRender(t, "--set", "config.runtimeEventFindings=critical")
+	assert.Regexp(t, `name: RUNTIME_EVENT_FINDINGS\s+value: "?critical"?`, on)
+}

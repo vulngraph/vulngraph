@@ -254,9 +254,23 @@ type tetragonProcess struct {
 			} `json:"container"`
 		} `json:"pod"`
 	} `json:"process"`
-	PolicyName string `json:"policy_name"`
-	Message    string `json:"message"`
+	PolicyName string   `json:"policy_name"`
+	Message    string   `json:"message"`
+	Tags       []string `json:"tags"`
 	probeFields
+}
+
+// tetragonSeverity is the severity a Tetragon policy states through its tags:
+// "critical", "severity:critical" or "severity=critical" (any case) is
+// critical. Tetragon has no severity field, so with no such tag it is unknown.
+func tetragonSeverity(tags []string) string {
+	for _, t := range tags {
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "critical", "severity:critical", "severity=critical":
+			return "critical"
+		}
+	}
+	return ""
 }
 
 func tetragonEvent(raw json.RawMessage, kind string) (Event, bool, error) {
@@ -289,7 +303,7 @@ func tetragonEvent(raw json.RawMessage, kind string) (Event, bool, error) {
 		Rule:   first(inner.PolicyName, kind),
 		Binary: p.Binary, Args: p.Arguments,
 		Message: probeMessage(kind, inner.probeFields, inner.Message),
-		Exec:    kind == "process_exec",
+		Exec:    kind == "process_exec", Severity: tetragonSeverity(inner.Tags),
 	}
 	facts := probeStructured(kind, inner.probeFields)
 	ev.Probe, ev.DestAddr, ev.DestPort, ev.Protocol, ev.Path = facts.Probe, facts.DestAddr, facts.DestPort, facts.Protocol, facts.Path

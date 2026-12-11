@@ -12,7 +12,7 @@ import (
 // table read here. An error cannot be converted to an empty published snapshot.
 const baseRiskByResource = `SELECT resource_id,
  max(multiIf(severity='critical',toUInt8(80),severity='high',toUInt8(60),toUInt8(0)))
- FROM findings FINAL WHERE resource_id!='' AND resolved_at<toDateTime('2000-01-01 00:00:00')
+ FROM findings FINAL WHERE resource_id!='' AND ` + NotAlertOnlyCond + ` AND resolved_at<toDateTime('2000-01-01 00:00:00')
  GROUP BY resource_id HAVING max(multiIf(severity='critical',toUInt8(80),severity='high',toUInt8(60),toUInt8(0)))>0`
 
 func (r *CHRepo) BaseRiskByResource(ctx context.Context) (map[string]uint8, error) {

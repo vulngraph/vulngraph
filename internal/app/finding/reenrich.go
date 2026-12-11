@@ -41,7 +41,7 @@ import (
 const openIDsBehindCutoffQ = `SELECT legacy.id FROM (
 	SELECT id,
 		argMax(resolved_at, synced_at) AS res
-	FROM findings GROUP BY source, id
+	FROM findings WHERE ` + NotAlertOnlyCond + ` GROUP BY source, id
 ) legacy
 LEFT JOIN (
 	SELECT id, max(enriched_at) AS enr FROM finding_enrichment GROUP BY id

@@ -229,6 +229,9 @@ func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius
 // executes: a state-changing plan is parked for a human or escalated, and runs
 // only after a human approves it through the executor (ADR 087).
 func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, error) {
+	if f.AlertOnly() {
+		return Decision{}, fmt.Errorf("Decide: %s: %w", f.ID, ErrAlertOnly)
+	}
 	// Blast radius first — it both sizes the action and feeds the change
 	// fingerprint that gates the (expensive) LLM call.
 	// blastKnown stays false when there is no resource to walk from, which is the

@@ -5120,6 +5120,7 @@
         "module:cmd/graph/llm.go",
         "module:cmd/graph/nodeposture.go",
         "module:cmd/graph/repeat_hotspots.go",
+        "module:cmd/graph/runtime_wire.go",
         "module:cmd/graph/savedquery_wire.go",
         "module:cmd/graph/scan.go",
         "module:cmd/graph/scan_providers.go",
@@ -5605,6 +5606,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/app/finding/age.go",
+        "module:internal/app/finding/alert_only.go",
         "module:internal/app/finding/clusters.go",
         "module:internal/app/finding/clusters_handler.go",
         "module:internal/app/finding/cursor.go",
@@ -6391,6 +6393,7 @@
         "module:internal/app/runtimeevent/parse.go",
         "module:internal/app/runtimeevent/parse_sensors.go",
         "module:internal/app/runtimeevent/probe.go",
+        "module:internal/app/runtimeevent/promote.go",
         "module:internal/app/runtimeevent/reader.go",
         "module:internal/app/runtimeevent/repo.go",
         "module:internal/app/runtimeevent/repo_drift.go",

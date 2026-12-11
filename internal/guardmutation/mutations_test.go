@@ -2190,6 +2190,29 @@ var mutations = []Mutation{
 			"events a customer's sensor sent could then steer a score or a decision",
 	},
 	{
+		Guard: "TestOnlyThePromotionPathWritesAlertOnlyFindings", Pkg: "./internal/app/note",
+		File: "internal/collect/azure/defender_alerts.go",
+		Old:  "\t\tSource:       DefenderSource,\n",
+		New:  "\t\tSource:       finding.AlertOnlySource,\n",
+		Why: "a second producer writes alert-only runtime_sensor findings: rows the scoring paths skip by source would " +
+			"then come from somewhere other than the one reviewed, rate-limited, opt-in promotion path (ADR 103)",
+	},
+	{
+		Guard: "TestOnlyThePromotionPathWritesAlertOnlyFindings", Pkg: "./internal/app/note",
+		File: "internal/app/runtimeevent/promote.go",
+		Old:  "import (\n\t\"context\"\n",
+		New:  "import (\n\t\"context\"\n\n\t_ \"github.com/vulngraph/vulngraph/internal/app/enrich\"\n",
+		Why:  "the promotion path imports the enrich package: a sensor event could then reach scoring directly (ADR 103)",
+	},
+	{
+		Guard: "TestChartRuntimeEventFindingsOffByDefault", Pkg: "./cmd/graph",
+		File: "deploy/helm-chart/graph/values.yaml",
+		Old:  "  runtimeEventFindings: \"off\"\n",
+		New:  "  runtimeEventFindings: \"critical\"\n",
+		Why: "the chart turns runtime sensor alerts on by default: every deployment would page on whatever a " +
+			"runtime_events key sends, which ADR 103 makes an explicit operator choice",
+	},
+	{
 		Guard: "TestSuppressIsWiredWithAudit", Pkg: "./cmd/graph",
 		File: "cmd/graph/worker.go",
 		Old:  "suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))",

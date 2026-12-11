@@ -81,6 +81,7 @@ type Service struct {
 	events   Limiter          // charged one per stored event
 	refusals Limiter          // bounds the audit rows refusals write
 	images   ImageExecutables // nil => no drift detection (drift.go)
+	promote  *promotion       // nil => no alerts from events (promote.go)
 	now      func() time.Time
 }
 
@@ -151,6 +152,7 @@ func (s *Service) deliver(ctx context.Context, p Principal, cluster string, body
 	if err := s.store.Insert(ctx, rows); err != nil {
 		return Counts{}, total, fmt.Errorf("Deliver: %w", err)
 	}
+	s.promoteRows(ctx, p, rows)
 	return counts, total, nil
 }
 

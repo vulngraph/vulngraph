@@ -1,0 +1,98 @@
+# ADR 103 — Critical runtime events can raise alerts, and nothing more
+
+**Status:** accepted (2026-12-11) · supersedes in part ADR 099 ("events are context, never
+evidence")
+
+## Context
+
+ADR 099 kept runtime sensor events as context only: they are shown beside a workload, and no
+package that scores, decides or suppresses may import the runtime events domain. Operators asked
+for one more thing. When Falco reports a critical event on a production workload, they want it to
+reach the same Slack channel or webhook as a new critical finding, without building a second
+alerting path next to Vulngraph.
+
+The threat that shaped ADR 099 still holds. Events arrive over HTTP with a `runtime_events` API
+key that sits in a forwarder's configuration (Falcosidekick, Fluent Bit, an EventBridge
+connection). If that key is stolen, the holder can send any event text, rule name, severity, pod
+and namespace for any cluster the deployment knows. If an event could move a score, an attacker
+could hide a real exposure under invented noise, or push a chosen workload to the top of the
+queue. If it could suppress or remediate, the attacker could switch protections off.
+
+## Decision
+
+**Opt-in: `RUNTIME_EVENT_FINDINGS=off|critical`, default `off`** (Helm `config.runtimeEventFindings`).
+Any other value stops serve at startup. With `critical`, an event becomes an alert-only finding
+when all of these hold:
+
+- it came through `POST /api/runtime-events/{cluster}` with a `runtime_events` key whose owner is
+  still an admin, within the existing rate limits (600 requests and 600 stored events a minute
+  per key);
+- it attached to an asset by the exact-id rules of ADR 099. An unmatched event raises nothing;
+- it is critical. For Falco and Sysdig Secure that means priority `emergency`, `alert` or
+  `critical`. Tetragon has no severity field, so a TracingPolicy states one through a tag:
+  `critical`, `severity:critical` or `severity=critical`. GuardDuty events delivered through
+  EventBridge never raise one, because the AWS connector already imports GuardDuty findings.
+  A Vulngraph drift sample states no severity and never raises one;
+- no person has a confirmed, unexpired expected mark for that rule on that asset. A suggested
+  mark does not count, and neither does a lapsed one. If the marks cannot be read, the event is
+  promoted, because a missing alert is worse than an extra one.
+
+**One finding per asset, sensor, rule and UTC hour.** The finding id is
+`rt-` + a hash of those four values. An id that is already stored raises no second alert. The
+finding has source `runtime_sensor`, type `runtime_alert` (not `threat`, which the threat band
+floors read) and severity `critical`. Its metadata records the key id, the sensor, the rule, the
+cluster, the pod, container, image, node and binary, and when the event happened. It is sent to
+the alert channels that route the new `runtime_alert` event type. It carries no score, so a
+channel with a `min_score` above 0 never receives it. It names no owner or environment, so it
+reaches only channels with no owner or environment scope.
+
+**Alert-only: each consumer refuses it at its own chokepoint** (`finding.AlertOnly`, or the SQL
+filter `finding.NotAlertOnlyCond`):
+
+| Path | Guard | Test |
+|---|---|---|
+| Enrichment and scoring | `enrich.Service.Enrich` and `EnrichBatch` return `ErrAlertOnly`; the enrich, batch and sweep-check workers skip it; `enqueueEnrich` drops it | `TestEnrich_RefusesAlertOnly`, `TestEnrichWorker_SkipsAlertOnly` |
+| Asset risk and prioritisation | the base-risk, signal, per-resource risk and riskiest-resource reads, the unenriched backlog and the re-enrich sweep exclude the source | `TestRiskAndEnrichmentReadsExcludeAlertOnly` |
+| Belief | the adjudicate worker skips it before it becomes a candidate | `TestAdjudicateWorker_SkipsAlertOnly` |
+| Suppression | `SuppressUntil`, `SuppressMany` and `Review` return `ErrAlertOnly` (400), and `CarryForward` never carries one | `TestSuppress_RefusesAlertOnly` |
+| Remediation | `respond.Service.Decide` returns `ErrAlertOnly`; the respond worker cancels the job | `TestDecide_RefusesAlertOnly`, `TestRespondWorker_CancelsAlertOnly` |
+
+**The one reviewed exception in the trust guard.** The trust guard in `internal/app/note` still
+forbids the scoring, deciding and suppressing packages from importing the runtime events domain,
+and nothing in this ADR loosens that. It adds one rule: `internal/app/runtimeevent/promote.go` is
+the only file that may build a finding with source `runtime_sensor`, and that file may not import
+any of those packages (`TestOnlyThePromotionPathWritesAlertOnlyFindings`). The guard still checks
+code, not data, so the exclusions above are what keep the finding's text out of a score. A new
+consumer of findings has to add its own check.
+
+## The stolen key, and what limits it
+
+A stolen `runtime_events` key can now cause pages, which it could not do before. These limits
+apply:
+
+- **Off by default.** An operator turns it on knowingly, and the chart test
+  `TestChartRuntimeEventFindingsOffByDefault` keeps the default off.
+- **Rate limits.** The existing per-key budgets apply. On top of them, promotion has its own
+  per-key budget of 30 alerts at once, then one a minute. Each (asset, sensor, rule) raises at most
+  one alert an hour. Invented rule names cannot get around the per-key budget.
+- **Provenance.** Every finding and every alert names the key that sent the event. Every
+  promotion writes a `runtime_events.promoted` audit row with the key id, the asset and the sensor.
+  The budget above bounds how many rows that is.
+- **Alert-only.** A forged event can wake someone up. It cannot lower or raise a score, reorder
+  the queue, form a belief, suppress a finding or propose a change.
+- **Revocation.** Deleting the key, or demoting its owner from admin, stops it at once
+  (ADR 099).
+
+## Consequences
+
+- An alert-only finding stays open until an admin resolves it (`POST /api/findings/{id}/resolve`);
+  no sweep closes it, and the findings TTL drops it after a year. A person who wants a rule to
+  stop alerting marks it expected on the workload.
+- Finding lists, the finding count on an asset page and the overview counts include these
+  findings, because people need to see them. They have no score, so they sort below every scored
+  finding.
+- Alerts are deduplicated through the findings store, so two serve replicas that take the same
+  event in the same hour may both send it if their reads race. This is rare and bounded by the
+  hour key.
+- The rest of ADR 099 stands: events and drift samples are still context, and runtime evidence in
+  scoring is still a separate decision that would need its own ADR.

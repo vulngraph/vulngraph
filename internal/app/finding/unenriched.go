@@ -37,6 +37,7 @@ const unenrichedOpenFindings = `SELECT sev, count()
 			argMax(severity, synced_at)    AS sev,
 			argMax(resolved_at, synced_at) AS resolved_at
 		FROM findings
+		WHERE ` + NotAlertOnlyCond + `
 		GROUP BY source, id
 		HAVING resolved_at < toDateTime('2000-01-01 00:00:00')
 	) legacy

@@ -6,7 +6,8 @@ event to a Kubernetes workload, pod or cluster asset and shows it on the asset's
 investigation chat and MCP clients. Vulngraph does not run a sensor of its own.
 
 Runtime events are context for people and assistants. They never change a risk score, a decision or
-a suppression, and they do not start any action. A source test fails the build if the scoring,
+a suppression, and they do not start any action. If you opt in, a critical event can also raise an
+alert-only finding ([below](#alerts-from-critical-events-opt-in)). A source test fails the build if the scoring,
 enrichment, reasoning or suppression packages import the runtime-events domain; it checks imports,
 not what the other packages do with the data they are handed.
 
@@ -440,8 +441,35 @@ model was shortened and playback is 1.3 times faster than captured. On `checkout
 exist; Vulngraph attributes them to the workload. The marked rule carries the reason and expiry the admin typed in "Edit and mark
 expected", so the card names that admin as who set it and the agent's suggestion is replaced.
 
+## Alerts from critical events (opt in)
+
+With `RUNTIME_EVENT_FINDINGS=critical` (Helm `config.runtimeEventFindings: critical`; the default is
+`off`), a critical event can reach your alert channels. It must come from an authenticated
+`runtime_events` key, attach to an asset (an unmatched event raises nothing), and be critical:
+Falco or Sysdig priority `emergency`, `alert` or `critical`, or a Tetragon event whose policy
+carries the tag `critical`, `severity:critical` or `severity=critical`. GuardDuty events sent
+through EventBridge never raise one (the AWS connector imports GuardDuty findings already), and
+neither does a drift sample.
+
+Such an event becomes a finding with source `runtime_sensor`, type `runtime_alert` and severity
+`critical`. There is at most one per asset, sensor, rule and UTC hour. It names the key, the
+sensor, the rule and the sample's pod, container, image, node and binary. It is sent once to every
+alert channel that routes the `runtime_alert` event type. Keep such a channel's minimum score at 0,
+because the finding has no score, and leave it unscoped by owner and environment. Each key can
+raise 30 alerts at once, then one a minute. Each promotion writes a `runtime_events.promoted` audit
+row.
+
+The finding is an alert and nothing more. It is never scored or enriched, never counted in an
+asset's risk, never adjudicated, and never proposed for remediation. It cannot be suppressed: to
+stop a rule that fires for a known reason, mark it expected on the workload. A confirmed, unexpired
+mark stops new alerts for that rule on that asset; an agent's suggestion does not. An admin
+resolves the finding when it has been handled. See [ADR 103](adr/103-runtime-events-as-alerts.md)
+for the stolen-key threat and its limits.
+
 ## Events never affect scoring
 
-No score, reasoning decision, suppression or proposed action reads a runtime event. Using runtime
-evidence in scoring is not part of this feature. See [known limitations](known-limitations.md) and
-[ADR 099](adr/099-runtime-events-from-existing-sensors.md).
+No score, reasoning decision, suppression or proposed action reads a runtime event. An alert-only
+finding raised from one (above) is refused by each of those paths. Using runtime evidence in
+scoring is not part of this feature. See [known limitations](known-limitations.md),
+[ADR 099](adr/099-runtime-events-from-existing-sensors.md) and
+[ADR 103](adr/103-runtime-events-as-alerts.md).

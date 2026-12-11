@@ -4244,7 +4244,7 @@ export interface components {
          * @description What produced a notification; used for per-channel routing.
          * @enum {string}
          */
-        EventType: "phishing" | "finding" | "drift" | "decision" | "approval" | "connector" | "query_match" | "suppression_expiry";
+        EventType: "phishing" | "finding" | "drift" | "decision" | "approval" | "connector" | "query_match" | "suppression_expiry" | "runtime_alert";
         /** @enum {string} */
         RoutingEnvironment: "prod" | "staging" | "dev" | "unknown";
         /** @description Wire shape of a channel — the bot token / webhook URL is never included. */

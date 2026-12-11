@@ -709,10 +709,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// 120 a minute per key (bursting 240) before the body is read; 60 an hour per key and asset (bursting 10).
 	pkgInvSvc := pkginv.NewService(pkginv.NewPGRepo(pool), assetSvc, connectorSvc, forget.NewPGRepo(pool),
 		adminAudit, auth.NewKeyedLimiter(120, 240), auth.NewKeyedLimiter(1, 10), feeds.AdvisorySources)
-	// Per key: 600 requests a minute, bursting 1200, charged before the body is
-	// read; and 600 stored events a minute, bursting 1200.
-	runtimeEventSvc := runtimeevent.NewService(runtimeEventRepo, assetSvc, adminAudit,
-		auth.NewKeyedLimiter(600, 1200), auth.NewKeyedLimiter(600, 1200)).WithDrift(runtimeEventRepo)
+	runtimeEventSvc, err := runtimeEventService(getenv, runtimeEventRepo, runtimeExpectRepo, assetSvc, adminAudit, findingSvc, notifySvc)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	runtimeExpectSvc := runtimeevent.NewExpectService(runtimeExpectRepo, assetSvc, runtimeEventRepo, adminAudit)
 	diskScanSvc := serveDiskScan(pool)
 	srv := httpsrv.New(addr, httpsrv.Handlers{

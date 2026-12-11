@@ -148,6 +148,10 @@ type AuditEvent struct {
 
 var ErrNotFound = errors.New("respond: not found")
 
+// ErrAlertOnly refuses to decide on an alert-only runtime sensor finding (ADR
+// 103): nothing is proposed, parked or remediated from one.
+var ErrAlertOnly = errors.New("respond: alert-only finding is never decided on")
+
 // Remediation is how a proposed fix would be carried out, shown to the person
 // deciding whether to approve it: the exact change, whether it needs a second
 // admin, whether and how it can be undone, and the CLI that does the same by

@@ -139,6 +139,10 @@ func (w *AdjudicateWorker) Work(ctx context.Context, _ *river.Job[AdjudicateArgs
 	now := time.Now()
 	var cands []belief.Candidate
 	for _, f := range batch {
+		// An alert-only runtime sensor finding never forms a belief (ADR 103).
+		if f.AlertOnly() {
+			continue
+		}
 		si := belief.SeverityInputs{
 			FindingID:     f.ID,
 			ResourceID:    f.ResourceID,

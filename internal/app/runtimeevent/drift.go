@@ -109,7 +109,7 @@ func (s *Service) driftRows(ctx context.Context, cluster string, events []Event,
 			continue
 		}
 		imageOf[c.containerID] = "image/" + digest
-		for _, v := range execpath.Variants(c.path) {
+		for _, v := range append(execpath.Variants(c.path), execpath.Ancestors(c.path)...) {
 			hashes[execpath.Hash(v)] = true
 		}
 	}
@@ -147,15 +147,16 @@ func (s *Service) driftRows(ctx context.Context, cluster string, events []Event,
 }
 
 // driftVerdict decides one exec against its image's stored set. A missing or
-// incomplete set is no verdict.
+// incomplete set is no verdict, and so is a path the set cannot answer for: a
+// /proc exe link, or a path through a directory symlink of the image.
 func driftVerdict(binary string, set ImageExecSet, image string) (string, bool) {
 	if execpath.Fileless(binary) {
 		return fmt.Sprintf("%s ran from memory or a file descriptor, not from a file in image %s", binary, strings.TrimPrefix(image, "image/")), true
 	}
-	if !set.Complete || set.Present == nil {
+	if execpath.Unresolved(binary) || !set.Complete || set.Present == nil {
 		return "", false
 	}
-	for _, v := range execpath.Variants(binary) {
+	for _, v := range append(execpath.Variants(binary), execpath.Ancestors(binary)...) {
 		if set.Present[execpath.Hash(v)] {
 			return "", false
 		}

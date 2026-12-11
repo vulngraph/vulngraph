@@ -140,6 +140,32 @@ func TestDrift_FilelessExec(t *testing.T) {
 	require.Contains(t, drift[0].Message, "ran from memory or a file descriptor")
 }
 
+// A path the image set cannot answer for is no verdict: a /proc exe link
+// names some process's own binary, and a path through one of the image's
+// directory symlinks names a file the set holds under the link target. A path
+// whose directories are no symlink is still checked.
+func TestDrift_UnresolvablePathsAreUnknown(t *testing.T) {
+	img := "image/" + driftDigest
+	for binary, wantDrift := range map[string]bool{
+		"/proc/self/exe":                     false,
+		"/proc/4242/exe":                     false,
+		"/proc/self/fd/3":                    true,
+		"/usr/lib/jvm/default-java/bin/java": false,
+		"/opt/app/bin/server":                false,
+		"/opt/other/bin/server":              true,
+	} {
+		t.Run(binary, func(t *testing.T) {
+			r := driftRig(&fakeImages{
+				sets:  map[string][]string{img: {"/usr/lib/jvm/default-java", "/opt/app", "/usr/lib/jvm/java-17/bin/java"}},
+				whole: map[string]bool{img: true},
+			})
+			_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(execBody(binary)))
+			require.NoError(t, err)
+			require.Equal(t, wantDrift, len(driftRowsOf(r)) == 1)
+		})
+	}
+}
+
 // Only exec events are checked: a kprobe naming a binary, or a Falco rule that
 // is not an execve, derives nothing and reads no image.
 func TestDrift_OnlyExecEvents(t *testing.T) {

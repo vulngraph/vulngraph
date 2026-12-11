@@ -53,11 +53,41 @@ func Variants(p string) []string {
 	return out
 }
 
-// Fileless reports whether p names an executable with no file in any
-// filesystem: an anonymous memory file (memfd_create) or a descriptor
-// reached through /proc or /dev/fd. Such an exec cannot have come from the
-// image.
-func Fileless(p string) bool {
-	return strings.HasPrefix(p, "memfd:") || strings.HasPrefix(p, "/memfd:") ||
-		strings.HasPrefix(p, "/proc/") || strings.HasPrefix(p, "/dev/fd/")
+// Ancestors returns the directories above p and above its merged-/usr twin,
+// the root excluded. The image walk records symlinks, never directories, so
+// an ancestor in an image's set is a directory symlink (/opt/app -> app-1.2,
+// /usr/lib/jvm/default-java): a path through it names a file the set holds
+// under the link target's name, which the set cannot resolve.
+func Ancestors(p string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, v := range Variants(p) {
+		for dir := path.Dir(v); dir != "/" && dir != "."; dir = path.Dir(dir) {
+			if !seen[dir] {
+				seen[dir] = true
+				out = append(out, dir)
+			}
+		}
+	}
+	return out
 }
+
+// Fileless reports whether p names an executable with no file in any
+// filesystem: an anonymous memory file (memfd_create) or a descriptor,
+// /dev/fd/N or /proc/<pid>/fd/N. Such an exec cannot have come from the image.
+func Fileless(p string) bool {
+	if strings.HasPrefix(p, "memfd:") || strings.HasPrefix(p, "/memfd:") || strings.HasPrefix(p, "/dev/fd/") {
+		return true
+	}
+	rest, ok := strings.CutPrefix(p, "/proc/")
+	if !ok {
+		return false
+	}
+	_, sub, ok := strings.Cut(rest, "/")
+	return ok && strings.HasPrefix(sub, "fd/")
+}
+
+// Unresolved reports whether p is a /proc path other than a descriptor:
+// /proc/self/exe or /proc/<pid>/exe is a link to some process's own binary,
+// which may well be in the image, and the path does not say which file it is.
+func Unresolved(p string) bool { return strings.HasPrefix(p, "/proc/") && !Fileless(p) }

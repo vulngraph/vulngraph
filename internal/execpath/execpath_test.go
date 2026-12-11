@@ -35,8 +35,23 @@ func TestHashIsStable(t *testing.T) {
 }
 
 func TestFileless(t *testing.T) {
-	for _, p := range []string{"memfd:payload", "/memfd:x (deleted)", "/proc/self/fd/3", "/dev/fd/4"} {
+	for _, p := range []string{"memfd:payload", "/memfd:x (deleted)", "/proc/self/fd/3", "/proc/1234/fd/7", "/dev/fd/4"} {
 		require.True(t, Fileless(p), p)
+		require.False(t, Unresolved(p), p)
+	}
+	// A /proc exe link names some process's own binary: not fileless, and
+	// not a path the image set can answer for.
+	for _, p := range []string{"/proc/self/exe", "/proc/1234/exe", "/proc/1/root/usr/bin/x", "/proc/fd"} {
+		require.False(t, Fileless(p), p)
+		require.True(t, Unresolved(p), p)
 	}
 	require.False(t, Fileless("/usr/bin/bash"))
+	require.False(t, Unresolved("/usr/bin/bash"))
+}
+
+func TestAncestors(t *testing.T) {
+	require.Equal(t, []string{"/opt/app/bin", "/opt/app", "/opt"}, Ancestors("/opt/app/bin/server"))
+	require.Equal(t, []string{"/bin", "/usr/bin", "/usr"}, Ancestors("/bin/sh"))
+	require.Empty(t, Ancestors("/init"))
+	require.Nil(t, Ancestors("sh"))
 }

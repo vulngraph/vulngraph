@@ -268,10 +268,13 @@ expected on a workload.
   days and is rewritten on every scan.
 - **Unknown is not clean.** Nothing is derived when the image was never scanned, its walk stopped
   early (stream or entry cap, a corrupt layer), it has more than 65,536 executables, the container
-  states no digest, or a read fails. A card without a drift sample does not mean the workload ran
+  states no digest, or a read fails. Nor is it for a path the set cannot answer for: a `/proc` link
+  such as `/proc/self/exe` (some process's own binary), or a path through one of the image's
+  directory symlinks (`/usr/lib/jvm/default-java/bin/java`, `/opt/app` pointing at `/opt/app-1.2`),
+  because the set holds that file under the link target's name. A card without a drift sample does not mean the workload ran
   only what its image holds.
-- **Fileless execs.** An exec from an anonymous memory file (`memfd:`) or through `/proc/...` or
-  `/dev/fd/...` is drift whatever the image holds.
+- **Fileless execs.** An exec from an anonymous memory file (`memfd:`) or a file descriptor
+  (`/proc/<pid>/fd/...` or `/dev/fd/...`) is drift whatever the image holds.
 - **Interpreters.** A script run by an interpreter the image ships (`sh -c ...`, `python x.py`,
   `node x.js`) execs the interpreter, which is in the image, so it is not drift. Neither is a binary
   started through the image's own dynamic loader (`/lib/ld-linux.so.2 /tmp/x`). Watch for those

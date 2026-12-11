@@ -12,13 +12,21 @@ var bespokeRules = []func(Resource) []Issue{
 	checkInstancePublicIP,
 }
 
-// BespokeRuleIDs are the IDs the bespoke rules raise. Together with the live check IDs they are every rule a scan can
+// BespokeRuleIDs are the IDs the bespoke rules and the Dockerfile rules
+// (dockerfile.go) raise. Together with the live check IDs they are every rule a scan can
 // emit; a stored IaC finding under any other ID comes from a rule that was
 // retired, not from code that was fixed.
 var BespokeRuleIDs = map[string]bool{
 	"iac-tf-s3-public-acl":                   true,
 	"iac-tf-s3-public-access-block-disabled": true,
 	"iac-tf-instance-public-ip":              true,
+	ruleDockerRoot:                           true,
+	ruleDockerAddURL:                         true,
+	ruleDockerUnpinnedBase:                   true,
+	ruleDockerPipeToShell:                    true,
+	ruleDockerSecretEnv:                      true,
+	ruleDockerSecretLiteral:                  true,
+	ruleDockerInsecureTLS:                    true,
 }
 
 // Produces reports whether a scan can still raise ruleID: a bespoke rule or

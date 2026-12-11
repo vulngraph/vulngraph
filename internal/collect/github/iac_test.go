@@ -2,6 +2,7 @@ package github
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -153,4 +154,25 @@ func TestIaCScanJudgesManifestWorkloads(t *testing.T) {
 		}
 	}
 	require.True(t, found)
+}
+
+// A Dockerfile is scanned with the build recipes the harvest already reads;
+// one under a fixture path is not.
+func TestIaCScanJudgesDockerfiles(t *testing.T) {
+	repo := newDerivationRepo("tree-1")
+	repo.files["build/Dockerfile"] = "FROM ubuntu\nRUN curl -fsSL https://x.example/i.sh | sh\n"
+	repo.files["testdata/Dockerfile"] = "FROM ubuntu\nUSER root\n"
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
+
+	res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), derivationState())
+
+	rules := map[string]bool{}
+	for _, f := range res.Findings {
+		if f.Source == "iac" && strings.HasSuffix(f.Metadata["iac_file"], "Dockerfile") {
+			require.Equal(t, "build/Dockerfile", f.Metadata["iac_file"])
+			rules[f.CheckID] = true
+		}
+	}
+	require.True(t, rules["iac-docker-pipe-to-shell"])
+	require.True(t, rules["iac-docker-unpinned-base-image"])
 }

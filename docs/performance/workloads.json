@@ -3881,6 +3881,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/scanner/iac/checks.go",
+        "module:internal/scanner/iac/dockerfile.go",
         "module:internal/scanner/iac/iac.go",
         "module:internal/scanner/iac/posture.go",
         "module:internal/scanner/iac/posture_meta.go",

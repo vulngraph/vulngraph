@@ -108,7 +108,9 @@ func (c *Collector) repositorySourcesFor(ctx context.Context, baseURL, token str
 	derived.Findings = append(derived.Findings, k8sFindings...)
 	derived.IaCPosture = derived.IaCPosture.add(k8sPosture[r.FullName])
 	workflows := c.collectWorkflowVisibilityIndexed(ctx, baseURL, token, one, prior, index)
-	derived.Assets = append(derived.Assets, c.collectRepoHarvest(ctx, baseURL, token, one)...)
+	harvestAssets, dockerFindings := c.collectRepoHarvest(ctx, baseURL, token, one)
+	derived.Assets = append(derived.Assets, harvestAssets...)
+	derived.Findings = append(derived.Findings, dockerFindings...)
 	stateAssets, stateFindings, stateCoverage := tfStateFromInputs(ctx, one, func(r repo) tfStateInputs {
 		derived.TFState = parseTFStateInputs(c.tfStateFiles(ctx, baseURL, token, r))
 		derived.TFStateKnown = true

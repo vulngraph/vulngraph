@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect/iac"
+	iacscan "github.com/vulngraph/vulngraph/internal/scanner/iac"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -52,12 +54,13 @@ var harvestSkipDirs = map[string]bool{
 //
 // Best-effort per repo, like every other ingest here: a tree or content fetch
 // failure skips that repo and never sets Partial.
-func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token string, repos []repo) []asset.Asset {
+func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token string, repos []repo) ([]asset.Asset, []finding.Finding) {
 	logger := log.FromContext(ctx)
 
 	sem := make(chan struct{}, harvestConcurrency)
 	var mu sync.Mutex
 	var all []asset.Asset
+	var findings []finding.Finding
 	var reposWithHits, filesScanned, imageAssets int
 	var wg sync.WaitGroup
 
@@ -85,6 +88,7 @@ func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token strin
 			}
 			now := time.Now()
 			var repoAssets []asset.Asset
+			var repoFindings []finding.Finding
 
 			// The strongest evidence per image, so the row does not depend on
 			// the order the files are visited in.
@@ -99,6 +103,7 @@ func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token strin
 				if isDockerfile(p) {
 					if isBuildRecipe(content) {
 						dockerfiles = append(dockerfiles, p)
+						repoFindings = append(repoFindings, dockerfileFindings(r, p, content, now)...)
 					}
 					continue
 				}
@@ -121,6 +126,7 @@ func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token strin
 			mu.Lock()
 			filesScanned += len(files)
 			imageAssets += len(imgs)
+			findings = append(findings, repoFindings...)
 			if len(repoAssets) > 0 {
 				reposWithHits++
 				all = append(all, repoAssets...)
@@ -136,7 +142,21 @@ func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token strin
 			Int("files_scanned", filesScanned).Int("repos", len(repos)).
 			Msg("repo harvest: projected declared_cloud_identity + declared_image_build")
 	}
-	return all
+	return all, findings
+}
+
+// dockerfileFindings runs the Dockerfile rules over one build recipe. A
+// fixture or example Dockerfile is skipped like a fixture .tf file.
+func dockerfileFindings(r repo, p, content string, now time.Time) []finding.Finding {
+	if isTestFixturePath(p) {
+		return nil
+	}
+	issues := iacscan.ScanDockerfile(p, content)
+	out := make([]finding.Finding, 0, len(issues))
+	for _, is := range issues {
+		out = append(out, iacFinding(r, is, now))
+	}
+	return out
 }
 
 // fetchHarvestFiles lists a repo's tree once and returns the contents of as

@@ -17,8 +17,8 @@ const (
 
 // kindIaCScan is not a declared kind: it carries the coverage of the IaC
 // misconfiguration scan, which reads the Terraform files kindTFResource reads
-// (without depending on the Terraform state read) and the manifests
-// kindK8sWorkload reads. kindK8sPosture records the manifests that were read
+// (without depending on the Terraform state read), the manifests
+// kindK8sWorkload reads and the Dockerfiles kindImageBuild reads. kindK8sPosture records the manifests that were read
 // but could not be scanned (templates, undecodable objects); absent, none.
 const (
 	kindIaCScan    = "iac_scan"
@@ -98,7 +98,8 @@ func declaredCoverage(r repo, files map[string]string, state string) map[string]
 			out[kind] = v
 		}
 	}
-	out[kindIaCScan] = worseCoverage(worseCoverage(out[kindTFResource], out[kindK8sWorkload]), filesCoverage(files, kindK8sPosture))
+	out[kindIaCScan] = worseCoverage(worseCoverage(out[kindTFResource], out[kindK8sWorkload]),
+		worseCoverage(out[kindImageBuild], filesCoverage(files, kindK8sPosture)))
 	out[kindTFResource] = worseCoverage(out[kindTFResource], state)
 	return out
 }

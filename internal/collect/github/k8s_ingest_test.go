@@ -25,7 +25,7 @@ func TestCollectK8sManifests_ProjectsDeclaredWorkloads(t *testing.T) {
 	}
 	repos := []repo{{FullName: "org/payments-repo", Name: "payments", DefaultBranch: "main"}}
 
-	assets := c.collectK8sManifests(context.Background(), "", "", repos)
+	assets, _, _ := c.collectK8sManifests(context.Background(), "", "", repos)
 
 	require.Len(t, assets, 1)
 	require.Equal(t, "declared_k8s_workload", assets[0].Type)
@@ -38,6 +38,6 @@ func TestCollectK8sManifests_NoManifestsIsNoop(t *testing.T) {
 		manifestTree: func(_ context.Context, _, _ string, _ repo) []string { return nil },
 		manifestFile: func(_ context.Context, _, _ string, _ repo, _ string) (string, bool) { return "", false },
 	}
-	assets := c.collectK8sManifests(context.Background(), "", "", []repo{{FullName: "org/x", Name: "x", DefaultBranch: "main"}})
+	assets, _, _ := c.collectK8sManifests(context.Background(), "", "", []repo{{FullName: "org/x", Name: "x", DefaultBranch: "main"}})
 	require.Empty(t, assets)
 }

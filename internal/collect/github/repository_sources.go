@@ -103,7 +103,10 @@ func (c *Collector) repositorySourcesFor(ctx context.Context, baseURL, token str
 	one := []repo{r}
 	iacFindings, posture := c.collectIaC(ctx, baseURL, token, one)
 	derived := sourceDerivation{Findings: iacFindings, IaCPosture: posture[r.FullName]}
-	derived.Assets = c.collectK8sManifests(ctx, baseURL, token, one)
+	k8sAssets, k8sFindings, k8sPosture := c.collectK8sManifests(ctx, baseURL, token, one)
+	derived.Assets = k8sAssets
+	derived.Findings = append(derived.Findings, k8sFindings...)
+	derived.IaCPosture = derived.IaCPosture.add(k8sPosture[r.FullName])
 	workflows := c.collectWorkflowVisibilityIndexed(ctx, baseURL, token, one, prior, index)
 	derived.Assets = append(derived.Assets, c.collectRepoHarvest(ctx, baseURL, token, one)...)
 	stateAssets, stateFindings, stateCoverage := tfStateFromInputs(ctx, one, func(r repo) tfStateInputs {

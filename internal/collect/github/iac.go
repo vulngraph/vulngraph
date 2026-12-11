@@ -102,6 +102,10 @@ type iacPosture struct {
 	Evaluated, Unknown int
 }
 
+func (p iacPosture) add(o iacPosture) iacPosture {
+	return iacPosture{Evaluated: p.Evaluated + o.Evaluated, Unknown: p.Unknown + o.Unknown}
+}
+
 // iacPostureMetadata is the github_repo metadata for a repository's scan. A
 // repository whose Terraform was never read gets none: its posture is
 // unknown, not zero.

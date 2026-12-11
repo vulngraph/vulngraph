@@ -2574,7 +2574,8 @@
       ],
       "status": "unmeasured",
       "entries": [
-        "module:internal/collect/iac/k8s_manifest.go"
+        "module:internal/collect/iac/k8s_manifest.go",
+        "module:internal/collect/iac/k8s_posture.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -2787,6 +2788,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/collect/kubernetes/declared.go",
         "module:internal/collect/kubernetes/pod_containers.go",
         "module:internal/collect/kubernetes/pods.go",
         "module:internal/collect/kubernetes/pods_hardening.go",
@@ -3882,6 +3884,7 @@
         "module:internal/scanner/iac/iac.go",
         "module:internal/scanner/iac/posture.go",
         "module:internal/scanner/iac/posture_meta.go",
+        "module:internal/scanner/iac/posture_objects.go",
         "module:internal/scanner/iac/terraform.go",
         "module:internal/scanner/iac/terraform_eval.go",
         "module:internal/scanner/iac/translate_aws_compute.go",

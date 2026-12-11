@@ -16,9 +16,14 @@ const (
 )
 
 // kindIaCScan is not a declared kind: it carries the coverage of the IaC
-// misconfiguration scan, which reads the same files as kindTFResource but,
-// unlike it, does not depend on the Terraform state read.
-const kindIaCScan = "iac_scan"
+// misconfiguration scan, which reads the Terraform files kindTFResource reads
+// (without depending on the Terraform state read) and the manifests
+// kindK8sWorkload reads. kindK8sPosture records the manifests that were read
+// but could not be scanned (templates, undecodable objects); absent, none.
+const (
+	kindIaCScan    = "iac_scan"
+	kindK8sPosture = "iac_k8s_posture"
+)
 
 var declaredKinds = []string{kindK8sWorkload, kindTFResource, kindImageBuild, kindCloudIdentity}
 
@@ -93,9 +98,18 @@ func declaredCoverage(r repo, files map[string]string, state string) map[string]
 			out[kind] = v
 		}
 	}
-	out[kindIaCScan] = out[kindTFResource]
+	out[kindIaCScan] = worseCoverage(worseCoverage(out[kindTFResource], out[kindK8sWorkload]), filesCoverage(files, kindK8sPosture))
 	out[kindTFResource] = worseCoverage(out[kindTFResource], state)
 	return out
+}
+
+// filesCoverage is an internal kind's coverage, which a read records only when
+// it degrades it.
+func filesCoverage(files map[string]string, kind string) string {
+	if v, ok := files[kind]; ok {
+		return v
+	}
+	return coverageComplete
 }
 
 // sourceCoverageMetadata is the coverage metadata of one github_repo asset: a

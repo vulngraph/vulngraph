@@ -67,6 +67,13 @@ func TestIaCScanIsClaimedCompleteOnlyWhenEveryFileWasScanned(t *testing.T) {
 		"terraform file unparsable": {func(r *derivationRepo) {
 			r.files["infra/broken.tf"] = "resource \"aws_s3_bucket\" \"b\" {\n"
 		}, derivationState, false},
+		"helm template": {func(r *derivationRepo) {
+			r.files["chart/templates/deploy.yaml"] = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{ .Release.Name }}\n"
+		}, derivationState, false},
+		"manifest unreadable": {func(r *derivationRepo) {
+			r.files["deploy/worker.yaml"] = derivationManifest
+			r.deniedFiles["deploy/worker.yaml"] = true
+		}, derivationState, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := newDerivationRepo("tree-1")
@@ -125,4 +132,25 @@ func repoAsset(t *testing.T, res collect.Result, id string) asset.Asset {
 	}
 	require.Failf(t, "no github_repo asset", "%s", id)
 	return asset.Asset{}
+}
+
+// A manifest's workloads meet the live workload checks, and what fires is an
+// IaC finding on the repository under the live check's ID.
+func TestIaCScanJudgesManifestWorkloads(t *testing.T) {
+	repo := newDerivationRepo("tree-1")
+	repo.files["deploy/priv.yaml"] = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: priv\n  namespace: prod\n" +
+		"spec:\n  template:\n    spec:\n      containers:\n        - name: c\n          image: c:1\n          securityContext:\n            privileged: true\n"
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
+
+	res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), derivationState())
+
+	var found bool
+	for _, f := range res.Findings {
+		if f.Source == "iac" && f.CheckID == "k8s-privileged-container" && f.Metadata["iac_file"] == "deploy/priv.yaml" {
+			found = true
+			require.Equal(t, "iac:org/app:deploy/priv.yaml#Deployment/prod/priv:k8s-privileged-container", f.ID)
+			require.Equal(t, "k8s_pod", f.Metadata["iac_asset_type"])
+		}
+	}
+	require.True(t, found)
 }

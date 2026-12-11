@@ -4191,6 +4191,7 @@
         "module:internal/app/graphstore/signal_refresh.go",
         "module:internal/app/graphstore/snapshot.go",
         "module:internal/app/graphstore/sync_phases.go",
+        "module:internal/app/graphstore/toxic_combo.go",
         "module:internal/app/graphstore/traversal_liveness.go",
         "module:internal/app/loadset/domain.go",
         "module:internal/app/loadset/loadsettest/repo.go",

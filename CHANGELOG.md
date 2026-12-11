@@ -13,12 +13,6 @@ contain breaking changes; they are called out in its entry.
   rules, which you can drag, pan, zoom and inspect, with six guided questions from the example catalogue that
   highlight where their query matches. `go run ./cmd/site-demo-gen` generates it from the demo connector, and
   `scripts/check-site.py` now allows relative same-origin script files and nothing else.
-- 22 more worked graph questions in the Cypher catalogue: roles anyone can assume, people who federate into
-  escalating or secret-reading roles, the second ring of assets 1–3 hops from the internet, exposure that was
-  not measured, public, unencrypted or unread stores holding sensitive data, pods holding cluster-admin or a
-  cloud role, Okta users' admin reach, internet-reachable workloads running KEV images, and exposed assets no
-  repo declares. Each is tested on the graph engine against rows it must and must not return. The
-  `public_tier` schema note now says a publicly accessible database is tier 1, not 2.
 - 24 more worked graph questions in the Cypher catalogue: roles anyone can assume, people who federate into
   escalating or secret-reading roles, the second ring of assets, identities and k8s workloads 1–3 hops from
   the internet, exposure that was not measured, public, unencrypted or unread stores holding sensitive data,
@@ -231,9 +225,6 @@ contain breaking changes; they are called out in its entry.
   behind ingress and service whose role's finding the factor does not floor. Finding scores are
   unchanged: the factor does not read the flag. Where the attack-path view can traverse the chain, it
   now ends such a path at the identity the workload runs as rather than at the workload.
-  GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http`,
-  `mime/multipart` and `x/net`.
-
 - A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
   Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.
 - Workload-token exchange (`POST /api/auth/agent-token`) refuses a token whose header names a `typ`

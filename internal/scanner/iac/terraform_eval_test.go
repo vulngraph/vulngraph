@@ -91,8 +91,8 @@ resource "aws_iam_policy" "admin" { policy = local.policy }
 	require.NotContains(t, b.Attrs, "null_v")
 	require.False(t, b.Unknown["null_v"], "an explicit null leaves the provider default")
 
-	issues, _ := Scan(map[string]string{"main.tf": tf})
-	require.Contains(t, ruleIDs(issues), "iac-tf-iam-wildcard-admin", "a jsonencode policy is readable")
+	issues := Scan(map[string]string{"main.tf": tf}).Issues
+	require.Contains(t, ruleIDs(issues), "aws-iam-policy-full-admin", "a jsonencode policy is readable")
 }
 
 func TestParse_ModuleInputs(t *testing.T) {

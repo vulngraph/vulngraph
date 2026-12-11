@@ -47,11 +47,11 @@ func (s resourcePolicyStatement) reachesAnyone() bool {
 // (lowercased) action: its Action names it, or it carries NotAction, which
 // applies the statement to every action except the ones it lists.
 func (s resourcePolicyStatement) coversAction(action string) bool {
-	covers := func(p string) bool { return resourcePolicyActionPatternCovers(p, action) }
+	covers := func(p string) bool { return awspolicy.ActionPatternCovers(p, action) }
 	if len(s.Action) == 0 && len(s.NotAction) > 0 {
-		return !slices.ContainsFunc(resourcePolicyActionPatterns(s.NotAction), covers)
+		return !slices.ContainsFunc(awspolicy.ActionPatterns(s.NotAction), covers)
 	}
-	return slices.ContainsFunc(resourcePolicyActionPatterns(s.Action), covers)
+	return slices.ContainsFunc(awspolicy.ActionPatterns(s.Action), covers)
 }
 
 // grantedActions returns which of the candidate (lowercased) sensitive
@@ -104,44 +104,6 @@ func resourcePolicyStatements(doc string) ([]resourcePolicyStatement, error) {
 		}
 	}
 	return statements, nil
-}
-
-// resourcePolicyActionPatterns returns a statement's Action patterns,
-// lowercased. An absent Action yields "*" (an Action-less statement is
-// invalid IAM, so err toward the broad reading rather than silently
-// clearing).
-func resourcePolicyActionPatterns(raw json.RawMessage) []string {
-	if len(raw) == 0 {
-		return []string{"*"}
-	}
-	lower := func(in []string) []string {
-		out := make([]string, 0, len(in))
-		for _, a := range in {
-			out = append(out, strings.ToLower(a))
-		}
-		return out
-	}
-	var single string
-	if json.Unmarshal(raw, &single) == nil {
-		return lower([]string{single})
-	}
-	var list []string
-	if json.Unmarshal(raw, &list) == nil {
-		return lower(list)
-	}
-	return []string{"*"}
-}
-
-// resourcePolicyActionPatternCovers reports whether an IAM action pattern
-// covers a concrete (lowercased) action name.
-func resourcePolicyActionPatternCovers(pattern, action string) bool {
-	if pattern == "*" || pattern == action {
-		return true
-	}
-	if prefix, ok := strings.CutSuffix(pattern, "*"); ok {
-		return strings.HasPrefix(action, prefix)
-	}
-	return false
 }
 
 // resourcePolicyIsWildcardPrincipal reports whether a policy Principal JSON

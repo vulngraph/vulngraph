@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	neturl "net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,10 +36,11 @@ const (
 // fetchTerraformFiles also skips files under conventional test/example/fixture
 // paths (isTestFixturePath): without it, deliberately vulnerable scanner-test
 // fixtures are indistinguishable in severity from real misconfigurations.
-func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos []repo) []finding.Finding {
+func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, map[string]iacPosture) {
 	sem := make(chan struct{}, iacConcurrency)
 	var mu sync.Mutex
 	var all []finding.Finding
+	posture := map[string]iacPosture{}
 	var wg sync.WaitGroup
 
 	for _, r := range repos {
@@ -63,7 +65,11 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 			if len(files) == 0 {
 				return
 			}
-			issues, parseErrs := iac.Scan(files)
+			scan := iac.Scan(files)
+			issues, parseErrs := scan.Issues, scan.ParseErrors
+			mu.Lock()
+			posture[r.FullName] = iacPosture{Evaluated: scan.Evaluated, Unknown: scan.Unknown}
+			mu.Unlock()
 			if len(parseErrs) > 0 {
 				// A file that does not parse was not scanned: what it declares is
 				// unknown, so its findings must not read as fixed.
@@ -78,22 +84,7 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 			now := time.Now()
 			fs := make([]finding.Finding, 0, len(issues))
 			for _, is := range issues {
-				fs = append(fs, finding.Finding{
-					ID:           fmt.Sprintf("iac:%s:%s:%s", r.FullName, is.Resource, is.RuleID),
-					Source:       "iac",
-					Type:         "misconfiguration",
-					Severity:     iacSeverity(is.Severity),
-					Title:        is.Title,
-					Description:  fmt.Sprintf("%s\n\nResource: %s (%s)", is.Detail, is.Resource, is.File),
-					ResourceType: "github_repo",
-					ResourceID:   r.FullName,
-					ResourceName: r.Name,
-					Region:       "global",
-					CheckID:      is.RuleID,
-					Remediation:  is.Fix,
-					DetectedAt:   now,
-					Metadata:     map[string]string{"iac_resource": is.Resource, "iac_file": is.File},
-				})
+				fs = append(fs, iacFinding(r, is, now))
 			}
 			mu.Lock()
 			all = append(all, fs...)
@@ -101,7 +92,59 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 		}()
 	}
 	wg.Wait()
-	return all
+	return all, posture
+}
+
+// iacPosture is what one repository's IaC scan could evaluate: the
+// (declared resource, live check) pairs a check settled, and those it could
+// not because the configuration does not fix a value it reads.
+type iacPosture struct {
+	Evaluated, Unknown int
+}
+
+// iacPostureMetadata is the github_repo metadata for a repository's scan. A
+// repository whose Terraform was never read gets none: its posture is
+// unknown, not zero.
+func iacPostureMetadata(coverage map[string]string, p iacPosture) map[string]string {
+	if v := coverage[kindIaCScan]; v != coverageComplete && v != coveragePartial {
+		return nil
+	}
+	return map[string]string{
+		"iac_checks_evaluated": strconv.Itoa(p.Evaluated),
+		"iac_checks_unknown":   strconv.Itoa(p.Unknown),
+	}
+}
+
+// iacFinding maps one scan issue onto a finding on the repository. The ID
+// carries the resource key and the rule ID — a live check ID for a registry
+// check — under the "iac:" prefix, so it can never collide with the live
+// finding the same check raises on the deployed resource.
+func iacFinding(r repo, is iac.Issue, now time.Time) finding.Finding {
+	md := map[string]string{"iac_resource": is.Resource, "iac_file": is.File}
+	location := is.File
+	if is.Line > 0 {
+		md["iac_line"] = strconv.Itoa(is.Line)
+		location = fmt.Sprintf("%s:%d", is.File, is.Line)
+	}
+	if is.AssetType != "" {
+		md["iac_asset_type"] = is.AssetType
+	}
+	return finding.Finding{
+		ID:           fmt.Sprintf("iac:%s:%s:%s", r.FullName, is.Resource, is.RuleID),
+		Source:       "iac",
+		Type:         "misconfiguration",
+		Severity:     iacSeverity(is.Severity),
+		Title:        is.Title,
+		Description:  fmt.Sprintf("%s\n\nResource: %s (%s)", is.Detail, is.Resource, location),
+		ResourceType: "github_repo",
+		ResourceID:   r.FullName,
+		ResourceName: r.Name,
+		Region:       "global",
+		CheckID:      is.RuleID,
+		Remediation:  is.Fix,
+		DetectedAt:   now,
+		Metadata:     md,
+	}
 }
 
 // treeEntry is one node in a git tree listing.
@@ -303,6 +346,8 @@ func iacSeverity(s string) finding.Severity {
 		return finding.SeverityHigh
 	case iac.SeverityMedium:
 		return finding.SeverityMedium
+	case string(finding.SeverityInfo):
+		return finding.SeverityInfo
 	default:
 		return finding.SeverityLow
 	}

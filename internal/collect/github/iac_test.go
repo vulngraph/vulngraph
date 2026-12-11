@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
@@ -102,7 +103,26 @@ func TestIaCScanReadsAutoLoadedVariableFiles(t *testing.T) {
 
 	var found bool
 	for _, f := range res.Findings {
-		found = found || (f.Source == "iac" && f.Metadata["iac_resource"] == "aws_db_instance.db" && f.CheckID == "iac-tf-rds-public")
+		if f.Source == "iac" && f.Metadata["iac_resource"] == "db/aws_db_instance.db" && f.CheckID == "aws-rds-publicly-accessible" {
+			found = true
+			require.Equal(t, "iac:org/app:db/aws_db_instance.db:aws-rds-publicly-accessible", f.ID, "never a live finding's ID")
+			require.Equal(t, "rds_instance", f.Metadata["iac_asset_type"])
+			require.Equal(t, "2", f.Metadata["iac_line"])
+		}
 	}
-	require.True(t, found)
+	require.True(t, found, "the live check judges the declaration, under its own ID")
+	ghRepo := repoAsset(t, res, "org/app")
+	require.NotEmpty(t, ghRepo.Metadata["iac_checks_evaluated"])
+	require.NotEmpty(t, ghRepo.Metadata["iac_checks_unknown"])
+}
+
+func repoAsset(t *testing.T, res collect.Result, id string) asset.Asset {
+	t.Helper()
+	for _, a := range res.Assets {
+		if a.Type == "github_repo" && a.ID == id {
+			return a
+		}
+	}
+	require.Failf(t, "no github_repo asset", "%s", id)
+	return asset.Asset{}
 }

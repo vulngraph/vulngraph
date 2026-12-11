@@ -3880,8 +3880,20 @@
       "entries": [
         "module:internal/scanner/iac/checks.go",
         "module:internal/scanner/iac/iac.go",
+        "module:internal/scanner/iac/posture.go",
+        "module:internal/scanner/iac/posture_meta.go",
         "module:internal/scanner/iac/terraform.go",
-        "module:internal/scanner/iac/terraform_eval.go"
+        "module:internal/scanner/iac/terraform_eval.go",
+        "module:internal/scanner/iac/translate_aws_compute.go",
+        "module:internal/scanner/iac/translate_aws_database.go",
+        "module:internal/scanner/iac/translate_aws_ebs.go",
+        "module:internal/scanner/iac/translate_aws_iam.go",
+        "module:internal/scanner/iac/translate_aws_network.go",
+        "module:internal/scanner/iac/translate_aws_services.go",
+        "module:internal/scanner/iac/translate_aws_storage.go",
+        "module:internal/scanner/iac/translate_azure.go",
+        "module:internal/scanner/iac/translate_gcp.go",
+        "module:internal/scanner/iac/translate_gcp_gke.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

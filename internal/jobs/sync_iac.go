@@ -14,6 +14,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	iacscan "github.com/vulngraph/vulngraph/internal/scanner/iac"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -36,17 +37,19 @@ func completedIaCRepos(completed []collect.ScopeEnumeration) []string {
 // reconcileIaCFindings resolves, as fixed, every stored open IaC finding on a
 // repository whose scan was proven complete this sweep and which the scan did
 // not emit again: every file was read and parsed, so the code no longer
-// declares the misconfiguration. Only findings this connector last emitted
-// are judged. A truncated tree, a capped or unread file, or a file that does
-// not parse leaves the repository out of completed, and its findings stay
-// open. Any read or write error resolves nothing; the next sweep retries.
+// declares the misconfiguration. A finding from a rule the scanner no longer
+// has is closed as provider_closed instead: it was retired, not fixed. Only
+// findings this connector last emitted are judged. A truncated tree, a capped
+// or unread file, or a file that does not parse leaves the repository out of
+// completed, and its findings stay open. Any read error resolves nothing; the
+// next sweep retries.
 func reconcileIaCFindings(ctx context.Context, svc findingLifecycler, connectorID string, completed []collect.ScopeEnumeration, emittedIDs map[string]bool) {
 	repos := completedIaCRepos(completed)
 	if len(repos) == 0 || connectorID == "" {
 		return
 	}
 	logger := log.FromContext(ctx)
-	var toResolve []finding.Finding
+	var fixed, retired []finding.Finding
 	for start := 0; start < len(repos); start += reconcileBatch {
 		end := min(start+reconcileBatch, len(repos))
 		stored, err := svc.ByResourceIDs(ctx, repos[start:end])
@@ -55,18 +58,31 @@ func reconcileIaCFindings(ctx context.Context, svc findingLifecycler, connectorI
 			return
 		}
 		for _, f := range stored {
-			if f.Source == iacSource && f.ResourceType == "github_repo" && !f.Resolved() && !emittedIDs[f.ID] &&
-				f.Metadata[finding.ProvenanceConnectorKey] == connectorID {
-				toResolve = append(toResolve, f)
+			if f.Source != iacSource || f.ResourceType != "github_repo" || f.Resolved() || emittedIDs[f.ID] ||
+				f.Metadata[finding.ProvenanceConnectorKey] != connectorID {
+				continue
+			}
+			if iacscan.Produces(f.CheckID) {
+				fixed = append(fixed, f)
+			} else {
+				retired = append(retired, f)
 			}
 		}
 	}
-	if len(toResolve) == 0 {
+	resolveIaC(ctx, svc, fixed, finding.ReasonFixed)
+	// A rule the scanner no longer has fell silent because it was retired, not
+	// because the code changed: the producer closed it.
+	resolveIaC(ctx, svc, retired, finding.ReasonProviderClosed)
+}
+
+func resolveIaC(ctx context.Context, svc findingLifecycler, fs []finding.Finding, reason finding.ResolutionReason) {
+	if len(fs) == 0 {
 		return
 	}
-	if err := svc.Resolve(ctx, toResolve, finding.ReasonFixed); err != nil {
-		logger.Warn().Err(err).Int("findings", len(toResolve)).Msg("sync: IaC reconcile resolve failed")
+	logger := log.FromContext(ctx)
+	if err := svc.Resolve(ctx, fs, reason); err != nil {
+		logger.Warn().Err(err).Int("findings", len(fs)).Msg("sync: IaC reconcile resolve failed")
 		return
 	}
-	logger.Info().Int("findings", len(toResolve)).Msg("sync: IaC findings resolved (no longer in the code)")
+	logger.Info().Int("findings", len(fs)).Str("reason", string(reason)).Msg("sync: IaC findings resolved (no longer raised by the scan)")
 }

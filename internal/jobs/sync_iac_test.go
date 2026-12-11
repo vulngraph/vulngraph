@@ -14,7 +14,7 @@ import (
 
 func iacStored(id, repo, connector string) finding.Finding {
 	return finding.Finding{
-		ID: id, Source: iacSource, Type: "misconfiguration", ResourceType: "github_repo", ResourceID: repo,
+		ID: id, Source: iacSource, Type: "misconfiguration", ResourceType: "github_repo", ResourceID: repo, CheckID: "aws-s3-no-versioning",
 		Metadata: map[string]string{finding.ProvenanceConnectorKey: connector},
 	}
 }
@@ -44,6 +44,19 @@ func TestReconcileIaCFindings_ResolvesOnlyOnACompleteScan(t *testing.T) {
 
 	require.Equal(t, []string{"fixed"}, resolvedIDs(svc.resolved))
 	require.Equal(t, []finding.ResolutionReason{finding.ReasonFixed}, svc.reasons)
+}
+
+// A finding from a retired rule falls silent because the rule is gone, not
+// because the code changed, so it is not recorded as fixed.
+func TestReconcileIaCFindings_RetiredRuleIsNotFixed(t *testing.T) {
+	retired := iacStored("old", "org/app", "conn-a")
+	retired.CheckID = "iac-tf-sg-open-ingress"
+	svc := &fakeLifecycler{stored: []finding.Finding{retired, iacStored("fixed", "org/app", "conn-a")}}
+
+	reconcileIaCFindings(context.Background(), svc, "conn-a", []collect.ScopeEnumeration{iacScope("org/app")}, nil)
+
+	require.ElementsMatch(t, []string{"fixed", "old"}, resolvedIDs(svc.resolved))
+	require.Equal(t, []finding.ResolutionReason{finding.ReasonFixed, finding.ReasonProviderClosed}, svc.reasons)
 }
 
 // A truncated tree, a capped or unparsable file leaves the repository without

@@ -209,8 +209,23 @@ func toInt64(v any) int64 {
 		return int64(n)
 	case uint64:
 		return int64(n)
+	case float64:
+		return floatToInt64(n)
+	case float32:
+		return floatToInt64(float64(n))
 	}
 	return 0
+}
+
+// floatToInt64 is a DOUBLE or FLOAT cast to INT64: rounded half to even
+// (measured: to_int64(2.5) is 2), and an overflow when out of range rather
+// than Go's implementation-defined conversion.
+func floatToInt64(f float64) int64 {
+	r := math.RoundToEven(f)
+	if math.IsNaN(r) || r < math.MinInt64 || r >= math.MaxInt64 {
+		fail(ClassRuntime, "Overflow exception: Value %v is not within INT64 range", f)
+	}
+	return int64(r)
 }
 
 // sortCompare is ORDER BY's total order: The graph engine sorts NULL as the largest
@@ -403,6 +418,7 @@ func arith(op byte, a, b any, k kind) any {
 		}
 		if op == '/' {
 			r = x / y
+			overflow = x == math.MinInt64 && y == -1
 		} else {
 			r = x % y
 		}
@@ -427,25 +443,44 @@ func fits(n int64, k kind) bool {
 	return !ok || (n >= b[0] && n <= b[1])
 }
 
-// narrow is an in-range INT64 as k's Go type.
+// narrow is an INT64 as k's Go type; a value outside k's range is an
+// overflow, never a wrapped value. The bounds are written out per case so a
+// reader (and CodeQL) sees each conversion guarded.
 func narrow(n int64, k kind) any {
 	switch k {
 	case tInt8:
-		return int8(n)
+		if n >= math.MinInt8 && n <= math.MaxInt8 {
+			return int8(n)
+		}
 	case tInt16:
-		return int16(n)
+		if n >= math.MinInt16 && n <= math.MaxInt16 {
+			return int16(n)
+		}
 	case tInt32:
-		return int32(n)
+		if n >= math.MinInt32 && n <= math.MaxInt32 {
+			return int32(n)
+		}
 	case tUInt8:
-		return uint8(n)
+		if n >= 0 && n <= math.MaxUint8 {
+			return uint8(n)
+		}
 	case tUInt16:
-		return uint16(n)
+		if n >= 0 && n <= math.MaxUint16 {
+			return uint16(n)
+		}
 	case tUInt32:
-		return uint32(n)
+		if n >= 0 && n <= math.MaxUint32 {
+			return uint32(n)
+		}
 	case tUInt64:
-		return uint64(n)
+		if n >= 0 {
+			return uint64(n)
+		}
 	case tFloat:
 		return float32(n)
+	default:
+		return n
 	}
-	return n
+	fail(ClassRuntime, "Overflow exception: Value %d is not within %s range", n, k)
+	return nil
 }

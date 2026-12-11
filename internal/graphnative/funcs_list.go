@@ -97,7 +97,11 @@ func bindListAppend(appendX bool) func(*binder, []*cexpr) *cexpr {
 // absent.
 func bindListPosition(_ *binder, args []*cexpr) *cexpr {
 	listArg("LIST_POSITION", args[0])
-	args[1] = castTo(args[1], args[0].elem)
+	// Numbers are compared at their common type, as LIST_CONTAINS compares
+	// them: casting x to the element type would truncate 2.5 to 2.
+	if !args[1].k.numeric() || !args[0].elem.numeric() {
+		args[1] = castTo(args[1], args[0].elem)
+	}
 	return nullable(tInt64, args, func(r *runner, v []any) any {
 		for i, e := range v[0].(*listVal).items {
 			r.tick()

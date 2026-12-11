@@ -316,6 +316,12 @@ contain breaking changes; they are called out in its entry.
   walk endpoint: the DataClass chain in `TestNativeVarLengthChainsStayFast` drops from about 2 s to 0.6 s.
 - A Cypher `TIMESTAMP` value comes back in UTC from the native graph engine, whatever the host's time
   zone: it was returned in the process's local zone, so the same query encoded differently on two hosts.
+- Cypher on the native graph engine: a DOUBLE or FLOAT passed where a function takes an integer was read as
+  0 (`lpad(s, 5.0, p)` was empty, `range(1.0, 3.0)` was `[0]`, `factorial(5.0)` was 1, slices with DOUBLE
+  bounds were empty), and `list_position` cast its needle to the list's element type, so
+  `list_position([0,1,2], 2.0)` was 1. Such a value is now rounded as `CAST` rounds it, a value outside the
+  target type is an overflow error instead of a wrapped number (`CAST(1e30 AS INT64)` was INT64_MIN), and
+  `INT64_MIN / -1` and `abs(INT64_MIN)` are overflows.
 - Container drift on merged-`/usr` images (Debian 12, Fedora): `/bin`, `/sbin`, `/lib` and `/lib64` are
   symlinks there, and were read as directory symlinks, so no exec under `/bin`, `/usr/bin` or the library
   directories was ever drift. They are now checked by their `/usr` twin.

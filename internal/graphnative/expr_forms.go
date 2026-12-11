@@ -3,7 +3,6 @@ package graphnative
 // expr_forms.go — CASE, CAST, list comprehensions and quantifiers.
 
 import (
-	"math"
 	"math/big"
 	"slices"
 	"strconv"
@@ -251,9 +250,6 @@ func (r *runner) castValue(v any, k kind) any {
 		}
 		return toBig(r.castValue(v, tInt64))
 	case tInt64:
-		if f, ok := v.(float64); ok {
-			return int64(math.RoundToEven(f)) // measured: to_int64(2.5) is 2
-		}
 		if bv, ok := v.(bool); ok {
 			if bv {
 				return int64(1)

@@ -244,6 +244,11 @@ contain breaking changes; they are called out in its entry.
 - IaC findings now resolve when the code is fixed: a complete scan of the repository that no
   longer raises one closes it. A truncated or partial scan closes nothing. The retired Terraform
   rules (security group, RDS, EBS, KMS, IAM) close as `provider_closed`.
+- IaC findings now resolve when the code is fixed: a complete scan of the finding's source
+  (Terraform, manifests or Dockerfiles) in the repository that no longer raises it closes it. A
+  truncated or partial scan, or a check that went unknown, closes nothing. Findings of the
+  retired Terraform rules (security group, RDS, EBS, KMS, IAM), and module resources recorded
+  under the old address-only ID, close as `provider_closed`.
 - A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
   Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.
 - Workload-token exchange (`POST /api/auth/agent-token`) refuses a token whose header names a `typ`

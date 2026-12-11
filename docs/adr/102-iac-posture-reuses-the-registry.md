@@ -32,9 +32,17 @@ how many (resource, check) pairs were evaluated and how many were unknown
 
 **Declared findings never close live ones.** An IaC finding lives on the `github_repo` under an
 `iac:` ID, never the live finding's deterministic ID. It is resolved only by its own
-repository's scan, and only when that scan read and parsed every file
+repository's scan, per source (Terraform, Kubernetes manifests, Dockerfiles: the finding's
+`iac_source`), and only when that source's scan read and judged every file
 (`collect.IaCFindingsFamily`); a truncated tree, a capped, unreadable or unparsable file, a Helm
-template or an unread Dockerfile claims nothing. A finding from a retired rule closes as
+template, a Kustomize directory or an unread Dockerfile claims nothing for its source. A check
+that could not evaluate the declaration this sweep is undecided: its stored finding is neither
+raised nor closed.
+
+**Evaluation is bounded per scan.** Every expression's input and output are charged to one
+budget for the whole repository scan, and the sync's context is checked between files and
+resources; a spent budget or a cancelled context leaves the Terraform scan partial, never
+complete. A finding from a retired rule closes as
 `provider_closed`, not `fixed`. The two sides are linked for people through the Terraform state
 ownership edge (finding detail `code_links`), never merged.
 
@@ -47,5 +55,8 @@ ownership edge (finding detail `code_links`), never merged.
 - What a repository declares is judged alone: a setting applied from another repository or by
   hand (an S3 logging resource elsewhere) is invisible, so the IaC finding can be a false
   positive that the live finding does not share.
+- A module directory no file in the repository calls is judged as a root module, on its
+  variable defaults, so a reusable module published for other repositories is judged as if
+  applied with its defaults.
 - Terraform drift (`declared_not_live` for state resources) is not part of this decision: it
   needs the asset annotation overlay extended to `declared_tf_resource`.

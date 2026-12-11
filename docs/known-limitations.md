@@ -8,7 +8,12 @@ limits are in [capabilities](capabilities.md).
   repository's IaC findings open), and CloudFormation, Bicep, Pulumi and CDK are not read. Only
   `terraform.tfvars` and `*.auto.tfvars` are loaded; a `-var-file` is a per-run choice. A setting
   applied from another repository or by hand is invisible, so an IaC finding can fire where the
-  live resource is compliant. Terraform resources whose type has no translator are not judged,
+  live resource is compliant. A module directory no file in the repository calls is judged on
+  its variable defaults, as if applied as a root module, so a reusable module meant for other
+  repositories can raise findings its callers would not. Kustomize directories are not rendered
+  and count as a gap, like Helm charts. A repository whose Terraform evaluation exceeds the
+  per-scan budget is scanned partially and its Terraform findings stay open. Terraform resources
+  whose type has no translator are not judged,
   and Terraform state drift (`declared_not_live` for a state resource with no live asset) is
   not reported.
 - **Lateral reachability inside a network is partial.** The security-group path queries

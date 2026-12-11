@@ -253,8 +253,11 @@ with the same check IDs as the deployed resource ([ADR 102](adr/102-iac-posture-
   disabled TLS verification, credentials in `ENV`/`ARG`, and well-known credential formats.
 - A check that needs a value known only after apply, or a runtime fact, is counted unknown, never
   clean (`iac_checks_unknown` on the repository).
-- Findings resolve when a complete scan of the repository no longer raises them. A truncated tree,
-  a file over a cap, an unreadable or unparsable file, or a Helm template keeps them open.
+- Findings resolve when a complete scan of their source (Terraform, manifests or Dockerfiles) in
+  the repository no longer raises them. A truncated tree, a file over a cap, an unreadable or
+  unparsable file, a Helm template or Kustomize directory, or an evaluation that ran out of its
+  per-scan budget keeps that source's findings open; a check that went unknown keeps its finding
+  open too.
 - Finding detail links a live finding and the IaC finding of the same check through Terraform
   state ownership (`code_links`).
 

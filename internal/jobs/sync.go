@@ -261,6 +261,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	partial := res.Partial
 	if runErr == nil {
 		stampProvenance(res.Assets, c)
+		if c.Type == connector.TypeAWS && w.assets != nil {
+			alignGuardDutyPods(ctx, w.assets, res.Assets, res.Findings)
+		}
 		var ciemPartial bool
 		ciemInput, ciemResult, ciemPartial, runErr = analyzeIAM(ctx, w.assets, res.Assets)
 		partial = partial || ciemPartial

@@ -5066,10 +5066,11 @@
       "status": "unmeasured",
       "entries": [
         "job:sync_connector",
-        "module:internal/jobs/sync.go",
+        "module:internal/jobs/guardduty_pods.go",
         "module:internal/jobs/resource_refresh.go",
         "module:internal/jobs/security_group_event.go",
         "module:internal/jobs/security_group_queue.go",
+        "module:internal/jobs/sync.go",
         "module:internal/jobs/sync_capabilities.go",
         "module:internal/jobs/sync_ciem.go",
         "module:internal/jobs/sync_correlate.go",

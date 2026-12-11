@@ -16,6 +16,8 @@ class Page(HTMLParser):
         super().__init__()
         self.ids = set()
         self.urls = []
+        self.scripts = []
+        self.in_script = False
         self.h1 = 0
         self.viewport = False
         self.description = False
@@ -30,7 +32,19 @@ class Page(HTMLParser):
             self.title = True
         if tag == "h1":
             self.h1 += 1
-        assert tag not in {"script", "iframe", "form"}, f"Unexpected active content: {tag}"
+        assert tag not in {"iframe", "form", "object", "embed"}, f"Unexpected active content: {tag}"
+        # The only script is a same-origin file under website/, named by a
+        # relative src. Inline code, handlers and javascript: URLs stay banned.
+        for name, value in attrs.items():
+            assert not name.startswith("on"), f"Inline event handler: {name}"
+            assert not (value or "").strip().lower().startswith("javascript:"), f"javascript: URL in {name}"
+        if tag == "script":
+            src = attrs.get("src") or ""
+            parsed = urlsplit(src)
+            assert src and not (parsed.scheme or parsed.netloc or src.startswith("/")), f"Script must be a relative same-origin file: {src!r}"
+            assert src.endswith(".js"), f"Script must be a .js file: {src}"
+            self.scripts.append(src)
+            self.in_script = True
         if "id" in attrs:
             assert attrs["id"] not in self.ids, f"Duplicate ID: {attrs['id']}"
             self.ids.add(attrs["id"])
@@ -44,27 +58,41 @@ class Page(HTMLParser):
             if key in attrs:
                 self.urls.append((tag, key, attrs[key]))
 
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.in_script = False
 
-html = (ROOT / "index.html").read_text()
-# Cloudflare, in front of the site, rewrites any address outside email_off into
-# "[email protected]", which breaks a copied command.
-outside = re.sub(r"<!--email_off-->.*?<!--/email_off-->", "", html, flags=re.S)
-for address in EMAIL.findall(outside):
-    raise AssertionError(f"Wrap {address} in <!--email_off-->...<!--/email_off--> or Cloudflare rewrites it")
+    def handle_data(self, data):
+        assert not (self.in_script and data.strip()), "Inline script content"
 
-page = Page()
-page.feed(html)
-assert page.h1 == 1 and page.title and page.viewport and page.description and page.lang
-for tag, attr, url in page.urls:
-    parsed = urlsplit(url)
-    if parsed.scheme or parsed.netloc:
-        assert parsed.scheme == "https", f"Non-HTTPS destination: {url}"
-        if tag == "img" or attr == "src":
-            assert url == STAR_BADGE, f"Only the public repository star badge may be external: {url}"
-        continue
-    if parsed.path:
-        target = (ROOT / unquote(parsed.path)).resolve()
-        assert target.is_relative_to(ROOT.resolve()) and target.exists(), f"Missing or unsafe local path: {url}"
-    if parsed.fragment:
-        assert parsed.fragment in page.ids, f"Missing anchor: {url}"
-print(f"Website checks passed: {len(page.urls)} links/assets, semantic metadata, static-only content")
+
+def check(html, root=ROOT):
+    """Assert every rule over one page; returns the parsed page."""
+    # Cloudflare, in front of the site, rewrites any address outside email_off into
+    # "[email protected]", which breaks a copied command.
+    outside = re.sub(r"<!--email_off-->.*?<!--/email_off-->", "", html, flags=re.S)
+    for address in EMAIL.findall(outside):
+        raise AssertionError(f"Wrap {address} in <!--email_off-->...<!--/email_off--> or Cloudflare rewrites it")
+
+    page = Page()
+    page.feed(html)
+    page.close()
+    assert page.h1 == 1 and page.title and page.viewport and page.description and page.lang
+    for tag, attr, url in page.urls:
+        parsed = urlsplit(url)
+        if parsed.scheme or parsed.netloc:
+            assert parsed.scheme == "https", f"Non-HTTPS destination: {url}"
+            if tag == "img" or attr == "src":
+                assert url == STAR_BADGE, f"Only the public repository star badge may be external: {url}"
+            continue
+        if parsed.path:
+            target = (root / unquote(parsed.path)).resolve()
+            assert target.is_relative_to(root.resolve()) and target.exists(), f"Missing or unsafe local path: {url}"
+        if parsed.fragment:
+            assert parsed.fragment in page.ids, f"Missing anchor: {url}"
+    return page
+
+
+if __name__ == "__main__":
+    page = check((ROOT / "index.html").read_text())
+    print(f"Website checks passed: {len(page.urls)} links/assets, {len(page.scripts)} same-origin script(s), semantic metadata, no inline or external scripts")

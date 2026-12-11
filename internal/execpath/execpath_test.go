@@ -51,7 +51,8 @@ func TestFileless(t *testing.T) {
 
 func TestAncestors(t *testing.T) {
 	require.Equal(t, []string{"/opt/app/bin", "/opt/app", "/opt"}, Ancestors("/opt/app/bin/server"))
-	require.Equal(t, []string{"/bin", "/usr/bin", "/usr"}, Ancestors("/bin/sh"))
+	require.Equal(t, []string{"/usr/bin", "/usr"}, Ancestors("/bin/sh"), "the merged-/usr roots are Variants' to resolve")
+	require.Equal(t, []string{"/usr/lib/x", "/usr/lib", "/usr", "/lib/x"}, Ancestors("/usr/lib/x/evil"))
 	require.Empty(t, Ancestors("/init"))
 	require.Nil(t, Ancestors("sh"))
 }

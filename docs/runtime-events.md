@@ -271,7 +271,7 @@ expected on a workload.
   states no digest, or a read fails. Nor is it for a path the set cannot answer for: a `/proc` link
   such as `/proc/self/exe` (some process's own binary), or a path through one of the image's
   directory symlinks (`/usr/lib/jvm/default-java/bin/java`, `/opt/app` pointing at `/opt/app-1.2`),
-  because the set holds that file under the link target's name. A card without a drift sample does not mean the workload ran
+  because the set holds that file under the link target's name. The merged-`/usr` links themselves (`/bin`, `/sbin`, `/lib`, `/lib64`) are not counted as such: a path under them is checked by its `/usr` twin. A card without a drift sample does not mean the workload ran
   only what its image holds.
 - **Fileless execs.** An exec from an anonymous memory file (`memfd:`) or a file descriptor
   (`/proc/<pid>/fd/...` or `/dev/fd/...`) is drift whatever the image holds.

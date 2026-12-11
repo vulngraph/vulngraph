@@ -28,9 +28,16 @@ const AlertRetryWindow = 24 * time.Hour
 // window, nothing reads it.
 const deliveryRetention = 2 * AlertRetryWindow
 
-// maxUndelivered bounds one sweep's read. The promotion budget keeps the real
-// number far below it; reaching it fails the sweep rather than dropping alerts.
-const maxUndelivered = 10_000
+// One sweep reads the window's alert-only findings a page at a time, drops the
+// ones already delivered, and returns at most maxUndelivered: a noisy day
+// that raised more than that is worked through over several sweeps (each
+// sends a bounded batch and the next skips what it sent), never a sweep that
+// fails and sends nothing. maxSweepPages bounds what one sweep reads.
+const (
+	undeliveredPage = 1000
+	maxUndelivered  = 1000
+	maxSweepPages   = 100
+)
 
 // ErrAlertNotSent is a delivery that no accepting channel took: the job is
 // retried.
@@ -42,7 +49,7 @@ var ErrAlertFindingMissing = errors.New("runtimeevent: runtime alert finding not
 // AlertFindings is the slice of the finding service delivery needs.
 type AlertFindings interface {
 	ByIDs(ctx context.Context, ids []string) ([]finding.Finding, error)
-	OpenAlertOnlySince(ctx context.Context, since time.Time, limit int) ([]string, error)
+	OpenAlertOnlySince(ctx context.Context, since time.Time, after string, limit int) ([]string, error)
 }
 
 // AlertNotifier sends a notification and reports who took it.
@@ -100,10 +107,17 @@ func (d *AlertDelivery) Deliver(ctx context.Context, findingID string) error {
 	if err != nil {
 		return fmt.Errorf("Deliver: %w", err)
 	}
+	// One accepting channel that took it is enough to count it sent: a
+	// retry would page again every channel that already delivered it, to
+	// reach the one that failed, which shows the failure on its own status.
 	if res.Eligible > 0 && res.Delivered == 0 {
 		return fmt.Errorf("Deliver %s: %w", findingID, ErrAlertNotSent)
 	}
-	if err := d.ledger.RecordDelivered(ctx, findingID, d.now()); err != nil {
+	// The send happened: the record is written even if the job's context
+	// ended during a slow channel, or the retry would send it again.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := d.ledger.RecordDelivered(recordCtx, findingID, d.now()); err != nil {
 		// The alert went out; a retry sends it again. A duplicate page is
 		// recoverable, a lost one is not.
 		return fmt.Errorf("Deliver: record: %w", err)
@@ -111,26 +125,50 @@ func (d *AlertDelivery) Deliver(ctx context.Context, findingID string) error {
 	return nil
 }
 
-// Undelivered returns the open alert-only findings from the last
-// AlertRetryWindow with no delivery record, and prunes records past their
-// retention. A failed prune is logged; the sweep goes on.
+// Undelivered returns up to maxUndelivered open alert-only findings from the
+// last AlertRetryWindow with no delivery record, and prunes records past their
+// retention. A failed prune is logged; the sweep goes on. A read error is an
+// error; reaching a bound is logged and returns the bounded batch.
 func (d *AlertDelivery) Undelivered(ctx context.Context) ([]string, error) {
+	logger := log.FromContext(ctx)
 	now := d.now()
 	if err := d.ledger.PruneDelivered(ctx, now.Add(-deliveryRetention)); err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("runtimeevent: old runtime alert delivery records not pruned")
+		logger.Warn().Err(err).Msg("runtimeevent: old runtime alert delivery records not pruned")
 	}
-	ids, err := d.findings.OpenAlertOnlySince(ctx, now.Add(-AlertRetryWindow), maxUndelivered)
-	if err != nil {
-		return nil, fmt.Errorf("Undelivered: %w", err)
+	since := now.Add(-AlertRetryWindow)
+	var out []string
+	after := ""
+	for range maxSweepPages {
+		ids, err := d.findings.OpenAlertOnlySince(ctx, since, after, undeliveredPage)
+		if err != nil {
+			return nil, fmt.Errorf("Undelivered: %w", err)
+		}
+		if len(ids) == 0 {
+			return out, nil
+		}
+		sent, err := d.ledger.Delivered(ctx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("Undelivered: %w", err)
+		}
+		for _, id := range ids {
+			if sent[id] {
+				continue
+			}
+			if len(out) == maxUndelivered {
+				logger.Warn().Int("alerts", len(out)).
+					Msg("runtimeevent: more unsent runtime alerts than one sweep sends; the rest go out on the next sweeps")
+				return out, nil
+			}
+			out = append(out, id)
+		}
+		if len(ids) < undeliveredPage {
+			return out, nil
+		}
+		after = ids[len(ids)-1]
 	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	sent, err := d.ledger.Delivered(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("Undelivered: %w", err)
-	}
-	return slices.DeleteFunc(ids, func(id string) bool { return sent[id] }), nil
+	logger.Warn().Int("pages", maxSweepPages).Int("alerts", len(out)).
+		Msg("runtimeevent: runtime alert sweep read its page bound; older unsent alerts wait for the next sweep")
+	return out, nil
 }
 
 func alertNotification(f finding.Finding) notify.Notification {

@@ -15,8 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// findingsReads matches a query that reads the findings table.
-var findingsReads = regexp.MustCompile(`(?i)\bFROM\s+findings\b`)
+// findingsReads matches a query that reads the findings table: FROM or JOIN,
+// bare or database-qualified.
+var findingsReads = regexp.MustCompile(`(?i)\b(FROM|JOIN)\s+(\w+\.)?findings\b`)
 
 // TestFindingsReadersExcludeAlertOnly walks internal/ and checks every
 // declaration (a query const, or a function that builds one) holding a string
@@ -39,13 +40,13 @@ func TestFindingsReadersExcludeAlertOnly(t *testing.T) {
 		if !findingsReads.Match(src) {
 			return nil
 		}
-		for name, text := range findingsReaderDecls(t, path, src) {
+		for name, applies := range findingsReaderDecls(t, path, src) {
 			key := rel + ":" + name
 			seen[key] = true
 			if _, ok := alertOnlyExempt[key]; ok {
 				continue
 			}
-			assert.Contains(t, text, "NotAlertOnlyCond",
+			assert.True(t, applies,
 				"%s reads findings without finding.NotAlertOnlyCond: apply it, or add it to alertOnlyExempt with the reason alert-only findings belong in its result", key)
 		}
 		return nil
@@ -57,9 +58,10 @@ func TestFindingsReadersExcludeAlertOnly(t *testing.T) {
 }
 
 // findingsReaderDecls returns, per top-level declaration that holds a string
-// literal reading findings, the declaration's source text. A const or var is
-// keyed by its name, a function by its name (receiver-qualified for methods).
-func findingsReaderDecls(t *testing.T, path string, src []byte) map[string]string {
+// literal reading findings, whether the declaration's code (not a comment or
+// a string) refers to NotAlertOnlyCond. A const or var is keyed by its name, a
+// function by its name (receiver-qualified for methods).
+func findingsReaderDecls(t *testing.T, path string, src []byte) map[string]bool {
 	t.Helper()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
@@ -77,7 +79,17 @@ func findingsReaderDecls(t *testing.T, path string, src []byte) map[string]strin
 		})
 		return found
 	}
-	out := map[string]string{}
+	appliesCond := func(n ast.Node) bool {
+		found := false
+		ast.Inspect(n, func(c ast.Node) bool {
+			if id, ok := c.(*ast.Ident); ok && id.Name == "NotAlertOnlyCond" {
+				found = true
+			}
+			return !found
+		})
+		return found
+	}
+	out := map[string]bool{}
 	for _, decl := range f.Decls {
 		switch d := decl.(type) {
 		case *ast.GenDecl:
@@ -87,7 +99,7 @@ func findingsReaderDecls(t *testing.T, path string, src []byte) map[string]strin
 					continue
 				}
 				for _, n := range vs.Names {
-					out[n.Name] = text(vs)
+					out[n.Name] = appliesCond(vs)
 				}
 			}
 		case *ast.FuncDecl:
@@ -98,7 +110,7 @@ func findingsReaderDecls(t *testing.T, path string, src []byte) map[string]strin
 			if d.Recv != nil && len(d.Recv.List) == 1 {
 				name = strings.TrimPrefix(text(d.Recv.List[0].Type), "*") + "." + name
 			}
-			out[name] = text(d)
+			out[name] = appliesCond(d)
 		}
 	}
 	return out

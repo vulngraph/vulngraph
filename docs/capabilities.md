@@ -344,7 +344,9 @@ findings.
   exactly one collected cluster states the EKS cluster's OIDC issuer and the pod is live, and stays
   on that pod after the pod is deleted, for as long as the pod's row is kept. A threat these
   providers still list stays open after its resource is deleted; it closes when the provider stops
-  listing it. An ECS container finding stays keyed by its task container, which no collected asset
+  listing it. A listing that fails or is capped closes nothing, and says so: GuardDuty opens an
+  `aws-guardduty-listing-unread` coverage finding on the account (naming the regions) and SCC a
+  `gcp-scc-listing-unread` one, each closed by the next complete read. An ECS container finding stays keyed by its task container, which no collected asset
   matches.
 - **Sensor events arrive over one endpoint.** Falco (through Falcosidekick), Tetragon (through a log
   shipper), Sysdig Secure (Event Forwarder) and GuardDuty Runtime Monitoring (EventBridge) post their

@@ -33,7 +33,7 @@ New to the codebase? These explain most of how the system is shaped:
 8. [080](080-unmeasured-is-not-zero.md) — unmeasured evidence is unknown, never zero
 9. [084](084-provider-neutral-llm-seam.md) — the provider-neutral LLM seam
 10. [087](087-no-autonomous-remediation.md) — no autonomous remediation: Vulngraph proposes, a person approves
-11. [095](095-upstream-ladybugdb.md) — LadybugDB is linked unmodified from a pinned upstream release
+11. [095](095-upstream-ladybugdb.md) — LadybugDB is linked unmodified from a pinned upstream release; [101](101-native-graph-engine.md) replaces it with a native Go engine
 
 ## Index
 
@@ -138,9 +138,10 @@ unused). Each ADR's own status line carries the dates and detail.
 | [092](092-benchmark-freshness.md) | Benchmark matrices are checked against their upstream lists | accepted |
 | [093](093-requirement-level-compliance-frameworks.md) | Compliance frameworks are rolled up per requirement | accepted |
 | [094](094-node-posture-reader.md) | Kubernetes control-plane and node posture without new privileges | accepted |
-| [095](095-upstream-ladybugdb.md) | Run upstream LadybugDB, unmodified | accepted |
+| [095](095-upstream-ladybugdb.md) | Run upstream LadybugDB, unmodified | superseded by [101](101-native-graph-engine.md) |
 | [096](096-opt-in-vm-disk-scanning.md) | Opt-in VM disk scanning, and the one cloud write it needs | accepted |
 | [097](097-retire-external-scanning.md) | Retire active external scanning; preserve opt-in disk inventory | accepted |
 | [098](098-precise-storage-versions.md) | Precise storage versions and verified resumable upgrades | accepted |
 | [099](099-runtime-events-from-existing-sensors.md) | Runtime events from sensors customers already run, kept as context | accepted |
 | [100](100-federated-agent-sign-in.md) | Federated agent sign-in: a workload's OIDC token exchanged for a short-lived access token that acts as an API key | accepted |
+| [101](101-native-graph-engine.md) | Replace LadybugDB with a native Go graph engine | accepted |

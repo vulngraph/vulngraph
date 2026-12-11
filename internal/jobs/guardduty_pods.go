@@ -11,6 +11,9 @@ package jobs
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -52,19 +55,31 @@ func normalizeIssuer(s string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(s, "https://"), "/")
 }
 
+// podAlignFindings reads the stored findings, so a move made once is kept.
+type podAlignFindings interface {
+	ByIDs(ctx context.Context, ids []string) ([]finding.Finding, error)
+}
+
 // alignGuardDutyPods rewrites, in place, each GuardDuty EKS container finding
-// whose cluster the Kubernetes connector also collects onto the live pod
-// asset there: ResourceType k8s_pod, ResourceID <cluster>/pod/<ns>/<pod>. The
+// whose cluster the Kubernetes connector also collects onto the pod asset
+// there: ResourceType k8s_pod, ResourceID <cluster>/pod/<ns>/<pod>. The
 // finding id is unchanged, so its history is kept. The original resource id
 // and the container name go to metadata.
 //
-// Every step must be exact or the finding keeps its ARN-keyed id: the EKS
+// A first move must be exact or the finding keeps its ARN-keyed id: the EKS
 // cluster must state an issuer (this sweep's assets, else the stored asset),
 // exactly one k8s_cluster must state the same issuer, and the pod must be in
-// the inventory at that id, of type k8s_pod, in that cluster and live. A read
-// error aligns nothing: the finding is stored as before, unjoined, which the
-// next sweep repairs.
-func alignGuardDutyPods(ctx context.Context, assets podAlignReader, swept []asset.Asset, findings []finding.Finding) {
+// the inventory at that id, of type k8s_pod, in that cluster and live.
+//
+// A move is sticky. A stored finding already moved from this ARN-keyed id
+// keeps its pod while the stored pod row exists, live or not: GuardDuty keeps
+// listing a finding after its pod is gone, and moving it back would reopen it
+// under the ARN, mark it changed and send it through enrichment and alerts
+// again, while it was resolved under the pod id.
+//
+// A read error aligns nothing: the finding is stored as before, unjoined,
+// which the next sweep repairs.
+func alignGuardDutyPods(ctx context.Context, assets podAlignReader, stored podAlignFindings, swept []asset.Asset, findings []finding.Finding) {
 	refs := map[int]guardDutyPodRef{}
 	for i, f := range findings {
 		if f.Source != guardDutySource || f.ResourceType != "container" {
@@ -78,6 +93,99 @@ func alignGuardDutyPods(ctx context.Context, assets podAlignReader, swept []asse
 		return
 	}
 	logger := log.FromContext(ctx)
+	sticky, err := movedPods(ctx, stored, findings, refs)
+	if err != nil {
+		logger.Warn().Err(err).Msg("guardduty pod alignment: stored finding read failed; findings keep their EKS-keyed id")
+		return
+	}
+	fresh, clusterOf, err := joinedPods(ctx, assets, swept, refs)
+	if err != nil {
+		logger.Warn().Err(err).Msg("guardduty pod alignment: only findings moved before keep their pod")
+	}
+	want := map[string]bool{}
+	for _, id := range fresh {
+		want[id] = true
+	}
+	for _, id := range sticky {
+		want[id] = true
+	}
+	if len(want) == 0 {
+		return
+	}
+	ids := slices.Sorted(maps.Keys(want))
+	pods, err := assets.ByIDs(ctx, ids)
+	if err != nil {
+		logger.Warn().Err(err).Msg("guardduty pod alignment: pod read failed; findings keep their EKS-keyed id")
+		return
+	}
+	live, err := assets.LiveIDs(ctx, ids)
+	if err != nil {
+		logger.Warn().Err(err).Msg("guardduty pod alignment: pod liveness read failed; findings keep their EKS-keyed id")
+		return
+	}
+	isLive := map[string]bool{}
+	for _, id := range live {
+		isLive[id] = true
+	}
+	found := map[string]asset.Asset{}
+	for _, p := range pods {
+		if p.Type == "k8s_pod" {
+			found[p.ID] = p
+		}
+	}
+	aligned := 0
+	for i := range refs {
+		id := fresh[i]
+		p, ok := found[id]
+		if !ok || !isLive[id] || p.Region != clusterOf[id] {
+			id = sticky[i]
+			if p, ok = found[id]; !ok {
+				continue
+			}
+		}
+		f := &findings[i]
+		if f.Metadata == nil {
+			f.Metadata = map[string]string{}
+		}
+		f.Metadata["guardduty_resource_id"] = f.ResourceID
+		f.Metadata["container_name"] = refs[i].container
+		f.ResourceID, f.ResourceType, f.ResourceName = id, "k8s_pod", p.Name
+		aligned++
+	}
+	if aligned < len(refs) {
+		logger.Info().Int("aligned", aligned).Int("eks_container_findings", len(refs)).
+			Msg("guardduty pod alignment: some EKS container findings name a cluster or pod the Kubernetes inventory does not hold; they keep their EKS-keyed id")
+	}
+}
+
+// movedPods is, per finding, the pod its stored row was moved to from this
+// same ARN-keyed resource id.
+func movedPods(ctx context.Context, stored podAlignFindings, findings []finding.Finding, refs map[int]guardDutyPodRef) (map[int]string, error) {
+	out := map[int]string{}
+	if stored == nil {
+		return out, nil
+	}
+	byID := map[string]int{}
+	for i := range refs {
+		byID[findings[i].ID] = i
+	}
+	rows, err := stored.ByIDs(ctx, slices.Sorted(maps.Keys(byID)))
+	if err != nil {
+		return nil, fmt.Errorf("movedPods: %w", err)
+	}
+	for _, f := range rows {
+		i, ok := byID[f.ID]
+		if ok && f.ResourceType == "k8s_pod" && f.ResourceID != "" && f.Metadata["guardduty_resource_id"] == findings[i].ResourceID {
+			out[i] = f.ResourceID
+		}
+	}
+	return out, nil
+}
+
+// joinedPods is, per finding, the pod id the OIDC-issuer join names, and the
+// cluster each pod id must be in. A read error or a capped listing joins none.
+func joinedPods(ctx context.Context, assets podAlignReader, swept []asset.Asset, refs map[int]guardDutyPodRef) (map[int]string, map[string]string, error) {
+	podIDs, clusterOf := map[int]string{}, map[string]string{}
 	issuers := map[string]string{} // EKS cluster ARN -> normalized issuer
 	for _, a := range swept {
 		if a.Type == "eks_cluster" && a.Metadata["oidc_issuer"] != "" {
@@ -94,8 +202,7 @@ func alignGuardDutyPods(ctx context.Context, assets podAlignReader, swept []asse
 	if len(missing) > 0 {
 		stored, err := assets.ByIDs(ctx, missing)
 		if err != nil {
-			logger.Warn().Err(err).Msg("guardduty pod alignment: EKS cluster read failed; findings keep their EKS-keyed id")
-			return
+			return podIDs, clusterOf, fmt.Errorf("joinedPods: EKS cluster read: %w", err)
 		}
 		for _, a := range stored {
 			if a.Type == "eks_cluster" && a.Metadata["oidc_issuer"] != "" {
@@ -104,10 +211,11 @@ func alignGuardDutyPods(ctx context.Context, assets podAlignReader, swept []asse
 		}
 	}
 	clusters, err := assets.ListByType(ctx, "k8s_cluster", k8sClusterListLimit)
-	if err != nil || len(clusters) >= k8sClusterListLimit {
-		logger.Warn().Err(err).Int("clusters", len(clusters)).
-			Msg("guardduty pod alignment: Kubernetes cluster listing failed or capped; findings keep their EKS-keyed id")
-		return
+	if err != nil {
+		return podIDs, clusterOf, fmt.Errorf("joinedPods: k8s cluster listing: %w", err)
+	}
+	if len(clusters) >= k8sClusterListLimit {
+		return podIDs, clusterOf, fmt.Errorf("joinedPods: k8s cluster listing reached %d", k8sClusterListLimit)
 	}
 	byIssuer := map[string]string{} // normalized issuer -> configured name; "" when ambiguous
 	for _, c := range clusters {
@@ -121,10 +229,6 @@ func alignGuardDutyPods(ctx context.Context, assets podAlignReader, swept []asse
 		}
 		byIssuer[iss] = c.Region
 	}
-
-	podIDs := map[int]string{}
-	clusterOf := map[string]string{}
-	var want []string
 	for i, ref := range refs {
 		name := byIssuer[issuers[ref.clusterARN]]
 		if issuers[ref.clusterARN] == "" || name == "" {
@@ -133,46 +237,6 @@ func alignGuardDutyPods(ctx context.Context, assets podAlignReader, swept []asse
 		id := name + "/pod/" + ref.namespace + "/" + ref.pod
 		podIDs[i] = id
 		clusterOf[id] = name
-		want = append(want, id)
 	}
-	if len(want) == 0 {
-		return
-	}
-	pods, err := assets.ByIDs(ctx, want)
-	if err != nil {
-		logger.Warn().Err(err).Msg("guardduty pod alignment: pod read failed; findings keep their EKS-keyed id")
-		return
-	}
-	live, err := assets.LiveIDs(ctx, want)
-	if err != nil {
-		logger.Warn().Err(err).Msg("guardduty pod alignment: pod liveness read failed; findings keep their EKS-keyed id")
-		return
-	}
-	isLive := map[string]bool{}
-	for _, id := range live {
-		isLive[id] = true
-	}
-	found := map[string]asset.Asset{}
-	for _, p := range pods {
-		found[p.ID] = p
-	}
-	aligned := 0
-	for i, id := range podIDs {
-		p, ok := found[id]
-		if !ok || p.Type != "k8s_pod" || !isLive[id] || p.Region != clusterOf[id] {
-			continue
-		}
-		f := &findings[i]
-		if f.Metadata == nil {
-			f.Metadata = map[string]string{}
-		}
-		f.Metadata["guardduty_resource_id"] = f.ResourceID
-		f.Metadata["container_name"] = refs[i].container
-		f.ResourceID, f.ResourceType, f.ResourceName = id, "k8s_pod", p.Name
-		aligned++
-	}
-	if aligned < len(refs) {
-		logger.Info().Int("aligned", aligned).Int("eks_container_findings", len(refs)).
-			Msg("guardduty pod alignment: some EKS container findings name a cluster or pod the Kubernetes inventory does not hold; they keep their EKS-keyed id")
-	}
+	return podIDs, clusterOf, nil
 }

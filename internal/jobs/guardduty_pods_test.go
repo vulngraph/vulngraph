@@ -92,7 +92,7 @@ func TestAlignGuardDutyPods_JoinsOnIssuer(t *testing.T) {
 		eksContainerFinding("payments", "never-collected"),
 		{ID: "ecs", Source: guardDutySource, ResourceType: "container", ResourceID: "0123abcd"},
 	}
-	alignGuardDutyPods(context.Background(), alignFixture(), swept, fs)
+	alignGuardDutyPods(context.Background(), alignFixture(), nil, swept, fs)
 
 	require.Equal(t, "prod-eu/pod/payments/api-7d9", fs[0].ResourceID)
 	require.Equal(t, "k8s_pod", fs[0].ResourceType)
@@ -112,7 +112,7 @@ func TestAlignGuardDutyPods_StoredEKSCluster(t *testing.T) {
 	store := alignFixture()
 	store.assets = append(store.assets, asset.Asset{ID: eksARN, Type: "eks_cluster", Metadata: map[string]string{"oidc_issuer": eksIssuer}})
 	fs := []finding.Finding{eksContainerFinding("payments", "api-7d9")}
-	alignGuardDutyPods(context.Background(), store, nil, fs)
+	alignGuardDutyPods(context.Background(), store, nil, nil, fs)
 	require.Equal(t, "k8s_pod", fs[0].ResourceType)
 }
 
@@ -135,14 +135,79 @@ func TestAlignGuardDutyPods_RefusesAmbiguityAndErrors(t *testing.T) {
 			store := alignFixture()
 			mutate(store)
 			fs := []finding.Finding{eksContainerFinding("payments", "api-7d9")}
-			alignGuardDutyPods(context.Background(), store, swept, fs)
+			alignGuardDutyPods(context.Background(), store, nil, swept, fs)
 			require.Equal(t, "container", fs[0].ResourceType)
 			require.Equal(t, eksARN+"/pod/payments/api-7d9/container/app", fs[0].ResourceID)
 		})
 	}
 	// No EKS issuer at all: nothing to join on.
 	fs := []finding.Finding{eksContainerFinding("payments", "api-7d9")}
-	alignGuardDutyPods(context.Background(), alignFixture(), nil, fs)
+	alignGuardDutyPods(context.Background(), alignFixture(), nil, nil, fs)
+	require.Equal(t, "container", fs[0].ResourceType)
+}
+
+type fakeStoredFindings struct {
+	rows []finding.Finding
+	err  error
+}
+
+func (f *fakeStoredFindings) ByIDs(_ context.Context, ids []string) ([]finding.Finding, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	var out []finding.Finding
+	for _, r := range f.rows {
+		if want[r.ID] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// The pod is deleted and GuardDuty still lists the finding: it stays on the
+// pod it was moved to while the pod's row exists, so it is not reopened under
+// the ARN. Once the pod row is gone, or for a finding never moved, the ARN
+// stays.
+func TestAlignGuardDutyPods_PodDeletedGuardDutyStillListing(t *testing.T) {
+	swept := []asset.Asset{{ID: eksARN, Type: "eks_cluster", Metadata: map[string]string{"oidc_issuer": eksIssuer}}}
+	moved := eksContainerFinding("payments", "gone")
+	moved.Metadata = map[string]string{"guardduty_resource_id": moved.ResourceID}
+	moved.ResourceID, moved.ResourceType = "prod-eu/pod/payments/gone", "k8s_pod"
+	stored := &fakeStoredFindings{rows: []finding.Finding{moved}}
+
+	fs := []finding.Finding{eksContainerFinding("payments", "gone")}
+	alignGuardDutyPods(context.Background(), alignFixture(), stored, swept, fs)
+	require.Equal(t, "prod-eu/pod/payments/gone", fs[0].ResourceID, "the move is kept for a pod that is not live")
+	require.Equal(t, "k8s_pod", fs[0].ResourceType)
+
+	// The cluster join fails this sweep: a move already made is still kept.
+	broken := alignFixture()
+	broken.listErr = errors.New("ch down")
+	fs = []finding.Finding{eksContainerFinding("payments", "gone")}
+	alignGuardDutyPods(context.Background(), broken, stored, swept, fs)
+	require.Equal(t, "prod-eu/pod/payments/gone", fs[0].ResourceID)
+
+	// The pod row is purged: nothing to keep the finding on.
+	purged := alignFixture()
+	purged.assets = purged.assets[:2]
+	fs = []finding.Finding{eksContainerFinding("payments", "gone")}
+	alignGuardDutyPods(context.Background(), purged, stored, swept, fs)
+	require.Equal(t, "container", fs[0].ResourceType)
+
+	// A stored row moved from a different ARN-keyed id is not this finding's move.
+	other := moved
+	other.Metadata = map[string]string{"guardduty_resource_id": eksARN + "/pod/payments/gone/container/sidecar"}
+	fs = []finding.Finding{eksContainerFinding("payments", "gone")}
+	alignGuardDutyPods(context.Background(), alignFixture(), &fakeStoredFindings{rows: []finding.Finding{other}}, swept, fs)
+	require.Equal(t, "container", fs[0].ResourceType)
+
+	// The stored findings cannot be read: nothing is moved, not even a live pod.
+	fs = []finding.Finding{eksContainerFinding("payments", "api-7d9")}
+	alignGuardDutyPods(context.Background(), alignFixture(), &fakeStoredFindings{err: errors.New("ch down")}, swept, fs)
 	require.Equal(t, "container", fs[0].ResourceType)
 }
 

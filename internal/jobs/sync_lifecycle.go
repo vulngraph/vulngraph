@@ -248,10 +248,25 @@ func derivedFromGroup(f finding.Finding) bool {
 	return false
 }
 
+// listingOwned reports whether f is a provider's threat finding whose
+// lifecycle the provider's own listing owns (closeUnlistedFindings): GuardDuty,
+// SCC and Defender for Cloud keep listing a threat after the resource it was
+// seen on is gone, and the finding stays open while they do. Resolving it for
+// the deleted resource would only have the next listing reopen it, changed,
+// through enrichment and the alert channels again.
+func listingOwned(f finding.Finding) bool {
+	switch f.Source {
+	case guardDutySource, sccSource, defenderSource:
+		return f.Type == guardDutyThreatType
+	}
+	return false
+}
+
 // resolveFindingsForDeletedAssets resolves every open finding about a resource
 // the collector no longer returns — a deleted resource cannot have open
 // findings. Derived group findings (derivedFromGroup) are left to their own
-// job: the group outlives any one member.
+// job: the group outlives any one member. Provider-listed threats
+// (listingOwned) are left to their listing's reconcile.
 func resolveFindingsForDeletedAssets(ctx context.Context, svc findingLifecycler, deletedIDs []string) error {
 	logger := log.FromContext(ctx)
 	var toResolve []finding.Finding
@@ -262,7 +277,7 @@ func resolveFindingsForDeletedAssets(ctx context.Context, svc findingLifecycler,
 			return fmt.Errorf("read deleted-asset findings: %w", err)
 		}
 		for _, f := range stored {
-			if !f.Resolved() && !derivedFromGroup(f) {
+			if !f.Resolved() && !derivedFromGroup(f) && !listingOwned(f) {
 				toResolve = append(toResolve, f)
 			}
 		}

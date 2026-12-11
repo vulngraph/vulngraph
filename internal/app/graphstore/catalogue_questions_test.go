@@ -168,7 +168,7 @@ func catalogueMainFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals
 		{ID: "cr-view", Name: "view", Type: "k8s_cluster_role", RiskScore: 10},
 		{ID: "role-fake", Name: "cluster-admin", Type: "k8s_role", RiskScore: 10},
 		// Pods mapped to cloud identities through their ServiceAccount.
-		a("pod-wif", "k8s_pod", nil), a("sa-wif", "k8s_service_account", nil), scoredAsset("gsa-1", "gcp_service_account", 50, nil),
+		a("pod-wif", "k8s_pod", nil), a("pod-wif2", "k8s_pod", nil), a("sa-wif", "k8s_service_account", nil), scoredAsset("gsa-1", "gcp_service_account", 50, nil),
 		a("pod-irsa", "k8s_pod", nil), a("sa-irsa", "k8s_service_account", nil), scoredAsset("role-irsa", "iam_role", 40, nil),
 		// An IRSA annotation whose trust policy could not be read: executes_as only.
 		a("pod-annot", "k8s_pod", nil), a("sa-annot", "k8s_service_account", nil), scoredAsset("role-annot", "iam_role", 30, nil),
@@ -209,7 +209,7 @@ func catalogueMainFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals
 
 	var edges []asset.Edge
 	for _, id := range []string{"ec2-esc", "ec2-safe", "lb-undeclared", "lb-declared", "svc-lb", "pod-exp-admin",
-		"pod-view", "pod-ns", "pod-fake", "pod-wif", "pod-irsa", "pod-annot", "pod-kev", "pod-exp-clean", "ecs-kev", "ecs-clean", "lb-front"} {
+		"pod-view", "pod-ns", "pod-fake", "pod-wif", "pod-wif2", "pod-irsa", "pod-annot", "pod-kev", "pod-exp-clean", "ecs-kev", "ecs-clean", "lb-front"} {
 		edges = append(edges, exposedEdge(id, types[id], nil))
 	}
 	edges = append(edges,
@@ -229,7 +229,7 @@ func catalogueMainFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals
 		e("sa-wif", "executes_as", "gsa-1"), e("sa-wif", "federated_access", "gsa-1"),
 		e("sa-irsa", "federated_access", "role-irsa"), e("sa-irsa", "executes_as", "role-irsa"), e("sa-cold", "federated_access", "role-cold"),
 		e("pod-annot", "executes_as", "sa-annot"), e("sa-annot", "executes_as", "role-annot"),
-		e("pod-wif", "executes_as", "sa-wif"), e("pod-irsa", "executes_as", "sa-irsa"), e("pod-cold", "executes_as", "sa-cold"),
+		e("pod-wif", "executes_as", "sa-wif"), e("pod-wif2", "executes_as", "sa-wif"), e("pod-irsa", "executes_as", "sa-irsa"), e("pod-cold", "executes_as", "sa-cold"),
 		e("pod-kev", "runs_image", "img-kev"), e("svc-lb", "targets", "pod-kev-behind"), e("pod-kev-behind", "runs_image", "img-kev"), e("pod-int", "runs_image", "img-kev2"), e("pod-exp-clean", "runs_image", "img-clean"),
 		e("ecs-kev", "runs_image", "img-kev"), e("lb-front", "routes_to", "ecs-behind"), e("ecs-behind", "runs_image", "img-kev"), e("ecs-int", "runs_image", "img-kev2"), e("ecs-clean", "runs_image", "img-clean"),
 		e("lb-declared", "defined_in", "repo-iac"), e("lb-front", "defined_in", "repo-iac"), e("svc-lb", "defined_in", "repo-iac"),
@@ -370,43 +370,29 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 	}
 
 	// sa-wif and sa-irsa each carry an executes_as beside the federation edge,
-	// as the GKE and IRSA correlators emit, and sa-annot only the executes_as:
-	// still one row per pod and identity, carrying one of its links as e and
-	// every link's label in via. Which of two links e holds is engine order.
+	// as the GKE and IRSA correlators emit, and sa-annot only the executes_as;
+	// pod-wif and pod-wif2 share sa-wif. One row per pod and identity, each
+	// carrying the federation link when there is one.
 	t.Run("k8s-reachable-pods-cloud-role", func(t *testing.T) {
 		const q = "k8s-reachable-pods-cloud-role"
-		require.Equal(t, []string{"pod-wif sa-wif gsa-1", "pod-irsa sa-irsa role-irsa", "pod-annot sa-annot role-annot"},
-			catalogueNodeTuples(t, svc, q))
+		require.ElementsMatch(t, []string{"pod-wif sa-wif gsa-1", "pod-wif2 sa-wif gsa-1", "pod-irsa sa-irsa role-irsa",
+			"pod-annot sa-annot role-annot"}, catalogueNodeTuples(t, svc, q))
 		nodes, edges := catalogueGraph(t, svc, q)
-		require.ElementsMatch(t, []string{"pod-wif", "sa-wif", "gsa-1", "pod-irsa", "sa-irsa", "role-irsa",
+		require.ElementsMatch(t, []string{"pod-wif", "pod-wif2", "sa-wif", "gsa-1", "pod-irsa", "sa-irsa", "role-irsa",
 			"pod-annot", "sa-annot", "role-annot"}, nodes)
-		link := map[string]string{}
-		var podEdges []string
-		for _, e := range edges {
-			if strings.Contains(e, " -ExecutesAsK8sServiceAccount-> ") {
-				podEdges = append(podEdges, e)
-				continue
-			}
-			src, _, _ := strings.Cut(e, " -")
-			require.NotContains(t, link, src, "one link per ServiceAccount row: %s", e)
-			link[src] = e
-		}
-		require.ElementsMatch(t, []string{"pod-wif -ExecutesAsK8sServiceAccount-> sa-wif",
-			"pod-irsa -ExecutesAsK8sServiceAccount-> sa-irsa", "pod-annot -ExecutesAsK8sServiceAccount-> sa-annot"}, podEdges)
-		require.Contains(t, []string{"sa-wif -ExecutesAsK8sWorkload-> gsa-1", "sa-wif -FederatedAccessK8sWorkload-> gsa-1"}, link["sa-wif"])
-		require.Contains(t, []string{"sa-irsa -ExecutesAsK8sWorkload-> role-irsa", "sa-irsa -FederatedAccessK8sWorkload-> role-irsa"}, link["sa-irsa"])
-		require.Equal(t, "sa-annot -ExecutesAsK8sWorkload-> role-annot", link["sa-annot"])
-		require.Len(t, link, 3)
+		require.ElementsMatch(t, []string{
+			"pod-wif -ExecutesAsK8sServiceAccount-> sa-wif", "pod-wif2 -ExecutesAsK8sServiceAccount-> sa-wif",
+			"pod-irsa -ExecutesAsK8sServiceAccount-> sa-irsa", "pod-annot -ExecutesAsK8sServiceAccount-> sa-annot",
+			"sa-wif -FederatedAccessK8sWorkload-> gsa-1", "sa-irsa -FederatedAccessK8sWorkload-> role-irsa",
+			"sa-annot -ExecutesAsK8sWorkload-> role-annot",
+		}, edges)
 
 		var via [][]any
 		for _, r := range catalogueRows(t, svc, q) {
 			via = append(via, r["via"].([]any))
 		}
 		both := []any{"ExecutesAsK8sWorkload", "FederatedAccessK8sWorkload"}
-		require.Len(t, via, 3)
-		require.ElementsMatch(t, both, via[0], "gsa-1")
-		require.ElementsMatch(t, both, via[1], "role-irsa")
-		require.Equal(t, []any{"ExecutesAsK8sWorkload"}, via[2], "role-annot")
+		require.ElementsMatch(t, [][]any{both, both, both, {"ExecutesAsK8sWorkload"}}, via)
 	})
 	t.Run("sso-people-admin-reach", func(t *testing.T) {
 		rows := catalogueRows(t, svc, "sso-people-admin-reach")

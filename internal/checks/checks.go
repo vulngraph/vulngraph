@@ -87,6 +87,11 @@ type Check struct {
 	// present yet unsettled: it reports whether the evidence on a settles the
 	// check either way. It is consulted before the required-keys test.
 	Conclusive func(asset.Asset) bool
+	// ConclusiveKeys are the asset metadata keys Conclusive reads, stamped by
+	// Register from the generated derivation like RequiredKeys. A consumer that
+	// projects metadata to RequiredKeys before calling Evaluable must keep these
+	// too, or Conclusive judges a projection that lost its evidence.
+	ConclusiveKeys []string
 	// logic is the generated digest of this check's source (derivedLogicDigests),
 	// folded into Registry.Fingerprint.
 	logic string
@@ -309,6 +314,7 @@ func (r *Registry) Register(checks ...Check) {
 			c.RequiredKeys = derivedRequiredKeys[c.ID]
 			c.ProbeValues = append(append([]string(nil), derivedProbeValues[c.ID]...), c.TableProbes...)
 		}
+		c.ConclusiveKeys = derivedConclusiveKeys[c.ID]
 		c.TimeDependent = derivedTimeDependent[c.ID]
 		c.logic = derivedLogicDigests[c.ID]
 		if r.byID == nil {

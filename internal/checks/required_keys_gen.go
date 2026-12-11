@@ -1831,6 +1831,38 @@ var derivedProbeValues = map[string][]string{
 // an incomplete key set would be worse than none. Empty is the healthy state.
 var dynamicPredicateChecks = map[string]bool{}
 
+// derivedConclusiveKeys maps a check ID to the asset metadata keys its
+// Conclusive hook reads. Register stamps them onto Check.ConclusiveKeys.
+var derivedConclusiveKeys = map[string][]string{
+	"aws-backup-vault-policy-public":                   {"public_access"},
+	"aws-dynamodb-table-policy-public":                 {"public_access"},
+	"aws-ecr-repository-policy-public":                 {"public_access"},
+	"aws-efs-policy-public":                            {"public_access"},
+	"aws-eventbridge-bus-policy-public":                {"public_access"},
+	"aws-kms-key-policy-public":                        {"public_access"},
+	"aws-lambda-public-access":                         {"public_access"},
+	"aws-secretsmanager-resource-policy-public":        {"public_access"},
+	"aws-sns-topic-policy-public":                      {"public_access"},
+	"aws-sqs-queue-policy-public":                      {"public_access"},
+	"cloudflare-access-allow-everyone":                 {"policies"},
+	"cloudflare-access-bypass-everyone":                {"policies"},
+	"cloudflare-access-no-policies":                    {"policies"},
+	"cloudflare-tunnel-hostname-no-access-application": {"ingress"},
+	"gcp-cloudsql-public-ip":                           {"public_access"},
+	"oci-cloud-guard-problem-events-missing":           {"cloud_guard_event_types", "cloud_guard_event_unconfirmed_types"},
+	"oci-no-group-change-notification":                 {"event_notification_types", "event_notification_unconfirmed_types"},
+	"oci-no-idp-change-notification":                   {"event_notification_types", "event_notification_unconfirmed_types"},
+	"oci-no-idp-group-mapping-notification":            {"event_notification_types", "event_notification_unconfirmed_types"},
+	"oci-no-local-login-notification":                  {"event_notification_types", "event_notification_unconfirmed_types"},
+	"oci-no-network-gateway-change-notification":       {"event_notification_types", "event_notification_unconfirmed_types"},
+	"oci-no-nsg-change-notification":                   {"event_notification_types", "event_notification_unconfirmed_types"},
+	"oci-no-policy-change-notification":                {"event_notification_types", "event_notification_unconfirmed_types"},
+	"oci-no-route-table-change-notification":           {"event_notification_types", "event_notification_unconfirmed_types"},
+	"oci-no-security-list-change-notification":         {"event_notification_types", "event_notification_unconfirmed_types"},
+	"oci-no-user-change-notification":                  {"event_notification_types", "event_notification_unconfirmed_types"},
+	"oci-no-vcn-change-notification":                   {"event_notification_types", "event_notification_unconfirmed_types"},
+}
+
 // derivedLogicDigests maps a check ID to a digest of its literal and every
 // package-level func, const and var it reaches. Registry.Fingerprint includes
 // it, so editing a check's logic forces one full-asset re-check per connector.

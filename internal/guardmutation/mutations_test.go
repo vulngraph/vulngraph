@@ -207,6 +207,12 @@ var mutations = []Mutation{
 		Why: "an undecodable resource policy reads as evaluated-clean and closes the open public-policy finding",
 	},
 	{
+		Guard: "TestCloudSQLPublicIPLeavesUnknownUnevaluated", Pkg: "./internal/checks",
+		File: "internal/checks/breadth.go",
+		Old:  "\tConclusive: publicAccessObserved,\n", New: "",
+		Why: "a Cloud SQL instance returned without its IP configuration reads public=false as evaluated-clean and closes the public-IP finding",
+	},
+	{
 		Guard: "TestEveryConnectorTypeIsDocumented", Pkg: "./internal/app/connector",
 		File: "docs/connecting.md",
 		Old:  "## Oracle Cloud Infrastructure\n", New: "## Another provider\n",

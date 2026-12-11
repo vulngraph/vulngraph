@@ -171,3 +171,41 @@ func more() []Check {
 	require.Equal(t, []string{"e"}, out["elided"].Keys)
 	require.Equal(t, []string{"t"}, out["typed"].Keys)
 }
+
+// A Conclusive hook's keys are derived from a func literal, a named func, and
+// a call to a func that returns the hook, with its literal arguments bound.
+func TestScan_ConclusiveKeys(t *testing.T) {
+	out := scanSrc(t, `package checks
+
+type Check struct {
+	ID         string
+	Violates   func(a Asset) bool
+	Conclusive func(a Asset) bool
+}
+
+type Asset struct{ Metadata map[string]string }
+
+var lit = Check{ID: "lit", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" },
+	Conclusive: func(a Asset) bool { return a.Metadata["tier"] != "unknown" }}
+
+var named = Check{ID: "named", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" }, Conclusive: observed}
+
+var built = Check{ID: "built", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" }, Conclusive: settledOn("state")}
+
+var none = Check{ID: "none", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" }}
+
+func observed(a Asset) bool { return a.Metadata["tier"] != "unknown" }
+
+func settledOn(key string) func(Asset) bool {
+	return func(a Asset) bool { return a.Metadata[key] != "" }
+}
+`)
+	require.Equal(t, []string{"tier"}, out["lit"].ConclusiveKeys)
+	require.Equal(t, []string{"tier"}, out["named"].ConclusiveKeys)
+	require.Equal(t, []string{"state"}, out["built"].ConclusiveKeys)
+	require.Nil(t, out["none"].ConclusiveKeys)
+	for id, r := range out {
+		require.Falsef(t, r.ConclusiveDynamic, "%s", id)
+		require.Equalf(t, []string{"v"}, r.Keys, "%s: Violates keys are unchanged", id)
+	}
+}

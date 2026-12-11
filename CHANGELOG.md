@@ -208,12 +208,14 @@ contain breaking changes; they are called out in its entry.
   and Lambda) and `gcp-cloudsql-public-ip` now stay unevaluated on `public_access=unknown`. The EFS,
   EventBridge, KMS, SQS, SNS, ECR and Secrets Manager collectors already recorded it for a policy they could not
   decode, and a Cloud SQL instance returned without its IP configuration recorded it beside `public=false`;
-  those checks read both as clean, so the finding closed. It no longer does.
+  those checks read both as clean, so the finding closed. It no longer does, and compliance evidence now keeps
+  every key a check's Conclusive hook reads, so the controls those checks map to report unknown rather than
+  evaluated for such assets.
 - One-time costs after upgrading: the changed logic of those 11 checks changes the check registry fingerprint,
   so each connector runs one full-asset check backfill; the new `public_access` keys change the metadata hash of
-  every snapshot, AMI, GCS bucket and GCP image, so those assets are rewritten once; and private snapshots,
-  AMIs, buckets and images, now graded `none`, join the stale-exposure probes (more ClickHouse batches per
-  sweep, bounded).
+  every snapshot, AMI, GCS bucket and GCP image, and of every EKS cluster that gains `public_access=unknown`, so
+  those assets are rewritten once; and private snapshots, AMIs, buckets and images, now graded `none`, join the
+  stale-exposure probes (more ClickHouse batches per sweep, bounded).
 - Go 1.26.12 and `golang.org/x/net` v0.64.0 (with `golang.org/x/crypto` v0.60.0), for
   GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http` and
   `x/net`.

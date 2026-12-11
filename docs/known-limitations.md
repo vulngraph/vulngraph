@@ -18,7 +18,11 @@ limits are in [capabilities](capabilities.md).
   `index` is not evaluated. A repository's Terraform is scanned in a sandboxed child process with
   CPU, memory and time limits: more than 4 MiB of Terraform, a file nested more than 256 levels
   deep, or a scan that exceeds a limit (a very large repository can) leaves the Terraform scan
-  partial, raises the `iac-terraform-scan-incomplete` coverage finding, and closes nothing.
+  partial, raises the `iac-terraform-scan-incomplete` coverage finding, and closes nothing. After a
+  failed scan the module directories that pass are scanned without the ones that fail, so a module
+  whose caller failed is judged on its own defaults until the next complete scan. The worker sets
+  aside 20% of its memory limit for these scans; at a 4Gi limit one runs at a time with about
+  820 MiB, which a repository near the 4 MiB cap can exceed.
   `*.tf.json` configuration is not evaluated. Terraform resources
   whose type has no translator are not judged,
   and Terraform state drift (`declared_not_live` for a state resource with no live asset) is

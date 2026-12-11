@@ -45,29 +45,3 @@ func Preflight(files map[string]string) (kept map[string]string, gaps map[string
 	}
 	return kept, gaps
 }
-
-// nestingDepth over-estimates how deeply content nests: every (, [ and {
-// counts (a block, an object, a "${" interpolation), wherever it appears,
-// and so does a run of unary - or ! operators, each of which the parser
-// recurses into.
-func nestingDepth(content string) int {
-	depth, deepest, run := 0, 0, 0
-	for i := 0; i < len(content); i++ {
-		switch c := content[i]; c {
-		case '(', '[', '{':
-			depth++
-			deepest = max(deepest, depth)
-			run = 0
-		case ')', ']', '}':
-			depth = max(depth-1, 0)
-			run = 0
-		case '-', '!':
-			run++
-			deepest = max(deepest, depth+run)
-		case ' ', '\t', '\r', '\n':
-		default:
-			run = 0
-		}
-	}
-	return deepest
-}

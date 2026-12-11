@@ -212,7 +212,8 @@ jobs:
       # The tests in these packages drive concurrent code (collector fan-outs,
       # the correlate coalescer and job dispatch, the LLM budget reservation,
       # parallel tool calls, enrich's concurrent stages, the webhook replay guard,
-      # shared registry credentials, the metrics scrape budget). A data race in
+      # shared registry credentials, the metrics scrape budget, the graph engine's
+      # generation swap and read lanes). A data race in
       # that code is reported only under the race detector; the plain `go test` job
       # would pass them.
       - name: Race detector on the packages with concurrency tests
@@ -223,7 +224,7 @@ jobs:
           ./internal/app/auth ./internal/app/executor
           ./internal/app/correlate ./internal/jobs ./internal/app/llmusage
           ./internal/llm/toolloop ./internal/app/enrich ./internal/app/webhook
-          ./internal/scanner/imagevuln ./internal/obs
+          ./internal/scanner/imagevuln ./internal/obs ./internal/app/graphstore
 
       - name: Save the Go caches
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
@@ -276,14 +277,6 @@ jobs:
         run: |
           go run ./cmd/scoreband-gen
           git diff --exit-code frontend/src/generated/score-bands.json
-
-      # website/demo-graph.json is the vulngraph.ai live demo, generated from the
-      # demo connector and the correlation rules (TestDemoGraphIsFresh fails the
-      # same drift inside go test).
-      - name: demo-graph.json is regenerated from the demo connector
-        run: |
-          go run ./cmd/site-demo-gen
-          git diff --exit-code website/demo-graph.json
 
       # docs/cspm-coverage.md is the published benchmark-coverage answer, rendered
       # from internal/checks/benchmarks/*.yaml. Same gate as graph-schema.json
@@ -487,9 +480,6 @@ jobs:
       - name: typecheck
         run: bun run lint
       - run: bun run test
-      # website/demo.js, the vulngraph.ai live demo, borrows this job's jsdom.
-      - name: website demo behaviour
-        run: node --test ../scripts/website_demo.test.mjs
       # web/'s SPA and CSP tests skip without a built bundle, and no other job
       # builds one, so plain Go runs them here.
       - run: bun run build

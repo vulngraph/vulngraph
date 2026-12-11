@@ -74,8 +74,8 @@ func varFileOrder(files []moduleFile) []moduleFile {
 	return out
 }
 
-// parseJSONVars reads a JSON variable file. A value past the value bounds is
-// unknown; ok is false when the file is not a JSON object.
+// parseJSONVars reads a JSON variable file. A value past the value bounds,
+// or holding a template sequence (holdsTemplate), is unknown; ok is false when the file is not a JSON object.
 func parseJSONVars(content []byte) (map[string]cty.Value, bool) {
 	ty, err := ctyjson.ImpliedType(content)
 	if err != nil || !ty.IsObjectType() {
@@ -87,12 +87,27 @@ func parseJSONVars(content []byte) (map[string]cty.Value, bool) {
 	}
 	out := map[string]cty.Value{}
 	for name, val := range v.AsValueMap() {
-		if valueSize(val) > maxValueBytes || elementCount(val) > maxElements || numberOutOfRange(val) {
+		if valueSize(val) > maxValueBytes || elementCount(val) > maxElements || numberOutOfRange(val) || holdsTemplate(val) {
 			val = cty.DynamicVal
 		}
 		out[name] = val
 	}
 	return out, true
+}
+
+// holdsTemplate reports whether a JSON value holds a string with a template
+// sequence. Terraform evaluates those strings as templates, which a literal
+// reading would not, so the value is unknown.
+func holdsTemplate(v cty.Value) bool {
+	found := false
+	_ = cty.Walk(v, func(_ cty.Path, e cty.Value) (bool, error) {
+		if e.IsKnown() && !e.IsNull() && e.Type() == cty.String {
+			s := e.AsString()
+			found = found || strings.Contains(s, "${") || strings.Contains(s, "%{")
+		}
+		return !found, nil
+	})
+	return found
 }
 
 // varDecl is one `variable` block.
@@ -159,11 +174,13 @@ func readVarDecl(body *hclsyntax.Body, empty *scope) varDecl {
 
 // mergeOverrides merges each directory's override files into its other
 // configuration files the way Terraform does, in name order: an override
-// block's attributes replace the original's, and its nested blocks of a type
-// replace every original nested block of that type. resource, data and
-// variable blocks merge by labels, and a locals entry replaces the local of
-// the same name. Other blocks in an override file are not read. The override
-// files are dropped from the set afterwards.
+// block's arguments replace the original's, and its nested blocks of a type
+// replace every original nested block of that type (mergeBody). resource,
+// data, variable and module blocks merge by labels — a module's arguments are
+// its inputs, so an override of one changes what the called module sees — and
+// a locals entry replaces the local of the same name. Other blocks in an
+// override file are not read. The override files are dropped from the set
+// afterwards.
 func mergeOverrides(dirs map[string][]moduleFile) {
 	for dir, files := range dirs {
 		var base, overrides []moduleFile
@@ -181,7 +198,7 @@ func mergeOverrides(dirs map[string][]moduleFile) {
 		for _, ov := range overrides {
 			for _, blk := range ov.body.Blocks {
 				switch blk.Type {
-				case "resource", "data", "variable":
+				case "resource", "data", "variable", "module":
 					if target := findBlock(base, blk.Type, blk.Labels); target != nil {
 						target.Body = mergeBody(target.Body, blk.Body)
 					}
@@ -222,6 +239,10 @@ func sameLabels(a, b []string) bool {
 	return true
 }
 
+// mergeBody merges an override body into the original. A nested block's type
+// is what replaces: a `dynamic "X"` block counts as an X block, so an
+// override's X blocks, static or dynamic, replace every original X block,
+// static and dynamic alike, and leave other types alone.
 func mergeBody(orig, ov *hclsyntax.Body) *hclsyntax.Body {
 	merged := *orig
 	merged.Attributes = make(hclsyntax.Attributes, len(orig.Attributes)+len(ov.Attributes))
@@ -233,16 +254,25 @@ func mergeBody(orig, ov *hclsyntax.Body) *hclsyntax.Body {
 	}
 	replaced := map[string]bool{}
 	for _, b := range ov.Blocks {
-		replaced[b.Type] = true
+		replaced[nestedBlockType(b)] = true
 	}
 	merged.Blocks = nil
 	for _, b := range orig.Blocks {
-		if !replaced[b.Type] {
+		if !replaced[nestedBlockType(b)] {
 			merged.Blocks = append(merged.Blocks, b)
 		}
 	}
 	merged.Blocks = append(merged.Blocks, ov.Blocks...)
 	return &merged
+}
+
+// nestedBlockType is the block type a nested block produces: its label for a
+// dynamic block, its type otherwise.
+func nestedBlockType(b *hclsyntax.Block) string {
+	if b.Type == "dynamic" && len(b.Labels) == 1 {
+		return b.Labels[0]
+	}
+	return b.Type
 }
 
 func overrideLocal(files []moduleFile, name string, attr *hclsyntax.Attribute) {

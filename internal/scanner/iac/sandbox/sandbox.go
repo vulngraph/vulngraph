@@ -25,6 +25,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -41,29 +42,26 @@ const (
 
 // Limits bound one child.
 type Limits struct {
-	CPU       time.Duration // RLIMIT_CPU
-	Memory    int64         // GOMEMLIMIT, and RLIMIT_DATA on Linux
+	CPU time.Duration // RLIMIT_CPU
+	// Memory is the child's hard ceiling: RLIMIT_DATA on Linux, with
+	// GOMEMLIMIT at three quarters of it so the runtime collects before the
+	// kernel refuses. On macOS only the soft GOMEMLIMIT applies.
+	Memory    int64
 	Stack     int           // debug.SetMaxStack
 	Wall      time.Duration // the parent's deadline
 	MaxOutput int64         // bytes of result the parent reads
 }
 
-// DefaultLimits bound a scan well above what real Terraform needs: a large
+// defaultLimits bound a scan well above what real Terraform needs: a large
 // repository parses and evaluates in about a second and a few hundred MiB.
-var DefaultLimits = Limits{
+// Memory comes from the installed plan (CurrentLimits).
+var defaultLimits = Limits{
 	CPU:       60 * time.Second,
-	Memory:    1 << 30,
+	Memory:    devMemory,
 	Stack:     64 << 20,
 	Wall:      90 * time.Second,
 	MaxOutput: 64 << 20,
 }
-
-// maxChildren bounds the scans running at once in one process, so at most
-// maxChildren × (Limits.Memory + the RLIMIT_DATA headroom) of the worker pod's
-// memory is ever spent on them, however many repositories sync in parallel.
-const maxChildren = 2
-
-var children = make(chan struct{}, maxChildren)
 
 // response is what the child returns: an iac.Result with its errors as text.
 type response struct {
@@ -80,37 +78,52 @@ type Failure struct{ Reason string }
 
 func (f *Failure) Error() string { return "iac sandbox: " + f.Reason }
 
-// command builds the child process; tests replace it to re-execute the test
-// binary.
-var command = func(ctx context.Context) (*exec.Cmd, error) {
+// selfPath is the binary to re-execute: /proc/self/exe on Linux, which names
+// the running image even if the file on disk was replaced.
+func selfPath() (string, error) {
+	if runtime.GOOS == "linux" {
+		return "/proc/self/exe", nil
+	}
 	exe, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("command: %w", err)
+		return "", fmt.Errorf("selfPath: %w", err)
 	}
-	return exec.CommandContext(ctx, exe, Subcommand), nil
+	return exe, nil
 }
+
+// childEnv is the child's whole environment: nothing of the parent's — no
+// credential, no path, no configuration — only its limits.
+func childEnv(limits Limits) []string {
+	lim, _ := json.Marshal(limits) // a struct of numbers always encodes
+	return []string{ChildEnv + "=" + string(lim), fmt.Sprintf("GOMEMLIMIT=%d", softLimit(limits.Memory))}
+}
+
+// softLimit is the GOMEMLIMIT a child runs with under a hard ceiling.
+func softLimit(memory int64) int64 { return memory / 4 * 3 }
 
 // Scan runs iac.Scan over files in a child process within limits. A child
 // that fails returns a *Failure, and the result to use is then
 // Truncated(reason).
 func Scan(ctx context.Context, files map[string]string, limits Limits) (iac.Result, error) {
-	select {
-	case children <- struct{}{}:
-		defer func() { <-children }()
-	case <-ctx.Done():
-		return iac.Result{}, &Failure{Reason: "cancelled before it started"}
+	slot, ok := slots()
+	if !ok {
+		return iac.Result{}, &Failure{Reason: "the worker has no memory to run it in"}
 	}
+	select {
+	case slot <- struct{}{}:
+		defer func() { <-slot }()
+	case <-ctx.Done():
+		return iac.Result{}, &Failure{Reason: "cancelled"}
+	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, limits.Wall)
 	defer cancel()
-	cmd, err := command(ctx)
+	exe, err := selfPath()
 	if err != nil {
 		return iac.Result{}, &Failure{Reason: "could not start: " + err.Error()}
 	}
-	lim, err := json.Marshal(limits)
-	if err != nil {
-		return iac.Result{}, fmt.Errorf("Scan: %w", err)
-	}
-	cmd.Env = append(os.Environ(), ChildEnv+"="+string(lim), fmt.Sprintf("GOMEMLIMIT=%d", limits.Memory))
+	cmd := exec.CommandContext(ctx, exe, Subcommand)
+	cmd.Env = childEnv(limits)
 	in, err := json.Marshal(files)
 	if err != nil {
 		return iac.Result{}, fmt.Errorf("Scan: %w", err)
@@ -133,6 +146,8 @@ func Scan(ctx context.Context, files map[string]string, limits Limits) (iac.Resu
 	}
 	waitErr := cmd.Wait()
 	switch {
+	case parent.Err() != nil:
+		return iac.Result{}, &Failure{Reason: "cancelled"}
 	case ctx.Err() != nil:
 		return iac.Result{}, &Failure{Reason: "it ran past the time limit"}
 	case waitErr != nil:

@@ -13,6 +13,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/memlimit"
 	"github.com/vulngraph/vulngraph/internal/migrate"
+	"github.com/vulngraph/vulngraph/internal/scanner/iac/sandbox"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -48,13 +49,19 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 
 	switch args[1] {
 	case "serve":
-		applyMemoryBudget(ctx, getenv, memlimit.Apply)
+		logMemoryBudget(ctx, memlimit.Apply(getenv))
 		return serve(ctx, getenv)
 	case "worker":
-		applyMemoryBudget(ctx, getenv, memlimit.ApplyWorker)
+		// The sandboxed Terraform scans run in this container too: their
+		// memory is set aside before the worker's own Go budget is derived.
+		plan := sandbox.PlanMemory(memlimit.CgroupLimit(), int64(envInt(getenv, "IAC_SANDBOX_MEMORY_MIB", 0))*memlimit.MiB)
+		sandbox.Configure(plan)
+		log.FromContext(ctx).Info().Int("children", plan.Children).Int64("child_mib", plan.ChildMemory/memlimit.MiB).
+			Msg("iac sandbox memory: " + plan.Reason)
+		logMemoryBudget(ctx, memlimit.ApplyWorker(getenv, plan.Total))
 		return worker(ctx, getenv)
 	case "scanner":
-		applyMemoryBudget(ctx, getenv, memlimit.Apply)
+		logMemoryBudget(ctx, memlimit.Apply(getenv))
 		return scanner(ctx, getenv)
 	case "migrate":
 		return migrate.Run(ctx, pgDSN(getenv), chDSN(getenv))
@@ -88,21 +95,18 @@ func printVersion(w io.Writer) error {
 	return nil
 }
 
-// applyMemoryBudget sizes the Go heap ceiling against the container's real memory
-// limit before any real allocation starts, and logs the arithmetic exactly once.
+// logMemoryBudget logs the Go heap budget memlimit installed, exactly once.
 //
-// It must run here rather than inside openGraphDB: the budget has to be installed
-// even when the graph engine is disabled, and it has to be installed BEFORE the
-// collectors and the graph engine rebuild start allocating, not after. The graph
-// is Go heap, so it is inside the budget — see internal/memlimit.
-//
-// apply is memlimit.ApplyWorker for the process that runs the admission
-// controller and memlimit.Apply for the others.
-func applyMemoryBudget(ctx context.Context, getenv func(string) string, apply func(func(string) string) memlimit.Budget) {
-	b := apply(getenv)
+// The budget is installed in run rather than inside openGraphDB: it has to be
+// installed even when the graph engine is disabled, and BEFORE the collectors
+// and the graph engine rebuild start allocating. The graph is Go heap, so it is
+// inside the budget; the worker's IaC sandbox children are not, so their plan
+// is set aside first — see internal/memlimit.
+func logMemoryBudget(ctx context.Context, b memlimit.Budget) {
 	log.FromContext(ctx).Info().
 		Int64("cgroup_mib", b.CgroupLimit/memlimit.MiB).
 		Int64("reserve_mib", b.Reserve/memlimit.MiB).
+		Int64("sandbox_mib", b.Sandbox/memlimit.MiB).
 		Int64("go_limit_mib", b.GoLimit/memlimit.MiB).
 		Bool("applied", b.Applied).
 		Int("gogc", b.GCPercent).

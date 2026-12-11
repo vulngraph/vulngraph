@@ -1,6 +1,8 @@
 package github
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/scanner/iac"
+	"github.com/vulngraph/vulngraph/internal/scanner/iac/sandbox"
 )
 
 func TestIsTestFixturePath(t *testing.T) {
@@ -239,16 +242,21 @@ func TestIaCScanBudgetSpentWithholdsTheTerraformClaim(t *testing.T) {
 	require.True(t, k8s)
 }
 
-// Terraform that crashes the parser ends only the sandboxed child: the
-// collector carries on, the Terraform claim is withheld so nothing closes,
-// and a coverage finding says why. Input nested past the cap is left out
+// A Terraform scan whose child fails (here: no memory left to run one) leaves
+// the collector running, withholds the Terraform claim so nothing closes, and
+// raises a coverage finding saying why; input nested past the cap is left out
 // before parsing, with the same outcome.
-func TestIaCScanCrashOrCapIsAGapNotADeadWorker(t *testing.T) {
-	for name, tc := range map[string]struct{ file, reason string }{
-		"parser crash": {"resource \"x\" \"y\" {\n  a = " + strings.Repeat("true?1:", 140000) + "1\n}\n", "stopped"},
-		"nesting cap":  {"resource \"x\" \"y\" {\n  a = " + strings.Repeat("(", 300) + "1" + strings.Repeat(")", 300) + "\n}\n", "infra/bomb.tf: nested more than"},
+func TestIaCScanFailureOrCapIsAGapNotADeadWorker(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file, reason string
+		plan         sandbox.Plan
+	}{
+		"child cannot run": {"resource \"aws_s3_bucket\" \"b\" { acl = \"public-read\" }\n", "no memory", sandbox.Plan{}},
+		"nesting cap":      {"resource \"x\" \"y\" {\n  a = " + strings.Repeat("(", 300) + "1" + strings.Repeat(")", 300) + "\n}\n", "infra/bomb.tf: nested more than", sandbox.PlanMemory(0, 0)},
 	} {
 		t.Run(name, func(t *testing.T) {
+			sandbox.Configure(tc.plan)
+			t.Cleanup(func() { sandbox.Configure(sandbox.PlanMemory(0, 0)) })
 			repo := newDerivationRepo("tree-1")
 			repo.files["infra/bomb.tf"] = tc.file
 			estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
@@ -266,6 +274,36 @@ func TestIaCScanCrashOrCapIsAGapNotADeadWorker(t *testing.T) {
 			require.NotNil(t, gap)
 			require.Contains(t, gap.Description, tc.reason)
 			require.Equal(t, "iac:org/app:terraform:"+iac.RuleScanIncomplete, gap.ID)
+			if tc.plan.Children == 0 {
+				repoMeta := repoAsset(t, res, "org/app").Metadata
+				require.NotContains(t, repoMeta, "iac_checks_evaluated", "unmeasured, not zero")
+			}
 		})
 	}
+}
+
+// When the whole scan fails, the directories that fail on their own are left
+// out and the rest are scanned together; nothing is narrowed when only one
+// directory exists or every one fails.
+func TestRetryByDirectoryLeavesOutOnlyTheFailingModule(t *testing.T) {
+	files := map[string]string{"bad/main.tf": "x", "good/main.tf": "y", "good/vars.tf": "z", "other/main.tf": "w"}
+	var calls []int
+	scan := func(_ context.Context, set map[string]string) (iac.Result, error) {
+		calls = append(calls, len(set))
+		if _, bad := set["bad/main.tf"]; bad {
+			return iac.Result{}, &sandbox.Failure{Reason: "it stopped"}
+		}
+		return iac.Result{Issues: []iac.Issue{{RuleID: "r", Resource: fmt.Sprint(len(set))}}}, nil
+	}
+	res, failed := retryByDirectory(context.Background(), files, scan)
+	require.Equal(t, map[string]string{"bad": "it stopped"}, failed)
+	require.Equal(t, "3", res.Issues[0].Resource, "the good directories are scanned together")
+	require.Len(t, calls, 4, "three directories, then the good ones together")
+
+	_, failed = retryByDirectory(context.Background(), map[string]string{"bad/main.tf": "x"}, scan)
+	require.Empty(t, failed)
+	_, failed = retryByDirectory(context.Background(), map[string]string{"bad/a.tf": "x", "bad/b/c.tf": "x"}, func(context.Context, map[string]string) (iac.Result, error) {
+		return iac.Result{}, errors.New("all fail")
+	})
+	require.Empty(t, failed)
 }

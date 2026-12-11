@@ -67,6 +67,7 @@ const WorkerSharePercent int64 = 75
 type Budget struct {
 	CgroupLimit int64  // bytes; 0 when unlimited or unreadable
 	Reserve     int64  // bytes held back for non-heap RSS
+	Sandbox     int64  // bytes set aside for the worker's IaC sandbox children
 	GoLimit     int64  // bytes; the value applied to debug.SetMemoryLimit
 	Applied     bool   // false = left at the runtime/env default
 	GCPercent   int    // value applied to debug.SetGCPercent; 0 = left alone
@@ -74,8 +75,8 @@ type Budget struct {
 }
 
 func (b Budget) String() string {
-	return fmt.Sprintf("cgroup=%dMiB reserve=%dMiB go_limit=%dMiB applied=%t gogc=%d (%s)",
-		b.CgroupLimit/MiB, b.Reserve/MiB, b.GoLimit/MiB, b.Applied, b.GCPercent, b.Reason)
+	return fmt.Sprintf("cgroup=%dMiB reserve=%dMiB sandbox=%dMiB go_limit=%dMiB applied=%t gogc=%d (%s)",
+		b.CgroupLimit/MiB, b.Reserve/MiB, b.Sandbox/MiB, b.GoLimit/MiB, b.Applied, b.GCPercent, b.Reason)
 }
 
 // Derive computes the Go heap budget. Pure — no environment, no syscalls — so the
@@ -89,18 +90,19 @@ func (b Budget) String() string {
 // there is nothing to derive from, so an explicit envLimit stands as-is and absent
 // that nothing is applied — guessing a limit is worse than the runtime default.
 func Derive(cgroupLimit, reserve, envLimit int64) Budget {
-	return derive(cgroupLimit, reserve, envLimit, 0)
+	return derive(cgroupLimit, reserve, 0, envLimit, 0)
 }
 
 // DeriveWorker is Derive for the process that runs the admission controller:
-// the budget is additionally capped at WorkerSharePercent of the container
-// limit.
-func DeriveWorker(cgroupLimit, reserve, envLimit int64) Budget {
-	return derive(cgroupLimit, reserve, envLimit, WorkerSharePercent)
+// sandbox, the memory planned for the IaC sandbox children that run in the
+// same container, comes out of the budget first, and the rest is capped so Go
+// plus the sandbox stay within WorkerSharePercent of the container limit.
+func DeriveWorker(cgroupLimit, reserve, sandbox, envLimit int64) Budget {
+	return derive(cgroupLimit, reserve, sandbox, envLimit, WorkerSharePercent)
 }
 
-func derive(cgroupLimit, reserve, envLimit, sharePercent int64) Budget {
-	b := Budget{CgroupLimit: cgroupLimit, Reserve: reserve}
+func derive(cgroupLimit, reserve, sandbox, envLimit, sharePercent int64) Budget {
+	b := Budget{CgroupLimit: cgroupLimit, Reserve: reserve, Sandbox: sandbox}
 
 	if cgroupLimit <= 0 {
 		b.GoLimit = envLimit
@@ -108,11 +110,11 @@ func derive(cgroupLimit, reserve, envLimit, sharePercent int64) Budget {
 		return b
 	}
 
-	derived := cgroupLimit - reserve
-	effective, source := derived, "derived from the cgroup limit minus the reserve"
-	if share := cgroupLimit * sharePercent / 100; sharePercent > 0 && share < derived {
+	derived := cgroupLimit - sandbox - reserve
+	effective, source := derived, "derived from the cgroup limit minus the sandbox and the reserve"
+	if share := cgroupLimit*sharePercent/100 - sandbox; sharePercent > 0 && share < derived {
 		derived, effective = share, share
-		source = fmt.Sprintf("derived from %d%% of the cgroup limit, below the worker's admission threshold", sharePercent)
+		source = fmt.Sprintf("derived from %d%% of the cgroup limit, below the worker's admission threshold, minus the sandbox", sharePercent)
 	}
 	if envLimit > 0 && envLimit < derived {
 		effective, source = envLimit, fmt.Sprintf(
@@ -123,8 +125,8 @@ func derive(cgroupLimit, reserve, envLimit, sharePercent int64) Budget {
 	if effective < MinGoLimitMiB*MiB {
 		b.GoLimit = effective
 		b.Reason = fmt.Sprintf(
-			"budget %dMiB is below the %dMiB floor (container %dMiB minus reserve %dMiB) — not applied; raise the memory limit or lower MEM_RESERVE_MIB",
-			effective/MiB, MinGoLimitMiB, cgroupLimit/MiB, reserve/MiB)
+			"budget %dMiB is below the %dMiB floor (container %dMiB minus sandbox %dMiB minus reserve %dMiB) — not applied; raise the memory limit or lower IAC_SANDBOX_MEMORY_MIB or MEM_RESERVE_MIB",
+			effective/MiB, MinGoLimitMiB, cgroupLimit/MiB, sandbox/MiB, reserve/MiB)
 		return b
 	}
 
@@ -140,9 +142,12 @@ func Apply(getenv func(string) string) Budget {
 	return apply(getenv, Derive)
 }
 
-// ApplyWorker is Apply with the worker's admission cap (DeriveWorker).
-func ApplyWorker(getenv func(string) string) Budget {
-	return apply(getenv, DeriveWorker)
+// ApplyWorker is Apply with the worker's sandbox reserve and admission cap
+// (DeriveWorker). sandbox is the IaC sandbox plan's total, in bytes.
+func ApplyWorker(getenv func(string) string, sandbox int64) Budget {
+	return apply(getenv, func(cgroupLimit, reserve, envLimit int64) Budget {
+		return DeriveWorker(cgroupLimit, reserve, sandbox, envLimit)
+	})
 }
 
 func apply(getenv func(string) string, derive func(cgroupLimit, reserve, envLimit int64) Budget) Budget {

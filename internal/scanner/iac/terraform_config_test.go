@@ -178,3 +178,48 @@ func TestEvalCty_ElementCapOnAssembledValues(t *testing.T) {
 	require.True(t, r.Unknown["both"])
 	require.False(t, r.Unknown["one"])
 }
+
+// Override merging keys nested blocks by the type they produce: an override
+// dynamic "X" replaces static and dynamic X, a static X replaces a dynamic
+// "X", and other types stay.
+func TestMergeOverrides_DynamicBlocks(t *testing.T) {
+	sg := func(main, override string) Resource {
+		return parsed(t, map[string]string{
+			"main.tf":     "resource \"aws_security_group\" \"sg\" {\n" + main + "}\n",
+			"override.tf": "resource \"aws_security_group\" \"sg\" {\n" + override + "}\n",
+		})["./aws_security_group.sg"]
+	}
+	dynIngress := "dynamic \"ingress\" {\n for_each = var.r\n content {}\n}\n"
+	dynEgress := "dynamic \"egress\" {\n for_each = var.r\n content {}\n}\n"
+
+	p1 := sg("ingress {\n cidr_blocks = [\"0.0.0.0/0\"]\n}\n", dynIngress)
+	require.Empty(t, p1.Blocks, "the static world-open block is replaced")
+	require.True(t, p1.Dynamic["ingress"])
+
+	p2 := sg(dynIngress+dynEgress, dynIngress)
+	require.True(t, p2.Dynamic["ingress"])
+	require.True(t, p2.Dynamic["egress"], "another type stays")
+
+	p3 := sg(dynIngress, "ingress {\n cidr_blocks = [\"10.0.0.0/8\"]\n}\n")
+	require.False(t, p3.Dynamic["ingress"], "the dynamic block is replaced")
+	require.Len(t, p3.Blocks, 1)
+}
+
+// An override of a module input is what the called module sees.
+func TestMergeOverrides_ModuleInputs(t *testing.T) {
+	require.Equal(t, "fires", scanOutcome(t, map[string]string{
+		"main.tf":     "module \"m\" {\n source = \"./m\"\n acl = \"private\"\n}\n",
+		"override.tf": "module \"m\" {\n acl = \"public-read\"\n}\n",
+		"m/main.tf":   "variable \"acl\" {}\nresource \"aws_s3_bucket\" \"b\" { acl = var.acl }\n",
+	}, "m/aws_s3_bucket.b", "iac-tf-s3-public-acl"))
+}
+
+// A JSON variable string holding a template sequence is evaluated by
+// Terraform, so here it is unknown rather than read literally.
+func TestParseJSONVars_TemplatesAreUnknown(t *testing.T) {
+	vars, ok := parseJSONVars([]byte(`{"a": "plain", "b": "${var.x}", "c": ["%{if true}x%{endif}"]}`))
+	require.True(t, ok)
+	require.Equal(t, "plain", vars["a"].AsString())
+	require.False(t, vars["b"].IsKnown())
+	require.False(t, vars["c"].IsKnown())
+}

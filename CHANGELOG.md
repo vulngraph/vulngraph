@@ -30,10 +30,6 @@ contain breaking changes; they are called out in its entry.
 - `IMAGE_CONTENT_SCAN=on` searches the files of every image layer, including files a later layer deletes, for provider credentials, and
   `IMAGE_MALWARE_SHA256_FILE` matches them against an offline malware hash list. Findings never carry a
   secret's value, and a scan that reaches a cap opens a coverage finding.
-- vulngraph.ai has a live demo graph: a slice of the bundled demo connector's Acme estate after the correlation
-  rules, which you can drag, pan, zoom and inspect, with six guided questions from the example catalogue that
-  highlight where their query matches. `go run ./cmd/site-demo-gen` generates it from the demo connector, and
-  `scripts/check-site.py` now allows relative same-origin script files and nothing else.
 - 24 more worked graph questions in the Cypher catalogue: roles anyone can assume, people who federate into
   escalating or secret-reading roles, the second ring of assets, identities and k8s workloads 1–3 hops from
   the internet, exposure that was not measured, public, unencrypted or unread stores holding sensitive data,
@@ -332,6 +328,14 @@ contain breaking changes; they are called out in its entry.
   truncated or partial scan, or a check that went unknown, closes nothing. Findings of the
   retired Terraform rules (security group, RDS, EBS, KMS, IAM), and module resources recorded
   under the old address-only ID, close as `provider_closed`.
+- The Terraform sandbox sizes its children from the worker's memory limit (20% of it, or
+  `worker.iacSandboxMemoryMiB`), so a child at its ceiling can no longer push the container into an
+  OOM kill, and the worker's own Go budget leaves room for it. The child starts with only its
+  limits in its environment. A failed scan is retried per module directory, so one bad file leaves
+  out only its module, and its `iac_checks_*` counts are no longer published as zero. The pre-parse
+  nesting scan skips strings, comments and heredocs and counts template directives, conditionals,
+  operator and splat chains. Override files merge module inputs and treat `dynamic "X"` as an X
+  block, and a JSON variable string holding a template sequence is unknown.
 - Terraform is now parsed and evaluated in a sandboxed child process with CPU, memory, stack and
   time limits, so input that crashes the HCL parser (deep nesting overflowed its stack and took the
   worker down) or exhausts memory ends only the child. A failed or capped scan (more than 4 MiB of

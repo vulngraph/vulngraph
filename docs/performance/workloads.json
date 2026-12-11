@@ -5603,6 +5603,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/findingctx/codelinks.go",
         "module:internal/app/findingctx/domain.go",
         "module:internal/app/findingctx/handler.go",
         "module:internal/app/findingctx/narrative.go",

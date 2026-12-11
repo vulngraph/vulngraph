@@ -53,6 +53,10 @@ type Service struct {
 	factors      FactorReader
 	suppressions Suppressions // nil => suppression standing unknown
 	notes        Notes        // nil => notes unknown
+	// ownership and resourceFindings serve the code-to-cloud links; nil =>
+	// links unknown.
+	ownership        OwnershipEdges
+	resourceFindings ResourceFindings
 }
 
 func NewService(f Findings, c ContextBuilder, r Reasoner, fr FactorReader) *Service {
@@ -91,12 +95,15 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		notes      []note.View
 		notesKnown bool
 
+		codeLinks      []CodeLink
+		codeLinksKnown bool
+
 		wg sync.WaitGroup
 	)
 
 	logger := log.FromContext(ctx)
 
-	wg.Add(5)
+	wg.Add(6)
 	go func() {
 		defer wg.Done()
 		// Critical path: a panic here must fail the request, not crash the pod.
@@ -162,6 +169,20 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		}
 		notes, notesKnown = note.Views(ns), true
 	}()
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: code links read panicked; links unknown")
+			}
+		}()
+		links, known, err := s.codeLinks(ctx, f)
+		if err != nil {
+			// Unknown, not "no code link": the response says so (code_links_known).
+			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: code links read failed; links unknown")
+		}
+		codeLinks, codeLinksKnown = links, known
+	}()
 	wg.Wait()
 
 	if packErr != nil {
@@ -172,6 +193,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		ContextPack: pack, Factors: factors, Narrative: buildNarrative(pack),
 		Suppression: suppression, SuppressionKnown: suppressionKnown,
 		Notes: notes, NotesKnown: notesKnown,
+		CodeLinks: codeLinks, CodeLinksKnown: codeLinksKnown,
 	}
 	if reasonEntry.ActionClass != "" {
 		out.Reasoning = &Reasoning{

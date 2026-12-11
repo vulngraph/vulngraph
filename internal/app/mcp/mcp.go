@@ -237,7 +237,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	})
 	h.register(tool{
 		Name:        "get_finding_context",
-		Description: "Full context for one finding: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; NotesKnown false means not read, never 'no notes'), and peer findings on the same resource. Use this to judge whether a finding is real and what it can reach.",
+		Description: "Full context for one finding: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; NotesKnown false means not read, never 'no notes'), CodeLinks (the same check's IaC finding in the repository whose Terraform state owns the resource, or for an IaC finding the live findings on the resources it declares; CodeLinksKnown false means not read), and peer findings on the same resource. Use this to judge whether a finding is real and what it can reach.",
 		InputSchema: objSchema(map[string]any{"finding_id": strProp("the finding id")}, "finding_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, _ := args["finding_id"].(string)

@@ -38,6 +38,12 @@ type FindingContext struct {
 	// is nil and must not be read as "no notes".
 	Notes      []note.View
 	NotesKnown bool
+	// CodeLinks pair a live finding with the IaC finding of the same check
+	// in the repository whose Terraform owns its resource, and the reverse.
+	// CodeLinksKnown is false when they could not be read; nil is then not
+	// "no link".
+	CodeLinks      []CodeLink
+	CodeLinksKnown bool
 }
 
 // Reasoning is the cached 7-step layered decision for a finding:

@@ -3015,6 +3015,18 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        FindingCodeLink: {
+            finding_id: string;
+            /** @enum {string} */
+            source: "iac" | "cspm";
+            /** @description The declaring repository. */
+            repo: string;
+            /** @description The IaC resource key, or the live resource ID. */
+            resource: string;
+            file?: string;
+            line?: number;
+            resolved: boolean;
+        };
         /** @description Full assembled detail for one finding — the connected-graph context plus reasoning and score factors. */
         FindingContext: {
             id: string;
@@ -3075,6 +3087,10 @@ export interface components {
             notes_known: boolean;
             /** @description Unexpired notes people (or agents, until confirmed) attached to the finding, newest first. Context only: they never change the score or the suppression. Absent when notes_known is false or there are none. */
             notes?: components["schemas"]["FindingNote"][];
+            /** @description False when the code-to-cloud links could not be read. code_links is then absent, which is not the same as there being no link. */
+            code_links_known: boolean;
+            /** @description The same check's finding across a Terraform state ownership (defined_in) edge: for a live finding, the IaC findings in the repository that declares the resource, matched by Terraform type and name; for an IaC finding, the live findings on the resources it declares. A declared finding never closes a live one. Absent when code_links_known is false or there are none. */
+            code_links?: components["schemas"]["FindingCodeLink"][];
             /** @description Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing. */
             narrative?: string;
             /** @description Scanner-native: the exact URL/endpoint the check matched (including historical external-scanner evidence). */

@@ -61,11 +61,25 @@ type IssueKey struct {
 	Resource, RuleID string
 }
 
+// ScanOptions change how a scan reads the configuration.
+type ScanOptions struct {
+	// VariablesUnknown makes every input variable unknown, whatever its
+	// default or variable file says. A partial scan sets it: a module scanned
+	// without the module that calls it would otherwise read its variables as
+	// a root module does, from defaults its caller may override.
+	VariablesUnknown bool
+}
+
 // Scan parses every Terraform file (name → content) and runs the live checks
 // and the bespoke rules, returning the issues in a stable order (by file,
 // then resource, then rule).
 func Scan(ctx context.Context, files map[string]string) Result {
-	parsed := Parse(ctx, files)
+	return ScanWith(ctx, files, ScanOptions{})
+}
+
+// ScanWith is Scan with options.
+func ScanWith(ctx context.Context, files map[string]string, opts ScanOptions) Result {
+	parsed := parse(ctx, files, opts)
 	p := EvaluatePosture(Translate(parsed.Resources))
 	issues := p.Issues
 	for _, r := range parsed.Resources {

@@ -68,18 +68,21 @@ const WorkerSharePercent int64 = 75
 
 // Budget is the outcome of the derivation, suitable for logging as one line.
 type Budget struct {
-	CgroupLimit   int64  // bytes; 0 when unlimited or unreadable
-	LadybugBuffer int64  // bytes reserved for the cgo buffer pool
-	Reserve       int64  // bytes held back for non-heap RSS
-	GoLimit       int64  // bytes; the value applied to debug.SetMemoryLimit
-	Applied       bool   // false = left at the runtime/env default
-	GCPercent     int    // value applied to debug.SetGCPercent; 0 = left alone
-	Reason        string // why, in one phrase — always populated
+	CgroupLimit   int64 // bytes; 0 when unlimited or unreadable
+	LadybugBuffer int64 // bytes reserved for the cgo buffer pool
+	// SandboxReserve is set aside for the worker's sandboxed child
+	// processes (the Terraform scans), which run in the same container.
+	SandboxReserve int64
+	Reserve        int64  // bytes held back for non-heap RSS
+	GoLimit        int64  // bytes; the value applied to debug.SetMemoryLimit
+	Applied        bool   // false = left at the runtime/env default
+	GCPercent      int    // value applied to debug.SetGCPercent; 0 = left alone
+	Reason         string // why, in one phrase — always populated
 }
 
 func (b Budget) String() string {
-	return fmt.Sprintf("cgroup=%dMiB ladybug_buffer=%dMiB reserve=%dMiB go_limit=%dMiB applied=%t gogc=%d (%s)",
-		b.CgroupLimit/MiB, b.LadybugBuffer/MiB, b.Reserve/MiB, b.GoLimit/MiB, b.Applied, b.GCPercent, b.Reason)
+	return fmt.Sprintf("cgroup=%dMiB ladybug_buffer=%dMiB sandbox_reserve=%dMiB reserve=%dMiB go_limit=%dMiB applied=%t gogc=%d (%s)",
+		b.CgroupLimit/MiB, b.LadybugBuffer/MiB, b.SandboxReserve/MiB, b.Reserve/MiB, b.GoLimit/MiB, b.Applied, b.GCPercent, b.Reason)
 }
 
 // Derive computes the Go heap budget. Pure — no environment, no syscalls — so the
@@ -93,18 +96,36 @@ func (b Budget) String() string {
 // there is nothing to derive from, so an explicit envLimit stands as-is and absent
 // that nothing is applied — guessing a limit is worse than the runtime default.
 func Derive(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget {
-	return derive(cgroupLimit, ladybugBuffer, reserve, envLimit, 0)
+	return derive(cgroupLimit, ladybugBuffer, 0, reserve, envLimit, 0)
 }
 
 // DeriveWorker is Derive for the process that runs the admission controller:
 // the budget is additionally capped so Go plus the cgo buffer pool stay within
 // WorkerSharePercent of the container limit.
 func DeriveWorker(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget {
-	return derive(cgroupLimit, ladybugBuffer, reserve, envLimit, WorkerSharePercent)
+	return derive(cgroupLimit, ladybugBuffer, 0, reserve, envLimit, WorkerSharePercent)
 }
 
-func derive(cgroupLimit, ladybugBuffer, reserve, envLimit, sharePercent int64) Budget {
-	b := Budget{CgroupLimit: cgroupLimit, LadybugBuffer: ladybugBuffer, Reserve: reserve}
+// DeriveWorkerWithSandbox is DeriveWorker with sandboxReserve also held back,
+// for the worker's child processes in the same container.
+func DeriveWorkerWithSandbox(cgroupLimit, ladybugBuffer, sandboxReserve, reserve, envLimit int64) Budget {
+	return derive(cgroupLimit, ladybugBuffer, sandboxReserve, reserve, envLimit, WorkerSharePercent)
+}
+
+// WorkerSandboxCeiling is the most the worker may set aside for its sandbox
+// and still apply a Go budget at the MinGoLimitMiB floor: the worker's budget
+// without a sandbox, less the floor. Zero when there is no room, or no
+// container limit to derive from.
+func WorkerSandboxCeiling(cgroupLimit, ladybugBuffer, reserve, envLimit int64) int64 {
+	b := DeriveWorker(cgroupLimit, ladybugBuffer, reserve, envLimit)
+	if !b.Applied {
+		return 0
+	}
+	return max(b.GoLimit-MinGoLimitMiB*MiB, 0)
+}
+
+func derive(cgroupLimit, ladybugBuffer, sandboxReserve, reserve, envLimit, sharePercent int64) Budget {
+	b := Budget{CgroupLimit: cgroupLimit, LadybugBuffer: ladybugBuffer, SandboxReserve: sandboxReserve, Reserve: reserve}
 
 	if cgroupLimit <= 0 {
 		b.GoLimit = envLimit
@@ -112,11 +133,11 @@ func derive(cgroupLimit, ladybugBuffer, reserve, envLimit, sharePercent int64) B
 		return b
 	}
 
-	derived := cgroupLimit - ladybugBuffer - reserve
-	effective, source := derived, "derived from the cgroup limit minus the cgo buffer pool and reserve"
-	if share := cgroupLimit*sharePercent/100 - ladybugBuffer; sharePercent > 0 && share < derived {
+	derived := cgroupLimit - ladybugBuffer - sandboxReserve - reserve
+	effective, source := derived, "derived from the cgroup limit minus the cgo buffer pool, sandbox and reserve"
+	if share := cgroupLimit*sharePercent/100 - ladybugBuffer - sandboxReserve; sharePercent > 0 && share < derived {
 		derived, effective = share, share
-		source = fmt.Sprintf("derived from %d%% of the cgroup limit, below the worker's admission threshold, minus the cgo buffer pool", sharePercent)
+		source = fmt.Sprintf("derived from %d%% of the cgroup limit, below the worker's admission threshold, minus the cgo buffer pool and sandbox", sharePercent)
 	}
 	if envLimit > 0 && envLimit < derived {
 		effective, source = envLimit, fmt.Sprintf(
@@ -127,8 +148,8 @@ func derive(cgroupLimit, ladybugBuffer, reserve, envLimit, sharePercent int64) B
 	if effective < MinGoLimitMiB*MiB {
 		b.GoLimit = effective
 		b.Reason = fmt.Sprintf(
-			"budget %dMiB is below the %dMiB floor (container %dMiB minus ladybug %dMiB minus reserve %dMiB) — not applied; raise the memory limit or lower LADYBUG_BUFFER_MB",
-			effective/MiB, MinGoLimitMiB, cgroupLimit/MiB, ladybugBuffer/MiB, reserve/MiB)
+			"budget %dMiB is below the %dMiB floor (container %dMiB minus ladybug %dMiB minus sandbox %dMiB minus reserve %dMiB) — not applied; raise the memory limit or lower LADYBUG_BUFFER_MB or IAC_SANDBOX_MEMORY_MIB",
+			effective/MiB, MinGoLimitMiB, cgroupLimit/MiB, ladybugBuffer/MiB, sandboxReserve/MiB, reserve/MiB)
 		return b
 	}
 
@@ -147,6 +168,20 @@ func Apply(getenv func(string) string, ladybugBufferMB int) Budget {
 // ApplyWorker is Apply with the worker's admission cap (DeriveWorker).
 func ApplyWorker(getenv func(string) string, ladybugBufferMB int) Budget {
 	return apply(getenv, ladybugBufferMB, DeriveWorker)
+}
+
+// ApplyWorkerWithSandbox is ApplyWorker with sandboxReserve held back
+// (DeriveWorkerWithSandbox).
+func ApplyWorkerWithSandbox(getenv func(string) string, ladybugBufferMB int, sandboxReserve int64) Budget {
+	return apply(getenv, ladybugBufferMB, func(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget {
+		return DeriveWorkerWithSandbox(cgroupLimit, ladybugBuffer, sandboxReserve, reserve, envLimit)
+	})
+}
+
+// WorkerSandboxCeilingAt is WorkerSandboxCeiling for a container limit and
+// the reserve and GOMEMLIMIT the environment sets.
+func WorkerSandboxCeilingAt(getenv func(string) string, cgroupLimit int64, ladybugBufferMB int) int64 {
+	return WorkerSandboxCeiling(cgroupLimit, int64(ladybugBufferMB)*MiB, reserveFromEnv(getenv), parseGoMemLimit(getenv("GOMEMLIMIT")))
 }
 
 func apply(getenv func(string) string, ladybugBufferMB int, derive func(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget) Budget {

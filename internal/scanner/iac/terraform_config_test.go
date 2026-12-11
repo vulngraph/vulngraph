@@ -214,12 +214,28 @@ func TestMergeOverrides_ModuleInputs(t *testing.T) {
 	}, "m/aws_s3_bucket.b", "iac-tf-s3-public-acl"))
 }
 
-// A JSON variable string holding a template sequence is evaluated by
-// Terraform, so here it is unknown rather than read literally.
-func TestParseJSONVars_TemplatesAreUnknown(t *testing.T) {
+// Terraform reads a JSON variable file without an evaluation context, so a
+// string holding a template sequence is the literal string.
+func TestParseJSONVars_TemplateSequencesAreLiteral(t *testing.T) {
 	vars, ok := parseJSONVars([]byte(`{"a": "plain", "b": "${var.x}", "c": ["%{if true}x%{endif}"]}`))
 	require.True(t, ok)
 	require.Equal(t, "plain", vars["a"].AsString())
-	require.False(t, vars["b"].IsKnown())
-	require.False(t, vars["c"].IsKnown())
+	require.Equal(t, "${var.x}", vars["b"].AsString())
+	require.Equal(t, "%{if true}x%{endif}", vars["c"].Index(cty.NumberIntVal(0)).AsString())
+}
+
+// With VariablesUnknown (a module scanned without its caller), a variable's
+// default and its variable files are not read: the caller's inputs are not
+// known, so what reads a variable is undecided.
+func TestScanWith_VariablesUnknown(t *testing.T) {
+	files := map[string]string{
+		"m/main.tf":          "variable \"acl\" {\n  default = \"public-read\"\n}\nresource \"aws_s3_bucket\" \"b\" { acl = var.acl }\n",
+		"m/terraform.tfvars": "acl = \"public-read\"\n",
+	}
+	require.Equal(t, "fires", scanOutcome(t, files, "m/aws_s3_bucket.b", "iac-tf-s3-public-acl"))
+	res := ScanWith(context.Background(), files, ScanOptions{VariablesUnknown: true})
+	for _, is := range res.Issues {
+		require.NotEqual(t, "iac-tf-s3-public-acl", is.RuleID)
+	}
+	require.Contains(t, res.Undecided, IssueKey{Resource: "m/aws_s3_bucket.b", RuleID: "iac-tf-s3-public-acl"})
 }

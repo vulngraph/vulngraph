@@ -43,9 +43,9 @@ const (
 // Limits bound one child.
 type Limits struct {
 	CPU time.Duration // RLIMIT_CPU
-	// Memory is the child's hard ceiling: RLIMIT_DATA on Linux, with
-	// GOMEMLIMIT at three quarters of it so the runtime collects before the
-	// kernel refuses. On macOS only the soft GOMEMLIMIT applies.
+	// Memory is the child's budget: GOMEMLIMIT at about 70% of it, and on
+	// Linux RLIMIT_DATA above it at hardLimit. On macOS only the soft
+	// GOMEMLIMIT applies.
 	Memory    int64
 	Stack     int           // debug.SetMaxStack
 	Wall      time.Duration // the parent's deadline
@@ -61,6 +61,12 @@ var defaultLimits = Limits{
 	Stack:     64 << 20,
 	Wall:      90 * time.Second,
 	MaxOutput: 64 << 20,
+}
+
+// request is what the parent sends on the child's stdin.
+type request struct {
+	Files   map[string]string `json:"files"`
+	Options iac.ScanOptions   `json:"options"`
 }
 
 // response is what the child returns: an iac.Result with its errors as text.
@@ -98,13 +104,19 @@ func childEnv(limits Limits) []string {
 	return []string{ChildEnv + "=" + string(lim), fmt.Sprintf("GOMEMLIMIT=%d", softLimit(limits.Memory))}
 }
 
-// softLimit is the GOMEMLIMIT a child runs with under a hard ceiling.
-func softLimit(memory int64) int64 { return memory / 4 * 3 }
+// softLimit is the GOMEMLIMIT a child runs with: about 70% of its memory, so
+// the runtime collects well before the hard ceiling.
+func softLimit(memory int64) int64 { return memory / 10 * 7 }
+
+// hardLimit is a child's RLIMIT_DATA: its memory plus headroom for what the
+// runtime's limit does not count — cgo thread stacks, scavenged pages the
+// kernel still charges, the runtime's own overhead above GOMEMLIMIT.
+func hardLimit(memory int64) int64 { return memory + max(256<<20, memory/4) }
 
 // Scan runs iac.Scan over files in a child process within limits. A child
 // that fails returns a *Failure, and the result to use is then
 // Truncated(reason).
-func Scan(ctx context.Context, files map[string]string, limits Limits) (iac.Result, error) {
+func Scan(ctx context.Context, files map[string]string, limits Limits, opts iac.ScanOptions) (iac.Result, error) {
 	slot, ok := slots()
 	if !ok {
 		return iac.Result{}, &Failure{Reason: "the worker has no memory to run it in"}
@@ -124,7 +136,7 @@ func Scan(ctx context.Context, files map[string]string, limits Limits) (iac.Resu
 	}
 	cmd := exec.CommandContext(ctx, exe, Subcommand)
 	cmd.Env = childEnv(limits)
-	in, err := json.Marshal(files)
+	in, err := json.Marshal(request{Files: files, Options: opts})
 	if err != nil {
 		return iac.Result{}, fmt.Errorf("Scan: %w", err)
 	}
@@ -203,11 +215,11 @@ func Serve(limits Limits, stdin io.Reader, stdout io.Writer) error {
 	if err := applyLimits(limits); err != nil {
 		return fmt.Errorf("Serve: %w", err)
 	}
-	var files map[string]string
-	if err := json.NewDecoder(stdin).Decode(&files); err != nil {
+	var req request
+	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
 		return fmt.Errorf("Serve: %w", err)
 	}
-	res := iac.Scan(context.Background(), files)
+	res := iac.ScanWith(context.Background(), req.Files, req.Options)
 	resp := response{Issues: res.Issues, Evaluated: res.Evaluated, Unknown: res.Unknown, Undecided: res.Undecided, Truncated: res.Truncated}
 	if len(res.ParseErrors) > 0 {
 		resp.ParseErrors = make(map[string]string, len(res.ParseErrors))

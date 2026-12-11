@@ -168,3 +168,108 @@ func TestNodeLabelDocsMatchQueryableLabels(t *testing.T) {
 	}
 	assert.Contains(t, block, "backtick-escaped as `Group`")
 }
+
+// nodeLabelBlockCharCap bounds the generated node section. It is about 1.4k
+// tokens today and sits in every NL→Cypher and chat request, so growth past
+// the cap must be a measured decision: raise it deliberately, or shorten docs.
+const nodeLabelBlockCharCap = 7000
+
+func TestNodeLabelBlockSizeCap(t *testing.T) {
+	assert.LessOrEqual(t, len(NodeLabelBlock()), nodeLabelBlockCharCap,
+		"the generated node section outgrew its cap — shorten prop docs or raise the cap deliberately")
+}
+
+// labelSection returns the block's lines for one label, up to the next label.
+func labelSection(block, label string) string {
+	start := strings.Index(block, "\n- "+label+": ")
+	if start < 0 {
+		return ""
+	}
+	rest := block[start+1:]
+	if end := strings.Index(rest, "\n- "); end >= 0 {
+		return rest[:end]
+	}
+	return rest
+}
+
+// Every queryable label's every registry property is rendered under it with
+// its Ladybug type, and no unqueryable label gets a section.
+func TestNodeLabelBlockCoversRegistry(t *testing.T) {
+	block := NodeLabelBlock()
+	queryable := map[string]bool{}
+	for _, l := range graphschema.QueryableNodeLabels() {
+		queryable[l] = true
+		n, _ := graphschema.NodeLabelByName(l)
+		section := labelSection(block, l)
+		require.NotEmpty(t, section, "label %q has no section", l)
+		for _, p := range n.Props {
+			assert.Contains(t, section, p.Name+" "+promptType(p.Type), "label %q: prop %q missing", l, p.Name)
+		}
+	}
+	for _, n := range graphschema.NodeLabels {
+		if !queryable[n.Name] {
+			assert.NotContains(t, block, "\n- "+n.Name+": ", "unqueryable label %q is advertised", n.Name)
+			assert.Contains(t, block, n.Name, "unqueryable label %q is not named as NOT queryable", n.Name)
+		}
+	}
+	assert.Contains(t, block, "id STRING: primary key: dataclass:<classification>")
+	assert.Contains(t, block, "[values: public, mixed, federated, cross_account, same_account, service]")
+}
+
+// propRef matches a property read (a.score) and a property-map key in a node
+// pattern ({exposed: 1}).
+var (
+	propRead   = regexp.MustCompile(`\b[a-z]\w*\.([a-z_]\w*)\b`)
+	propMapKey = regexp.MustCompile(`\(\s*\w*\s*(?::\s*` + "`?" + `\w+` + "`?" + `)?\s*\{([^}]*)\}`)
+)
+
+// registryPropNames is every node and rel property name in the registry.
+func registryPropNames() map[string]bool {
+	names := map[string]bool{}
+	for _, n := range graphschema.NodeLabels {
+		for _, p := range n.Props {
+			names[p.Name] = true
+		}
+	}
+	for _, r := range graphschema.Rels {
+		for _, p := range r.Props {
+			names[p.Name] = true
+		}
+	}
+	return names
+}
+
+// promptPropRefs returns the property names prompt Cypher reads, skipping
+// dotted prose (e.g. "e.g.") the read pattern also matches.
+func promptPropRefs(prompt string) []string {
+	var refs []string
+	for _, m := range propRead.FindAllStringSubmatch(prompt, -1) {
+		if len(m[1]) > 1 {
+			refs = append(refs, m[1])
+		}
+	}
+	for _, m := range propMapKey.FindAllStringSubmatch(prompt, -1) {
+		for kv := range strings.SplitSeq(m[1], ",") {
+			if k, _, ok := strings.Cut(kv, ":"); ok {
+				refs = append(refs, strings.TrimSpace(k))
+			}
+		}
+	}
+	return refs
+}
+
+// TestPromptPropertiesExist: every property the NL→Cypher prompt's examples
+// and rules read is declared in the registry, so an example cannot teach a
+// column the DDL lacks.
+func TestPromptPropertiesExist(t *testing.T) {
+	known := registryPropNames()
+	refs := promptPropRefs(cypherSystemPrompt)
+	require.NotEmpty(t, refs, "no property references found — extraction regex rotted")
+	for _, ref := range refs {
+		assert.True(t, known[ref], "cypherSystemPrompt reads property %q, which the registry does not declare", ref)
+	}
+	assert.Contains(t, cypherSystemPrompt, FlagRule())
+	for _, f := range graphschema.QueryableFlagProps() {
+		assert.Contains(t, FlagRule(), f)
+	}
+}

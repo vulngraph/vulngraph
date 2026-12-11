@@ -9,6 +9,11 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- The graph schema the NL→Cypher prompt, the chat assistant and the MCP and chat `run_cypher` tools describe is
+  now generated from one registry, with every node property, its type and its meaning (flags are `= 1`, closed
+  value sets such as `trust_entry` are listed). `run_cypher` no longer advertises `Package`, which it rejects,
+  and now lists `` `Group` ``, `PermissionSet`, `DataClass` and `CloudAccount`. `graph-schema.json` gains node
+  labels, properties and a fingerprint.
 - Deeper Cloudflare coverage. An Access application now carries its policies in precedence order
   (decision and the kinds of selector in include, exclude and require; no selector values are stored),
   with three checks: `cloudflare-access-bypass-everyone`, `cloudflare-access-allow-everyone` and

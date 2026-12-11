@@ -76,8 +76,10 @@ var (
 // _SchemaMeta is engine bookkeeping, not graph data, and is not listed.
 // NodeElasticIP has no node table and is not listed either.
 var NodeLabels = []NodeLabel{
-	{Name: NodeAsset, Doc: "generic cloud resources: EC2/S3/RDS/GCS/VMs/load balancers/security groups/k8s_service/cloudrun_service/certificates and every other type without its own label. " +
-		"Filter by type (e.g. {type:'security_group'}, {type:'ec2_instance'}). The sentinel Asset {id:'internet'} is the target of exposure edges",
+	{Name: NodeAsset, Doc: "generic cloud resources: every asset type without its own label. Common types: ec2_instance, rds_instance, s3_bucket, lambda_function, " +
+		"load_balancer, security_group, elastic_ip, ecs_service, gce_instance, gcp_firewall, cloudsql_instance, cloudrun_service, cloud_function, azure_vm, " +
+		"azure_webapp, azure_sql_server, k8s_service, dns_record, container_image, k8s_certificate, acm_certificate, gcp_ssl_certificate. " +
+		"Filter by type (e.g. {type:'security_group'}). The sentinel Asset {id:'internet'} is the target of exposure edges",
 		Props: concat(resourceHeader, signalColumns, []Prop{
 			{Name: "encrypted", Type: PropInt, Values: []string{"0", "1", "2"}, Doc: "encryption at rest for storage: 0 = observed unencrypted, 1 = observed encrypted, 2 = not observed (unknown). Test = 0 for an alarm"},
 			{Name: "public", Type: PropFlag, Doc: "1 = configuration makes the store public (S3 public policy/ACL, publicly accessible RDS/CloudSQL), 0 = not public or not observed. Distinct from exposed"},
@@ -183,4 +185,21 @@ func CypherLabel(name string) string {
 		return "`" + name + "`"
 	}
 	return name
+}
+
+// QueryableFlagProps returns the names of the flag properties on queryable
+// labels, first occurrence order. Prompts name them when they teach `= 1`.
+func QueryableFlagProps() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, l := range QueryableNodeLabels() {
+		n, _ := NodeLabelByName(l)
+		for _, p := range n.Props {
+			if p.Type == PropFlag && !seen[p.Name] {
+				seen[p.Name] = true
+				out = append(out, p.Name)
+			}
+		}
+	}
+	return out
 }

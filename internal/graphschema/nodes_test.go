@@ -143,3 +143,11 @@ func TestFingerprintTracksContent(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, before, after)
 }
+
+func TestQueryableFlagProps(t *testing.T) {
+	flags := QueryableFlagProps()
+	for _, f := range []string{"exposed", "has_kev", "exploitable", "toxic_combo", "public", "expiring_soon", "grants_admin"} {
+		assert.Contains(t, flags, f)
+	}
+	assert.NotContains(t, flags, "public_tier", "a graded column is not a flag")
+}

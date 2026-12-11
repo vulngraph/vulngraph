@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -29,9 +30,35 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
 	"github.com/vulngraph/vulngraph/pkg/promptfence"
 )
+
+// runCypherDescription is the run_cypher tool description. Its labels,
+// relationships and flag names are derived from the graphschema registry, so
+// it cannot advertise a label run_cypher rejects (Package) or a rel that is not
+// loaded.
+func runCypherDescription() string {
+	labels := make([]string, 0, len(graphschema.QueryableNodeLabels()))
+	for _, l := range graphschema.QueryableNodeLabels() {
+		labels = append(labels, graphschema.CypherLabel(l))
+	}
+	loaded := graphschema.LoadedRels()
+	rels := make([]string, 0, len(loaded))
+	for _, r := range loaded {
+		rels = append(rels, fmt.Sprintf("%s (%s→%s)", r.Name, r.From, r.To))
+	}
+	return "Execute a read-only Ladybug Cypher query against the security asset graph. " +
+		"Returns nodes and edges (relationships between them). " +
+		"Use for precise graph pattern queries: privilege escalation paths, supply-chain exposure, blast radius, DNS chains. " +
+		"Queryable node labels: " + strings.Join(labels, ", ") + "; no others exist for Cypher. " +
+		"Traversable relationships (FROM→TO): " + strings.Join(rels, ", ") + ". " +
+		"Flag properties (" + strings.Join(graphschema.QueryableFlagProps(), ", ") + ") are INT32: compare with = 1, not = true. " +
+		"Every node has an id; see the graph schema for the other properties. " +
+		"For confirmed direct internet exposure, require exposed = 1 on the source node. Exposure edges also represent possible public access. " +
+		"Example: MATCH (r:IamRole)-[:CanAssume]->(b:IamRole) WHERE r.privesc_count>0 RETURN r,b LIMIT 20"
+}
 
 // errForbidden is returned by a write tool when the caller lacks admin role.
 var errForbidden = errors.New("forbidden: admin role required")
@@ -281,14 +308,8 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	// graph_query (NL translation) can't always answer precisely.
 	if cypher != nil {
 		h.register(tool{
-			Name: "run_cypher",
-			Description: "Execute a read-only Ladybug Cypher query against the security asset graph. " +
-				"Returns nodes (assets, IAM roles, repos, packages) and edges (relationships between them). " +
-				"Use for precise graph pattern queries: privilege escalation paths, supply-chain exposure, " +
-				"blast radius, DNS chains. Schema: Asset, IamRole, Repo, Package nodes; " +
-				"ExposedToInternet, CanAssume, HasRole, ExecutesAs, DnsPointsTo, DeploysTo edges. " +
-				"For confirmed direct internet exposure, require exposed = 1 on the source node. Exposure edges also represent possible public access. " +
-				"Example: MATCH (r:IamRole)-[:CanAssume]->(b:IamRole) WHERE r.privesc_count>0 RETURN r,b LIMIT 20",
+			Name:        "run_cypher",
+			Description: runCypherDescription(),
 			InputSchema: objSchema(map[string]any{
 				"query":     strProp("Ladybug Cypher query (read-only; CREATE/MERGE/SET/DELETE rejected)"),
 				"max_nodes": intProp("max nodes to return (default 500, max 2000)"),

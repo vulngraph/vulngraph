@@ -167,6 +167,28 @@ func TestDrift_UnresolvablePathsAreUnknown(t *testing.T) {
 	}
 }
 
+// On a merged-/usr image /bin and /lib are symlinks into /usr and sit in the
+// set; they must not make every exec under the system directories unknown. A
+// binary dropped there is drift; one the image ships, under either name, is
+// not.
+func TestDrift_MergedUsrRootsAreNotDirectorySymlinks(t *testing.T) {
+	img := "image/" + driftDigest
+	for binary, wantDrift := range map[string]bool{
+		"/usr/bin/xmrig":  true,
+		"/bin/xmrig":      true,
+		"/usr/lib/x/evil": true,
+		"/bin/sh":         false,
+		"/usr/bin/sh":     false,
+	} {
+		t.Run(binary, func(t *testing.T) {
+			r := driftRig(&fakeImages{sets: map[string][]string{img: {"/bin", "/lib", "/usr/bin/sh"}}, whole: map[string]bool{img: true}})
+			_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(execBody(binary)))
+			require.NoError(t, err)
+			require.Equal(t, wantDrift, len(driftRowsOf(r)) == 1)
+		})
+	}
+}
+
 // Only exec events are checked: a kprobe naming a binary, or a Falco rule that
 // is not an execve, derives nothing and reads no image.
 func TestDrift_OnlyExecEvents(t *testing.T) {

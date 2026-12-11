@@ -58,9 +58,18 @@ func Variants(p string) []string {
 // an ancestor in an image's set is a directory symlink (/opt/app -> app-1.2,
 // /usr/lib/jvm/default-java): a path through it names a file the set holds
 // under the link target's name, which the set cannot resolve.
+//
+// The merged-/usr roots (/bin, /sbin, /lib, /lib64) are left out: on a
+// merged-/usr image they ARE directory symlinks into /usr, and Variants
+// already checks a path under one by its /usr twin. Counting them would leave
+// every exec under /bin, /usr/bin and the library directories without a
+// verdict on such an image.
 func Ancestors(p string) []string {
 	var out []string
 	seen := map[string]bool{}
+	for _, d := range mergedDirs {
+		seen[strings.TrimSuffix(d, "/")] = true
+	}
 	for _, v := range Variants(p) {
 		for dir := path.Dir(v); dir != "/" && dir != "."; dir = path.Dir(dir) {
 			if !seen[dir] {

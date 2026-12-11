@@ -2478,6 +2478,13 @@ var mutations = []Mutation{
 		Why:  "images past the impact cap are dropped silently, so a short list reads as everything the containers run",
 	},
 	{
+		Guard: "TestDrift_MergedUsrRootsAreNotDirectorySymlinks", Pkg: "./internal/app/runtimeevent",
+		File: "internal/execpath/execpath.go",
+		Old:  "\t\tseen[strings.TrimSuffix(d, \"/\")] = true\n",
+		New:  "\t\t_ = d\n",
+		Why:  "on a merged-/usr image /bin and /lib are symlinks in the set, so every exec under /bin, /usr/bin and the library directories gets no drift verdict and a dropped /usr/bin/xmrig is never drift",
+	},
+	{
 		Guard: "TestChartRuntimeEventFindingsOffByDefault", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/values.yaml",
 		Old:  "  runtimeEventFindings: \"off\"\n",

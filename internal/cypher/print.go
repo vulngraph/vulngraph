@@ -319,8 +319,10 @@ func quoteString(s string) string {
 		case '\f':
 			b.WriteString(`\f`)
 		default:
+			// The 8-digit form: a 4-digit \u followed by hex digits would
+			// lex as one 8-digit escape.
 			if c < 0x20 || c == 0x7f {
-				b.WriteString(`\u00` + strconv.FormatUint(uint64(c)>>4, 16) + strconv.FormatUint(uint64(c)&0xf, 16))
+				b.WriteString(`\U000000` + strconv.FormatUint(uint64(c)>>4, 16) + strconv.FormatUint(uint64(c)&0xf, 16))
 				continue
 			}
 			b.WriteByte(c)

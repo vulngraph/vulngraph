@@ -30,7 +30,7 @@ func formatCorpus(entries []corpusEntry) string {
 	return b.String()
 }
 
-func readCorpus(t *testing.T, path string) []corpusEntry {
+func readCorpus(t testing.TB, path string) []corpusEntry {
 	t.Helper()
 	src, err := os.ReadFile(path)
 	require.NoError(t, err)

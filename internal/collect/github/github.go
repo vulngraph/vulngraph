@@ -288,6 +288,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	if !reposPartial {
 		result.MarkComplete(installationID+"/github:repos", []string{"github_repo"}, len(repos))
 	}
+	markIaCScanComplete(&result, repos, sources.Coverage, sources.Findings)
 	if !reposPartial {
 		markDeclaredComplete(&result, repos, sources.Coverage, sources.Assets)
 		markDepartedComplete(&result, cache.departed(ctx, repos))

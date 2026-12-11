@@ -166,6 +166,19 @@ const (
 	GuardDutyFindingType    = "guardduty_finding"
 )
 
+// IaCFindingsFamily is the scope family ("<repository>/github:iac-findings")
+// the GitHub collector declares complete when it read and parsed every
+// Terraform file of a repository's default branch, so the IaC findings it
+// emitted are everything the scan finds there; IaCFindingType is its type
+// label. Like the GuardDuty family it is a finding listing, never an asset
+// enumeration: forget does not list it, and the sync worker reads it only to
+// close stored IaC findings the scan no longer raises
+// (internal/jobs/sync_iac.go).
+const (
+	IaCFindingsFamily = "github:iac-findings"
+	IaCFindingType    = "iac_finding"
+)
+
 // MarkComplete records a proven-complete enumeration. It is the ONLY writer of
 // Result.CompletedEnumerations — a hand-rolled append bypasses the validation
 // below, and an invalid completeness claim is the single input the deletion

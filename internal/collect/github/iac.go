@@ -64,6 +64,11 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 				return
 			}
 			issues, parseErrs := iac.Scan(files)
+			if len(parseErrs) > 0 {
+				// A file that does not parse was not scanned: what it declares is
+				// unknown, so its findings must not read as fixed.
+				repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
+			}
 			for name, perr := range parseErrs {
 				log.FromContext(ctx).Debug().Err(perr).Str("repo", r.FullName).Str("file", name).Msg("iac: terraform parse failed")
 			}

@@ -2,6 +2,7 @@ package github
 
 import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
@@ -13,6 +14,11 @@ const (
 	kindImageBuild    = "declared_image_build"
 	kindCloudIdentity = "declared_cloud_identity"
 )
+
+// kindIaCScan is not a declared kind: it carries the coverage of the IaC
+// misconfiguration scan, which reads the same files as kindTFResource but,
+// unlike it, does not depend on the Terraform state read.
+const kindIaCScan = "iac_scan"
 
 var declaredKinds = []string{kindK8sWorkload, kindTFResource, kindImageBuild, kindCloudIdentity}
 
@@ -87,6 +93,7 @@ func declaredCoverage(r repo, files map[string]string, state string) map[string]
 			out[kind] = v
 		}
 	}
+	out[kindIaCScan] = out[kindTFResource]
 	out[kindTFResource] = worseCoverage(out[kindTFResource], state)
 	return out
 }
@@ -130,6 +137,24 @@ func markDeclaredComplete(result *collect.Result, repos []repo, coverage map[str
 			if coverage[r.FullName][kind] == coverageComplete {
 				result.MarkComplete(r.FullName+"/"+declaredFamilies[kind], []string{kind}, counts[scope{r.FullName, kind}])
 			}
+		}
+	}
+}
+
+// markIaCScanComplete claims a repository's IaC findings complete where every
+// Terraform file of its default branch was read and parsed: only then does the
+// absence of a finding the store holds prove the code no longer raises it. A
+// truncated tree, a file cap, an unread or unparsable file claims nothing.
+func markIaCScanComplete(result *collect.Result, repos []repo, coverage map[string]map[string]string, findings []finding.Finding) {
+	counts := map[string]int{}
+	for _, f := range findings {
+		if f.Source == "iac" {
+			counts[f.ResourceID]++
+		}
+	}
+	for _, r := range repos {
+		if coverage[r.FullName][kindIaCScan] == coverageComplete {
+			result.MarkComplete(r.FullName+"/"+collect.IaCFindingsFamily, []string{collect.IaCFindingType}, counts[r.FullName])
 		}
 	}
 }

@@ -1,6 +1,13 @@
 package github
 
-import "testing"
+import (
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/collect"
+)
 
 func TestIsTestFixturePath(t *testing.T) {
 	tests := []struct {
@@ -32,6 +39,52 @@ func TestIsTestFixturePath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := isTestFixturePath(tt.path); got != tt.want {
 				t.Errorf("isTestFixturePath(%q) = %v, want %v", tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
+// The IaC findings of a repository are claimed complete only when every
+// Terraform file was read and parsed. Anything less — a truncated tree, an
+// oversized or unreadable file, a file that does not parse — claims nothing,
+// so the sync worker cannot read a finding's absence as a fix. The state read
+// is a different question and does not gate the claim.
+func TestIaCScanIsClaimedCompleteOnlyWhenEveryFileWasScanned(t *testing.T) {
+	const scope = "org/app/" + collect.IaCFindingsFamily
+	for name, tc := range map[string]struct {
+		edit  func(*derivationRepo)
+		state func() *fakeTFStateReader
+		want  bool
+	}{
+		"complete read":          {func(*derivationRepo) {}, derivationState, true},
+		"no terraform at all":    {func(r *derivationRepo) { delete(r.files, "infra/main.tf"); delete(r.files, "infra/insecure.tf") }, derivationState, true},
+		"state unread":           {func(*derivationRepo) {}, func() *fakeTFStateReader { return nil }, true},
+		"tree truncated":         {func(r *derivationRepo) { r.truncated = true }, derivationState, false},
+		"tree denied":            {func(r *derivationRepo) { r.treeStatus = http.StatusForbidden }, derivationState, false},
+		"terraform file too big": {func(r *derivationRepo) { r.oversized["infra/insecure.tf"] = true }, derivationState, false},
+		"terraform file denied":  {func(r *derivationRepo) { r.deniedFiles["infra/insecure.tf"] = true }, derivationState, false},
+		"terraform file unparsable": {func(r *derivationRepo) {
+			r.files["infra/broken.tf"] = "resource \"aws_s3_bucket\" \"b\" {\n"
+		}, derivationState, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newDerivationRepo("tree-1")
+			tc.edit(repo)
+			estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
+
+			res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), tc.state())
+
+			se, ok := completedScopes(res)[scope]
+			require.Equal(t, tc.want, ok)
+			if ok {
+				require.Equal(t, []string{collect.IaCFindingType}, se.Types)
+				n := 0
+				for _, f := range res.Findings {
+					if f.Source == "iac" && f.ResourceID == "org/app" {
+						n++
+					}
+				}
+				require.Equal(t, n, se.Count)
 			}
 		})
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/checks"
 )
 
@@ -55,13 +56,13 @@ func TestCollectGCPImagesSnapshots_PublicFlag(t *testing.T) {
 		typ, public string
 	}{}
 	for _, a := range got {
-		byID[a.ID] = struct{ typ, public string }{a.Type, a.Metadata["public"]}
+		byID[a.ID] = struct{ typ, public string }{a.Type, a.Metadata["public"] + "/" + a.Metadata["public_access"]}
 	}
 	require.Equal(t, "gcp_image", byID["proj-1/image/base-public"].typ)
-	require.Equal(t, "true", byID["proj-1/image/base-public"].public)
-	require.Equal(t, "false", byID["proj-1/image/base-private"].public)
+	require.Equal(t, "true/"+asset.PublicAccessConfirmed, byID["proj-1/image/base-public"].public)
+	require.Equal(t, "false/"+asset.PublicAccessNone, byID["proj-1/image/base-private"].public)
 	require.Equal(t, "gcp_disk_snapshot", byID["proj-1/snapshot/snap-private"].typ)
-	require.Equal(t, "false", byID["proj-1/snapshot/snap-private"].public)
+	require.Equal(t, "false/"+asset.PublicAccessNone, byID["proj-1/snapshot/snap-private"].public)
 }
 
 // A failed IAM read omits "public": "false" would grade a public image or

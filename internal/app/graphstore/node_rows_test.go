@@ -147,7 +147,7 @@ func TestNodeRowValuesLandOnTheRightColumns(t *testing.T) {
 		"exposed": int32(1), "has_kev": int32(1), "exploitable": int32(1), "toxic_combo": int32(1),
 		"max_score": int32(90), "privesc_count": int32(2), "internet_hops": int32(0),
 		"encrypted": assetEncrypted(assets[0].Metadata), "public": assetPublic(assets[0].Metadata),
-		"public_tier": assetPublicTier(assets[0].Type, assets[0].Metadata),
+		"public_tier": assetPublicTier(assets[0].Metadata),
 		"expires_at":  "2026-09-01", "days_until_expiry": int32(29), "expiring_soon": int32(1),
 	}, rowOf(NodeAsset, "asset-1"))
 

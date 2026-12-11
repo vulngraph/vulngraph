@@ -20,11 +20,14 @@ import (
 //
 // The types come from the rules' InterestedIn. DeclaredIdentityOwnership also
 // emits defined_in, but only from principals (IamRole label, DefinedInIamRole),
-// so it adds none. A new file emitting EdgeDefinedIn fails the producer pin
-// until it is classified here.
+// so it adds none. A new file naming defined_in (EdgeDefinedIn,
+// asset.EdgeTypeDefinedIn or the literal) fails the producer pin until it is
+// classified here.
 func TestUndeclaredExposedExampleListsTheDeclarableTypes(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
+	// The rule constant, the asset package's copy, or the bare literal.
+	producerRef := regexp.MustCompile(`EdgeDefinedIn|EdgeTypeDefinedIn|"defined_in"`)
 	var producers []string
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") || f == "domain.go" {
@@ -32,7 +35,7 @@ func TestUndeclaredExposedExampleListsTheDeclarableTypes(t *testing.T) {
 		}
 		src, err := os.ReadFile(f)
 		require.NoError(t, err)
-		if strings.Contains(string(src), "EdgeDefinedIn") {
+		if producerRef.Match(src) {
 			producers = append(producers, f)
 		}
 	}

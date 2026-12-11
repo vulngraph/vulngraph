@@ -194,10 +194,17 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
-- The graph's `public_tier` now grades a DynamoDB table or other resource with a confirmed public resource
-  policy as 2 (it read 0, because those collectors record the grade without a `public` flag) and a GCS bucket
-  with an `allUsers` or `allAuthenticatedUsers` binding as 2 (it read 1). The schema notes said a publicly
-  accessible database is tier 2; it is 1.
+- The graph's `public` and `public_tier` agree: `public` is 1 exactly when the tier is possible (1) or confirmed
+  (2). A confirmed or possible grade now stands without a `public` flag, so a DynamoDB table, Backup vault or
+  other resource with a public resource policy, an MSK cluster with public brokers and a public EKS or GKE
+  endpoint read public where they read 0. GCS buckets, GCP images
+  and disk snapshots, EBS and RDS snapshots and AMIs now record `public_access` (confirmed or none) beside
+  `public`, so a bucket with an `allUsers` or `allAuthenticatedUsers` binding grades 2, not 1. A DynamoDB table
+  or Backup vault whose resource policy could not be read, and an EBS or RDS snapshot whose share attribute could
+  not be read, record `public_access=unknown` (tier 3) instead of reading as not public; the DynamoDB and Backup
+  policy-public checks stay unevaluated on that value, as they were with the key absent. The DSPM summary, its
+  public lenses and the worklist count from these columns, so their counts can change. The schema notes said a
+  publicly accessible database is tier 2; it is 1.
 - Go 1.26.12 and `golang.org/x/net` v0.64.0 (with `golang.org/x/crypto` v0.60.0), for
   GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http` and
   `x/net`.

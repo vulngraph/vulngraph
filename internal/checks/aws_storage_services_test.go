@@ -192,6 +192,14 @@ func TestStorageServiceChecksDecideOnlyWhatTheySaw(t *testing.T) {
 		a := asset.Asset{Type: c.AssetType, Provider: asset.ProviderAWS, Metadata: map[string]string{}}
 		require.Falsef(t, c.Evaluable(a), "%s: an unread policy must not close an open finding", id)
 	}
+	// The DynamoDB and Backup collectors write the unknown tier for an unread
+	// or undecodable policy, and that must settle nothing either.
+	for _, id := range []string{"aws-backup-vault-policy-public", "aws-dynamodb-table-policy-public"} {
+		c, ok := r.ByID(id)
+		require.True(t, ok)
+		a := asset.Asset{Type: c.AssetType, Provider: asset.ProviderAWS, Metadata: map[string]string{"public_access": publicAccessUnknown}}
+		require.Falsef(t, c.Evaluable(a), "%s: an unknown tier must not close an open finding", id)
+	}
 	c, _ := r.ByID("aws-backup-no-plan")
 	require.False(t, c.Evaluable(asset.Asset{Type: c.AssetType, Provider: asset.ProviderAWS, Metadata: map[string]string{"recovery_points": "4"}}))
 	c, _ = r.ByID("aws-dynamodb-no-autoscaling")

@@ -177,8 +177,7 @@ func TestCollectBackupVaults(t *testing.T) {
 	require.Equal(t, "0", v["closed"].Metadata["unencrypted_recovery_points"], "an empty vault is not listed")
 	require.Equal(t, "true", v["closed"].Metadata["locked"])
 
-	_, ok := v["unread"].Metadata["public_access"]
-	require.False(t, ok, "a denied policy read is unknown, not private")
+	require.Equal(t, publicAccessUnknown, v["unread"].Metadata["public_access"], "a denied policy read is unknown, not private")
 	require.Equal(t, "false", v["unread"].Metadata["locked"], "a vault without Vault Lock reports no Locked flag")
 
 	s := storageAssetsByName(assets, backupSettingsType)

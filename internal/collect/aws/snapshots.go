@@ -55,6 +55,9 @@ func collectSnapshots(ctx context.Context, client ec2API, region, accountID stri
 			}
 			if public != nil {
 				meta["public"] = fmt.Sprintf("%t", public[id])
+				meta["public_access"] = snapshotPublicAccess(public[id])
+			} else {
+				meta["public_access"] = publicAccessUnknown
 			}
 			assets = append(assets, asset.Asset{
 				ID:           id,
@@ -120,8 +123,9 @@ func collectImages(ctx context.Context, client ec2API, region, accountID string,
 			AccountID: accountID,
 			Tags:      tagMap(img.Tags),
 			Metadata: map[string]string{
-				"public": fmt.Sprintf("%t", awssdk.ToBool(img.Public)),
-				"state":  string(img.State),
+				"public":        fmt.Sprintf("%t", awssdk.ToBool(img.Public)),
+				"public_access": snapshotPublicAccess(awssdk.ToBool(img.Public)),
+				"state":         string(img.State),
 			},
 			DiscoveredAt: now,
 			LastSeen:     now,
@@ -157,4 +161,14 @@ func annotateVolumeSnapshots(assets []asset.Asset, snapshotVolumes map[string]ma
 		}
 		a.Metadata["has_snapshot"] = strconv.FormatBool(have[a.ID])
 	}
+}
+
+// snapshotPublicAccess grades a read public-share flag for an EBS or RDS
+// snapshot or an AMI: shared with all accounts is usable by anyone, so it is
+// confirmed; not shared is an observation of none.
+func snapshotPublicAccess(public bool) string {
+	if public {
+		return asset.PublicAccessConfirmed
+	}
+	return asset.PublicAccessNone
 }

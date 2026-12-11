@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `51b783d94cfebf0a`.
+Schema fingerprint: `90c4f780e6844e7b`.
 
 ## Query rules
 
@@ -42,7 +42,7 @@ generic cloud resources: every asset type without its own label. Common types: e
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable) | -2, -1, 0, 1, 2, 3 |
 | `encrypted` | int | encryption at rest for storage: 0 = observed unencrypted, 1 = observed encrypted, 2 = not observed (unknown). Test = 0 for an alarm | 0, 1, 2 |
-| `public` | flag | 1 = configuration makes the store public (S3 public policy/ACL, publicly accessible RDS/CloudSQL), 0 = not public or not observed. Distinct from exposed |  |
+| `public` | flag | 1 = public_tier is 1 or 2: configuration makes it public or possibly public (a public S3 or GCS bucket, a public resource policy, a publicly accessible RDS/CloudSQL instance), 0 = not public or not observed. Distinct from exposed |  |
 | `public_tier` | int | grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (a public policy, ACL or IAM binding; a publicly accessible database is 1), 3 = unknown (exposure reads failed) | 0, 1, 2, 3 |
 | `expires_at` | string | certificate expiry, RFC 3339 UTC; empty for non-certificates |  |
 | `days_until_expiry` | int | days until the certificate expires; also 0 for non-certificates, so filter on type or expires_at <> '' |  |
@@ -693,13 +693,13 @@ ORDER BY p.internet_hops
 LIMIT 50
 ```
 
-**Internet-reachable pods → cloud role through their ServiceAccount** (`k8s-reachable-pods-cloud-role`). Pods within 3 attacker hops of the internet whose ServiceAccount federates into a cloud identity (EKS IRSA trust or GKE Workload Identity).
+**Internet-reachable pods → cloud role through their ServiceAccount** (`k8s-reachable-pods-cloud-role`). Pods within 3 attacker hops of the internet whose ServiceAccount maps to a cloud identity: EKS IRSA (trust-verified, or by annotation when the trust policy could not be read) or GKE Workload Identity. via names the relationships that link them.
 
 ```cypher
 MATCH (p:K8sWorkload)-[x:ExecutesAsK8sServiceAccount]->(sa:K8sWorkload)
-      -[f:FederatedAccessK8sWorkload]->(r:IamRole)
+      -[e:ExecutesAsK8sWorkload|FederatedAccessK8sWorkload]->(r:IamRole)
 WHERE p.internet_hops >= 0 AND p.internet_hops <= 3
-RETURN p, x, sa, f, r
+RETURN p, x, sa, r, collect(DISTINCT label(e)) AS via
 ORDER BY r.score DESC
 LIMIT 50
 ```

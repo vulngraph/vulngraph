@@ -195,6 +195,12 @@ var mutations = []Mutation{
 		Why: "starts declaring a type the undeclared-exposed-assets question never lists, hiding every exposed one",
 	},
 	{
+		Guard: "TestPublicAccessUnknownLiteral", Pkg: "./internal/app/graphstore",
+		File: "internal/checks/aws_backup_dynamodb.go",
+		Old:  `const publicAccessUnknown = "unknown"`, New: `const publicAccessUnknown = "unread"`,
+		Why: "drifts the checks' copy of the unknown tier, so an unread DynamoDB or Backup policy reads as evaluated-clean and closes its finding",
+	},
+	{
 		Guard: "TestEveryConnectorTypeIsDocumented", Pkg: "./internal/app/connector",
 		File: "docs/connecting.md",
 		Old:  "## Oracle Cloud Infrastructure\n", New: "## Another provider\n",

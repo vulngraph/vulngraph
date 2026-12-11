@@ -268,9 +268,9 @@
   {
     "id": "k8s-reachable-pods-cloud-role",
     "title": "Internet-reachable pods → cloud role through their ServiceAccount",
-    "description": "Pods within 3 attacker hops of the internet whose ServiceAccount federates into a cloud identity (EKS IRSA trust or GKE Workload Identity).",
+    "description": "Pods within 3 attacker hops of the internet whose ServiceAccount maps to a cloud identity: EKS IRSA (trust-verified, or by annotation when the trust policy could not be read) or GKE Workload Identity. via names the relationships that link them.",
     "category": "Kubernetes",
-    "cypher": "MATCH (p:K8sWorkload)-[x:ExecutesAsK8sServiceAccount]->(sa:K8sWorkload)\n      -[f:FederatedAccessK8sWorkload]->(r:IamRole)\nWHERE p.internet_hops >= 0 AND p.internet_hops <= 3\nRETURN p, x, sa, f, r\nORDER BY r.score DESC\nLIMIT 50"
+    "cypher": "MATCH (p:K8sWorkload)-[x:ExecutesAsK8sServiceAccount]->(sa:K8sWorkload)\n      -[e:ExecutesAsK8sWorkload|FederatedAccessK8sWorkload]->(r:IamRole)\nWHERE p.internet_hops >= 0 AND p.internet_hops <= 3\nRETURN p, x, sa, r, collect(DISTINCT label(e)) AS via\nORDER BY r.score DESC\nLIMIT 50"
   },
   {
     "id": "exposed-databases",

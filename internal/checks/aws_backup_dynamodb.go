@@ -26,6 +26,7 @@ var awsBackupVaultPolicyPublic = Check{
 	// cannot harvest it as a probe; without it an unread policy would read as
 	// evaluated-clean and close an open finding.
 	TableProbes: []string{asset.PublicAccessConfirmed},
+	Conclusive:  resourcePolicyRead,
 }
 
 // positiveCount parses a non-negative count key; ok is false when absent.
@@ -98,6 +99,7 @@ var awsDynamoDBTablePolicyPublic = Check{
 	// cannot harvest it as a probe; without it an unread policy would read as
 	// evaluated-clean and close an open finding.
 	TableProbes: []string{asset.PublicAccessConfirmed},
+	Conclusive:  resourcePolicyRead,
 }
 
 var awsDynamoDBNoAutoScaling = Check{
@@ -161,4 +163,17 @@ var awsDAXNotEncryptedInTransit = Check{
 	Provider:    asset.ProviderAWS,
 	AssetType:   "dax_cluster",
 	Violates:    func(a asset.Asset) bool { return a.Metadata["endpoint_encryption_type"] == "NONE" },
+}
+
+// publicAccessUnknown is the public_access value a collector writes when the
+// resource policy could not be read or decoded. Same string as
+// graphstore.PublicAccessUnknown; graphstore's TestPublicAccessUnknownLiteral
+// pins the copies.
+const publicAccessUnknown = "unknown"
+
+// resourcePolicyRead reports whether the resource-policy tier settles a
+// policy-public check: an unread policy is neither a violation nor clean, so
+// it must not close an open finding.
+func resourcePolicyRead(a asset.Asset) bool {
+	return a.Metadata["public_access"] != publicAccessUnknown
 }

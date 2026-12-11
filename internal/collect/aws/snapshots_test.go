@@ -24,12 +24,14 @@ func TestCollectSnapshots_PublicFlag(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, "ebs_snapshot", got[0].Type)
 	require.Equal(t, "true", got[0].Metadata["public"], "snapshot shared with 'all' is public")
+	require.Equal(t, asset.PublicAccessConfirmed, got[0].Metadata["public_access"])
 
 	// A snapshot with no public permission is not flagged.
 	f.snapshotPublic = false
 	got, err = collectSnapshots(context.Background(), f, "eu-west-1", "111", time.Now())
 	require.NoError(t, err)
 	require.Equal(t, "false", got[0].Metadata["public"])
+	require.Equal(t, asset.PublicAccessNone, got[0].Metadata["public_access"])
 }
 
 // A failed public-snapshot listing must not sink the snapshot inventory: the
@@ -48,6 +50,7 @@ func TestCollectSnapshots_PublicListingError(t *testing.T) {
 	require.Len(t, got, 1)
 	_, present := got[0].Metadata["public"]
 	require.False(t, present, "a failed read is unknown: neither a public flag nor a not-public fact")
+	require.Equal(t, publicAccessUnknown, got[0].Metadata["public_access"])
 	require.Equal(t, "false", got[0].Metadata["encrypted"], "the snapshot's other observed fields are kept")
 }
 
@@ -64,10 +67,10 @@ func TestCollectImages_PublicFlag(t *testing.T) {
 	byID := map[string]string{}
 	for _, a := range got {
 		require.Equal(t, "ami", a.Type)
-		byID[a.ID] = a.Metadata["public"]
+		byID[a.ID] = a.Metadata["public"] + "/" + a.Metadata["public_access"]
 	}
-	require.Equal(t, "true", byID["ami-pub"])
-	require.Equal(t, "false", byID["ami-priv"])
+	require.Equal(t, "true/"+asset.PublicAccessConfirmed, byID["ami-pub"])
+	require.Equal(t, "false/"+asset.PublicAccessNone, byID["ami-priv"])
 }
 
 func TestAnnotateVolumeSnapshots(t *testing.T) {

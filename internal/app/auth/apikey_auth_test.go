@@ -145,3 +145,32 @@ func TestRequireAuth_RuntimeEventsKeyIsConfinedToItsRoute(t *testing.T) {
 		"an inventory key cannot deliver runtime events")
 	require.Equal(t, RoleViewer, APIKeyScopeToRole(ScopeRuntimeEvents))
 }
+
+// An iac key reads as viewer, so it is confined to plan submission.
+func TestRequireAuth_IaCKeyIsConfinedToItsRoute(t *testing.T) {
+	exp := time.Now().Add(time.Hour)
+	h := NewHandler(NewService(newFakeRepo())).WithAPIKeys(fakeKeys{
+		"gph_iac": {ID: "k1", UserID: "u1", Scope: ScopeIaC, OwnerEmail: "a@corp.example", OwnerRole: RoleAdmin, ExpiresAt: exp},
+	})
+	run := func(pattern, method, path string) int {
+		mux := http.NewServeMux()
+		mux.HandleFunc(pattern, h.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer gph_iac")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	require.Equal(t, http.StatusOK, run("PUT /api/iac/plan", http.MethodPut, "/api/iac/plan"))
+	for _, rt := range []struct{ pattern, method, path string }{
+		{"GET /api/findings", http.MethodGet, "/api/findings"},
+		{"POST /api/mcp", http.MethodPost, "/api/mcp"},
+		{"PUT /api/package-inventory", http.MethodPut, "/api/package-inventory"},
+		{"POST /api/runtime-events/{cluster}", http.MethodPost, "/api/runtime-events/prod"},
+	} {
+		require.Equal(t, http.StatusForbidden, run(rt.pattern, rt.method, rt.path), rt.pattern)
+	}
+	require.Equal(t, RoleViewer, APIKeyScopeToRole(ScopeIaC))
+}

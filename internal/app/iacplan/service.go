@@ -1,0 +1,132 @@
+package iacplan
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/scanner/iac"
+	"github.com/vulngraph/vulngraph/pkg/log"
+)
+
+// Auditor writes the audit row for a submission. *audit.Service implements it.
+type Auditor interface {
+	Record(ctx context.Context, action, targetType, targetID string, details map[string]any)
+}
+
+// Limiter is a per-key token bucket. *auth.KeyedLimiter implements it.
+type Limiter interface {
+	Allow(key string) (bool, time.Duration)
+}
+
+// refusal audit budget, as for package inventory: one row a minute per caller
+// and reason, bursting three.
+const (
+	refusalAuditPerMinute = 1
+	refusalAuditBurst     = 3
+)
+
+// Service judges submitted plans.
+type Service struct {
+	audit    Auditor
+	keys     Limiter // per key, charged before the body is read
+	refusals Limiter
+}
+
+// NewService wires a Service. keys is the per-key request budget, charged
+// before the body is decoded.
+func NewService(audit Auditor, keys Limiter) *Service {
+	return &Service{audit: audit, keys: keys, refusals: auth.NewKeyedLimiter(refusalAuditPerMinute, refusalAuditBurst)}
+}
+
+// Submit decodes the plan in body — only once the key may submit and is
+// inside its budget — and runs the live checks over it. failOn, when set,
+// is the severity a finding must reach for the result to say the build fails.
+func (s *Service) Submit(ctx context.Context, p Principal, body io.Reader, failOn string) (Result, error) {
+	res, err := s.submit(p, body, failOn)
+	if err != nil {
+		s.recordRefusal(ctx, p, err)
+		return Result{}, err
+	}
+	s.record(ctx, p, res, nil)
+	return res, nil
+}
+
+func (s *Service) submit(p Principal, body io.Reader, failOn string) (Result, error) {
+	if !p.MaySubmit() {
+		return Result{}, ErrForbidden
+	}
+	if ok, _ := s.keys.Allow(p.KeyID); !ok {
+		return Result{}, ErrRateLimited
+	}
+	if failOn != "" && !ValidFailOn(failOn) {
+		return Result{}, fmt.Errorf("%w: fail_on must be one of info, low, medium, high, critical", ErrInvalid)
+	}
+	resources, err := iac.ParsePlan(body)
+	if err != nil {
+		if errors.As(err, new(*http.MaxBytesError)) {
+			return Result{}, ErrTooLarge
+		}
+		return Result{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	decls := iac.Translate(resources)
+	posture := iac.EvaluatePosture(decls)
+	res := Result{Resources: len(decls), Evaluated: posture.Evaluated, Unknown: posture.Unknown, FailOn: failOn}
+	for _, is := range posture.Issues {
+		res.Findings = append(res.Findings, Finding{CheckID: is.RuleID, Title: is.Title, Severity: is.Severity,
+			Resource: is.Resource, AssetType: is.AssetType, Remediation: is.Fix})
+		if failOn != "" && AtLeast(is.Severity, failOn) {
+			res.Failed = true
+		}
+	}
+	return res, nil
+}
+
+func (s *Service) recordRefusal(ctx context.Context, p Principal, err error) {
+	reason := rejectReason(err)
+	if ok, _ := s.refusals.Allow(p.caller() + "\x00" + reason); !ok {
+		log.FromContext(ctx).Warn().Str("reason", reason).Str("caller", p.caller()).
+			Msg("iac plan refusal not audited: audit budget for this caller and reason is spent")
+		return
+	}
+	s.record(ctx, p, Result{}, err)
+}
+
+// record writes counts only: never a resource address, value or finding text.
+func (s *Service) record(ctx context.Context, p Principal, res Result, err error) {
+	d := map[string]any{"outcome": OutcomeAccepted}
+	if err != nil {
+		d["outcome"], d["reason"] = OutcomeRejected, rejectReason(err)
+	} else {
+		d["resources"] = res.Resources
+		d["findings"] = len(res.Findings)
+		d["evaluated"] = res.Evaluated
+		d["unknown"] = res.Unknown
+		d["failed"] = res.Failed
+	}
+	target := p.KeyID
+	if target == "" {
+		target = "unknown"
+	}
+	s.audit.Record(ctx, AuditActionSubmit, AuditTargetKey, target, d)
+}
+
+// rejectReason is the stable code audited for a refusal.
+func rejectReason(err error) string {
+	switch {
+	case errors.Is(err, ErrForbidden):
+		return "forbidden"
+	case errors.Is(err, ErrRateLimited):
+		return "rate_limited"
+	case errors.Is(err, ErrTooLarge):
+		return "too_large"
+	case errors.Is(err, ErrInvalid):
+		return "invalid"
+	default:
+		return "error"
+	}
+}

@@ -21,11 +21,15 @@ const (
 	// (POST /api/runtime-events/{cluster}). It maps to viewer for every other
 	// route, and only an admin may mint one.
 	ScopeRuntimeEvents Scope = "runtime_events"
+	// ScopeIaC grants only Terraform plan submission (PUT /api/iac/plan) for
+	// a CI job. It maps to viewer for every other route, and only an admin may
+	// mint one.
+	ScopeIaC Scope = "iac"
 )
 
 // Valid reports whether s is one of the known scopes.
 func (s Scope) Valid() bool {
-	return s == ScopeRead || s == ScopeWrite || s == ScopeAdmin || s == ScopeInventory || s == ScopeRuntimeEvents
+	return s == ScopeRead || s == ScopeWrite || s == ScopeAdmin || s == ScopeInventory || s == ScopeRuntimeEvents || s == ScopeIaC
 }
 
 // APIKey is the domain representation of an API key.

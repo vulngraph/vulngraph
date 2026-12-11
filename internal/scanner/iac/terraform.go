@@ -24,9 +24,12 @@ type Resource struct {
 	Type    string // e.g. "aws_s3_bucket"
 	Name    string // e.g. "assets"
 	Address string // "<Type>.<Name>", "data.<Type>.<Name>" for a data source
-	Module  string // the module directory, "." for the repository root
-	File    string
-	Line    int
+	Module  string // the module directory, "." for the repository root; a plan's module address
+	// Instance is a plan resource's count or for_each key ("[0]"), empty for
+	// a configuration block.
+	Instance string
+	File     string
+	Line     int
 	Body
 }
 

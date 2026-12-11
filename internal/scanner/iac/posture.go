@@ -2,6 +2,7 @@ package iac
 
 import (
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -90,10 +91,13 @@ const declaredAssetPrefix = "declared:"
 // ResourceKey identifies a resource within its repository: the address, prefixed
 // with its module directory outside the repository root.
 func (r Resource) ResourceKey() string {
-	if r.Module == "." || r.Module == "" {
-		return r.Address
+	switch {
+	case r.Module == "." || r.Module == "":
+		return r.Address + r.Instance
+	case strings.HasPrefix(r.Module, "module."):
+		return r.Module + "." + r.Address + r.Instance // a plan address
 	}
-	return r.Module + "/" + r.Address
+	return r.Module + "/" + r.Address + r.Instance
 }
 
 // Translate projects every resource with a translator onto its declared asset.

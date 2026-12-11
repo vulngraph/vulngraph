@@ -59,3 +59,16 @@ func (a decisionOutcomes) RecordExecuted(ctx context.Context, t executor.Decisio
 	}
 	return nil
 }
+
+// remediationGuide adapts executor.GuideFor to respond's RemediationGuide seam,
+// which never names an executor type (layering).
+func remediationGuide(f finding.Finding, actionClass string) (respond.Remediation, bool) {
+	g, ok := executor.GuideFor(f.ResourceType, f.ResourceID, f.Region, actionClass)
+	if !ok {
+		return respond.Remediation{}, false
+	}
+	return respond.Remediation{
+		Action: string(g.Action), Change: g.Change, Destructive: g.Destructive,
+		Reversible: g.Reversible, Rollback: g.Rollback, CLI: g.CLI,
+	}, true
+}

@@ -58,6 +58,7 @@ resources and their relationships.
 - [Agent access and optional AI](agent-access.md)
 - [Notes on assets and findings](notes.md)
 - [Runtime events from Falco and Tetragon](runtime-events.md)
+- [Check a Terraform plan in CI](iac-plan.md)
 
 </section>
 

@@ -3883,6 +3883,7 @@
         "module:internal/scanner/iac/checks.go",
         "module:internal/scanner/iac/dockerfile.go",
         "module:internal/scanner/iac/iac.go",
+        "module:internal/scanner/iac/plan.go",
         "module:internal/scanner/iac/posture.go",
         "module:internal/scanner/iac/posture_meta.go",
         "module:internal/scanner/iac/posture_objects.go",
@@ -4802,7 +4803,9 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "http:PUT /api/iac/plan",
         "http:PUT /api/package-inventory",
+        "openapi:/api/iac/plan",
         "openapi:/api/package-inventory"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6373,6 +6376,9 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/iacplan/domain.go",
+        "module:internal/app/iacplan/handler.go",
+        "module:internal/app/iacplan/service.go",
         "module:internal/app/pkginv/domain.go",
         "module:internal/app/pkginv/handler.go",
         "module:internal/app/pkginv/repo.go",

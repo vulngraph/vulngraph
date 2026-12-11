@@ -66,6 +66,61 @@ unchanged:
 - the same reserved words, function names, `label()`/`type()`, `count`/`collect` and `CASE`
   forms the corpus uses.
 
+#### What Ladybug accepts that the native engine does not
+
+The native engine accepts everything in the Cypher dialect that Ladybug accepts,
+except the following. Each is rejected as an invalid query, and the error names
+ADR 101:
+
+- functions over types the graph projection does not hold:
+  - MAP: `map`, `map_keys`, `map_values`, `map_extract`, `element_at`
+  - fixed-size ARRAY: `array_value`, `array_distance`, `array_cosine_similarity`,
+    `array_dot_product`, `array_inner_product`, `array_squared_distance`,
+    `array_cross_product`
+  - UUID: `uuid`, `to_uuid`, `gen_random_uuid`
+  - BLOB: `blob`, `to_blob`, `encode`, `decode`, `octet_length`
+  - UNION: `union_value`, `union_tag`, `union_extract`
+  - sequences: `nextval`, `currval`
+- `hash` (Kùzu's own hash variant), `setseed`, `time_bucket`, `histogram`,
+  `offset`, `rowid`, and `cost` (meaningful only for weighted paths, which are
+  refused as below)
+
+Two features are rejected by both engines on this schema, with the same messages:
+
+- `* WSHORTEST` and `* ALL WSHORTEST`. Every rel property is a STRING, and Ladybug
+  weights paths only by a numeric property.
+- openCypher's `shortestPath()` and `allShortestPaths()`, which Ladybug's grammar
+  does not have.
+
+#### Deliberate deviations
+
+These queries run on both engines. The native engine returns a different answer
+on purpose:
+
+- where Ladybug returns wrong data:
+  - `* ACYCLIC` walks repeat a node on Ladybug.
+  - A final LIMIT over a factorised result returns more than LIMIT rows.
+  - A WHERE inside a multi-hop MATCH is misapplied.
+  - An undirected rel's inline property map is dropped when a WHERE is present.
+  - ORDER BY a constant with SKIP returns no rows.
+  - SKIP with LIMIT over a multi-hop MATCH returns too few rows.
+  - A TIMESTAMP's UTC offset is parsed and then ignored.
+  - A projecting recursive filter pads the nodes of a path with NULL keys.
+  - `list_any_value([])` is 0; the native engine returns NULL.
+  - `SUM` of an unsigned parameter returns a row the binding cannot read.
+- where the native engine keeps openCypher's answer: `x CONTAINS ''` is true, and
+  `label()` of a NULL is NULL.
+- where Ladybug crashes the process or fails an internal assertion:
+  - some join hints
+  - `list_position(…, NULL)`
+  - `* ALL SHORTEST` to no node
+  - `date_part` of an INTERVAL by a part other than year, month, day, hour or
+    minute
+
+  The native engine answers these, or rejects them with an error.
+
+The harness pins each deviation (`docs/graph-engine-parity.md`).
+
 ### The parity contract
 
 The native engine replaces Ladybug only when it matches it on all of the following, over the

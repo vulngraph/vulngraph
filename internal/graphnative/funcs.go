@@ -10,7 +10,8 @@ import (
 )
 
 // aggregateNames are the aggregate functions, by Kùzu's upper-case name.
-var aggregateNames = map[string]bool{"COUNT": true, "COLLECT": true, "SUM": true, "AVG": true, "MIN": true, "MAX": true}
+var aggregateNames = map[string]bool{"COUNT": true, "COLLECT": true, "SUM": true, "AVG": true, "MIN": true, "MAX": true,
+	"PERCENTILECONT": true, "PERCENTILEDISC": true}
 
 func isAggregate(name string) bool { return aggregateNames[strings.ToUpper(name)] }
 
@@ -22,6 +23,7 @@ type aggSpec struct {
 	star     bool
 	arg      *cexpr
 	slot     int
+	frac     float64 // PERCENTILECONT / PERCENTILEDISC's percentile
 }
 
 // aggCollector gathers an aggregating projection's aggregate calls.
@@ -67,6 +69,9 @@ func (b *binder) call(fc *cypher.FunctionCall) *cexpr {
 		args[i] = b.expr(a)
 	}
 	f, ok := scalarFuncs[name]
+	if !ok && unsupportedFuncs[name] {
+		fail(ClassRejected, "Catalog exception: function %s is a Kùzu function the native graph engine does not support (ADR 101).", name)
+	}
 	if !ok {
 		fail(ClassRejected, "Catalog exception: function %s does not exist.", name)
 	}
@@ -103,11 +108,15 @@ func (b *binder) aggregate(name string, fc *cypher.FunctionCall) *cexpr {
 		}
 		argName = "COUNT_STAR()"
 	} else {
-		if len(fc.Args) != 1 {
+		percentile := name == "PERCENTILECONT" || name == "PERCENTILEDISC"
+		if arity := len(fc.Args); arity != 1 && (!percentile || arity != 2) {
 			fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments.", name)
 		}
 		spec.arg = b.expr(fc.Args[0])
 		an := spec.arg.name
+		if percentile {
+			spec.frac, an = b.percentile(name, spec.arg, fc.Args)
+		}
 		if name == "COUNT" {
 			an = idName(spec.arg)
 		}
@@ -122,8 +131,10 @@ func (b *binder) aggregate(name string, fc *cypher.FunctionCall) *cexpr {
 			k = sumKind(spec.arg.k)
 		case "AVG":
 			k = tDouble
-		case "MIN", "MAX":
+		case "MIN", "MAX", "PERCENTILEDISC":
 			k = spec.arg.k
+		case "PERCENTILECONT":
+			k = tDouble
 		}
 		if (name == "SUM" || name == "AVG") && !spec.arg.k.numeric() && spec.arg.k != tAny {
 			fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments:\nActual:   (%s)", name, spec.arg.k)
@@ -149,6 +160,20 @@ func sumKind(k kind) kind {
 var functionAliases = map[string]string{
 	"LCASE": "LOWER", "TOLOWER": "LOWER", "UCASE": "UPPER", "TOUPPER": "UPPER",
 	"STRING": "TO_STRING", "SUBSTRING": "SUBSTR",
+}
+
+// unsupportedFuncs are Kùzu functions Ladybug has that the native engine
+// refuses, each over a type the projection does not hold (MAP, ARRAY,
+// UUID, BLOB, UNION, sequences) or with an algorithm no query here relies on
+// (HASH's murmur variant, SETSEED). ADR 101 lists them.
+var unsupportedFuncs = map[string]bool{
+	"HASH": true, "UUID": true, "TO_UUID": true, "GEN_RANDOM_UUID": true,
+	"MAP": true, "MAP_KEYS": true, "MAP_VALUES": true, "MAP_EXTRACT": true, "ELEMENT_AT": true,
+	"ARRAY_VALUE": true, "ARRAY_CROSS_PRODUCT": true, "ARRAY_COSINE_SIMILARITY": true, "ARRAY_DISTANCE": true,
+	"ARRAY_DOT_PRODUCT": true, "ARRAY_INNER_PRODUCT": true, "ARRAY_SQUARED_DISTANCE": true,
+	"BLOB": true, "TO_BLOB": true, "ENCODE": true, "DECODE": true, "OCTET_LENGTH": true,
+	"UNION_VALUE": true, "UNION_TAG": true, "UNION_EXTRACT": true, "NEXTVAL": true, "CURRVAL": true,
+	"SETSEED": true, "TIME_BUCKET": true, "HISTOGRAM": true, "OFFSET": true, "COST": true, "ROWID": true,
 }
 
 // scalarFunc is a non-aggregate function.

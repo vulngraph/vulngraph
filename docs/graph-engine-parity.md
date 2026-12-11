@@ -29,13 +29,24 @@ checked against the unlimited result; `collect()` compares without order unless 
 query that hits the timeout or fills memory on either engine is counted, not compared:
 latency is `BenchmarkEngineCorpus`'s job.
 
-## Known gaps
+## Known gaps and deviations
 
-`parityGaps` in `internal/app/graphstore/parity_quarantine_test.go` lists each known
-divergence with a minimal repro and the engine the ADR's contract calls right.
-A generated query that matches a gap does not fail. `TestEngineParity_Quarantine` checks
-that every repro still diverges, so a fix fails it until its entry is deleted.
-`GRAPH_PARITY_QUARANTINE=strict` makes every open gap fail.
+`internal/app/graphstore/parity_quarantine_test.go` has two lists, each entry with a
+minimal repro:
+
+- `parityGaps`: open divergences, where the native engine still has to change. It is
+  empty at present.
+- `parityDeviations`: divergences decided in the native engine's favour. Four are
+  Ladybug bugs the native engine does not copy. In the other two the native engine keeps
+  openCypher's answer: `x CONTAINS ''` is true, and `label()` of a NULL is NULL. The
+  other deviations are pinned in `parity_deviation_test.go` and the
+  `TestEngineParity_*Deviation` tests: Ladybug's LIMIT overrun, ACYCLIC walks that
+  repeat a node, and a TIMESTAMP's ignored UTC offset.
+
+A generated query that matches an entry in either list does not fail.
+`TestEngineParity_Quarantine` checks that every repro still diverges, so a fix or a
+Ladybug change fails it until the entry is deleted. `GRAPH_PARITY_QUARANTINE=strict`
+fails on every open gap. The deviations stay pinned.
 
 ## Running it
 

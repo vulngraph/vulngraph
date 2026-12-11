@@ -10,6 +10,20 @@ import "testing"
 // Every query was measured on Ladybug first (internal/graphnative names the
 // measurement where it is implemented).
 var funcQueries = []string{
+	`UNWIND [1,2,3] AS x RETURN count_if(x > 1), count_if(x > 5)`,
+	`RETURN count_if(null), count_if(true)`,
+	`UNWIND [1,2,3,4] AS x RETURN percentilecont(x, 0.5), percentiledisc(x, 0.5), percentilecont(x, 0.25), percentiledisc(x, 0.25)`,
+	`UNWIND [1.5, 2.5, 10.0] AS x RETURN percentilecont(x, 0.9), percentiledisc(x, 0.9), percentilecont(x, 0.0), percentiledisc(x, 1.0)`,
+	`UNWIND [3, 1, 2] AS x WITH x % 2 AS k, x AS v RETURN k, percentilecont(v, 0.5)`,
+	`UNWIND [1] AS x RETURN percentilecont(x, 1.5)`,
+	`UNWIND [1.5] AS x RETURN percentilecont(x, 1)`,
+	`MATCH (a:Asset) WHERE a.id = 'zz' RETURN percentilecont(a.score, 0.5)`,
+	`RETURN typeof(random()), random() < 1.0`,
+	`RETURN to_float(1.5), to_int8(5), to_uint64(5), typeof(to_int16(5)), cast(5 AS UINT8)`,
+	// Constants fold as Ladybug binds them: the first failing item wins.
+	`RETURN 5 % 0, [1, 'a'] AS e2`,
+	`RETURN 5 % 0, [x IN [1, 2, 3] | x * 2]`,
+	`MATCH (n:Nope2) RETURN n`,
 	`MATCH (a {id:'ec2-1'})-[r* SHORTEST 2..3]-(b) RETURN b.id, length(r)`,
 	`MATCH (a {id:'ec2-1'})-[r* TRAIL 1..3]-(b) RETURN b.id, length(r)`,
 	`MATCH (a {id:'lb-1'}) RETURN labels(a), keys(a)`,

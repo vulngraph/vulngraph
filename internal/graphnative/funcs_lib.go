@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"math"
+	"math/rand/v2"
 	"regexp"
 	"strings"
 	"unicode"
@@ -94,6 +95,23 @@ func addLibFuncs(m map[string]scalarFunc) {
 		})
 	}}
 	m["STRUCT_EXTRACT"] = scalarFunc{2, 2, bindStructExtract}
+	// count_if is scalar on Ladybug, a UINT8 per row (measured: 0x1 for a
+	// true argument, 0x0 otherwise), not an aggregate.
+	m["COUNT_IF"] = scalarFunc{1, 1, func(_ *binder, a []*cexpr) *cexpr {
+		requireBool(a[0])
+		return &cexpr{k: tUInt8, eval: func(r *runner, row []any) any {
+			switch a[0].eval(r, row) {
+			case true:
+				return uint8(1)
+			case nil:
+				return nil
+			}
+			return uint8(0)
+		}}
+	}}
+	m["RANDOM"] = scalarFunc{0, 0, func(*binder, []*cexpr) *cexpr {
+		return &cexpr{k: tDouble, eval: func(*runner, []any) any { return rand.Float64() }}
+	}}
 	m["KEYS"] = scalarFunc{1, 1, bindKeys}
 	m["START_NODE"] = scalarFunc{1, 1, bindEndNode(true)}
 	m["END_NODE"] = scalarFunc{1, 1, bindEndNode(false)}

@@ -322,7 +322,7 @@ func (st *aggState) add(r *runner, a *aggSpec, row []any) {
 	}
 	st.count++
 	switch a.fn {
-	case "COLLECT":
+	case "COLLECT", "PERCENTILECONT", "PERCENTILEDISC":
 		r.charge(slotBytes)
 		st.list = append(st.list, v)
 	case "SUM", "AVG":
@@ -369,6 +369,8 @@ func (st *aggState) result(a *aggSpec) any {
 			return nil
 		}
 		return st.fsum / float64(st.count)
+	case "PERCENTILECONT", "PERCENTILEDISC":
+		return percentileOf(st.list, a.frac, a.fn == "PERCENTILECONT")
 	}
 	return st.best
 }

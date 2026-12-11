@@ -33,8 +33,6 @@ func TestInternalHealth_RoundTripsThroughRPCRepo(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, hl.Ready)
 	require.True(t, hl.LastBuiltAt.IsZero(), "never built must not read as a build time")
-	_, known := hl.MultiHopMayBeIncomplete()
-	require.False(t, known, "never built: the multi-hop guard is unknown, not clean")
 
 	assets, edges, sigs := digestFixture()
 	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
@@ -45,27 +43,9 @@ func TestInternalHealth_RoundTripsThroughRPCRepo(t *testing.T) {
 	require.Positive(t, hl.NodeCount)
 	require.True(t, hl.LastBuiltAt.Equal(svc.LastBuiltAt()), "the worker's own build time crosses the RPC")
 
-	incomplete, known := hl.MultiHopMayBeIncomplete()
-	require.True(t, known)
-	require.False(t, incomplete)
-
 	nAssets, _, _, err := rpc.NodeCounts(ctx)
 	require.NoError(t, err)
 	require.Positive(t, nAssets)
-
-	// The worker never sends an incomplete warning because a table is large.
-	svc.mu.Lock()
-	svc.publishNodeTableRows(map[string]int64{NodePackage: largeTableRows + 1})
-	svc.mu.Unlock()
-	hl, err = rpc.GraphHealth(ctx)
-	require.NoError(t, err)
-	incomplete, known = hl.MultiHopMayBeIncomplete()
-	require.True(t, known)
-	require.False(t, incomplete)
-	require.Empty(t, hl.OversizedNodeTables)
-	res, err := rpc.RunCypher(ctx, `MATCH (n:Asset) RETURN n LIMIT 1`, 10, 10)
-	require.NoError(t, err)
-	require.False(t, res.MultiHopMayBeIncomplete)
 }
 
 // Real native projections travel through the worker RPC, the serve reader and

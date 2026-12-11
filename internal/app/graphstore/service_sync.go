@@ -292,7 +292,8 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	phases.mark(phaseBFS)
 
 	// Build the replacement graph in a fresh in-memory database.
-	if err := s.replacementHeadroom(ctx); err != nil {
+	sourceRows := int64(len(allAssets) + len(allEdges))
+	if err := s.replacementHeadroom(ctx, sourceRows); err != nil {
 		return err
 	}
 	newDB, err := s.newEngine()
@@ -319,14 +320,17 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	// score stash describe this replacement graph.
 	finals := finalRiskScores(allAssets, boosted)
 	s.lastScores.Store(&finals)
+	size := graphSize{bytes: newDB.MemoryBytes(), sourceRows: sourceRows}
 
-	// Swap the new graph in. The write lock waits for in-flight reads to drain, so
-	// the old database has no readers by the time we close it.
+	// Swap the new graph in. A read still running on the old graph finishes on
+	// its own snapshot: closing the old engine frees nothing it uses
+	// (GraphEngine.Close).
 	s.beginSignalChange()
 	s.mu.Lock()
 	old := s.db
 	s.db = newDB
 	s.publishNodeTableRows(loadStats.nodeTableRows)
+	s.liveSize.Store(&size)
 	s.mu.Unlock()
 	if old != nil {
 		old.Close()

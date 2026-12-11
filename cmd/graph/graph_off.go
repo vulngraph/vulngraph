@@ -13,9 +13,9 @@ func workerGraphOffWarning(getenv func(string) string) string {
 		"blast radius and peer findings read ClickHouse instead (docs/configuration.md#graph-engine)"
 }
 
-// serveGraphOffWarning names what serve runs without when it has neither the
-// worker's graph RPC nor its own replica, or when it dials the RPC without the
-// secret the worker requires; it returns "" otherwise.
+// serveGraphOffWarning names what serve runs without when it has no worker
+// graph RPC, or when it dials the RPC without the secret the worker requires;
+// it returns "" otherwise.
 func serveGraphOffWarning(getenv func(string) string) string {
 	rpc := getenv("GRAPH_RPC_URL") != ""
 	if rpc && getenv("GRAPH_RPC_SECRET") == "" {

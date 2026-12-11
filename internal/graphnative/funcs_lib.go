@@ -37,7 +37,7 @@ func addLibFuncs(m map[string]scalarFunc) {
 	m["ATAN2"] = scalarFunc{2, 2, doubleFunc("ATAN2", func(v []float64) float64 { return math.Atan2(v[0], v[1]) })}
 	m["POW"] = scalarFunc{2, 2, func(b *binder, args []*cexpr) *cexpr {
 		e := doubleFunc("POW", func(v []float64) float64 { return math.Pow(v[0], v[1]) })(b, args)
-		e.name = "^(" + args[0].name + "," + args[1].name + ")" // measured: pow is the ^ operator
+		e.name = nameOf("^(", args[0].name, ",", args[1].name, ")") // measured: pow is the ^ operator
 		return e
 	}}
 	m["PI"] = scalarFunc{0, 0, func(*binder, []*cexpr) *cexpr {
@@ -71,12 +71,18 @@ func addLibFuncs(m map[string]scalarFunc) {
 	m["SPLIT_PART"] = scalarFunc{3, 3, bindSplitPart}
 	m["LEVENSHTEIN"] = scalarFunc{2, 2, bindLevenshtein}
 	m["REGEXP_FULL_MATCH"] = scalarFunc{2, 2, func(_ *binder, a []*cexpr) *cexpr { return regexMatch(a[0], a[1]) }}
-	m["REGEXP_MATCHES"] = scalarFunc{2, 2, regexFunc("REGEXP_MATCHES", tBool, func(re *regexp.Regexp, s string, _ []any) any { return re.MatchString(s) })}
+	m["REGEXP_MATCHES"] = scalarFunc{2, 2, regexFunc("REGEXP_MATCHES", tBool, func(_ *runner, re *regexp.Regexp, s string, _ []any) any { return re.MatchString(s) })}
 	m["REGEXP_REPLACE"] = scalarFunc{3, 4, regexFunc("REGEXP_REPLACE", tString, regexReplace)}
 	m["REGEXP_EXTRACT"] = scalarFunc{2, 3, regexFunc("REGEXP_EXTRACT", tString, regexExtract)}
 	m["REGEXP_EXTRACT_ALL"] = scalarFunc{2, 3, regexFunc("REGEXP_EXTRACT_ALL", tList, regexExtractAll)}
-	m["REGEXP_SPLIT_TO_ARRAY"] = scalarFunc{2, 2, regexFunc("REGEXP_SPLIT_TO_ARRAY", tList, func(re *regexp.Regexp, s string, _ []any) any {
-		return stringsToList(re.Split(s, -1))
+	m["REGEXP_SPLIT_TO_ARRAY"] = scalarFunc{2, 2, regexFunc("REGEXP_SPLIT_TO_ARRAY", tList, func(r *runner, re *regexp.Regexp, s string, _ []any) any {
+		// Each part is a string header and a list slot.
+		most := r.itemLimit(2*slotBytes, len(s)+1)
+		parts := re.Split(s, most+1)
+		if len(parts) > most {
+			fail(ClassRuntime, bufferFullMessage)
+		}
+		return stringsToList(parts)
 	})}
 	m["TYPEOF"] = scalarFunc{1, 1, bindTypeOf}
 	m["NULLIF"] = scalarFunc{2, 2, bindNullIf}
@@ -190,25 +196,36 @@ func bindPad(left bool) func(*binder, []*cexpr) *cexpr {
 		stringArg("LPAD", args, 0)
 		stringArg("LPAD", args, 2)
 		return nullable(tString, args, func(r *runner, v []any) any {
-			s, n, p := []rune(v[0].(string)), int(toInt64(v[1])), []rune(v[2].(string))
+			str, n, pat := v[0].(string), toInt64(v[1]), v[2].(string)
 			if n <= 0 {
 				return ""
 			}
-			if n <= len(s) {
-				return string(s[:n])
+			count := int64(utf8.RuneCountInString(str))
+			if n <= count {
+				return runeRange(str, 0, n)
 			}
-			if len(p) == 0 {
-				return string(s)
+			if pat == "" {
+				return str
 			}
-			r.checkTransient(n * 4)
-			pad := make([]rune, 0, n-len(s))
-			for len(pad) < n-len(s) {
-				pad = append(pad, p[len(pad)%len(p)])
+			// The padding is n - count characters cycling through pat:
+			// whole copies of it and a prefix, bounded like repeat's result.
+			p := []rune(pat)
+			padLen := n - count
+			rem := padLen % int64(len(p))
+			padBytes := repeatBytes(int64(len(pat)), padLen/int64(len(p))) + int64(len(string(p[:rem])))
+			r.checkTransient(int64(len(str)) + padBytes)
+			var b strings.Builder
+			b.Grow(len(str) + int(padBytes))
+			if !left {
+				b.WriteString(str)
+			}
+			for i := int64(0); i < padLen; i++ {
+				b.WriteRune(p[i%int64(len(p))])
 			}
 			if left {
-				return string(pad) + string(s)
+				b.WriteString(str)
 			}
-			return string(s) + string(pad)
+			return b.String()
 		})
 	}
 }
@@ -235,11 +252,14 @@ func bindConcatWS(_ *binder, args []*cexpr) *cexpr {
 			return nil
 		}
 		var parts []string
+		n := int64(0)
 		for _, a := range args[1:] {
 			if v := a.eval(r, row); v != nil {
 				parts = append(parts, v.(string))
+				n += int64(len(v.(string)) + len(sep.(string)))
 			}
 		}
+		r.checkTransient(n)
 		return strings.Join(parts, sep.(string))
 	}}
 }
@@ -250,28 +270,48 @@ func bindSplitPart(_ *binder, args []*cexpr) *cexpr {
 	stringArg("SPLIT_PART", args, 0)
 	stringArg("SPLIT_PART", args, 1)
 	return nullable(tString, args, func(_ *runner, v []any) any {
-		parts := strings.Split(v[0].(string), v[1].(string))
-		i := toInt64(v[2])
-		if i < 1 || i > int64(len(parts)) {
+		return splitPart(v[0].(string), v[1].(string), toInt64(v[2]))
+	})
+}
+
+// splitPart is s's i-th part between seps, 1-based, "" out of range,
+// found without splitting all of s.
+func splitPart(s, sep string, i int64) string {
+	if i < 1 {
+		return ""
+	}
+	if sep == "" {
+		// strings.Split(s, "") splits into characters.
+		return runeRange(s, i-1, i)
+	}
+	for ; i > 1; i-- {
+		at := strings.Index(s, sep)
+		if at < 0 {
 			return ""
 		}
-		return parts[i-1]
-	})
+		s = s[at+len(sep):]
+	}
+	if at := strings.Index(s, sep); at >= 0 {
+		return s[:at]
+	}
+	return s
 }
 
 func bindLevenshtein(_ *binder, args []*cexpr) *cexpr {
 	stringArg("LEVENSHTEIN", args, 0)
 	stringArg("LEVENSHTEIN", args, 1)
 	return nullable(tInt64, args, func(r *runner, v []any) any {
-		a, b := []rune(v[0].(string)), []rune(v[1].(string))
-		r.checkTransient(16 * (len(b) + 1))
-		prev := make([]int, len(b)+1)
+		sa, sb := v[0].(string), v[1].(string)
+		// Two rune slices and two rows of the distance table.
+		r.checkTransient(4*int64(len(sa)+len(sb)) + 16*int64(len(sb)+1))
+		a, b := []rune(sa), []rune(sb)
+		prev, cur := make([]int, len(b)+1), make([]int, len(b)+1)
 		for j := range prev {
 			prev[j] = j
 		}
 		for i := 1; i <= len(a); i++ {
-			r.tick()
-			cur := make([]int, len(b)+1)
+			// Each row is len(b) steps: the deadline is checked by them.
+			r.work(len(b) + 1)
 			cur[0] = i
 			for j := 1; j <= len(b); j++ {
 				cost := 1
@@ -280,7 +320,7 @@ func bindLevenshtein(_ *binder, args []*cexpr) *cexpr {
 				}
 				cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
 			}
-			prev = cur
+			prev, cur = cur, prev
 		}
 		return int64(prev[len(b)])
 	})
@@ -288,16 +328,16 @@ func bindLevenshtein(_ *binder, args []*cexpr) *cexpr {
 
 // regexFunc binds a function of a string, a pattern and options. the dialect's
 // patterns are RE2, as Go's are.
-func regexFunc(name string, k kind, f func(re *regexp.Regexp, s string, opts []any) any) func(*binder, []*cexpr) *cexpr {
+func regexFunc(name string, k kind, f func(r *runner, re *regexp.Regexp, s string, opts []any) any) func(*binder, []*cexpr) *cexpr {
 	return func(_ *binder, args []*cexpr) *cexpr {
 		stringArg(name, args, 0)
 		stringArg(name, args, 1)
-		e := nullable(k, args, func(_ *runner, v []any) any {
+		e := nullable(k, args, func(r *runner, v []any) any {
 			re, err := regexp.Compile(v[1].(string))
 			if err != nil {
 				fail(ClassRuntime, "Runtime exception: invalid regular expression %q", v[1])
 			}
-			return f(re, v[0].(string), v[2:])
+			return f(r, re, v[0].(string), v[2:])
 		})
 		if k == tList {
 			e.elem = tString
@@ -306,13 +346,28 @@ func regexFunc(name string, k kind, f func(re *regexp.Regexp, s string, opts []a
 	}
 }
 
+// itemLimit is how many items of per bytes fit in the pool's room, at
+// most most: the bound a function that cannot count its results first
+// collects them up to.
+func (r *runner) itemLimit(per int64, most int) int {
+	if fit := r.room() / per; fit < int64(most) {
+		return int(max(fit, 0))
+	}
+	return most
+}
+
 // regexReplace replaces the first match, or every match with the 'g'
-// option; \1 in the replacement is a group.
-func regexReplace(re *regexp.Regexp, s string, opts []any) any {
+// option; \1 in the replacement is a group. Matches do not overlap, so
+// the groups a replacement copies add up to at most s per reference:
+// that bounds the result before it is built.
+func regexReplace(r *runner, re *regexp.Regexp, s string, opts []any) any {
 	rep := regexp.MustCompile(`\\(\d)`).ReplaceAllString(opts[0].(string), "$${$1}")
+	refs, n := int64(strings.Count(rep, "$")), int64(len(s))
 	if len(opts) > 1 && strings.Contains(valueString(opts[1]), "g") {
+		r.checkTransient(n + (n+1)*int64(len(rep)) + refs*n)
 		return re.ReplaceAllString(s, rep)
 	}
+	r.checkTransient(n + int64(len(rep)) + refs*n)
 	loc := re.FindStringSubmatchIndex(s)
 	if loc == nil {
 		return s
@@ -328,7 +383,7 @@ func regexGroup(opts []any) int {
 }
 
 // regexExtract is the first match's group, "" without a match (measured).
-func regexExtract(re *regexp.Regexp, s string, opts []any) any {
+func regexExtract(_ *runner, re *regexp.Regexp, s string, opts []any) any {
 	m := re.FindStringSubmatch(s)
 	g := regexGroup(opts)
 	if m == nil || g >= len(m) {
@@ -337,10 +392,17 @@ func regexExtract(re *regexp.Regexp, s string, opts []any) any {
 	return m[g]
 }
 
-func regexExtractAll(re *regexp.Regexp, s string, opts []any) any {
+func regexExtractAll(r *runner, re *regexp.Regexp, s string, opts []any) any {
 	g := regexGroup(opts)
 	out := []any{}
-	for _, m := range re.FindAllStringSubmatch(s, -1) {
+	// Each match is the matcher's group offsets, a slice of the groups,
+	// and the slots of two growing lists: about this much a group.
+	most := r.itemLimit(4*headerBytes+4*slotBytes*int64(re.NumSubexp()+1), len(s)+1)
+	matches := re.FindAllStringSubmatch(s, most+1)
+	if len(matches) > most {
+		fail(ClassRuntime, bufferFullMessage)
+	}
+	for _, m := range matches {
 		if g < len(m) {
 			out = append(out, m[g])
 		}
@@ -411,7 +473,7 @@ func listTypeName(l []any, elem kind) string {
 func bindNullIf(_ *binder, args []*cexpr) *cexpr {
 	failUntypedNull(args[0])
 	k := unify(args, unifyList)
-	return &cexpr{k: k, name: "CASE WHEN EQUALS(" + args[0].name + "," + args[1].name + ") THEN  ELSE " + args[0].name, eval: func(r *runner, row []any) any {
+	return &cexpr{k: k, name: nameOf("CASE WHEN EQUALS(", args[0].name, ",", args[1].name, ") THEN  ELSE ", args[0].name), eval: func(r *runner, row []any) any {
 		a := args[0].eval(r, row)
 		if compareOp(cypher.OpEq, a, args[1].eval(r, row)) == true {
 			return nil
@@ -437,7 +499,7 @@ func bindStructExtract(b *binder, args []*cexpr) *cexpr {
 		}
 	}
 	s := args[0]
-	return &cexpr{k: tAny, name: "STRUCT_EXTRACT(" + s.name + "," + key + ")", eval: func(r *runner, row []any) any {
+	return &cexpr{k: tAny, name: nameOf("STRUCT_EXTRACT(", s.name, ","+key+")"), eval: func(r *runner, row []any) any {
 		if sv, ok := s.eval(r, row).(*structVal); ok {
 			for i, k := range sv.keys {
 				if k == key {
@@ -487,7 +549,7 @@ func bindEndNode(start bool) func(*binder, []*cexpr) *cexpr {
 			v = &varInfo{name: name, k: tNode, tables: allTables(b.cat, true), set: b.sets.intern(b.cat, true, allTables(b.cat, true))}
 		}
 		set := v.set
-		return &cexpr{k: tNode, name: name, v: v, eval: func(r *runner, row []any) any {
+		return &cexpr{k: tNode, name: nameOf(name), v: v, eval: func(r *runner, row []any) any {
 			e, ok := a.eval(r, row).(relRef)
 			if !ok {
 				return nil

@@ -152,7 +152,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNativeHeadroomRefusalPreservesServingGraphAndRetry", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/service_sync.go",
-		Old:  "\tif err := s.replacementHeadroom(ctx); err != nil {\n\t\treturn err\n\t}\n",
+		Old:  "\tif err := s.replacementHeadroom(ctx, sourceRows); err != nil {\n\t\treturn err\n\t}\n",
 		New:  "",
 		Why:  "starting an unadmitted native replacement can kill the worker and replace the serving graph despite a refused allocation",
 	},
@@ -292,6 +292,14 @@ var mutations = []Mutation{
 		New:  "        source: secrets-app\n        target: /secrets\n",
 		Why: "the postgres container reads the app's secrets volume, so a compromised datastore holds " +
 			"the credential encryption key — each container must see only the file generated for it",
+	},
+	{
+		Guard: "TestComposeInitSecretsAddsRPCSecretOnUpgrade", Pkg: "./cmd/graph",
+		File: "deploy/docker-compose/init-secrets.sh",
+		Old:  "grep -q '^GRAPH_RPC_SECRET=' \"$root/app/env\" && exit 0",
+		New:  "exit 0",
+		Why: "an existing compose stack keeps its generated app secrets, so without the upgrade step it never " +
+			"gets GRAPH_RPC_SECRET and serve cannot authenticate to the worker's graph RPC",
 	},
 	// ── goroutine safety ────────────────────────────────────────────────
 	{
@@ -3080,6 +3088,75 @@ var mutations = []Mutation{
 		Old:  "\t\tbatch.Rows = append(batch.Rows, u)", New: "\t\tbatch.Rows = append(batch.Rows[:0], u)",
 		Why: "an in-place score or signal refresh that writes only its last row leaves the native graph serving " +
 			"stale scores and signals the golden refresh answers replaced",
+	},
+	{
+		Guard: "TestPoolBoundsBuiltValues", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/exec.go",
+		Old:  "\tc.r.holdRow(vals)\n", New: "\tc.r.charge(slotBytes*int64(len(vals)) + entryBytes)\n",
+		Why: "a result row charged a slot per cell whatever its values hold lets a 16 MB string per row fill " +
+			"the worker's heap while the pool reads almost empty",
+	},
+	{
+		Guard: "TestPoolReleasesEachRowsValues", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/mem.go",
+		Old:  "\tr.pool.used.Add(m - r.scratch)\n\tr.scratch = m\n}", New: "\t_ = m\n}",
+		Why: "values a row's expressions built, never released once the row has passed on, charge a scan " +
+			"for every row it ever read, so a large graph fails with the buffer-pool error",
+	},
+	{
+		Guard: "TestHugeSizesAreRefused", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/funcs_more.go",
+		Old:  "\tif s > 0 && n > maxRange/s {", New: "\tif s*n > maxRange {",
+		Why: "a repeat size computed as a product wraps for a huge count and passes the cap, and the " +
+			"allocation panics the worker",
+	},
+	{
+		Guard: "TestDeadlineStopsLongFunction", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/funcs_lib.go",
+		Old:  "\t\t\tr.work(len(b) + 1)\n", New: "\t\t\t_ = r\n",
+		Why: "a function that computes for seconds without allocating never checks the query's deadline, " +
+			"so a timed-out query keeps its slot and its CPU",
+	},
+	{
+		Guard: "TestPanicIsQueryError", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/exec.go",
+		Old:  "\t\t\trows, err = nil, recovered(ctx, rec)", New: "\t\t\tpanic(rec)",
+		Why: "an executor panic re-raised from Run takes the worker down with every query it serves",
+	},
+	{
+		Guard: "TestFoldRunsNoFunction", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/bind.go",
+		Old:  "\tif !isConstant(x) || hasFunctionCall(x) {", New: "\tif !isConstant(x) {",
+		Why: "a constant function call folded at bind time runs with no deadline and no pool under the " +
+			"compile, so levenshtein or lpad of a huge constant stalls or exhausts the worker",
+	},
+	{
+		Guard: "TestCompileHonoursContext", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/expr.go",
+		Old:  "\tb.fold.tick() // a long expression's binding stops with the compile's context\n", New: "",
+		Why: "a compile that never checks its context binds a huge expression past the query's deadline",
+	},
+	{
+		Guard: "TestCompileLongExpressionIsLinear", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/expr_ops.go",
+		Old:  "name: nameOf(string(sym)+\"(\", ln, \",\", rn, \")\"), deps",
+		New:  "name: nameOf(string(sym) + \"(\" + ln.String() + \",\" + rn.String() + \")\"), deps",
+		Why: "a name rendered into a string at every level copies each operand's name into its parent's, " +
+			"and a 200k-term expression takes seconds to bind",
+	},
+	{
+		Guard: "TestSlowQueryDoesNotBlockWriter", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service.go",
+		Old:  "\treturn db.ReadCypher(ctx, defaultQueryTimeout, fn)",
+		New:  "\ts.mu.RLock()\n\tdefer s.mu.RUnlock()\n\treturn db.ReadCypher(ctx, defaultQueryTimeout, fn)",
+		Why: "a caller query that holds the swap lock while it compiles and runs blocks every score " +
+			"refresh, signal refresh and graph swap behind it, and every reader behind them",
+	},
+	{
+		Guard: "TestNativeCompileHonoursContext", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_engine.go",
+		Old:  "graphnative.Compile(ctx, e.cat,", New: "graphnative.Compile(context.Background(), e.cat,",
+		Why: "a compile outside the query's deadline can bind for as long as the caller's text makes it",
 	},
 	{
 		Guard: "TestSavedQueryDetectionKeys", Pkg: "./cmd/graph",

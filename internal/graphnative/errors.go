@@ -1,8 +1,12 @@
 package graphnative
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
+
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // Class is how a caller must treat a failed query; graphstore maps each class
@@ -45,3 +49,16 @@ const interruptedMessage = "Interrupted."
 // bufferFullMessage is the graph engine's message when a result outgrows its buffer
 // pool; the executor uses it for a result over its cell cap.
 const bufferFullMessage = "Buffer manager exception: Unable to allocate memory! The buffer pool is full and no memory could be freed!"
+
+// recovered is the error a panic in Compile or Run becomes. A query failure
+// is its own error; any other panic is a bug in the executor, logged with
+// its stack and returned as a runtime failure of that one query, so a
+// query cannot take the worker down.
+func recovered(ctx context.Context, rec any) *Error {
+	if qe, ok := rec.(queryError); ok {
+		return qe.err
+	}
+	log.FromContext(ctx).Error().Interface("panic", rec).Bytes("stack", debug.Stack()).
+		Msg("graphnative: query panicked")
+	return newError(ClassRuntime, "Runtime exception: internal error: %v", rec)
+}

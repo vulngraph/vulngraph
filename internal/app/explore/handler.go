@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"sync"
 	"time"
 
@@ -30,8 +29,8 @@ type CypherRunner interface {
 
 // NodeStatsProvider is the graph engine's own account of its size and build
 // state, behind GET /api/graph/{status,stats} and MCP get_graph_stats.
-// *graphstore.Service (in-process replica), *EngineRPCRepo (worker RPC) and
-// *TieredStats satisfy it. When nil, Status reports not_configured and Stats
+// *graphstore.Service (in the worker) and *EngineRPCRepo (serve, over the
+// worker RPC) satisfy it. When nil, Status reports not_configured and Stats
 // answers 503.
 type NodeStatsProvider interface {
 	NodeCounts(ctx context.Context) (assets, roles, repos int64, err error)
@@ -307,31 +306,6 @@ type statusResponse struct {
 	NodeCount      *int64            `json:"node_count,omitempty"`
 	LastBuiltAt    *time.Time        `json:"last_built_at,omitempty"`
 	StaleSeconds   *int              `json:"stale_seconds,omitempty"`
-	// MultiHopMayBeIncomplete is absent until a loaded build recorded its
-	// node-table sizes; false is a measurement, never a default.
-	MultiHopMayBeIncomplete *bool                   `json:"multi_hop_may_be_incomplete,omitempty"`
-	OversizedNodeTables     []nodeTableSizeResponse `json:"oversized_node_tables,omitempty"`
-}
-
-// nodeTableSizeResponse is one node table above one engine node group.
-type nodeTableSizeResponse struct {
-	Label string `json:"label"`
-	Rows  int64  `json:"rows"`
-}
-
-// multiHopFields renders GraphHealth's multi-hop guard: nil when nothing was
-// measured, and the oversized tables sorted by label.
-func multiHopFields(hl GraphHealth) (*bool, []nodeTableSizeResponse) {
-	incomplete, known := hl.MultiHopMayBeIncomplete()
-	if !known {
-		return nil, []nodeTableSizeResponse{}
-	}
-	tables := make([]nodeTableSizeResponse, 0, len(hl.OversizedNodeTables))
-	for label, rows := range hl.OversizedNodeTables {
-		tables = append(tables, nodeTableSizeResponse{Label: label, Rows: rows})
-	}
-	sort.Slice(tables, func(i, j int) bool { return tables[i].Label < tables[j].Label })
-	return &incomplete, tables
 }
 
 // Status reports whether the graph engine has a built graph to serve.
@@ -365,7 +339,6 @@ func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 		stale := int(time.Since(t).Seconds())
 		resp.LastBuiltAt, resp.StaleSeconds = &built, &stale
 	}
-	resp.MultiHopMayBeIncomplete, resp.OversizedNodeTables = multiHopFields(hl)
 	writeJSON(r.Context(), w, http.StatusOK, resp)
 }
 
@@ -375,10 +348,6 @@ type statsResponse struct {
 	Nodes       statsNodes `json:"nodes"`
 	LastRebuilt *time.Time `json:"last_rebuilt"`
 	Ready       bool       `json:"ready"`
-	// MultiHopMayBeIncomplete is null until a loaded build recorded its
-	// node-table sizes.
-	MultiHopMayBeIncomplete *bool                   `json:"multi_hop_may_be_incomplete"`
-	OversizedNodeTables     []nodeTableSizeResponse `json:"oversized_node_tables"`
 }
 
 type statsNodes struct {
@@ -417,7 +386,6 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 		built := hl.LastBuiltAt.UTC()
 		resp.LastRebuilt = &built
 	}
-	resp.MultiHopMayBeIncomplete, resp.OversizedNodeTables = multiHopFields(hl)
 	writeJSON(r.Context(), w, http.StatusOK, resp)
 }
 

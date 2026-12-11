@@ -6,6 +6,7 @@ package graphnative
 
 import (
 	"math"
+	"math/big"
 	"slices"
 	"strings"
 )
@@ -43,19 +44,15 @@ func bindRange(_ *binder, args []*cexpr) *cexpr {
 		if step == 0 {
 			fail(ClassRuntime, "Runtime exception: Step of range cannot be 0.")
 		}
-		var out []any
-		for i := from; (step > 0 && i <= to) || (step < 0 && i >= to); i += step {
-			if len(out) == maxRange {
-				fail(ClassRuntime, bufferFullMessage)
-			}
-			if len(out)%tickEvery == 0 {
-				r.checkTransient(slotBytes * (len(out) + tickEvery))
-			}
-			r.tick()
-			out = append(out, i)
+		n := rangeLen(from, to, step)
+		if n > maxRange {
+			fail(ClassRuntime, bufferFullMessage)
 		}
-		if out == nil {
-			out = []any{}
+		r.alloc(slotsBytes(int(n)))
+		out := make([]any, n)
+		for i := range out {
+			r.tick()
+			out[i] = from + int64(i)*step
 		}
 		return out
 	})
@@ -63,18 +60,38 @@ func bindRange(_ *binder, args []*cexpr) *cexpr {
 	return e
 }
 
+// rangeLen is how many values range(from, to, step) has, computed
+// without overflow; past maxRange it is maxRange + 1.
+func rangeLen(from, to, step int64) int64 {
+	if (step > 0 && from > to) || (step < 0 && from < to) {
+		return 0
+	}
+	span := new(big.Int).Sub(big.NewInt(to), big.NewInt(from))
+	span.Quo(span, big.NewInt(step))
+	if !span.IsInt64() || span.Int64() >= maxRange {
+		return maxRange + 1
+	}
+	return span.Int64() + 1
+}
+
+// repeatBytes is the size of n copies of s bytes, refused past maxRange:
+// the check divides, so a huge n cannot wrap the product.
+func repeatBytes(s, n int64) int64 {
+	if s > 0 && n > maxRange/s {
+		fail(ClassRuntime, bufferFullMessage)
+	}
+	return s * n
+}
+
 func bindRepeat(_ *binder, args []*cexpr) *cexpr {
 	stringArg("REPEAT", args, 0)
 	return nullable(tString, args, func(r *runner, v []any) any {
 		n := toInt64(v[1])
 		s := v[0].(string)
-		if n <= 0 {
+		if n <= 0 || s == "" {
 			return ""
 		}
-		if int64(len(s))*n > maxRange {
-			fail(ClassRuntime, bufferFullMessage)
-		}
-		r.checkTransient(len(s) * int(n))
+		r.checkTransient(repeatBytes(int64(len(s)), n))
 		return strings.Repeat(s, int(n))
 	})
 }
@@ -82,7 +99,7 @@ func bindRepeat(_ *binder, args []*cexpr) *cexpr {
 func bindToString(_ *binder, args []*cexpr) *cexpr {
 	failUntypedNull(args[0])
 	e := nullable(tString, args, func(r *runner, v []any) any { return castValue(v[0], tString) })
-	e.name = "TO_STRING(" + args[0].name + ")"
+	e.name = nameOf("TO_STRING(", args[0].name, ")")
 	return e
 }
 
@@ -95,7 +112,11 @@ func bindReplace(_ *binder, args []*cexpr) *cexpr {
 		stringArg("REPLACE", args, i)
 	}
 	return nullable(tString, args, func(r *runner, v []any) any {
-		return strings.ReplaceAll(v[0].(string), v[1].(string), v[2].(string))
+		s, old, rep := v[0].(string), v[1].(string), v[2].(string)
+		if grow := int64(len(rep)) - int64(len(old)); grow > 0 {
+			r.checkTransient(int64(len(s)) + int64(strings.Count(s, old))*grow)
+		}
+		return strings.ReplaceAll(s, old, rep)
 	})
 }
 
@@ -103,7 +124,10 @@ func bindStringSplit(_ *binder, args []*cexpr) *cexpr {
 	stringArg("STRING_SPLIT", args, 0)
 	stringArg("STRING_SPLIT", args, 1)
 	e := nullable(tList, args, func(r *runner, v []any) any {
-		parts := strings.Split(v[0].(string), v[1].(string))
+		s, sep := v[0].(string), v[1].(string)
+		// Each part is a string header and a list slot.
+		r.checkTransient(int64(strings.Count(s, sep)+1) * (slotBytes + slotBytes))
+		parts := strings.Split(s, sep)
 		out := make([]any, len(parts))
 		for i, p := range parts {
 			out[i] = p
@@ -137,7 +161,9 @@ func bindListConcat(_ *binder, args []*cexpr) *cexpr {
 		fail(ClassRejected, "Binder exception: Cannot bind LIST_CONCAT with parameter type %s and %s.", typeName(args[0]), typeName(args[1]))
 	}
 	e := nullable(tList, args, func(r *runner, v []any) any {
-		return append(slices.Clone(v[0].([]any)), v[1].([]any)...)
+		a, c := v[0].([]any), v[1].([]any)
+		r.checkTransient(slotsBytes(len(a) + len(c)))
+		return append(slices.Clip(a), c...)
 	})
 	e.elem = joinKind(args[0].elem, args[1].elem)
 	return e
@@ -153,8 +179,9 @@ func bindListDistinct(_ *binder, args []*cexpr) *cexpr {
 			if x == nil {
 				continue
 			}
-			k := rowKey([]any{x})
+			k := r.keyOf([]any{x})
 			if !seen[k] {
+				r.alloc(int64(len(k)+entryBytes) + slotBytes)
 				seen[k] = true
 				out = append(out, x)
 			}

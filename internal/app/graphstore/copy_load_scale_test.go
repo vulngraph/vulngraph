@@ -86,7 +86,7 @@ func TestBulkSyncCopyScale(t *testing.T) {
 	t.Logf("COPY bulk load of %d nodes / %d edges took %s", len(assets), len(edges), elapsed)
 
 	// The old path took many minutes; COPY must be dramatically faster. Generous local bound.
-	require.Less(t, elapsed, 90*time.Second, "COPY load too slow — possible regression toward the wedge")
+	require.Less(t, elapsed, 90*time.Second*raceSlowdown, "COPY load too slow — possible regression toward the wedge")
 
 	got := countQuery(t, wc, `MATCH (a:Asset) RETURN count(a)`)
 	require.Positive(t, got)
@@ -175,6 +175,6 @@ func TestBulkSyncCopyScaleVerifiedExpiredCost(t *testing.T) {
 	// well inside a rebuild's noise, i.e. the added Go-side work (the extra
 	// candidate-collection pass over the edge slice, plus indexing the verified
 	// set) is not itself a second bottleneck stacked on top of the network cost.
-	require.Less(t, elapsed-500*time.Millisecond, 20*time.Second,
+	require.Less(t, elapsed-500*time.Millisecond, 20*time.Second*raceSlowdown,
 		"verified-expiry Go-side overhead (excluding the simulated CH round trip) is too large")
 }

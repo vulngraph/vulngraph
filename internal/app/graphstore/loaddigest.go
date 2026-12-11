@@ -252,9 +252,9 @@ const (
 // satisfies it — declared here rather than imported so graphstore keeps no infra
 // dependency, and wired from cmd/graph.
 //
-// Recorded INSIDE the service, not in the caller's closure: an observation in the
-// worker's graph-engine-sync closure would never see a serve-pod rebuild, even though
-// both pods expose /metrics.
+// Recorded INSIDE the service, not in the caller's closure: only the service
+// knows which path (full, signals, noop) a sync took and how long each phase of
+// a full rebuild ran.
 type SyncRecorder interface {
 	ObserveEngineSync(path string, seconds float64)
 	// ObserveEnginePhase attributes one phase of a full rebuild. Without it the

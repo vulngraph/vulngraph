@@ -30,8 +30,8 @@ export function baselineLabel(q: SavedQuery): string {
   return q.schedule ? "No baseline yet: no scheduled run has completed" : "Manual only: no change-detection baseline";
 }
 
-// LastAttempt shows the newest run whatever its outcome; a failed, truncated
-// or possibly incomplete one is the detection's real health, so it is red.
+// LastAttempt shows the newest run whatever its outcome; a failed or truncated
+// one is the detection's real health, so it is red.
 function LastAttempt({ q }: { q: SavedQuery }) {
   if (!q.last_attempt_at) {
     return <div className="mt-0.5 text-[11px] text-text-3">Never run</div>;
@@ -45,12 +45,7 @@ function LastAttempt({ q }: { q: SavedQuery }) {
       </div>
     );
   }
-  const what =
-    q.last_attempt_status === "truncated"
-      ? "truncated, result incomplete"
-      : q.last_attempt_status === "incomplete"
-        ? "may be incomplete"
-        : "failed";
+  const what = q.last_attempt_status === "truncated" ? "truncated, result incomplete" : "failed";
   return (
     <div role="status" className="mt-0.5 text-[11px] font-medium text-red" title={q.last_attempt_error}>
       Last run {when} ({how}) {what}

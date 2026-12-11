@@ -49,8 +49,8 @@ func openGraphDBWith(getenv func(string) string, open graphOpener) (*graphstore.
 	if getenv("GRAPH_RPC_PORT") == "" {
 		return nil, nil
 	}
-	// GRAPH_MEMORY_MB sizes the replacement-graph headroom check, the result
-	// cap and the query memory pool. Size it together with the container limit.
+	// GRAPH_MEMORY_MB sizes the replacement-graph headroom check until a built
+	// graph has been measured, the result cap and the query memory pool. Size it together with the container limit.
 	memoryMB := workerGraphMemoryMB(getenv)
 	poolSize := 0 // 0 = use graphstore default (8)
 	if v := getenv("GRAPH_POOL_SIZE"); v != "" {
@@ -93,9 +93,9 @@ func severityAdjudicator(ctx context.Context, getenv func(string) string, ch *db
 
 // retryEngineSync keeps rebuilding the worker's in-memory graph with capped backoff
 // until it reports Ready() (or ctx is cancelled). It's the safety net for a
-// failed initial load: without it the worker would sit unready — and serve's
-// Cypher would lean entirely on its own replica — until the next correlate sweep
-// (up to 30 min). A correlate sweep that succeeds first satisfies the loop, so
+// failed initial load: without it the worker would sit unready — serve's
+// Cypher failing and its graph views on the ClickHouse BFS fallback — until
+// the next correlate sweep (up to 30 min). A correlate sweep that succeeds first satisfies the loop, so
 // the two never fight for long (SyncFromSources serialises on the swap lock).
 func retryEngineSync(ctx context.Context, svc *graphstore.Service, syncFn jobs.EngineSyncer) {
 	if svc == nil || syncFn == nil {
@@ -173,9 +173,8 @@ func engineSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc *
 		return nil
 	}
 	signals := &graphSignalSource{findings: findingSvc, epss: epssCache}
-	// Record the sync path from INSIDE graphstore, not in this closure: an
-	// observation here would miss every serve-pod rebuild even though both pods
-	// expose /metrics.
+	// Record the sync path from INSIDE graphstore, not in this closure: only
+	// the service knows which path (full, signals, noop) a sync took.
 	svc.WithSyncMetrics(metrics)
 
 	return jobs.EngineSyncFn(func(ctx context.Context) error {

@@ -563,27 +563,16 @@ func (s *Service) toolRunCypher(ctx context.Context, inputJSON string) (string, 
 		count = len(result.Rows)
 	}
 	payload := map[string]any{
-		"nodes":                       result.Nodes,
-		"edges":                       result.Edges,
-		"columns":                     result.Columns,
-		"rows":                        result.Rows,
-		"truncated":                   result.Truncated,
-		"count":                       count,
-		"multi_hop_may_be_incomplete": result.MultiHopMayBeIncomplete,
-	}
-	if result.MultiHopMayBeIncomplete {
-		payload["warning"] = multiHopWarning
+		"nodes":     result.Nodes,
+		"edges":     result.Edges,
+		"columns":   result.Columns,
+		"rows":      result.Rows,
+		"truncated": result.Truncated,
+		"count":     count,
 	}
 	out, _ := json.Marshal(payload)
 	return string(out), false
 }
-
-// multiHopWarning goes to the model with a result the graph engine flagged, so
-// it does not report a possibly short multi-hop answer as the whole picture.
-const multiHopWarning = "A graph node table is above one engine node group (the former engine's node-group bug): " +
-	"multi-hop and variable-length matches in this query may have missed relationships, so " +
-	"fewer paths than exist may be listed. Single-hop matches are unaffected. Tell the user " +
-	"the result may be incomplete; never present a missing path as proof there is none."
 
 func (s *Service) toolListFindings(ctx context.Context, inputJSON string) (string, bool) {
 	var in struct {

@@ -12,7 +12,7 @@ import (
 // percentile binds PERCENTILECONT(x, p) and PERCENTILEDISC(x, p): x numeric
 // and p a constant between 0 and 1 (named as the dialect names them, measured:
 // PERCENTILECONT(x,0.500000)).
-func (b *binder) percentile(name string, arg *cexpr, args []cypher.Expr) (float64, string) {
+func (b *binder) percentile(name string, arg *cexpr, args []cypher.Expr) (float64, ename) {
 	if !arg.k.numeric() && arg.k != tAny {
 		fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments:\nActual:   (%s,DOUBLE)", name, typeName(arg))
 	}
@@ -28,11 +28,11 @@ func (b *binder) percentile(name string, arg *cexpr, args []cypher.Expr) (float6
 	if len(p.deps) > 0 || hasParameter(args[1]) {
 		fail(ClassRejected, "Binder exception: The percentile of %s must be a constant.", name)
 	}
-	f, ok := p.eval(nil, nil).(float64)
+	f, ok := b.constantValue(p).(float64)
 	if !ok || f < 0 || f > 1 {
 		fail(ClassRejected, "Binder exception: %s percentile must be between 0.0 and 1.0.", map[string]string{"PERCENTILECONT": "percentileCont", "PERCENTILEDISC": "percentileDisc"}[name])
 	}
-	return f, arg.name + "," + p.name
+	return f, nameOf(arg.name, ",", p.name)
 }
 
 // percentileOf is the p-th percentile of vals: interpolated between the two

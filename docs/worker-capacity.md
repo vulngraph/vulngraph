@@ -116,8 +116,10 @@ a guarantee that every workload fits any container**. A single collector still
 returns its assets and edges as one complete Result, and its findings too unless
 it streams them (`collect.FindingStreamer`; today only the demo collector does);
 decoding, rule context and graph builds may allocate between samples, and a synchronous
-call cannot always stop immediately. Replacement preflight checks the candidate graph
-against `GRAPH_MEMORY_MB` and a container margin, not a proven upper bound on its memory.
+call cannot always stop immediately. Replacement preflight checks the candidate graph's
+estimated size (the served graph's measured size scaled by the incoming asset and edge
+rows; `GRAPH_MEMORY_MB` before any graph was built) and a container margin, not a proven
+upper bound on its memory: the build's transient peak is not counted.
 
 Linux memory readings cover the whole cgroup, including Go, any native allocations
 and charged file cache. No cache bytes are subtracted as guaranteed headroom.

@@ -114,7 +114,7 @@ func logMemoryBudget(ctx context.Context, b memlimit.Budget) {
 }
 
 // workerGraphMemoryMB resolves GRAPH_MEMORY_MB, the memory a replacement graph
-// is checked against.
+// is checked against until a built graph has been measured.
 func workerGraphMemoryMB(getenv func(string) string) int {
 	return envInt(getenv, "GRAPH_MEMORY_MB", defaultGraphMemoryMB)
 }

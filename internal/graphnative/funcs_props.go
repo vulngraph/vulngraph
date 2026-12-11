@@ -39,7 +39,7 @@ func bindProperties(b *binder, args []*cexpr) *cexpr {
 		}
 		return out
 	}}
-	e.name = "PROPERTIES(" + l.name + "," + name + ")"
+	e.name = nameOf("PROPERTIES(", l.name, ","+name+")")
 	return e
 }
 

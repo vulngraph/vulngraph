@@ -503,21 +503,10 @@ components:
             ready: a built graph is serving.
         worker_capacity:
           allOf: [{ $ref: '#/components/schemas/WorkerCapacity' }]
-          description: 'Capacity of the graph-owning worker. Absent for old/unreachable workers or a serving replica without worker capacity instrumentation; absence is not evidence of spare capacity.'
+          description: 'Capacity of the graph-owning worker. Absent when the worker is unreachable or reports no capacity; absence is not evidence of spare capacity.'
         node_count: { type: integer, description: 'Asset nodes in the loaded graph. Absent when the state is not_configured or unknown.' }
         last_built_at: { type: string, format: date-time, description: 'When the loaded graph was built. Absent when the graph was never built or its state is unknown, never a substitute "now".' }
         stale_seconds: { type: integer, description: Seconds since last_built_at; absent with it. }
-        multi_hop_may_be_incomplete: { type: boolean, description: 'Legacy warning from workers running the former engine (its node-group bug). The native engine reports false after loading a graph. Absent when no build has recorded its table sizes, or the state is unknown. This field does not measure other forms of incompleteness.' }
-        oversized_node_tables:
-          type: array
-          description: 'Legacy warnings from older workers, sorted by label. The native engine returns none. Absent when there are none or nothing was measured.'
-          items: { $ref: '#/components/schemas/OversizedNodeTable' }
-    OversizedNodeTable:
-      type: object
-      required: [label, rows]
-      properties:
-        label: { type: string, description: 'Graph node table, e.g. Package.' }
-        rows: { type: integer, description: 'Rows in the table after the last load.' }
     QueryHealth:
       type: object
       required: [name, healthy, probed]
@@ -529,7 +518,7 @@ components:
         error: { type: string, description: 'Fixed category when a probe failed ("probe failed (see server logs)" or "probe timed out"); the raw engine error is logged, not returned.' }
     GraphStats:
       type: object
-      required: [nodes, last_rebuilt, ready, multi_hop_may_be_incomplete, oversized_node_tables]
+      required: [nodes, last_rebuilt, ready]
       properties:
         nodes:
           type: object
@@ -540,11 +529,6 @@ components:
             repos: { type: integer }
         last_rebuilt: { type: [string, 'null'], format: date-time, description: 'When the loaded graph was built; null when it was never built.' }
         ready: { type: boolean, description: 'The engine reports a completed build that loaded at least one node.' }
-        multi_hop_may_be_incomplete: { type: [boolean, 'null'], description: 'As in GraphStatus; null when no build has recorded its table sizes.' }
-        oversized_node_tables:
-          type: array
-          description: 'The node tables above one node group, sorted by label; empty when there are none or nothing was measured.'
-          items: { $ref: '#/components/schemas/OversizedNodeTable' }
     Direction:
       type: string
       enum: [out, in, both]
@@ -639,7 +623,6 @@ components:
           items:
             type: object
             additionalProperties: true
-        multi_hop_may_be_incomplete: { type: boolean, description: 'Legacy warning from an older worker affected by the former engine node-group bug (see GraphStatus). The native engine never sets it.' }
     NLResult:
       type: object
       description: A graph result plus the Cypher that was generated and run.
@@ -662,7 +645,6 @@ components:
           items:
             type: object
             additionalProperties: true
-        multi_hop_may_be_incomplete: { type: boolean, description: 'Legacy warning from an older worker affected by the former engine node-group bug (see GraphStatus). The native engine never sets it.' }
         generated_cypher: { type: string, description: "The Cypher query Claude generated and executed." }
     TranslateRequest:
       type: object

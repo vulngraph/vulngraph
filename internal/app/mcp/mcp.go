@@ -256,7 +256,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	if stats != nil {
 		h.register(tool{
 			Name:        "get_graph_stats",
-			Description: "Returns node counts (assets, IAM roles, repos) in the security knowledge graph, whether the graph engine has a completed, non-empty build loaded (ready), when it was last built (last_built_at, null if never built), and multi_hop_may_be_incomplete: true when a node table (listed in oversized_node_tables) is above one engine node group, so multi-hop and variable-length Cypher can miss relationships and fewer attack paths than exist may come back (null when no build was measured). Use to gauge graph coverage before running Cypher queries.",
+			Description: "Returns node counts (assets, IAM roles, repos) in the security knowledge graph, whether the graph engine has a completed, non-empty build loaded (ready), and when it was last built (last_built_at, null if never built). Use to gauge graph coverage before running Cypher queries.",
 			InputSchema: objSchema(nil),
 			handler: func(ctx context.Context, _ map[string]any) (any, error) {
 				hl, err := stats.GraphHealth(ctx)
@@ -272,24 +272,14 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 					t := hl.LastBuiltAt.UTC()
 					lastBuilt = &t
 				}
-				var multiHop *bool
-				if incomplete, known := hl.MultiHopMayBeIncomplete(); known {
-					multiHop = &incomplete
-				}
-				oversized := hl.OversizedNodeTables
-				if oversized == nil {
-					oversized = map[string]int64{}
-				}
 				return map[string]any{
 					"nodes": map[string]int64{
 						"assets": assets,
 						"roles":  roles,
 						"repos":  repos,
 					},
-					"ready":                       hl.Ready,
-					"last_built_at":               lastBuilt,
-					"multi_hop_may_be_incomplete": multiHop,
-					"oversized_node_tables":       oversized,
+					"ready":         hl.Ready,
+					"last_built_at": lastBuilt,
 				}, nil
 			},
 		})
@@ -343,9 +333,6 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 					"edges":     res.Edges,
 					"truncated": res.Truncated,
 					"count":     map[string]int{"nodes": len(res.Nodes), "edges": len(res.Edges)},
-					// True when a multi-hop or variable-length match here may
-					// have missed relationships (see get_graph_stats).
-					"multi_hop_may_be_incomplete": res.MultiHopMayBeIncomplete,
 				}
 				// Scalar/aggregate results (count/sum/…) — surface so the model can
 				// answer "how many …?" instead of seeing an empty node set.

@@ -41,8 +41,7 @@ func (b *binder) caseExpr(x *cypher.Case) *cexpr {
 	if folded, ok := foldCase(x, subj, thens, els); ok {
 		return folded
 	}
-	var name strings.Builder
-	name.WriteString("CASE")
+	name := []any{"CASE"}
 	all := []*cexpr{subj}
 	for i, when := range whens {
 		whenName := when.name
@@ -53,18 +52,17 @@ func (b *binder) caseExpr(x *cypher.Case) *cexpr {
 			if when.k != subj.k && when.k != tAny && subj.k != tAny {
 				wn = castName(when, subj.k)
 			}
-			whenName = "EQUALS(" + subj.name + "," + wn + ")"
+			whenName = nameOf("EQUALS(", subj.name, ",", wn, ")")
 		}
-		name.WriteString(" WHEN " + whenName + " THEN " + thens[i].name)
+		name = append(name, " WHEN ", whenName, " THEN ", thens[i].name)
 		all = append(all, when, thens[i])
 	}
+	name = append(name, " ELSE ")
 	if els != nil {
 		all = append(all, els)
-		name.WriteString(" ELSE " + els.name)
-	} else {
-		name.WriteString(" ELSE ")
+		name = append(name, els.name)
 	}
-	return &cexpr{k: k, name: name.String(), deps: mergeDeps(all...), eval: func(r *runner, row []any) any {
+	return &cexpr{k: k, name: nameOf(name...), deps: mergeDeps(all...), eval: func(r *runner, row []any) any {
 		var sv any
 		if subj != nil {
 			sv = subj.eval(r, row)
@@ -178,9 +176,22 @@ func (b *binder) cast(x *cypher.Cast) *cexpr {
 	default:
 		unsupported("CAST to " + x.Type)
 	}
-	return &cexpr{k: k, name: "CAST(" + e.name + ", " + k.String() + ")", deps: e.deps, eval: func(r *runner, row []any) any {
-		return castValue(e.eval(r, row), k)
+	return &cexpr{k: k, name: nameOf("CAST(", e.name, ", "+k.String()+")"), deps: e.deps, eval: func(r *runner, row []any) any {
+		v := e.eval(r, row)
+		if k == tString {
+			return r.text(v)
+		}
+		return castValue(v, k)
 	}}
+}
+
+// text is v cast to STRING, charged: a value's text is about as large as
+// the value, which bounds it before it is built.
+func (r *runner) text(v any) any {
+	r.checkTransient(2 * valueBytes(v, r.room()))
+	s := castValue(v, tString)
+	r.chargeValue(s)
+	return s
 }
 
 func castValue(v any, k kind) any {
@@ -369,7 +380,7 @@ func (b *binder) quantifier(x *cypher.Quantifier) *cexpr {
 	// The dialect rewrites a quantifier to a lambda function, and names it so
 	// (measured: ALL(LIST_CREATION(1,2),x->x > 0), None(…), Single(…)).
 	fn := [...]string{cypher.QuantAll: "ALL", cypher.QuantAny: "ANY", cypher.QuantNone: "None", cypher.QuantSingle: "Single"}[kindQ]
-	name := fn + "(" + list.name + "," + x.Variable + "->" + x.WhereText + ")"
+	name := nameOf(fn+"(", list.name, ","+x.Variable+"->"+x.WhereText+")")
 	return &cexpr{k: tBool, name: name, deps: withoutSlot(mergeDeps(list, where), slot), eval: func(r *runner, row []any) any {
 		lv := list.eval(r, row)
 		if lv == nil {
@@ -380,9 +391,11 @@ func (b *binder) quantifier(x *cypher.Quantifier) *cexpr {
 		for _, e := range items {
 			r.tick()
 			row[slot] = e
+			m := r.mark()
 			if where.eval(r, row) == true {
 				n++
 			}
+			r.releaseTo(m)
 		}
 		switch kindQ {
 		case cypher.QuantAll:

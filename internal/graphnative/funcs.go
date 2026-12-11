@@ -58,7 +58,7 @@ func (b *binder) call(fc *cypher.FunctionCall) *cexpr {
 		}
 	}
 	if isLambdaFunc(name) {
-		return bindLambdaList(b, name, fc)
+		return charged(bindLambdaList(b, name, fc))
 	}
 	args := make([]*cexpr, len(fc.Args))
 	for i, a := range fc.Args {
@@ -78,16 +78,33 @@ func (b *binder) call(fc *cypher.FunctionCall) *cexpr {
 	if len(args) < f.min || (f.max >= 0 && len(args) > f.max) {
 		fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments.", name)
 	}
-	e := f.bind(b, args)
-	if e.name == "" && !e.konst {
-		names := make([]string, len(args))
+	e := charged(f.bind(b, args))
+	if e.name.empty() && !e.konst {
+		names := make([]ename, len(args))
 		for i, a := range args {
 			names[i] = a.name
 		}
-		e.name = name + "(" + strings.Join(names, ",") + ")"
+		e.name = nameOf(name+"(", nameJoin(names, ","), ")")
 	}
 	e.deps = mergeDeps(args...)
 	return e
+}
+
+// charged is e with every value it produces charged to the run's pool:
+// a function's result is a new value, checked against the pool once it is
+// built. A function that can build more than its arguments' size (repeat,
+// lpad, range, …) also checks the size before it builds.
+func charged(e *cexpr) *cexpr {
+	if e.konst {
+		return e
+	}
+	cp := *e
+	cp.eval = func(r *runner, row []any) any {
+		v := e.eval(r, row)
+		r.chargeValue(v)
+		return v
+	}
+	return &cp
 }
 
 func (b *binder) aggregate(name string, fc *cypher.FunctionCall) *cexpr {
@@ -98,7 +115,7 @@ func (b *binder) aggregate(name string, fc *cypher.FunctionCall) *cexpr {
 	b.agg = nil
 	defer func() { b.agg = collector }()
 	spec := &aggSpec{fn: name, distinct: fc.Distinct, star: fc.Star, slot: b.newSlot()}
-	var argName string
+	var argName ename
 	k := tInt64
 	var elemV *varInfo
 	elem := tAny
@@ -106,7 +123,7 @@ func (b *binder) aggregate(name string, fc *cypher.FunctionCall) *cexpr {
 		if name != "COUNT" {
 			fail(ClassRejected, "Binder exception: * is only supported for COUNT.")
 		}
-		argName = "COUNT_STAR()"
+		argName = nameOf("COUNT_STAR()")
 	} else {
 		percentile := name == "PERCENTILECONT" || name == "PERCENTILEDISC"
 		if arity := len(fc.Args); arity != 1 && (!percentile || arity != 2) {
@@ -121,9 +138,9 @@ func (b *binder) aggregate(name string, fc *cypher.FunctionCall) *cexpr {
 			an = idName(spec.arg)
 		}
 		if fc.Distinct {
-			an = "DISTINCT " + an
+			an = nameOf("DISTINCT ", an)
 		}
-		argName = name + "(" + an + ")"
+		argName = nameOf(name+"(", an, ")")
 		switch name {
 		case "COLLECT":
 			k, elem, elemV = tList, spec.arg.k, spec.arg.v
@@ -207,10 +224,22 @@ func stringArg(name string, args []*cexpr, i int) {
 	args[i] = castTo(a, tString)
 }
 
+// stringUnary is a function of one string. Its result is at most a few
+// times its argument (a rune slice is four bytes a character), which it
+// checks against the pool before building.
 func stringUnary(name string, f func(s string) any, k kind) func(*binder, []*cexpr) *cexpr {
 	return func(b *binder, args []*cexpr) *cexpr {
 		stringArg(name, args, 0)
-		return unary(k, func(v any) any { return f(v.(string)) })(b, args)
+		a := args[0]
+		return &cexpr{k: k, eval: func(r *runner, row []any) any {
+			v := a.eval(r, row)
+			if v == nil {
+				return nil
+			}
+			s := v.(string)
+			r.checkTransient(4 * int64(len(s)))
+			return f(s)
+		}}
 	}
 }
 
@@ -274,13 +303,16 @@ func init() {
 				stringArg("CONCAT", args, i)
 			}
 			return &cexpr{k: tString, eval: func(r *runner, row []any) any {
-				var sb strings.Builder
+				parts := make([]string, 0, len(args))
+				n := int64(0)
 				for _, a := range args {
 					if v := a.eval(r, row); v != nil {
-						sb.WriteString(v.(string))
+						parts = append(parts, v.(string))
+						n += int64(len(v.(string)))
 					}
 				}
-				return sb.String()
+				r.checkTransient(n)
+				return strings.Join(parts, "")
 			}}
 		}},
 		"SUBSTR":        {3, 3, bindSubstring},
@@ -353,7 +385,7 @@ func bindLength(_ *binder, args []*cexpr) *cexpr {
 	case tRecRel:
 		e := unary(tInt64, func(v any) any { return int64(len(v.(*pathVal).rels)) })(nil, args)
 		if a.v != nil && a.v.recLen != "" {
-			e.name = a.v.recLen
+			e.name = nameOf(a.v.recLen)
 		}
 		return e
 	case tAny:
@@ -396,11 +428,11 @@ func bindLabel(b *binder, args []*cexpr) *cexpr {
 		parts[id] = n
 	}
 	e := unary(tString, func(v any) any { return b.labelOf(v) })(b, args)
-	e.name = "LABEL(" + idName(a) + ",[" + strings.Join(parts, ",") + "])"
+	e.name = nameOf("LABEL(", idName(a), ",["+strings.Join(parts, ",")+"])")
 	if len(tables) == 1 {
 		// One candidate table folds to its name (measured: labels(a) of
 		// (a:Asset) is the column Asset).
-		e.name = ids[maxID]
+		e.name = nameOf(ids[maxID])
 	}
 	return e
 }
@@ -458,6 +490,7 @@ func bindPathList(nodes bool) func(*binder, []*cexpr) *cexpr {
 				return nil
 			}
 			p := v.(*pathVal)
+			r.checkTransient(slotsBytes(len(p.nodes) + len(p.rels)))
 			if nodes {
 				out := make([]any, len(p.nodes))
 				for i, n := range p.nodes {
@@ -477,21 +510,22 @@ func bindPathList(nodes bool) func(*binder, []*cexpr) *cexpr {
 func bindSubstring(_ *binder, args []*cexpr) *cexpr {
 	stringArg("SUBSTRING", args, 0)
 	s, start, n := args[0], args[1], args[2]
-	return &cexpr{k: tString, name: "SUBSTR(" + s.name + "," + start.name + "," + n.name + ")", eval: func(r *runner, row []any) any {
+	return &cexpr{k: tString, name: nameOf("SUBSTR(", s.name, ",", start.name, ",", n.name, ")"), eval: func(r *runner, row []any) any {
 		sv, st, ln := s.eval(r, row), start.eval(r, row), n.eval(r, row)
 		if sv == nil || st == nil || ln == nil {
 			return nil
 		}
-		runes := []rune(sv.(string))
-		from := int(toInt64(st)) - 1 // The dialect positions are 1-based
+		str := sv.(string)
+		from := toInt64(st) - 1 // The dialect positions are 1-based
 		if from < 0 {
 			return "" // measured: substring('hello', 0, 2) and (-2, 2) are ""
 		}
-		to := min(from+int(toInt64(ln)), len(runes))
-		if from >= len(runes) || to <= from {
+		count := int64(utf8.RuneCountInString(str))
+		n := toInt64(ln)
+		if from >= count || n <= 0 {
 			return ""
 		}
-		return string(runes[from:to])
+		return runeRange(str, from, from+min(n, count-from))
 	}}
 }
 
@@ -504,18 +538,19 @@ func bindLeftRight(left bool) func(*binder, []*cexpr) *cexpr {
 			if sv == nil || nv == nil {
 				return nil
 			}
-			runes := []rune(sv.(string))
-			k := int(toInt64(nv))
+			str := sv.(string)
+			count := int64(utf8.RuneCountInString(str))
+			k := toInt64(nv)
 			if k < 0 {
 				// A negative count drops that many from the other end
 				// (measured: left('hello', -2) is "hel").
-				k = max(len(runes)+k, 0)
+				k = max(count+k, 0)
 			}
-			k = min(k, len(runes))
+			k = min(k, count)
 			if left {
-				return string(runes[:k])
+				return runeRange(str, 0, k)
 			}
-			return string(runes[len(runes)-k:])
+			return runeRange(str, count-k, count)
 		}}
 	}
 }

@@ -83,9 +83,10 @@ type SignalSource interface {
 //
 // The live graph is held behind mu so SyncFromSources can build a replacement
 // in-memory database off to the side and swap it in atomically. Readers take
-// mu.RLock for the full duration of a query (via withRead); the swap takes the
-// write lock, so it waits for in-flight reads to drain before the old database is
-// closed — readers never observe a half-built or freed graph.
+// mu.RLock only to pick up the live engine (via withRead), then compile and
+// run without it: a slow query never holds back a writer or a swap. A reader
+// still running on an engine that was swapped out finishes on it, which the
+// engine allows (GraphEngine.Close), so no reader observes a half-built graph.
 type Service struct {
 	capacity WorkCapacity
 	// Serializes graph mutations while allowing readers during source loads and
@@ -103,7 +104,7 @@ type Service struct {
 	mu                     sync.RWMutex
 	db                     GraphEngine
 	newEngine              EngineFactory // opens every replacement graph
-	replacementBytes       int64         // memory a replacement engine reserves before it opens
+	replacementBytes       int64         // cold-start headroom for a replacement engine: nothing published to measure
 	snapshotPath           string        // GRAPH_SNAPSHOT_PATH; empty = snapshots disabled
 	synced                 atomic.Bool   // true once the first full sync has completed
 	// lastLoadVersion and lastLoadAt describe the last successful read of the
@@ -199,6 +200,10 @@ type Service struct {
 	// with the graph under mu (node_table_stats.go). Nil until a build is
 	// published.
 	nodeTableRows atomic.Pointer[map[string]int64]
+	// liveSize is the served graph's measured size and the source rows it was
+	// built from, swapped in with the graph (service_capacity.go). Nil until a
+	// build is published.
+	liveSize atomic.Pointer[graphSize]
 }
 
 // Ready reports whether the graph is queryable: the initial sync completed AND
@@ -272,10 +277,6 @@ func (s *Service) LastBuiltAt() time.Time {
 // matches the worker RPC, which needs one.
 func (s *Service) GraphHealth(_ context.Context) (explore.GraphHealth, error) {
 	h := explore.GraphHealth{Ready: s.Ready(), NodeCount: s.NodeCount(), LastBuiltAt: s.LastBuiltAt()}
-	// Keep the legacy completeness fields for clients and mixed-version RPC.
-	// The native engine has no node groups; table size never flags paths.
-	_, h.NodeTablesMeasured = s.NodeTableRows()
-	h.OversizedNodeTables = map[string]int64{}
 	if s.capacity != nil {
 		status := s.capacity.Status()
 		h.WorkerCapacity = &status
@@ -305,39 +306,47 @@ func (s *Service) Close() {
 	}
 }
 
-// withRead runs fn against the live graph's shared read connection while holding
-// the swap lock for read, so SyncFromSources cannot swap-and-close the database
-// mid-query. Returns ErrEngineUnavailable if the graph is not open. The pool wait
-// honours ctx and the query is interrupted after timeout or on ctx cancellation,
-// so no reader can hold the swap lock unboundedly.
-func (s *Service) withRead(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
+// engine is the live graph engine, read under the swap lock, which is not
+// held while the caller queries it.
+func (s *Service) engine() (GraphEngine, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.db == nil {
-		return ErrEngineUnavailable
+		return nil, ErrEngineUnavailable
 	}
-	return s.db.Read(ctx, timeout, fn)
+	return s.db, nil
+}
+
+// withRead runs fn against the live graph's read lane. Returns
+// ErrEngineUnavailable if the graph is not open. The swap lock is held only
+// to pick up the engine, so neither compiling nor running a query can block
+// a writer or a swap. The pool wait honours ctx and the query is interrupted
+// after timeout or on ctx cancellation.
+func (s *Service) withRead(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
+	db, err := s.engine()
+	if err != nil {
+		return err
+	}
+	return db.Read(ctx, timeout, fn)
 }
 
 // withCypher is withRead for caller-supplied Cypher: it runs on the dedicated
 // cypherPool so user queries cannot starve internal reads.
 func (s *Service) withCypher(ctx context.Context, fn func(GraphQuerier) error) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.db == nil {
-		return ErrEngineUnavailable
+	db, err := s.engine()
+	if err != nil {
+		return err
 	}
-	return s.db.ReadCypher(ctx, defaultQueryTimeout, fn)
+	return db.ReadCypher(ctx, defaultQueryTimeout, fn)
 }
 
 // withTryRead is the non-blocking variant: returns ErrPoolBusy immediately
 // if every read slot is in use. Used by blast-radius walks in the
 // respond agent to fall back to ClickHouse instead of waiting minutes.
-func (s *Service) withTryRead(fn func(GraphQuerier) error) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.db == nil {
-		return ErrEngineUnavailable
+func (s *Service) withTryRead(ctx context.Context, fn func(GraphQuerier) error) error {
+	db, err := s.engine()
+	if err != nil {
+		return err
 	}
-	return s.db.TryRead(defaultQueryTimeout, fn)
+	return db.TryRead(ctx, defaultQueryTimeout, fn)
 }

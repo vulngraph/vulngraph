@@ -51,21 +51,3 @@ func TestGetGraphStats_ReportsMeasuredReadiness(t *testing.T) {
 	require.Equal(t, built.Format(time.RFC3339), out["last_built_at"])
 	require.Equal(t, map[string]any{"assets": 7.0, "roles": 2.0, "repos": 1.0}, out["nodes"])
 }
-
-// get_graph_stats carries the multi-hop guard: null until a build was
-// measured, then the flag and the oversized tables.
-func TestGetGraphStats_ReportsTheMultiHopGuard(t *testing.T) {
-	out := callGraphStats(t, fakeGraphStats{})
-	require.Contains(t, out, "multi_hop_may_be_incomplete")
-	require.Nil(t, out["multi_hop_may_be_incomplete"], "unmeasured is null, never false")
-
-	out = callGraphStats(t, fakeGraphStats{health: explore.GraphHealth{Ready: true, NodeTablesMeasured: true}})
-	require.Equal(t, false, out["multi_hop_may_be_incomplete"])
-	require.Equal(t, map[string]any{}, out["oversized_node_tables"])
-
-	out = callGraphStats(t, fakeGraphStats{health: explore.GraphHealth{
-		Ready: true, NodeTablesMeasured: true, OversizedNodeTables: map[string]int64{"Package": 131073},
-	}})
-	require.Equal(t, true, out["multi_hop_may_be_incomplete"])
-	require.Equal(t, map[string]any{"Package": 131073.0}, out["oversized_node_tables"])
-}

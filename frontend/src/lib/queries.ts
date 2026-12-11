@@ -641,7 +641,7 @@ export interface SavedQuery {
   last_result_count: number;
   // The newest run of any outcome; absent when the query never ran.
   last_attempt_at?: string;
-  last_attempt_status?: "ok" | "truncated" | "incomplete" | "failed";
+  last_attempt_status?: "ok" | "truncated" | "failed";
   last_attempt_error?: string;
   last_attempt_trigger?: "manual" | "schedule";
 }

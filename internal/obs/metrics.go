@@ -231,7 +231,7 @@ func (m *Metrics) ObserveEngineSync(path string, seconds float64) {
 
 // ObserveEnginePhase attributes one phase of a full graph engine rebuild. Called once per
 // phase per rebuild from inside graphstore, for the same reason ObserveEngineSync is:
-// a serve-pod rebuild must be visible on that pod's own /metrics.
+// only the service sees the phases of a rebuild.
 func (m *Metrics) ObserveEnginePhase(phase string, seconds float64) {
 	if m == nil {
 		return

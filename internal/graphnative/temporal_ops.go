@@ -63,7 +63,7 @@ func temporalArith(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 	default:
 		refuse()
 	}
-	return &cexpr{k: k, name: string(sym) + "(" + l.name + "," + r.name + ")", deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
+	return &cexpr{k: k, name: nameOf(string(sym)+"(", l.name, ",", r.name, ")"), deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
 		a, b := l.eval(rn, row), r.eval(rn, row)
 		if a == nil || b == nil {
 			return nil

@@ -62,7 +62,10 @@ type runner struct {
 	out      [][]any
 	stopped  bool
 	pool     *MemPool
-	held     int64 // bytes charged to pool by this run
+	held     int64 // bytes held for the rest of the run (mem.go)
+	scratch  int64 // bytes of produced values, released per row (mem.go)
+	// folding marks the runner a bind-time fold evaluates with.
+	folding bool
 }
 
 // tickEvery is how many units of work run between interruption checks.
@@ -70,12 +73,16 @@ const tickEvery = 1024
 
 // tick counts one unit of work (a scanned node, an expanded edge, a sorted
 // row) and stops the query once its context is done or its deadline passed.
-func (r *runner) tick() {
+func (r *runner) tick() { r.work(1) }
+
+// work counts n units of work, as one loop iteration that does n steps.
+func (r *runner) work(n int) {
 	if r == nil {
 		return // a constant folded at bind time
 	}
-	r.ticks++
-	if r.ticks%tickEvery != 0 {
+	before := r.ticks
+	r.ticks += n
+	if r.ticks/tickEvery == before/tickEvery {
 		return
 	}
 	r.checkInterrupt()
@@ -121,11 +128,7 @@ func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[stri
 	}
 	defer func() {
 		if rec := recover(); rec != nil {
-			qe, ok := rec.(queryError)
-			if !ok {
-				panic(rec)
-			}
-			rows, err = nil, qe.err
+			rows, err = nil, recovered(ctx, rec)
 		}
 	}()
 	r.checkInterrupt()
@@ -141,9 +144,9 @@ func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[stri
 			seen := map[string]bool{}
 			for _, row := range append(result, r.out...) {
 				r.tick()
-				k := rowKey(row)
+				k := r.keyOf(row)
 				if !seen[k] {
-					r.charge(len(k) + entryBytes)
+					r.charge(int64(len(k) + entryBytes))
 					seen[k] = true
 					merged = append(merged, row)
 				}
@@ -178,7 +181,7 @@ func (c *collector) push(row []any) bool {
 		vals[i] = row[s]
 	}
 	c.r.tick()
-	c.r.charge(slotBytes*len(vals) + entryBytes)
+	c.r.holdRow(vals)
 	c.r.cells += len(vals)
 	if c.r.maxCells > 0 && c.r.cells > c.r.maxCells {
 		fail(ClassRuntime, bufferFullMessage)

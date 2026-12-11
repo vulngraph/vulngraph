@@ -308,7 +308,6 @@ func (s *Service) graph(ctx context.Context) (GraphSection, error) {
 		t := hl.LastBuiltAt.UTC()
 		sec.LastBuiltAt = &t
 	}
-	sec.MultiHopMayBeIncomplete, sec.MultiHopKnown = hl.MultiHopMayBeIncomplete()
 	return sec, nil
 }
 

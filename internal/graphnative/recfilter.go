@@ -54,7 +54,7 @@ func (b *binder) bindRecFilter(f *cypher.RecursiveFilter, v *varInfo, relTables,
 			case onNode:
 				rf.nodePred = append(rf.nodePred, e)
 			case isConstant(c):
-				if e.eval(nil, nil) != true {
+				if b.constantValue(e) != true {
 					rf.relPred = append(rf.relPred, e) // false refuses every hop (measured)
 				}
 			default:

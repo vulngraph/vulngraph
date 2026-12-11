@@ -75,14 +75,7 @@ func (g GraphSection) line() string {
 	if !g.Ready {
 		return "graph: not ready (" + built + "); node counts are not meaningful"
 	}
-	line := fmt.Sprintf("graph: ready; %d assets, %d roles, %d repos; %s", g.Assets, g.Roles, g.Repos, built)
-	switch {
-	case !g.MultiHopKnown:
-		line += "; multi-hop completeness not measured"
-	case g.MultiHopMayBeIncomplete:
-		line += "; multi-hop results may be incomplete"
-	}
-	return line
+	return fmt.Sprintf("graph: ready; %d assets, %d roles, %d repos; %s", g.Assets, g.Roles, g.Repos, built)
 }
 
 func (c ConnectorsSection) line() string {

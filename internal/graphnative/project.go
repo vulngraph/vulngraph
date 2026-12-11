@@ -19,6 +19,8 @@ func (s *projectStage) open(r *runner, next sink) sink {
 }
 
 func (s *projectSink) push(row []any) bool {
+	m := s.r.mark()
+	defer s.r.releaseTo(m)
 	for _, it := range s.items {
 		row[it.slot] = it.e.eval(s.r, row)
 	}
@@ -62,6 +64,8 @@ type unwindSink struct {
 func (s *unwindStage) open(r *runner, next sink) sink { return &unwindSink{r: r, st: s, next: next} }
 
 func (s *unwindSink) push(row []any) bool {
+	m := s.r.mark()
+	defer s.r.releaseTo(m)
 	v := s.st.e.eval(s.r, row)
 	list, _ := v.([]any)
 	for _, e := range list {
@@ -95,11 +99,11 @@ func (s *distinctSink) push(row []any) bool {
 	for i, sl := range s.slots {
 		s.vals[i] = row[sl]
 	}
-	k := rowKey(s.vals)
+	k := s.r.keyOf(s.vals)
 	if s.seen[k] {
 		return true
 	}
-	s.r.charge(len(k) + entryBytes)
+	s.r.charge(int64(len(k) + entryBytes))
 	s.seen[k] = true
 	return s.next.push(row)
 }
@@ -120,8 +124,9 @@ type sortStage struct {
 }
 
 type sortedRow struct {
-	row  []any
-	keys []any
+	row   []any
+	keys  []any
+	bytes int64 // charged to the pool while the row is held
 }
 
 type sortSink struct {
@@ -130,7 +135,6 @@ type sortSink struct {
 	rows []sortedRow
 	next sink
 	keep int // rows a top-k sort keeps; 0 keeps all
-	held int // rows charged to the pool
 }
 
 func (s *sortStage) open(r *runner, next sink) sink {
@@ -164,20 +168,21 @@ func (s *sortSink) less(a, b sortedRow) int {
 
 func (s *sortSink) push(row []any) bool {
 	s.r.tick()
+	m := s.r.mark()
+	defer s.r.releaseTo(m)
 	kv := make([]any, len(s.keys))
 	for i, k := range s.keys {
 		kv[i] = k.e.eval(s.r, row)
 	}
-	if len(s.rows) == s.held {
-		// Held rows are charged once: a top-k sort reuses its slots.
-		s.r.charge(slotBytes*(len(row)+len(kv)) + entryBytes)
-		s.held++
-	}
-	s.rows = append(s.rows, sortedRow{row: slices.Clone(row), keys: kv})
+	n := s.r.holdRow(row) + s.r.holdRow(kv)
+	s.rows = append(s.rows, sortedRow{row: slices.Clone(row), keys: kv, bytes: n})
 	if s.keep > 0 && len(s.rows) >= 2*s.keep+topKSlack {
 		// A stable sort keeps arrival order among ties, so cutting to the
 		// first keep rows is the cut a full sort would make.
 		slices.SortStableFunc(s.rows, s.less)
+		for _, cut := range s.rows[s.keep:] {
+			s.r.uncharge(cut.bytes)
+		}
 		clear(s.rows[s.keep:])
 		s.rows = s.rows[:s.keep]
 	}
@@ -266,6 +271,8 @@ type aggState struct {
 	isum  *big.Int
 	fsum  float64
 	best  any
+	// bestBytes is best's size, held while it is best.
+	bestBytes int64
 }
 
 type aggSink struct {
@@ -283,13 +290,16 @@ func (s *aggStage) open(r *runner, next sink) sink {
 
 func (s *aggSink) push(row []any) bool {
 	s.r.tick()
+	m := s.r.mark()
+	defer s.r.releaseTo(m)
 	for i, k := range s.st.keys {
 		s.kv[i] = k.e.eval(s.r, row)
 	}
-	key := rowKey(s.kv)
+	key := s.r.keyOf(s.kv)
 	g, ok := s.index[key]
 	if !ok {
-		s.r.charge(len(key) + slotBytes*len(row) + entryBytes*(1+len(s.st.aggs)))
+		s.r.charge(int64(len(key) + entryBytes*len(s.st.aggs)))
+		s.r.holdRow(row)
 		g = &aggGroup{row: slices.Clone(row), states: make([]aggState, len(s.st.aggs))}
 		s.index[key] = g
 		s.groups = append(s.groups, g)
@@ -313,17 +323,17 @@ func (st *aggState) add(r *runner, a *aggSpec, row []any) {
 		if st.seen == nil {
 			st.seen = map[string]bool{}
 		}
-		k := rowKey([]any{v})
+		k := r.keyOf([]any{v})
 		if st.seen[k] {
 			return
 		}
-		r.charge(len(k) + entryBytes)
+		r.charge(int64(len(k) + entryBytes))
 		st.seen[k] = true
 	}
 	st.count++
 	switch a.fn {
 	case "COLLECT", "PERCENTILECONT", "PERCENTILEDISC":
-		r.charge(slotBytes)
+		r.charge(slotBytes + valueBytes(v, r.room()))
 		st.list = append(st.list, v)
 	case "SUM", "AVG":
 		if k := kindOf(v); k == tDouble || k == tFloat {
@@ -337,14 +347,23 @@ func (st *aggState) add(r *runner, a *aggSpec, row []any) {
 		}
 	case "MIN", "MAX":
 		if st.best == nil {
-			st.best = v
+			st.keepBest(r, v)
 			return
 		}
 		c, ok := compareValues(v, st.best)
 		if ok && ((a.fn == "MIN" && c < 0) || (a.fn == "MAX" && c > 0)) {
-			st.best = v
+			st.keepBest(r, v)
 		}
 	}
+}
+
+// keepBest makes v MIN's or MAX's value so far, holding its size in place
+// of the value it replaces.
+func (st *aggState) keepBest(r *runner, v any) {
+	r.uncharge(st.bestBytes)
+	st.bestBytes = valueBytes(v, r.room())
+	r.charge(st.bestBytes)
+	st.best = v
 }
 
 func (st *aggState) result(a *aggSpec) any {
@@ -383,18 +402,25 @@ func (s *aggSink) done() {
 	}
 	for _, g := range s.groups {
 		s.r.tick()
-		for i, a := range s.st.aggs {
-			g.row[a.slot] = g.states[i].result(a)
-		}
-		for _, k := range s.st.keys {
-			g.row[k.slot] = k.e.eval(s.r, g.row)
-		}
-		for _, p := range s.st.post {
-			g.row[p.slot] = p.e.eval(s.r, g.row)
-		}
-		if !s.next.push(g.row) {
+		if !s.emit(g) {
 			break
 		}
 	}
 	s.next.done()
+}
+
+// emit evaluates a group's items and passes its row on.
+func (s *aggSink) emit(g *aggGroup) bool {
+	m := s.r.mark()
+	defer s.r.releaseTo(m)
+	for i, a := range s.st.aggs {
+		g.row[a.slot] = g.states[i].result(a)
+	}
+	for _, k := range s.st.keys {
+		g.row[k.slot] = k.e.eval(s.r, g.row)
+	}
+	for _, p := range s.st.post {
+		g.row[p.slot] = p.e.eval(s.r, g.row)
+	}
+	return s.next.push(g.row)
 }

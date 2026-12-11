@@ -88,7 +88,7 @@ func bindLambdaList(b *binder, name string, fc *cypher.FunctionCall) *cexpr {
 		fail(ClassRejected, "Binder exception: %s has data type ANY but LIST was expected.", list.name)
 	}
 	fn := b.bindLambda(l, list)
-	e := &cexpr{name: name + "(" + list.name + "," + l.Text + ")", deps: withoutSlots(mergeDeps(list, fn.body), fn.slots)}
+	e := &cexpr{name: nameOf(name+"(", list.name, ","+l.Text+")"), deps: withoutSlots(mergeDeps(list, fn.body), fn.slots)}
 	switch name {
 	case "LIST_TRANSFORM":
 		e.k, e.elem, e.elemV = tList, fn.body.k, fn.body.v
@@ -97,7 +97,7 @@ func bindLambdaList(b *binder, name string, fc *cypher.FunctionCall) *cexpr {
 			if !ok {
 				return nil
 			}
-			r.checkTransient(slotBytes * len(items))
+			r.checkTransient(slotsBytes(len(items)))
 			out := make([]any, len(items))
 			for i, it := range items {
 				r.tick()
@@ -120,7 +120,11 @@ func bindLambdaList(b *binder, name string, fc *cypher.FunctionCall) *cexpr {
 			for _, it := range items {
 				r.tick()
 				fn.bind(row, it)
-				if fn.body.eval(r, row) == true {
+				// The body's answer holds nothing it built.
+				m := r.mark()
+				keep := fn.body.eval(r, row) == true
+				r.releaseTo(m)
+				if keep {
 					out = append(out, it)
 				}
 			}

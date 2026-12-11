@@ -195,26 +195,6 @@ func TestRun_TruncatedResultIsUnknown(t *testing.T) {
 	assert.Equal(t, ErrResultTruncated.Error(), run.Error)
 }
 
-// A result the graph engine flagged multi-hop-may-be-incomplete still runs the
-// detection (single-hop matches are unaffected), but the run never reads as ok.
-func TestRun_MultiHopMayBeIncompleteIsNeverOK(t *testing.T) {
-	repo := &fakeRepo{}
-	runner := &fakeRunner{res: QueryResult{NodeIDs: []string{"a"}, MultiHopMayBeIncomplete: true}}
-	alerter := &fakeAlerter{}
-	svc := NewService(repo).WithRunner(runner).WithAlerter(alerter).WithReadiness(ready)
-
-	q := SavedQuery{ID: "q1", AlertOnChange: true, LastResultHash: "old"}
-	run, err := svc.Run(context.Background(), q, TriggerSchedule)
-
-	require.NoError(t, err)
-	require.Len(t, repo.recorded, 1)
-	assert.True(t, repo.recorded[0].advance)
-	assert.NotEmpty(t, repo.recorded[0].run.ResultHash)
-	assert.Equal(t, 1, alerter.fired)
-	assert.Equal(t, RunStatusIncomplete, run.Status())
-	assert.Equal(t, RunStatusIncomplete, repo.recorded[0].run.Status())
-}
-
 // A manual run is history only: it never alerts, so it must never move the
 // baseline the scheduled run compares against.
 func TestRun_ManualRunDoesNotAdvanceBaseline(t *testing.T) {
@@ -416,11 +396,4 @@ func TestHandler_CreateInvalidSchedule400(t *testing.T) {
 		assert.Contains(t, rec.Header().Get("Content-Type"), "application/problem+json", tc.method)
 		assert.Contains(t, rec.Body.String(), "minute", tc.method)
 	}
-}
-
-func TestAppendRunError_KeepsTheIncompleteNote(t *testing.T) {
-	got := appendRunError(ErrMultiHopMayBeIncomplete.Error(), "change alert not delivered, baseline kept: smtp down")
-	require.Contains(t, got, ErrMultiHopMayBeIncomplete.Error())
-	require.Contains(t, got, "smtp down")
-	require.Equal(t, "x", appendRunError("", "x"))
 }

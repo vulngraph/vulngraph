@@ -1,6 +1,7 @@
 package graphnative
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -24,8 +25,12 @@ type Options struct {
 // readOnlyMessage is the reason a write is refused with.
 const readOnlyMessage = "the engine plans this query as a write; only read-only queries are permitted"
 
-// Compile parses and binds a query.
-func Compile(cat *Catalog, query string, opts Options) (plan *Plan, err error) {
+// Compile parses and binds a query. It stops, with the interrupted error,
+// once ctx is done.
+func Compile(ctx context.Context, cat *Catalog, query string, opts Options) (plan *Plan, err error) {
+	if ctx.Err() != nil {
+		return nil, newError(ClassInterrupted, interruptedMessage)
+	}
 	q, perr := cypher.Parse(query)
 	if perr != nil {
 		var ce *cypher.Error
@@ -39,13 +44,15 @@ func Compile(cat *Catalog, query string, opts Options) (plan *Plan, err error) {
 	}
 	defer func() {
 		if rec := recover(); rec != nil {
-			qe, ok := rec.(queryError)
-			if !ok {
-				panic(rec)
-			}
-			plan, err = nil, qe.err
+			plan, err = nil, recovered(ctx, rec)
 		}
 	}()
+	// fold evaluates constants at bind time: bounded by ctx, and by a pool
+	// of its own that a costly constant leaves to run time (foldBudget).
+	fold := &runner{ctx: ctx, pool: NewMemPool(foldBytes), folding: true}
+	if d, ok := ctx.Deadline(); ok {
+		fold.deadline = d
+	}
 	plan = &Plan{sets: newPropSets(), cat: cat}
 	params := map[string]any{}
 	for k, v := range opts.Params {
@@ -55,7 +62,7 @@ func Compile(cat *Catalog, query string, opts Options) (plan *Plan, err error) {
 	}
 	branches := append([]*cypher.SingleQuery{q.Head}, unionQueries(q)...)
 	for i, sq := range branches {
-		b := &binder{cat: cat, opts: opts, sets: plan.sets, params: params, sc: newScope(), src: query, plan: plan}
+		b := &binder{cat: cat, opts: opts, sets: plan.sets, params: params, sc: newScope(), src: query, plan: plan, fold: fold}
 		sp, cols := b.bindSingle(sq)
 		if i == 0 {
 			for _, c := range cols {
@@ -145,6 +152,9 @@ type binder struct {
 	// hiddenLambdas are enclosing lambdas' parameters, out of scope in a
 	// nested lambda.
 	hiddenLambdas map[string]bool
+	// fold is the runner constants are evaluated with at bind time; its
+	// ticks also bound the binding itself by the compile's context.
+	fold *runner
 }
 
 func (b *binder) newSlot() int {
@@ -246,7 +256,7 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 			b.agg = nil
 		} else {
 			e = b.expr(it.expr)
-			foldConstant(it.expr, e)
+			b.foldConstant(it.expr, e)
 		}
 		name := it.alias
 		if _, isSub := it.expr.(*cypher.Subquery); isSub && name == "" {
@@ -257,7 +267,7 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 			if _, isVar := it.expr.(*cypher.Variable); !isVar && !isReturn {
 				fail(ClassRejected, "Binder exception: Expression in WITH must be aliased (use AS).")
 			}
-			name = e.name
+			name = e.name.String()
 		}
 		v := &varInfo{name: name, slot: b.newSlot(), k: e.k, elem: e.elem, fields: e.fields}
 		if e.v != nil {
@@ -377,22 +387,74 @@ func (b *binder) constInt(e cypher.Expr, clause string) *cexpr {
 	return c
 }
 
-// predicate binds a WHERE expression, which must be BOOL.
+// predicate binds a WHERE expression, which must be BOOL. What it builds
+// while it is evaluated is released once it has its answer, which holds
+// nothing.
 func (b *binder) predicate(e cypher.Expr) *cexpr {
 	c := b.expr(e)
 	requireBool(c)
-	foldConstant(e, c)
-	return c
+	b.foldConstant(e, c)
+	scoped := *c
+	scoped.eval = func(r *runner, row []any) any {
+		m := r.mark()
+		v := c.eval(r, row)
+		r.releaseTo(m)
+		return v
+	}
+	return &scoped
 }
 
-// foldConstant evaluates an expression of literals once at bind time, for
-// its failure only: The graph engine folds constants as it binds them, so 5 % 0
-// fails before a later item is bound or a row is read (measured: RETURN
-// 5 % 0, [1, 'a'] fails with Modulo by zero, not the list's refusal).
-func foldConstant(x cypher.Expr, e *cexpr) {
-	if isConstant(x) && !hasAggregate(x) {
-		e.eval(nil, nil)
+// foldConstant evaluates an expression of literals and operators once at
+// bind time, for its failure only: The graph engine folds constants as it
+// binds them, so 5 % 0 fails before a later item is bound or a row is read
+// (measured: RETURN 5 % 0, [1, 'a'] fails with Modulo by zero, not the
+// list's refusal). A function call is never folded, so binding runs no
+// function: a costly call is evaluated at run time, under the query's
+// deadline and memory pool. A fold that outgrows foldBytes is dropped the
+// same way.
+func (b *binder) foldConstant(x cypher.Expr, e *cexpr) {
+	if !isConstant(x) || hasFunctionCall(x) {
+		return
 	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			if _, dropped := rec.(foldBudget); !dropped {
+				panic(rec)
+			}
+		}
+	}()
+	m := b.fold.mark()
+	defer b.fold.releaseTo(m)
+	e.eval(b.fold, nil)
+}
+
+// constantValue evaluates a constant the plan needs at bind time (a
+// percentile, a recursive filter's constant conjunct), under the compile's
+// context and fold pool; one that outgrows the pool fails the query.
+func (b *binder) constantValue(e *cexpr) (v any) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			if _, full := rec.(foldBudget); !full {
+				panic(rec)
+			}
+			fail(ClassRuntime, bufferFullMessage)
+		}
+	}()
+	m := b.fold.mark()
+	defer b.fold.releaseTo(m)
+	return e.eval(b.fold, nil)
+}
+
+// hasFunctionCall reports whether e calls a function.
+func hasFunctionCall(e cypher.Expr) bool {
+	found := false
+	walkExpr(e, func(x cypher.Expr) bool {
+		if _, ok := x.(*cypher.FunctionCall); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func requireBool(c *cexpr) {

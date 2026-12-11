@@ -47,6 +47,7 @@ func addListFuncs(m map[string]scalarFunc) {
 func bindListCreation(b *binder, args []*cexpr) *cexpr {
 	elem := unify(args, unifyList)
 	e := &cexpr{k: tList, elem: elem, eval: func(r *runner, row []any) any {
+		r.checkTransient(slotsBytes(len(args)))
 		out := make([]any, len(args))
 		for i, a := range args {
 			out[i] = a.eval(r, row)
@@ -76,7 +77,7 @@ func bindListAppend(appendX bool) func(*binder, []*cexpr) *cexpr {
 		}
 		e := nullable(tList, args, func(r *runner, v []any) any {
 			list := v[0].([]any)
-			r.checkTransient(slotBytes * (len(list) + 1))
+			r.checkTransient(slotsBytes(len(list) + 1))
 			if appendX {
 				return append(slices.Clone(list), v[1])
 			}
@@ -131,6 +132,7 @@ func bindListReverse(_ *binder, args []*cexpr) *cexpr {
 		fail(ClassRejected, "Binder exception: Function LIST_REVERSE did not receive correct arguments:\nActual:   (%s)\nExpected: (LIST) -> ANY\n", typeName(args[0]))
 	}
 	e := nullable(tList, args, func(r *runner, v []any) any {
+		r.checkTransient(slotsBytes(len(v[0].([]any))))
 		out := slices.Clone(v[0].([]any))
 		slices.Reverse(out)
 		return out
@@ -158,8 +160,8 @@ func bindListSort(reverse bool) func(*binder, []*cexpr) *cexpr {
 			if len(opts) > 0 {
 				nullsLast = strings.EqualFold(opts[0].(string), "NULLS LAST")
 			}
+			r.checkTransient(slotsBytes(len(v[0].([]any))))
 			out := slices.Clone(v[0].([]any))
-			r.checkTransient(slotBytes * len(out))
 			slices.SortStableFunc(out, func(a, c any) int {
 				switch {
 				case a == nil && c == nil:
@@ -196,9 +198,10 @@ func bindListUnique(_ *binder, args []*cexpr) *cexpr {
 	return nullable(tInt64, args, func(r *runner, v []any) any {
 		seen := map[string]bool{}
 		for _, x := range v[0].([]any) {
-			r.tick()
 			if x != nil {
-				seen[rowKey([]any{x})] = true
+				k := r.keyOf([]any{x})
+				r.alloc(int64(len(k) + entryBytes))
+				seen[k] = true
 			}
 		}
 		return int64(len(seen))
@@ -211,14 +214,16 @@ func bindListToString(_ *binder, args []*cexpr) *cexpr {
 	stringArg("LIST_TO_STRING", args, 0)
 	listArg("LIST_TO_STRING", args[1])
 	return nullable(tString, args, func(r *runner, v []any) any {
+		list, sep := v[1].([]any), v[0].(string)
+		r.checkTransient(2*valueBytes(list, r.room()) + int64(len(list))*int64(len(sep)))
 		var parts []string
-		for _, x := range v[1].([]any) {
+		for _, x := range list {
 			r.tick()
 			if x != nil {
 				parts = append(parts, valueString(x))
 			}
 		}
-		return strings.Join(parts, v[0].(string))
+		return strings.Join(parts, sep)
 	})
 }
 
@@ -231,7 +236,7 @@ func bindListExtract(b *binder, args []*cexpr) *cexpr {
 func bindArrayExtract(b *binder, args []*cexpr) *cexpr {
 	stringArg("ARRAY_EXTRACT", args, 0)
 	e := b.extract(args[0], args[1])
-	e.name = "ARRAY_EXTRACT(" + args[0].name + "," + args[1].name + ")"
+	e.name = nameOf("ARRAY_EXTRACT(", args[0].name, ",", args[1].name, ")")
 	return e
 }
 

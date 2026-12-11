@@ -1,9 +1,11 @@
 package graphnative
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/vulngraph/vulngraph/internal/cypher"
 )
@@ -14,7 +16,7 @@ type cexpr struct {
 	eval func(r *runner, row []any) any
 	k    kind
 	elem kind // a list's element kind
-	name string
+	name ename
 	deps []int // slots it reads
 	v    *varInfo
 	// elemV describes a list's node or rel elements (collect(n)), so UNWIND
@@ -33,12 +35,83 @@ type cexpr struct {
 }
 
 func constExpr(v any, k kind, name string) *cexpr {
-	return &cexpr{eval: func(*runner, []any) any { return v }, k: k, name: name, konst: true, val: v}
+	return &cexpr{eval: func(*runner, []any) any { return v }, k: k, name: nameOf(name), konst: true, val: v}
+}
+
+// ename is a bound expression's dialect name. A name nests its operands'
+// names, so it is kept as a tree and rendered once: concatenating each
+// level's string would copy every operand's name into its parent's, and a
+// long expression would bind in time quadratic in its length.
+type ename struct {
+	lit   string
+	parts []ename
+}
+
+// nameOf joins strings and names into one name.
+func nameOf(parts ...any) ename {
+	if len(parts) == 1 {
+		if s, ok := parts[0].(string); ok {
+			return ename{lit: s}
+		}
+	}
+	n := ename{parts: make([]ename, len(parts))}
+	for i, p := range parts {
+		switch x := p.(type) {
+		case string:
+			n.parts[i] = ename{lit: x}
+		case ename:
+			n.parts[i] = x
+		default:
+			panic(fmt.Sprintf("graphnative: nameOf(%T)", p))
+		}
+	}
+	return n
+}
+
+// nameJoin is names joined by sep.
+func nameJoin(names []ename, sep string) ename {
+	parts := make([]any, 0, 2*len(names))
+	for i, n := range names {
+		if i > 0 {
+			parts = append(parts, sep)
+		}
+		parts = append(parts, n)
+	}
+	return nameOf(parts...)
+}
+
+func (n ename) String() string {
+	if n.parts == nil {
+		return n.lit
+	}
+	var b strings.Builder
+	n.write(&b)
+	return b.String()
+}
+
+func (n ename) write(b *strings.Builder) {
+	b.WriteString(n.lit)
+	for _, p := range n.parts {
+		p.write(b)
+	}
+}
+
+// empty reports whether the name renders as "".
+func (n ename) empty() bool {
+	if n.lit != "" {
+		return false
+	}
+	for _, p := range n.parts {
+		if !p.empty() {
+			return false
+		}
+	}
+	return true
 }
 
 func varExpr(v *varInfo) *cexpr {
 	slot := v.slot
-	return &cexpr{eval: func(_ *runner, row []any) any { return row[slot] }, k: v.k, elem: v.elem, name: v.name, deps: []int{slot}, v: v, fields: v.fields}
+	return &cexpr{eval: func(_ *runner, row []any) any { return row[slot] }, k: v.k, elem: v.elem, name: nameOf(v.name), deps: []int{slot}, v: v, fields: v.fields}
 }
 
 func mergeDeps(es ...*cexpr) []int {
@@ -57,19 +130,20 @@ func mergeDeps(es ...*cexpr) []int {
 }
 
 // idName is how the dialect names a node or rel operand: by its internal id.
-func idName(e *cexpr) string {
+func idName(e *cexpr) ename {
 	if (e.k == tNode || e.k == tRel) && e.v != nil {
-		return e.v.name + "._ID"
+		return nameOf(e.v.name + "._ID")
 	}
 	return e.name
 }
 
-func castName(e *cexpr, to kind) string { return "CAST(" + e.name + ", " + to.String() + ")" }
+func castName(e *cexpr, to kind) ename { return nameOf("CAST(", e.name, ", "+to.String()+")") }
 
 // floatName is the dialect's rendering of a DOUBLE literal.
 func floatName(f float64) string { return strconv.FormatFloat(f, 'f', 6, 64) }
 
 func (b *binder) expr(e cypher.Expr) *cexpr {
+	b.fold.tick() // a long expression's binding stops with the compile's context
 	if b.projected != nil {
 		if p, ok := b.projected[cypher.FormatExpr(e)]; ok {
 			return p
@@ -116,9 +190,9 @@ func (b *binder) expr(e cypher.Expr) *cexpr {
 	case *cypher.IsNull:
 		o := b.expr(x.Operand)
 		not := x.Not
-		name := "IS_NULL(" + o.name + ")"
+		name := nameOf("IS_NULL(", o.name, ")")
 		if not {
-			name = "IS_NOT_NULL(" + o.name + ")"
+			name = nameOf("IS_NOT_NULL(", o.name, ")")
 		}
 		return &cexpr{k: tBool, name: name, deps: o.deps, eval: func(r *runner, row []any) any {
 			return (o.eval(r, row) == nil) != not
@@ -165,7 +239,7 @@ func (b *binder) param(x *cypher.Parameter) *cexpr {
 			elem = listElemKind(l)
 		}
 	}
-	return &cexpr{k: k, elem: elem, name: "$" + name, eval: func(r *runner, _ []any) any { return r.params[name] }}
+	return &cexpr{k: k, elem: elem, name: nameOf("$" + name), eval: func(r *runner, _ []any) any { return r.params[name] }}
 }
 
 func (b *binder) property(x *cypher.PropertyAccess) *cexpr {
@@ -174,12 +248,12 @@ func (b *binder) property(x *cypher.PropertyAccess) *cexpr {
 	}
 	s := b.expr(x.Subject)
 	key := x.Key
-	name := s.name + "." + key
+	name := nameOf(s.name, "."+key)
 	if s.k == tStruct {
-		name = "STRUCT_EXTRACT(" + s.name + "," + key + ")"
+		name = nameOf("STRUCT_EXTRACT(", s.name, ","+key+")")
 	}
 	if s.v != nil && s.v.unwound {
-		name = "STRUCT_EXTRACT(" + s.name + "," + key + ")"
+		name = nameOf("STRUCT_EXTRACT(", s.name, ","+key+")")
 		switch key {
 		case "_ID":
 			e := bindID(b, []*cexpr{s})
@@ -229,7 +303,7 @@ func (b *binder) property(x *cypher.PropertyAccess) *cexpr {
 			}
 		}
 		if k == tAny {
-			vn := s.name
+			vn := s.name.String()
 			if s.v != nil {
 				vn = s.v.name
 			}
@@ -287,12 +361,13 @@ func (b *binder) list(x *cypher.ListLit) *cexpr {
 		elemV, fields = items[0].v, items[0].fields
 	}
 	elem := unify(items, unifyList)
-	names := make([]string, len(items))
+	names := make([]ename, len(items))
 	for i, it := range items {
 		names[i] = it.name
 	}
-	return &cexpr{k: tList, elem: elem, elemV: elemV, fields: fields, name: "LIST_CREATION(" + strings.Join(names, ",") + ")", deps: mergeDeps(items...),
+	return &cexpr{k: tList, elem: elem, elemV: elemV, fields: fields, name: nameOf("LIST_CREATION(", nameJoin(names, ","), ")"), deps: mergeDeps(items...),
 		eval: func(r *runner, row []any) any {
+			r.alloc(slotsBytes(len(items)))
 			out := make([]any, len(items))
 			for i, it := range items {
 				out[i] = it.eval(r, row)
@@ -308,7 +383,7 @@ func (b *binder) mapLit(x *cypher.MapLit) *cexpr {
 	}
 	keys := make([]string, len(x.Entries))
 	vals := make([]*cexpr, len(x.Entries))
-	names := make([]string, len(x.Entries))
+	names := make([]ename, len(x.Entries))
 	for i, en := range x.Entries {
 		keys[i] = en.Key
 		vals[i] = b.expr(en.Value)
@@ -318,8 +393,9 @@ func (b *binder) mapLit(x *cypher.MapLit) *cexpr {
 	for i, v := range vals {
 		kinds[i] = v.k
 	}
-	return &cexpr{k: tStruct, fields: keys, fieldKinds: kinds, name: "STRUCT_PACK(" + strings.Join(names, ",") + ")", deps: mergeDeps(vals...),
+	return &cexpr{k: tStruct, fields: keys, fieldKinds: kinds, name: nameOf("STRUCT_PACK(", nameJoin(names, ","), ")"), deps: mergeDeps(vals...),
 		eval: func(r *runner, row []any) any {
+			r.alloc(entryBytes + slotsBytes(len(vals)))
 			sv := &structVal{keys: keys, vals: make([]any, len(vals))}
 			for i, v := range vals {
 				sv.vals[i] = v.eval(r, row)
@@ -333,7 +409,7 @@ func (b *binder) unary(x *cypher.Unary) *cexpr {
 	switch x.Op {
 	case cypher.OpNot:
 		requireBool(o)
-		return &cexpr{k: tBool, name: "NOT(" + o.name + ")", deps: o.deps, eval: func(r *runner, row []any) any {
+		return &cexpr{k: tBool, name: nameOf("NOT(", o.name, ")"), deps: o.deps, eval: func(r *runner, row []any) any {
 			v := o.eval(r, row)
 			if v == nil {
 				return nil
@@ -344,7 +420,7 @@ func (b *binder) unary(x *cypher.Unary) *cexpr {
 		if !o.k.numeric() && o.k != tAny {
 			fail(ClassRejected, "Binder exception: Cannot match a built-in function for given function NEGATE(%s).", o.k)
 		}
-		return &cexpr{k: o.k, name: "NEGATE(" + o.name + ")", deps: o.deps, eval: func(r *runner, row []any) any {
+		return &cexpr{k: o.k, name: nameOf("NEGATE(", o.name, ")"), deps: o.deps, eval: func(r *runner, row []any) any {
 			v := o.eval(r, row)
 			if v == nil {
 				return nil
@@ -370,7 +446,7 @@ func (b *binder) unary(x *cypher.Unary) *cexpr {
 	}
 	args := []*cexpr{o}
 	e := bindFactorial(b, args)
-	e.name, e.deps = "FACTORIAL("+args[0].name+")", o.deps
+	e.name, e.deps = nameOf("FACTORIAL(", args[0].name, ")"), o.deps
 	return e
 }
 
@@ -390,7 +466,7 @@ func (b *binder) extract(l, i *cexpr) *cexpr {
 	if l.k == tString {
 		k = tString
 	}
-	return &cexpr{k: k, name: "LIST_EXTRACT(" + l.name + "," + i.name + ")", deps: mergeDeps(l, i), eval: func(r *runner, row []any) any {
+	return &cexpr{k: k, name: nameOf("LIST_EXTRACT(", l.name, ",", i.name, ")"), deps: mergeDeps(l, i), eval: func(r *runner, row []any) any {
 		lv, iv := l.eval(r, row), i.eval(r, row)
 		if lv == nil || iv == nil {
 			return nil
@@ -400,14 +476,14 @@ func (b *binder) extract(l, i *cexpr) *cexpr {
 			fail(ClassRuntime, "Runtime exception: List extract takes 1-based position.")
 		}
 		if s, ok := lv.(string); ok {
-			runes := []rune(s)
+			count := int64(utf8.RuneCountInString(s))
 			if n < 0 {
-				n += int64(len(runes)) + 1
+				n += count + 1
 			}
-			if n < 1 || n > int64(len(runes)) {
+			if n < 1 || n > count {
 				return ""
 			}
-			return string(runes[n-1])
+			return runeRange(s, n-1, n)
 		}
 		list := lv.([]any)
 		if n < 0 {
@@ -424,8 +500,8 @@ func (b *binder) extract(l, i *cexpr) *cexpr {
 // (measured: [1,2,3][1:2] is [1,2]); an omitted bound is 1 or -1.
 func (b *binder) slice(x *cypher.Slice) *cexpr {
 	l := b.expr(x.Subject)
-	from := &cexpr{k: tInt64, name: "CAST(1, INT64)", konst: true, val: int64(1), eval: func(*runner, []any) any { return int64(1) }}
-	to := &cexpr{k: tInt64, name: "CAST(-1, INT64)", konst: true, val: int64(-1), eval: func(*runner, []any) any { return int64(-1) }}
+	from := &cexpr{k: tInt64, name: nameOf("CAST(1, INT64)"), konst: true, val: int64(1), eval: func(*runner, []any) any { return int64(1) }}
+	to := &cexpr{k: tInt64, name: nameOf("CAST(-1, INT64)"), konst: true, val: int64(-1), eval: func(*runner, []any) any { return int64(-1) }}
 	if x.From != nil {
 		from = b.expr(x.From)
 	}
@@ -442,18 +518,16 @@ func (b *binder) sliceOf(l, from, to *cexpr) *cexpr {
 	if l.k != tList && l.k != tString && l.k != tAny {
 		unsupported("slicing a " + l.k.String())
 	}
-	return &cexpr{k: l.k, elem: l.elem, elemV: l.elemV, name: "LIST_SLICE(" + l.name + "," + from.name + "," + to.name + ")", deps: mergeDeps(l, from, to), eval: func(r *runner, row []any) any {
+	return &cexpr{k: l.k, elem: l.elem, elemV: l.elemV, name: nameOf("LIST_SLICE(", l.name, ",", from.name, ",", to.name, ")"), deps: mergeDeps(l, from, to), eval: func(r *runner, row []any) any {
 		lv, fv, tv := l.eval(r, row), from.eval(r, row), to.eval(r, row)
 		if lv == nil || fv == nil || tv == nil {
 			return nil
 		}
 		s, isString := lv.(string)
 		var list []any
-		var runes []rune
 		n := 0
 		if isString {
-			runes = []rune(s)
-			n = len(runes)
+			n = utf8.RuneCountInString(s)
 		} else {
 			list = lv.([]any)
 			n = len(list)
@@ -472,8 +546,31 @@ func (b *binder) sliceOf(l, from, to *cexpr) *cexpr {
 			return []any{}
 		}
 		if isString {
-			return string(runes[start-1 : end])
+			return runeRange(s, start-1, end)
 		}
+		r.alloc(slotsBytes(int(end - start + 1)))
 		return append([]any{}, list[start-1:end]...)
 	}}
+}
+
+// runeRange is s's characters [from, to), 0-based: a substring sharing s's
+// bytes, found without decoding s into a slice of runes.
+func runeRange(s string, from, to int64) string {
+	if from < 0 {
+		from = 0
+	}
+	if to <= from {
+		return ""
+	}
+	start, i := len(s), int64(0)
+	for off := range s {
+		switch i {
+		case from:
+			start = off
+		case to:
+			return s[start:off]
+		}
+		i++
+	}
+	return s[start:]
 }

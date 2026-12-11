@@ -91,7 +91,8 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 		return fmt.Errorf("LoadFromSnapshot: %w", bfsErr)
 	}
 
-	if err := s.replacementHeadroom(ctx); err != nil {
+	sourceRows := int64(len(snap.Assets) + len(snap.Edges))
+	if err := s.replacementHeadroom(ctx, sourceRows); err != nil {
 		return err
 	}
 	newDB, err := s.newEngine()
@@ -121,11 +122,13 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 	// unchanged for digest verification and the next source comparison.
 	finals := finalRiskScores(snap.Assets, boosted)
 	s.lastScores.Store(&finals)
+	size := graphSize{bytes: newDB.MemoryBytes(), sourceRows: sourceRows}
 
 	s.mu.Lock()
 	old := s.db
 	s.db = newDB
 	s.publishNodeTableRows(loadStats.nodeTableRows)
+	s.liveSize.Store(&size)
 	s.mu.Unlock()
 	if old != nil {
 		old.Close()

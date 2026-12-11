@@ -4206,6 +4206,7 @@
         "module:internal/app/graphstore/named_queries.go",
         "module:internal/app/graphstore/named_queries_github.go",
         "module:internal/app/graphstore/native_engine.go",
+        "module:internal/app/graphstore/native_engine_memory.go",
         "module:internal/app/graphstore/native_load.go",
         "module:internal/app/graphstore/node_rows.go",
         "module:internal/app/graphstore/node_table_stats.go",

@@ -117,7 +117,7 @@ type result struct {
 
 func run(t testing.TB, cat *Catalog, snap *graphmem.Snapshot, q string, params map[string]any) result {
 	t.Helper()
-	p, err := Compile(cat, q, Options{Params: params})
+	p, err := Compile(context.Background(), cat, q, Options{Params: params})
 	if err != nil {
 		var ne *Error
 		require.True(t, errors.As(err, &ne), "%v", err)
@@ -275,14 +275,14 @@ func TestExecutorErrorClasses(t *testing.T) {
 
 func TestExecutorPathDepthCap(t *testing.T) {
 	cat, snap := testCatalog(t), testGraph(t)
-	_, err := Compile(cat, "MATCH (a)-[*1..7]->(b) RETURN b", Options{MaxPathDepth: 6})
+	_, err := Compile(context.Background(), cat, "MATCH (a)-[*1..7]->(b) RETURN b", Options{MaxPathDepth: 6})
 	var ne *Error
 	require.ErrorAs(t, err, &ne)
 	assert.Equal(t, ClassRejected, ne.Class)
 	assert.Equal(t, "Binder exception: Upper bound of rel  exceeds maximum: 6.", ne.Message)
 
 	// An unbounded * stops at the cap.
-	p, err := Compile(cat, "MATCH (a {id:'c'})-[r:ConnectedViaSG*]->(b) RETURN length(r)", Options{MaxPathDepth: 3})
+	p, err := Compile(context.Background(), cat, "MATCH (a {id:'c'})-[r:ConnectedViaSG*]->(b) RETURN length(r)", Options{MaxPathDepth: 3})
 	require.NoError(t, err)
 	rows, err := p.Run(context.Background(), snap, nil, RunOptions{})
 	require.NoError(t, err)
@@ -291,7 +291,7 @@ func TestExecutorPathDepthCap(t *testing.T) {
 
 func TestExecutorInterrupt(t *testing.T) {
 	cat, snap := testCatalog(t), testGraph(t)
-	p, err := Compile(cat, "MATCH (n) RETURN n", Options{})
+	p, err := Compile(context.Background(), cat, "MATCH (n) RETURN n", Options{})
 	require.NoError(t, err)
 	_, err = p.Run(context.Background(), snap, nil, RunOptions{Deadline: time.Now().Add(-time.Second)})
 	var ne *Error
@@ -307,7 +307,7 @@ func TestExecutorInterrupt(t *testing.T) {
 
 func TestExecutorResultCaps(t *testing.T) {
 	cat, snap := testCatalog(t), testGraph(t)
-	p, err := Compile(cat, "MATCH (n) RETURN n, n.id", Options{})
+	p, err := Compile(context.Background(), cat, "MATCH (n) RETURN n, n.id", Options{})
 	require.NoError(t, err)
 	_, err = p.Run(context.Background(), snap, nil, RunOptions{MaxCells: 3})
 	var ne *Error
@@ -327,7 +327,7 @@ func TestExecutorResultCaps(t *testing.T) {
 // table has none.
 func TestNodeValueShape(t *testing.T) {
 	cat, snap := testCatalog(t), testGraph(t)
-	p, err := Compile(cat, "MATCH (n {id: 'r1'}) RETURN n", Options{})
+	p, err := Compile(context.Background(), cat, "MATCH (n {id: 'r1'}) RETURN n", Options{})
 	require.NoError(t, err)
 	rows, err := p.Run(context.Background(), snap, nil, RunOptions{})
 	require.NoError(t, err)

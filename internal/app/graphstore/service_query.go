@@ -53,11 +53,10 @@ func (s *Service) Neighbors(ctx context.Context, ids, edgeTypes []string, dir ex
 // RunCypherBudget executes raw Cypher with an explicit budget struct.
 //
 // Read-only enforcement lives HERE, at the service chokepoint, not only in the
-// worker RPC handler: when the serve pod runs an in-process graph replica its
-// cypher runner is wired straight to this Service, bypassing the RPC handler's
-// guard. Validating here means every transport (RPC and in-process) rejects
-// writes, so an authenticated user cannot DETACH DELETE / SET the graph via the
-// public /api/graph/cypher endpoint.
+// worker RPC handler: in-process callers in the worker (saved-query runs) are
+// wired straight to this Service, bypassing the RPC handler's guard. Validating here means every transport rejects writes, so an
+// authenticated user cannot DETACH DELETE / SET the graph via the public
+// /api/graph/cypher endpoint.
 func (s *Service) RunCypherBudget(ctx context.Context, query string, budget QueryBudget) (explore.Result, error) {
 	if !graphquery.IsReadOnly(query) {
 		reason := "only single read-only queries are permitted"
@@ -200,8 +199,7 @@ func (s *Service) RunNamedQuery(ctx context.Context, name string, params map[str
 	}
 
 	// blast_radius and full_blast_radius_3hop are Go-orchestrated — see
-	// runBlastRadiusNamedQuery (repo_cypher.go) for why. Their walk is one hop
-	// per query, which the former engine's node-group bug did not affect, so they carry no flag.
+	// runBlastRadiusNamedQuery (repo_cypher.go) for why.
 	if handled, ns, es, tr, rerr := s.runBlastRadiusNamedQuery(ctx, name, params); handled {
 		return explore.Result{Nodes: ns, Edges: es, Truncated: tr}, rerr
 	}
@@ -217,10 +215,7 @@ func (s *Service) RunNamedQuery(ctx context.Context, name string, params map[str
 		res, e = execCypher(q, cypher, HardBudget)
 		return e
 	})
-	return explore.Result{
-		Nodes: res.Nodes, Edges: res.Edges, Truncated: res.Truncated,
-		MultiHopMayBeIncomplete: res.MultiHopMayBeIncomplete,
-	}, err
+	return explore.Result{Nodes: res.Nodes, Edges: res.Edges, Truncated: res.Truncated}, err
 }
 
 // substituteParams replaces $name placeholders in a query template with
@@ -376,13 +371,13 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 // saturate the 8-connection pool and stall the enrich queue for minutes — on
 // ErrPoolBusy the caller falls back to ClickHouse (authoritative anyway). Cache
 // hits (the common case post-sync) never touch the pool.
-func (s *Service) TryNodeSignals(_ context.Context, id string) (NodeSignals, error) {
+func (s *Service) TryNodeSignals(ctx context.Context, id string) (NodeSignals, error) {
 	if v, ok := s.nodeSignalsCache.Load(id); ok {
 		return v.(NodeSignals), nil
 	}
 	sig := NodeSignals{InternetHops: ReachUnknown}
 	found := false
-	err := s.withTryRead(func(q GraphQuerier) error {
+	err := s.withTryRead(ctx, func(q GraphQuerier) error {
 		n, ok, err := nodeSignalByID(q, id)
 		if err != nil || !ok {
 			return err

@@ -2,6 +2,7 @@ package graphstore
 
 import (
 	"context"
+	"math"
 
 	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
@@ -26,13 +27,40 @@ func (s *Service) runGraphWork(ctx context.Context, work func(context.Context) e
 	return s.capacity.Run(ctx, worklimit.Graph, work)
 }
 
-func (s *Service) replacementHeadroom(ctx context.Context) error {
+// replacementHeadroom checks that a replacement graph built from sourceRows
+// asset and edge rows fits beside the serving one, which stays alive until the
+// swap. The controller separately leaves a container margin. This is a
+// preflight on the finished graph's size, not an upper bound on the build's
+// peak memory.
+func (s *Service) replacementHeadroom(ctx context.Context, sourceRows int64) error {
 	if s.capacity == nil {
 		return ctx.Err()
 	}
-	// The serving engine remains alive. Reserve the replacement engine's
-	// memory before opening it; the controller separately leaves a container
-	// margin. This is a conservative preflight, not an upper bound on all
-	// native memory.
-	return s.capacity.CheckHeadroom(ctx, s.replacementBytes)
+	return s.capacity.CheckHeadroom(ctx, estimateReplacementBytes(s.liveSize.Load(), sourceRows, s.replacementBytes))
+}
+
+// graphSize is a published graph's measured heap footprint
+// (GraphEngine.MemoryBytes) and the asset plus edge rows it was built from.
+type graphSize struct {
+	bytes      int64
+	sourceRows int64
+}
+
+// estimateReplacementBytes is the memory a replacement graph built from
+// incomingRows source rows is expected to take: the live graph's measured size
+// scaled by the row ratio. With no measurement to scale (nothing published, an
+// unmeasured or empty live graph) it is coldBytes (GRAPH_MEMORY_MB), and with
+// no incoming row count it is the live size: an unknown is never 0 bytes.
+func estimateReplacementBytes(live *graphSize, incomingRows, coldBytes int64) int64 {
+	if live == nil || live.bytes <= 0 || live.sourceRows <= 0 {
+		return coldBytes
+	}
+	if incomingRows <= 0 {
+		return live.bytes
+	}
+	est := float64(live.bytes) * float64(incomingRows) / float64(live.sourceRows)
+	if est >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return max(int64(est), 1)
 }

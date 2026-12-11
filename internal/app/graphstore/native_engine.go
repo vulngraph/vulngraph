@@ -22,8 +22,10 @@ import (
 )
 
 // Open opens graphstore on the native graph engine (ADR 101). memoryMB
-// is the memory a replacement graph is checked against, and it sizes the
-// result cap and the query memory pool; poolSize is the internal read lane
+// sizes the result cap and the query memory pool, and is the headroom a
+// replacement graph is checked against on a cold start only: once a graph
+// is live, the check uses its measured size (service_capacity.go).
+// poolSize is the internal read lane
 // (0 = 8 slots); snapshotPath is the PVC snapshot for warm restarts, empty
 // to disable snapshots.
 func Open(memoryMB, poolSize int, snapshotPath string) (*Service, error) {
@@ -167,7 +169,10 @@ func (e *nativeEngine) runBounded(ctx context.Context, slots chan struct{}, time
 	return err
 }
 
-func (e *nativeEngine) TryRead(timeout time.Duration, fn func(GraphQuerier) error) error {
+func (e *nativeEngine) TryRead(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("native: try read: %w", err)
+	}
 	select {
 	case e.readSlots <- struct{}{}:
 	default:
@@ -178,9 +183,17 @@ func (e *nativeEngine) TryRead(timeout time.Duration, fn func(GraphQuerier) erro
 		e.queryCount.Add(1)
 		<-e.readSlots
 	}()
-	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: context.Background(),
+	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: ctx,
 		timeout: max(timeout, time.Millisecond), depth: graphnative.DefaultMaxPathDepth}
-	return fn(q)
+	err := fn(q)
+	if ctx.Err() != nil {
+		// As runBounded: a query the context stopped is not trusted.
+		if err == nil {
+			err = errors.New("native: query interrupted")
+		}
+		err = fmt.Errorf("%w: %w", err, ctx.Err())
+	}
+	return err
 }
 
 func (e *nativeEngine) Load() (GraphLoader, error) {
@@ -198,13 +211,14 @@ func (e *nativeEngine) Stats() EngineStats {
 
 func (e *nativeEngine) Close() {}
 
-// plan compiles a query once per text, path cap and parameter types.
-func (e *nativeEngine) plan(cypher string, depth int, params map[string]any) (*graphnative.Plan, error) {
+// plan compiles a query once per text, path cap and parameter types. A
+// compile is bounded by ctx, as the run is.
+func (e *nativeEngine) plan(ctx context.Context, cypher string, depth int, params map[string]any) (*graphnative.Plan, error) {
 	key := planKey(cypher, depth, params)
 	if p, ok := e.plans.Load(key); ok {
 		return p.(*graphnative.Plan), nil
 	}
-	p, err := graphnative.Compile(e.cat, cypher, graphnative.Options{MaxPathDepth: depth, Params: params})
+	p, err := graphnative.Compile(ctx, e.cat, cypher, graphnative.Options{MaxPathDepth: depth, Params: params})
 	if err != nil {
 		return nil, fmt.Errorf("compile: %w", err)
 	}
@@ -255,6 +269,14 @@ type nativeQuerier struct {
 	depth   int
 }
 
+// compile plans a query within the deadline its run gets: one query's
+// compile and run share its timeout.
+func (q *nativeQuerier) compile(cypher string, params map[string]any, deadline time.Time) (*graphnative.Plan, error) {
+	ctx, cancel := context.WithDeadline(q.ctx, deadline)
+	defer cancel()
+	return q.e.plan(ctx, cypher, q.depth, params)
+}
+
 // runOptions bound one query: its deadline, result cap and memory pool.
 func (q *nativeQuerier) runOptions() graphnative.RunOptions {
 	deadline := time.Now().Add(q.timeout)
@@ -266,11 +288,12 @@ func (q *nativeQuerier) runOptions() graphnative.RunOptions {
 
 // Query runs trusted graphstore Cypher; errors are the engine's own.
 func (q *nativeQuerier) Query(cypher string, params map[string]any) (ResultRows, error) {
-	p, err := q.e.plan(cypher, q.depth, params)
+	opts := q.runOptions()
+	p, err := q.compile(cypher, params, opts.Deadline)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := p.Run(q.ctx, q.snap, params, q.runOptions())
+	rows, err := p.Run(q.ctx, q.snap, params, opts)
 	if err != nil {
 		return nil, fmt.Errorf("run: %w", err)
 	}
@@ -280,11 +303,12 @@ func (q *nativeQuerier) Query(cypher string, params map[string]any) (ResultRows,
 // QueryUntrusted runs caller-supplied Cypher, read-only by construction:
 // internal/cypher has no write grammar.
 func (q *nativeQuerier) QueryUntrusted(cypher string, budget ResultBudget) (ResultRows, error) {
-	p, err := q.e.plan(cypher, q.depth, nil)
+	opts := q.runOptions()
+	p, err := q.compile(cypher, nil, opts.Deadline)
 	if err != nil {
 		return nil, classifyNativeError(err)
 	}
-	rows, err := p.Run(q.ctx, q.snap, nil, q.runOptions())
+	rows, err := p.Run(q.ctx, q.snap, nil, opts)
 	if err != nil {
 		return nil, classifyNativeError(err)
 	}

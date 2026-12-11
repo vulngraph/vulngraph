@@ -14,8 +14,8 @@ import (
 // CorrelateWorker enqueues it after every completed full correlation sweep.
 // Apart from the syncs the worker runs at boot (the initial load, its retry
 // loop and the refresh after a snapshot warm start), that enqueue is what
-// rebuilds the worker's graph: the worker has no periodic the graph engine sync (the
-// optional serve replica re-syncs on its own 30-minute loop).
+// rebuilds the worker's graph: the worker has no periodic graph engine sync. The
+// graph lives only in the worker; serve reads it over the worker RPC.
 type EngineRebuildArgs struct {
 	RefreshID int64 `json:"refresh_id,omitempty"`
 }

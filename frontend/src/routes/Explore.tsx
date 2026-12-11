@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, type GraphResult, type GraphStatus, type NLResult } from "../lib/api";
-import { graphMultiHopNotice, graphNotReadyNotice } from "../lib/graphStatus";
+import { graphNotReadyNotice } from "../lib/graphStatus";
 import { Empty, ErrorNote, KevBadge } from "../components/ui";
 import { scoreTone } from "../lib/format";
 import { NLQBar } from "../components/NLQBar";
@@ -221,7 +221,6 @@ export function Explore() {
   const graphNotice = graphNotReadyNotice(
     graphStatus.isError ? { ready: false, state: "unknown" } : graphStatus.data,
   );
-  const multiHopNotice = graphMultiHopNotice(graphStatus.data);
 
   // Track which library queries errored this session. A crashing query poisons
   // the session for all subsequent queries, so we mark it and prevent re-clicking.
@@ -410,13 +409,6 @@ export function Explore() {
         </div>
       )}
 
-      {/* Engine-limit banner — a node table above one node group (the former engine's node-group bug) */}
-      {multiHopNotice && (
-        <div role="alert" className="mt-3 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber">
-          {multiHopNotice}
-        </div>
-      )}
-
       {/* Empty state */}
       {!result && !runCypher.isPending && !runCypher.isError && (
         <div className="mt-6 rounded-lg border border-dashed border-border-subtle py-14 text-center">
@@ -493,10 +485,7 @@ function mergeGraph(base: GraphResult, extraNodes: GResultNode[], extraEdges: GR
     const k = `${e.src_id}|${e.dst_id}|${e.edge_type}`;
     if (!seenE.has(k)) { seenE.add(k); edges.push(e); }
   }
-  return {
-    nodes, edges, truncated: base.truncated, columns: base.columns, rows: base.rows,
-    multi_hop_may_be_incomplete: base.multi_hop_may_be_incomplete,
-  };
+  return { nodes, edges, truncated: base.truncated, columns: base.columns, rows: base.rows };
 }
 
 function GraphResult({ result, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: GraphResult; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
@@ -575,12 +564,6 @@ function GraphResult({ result, centerId, navigate, onQueryFromNode, onLimit50 }:
       </div>
 
       {expand.isError && <ErrorNote message={(expand.error as Error).message} />}
-
-      {merged.multi_hop_may_be_incomplete && (
-        <div role="alert" className="mb-2 rounded-lg border border-amber/30 bg-amber/10 px-3 py-2 text-[11px] text-amber">
-          May be incomplete: a graph node table holds more than 131,072 rows, so any multi-hop or variable-length match in this query can have missed relationships. An empty or short result here is not proof that no path exists.
-        </div>
-      )}
 
       {merged.truncated && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber/30 bg-amber/10 px-3 py-2 text-[11px] text-amber">

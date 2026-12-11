@@ -73,7 +73,9 @@ func TestInterruptMidRun(t *testing.T) {
 	}
 	assets, edges, sigs := syntheticGraph(11, 300, 500)
 	eng := openRegressionEngine(t, assets, edges, sigs)
-	const heavy = "MATCH (a)-[*1..6]-(b) RETURN count(*) AS n"
+	// sum(1), not count(*): a count takes the walks counted (graphnative
+	// walkcount.go), and this run must enumerate them to stay heavy.
+	const heavy = "MATCH (a)-[*1..6]-(b) RETURN sum(1) AS n"
 	run := func(ctx context.Context, eng GraphEngine, timeout time.Duration) (time.Duration, error) {
 		start := time.Now()
 		err := eng.ReadCypher(ctx, timeout, func(q GraphQuerier) error {

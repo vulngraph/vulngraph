@@ -18,7 +18,12 @@ type matchSink struct {
 	r       *runner
 	st      *matchStage
 	next    sink
-	emitted int
+	emitted int64
+	// weight is how many identical rows the current row stands for: the
+	// row pushed in times the walks counted on the way (walkcount.go).
+	weight int64
+	// walkMemo keeps counted walks for the run (walkcount.go).
+	walkMemo map[walkKey]memoEnds
 	// limit stops after this many matches (EXISTS); 0 is unbounded.
 	limit int
 	// row is the row being matched, which a recursive filter evaluates
@@ -31,8 +36,13 @@ type matchSink struct {
 
 func (ms *matchStage) open(r *runner, next sink) sink { return &matchSink{r: r, st: ms, next: next} }
 
-func (s *matchSink) push(row []any) bool {
+func (s *matchSink) push(row []any) bool { return s.pushN(row, 1) }
+
+// pushN matches n identical rows at once; only a sink that acceptsWeights
+// is pushed more than one.
+func (s *matchSink) pushN(row []any, n int64) bool {
 	s.emitted = 0
+	s.weight = n
 	s.row = row
 	if s.checks(s.st.pre, row) {
 		if !s.part(0, row) {
@@ -43,9 +53,17 @@ func (s *matchSink) push(row []any) bool {
 		for _, sl := range s.st.newSlots {
 			row[sl] = nil
 		}
-		return s.next.push(row)
+		return s.forward(row)
 	}
 	return true
+}
+
+// forward pushes the matched row to the next stage with its weight.
+func (s *matchSink) forward(row []any) bool {
+	if s.weight == 1 {
+		return s.next.push(row)
+	}
+	return s.next.(weightedSink).pushN(row, s.weight)
 }
 
 func (s *matchSink) done() {
@@ -66,11 +84,11 @@ func (s *matchSink) checks(idx []int, row []any) bool {
 // part matches part pi and everything after it.
 func (s *matchSink) part(pi int, row []any) bool {
 	if pi == len(s.st.parts) {
-		s.emitted++
+		s.emitted += s.weight
 		if s.next == nil {
-			return s.limit == 0 || s.emitted < s.limit
+			return s.limit == 0 || s.emitted < int64(s.limit)
 		}
-		return s.next.push(row)
+		return s.forward(row)
 	}
 	p := s.st.parts[pi]
 	a := s.chooseAnchor(pi, p, row)
@@ -211,11 +229,14 @@ func (s *matchSink) step(pi int, o *order, k int, row []any) bool {
 	}
 	rp, to := p.rels[st.rel], p.nodes[st.to]
 	expand := s.expand
-	if rp.setWalk && !st.toBound {
+	switch {
+	case rp.setWalk && !st.toBound:
 		first := st.leaf && p.unread[st.to]
 		expand = func(from nodeRef, rp *relPos, reverse bool, to *nodePos, yield func(rel any, nbr nodeRef) bool) bool {
 			return s.reach(from, rp, directions(rp.dir, reverse), to, first, yield)
 		}
+	case s.countedWalk(rp):
+		expand = s.expandCounted
 	}
 	return expand(from, rp, st.reverse, to, func(rel any, nbr nodeRef) bool {
 		if st.toBound {
@@ -331,10 +352,12 @@ func (s *matchSink) hop(from nodeRef, rp *relPos, dirs []graphmem.Direction, yie
 	for _, t := range rp.walk {
 		rel := s.r.cat.rels[t].rel
 		for _, d := range dirs {
-			for e, nbr := range s.r.snap.Expand(gn, rel, d) {
+			edges, nbrs, nbrLabel := s.r.snap.Neighbours(gn, rel, d)
+			nbrTable := s.r.cat.byLabel[nbrLabel]
+			for _, e := range edges {
 				s.r.tick()
-				ref := relRef{t: t, edge: e.Edge, set: rp.v.set}
-				if !yield(ref, nodeRef{t: s.r.cat.byLabel[nbr.Label], row: nbr.Row}) {
+				ref := relRef{t: t, edge: e, set: rp.v.set}
+				if !yield(ref, nodeRef{t: nbrTable, row: nbrs[e]}) {
 					return false
 				}
 			}
@@ -568,13 +591,13 @@ func (b *binder) existsPattern(parts []*cypher.PatternPart, where cypher.Expr, h
 		}
 	}
 	if k == cypher.SubqueryCount {
-		return &cexpr{k: tInt64, name: name, deps: deps, eval: func(r *runner, row []any) any {
+		return &cexpr{k: tInt64, name: nameOf(name), deps: deps, eval: func(r *runner, row []any) any {
 			m := &matchSink{r: r, st: ms}
 			m.push(row)
-			return int64(m.emitted)
+			return m.emitted
 		}}
 	}
-	return &cexpr{k: tBool, name: name, deps: deps, eval: func(r *runner, row []any) any {
+	return &cexpr{k: tBool, name: nameOf(name), deps: deps, eval: func(r *runner, row []any) any {
 		m := &matchSink{r: r, st: ms, limit: 1}
 		m.push(row)
 		return m.emitted > 0

@@ -53,8 +53,8 @@ func (f *faultEngine) ReadCypher(ctx context.Context, timeout time.Duration, fn 
 	return f.GraphEngine.ReadCypher(ctx, timeout, f.wrap(fn))
 }
 
-func (f *faultEngine) TryRead(timeout time.Duration, fn func(GraphQuerier) error) error {
-	return f.GraphEngine.TryRead(timeout, f.wrap(fn))
+func (f *faultEngine) TryRead(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
+	return f.GraphEngine.TryRead(ctx, timeout, f.wrap(fn))
 }
 
 func (f *faultEngine) Writer() (NodeColumnWriter, error) {

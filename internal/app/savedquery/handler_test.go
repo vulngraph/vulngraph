@@ -91,11 +91,9 @@ func TestRunStatus(t *testing.T) {
 	}{
 		{"", RunStatusOK},
 		{ErrResultTruncated.Error(), RunStatusTruncated},
-		{ErrMultiHopMayBeIncomplete.Error(), RunStatusIncomplete},
 		{"change alert not delivered, baseline kept: smtp down", RunStatusFailed},
 		{"change alert reached no channel, baseline advanced: none", RunStatusFailed},
 		{"cypher syntax error", RunStatusFailed},
-		{appendRunError(ErrMultiHopMayBeIncomplete.Error(), "change alert not delivered, baseline kept: smtp down"), RunStatusFailed},
 	}
 	for _, tt := range tests {
 		require.Equal(t, tt.want, Run{Error: tt.err}.Status(), tt.err)

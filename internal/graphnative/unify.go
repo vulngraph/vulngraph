@@ -67,7 +67,10 @@ func castTo(e *cexpr, k kind) *cexpr {
 	inner := e
 	return &cexpr{k: k, name: castName(e, k), deps: e.deps, elem: e.elem, eval: func(r *runner, row []any) any {
 		v := inner.eval(r, row)
-		if k == tString || k.temporal() {
+		if k == tString {
+			return r.text(v)
+		}
+		if k.temporal() {
 			return castValue(v, k)
 		}
 		return widen(v, k)

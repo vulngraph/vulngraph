@@ -1809,7 +1809,7 @@ export interface paths {
         put?: never;
         /**
          * Execute a saved query now (admin only)
-         * @description Manual trigger; records a run in the history. A manual run never alerts and never moves the change-detection baseline (last_run_at / last_result_count), which only a complete scheduled run advances. A result truncated at the row budget is returned with the truncation in `error`, and so is a result the graph engine flagged multi-hop-may-be-incomplete (a node table above one engine node group on a worker running the former engine; the native engine never sets it).
+         * @description Manual trigger; records a run in the history. A manual run never alerts and never moves the change-detection baseline (last_run_at / last_result_count), which only a complete scheduled run advances. A result truncated at the row budget is returned with the truncation in `error`.
          */
         post: operations["runSavedQuery"];
         delete?: never;
@@ -3866,8 +3866,6 @@ export interface components {
             rows: {
                 [key: string]: unknown;
             }[];
-            /** @description Legacy warning from an older worker affected by the former engine node-group bug (see GraphStatus). The native engine never sets it. */
-            multi_hop_may_be_incomplete?: boolean;
         };
         TranslateRequest: {
             natural_language: string;
@@ -3904,8 +3902,6 @@ export interface components {
             rows: {
                 [key: string]: unknown;
             }[];
-            /** @description Legacy warning from an older worker affected by the former engine node-group bug (see GraphStatus). The native engine never sets it. */
-            multi_hop_may_be_incomplete?: boolean;
             /** @description The Cypher query Claude generated and executed. */
             generated_cypher: string;
         };
@@ -3947,12 +3943,6 @@ export interface components {
             /** Format: int64 */
             deferred: number;
         };
-        OversizedNodeTable: {
-            /** @description Graph node table, e.g. Package. */
-            label: string;
-            /** @description Rows in the table after the last load. */
-            rows: number;
-        };
         GraphStatus: {
             /** @description A graph engine is configured AND reports a completed build that loaded at least one node. A configured engine alone is not ready. */
             ready: boolean;
@@ -3961,7 +3951,7 @@ export interface components {
              * @enum {string}
              */
             state: "not_configured" | "unknown" | "not_ready" | "ready";
-            /** @description Capacity of the graph-owning worker. Absent for old/unreachable workers or a serving replica without worker capacity instrumentation; absence is not evidence of spare capacity. */
+            /** @description Capacity of the graph-owning worker. Absent when the worker is unreachable or reports no capacity; absence is not evidence of spare capacity. */
             worker_capacity?: components["schemas"]["WorkerCapacity"];
             /** @description Asset nodes in the loaded graph. Absent when the state is not_configured or unknown. */
             node_count?: number;
@@ -3972,10 +3962,6 @@ export interface components {
             last_built_at?: string;
             /** @description Seconds since last_built_at; absent with it. */
             stale_seconds?: number;
-            /** @description Legacy warning from workers running the former engine (its node-group bug). The native engine reports false after loading a graph. Absent when no build has recorded its table sizes, or the state is unknown. This field does not measure other forms of incompleteness. */
-            multi_hop_may_be_incomplete?: boolean;
-            /** @description Legacy warnings from older workers, sorted by label. The native engine returns none. Absent when there are none or nothing was measured. */
-            oversized_node_tables?: components["schemas"]["OversizedNodeTable"][];
         };
         GraphStats: {
             nodes: {
@@ -3990,10 +3976,6 @@ export interface components {
             last_rebuilt: string | null;
             /** @description The engine reports a completed build that loaded at least one node. */
             ready: boolean;
-            /** @description As in GraphStatus; null when no build has recorded its table sizes. */
-            multi_hop_may_be_incomplete: boolean | null;
-            /** @description The node tables above one node group, sorted by label; empty when there are none or nothing was measured. */
-            oversized_node_tables: components["schemas"]["OversizedNodeTable"][];
         };
         GraphSchemaProp: {
             name: string;
@@ -4410,10 +4392,10 @@ export interface components {
              */
             last_attempt_at?: string;
             /**
-             * @description Outcome of the latest run: ok, truncated (hit the row budget; its counts are partial and did not move the baseline), incomplete (the graph engine has a node table above one engine node group, so multi-hop and variable-length matches may have missed relationships; the run still counts and may move the baseline) or failed (the query errored, or its change alert was not delivered or matched no channel). Absent when it has never run.
+             * @description Outcome of the latest run: ok, truncated (hit the row budget; its counts are partial and did not move the baseline) or failed (the query errored, or its change alert was not delivered or matched no channel). Absent when it has never run.
              * @enum {string}
              */
-            last_attempt_status?: "ok" | "truncated" | "incomplete" | "failed";
+            last_attempt_status?: "ok" | "truncated" | "failed";
             /** @description The latest run's error; absent when it succeeded or never ran. */
             last_attempt_error?: string;
             /**

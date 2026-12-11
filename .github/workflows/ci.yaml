@@ -213,9 +213,10 @@ jobs:
       # the correlate coalescer and job dispatch, the LLM budget reservation,
       # parallel tool calls, enrich's concurrent stages, the webhook replay guard,
       # shared registry credentials, the metrics scrape budget, the graph engine's
-      # generation swap and read lanes). A data race in
-      # that code is reported only under the race detector; the plain `go test` job
-      # would pass them.
+      # generation swap and read lanes, and the native engine's readers running
+      # while graphmem refreshes scores in place and publishes new snapshots).
+      # A data race in that code is reported only under the race detector; the
+      # plain `go test` job would pass them.
       - name: Race detector on the packages with concurrency tests
         run: >-
           go test -race -timeout=20m -count=1
@@ -225,6 +226,7 @@ jobs:
           ./internal/app/correlate ./internal/jobs ./internal/app/llmusage
           ./internal/llm/toolloop ./internal/app/enrich ./internal/app/webhook
           ./internal/scanner/imagevuln ./internal/obs ./internal/app/graphstore
+          ./internal/graphnative ./internal/graphmem
 
       - name: Save the Go caches
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}

@@ -6,6 +6,7 @@ package graphnative
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/cypher"
@@ -35,7 +36,7 @@ func (b *binder) binary(x *cypher.Binary) *cexpr {
 	name := map[cypher.BinaryOp]string{cypher.OpBitOr: "BITWISE_OR", cypher.OpBitAnd: "BITWISE_AND", cypher.OpShiftL: "BITSHIFT_LEFT", cypher.OpShiftR: "BITSHIFT_RIGHT"}[x.Op]
 	args := []*cexpr{l, r}
 	e := scalarFuncs[name].bind(b, args)
-	e.name, e.deps = name+"("+args[0].name+","+args[1].name+")", mergeDeps(args...)
+	e.name, e.deps = nameOf(name+"(", args[0].name, ",", args[1].name, ")"), mergeDeps(args...)
 	return e
 }
 
@@ -43,7 +44,7 @@ func logic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 	requireBool(l)
 	requireBool(r)
 	name := map[cypher.BinaryOp]string{cypher.OpAnd: "AND", cypher.OpOr: "OR", cypher.OpXor: "XOR"}[op]
-	e := &cexpr{k: tBool, name: name + "(" + l.name + "," + r.name + ")", deps: mergeDeps(l, r)}
+	e := &cexpr{k: tBool, name: nameOf(name+"(", l.name, ",", r.name, ")"), deps: mergeDeps(l, r)}
 	defer func() {
 		// The graph engine folds AND and OR over two literals, and names the column
 		// by the result (measured: true AND null is "", false AND null
@@ -115,7 +116,7 @@ func comparable(a, b kind) bool {
 
 // castNames names a numeric pair as the graph engine's comparison binding casts it:
 // the narrower operand to the wider type.
-func castNames(l, r *cexpr) (string, string) {
+func castNames(l, r *cexpr) (ename, ename) {
 	ln, rn := idName(l), idName(r)
 	switch {
 	case l.k == tString && r.k.temporal():
@@ -144,7 +145,7 @@ func comparison(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 		fail(ClassRejected, "Binder exception: Type Mismatch: Cannot compare types %s and %s", l.k, r.k)
 	}
 	ln, rn := castNames(l, r)
-	return &cexpr{k: tBool, name: comparisonNames[op] + "(" + ln + "," + rn + ")", deps: mergeDeps(l, r),
+	return &cexpr{k: tBool, name: nameOf(comparisonNames[op]+"(", ln, ",", rn, ")"), deps: mergeDeps(l, r),
 		eval: func(rn *runner, row []any) any { return compareOp(op, l.eval(rn, row), r.eval(rn, row)) }}
 }
 
@@ -199,7 +200,7 @@ func arithmetic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 		}
 		// the graph engine's string + treats a NULL operand as empty (measured:
 		// 'x' + n.name with n.name NULL is 'x').
-		return &cexpr{k: tString, name: "+(" + l.name + "," + r.name + ")", deps: deps, eval: func(rn *runner, row []any) any {
+		return &cexpr{k: tString, name: nameOf("+(", l.name, ",", r.name, ")"), deps: deps, eval: func(rn *runner, row []any) any {
 			a, c := l.eval(rn, row), r.eval(rn, row)
 			switch {
 			case a == nil && c == nil:
@@ -209,16 +210,20 @@ func arithmetic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 			case c == nil:
 				return a
 			}
-			return a.(string) + c.(string)
+			x, y := a.(string), c.(string)
+			rn.alloc(int64(len(x)) + int64(len(y)))
+			return x + y
 		}}
 	}
 	if op == cypher.OpAdd && l.k == tList && r.k == tList {
-		return &cexpr{k: tList, elem: l.elem, name: "+(" + l.name + "," + r.name + ")", deps: deps, eval: func(rn *runner, row []any) any {
+		return &cexpr{k: tList, elem: l.elem, name: nameOf("+(", l.name, ",", r.name, ")"), deps: deps, eval: func(rn *runner, row []any) any {
 			a, c := l.eval(rn, row), r.eval(rn, row)
 			if a == nil || c == nil {
 				return nil
 			}
-			return append(append([]any{}, a.([]any)...), c.([]any)...)
+			x, y := a.([]any), c.([]any)
+			rn.alloc(slotsBytes(len(x) + len(y)))
+			return append(slices.Clip(x), y...)
 		}}
 	}
 	for _, o := range []*cexpr{l, r} {
@@ -259,10 +264,10 @@ func arithmetic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 	default:
 		// Other mixed integer widths bind to SERIAL, an INT64 (measured:
 		// a.score * 2 is *(CAST(a.score, SERIAL),CAST(2, SERIAL))).
-		ln, rn = "CAST("+l.name+", SERIAL)", "CAST("+r.name+", SERIAL)"
+		ln, rn = nameOf("CAST(", l.name, ", SERIAL)"), nameOf("CAST(", r.name, ", SERIAL)")
 		k = tInt64
 	}
-	return &cexpr{k: k, name: string(sym) + "(" + ln + "," + rn + ")", deps: deps, eval: func(rn *runner, row []any) any {
+	return &cexpr{k: k, name: nameOf(string(sym)+"(", ln, ",", rn, ")"), deps: deps, eval: func(rn *runner, row []any) any {
 		a, c := l.eval(rn, row), r.eval(rn, row)
 		if a == nil || c == nil {
 			return nil
@@ -287,13 +292,13 @@ func inList(l, r *cexpr) *cexpr {
 			en = castName(l, k)
 		}
 		if r.elem != k {
-			ln = "CAST(" + r.name + ", " + k.String() + "[])"
+			ln = nameOf("CAST(", r.name, ", "+k.String()+"[])")
 		}
 	}
 	if distinctKinds(l.k, r.elem) {
 		castTo(l, r.elem) // refuses what the graph engine refuses: 'a' IN [1, 2]
 	}
-	return &cexpr{k: tBool, name: "LIST_CONTAINS(" + ln + "," + en + ")", deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
+	return &cexpr{k: tBool, name: nameOf("LIST_CONTAINS(", ln, ",", en, ")"), deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
 		x, list := l.eval(rn, row), r.eval(rn, row)
 		if x == nil || list == nil {
 			return nil
@@ -336,7 +341,7 @@ func stringFunc(name string, l, r *cexpr, f func(a, c string) any) *cexpr {
 		}
 	}
 	l, r = castTo(l, tString), castTo(r, tString)
-	return &cexpr{k: tBool, name: name + "(" + l.name + "," + r.name + ")", deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
+	return &cexpr{k: tBool, name: nameOf(name+"(", l.name, ",", r.name, ")"), deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
 		a, c := l.eval(rn, row), r.eval(rn, row)
 		if a == nil || c == nil {
 			return nil

@@ -12,9 +12,10 @@ import (
 )
 
 // savedQueryCypherAdapter adapts any explore.CypherRunner (the worker's graph
-// primary or the serve pod's tiered runner) to savedquery.CypherRunner. It runs
-// the saved query's read-only Cypher and projects the result down to node IDs,
-// edge keys and scalar rows the service needs for counting and change detection.
+// service, or the serve pod's runner over the worker RPC) to
+// savedquery.CypherRunner. It runs the saved query's read-only Cypher and
+// projects the result down to node IDs, edge keys and scalar rows the service
+// needs for counting and change detection.
 type savedQueryCypherAdapter struct {
 	runner explore.CypherRunner
 }
@@ -26,11 +27,10 @@ func (a savedQueryCypherAdapter) RunForSavedQuery(ctx context.Context, cypher st
 		return savedquery.QueryResult{}, fmt.Errorf("RunForSavedQuery: %w", err)
 	}
 	res := savedquery.QueryResult{
-		NodeIDs:                 make([]string, 0, len(out.Nodes)),
-		EdgeKeys:                make([]string, 0, len(out.Edges)),
-		Rows:                    make([]string, 0, len(out.Rows)),
-		Truncated:               out.Truncated,
-		MultiHopMayBeIncomplete: out.MultiHopMayBeIncomplete,
+		NodeIDs:   make([]string, 0, len(out.Nodes)),
+		EdgeKeys:  make([]string, 0, len(out.Edges)),
+		Rows:      make([]string, 0, len(out.Rows)),
+		Truncated: out.Truncated,
 	}
 	for _, n := range out.Nodes {
 		res.NodeIDs = append(res.NodeIDs, n.ID)

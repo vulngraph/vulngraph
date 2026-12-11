@@ -140,12 +140,11 @@ func (r *EngineRPCRepo) RunCypher(ctx context.Context, query string, maxNodes, m
 }
 
 type graphResp struct {
-	Nodes                   []Node           `json:"nodes"`
-	Edges                   []Edge           `json:"edges"`
-	Truncated               bool             `json:"truncated"`
-	Columns                 []string         `json:"columns"`
-	Rows                    []map[string]any `json:"rows"`
-	MultiHopMayBeIncomplete bool             `json:"multi_hop_may_be_incomplete"`
+	Nodes     []Node           `json:"nodes"`
+	Edges     []Edge           `json:"edges"`
+	Truncated bool             `json:"truncated"`
+	Columns   []string         `json:"columns"`
+	Rows      []map[string]any `json:"rows"`
 }
 
 // rpcStatsResp mirrors graphstore.internalStatsResponse.
@@ -158,12 +157,10 @@ type rpcStatsResp struct {
 // rpcHealthResp mirrors graphstore.internalHealthResponse. LastBuilt is absent
 // when the worker's graph was never built.
 type rpcHealthResp struct {
-	WorkerCapacity      *worklimit.Status `json:"worker_capacity,omitempty"`
-	Ready               bool              `json:"ready"`
-	NodeCount           int64             `json:"node_count"`
-	LastBuilt           *time.Time        `json:"last_built"`
-	NodeTablesMeasured  bool              `json:"node_tables_measured"`
-	OversizedNodeTables map[string]int64  `json:"oversized_node_tables"`
+	WorkerCapacity *worklimit.Status `json:"worker_capacity,omitempty"`
+	Ready          bool              `json:"ready"`
+	NodeCount      int64             `json:"node_count"`
+	LastBuilt      *time.Time        `json:"last_built"`
 }
 
 // NodeCounts implements explore.NodeStatsProvider via the worker's internal stats endpoint.
@@ -185,7 +182,6 @@ func (r *EngineRPCRepo) GraphHealth(ctx context.Context) (GraphHealth, error) {
 	h := GraphHealth{
 		WorkerCapacity: s.WorkerCapacity,
 		Ready:          s.Ready, NodeCount: s.NodeCount,
-		NodeTablesMeasured: s.NodeTablesMeasured, OversizedNodeTables: s.OversizedNodeTables,
 	}
 	if s.LastBuilt != nil {
 		h.LastBuiltAt = *s.LastBuilt

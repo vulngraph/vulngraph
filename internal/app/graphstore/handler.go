@@ -126,10 +126,6 @@ type internalHealthResponse struct {
 	Ready          bool              `json:"ready"`
 	NodeCount      int64             `json:"node_count"`
 	LastBuilt      *time.Time        `json:"last_built,omitempty"`
-	// NodeTablesMeasured is false until a build is published; the serve pod
-	// then reports the multi-hop guard as unknown, never as clean.
-	NodeTablesMeasured  bool             `json:"node_tables_measured"`
-	OversizedNodeTables map[string]int64 `json:"oversized_node_tables,omitempty"`
 }
 
 // Health returns the worker graph's build state for the serve pod.
@@ -138,7 +134,6 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 	resp := internalHealthResponse{
 		WorkerCapacity: hl.WorkerCapacity,
 		Ready:          hl.Ready, NodeCount: hl.NodeCount,
-		NodeTablesMeasured: hl.NodeTablesMeasured, OversizedNodeTables: hl.OversizedNodeTables,
 	}
 	if t := hl.LastBuiltAt; !t.IsZero() {
 		resp.LastBuilt = &t
@@ -156,12 +151,11 @@ type cypherRequest struct {
 
 // graphResponse is the common response shape — same as the public explore API.
 type graphResponse struct {
-	Nodes                   []explore.Node   `json:"nodes"`
-	Edges                   []explore.Edge   `json:"edges"`
-	Truncated               bool             `json:"truncated"`
-	Columns                 []string         `json:"columns,omitempty"`
-	Rows                    []map[string]any `json:"rows,omitempty"`
-	MultiHopMayBeIncomplete bool             `json:"multi_hop_may_be_incomplete"`
+	Nodes     []explore.Node   `json:"nodes"`
+	Edges     []explore.Edge   `json:"edges"`
+	Truncated bool             `json:"truncated"`
+	Columns   []string         `json:"columns,omitempty"`
+	Rows      []map[string]any `json:"rows,omitempty"`
 }
 
 // Cypher handles POST /internal/graph/cypher.
@@ -193,12 +187,11 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, graphResponse{
-		Nodes:                   coalesceNodes(res.Nodes),
-		Edges:                   coalesceEdges(res.Edges),
-		Truncated:               res.Truncated,
-		Columns:                 res.Columns,
-		Rows:                    res.Rows,
-		MultiHopMayBeIncomplete: res.MultiHopMayBeIncomplete,
+		Nodes:     coalesceNodes(res.Nodes),
+		Edges:     coalesceEdges(res.Edges),
+		Truncated: res.Truncated,
+		Columns:   res.Columns,
+		Rows:      res.Rows,
 	})
 }
 
@@ -408,10 +401,9 @@ func (h *Handler) RunQuery(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, graphResponse{
-		Nodes:                   coalesceNodes(res.Nodes),
-		Edges:                   coalesceEdges(res.Edges),
-		Truncated:               res.Truncated,
-		MultiHopMayBeIncomplete: res.MultiHopMayBeIncomplete,
+		Nodes:     coalesceNodes(res.Nodes),
+		Edges:     coalesceEdges(res.Edges),
+		Truncated: res.Truncated,
 	})
 }
 

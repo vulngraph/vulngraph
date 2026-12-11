@@ -43,8 +43,8 @@ type GraphEngine interface {
 	// paths on it are capped at cypherMaxPathDepth.
 	ReadCypher(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error
 	// TryRead is Read without waiting: it returns ErrPoolBusy at once when no
-	// internal read slot is free.
-	TryRead(timeout time.Duration, fn func(GraphQuerier) error) error
+	// internal read slot is free. ctx bounds and interrupts the queries as in Read.
+	TryRead(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error
 	// Load opens the loader for this engine's empty graph. It is called at most
 	// once, before the engine is published.
 	Load() (GraphLoader, error)
@@ -52,7 +52,13 @@ type GraphEngine interface {
 	Writer() (NodeColumnWriter, error)
 	// Stats reports the engine's counters since it was opened.
 	Stats() EngineStats
-	// Close releases the engine. No reader may be using it.
+	// MemoryBytes approximates the loaded graph's heap footprint; 0 means
+	// nothing is loaded (unknown), never an empty graph's size.
+	MemoryBytes() int64
+	// Close releases the engine. A reader that picked it up before it was
+	// swapped out may still be running on it and must be able to finish:
+	// the native engine's readers hold immutable snapshots, and its Close
+	// frees nothing they use.
 	Close()
 }
 

@@ -129,7 +129,7 @@ func TestNativeReadLanes(t *testing.T) {
 		})
 	}()
 	<-held
-	require.ErrorIs(t, eng.TryRead(time.Second, func(GraphQuerier) error { return nil }), ErrPoolBusy)
+	require.ErrorIs(t, eng.TryRead(context.Background(), time.Second, func(GraphQuerier) error { return nil }), ErrPoolBusy)
 	require.NoError(t, eng.ReadCypher(context.Background(), time.Second, func(GraphQuerier) error { return nil }),
 		"the cypher lane is separate from the internal one")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -137,7 +137,7 @@ func TestNativeReadLanes(t *testing.T) {
 	require.ErrorIs(t, eng.Read(ctx, time.Second, func(GraphQuerier) error { return nil }), context.Canceled)
 	close(release)
 	<-finished
-	require.NoError(t, eng.TryRead(time.Second, func(GraphQuerier) error { return nil }))
+	require.NoError(t, eng.TryRead(context.Background(), time.Second, func(GraphQuerier) error { return nil }))
 	st := eng.Stats()
 	assert.EqualValues(t, 2, st.PoolBusyHits, "one TryRead refusal and one cancelled wait")
 	assert.EqualValues(t, 3, st.Queries, "the held read, the cypher read and the last TryRead")
@@ -191,7 +191,7 @@ func TestNativeTimeoutStopsExpressionLoops(t *testing.T) {
 			return err
 		})
 		require.ErrorIs(t, err, explore.ErrQueryTimeout, q)
-		assert.Less(t, time.Since(start), 2*time.Second, q)
+		assert.Less(t, time.Since(start), 2*time.Second*raceSlowdown, q)
 	}
 }
 
@@ -277,7 +277,7 @@ func TestNativeVarLengthChainsStayFast(t *testing.T) {
 		"MATCH (a:Asset) WHERE EXISTS { MATCH (a)-[*1..6]-(b:IamRole) } RETURN count(*)",
 	} {
 		start := time.Now()
-		err := eng.ReadCypher(context.Background(), 5*time.Second, func(gq GraphQuerier) error {
+		err := eng.ReadCypher(context.Background(), 5*time.Second*raceSlowdown, func(gq GraphQuerier) error {
 			res, err := gq.QueryUntrusted(q, cypherResultBudget)
 			if err != nil {
 				return err
@@ -286,6 +286,6 @@ func TestNativeVarLengthChainsStayFast(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err, q)
-		assert.Less(t, time.Since(start), 2*time.Second, q)
+		assert.Less(t, time.Since(start), 2*time.Second*raceSlowdown, q)
 	}
 }

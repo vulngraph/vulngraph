@@ -15,9 +15,10 @@ const (
 	// SharePercent is the share of the container limit the children may use
 	// in all.
 	SharePercent = 20
-	// maxChildMemory and minChildMemory bound one child's hard ceiling
-	// (RLIMIT_DATA). Below the floor a child cannot scan a repository of any
-	// size worth scanning, so fewer children run rather than smaller ones.
+	// maxChildMemory bounds one child's hard ceiling (RLIMIT_DATA), and
+	// minChildMemory its budget. Below the floor a child cannot scan a
+	// repository of any size worth scanning, so fewer children run rather
+	// than smaller ones.
 	maxChildMemory int64 = 1536 << 20
 	minChildMemory int64 = 512 << 20
 	// defaultChildren is how many run at once when memory allows.
@@ -30,38 +31,46 @@ const (
 // Plan is how many children run at once and the memory each may use.
 type Plan struct {
 	Children    int
-	ChildMemory int64 // each child's hard ceiling
-	Total       int64 // Children × ChildMemory: what the parent leaves for them
+	ChildMemory int64 // each child's budget (Limits.Memory)
+	Total       int64 // Children × each child's hard ceiling: what the parent leaves for them
 	Reason      string
 }
 
 // PlanMemory sizes the sandbox from the container's memory limit
 // (cgroupLimit, 0 when unknown) or, when set, an explicit total in bytes
-// (configured, from IAC_SANDBOX_MEMORY_MIB). It runs defaultChildren
-// children when each gets at least minChildMemory, one when only one does,
-// and none — every scan then fails as partial — when not even one fits.
-func PlanMemory(cgroupLimit, configured int64) Plan {
+// (configured, from IAC_SANDBOX_MEMORY_MIB), never past ceiling: what the
+// parent can set aside and still keep its own Go budget at its floor
+// (memlimit.WorkerSandboxCeiling). It runs defaultChildren children when each
+// gets at least minChildMemory, one when only one does, and none — every scan
+// then fails as partial — when not even one fits. With no container limit
+// visible (a developer machine) the ceiling does not apply.
+func PlanMemory(cgroupLimit, configured, ceiling int64) Plan {
 	total, source := configured, "IAC_SANDBOX_MEMORY_MIB"
 	switch {
-	case configured > 0:
-	case cgroupLimit > 0:
-		total, source = cgroupLimit*SharePercent/100, fmt.Sprintf("%d%% of the container limit", SharePercent)
-	default:
-		return Plan{Children: defaultChildren, ChildMemory: devMemory, Total: defaultChildren * devMemory,
+	case cgroupLimit <= 0 && configured <= 0:
+		return Plan{Children: defaultChildren, ChildMemory: devMemory, Total: defaultChildren * hardLimit(devMemory),
 			Reason: "no container memory limit visible; development defaults"}
+	case configured <= 0:
+		total, source = cgroupLimit*SharePercent/100, fmt.Sprintf("%d%% of the container limit", SharePercent)
+	}
+	if cgroupLimit > 0 && total > ceiling {
+		total, source = ceiling, source+", cut to what leaves the worker its Go budget floor"
 	}
 	for n := defaultChildren; n >= 1; n-- {
-		if per := min(maxChildMemory, total/int64(n)); per >= minChildMemory {
-			return Plan{Children: n, ChildMemory: per, Total: int64(n) * per,
+		if per := childMemory(min(maxChildMemory, total/int64(n))); per >= minChildMemory {
+			return Plan{Children: n, ChildMemory: per, Total: int64(n) * hardLimit(per),
 				Reason: fmt.Sprintf("%d MiB (%s) split across %d", total>>20, source, n)}
 		}
 	}
 	return Plan{Reason: fmt.Sprintf("%d MiB (%s) is below one child's %d MiB floor; Terraform scans are skipped as partial", total>>20, source, minChildMemory>>20)}
 }
 
+// childMemory is the largest budget whose hard ceiling fits in slice.
+func childMemory(slice int64) int64 { return min(slice-256<<20, slice/5*4) }
+
 var (
 	planMu   sync.Mutex
-	active   = PlanMemory(0, 0)
+	active   = PlanMemory(0, 0, 0)
 	children = make(chan struct{}, active.Children)
 )
 

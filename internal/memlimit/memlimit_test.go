@@ -130,7 +130,7 @@ func TestDeriveWorker(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			b := DeriveWorker(tc.cgroup, 1024*MiB, 0, tc.envLimit)
+			b := DeriveWorker(tc.cgroup, 1024*MiB, tc.envLimit)
 			require.True(t, b.Applied)
 			require.Equal(t, tc.wantLimit, b.GoLimit)
 			require.Contains(t, b.Reason, tc.wantReason)
@@ -141,20 +141,43 @@ func TestDeriveWorker(t *testing.T) {
 		})
 	}
 	t.Run("the sandbox plan comes out of the share and the derived budget", func(t *testing.T) {
-		b := DeriveWorker(16384*MiB, 1024*MiB, 2048*MiB, 0)
+		b := DeriveWorkerWithSandbox(16384*MiB, 2048*MiB, 1024*MiB, 0)
 		require.True(t, b.Applied)
 		require.Equal(t, 10240*MiB, b.GoLimit, "75 percent of 16 GiB minus the 2 GiB sandbox")
-		require.Equal(t, 2048*MiB, b.Sandbox)
-		b = DeriveWorker(4096*MiB, 1024*MiB, 820*MiB, 0)
+		require.Equal(t, 2048*MiB, b.SandboxReserve)
+		b = DeriveWorkerWithSandbox(4096*MiB, 820*MiB, 1024*MiB, 0)
 		require.Equal(t, 2252*MiB, b.GoLimit, "4 GiB minus the sandbox and the reserve")
 		require.Contains(t, b.Reason, "sandbox")
-		require.LessOrEqual(t, b.GoLimit+b.Sandbox+b.Reserve, int64(4096*MiB))
+		require.LessOrEqual(t, b.GoLimit+b.SandboxReserve+b.Reserve, int64(4096*MiB))
 	})
 	t.Run("a share under the floor is refused, not applied", func(t *testing.T) {
-		b := DeriveWorker(640*MiB, 256*MiB, 0, 0)
+		b := DeriveWorker(640*MiB, 256*MiB, 0)
 		require.False(t, b.Applied)
 		require.Contains(t, b.Reason, "below the")
 	})
+}
+
+// The sandbox reserve is held back from the worker's Go budget on both bounds,
+// and the ceiling is what leaves the budget at its floor.
+func TestDeriveWorkerWithSandbox(t *testing.T) {
+	for _, tc := range []struct{ cgroup, reserve int64 }{
+		{16384 * MiB, 1024 * MiB}, // the share binds
+		{4096 * MiB, 1536 * MiB},  // the reserve binds
+	} {
+		plain := DeriveWorker(tc.cgroup, tc.reserve, 0)
+		b := DeriveWorkerWithSandbox(tc.cgroup, 512*MiB, tc.reserve, 0)
+		require.True(t, b.Applied)
+		require.Equal(t, plain.GoLimit-512*MiB, b.GoLimit)
+		require.Equal(t, 512*MiB, b.SandboxReserve)
+
+		ceiling := WorkerSandboxCeiling(tc.cgroup, tc.reserve, 0)
+		atCeiling := DeriveWorkerWithSandbox(tc.cgroup, ceiling, tc.reserve, 0)
+		require.True(t, atCeiling.Applied)
+		require.Equal(t, MinGoLimitMiB*MiB, atCeiling.GoLimit)
+		require.False(t, DeriveWorkerWithSandbox(tc.cgroup, ceiling+MiB, tc.reserve, 0).Applied)
+	}
+	require.Zero(t, WorkerSandboxCeiling(0, 1024*MiB, 0), "no container limit, nothing to derive from")
+	require.Zero(t, WorkerSandboxCeiling(1280*MiB, 768*MiB, 0), "no room above the floor")
 }
 
 // Derive must never hand the runtime a non-positive limit, which would be an
@@ -203,7 +226,7 @@ func TestBudgetString(t *testing.T) {
 	b := Derive(16384*MiB, 1024*MiB, 0)
 	require.Contains(t, b.String(), "cgroup=16384MiB")
 	require.Contains(t, b.String(), "go_limit=15360MiB")
-	require.Contains(t, b.String(), "sandbox=0MiB")
+	require.Contains(t, b.String(), "sandbox_reserve=0MiB")
 	require.Contains(t, b.String(), "gogc=")
 	require.Contains(t, b.String(), "applied=true")
 }

@@ -371,7 +371,16 @@ contain breaking changes; they are called out in its entry.
   out only its module, and its `iac_checks_*` counts are no longer published as zero. The pre-parse
   nesting scan skips strings, comments and heredocs and counts template directives, conditionals,
   operator and splat chains. Override files merge module inputs and treat `dynamic "X"` as an X
-  block, and a JSON variable string holding a template sequence is unknown.
+  block.
+- A failed Terraform child no longer caches the failure under the tree SHA, so the next sync scans
+  again; the per-directory retry reads every variable as unknown (a module's defaults are not its
+  caller's inputs) and is skipped once the sync is cancelled. The sandbox's memory is held back
+  from the worker's Go budget as its own reserve and never past what keeps `GOMEMLIMIT` applied,
+  and each child's `RLIMIT_DATA` sits a quarter (at least 256 MiB) above its budget. The nesting
+  scan reads hyphenated names and heredoc IDs as HCL does, counts each operator precedence class on
+  its own, and carries operators into the brackets they enclose. A Terraform failure no longer
+  hides the manifests' counts: each source publishes its own (`iac_<source>_checks_*`). JSON
+  variable strings are literal, as Terraform reads them.
 - Terraform is now parsed and evaluated in a sandboxed child process with CPU, memory, stack and
   time limits, so input that crashes the HCL parser (deep nesting overflowed its stack and took the
   worker down) or exhausts memory ends only the child. A failed or capped scan (more than 4 MiB of

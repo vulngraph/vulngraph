@@ -252,11 +252,11 @@ func TestIaCScanFailureOrCapIsAGapNotADeadWorker(t *testing.T) {
 		plan         sandbox.Plan
 	}{
 		"child cannot run": {"resource \"aws_s3_bucket\" \"b\" { acl = \"public-read\" }\n", "no memory", sandbox.Plan{}},
-		"nesting cap":      {"resource \"x\" \"y\" {\n  a = " + strings.Repeat("(", 300) + "1" + strings.Repeat(")", 300) + "\n}\n", "infra/bomb.tf: nested more than", sandbox.PlanMemory(0, 0)},
+		"nesting cap":      {"resource \"x\" \"y\" {\n  a = " + strings.Repeat("(", 300) + "1" + strings.Repeat(")", 300) + "\n}\n", "infra/bomb.tf: nested more than", sandbox.PlanMemory(0, 0, 0)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sandbox.Configure(tc.plan)
-			t.Cleanup(func() { sandbox.Configure(sandbox.PlanMemory(0, 0)) })
+			t.Cleanup(func() { sandbox.Configure(sandbox.PlanMemory(0, 0, 0)) })
 			repo := newDerivationRepo("tree-1")
 			repo.files["infra/bomb.tf"] = tc.file
 			estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})

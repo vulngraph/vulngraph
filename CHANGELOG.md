@@ -34,7 +34,6 @@ contain breaking changes; they are called out in its entry.
   (`fail_on`), with a new admin-minted `iac` API key scope ([guide](docs/iac-plan.md)).
 - Finding detail and MCP `get_finding_context` link a live finding and the IaC finding of the
   same check through Terraform state ownership (`code_links`).
-
 - Agents can read the graph schema and the worked Cypher examples. `GET /api/graph/schema` returns every label,
   property, relationship and example as JSON, or a short Markdown digest with `?format=digest`, with an `ETag`.
   The MCP tools `get_graph_schema` (one label in full with `label`) and `list_graph_examples`, the MCP resources
@@ -241,9 +240,6 @@ contain breaking changes; they are called out in its entry.
   behind ingress and service whose role's finding the factor does not floor. Finding scores are
   unchanged: the factor does not read the flag. Where the attack-path view can traverse the chain, it
   now ends such a path at the identity the workload runs as rather than at the workload.
-- IaC findings now resolve when the code is fixed: a complete scan of the repository that no
-  longer raises one closes it. A truncated or partial scan closes nothing. The retired Terraform
-  rules (security group, RDS, EBS, KMS, IAM) close as `provider_closed`.
 - IaC findings now resolve when the code is fixed: a complete scan of the finding's source
   (Terraform, manifests or Dockerfiles) in the repository that no longer raises it closes it. A
   truncated or partial scan, or a check that went unknown, closes nothing. Findings of the

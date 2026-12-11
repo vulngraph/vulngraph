@@ -49,9 +49,11 @@ type sysdigEvent struct {
 	Labels map[string]any `json:"labels"`
 }
 
-// sysdigEvent maps a Sysdig Secure event. Sysdig's severity is the syslog
-// number 0 (emergency) to 7 (debug), the same eight levels as Falco's
-// priorities in the same order; any other number is unknown. The timestamp is
+// sysdigEvent maps a Sysdig Secure event. Sysdig's severity is a number its
+// Event Forwarding documentation groups as High (0 to 3), Medium (4 and 5),
+// Low (6) and Info (7); any other number is unknown. It is not Falco's scale:
+// Sysdig's top level is High, which is stored as error, never critical, so a
+// Sysdig event never raises an alert (Promotable). The timestamp is
 // Unix time in nanoseconds (microseconds and milliseconds are accepted by
 // magnitude). Kubernetes names come from Falco's output fields first, then
 // from Sysdig's labels.
@@ -83,10 +85,26 @@ func sysdigEventFrom(raw json.RawMessage) (Event, error) {
 		ev.Image += ":" + tag
 	}
 	ev.Exec = execField(f)
-	if s.Severity != nil && *s.Severity >= 0 && *s.Severity < len(severityLevels) {
-		ev.Severity = severityLevels[*s.Severity]
+	if s.Severity != nil {
+		ev.Severity = sysdigLevel(*s.Severity)
 	}
 	return ev, nil
+}
+
+// sysdigLevel maps Sysdig's severity onto the stored levels: High as error,
+// Medium as warning, Low as notice, Info as informational.
+func sysdigLevel(n int) string {
+	switch {
+	case n >= 0 && n <= 3:
+		return "error"
+	case n == 4 || n == 5:
+		return "warning"
+	case n == 6:
+		return "notice"
+	case n == 7:
+		return "informational"
+	}
+	return ""
 }
 
 // unixAny reads a Unix timestamp in ns, µs or ms, told apart by magnitude.

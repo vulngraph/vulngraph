@@ -50,8 +50,9 @@ digits, `-` and `.`, starting and ending with a letter or digit; a namespace is 
 others 253). These names build asset ids, so they are refused rather than clipped. Rule names longer than 200 bytes are refused to preserve their identity. Falco's priority is
 stored when it is one of Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`,
 `notice`, `informational`, `debug`, in any case) and left empty otherwise; Tetragon has none.
-Sysdig's numeric severity is the syslog level, 0 (`emergency`) to 7 (`debug`), the same eight levels
-in the same order; any other number is left empty. GuardDuty's 1 to 10 severity is stored as
+Sysdig's numeric severity is its own scale, which its Event Forwarding documentation groups as High
+(0 to 3), Medium (4 and 5), Low (6) and Info (7); it is stored as `error`, `warning`, `notice` and
+`informational`, and any other number is left empty. GuardDuty's 1 to 10 severity is stored as
 `critical` from 9, `error` from 7, `warning` from 4 and `notice` below 4.
 
 For a Tetragon `process_kprobe`, `process_lsm`, `process_tracepoint`, `process_uprobe` or
@@ -446,13 +447,14 @@ expected", so the card names that admin as who set it and the agent's suggestion
 With `RUNTIME_EVENT_FINDINGS=critical` (Helm `config.runtimeEventFindings: critical`; the default is
 `off`), a critical event can reach your alert channels. It must come from an authenticated
 `runtime_events` key, attach to an asset (an unmatched event raises nothing), and be critical:
-Falco or Sysdig priority `emergency`, `alert` or `critical`, or a Tetragon event whose policy
+Falco priority `emergency`, `alert` or `critical`, or a Tetragon event whose policy
 carries the tag `critical`, `severity:critical` or `severity=critical`. GuardDuty events sent
-through EventBridge never raise one (the AWS connector imports GuardDuty findings already), and
-neither does a drift sample.
+through EventBridge never raise one (the AWS connector imports GuardDuty findings already), nor do
+Sysdig Secure events (Sysdig's highest severity is High, not critical), nor does a drift sample.
 
 Such an event becomes a finding with source `runtime_sensor`, type `runtime_alert` and severity
-`critical`. There is at most one per asset, sensor, rule and UTC hour. It names the key, the
+`critical`. There is at most one per asset, sensor, rule and UTC hour of receipt, and an event
+observed more than 15 minutes before it arrived raises none. It names the key, the
 sensor, the rule and the sample's pod, container, image, node and binary. A worker job sends it to
 every alert channel that routes the `runtime_alert` event type, retries it if every such channel
 fails, and records that it went out, so it is sent once. A sweep every five minutes re-sends an

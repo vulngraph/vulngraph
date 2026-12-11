@@ -48,12 +48,14 @@ func ParsePromotionMode(s string) (PromotionMode, error) {
 
 // promotableSources are the sensors whose critical events may become alerts.
 // GuardDuty is not one: the AWS connector already imports its findings, so an
-// alert here would be a second copy. A drift sample states no severity.
-var promotableSources = map[string]bool{SourceFalco: true, SourceTetragon: true, SourceSysdig: true}
+// alert here would be a second copy. Sysdig Secure is not one: its highest
+// severity is High, not critical (sysdigLevel). A drift sample states no
+// severity.
+var promotableSources = map[string]bool{SourceFalco: true, SourceTetragon: true}
 
 // Promotable reports whether an event is critical enough to alert on: Falco
-// or Sysdig priority emergency, alert or critical, or a Tetragon policy that
-// tags its events critical.
+// priority emergency, alert or critical, or a Tetragon policy that tags its
+// events critical.
 func Promotable(ev Event) bool {
 	return promotableSources[ev.Source] && SeverityRank(ev.Severity) >= SeverityRank("critical")
 }
@@ -110,6 +112,7 @@ func (s *Service) WithPromotion(mode PromotionMode, findings FindingWriter, aler
 // findings, at most one per (asset, sensor, rule, hour). Best-effort: a
 // failure is logged and never fails the delivery, whose events are stored.
 func (s *Service) promoteRows(ctx context.Context, p Principal, rows []Row) {
+	rows = slices.DeleteFunc(slices.Clone(rows), func(r Row) bool { return r.IngestedAt.Sub(r.ObservedAt) > maxPromotionAge })
 	if s.promote == nil {
 		return
 	}
@@ -213,10 +216,19 @@ func (s *Service) expectedRules(ctx context.Context, rows map[string]Row) map[ru
 	return out
 }
 
-// alertFindingID is one per (asset, sensor, rule, UTC hour).
+// maxPromotionAge is how old an event may be at ingest and still raise an
+// alert. Older events are stored but alert nobody: a replayed backlog (a
+// forwarder catching up, or a key holder replaying the accepted MaxAge) would
+// otherwise raise one alert per past hour.
+const maxPromotionAge = 15 * time.Minute
+
+// alertHour is the UTC hour of the ingest, never the sensor's own time.
+func alertHour(r Row) time.Time { return r.IngestedAt.UTC().Truncate(time.Hour) }
+
+// alertFindingID is one per (asset, sensor, rule, UTC hour of ingest).
 func alertFindingID(r Row) string {
 	return finding.AlertOnlyIDPrefix + dbutil.DeterministicID(finding.AlertOnlySource, r.AssetID, r.Source, r.Rule,
-		r.BucketHour().Format(time.RFC3339))
+		alertHour(r).Format(time.RFC3339))
 }
 
 // assetTypeOf is the asset type an attached id names: the segment after the
@@ -235,7 +247,7 @@ func alertFinding(id string, r Row, p Principal, now time.Time) finding.Finding 
 	meta := map[string]string{
 		"alert_only": "true", "sensor": ev.Source, "rule": ev.Rule, "cluster": ev.Cluster,
 		"runtime_events_key_id": p.KeyID, "observed_at": ev.ObservedAt.UTC().Format(time.RFC3339Nano),
-		"bucket_hour": r.BucketHour().Format(time.RFC3339), "sensor_severity": ev.Severity,
+		"bucket_hour": alertHour(r).Format(time.RFC3339), "sensor_severity": ev.Severity,
 	}
 	for k, v := range map[string]string{
 		"namespace": ev.Namespace, "pod": ev.Pod, "container": ev.Container, "image": ev.Image,

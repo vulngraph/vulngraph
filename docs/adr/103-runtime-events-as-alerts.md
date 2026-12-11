@@ -28,16 +28,20 @@ when all of these hold:
   still an admin, within the existing rate limits (600 requests and 600 stored events a minute
   per key);
 - it attached to an asset by the exact-id rules of ADR 099. An unmatched event raises nothing;
-- it is critical. For Falco and Sysdig Secure that means priority `emergency`, `alert` or
-  `critical`. Tetragon has no severity field, so a TracingPolicy states one through a tag:
+- it is critical. For Falco that means priority `emergency`, `alert` or `critical`. Sysdig
+  Secure's severity scale tops out at High (0 to 3 in its Event Forwarding payload), which is
+  stored as `error`, so a Sysdig event never raises one. Tetragon has no severity field, so a TracingPolicy states one through a tag:
   `critical`, `severity:critical` or `severity=critical`. GuardDuty events delivered through
   EventBridge never raise one, because the AWS connector already imports GuardDuty findings.
   A Vulngraph drift sample states no severity and never raises one;
+- it is recent: observed no more than 15 minutes before it was received. An older event is
+  stored and raises nothing, so a replayed backlog cannot raise an alert for each past hour;
 - no person has a confirmed, unexpired expected mark for that rule on that asset. A suggested
   mark does not count, and neither does a lapsed one. If the marks cannot be read, the event is
   promoted, because a missing alert is worse than an extra one.
 
-**One finding per asset, sensor, rule and UTC hour.** The finding id is
+**One finding per asset, sensor, rule and UTC hour of receipt** (the server's clock, not the
+sensor's timestamp, which the key holder chooses). The finding id is
 `rt-` + a hash of those four values. An id that is already stored raises no second alert. The
 finding has source `runtime_sensor`, type `runtime_alert` (not `threat`, which the threat band
 floors read) and severity `critical`. Its metadata records the key id, the sensor, the rule, the
@@ -84,7 +88,12 @@ apply:
   `TestChartRuntimeEventFindingsOffByDefault` keeps the default off.
 - **Rate limits.** The existing per-key budgets apply. On top of them, promotion has its own
   per-key budget of 30 alerts at once, then one a minute. Each (asset, sensor, rule) raises at most
-  one alert an hour. Invented rule names cannot get around the per-key budget.
+  one alert an hour. Invented rule names cannot get around the per-key budget. These budgets are
+  in-memory token buckets in each serve process (`auth.KeyedLimiter`), best effort: with N serve
+  replicas a key can raise up to N times as many, a restart refills them, and a forwarder spread
+  across replicas is charged on each separately. The one-an-hour bound per (asset, sensor, rule) is
+  not per process: it is the finding id, so it holds across replicas. A deployment that needs an
+  exact per-key bound enforces it at the ingress.
 - **Provenance.** Every finding and every alert names the key that sent the event. Every
   promotion writes a `runtime_events.promoted` audit row with the key id, the asset and the sensor.
   The budget above bounds how many rows that is.

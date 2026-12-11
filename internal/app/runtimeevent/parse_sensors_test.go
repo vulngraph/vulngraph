@@ -16,7 +16,7 @@ func TestDecode_SysdigSecureRuntimeEvent(t *testing.T) {
 	require.Equal(t, Event{
 		Source: SourceSysdig, Cluster: "prod",
 		ObservedAt: time.Date(2026, 12, 8, 10, 20, 0, 123456789, time.UTC),
-		Rule:       "Terminal shell in container", Severity: "critical",
+		Rule:       "Terminal shell in container", Severity: "error",
 		Namespace: "shop", Pod: "web-5d8f7c9b6-x2k4q", Container: "web",
 		Image: "registry.example.test/shop/web:1.4.2", Node: "worker-1",
 		Binary: "/usr/bin/bash", Args: "bash -i", Message: ev.Message,
@@ -24,9 +24,10 @@ func TestDecode_SysdigSecureRuntimeEvent(t *testing.T) {
 	require.Contains(t, ev.Message, "A shell was spawned")
 }
 
-// Sysdig's severity is the syslog number, Falco's eight levels in order.
+// Sysdig's severity is its own scale (High 0-3, Medium 4-5, Low 6, Info 7),
+// not Falco's: High is stored as error, so it can never be promoted.
 func TestDecode_SysdigSeverityAndTimestampUnits(t *testing.T) {
-	for sev, want := range map[int]string{0: "emergency", 1: "alert", 2: "critical", 3: "error", 4: "warning", 5: "notice", 6: "informational", 7: "debug", 8: "", -1: ""} {
+	for sev, want := range map[int]string{0: "error", 1: "error", 2: "error", 3: "error", 4: "warning", 5: "warning", 6: "notice", 7: "informational", 8: "", -1: ""} {
 		body := fmt.Sprintf(`{"timestamp":1796725200000,"severity":%d,"content":{"ruleName":"r","fields":{}}}`, sev)
 		b, err := decode(t, body)
 		require.NoError(t, err)

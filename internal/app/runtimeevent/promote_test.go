@@ -100,7 +100,7 @@ func TestPromotion_OffByDefault(t *testing.T) {
 	require.ErrorIs(t, err, ErrPromotionMode)
 
 	r, fw, fd := promoteRig(mode, nil)
-	_, err = r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T10:00:00Z")))
+	_, err = r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T10:25:00Z")))
 	require.NoError(t, err)
 	require.Empty(t, fw.recorded)
 	require.Empty(t, fd.sent)
@@ -110,10 +110,10 @@ func TestPromotion_OffByDefault(t *testing.T) {
 // per asset, rule and hour, with the key's provenance, and one alert.
 func TestPromotion_CriticalBecomesAlertOnlyFinding(t *testing.T) {
 	r, fw, fd := promoteRig(PromoteCritical, nil)
-	body := critical("Shell", "Critical", "2026-12-08T10:00:00Z") + "\n" +
-		critical("Shell", "Emergency", "2026-12-08T10:20:00Z") + "\n" +
-		critical("Noisy", "Error", "2026-12-08T10:00:00Z") + "\n" +
-		`{"rule":"Host","output":"o","priority":"Alert","time":"2026-12-08T10:00:00Z","output_fields":{"k8s.ns.name":"gone","k8s.pod.name":"x"}}`
+	body := critical("Shell", "Critical", "2026-12-08T10:25:00Z") + "\n" +
+		critical("Shell", "Emergency", "2026-12-08T10:26:00Z") + "\n" +
+		critical("Noisy", "Error", "2026-12-08T10:25:00Z") + "\n" +
+		`{"rule":"Host","output":"o","priority":"Alert","time":"2026-12-08T10:25:00Z","output_fields":{"k8s.ns.name":"gone","k8s.pod.name":"x"}}`
 	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(body))
 	require.NoError(t, err)
 	require.Len(t, fw.recorded, 1, "one per asset, rule and hour; error is not critical; an unmatched event raises nothing")
@@ -144,8 +144,9 @@ func TestPromotion_CriticalBecomesAlertOnlyFinding(t *testing.T) {
 	_, err = r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T10:29:00Z")))
 	require.NoError(t, err)
 	require.Len(t, fd.sent, 1)
-	// Another hour is a new alert.
-	_, err = r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T09:50:00Z")))
+	// The next ingest hour is a new alert.
+	r.svc.now = func() time.Time { return now.Add(time.Hour) }
+	_, err = r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T11:25:00Z")))
 	require.NoError(t, err)
 	require.Len(t, fd.sent, 2)
 }
@@ -160,8 +161,8 @@ func TestPromotion_ExpectedMarkHoldsBackOnlyItsRule(t *testing.T) {
 		{AssetID: "prod/deployment/shop/web", Source: "falco", Rule: "Lapsed", Status: StatusConfirmed, ExpiresAt: now.Add(-time.Hour)},
 	}}
 	r, fw, _ := promoteRig(PromoteCritical, marks)
-	body := critical("Shell", "Critical", "2026-12-08T10:00:00Z") + "\n" + critical("Proposed", "Critical", "2026-12-08T10:00:00Z") +
-		"\n" + critical("Lapsed", "Critical", "2026-12-08T10:00:00Z")
+	body := critical("Shell", "Critical", "2026-12-08T10:25:00Z") + "\n" + critical("Proposed", "Critical", "2026-12-08T10:25:00Z") +
+		"\n" + critical("Lapsed", "Critical", "2026-12-08T10:25:00Z")
 	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(body))
 	require.NoError(t, err)
 	var rules []string
@@ -172,7 +173,7 @@ func TestPromotion_ExpectedMarkHoldsBackOnlyItsRule(t *testing.T) {
 
 	// Marks that cannot be read hold nothing back.
 	r, fw, _ = promoteRig(PromoteCritical, &fakeMarks{err: errors.New("pg down")})
-	_, err = r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T10:00:00Z")))
+	_, err = r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T10:25:00Z")))
 	require.NoError(t, err)
 	require.Len(t, fw.recorded, 1)
 }
@@ -183,7 +184,7 @@ func TestPromotion_PerKeyBudget(t *testing.T) {
 	r, fw, _ := promoteRig(PromoteCritical, nil)
 	var b strings.Builder
 	for i := range promotionBurst + 5 {
-		b.WriteString(critical("rule-"+string(rune('a'+i%26))+string(rune('a'+i/26)), "Critical", "2026-12-08T10:00:00Z") + "\n")
+		b.WriteString(critical("rule-"+string(rune('a'+i%26))+string(rune('a'+i/26)), "Critical", "2026-12-08T10:25:00Z") + "\n")
 	}
 	c, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(b.String()))
 	require.NoError(t, err)
@@ -195,7 +196,7 @@ func TestPromotion_PerKeyBudget(t *testing.T) {
 func TestPromotion_ReadFailureRaisesNothing(t *testing.T) {
 	r, fw, fd := promoteRig(PromoteCritical, nil)
 	fw.readErr = errors.New("ch down")
-	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T10:00:00Z")))
+	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T10:25:00Z")))
 	require.NoError(t, err)
 	require.Empty(t, fw.recorded)
 	require.Empty(t, fd.sent)
@@ -208,7 +209,8 @@ func TestPromotable(t *testing.T) {
 	}{
 		{Event{Source: SourceFalco, Severity: "critical"}, true},
 		{Event{Source: SourceFalco, Severity: "alert"}, true},
-		{Event{Source: SourceSysdig, Severity: "emergency"}, true},
+		{Event{Source: SourceSysdig, Severity: "emergency"}, false},
+		{Event{Source: SourceFalco, Severity: "emergency"}, true},
 		{Event{Source: SourceTetragon, Severity: "critical"}, true},
 		{Event{Source: SourceFalco, Severity: "error"}, false},
 		{Event{Source: SourceFalco, Severity: ""}, false},
@@ -230,7 +232,7 @@ func TestTetragonSeverityFromPolicyTags(t *testing.T) {
 // real check would fail that compliance control and join its cluster.
 func TestPromotion_RuleNameIsNeverACheckID(t *testing.T) {
 	r, fw, fd := promoteRig(PromoteCritical, nil)
-	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("aws-s3-public-bucket", "Critical", "2026-12-08T10:00:00Z")))
+	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("aws-s3-public-bucket", "Critical", "2026-12-08T10:25:00Z")))
 	require.NoError(t, err)
 	require.Len(t, fw.recorded, 1)
 	require.Equal(t, "runtime_sensor:aws-s3-public-bucket", fw.recorded[0].CheckID)
@@ -244,7 +246,7 @@ func TestPromotion_FailedWriteSpendsNoBudget(t *testing.T) {
 	r, fw, fd := promoteRig(PromoteCritical, nil)
 	var b strings.Builder
 	for i := range promotionBurst {
-		b.WriteString(critical("rule-"+string(rune('a'+i%26))+string(rune('a'+i/26)), "Critical", "2026-12-08T10:00:00Z") + "\n")
+		b.WriteString(critical("rule-"+string(rune('a'+i%26))+string(rune('a'+i/26)), "Critical", "2026-12-08T10:25:00Z") + "\n")
 	}
 	fw.writeErr = errors.New("ch down")
 	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(b.String()))
@@ -263,8 +265,22 @@ func TestPromotion_FailedWriteSpendsNoBudget(t *testing.T) {
 func TestPromotion_EnqueueFailureKeepsTheFinding(t *testing.T) {
 	r, fw, fd := promoteRig(PromoteCritical, nil)
 	fd.err = errors.New("pg down")
-	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T10:00:00Z")))
+	_, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(critical("Shell", "Critical", "2026-12-08T10:25:00Z")))
 	require.NoError(t, err)
 	require.Len(t, fw.recorded, 1)
 	require.Empty(t, fd.ids)
+}
+
+// An event older than maxPromotionAge at ingest is stored and raises nothing,
+// and the hour that keys an alert is the ingest's: a replayed backlog of
+// past hours raises at most one alert per rule now, not one per past hour.
+func TestPromotion_ReplayedBacklogRaisesOnce(t *testing.T) {
+	r, fw, _ := promoteRig(PromoteCritical, nil)
+	body := critical("Shell", "Critical", "2026-12-08T10:00:00Z") + "\n" + critical("Shell", "Critical", "2026-12-07T09:00:00Z") + "\n" +
+		critical("Shell", "Critical", "2026-12-08T10:20:00Z") + "\n" + critical("Shell", "Critical", "2026-12-08T10:29:00Z")
+	c, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(body))
+	require.NoError(t, err)
+	require.Equal(t, 4, c.Matched, "every event is stored")
+	require.Len(t, fw.recorded, 1, "two recent events, one ingest hour: one alert; the old ones raise none")
+	require.Equal(t, "2026-12-08T10:00:00Z", fw.recorded[0].Metadata["bucket_hour"])
 }

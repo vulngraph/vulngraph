@@ -232,10 +232,35 @@ available. Use the scoped package-inventory API for external VM inventory.
 
 ## IaC
 
-Terraform in connected GitHub repos is checked against a small set of 10 rules, all for AWS
-resources (S3, security groups, RDS, EBS, KMS, IAM policies, EC2). Declared infrastructure (k8s manifests, Terraform state, CI-workflow role
-federation, role ARNs and service-account emails written in repo files) is joined to the live
-graph by deterministic keys.
+Terraform, Kubernetes manifests and Dockerfiles on the default branch of connected GitHub
+repositories are scanned, and a CI job can submit a Terraform plan
+([`docs/iac-plan.md`](iac-plan.md)). Terraform and manifests are judged by the live posture checks,
+with the same check IDs as the deployed resource ([ADR 102](adr/102-iac-posture-reuses-the-registry.md)):
+
+- **Terraform evaluation:** variable defaults, `terraform.tfvars` and `*.auto.tfvars`, inputs
+  passed to modules in the same repository, locals and pure built-in functions (including
+  `jsonencode`). `for` expressions, values from resources and data sources, and modules from a
+  registry or git are unknown.
+- **Translated types (235 checks settle a declaration):** AWS security groups and their rule
+  resources, instances, launch templates, load balancers and listeners, EKS, Lambda, EBS, S3 and
+  its split resources, RDS instances and clusters, ElastiCache, OpenSearch, KMS, CloudTrail,
+  Secrets Manager, SQS, ECR, IAM policies and role trust; GCP storage buckets, firewalls, Cloud
+  SQL, GKE and Compute instances; Azure storage accounts, NSGs and rules, Key Vault, SQL server
+  and AKS.
+- **Kubernetes:** pod templates of Deployments, StatefulSets, DaemonSets, Jobs, CronJobs and Pods,
+  and Roles, ClusterRoles and their bindings, through the collector's own mappings.
+- **Dockerfiles:** root user, `ADD` from a URL, unpinned base image, a download piped to a shell,
+  disabled TLS verification, credentials in `ENV`/`ARG`, and well-known credential formats.
+- A check that needs a value known only after apply, or a runtime fact, is counted unknown, never
+  clean (`iac_checks_unknown` on the repository).
+- Findings resolve when a complete scan of the repository no longer raises them. A truncated tree,
+  a file over a cap, an unreadable or unparsable file, or a Helm template keeps them open.
+- Finding detail links a live finding and the IaC finding of the same check through Terraform
+  state ownership (`code_links`).
+
+Declared infrastructure (k8s manifests, Terraform state, CI-workflow role federation, role ARNs
+and service-account emails written in repo files) is also joined to the live graph by
+deterministic keys.
 
 ## Data-sensitivity tagging
 

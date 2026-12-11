@@ -19,6 +19,22 @@ contain breaking changes; they are called out in its entry.
   pods holding cluster-admin or a cloud role, Okta users' admin reach, internet-reachable workloads running
   KEV images, and exposed assets no repo declares. Each is tested on the graph engine against rows it must and
   must not return.
+- IaC posture uses the live checks. Terraform resources are translated onto the asset types the
+  cloud collectors produce and judged by the posture registry, so 235 checks across AWS, GCP and
+  Azure settle a declaration and the finding carries the live check ID, the file and the line.
+  Terraform is evaluated with variable defaults, auto-loaded `.tfvars`, local module inputs,
+  locals and built-in functions. A check that needs a value known only after apply is counted
+  unknown (`iac_checks_unknown` on the repository), never clean
+  ([ADR 102](docs/adr/102-iac-posture-reuses-the-registry.md)).
+- Kubernetes manifests get the workload and RBAC checks; Helm templates are reported as a
+  coverage gap.
+- Dockerfile checks: root user, `ADD` from a URL, unpinned base image, piping a download to a
+  shell, disabled TLS verification and baked-in credentials.
+- `PUT /api/iac/plan` judges a `terraform show -json` plan from CI and can fail the build
+  (`fail_on`), with a new admin-minted `iac` API key scope ([guide](docs/iac-plan.md)).
+- Finding detail and MCP `get_finding_context` link a live finding and the IaC finding of the
+  same check through Terraform state ownership (`code_links`).
+
 - Agents can read the graph schema and the worked Cypher examples. `GET /api/graph/schema` returns every label,
   property, relationship and example as JSON, or a short Markdown digest with `?format=digest`, with an `ETag`.
   The MCP tools `get_graph_schema` (one label in full with `label`) and `list_graph_examples`, the MCP resources
@@ -225,6 +241,9 @@ contain breaking changes; they are called out in its entry.
   behind ingress and service whose role's finding the factor does not floor. Finding scores are
   unchanged: the factor does not read the flag. Where the attack-path view can traverse the chain, it
   now ends such a path at the identity the workload runs as rather than at the workload.
+- IaC findings now resolve when the code is fixed: a complete scan of the repository that no
+  longer raises one closes it. A truncated or partial scan closes nothing. The retired Terraform
+  rules (security group, RDS, EBS, KMS, IAM) close as `provider_closed`.
 - A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
   Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.
 - Workload-token exchange (`POST /api/auth/agent-token`) refuses a token whose header names a `typ`

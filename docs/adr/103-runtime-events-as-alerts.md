@@ -49,7 +49,7 @@ cluster, the pod, container, image, node and binary, and when the event happened
 the alert channels that route the new `runtime_alert` event type, by a `runtime_alert` River job
 the ingest enqueues after storing the finding, not inside the ingest request. The job records each
 alert it sent in Postgres (`runtime_alert_deliveries`), so a second run sends nothing, and fails
-(and is retried) while every accepting channel fails. ClickHouse cannot join the enqueue's
+(and is retried) while every accepting channel fails. One accepting channel that delivered it counts as sent: a retry to reach a failed channel would page every channel that already has it again, and the failed one shows the failure on its own status. The record is written even if the job's context ended during a slow send. ClickHouse cannot join the enqueue's
 transaction, so the `runtime_alert_sweep` job re-enqueues, every five minutes, any open alert-only
 finding from the last 24 hours with no delivery record (`TestAlertDelivery_*`,
 `TestRuntimeAlertWorker_RetriesAFailedDelivery`). It carries no score, so a

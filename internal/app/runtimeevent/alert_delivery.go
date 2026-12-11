@@ -107,10 +107,17 @@ func (d *AlertDelivery) Deliver(ctx context.Context, findingID string) error {
 	if err != nil {
 		return fmt.Errorf("Deliver: %w", err)
 	}
+	// One accepting channel that took it is enough to count it sent: a
+	// retry would page again every channel that already delivered it, to
+	// reach the one that failed, which shows the failure on its own status.
 	if res.Eligible > 0 && res.Delivered == 0 {
 		return fmt.Errorf("Deliver %s: %w", findingID, ErrAlertNotSent)
 	}
-	if err := d.ledger.RecordDelivered(ctx, findingID, d.now()); err != nil {
+	// The send happened: the record is written even if the job's context
+	// ended during a slow channel, or the retry would send it again.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := d.ledger.RecordDelivered(recordCtx, findingID, d.now()); err != nil {
 		// The alert went out; a retry sends it again. A duplicate page is
 		// recoverable, a lost one is not.
 		return fmt.Errorf("Deliver: record: %w", err)

@@ -49,9 +49,10 @@ func (f *fakeAlertFindings) OpenAlertOnlySince(_ context.Context, _ time.Time, a
 }
 
 type fakeNotifier struct {
-	sent []notify.Notification
-	res  notify.DeliveryResult
-	err  error
+	sent   []notify.Notification
+	res    notify.DeliveryResult
+	err    error
+	onSend func()
 }
 
 func (f *fakeNotifier) DeliverCounted(_ context.Context, n notify.Notification) (notify.DeliveryResult, error) {
@@ -59,6 +60,9 @@ func (f *fakeNotifier) DeliverCounted(_ context.Context, n notify.Notification) 
 		return notify.DeliveryResult{}, f.err
 	}
 	f.sent = append(f.sent, n)
+	if f.onSend != nil {
+		f.onSend()
+	}
 	return f.res, nil
 }
 
@@ -66,6 +70,7 @@ type fakeLedger struct {
 	sent      map[string]bool
 	recordErr error
 	pruned    time.Time
+	recordCtx error
 }
 
 func (f *fakeLedger) Delivered(_ context.Context, ids []string) (map[string]bool, error) {
@@ -78,7 +83,8 @@ func (f *fakeLedger) Delivered(_ context.Context, ids []string) (map[string]bool
 	return out, nil
 }
 
-func (f *fakeLedger) RecordDelivered(_ context.Context, id string, _ time.Time) error {
+func (f *fakeLedger) RecordDelivered(ctx context.Context, id string, _ time.Time) error {
+	f.recordCtx = ctx.Err()
 	if f.recordErr != nil {
 		return f.recordErr
 	}
@@ -198,4 +204,17 @@ func TestAlertDelivery_UndeliveredPagesPastDeliveredAndTheCap(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, ids, 500)
 	require.Equal(t, "rt-03000", ids[0])
+}
+
+// The job's context ending during a slow send does not lose the record, or
+// the retry would page everyone again. One channel delivering, of two that
+// accept it, counts as sent.
+func TestAlertDelivery_RecordSurvivesCancel(t *testing.T) {
+	d, _, n, l := deliveryRig()
+	ctx, cancel := context.WithCancel(context.Background())
+	n.onSend = cancel
+	n.res = notify.DeliveryResult{Eligible: 2, Delivered: 1}
+	require.NoError(t, d.Deliver(ctx, "rt-1"))
+	require.NoError(t, l.recordCtx, "the record is written under a live context")
+	require.True(t, l.sent["rt-1"])
 }

@@ -4162,6 +4162,7 @@
         "module:internal/app/graphstore/copy_load_relcsv.go",
         "module:internal/app/graphstore/data_signals.go",
         "module:internal/app/graphstore/domain.go",
+        "module:internal/app/graphstore/examples.go",
         "module:internal/app/graphstore/fidelity.go",
         "module:internal/app/graphstore/fidelity_persist.go",
         "module:internal/app/graphstore/handler.go",

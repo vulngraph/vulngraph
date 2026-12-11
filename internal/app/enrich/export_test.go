@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // TestExportBandsJSONIsFresh fails when the frontend's copy of the band
@@ -38,4 +40,11 @@ func TestExportBandsMatchBandFor(t *testing.T) {
 			require.Less(t, eb.MinScore, doc.Bands[i-1].MinScore, "bands are listed highest first")
 		}
 	}
+}
+
+// graphschema's example catalogue fills {{min_score.<band>}} from its own copy
+// of these thresholds (it is a leaf and cannot import enrich); this pins it.
+func TestGraphExampleScoreBandsMatchThresholds(t *testing.T) {
+	require.Equal(t, map[string]int{"page": ThresholdPage, "high": ThresholdHigh, "pipeline": ThresholdPipeline},
+		graphschema.ScoreBandMins)
 }

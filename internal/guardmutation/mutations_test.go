@@ -165,7 +165,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestGitHubInvestigationsReturnExactPaths", Pkg: "./internal/app/graphstore",
-		File: "frontend/src/lib/queryLibrary.ts",
+		File: "internal/graphschema/examples.json",
 		Old:  "coalesce(scope.coverage, 'unknown') AS coverage",
 		New:  "coalesce(scope.coverage, 'complete') AS coverage",
 		Why:  "presents an unresolved GitHub App token target as completely observed in the evidence table",
@@ -688,6 +688,13 @@ var mutations = []Mutation{
 		Old:  "\"runs_image\"",
 		New:  "\"runs_imagez\"",
 		Why:  "the committed frontend derivation drifting from the registry — a frontend reading a stale edge-type set, silently",
+	},
+	{
+		Guard: "TestExportExamplesJSONIsFresh", Pkg: "./internal/graphschema",
+		File: "frontend/src/generated/cypher-examples.json",
+		Old:  "\"id\": \"iam-roles-owner\"",
+		New:  "\"id\": \"iam-roles-owner-stale\"",
+		Why:  "the console's example library drifting from the catalogue agents are shown — two copies that disagree, silently",
 	},
 	{
 		Guard: "TestExportBandsJSONIsFresh", Pkg: "./internal/app/enrich",

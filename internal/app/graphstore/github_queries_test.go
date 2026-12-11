@@ -1,14 +1,13 @@
 package graphstore
 
 import (
-	"os"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // Execute the UI's actual snippets as well as the named API queries. Labels,
@@ -119,10 +118,11 @@ func TestGitHubInvestigationsReturnExactPaths(t *testing.T) {
 
 func uiCypherExample(t *testing.T, id string) string {
 	t.Helper()
-	source, err := os.ReadFile("../../../frontend/src/lib/queryLibrary.ts")
-	require.NoError(t, err)
-	pattern := "(?s)id: " + regexp.QuoteMeta(`"`+id+`"`) + ",.*?cypher: " + "`([^`]+)`"
-	match := regexp.MustCompile(pattern).FindStringSubmatch(string(source))
-	require.Len(t, match, 2, id)
-	return strings.TrimSpace(match[1])
+	for _, ex := range graphschema.CypherExamples() {
+		if ex.ID == id {
+			return strings.TrimSpace(ex.Cypher)
+		}
+	}
+	require.Failf(t, "no such example", "%s is not in the examples catalogue", id)
+	return ""
 }

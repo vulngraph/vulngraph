@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/cypherlint"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 var (
@@ -20,13 +21,13 @@ var (
 	tsInterpolation = regexp.MustCompile(`\$\{[^}]*\}`)
 )
 
-// frontendCypher returns every Cypher template literal in the files the
-// frontend graphSchemaPin vitest covers: the routes and the query library.
-func frontendCypher(t *testing.T) map[string]string {
+// routeCypher returns every Cypher template literal hand-written in the
+// frontend routes, the files the graphSchemaPin vitest covers. The example
+// library is not among them: it is the graphschema catalogue.
+func routeCypher(t *testing.T) map[string]string {
 	t.Helper()
 	files, err := filepath.Glob("../../../frontend/src/routes/*.tsx")
 	require.NoError(t, err)
-	files = append(files, "../../../frontend/src/lib/queryLibrary.ts")
 	out := map[string]string{}
 	for _, f := range files {
 		src, err := os.ReadFile(f)
@@ -45,25 +46,45 @@ func frontendCypher(t *testing.T) map[string]string {
 }
 
 // TestCypherLintCorpusIsClean runs the schema linter over every Cypher query the
-// product ships — the named queries Ladybug runs and the frontend's presets and
-// route queries — and requires zero issues. A false positive here would teach
-// agents to distrust validate_cypher; a true positive is a broken query.
-// Inventory named queries are served from ClickHouse, not run as Cypher, so
-// their Package traversals are correct where they run.
+// product ships — the worked examples and named queries agents are shown
+// (AgentExamples) and the frontend's hand-written route queries — and requires
+// zero issues. A false positive here would teach agents to distrust
+// validate_cypher; a true positive is a broken query.
 func TestCypherLintCorpusIsClean(t *testing.T) {
 	corpus := map[string]string{}
-	for _, q := range NamedQueries {
-		if !q.Inventory {
-			corpus["named "+q.Name] = q.Query
-		}
+	examples := AgentExamples()
+	require.Greater(t, len(examples), len(graphschema.CypherExamples()), "named queries missing from AgentExamples")
+	for _, ex := range examples {
+		corpus[ex.Source+" "+ex.ID] = ex.Cypher
 	}
-	fe := frontendCypher(t)
-	require.Greater(t, len(fe), 10, "frontend extraction found too few templates — regex rotted")
-	for k, q := range fe {
+	routes := routeCypher(t)
+	require.NotEmpty(t, routes, "route extraction found no templates — regex rotted")
+	for k, q := range routes {
 		corpus[k] = q
 	}
 	for name, q := range corpus {
 		issues := cypherlint.Lint(q)
 		assert.Empty(t, issues, "%s: %s", name, cypherlint.Summary(issues))
+	}
+}
+
+// AgentExamples carries every executable named query, tagged, and no
+// inventory one, whose Query is not runnable Cypher.
+func TestAgentExamplesIncludeExecutableNamedQueries(t *testing.T) {
+	byID := map[string]graphschema.Example{}
+	for _, ex := range AgentExamples() {
+		_, dup := byID[ex.ID]
+		require.False(t, dup, "example id %q is used twice", ex.ID)
+		byID[ex.ID] = ex
+	}
+	for _, q := range NamedQueries {
+		ex, ok := byID[q.Name]
+		if q.Inventory {
+			require.False(t, ok, "inventory query %q must not be offered as Cypher", q.Name)
+			continue
+		}
+		require.True(t, ok, "named query %q missing", q.Name)
+		require.Equal(t, graphschema.ExampleSourceNamedQuery, ex.Source)
+		require.Equal(t, q.Query, ex.Cypher)
 	}
 }

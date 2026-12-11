@@ -76,3 +76,12 @@ func TestDockerfileRulesAreProduced(t *testing.T) {
 	require.False(t, Produces("iac-tf-sg-open-ingress"), "a retired rule")
 	require.True(t, Produces("aws-s3-no-versioning"), "a live check")
 }
+
+// A credential in an ADD URL is never quoted into the finding.
+func TestScanDockerfile_ADDURLIsRedacted(t *testing.T) {
+	got := dockerRules(t, "FROM alpine:3.20\nADD https://bob:hunter2@example.com/x.tgz?token=abc123#frag /x\nUSER app\n")
+	d := got[ruleDockerAddURL].Detail
+	require.Contains(t, d, "https://example.com/x.tgz")
+	require.NotContains(t, d, "hunter2")
+	require.NotContains(t, d, "abc123")
+}

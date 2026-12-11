@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -119,7 +120,7 @@ func ScanDockerfile(path, content string) []Issue {
 		case "ADD":
 			if src := addRemoteSource(in.args); src != "" {
 				out = append(out, issue(ruleDockerAddURL, "ADD downloads a remote file into the image", SeverityMedium, in.line,
-					"ADD "+src+" fetches content at build time without verifying it",
+					"ADD "+redactURL(src)+" fetches content at build time without verifying it",
 					"Download with RUN curl/wget and verify a checksum or signature, or use ADD --checksum=sha256:…"))
 			}
 		case "RUN":
@@ -241,6 +242,17 @@ func addRemoteSource(args string) string {
 		}
 	}
 	return ""
+}
+
+// redactURL drops a URL's userinfo, query and fragment, where tokens live,
+// before it is quoted in a finding.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "a remote URL"
+	}
+	u.User, u.RawQuery, u.Fragment, u.RawFragment = nil, "", "", ""
+	return u.String()
 }
 
 var (

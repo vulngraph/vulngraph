@@ -1,6 +1,7 @@
 package iac
 
 import (
+	pathpkg "path"
 	"sort"
 	"strings"
 
@@ -30,8 +31,9 @@ type DeclaredK8sObject struct {
 type K8sPosture struct {
 	Objects []DeclaredK8sObject
 	// Gaps counts the documents that look like Kubernetes objects of a kind
-	// the checks read but could not be decoded: a Helm or other template
-	// ("{{"), or a document the API types reject. What they declare is
+	// the checks read but could not be judged: a Helm or other template
+	// ("{{"), a document in a Kustomize directory (which may be a patch rather
+	// than the object applied), or a document the API types reject. What they declare is
 	// unknown, so a repository with a gap has not been fully scanned.
 	Gaps int
 }
@@ -41,6 +43,10 @@ var postureKinds = map[string]bool{
 	"Pod": true, "Deployment": true, "StatefulSet": true, "DaemonSet": true, "Job": true, "CronJob": true,
 	"Role": true, "ClusterRole": true, "RoleBinding": true, "ClusterRoleBinding": true,
 }
+
+// kustomizationFiles name the file that makes a directory a Kustomize
+// overlay or base.
+var kustomizationFiles = map[string]bool{"kustomization.yaml": true, "kustomization.yml": true, "Kustomization": true}
 
 // templateMarker starts a Go template action, which Helm charts and similar
 // generators fill in at render time.
@@ -60,8 +66,12 @@ func ParseK8sPosture(files map[string]string) K8sPosture {
 	var roles []asset.Asset
 	var bindings []binding
 	paths := make([]string, 0, len(files))
+	kustomized := map[string]bool{}
 	for p := range files {
 		paths = append(paths, p)
+		if kustomizationFiles[pathpkg.Base(p)] {
+			kustomized[pathpkg.Dir(p)] = true
+		}
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
@@ -69,7 +79,9 @@ func ParseK8sPosture(files map[string]string) K8sPosture {
 			if strings.TrimSpace(doc.text) == "" {
 				continue
 			}
-			if strings.Contains(doc.text, templateMarker) {
+			// Kustomize renders a directory: a document there may be a
+			// strategic-merge patch that is not the object applied.
+			if kustomized[pathpkg.Dir(path)] || strings.Contains(doc.text, templateMarker) {
 				if looksLikePostureObject(doc.text) {
 					out.Gaps++
 				}

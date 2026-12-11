@@ -130,3 +130,16 @@ func TestParseK8sPosture_TemplatesAreGapsNotClean(t *testing.T) {
 	require.Empty(t, declared.Objects)
 	require.Equal(t, 2, declared.Gaps)
 }
+
+// A Kustomize directory is rendered, not applied as written: a strategic-merge
+// patch there is not a workload, so its documents are gaps, never findings.
+func TestParseK8sPosture_KustomizeDirectoryIsAGap(t *testing.T) {
+	declared := ParseK8sPosture(map[string]string{
+		"overlays/prod/kustomization.yaml": "resources:\n  - ../../base\npatches:\n  - path: patch.yaml\n",
+		"overlays/prod/patch.yaml":         "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\nspec:\n  template:\n    spec:\n      hostPID: true\n",
+		"deploy/plain.yaml":                "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\nspec:\n  containers:\n    - name: c\n      image: c:1\n",
+	})
+	require.Equal(t, 1, declared.Gaps)
+	require.Len(t, declared.Objects, 1)
+	require.Equal(t, "deploy/plain.yaml", declared.Objects[0].Path)
+}

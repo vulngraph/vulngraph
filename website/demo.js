@@ -8,6 +8,7 @@
   if (!root || !window.fetch || !document.createElementNS) return;
   var stage = root.querySelector(".demo-stage");
   var panel = root.querySelector(".demo-panel-inner");
+  var status = root.querySelector(".demo-status");
   var SVG = "http://www.w3.org/2000/svg";
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -121,7 +122,7 @@
       nodes.forEach(function (n) {
         if (n.pinned) { n.vx = n.vy = 0; return; }
         n.x = clamp(n.x + n.vx * alpha, padX, W - padX);
-        n.y = clamp(n.y + n.vy * alpha, padY, H - padY);
+        n.y = clamp(n.y + n.vy * alpha, padY, H - padY - 40); // the zoom buttons sit at the bottom
         n.vx *= 0.55; n.vy *= 0.55;
       });
     }
@@ -132,7 +133,8 @@
   // ── Rendering ─────────────────────────────────────────────────────────────
   function build() {
     // On a narrow stage only the selected and highlighted nodes are named.
-    svg = el("svg", { class: "demo-graph" + (W < 560 ? " is-compact" : ""), viewBox: "0 0 " + W + " " + H, role: "group", "aria-label": "Acme demo graph. Select a node to see its properties and relationships." });
+    svg = el("svg", { class: "demo-graph" + (W < 560 ? " is-compact" : ""), viewBox: "0 0 " + W + " " + H, role: "group", tabindex: 0,
+      "aria-label": "Acme demo graph. Tab to a node and press Enter for its details. Arrow keys pan, plus and minus zoom, 0 resets." });
     var defs = el("defs", {}, svg);
     [["demo-arrow", ""], ["demo-arrow-on", " on"]].forEach(function (m) {
       var marker = el("marker", { id: m[0], viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, defs);
@@ -166,11 +168,25 @@
     stage.appendChild(svg);
     bindPointer();
     root.querySelectorAll("[data-zoom]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        var z = b.getAttribute("data-zoom");
-        if (z === "reset") { view = { x: 0, y: 0, k: 1 }; applyView(); } else zoomAt(W / 2, H / 2, z === "in" ? 1.25 : 0.8);
-      });
+      b.addEventListener("click", function () { zoomKey(b.getAttribute("data-zoom")); });
     });
+    var PAN = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] };
+    var ZOOM = { "+": "in", "=": "in", "-": "out", "0": "reset" };
+    svg.addEventListener("keydown", function (ev) {
+      if (PAN[ev.key]) {
+        view.x += PAN[ev.key][0]; view.y += PAN[ev.key][1];
+        applyView();
+      } else if (ZOOM[ev.key]) {
+        zoomKey(ZOOM[ev.key]);
+      } else {
+        return;
+      }
+      ev.preventDefault();
+    });
+  }
+
+  function zoomKey(z) {
+    if (z === "reset") { view = { x: 0, y: 0, k: 1 }; applyView(); } else zoomAt(W / 2, H / 2, z === "in" ? 1.25 : 0.8);
   }
 
   function draw() {
@@ -282,6 +298,7 @@
     root.querySelectorAll(".demo-question").forEach(function (b) {
       b.setAttribute("aria-pressed", q && b.getAttribute("data-id") === q.id ? "true" : "false");
     });
+    status.textContent = q ? "Highlighted " + q.matches.length + (q.matches.length === 1 ? " match" : " matches") + " for " + q.title + "." : "";
   }
 
   function select(n, e) {
@@ -395,7 +412,7 @@
     button(ends, short(e.s.name), function () { showNode(e.s, true); });
     html("span", "", ends, " → ");
     button(ends, short(e.t.name), function () { showNode(e.t, true); });
-    var rows = [["Meaning", doc.doc], ["Labels", doc.from + " → " + doc.to], ["Produced by", e.source]];
+    var rows = [["Meaning", doc.doc], ["Labels", doc.from ? doc.from + " → " + doc.to : ""], ["Produced by", e.source]];
     (e.props || []).forEach(function (p) { rows.push([p[0].replace(/_/g, " "), p[1]]); });
     dl(rows);
     back();

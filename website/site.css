@@ -86,6 +86,7 @@ h2 { font-size: clamp(2rem, 3.1vw, 2.75rem); line-height: 1.14; margin-top: 0; }
 .demo-stage { position: relative; min-width: 0; aspect-ratio: 1.75; background: #080c0e radial-gradient(circle, #2b3e41 .75px, transparent 1px) 0 0 / 22px 22px; overflow: hidden; }
 .demo-graph { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
 .demo-graph:active { cursor: grabbing; }
+.demo-graph:focus-visible { outline-offset: -3px; }
 .demo-fallback { position: absolute; inset: 0; display: grid; place-content: center; gap: 8px; padding: 24px; text-align: center; font-size: .9375rem; color: var(--muted); }
 .demo-stage.is-ready .demo-fallback, .demo-stage:not(.is-ready) .demo-zoom { display: none; }
 .demo-zoom { position: absolute; z-index: 1; right: 12px; bottom: 12px; display: flex; gap: 6px; }

@@ -81,6 +81,7 @@ nav:
       - Trace deployment origin: guides/deployment-origin.md
       - Investigate GitHub Apps and Actions: guides/github-access.md
       - Queries and detections: queries.md
+      - Graph schema: graph-schema.md
       - Agent access and optional AI: agent-access.md
       - Notes on assets and findings: notes.md
       - Runtime events from Falco and Tetragon: runtime-events.md

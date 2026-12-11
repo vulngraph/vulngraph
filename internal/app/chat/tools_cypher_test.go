@@ -9,6 +9,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypherlint"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 type rejectingCypher struct{ fakeDeps }
@@ -55,4 +56,26 @@ func TestRunCypherErrorCarriesHints(t *testing.T) {
 	require.True(t, isErr)
 	require.Contains(t, out, "Binder exception")
 	require.Contains(t, out, `Schema check: line 1 col 10: node label "Assett" does not exist (did you mean Asset?)`)
+}
+
+func TestGetGraphSchemaChatTool(t *testing.T) {
+	svc := NewService(nil, fakeDeps{}, fakeDeps{}, fakeDeps{}).WithCypher(scalarCypher{})
+	var names []string
+	for _, tool := range svc.toolDefs() {
+		names = append(names, tool.Name)
+	}
+	require.Contains(t, names, "get_graph_schema")
+
+	out, isErr := svc.callTool(context.Background(), "get_graph_schema", `{"label":"PermissionSet"}`)
+	require.False(t, isErr)
+	require.Contains(t, out, "grants_admin INT32 0/1:")
+	require.Contains(t, out, "(PermissionSet)-[:GrantsAdmin]->(CloudAccount)")
+
+	out, isErr = svc.callTool(context.Background(), "get_graph_schema", `{}`)
+	require.False(t, isErr)
+	require.Equal(t, graphschema.Digest(), out)
+
+	out, isErr = svc.callTool(context.Background(), "get_graph_schema", `{"label":"Nope"}`)
+	require.True(t, isErr)
+	require.Contains(t, out, "queryable labels: Asset")
 }

@@ -366,6 +366,8 @@ func newMux(h Handlers) *http.ServeMux {
 	// return rows is itself information about the estate.
 	mux.HandleFunc("GET /api/graph/queries/health", authH.RequireAuth(cypherPool(h.Explore.QueryHealth)))
 	mux.HandleFunc("GET /api/graph/stats", authH.RequireAuth(h.Explore.Stats))
+	// Auth required like every graph route; the schema is static per build.
+	mux.HandleFunc("GET /api/graph/schema", authH.RequireAuth(h.Explore.GraphSchema))
 	// Each spec is up to steps x hops neighbour reads, so it spends from the
 	// same per-user budget as caller Cypher.
 	mux.HandleFunc("POST /api/graph/query", authH.RequireAuth(cypherPool(h.Explore.Query)))

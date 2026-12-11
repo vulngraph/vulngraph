@@ -1,0 +1,219 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/graphschema"
+)
+
+const (
+	toolGetGraphSchema   = "get_graph_schema"
+	toolListGraphExample = "list_graph_examples"
+
+	resourceSchemaDigest = "vulngraph://graph/schema"
+	resourceSchemaJSON   = "vulngraph://graph/schema.json"
+	resourceExamples     = "vulngraph://graph/examples"
+)
+
+// WithGraphExamples sets the worked examples list_graph_examples and the
+// examples resource serve; the catalogue alone by default (serve adds the
+// named queries).
+func (h *Handler) WithGraphExamples(ex []graphschema.Example) *Handler {
+	h.examples = ex
+	return h
+}
+
+// graphExample is one worked example on the wire.
+type graphExample struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Category    string   `json:"category"`
+	Cypher      string   `json:"cypher"`
+	Params      []string `json:"params,omitempty"`
+	Source      string   `json:"source"`
+}
+
+// registerSchemaTools adds get_graph_schema and list_graph_examples. They are
+// two tools because they answer two questions: the schema is one bounded
+// document an agent reads once, the examples are a long list it searches.
+func (h *Handler) registerSchemaTools() {
+	h.register(tool{
+		Name: toolGetGraphSchema,
+		Description: "Read the graph schema before writing Cypher: the query rules, every queryable node label with its " +
+			"properties (type, meaning, values), the traversable relationships with their (FROM)->(TO) direction, and " +
+			"worked examples. Pass label for one label in full, with every relationship that touches it. " +
+			"format=json returns the full machine-readable schema instead of the text digest.",
+		InputSchema: objSchema(map[string]any{
+			"label":  strProp("optional node label, e.g. IamRole, for its properties and relationships"),
+			"format": map[string]any{"type": "string", "enum": []string{"digest", "json"}, "description": "digest (default, text) or json"},
+		}),
+		handler: func(_ context.Context, args map[string]any) (any, error) {
+			label, _ := args["label"].(string)
+			format, _ := args["format"].(string)
+			if format != "" && format != "digest" && format != "json" {
+				return nil, fmt.Errorf("%w: format must be digest or json", errInvalidParams)
+			}
+			return graphSchemaResult(label, format)
+		},
+	})
+	h.register(tool{
+		Name: toolListGraphExample,
+		Description: "List worked Cypher examples to adapt: the console's catalogue and the named investigation queries, " +
+			"each with id, title, description, category and the query. Filter by category or by text in the title, " +
+			"description or query. Examples are validated against the schema; whether one returns rows depends on your data.",
+		InputSchema: objSchema(map[string]any{
+			"category": strProp("optional category, e.g. \"IAM / Privilege escalation\" or \"Named queries\""),
+			"text":     strProp("optional case-insensitive text to match"),
+		}),
+		handler: func(_ context.Context, args map[string]any) (any, error) {
+			category, _ := args["category"].(string)
+			text, _ := args["text"].(string)
+			out := h.filterExamples(category, text)
+			return map[string]any{"examples": out, "count": len(out)}, nil
+		},
+	})
+}
+
+func graphSchemaResult(label, format string) (any, error) {
+	if label == "" {
+		if format == "json" {
+			return rawSchema()
+		}
+		return map[string]any{"schema": graphschema.Digest()}, nil
+	}
+	n, ok := labelByName(label)
+	if !ok {
+		names := make([]string, 0, len(graphschema.NodeLabels))
+		for _, l := range graphschema.NodeLabels {
+			names = append(names, l.Name)
+		}
+		return nil, fmt.Errorf("%w: unknown label %q; labels: %s", errInvalidParams, label, strings.Join(names, ", "))
+	}
+	if format == "json" {
+		var rels []graphschema.Rel
+		for _, r := range graphschema.Rels {
+			if r.From == n.Name || r.To == n.Name {
+				rels = append(rels, r)
+			}
+		}
+		return map[string]any{"label": labelJSON(n), "rels": relsJSON(rels)}, nil
+	}
+	d, _ := graphschema.LabelDigest(n.Name)
+	return map[string]any{"schema": d}, nil
+}
+
+func labelByName(name string) (graphschema.NodeLabel, bool) {
+	for _, n := range graphschema.NodeLabels {
+		if strings.EqualFold(n.Name, name) {
+			return n, true
+		}
+	}
+	return graphschema.NodeLabel{}, false
+}
+
+type propJSON struct {
+	Name   string   `json:"name"`
+	Type   string   `json:"type"`
+	Doc    string   `json:"doc"`
+	Values []string `json:"values,omitempty"`
+}
+
+func propsJSON(props []graphschema.Prop) []propJSON {
+	out := make([]propJSON, 0, len(props))
+	for _, p := range props {
+		out = append(out, propJSON{p.Name, string(p.Type), p.Doc, p.Values})
+	}
+	return out
+}
+
+func labelJSON(n graphschema.NodeLabel) map[string]any {
+	return map[string]any{"name": n.Name, "cypher": graphschema.CypherLabel(n.Name), "doc": n.Doc, "props": propsJSON(n.Props)}
+}
+
+func relsJSON(rels []graphschema.Rel) []map[string]any {
+	out := make([]map[string]any, 0, len(rels))
+	for _, r := range rels {
+		m := map[string]any{"name": r.Name, "from": r.From, "to": r.To, "loaded": r.Loaded, "doc": r.Doc, "props": propsJSON(r.Props)}
+		if r.DropReason != "" {
+			m["drop_reason"] = r.DropReason
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// rawSchema is the registry export, as a JSON value rather than a string.
+func rawSchema() (json.RawMessage, error) {
+	b, err := graphschema.ExportJSON()
+	if err != nil {
+		return nil, fmt.Errorf("rawSchema: %w", err)
+	}
+	return b, nil
+}
+
+func (h *Handler) graphExamples() []graphschema.Example {
+	if h.examples == nil {
+		return graphschema.CypherExamples()
+	}
+	return h.examples
+}
+
+func (h *Handler) filterExamples(category, text string) []graphExample {
+	text = strings.ToLower(text)
+	out := []graphExample{}
+	for _, ex := range h.graphExamples() {
+		if category != "" && !strings.EqualFold(ex.Category, category) {
+			continue
+		}
+		if text != "" && !strings.Contains(strings.ToLower(ex.Title+"\n"+ex.Description+"\n"+ex.Cypher), text) {
+			continue
+		}
+		out = append(out, graphExample(ex))
+	}
+	return out
+}
+
+// resources are the MCP resources the endpoint serves. Every one is static
+// per build and carries no estate data, so no result fence is needed.
+var resources = []map[string]any{
+	{"uri": resourceSchemaDigest, "name": "Graph schema digest", "mimeType": "text/markdown",
+		"description": "Query rules, queryable labels and properties, traversable relationships and worked examples."},
+	{"uri": resourceSchemaJSON, "name": "Graph schema (JSON)", "mimeType": "application/json",
+		"description": "Every node label, property, relationship and edge type, machine-readable."},
+	{"uri": resourceExamples, "name": "Worked Cypher examples", "mimeType": "application/json",
+		"description": "The example catalogue and the named investigation queries."},
+}
+
+// readResource answers resources/read for one URI.
+func (h *Handler) readResource(params json.RawMessage) (any, *rpcError) {
+	var p struct {
+		URI string `json:"uri"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || p.URI == "" {
+		return nil, &rpcError{Code: codeInvalidParams, Message: "invalid params: uri is required"}
+	}
+	var mime, text string
+	switch p.URI {
+	case resourceSchemaDigest:
+		mime, text = "text/markdown", graphschema.Digest()
+	case resourceSchemaJSON:
+		b, err := graphschema.ExportJSON()
+		if err != nil {
+			return nil, &rpcError{Code: codeInternal, Message: "schema export failed"}
+		}
+		mime, text = "application/json", string(b)
+	case resourceExamples:
+		b, err := json.Marshal(map[string]any{"examples": h.filterExamples("", "")})
+		if err != nil {
+			return nil, &rpcError{Code: codeInternal, Message: "examples export failed"}
+		}
+		mime, text = "application/json", string(b)
+	default:
+		return nil, &rpcError{Code: codeResourceNotFound, Message: "unknown resource: " + p.URI}
+	}
+	return map[string]any{"contents": []map[string]any{{"uri": p.URI, "mimeType": mime, "text": text}}}, nil
+}

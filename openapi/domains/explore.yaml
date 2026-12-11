@@ -235,6 +235,46 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
+    graphSchema:
+      get:
+        operationId: getGraphSchema
+        tags: [graph]
+        summary: The graph schema and worked Cypher examples, for people and agents
+        description: |
+          The node labels with their properties (type, meaning, closed value sets),
+          the relationship tables with their FROM/TO labels, properties and whether
+          they are loaded (traversable), the edge types, and the worked Cypher
+          examples: the console's catalogue plus the named queries that run as
+          Cypher. `format=digest` returns the agent-sized Markdown digest instead:
+          the query rules, queryable labels and properties, loaded relationships
+          and ten worked examples. The body is static per build; send its `ETag`
+          back as `If-None-Match` to get a 304.
+        parameters:
+          - name: format
+            in: query
+            required: false
+            schema: { type: string, enum: [json, digest], default: json }
+          - name: If-None-Match
+            in: header
+            required: false
+            schema: { type: string }
+        responses:
+          '200':
+            description: The schema document, or the Markdown digest for format=digest.
+            headers:
+              ETag:
+                description: Hash of the body; changes whenever the schema or examples change.
+                schema: { type: string }
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/GraphSchemaDocument' }
+              text/markdown:
+                schema: { type: string }
+          '304':
+            description: The caller's copy (If-None-Match) is current.
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+
     dspmSummary:
       get:
         operationId: getDSPMSummary
@@ -281,6 +321,78 @@ components:
           '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
 
   schemas:
+    GraphSchemaDocument:
+      type: object
+      required: [schema, examples]
+      properties:
+        schema: { $ref: '#/components/schemas/GraphSchemaExport' }
+        examples:
+          type: array
+          items: { $ref: '#/components/schemas/CypherExampleEntry' }
+    GraphSchemaExport:
+      type: object
+      description: The registry export, the same document as the frontend's generated graph-schema.json.
+      required: [fingerprint, nodes, rels, edge_types]
+      properties:
+        fingerprint: { type: string, description: First 16 hex characters of the SHA-256 of the export. }
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [name, doc, queryable, props]
+            properties:
+              name: { type: string }
+              doc: { type: string }
+              queryable: { type: boolean, description: True when a loaded relationship reaches the label. }
+              reserved: { type: boolean, description: True when the label must be backtick-quoted. }
+              asset_types: { type: array, items: { type: string } }
+              props:
+                type: array
+                items: { $ref: '#/components/schemas/GraphSchemaProp' }
+        rels:
+          type: array
+          items:
+            type: object
+            required: [name, from, to, loaded, expand, doc, props]
+            properties:
+              name: { type: string }
+              from: { type: string }
+              to: { type: string }
+              loaded: { type: boolean, description: True when the relationship is traversable. }
+              expand: { type: boolean }
+              doc: { type: string }
+              props:
+                type: array
+                items: { $ref: '#/components/schemas/GraphSchemaProp' }
+        edge_types:
+          type: array
+          items:
+            type: object
+            required: [type, tier, doc]
+            properties:
+              type: { type: string }
+              rel: { type: string }
+              tier: { type: string }
+              doc: { type: string }
+    GraphSchemaProp:
+      type: object
+      required: [name, type, doc]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [string, int, flag, float], description: 'flag is an INT32 that is 1 for yes and 0 for no.' }
+        doc: { type: string }
+        values: { type: array, items: { type: string } }
+    CypherExampleEntry:
+      type: object
+      required: [id, title, description, category, cypher, source]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        category: { type: string }
+        cypher: { type: string }
+        params: { type: array, items: { type: string }, description: Parameters the query needs bound. }
+        source: { type: string, enum: [catalogue, named_query] }
     CypherValidation:
       type: object
       required: [ok, errors]

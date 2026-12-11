@@ -182,6 +182,8 @@ Every tool the endpoint registers:
 | --- | --- |
 | `get_estate_overview` | A precomputed picture of the estate: open findings, graph readiness, connectors, recent changes and suppressions. A section that was not measured is reported as unknown, never zero. |
 | `graph_query` | Answers a natural-language question about the graph with matching assets and relationships, using the configured server-side model. |
+| `get_graph_schema` | The graph schema to read before writing Cypher: query rules, queryable labels and their properties, traversable relationships with their direction, and ten worked examples. `label` returns one label in full; `format: json` returns the machine-readable schema. |
+| `list_graph_examples` | Worked Cypher examples to adapt (the console catalogue and the named queries), filtered by `category` or `text`. |
 | `run_cypher` | Runs a read-only Cypher query against the graph. Write statements are rejected. A query the engine refuses comes back as invalid params with the reason and the schema check's hints. |
 | `validate_cypher` | Checks a Cypher query against the read-only guard and the graph schema without running it: unknown labels, relationships and properties, unloaded or reversed relationships, an unescaped `Group`, and flags compared to true/false, each with a hint. |
 | `get_graph_stats` | Node counts and whether the graph engine is ready. |
@@ -206,6 +208,22 @@ Every tool the endpoint registers:
 | `get_resource_refresh_status` | Admin only. The progress of a refresh requested with either tool above. |
 | `execute_action` | Admin only. Runs a cloud action on a read-write connector. Every real execution needs an approval token minted by a different admin; without one only a dry run is accepted. |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
+
+Write Cypher in three steps: read the schema with `get_graph_schema`, check the query with
+`validate_cypher`, then run it with `run_cypher`. A query the engine refuses comes back as invalid
+params with the engine's reason and the schema check's hints. The same schema is in
+[the graph schema reference](graph-schema.md) and at `GET /api/graph/schema` (`?format=digest`
+for the short text form), with an `ETag` for caching.
+
+### MCP resources
+
+For clients that read MCP resources, the endpoint also serves (`resources/list`, `resources/read`):
+
+- `vulngraph://graph/schema`: the schema digest, as Markdown.
+- `vulngraph://graph/schema.json`: the full schema, as JSON.
+- `vulngraph://graph/examples`: the worked examples, as JSON.
+
+The tools carry the same content, and many clients ignore resources, so prefer the tools.
 
 ## Choose where inference runs
 

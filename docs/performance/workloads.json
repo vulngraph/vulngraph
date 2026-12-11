@@ -4655,6 +4655,7 @@
       "entries": [
         "http:GET /api/graph/expand",
         "http:GET /api/graph/queries/health",
+        "http:GET /api/graph/schema",
         "http:GET /api/graph/stats",
         "http:GET /api/graph/status",
         "http:POST /api/graph/cypher",
@@ -4667,6 +4668,7 @@
         "openapi:/api/graph/expand",
         "openapi:/api/graph/nl",
         "openapi:/api/graph/queries/health",
+        "openapi:/api/graph/schema",
         "openapi:/api/graph/query",
         "openapi:/api/graph/stats",
         "openapi:/api/graph/status",
@@ -5233,8 +5235,10 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "mcp:get_graph_schema",
         "mcp:get_graph_stats",
         "mcp:graph_query",
+        "mcp:list_graph_examples",
         "mcp:run_cypher",
         "mcp:validate_cypher"
       ],
@@ -5902,6 +5906,7 @@
         "module:internal/app/mcp/mcp.go",
         "module:internal/app/mcp/tools_alert.go",
         "module:internal/app/mcp/tools_resource_refresh.go",
+        "module:internal/app/mcp/tools_schema.go",
         "module:internal/app/mcp/tools_cloud.go",
         "module:internal/app/mcp/tools_cypher.go",
         "module:internal/app/mcp/tools_diskscan.go",

@@ -1334,6 +1334,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/graph/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The graph schema and worked Cypher examples, for people and agents
+         * @description The node labels with their properties (type, meaning, closed value sets),
+         *     the relationship tables with their FROM/TO labels, properties and whether
+         *     they are loaded (traversable), the edge types, and the worked Cypher
+         *     examples: the console's catalogue plus the named queries that run as
+         *     Cypher. `format=digest` returns the agent-sized Markdown digest instead:
+         *     the query rules, queryable labels and properties, loaded relationships
+         *     and ten worked examples. The body is static per build; send its `ETag`
+         *     back as `If-None-Match` to get a 304.
+         */
+        get: operations["getGraphSchema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/graph/queries/health": {
         parameters: {
             query?: never;
@@ -3870,6 +3897,62 @@ export interface components {
             multi_hop_may_be_incomplete: boolean | null;
             /** @description The node tables above one node group, sorted by label; empty when there are none or nothing was measured. */
             oversized_node_tables: components["schemas"]["OversizedNodeTable"][];
+        };
+        GraphSchemaProp: {
+            name: string;
+            /**
+             * @description flag is an INT32 that is 1 for yes and 0 for no.
+             * @enum {string}
+             */
+            type: "string" | "int" | "flag" | "float";
+            doc: string;
+            values?: string[];
+        };
+        /** @description The registry export, the same document as the frontend's generated graph-schema.json. */
+        GraphSchemaExport: {
+            /** @description First 16 hex characters of the SHA-256 of the export. */
+            fingerprint: string;
+            nodes: {
+                name: string;
+                doc: string;
+                /** @description True when a loaded relationship reaches the label. */
+                queryable: boolean;
+                /** @description True when the label must be backtick-quoted. */
+                reserved?: boolean;
+                asset_types?: string[];
+                props: components["schemas"]["GraphSchemaProp"][];
+            }[];
+            rels: {
+                name: string;
+                from: string;
+                to: string;
+                /** @description True when the relationship is traversable. */
+                loaded: boolean;
+                expand: boolean;
+                doc: string;
+                props: components["schemas"]["GraphSchemaProp"][];
+            }[];
+            edge_types: {
+                type: string;
+                rel?: string;
+                tier: string;
+                doc: string;
+            }[];
+        };
+        CypherExampleEntry: {
+            id: string;
+            title: string;
+            description: string;
+            category: string;
+            cypher: string;
+            /** @description Parameters the query needs bound. */
+            params?: string[];
+            /** @enum {string} */
+            source: "catalogue" | "named_query";
+        };
+        GraphSchemaDocument: {
+            schema: components["schemas"]["GraphSchemaExport"];
+            examples: components["schemas"]["CypherExampleEntry"][];
         };
         QueryHealth: {
             name: string;
@@ -6692,6 +6775,42 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getGraphSchema: {
+        parameters: {
+            query?: {
+                format?: "json" | "digest";
+            };
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The schema document, or the Markdown digest for format=digest. */
+            200: {
+                headers: {
+                    /** @description Hash of the body; changes whenever the schema or examples change. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphSchemaDocument"];
+                    "text/markdown": string;
+                };
+            };
+            /** @description The caller's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     getGraphQueriesHealth: {

@@ -35,6 +35,7 @@ var readOnlyTools = map[string]bool{
 	"get_cloudtrail_events": true, // CloudTrail LookupEvents — read-only
 	"run_cypher":            true, // graphquery.IsReadOnly-validated, read-only Cypher
 	"validate_cypher":       true, // lints a query, never runs it
+	"get_graph_schema":      true, // static schema text
 	"investigate_resource":  true, // exact-match resolution, then read-only asset + finding + blast reads
 	"search_assets":         true, // asset inventory search
 	"get_finding_context":   true, // one finding's context, read-only
@@ -53,8 +54,8 @@ const (
 )
 
 // systemPrompt is assembled at init. The node-label and relationship sections
-// are generated from the graphschema registry (reason.NodeLabelBlock,
-// reason.RelSchemaBlock), so the prompt can never advertise a label with no
+// are generated from the graphschema registry (graphschema.NodeLabelBlock,
+// graphschema.RelSchemaBlock), so the prompt can never advertise a label with no
 // node table or a rel that is not loaded into Ladybug — either one teaches
 // queries that silently return zero rows. TestSystemPromptSchemaIsLoaded pins it.
 var systemPrompt = "You are a cloud security analyst for a single-tenant security graph platform. " +
@@ -103,9 +104,9 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"person can mark a rule expected, in the workload's Runtime events panel: you cannot, so never say you did. Keep the " +
 	"answer under about 220 words, in plain language, without restating raw field lists.\n\n" +
 	"## Ladybug graph schema\n\n" +
-	reason.NodeLabelBlock() + "\n" +
+	graphschema.NodeLabelBlock() + "\n" +
 	"Special sentinel: Asset {id:'internet'} — the target of confirmed and possible exposure edges. For confirmed direct exposure, require exposed = 1 on the source node.\n\n" +
-	reason.RelSchemaBlock() + "\n" +
+	graphschema.RelSchemaBlock() + "\n" +
 	"IamRole.trust_entry describes WHO can assume the role (values above); it\n" +
 	"  is NOT by itself a compensating control, and you must not treat it as one:\n" +
 	"    - 'service' means only an AWS service can assume it. That is the definition of a\n" +
@@ -122,7 +123,7 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"  active_key_count, policies), use get_asset(id) — these fields live in asset metadata,\n" +
 	"  not in the Ladybug graph. Filter by u.type = 'iam_user' in Cypher to scope to human users.\n\n" +
 	"Cypher constraints:\n" +
-	"- " + reason.FlagRule() + "\n" +
+	"- " + graphschema.FlagRule() + "\n" +
 	"- String metadata: use = 'true' / = 'false' for string-stored booleans (iam_user fields)\n" +
 	"- Variable-length paths need an explicit upper bound of at most 6 (e.g. -[:CanAssume*1..3]->); prefer explicit rel types\n" +
 	"- Always include LIMIT\n" +
@@ -298,7 +299,7 @@ func (s *Service) toolDefs() []llm.Tool {
 				Required: []string{"query"},
 			}.object(),
 		}
-		tools = append(tools, runCypherTool, validateCypherTool)
+		tools = append(tools, runCypherTool, validateCypherTool, graphSchemaTool)
 	}
 
 	return tools
@@ -315,7 +316,7 @@ func runCypherDescription() string {
 	return "Run a read-only Ladybug Cypher query against the security graph. " +
 		"Returns nodes and edges (attack paths, exposed assets, IAM escalation chains, etc.).\n" +
 		"Queryable node labels: " + strings.Join(labels, ", ") + " (no others; k8s workloads are K8sWorkload, NOT Asset). " +
-		"Every label's properties and every traversable relationship are in the graph schema section of the system prompt.\n" +
+		"Every label's properties and every traversable relationship are in the graph schema section of the system prompt; get_graph_schema returns one label in full.\n" +
 		"An EC2 instance reaches its role through HasRole (its instance profile), other workloads through ExecutesAs: match both.\n" +
 		"Flag fields: use = 1 not = true. Variable-length paths need an upper bound of at most 6 (e.g. -[:CanAssume*1..3]->); prefer explicit rel types. Always include LIMIT.\n" +
 		"RETURN node and edge objects (not individual properties) so results render as a graph — e.g. RETURN a, r, b not RETURN a.name, b.id.\n" +
@@ -511,6 +512,8 @@ func (s *Service) callTool(ctx context.Context, name, inputJSON string) (string,
 		return s.toolRunCypher(ctx, inputJSON)
 	case "validate_cypher":
 		return s.toolValidateCypher(inputJSON)
+	case "get_graph_schema":
+		return s.toolGetGraphSchema(inputJSON)
 	case "list_connectors":
 		return s.toolListConnectors(ctx)
 	case "investigate_resource":

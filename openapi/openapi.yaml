@@ -200,6 +200,8 @@ paths:
     $ref: './domains/explore.yaml#/components/pathItems/graphStatus'
   /api/graph/stats:
     $ref: './domains/explore.yaml#/components/pathItems/graphStats'
+  /api/graph/schema:
+    $ref: './domains/explore.yaml#/components/pathItems/graphSchema'
   /api/graph/queries/health:
     $ref: './domains/explore.yaml#/components/pathItems/graphQueriesHealth'
   /api/dspm/summary:

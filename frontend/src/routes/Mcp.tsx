@@ -20,6 +20,8 @@ const MCP_TOOLS = [
     name: "execute_action",
     description: "Execute a cloud remediation action on a read_write connector (sg_rule_remove, iam_key_disable, ec2_stop/start, s3_block_public, gcp_sa_key_disable, gcp_firewall_remove, azure_nsg_rule_remove). Admin only. Every real execution needs an approval_token minted by a different admin (POST /api/executor/approvals); without one only dry_run=true is accepted.",
   },
+  { name: "get_graph_schema",     description: "The graph schema to read before writing Cypher: query rules, labels and properties, traversable relationships with their direction, and worked examples. Optional label filter; format json for the full schema." },
+  { name: "list_graph_examples",  description: "Worked Cypher examples to adapt (console catalogue and named queries), filtered by category or text." },
   { name: "run_cypher",           description: "Execute a read-only Ladybug Cypher query against the security asset graph — precise graph pattern queries (privilege escalation paths, supply-chain exposure, blast radius, DNS chains)." },
   { name: "validate_cypher",      description: "Check a Cypher query against the read-only guard and the graph schema without running it — unknown labels, relationships and properties, unloaded or reversed relationships, an unescaped `Group`, and flags compared to true/false, each with a hint." },
   { name: "investigate_resource", description: "Full investigation context for a resource (asset ID, IP, EC2 instance ID, ARN, or hostname): asset details, findings with signal scores and suppression standing, blast radius, graph neighborhood, and a summary. Use this first for a GuardDuty alert or any security alert." },

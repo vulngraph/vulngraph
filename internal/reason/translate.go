@@ -38,8 +38,8 @@ func NewCypherTranslator(client llm.Client) *CypherTranslator {
 // graphschema registry, so the prompt can never advertise an unloaded rel, a
 // label nothing loaded reaches, or a property the DDL lacks.
 // TestCypherPromptRelsAreLoaded and TestPromptPropertiesExist pin the examples too.
-var cypherSystemPrompt = cypherPromptHead + "SCHEMA — " + NodeLabelBlock() + "\n" + cypherPromptSentinel +
-	RelSchemaBlock() + cypherPromptExamples + cypherPromptRules + "- " + FlagRule() + "\n" + cypherPromptRulesTail
+var cypherSystemPrompt = cypherPromptHead + "SCHEMA — " + graphschema.NodeLabelBlock() + "\n" + cypherPromptSentinel +
+	graphschema.RelSchemaBlock() + cypherPromptExamples + cypherPromptRules + "- " + graphschema.FlagRule() + "\n" + cypherPromptRulesTail
 
 const cypherPromptHead = `You are a Ladybug graph database expert. Convert the security analyst's natural-language question into a valid Ladybug Cypher query.
 

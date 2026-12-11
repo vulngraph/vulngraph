@@ -3,8 +3,8 @@
 //
 //	go run ./cmd/graphschema-gen
 //
-// TestExportJSONIsFresh and TestExportExamplesJSONIsFresh (internal/graphschema)
-// fail CI when a committed file is stale, and the frontend vitest pins preset
+// TestExportJSONIsFresh, TestExportExamplesJSONIsFresh and TestMarkdownDocIsCurrent
+// (internal/graphschema) fail CI when a committed file is stale, and the frontend vitest pins preset
 // Cypher rel labels to the loaded set in graph-schema.json.
 package main
 
@@ -22,6 +22,7 @@ var outputs = []struct {
 }{
 	{"frontend/src/generated/graph-schema.json", graphschema.ExportJSON},
 	{"frontend/src/generated/cypher-examples.json", graphschema.ExportExamplesJSON},
+	{graphschema.MarkdownDocPath, func() ([]byte, error) { return []byte(graphschema.MarkdownDoc()), nil }},
 }
 
 func main() {

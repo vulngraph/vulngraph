@@ -690,6 +690,13 @@ var mutations = []Mutation{
 		Why:  "the committed frontend derivation drifting from the registry — a frontend reading a stale edge-type set, silently",
 	},
 	{
+		Guard: "TestMarkdownDocIsCurrent", Pkg: "./internal/graphschema",
+		File: "docs/graph-schema.md",
+		Old:  "\n### IamRole\n",
+		New:  "\n### IamRoles\n",
+		Why:  "the human schema reference drifting from the registry agents read — a doc that names a label the graph lacks",
+	},
+	{
 		Guard: "TestExportExamplesJSONIsFresh", Pkg: "./internal/graphschema",
 		File: "frontend/src/generated/cypher-examples.json",
 		Old:  "\"id\": \"iam-roles-owner\"",

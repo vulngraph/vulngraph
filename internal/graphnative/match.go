@@ -24,6 +24,9 @@ type matchSink struct {
 	// row is the row being matched, which a recursive filter evaluates
 	// its predicates in.
 	row []any
+	// filtered caches, per part and node position, the nodes passing that
+	// node's own WHERE conjuncts, so the anchor choice can count them.
+	filtered map[anchorKey][]nodeRef
 }
 
 func (ms *matchStage) open(r *runner, next sink) sink { return &matchSink{r: r, st: ms, next: next} }
@@ -70,9 +73,19 @@ func (s *matchSink) part(pi int, row []any) bool {
 		return s.next.push(row)
 	}
 	p := s.st.parts[pi]
-	a := s.chooseAnchor(p)
+	a := s.chooseAnchor(pi, p, row)
 	o := &p.orders[a]
 	anchor := p.nodes[a]
+	if list, ok := s.filtered[anchorKey{pi, a}]; ok {
+		// The anchor's own filters already ran over its tables.
+		for _, n := range list {
+			row[anchor.v.slot] = n
+			if !s.step(pi, o, 1, row) {
+				return false
+			}
+		}
+		return true
+	}
 	return s.candidates(p, a, row, func(n nodeRef) bool {
 		if !p.preBound[a] {
 			row[anchor.v.slot] = n
@@ -82,34 +95,6 @@ func (s *matchSink) part(pi int, row []any) bool {
 		}
 		return s.step(pi, o, 1, row)
 	})
-}
-
-// chooseAnchor picks where part p starts: a node already bound, else one
-// with an id lookup, else the node whose tables hold the fewest rows.
-func (s *matchSink) chooseAnchor(p *partPlan) int {
-	for i := range p.nodes {
-		if p.preBound[i] {
-			return i
-		}
-	}
-	for i := range p.nodes {
-		if _, ok := p.anchors[i]; ok {
-			return i
-		}
-	}
-	best, bestN := 0, -1
-	for i, np := range p.nodes {
-		n := 0
-		for t, in := range np.inSet {
-			if in {
-				n += s.r.tableRows(t)
-			}
-		}
-		if bestN < 0 || n < bestN {
-			best, bestN = i, n
-		}
-	}
-	return best
 }
 
 func (r *runner) tableRows(t int) int {
@@ -225,7 +210,14 @@ func (s *matchSink) step(pi int, o *order, k int, row []any) bool {
 		return true
 	}
 	rp, to := p.rels[st.rel], p.nodes[st.to]
-	return s.expand(from, rp, st.reverse, to, func(rel any, nbr nodeRef) bool {
+	expand := s.expand
+	if rp.setWalk && !st.toBound {
+		first := st.leaf && p.unread[st.to]
+		expand = func(from nodeRef, rp *relPos, reverse bool, to *nodePos, yield func(rel any, nbr nodeRef) bool) bool {
+			return s.reach(from, rp, directions(rp.dir, reverse), to, first, yield)
+		}
+	}
+	return expand(from, rp, st.reverse, to, func(rel any, nbr nodeRef) bool {
 		if st.toBound {
 			cur, ok := row[to.v.slot].(nodeRef)
 			if !ok || cur.t != nbr.t || cur.row != nbr.row {
@@ -386,7 +378,7 @@ func (s *matchSink) walk(from nodeRef, rp *relPos, dirs []graphmem.Direction, re
 	var stack []walkHop
 	var visit func(cur nodeRef, depth int) bool
 	visit = func(cur nodeRef, depth int) bool {
-		if depth >= spec.min && to.inSet[cur.t] {
+		if depth >= spec.min && to.inSet[cur.t] && (depth > 0 || spec.joined[cur.t]) {
 			end := cur
 			end.set = to.v.set
 			if !yield(s.recursiveValue(rp, stack, reverse), end) {
@@ -548,8 +540,10 @@ func (b *binder) existsPattern(parts []*cypher.PatternPart, where cypher.Expr, h
 		inner.declare(saved.vars[n])
 	}
 	b.sc = inner
+	savedSet := b.setSemantics
+	b.setSemantics = k == cypher.SubqueryExists
 	ms := b.bindPatternMatch(parts, where, hint, false)
-	b.sc = saved
+	b.sc, b.setSemantics = saved, savedSet
 	var deps []int
 	outer := map[int]bool{}
 	for _, v := range saved.vars {

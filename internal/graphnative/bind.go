@@ -134,6 +134,11 @@ type binder struct {
 	agg    *aggCollector // set while binding an aggregating projection's items
 	src    string        // the query text, for messages that quote it
 	plan   *Plan
+	// refs counts each name's appearances in the single query (reach.go),
+	// and setSemantics is set while binding a MATCH whose rows nothing
+	// downstream counts.
+	refs         map[string]int
+	setSemantics bool
 	// projected maps an expression's printed form to the projected value an
 	// ORDER BY after DISTINCT or aggregation reads instead.
 	projected map[string]*cexpr
@@ -150,10 +155,13 @@ func (b *binder) newSlot() int {
 func (b *binder) bindSingle(sq *cypher.SingleQuery) (*singlePlan, []string) {
 	sp := &singlePlan{}
 	var cols []string
-	for _, c := range sq.Clauses {
+	b.refs = countRefs(sq)
+	for i, c := range sq.Clauses {
 		switch c := c.(type) {
 		case *cypher.Match:
+			b.setSemantics = setSemanticsAfter(sq.Clauses, i)
 			sp.stages = append(sp.stages, b.bindMatch(c))
+			b.setSemantics = false
 		case *cypher.Unwind:
 			e := b.expr(c.Expr)
 			if e.k != tList && e.k != tAny {
@@ -238,6 +246,7 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 			b.agg = nil
 		} else {
 			e = b.expr(it.expr)
+			foldConstant(it.expr, e)
 		}
 		name := it.alias
 		if _, isSub := it.expr.(*cypher.Subquery); isSub && name == "" {
@@ -372,7 +381,18 @@ func (b *binder) constInt(e cypher.Expr, clause string) *cexpr {
 func (b *binder) predicate(e cypher.Expr) *cexpr {
 	c := b.expr(e)
 	requireBool(c)
+	foldConstant(e, c)
 	return c
+}
+
+// foldConstant evaluates an expression of literals once at bind time, for
+// its failure only: Ladybug folds constants as it binds them, so 5 % 0
+// fails before a later item is bound or a row is read (measured: RETURN
+// 5 % 0, [1, 'a'] fails with Modulo by zero, not the list's refusal).
+func foldConstant(x cypher.Expr, e *cexpr) {
+	if isConstant(x) && !hasAggregate(x) {
+		e.eval(nil, nil)
+	}
 }
 
 func requireBool(c *cexpr) {

@@ -23,6 +23,9 @@ type relPos struct {
 	// valued is set when a variable-length rel's value is read: it is
 	// named, or its part binds a path. Otherwise no value is built.
 	valued bool
+	// setWalk matches a plain variable-length rel as its set of endpoints
+	// (reach.go): its walks are unread and nothing downstream counts rows.
+	setWalk bool
 }
 
 // recSpec is a variable-length relationship's semantics and bounds.
@@ -30,6 +33,10 @@ type recSpec struct {
 	kind     cypher.RecursiveKind
 	min, max int
 	filter   *recFilter // nil without a recursive filter
+	// joined marks the node tables the rel's tables join: a zero-length
+	// walk starts only from one of them (measured: the _SchemaMeta node,
+	// in no rel table, has no zero-length walk).
+	joined []bool
 }
 
 // idAnchor is an id equality (or IN) on a node, usable to look the node up
@@ -45,6 +52,7 @@ type step struct {
 	rel      int
 	from, to int
 	reverse  bool // walking the chain right to left
+	leaf     bool // no later step starts from this step's far node
 	toBound  bool // the far node's slot is already bound: check, don't bind
 	relBound bool
 	checks   []int // conjuncts that become decidable after this step
@@ -61,6 +69,7 @@ type partPlan struct {
 	anchors  map[int]idAnchor
 	preBound []bool  // node positions bound before the part runs
 	orders   []order // by anchor node position
+	unread   []bool  // by node position: anonymous or never read
 }
 
 // matchStage is MATCH or OPTIONAL MATCH.
@@ -201,12 +210,12 @@ func buildOrder(plan *partPlan, a int, earlier map[int]bool, ms *matchStage, ass
 	bound[plan.nodes[a].v.slot] = true
 	steps = append(steps, step{rel: -1, to: a})
 	for i := a; i < len(plan.rels); i++ {
-		st := step{rel: i, from: i, to: i + 1, toBound: bound[plan.nodes[i+1].v.slot], relBound: bound[plan.rels[i].v.slot]}
+		st := step{rel: i, from: i, to: i + 1, leaf: i == len(plan.rels)-1, toBound: bound[plan.nodes[i+1].v.slot], relBound: bound[plan.rels[i].v.slot]}
 		bound[plan.nodes[i+1].v.slot], bound[plan.rels[i].v.slot] = true, true
 		steps = append(steps, st)
 	}
 	for i := a - 1; i >= 0; i-- {
-		st := step{rel: i, from: i + 1, to: i, reverse: true, toBound: bound[plan.nodes[i].v.slot], relBound: bound[plan.rels[i].v.slot]}
+		st := step{rel: i, from: i + 1, to: i, reverse: true, leaf: i == 0, toBound: bound[plan.nodes[i].v.slot], relBound: bound[plan.rels[i].v.slot]}
 		bound[plan.nodes[i].v.slot], bound[plan.rels[i].v.slot] = true, true
 		steps = append(steps, st)
 	}
@@ -295,6 +304,7 @@ func (b *binder) bindPart(pp *cypher.PatternPart, ms *matchStage, anchors *[]anc
 	el := pp.Element
 	plan := &partPlan{anchors: map[int]idAnchor{}}
 	for _, np := range el.Nodes {
+		plan.unread = append(plan.unread, b.unread(np.Variable) && np.Properties == nil)
 		v := b.bindNodeVar(np)
 		pos := &nodePos{v: v, inSet: tableSet(len(b.cat.nodes), v.tables)}
 		plan.nodes = append(plan.nodes, pos)
@@ -305,6 +315,8 @@ func (b *binder) bindPart(pp *cypher.PatternPart, ms *matchStage, anchors *[]anc
 	for i, rp := range el.Rels {
 		pos := b.bindRelVar(rp)
 		pos.valued = rp.Variable != "" || pp.Variable != ""
+		pos.setWalk = b.setSemantics && pp.Variable == "" && b.unread(rp.Variable) &&
+			pos.rec != nil && pos.rec.kind == cypher.RecursiveWalk
 		left, right := el.Nodes[i].Variable, el.Nodes[i+1].Variable
 		if rp.Direction == cypher.DirectionIn {
 			left, right = right, left
@@ -462,6 +474,7 @@ func (b *binder) bindRelVar(rp *cypher.RelPattern) *relPos {
 		}
 		sort.Ints(mids)
 		v.midSet = b.sets.intern(b.cat, true, mids)
+		pos.rec.joined = tableSet(len(b.cat.nodes), mids)
 		if f := rp.Recursive.Filter; f != nil {
 			pos.rec.filter = b.bindRecFilter(f, v, tables, mids)
 		}

@@ -252,3 +252,36 @@ func TestNativeSetNodeColumnsRefusesNonStringID(t *testing.T) {
 	err = w.SetNodeColumns(NodeAsset, []string{"score"}, []map[string]any{{"id": 7, "score": int32(1)}})
 	require.ErrorContains(t, err, "not a string")
 }
+
+// Chains of variable-length hops that Ladybug answers at once stay fast on
+// the native engine: a selective filter far down the chain anchors it, and
+// a walk nothing reads, under a projection that does not count rows,
+// expands as a set of endpoints.
+func TestNativeVarLengthChainsStayFast(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads the large synthetic graph")
+	}
+	assets, edges, sigs := syntheticGraph(11, 300, 500)
+	eng, err := openNative(1024, 0)
+	require.NoError(t, err)
+	loadEngine(t, eng, assets, edges, sigs)
+	for _, q := range []string{
+		"MATCH (a1:Repo)-[*2..4]->(n2)-[:MemberOfGroup]->(n3)-[]->(n4) WHERE n4.id ENDS WITH 'subn' RETURN n3.provider, n4",
+		"MATCH (a1:DataClass|Asset)<-[:ContainsData]-(n2:Asset)<-[]-(n3)-[r4*2..4]->(n5) WHERE n3.id STARTS WITH 'ec2_' WITH upper(n5.id) AS k, min(a1.classification) AS v RETURN count(*)",
+		"MATCH (g:`Group`)-[*2..4]->()-[r:ConnectedViaSG]->(:Asset)-[*1..3]-() RETURN collect(DISTINCT r.via)",
+		"MATCH (g:`Group`)-[*2..4]->(m)-[:ConnectedViaSG]->(:Asset)-[*1..3]-() RETURN DISTINCT m.id",
+		"MATCH (a:Asset) WHERE EXISTS { MATCH (a)-[*1..6]-(b:IamRole) } RETURN count(*)",
+	} {
+		start := time.Now()
+		err := eng.ReadCypher(context.Background(), 5*time.Second, func(gq GraphQuerier) error {
+			res, err := gq.QueryUntrusted(q, cypherResultBudget)
+			if err != nil {
+				return err
+			}
+			res.Close()
+			return nil
+		})
+		require.NoError(t, err, q)
+		assert.Less(t, time.Since(start), 2*time.Second, q)
+	}
+}

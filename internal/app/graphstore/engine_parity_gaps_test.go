@@ -129,6 +129,19 @@ var gapQueries = []string{
 	"MATCH (a:Asset) RETURN collect(a.id) AS c ORDER BY c",
 	// \xHH is kept as written; \u and \U decode.
 	`RETURN size('\x00z') AS n, '\x41' AS a, '\u0041' AS b, '\U00000041' AS c`,
+	// Walks nothing reads, under a projection that does not count rows,
+	// match as sets of endpoints (reach.go): the rows are the same.
+	"MATCH (a {id:'repo-1'})-[*1..3]-(b) RETURN DISTINCT b.id",
+	"MATCH (a)-[r*0..2]-(b) RETURN a.id, min(b.id), max(b.id), count(DISTINCT b)",
+	"MATCH (a:Repo)-[*1..3]->(b)-[:CanAssume]->(c) RETURN collect(DISTINCT c.id)",
+	"MATCH (a)-[*2..3]->()-[r]->() RETURN DISTINCT label(r)",
+	"MATCH (a:Asset) WHERE EXISTS { MATCH (a)-[*1..4]-(b:IamRole) } RETURN a.id",
+	"MATCH (a {id:'repo-1'})-[r*1..3 (e, n | WHERE n.provider = 'aws')]->(b) RETURN DISTINCT b.id",
+	"MATCH (a {id:'repo-1'})-[*1..3]-(b) RETURN b.id, count(*)",
+	// A zero-length walk starts only from a table the rels join.
+	"MATCH (a)-[r*0..2]-(b) WHERE a.id = 'schema' RETURN a.id, b.id, length(r)",
+	// A selective filter far down a chain anchors it.
+	"MATCH (a1:Repo)-[*1..3]->(n2)-[]->(n4) WHERE n4.id ENDS WITH '-2' RETURN n2.id, n4.id",
 	// A parameter the run does not supply fails it.
 	"RETURN $p",
 	"MATCH (n:Asset) WHERE n.score > $p RETURN count(*)",

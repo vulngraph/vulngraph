@@ -101,7 +101,8 @@ func isConstant(e cypher.Expr) bool {
 	constant := true
 	walkExpr(e, func(x cypher.Expr) bool {
 		switch y := x.(type) {
-		case *cypher.Variable, *cypher.Parameter, *cypher.PatternExpr, *cypher.Subquery:
+		case *cypher.Variable, *cypher.Parameter, *cypher.PatternExpr, *cypher.Subquery,
+			*cypher.Lambda, *cypher.Quantifier, *cypher.ListComprehension, *cypher.PatternComprehension:
 			constant = false
 		case *cypher.FunctionCall:
 			if isAggregate(y.Name) {

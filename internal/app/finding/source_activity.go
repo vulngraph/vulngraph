@@ -62,8 +62,9 @@ var ExcludedActivitySources = map[string]string{
 		"silent by construction in an account with no threats; a listing that fails or is capped opens its own " +
 		"aws-guardduty-listing-unread coverage finding, so a broken read is visible without a dark-source alert",
 	"gcp_scc": "Security Command Center threats (internal/jobs/scc.go) — only with SCC configured, and silent by " +
-		"construction in an organization with no active threats; a fetch that fails opens its own " +
-		"gcp-scc-listing-unread coverage finding, so a broken read is visible without a dark-source alert",
+		"construction in an organization with no active threats. A fetch that runs and fails opens its own " +
+		"gcp-scc-listing-unread coverage finding; a refresh_scc job that never runs at all opens nothing and is " +
+		"left to the job-queue alerts (a periodic job stuck or failing), not to this one",
 	"azure_defender": "Defender for Cloud alerts (internal/collect/azure/defender_alerts.go) — only on installs with an Azure " +
 		"connector, and silent by construction in a subscription with no alerts; a read that fails opens its own " +
 		"azure-defender-alerts-unread coverage finding, so a broken read is visible without a dark-source alert",

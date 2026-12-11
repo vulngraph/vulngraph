@@ -2520,6 +2520,27 @@ var mutations = []Mutation{
 		Why:  "removed files may spend the whole content-scan deadline, so a deleted tree read first leaves no time for the live layers",
 	},
 	{
+		Guard: "TestSCCWorker_TimedOutFetchStillOpensTheGap", Pkg: "./internal/jobs",
+		File: "internal/jobs/scc.go",
+		Old:  "recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)",
+		New:  "recordCtx, cancel := context.WithTimeout(ctx, 30*time.Second)",
+		Why:  "the listing-unread finding is written on the job context, which a fetch that timed out has already ended, so the usual SCC failure never opens it",
+	},
+	{
+		Guard: "TestSCCWorker_FailedFetchIsAVisibleGap", Pkg: "./internal/jobs",
+		File: "internal/jobs/scc.go",
+		Old:  "\t\tw.closeUnread(ctx)\n",
+		New:  "",
+		Why:  "the SCC listing-unread finding is never closed once fetches succeed again, so a healed listing reads as broken forever",
+	},
+	{
+		Guard: "TestAlertDelivery_RecordSurvivesCancel", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/alert_delivery.go",
+		Old:  "recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)",
+		New:  "recordCtx, cancel := context.WithTimeout(ctx, 10*time.Second)",
+		Why:  "the delivery record after a send uses the job context, so a slow webhook that ends the job loses it and the retry pages everyone again",
+	},
+	{
 		Guard: "TestChartRuntimeEventFindingsOffByDefault", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/values.yaml",
 		Old:  "  runtimeEventFindings: \"off\"\n",

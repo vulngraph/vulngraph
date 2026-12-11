@@ -57,3 +57,30 @@ func TestPercentileOf(t *testing.T) {
 	}
 	assert.Nil(t, percentileOf(nil, nil, 0.5, true))
 }
+
+// A start node reached from many rows has its endpoint set swept once and
+// reused; the answers are those of the unmemoised sweep, which a recursive
+// filter forces.
+func TestReachEndsMemoMatchesTheSweep(t *testing.T) {
+	cat, snap := testCatalog(t), testGraph(t)
+	for _, c := range []struct{ memo, swept string }{
+		{
+			"UNWIND range(1, 5) AS i MATCH (a:Asset {id: 'a'})-[:ConnectedViaSG*1..3]->(b) RETURN DISTINCT i, b.id ORDER BY i, b.id",
+			"UNWIND range(1, 5) AS i MATCH (a:Asset {id: 'a'})-[:ConnectedViaSG*1..3 (r, n | WHERE n.id <> '')]->(b) RETURN DISTINCT i, b.id ORDER BY i, b.id",
+		},
+		{
+			"MATCH (x:Asset), (a:Asset)-[:ConnectedViaSG*1..2]->(b) WITH x.id AS x, min(b.id) AS m, max(b.id) AS n RETURN x, m, n ORDER BY x",
+			"MATCH (x:Asset), (a:Asset)-[:ConnectedViaSG*1..2 (r, n | WHERE n.id <> '')]->(b) WITH x.id AS x, min(b.id) AS m, max(b.id) AS n RETURN x, m, n ORDER BY x",
+		},
+		{
+			"MATCH (x:Asset) WHERE EXISTS { MATCH (y:Asset)-[:ConnectedViaSG*1..3]->(:Asset {id: 'c'}) } RETURN x.id ORDER BY x.id",
+			"MATCH (x:Asset) WHERE EXISTS { MATCH (y:Asset)-[:ConnectedViaSG*1..3 (r, n | WHERE n.id <> '')]->(:Asset {id: 'c'}) } RETURN x.id ORDER BY x.id",
+		},
+	} {
+		got, want := run(t, cat, snap, c.memo, nil), run(t, cat, snap, c.swept, nil)
+		require.Nil(t, got.err, c.memo)
+		require.Nil(t, want.err, c.swept)
+		require.NotEmpty(t, want.rows, c.swept)
+		assert.Equal(t, want.rows, got.rows, c.memo)
+	}
+}

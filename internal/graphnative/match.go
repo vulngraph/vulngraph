@@ -22,8 +22,10 @@ type matchSink struct {
 	// weight is how many identical rows the current row stands for: the
 	// row pushed in times the walks counted on the way (walkcount.go).
 	weight int64
-	// walkMemo keeps counted walks for the run (walkcount.go).
-	walkMemo map[walkKey]memoEnds
+	// walkMemo keeps counted walks for the run (walkcount.go), and
+	// reachMemo walks' endpoint sets (reach.go).
+	walkMemo  map[walkKey]memoEnds
+	reachMemo map[reachKey][]nodeRef
 	// limit stops after this many matches (EXISTS); 0 is unbounded.
 	limit int
 	// row is the row being matched, which a recursive filter evaluates
@@ -236,7 +238,7 @@ func (s *matchSink) step(pi int, o *order, k int, row []any) bool {
 	case rp.setWalk && !st.toBound:
 		first := st.leaf && p.unread[st.to]
 		expand = func(from nodeRef, rp *relPos, reverse bool, to *nodePos, yield func(rel any, nbr nodeRef) bool) bool {
-			return s.reach(from, rp, directions(rp.dir, reverse), to, first, yield)
+			return s.reachEnds(from, rp, directions(rp.dir, reverse), reverse, to, first, yield)
 		}
 	case s.countedWalk(rp):
 		expand = s.expandCounted

@@ -3,6 +3,7 @@ package imagevuln
 import (
 	"archive/tar"
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -186,4 +187,25 @@ func FuzzLayerContent(f *testing.F) {
 			t.Fatalf("content scan complete over an incomplete walk: %s", w.incomplete)
 		}
 	})
+}
+
+// A build tree a later layer deletes is read first (layers are newest-first)
+// but spends its own budget: it cannot starve the base layer the container
+// runs. The scan says the removed files were cut short.
+func TestContentScan_RemovedFilesCannotStarveLiveOnes(t *testing.T) {
+	src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{MaxFiles: 3}, nil)}
+	base := layerOf(t, 0, reg("app/.env", 0o644, "TOKEN="+testToken+"\n"))
+	var tree []entry
+	for i := range 10 {
+		tree = append(tree, reg(fmt.Sprintf("build/f%d", i), 0o644, "x"))
+	}
+	build := layerOf(t, 0, tree...)
+	cleanup := layerOf(t, 0, reg(".wh.build", 0o644, ""))
+	w, err := src.readManifests(imageOf(t, base, build, cleanup))
+	require.NoError(t, err)
+	res := w.contentResult()
+	require.Len(t, res.Hits, 1, "the live secret in the base layer is still found")
+	require.Equal(t, "/app/.env", res.Hits[0].Path)
+	require.False(t, res.Complete)
+	require.Contains(t, res.Reason, "files a later layer deletes or replaces")
 }

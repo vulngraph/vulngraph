@@ -2485,6 +2485,13 @@ var mutations = []Mutation{
 		Why:  "on a merged-/usr image /bin and /lib are symlinks in the set, so every exec under /bin, /usr/bin and the library directories gets no drift verdict and a dropped /usr/bin/xmrig is never drift",
 	},
 	{
+		Guard: "TestContentScan_RemovedFilesCannotStarveLiveOnes", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/contentscan/contentscan.go",
+		Old:  "\tif removed {\n\t\tb = &z.removed\n\t}\n",
+		New:  "",
+		Why:  "removed files spend the live files' budget, and layers are read newest-first, so a build tree a later layer deletes starves the base layers the container runs of their secret scan",
+	},
+	{
 		Guard: "TestChartRuntimeEventFindingsOffByDefault", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/values.yaml",
 		Old:  "  runtimeEventFindings: \"off\"\n",

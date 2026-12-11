@@ -183,14 +183,30 @@ func parseMalwareList(r io.Reader) (map[[32]byte]string, error) {
 }
 
 // Session scans one image.
+//
+// Live files (the merged filesystem) and removed files (what a newer layer
+// deletes or replaces) spend separate budgets of the same size. Layers are
+// read newest-first, so a deleted build tree in a top layer would otherwise
+// spend the file, byte and hash budgets before the base layers the container
+// runs were reached. Removed files also get only the first half of the
+// deadline. A spent removed budget makes the scan incomplete but stops only
+// the removed files.
 type Session struct {
 	s        *Scanner
 	start    time.Time // the first file's time; zero before it
 	now      func() time.Time
 	res      Result
-	hashed   int64
+	live     budget
+	removed  budget
 	stopped  bool
 	seenHits map[string]bool
+}
+
+// budget is what one kind of file has spent.
+type budget struct {
+	files         int
+	bytes, hashed int64
+	spent         bool
 }
 
 // Start begins one image's scan.
@@ -230,8 +246,23 @@ func (z *Session) RemovedFile(path string, size int64, r io.Reader) error {
 	return z.file(path, size, r, true)
 }
 
+// overBudget records a bound reached: for live files it stops the scan, for
+// removed files it stops only them. Either way the scan is incomplete.
+func (z *Session) overBudget(removed bool, reason string) {
+	if !removed {
+		z.stop(reason)
+		return
+	}
+	z.removed.spent = true
+	z.Incomplete("files a later layer deletes or replaces: " + reason)
+}
+
 func (z *Session) file(path string, size int64, r io.Reader, removed bool) error {
-	if z.stopped {
+	b := &z.live
+	if removed {
+		b = &z.removed
+	}
+	if z.stopped || b.spent {
 		return nil
 	}
 	lim := z.s.lim
@@ -240,24 +271,29 @@ func (z *Session) file(path string, size int64, r io.Reader, removed bool) error
 	if z.start.IsZero() {
 		z.start = z.now()
 	}
-	if z.now().Sub(z.start) > lim.Deadline {
-		z.stop(fmt.Sprintf("the content scan ran past its %s deadline", lim.Deadline))
+	deadline := lim.Deadline
+	if removed {
+		deadline /= 2
+	}
+	if z.now().Sub(z.start) > deadline {
+		z.overBudget(removed, fmt.Sprintf("the content scan ran past its %s deadline", deadline))
 		return nil
 	}
-	if z.res.Files >= lim.MaxFiles {
-		z.stop(fmt.Sprintf("the image has more than %d files to examine", lim.MaxFiles))
+	if b.files >= lim.MaxFiles {
+		z.overBudget(removed, fmt.Sprintf("the image has more than %d files to examine", lim.MaxFiles))
 		return nil
 	}
+	b.files++
 	z.res.Files++
 	path = "/" + strings.TrimPrefix(path, "/")
 	searchable := size <= lim.MaxFileBytes && !skippedPath(path)
 	hashable := len(z.s.malware) > 0 && size <= lim.MaxHashFileBytes
-	if searchable && z.res.Bytes+size > lim.MaxTotalBytes {
-		z.stop(fmt.Sprintf("the image has more than %d bytes to search for secrets", lim.MaxTotalBytes))
+	if searchable && b.bytes+size > lim.MaxTotalBytes {
+		z.overBudget(removed, fmt.Sprintf("the image has more than %d bytes to search for secrets", lim.MaxTotalBytes))
 		return nil
 	}
-	if hashable && z.hashed+size > lim.MaxHashTotalBytes {
-		z.stop(fmt.Sprintf("the image has more than %d bytes to hash for the malware list", lim.MaxHashTotalBytes))
+	if hashable && b.hashed+size > lim.MaxHashTotalBytes {
+		z.overBudget(removed, fmt.Sprintf("the image has more than %d bytes to hash for the malware list", lim.MaxHashTotalBytes))
 		return nil
 	}
 	if !searchable && !hashable {
@@ -273,6 +309,7 @@ func (z *Session) file(path string, size int64, r io.Reader, removed bool) error
 			return fmt.Errorf("File %s: %w", path, err)
 		}
 		body = buf.Bytes()
+		b.bytes += n
 		z.res.Bytes += n
 		h.Write(body)
 	} else {
@@ -281,10 +318,10 @@ func (z *Session) file(path string, size int64, r io.Reader, removed bool) error
 			z.stop("a file could not be read")
 			return fmt.Errorf("File %s: %w", path, err)
 		}
-		z.hashed += n
+		b.hashed += n
 	}
 	if searchable {
-		z.hashed += int64(len(body))
+		b.hashed += int64(len(body))
 		for _, hit := range findSecrets(path, body) {
 			hit.Removed = removed
 			z.add(hit)

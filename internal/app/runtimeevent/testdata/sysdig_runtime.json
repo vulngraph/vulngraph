@@ -1,0 +1,44 @@
+{
+  "id": "17fd9c33b29d1a0c5d2d1e0b6d8c7a11",
+  "type": "policy",
+  "timestamp": 1796725200123456789,
+  "originator": "policy",
+  "category": "runtime",
+  "source": "syscall",
+  "rawEventOriginator": "linuxAgent",
+  "rawEventCategory": "runtime",
+  "engine": "falco",
+  "name": "Sysdig Runtime Notable Events",
+  "description": "Notable runtime events",
+  "severity": 2,
+  "agentId": 123456,
+  "containerId": "0123456789ab",
+  "machineId": "02:42:ac:11:00:02",
+  "actions": [],
+  "content": {
+    "policyId": 10000001,
+    "baselineId": "",
+    "ruleName": "Terminal shell in container",
+    "ruleType": "RULE_TYPE_FALCO",
+    "ruleTags": ["container", "shell", "MITRE_TA0002_execution"],
+    "output": "A shell was spawned in a container with an attached terminal (user=root shell=bash parent=runc cmdline=bash -i container_id=0123456789ab image=registry.example.test/shop/web)",
+    "fields": {
+      "container.id": "0123456789ab",
+      "container.image.repository": "registry.example.test/shop/web",
+      "container.image.tag": "1.4.2",
+      "container.name": "web",
+      "proc.cmdline": "bash -i",
+      "proc.exepath": "/usr/bin/bash",
+      "proc.name": "bash",
+      "user.name": "root"
+    }
+  },
+  "labels": {
+    "host.hostName": "worker-1",
+    "kubernetes.cluster.name": "prod",
+    "kubernetes.namespace.name": "shop",
+    "kubernetes.pod.name": "web-5d8f7c9b6-x2k4q",
+    "kubernetes.workload.name": "web",
+    "kubernetes.workload.type": "deployment"
+  }
+}

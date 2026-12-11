@@ -3,6 +3,7 @@ package runtimeevent
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -52,7 +53,7 @@ const (
 
 var (
 	ErrExpectationNotFound = errors.New("runtimeevent: no expected mark for that rule")
-	ErrInvalidSource       = errors.New("runtimeevent: source must be falco or tetragon")
+	ErrInvalidSource       = errors.New("runtimeevent: source must be falco, tetragon, sysdig or guardduty")
 	ErrInvalidRule         = errors.New("runtimeevent: rule must be 1 to 200 bytes of valid text")
 	ErrInvalidReason       = errors.New("runtimeevent: reason must be 1 to 500 characters of valid text")
 	ErrExpiryMissing       = errors.New("runtimeevent: expires_at is required")
@@ -163,7 +164,7 @@ type NewExpectation struct {
 func validText(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
 
 // ValidSource reports whether source names a sensor.
-func ValidSource(source string) bool { return source == SourceFalco || source == SourceTetragon }
+func ValidSource(source string) bool { return slices.Contains(Sources, source) }
 
 // normalizeKey validates the (source, rule) pair every expected-mark request
 // names.

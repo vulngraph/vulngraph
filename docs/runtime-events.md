@@ -1,6 +1,6 @@
-# Runtime events from Falco and Tetragon
+# Runtime events from Falco, Tetragon, Sysdig Secure and GuardDuty
 
-If you already run Falco or Tetragon in a cluster, Vulngraph can show what they report beside the
+If you already run Falco, Tetragon, Sysdig Secure or GuardDuty Runtime Monitoring in a cluster, Vulngraph can show what they report beside the
 workload it happened on. You send each sensor's own JSON to one endpoint; Vulngraph attaches every
 event to a Kubernetes workload, pod or cluster asset and shows it on the asset's page and to the
 investigation chat and MCP clients. Vulngraph does not run a sensor of its own.
@@ -36,10 +36,12 @@ The body is the sensor's native JSON in any of three framings:
 - a JSON array of objects, or
 - newline-delimited JSON objects.
 
-Each object is recognised by its shape: a Falco alert (`rule`, `output`, `priority`, `time`) or a
+Each object is recognised by its shape: a Falco alert (`rule`, `output`, `priority`, `time`), a
 Tetragon event (one of the `process_exec`, `process_kprobe`, `process_tracepoint`,
 `process_uprobe`, `process_loader`, `process_lsm` or `process_usdt` keys, with `time` and
-`node_name`). Tetragon's `process_exit`, `process_throttle`, `rate_limit_info` and `test` objects are
+`node_name`), a Sysdig Secure runtime event (a `content` object with `ruleName`, and a numeric
+`timestamp`), or a GuardDuty finding as EventBridge delivers it (`"source": "aws.guardduty"` with
+the finding under `detail`). Tetragon's `process_exit`, `process_throttle`, `rate_limit_info` and `test` objects are
 accepted and not stored: they are counted as `ignored`. Unknown fields are ignored. An object that
 matches neither shape makes the whole request a 400 that names the event's position, and so does a
 namespace, pod or Tetragon workload name that is not a valid Kubernetes name (lowercase letters,
@@ -47,6 +49,9 @@ digits, `-` and `.`, starting and ending with a letter or digit; a namespace is 
 others 253). These names build asset ids, so they are refused rather than clipped. Rule names longer than 200 bytes are refused to preserve their identity. Falco's priority is
 stored when it is one of Falco's eight levels (`emergency`, `alert`, `critical`, `error`, `warning`,
 `notice`, `informational`, `debug`, in any case) and left empty otherwise; Tetragon has none.
+Sysdig's numeric severity is the syslog level, 0 (`emergency`) to 7 (`debug`), the same eight levels
+in the same order; any other number is left empty. GuardDuty's 1 to 10 severity is stored as
+`critical` from 9, `error` from 7, `warning` from 4 and `notice` below 4.
 
 For a Tetragon `process_kprobe`, `process_lsm`, `process_tracepoint`, `process_uprobe` or
 `process_usdt` event, the stored message is display text that says what the probe saw: the probe's name (the function
@@ -119,7 +124,7 @@ than sending them: they are accepted and not stored, but they still count toward
 and the request budget. Check a first delivery's `202` counts before relying on it.
 
 With Fluent Bit, the `tail` input needs a JSON parser: without one it wraps each line as
-`{"log": "..."}`, and Vulngraph answers 400 `matches neither the Falco nor the Tetragon event shape`.
+`{"log": "..."}`, and Vulngraph answers 400 `matches no supported sensor event shape`.
 The parser sets no `time_key`, so Tetragon's own `time` stays in the event. The `http` output sends
 `json_lines` and `json_date_key false` so it adds no field of its own. Put the key in the
 `RUNTIME_EVENTS_KEY` environment variable:
@@ -160,6 +165,58 @@ Tested with Fluent Bit 4.2.8: a `process_exec`, a `process_kprobe` with a `polic
 `process_exit` were delivered in one request, answered `202` with `{"accepted":3,"matched":2,"unmatched":0,"ignored":1}`,
 and both rules appeared on the workload's page with Tetragon's original timestamps.
 
+### Sysdig Secure through its Event Forwarder
+
+Sysdig Secure's Event Forwarder (Integrations, Event Forwarding) has a Webhook destination that
+POSTs each runtime policy event as JSON and can add custom headers. Set the endpoint to
+`https://vulngraph.example.com/api/runtime-events/prod-eu`, add the header
+`Authorization: Bearer gph_...`, and forward only "Runtime Policy Events". Vulngraph reads the rule
+from `content.ruleName`, the process and container from `content.fields` (Falco's output fields),
+and the namespace, pod and node from those fields or from Sysdig's `labels`
+(`kubernetes.namespace.name`, `kubernetes.pod.name`, `host.hostName`). The `timestamp` is Unix time
+in nanoseconds; microseconds and milliseconds are also read, told apart by size. Use one
+destination per cluster: the cluster is named in the URL. The fixture in the tests was built from
+Sysdig's documented event shape, not captured from a live tenant, so check a first delivery's `202`
+counts.
+
+### GuardDuty Runtime Monitoring through EventBridge
+
+Vulngraph already imports GuardDuty findings through the AWS connector on each sweep. If you want
+EKS runtime detections beside the workload within seconds, an EventBridge rule can also send them
+here. Create an API destination with an API key connection whose header is `Authorization` and
+whose value is `Bearer gph_...`, pointing at `/api/runtime-events/<cluster>`, and a rule per cluster
+with this pattern:
+
+```json
+{
+  "source": ["aws.guardduty"],
+  "detail-type": ["GuardDuty Finding"],
+  "detail": {
+    "resource": {
+      "resourceType": ["EKSCluster"],
+      "eksClusterDetails": { "name": ["prod"] }
+    }
+  }
+}
+```
+
+Vulngraph stores the finding type as the rule, the process's `executablePath` as the binary, the
+first container's name and image, and the title with the EKS cluster name as the message. A
+workload type of `pods` names the pod (with its UID, so an event about an earlier pod of the same
+name stays unmatched); `deployments`, `statefulsets`, `daemonsets` and `jobs` name the workload,
+and the event attaches to it when that workload is in the inventory and live. A GuardDuty finding
+about anything other than an EKS workload (EC2, ECS, S3, IAM) is accepted and counted as
+`ignored`: it names nothing in a cluster, and the connector imports it as a finding anyway.
+
+### Other forwarders
+
+Any forwarder that can POST JSON with a bearer token works: Fluent Bit's `http` output (above),
+Vector's `http` sink with `encoding.codec = "json"` and `framing.method = "newline_delimited"`, or
+Fluentd's `out_http` with `json_array true`. Three rules apply to all of them. Send the sensor's
+JSON unchanged: a forwarder that wraps a line (`{"log": "..."}`, `{"message": "..."}`) or adds
+its own timestamp field makes the shape unrecognisable, and the request is a 400. Keep a request
+to 1,000 objects and 1 MiB. Send each cluster's events to its own URL.
+
 ## How an event finds its asset
 
 Vulngraph reads the event's namespace and pod and looks for assets by exact id. It never matches by
@@ -169,8 +226,9 @@ this cluster as its region and is live. A delayed event stays unmatched if its r
 1. If the pod is in the inventory and live, and its owner is a Deployment, StatefulSet, DaemonSet or
    Job that is live, the event attaches to that **workload**, which outlives the pod.
 2. Otherwise, if the pod is live, it attaches to the **pod**.
-3. For Tetragon, when the pod is gone or no longer live but the event names its workload and that
-   workload is in the inventory and live, it attaches to the workload. A retained pod that is no
+3. For Tetragon and GuardDuty, when the pod is gone or no longer live (or, for GuardDuty, the event
+   names only a workload) but the event names its workload and that workload is in the inventory
+   and live, it attaches to the workload. A retained pod that is no
    longer live is not trusted for its owner.
 4. An event that names no pod and no namespace, a host-level event, attaches to the **cluster**.
 5. Anything else is **unmatched**: stored with no asset, never dropped and never attached to a guess.

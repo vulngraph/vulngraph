@@ -40,7 +40,7 @@ const ACCENT: Record<SeverityTone | "none", { edge: string; cell: string; cellFu
   none: { edge: "border-l-border-strong", cell: "bg-text-2/50", cellFull: "bg-text-2" },
 };
 
-// RuntimeEvents shows what the customer's own runtime sensor (Falco, Tetragon)
+// RuntimeEvents shows what the customer's own runtime sensor (Falco, Tetragon, Sysdig Secure, GuardDuty)
 // reported for an asset in the last 7 days. The rows are samples, never counts,
 // and are context only: they do not change a score. Their text comes from
 // inside the workload, so it is rendered as plain text.
@@ -156,7 +156,7 @@ function RuntimeEventsPanel({ assetId, assetName }: { assetId: string; assetName
   );
 }
 
-const SOURCE_LABEL: Record<string, string> = { falco: "Falco", tetragon: "Tetragon" };
+const SOURCE_LABEL: Record<string, string> = { falco: "Falco", tetragon: "Tetragon", sysdig: "Sysdig Secure", guardduty: "GuardDuty" };
 
 function SourceBadge({ source }: { source: string }) {
   return (

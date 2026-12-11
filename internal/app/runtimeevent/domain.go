@@ -1,5 +1,5 @@
 // Package runtimeevent accepts runtime security events from sensors a customer
-// already runs (Falco, Tetragon), attaches each to the Kubernetes workload it
+// already runs (Falco, Tetragon, Sysdig Secure, GuardDuty Runtime Monitoring), attaches each to the Kubernetes workload it
 // is about, and stores a bounded sample. Events are context for people and
 // assistants, never evidence: nothing that scores, decides or suppresses may
 // import this package (see the trust guard in internal/app/note).
@@ -58,9 +58,14 @@ const PageRules = 50
 
 // Sensors.
 const (
-	SourceFalco    = "falco"
-	SourceTetragon = "tetragon"
+	SourceFalco     = "falco"
+	SourceTetragon  = "tetragon"
+	SourceSysdig    = "sysdig"
+	SourceGuardDuty = "guardduty"
 )
+
+// Sources lists every sensor a delivery can come from.
+var Sources = []string{SourceFalco, SourceTetragon, SourceSysdig, SourceGuardDuty}
 
 // severityLevels are Falco's eight priorities, most severe first.
 var severityLevels = [...]string{"emergency", "alert", "critical", "error", "warning", "notice", "informational", "debug"}

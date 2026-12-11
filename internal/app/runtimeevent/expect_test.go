@@ -26,7 +26,7 @@ func TestNewExpectation_Normalize(t *testing.T) {
 	}{
 		{"valid, reason trimmed", func(*NewExpectation) {}, nil},
 		{"tetragon is a source", func(n *NewExpectation) { n.Source = SourceTetragon }, nil},
-		{"unknown source", func(n *NewExpectation) { n.Source = "sysdig" }, ErrInvalidSource},
+		{"unknown source", func(n *NewExpectation) { n.Source = "crowdstrike" }, ErrInvalidSource},
 		{"empty source", func(n *NewExpectation) { n.Source = "" }, ErrInvalidSource},
 		{"empty rule", func(n *NewExpectation) { n.Rule = "" }, ErrInvalidRule},
 		{"rule at 200 bytes", func(n *NewExpectation) { n.Rule = strings.Repeat("r", 200) }, nil},

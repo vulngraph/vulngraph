@@ -15,7 +15,8 @@ import (
 
 // Decode reads a delivery in any of the three framings (one JSON object, a
 // JSON array of objects, newline-delimited objects) and normalises each object
-// from the sensor's native shape. A body over MaxBodyBytes, or over the
+// from the sensor's native shape (Falco, Tetragon, Sysdig Secure, GuardDuty
+// via EventBridge). A body over MaxBodyBytes, or over the
 // reader's own size limit, returns ErrTooLarge, so the transport can answer
 // 413. Anything else wrong is ErrInvalid naming the index of the offending
 // event.
@@ -131,20 +132,22 @@ func normalise(raw json.RawMessage, cluster string, now time.Time) (Event, bool,
 		}
 	}
 	var ev Event
+	var ignored bool
+	var err error
 	switch {
 	case len(kinds) > 1:
-		return Event{}, false, errors.New("matches neither the Falco nor the Tetragon event shape")
+		return Event{}, false, errShape
 	case len(kinds) == 1:
-		var ignored bool
-		var err error
-		if ev, ignored, err = tetragonEvent(raw, kinds[0]); err != nil || ignored {
-			return Event{}, ignored, err
-		}
+		ev, ignored, err = tetragonEvent(raw, kinds[0])
+	case guardDutyShape(top):
+		ev, ignored, err = guardDutyEventFrom(raw)
+	case sysdigShape(top):
+		ev, err = sysdigEventFrom(raw)
 	default:
-		var err error
-		if ev, err = falcoEvent(raw); err != nil {
-			return Event{}, false, err
-		}
+		ev, err = falcoEvent(raw)
+	}
+	if err != nil || ignored {
+		return Event{}, ignored, err
 	}
 	ev.Cluster = cluster
 	if err := finish(&ev, now); err != nil {
@@ -166,7 +169,7 @@ func falcoEvent(raw json.RawMessage) (Event, error) {
 	var a falcoAlert
 	if err := json.Unmarshal(raw, &a); err != nil ||
 		a.Rule == nil || a.Output == nil || a.Priority == nil || a.Time == nil || *a.Rule == "" {
-		return Event{}, errors.New("matches neither the Falco nor the Tetragon event shape")
+		return Event{}, errShape
 	}
 	at, err := time.Parse(time.RFC3339Nano, *a.Time)
 	if err != nil {
@@ -256,17 +259,17 @@ func tetragonEvent(raw json.RawMessage, kind string) (Event, bool, error) {
 		NodeName string  `json:"node_name"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return Event{}, false, errors.New("matches neither the Falco nor the Tetragon event shape")
+		return Event{}, false, errShape
 	}
 	var inner tetragonProcess
 	if err := json.Unmarshal(top[kind], &inner); err != nil || bytes.TrimSpace(top[kind])[0] != '{' {
-		return Event{}, false, errors.New("matches neither the Falco nor the Tetragon event shape")
+		return Event{}, false, errShape
 	}
 	if ignoredKinds[kind] {
 		return Event{}, true, nil
 	}
 	if inner.Process == nil || envelope.Time == nil {
-		return Event{}, false, errors.New("matches neither the Falco nor the Tetragon event shape")
+		return Event{}, false, errShape
 	}
 	at, err := time.Parse(time.RFC3339Nano, *envelope.Time)
 	if err != nil {

@@ -68,7 +68,6 @@ func runAWSProtocolEstate(t *testing.T, mode string) {
 	require.NoError(t, err)
 	defer graph.Close()
 	graph.WithWorkCapacity(capacity)
-	graph.SetLoadThreads(2)
 	mock := new(awsEstate)
 	api := httptest.NewServer(mock)
 	defer api.Close()

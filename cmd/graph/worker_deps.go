@@ -43,18 +43,15 @@ func openGraphDB(getenv func(string) string) (*graphstore.Service, error) {
 	return openGraphDBWith(getenv, graphstore.Open)
 }
 
-type graphOpener func(bufferPoolMB, poolSize int, snapshotPath string) (*graphstore.Service, error)
+type graphOpener func(memoryMB, poolSize int, snapshotPath string) (*graphstore.Service, error)
 
 func openGraphDBWith(getenv func(string) string, open graphOpener) (*graphstore.Service, error) {
 	if getenv("GRAPH_RPC_PORT") == "" {
 		return nil, nil
 	}
-	// 1280MB default: too small a pool fails on large graphs, too large a pool
-	// starves the Go heap at peak respond-agent load (many concurrent LLM calls
-	// spike memory). Size it together with the container memory limit.
-	// Resolved via workerEngineBufferMB so the memory budget (applyMemoryBudget)
-	// and the pool itself can never read different values.
-	bufferMB := workerEngineBufferMB(getenv)
+	// GRAPH_MEMORY_MB sizes the replacement-graph headroom check, the result
+	// cap and the query memory pool. Size it together with the container limit.
+	memoryMB := workerGraphMemoryMB(getenv)
 	poolSize := 0 // 0 = use graphstore default (8)
 	if v := getenv("GRAPH_POOL_SIZE"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -64,13 +61,13 @@ func openGraphDBWith(getenv func(string) string, open graphOpener) (*graphstore.
 	// GRAPH_SNAPSHOT_PATH: where topology snapshots are written after each full
 	// rebuild and read at startup. Unset or empty uses /data/graph/snapshot.gz.
 	// Snapshots cannot be disabled, so mount a writable volume there (the chart's
-	// graph engine.snapshotEnabled), or every restart logs a write failure and
+	// graphEngine.snapshotEnabled), or every restart logs a write failure and
 	// cold-rebuilds from ClickHouse.
 	snapshotPath := getenv("GRAPH_SNAPSHOT_PATH")
 	if snapshotPath == "" {
 		snapshotPath = "/data/graph/snapshot.gz"
 	}
-	db, err := open(bufferMB, poolSize, snapshotPath)
+	db, err := open(memoryMB, poolSize, snapshotPath)
 	if err != nil {
 		return nil, fmt.Errorf("openGraphDB: GRAPH_RPC_PORT is set but the graph engine failed to open: %w", err)
 	}

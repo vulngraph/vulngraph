@@ -4199,10 +4199,6 @@
         "module:internal/app/graphstore/fidelity.go",
         "module:internal/app/graphstore/fidelity_persist.go",
         "module:internal/app/graphstore/handler.go",
-        "module:internal/app/graphstore/engine_copy.go",
-        "module:internal/app/graphstore/engine_engine.go",
-        "module:internal/app/graphstore/engine_pool.go",
-        "module:internal/app/graphstore/engine_unwind.go",
         "module:internal/app/graphstore/loaddigest.go",
         "module:internal/app/graphstore/metadata_keys.go",
         "module:internal/app/graphstore/named_queries.go",
@@ -4292,11 +4288,9 @@
         "module:internal/app/explore/handler.go",
         "module:internal/app/explore/inventory_repo.go",
         "module:internal/app/explore/graph_rpc_repo.go",
-        "module:internal/app/explore/local_engine_repo.go",
         "module:internal/app/explore/repo.go",
         "module:internal/app/explore/repo_liveness.go",
-        "module:internal/app/explore/service.go",
-        "module:internal/app/explore/tiered_repo.go"
+        "module:internal/app/explore/service.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

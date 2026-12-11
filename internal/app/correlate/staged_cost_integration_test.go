@@ -42,7 +42,7 @@ func TestBoundedCorrelationCosts(t *testing.T) {
 	app, err := db.NewCH(ctx, os.Getenv("PERF_APP_CLICKHOUSE_URL"), 2)
 	require.NoError(t, err)
 	defer app.Close()
-	controls, err := perfassurance.BootstrapWorker(ctx, app, admin, 1280, perfassurance.WorkerDatabaseQueries{
+	controls, err := perfassurance.BootstrapWorker(ctx, app, admin, perfassurance.WorkerDatabaseQueries{
 		Session: `SELECT name,value FROM system.settings WHERE name IN ('max_threads','max_memory_usage','max_execution_time','max_block_size','enable_shared_storage_snapshot_in_query')`,
 		Server:  `SELECT name,value FROM system.server_settings WHERE name IN ('max_server_memory_usage','max_concurrent_queries')`,
 	})

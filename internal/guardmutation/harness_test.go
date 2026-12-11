@@ -174,8 +174,8 @@ func runGuard(t *testing.T, root, pkg, guard string) guardResult {
 
 	res := guardResult{output: text, passed: err == nil}
 	switch {
-	// A timeout is not a verdict. On a cold runner the first guard that links
-	// liblbug can spend the whole budget building, and the empty output that
+	// A timeout is not a verdict. On a cold runner the first guard can spend
+	// the whole budget building, and the empty output that
 	// produces used to surface as "baseline is not green" — a slow build read as
 	// a broken guard, which is exactly the misdiagnosis this harness exists to
 	// prevent. Fail loudly and name the real cause instead.

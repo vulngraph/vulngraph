@@ -1,13 +1,12 @@
 // Package memlimit derives the Go heap budget (GOMEMLIMIT) from the container's
-// real memory limit minus the memory Go cannot see.
+// real memory limit minus a reserve for the memory Go cannot see.
 //
-// GOMEMLIMIT governs the Go runtime ONLY. The in-memory graph engine is a C++ library
-// reached over cgo, so its buffer pool is invisible to the Go GC: the runtime will
-// happily grow the heap to GOMEMLIMIT while the graph engine holds gigabytes alongside it, and
-// the kernel kills the pod for the sum. GOMEMLIMIT lives in the deployment manifest
-// and the graph engine buffer size in the pod env, with no code aware of both, so raising
-// either silently eats the other's headroom. Deriving the budget in the process
-// that knows both numbers closes that gap and logs the arithmetic once at boot.
+// GOMEMLIMIT governs the Go runtime ONLY, and the kernel kills the pod for its
+// whole RSS. The in-memory graph is Go heap, so it is inside the budget; the
+// reserve covers the rest (thread stacks, mapped pages, a soft limit's slack).
+// GOMEMLIMIT lives in the deployment manifest and the container limit in the
+// pod spec, with no code aware of both. Deriving the budget in the process
+// closes that gap and logs the arithmetic once at boot.
 //
 // The derivation only ever TIGHTENS: the effective limit is
 // min(derived, GOMEMLIMIT), so an operator's explicit value is never exceeded.
@@ -33,9 +32,8 @@ import (
 // MiB is one mebibyte in bytes.
 const MiB int64 = 1 << 20
 
-// DefaultReserveMiB is what we hold back for memory that is neither Go heap nor
-// the graph engine buffer pool: uncounted thread stacks, the C++ allocator's overhead,
-// mapped binary/file pages, and the slack a soft limit needs to be soft.
+// DefaultReserveMiB is what we hold back for memory that is not Go heap:
+// uncounted thread stacks, mapped binary/file pages, and the slack a soft limit needs to be soft.
 // Deliberately generous — over-reserving costs a slightly busier GC;
 // under-reserving costs an OOM kill mid-sweep.
 const DefaultReserveMiB int64 = 1024
@@ -51,8 +49,7 @@ const MinGoLimitMiB int64 = 512
 // 1/GOGC while the memory saved is bounded by the live set.
 const DefaultGCPercent = 60
 
-// WorkerSharePercent caps the worker's Go budget plus the cgo buffer pool at
-// this share of the container limit.
+// WorkerSharePercent caps the worker's Go budget at this share of the container limit.
 //
 // The worker's admission controller (internal/worklimit) stops admitting work
 // when the container reaches 80% of its limit and cancels admitted work at 90%.
@@ -68,43 +65,42 @@ const WorkerSharePercent int64 = 75
 
 // Budget is the outcome of the derivation, suitable for logging as one line.
 type Budget struct {
-	CgroupLimit  int64  // bytes; 0 when unlimited or unreadable
-	EngineBuffer int64  // bytes reserved for the cgo buffer pool
-	Reserve      int64  // bytes held back for non-heap RSS
-	GoLimit      int64  // bytes; the value applied to debug.SetMemoryLimit
-	Applied      bool   // false = left at the runtime/env default
-	GCPercent    int    // value applied to debug.SetGCPercent; 0 = left alone
-	Reason       string // why, in one phrase — always populated
+	CgroupLimit int64  // bytes; 0 when unlimited or unreadable
+	Reserve     int64  // bytes held back for non-heap RSS
+	GoLimit     int64  // bytes; the value applied to debug.SetMemoryLimit
+	Applied     bool   // false = left at the runtime/env default
+	GCPercent   int    // value applied to debug.SetGCPercent; 0 = left alone
+	Reason      string // why, in one phrase — always populated
 }
 
 func (b Budget) String() string {
-	return fmt.Sprintf("cgroup=%dMiB engine_buffer=%dMiB reserve=%dMiB go_limit=%dMiB applied=%t gogc=%d (%s)",
-		b.CgroupLimit/MiB, b.EngineBuffer/MiB, b.Reserve/MiB, b.GoLimit/MiB, b.Applied, b.GCPercent, b.Reason)
+	return fmt.Sprintf("cgroup=%dMiB reserve=%dMiB go_limit=%dMiB applied=%t gogc=%d (%s)",
+		b.CgroupLimit/MiB, b.Reserve/MiB, b.GoLimit/MiB, b.Applied, b.GCPercent, b.Reason)
 }
 
 // Derive computes the Go heap budget. Pure — no environment, no syscalls — so the
 // arithmetic is exhaustively testable.
 //
-// The result is min(cgroup - engineBuffer - reserve, envLimit): whichever of the
+// The result is min(cgroup - reserve, envLimit): whichever of the
 // derived budget and the operator's explicit GOMEMLIMIT is tighter. It can only
 // ever lower the runtime's ceiling, never raise it.
 //
 // cgroupLimit <= 0 means unknown or unlimited (dev machines, no container). Then
 // there is nothing to derive from, so an explicit envLimit stands as-is and absent
 // that nothing is applied — guessing a limit is worse than the runtime default.
-func Derive(cgroupLimit, engineBuffer, reserve, envLimit int64) Budget {
-	return derive(cgroupLimit, engineBuffer, reserve, envLimit, 0)
+func Derive(cgroupLimit, reserve, envLimit int64) Budget {
+	return derive(cgroupLimit, reserve, envLimit, 0)
 }
 
 // DeriveWorker is Derive for the process that runs the admission controller:
-// the budget is additionally capped so Go plus the cgo buffer pool stay within
-// WorkerSharePercent of the container limit.
-func DeriveWorker(cgroupLimit, engineBuffer, reserve, envLimit int64) Budget {
-	return derive(cgroupLimit, engineBuffer, reserve, envLimit, WorkerSharePercent)
+// the budget is additionally capped at WorkerSharePercent of the container
+// limit.
+func DeriveWorker(cgroupLimit, reserve, envLimit int64) Budget {
+	return derive(cgroupLimit, reserve, envLimit, WorkerSharePercent)
 }
 
-func derive(cgroupLimit, engineBuffer, reserve, envLimit, sharePercent int64) Budget {
-	b := Budget{CgroupLimit: cgroupLimit, EngineBuffer: engineBuffer, Reserve: reserve}
+func derive(cgroupLimit, reserve, envLimit, sharePercent int64) Budget {
+	b := Budget{CgroupLimit: cgroupLimit, Reserve: reserve}
 
 	if cgroupLimit <= 0 {
 		b.GoLimit = envLimit
@@ -112,11 +108,11 @@ func derive(cgroupLimit, engineBuffer, reserve, envLimit, sharePercent int64) Bu
 		return b
 	}
 
-	derived := cgroupLimit - engineBuffer - reserve
-	effective, source := derived, "derived from the cgroup limit minus the cgo buffer pool and reserve"
-	if share := cgroupLimit*sharePercent/100 - engineBuffer; sharePercent > 0 && share < derived {
+	derived := cgroupLimit - reserve
+	effective, source := derived, "derived from the cgroup limit minus the reserve"
+	if share := cgroupLimit * sharePercent / 100; sharePercent > 0 && share < derived {
 		derived, effective = share, share
-		source = fmt.Sprintf("derived from %d%% of the cgroup limit, below the worker's admission threshold, minus the cgo buffer pool", sharePercent)
+		source = fmt.Sprintf("derived from %d%% of the cgroup limit, below the worker's admission threshold", sharePercent)
 	}
 	if envLimit > 0 && envLimit < derived {
 		effective, source = envLimit, fmt.Sprintf(
@@ -127,8 +123,8 @@ func derive(cgroupLimit, engineBuffer, reserve, envLimit, sharePercent int64) Bu
 	if effective < MinGoLimitMiB*MiB {
 		b.GoLimit = effective
 		b.Reason = fmt.Sprintf(
-			"budget %dMiB is below the %dMiB floor (container %dMiB minus graph engine %dMiB minus reserve %dMiB) — not applied; raise the memory limit or lower GRAPH_MEMORY_MB",
-			effective/MiB, MinGoLimitMiB, cgroupLimit/MiB, engineBuffer/MiB, reserve/MiB)
+			"budget %dMiB is below the %dMiB floor (container %dMiB minus reserve %dMiB) — not applied; raise the memory limit or lower MEM_RESERVE_MIB",
+			effective/MiB, MinGoLimitMiB, cgroupLimit/MiB, reserve/MiB)
 		return b
 	}
 
@@ -140,19 +136,18 @@ func derive(cgroupLimit, engineBuffer, reserve, envLimit, sharePercent int64) Bu
 // runtime. Returns the Budget so the caller can log exactly one line about it.
 //
 // getenv is injected for testability; pass os.Getenv.
-func Apply(getenv func(string) string, engineBufferMB int) Budget {
-	return apply(getenv, engineBufferMB, Derive)
+func Apply(getenv func(string) string) Budget {
+	return apply(getenv, Derive)
 }
 
 // ApplyWorker is Apply with the worker's admission cap (DeriveWorker).
-func ApplyWorker(getenv func(string) string, engineBufferMB int) Budget {
-	return apply(getenv, engineBufferMB, DeriveWorker)
+func ApplyWorker(getenv func(string) string) Budget {
+	return apply(getenv, DeriveWorker)
 }
 
-func apply(getenv func(string) string, engineBufferMB int, derive func(cgroupLimit, engineBuffer, reserve, envLimit int64) Budget) Budget {
+func apply(getenv func(string) string, derive func(cgroupLimit, reserve, envLimit int64) Budget) Budget {
 	b := derive(
 		CgroupLimit(),
-		int64(engineBufferMB)*MiB,
 		reserveFromEnv(getenv),
 		parseGoMemLimit(getenv("GOMEMLIMIT")),
 	)

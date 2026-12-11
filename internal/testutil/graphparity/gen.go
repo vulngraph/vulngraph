@@ -652,9 +652,9 @@ func (g *Generator) shortest(p *parts) {
 	}
 	rel := fmt.Sprintf(dir, 2+g.pick(4))
 	rel = strings.Replace(rel, "r*", "r"+types+"*", 1)
-	// ALL SHORTEST crashes liblbug (a segmentation fault in the test
-	// process) when the destination matches no node or is the source, so it
-	// is only generated between two distinct ids of the graph.
+	// ALL SHORTEST is generated between two distinct ids of the graph; the
+	// no-node and same-node cases are pinned separately
+	// (TestDeviation_AllShortestToNoNode).
 	if ids := g.values["id"]; len(ids) > 1 && g.chance(15) {
 		i, j := g.pick(len(ids)), g.pick(len(ids))
 		if ids[i] != ids[j] {

@@ -19,7 +19,7 @@ export function graphNotReadyNotice(status: GraphStatus | undefined): string | n
 }
 
 // graphMultiHopNotice is the Explore warning while a node table of the loaded
-// graph is above one engine node group (graph engine#1341), or null. Absent means
+// graph is above one engine node group (the former engine's node-group bug), or null. Absent means
 // unmeasured, which says nothing either way, so it shows no warning and no
 // all-clear.
 export function graphMultiHopNotice(status: GraphStatus | undefined): string | null {

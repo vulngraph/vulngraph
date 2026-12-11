@@ -39,7 +39,7 @@ func TestProductionCorrelationLoaderCosts(t *testing.T) {
 	app, err := db.NewCH(ctx, os.Getenv("PERF_APP_CLICKHOUSE_URL"), 2)
 	require.NoError(t, err)
 	defer app.Close()
-	budget := memlimit.Apply(os.Getenv, 1280)
+	budget := memlimit.Apply(os.Getenv)
 	stamp := time.Now().UTC().Truncate(time.Second)
 	for _, table := range []string{"assets", "asset_finding_risk", "asset_annotations"} {
 		require.NoError(t, admin.Exec(ctx, "TRUNCATE TABLE "+table))

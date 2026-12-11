@@ -41,8 +41,8 @@ type WorkerDatabaseQueries struct {
 
 // BootstrapWorker applies the same memory governor as cmd/graph, verifies the
 // live runtime readback, and records the effective database/resource cohort.
-func BootstrapWorker(ctx context.Context, app, admin *db.CH, nativeBufferMiB int, queries WorkerDatabaseQueries) (WorkerRuntime, error) {
-	out := WorkerRuntime{Policy: memlimit.ApplyWorker(os.Getenv, nativeBufferMiB), GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH,
+func BootstrapWorker(ctx context.Context, app, admin *db.CH, queries WorkerDatabaseQueries) (WorkerRuntime, error) {
+	out := WorkerRuntime{Policy: memlimit.ApplyWorker(os.Getenv), GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH,
 		GOMAXPROCS: runtime.GOMAXPROCS(0), Cgroup: map[string]string{}, ClickHouseSettings: map[string]string{}, ClickHouseServer: map[string]string{}}
 	samples := []metrics.Sample{{Name: "/gc/gogc:percent"}, {Name: "/gc/gomemlimit:bytes"}}
 	metrics.Read(samples)

@@ -105,8 +105,8 @@ var statementWords = wordSet("FOREACH EXPLAIN PROFILE ANALYZE COMMENT UNINSTALL 
 	"YIELD")
 
 // reservedWords are the dialect keywords that are not in its
-// iC_NonReservedKeywords rule (EngineDB src/antlr4/keywords.txt minus
-// Cypher.g4's non-reserved list, at the tag scripts/fetch-ladybug.sh pins).
+// iC_NonReservedKeywords rule (the reference grammar's keywords.txt minus
+// Cypher.g4's non-reserved list; ADR 101 names the grammar's version).
 // None may be a bare variable, label, property or function name; GROUP is the
 // one the schema meets, so labels write it `Group`.
 var reservedWords = wordSet("ACYCLIC ANY ALL AND ASC ASCENDING CASE CAST COLUMN " +

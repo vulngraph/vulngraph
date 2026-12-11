@@ -53,7 +53,7 @@ type report struct {
 	GoVersion      string                `json:"go_version"`
 	Platform       string                `json:"platform"`
 	GoMaxProcs     int                   `json:"gomaxprocs"`
-	EngineBufferMB int                   `json:"engine_buffer_mb"`
+	GraphMemoryMB  int                   `json:"engine_buffer_mb"`
 	Started        time.Time             `json:"started_at"`
 	Profile        profile               `json:"profile"`
 	SeedSeconds    float64               `json:"seed_seconds"`
@@ -109,7 +109,7 @@ func TestPipelineThroughput(t *testing.T) {
 	require.True(t, isolatedURL(pgDSN, "postgres") && isolatedURL(chDSN, "clickhouse"), "benchmark requires loopback URLs to the vg_perf database")
 	require.NotEmpty(t, os.Getenv("PERF_REPORT"))
 	r := report{Version: 1, FixtureVersion: 1, Commit: os.Getenv("PERF_COMMIT"), GoVersion: runtime.Version(),
-		Platform: runtime.GOOS + "/" + runtime.GOARCH, GoMaxProcs: runtime.GOMAXPROCS(0), EngineBufferMB: bufferMB, Started: time.Now().UTC(), Profile: p}
+		Platform: runtime.GOOS + "/" + runtime.GOARCH, GoMaxProcs: runtime.GOMAXPROCS(0), GraphMemoryMB: bufferMB, Started: time.Now().UTC(), Profile: p}
 	t.Cleanup(func() {
 		b, e := json.MarshalIndent(r, "", "  ")
 		require.NoError(t, e)
@@ -139,7 +139,6 @@ func TestPipelineThroughput(t *testing.T) {
 	svc, err := graphstore.Open(bufferMB, 2, "")
 	require.NoError(t, err)
 	defer svc.Close()
-	svc.SetLoadThreads(2)
 	for _, scenario := range []struct{ name, path string }{
 		{"initial_build", "full"}, {"unchanged_1", "noop"}, {"unchanged_2", "noop"},
 		{"finding_update", "signals"}, {"topology_update_1pct", "full"}, {"unchanged_after_update", "noop"},

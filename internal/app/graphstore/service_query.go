@@ -201,7 +201,7 @@ func (s *Service) RunNamedQuery(ctx context.Context, name string, params map[str
 
 	// blast_radius and full_blast_radius_3hop are Go-orchestrated — see
 	// runBlastRadiusNamedQuery (repo_cypher.go) for why. Their walk is one hop
-	// per query, which graph engine#1341 does not affect, so they carry no flag.
+	// per query, which the former engine's node-group bug did not affect, so they carry no flag.
 	if handled, ns, es, tr, rerr := s.runBlastRadiusNamedQuery(ctx, name, params); handled {
 		return explore.Result{Nodes: ns, Edges: es, Truncated: tr}, rerr
 	}

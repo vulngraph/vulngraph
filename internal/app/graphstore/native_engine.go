@@ -2,8 +2,8 @@ package graphstore
 
 // native_engine.go — the native engine (ADR 101) as a GraphEngine: a
 // graphmem store holding the graph, internal/graphnative executing Cypher
-// over it, and the same read lanes, timeouts and error classes as the
-// graph engine (engine_engine.go, engine_pool.go).
+// over it, behind separate internal and caller-Cypher read lanes with
+// per-query timeouts and classified errors.
 
 import (
 	"context"
@@ -21,16 +21,16 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// Open opens graphstore on the native graph engine (ADR 101). bufferPoolMB
+// Open opens graphstore on the native graph engine (ADR 101). memoryMB
 // is the memory a replacement graph is checked against, and it sizes the
 // result cap and the query memory pool; poolSize is the internal read lane
 // (0 = 8 slots); snapshotPath is the PVC snapshot for warm restarts, empty
 // to disable snapshots.
-func Open(bufferPoolMB, poolSize int, snapshotPath string) (*Service, error) {
-	if bufferPoolMB <= 0 {
-		bufferPoolMB = 256
+func Open(memoryMB, poolSize int, snapshotPath string) (*Service, error) {
+	if memoryMB <= 0 {
+		memoryMB = 256
 	}
-	svc, err := newService(nativeFactory(bufferPoolMB, poolSize), int64(bufferPoolMB)<<20, snapshotPath)
+	svc, err := newService(nativeFactory(memoryMB, poolSize), int64(memoryMB)<<20, snapshotPath)
 	if err != nil {
 		return nil, fmt.Errorf("graphstore.Open: %w", err)
 	}
@@ -295,8 +295,7 @@ func (q *nativeQuerier) QueryUntrusted(cypher string, budget ResultBudget) (Resu
 	return &nativeRows{rows: rows}, nil
 }
 
-// classifyNativeError maps the executor's classes to the explore sentinels,
-// as classifyEngineError does for liblbug's messages.
+// classifyNativeError maps the executor's classes to the explore sentinels.
 func classifyNativeError(err error) error {
 	var ne *graphnative.Error
 	if !errors.As(err, &ne) {

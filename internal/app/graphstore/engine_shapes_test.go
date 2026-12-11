@@ -12,10 +12,10 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
-// These tests pin the query shapes the previous engine fork crashed or misanswered on
-// (ADR 095) against the EngineDB engine Vulngraph now links, on Vulngraph's real schema
-// and loader. Each asserts the answer, not just the absence of a crash, so a
-// EngineDB upgrade that regresses one fails here instead of in production.
+// These tests pin query shapes an earlier engine crashed or misanswered on,
+// against the native engine, on Vulngraph's real schema and loader. Each
+// asserts the answer, not just the absence of a crash, so an engine change
+// that regresses one fails here instead of in production.
 
 func loadShapesFixture(t *testing.T) *testConn {
 	t.Helper()

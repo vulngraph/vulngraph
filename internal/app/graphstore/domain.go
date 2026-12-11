@@ -1,4 +1,4 @@
-// Package graphstore holds the in-memory EngineDB projection of the graph
+// Package graphstore holds the in-memory projection of the graph
 // (upstream engine, linked unmodified; ADR 095). It serves multi-hop Cypher
 // (pre-baked named queries in named_queries.go plus read-only caller queries
 // checked by graphquery.IsReadOnly) and directed risk propagation computed in Go

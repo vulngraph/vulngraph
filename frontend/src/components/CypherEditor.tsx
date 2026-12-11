@@ -152,7 +152,7 @@ export function CypherEditor({
           <button onClick={onClear}
             className="text-[12px] text-text-3 hover:text-text-2">clear</button>
         )}
-        <span className="ml-auto text-[12px] text-text-3">⌘ Enter to run · ⌘S to save · read-only · the graph engine · max 500 nodes</span>
+        <span className="ml-auto text-[12px] text-text-3">⌘ Enter to run · ⌘S to save · read-only · in-memory graph · max 500 nodes</span>
       </div>
     </>
   );

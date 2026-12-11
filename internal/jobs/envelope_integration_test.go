@@ -238,7 +238,6 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	graph, err := graphstore.Open(1280, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
-	graph.SetLoadThreads(2)
 	graph.WithSyncMetrics(trace)
 	graph.WithWorkCapacity(envelopeGraphCapacity{capacity, trace})
 	signals := soakSignals{findings}
@@ -636,7 +635,7 @@ func envelopeBootstrapRuntime(t *testing.T, ctx context.Context, app *db.CH) per
 	admin, err := db.NewCH(ctx, os.Getenv("PERF_CLICKHOUSE_URL"), 1)
 	require.NoError(t, err)
 	defer admin.Close()
-	manifest, bootstrapErr := perfassurance.BootstrapWorker(ctx, app, admin, 1280, perfassurance.WorkerDatabaseQueries{
+	manifest, bootstrapErr := perfassurance.BootstrapWorker(ctx, app, admin, perfassurance.WorkerDatabaseQueries{
 		Session: `SELECT name,value FROM system.settings WHERE name IN ('max_threads','max_memory_usage','max_execution_time','max_block_size','enable_shared_storage_snapshot_in_query')`,
 		Server:  `SELECT name,value FROM system.server_settings WHERE name IN ('max_server_memory_usage','max_concurrent_queries')`,
 	})

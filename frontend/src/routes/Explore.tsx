@@ -224,8 +224,8 @@ export function Explore() {
   const multiHopNotice = graphMultiHopNotice(graphStatus.data);
 
   // Track which library queries errored this session. A crashing query poisons
-  // The graph engine for all subsequent queries, so we mark it and prevent re-clicking.
-  // Lazy — no upfront probing, zero extra the graph engine load.
+  // the session for all subsequent queries, so we mark it and prevent re-clicking.
+  // Lazy — no upfront probing, zero extra graph engine load.
   const [failedQueryIds, setFailedQueryIds] = useState<Set<string>>(new Set());
 
   // Compute query suggestions from the current graph result. Only shown when the graph engine
@@ -410,7 +410,7 @@ export function Explore() {
         </div>
       )}
 
-      {/* Engine-limit banner — a node table above one node group (graph engine#1341) */}
+      {/* Engine-limit banner — a node table above one node group (the former engine's node-group bug) */}
       {multiHopNotice && (
         <div role="alert" className="mt-3 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber">
           {multiHopNotice}

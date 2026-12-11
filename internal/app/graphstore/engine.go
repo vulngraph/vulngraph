@@ -2,8 +2,8 @@ package graphstore
 
 // engine.go — the seam between graphstore and the graph engine that holds a
 // built graph. Everything graphstore does to an engine goes through these
-// interfaces, in engine-neutral types; the graph engine implementation lives in the
-// ladybug_*.go files (TestEngineAgnosticFilesDoNotImportEngine).
+// interfaces, in engine-neutral types; the native engine implementation lives
+// in native_engine.go and native_load.go (TestOnlyTheAdapterImportsTheEngine).
 
 import (
 	"context"

@@ -104,7 +104,6 @@ func TestTrackedProjectFirewallLifecycle(t *testing.T) {
 	graph, err := graphstore.Open(512, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
-	graph.SetLoadThreads(2)
 	sample := new(projectFirewallFixture)
 	reg := collect.NewRegistry()
 	reg.Register(connector.TypeGCP, sample)

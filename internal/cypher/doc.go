@@ -1,5 +1,5 @@
 // Package cypher parses Vulngraph Cypher: the read part of openCypher as the
-// dialect EngineDB grammar accepts it, so every saved query and agent
+// dialect grammar accepts it, so every saved query and agent
 // query that ran on the graph engine parses unchanged.
 //
 // Parse turns a query into an AST (ast.go, ast_expr.go); String renders an AST

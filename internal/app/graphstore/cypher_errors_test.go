@@ -15,8 +15,8 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/errs"
 )
 
-// Pins the prefixes against the linked liblbug: if an engine upgrade rewords
-// its errors, bad Cypher would silently go back to being a 500.
+// Pins the error classes: if the engine stops classifying an error, bad
+// Cypher would silently go back to being a 500.
 func TestExecCypher_ClassifiesEngineErrors(t *testing.T) {
 	ctx := context.Background()
 	svc, err := Open(64, 0, "")

@@ -5,8 +5,8 @@ import (
 	"fmt"
 )
 
-// Class is how a caller must treat a failed query. The classes are the ones
-// graphstore's Ladybug engine sorts liblbug's errors into.
+// Class is how a caller must treat a failed query; graphstore maps each class
+// to an explore sentinel.
 type Class int
 
 const (

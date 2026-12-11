@@ -2884,11 +2884,11 @@ var mutations = []Mutation{
 		Why:  "sentinel seeding follows COPY and must not erase a supplied reserved node's boosted score before the digest is latched",
 	},
 	{
-		Guard: "TestEngineAgnosticFilesDoNotImportEngine", Pkg: "./internal/app/graphstore",
+		Guard: "TestOnlyTheAdapterImportsTheEngine", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/engine.go",
-		Old:  "\t\"fmt\"\n\t\"time\"\n)",
-		New:  "\t\"fmt\"\n\t\"time\"\n\n\t_ \"github.com/vulngraph/vulngraph/internal/graphdb/ladybug\"\n)",
-		Why:  "an engine-neutral file importing the graph engine binding re-couples graphstore to one engine, so a second engine can no longer replace it behind GraphEngine",
+		Old:  "\t\"errors\"\n\t\"time\"\n)",
+		New:  "\t\"errors\"\n\t\"time\"\n\n\t_ \"github.com/vulngraph/vulngraph/internal/graphmem\"\n)",
+		Why:  "an engine-neutral file importing the engine packages couples graphstore to the engine's internals instead of the GraphEngine seam the adapter implements",
 	},
 	{
 		Guard: "TestRiskPropagationAllocationBudget", Pkg: "./internal/app/graphstore",
@@ -2909,13 +2909,13 @@ var mutations = []Mutation{
 	// ── pruned nodes must stay distinguishable from genuine negatives ────
 	{
 		Guard: "TestFallbackRepo_PrunedNodeReachesClickHouse", Pkg: "./internal/app/explore",
-		File: "internal/app/explore/tiered_repo.go",
+		File: "internal/app/explore/fallback_repo.go",
 		Old:  "\treturn nodeCount == 0 && len(ids) > 0\n",
 		New:  "\treturn false\n",
 		Why: "The graph engine is a FILTERED projection — filterEngineAssets prunes every asset with no retention edge and " +
 			"no risk score (a very large number of dns_record and dns_zone assets) — so its zero-rows-nil-error " +
-			"answer for an id is byte-identical to \"no such asset\". With emptiness not a miss, both tier " +
-			"wrappers switch on err alone and the pruned node short-circuits the ClickHouse tier that still " +
+			"answer for an id is byte-identical to \"no such asset\". With emptiness not a miss, the fallback " +
+			"wrapper switches on err alone and the pruned node short-circuits the ClickHouse tier that still " +
 			"holds it AND its edges: /api/graph/expand answers 200 {\"nodes\":[],\"edges\":[]} and a seeded view " +
 			"answers 400 ErrNoSeed for an asset the inventory lists",
 	},
@@ -3063,38 +3063,38 @@ var mutations = []Mutation{
 		Guard: "TestCorpusIsFresh", Pkg: "./internal/cypher",
 		File: "internal/app/graphstore/named_queries.go",
 		Old:  "WHERE a.score >= 61\nRETURN a, e, net", New: "WHERE a.score >= 60\nRETURN a, e, net",
-		Why: "a shipped query edited without regenerating the corpus leaves the differential harness running " +
-			"both engines over a query the product no longer sends",
+		Why: "a shipped query edited without regenerating the corpus leaves the regression suite pinning " +
+			"golden answers for a query the product no longer sends",
 	},
 	{
-		Guard: "TestEngineParity_Corpus", Pkg: "./internal/app/graphstore",
+		Guard: "TestGraphRegression_Corpus", Pkg: "./internal/app/graphstore",
 		File: "internal/graphnative/output.go",
 		Old:  "\tfor _, cs := range cols {", New: "\tfor _, cs := range cols[:1] {",
-		Why: "a native node value carrying only its first table's columns, where the graph engine renders the union of every " +
+		Why: "a native node value carrying only its first table's columns, where the golden answers hold the union of every " +
 			"table the variable could bind to, changes the JSON of every shipped query that returns an unlabelled node",
 	},
 	{
-		Guard: "TestEngineParity_Generated", Pkg: "./internal/app/graphstore",
+		Guard: "TestGraphRegression_Generated", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/native_engine.go",
 		Old:  "\tcase graphnative.ClassRejected:\n\t\treturn &explore.QueryRejection{Reason: ne.Message}",
 		New:  "\tcase graphnative.ClassRejected:\n\t\treturn errors.New(ne.Message)",
 		Why: "a native rejection that is no longer a QueryRejection turns a caller's 400 into an engine failure (500), " +
-			"where the graph engine answers the same malformed query with a 400",
+			"where the golden answer for the same malformed query is a 400",
 	},
 	{
-		Guard: "TestEngineParity_Service", Pkg: "./internal/app/graphstore",
+		Guard: "TestGraphRegression_Service", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/native_load.go",
 		Old:  "\t\tbatch.Rows = append(batch.Rows, u)", New: "\t\tbatch.Rows = append(batch.Rows[:0], u)",
 		Why: "an in-place score or signal refresh that writes only its last row leaves the native graph serving " +
-			"stale scores and signals that graph engine's refresh replaced",
+			"stale scores and signals the golden refresh answers replaced",
 	},
 	{
-		Guard: "TestSavedQueryDetectionKeys_EngineParity", Pkg: "./cmd/graph",
+		Guard: "TestSavedQueryDetectionKeys", Pkg: "./cmd/graph",
 		File: "internal/app/graphstore/native_load.go",
 		Old:  "\tif err := l.b.AddRel(relTable, src, dst, vs); err != nil {",
 		New:  "\tif relTable == \"GrantsAdmin\" {\n\t\treturn nil\n\t}\n\tif err := l.b.AddRel(relTable, src, dst, vs); err != nil {",
 		Why: "a rel table the native loader drops changes the detection keys of every saved query that walks it, " +
-			"so each would alert once on the engine switch",
+			"so each would alert once on the next sweep",
 	},
 	{
 		Guard: "TestCorpusParses", Pkg: "./internal/cypher",

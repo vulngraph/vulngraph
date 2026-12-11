@@ -72,7 +72,7 @@ type GraphStats struct {
 	// Both 0 when the process doesn't build the graph.
 	ReachRateReachable int64
 	ReachRateTotal     int64
-	// EdgeTypeParity is the per-edge_type ClickHouse→the graph engine accounting for the last
+	// EdgeTypeParity is the per-edge_type ClickHouse→graph engine accounting for the last
 	// build. Empty when the process doesn't build the graph.
 	EdgeTypeParity []EdgeTypeParityStat
 	// NodeTableRows is the served graph's row count per node table. Nil means

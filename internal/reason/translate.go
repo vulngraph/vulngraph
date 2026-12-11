@@ -41,7 +41,7 @@ func NewCypherTranslator(client llm.Client) *CypherTranslator {
 var cypherSystemPrompt = cypherPromptHead + "SCHEMA — " + graphschema.NodeLabelBlock() + "\n" + cypherPromptSentinel +
 	graphschema.RelSchemaBlock() + cypherPromptExamples + cypherPromptRules + "- " + graphschema.FlagRule() + "\n" + cypherPromptRulesTail
 
-const cypherPromptHead = `You are a Engine graph database expert. Convert the security analyst's natural-language question into a valid Engine Cypher query.
+const cypherPromptHead = `You are a graph database expert. Convert the security analyst's natural-language question into a valid read-only Cypher query.
 
 `
 
@@ -152,7 +152,7 @@ RULES:
 const cypherPromptRulesTail = `- Variable-length paths need an explicit upper bound of at most 6, e.g. (a:IamRole)-[:CanAssume*1..3]->(b:IamRole). The engine caps path depth at 6: a larger upper bound is rejected, and a bare [*] stops at 6 hops
 - Prefer explicit rel types, e.g. -[:CanAssume|CanEscalateTo]->, over untyped (n)-[]->(m) patterns — typed traversal is cheaper and states the question's intent
 - ExposedToInternet rel is Asset→Asset only — EC2 instances and security groups are :Asset nodes (filter by type); for a k8s workload source use ExposedToInternetK8sWorkload
-- The Group node label is a Engine RESERVED keyword — ALWAYS write it backtick-escaped: (g:` + "`Group`" + `), never bare (g:Group), which fails to parse. Never use "group" as a RETURN alias or ORDER BY key either — alias it (e.g. AS grp)
+- The Group node label is a RESERVED keyword — ALWAYS write it backtick-escaped: (g:` + "`Group`" + `), never bare (g:Group), which fails to parse. Never use "group" as a RETURN alias or ORDER BY key either — alias it (e.g. AS grp)
 - Package is NOT queryable here: package inventory is served on demand, and a query naming Package, RunsPackage or DependsOn is rejected
 - ProtectedBy direction is (instance|load_balancer)-[:ProtectedBy]->(security_group/NSG) — the protected resource is the source node
 - Never use CREATE, MERGE, SET, DELETE, DROP, COPY, ALTER, CALL, or any write operation`

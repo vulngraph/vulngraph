@@ -173,7 +173,7 @@ type Result struct {
 	Columns   []string         `json:"columns"`   // scalar/tabular column order
 	Rows      []map[string]any `json:"rows"`      // one entry per scalar result row
 	// MultiHopMayBeIncomplete preserves legacy warnings from older workers.
-	// The pinned v0.22.3 engine fixes the node-group bug and does not set it.
+	// The native engine never sets it.
 	MultiHopMayBeIncomplete bool `json:"multi_hop_may_be_incomplete,omitempty"`
 }
 
@@ -207,13 +207,13 @@ type GraphHealth struct {
 	LastBuiltAt    time.Time
 	// NodeTablesMeasured is true once a loaded build recorded its per-table
 	// row counts. OversizedNodeTables is a legacy warning from workers using
-	// engines before v0.22.0; upgraded workers return an empty map.
+	// the former engine; the native engine returns an empty map.
 	NodeTablesMeasured  bool
 	OversizedNodeTables map[string]int64
 }
 
 // MultiHopMayBeIncomplete preserves warnings from older workers during upgrades.
-// The pinned v0.22.3 engine fixes graph engine#1341. known remains false until a
+// The native engine never sets it. known remains false until a
 // build has recorded its table sizes; this signal covers only that legacy bug.
 func (h GraphHealth) MultiHopMayBeIncomplete() (incomplete, known bool) {
 	return len(h.OversizedNodeTables) > 0, h.NodeTablesMeasured

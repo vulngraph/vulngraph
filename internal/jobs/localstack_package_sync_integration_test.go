@@ -327,7 +327,6 @@ func verifyMixedGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch 
 	graph, err := graphstore.Open(512, 2, "")
 	require.NoError(t, err)
 	defer graph.Close()
-	graph.SetLoadThreads(2)
 	syncGraph := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{findings}) })
 	limits, err := correlate.StagedViewLimitsFromEnv(os.Getenv)
 	require.NoError(t, err)

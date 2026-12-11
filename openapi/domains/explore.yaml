@@ -47,7 +47,7 @@ components:
         tags: [explore]
         summary: Execute a raw Cypher query against the in-memory graph engine
         description: |
-          Runs a Cypher query directly against the embedded the graph engine property graph.
+          Runs a Cypher query directly against the in-memory property graph.
           Read-only: queries containing CREATE, MERGE, SET, DELETE, DROP, COPY,
           ALTER, or CALL are rejected with 400 (as are multiple statements and
           query shapes the engine cannot run safely). A query the engine cannot
@@ -507,10 +507,10 @@ components:
         node_count: { type: integer, description: 'Asset nodes in the loaded graph. Absent when the state is not_configured or unknown.' }
         last_built_at: { type: string, format: date-time, description: 'When the loaded graph was built. Absent when the graph was never built or its state is unknown, never a substitute "now".' }
         stale_seconds: { type: integer, description: Seconds since last_built_at; absent with it. }
-        multi_hop_may_be_incomplete: { type: boolean, description: 'Legacy warning from workers using an engine before v0.22.0 (graph engine#1341). The pinned v0.22.3 engine fixes this bug and reports false after loading a graph. Absent when no build has recorded its table sizes, or the state is unknown. This field does not measure other forms of incompleteness.' }
+        multi_hop_may_be_incomplete: { type: boolean, description: 'Legacy warning from workers running the former engine (its node-group bug). The native engine reports false after loading a graph. Absent when no build has recorded its table sizes, or the state is unknown. This field does not measure other forms of incompleteness.' }
         oversized_node_tables:
           type: array
-          description: 'Legacy warnings from older workers, sorted by label. Upgraded workers return none because v0.22.3 fixes the node-group bug. Absent when there are none or nothing was measured.'
+          description: 'Legacy warnings from older workers, sorted by label. The native engine returns none. Absent when there are none or nothing was measured.'
           items: { $ref: '#/components/schemas/OversizedNodeTable' }
     OversizedNodeTable:
       type: object
@@ -639,7 +639,7 @@ components:
           items:
             type: object
             additionalProperties: true
-        multi_hop_may_be_incomplete: { type: boolean, description: 'Legacy warning from an older worker affected by the graph engine#1341 (see GraphStatus). The pinned v0.22.3 engine fixes the bug and no longer sets this flag.' }
+        multi_hop_may_be_incomplete: { type: boolean, description: 'Legacy warning from an older worker affected by the former engine node-group bug (see GraphStatus). The native engine never sets it.' }
     NLResult:
       type: object
       description: A graph result plus the Cypher that was generated and run.
@@ -662,7 +662,7 @@ components:
           items:
             type: object
             additionalProperties: true
-        multi_hop_may_be_incomplete: { type: boolean, description: 'Legacy warning from an older worker affected by the graph engine#1341 (see GraphStatus). The pinned v0.22.3 engine fixes the bug and no longer sets this flag.' }
+        multi_hop_may_be_incomplete: { type: boolean, description: 'Legacy warning from an older worker affected by the former engine node-group bug (see GraphStatus). The native engine never sets it.' }
         generated_cypher: { type: string, description: "The Cypher query Claude generated and executed." }
     TranslateRequest:
       type: object

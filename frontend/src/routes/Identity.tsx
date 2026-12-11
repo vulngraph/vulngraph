@@ -67,7 +67,7 @@ const PRESETS = [
     color: "purple" as ColorKey,
     badge: "mixed" as Badge,
     // Two source shapes (machine via ExecutesAs/HasRole, human/CI via FederatedAccess
-    // which is typed Repo→IamRole). the graph engine's engine 500s on UNION ALL, so the two
+    // which is typed Repo→IamRole). the former engine failed on UNION ALL, so the two
     // are run as separate statements (split on ";;") and merged client-side.
     cypher: `MATCH (src:Asset)-[r:ExecutesAs|HasRole]->(role:IamRole)
 RETURN src, r, role
@@ -188,7 +188,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
   const [nlqLabel, setNlqLabel] = useState<string | null>(null); // set when AI generates a query
   const [result, setResult] = useState<GraphResult | undefined>();
 
-  // A preset may carry multiple statements joined by ";;" (graph engine 500s on UNION
+  // A preset may carry multiple statements joined by ";;" (the former engine failed on UNION
   // ALL, so multi-source graphs are fetched separately and merged). Failed
   // branches are dropped rather than failing the whole view.
   const runQuery = useMutation({

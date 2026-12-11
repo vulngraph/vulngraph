@@ -10,8 +10,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
-// TestCopyValue pins the value the graph engine's COPY stores for each loader value,
-// as observed on liblbug: an empty field is NULL for every type, the literal
+// TestCopyValue pins the value the loader stores for each loader value: an empty field is NULL for every type, the literal
 // text NULL is a string, and only the pipe and line breaks are rewritten.
 func TestCopyValue(t *testing.T) {
 	tests := []struct {
@@ -88,8 +87,7 @@ func propOf(t *testing.T, l LabelID, name string) int {
 
 // TestLoadNullSemantics is the NULL/default table for a COPY-loaded graph
 // with its sentinels, then refreshed: which columns read NULL and which read
-// an empty string or a zero. Each expectation was observed on liblbug with
-// graphstore's own loader (bulkSyncCopy, seedSentinels, the refresh SETs).
+// an empty string or a zero, with graphstore's own loader (bulkSyncCopy, seedSentinels, the refresh SETs).
 func TestLoadNullSemantics(t *testing.T) {
 	asset, _ := LabelByName(graphschema.NodeAsset)
 	pkg, _ := LabelByName(graphschema.NodePackage)

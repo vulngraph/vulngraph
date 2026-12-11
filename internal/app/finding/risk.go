@@ -140,7 +140,7 @@ GROUP BY e.src_id
 UNION ALL
 -- Supply-chain CVE rollup: per package purl (resource_id), pick the check_id of
 -- the highest-scoring CVE finding. This populates the Package node's cve_id column
--- so Engine queries can filter on the specific CVE without leaving the graph.
+-- so graph queries can filter on the specific CVE without leaving the graph.
 -- NOTE: alias must NOT shadow the column name — ClickHouse resolves WHERE against
 -- aliases (code: 184 "aggregate function found in WHERE"). latest_check_id avoids
 -- the alias collision with the raw check_id column in this SAME subquery's WHERE

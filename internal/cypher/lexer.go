@@ -7,8 +7,8 @@ import (
 	"unicode/utf8"
 )
 
-// The lexer follows EngineDB's Cypher.g4 lexer rules (the tag
-// scripts/fetch-ladybug.sh pins), with two deliberate refusals carried over
+// The lexer follows the lexer rules of the dialect's reference Cypher.g4
+// grammar (ADR 101 names its source and version), with two deliberate refusals carried over
 // from graphquery's guard:
 //
 //   - Block comments (/* */) are refused. The grammar's comment rule closes

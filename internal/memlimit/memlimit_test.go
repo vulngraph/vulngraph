@@ -6,15 +6,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// referenceContainerMiB/referenceGoMemLimitMiB/referenceEngineMiB are an example
-// large-worker sizing of worker.resources.limits.memory / worker.goMemLimit /
-// graph engine.bufferPoolMB, the same one internal/app/graphstore's NodeBudget is
-// derived from. The chart ships small defaults, so no values file holds this
-// configuration; keep the two tests' copies in step by hand.
+// referenceContainerMiB/referenceGoMemLimitMiB are an example large-worker
+// sizing of worker.resources.limits.memory / worker.goMemLimit, the same one
+// internal/app/graphstore's NodeBudget is derived from. The chart ships small
+// defaults, so no values file holds this configuration; keep the two tests'
+// copies in step by hand.
 const (
 	referenceContainerMiB  = 20480
 	referenceGoMemLimitMiB = 8192
-	referenceEngineMiB     = 2048
 )
 
 // TestDerive_ReferenceConfiguration asserts the two properties this package
@@ -22,23 +21,18 @@ const (
 // RAISE the ceiling an explicit GOMEMLIMIT already set, and the derived budget
 // (had no explicit override been set) must still fit inside the container.
 func TestDerive_ReferenceConfiguration(t *testing.T) {
-	containerMiB := int64(referenceContainerMiB)
-	envLimitMiB := int64(referenceGoMemLimitMiB)
-	engineMiB := int64(referenceEngineMiB)
-
-	container := containerMiB * MiB
-	engine := engineMiB * MiB
+	container := int64(referenceContainerMiB) * MiB
 	reserve := DefaultReserveMiB * MiB
-	envLimit := envLimitMiB * MiB
+	envLimit := int64(referenceGoMemLimitMiB) * MiB
 
 	t.Run("the deployed explicit GOMEMLIMIT is tighter than derived, and wins", func(t *testing.T) {
-		derived := container - engine - reserve
+		derived := container - reserve
 		require.Lessf(t, envLimit, derived,
 			"worker.goMemLimit %dMiB is no longer tighter than the derived budget %dMiB — if the container "+
 				"limit was raised without raising goMemLimit to match, memlimit.Derive will silently start "+
 				"applying the (looser) derived value instead of the explicit one an operator set",
-			envLimitMiB, derived/MiB)
-		b := Derive(container, engine, reserve, envLimit)
+			envLimit/MiB, derived/MiB)
+		b := Derive(container, reserve, envLimit)
 		require.True(t, b.Applied)
 		require.Equal(t, envLimit, b.GoLimit,
 			"deriving must never RAISE the ceiling an operator already set")
@@ -46,74 +40,59 @@ func TestDerive_ReferenceConfiguration(t *testing.T) {
 	})
 
 	t.Run("with no explicit limit the derived budget still fits the deployed container", func(t *testing.T) {
-		b := Derive(container, engine, reserve, 0)
+		b := Derive(container, reserve, 0)
 		require.True(t, b.Applied)
-		require.LessOrEqual(t, b.GoLimit+engine+reserve, container)
-	})
-
-	t.Run("raising the buffer pool automatically claws back Go budget", func(t *testing.T) {
-		// The drift scenario: someone raises GRAPH_MEMORY_MB and, before this package,
-		// nothing reduced the Go ceiling to pay for it.
-		before := Derive(container, engine, reserve, 0).GoLimit
-		after := Derive(container, engine+4096*MiB, reserve, 0).GoLimit
-		require.Equal(t, before-4096*MiB, after,
-			"every MiB given to the cgo pool must come out of the Go budget")
-		require.LessOrEqual(t, after+engine+4096*MiB+reserve, container)
+		require.LessOrEqual(t, b.GoLimit+reserve, container)
 	})
 }
 
 func TestDerive(t *testing.T) {
 	tests := []struct {
-		name                              string
-		cgroup, engine, reserve, envLimit int64
-		wantApplied                       bool
-		wantLimit                         int64
-		wantReason                        string
+		name                      string
+		cgroup, reserve, envLimit int64
+		wantApplied               bool
+		wantLimit                 int64
+		wantReason                string
 	}{
 		{
-			name:   "no cgroup limit visible → leave the runtime alone",
-			engine: 2048 * MiB, reserve: 1024 * MiB,
+			name:        "no cgroup limit visible → leave the runtime alone",
+			reserve:     1024 * MiB,
 			wantApplied: false, wantReason: "no cgroup memory limit visible",
 		},
 		{
 			name:   "an explicit limit LOOSER than derived is tightened to derived",
-			cgroup: 8192 * MiB, engine: 1280 * MiB, reserve: 1024 * MiB, envLimit: 100000 * MiB,
-			wantApplied: true, wantLimit: 5888 * MiB,
+			cgroup: 8192 * MiB, reserve: 1024 * MiB, envLimit: 100000 * MiB,
+			wantApplied: true, wantLimit: 7168 * MiB,
 		},
 		{
-			name:   "derived budget subtracts both the pool and the reserve",
-			cgroup: 8192 * MiB, engine: 1280 * MiB, reserve: 1024 * MiB,
-			wantApplied: true, wantLimit: 5888 * MiB,
+			name:   "derived budget subtracts the reserve",
+			cgroup: 8192 * MiB, reserve: 1024 * MiB,
+			wantApplied: true, wantLimit: 7168 * MiB,
 		},
 		{
-			name:   "a larger buffer pool automatically shrinks the Go budget",
-			cgroup: 8192 * MiB, engine: 4096 * MiB, reserve: 1024 * MiB,
-			wantApplied: true, wantLimit: 3072 * MiB,
+			name:   "a larger reserve shrinks the Go budget",
+			cgroup: 8192 * MiB, reserve: 4096 * MiB,
+			wantApplied: true, wantLimit: 4096 * MiB,
 		},
 		{
 			name:   "a derived budget under the floor is refused, not applied",
-			cgroup: 2048 * MiB, engine: 1280 * MiB, reserve: 1024 * MiB,
+			cgroup: 1280 * MiB, reserve: 1024 * MiB,
 			wantApplied: false, wantReason: "below the",
 		},
 		{
 			name:   "an explicit limit tighter than derived is honoured",
-			cgroup: 16384 * MiB, engine: 2048 * MiB, reserve: 1024 * MiB, envLimit: 8192 * MiB,
+			cgroup: 16384 * MiB, reserve: 1024 * MiB, envLimit: 8192 * MiB,
 			wantApplied: true, wantLimit: 8192 * MiB, wantReason: "tighter",
 		},
 		{
-			name:   "an explicit limit with no cgroup limit stands as-is, unapplied",
-			engine: 2048 * MiB, reserve: 1024 * MiB, envLimit: 8192 * MiB,
+			name:    "an explicit limit with no cgroup limit stands as-is, unapplied",
+			reserve: 1024 * MiB, envLimit: 8192 * MiB,
 			wantApplied: false, wantReason: "nothing to derive from",
-		},
-		{
-			name:   "no graph engine buffer pool (graph engine disabled) still reserves non-heap",
-			cgroup: 4096 * MiB, engine: 0, reserve: 1024 * MiB,
-			wantApplied: true, wantLimit: 3072 * MiB,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			b := Derive(tc.cgroup, tc.engine, tc.reserve, tc.envLimit)
+			b := Derive(tc.cgroup, tc.reserve, tc.envLimit)
 			require.Equal(t, tc.wantApplied, b.Applied)
 			if tc.wantLimit != 0 {
 				require.Equal(t, tc.wantLimit, b.GoLimit)
@@ -123,7 +102,7 @@ func TestDerive(t *testing.T) {
 			}
 			require.NotEmpty(t, b.Reason, "every outcome must explain itself")
 			if b.Applied && tc.cgroup > 0 {
-				require.LessOrEqual(t, b.GoLimit+tc.engine+tc.reserve, tc.cgroup,
+				require.LessOrEqual(t, b.GoLimit+tc.reserve, tc.cgroup,
 					"an applied budget must never oversubscribe the container")
 			}
 		})
@@ -132,37 +111,37 @@ func TestDerive(t *testing.T) {
 
 func TestDeriveWorker(t *testing.T) {
 	tests := []struct {
-		name           string
-		cgroup, engine int64
-		envLimit       int64
-		wantLimit      int64
-		wantReason     string
+		name       string
+		cgroup     int64
+		envLimit   int64
+		wantLimit  int64
+		wantReason string
 	}{
-		{name: "a large container is capped at its share minus the pool",
-			cgroup: 16384 * MiB, engine: 1280 * MiB, wantLimit: 11008 * MiB, wantReason: "admission threshold"},
+		{name: "a large container is capped at its share",
+			cgroup: 16384 * MiB, wantLimit: 12288 * MiB, wantReason: "admission threshold"},
 		{name: "on a 4 GiB container the reserve is already as tight",
-			cgroup: 4096 * MiB, engine: 1280 * MiB, wantLimit: 1792 * MiB, wantReason: "reserve"},
+			cgroup: 4096 * MiB, wantLimit: 3072 * MiB, wantReason: "reserve"},
 		{name: "a small container keeps the tighter reserve bound",
-			cgroup: 3072 * MiB, engine: 1280 * MiB, wantLimit: 768 * MiB, wantReason: "reserve"},
+			cgroup: 3072 * MiB, wantLimit: 2048 * MiB, wantReason: "reserve"},
 		{name: "an explicit limit tighter than the share is honoured",
-			cgroup: 16384 * MiB, engine: 1280 * MiB, envLimit: 4096 * MiB, wantLimit: 4096 * MiB, wantReason: "tighter"},
+			cgroup: 16384 * MiB, envLimit: 4096 * MiB, wantLimit: 4096 * MiB, wantReason: "tighter"},
 		{name: "an explicit limit looser than the share is tightened to it",
-			cgroup: 16384 * MiB, engine: 1280 * MiB, envLimit: 14000 * MiB, wantLimit: 11008 * MiB, wantReason: "admission threshold"},
+			cgroup: 16384 * MiB, envLimit: 14000 * MiB, wantLimit: 12288 * MiB, wantReason: "admission threshold"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			b := DeriveWorker(tc.cgroup, tc.engine, 1024*MiB, tc.envLimit)
+			b := DeriveWorker(tc.cgroup, 1024*MiB, tc.envLimit)
 			require.True(t, b.Applied)
 			require.Equal(t, tc.wantLimit, b.GoLimit)
 			require.Contains(t, b.Reason, tc.wantReason)
-			require.LessOrEqual(t, b.GoLimit+tc.engine, tc.cgroup*WorkerSharePercent/100,
-				"Go plus the cgo pool must stay within the worker's share")
-			require.LessOrEqual(t, b.GoLimit, Derive(tc.cgroup, tc.engine, 1024*MiB, tc.envLimit).GoLimit,
+			require.LessOrEqual(t, b.GoLimit, tc.cgroup*WorkerSharePercent/100,
+				"Go must stay within the worker's share")
+			require.LessOrEqual(t, b.GoLimit, Derive(tc.cgroup, 1024*MiB, tc.envLimit).GoLimit,
 				"the worker cap only ever tightens")
 		})
 	}
 	t.Run("a share under the floor is refused, not applied", func(t *testing.T) {
-		b := DeriveWorker(2048*MiB, 1280*MiB, 256*MiB, 0)
+		b := DeriveWorker(640*MiB, 256*MiB, 0)
 		require.False(t, b.Applied)
 		require.Contains(t, b.Reason, "below the")
 	})
@@ -171,8 +150,8 @@ func TestDeriveWorker(t *testing.T) {
 // Derive must never hand the runtime a non-positive limit, which would be an
 // immediate GC death spiral.
 func TestDerive_NeverAppliesNonPositive(t *testing.T) {
-	for _, engine := range []int64{4096, 8192, 16384, 32768} {
-		b := Derive(4096*MiB, engine*MiB, 1024*MiB, 0)
+	for _, reserve := range []int64{4096, 8192, 16384, 32768} {
+		b := Derive(4096*MiB, reserve*MiB, 0)
 		if b.Applied {
 			require.Greater(t, b.GoLimit, int64(0))
 		}
@@ -211,9 +190,9 @@ func TestReserveFromEnv(t *testing.T) {
 }
 
 func TestBudgetString(t *testing.T) {
-	b := Derive(16384*MiB, 2048*MiB, 1024*MiB, 0)
+	b := Derive(16384*MiB, 1024*MiB, 0)
 	require.Contains(t, b.String(), "cgroup=16384MiB")
-	require.Contains(t, b.String(), "go_limit=13312MiB")
+	require.Contains(t, b.String(), "go_limit=15360MiB")
 	require.Contains(t, b.String(), "gogc=")
 	require.Contains(t, b.String(), "applied=true")
 }

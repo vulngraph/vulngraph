@@ -10,7 +10,7 @@ func workerGraphOffWarning(getenv func(string) string) string {
 	}
 	return "worker: graph engine off (GRAPH_RPC_PORT unset): no internet-reach scoring signal, " +
 		"saved-query detections fail, and serve has no graph RPC; " +
-		"blast radius and peer findings read ClickHouse instead (docs/configuration.md#graph-engine-graph-engine)"
+		"blast radius and peer findings read ClickHouse instead (docs/configuration.md#graph-engine)"
 }
 
 // serveGraphOffWarning names what serve runs without when it has neither the
@@ -21,12 +21,12 @@ func serveGraphOffWarning(getenv func(string) string) string {
 	if rpc && getenv("GRAPH_RPC_SECRET") == "" {
 		return "serve: GRAPH_RPC_URL set but GRAPH_RPC_SECRET unset: the worker serves no graph RPC " +
 			"without the secret unless it runs with GRAPH_RPC_INSECURE=true (dev only), so calls to it fail " +
-			"(docs/configuration.md#graph-engine-graph-engine)"
+			"(docs/configuration.md#graph-engine)"
 	}
 	if rpc {
 		return ""
 	}
 	return "serve: no graph engine (GRAPH_RPC_URL unset): raw Cypher, " +
 		"saved-query runs and NL-to-Cypher are unavailable; Explore traversals use the ClickHouse BFS " +
-		"(docs/configuration.md#graph-engine-graph-engine)"
+		"(docs/configuration.md#graph-engine)"
 }

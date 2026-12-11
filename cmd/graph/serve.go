@@ -108,7 +108,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 
 	// Observability, off unless env-gated (OTEL_EXPORTER_OTLP_ENDPOINT /
-	// METRICS_PORT). Sources are registered once serveEngine + connectorSvc exist.
+	// METRICS_PORT). Sources are registered once connectorSvc exists.
 	shutdownTracing, err := obs.InitTracing(ctx, getenv, "serve")
 	if err != nil {
 		return fmt.Errorf("serve: tracing: %w", err)

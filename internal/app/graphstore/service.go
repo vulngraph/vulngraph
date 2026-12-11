@@ -273,7 +273,7 @@ func (s *Service) LastBuiltAt() time.Time {
 func (s *Service) GraphHealth(_ context.Context) (explore.GraphHealth, error) {
 	h := explore.GraphHealth{Ready: s.Ready(), NodeCount: s.NodeCount(), LastBuiltAt: s.LastBuiltAt()}
 	// Keep the legacy completeness fields for clients and mixed-version RPC.
-	// v0.22.3 fixes the node-group bug; table size alone no longer flags paths.
+	// The native engine has no node groups; table size never flags paths.
 	_, h.NodeTablesMeasured = s.NodeTableRows()
 	h.OversizedNodeTables = map[string]int64{}
 	if s.capacity != nil {

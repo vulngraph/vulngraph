@@ -580,7 +580,7 @@ func (s *Service) toolRunCypher(ctx context.Context, inputJSON string) (string, 
 
 // multiHopWarning goes to the model with a result the graph engine flagged, so
 // it does not report a possibly short multi-hop answer as the whole picture.
-const multiHopWarning = "A graph node table is above one engine node group (graph engine#1341): " +
+const multiHopWarning = "A graph node table is above one engine node group (the former engine's node-group bug): " +
 	"multi-hop and variable-length matches in this query may have missed relationships, so " +
 	"fewer paths than exist may be listed. Single-hop matches are unaffected. Tell the user " +
 	"the result may be incomplete; never present a missing path as proof there is none."

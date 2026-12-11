@@ -11,7 +11,7 @@ import (
 )
 
 // nullable evaluates args and calls f unless one of them is NULL.
-func nullable(k kind, args []*cexpr, f func(vals []any) any) *cexpr {
+func nullable(k kind, args []*cexpr, f func(r *runner, vals []any) any) *cexpr {
 	return &cexpr{k: k, eval: func(r *runner, row []any) any {
 		vals := make([]any, len(args))
 		for i, a := range args {
@@ -19,12 +19,12 @@ func nullable(k kind, args []*cexpr, f func(vals []any) any) *cexpr {
 				return nil
 			}
 		}
-		return f(vals)
+		return f(r, vals)
 	}}
 }
 
 func bindRound(_ *binder, args []*cexpr) *cexpr {
-	return nullable(tDouble, args, func(v []any) any {
+	return nullable(tDouble, args, func(r *runner, v []any) any {
 		p := math.Pow(10, float64(toInt64(v[1])))
 		return math.Round(toFloat(v[0])*p) / p
 	})
@@ -35,7 +35,7 @@ func bindRound(_ *binder, args []*cexpr) *cexpr {
 const maxRange = 1 << 24
 
 func bindRange(_ *binder, args []*cexpr) *cexpr {
-	e := nullable(tList, args, func(v []any) any {
+	e := nullable(tList, args, func(r *runner, v []any) any {
 		from, to, step := toInt64(v[0]), toInt64(v[1]), int64(1)
 		if len(v) == 3 {
 			step = toInt64(v[2])
@@ -48,6 +48,10 @@ func bindRange(_ *binder, args []*cexpr) *cexpr {
 			if len(out) == maxRange {
 				fail(ClassRuntime, bufferFullMessage)
 			}
+			if len(out)%tickEvery == 0 {
+				r.checkTransient(slotBytes * (len(out) + tickEvery))
+			}
+			r.tick()
 			out = append(out, i)
 		}
 		if out == nil {
@@ -61,7 +65,7 @@ func bindRange(_ *binder, args []*cexpr) *cexpr {
 
 func bindRepeat(_ *binder, args []*cexpr) *cexpr {
 	stringArg("REPEAT", args[0])
-	return nullable(tString, args, func(v []any) any {
+	return nullable(tString, args, func(r *runner, v []any) any {
 		n := toInt64(v[1])
 		s := v[0].(string)
 		if n <= 0 {
@@ -70,25 +74,26 @@ func bindRepeat(_ *binder, args []*cexpr) *cexpr {
 		if int64(len(s))*n > maxRange {
 			fail(ClassRuntime, bufferFullMessage)
 		}
+		r.checkTransient(len(s) * int(n))
 		return strings.Repeat(s, int(n))
 	})
 }
 
 func bindToString(_ *binder, args []*cexpr) *cexpr {
-	e := nullable(tString, args, func(v []any) any { return castValue(v[0], tString) })
+	e := nullable(tString, args, func(r *runner, v []any) any { return castValue(v[0], tString) })
 	e.name = "TO_STRING(" + args[0].name + ")"
 	return e
 }
 
 func bindToInt64(_ *binder, args []*cexpr) *cexpr {
-	return nullable(tInt64, args, func(v []any) any { return castValue(v[0], tInt64) })
+	return nullable(tInt64, args, func(r *runner, v []any) any { return castValue(v[0], tInt64) })
 }
 
 func bindReplace(_ *binder, args []*cexpr) *cexpr {
 	for _, a := range args {
 		stringArg("REPLACE", a)
 	}
-	return nullable(tString, args, func(v []any) any {
+	return nullable(tString, args, func(r *runner, v []any) any {
 		return strings.ReplaceAll(v[0].(string), v[1].(string), v[2].(string))
 	})
 }
@@ -96,7 +101,7 @@ func bindReplace(_ *binder, args []*cexpr) *cexpr {
 func bindStringSplit(_ *binder, args []*cexpr) *cexpr {
 	stringArg("STRING_SPLIT", args[0])
 	stringArg("STRING_SPLIT", args[1])
-	e := nullable(tList, args, func(v []any) any {
+	e := nullable(tList, args, func(r *runner, v []any) any {
 		parts := strings.Split(v[0].(string), v[1].(string))
 		out := make([]any, len(parts))
 		for i, p := range parts {
@@ -127,7 +132,7 @@ func listArg(name string, a *cexpr) {
 func bindListConcat(_ *binder, args []*cexpr) *cexpr {
 	listArg("LIST_CONCAT", args[0])
 	listArg("LIST_CONCAT", args[1])
-	e := nullable(tList, args, func(v []any) any {
+	e := nullable(tList, args, func(r *runner, v []any) any {
 		return append(slices.Clone(v[0].([]any)), v[1].([]any)...)
 	})
 	e.elem = joinKind(args[0].elem, args[1].elem)
@@ -136,7 +141,7 @@ func bindListConcat(_ *binder, args []*cexpr) *cexpr {
 
 func bindListSort(_ *binder, args []*cexpr) *cexpr {
 	listArg("LIST_SORT", args[0])
-	e := nullable(tList, args, func(v []any) any {
+	e := nullable(tList, args, func(r *runner, v []any) any {
 		out := slices.Clone(v[0].([]any))
 		slices.SortStableFunc(out, sortCompare)
 		return out
@@ -147,10 +152,11 @@ func bindListSort(_ *binder, args []*cexpr) *cexpr {
 
 func bindListDistinct(_ *binder, args []*cexpr) *cexpr {
 	listArg("LIST_DISTINCT", args[0])
-	e := nullable(tList, args, func(v []any) any {
+	e := nullable(tList, args, func(r *runner, v []any) any {
 		seen := map[string]bool{}
 		out := []any{}
 		for _, x := range v[0].([]any) {
+			r.tick()
 			if x == nil {
 				continue
 			}

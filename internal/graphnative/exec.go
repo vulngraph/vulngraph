@@ -61,6 +61,8 @@ type runner struct {
 	cells    int
 	out      [][]any
 	stopped  bool
+	pool     *MemPool
+	held     int64 // bytes charged to pool by this run
 }
 
 // tickEvery is how many units of work run between interruption checks.
@@ -69,6 +71,9 @@ const tickEvery = 1024
 // tick counts one unit of work (a scanned node, an expanded edge, a sorted
 // row) and stops the query once its context is done or its deadline passed.
 func (r *runner) tick() {
+	if r == nil {
+		return // a constant folded at bind time
+	}
 	r.ticks++
 	if r.ticks%tickEvery != 0 {
 		return
@@ -88,6 +93,8 @@ type RunOptions struct {
 	Deadline time.Time
 	// MaxCells caps rows × columns held for the result; zero means no cap.
 	MaxCells int
+	// Pool is the working memory the run charges; nil means unbounded.
+	Pool *MemPool
 }
 
 // Run executes the plan on snap. The whole result is computed before Run
@@ -95,7 +102,10 @@ type RunOptions struct {
 // an interrupt is Run's error, never a row's; converting the rows to
 // result values is left to Rows.Next.
 func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[string]any, opts RunOptions) (rows *Rows, err error) {
-	r := &runner{ctx: ctx, deadline: opts.Deadline, snap: snap, cat: p.cat, sets: p.sets, maxCells: opts.MaxCells}
+	r := &runner{ctx: ctx, deadline: opts.Deadline, snap: snap, cat: p.cat, sets: p.sets, maxCells: opts.MaxCells, pool: opts.Pool}
+	// The rows are returned and outlive the run; the pool bounds the run's
+	// working memory, which ends here.
+	defer r.release()
 	r.params = make(map[string]any, len(params))
 	for k, v := range params {
 		pv, perr := paramValue(v)
@@ -130,8 +140,10 @@ func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[stri
 			merged := result[:0:0]
 			seen := map[string]bool{}
 			for _, row := range append(result, r.out...) {
+				r.tick()
 				k := rowKey(row)
 				if !seen[k] {
+					r.charge(len(k) + entryBytes)
 					seen[k] = true
 					merged = append(merged, row)
 				}
@@ -165,6 +177,8 @@ func (c *collector) push(row []any) bool {
 	for i, s := range c.out {
 		vals[i] = row[s]
 	}
+	c.r.tick()
+	c.r.charge(slotBytes*len(vals) + entryBytes)
 	c.r.cells += len(vals)
 	if c.r.maxCells > 0 && c.r.cells > c.r.maxCells {
 		fail(ClassRuntime, bufferFullMessage)

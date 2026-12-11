@@ -423,7 +423,10 @@ func sameNode(a, b nodeRef) bool { return a.t == b.t && a.row == b.row }
 
 // recursiveValue is a variable-length rel's value: the rels walked and the
 // nodes between the ends, in pattern order.
-func (s *matchSink) recursiveValue(rp *relPos, hops []walkHop, reverse bool) *pathVal {
+func (s *matchSink) recursiveValue(rp *relPos, hops []walkHop, reverse bool) any {
+	if !rp.valued {
+		return nil
+	}
 	pv := &pathVal{rels: make([]relRef, len(hops))}
 	if len(hops) > 1 {
 		pv.nodes = make([]nodeRef, len(hops)-1)

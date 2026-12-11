@@ -148,7 +148,86 @@ func TestNativeTimeoutIsATimeout(t *testing.T) {
 	eng, err := openNative(64, 0)
 	require.NoError(t, err)
 	loadEngine(t, eng, assets, edges, sigs)
-	q := &nativeQuerier{e: eng, snap: eng.store.Current(), ctx: context.Background(), deadline: time.Now().Add(-time.Second), depth: cypherMaxPathDepth}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	q := &nativeQuerier{e: eng, snap: eng.store.Current(), ctx: ctx, timeout: time.Second, depth: cypherMaxPathDepth}
 	_, err = q.QueryUntrusted("MATCH (a)-[*1..6]-(b) RETURN count(*)", cypherResultBudget)
 	require.ErrorIs(t, err, explore.ErrQueryTimeout)
+}
+
+// Each query in one Read gets the whole timeout, as each Ladybug query
+// does: time spent before it does not count against it.
+func TestNativeTimeoutIsPerQuery(t *testing.T) {
+	eng, err := openNative(64, 0)
+	require.NoError(t, err)
+	loadEngine(t, eng, nil, nil, nil)
+	err = eng.Read(context.Background(), 100*time.Millisecond, func(q GraphQuerier) error {
+		time.Sleep(150 * time.Millisecond)
+		res, err := q.Query("RETURN 1", nil)
+		if err != nil {
+			return err
+		}
+		res.Close()
+		return nil
+	})
+	require.NoError(t, err)
+}
+
+// A query stops at its timeout wherever it is spending the time, including
+// inside one expression's per-element loop.
+func TestNativeTimeoutStopsExpressionLoops(t *testing.T) {
+	eng, err := openNative(256, 0)
+	require.NoError(t, err)
+	loadEngine(t, eng, nil, nil, nil)
+	for _, q := range []string{
+		"RETURN all(x IN range(1, 100000) WHERE size(range(1, 1000)) > 0)",
+		"UNWIND range(1, 100000) AS x RETURN count(DISTINCT size(range(1, 1000)))",
+	} {
+		start := time.Now()
+		err := eng.ReadCypher(context.Background(), 200*time.Millisecond, func(gq GraphQuerier) error {
+			_, err := gq.QueryUntrusted(q, cypherResultBudget)
+			return err
+		})
+		require.ErrorIs(t, err, explore.ErrQueryTimeout, q)
+		assert.Less(t, time.Since(start), 2*time.Second, q)
+	}
+}
+
+// Working memory is bounded across the engine: a sort that outgrows the
+// pool fails as Ladybug's full buffer pool does and gives its memory back;
+// ORDER BY … LIMIT keeps only the rows it can return.
+func TestNativeMemoryPoolBoundsWorkingMemory(t *testing.T) {
+	eng, err := openNative(64, 0)
+	require.NoError(t, err)
+	loadEngine(t, eng, nil, nil, nil)
+	run := func(q string) (int, error) {
+		n := 0
+		err := eng.ReadCypher(context.Background(), 20*time.Second, func(gq GraphQuerier) error {
+			res, err := gq.QueryUntrusted(q, cypherResultBudget)
+			if err != nil {
+				return err
+			}
+			defer res.Close()
+			for res.HasNext() {
+				if _, err := res.Next(); err != nil {
+					return err
+				}
+				n++
+			}
+			return nil
+		})
+		return n, err
+	}
+	_, err = run("UNWIND range(1, 1000000) AS x RETURN x ORDER BY x DESC")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "The buffer pool is full")
+	assert.Zero(t, eng.pool.Used(), "a failed run returns what it held")
+	n, err := run("UNWIND range(1, 1000000) AS x RETURN x ORDER BY x DESC SKIP 2 LIMIT 5")
+	require.NoError(t, err)
+	assert.Equal(t, 5, n)
+	_, err = run("UNWIND range(1, 2000000) AS x UNWIND [1, 2, 3] AS y RETURN collect(x)")
+	assert.ErrorContains(t, err, "The buffer pool is full")
+	_, err = run("UNWIND range(1, 1000000) AS x RETURN DISTINCT x")
+	assert.ErrorContains(t, err, "The buffer pool is full")
+	assert.Zero(t, eng.pool.Used())
 }

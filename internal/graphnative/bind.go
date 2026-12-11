@@ -259,6 +259,7 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 	if p.Distinct {
 		stages = append(stages, &distinctStage{slots: out})
 	}
+	var sorted *sortStage
 	if len(p.OrderBy) > 0 {
 		// ORDER BY sees the projected names, and the names before the
 		// projection when it neither aggregates nor removes duplicates.
@@ -283,7 +284,8 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 			}
 			keysOut = append(keysOut, sortKey{e: b.expr(si.Expr), desc: si.Desc})
 		}
-		stages = append(stages, &sortStage{keys: keysOut})
+		sorted = &sortStage{keys: keysOut}
+		stages = append(stages, sorted)
 	}
 	b.sc = newScope()
 	if p.Skip != nil || p.Limit != nil {
@@ -293,6 +295,9 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 		}
 		if p.Limit != nil {
 			ls.limit = b.constInt(p.Limit, "LIMIT")
+		}
+		if sorted != nil {
+			sorted.top = ls
 		}
 		stages = append(stages, ls)
 	}

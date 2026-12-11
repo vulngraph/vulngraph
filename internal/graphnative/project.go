@@ -80,14 +80,15 @@ func (s *unwindSink) done() { s.next.done() }
 type distinctStage struct{ slots []int }
 
 type distinctSink struct {
+	r     *runner
 	slots []int
 	seen  map[string]bool
 	next  sink
 	vals  []any
 }
 
-func (s *distinctStage) open(_ *runner, next sink) sink {
-	return &distinctSink{slots: s.slots, seen: map[string]bool{}, next: next, vals: make([]any, len(s.slots))}
+func (s *distinctStage) open(r *runner, next sink) sink {
+	return &distinctSink{r: r, slots: s.slots, seen: map[string]bool{}, next: next, vals: make([]any, len(s.slots))}
 }
 
 func (s *distinctSink) push(row []any) bool {
@@ -98,6 +99,7 @@ func (s *distinctSink) push(row []any) bool {
 	if s.seen[k] {
 		return true
 	}
+	s.r.charge(len(k) + entryBytes)
 	s.seen[k] = true
 	return s.next.push(row)
 }
@@ -110,8 +112,12 @@ type sortKey struct {
 	desc bool
 }
 
-// sortStage sorts every row it receives, then passes them on.
-type sortStage struct{ keys []sortKey }
+// sortStage sorts every row it receives, then passes them on. With a SKIP
+// and LIMIT after it (top), it keeps only the rows that can reach them.
+type sortStage struct {
+	keys []sortKey
+	top  *limitStage
+}
 
 type sortedRow struct {
 	row  []any
@@ -123,9 +129,38 @@ type sortSink struct {
 	keys []sortKey
 	rows []sortedRow
 	next sink
+	keep int // rows a top-k sort keeps; 0 keeps all
+	held int // rows charged to the pool
 }
 
-func (s *sortStage) open(r *runner, next sink) sink { return &sortSink{r: r, keys: s.keys, next: next} }
+func (s *sortStage) open(r *runner, next sink) sink {
+	ss := &sortSink{r: r, keys: s.keys, next: next}
+	if s.top != nil && s.top.limit != nil {
+		ss.keep = int(countValue(s.top.limit.eval(r, nil), "LIMIT"))
+		if s.top.skip != nil {
+			ss.keep += int(countValue(s.top.skip.eval(r, nil), "SKIP"))
+		}
+		ss.keep = max(ss.keep, 1)
+	}
+	return ss
+}
+
+// topKSlack is how many rows past twice its keep a top-k sort gathers
+// before it sorts and cuts, so a small LIMIT does not sort every few rows.
+const topKSlack = 1024
+
+func (s *sortSink) less(a, b sortedRow) int {
+	for i, k := range s.keys {
+		c := sortCompare(a.keys[i], b.keys[i])
+		if k.desc {
+			c = -c
+		}
+		if c != 0 {
+			return c
+		}
+	}
+	return 0
+}
 
 func (s *sortSink) push(row []any) bool {
 	s.r.tick()
@@ -133,24 +168,26 @@ func (s *sortSink) push(row []any) bool {
 	for i, k := range s.keys {
 		kv[i] = k.e.eval(s.r, row)
 	}
+	if len(s.rows) == s.held {
+		// Held rows are charged once: a top-k sort reuses its slots.
+		s.r.charge(slotBytes*(len(row)+len(kv)) + entryBytes)
+		s.held++
+	}
 	s.rows = append(s.rows, sortedRow{row: slices.Clone(row), keys: kv})
+	if s.keep > 0 && len(s.rows) >= 2*s.keep+topKSlack {
+		// A stable sort keeps arrival order among ties, so cutting to the
+		// first keep rows is the cut a full sort would make.
+		slices.SortStableFunc(s.rows, s.less)
+		clear(s.rows[s.keep:])
+		s.rows = s.rows[:s.keep]
+	}
 	return true
 }
 
 func (s *sortSink) done() {
-	slices.SortStableFunc(s.rows, func(a, b sortedRow) int {
-		for i, k := range s.keys {
-			c := sortCompare(a.keys[i], b.keys[i])
-			if k.desc {
-				c = -c
-			}
-			if c != 0 {
-				return c
-			}
-		}
-		return 0
-	})
+	slices.SortStableFunc(s.rows, s.less)
 	for _, sr := range s.rows {
+		s.r.tick()
 		if !s.next.push(sr.row) {
 			break
 		}
@@ -252,6 +289,7 @@ func (s *aggSink) push(row []any) bool {
 	key := rowKey(s.kv)
 	g, ok := s.index[key]
 	if !ok {
+		s.r.charge(len(key) + slotBytes*len(row) + entryBytes*(1+len(s.st.aggs)))
 		g = &aggGroup{row: slices.Clone(row), states: make([]aggState, len(s.st.aggs))}
 		s.index[key] = g
 		s.groups = append(s.groups, g)
@@ -279,11 +317,13 @@ func (st *aggState) add(r *runner, a *aggSpec, row []any) {
 		if st.seen[k] {
 			return
 		}
+		r.charge(len(k) + entryBytes)
 		st.seen[k] = true
 	}
 	st.count++
 	switch a.fn {
 	case "COLLECT":
+		r.charge(slotBytes)
 		st.list = append(st.list, v)
 	case "SUM", "AVG":
 		if f, ok := v.(float64); ok {
@@ -340,6 +380,7 @@ func (s *aggSink) done() {
 		s.groups = append(s.groups, &aggGroup{row: make([]any, s.r.nslots), states: make([]aggState, len(s.st.aggs))})
 	}
 	for _, g := range s.groups {
+		s.r.tick()
 		for i, a := range s.st.aggs {
 			g.row[a.slot] = g.states[i].result(a)
 		}

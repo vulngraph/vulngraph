@@ -20,6 +20,9 @@ type relPos struct {
 	inSet []bool // by catalog rel table
 	dir   cypher.Direction
 	rec   *recSpec // nil for a single hop
+	// valued is set when a variable-length rel's value is read: it is
+	// named, or its part binds a path. Otherwise no value is built.
+	valued bool
 }
 
 // recSpec is a variable-length relationship's semantics and bounds.
@@ -301,6 +304,7 @@ func (b *binder) bindPart(pp *cypher.PatternPart, ms *matchStage, anchors *[]anc
 	fixed := 0
 	for _, rp := range el.Rels {
 		pos := b.bindRelVar(rp)
+		pos.valued = rp.Variable != "" || pp.Variable != ""
 		plan.rels = append(plan.rels, pos)
 		if pos.rec != nil {
 			recNames = append(recNames, rp.Variable)

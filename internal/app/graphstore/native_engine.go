@@ -73,6 +73,7 @@ func openNative(bufferMB, poolSize int) (*nativeEngine, error) {
 		readSlots:   make(chan struct{}, poolSize),
 		cypherSlots: make(chan struct{}, cypherPoolSize),
 		maxCells:    bufferMB << 20 / nativeCellBytes,
+		pool:        graphnative.NewMemPool(int64(bufferMB) << 20),
 	}
 	empty, err := graphmem.NewBuilder().Build()
 	if err != nil {
@@ -93,9 +94,12 @@ type nativeEngine struct {
 	poolBusyHits atomic.Int64
 	queryCount   atomic.Int64
 	maxCells     int
-	loaded       atomic.Bool
-	plans        sync.Map // planKey -> *graphnative.Plan
-	planCount    atomic.Int64
+	// pool is the working memory all of this engine's queries share, as
+	// Ladybug's connections share its buffer pool.
+	pool      *graphnative.MemPool
+	loaded    atomic.Bool
+	plans     sync.Map // planKey -> *graphnative.Plan
+	planCount atomic.Int64
 }
 
 // maxCachedPlans bounds the plan cache; past it the cache is emptied.
@@ -136,7 +140,7 @@ func (e *nativeEngine) runBounded(ctx context.Context, slots chan struct{}, time
 	if timeout <= 0 {
 		return fmt.Errorf("ladybug: no time left for the query: %w", context.DeadlineExceeded)
 	}
-	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: ctx, deadline: time.Now().Add(max(timeout, time.Millisecond)), depth: depth}
+	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: ctx, timeout: max(timeout, time.Millisecond), depth: depth}
 	err = fn(q)
 	if ctx.Err() != nil {
 		// As runInterruptible: a query the context stopped is not trusted.
@@ -160,7 +164,7 @@ func (e *nativeEngine) TryRead(timeout time.Duration, fn func(GraphQuerier) erro
 		<-e.readSlots
 	}()
 	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: context.Background(),
-		deadline: time.Now().Add(max(timeout, time.Millisecond)), depth: graphnative.DefaultMaxPathDepth}
+		timeout: max(timeout, time.Millisecond), depth: graphnative.DefaultMaxPathDepth}
 	return fn(q)
 }
 
@@ -216,13 +220,24 @@ func planKey(cypher string, depth int, params map[string]any) string {
 	return b.String()
 }
 
-// nativeQuerier runs queries on one snapshot, inside one Read.
+// nativeQuerier runs queries on one snapshot, inside one Read. Each query
+// gets the full timeout, bounded by ctx's deadline, as Ladybug sets its
+// timeout per query (ladybug_pool.go).
 type nativeQuerier struct {
-	e        *nativeEngine
-	snap     *graphmem.Snapshot
-	ctx      context.Context
-	deadline time.Time
-	depth    int
+	e       *nativeEngine
+	snap    *graphmem.Snapshot
+	ctx     context.Context
+	timeout time.Duration
+	depth   int
+}
+
+// runOptions bound one query: its deadline, result cap and memory pool.
+func (q *nativeQuerier) runOptions() graphnative.RunOptions {
+	deadline := time.Now().Add(q.timeout)
+	if d, ok := q.ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	return graphnative.RunOptions{Deadline: deadline, MaxCells: q.e.maxCells, Pool: q.e.pool}
 }
 
 // Query runs trusted graphstore Cypher; errors are the engine's own.
@@ -231,7 +246,7 @@ func (q *nativeQuerier) Query(cypher string, params map[string]any) (ResultRows,
 	if err != nil {
 		return nil, err
 	}
-	rows, err := p.Run(q.ctx, q.snap, params, graphnative.RunOptions{Deadline: q.deadline, MaxCells: q.e.maxCells})
+	rows, err := p.Run(q.ctx, q.snap, params, q.runOptions())
 	if err != nil {
 		return nil, fmt.Errorf("run: %w", err)
 	}
@@ -245,7 +260,7 @@ func (q *nativeQuerier) QueryUntrusted(cypher string, budget ResultBudget) (Resu
 	if err != nil {
 		return nil, classifyNativeError(err)
 	}
-	rows, err := p.Run(q.ctx, q.snap, nil, graphnative.RunOptions{Deadline: q.deadline, MaxCells: q.e.maxCells})
+	rows, err := p.Run(q.ctx, q.snap, nil, q.runOptions())
 	if err != nil {
 		return nil, classifyNativeError(err)
 	}

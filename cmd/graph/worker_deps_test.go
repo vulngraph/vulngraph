@@ -109,3 +109,22 @@ func TestSeverityAdjudicatorSwitch(t *testing.T) {
 	}, nil, nil)
 	require.ErrorContains(t, err, "ADJUDICATOR_ENABLED")
 }
+
+// GRAPH_ENGINE picks the engine; Ladybug stays the default, and an unknown
+// value is an error rather than a silent fallback.
+func TestGraphEngineOpener(t *testing.T) {
+	for _, tc := range []struct {
+		value   string
+		wantErr bool
+	}{{"", false}, {"ladybug", false}, {"native", false}, {"Native", true}, {"kuzu", true}} {
+		open, err := graphEngineOpener(func(k string) string { return map[string]string{"GRAPH_ENGINE": tc.value}[k] })
+		if tc.wantErr {
+			require.ErrorContains(t, err, "GRAPH_ENGINE", tc.value)
+			continue
+		}
+		require.NoError(t, err, tc.value)
+		svc, err := open("", 64, 0, 0, "")
+		require.NoError(t, err, tc.value)
+		svc.Close()
+	}
+}

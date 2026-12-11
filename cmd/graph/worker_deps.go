@@ -39,10 +39,28 @@ import (
 // never configured for a graph, with reach and blast-radius signals silently
 // gone.
 func openGraphDB(getenv func(string) string) (*graphstore.Service, error) {
-	return openGraphDBWith(getenv, graphstore.Open)
+	open, err := graphEngineOpener(getenv)
+	if err != nil {
+		return nil, fmt.Errorf("openGraphDB: %w", err)
+	}
+	return openGraphDBWith(getenv, open)
 }
 
 type graphOpener func(path string, bufferPoolMB, poolSize, queryThreads int, snapshotPath string) (*graphstore.Service, error)
+
+// graphEngineOpener picks the graph engine GRAPH_ENGINE names (ADR 101):
+// ladybug, the default, or native. Any other value is an error, so a typo
+// cannot silently run the engine the operator did not choose.
+func graphEngineOpener(getenv func(string) string) (graphOpener, error) {
+	switch v := getenv("GRAPH_ENGINE"); v {
+	case "", "ladybug":
+		return graphstore.Open, nil
+	case "native":
+		return graphstore.OpenNative, nil
+	default:
+		return nil, fmt.Errorf("GRAPH_ENGINE=%q: want ladybug or native", v)
+	}
+}
 
 func openGraphDBWith(getenv func(string) string, open graphOpener) (*graphstore.Service, error) {
 	if getenv("LADYBUG_INTERNAL_PORT") == "" {
@@ -87,6 +105,15 @@ func openGraphDBWith(getenv func(string) string, open graphOpener) (*graphstore.
 		}
 	}
 	return db, nil
+}
+
+// openServeGraph is openServeReplica on the engine GRAPH_ENGINE names.
+func openServeGraph(getenv func(string) string) (*graphstore.Service, int, error) {
+	open, err := graphEngineOpener(getenv)
+	if err != nil {
+		return nil, 0, fmt.Errorf("openServeGraph: %w", err)
+	}
+	return openServeReplica(getenv, open)
 }
 
 // openServeReplica opens the serve pod's own Ladybug replica when

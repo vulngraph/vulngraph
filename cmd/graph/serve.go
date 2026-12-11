@@ -370,7 +370,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// restarts (otherwise Cypher is unavailable until the worker's graph reloads).
 	// Opt-in via SERVE_LADYBUG_ENABLED; disabled by default until memory limits are
 	// raised in helm-values (requires ~512 MB extra on the serve pod).
-	serveLadybug, bufMB, err := openServeReplica(getenv, graphstore.Open)
+	serveLadybug, bufMB, err := openServeGraph(getenv)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}

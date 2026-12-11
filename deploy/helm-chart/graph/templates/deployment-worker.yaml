@@ -11,6 +11,10 @@
 {{- end }}
 - name: LADYBUG_INTERNAL_PORT
   value: "8090"
+{{- with .Values.ladybug.engine }}
+- name: GRAPH_ENGINE
+  value: {{ . | quote }}
+{{- end }}
 {{- if .Values.ladybug.snapshotEnabled }}
 - name: LADYBUG_SNAPSHOT_PATH
   value: {{ .Values.ladybug.snapshotPath | default "/data/ladybug/snapshot.gz" | quote }}

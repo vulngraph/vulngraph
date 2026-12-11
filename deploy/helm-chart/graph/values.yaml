@@ -171,6 +171,8 @@ scanner:
 # Worker owns the DB (single writer); serve queries via internal RPC (:8090).
 ladybug:
   enabled: true
+  # engine is GRAPH_ENGINE: ladybug, or native (ADR 101, not yet the default).
+  engine: ladybug
   bufferPoolMB: 1280   # too small risks SIGSEGV; too large OOMs a 4Gi worker at peak load; 1280MB leaves headroom
   storage: 10Gi        # PVC for the data directory (disposable cache)
   # Pick an SSD-backed storageClass rather than trusting the cluster default.

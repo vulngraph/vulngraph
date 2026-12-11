@@ -335,6 +335,10 @@ metadata:
   value: "true"
 - name: SERVE_LADYBUG_BUFFER_MB
   value: {{ .Values.serveLadybug.bufferMB | default 512 | quote }}
+{{- with .Values.ladybug.engine }}
+- name: GRAPH_ENGINE
+  value: {{ . | quote }}
+{{- end }}
 {{- end }}
 {{- if .Values.config.oauth2Proxy }}
 {{- if not (and .Values.networkPolicy.enabled .Values.networkPolicy.ingressNamespace) }}

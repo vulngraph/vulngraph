@@ -121,7 +121,12 @@ func TestAlignGuardDutyPods_RefusesAmbiguityAndErrors(t *testing.T) {
 	swept := []asset.Asset{{ID: eksARN, Type: "eks_cluster", Metadata: map[string]string{"oidc_issuer": eksIssuer}}}
 	for name, mutate := range map[string]func(*fakePodAlign){
 		"two clusters claim the issuer": func(f *fakePodAlign) {
-			f.assets = append(f.assets, asset.Asset{ID: "other/cluster", Type: "k8s_cluster", Region: "other", Metadata: map[string]string{"oidc_issuer": eksIssuer}})
+			// The pod name exists, live, in both: only refusing the ambiguity
+			// keeps the finding off the wrong cluster's pod.
+			f.assets = append(f.assets,
+				asset.Asset{ID: "other/cluster", Type: "k8s_cluster", Region: "other", Metadata: map[string]string{"oidc_issuer": eksIssuer}},
+				asset.Asset{ID: "other/pod/payments/api-7d9", Name: "api-7d9", Type: "k8s_pod", Region: "other"})
+			f.live["other/pod/payments/api-7d9"] = true
 		},
 		"no cluster states an issuer": func(f *fakePodAlign) { f.assets[0].Metadata = nil },
 		"cluster listing fails":       func(f *fakePodAlign) { f.listErr = errors.New("ch down") },

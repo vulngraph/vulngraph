@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -118,6 +117,21 @@ func TestContentScan_IncompleteWalkIsAGap(t *testing.T) {
 	require.Equal(t, ContentCoverageFindingID("sha256:a"), fs[0].ID)
 }
 
+// A walk cut short by its stream budget before an older layer leaves the
+// content scan incomplete even though every file it did read was searched:
+// the unread layer may hold a secret.
+func TestContentScan_UnreadLayerIsAGap(t *testing.T) {
+	src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{}, nil), MaxStreamBytes: 1}
+	base := layerOf(t, 0, reg("app/.env", 0o644, "TOKEN="+testToken))
+	top := layerOf(t, 0, reg("app/readme", 0o644, "nothing"))
+	w, err := src.readManifests(imageOf(t, base, top))
+	require.NoError(t, err)
+	res := w.contentResult()
+	require.Empty(t, res.Hits)
+	require.False(t, res.Complete, "an unread layer is not a clean one")
+	require.Contains(t, res.Reason, "image walk incomplete")
+}
+
 // Without a content scanner the walk reads no bodies for it and reports none.
 func TestContentScan_OffByDefault(t *testing.T) {
 	w, err := RegistryImageSource{}.readManifests(imageOf(t, layerOf(t, 0, reg("app/.env", 0o644, "TOKEN="+testToken))))
@@ -148,24 +162,24 @@ func TestContentFindings_NeverHoldTheSecret(t *testing.T) {
 	}
 }
 
-// FuzzLayerContent walks an arbitrary layer with the content scan on: no
-// panic, and a scan reported complete only when the walk itself was.
+// FuzzLayerContent walks an arbitrary layer stream with the content scan on:
+// no panic, and a scan reported complete only when the walk itself was. It
+// feeds the tar stream straight to the walk (readStream) rather than building
+// an image, whose layer digest and compression would cost far more per input
+// than the walk does.
 func FuzzLayerContent(f *testing.F) {
 	var buf bytes.Buffer
 	_ = writeTar(&buf, reg("app/.env", 0o644, "TOKEN="+testToken), reg("usr/bin/x", 0o755, "ELF"))
 	f.Add(buf.Bytes())
+	buf.Reset()
+	_ = writeTar(&buf, reg("app/.wh.creds", 0o644, ""), reg("app/creds", 0o600, "TOKEN="+testToken), reg("app/.wh..wh..opq", 0o644, ""))
+	f.Add(buf.Bytes())
 	f.Add([]byte{})
+	src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{MaxTotalBytes: 1 << 20, MaxFiles: 1000}, nil)}
 	f.Fuzz(func(t *testing.T, layerBytes []byte) {
-		layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
-			return io.NopCloser(bytes.NewReader(layerBytes)), nil
-		})
-		if err != nil {
-			return
-		}
-		src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{MaxTotalBytes: 1 << 20, MaxFiles: 1000}, nil)}
-		w, err := src.readManifests(imageOf(t, layer))
-		if err != nil {
-			return
+		w := src.newManifestWalk()
+		if _, err := w.readStream(bytes.NewReader(layerBytes), 1<<20); err != nil {
+			w.markIncomplete(err.Error())
 		}
 		res := w.contentResult()
 		if res.Complete && w.incomplete != "" {

@@ -276,11 +276,12 @@ func TestPromotion_EnqueueFailureKeepsTheFinding(t *testing.T) {
 // past hours raises at most one alert per rule now, not one per past hour.
 func TestPromotion_ReplayedBacklogRaisesOnce(t *testing.T) {
 	r, fw, _ := promoteRig(PromoteCritical, nil)
+	r.svc.now = func() time.Time { return time.Date(2026, 12, 8, 11, 5, 0, 0, time.UTC) }
 	body := critical("Shell", "Critical", "2026-12-08T10:00:00Z") + "\n" + critical("Shell", "Critical", "2026-12-07T09:00:00Z") + "\n" +
-		critical("Shell", "Critical", "2026-12-08T10:20:00Z") + "\n" + critical("Shell", "Critical", "2026-12-08T10:29:00Z")
+		critical("Shell", "Critical", "2026-12-08T10:55:00Z") + "\n" + critical("Shell", "Critical", "2026-12-08T11:02:00Z")
 	c, err := r.svc.Deliver(context.Background(), admin, "prod", strings.NewReader(body))
 	require.NoError(t, err)
 	require.Equal(t, 4, c.Matched, "every event is stored")
-	require.Len(t, fw.recorded, 1, "two recent events, one ingest hour: one alert; the old ones raise none")
-	require.Equal(t, "2026-12-08T10:00:00Z", fw.recorded[0].Metadata["bucket_hour"])
+	require.Len(t, fw.recorded, 1, "two recent events in two sensor hours but one ingest hour: one alert; the old ones raise none")
+	require.Equal(t, "2026-12-08T11:00:00Z", fw.recorded[0].Metadata["bucket_hour"])
 }

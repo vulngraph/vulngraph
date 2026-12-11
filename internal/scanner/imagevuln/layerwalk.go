@@ -85,7 +85,13 @@ func (s RegistryImageSource) readManifests(img v1.Image) (*manifestWalk, error) 
 	if err != nil {
 		return nil, fmt.Errorf("imagevuln: read image layers: %w", err)
 	}
+	w := s.newManifestWalk()
+	w.walk(layers, maxStream)
+	return w, nil
+}
 
+// newManifestWalk is an empty walk with the source's limits.
+func (s RegistryImageSource) newManifestWalk() *manifestWalk {
 	w := &manifestWalk{
 		files:       map[string][]byte{},
 		resolved:    map[string]struct{}{},
@@ -104,8 +110,7 @@ func (s RegistryImageSource) readManifests(img v1.Image) (*manifestWalk, error) 
 	if w.maxFile <= 0 {
 		w.maxFile = defaultMaxManifestBytes
 	}
-	w.walk(layers, maxStream)
-	return w, nil
+	return w
 }
 
 // walk reads layers newest-first until the stream budget, the entry cap or a
@@ -216,8 +221,12 @@ func (w *manifestWalk) readLayer(layer v1.Layer, budget int64) (int64, error) {
 		return 0, fmt.Errorf("open layer: %w", err)
 	}
 	defer func() { _ = rc.Close() }()
+	return w.readStream(rc, budget)
+}
 
-	counted := &countingReader{r: rc, limit: budget}
+// readStream reads one layer's uncompressed tar stream.
+func (w *manifestWalk) readStream(r io.Reader, budget int64) (int64, error) {
+	counted := &countingReader{r: r, limit: budget}
 	// Tombstones this layer declares apply to OLDER layers only, so they are
 	// staged and merged once the layer is done. Applying them as they are read
 	// deletes the layer's OWN files: Docker writes a directory's opaque marker

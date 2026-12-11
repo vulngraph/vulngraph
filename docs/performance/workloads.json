@@ -3880,7 +3880,8 @@
       "entries": [
         "module:internal/scanner/iac/checks.go",
         "module:internal/scanner/iac/iac.go",
-        "module:internal/scanner/iac/terraform.go"
+        "module:internal/scanner/iac/terraform.go",
+        "module:internal/scanner/iac/terraform_eval.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

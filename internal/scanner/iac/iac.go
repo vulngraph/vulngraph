@@ -39,16 +39,7 @@ type Issue struct {
 // Files that fail to parse are skipped and reported via parseErrors so the caller
 // can log them without failing the whole scan.
 func Scan(files map[string]string) (issues []Issue, parseErrors map[string]error) {
-	parseErrors = map[string]error{}
-	var resources []Resource
-	for name, content := range files {
-		rs, err := ParseHCL(name, content)
-		if err != nil {
-			parseErrors[name] = err
-			continue
-		}
-		resources = append(resources, rs...)
-	}
+	resources, parseErrors := Parse(files)
 	for _, r := range resources {
 		for _, check := range checks {
 			issues = append(issues, check(r)...)

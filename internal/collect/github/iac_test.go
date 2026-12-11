@@ -89,3 +89,20 @@ func TestIaCScanIsClaimedCompleteOnlyWhenEveryFileWasScanned(t *testing.T) {
 		})
 	}
 }
+
+// The variable files Terraform loads on its own are read with the module, so
+// a value set only there is known to the scan.
+func TestIaCScanReadsAutoLoadedVariableFiles(t *testing.T) {
+	repo := newDerivationRepo("tree-1")
+	repo.files["db/main.tf"] = "variable \"public\" {}\nresource \"aws_db_instance\" \"db\" {\n  publicly_accessible = var.public\n}\n"
+	repo.files["db/terraform.tfvars"] = "public = true\n"
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
+
+	res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), derivationState())
+
+	var found bool
+	for _, f := range res.Findings {
+		found = found || (f.Source == "iac" && f.Metadata["iac_resource"] == "aws_db_instance.db" && f.CheckID == "iac-tf-rds-public")
+	}
+	require.True(t, found)
+}

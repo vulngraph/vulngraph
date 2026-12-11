@@ -160,7 +160,8 @@ func (c *Collector) readRepoTree(ctx context.Context, baseURL, token string, r r
 }
 
 // fetchTerraformFiles lists the repo's default-branch tree and fetches the
-// content of every *.tf file (capped). Returns filename → content.
+// content of every Terraform file — *.tf and the variable files Terraform
+// loads on its own (iac.IsTerraformFile) — capped. Returns filename → content.
 func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token string, r repo) map[string]string {
 	tree, ok := c.repoTree(ctx, baseURL, token, r)
 	if !ok || tree.Tree == nil {
@@ -180,7 +181,7 @@ func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token stri
 			log.FromContext(ctx).Warn().Str("repo", r.FullName).Int("cap", iacMaxFiles).Msg("iac: .tf file cap hit — remaining files not scanned")
 			break
 		}
-		if e.Type != "blob" || !strings.HasSuffix(e.Path, ".tf") {
+		if e.Type != "blob" || !iac.IsTerraformFile(e.Path) {
 			continue
 		}
 		if isTestFixturePath(e.Path) {

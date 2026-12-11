@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <!-- The browser enforces what scripts/check-site.py checks: only same-origin
-       scripts, styles and fetches, plus the star badge image. It also blocks
+       styles and fetches, plus the star badge image. It also blocks
        scripts the Cloudflare proxy injects (its challenge platform); the site
        does not rely on them. check-site.py requires exactly this policy. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://img.shields.io; connect-src 'self'; base-uri 'none'; form-action 'none'">
@@ -26,7 +26,6 @@
   <header class="header wrap">
     <a class="brand" href="./" aria-label="Vulngraph home"><img src="assets/mark.svg" width="34" height="34" alt="">vulngraph</a>
     <nav aria-label="Main navigation">
-      <a class="nav-use-cases" href="#demo">Live demo</a>
       <a class="nav-use-cases" href="#architecture">Architecture</a>
       <a href="https://docs.vulngraph.ai/">Docs</a>
       <a class="github-link" href="https://github.com/vulngraph/vulngraph"><span>GitHub</span><img src="https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&amp;label=stars&amp;color=6ce3ca&amp;labelColor=172326" width="66" height="20" alt="Vulngraph repository star count" referrerpolicy="no-referrer"></a>
@@ -35,23 +34,35 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <div><p class="project-meta">Open source, Apache-2.0</p>
-        <h1 id="hero-title">Security graph<br>for your cloud</h1></div>
-        <div><p class="intro">Vulngraph collects cloud resources, identities, repositories and security findings, then links them in a queryable graph. Use it to inspect access, exposure and software dependencies.</p>
+        <p class="project-meta">Open source, Apache-2.0</p>
+        <h1 id="hero-title">Security graph<br>for your cloud</h1>
+        <p class="intro">Vulngraph collects cloud resources, identities, repositories and security findings, then links them in a queryable graph. Use it to inspect access, exposure and software dependencies.</p>
         <div class="actions"><a class="button primary" href="https://docs.vulngraph.ai/getting-started/">Installation guide</a><a class="button secondary" href="#explorer">Query examples</a></div>
-        <p class="hero-note">Self-hosted. No LLM required.</p></div>
+        <p class="hero-note">Self-hosted. No LLM required.</p>
       </div>
-      <figure class="product live-demo" id="demo" aria-labelledby="demo-title">
-        <div class="product-bar"><div class="product-title"><img src="assets/mark.svg" alt="" width="22" height="22"><span id="demo-title">Live demo graph</span></div><span class="demo-label">Demo data from the fictional Acme estate</span></div>
-        <div class="demo-body">
-          <div class="demo-stage">
-            <div class="demo-fallback"><p>The interactive graph needs JavaScript.</p><p><a href="https://docs.vulngraph.ai/getting-started/">Run the demo locally</a> or read the <a href="https://docs.vulngraph.ai/examples/">query examples</a>.</p></div>
-            <p class="demo-status sr-only" role="status"></p>
-            <div class="demo-zoom" role="group" aria-label="Zoom"><button type="button" data-zoom="in" aria-label="Zoom in">+</button><button type="button" data-zoom="out" aria-label="Zoom out">&minus;</button><button type="button" data-zoom="reset">Reset</button></div>
-          </div>
-          <div class="demo-panel"><div class="demo-panel-inner"><p class="demo-kicker">Guided questions</p><h3>Ask the graph</h3><p class="demo-note">With JavaScript on, pick a question from the product&rsquo;s example catalogue to highlight where it matches, or select a node to see its properties and relationships.</p></div></div>
+      <figure class="relationship-map">
+        <div class="map-heading"><span>Example resource relationships</span></div>
+        <svg class="map" viewBox="0 0 580 470" role="img" aria-labelledby="map-title map-description">
+          <title id="map-title">Example resource relationships</title>
+          <desc id="map-description">Illustrative relationships: a repository deploys a service. The service runs a package, uses an identity, and accesses a data store. A finding is attached to the package.</desc>
+          <defs><pattern id="map-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".75" fill="#2b3e41"/></pattern></defs>
+          <rect width="580" height="470" fill="url(#map-grid)"/>
+          <g class="map-lines" fill="none" stroke="#456361" stroke-width="1.4"><path d="M126 116 V151 Q126 168 144 168 H268 V194"/><path d="M408 116 V151 Q408 168 390 168 H313 V194"/><path class="risk-path" d="M268 267 V295 Q268 312 250 312 H126 V347"/><path d="M313 267 V295 Q313 312 331 312 H438 V347"/></g>
+          <g class="edge-labels"><text x="125" y="148">deploys</text><text x="412" y="148">executes as</text><text x="128" y="321">runs package</text><text x="441" y="336">accesses</text></g>
+          <g class="map-node" transform="translate(39 44)"><rect width="178" height="72" rx="9"/><g class="node-symbol" transform="translate(16 24)"><path d="m8 0-7 7 7 7m7-14 7 7-7 7M13-3l-4 20"/></g><text class="node-kind" x="51" y="27">Repository</text><text class="node-name" x="51" y="49">api-service</text></g>
+          <g class="map-node" transform="translate(340 44)"><rect width="200" height="72" rx="9"/><g class="node-symbol" transform="translate(17 22)"><circle cx="9" cy="4" r="4"/><path d="M1 21v-3a8 8 0 0 1 16 0v3"/></g><text class="node-kind" x="51" y="27">Identity</text><text class="node-name" x="51" y="49">workload-role</text></g>
+          <g class="map-node central" transform="translate(183 194)"><rect class="node-halo" x="-6" y="-6" width="230" height="85" rx="14"/><rect width="218" height="73" rx="9"/><g class="node-symbol" transform="translate(17 23)"><path d="m10 0 10 6v13l-10 6-10-6V6Zm0 12 10-6M10 12 0 6m10 6v13"/></g><text class="node-kind" x="54" y="28">Running service</text><text class="node-name" x="54" y="51">api-gateway</text></g>
+          <g class="map-node risk-node" transform="translate(28 347)"><rect width="200" height="72" rx="9"/><g class="node-symbol" transform="translate(17 23)"><path d="m10 0 10 6v13l-10 6-10-6V6Zm0 12 10-6M10 12 0 6m10 6v13"/></g><text class="node-kind" x="51" y="27">Package</text><text class="node-name" x="51" y="49">dependency</text><rect class="finding-tag" x="109" y="-12" width="82" height="24" rx="5"/><text class="finding-text" x="150" y="4">Finding</text></g>
+          <g class="map-node" transform="translate(350 347)"><rect width="200" height="72" rx="9"/><g class="node-symbol" transform="translate(17 21)"><ellipse cx="9" cy="4" rx="9" ry="4"/><path d="M0 4v17c0 6 18 6 18 0V4M0 12c0 6 18 6 18 0"/></g><text class="node-kind" x="51" y="27">Data store</text><text class="node-name" x="51" y="49">customer-data</text></g>
+        </svg>
+        <div class="mobile-map">
+          <div class="mobile-node"><span>Repository</span><strong>api-service</strong><small>deploys the service</small></div>
+          <div class="mobile-node"><span>Identity</span><strong>workload-role</strong><small>used by the service</small></div>
+          <div class="mobile-service"><span>Running service</span><strong>api-gateway</strong></div>
+          <div class="mobile-node mobile-risk"><span>Package · Finding</span><strong>dependency</strong><small>runs in the service</small></div>
+          <div class="mobile-node"><span>Data store</span><strong>customer-data</strong><small>accessed by the service</small></div>
         </div>
-        <figcaption><span class="demo-legend" aria-hidden="true"><span class="kind-code">Code</span><span class="kind-internet">Internet</span><span class="kind-compute">Compute</span><span class="kind-network">Network</span><span class="kind-identity">Identity</span><span class="kind-data">Data</span></span><span>Generated from the bundled demo connector, after the same correlation rules a real install runs. Risk scores need a running instance and are not shown. Ctrl or &#8984; + scroll, or pinch, to zoom; with the graph focused, arrow keys pan.</span><a href="#start-title">Run it locally</a></figcaption>
+        <figcaption>Illustration. Relationships depend on collected data and correlation rules.</figcaption>
       </figure>
     </section>
     <div class="audiences wrap" aria-label="Who Vulngraph is for"><span>Use cases</span><a href="#product-security">Product security</a><a href="#cloud-security">Cloud security</a><a href="#detection-response">Detection &amp; response</a></div>
@@ -205,6 +216,5 @@ docker compose exec serve /graph user create \
     <aside class="wrap scope"><span class="scope-label">Current scope</span><p>The graph models collected configuration. It is not a runtime sensor: it shows the events your Falco or Tetragon sensor reports, on the workload they happened on. Scheduled collection, change notifications and webhooks keep it current; see the <a href="https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md">roadmap</a> for what is next. Read the <a href="https://docs.vulngraph.ai/capabilities/">capabilities</a> and <a href="https://docs.vulngraph.ai/known-limitations/">current limitations</a>.</p></aside>
   </main>
   <footer class="wrap footer"><div><a class="brand" href="./"><img src="assets/mark.svg" width="28" height="28" alt="">vulngraph</a><p>Apache-2.0 · Self-hosted security graph</p></div><nav aria-label="Project links"><a href="https://docs.vulngraph.ai/">Documentation</a><a href="https://github.com/vulngraph/vulngraph/blob/main/CONTRIBUTING.md">Contribute</a><a href="https://github.com/vulngraph/vulngraph/blob/main/SECURITY.md">Security</a><a href="https://github.com/vulngraph/vulngraph/discussions">Discussions</a></nav></footer>
-  <script src="demo.js" defer></script>
 </body>
 </html>

@@ -177,7 +177,6 @@ If you touch what a file is derived from, regenerate it and commit the result:
 |---|---|---|
 | `frontend/src/generated/graph-schema.json` | `internal/graphschema` registry | `go run ./cmd/graphschema-gen` |
 | `frontend/src/generated/score-bands.json` | enrich score-band thresholds | `go run ./cmd/scoreband-gen` |
-| `website/demo-graph.json` | the demo connector (`internal/collect/demo`), correlation rules and graph schema | `go run ./cmd/site-demo-gen` |
 | `docs/cspm-coverage.md` | benchmark matrices and framework mappings in `internal/checks` | `go run ./cmd/cspm-coverage` |
 | `internal/checks/required_keys_gen.go` | the checks' `Violates` predicates | `go run ./cmd/checkkeys-gen` |
 | `frontend/src/lib/api.gen.ts` | `openapi/` | `cd frontend && bun run gen:api` |
@@ -188,8 +187,7 @@ frontend build yourself.
 
 ### The website
 
-`website/` is the source of [vulngraph.ai](https://vulngraph.ai/): static HTML and CSS, no build step. The
-one script, `website/demo.js`, draws the live demo from `website/demo-graph.json`. The page declares a
+`website/` is the source of [vulngraph.ai](https://vulngraph.ai/): static HTML and CSS, no build step and no scripts. The page declares a
 Content-Security-Policy that limits scripts, styles and fetches to the site itself (and images to it and the star
 badge); `check-site.py` requires that exact policy and rejects inline code, handlers and external hosts as well. Change the site in the
 same pull request as the feature it describes, and check it with `python3 scripts/check-site.py`. A connector type that the page does not name fails

@@ -23,10 +23,6 @@ import (
 // not change with the day it is generated.
 var checkTime = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// secretWildcardID is the node a wildcard secret grant points at: the
-// secret_access rule's target, seeded by graphstore. Both keep it unexported.
-const secretWildcardID = "secret:*"
-
 // rules are the correlation rules from the worker's registry
 // (cmd/graph/worker.go) that read asset types the demo estate has. Each is a
 // pure function of the inventory view.
@@ -179,8 +175,8 @@ func candidateNodes(assets []asset.Asset, privesc []ciem.PrivescFinding, sample 
 	}
 	out := map[string]node{correlate.InternetNodeID: {
 		ID: correlate.InternetNodeID, Name: "internet", Type: "internet", Label: graphschema.NodeAsset, Kind: "internet",
-	}, secretWildcardID: {
-		ID: secretWildcardID, Name: "all secrets (wildcard)", Type: "secret_wildcard", Label: graphschema.NodeAsset, Kind: "data",
+	}, correlate.SecretWildcardID: {
+		ID: correlate.SecretWildcardID, Name: "all secrets (wildcard)", Type: correlate.SecretWildcardType, Label: graphschema.NodeAsset, Kind: "data",
 	}}
 	dataClass, _ := graphschema.NodeLabelByName(graphschema.NodeDataClass)
 	for _, id := range dataClass.Props[0].Values {

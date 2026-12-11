@@ -102,7 +102,7 @@ func (SecretAccess) Edges(g Graph) iter.Seq[asset.Edge] {
 					// SrcType is the principal's OWN type — PermissionPrincipals
 					// includes iam_users too, not just roles.
 					SrcID: role.ID, SrcType: role.Type,
-					DstID: secretWildcardID, DstType: secretWildcardType,
+					DstID: SecretWildcardID, DstType: SecretWildcardType,
 					EdgeType: "accesses_secret",
 					Properties: map[string]string{
 						"origin": edgeOrigin,
@@ -143,14 +143,14 @@ func (SecretAccess) Edges(g Graph) iter.Seq[asset.Edge] {
 	}
 }
 
-// secretWildcardID / secretWildcardType identify the synthetic sentinel node a
+// SecretWildcardID / SecretWildcardType identify the synthetic sentinel node a
 // role points at when its secret grant covers ALL secrets (resource "*"). Seeded
-// in the Ladybug graph (graphstore bulkSync) like the "internet" sentinel so the
-// edge isn't dropped. One edge per wildcard role replaces a fan-out to every
+// in the Ladybug graph (graphstore seedSentinels, whose copy a graphstore test
+// pins to these) like the "internet" sentinel so the edge isn't dropped. One edge per wildcard role replaces a fan-out to every
 // secret.
 const (
-	secretWildcardID   = "secret:*"
-	secretWildcardType = "secret_wildcard"
+	SecretWildcardID   = "secret:*"
+	SecretWildcardType = "secret_wildcard"
 )
 
 // allowedOnResource reports whether action is effectively allowed on the

@@ -1,26 +1,32 @@
 package iac
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // bespokeRules are the rules no live check can raise on a declaration. Each
 // fires only on a value it could statically read. The rules this file once
 // held for security groups, RDS, EBS, KMS and IAM policies are covered by the
 // live checks (posture.go) and were retired; see BespokeRuleIDs.
 var bespokeRules = []bespokeRule{
-	{id: "iac-tf-s3-public-acl", types: []string{"aws_s3_bucket", "aws_s3_bucket_acl"}, reads: []string{"acl"}, check: checkS3PublicACL},
+	{id: "iac-tf-s3-public-acl", types: []string{"aws_s3_bucket", "aws_s3_bucket_acl"}, reads: map[string]string{"acl": "string"}, check: checkS3PublicACL},
 	{id: "iac-tf-s3-public-access-block-disabled", types: []string{"aws_s3_bucket_public_access_block"},
-		reads: []string{"block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"}, check: checkS3PublicAccessBlockDisabled},
-	{id: "iac-tf-instance-public-ip", types: []string{"aws_instance"}, reads: []string{"associate_public_ip_address"}, check: checkInstancePublicIP},
+		reads: map[string]string{"block_public_acls": "bool", "block_public_policy": "bool", "ignore_public_acls": "bool", "restrict_public_buckets": "bool"},
+		check: checkS3PublicAccessBlockDisabled},
+	{id: "iac-tf-instance-public-ip", types: []string{"aws_instance"}, reads: map[string]string{"associate_public_ip_address": "bool"}, check: checkInstancePublicIP},
 }
 
 // bespokeRule is one rule over one Terraform resource. reads are the
-// attributes it judges: when one of them is set but unresolved and the rule
-// stays silent, the rule could not decide, and a stored finding of it must
-// neither be raised again nor closed.
+// attributes it judges and the kind each must be. A value is converted to
+// that kind the way Terraform converts it (the strings "true" and "false" to
+// a bool, a number or bool to a string); when one is unresolved, or of a kind
+// Terraform would not convert, and the rule stays silent, the rule could not
+// decide, and a stored finding of it must neither be raised again nor closed.
 type bespokeRule struct {
 	id    string
 	types []string
-	reads []string
+	reads map[string]string
 	check func(Resource) []Issue
 }
 
@@ -30,15 +36,46 @@ func (b bespokeRule) run(r Resource) (issues []Issue, undecided bool) {
 	if !containsString(b.types, r.Type) {
 		return nil, false
 	}
+	attrs := make(map[string]Value, len(r.Attrs))
+	for k, v := range r.Attrs {
+		attrs[k] = v
+	}
+	for attr, kind := range b.reads {
+		if r.Unknown[attr] {
+			undecided = true
+			continue
+		}
+		v, ok := attrs[attr]
+		if !ok {
+			continue
+		}
+		if c, ok := convertValue(v, kind); ok {
+			attrs[attr] = c
+		} else {
+			delete(attrs, attr)
+			undecided = true
+		}
+	}
+	r.Attrs = attrs
 	if issues = b.check(r); len(issues) > 0 {
 		return issues, false
 	}
-	for _, attr := range b.reads {
-		if r.Unknown[attr] {
-			return nil, true
-		}
+	return nil, undecided
+}
+
+// convertValue converts v to kind the way Terraform converts a primitive.
+func convertValue(v Value, kind string) (Value, bool) {
+	switch {
+	case v.Kind == kind:
+		return v, true
+	case kind == "bool" && v.Kind == "string" && (v.Str == "true" || v.Str == "false"):
+		return Value{Kind: "bool", Bool: v.Str == "true"}, true
+	case kind == "string" && v.Kind == "bool":
+		return Value{Kind: "string", Str: strconv.FormatBool(v.Bool)}, true
+	case kind == "string" && v.Kind == "number":
+		return Value{Kind: "string", Str: strconv.FormatInt(v.Num, 10)}, true
 	}
-	return nil, false
+	return Value{}, false
 }
 
 // BespokeRuleIDs are the IDs the bespoke rules and the Dockerfile rules

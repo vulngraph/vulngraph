@@ -209,3 +209,30 @@ resource "aws_instance" "ok" { associate_public_ip_address = false }
 		require.True(t, BespokeRuleIDs[r.id], r.id)
 	}
 }
+
+// A value of the wrong kind is converted the way Terraform converts it, and
+// one Terraform would reject leaves the rule undecided rather than silent.
+func TestScan_BespokeRulesConvertKinds(t *testing.T) {
+	res := Scan(context.Background(), map[string]string{"main.tf": `
+resource "aws_s3_bucket_public_access_block" "s" {
+  bucket            = "b"
+  block_public_acls = "false"
+}
+resource "aws_instance" "s" { associate_public_ip_address = "true" }
+resource "aws_instance" "l" { associate_public_ip_address = ["true"] }
+resource "aws_instance" "y" { associate_public_ip_address = "yes" }
+`})
+	got := ruleIDs(res.Issues)
+	require.Equal(t, "aws_s3_bucket_public_access_block.s", got["iac-tf-s3-public-access-block-disabled"].Resource)
+	fired := map[string]bool{}
+	for _, is := range res.Issues {
+		fired[is.Resource+" "+is.RuleID] = true
+	}
+	require.True(t, fired["aws_instance.s iac-tf-instance-public-ip"])
+	undecided := map[IssueKey]bool{}
+	for _, k := range res.Undecided {
+		undecided[k] = true
+	}
+	require.True(t, undecided[IssueKey{"aws_instance.l", "iac-tf-instance-public-ip"}])
+	require.True(t, undecided[IssueKey{"aws_instance.y", "iac-tf-instance-public-ip"}])
+}

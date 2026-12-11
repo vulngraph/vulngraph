@@ -8,6 +8,12 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1] / "website"
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# A script names a plain relative path: no query, fragment, scheme, escape or space.
+SCRIPT_SRC = re.compile(r"[A-Za-z0-9._/-]+\.js")
+SCRIPT_ATTRS = {"src", "defer", "async", "type"}
+URL_ATTRS = ("href", "src", "xlink:href")
+# Browsers drop ASCII whitespace and control characters inside a URL scheme.
+URL_IGNORED = re.compile(r"[\x00-\x20\x7f]")
 STAR_BADGE = "https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&label=stars&color=6ce3ca&labelColor=172326"
 
 
@@ -32,17 +38,22 @@ class Page(HTMLParser):
             self.title = True
         if tag == "h1":
             self.h1 += 1
-        assert tag not in {"iframe", "form", "object", "embed"}, f"Unexpected active content: {tag}"
+        # <base> would re-point every relative URL, the script's included.
+        assert tag not in {"iframe", "form", "object", "embed", "base"}, f"Unexpected active content: {tag}"
         # The only script is a same-origin file under website/, named by a
         # relative src. Inline code, handlers and javascript: URLs stay banned.
         for name, value in attrs.items():
             assert not name.startswith("on"), f"Inline event handler: {name}"
-            assert not (value or "").strip().lower().startswith("javascript:"), f"javascript: URL in {name}"
+            scheme = URL_IGNORED.sub("", value or "").lower()
+            assert not scheme.startswith(("javascript:", "vbscript:")), f"Script URL in {name}"
+        if tag == "meta":
+            assert (attrs.get("http-equiv") or "").strip().lower() != "refresh", "meta refresh"
         if tag == "script":
             src = attrs.get("src") or ""
-            parsed = urlsplit(src)
-            assert src and not (parsed.scheme or parsed.netloc or src.startswith("/")), f"Script must be a relative same-origin file: {src!r}"
-            assert src.endswith(".js"), f"Script must be a .js file: {src}"
+            # An SVG script loads from href or xlink:href, so only src is allowed.
+            assert set(attrs) <= SCRIPT_ATTRS, f"Script attributes beyond {sorted(SCRIPT_ATTRS)}: {sorted(set(attrs) - SCRIPT_ATTRS)}"
+            assert (attrs.get("type") or "text/javascript") in {"text/javascript", "module"}, f"Script type: {attrs.get('type')}"
+            assert SCRIPT_SRC.fullmatch(src) and not src.startswith("/"), f"Script must be a relative same-origin .js file: {src!r}"
             self.scripts.append(src)
             self.in_script = True
         if "id" in attrs:
@@ -54,9 +65,13 @@ class Page(HTMLParser):
         if tag == "img":
             assert "alt" in attrs, "Image requires alt text (empty only for decorative images)"
             assert "width" in attrs and "height" in attrs, "Image dimensions must reserve layout space"
-        for key in ("href", "src"):
+        for key in URL_ATTRS:
             if key in attrs:
-                self.urls.append((tag, key, attrs[key]))
+                self.urls.append((tag, key, attrs[key], (attrs.get("rel") or "").lower()))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.in_script = False
 
     def handle_endtag(self, tag):
         if tag == "script":
@@ -78,12 +93,16 @@ def check(html, root=ROOT):
     page.feed(html)
     page.close()
     assert page.h1 == 1 and page.title and page.viewport and page.description and page.lang
-    for tag, attr, url in page.urls:
+    for tag, attr, url, rel in page.urls:
         parsed = urlsplit(url)
         if parsed.scheme or parsed.netloc:
             assert parsed.scheme == "https", f"Non-HTTPS destination: {url}"
-            if tag == "img" or attr == "src":
+            # External URLs are links a person follows, the canonical address,
+            # and the star badge; nothing else the browser would load.
+            if tag == "img" and attr == "src":
                 assert url == STAR_BADGE, f"Only the public repository star badge may be external: {url}"
+            else:
+                assert (tag == "a" and attr == "href") or (tag == "link" and rel == "canonical"), f"External resource: <{tag} {attr}={url!r}>"
             continue
         if parsed.path:
             target = (root / unquote(parsed.path)).resolve()

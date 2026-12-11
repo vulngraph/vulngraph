@@ -38,6 +38,47 @@ class CheckSiteTest(unittest.TestCase):
             '<script src="missing.js"></script>',
             '<script src="../outside.js"></script>',
             '<script src="demo-graph.json"></script>',
+            '<script src="demo-graph.json?.js"></script>',
+            '<script src="demo-graph.json#.js"></script>',
+            '<script src="demo .js"></script>',
+            '<script src="demo\\.js"></script>',
+            '<script src="demo.js" type="text/plain"></script>',
+            '<base href="https://evil.example/"><script src="demo.js"></script>',
+            '<svg><script src="demo.js" href="https://evil.example/x.js"></script></svg>',
+            '<svg><script src="demo.js" xlink:href="https://evil.example/x.js"></script></svg>',
+            '<svg><script xlink:href="https://evil.example/x.js"/></svg>',
+        ):
+            with self.subTest(body=body), self.assertRaises(AssertionError):
+                self.page(body)
+
+    def test_module_and_self_closing_scripts_are_read(self):
+        self.assertEqual(["demo.js"], self.page('<script type="module" src="demo.js"></script>').scripts)
+        self.assertEqual(["demo.js"], self.page('<svg><script src="demo.js"/></svg><p>text after</p>').scripts)
+
+    def test_only_links_canonical_and_the_badge_are_external(self):
+        self.page('<a href="https://example.com/">x</a><link rel="canonical" href="https://vulngraph.ai/">')
+        self.page(f'<img src="{check_site.STAR_BADGE}" alt="" width="1" height="1">')
+        for body in (
+            '<link rel="stylesheet" href="https://evil.example/x.css">',
+            '<link rel="preload" href="https://evil.example/x.js">',
+            '<svg><use href="https://evil.example/x.svg#a"/></svg>',
+            '<svg><image xlink:href="https://evil.example/x.png"/></svg>',
+            '<img src="https://evil.example/x.png" alt="" width="1" height="1">',
+            '<a href="http://example.com/">x</a>',
+        ):
+            with self.subTest(body=body), self.assertRaises(AssertionError):
+                self.page(body)
+
+    def test_obfuscated_script_urls_and_refresh_are_rejected(self):
+        for body in (
+            '<a href=" JavaScript:alert(1)">x</a>',
+            '<a href="java&#9;script:alert(1)">x</a>',
+            '<a href="java&#10;script:alert(1)">x</a>',
+            '<a href="java&Tab;script:alert(1)">x</a>',
+            '<a href="&#1;javascript:alert(1)">x</a>',
+            '<svg><a xlink:href="javascript:alert(1)">x</a></svg>',
+            '<a href="vbscript:x">x</a>',
+            '<meta http-equiv="Refresh" content="0; url=https://evil.example/">',
         ):
             with self.subTest(body=body), self.assertRaises(AssertionError):
                 self.page(body)

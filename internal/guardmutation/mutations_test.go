@@ -5874,10 +5874,28 @@ var mutations = []Mutation{
 		Why:  "a zstd layer's frame header can make the scanner allocate the library's 512 MiB default window",
 	},
 	{
+		Guard: "TestMeter_SpendsTheBudget", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\tm.left -= int64(n)\n", New: "\tm.left -= 0\n",
+		Why: "an IaC scan's evaluation budget that is never spent lets one repository's Terraform burn hours of worker CPU",
+	},
+	{
+		Guard: "TestMeteredFunctions_ChargeQuadraticArguments", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\t\t\tif !m.charge(cost) {\n", New: "\t\t\tif false && !m.charge(cost) {\n",
+		Why: "a function call not charged for its arguments lets distinct or a tuple conversion run quadratic work for free",
+	},
+	{
+		Guard: "TestMeteredFunctions_ChargeQuadraticArguments", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\tif fn == \"distinct\" {\n\t\treturn true\n", New: "\tif fn == \"distinct\" {\n\t\treturn false\n",
+		Why: "distinct is quadratic in cty; charged by size it costs over a minute per attribute on a 15k-element literal",
+	},
+	{
 		Guard: "TestParseHCL_NestedForNotEvaluated", Pkg: "./internal/scanner/iac",
 		File: "internal/scanner/iac/terraform_eval.go",
-		Old:  "\tif hasFor(expr) {\n\t\treturn cty.NilVal, false\n",
-		New:  "\tif false && hasFor(expr) {\n\t\treturn cty.NilVal, false\n",
+		Old:  "\tif hasFor(expr) || tooDeep(expr) {\n\t\treturn cty.NilVal, false\n",
+		New:  "\tif false && hasFor(expr) || tooDeep(expr) {\n\t\treturn cty.NilVal, false\n",
 		Why: "a few hundred bytes of nested for expressions in a repository's .tf keep the scan evaluating for hours, " +
 			"with no context to cancel it",
 	},

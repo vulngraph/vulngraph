@@ -120,7 +120,7 @@ func Parse(ctx context.Context, files map[string]string) Parsed {
 	for _, name := range names {
 		if ctx.Err() != nil {
 			out.Truncated = true
-			return out
+			return out.normalized()
 		}
 		f, diags := hclsyntax.ParseConfig([]byte(files[name]), name, hcl.Pos{Line: 1, Column: 1})
 		if diags.HasErrors() {
@@ -151,7 +151,7 @@ func Parse(ctx context.Context, files map[string]string) Parsed {
 			for _, blk := range mf.body.Blocks {
 				if ev.meter.stopped() {
 					out.Truncated = true
-					return out
+					return out.normalized()
 				}
 				if (blk.Type != "resource" && blk.Type != "data") || len(blk.Labels) != 2 || sc.absent(blk.Body) {
 					continue
@@ -174,10 +174,15 @@ func Parse(ctx context.Context, files map[string]string) Parsed {
 		}
 	}
 	out.Truncated = out.Truncated || ev.meter.stopped()
-	if len(out.ParseErrors) == 0 {
-		out.ParseErrors = nil
+	return out.normalized()
+}
+
+// normalized drops an empty ParseErrors map, so no error reads as nil.
+func (p Parsed) normalized() Parsed {
+	if len(p.ParseErrors) == 0 {
+		p.ParseErrors = nil
 	}
-	return out
+	return p
 }
 
 // maxBlockDepth bounds how deep nested blocks are flattened.

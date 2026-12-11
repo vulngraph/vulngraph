@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // parsed parses files and returns the resources by address within module dir.
@@ -168,8 +169,9 @@ resource "aws_security_group" "sg" {
 	require.Greater(t, sg.Line, 0)
 }
 
-// A chain of locals that each double the last would reach 2^64 bytes. Every
-// value is capped, so evaluation stops at the cap and the attribute is unknown.
+// A chain of locals that each double the last would reach 2^64 bytes. A
+// template value over the cap is unknown; a function call that builds one is
+// amplification and spends the scan's budget, so the scan is truncated.
 func TestParse_DoublingLocalsAreBounded(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("locals {\n  l0 = \"" + strings.Repeat("x", 1024) + "\"\n")
@@ -182,17 +184,19 @@ func TestParse_DoublingLocalsAreBounded(t *testing.T) {
 	}
 	b.WriteString("}\nresource \"aws_s3_bucket\" \"b\" {\n  bucket = local.l64\n  tags = local.list64\n  ok = local.l3\n}\n")
 
-	done := make(chan map[string]Resource, 1)
-	go func() { done <- parsed(t, map[string]string{"main.tf": b.String()}) }()
+	done := make(chan Parsed, 1)
+	go func() { done <- Parse(context.Background(), map[string]string{"main.tf": b.String()}) }()
 	select {
-	case rs := <-done:
-		r := rs["./aws_s3_bucket.b"]
-		require.True(t, r.Unknown["bucket"])
-		require.True(t, r.Unknown["tags"])
-		require.Len(t, r.Attrs["ok"].Str, 8*1024)
+	case p := <-done:
+		require.True(t, p.Truncated)
 	case <-time.After(10 * time.Second):
 		t.Fatal("doubling locals were not bounded")
 	}
+
+	templates := strings.Split(b.String(), "  list0")[0] + "}\nresource \"aws_s3_bucket\" \"b\" {\n  bucket = local.l64\n  ok = local.l3\n}\n"
+	r := parsed(t, map[string]string{"main.tf": templates})["./aws_s3_bucket.b"]
+	require.True(t, r.Unknown["bucket"])
+	require.Len(t, r.Attrs["ok"].Str, 8*1024)
 }
 
 // FuzzParse: no input may panic or hang the parser.
@@ -244,4 +248,68 @@ func TestParse_CancelledContextStops(t *testing.T) {
 	require.Empty(t, p.Resources)
 	res := Scan(ctx, map[string]string{"main.tf": `resource "aws_ebs_volume" "v" { encrypted = false }`})
 	require.True(t, res.Truncated)
+}
+
+// Growth inside one expression is metered too. Nested jsonencode doubles its
+// input at every level from a few hundred bytes of literal, and distinct is
+// quadratic in its list; both stop fast and leave the scan truncated.
+func TestParse_FunctionCallsAreMetered(t *testing.T) {
+	nested := `"` + strings.Repeat(`\"`, 8) + `"`
+	for range maxCallDepth {
+		nested = "jsonencode(" + nested + ")"
+	}
+	var list strings.Builder
+	list.WriteString("[")
+	for i := range 15000 {
+		fmt.Fprintf(&list, "%d,", i)
+	}
+	list.WriteString("0]")
+	for name, expr := range map[string]string{
+		"nested jsonencode":  nested,
+		"quadratic distinct": "distinct(" + list.String() + ")",
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			p := Parse(context.Background(), map[string]string{"main.tf": "resource \"aws_s3_bucket\" \"b\" {\n  a = " + expr + "\n}\n"})
+			require.Less(t, time.Since(start), 5*time.Second)
+			require.True(t, p.Truncated)
+		})
+	}
+}
+
+// A literal nested deeper than the caps is unknown, never evaluated: 26
+// nested jsonencode calls would build gigabytes.
+func TestParse_DeepExpressionsAreUnknown(t *testing.T) {
+	calls := `"` + strings.Repeat(`\"`, 8) + `"`
+	for range 26 {
+		calls = "jsonencode(" + calls + ")"
+	}
+	r := parsed(t, map[string]string{"main.tf": "resource \"aws_s3_bucket\" \"b\" {\n  a = " + calls + "\n  b = upper(upper(\"x\"))\n  c = try(var.nope, \"fallback\")\n}\n"})["./aws_s3_bucket.b"]
+	require.True(t, r.Unknown["a"])
+	require.Equal(t, "X", r.Attrs["b"].Str)
+	require.Equal(t, "fallback", r.Attrs["c"].Str, "try still works through the metered table")
+}
+
+// The meter takes what each evaluation costs and stops once it is spent.
+func TestMeter_SpendsTheBudget(t *testing.T) {
+	m := newMeter(context.Background())
+	m.left = 100
+	require.True(t, m.charge(60))
+	require.False(t, m.charge(60))
+	require.True(t, m.stopped())
+}
+
+// A function's arguments are charged before it runs: distinct over a few
+// hundred elements is charged the square, which exceeds a small budget even
+// though its result is small.
+func TestMeteredFunctions_ChargeQuadraticArguments(t *testing.T) {
+	m := newMeter(context.Background())
+	m.left = 50_000
+	items := make([]cty.Value, 300)
+	for i := range items {
+		items[i] = cty.NumberIntVal(int64(i))
+	}
+	_, err := m.funcs["distinct"].Call([]cty.Value{cty.TupleVal(items)})
+	require.ErrorIs(t, err, errBudget)
+	require.True(t, m.stopped())
 }

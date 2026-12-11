@@ -163,28 +163,38 @@ func TestContentFindings_NeverHoldTheSecret(t *testing.T) {
 	}
 }
 
-// FuzzLayerContent walks an arbitrary layer stream with the content scan on:
-// no panic, and a scan reported complete only when the walk itself was. It
-// feeds the tar stream straight to the walk (readStream) rather than building
-// an image, whose layer digest and compression would cost far more per input
-// than the walk does.
+// FuzzLayerContent walks two arbitrary layer streams, newest first, with the
+// content scan on: no panic, and a scan reported complete only when the walk
+// itself was. Two layers, so the newer one's whiteouts and replacements send
+// the older one's files down the removed path. It feeds the tar streams
+// straight to the walk (readStream) rather than building an image, whose
+// layer digests and compression would cost far more per input than the walk.
 func FuzzLayerContent(f *testing.F) {
-	var buf bytes.Buffer
-	_ = writeTar(&buf, reg("app/.env", 0o644, "TOKEN="+testToken), reg("usr/bin/x", 0o755, "ELF"))
-	f.Add(buf.Bytes())
-	buf.Reset()
-	_ = writeTar(&buf, reg("app/.wh.creds", 0o644, ""), reg("app/creds", 0o600, "TOKEN="+testToken), reg("app/.wh..wh..opq", 0o644, ""))
-	f.Add(buf.Bytes())
-	f.Add([]byte{})
+	var top, base bytes.Buffer
+	_ = writeTar(&top, reg("app/.wh.creds", 0o644, ""), reg("app/config", 0o644, "nothing"), reg("usr/bin/x", 0o755, "ELF"))
+	_ = writeTar(&base, reg("app/creds", 0o600, "TOKEN="+testToken), reg("app/config", 0o644, "TOKEN="+testToken), reg("app/.env", 0o644, "TOKEN="+testToken))
+	f.Add(top.Bytes(), base.Bytes())
+	top.Reset()
+	_ = writeTar(&top, reg("app/.wh..wh..opq", 0o644, ""))
+	f.Add(top.Bytes(), base.Bytes())
+	f.Add([]byte{}, []byte{})
 	src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{MaxTotalBytes: 1 << 20, MaxFiles: 1000}, nil)}
-	f.Fuzz(func(t *testing.T, layerBytes []byte) {
+	f.Fuzz(func(t *testing.T, newer, older []byte) {
 		w := src.newManifestWalk()
-		if _, err := w.readStream(bytes.NewReader(layerBytes), 1<<20); err != nil {
-			w.markIncomplete(err.Error())
+		for _, layer := range [][]byte{newer, older} {
+			if _, err := w.readStream(bytes.NewReader(layer), 1<<20); err != nil {
+				w.markIncomplete(err.Error())
+				break
+			}
 		}
 		res := w.contentResult()
 		if res.Complete && w.incomplete != "" {
 			t.Fatalf("content scan complete over an incomplete walk: %s", w.incomplete)
+		}
+		for _, h := range res.Hits {
+			if h.Path == "" || h.Fingerprint == "" {
+				t.Fatalf("hit without a location or fingerprint: %+v", h)
+			}
 		}
 	})
 }
@@ -208,4 +218,17 @@ func TestContentScan_RemovedFilesCannotStarveLiveOnes(t *testing.T) {
 	require.Equal(t, "/app/.env", res.Hits[0].Path)
 	require.False(t, res.Complete)
 	require.Contains(t, res.Reason, "files a later layer deletes or replaces")
+}
+
+// A known-malware file a later layer deletes keeps the note that the earlier
+// layer still ships it.
+func TestContentFindings_RemovedMalwareSaysSo(t *testing.T) {
+	res := contentscan.Result{Complete: true, Hits: []contentscan.Hit{
+		{Kind: contentscan.KindMalware, Rule: "malware-sha256", Title: "Known malware hash", Path: "/tmp/x", Fingerprint: strings.Repeat("ab", 32), Removed: true},
+	}}
+	fs := contentFindings("image/sha256:a", "app:1", res, time.Now())
+	require.Len(t, fs, 1)
+	require.Equal(t, "malware", fs[0].Type)
+	require.Contains(t, fs[0].Description, "earlier layer still holds it")
+	require.Equal(t, "true", fs[0].Metadata["removed_by_later_layer"])
 }

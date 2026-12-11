@@ -14,7 +14,9 @@ contain breaking changes; they are called out in its entry.
   so does one a complete listing no longer returns; a failed read closes nothing.
 - Runtime events accept Sysdig Secure runtime policy events (Event Forwarder) and GuardDuty Runtime
   Monitoring findings delivered by EventBridge, beside Falco and Tetragon. A GuardDuty event that names
-  only a workload attaches to it.
+  only a workload attaches to it. Sysdig's severity is read on its own documented scale (High 0-3,
+  Medium 4-5, Low 6, Info 7), whose top level is not critical, so a Sysdig event is never promoted to
+  a runtime alert.
 - Container drift: the image scan records each image's executable paths, and an exec a sensor reports
   of a path its container's image does not hold, or an exec from memory, is shown as a "Container drift"
   sample on the workload. Kubernetes container assets carry their image digest.
@@ -229,6 +231,19 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- Container drift on merged-`/usr` images (Debian 12, Fedora): `/bin`, `/sbin`, `/lib` and `/lib64` are
+  symlinks there, and were read as directory symlinks, so no exec under `/bin`, `/usr/bin` or the library
+  directories was ever drift. They are now checked by their `/usr` twin.
+- The runtime alert sweep skips alerts already delivered and sends at most 1,000 a run, instead of
+  failing every run once a day raised more than 10,000 alert-only findings.
+- Image content scan: files a later layer deletes or replaces spend their own budget, so a deleted
+  build tree can no longer stop the scan before the base layers; a known-malware file a later layer
+  deletes says so like a secret does.
+- A GuardDuty or SCC listing that fails or is capped opens a coverage finding
+  (`aws-guardduty-listing-unread` on the account, `gcp-scc-listing-unread`), so threats it leaves open,
+  those on deleted resources included, are visibly unreconciled. `aws_guardduty`, `gcp_scc` and
+  `azure_defender` no longer feed `GraphFindingSourceDark`: a quiet detector is not a dark source, and a
+  broken read has its own finding.
 - A GuardDuty EKS runtime finding now attaches to the Kubernetes connector's pod when exactly one
   collected cluster states the EKS cluster's OIDC issuer and the pod is live. Before, its ARN-keyed id
   matched no asset.

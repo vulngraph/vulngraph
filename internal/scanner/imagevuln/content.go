@@ -48,15 +48,16 @@ func contentFindings(imgID, ref string, res contentscan.Result, now time.Time) [
 			"(the first 16 hex characters of its SHA-256).", h.Title, h.Path, h.Line, ref, h.Fingerprint)
 		remediation := "Rotate the credential now: anyone who can pull the image can read it. Then rebuild the image " +
 			"without it and pass the credential at run time (a secret store or a mounted secret)."
-		if h.Removed {
-			desc += " A later layer deletes or replaces the file, so a running container does not see it, but the " +
-				"earlier layer still holds it: deleting a file in a later build step does not take it out of the image."
-			remediation += " Deleting the file in a later step is not enough: use a build secret or a multi-stage build."
-		}
 		if h.Kind == contentscan.KindMalware {
 			sev, typ = finding.SeverityCritical, "malware"
 			desc = fmt.Sprintf("%s: the SHA-256 of %s in image %s (%s) is on the configured malware list.", h.Title, h.Path, ref, h.Fingerprint)
 			remediation = "Stop running the image, find how the file got into the build, and rebuild from a trusted base."
+		}
+		if h.Removed {
+			desc += " A later layer deletes or replaces the file, so a running container does not see it, but the " +
+				"earlier layer still holds it: deleting a file in a later build step does not take it out of the image."
+			remediation += " Deleting the file in a later step is not enough: rebuild without it (a build secret or a " +
+				"multi-stage build)."
 		}
 		out = append(out, finding.Finding{
 			ID:           dbutil.DeterministicID(ContentSource, imgID, h.Rule, h.Path, h.Fingerprint),

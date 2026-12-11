@@ -64,7 +64,7 @@ LEFT JOIN (
 	WHERE id IN (SELECT finding_id FROM adj)
 	GROUP BY id
 ) fe ON fe.id = f.id
-WHERE adj.st = 'confirmed'
+WHERE adj.st = 'confirmed' AND f.` + finding.NotAlertOnlyCond + `
 GROUP BY f.id, adj.sev, fe.score_band, fe.must_fix_class`
 
 // selectAdjudicationBacklog is the coverage cursor: it returns the eligible

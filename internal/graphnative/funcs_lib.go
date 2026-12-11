@@ -97,7 +97,9 @@ func addLibFuncs(m map[string]scalarFunc) {
 	m["KEYS"] = scalarFunc{1, 1, bindKeys}
 	m["START_NODE"] = scalarFunc{1, 1, bindEndNode(true)}
 	m["END_NODE"] = scalarFunc{1, 1, bindEndNode(false)}
-	for name, k := range map[string]kind{"TO_DOUBLE": tDouble, "TO_INT32": tInt32, "TO_INT128": tInt128, "TO_BOOL": tBool} {
+	for name, k := range map[string]kind{"TO_DOUBLE": tDouble, "TO_FLOAT": tFloat, "TO_INT32": tInt32, "TO_INT16": tInt16,
+		"TO_INT8": tInt8, "TO_UINT8": tUInt8, "TO_UINT16": tUInt16, "TO_UINT32": tUInt32, "TO_UINT64": tUInt64,
+		"TO_INT128": tInt128, "TO_BOOL": tBool, "TO_SERIAL": tInt64} {
 		m[name] = scalarFunc{1, 1, func(_ *binder, a []*cexpr) *cexpr {
 			return nullable(k, a, func(_ *runner, v []any) any { return castValue(v[0], k) })
 		}}

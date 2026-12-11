@@ -25,7 +25,6 @@ var timeQueries = []string{
 	`RETURN date_part('epoch', timestamp('2024-03-15 10:20:30'))`,
 	`RETURN date_part('isodow', date('2024-03-17')), date_part('dow', date('2024-03-17'))`,
 	`RETURN date_part('millennium', date('2024-03-15')), date_part('decade', date('2024-03-15')), date_part('century', date('2024-03-15')), date_part('minute', timestamp('2024-03-15 10:20:30')), date_part('second', timestamp('2024-03-15 10:20:30')), date_part('millisecond', timestamp('2024-03-15 10:20:30.5')), date_part('microsecond', timestamp('2024-03-15 10:20:30.5'))`,
-	`RETURN date_part('millisecond', interval('2 seconds 5 ms')), date_part('second', interval('2 seconds 5 ms')), date_part('week', interval('20 days')), date_part('quarter', interval('7 months')), date_part('decade', interval('25 years'))`,
 	`RETURN date_part('week', date('2024-01-01')), date_part('week', date('2023-01-01')), date_part('dayofweek', date('2023-01-01'))`,
 	`RETURN date_part('year', date('2024-03-15')), date_part('month', timestamp('2024-03-15 10:20:30')), datepart('day', date('2024-03-15')), date_part('hour', timestamp('2024-03-15 10:20:30'))`,
 	`RETURN date_part('year', date('2024-03-15')), date_part('YEAR', date('2024-03-15')), date_part('dayofweek', date('2024-03-15')), date_part('week', date('2024-03-15')), date_part('quarter', date('2024-03-15'))`,

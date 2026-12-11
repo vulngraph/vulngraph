@@ -137,7 +137,8 @@ func (b *binder) aggregate(name string, fc *cypher.FunctionCall) *cexpr {
 // sumKind is SUM's result: Kùzu sums every integer type into INT128, which
 // the binding returns as *big.Int (measured), and doubles into DOUBLE.
 func sumKind(k kind) kind {
-	if k == tDouble {
+	switch k {
+	case tDouble, tFloat:
 		return tDouble
 	}
 	return tInt128

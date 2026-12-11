@@ -21,6 +21,12 @@ func fail(class Class, format string, args ...any) {
 // toFloat widens a numeric value.
 func toFloat(v any) float64 {
 	switch n := v.(type) {
+	case int8, int16, uint8, uint16, uint32:
+		return float64(toInt64(n))
+	case uint64:
+		return float64(n)
+	case float32:
+		return float64(n)
 	case int32:
 		return float64(n)
 	case int64:
@@ -37,6 +43,10 @@ func toFloat(v any) float64 {
 // toBig widens an integer value.
 func toBig(v any) *big.Int {
 	switch n := v.(type) {
+	case int8, int16, uint8, uint16, uint32:
+		return big.NewInt(toInt64(n))
+	case uint64:
+		return new(big.Int).SetUint64(n)
 	case int32:
 		return big.NewInt(int64(n))
 	case int64:
@@ -53,12 +63,12 @@ func toBig(v any) *big.Int {
 func castString(s string, to kind) any {
 	t := strings.TrimSpace(s)
 	switch to {
-	case tDouble:
+	case tDouble, tFloat:
 		f, err := strconv.ParseFloat(t, 64)
 		if err != nil {
-			fail(ClassRuntime, "Conversion exception: Cast failed. Could not convert \"%s\" to DOUBLE.", s)
+			fail(ClassRuntime, "Conversion exception: Cast failed. Could not convert \"%s\" to %s.", s, to)
 		}
-		return f
+		return widen(f, to)
 	case tBool:
 		switch strings.ToLower(t) {
 		case "true":
@@ -67,18 +77,21 @@ func castString(s string, to kind) any {
 			return false
 		}
 		fail(ClassRuntime, "Conversion exception: Cast failed. Could not convert \"%s\" to BOOL.", s)
+	case tUInt64:
+		n, err := strconv.ParseUint(t, 10, 64)
+		if err != nil {
+			fail(ClassRuntime, "Conversion exception: Cast failed. Could not convert \"%s\" to UINT64.", s)
+		}
+		return n
 	}
 	n, err := strconv.ParseInt(t, 10, 64)
 	if err != nil {
 		fail(ClassRuntime, "Conversion exception: Cast failed. Could not convert \"%s\" to INT64.", s)
 	}
-	if to == tInt32 {
-		if n < math.MinInt32 || n > math.MaxInt32 {
-			fail(ClassRuntime, "Conversion exception: Cast failed. Could not convert \"%s\" to INT32.", s)
-		}
-		return int32(n)
+	if !fits(n, to) {
+		fail(ClassRuntime, "Conversion exception: Cast failed. Could not convert \"%s\" to %s.", s, to)
 	}
-	return n
+	return narrow(n, to)
 }
 
 // coerce applies the implicit cast between a string and a numeric or bool
@@ -164,9 +177,9 @@ func compareValues(a, b any) (c int, ok bool) {
 
 func compareNumbers(a, b any, k kind) int {
 	switch k {
-	case tDouble:
+	case tDouble, tFloat:
 		return cmp.Compare(toFloat(a), toFloat(b))
-	case tInt128:
+	case tInt128, tUInt64:
 		return toBig(a).Cmp(toBig(b))
 	}
 	return cmp.Compare(toInt64(a), toInt64(b))
@@ -174,10 +187,22 @@ func compareNumbers(a, b any, k kind) int {
 
 func toInt64(v any) int64 {
 	switch n := v.(type) {
+	case int8:
+		return int64(n)
+	case int16:
+		return int64(n)
 	case int32:
 		return int64(n)
 	case int64:
 		return n
+	case uint8:
+		return int64(n)
+	case uint16:
+		return int64(n)
+	case uint32:
+		return int64(n)
+	case uint64:
+		return int64(n)
 	}
 	return 0
 }
@@ -215,6 +240,12 @@ func valueKey(b *strings.Builder, v any) {
 		b.WriteString("I" + strconv.FormatInt(int64(x), 10))
 	case int64:
 		b.WriteString("I" + strconv.FormatInt(x, 10))
+	case int8, int16, uint8, uint16, uint32:
+		b.WriteString("I" + strconv.FormatInt(toInt64(x), 10))
+	case uint64:
+		b.WriteString("I" + strconv.FormatUint(x, 10))
+	case float32:
+		b.WriteString("D" + strconv.FormatFloat(float64(x), 'g', -1, 32))
 	case *big.Int:
 		b.WriteString("I" + x.String())
 	case float64:
@@ -279,43 +310,61 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
-// arith applies + - * / % to two non-NULL numbers. The result kind is the
-// wider operand's (INT32 + INT32 stays INT32, as in Ladybug); an integer
-// overflow or division by zero is a runtime failure, as in Ladybug.
-func arith(op byte, a, b any) any {
-	k := numericJoin(kindOf(a), kindOf(b))
+// arith applies + - * / % to two non-NULL numbers, computed in k (the
+// bound result type; the wider operand's when unknown). INT32 + INT32 stays
+// INT32, as in Ladybug; an integer overflow or division by zero is a
+// runtime failure, as in Ladybug.
+func arith(op byte, a, b any, k kind) any {
+	if !k.numeric() {
+		k = numericJoin(kindOf(a), kindOf(b))
+	}
 	switch k {
-	case tDouble:
+	case tDouble, tFloat:
 		x, y := toFloat(a), toFloat(b)
+		var r float64
 		switch op {
 		case '+':
-			return x + y
+			r = x + y
 		case '-':
-			return x - y
+			r = x - y
 		case '*':
-			return x * y
+			r = x * y
 		case '/':
-			return x / y
+			r = x / y
+		default:
+			r = math.Mod(x, y)
 		}
-		return math.Mod(x, y)
-	case tInt128:
+		if k == tFloat {
+			return float32(r)
+		}
+		return r
+	case tInt128, tUInt64:
 		x, y := toBig(a), toBig(b)
 		z := new(big.Int)
 		switch op {
 		case '+':
-			return z.Add(x, y)
+			z.Add(x, y)
 		case '-':
-			return z.Sub(x, y)
+			z.Sub(x, y)
 		case '*':
-			return z.Mul(x, y)
+			z.Mul(x, y)
+		default:
+			if y.Sign() == 0 {
+				fail(ClassRuntime, "Runtime exception: Divide by zero.")
+			}
+			if op == '/' {
+				z.Quo(x, y)
+			} else {
+				z.Rem(x, y)
+			}
 		}
-		if y.Sign() == 0 {
-			fail(ClassRuntime, "Runtime exception: Divide by zero.")
+		if k == tUInt64 {
+			if !z.IsUint64() {
+				fail(ClassRuntime, "Overflow exception: Value %s is not within UINT64 range", z)
+			}
+			return z.Uint64()
 		}
-		if op == '/' {
-			return z.Quo(x, y)
-		}
-		return z.Rem(x, y)
+		return z
 	}
 	x, y := toInt64(a), toInt64(b)
 	var r int64
@@ -343,14 +392,45 @@ func arith(op byte, a, b any) any {
 			r = x % y
 		}
 	}
-	if k == tInt32 {
-		if overflow || r < math.MinInt32 || r > math.MaxInt32 {
-			fail(ClassRuntime, "Overflow exception: Value %d is not within INT32 range", r)
-		}
-		return int32(r)
-	}
-	if overflow {
+	if overflow && k == tInt64 {
 		fail(ClassRuntime, "Overflow exception: Value %d %c %d is not within INT64 range.", x, op, y)
 	}
-	return r
+	if overflow || !fits(r, k) {
+		fail(ClassRuntime, "Overflow exception: Value %d is not within %s range", r, k)
+	}
+	return narrow(r, k)
+}
+
+// intRange is each fixed-width integer type's bounds.
+var intRange = map[kind][2]int64{
+	tInt8: {math.MinInt8, math.MaxInt8}, tInt16: {math.MinInt16, math.MaxInt16}, tInt32: {math.MinInt32, math.MaxInt32},
+	tUInt8: {0, math.MaxUint8}, tUInt16: {0, math.MaxUint16}, tUInt32: {0, math.MaxUint32},
+}
+
+func fits(n int64, k kind) bool {
+	b, ok := intRange[k]
+	return !ok || (n >= b[0] && n <= b[1])
+}
+
+// narrow is an in-range INT64 as k's Go type.
+func narrow(n int64, k kind) any {
+	switch k {
+	case tInt8:
+		return int8(n)
+	case tInt16:
+		return int16(n)
+	case tInt32:
+		return int32(n)
+	case tUInt8:
+		return uint8(n)
+	case tUInt16:
+		return uint16(n)
+	case tUInt32:
+		return uint32(n)
+	case tUInt64:
+		return uint64(n)
+	case tFloat:
+		return float32(n)
+	}
+	return n
 }

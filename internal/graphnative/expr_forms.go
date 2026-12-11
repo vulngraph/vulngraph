@@ -127,16 +127,15 @@ func widen(v any, k kind) any {
 	}
 	switch k {
 	case tDouble:
-		if _, ok := v.(bool); ok {
-			fail(ClassRuntime, "Conversion exception: Cast failed. %s is not in DOUBLE range.", valueString(v))
-		}
 		return toFloat(v)
-	case tInt64:
-		return toInt64(v)
+	case tFloat:
+		return float32(toFloat(v))
 	case tInt128:
 		return toBig(v)
+	case tUInt64:
+		return toBig(v).Uint64()
 	}
-	return v
+	return narrow(toInt64(v), k)
 }
 
 func (b *binder) cast(x *cypher.Cast) *cexpr {
@@ -156,6 +155,20 @@ func (b *binder) cast(x *cypher.Cast) *cexpr {
 		k = tBool
 	case "INT128":
 		k = tInt128
+	case "INT8":
+		k = tInt8
+	case "INT16":
+		k = tInt16
+	case "UINT8":
+		k = tUInt8
+	case "UINT16":
+		k = tUInt16
+	case "UINT32":
+		k = tUInt32
+	case "UINT64":
+		k = tUInt64
+	case "FLOAT":
+		k = tFloat
 	case "DATE":
 		k = tDate
 	case "TIMESTAMP":
@@ -211,8 +224,11 @@ func castValue(v any, k kind) any {
 		fail(ClassRuntime, "Conversion exception: Unsupported casting function from %s to INTERVAL.", kindOf(v))
 	case tString:
 		return valueString(v)
-	case tDouble:
-		return toFloat(v)
+	case tDouble, tFloat:
+		if _, ok := v.(bool); ok {
+			fail(ClassRuntime, "Conversion exception: Cast failed. %s is not in %s range.", valueString(v), k)
+		}
+		return widen(v, k)
 	case tBool:
 		if b, ok := v.(bool); ok {
 			return b
@@ -234,12 +250,21 @@ func castValue(v any, k kind) any {
 			return int64(0)
 		}
 		return toInt64(v)
-	case tInt32:
-		n := toInt64(castValue(v, tInt64))
-		if n < math.MinInt32 || n > math.MaxInt32 {
-			fail(ClassRuntime, "Overflow exception: Value %d is not within INT32 range", n)
+	case tUInt64:
+		if b := toBig(v); b != nil && b.Sign() >= 0 && b.IsUint64() {
+			return b.Uint64()
 		}
-		return int32(n)
+		n := toInt64(castValue(v, tInt64))
+		if n < 0 {
+			fail(ClassRuntime, "Overflow exception: Value %d is not within UINT64 range", n)
+		}
+		return uint64(n)
+	case tInt8, tInt16, tInt32, tUInt8, tUInt16, tUInt32:
+		n := toInt64(castValue(v, tInt64))
+		if !fits(n, k) {
+			fail(ClassRuntime, "Overflow exception: Value %d is not within %s range", n, k)
+		}
+		return narrow(n, k)
 	}
 	return v
 }
@@ -259,8 +284,14 @@ func valueString(v any) string {
 		return strconv.FormatInt(int64(x), 10)
 	case int64:
 		return strconv.FormatInt(x, 10)
+	case int8, int16, uint8, uint16, uint32:
+		return strconv.FormatInt(toInt64(x), 10)
+	case uint64:
+		return strconv.FormatUint(x, 10)
 	case float64:
 		return floatName(x)
+	case float32:
+		return floatName(float64(x))
 	case string:
 		return x
 	case dateVal:

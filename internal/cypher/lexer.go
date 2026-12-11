@@ -163,6 +163,15 @@ func (l *lexer) lexString(start Pos) (token, *Error) {
 			l.advance(i + 1 - l.off)
 			return token{kind: tokString, text: b.String(), pos: start, end: l.off}, nil
 		case '\\':
+			if rest := l.src[i+1:]; len(rest) > 0 && (rest[0] == 'x' || rest[0] == 'X') {
+				// Kùzu's grammar accepts \xHH but keeps it as written: four
+				// characters, not a byte (measured: size('\x00z') is 5).
+				if _, ok := hexValue(rest[1:], 2); ok {
+					b.WriteString(l.src[i : i+4])
+					i += 4
+					continue
+				}
+			}
 			r, n, ok := decodeEscape(l.src[i+1:])
 			if !ok {
 				l.advance(i - l.off)
@@ -198,10 +207,6 @@ func decodeEscape(rest string) (rune, int, bool) {
 		return '\r', 1, true
 	case 't', 'T':
 		return '\t', 1, true
-	case 'x', 'X':
-		if v, ok := hexValue(rest[1:], 2); ok {
-			return rune(v), 3, true
-		}
 	case 'u', 'U':
 		if v, ok := hexValue(rest[1:], 8); ok {
 			return rune(v), 9, true

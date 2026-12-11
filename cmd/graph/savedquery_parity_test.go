@@ -66,7 +66,6 @@ func TestSavedQueryDetectionKeys_EngineParity(t *testing.T) {
 	require.NoError(t, err)
 	seed := assets[3].ID
 	compared, cut := 0, 0
-	var collectOrder []string
 	for _, e := range entries {
 		q, ok := unlimitedQuery(corpusParam.ReplaceAllString(e.Query, "'"+seed+"'"))
 		if !ok {
@@ -93,17 +92,11 @@ func TestSavedQueryDetectionKeys_EngineParity(t *testing.T) {
 		compared++
 		a, _ := json.Marshal(got[0])
 		b, _ := json.Marshal(got[1])
-		if string(a) != string(b) && orderFree(got[0]) == orderFree(got[1]) {
-			// The known gap: see TestSavedQueryDetectionKeys_CollectOrderGap.
-			collectOrder = append(collectOrder, e.ID)
-			continue
-		}
 		if string(a) != string(b) {
 			t.Errorf("%s: detection keys differ\n%s\n  only ladybug: %v\n  only native:  %v", e.ID, q, onlyIn(got[0], got[1]), onlyIn(got[1], got[0]))
 		}
 	}
-	t.Logf("detection keys: %d corpus queries compared, %d cut by a LIMIT or budget, %d differing only in a scalar list's order: %v",
-		compared, cut, len(collectOrder), collectOrder)
+	t.Logf("detection keys: %d corpus queries compared, %d cut by a LIMIT or budget", compared, cut)
 	require.Greater(t, compared, 100)
 }
 
@@ -204,64 +197,23 @@ func onlyIn(a, b any) []string {
 	return out
 }
 
-// orderFree renders keys with every list inside a row sorted.
-func orderFree(keys any) string {
-	parts := keys.([]any)
-	rows := make([]string, 0, len(parts[2].([]string)))
-	for _, r := range parts[2].([]string) {
-		var v any
-		if json.Unmarshal([]byte(r), &v) != nil {
-			rows = append(rows, r)
-			continue
-		}
-		b, _ := json.Marshal(sortLists(v))
-		rows = append(rows, string(b))
-	}
-	slices.Sort(rows)
-	b, _ := json.Marshal([]any{parts[0], parts[1], rows})
-	return string(b)
-}
-
-func sortLists(v any) any {
-	switch t := v.(type) {
-	case []any:
-		for i := range t {
-			t[i] = sortLists(t[i])
-		}
-		slices.SortFunc(t, func(a, b any) int {
-			x, _ := json.Marshal(a)
-			y, _ := json.Marshal(b)
-			return compareStrings(string(x), string(y))
-		})
-	case map[string]any:
-		for k := range t {
-			t[k] = sortLists(t[k])
-		}
-	}
-	return v
-}
-
-// TestSavedQueryDetectionKeys_CollectOrderGap pins the one detection-key
-// divergence the harness found: savedQueryCypherAdapter sorts collected
-// entities but keeps a collect() of scalars in the order the engine built it,
-// which is hash-table order on Ladybug and input order on the native engine.
-// A saved query like this one would alert once on the switch. Closing it
-// means sorting scalar collect() lists in stableValue (one more re-fire, then
-// stable on either engine) or the native engine reproducing Ladybug's order;
-// it is the maintainer's call. When it is closed, delete this test.
-func TestSavedQueryDetectionKeys_CollectOrderGap(t *testing.T) {
+// TestSavedQueryDetectionKeys_ScalarCollectOrder: a collect() of scalars
+// comes back in hash-table order on Ladybug and input order on the native
+// engine; stableValue hashes every list as a multiset, so the detection
+// keys are byte-identical on both.
+func TestSavedQueryDetectionKeys_ScalarCollectOrder(t *testing.T) {
 	svcs, _ := parityServicePair(t)
 	const q = "MATCH (h:Asset)-[:MemberOf]->(:`Group`)-[:MemberOfGroup]->(:`Group`)-[:AssignedTo]->(:PermissionSet)-[:GrantsAdmin]->(acct:CloudAccount) " +
 		"RETURN h.name AS person, collect(DISTINCT acct.name) AS accounts"
-	var got [2]any
+	var got [2]string
 	for i, svc := range svcs {
 		res, err := savedQueryCypherAdapter{runner: svc}.RunForSavedQuery(t.Context(), q)
 		require.NoError(t, err)
+		require.NotEmpty(t, res.Rows)
 		slices.Sort(res.Rows)
-		got[i] = []any{[]string{}, []string{}, res.Rows}
+		enc, err := json.Marshal(res.Rows)
+		require.NoError(t, err)
+		got[i] = string(enc)
 	}
-	a, _ := json.Marshal(got[0])
-	b, _ := json.Marshal(got[1])
-	require.NotEqual(t, string(a), string(b), "the gap is closed: delete this test")
-	require.Equal(t, orderFree(got[0]), orderFree(got[1]), "the keys now differ in more than a list's order")
+	require.Equal(t, got[0], got[1])
 }

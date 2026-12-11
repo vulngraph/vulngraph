@@ -326,8 +326,8 @@ func (st *aggState) add(r *runner, a *aggSpec, row []any) {
 		r.charge(slotBytes)
 		st.list = append(st.list, v)
 	case "SUM", "AVG":
-		if f, ok := v.(float64); ok {
-			st.fsum += f
+		if k := kindOf(v); k == tDouble || k == tFloat {
+			st.fsum += toFloat(v)
 		} else {
 			if st.isum == nil {
 				st.isum = new(big.Int)
@@ -360,7 +360,7 @@ func (st *aggState) result(a *aggSpec) any {
 		switch {
 		case st.count == 0:
 			return nil
-		case st.isum != nil && a.arg.k != tDouble:
+		case st.isum != nil && a.arg.k != tDouble && a.arg.k != tFloat:
 			return st.isum
 		}
 		return st.fsum

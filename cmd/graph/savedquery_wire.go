@@ -111,15 +111,14 @@ func stableValue(v any, ids map[explore.ElementID]string) any {
 		}
 		return map[string]any{"nodes": nodes, "rels": rels}
 	case []any:
+		// Every list hashes as a multiset: collect() returns entities in scan
+		// order and scalars in hash-table order on Ladybug, input order on
+		// the native engine, and either reshuffles on a rebuild.
 		out := make([]any, len(t))
-		entities := len(t) > 0
 		for i, e := range t {
 			out[i] = stableValue(e, ids)
-			entities = entities && isEntity(e)
 		}
-		if entities {
-			sortByEncoding(out)
-		}
+		sortByEncoding(out)
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(t))
@@ -132,17 +131,7 @@ func stableValue(v any, ids map[explore.ElementID]string) any {
 	}
 }
 
-// isEntity reports a graph entity: collect() lists of these come back in
-// engine scan order, which a rebuild reshuffles, so they hash as a set.
-func isEntity(v any) bool {
-	switch v.(type) {
-	case explore.NodeValue, explore.RelValue, explore.PathValue:
-		return true
-	}
-	return false
-}
-
-// sortByEncoding orders normalised entities by their printed form (fmt sorts
+// sortByEncoding orders normalised values by their printed form (fmt sorts
 // map keys, so equal values print identically).
 func sortByEncoding(vals []any) {
 	type keyed struct {

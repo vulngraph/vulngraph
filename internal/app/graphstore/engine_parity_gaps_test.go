@@ -120,6 +120,15 @@ var gapQueries = []string{
 	"RETURN [x IN [1,2,3] | x + 1]",
 	"WITH 2 AS x RETURN [x IN [1,2,3] | x + 1]",
 	"MATCH (a:Asset {id:'lb-1'}) RETURN [(a)-[:HasRole]->(b) | b.id]",
+	// ORDER BY a node, rel, path, list or struct is refused.
+	"MATCH (a)-[r]->(b) RETURN a.id ORDER BY r",
+	"MATCH p = (a)-[r]->(b) RETURN a.id ORDER BY p",
+	"MATCH (a:Asset) RETURN a.id ORDER BY [a.id]",
+	"MATCH (a:Asset) RETURN a.id ORDER BY {k: a.id}",
+	"MATCH (a:Asset) WITH a ORDER BY a LIMIT 2 RETURN a.id",
+	"MATCH (a:Asset) RETURN collect(a.id) AS c ORDER BY c",
+	// \xHH is kept as written; \u and \U decode.
+	`RETURN size('\x00z') AS n, '\x41' AS a, '\u0041' AS b, '\U00000041' AS c`,
 	// A parameter the run does not supply fails it.
 	"RETURN $p",
 	"MATCH (n:Asset) WHERE n.score > $p RETURN count(*)",
@@ -130,6 +139,25 @@ var gapQueries = []string{
 // in which rows tie on score at its WITH … ORDER BY … LIMIT cut. The query
 // stays as shipped; the differential harness's comparator owns the rule for
 // tie groups at a LIMIT.
+// TestEngineParity_ParamWidths: a trusted parameter keeps its Go width as
+// its Kùzu type (int32 is INT32, uint64 UINT64, float32 FLOAT), with the
+// casts and names that follow.
+func TestEngineParity_ParamWidths(t *testing.T) {
+	assets, edges, sigs := parityFixture()
+	engs := openParityEngines(t, assets, edges, sigs)
+	for _, p := range []any{int32(5), uint64(5), uint(5), int8(5), int16(-3), uint8(200), uint32(5), float32(1.5), int64(5), 5} {
+		for _, q := range []string{
+			"RETURN $p AS v, typeof($p) AS t, $p + 1, $p * 2.0, $p = 5, $p < 1.5, -$p",
+			"MATCH (a:Asset {id:'lb-1'}) RETURN a.score + $p, a.score = $p, $p IN [5, 6], [$p, 1]",
+			"RETURN avg($p), min($p), to_string($p), $p / 2, $p % 3",
+		} {
+			if diff := diffEngines(engs, q, map[string]any{"p": p}, false); diff != "" {
+				t.Errorf("%T %s\n%s", p, q, diff)
+			}
+		}
+	}
+}
+
 func TestEngineParity_Gaps(t *testing.T) {
 	assets, edges, sigs := parityFixture()
 	engs := openParityEngines(t, assets, edges, sigs)

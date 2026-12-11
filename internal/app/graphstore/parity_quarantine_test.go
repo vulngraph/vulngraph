@@ -37,54 +37,15 @@ type parityGap struct {
 	right string
 }
 
-var parityGaps = []parityGap{
-	{
-		name: "a Kùzu function the native engine does not have", kinds: []string{"class", "kind"},
-		match: regexp.MustCompile(`native rejected .*Catalog exception: function \w+ does not exist|native "Catalog exception"`),
-		repro: "RETURN to_double(1)", world: "fixture", right: "ladybug",
-	},
-	{
-		name: "a mixed-type list, UNWIND list or CASE the native engine accepts", kinds: []string{"class"},
-		match: regexp.MustCompile(`ladybug rejected .*Implicit cast is not supported\..* vs native ok`),
-		repro: "RETURN [1, 'a']", world: "fixture", right: "ladybug",
-	},
-	{
-		name: "a list comprehension Ladybug does not parse or bind", kinds: []string{"class"},
-		match: regexp.MustCompile(`(?s)\[\w+ IN .*ladybug rejected .*(Parser exception|Variable \w+ is not in scope).* vs native ok`),
-		repro: "RETURN [x IN [1, 2, 3] | x * 2]", world: "fixture", right: "ladybug",
-	},
-	{
-		name: "ORDER BY a pre-projection expression after DISTINCT or aggregation", kinds: []string{"class"},
-		match: regexp.MustCompile(`(?s)ORDER BY.*ladybug ok .*native rejected .*Variable \w+ is not in scope`),
-		repro: "MATCH (a:Asset) RETURN DISTINCT a.provider ORDER BY a.provider", world: "fixture", right: "ladybug",
-	},
-	{
-		name: "column names of implicitly cast, folded or rewritten expressions", kinds: []string{"columns"},
-		match: regexp.MustCompile(`ladybug \[.*(CAST\(|LIST_CREATION|STRUCT_EXTRACT|->|\\\\x).*\] vs native`),
-		repro: "RETURN [1, 2.5]", world: "fixture", right: "ladybug",
-	},
-	{
-		name: "an INT128 literal", kinds: []string{"class"},
-		match: regexp.MustCompile(`ladybug ok .*native rejected .*is out of the INT64 range`),
-		repro: "RETURN 170141183460469231731687303715884105727", world: "fixture", right: "ladybug",
-	},
-	{
-		// Ladybug keeps \x00 as the four characters; the native lexer decodes
-		// the escape to a NUL byte.
-		name: "a \\x escape in a string literal", kinds: []string{"rows", "columns"},
-		match: regexp.MustCompile(`\\x[0-9a-fA-F]{2}`),
-		repro: "RETURN size('\\x00z') AS n", world: "fixture", right: "ladybug",
-	},
-	{
-		name: "order by a node, rel or list value", kinds: []string{"class"},
-		match: regexp.MustCompile(`ladybug rejected .*Cannot order by .* is not supported\..* vs native (ok|failed)`),
-		repro: "MATCH (a1) RETURN a1 AS c0 ORDER BY c0 DESC", world: "fixture", right: "ladybug",
-	},
-	{
-		name: "WITH … ORDER BY without SKIP or LIMIT", kinds: []string{"class"},
-		match: regexp.MustCompile(`ladybug rejected .*In WITH clause, ORDER BY must be followed by SKIP or LIMIT\..* vs native ok`),
-		repro: "MATCH (a1) WITH a1 ORDER BY a1.id RETURN count(*) AS n", world: "fixture", right: "ladybug",
-	},
+var parityGaps = []parityGap{}
+
+// parityDeviations are divergences decided in the native engine's favour
+// (the maintainer's defaults for ADR 101): Ladybug bugs the native engine
+// does not copy, and two answers where native keeps openCypher's (CONTAINS
+// an empty string is true; label() of a NULL is NULL). The generated-query test counts a
+// divergence matching one as known; TestEngineParity_Quarantine pins each
+// repro so a Ladybug change is noticed.
+var parityDeviations = []parityGap{
 	{
 		// Ladybug folds label(x) of a variable with one possible label to a
 		// constant: an unaliased item is named after the label, and the value
@@ -95,12 +56,7 @@ var parityGaps = []parityGap{
 		kinds: []string{"rows", "order", "count", "membership"},
 		match: regexp.MustCompile(`(?s)OPTIONAL MATCH.*label\(`),
 		repro: "MATCH (a1:IamRole) OPTIONAL MATCH (a1)-[r2:AccessesSecret]->(n3:Asset) RETURN label(n3) AS c1", world: "synthetic",
-		right: "decide (native is openCypher)",
-	},
-	{
-		name: "column name of an unaliased label() of a one-label variable", kinds: []string{"columns"},
-		match: regexp.MustCompile(`(?s)label\(.*native \[.*"LABEL\(`),
-		repro: "MATCH (a1:Repo) RETURN label(a1)", world: "fixture", right: "ladybug",
+		right: "native",
 	},
 	{
 		name:  "Ladybug drops an undirected rel's inline property map when a WHERE is present",
@@ -111,11 +67,11 @@ var parityGaps = []parityGap{
 	{
 		// Ladybug answers false for x CONTAINS '' (STARTS WITH '' and ENDS
 		// WITH '' are true); openCypher and the native engine answer true. An
-		// empty UI search box sends exactly this, so the choice is the
-		// maintainer's: copy Ladybug or keep the standard answer.
+		// empty UI search box sends exactly this, and the maintainer's default
+		// keeps the standard answer.
 		name:  "x CONTAINS '' is false on Ladybug",
 		match: regexp.MustCompile(`CONTAINS ''`),
-		repro: "MATCH (a1:K8sWorkload) WHERE a1.type CONTAINS '' RETURN count(*) AS n", world: "synthetic", right: "decide (native is openCypher)",
+		repro: "MATCH (a1:K8sWorkload) WHERE a1.type CONTAINS '' RETURN count(*) AS n", world: "synthetic", right: "native",
 	},
 	{
 		// Ladybug applies a WHERE inside a multi-hop MATCH wrongly, losing
@@ -152,8 +108,8 @@ var parityGaps = []parityGap{
 // knownGap returns the gap a divergence of q in w matches, nil when none
 // does.
 func knownGap(w *parityWorld, q string, params map[string]any, d *parityDiff) *parityGap {
-	for i := range parityGaps {
-		g := &parityGaps[i]
+	for i := range len(parityGaps) + len(parityDeviations) {
+		g := gapAt(i)
 		if g.kinds != nil && !slices.Contains(g.kinds, d.kind) {
 			continue
 		}
@@ -162,6 +118,14 @@ func knownGap(w *parityWorld, q string, params map[string]any, d *parityDiff) *p
 		}
 	}
 	return nil
+}
+
+// gapAt indexes the open gaps, then the deviations.
+func gapAt(i int) *parityGap {
+	if i < len(parityGaps) {
+		return &parityGaps[i]
+	}
+	return &parityDeviations[i-len(parityGaps)]
 }
 
 // skipLimitShortOracle: native returns exactly the LIMIT, Ladybug fewer,
@@ -227,17 +191,20 @@ func wherePushdownOracle(w *parityWorld, q string, params map[string]any) bool {
 	return c.compare(q, ladybug, engineRunner(w.engs[1], params, untrusted)) == nil
 }
 
-// TestEngineParity_Quarantine pins every gap's repro: it must still diverge
-// the way the gap says, so a fix fails here until its entry is deleted. With
-// GRAPH_PARITY_QUARANTINE=strict it asserts parity instead, failing on every
-// open gap (the gaps work's to-do list).
+// TestEngineParity_Quarantine pins every gap's and deviation's repro: it
+// must still diverge the way the entry says, so a fix (or a Ladybug change)
+// fails here until the entry is deleted. With GRAPH_PARITY_QUARANTINE=strict
+// it asserts parity for the open gaps instead (the gaps work's to-do list);
+// a deviation stays pinned either way.
 func TestEngineParity_Quarantine(t *testing.T) {
 	strict := os.Getenv("GRAPH_PARITY_QUARANTINE") == "strict"
 	worlds := map[string]*parityWorld{}
 	for _, w := range parityWorlds(t) {
 		worlds[w.name] = w
 	}
-	for _, g := range parityGaps {
+	for i := range len(parityGaps) + len(parityDeviations) {
+		g := gapAt(i)
+		deviation := i >= len(parityGaps)
 		t.Run(g.name, func(t *testing.T) {
 			w := worlds[g.world]
 			if w == nil && testing.Short() {
@@ -247,21 +214,12 @@ func TestEngineParity_Quarantine(t *testing.T) {
 			c := comparator{graph: w.graph}
 			untrusted := g.params == nil
 			d := c.compare(g.repro, engineRunner(w.engs[0], g.params, untrusted), engineRunner(w.engs[1], g.params, untrusted))
-			if strict {
+			if strict && !deviation {
 				require.Nil(t, d, "open gap (%s is right): %s", g.right, d)
 				return
 			}
-			require.NotNil(t, d, "the gap is closed: delete its parityGaps entry")
-			require.Same(t, &parityGaps[indexOfGap(g.name)], knownGap(w, g.repro, g.params, d), "the repro diverges differently now: %s", d)
+			require.NotNil(t, d, "the divergence is gone: delete its entry")
+			require.Same(t, g, knownGap(w, g.repro, g.params, d), "the repro diverges differently now: %s", d)
 		})
 	}
-}
-
-func indexOfGap(name string) int {
-	for i, g := range parityGaps {
-		if g.name == name {
-			return i
-		}
-	}
-	return -1
 }

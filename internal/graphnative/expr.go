@@ -23,8 +23,10 @@ type cexpr struct {
 	// elemSet is 1 + the property set of a list's node or rel elements
 	// when they all share one (nodes(r) of a variable-length rel), else 0.
 	elemSet int
-	// fields are a struct's keys, when known at bind time.
-	fields []string
+	// fields are a struct's keys, when known at bind time, and fieldKinds
+	// their types.
+	fields     []string
+	fieldKinds []kind
 	// konst is set for a literal, with its value.
 	konst bool
 	val   any
@@ -312,7 +314,11 @@ func (b *binder) mapLit(x *cypher.MapLit) *cexpr {
 		vals[i] = b.expr(en.Value)
 		names[i] = vals[i].name
 	}
-	return &cexpr{k: tStruct, fields: keys, name: "STRUCT_PACK(" + strings.Join(names, ",") + ")", deps: mergeDeps(vals...),
+	kinds := make([]kind, len(vals))
+	for i, v := range vals {
+		kinds[i] = v.k
+	}
+	return &cexpr{k: tStruct, fields: keys, fieldKinds: kinds, name: "STRUCT_PACK(" + strings.Join(names, ",") + ")", deps: mergeDeps(vals...),
 		eval: func(r *runner, row []any) any {
 			sv := &structVal{keys: keys, vals: make([]any, len(vals))}
 			for i, v := range vals {
@@ -343,10 +349,21 @@ func (b *binder) unary(x *cypher.Unary) *cexpr {
 			if v == nil {
 				return nil
 			}
-			if f, ok := v.(float64); ok {
-				return -f
+			switch x := v.(type) {
+			case float64:
+				return -x
+			case float32:
+				return -x
+			case uint8:
+				return -x // an unsigned negation wraps (measured)
+			case uint16:
+				return -x
+			case uint32:
+				return -x
+			case uint64:
+				return -x
 			}
-			return arith('-', zeroOf(v), v)
+			return arith('-', zeroOf(v), v, kindOf(v))
 		}}
 	case cypher.OpPlus:
 		return o
@@ -357,12 +374,7 @@ func (b *binder) unary(x *cypher.Unary) *cexpr {
 	return e
 }
 
-func zeroOf(v any) any {
-	if _, ok := v.(int32); ok {
-		return int32(0)
-	}
-	return int64(0)
-}
+func zeroOf(v any) any { return narrow(int64(0), kindOf(v)) }
 
 func (b *binder) index(x *cypher.Index) *cexpr {
 	return b.extract(b.expr(x.Subject), b.expr(x.Index))

@@ -128,10 +128,12 @@ func castNames(l, r *cexpr) (string, string) {
 		rn = castName(r, tTimestamp)
 	}
 	if l.k.numeric() && r.k.numeric() && l.k != r.k {
-		if l.k < r.k {
-			ln = castName(l, r.k)
-		} else {
-			rn = castName(r, l.k)
+		k := numericJoin(l.k, r.k)
+		if l.k != k {
+			ln = castName(l, k)
+		}
+		if r.k != k {
+			rn = castName(r, k)
 		}
 	}
 	return ln, rn
@@ -236,21 +238,26 @@ func arithmetic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 			rn = castName(r, tDouble)
 		}
 	case l.k == tAny || r.k == tAny || l.k == r.k:
-	case k == tInt128:
-		// measured: +(9223372036854775808,CAST(1, INT128))
-		if l.k != tInt128 {
-			ln = castName(l, tInt128)
-		} else {
-			rn = castName(r, tInt128)
+	case k == tInt128 || k == tDouble || k == tFloat:
+		// Each operand not of the result type is cast to it (measured:
+		// +(9223372036854775808,CAST(1, INT128)), +($p,CAST(1, FLOAT))).
+		if l.k != k {
+			ln = castName(l, k)
 		}
-	case k == tDouble:
-		if l.k != tDouble {
-			ln = castName(l, tDouble)
-		} else {
-			rn = castName(r, tDouble)
+		if r.k != k {
+			rn = castName(r, k)
+		}
+	case k.rank() < tInt64.rank():
+		// Integers narrower than INT64 widen to their join (measured:
+		// a.score + an int8 $p is +(a.score,CAST($p, INT32))).
+		if l.k != k {
+			ln = castName(l, k)
+		}
+		if r.k != k {
+			rn = castName(r, k)
 		}
 	default:
-		// Mixed integer widths bind to SERIAL, an INT64 (measured:
+		// Other mixed integer widths bind to SERIAL, an INT64 (measured:
 		// a.score * 2 is *(CAST(a.score, SERIAL),CAST(2, SERIAL))).
 		ln, rn = "CAST("+l.name+", SERIAL)", "CAST("+r.name+", SERIAL)"
 		k = tInt64
@@ -263,7 +270,7 @@ func arithmetic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 		if sym == '^' {
 			return math.Pow(toFloat(a), toFloat(c))
 		}
-		return arith(sym, a, c)
+		return arith(sym, a, c, k)
 	}}
 }
 
@@ -271,14 +278,22 @@ func inList(l, r *cexpr) *cexpr {
 	if r.k != tList && r.k != tAny {
 		fail(ClassRejected, "Binder exception: Cannot match a built-in function for given function LIST_CONTAINS(%s,%s).", r.k, l.k)
 	}
-	en := l.name
-	if l.k.numeric() && r.elem.numeric() && l.k < r.elem {
-		en = castName(l, r.elem)
+	en, ln := l.name, r.name
+	if l.k.numeric() && r.elem.numeric() && l.k != r.elem {
+		// Both sides are cast to their common type (measured:
+		// LIST_CONTAINS(CAST(LIST_CREATION(5,6), FLOAT[]),$p)).
+		k := numericJoin(l.k, r.elem)
+		if l.k != k {
+			en = castName(l, k)
+		}
+		if r.elem != k {
+			ln = "CAST(" + r.name + ", " + k.String() + "[])"
+		}
 	}
 	if distinctKinds(l.k, r.elem) {
 		castTo(l, r.elem) // refuses what Ladybug refuses: 'a' IN [1, 2]
 	}
-	return &cexpr{k: tBool, name: "LIST_CONTAINS(" + r.name + "," + en + ")", deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
+	return &cexpr{k: tBool, name: "LIST_CONTAINS(" + ln + "," + en + ")", deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
 		x, list := l.eval(rn, row), r.eval(rn, row)
 		if x == nil || list == nil {
 			return nil

@@ -109,7 +109,6 @@ var funcQueries = []string{
 	`RETURN all(x IN [] WHERE x > 0), any(x IN [null] WHERE x > 1), all(x IN [1, null] WHERE x > 0)`,
 	`RETURN all(x IN [1,2] WHERE x > 0), any(x IN [1,2] WHERE x > 1), none(x IN [1,2] WHERE x > 5), single(x IN [1,2] WHERE x = 1)`,
 	`RETURN array_contains([1],1), array_has([1],1), array_position([1],1), array_indexof([1],1), array_extract([1,2],1)`,
-	`RETURN array_value(1, 2), array_value(1, 'a')`,
 	`RETURN cardinality([1,2]), list_creation(1,2), list_distinct([3,1,3])`,
 	`RETURN CASE WHEN true THEN 1 ELSE 'a' END`,
 	`RETURN CASE WHEN true THEN 1 ELSE 2 END, CASE WHEN false THEN 'a' ELSE 'b' END, CASE 1 WHEN 1 THEN 'one' END`,

@@ -39,7 +39,7 @@ func TestLex_Tokens(t *testing.T) {
 		{"n.x", []lexed{{tokWord, "n"}, {tokDot, "."}, {tokWord, "x"}}},
 		{"$id $1 $`a b`", []lexed{{tokParam, "id"}, {tokParam, "1"}, {tokParam, "a b"}}},
 		{"`Group` `a``b` `n\\`", []lexed{{tokQuoted, "Group"}, {tokQuoted, "a`b"}, {tokQuoted, `n\`}}},
-		{`'it\'s' "a\"b" 'é\U0001F600\x41\N'`, []lexed{{tokString, "it's"}, {tokString, `a"b`}, {tokString, "é😀A\n"}}},
+		{`'it\'s' "a\"b" 'é\U0001F600\x41\N'`, []lexed{{tokString, "it's"}, {tokString, `a"b`}, {tokString, "é😀\\x41\n"}}},
 		{"<> <= >= =~ << >> != ! <-", []lexed{{tokNeq, "<>"}, {tokLe, "<="}, {tokGe, ">="}, {tokRegex, "=~"}, {tokShiftL, "<<"}, {tokShiftR, ">>"}, {tokBangEq, "!="}, {tokBang, "!"}, {tokLt, "<"}, {tokMinus, "-"}}},
 		{"a—b⟩", []lexed{{tokWord, "a"}, {tokMinus, "—"}, {tokWord, "b"}, {tokGt, "⟩"}}},
 		{"x // comment\r\ny // at eof", []lexed{{tokWord, "x"}, {tokWord, "y"}}},

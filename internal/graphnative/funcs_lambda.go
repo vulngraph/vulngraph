@@ -175,5 +175,12 @@ func typeName(e *cexpr) string {
 	if e.k == tList && e.elem != tAny {
 		return e.elem.String() + "[]"
 	}
+	if e.k == tStruct && e.fieldKinds != nil {
+		parts := make([]string, len(e.fields))
+		for i, f := range e.fields {
+			parts[i] = f + " " + e.fieldKinds[i].String()
+		}
+		return "STRUCT(" + strings.Join(parts, ", ") + ")"
+	}
 	return e.k.String()
 }

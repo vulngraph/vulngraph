@@ -149,6 +149,10 @@ contain breaking changes; they are called out in its entry.
 
 ### Changed
 
+- A saved-query detection now hashes every list in a result row as a set, a `collect()` of names or
+  ids included, not only lists of nodes and relationships. The order such a list came back in was the
+  graph engine's hash-table order and could change on a rebuild. After upgrading, a detection whose
+  query returns a scalar `collect()` may alert once, on either graph engine, and is then stable.
 - `POST /api/mcp` accepts request bodies up to 4 MiB plus 64 KiB (was 1 MiB), so
   `submit_package_inventory` takes the same inventory size as the REST routes. The larger cap applies to
   every MCP tool call.

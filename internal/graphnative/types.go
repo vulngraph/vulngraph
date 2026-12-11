@@ -27,6 +27,13 @@ const (
 	tDate
 	tTimestamp
 	tInterval
+	tInt8
+	tInt16
+	tUInt8
+	tUInt16
+	tUInt32
+	tUInt64
+	tFloat
 )
 
 var kindNames = [...]string{
@@ -34,20 +41,49 @@ var kindNames = [...]string{
 	tDouble: "DOUBLE", tString: "STRING", tNode: "NODE", tRel: "REL", tRecRel: "RECURSIVE_REL",
 	tList: "LIST", tStruct: "STRUCT", tID: "INTERNAL_ID",
 	tDate: "DATE", tTimestamp: "TIMESTAMP", tInterval: "INTERVAL",
+	tInt8: "INT8", tInt16: "INT16", tUInt8: "UINT8", tUInt16: "UINT16", tUInt32: "UINT32", tUInt64: "UINT64", tFloat: "FLOAT",
 }
 
 func (k kind) String() string { return kindNames[k] }
 
-func (k kind) numeric() bool { return k >= tInt32 && k <= tDouble }
+// integer reports whether k is an integer type.
+func (k kind) integer() bool {
+	switch k {
+	case tInt8, tInt16, tInt32, tInt64, tInt128, tUInt8, tUInt16, tUInt32, tUInt64:
+		return true
+	}
+	return false
+}
+
+func (k kind) numeric() bool { return k.integer() || k == tFloat || k == tDouble }
+
+// rank orders the numeric types by what each implicitly widens to.
+func (k kind) rank() int {
+	return map[kind]int{tInt8: 1, tUInt8: 1, tInt16: 2, tUInt16: 2, tInt32: 3, tUInt32: 3, tInt64: 4,
+		tUInt64: 5, tInt128: 6, tFloat: 7, tDouble: 8}[k]
+}
 
 func (k kind) temporal() bool { return k == tDate || k == tTimestamp || k == tInterval }
 
-// numericJoin is the type two numeric operands are both cast to: the wider.
+// numericJoin is the type two numeric operands are both cast to: the wider,
+// with UINT64 and a signed type meeting in INT128 (measured: a uint64
+// parameter + 1 casts both to INT128).
 func numericJoin(a, b kind) kind {
-	if a > b {
+	if a == b {
 		return a
 	}
-	return b
+	if a.rank() < b.rank() {
+		a, b = b, a
+	}
+	if a == tUInt64 && b != tUInt8 && b != tUInt16 && b != tUInt32 {
+		return tInt128
+	}
+	if a.rank() == b.rank() && a.integer() {
+		// A signed and an unsigned type of one width meet in the next
+		// signed width (measured: INT32 = UINT32 casts both to INT64).
+		return map[int]kind{1: tInt16, 2: tInt32, 3: tInt64}[a.rank()]
+	}
+	return a
 }
 
 // colType is the kind a DDL column holds.
@@ -101,6 +137,20 @@ func kindOf(v any) kind {
 		return tInt32
 	case int64:
 		return tInt64
+	case int8:
+		return tInt8
+	case int16:
+		return tInt16
+	case uint8:
+		return tUInt8
+	case uint16:
+		return tUInt16
+	case uint32:
+		return tUInt32
+	case uint64:
+		return tUInt64
+	case float32:
+		return tFloat
 	case *big.Int:
 		return tInt128
 	case float64:
@@ -127,29 +177,18 @@ func kindOf(v any) kind {
 	return tID
 }
 
-// paramValue normalises a caller's parameter to an executor value, and
-// reports its type. Go ints of every width are INT64, as the Ladybug binding
-// binds them.
+// paramValue normalises a caller's parameter to an executor value: a Go
+// int is INT64 and a uint UINT64, and every sized type keeps its width.
 func paramValue(v any) (any, error) {
 	switch n := v.(type) {
-	case nil, bool, string, float64, int64:
+	case nil, bool, string, float64, int64, int32, int16, int8, uint8, uint16, uint32, uint64, float32:
+		// Ladybug binds each Go width as its own type (measured: an int32
+		// parameter is INT32, a uint64 one UINT64, a float32 one FLOAT).
 		return n, nil
 	case int:
 		return int64(n), nil
-	case int32:
-		return int64(n), nil
-	case int16:
-		return int64(n), nil
-	case int8:
-		return int64(n), nil
-	case uint8:
-		return int64(n), nil
-	case uint16:
-		return int64(n), nil
-	case uint32:
-		return int64(n), nil
-	case float32:
-		return float64(n), nil
+	case uint:
+		return uint64(n), nil
 	case []string:
 		out := make([]any, len(n))
 		for i, s := range n {

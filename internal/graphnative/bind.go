@@ -275,6 +275,7 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 		stages = append(stages, &distinctStage{slots: out})
 	}
 	var sorted *sortStage
+	var keysOut []sortKey
 	if len(p.OrderBy) > 0 {
 		// ORDER BY sees the projected names, and the names before the
 		// projection when it neither aggregates nor removes duplicates.
@@ -288,7 +289,7 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 			merged.declare(next.vars[n])
 		}
 		b.sc = merged
-		var keysOut []sortKey
+		keysOut = nil
 		if !isReturn && p.Skip == nil && p.Limit == nil {
 			fail(ClassRejected, "Binder exception: In WITH clause, ORDER BY must be followed by SKIP or LIMIT.")
 		}
@@ -316,6 +317,13 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 		}
 		sorted = &sortStage{keys: keysOut}
 		stages = append(stages, sorted)
+	}
+	for _, k := range keysOut {
+		switch k.e.k {
+		case tNode, tRel, tRecRel, tList, tStruct:
+			// measured: Cannot order by a. Order by NODE is not supported.
+			fail(ClassRejected, "Binder exception: Cannot order by %s. Order by %s is not supported.", k.e.name, typeName(k.e))
+		}
 	}
 	b.sc = newScope()
 	if p.Skip != nil || p.Limit != nil {

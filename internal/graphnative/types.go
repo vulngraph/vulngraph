@@ -58,10 +58,10 @@ func (k kind) integer() bool {
 func (k kind) numeric() bool { return k.integer() || k == tFloat || k == tDouble }
 
 // rank orders the numeric types by what each implicitly widens to.
-func (k kind) rank() int {
-	return map[kind]int{tInt8: 1, tUInt8: 1, tInt16: 2, tUInt16: 2, tInt32: 3, tUInt32: 3, tInt64: 4,
-		tUInt64: 5, tInt128: 6, tFloat: 7, tDouble: 8}[k]
-}
+func (k kind) rank() int { return kindRanks[k] }
+
+var kindRanks = [...]int{tInt8: 1, tUInt8: 1, tInt16: 2, tUInt16: 2, tInt32: 3, tUInt32: 3, tInt64: 4,
+	tUInt64: 5, tInt128: 6, tFloat: 7, tDouble: 8}
 
 func (k kind) temporal() bool { return k == tDate || k == tTimestamp || k == tInterval }
 

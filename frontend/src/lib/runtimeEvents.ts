@@ -245,6 +245,11 @@ export function impactLines(impact: AssetRuntimeEvents["impact"]): string[] {
   if (!impact) return [];
   const out: string[] = [];
   if (!impact.images_known) out.push("The images these containers run could not be read.");
+  if (impact.unresolved_containers > 0) {
+    const n = impact.unresolved_containers;
+    out.push(`${n} sampled ${n === 1 ? "container" : "containers"} could not be matched to an image; what ${n === 1 ? "it runs" : "they run"} is not shown.`);
+  }
+  if (impact.omitted_images > 0) out.push(`${impact.omitted_images} more ${impact.omitted_images === 1 ? "image is" : "images are"} not shown.`);
   for (const img of impact.images) {
     const name = img.name || img.image_id;
     if (!img.findings_known) {

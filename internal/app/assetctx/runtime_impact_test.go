@@ -3,6 +3,7 @@ package assetctx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -140,6 +141,30 @@ func TestRuntimeImpact_NeverUsesTheSensorsImageName(t *testing.T) {
 		WithRuntimeImpact(f).RuntimeImpact(context.Background(), deployment, rules)
 	require.True(t, imp.ImagesKnown)
 	require.Empty(t, imp.Images)
+	require.Equal(t, 1, imp.UnresolvedContainers, "the empty list says so: one sampled container is not matched")
+}
+
+// A sampled container missing from the inventory, and images past the cap,
+// are counted, so a short list is never read as all the containers run.
+func TestRuntimeImpact_CountsWhatTheListLeavesOut(t *testing.T) {
+	f := impactFixture()
+	rules := impactRules()
+	rules = append(rules, runtimeevent.RuleSummary{Source: "falco", Rule: "gone",
+		Latest: runtimeevent.Event{Namespace: "shop", Pod: "gone-1", Container: "x"}})
+	for i := range maxImpactImages + 2 {
+		pod := fmt.Sprintf("p-%02d", i)
+		id := "prod/pod/shop/" + pod + "/container/c"
+		f.rows = append(f.rows, asset.Asset{ID: id, Type: "container", Region: "prod",
+			Metadata: map[string]string{"image_digest": "sha256:" + strings.Repeat(fmt.Sprintf("%02x", i), 32)}})
+		rules = append(rules, runtimeevent.RuleSummary{Source: "falco", Rule: pod,
+			Latest: runtimeevent.Event{Namespace: "shop", Pod: pod, Container: "c"}})
+	}
+	imp := NewService(fakeBlast{a: deployment}, assetFindingsByID()).WithWorkloads(fakeGraph{}, &fakeImageFindings{}).
+		WithRuntimeImpact(f).RuntimeImpact(context.Background(), deployment, rules)
+	require.True(t, imp.ImagesKnown)
+	require.Len(t, imp.Images, maxImpactImages)
+	require.Equal(t, 1, imp.UnresolvedContainers)
+	require.Equal(t, 3, imp.OmittedImages, "13 distinct images, 10 shown")
 }
 
 // The investigation carries the reader's impact beside the events.

@@ -239,6 +239,8 @@ test("impactLines says what was hit and what was not measured", () => {
   expect(
     impactLines({
       images_known: true,
+      unresolved_containers: 2,
+      omitted_images: 1,
       exposure_known: true,
       internet_exposure: "possible",
       images: [
@@ -256,11 +258,13 @@ test("impactLines says what was hit and what was not measured", () => {
       ],
     }),
   ).toEqual([
+    "2 sampled containers could not be matched to an image; what they run is not shown.",
+    "1 more image is not shown.",
     "Runs registry.example.test/payments:1.2: 3 open findings, 1 critical, 1 high, 1 known exploited.",
     "Runs image/sha256:b: findings not measured.",
     "Internet exposure: possible, not confirmed.",
   ]);
-  expect(impactLines({ images_known: false, images: [], exposure_known: false })).toEqual([
+  expect(impactLines({ images_known: false, images: [], unresolved_containers: 0, omitted_images: 0, exposure_known: false })).toEqual([
     "The images these containers run could not be read.",
     "Internet exposure not measured.",
   ]);

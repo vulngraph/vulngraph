@@ -2410,6 +2410,10 @@ export interface components {
             /** @description False when the containers or their images could not be read: an empty list then does not mean none. */
             images_known: boolean;
             images: components["schemas"]["RuntimeEventImageImpact"][];
+            /** @description Sampled containers that resolved to no image (not in the inventory, or stating no image digest): images says nothing about what they run. */
+            unresolved_containers: number;
+            /** @description Images past the 10 read, left out of images. */
+            omitted_images: number;
             /**
              * @description Absent when it was not measured; never none unless every route was read.
              * @enum {string}

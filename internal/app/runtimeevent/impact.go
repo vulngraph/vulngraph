@@ -16,6 +16,12 @@ type Impact struct {
 	// not be read: Images is then empty, which does not mean they run none.
 	ImagesKnown bool
 	Images      []ImageImpact
+	// UnresolvedContainers are the sampled containers that resolved to no
+	// image: not in the inventory, or stating no image digest. Images says
+	// nothing about what they run.
+	UnresolvedContainers int
+	// OmittedImages are images past the read's cap, left out of Images.
+	OmittedImages int
 	// InternetExposure is confirmed, possible or none; "" when it was not
 	// measured. ExposureKnown is false when a read failed or was cut short,
 	// and then InternetExposure is never none.
@@ -52,10 +58,13 @@ func (r *Reader) WithImpact(i ImpactReader) *Reader {
 
 // ImpactView is the JSON shape of Impact.
 type ImpactView struct {
-	ImagesKnown      bool              `json:"images_known"`
-	Images           []ImageImpactView `json:"images"`
-	InternetExposure string            `json:"internet_exposure,omitempty"`
-	ExposureKnown    bool              `json:"exposure_known"`
+	ImagesKnown bool              `json:"images_known"`
+	Images      []ImageImpactView `json:"images"`
+	// UnresolvedContainers and OmittedImages say what Images leaves out.
+	UnresolvedContainers int    `json:"unresolved_containers"`
+	OmittedImages        int    `json:"omitted_images"`
+	InternetExposure     string `json:"internet_exposure,omitempty"`
+	ExposureKnown        bool   `json:"exposure_known"`
 }
 
 // ImageImpactView is the JSON shape of ImageImpact.
@@ -75,7 +84,10 @@ func (i *Impact) View() *ImpactView {
 	if i == nil {
 		return nil
 	}
-	out := &ImpactView{ImagesKnown: i.ImagesKnown, InternetExposure: i.InternetExposure, ExposureKnown: i.ExposureKnown, Images: []ImageImpactView{}}
+	out := &ImpactView{
+		ImagesKnown: i.ImagesKnown, UnresolvedContainers: i.UnresolvedContainers, OmittedImages: i.OmittedImages,
+		InternetExposure: i.InternetExposure, ExposureKnown: i.ExposureKnown, Images: []ImageImpactView{},
+	}
 	for _, m := range i.Images {
 		out.Images = append(out.Images, ImageImpactView{
 			ImageID: m.ImageID, Name: m.Name, Containers: append([]string{}, m.Containers...), FindingsKnown: m.FindingsKnown,

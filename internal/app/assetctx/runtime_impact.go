@@ -42,7 +42,7 @@ func (s *Service) RuntimeImpact(ctx context.Context, a asset.Asset, rules []runt
 	if s.impact == nil || s.workloads == nil {
 		return out
 	}
-	out.Images, out.ImagesKnown = s.impactImages(ctx, a, rules)
+	out.Images, out.ImagesKnown, out.UnresolvedContainers, out.OmittedImages = s.impactImages(ctx, a, rules)
 	if a.Type == "k8s_pod" || isWorkload(a) {
 		info := map[string]any{}
 		var pods []asset.Asset
@@ -59,8 +59,11 @@ func (s *Service) RuntimeImpact(ctx context.Context, a asset.Asset, rules []runt
 }
 
 // impactImages resolves the sampled containers to the images they run and
-// counts the open findings on each image's packages.
-func (s *Service) impactImages(ctx context.Context, a asset.Asset, rules []runtimeevent.RuleSummary) ([]runtimeevent.ImageImpact, bool) {
+// counts the open findings on each image's packages. It also returns how many
+// sampled containers resolved to no image (not in the inventory, or stating
+// no digest) and how many images past maxImpactImages are left out, so a
+// short list is never read as all the containers run.
+func (s *Service) impactImages(ctx context.Context, a asset.Asset, rules []runtimeevent.RuleSummary) ([]runtimeevent.ImageImpact, bool, int, int) {
 	logger := log.FromContext(ctx)
 	cluster := a.Region
 	containers := map[string]bool{}
@@ -72,23 +75,27 @@ func (s *Service) impactImages(ctx context.Context, a asset.Asset, rules []runti
 		containers[cluster+"/pod/"+l.Namespace+"/"+l.Pod+"/container/"+l.Container] = true
 	}
 	if len(containers) == 0 {
-		return []runtimeevent.ImageImpact{}, true
+		return []runtimeevent.ImageImpact{}, true, 0, 0
 	}
 	rows, err := s.impact.ByIDs(ctx, slices.Sorted(maps.Keys(containers)))
 	if err != nil {
 		logger.Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: runtime impact container read failed")
-		return nil, false
+		return nil, false, 0, 0
 	}
 	byImage := map[string]*runtimeevent.ImageImpact{}
+	resolved := map[string]bool{}
+	omitted := map[string]bool{}
 	for _, c := range rows {
 		d := c.Metadata["image_digest"]
-		if c.Type != "container" || c.Region != cluster || !strings.HasPrefix(d, "sha256:") {
+		if !containers[c.ID] || c.Type != "container" || c.Region != cluster || !strings.HasPrefix(d, "sha256:") {
 			continue
 		}
+		resolved[c.ID] = true
 		id := "image/" + d
 		m, ok := byImage[id]
 		if !ok {
 			if len(byImage) >= maxImpactImages {
+				omitted[id] = true
 				continue
 			}
 			m = &runtimeevent.ImageImpact{ImageID: id, Name: c.Metadata["image"]}
@@ -103,7 +110,7 @@ func (s *Service) impactImages(ctx context.Context, a asset.Asset, rules []runti
 		slices.Sort(byImage[id].Containers)
 		out = append(out, *byImage[id])
 	}
-	return out, true
+	return out, true, len(containers) - len(resolved), len(omitted)
 }
 
 // imageImpactFindings fills each image's open finding counts from the

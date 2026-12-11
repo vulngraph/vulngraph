@@ -39,6 +39,6 @@ func TestImpactView_JSON(t *testing.T) {
 	require.Nil(t, none.View())
 	b, err := json.Marshal((&Impact{ImagesKnown: false}).View())
 	require.NoError(t, err)
-	require.JSONEq(t, `{"images_known":false,"images":[],"exposure_known":false}`, string(b),
+	require.JSONEq(t, `{"images_known":false,"images":[],"unresolved_containers":0,"omitted_images":0,"exposure_known":false}`, string(b),
 		"unknown exposure has no internet_exposure key, never none")
 }

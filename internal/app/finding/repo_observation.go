@@ -201,7 +201,7 @@ func (r *CHRepo) RecordPeerChanges(ctx context.Context, batch string, resources 
 		keys, ids := dbutil.CHIn(chunk)
 		query := insertFindingChanges + fmt.Sprintf(` SELECT ?, id, v.2, now64(3) FROM (
 			SELECT id, argMax(tuple(resource_id, source, resolved_at), synced_at) AS v
-			FROM findings WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s) AND `+NotAlertOnlyCond+`)
+			FROM findings WHERE `+NotAlertOnlyCond+` AND id IN (SELECT id FROM findings WHERE resource_id IN (%s) AND `+NotAlertOnlyCond+`)
 			GROUP BY id) WHERE v.1 IN (%s) AND toYear(v.3) <= 2000`, keys, keys)
 		args := append([]any{batch}, ids...)
 		if err := r.ch.Exec(ctx, query, append(args, ids...)...); err != nil {

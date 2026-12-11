@@ -2541,6 +2541,21 @@ var mutations = []Mutation{
 		Why:  "the delivery record after a send uses the job context, so a slow webhook that ends the job loses it and the retry pages everyone again",
 	},
 	{
+		Guard: "TestAlertOnlyScanProbes", Pkg: "./internal/app/finding",
+		File:        "internal/app/finding/alert_only_scan_test.go",
+		Old:         "\t\t\tif condScopes[s] {\n",
+		New:         "\t\t\tif len(condScopes) > 0 {\n",
+		Why:         "the alert-only scan accepts the condition anywhere in the query, so a condition only in an inner IN subquery passes while the outer read still returns alert-only findings",
+		MutatesTest: true,
+	},
+	{
+		Guard: "TestFindingsReadersExcludeAlertOnly", Pkg: "./internal/app/finding",
+		File: "internal/app/enrich/peers.go",
+		Old:  " WHERE ` + finding.NotAlertOnlyCond + ` AND id IN (SELECT id FROM findings WHERE resource_id IN (%s)\n",
+		New:  " WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s)\n",
+		Why:  "the peers read filters alert-only findings only in its inner IN subquery, so the outer read of findings is not itself filtered",
+	},
+	{
 		Guard: "TestChartRuntimeEventFindingsOffByDefault", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/values.yaml",
 		Old:  "  runtimeEventFindings: \"off\"\n",

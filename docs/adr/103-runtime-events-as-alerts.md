@@ -77,7 +77,12 @@ code, not data, so the exclusions above are what keep the finding's text out of 
 `TestFindingsReadersExcludeAlertOnly` finds every query that reads the findings table, anywhere
 under `internal/`, and fails unless it applies `finding.NotAlertOnlyCond` or is listed as an
 exemption with the reason runtime alerts belong in its result (the finding list, the detail page,
-the write path's reads by id). A new findings read has to make that choice.
+the write path's reads by id). A new findings read has to make that choice. It rebuilds each query
+string from its literals and identifiers, catches `FROM` and `JOIN` reads (bare, quoted or
+database-qualified), comma joins and table names concatenated in at run time, and accepts the
+condition only inside the same query, in the read's own parenthesised scope or an enclosing one: a
+condition in a sibling subquery, a comment or a stray reference elsewhere does not count
+(`TestAlertOnlyScanProbes`).
 
 ## The stolen key, and what limits it
 

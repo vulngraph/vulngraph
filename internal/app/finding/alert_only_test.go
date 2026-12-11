@@ -1,12 +1,8 @@
 package finding
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -14,10 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// findingsReads matches a query that reads the findings table: FROM or JOIN,
-// bare or database-qualified.
-var findingsReads = regexp.MustCompile(`(?i)\b(FROM|JOIN)\s+(\w+\.)?findings\b`)
 
 // TestFindingsReadersExcludeAlertOnly walks internal/ and checks every
 // declaration (a query const, or a function that builds one) holding a string
@@ -37,17 +29,21 @@ func TestFindingsReadersExcludeAlertOnly(t *testing.T) {
 		if readErr != nil {
 			return readErr
 		}
-		if !findingsReads.Match(src) {
+		if !findingsReads.Match(src) && !openTable.Match(src) && !commaJoin.Match(src) {
 			return nil
 		}
-		for name, applies := range findingsReaderDecls(t, path, src) {
+		decls, perr := findingsReaderDecls(path, src)
+		require.NoError(t, perr)
+		for name, applies := range decls {
 			key := rel + ":" + name
 			seen[key] = true
 			if _, ok := alertOnlyExempt[key]; ok {
 				continue
 			}
 			assert.True(t, applies,
-				"%s reads findings without finding.NotAlertOnlyCond: apply it, or add it to alertOnlyExempt with the reason alert-only findings belong in its result", key)
+				"%s reads findings (or a table named at run time) without finding.NotAlertOnlyCond in the same query, "+
+					"in the scope of the read or one enclosing it: apply it there, or add it to alertOnlyExempt with the "+
+					"reason alert-only findings belong in its result", key)
 		}
 		return nil
 	})
@@ -55,65 +51,6 @@ func TestFindingsReadersExcludeAlertOnly(t *testing.T) {
 	for key := range alertOnlyExempt {
 		assert.True(t, seen[key], "alertOnlyExempt lists %s, which no longer reads findings; drop the entry", key)
 	}
-}
-
-// findingsReaderDecls returns, per top-level declaration that holds a string
-// literal reading findings, whether the declaration's code (not a comment or
-// a string) refers to NotAlertOnlyCond. A const or var is keyed by its name, a
-// function by its name (receiver-qualified for methods).
-func findingsReaderDecls(t *testing.T, path string, src []byte) map[string]bool {
-	t.Helper()
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
-	require.NoError(t, err)
-	text := func(n ast.Node) string {
-		return string(src[fset.Position(n.Pos()).Offset:fset.Position(n.End()).Offset])
-	}
-	readsFindings := func(n ast.Node) bool {
-		found := false
-		ast.Inspect(n, func(c ast.Node) bool {
-			if lit, ok := c.(*ast.BasicLit); ok && lit.Kind == token.STRING && findingsReads.MatchString(lit.Value) {
-				found = true
-			}
-			return !found
-		})
-		return found
-	}
-	appliesCond := func(n ast.Node) bool {
-		found := false
-		ast.Inspect(n, func(c ast.Node) bool {
-			if id, ok := c.(*ast.Ident); ok && id.Name == "NotAlertOnlyCond" {
-				found = true
-			}
-			return !found
-		})
-		return found
-	}
-	out := map[string]bool{}
-	for _, decl := range f.Decls {
-		switch d := decl.(type) {
-		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				vs, ok := spec.(*ast.ValueSpec)
-				if !ok || !readsFindings(vs) {
-					continue
-				}
-				for _, n := range vs.Names {
-					out[n.Name] = appliesCond(vs)
-				}
-			}
-		case *ast.FuncDecl:
-			if !readsFindings(d) {
-				continue
-			}
-			name := d.Name.Name
-			if d.Recv != nil && len(d.Recv.List) == 1 {
-				name = strings.TrimPrefix(text(d.Recv.List[0].Type), "*") + "." + name
-			}
-			out[name] = appliesCond(d)
-		}
-	}
-	return out
 }
 
 func TestSignalsByResourceExcludesAlertOnlyOnce(t *testing.T) {
@@ -144,6 +81,9 @@ func TestAlertOnly(t *testing.T) {
 // alertOnlyExempt are the findings reads that keep alert-only findings, each
 // with the reason. Everything else applies NotAlertOnlyCond.
 var alertOnlyExempt = map[string]string{
+	"app/finding/repo_read.go:summaryLatestRows":                                "counts alert-only findings apart: the condition is the counted column (toUInt8), not a filter",
+	"app/finding/summary.go:summaryOpenFindings":                                "counts alert-only findings apart: the condition is the counted column (toUInt8), not a filter",
+	"app/finding/risk.go:signalsByResource":                                     "the direct-signal half applies the condition; the package rollup reads source = 'supply_chain' only. TestSignalsByResourceExcludesAlertOnlyOnce pins the one condition",
 	"app/asset/drift.go:findingsForAssets":                                      "asset cannot import finding (finding imports asset); the drift timeline's per-asset open count is display, an asset's finding count includes its runtime alerts (ADR 103), and an alert-only finding is never enriched so it adds no score",
 	"app/coverage/repo.go:qFindingSourceLiveness":                               "per-source liveness: runtime_sensor rows are reported under their own source and speak for no other",
 	"app/finding/source_activity.go:sourceActivityQ":                            "per-source last-observed time: runtime_sensor rows speak only for runtime_sensor",

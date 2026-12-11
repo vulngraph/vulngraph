@@ -335,7 +335,7 @@ metadata:
 - name: GRAPH_HEALTH_URL
   value: http://graph-engine-status:8090
 - name: GRAPH_RPC_SECRET
-  valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: graph-rpc-secret } }
+  valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: {{ include "graph.rpcSecretKey" . }} } }
 {{- end }}
 {{- if .Values.config.oauth2Proxy }}
 {{- if not (and .Values.networkPolicy.enabled .Values.networkPolicy.ingressNamespace) }}
@@ -447,6 +447,18 @@ Usage: {{ include "graph.datastoreEnv" (dict "migrate" true "Values" .Values) }}
 - name: CLICKHOUSE_URL
   valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: {{ ternary "scanner-clickhouse-url" (ternary "clickhouse-migrate-url" "clickhouse-url" (.migrate | default false)) (.scanner | default false) }} } }
 {{- end -}}
+
+{{/*
+The Secret data key holding the graph engine RPC secret (secret.graphRpcSecretKey):
+the key secret.yaml writes and the one serve and the worker read.
+*/}}
+{{- define "graph.rpcSecretKey" -}}
+{{- $key := .Values.secret.graphRpcSecretKey | default "graph-rpc-secret" -}}
+{{- if not (regexMatch "^[-._a-zA-Z0-9]+$" $key) -}}
+{{- fail (printf "secret.graphRpcSecretKey %q is not a valid Secret data key (letters, digits, '-', '_' and '.')" $key) -}}
+{{- end -}}
+{{- $key -}}
+{{- end }}
 
 {{/*
 Application secrets: the credential master key (connector configs, alert

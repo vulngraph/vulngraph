@@ -64,7 +64,7 @@ extraEnv: []
 extraEnvFrom: []
 
 # avoidSpotNodes pins the worker, serve, and the Postgres/ClickHouse StatefulSets
-# off preemptible/spot nodes. The worker holds the in-memory in-memory graph and the
+# off preemptible/spot nodes. The worker holds the in-memory graph and the
 # datastores are stateful, so a spot preemption is an outage + reschedule storm,
 # not a cheap restart. Off by default; enable for a production deploy.
 avoidSpotNodes: false
@@ -691,6 +691,11 @@ secret:
   # random string to rotate it independently. The worker refuses to serve an
   # unauthenticated RPC (GRAPH_RPC_INSECURE=true is a local-dev-only escape).
   graphRpcSecret: ""
+  # The Secret data key serve and the worker read GRAPH_RPC_SECRET from, and the
+  # key this chart writes it under. With create=false, set it to the key your
+  # externally managed Secret holds the RPC secret in (a Secret made for an
+  # earlier release holds it under the key it had then: see CHANGELOG.md).
+  graphRpcSecretKey: graph-rpc-secret
   # HMAC key signing DECISION_WEBHOOK_URL posts (X-Graph-Signature). Required
   # for config.decisionWebhookUrl to send, unless decisionWebhookAllowUnsigned.
   decisionWebhookSecret: ""

@@ -2,11 +2,11 @@
 # Generates this stack's secrets on its first start (the init service in
 # docker-compose.yml). One env file per consumer, each in its own volume, so
 # no container holds a credential it does not use. The app file is written
-# last: once it exists, a later start changes nothing.
+# last: once it exists, a later start changes nothing but the one upgrade step
+# below.
 set -eu
 
 root=${SECRETS_DIR:-/secrets}
-[ -s "$root/app/env" ] && exit 0
 
 hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
@@ -24,6 +24,15 @@ write() {
 	chmod 0444 "$root/$1/env.tmp"
 	mv "$root/$1/env.tmp" "$root/$1/env"
 }
+
+if [ -s "$root/app/env" ]; then
+	# An app file written before the graph engine RPC secret was renamed holds
+	# it under its old name only: add GRAPH_RPC_SECRET, keeping every other
+	# value the data volumes were created with.
+	grep -q '^GRAPH_RPC_SECRET=' "$root/app/env" && exit 0
+	{ cat "$root/app/env"; echo "GRAPH_RPC_SECRET=$rpc_secret"; } | write app
+	exit 0
+fi
 
 write postgres <<EOT
 POSTGRES_PASSWORD=$pg_superuser

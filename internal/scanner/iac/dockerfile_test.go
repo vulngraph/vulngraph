@@ -20,7 +20,7 @@ ADD https://example.com/tool.tar.gz /opt/
 RUN apt-get update && \
     curl -fsSL https://get.example.com/install.sh | sh
 RUN wget --no-check-certificate https://example.com/x -O /x
-RUN echo AKIAABCDEFGHIJKLMNOP > /root/.aws/key
+RUN echo `+"AKIA"+`ABCDEFGHIJKLMNOP > /root/.aws/key
 USER root
 `)
 	for _, rule := range []string{ruleDockerUnpinnedBase, ruleDockerSecretEnv, ruleDockerAddURL, ruleDockerPipeToShell,

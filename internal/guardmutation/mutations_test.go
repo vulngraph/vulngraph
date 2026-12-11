@@ -2506,6 +2506,20 @@ var mutations = []Mutation{
 		Why:  "an SCC fetch that fails every run leaves its threats, those on deleted resources included, open forever with nothing saying the listing is broken",
 	},
 	{
+		Guard: "TestContentScan_RemovedHitsCannotHideLiveOnes", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/contentscan/contentscan.go",
+		Old:  "\tif h.Removed {\n\t\tb = &z.removed\n\t}\n",
+		New:  "",
+		Why:  "hits on files a later layer deletes spend the live files' hit cap, so ten deleted .env files hide the secret the container ships",
+	},
+	{
+		Guard: "TestRemovedFilesGetHalfTheDeadline", Pkg: "./internal/scanner/contentscan",
+		File: "internal/scanner/contentscan/contentscan.go",
+		Old:  "\t\tdeadline /= 2\n",
+		New:  "",
+		Why:  "removed files may spend the whole content-scan deadline, so a deleted tree read first leaves no time for the live layers",
+	},
+	{
 		Guard: "TestChartRuntimeEventFindingsOffByDefault", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/values.yaml",
 		Old:  "  runtimeEventFindings: \"off\"\n",

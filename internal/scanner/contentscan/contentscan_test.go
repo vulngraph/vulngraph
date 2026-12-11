@@ -207,3 +207,30 @@ func TestRemovedFile(t *testing.T) {
 	require.Equal(t, "/app/creds", hits[0].Path)
 	require.False(t, hits[1].Removed)
 }
+
+// Every distinct reason a scan is incomplete is kept.
+func TestIncompleteKeepsEveryReason(t *testing.T) {
+	z := New(Limits{}, nil).Start()
+	z.Incomplete("a")
+	z.Incomplete("b")
+	z.Incomplete("a")
+	require.Equal(t, "a; b", z.Result().Reason)
+}
+
+// Removed files get only the first half of the deadline: past it they are
+// skipped (and the scan says so), while live files are still read.
+func TestRemovedFilesGetHalfTheDeadline(t *testing.T) {
+	body := "token=" + ghToken + "\n"
+	clock := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	z := New(Limits{Deadline: 10 * time.Minute}, nil).Start()
+	z.now = func() time.Time { return clock }
+	require.NoError(t, z.File("first", 1, strings.NewReader("x")))
+	clock = clock.Add(6 * time.Minute)
+	require.NoError(t, z.RemovedFile("app/old.env", int64(len(body)), strings.NewReader(body)))
+	require.NoError(t, z.File("app/.env", int64(len(body)), strings.NewReader(body)))
+	res := z.Result()
+	require.Len(t, res.Hits, 1)
+	require.Equal(t, "/app/.env", res.Hits[0].Path)
+	require.False(t, res.Hits[0].Removed)
+	require.Contains(t, res.Reason, "files a later layer deletes or replaces")
+}

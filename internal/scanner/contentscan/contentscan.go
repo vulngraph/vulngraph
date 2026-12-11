@@ -187,7 +187,7 @@ func parseMalwareList(r io.Reader) (map[[32]byte]string, error) {
 // Live files (the merged filesystem) and removed files (what a newer layer
 // deletes or replaces) spend separate budgets of the same size. Layers are
 // read newest-first, so a deleted build tree in a top layer would otherwise
-// spend the file, byte and hash budgets before the base layers the container
+// spend the file, byte, hash and hit budgets before the base layers the container
 // runs were reached. Removed files also get only the first half of the
 // deadline. A spent removed budget makes the scan incomplete but stops only
 // the removed files.
@@ -204,7 +204,7 @@ type Session struct {
 
 // budget is what one kind of file has spent.
 type budget struct {
-	files         int
+	files, hits   int
 	bytes, hashed int64
 	spent         bool
 }
@@ -221,10 +221,7 @@ func (s *Scanner) Start() *Session {
 
 func (z *Session) stop(reason string) {
 	z.stopped = true
-	z.res.Complete = false
-	if z.res.Reason == "" {
-		z.res.Reason = reason
-	}
+	z.Incomplete(reason)
 }
 
 // Done reports whether the session stopped at a bound: further files are not
@@ -345,20 +342,30 @@ func (z *Session) add(h Hit) {
 	if z.seenHits[key] {
 		return
 	}
-	if len(z.res.Hits) >= z.s.lim.MaxHits {
-		z.stop(fmt.Sprintf("more than %d secret or malware hits", z.s.lim.MaxHits))
+	b := &z.live
+	if h.Removed {
+		b = &z.removed
+	}
+	if b.hits >= z.s.lim.MaxHits {
+		z.overBudget(h.Removed, fmt.Sprintf("more than %d secret or malware hits", z.s.lim.MaxHits))
 		return
 	}
+	b.hits++
 	z.seenHits[key] = true
 	z.res.Hits = append(z.res.Hits, h)
 }
 
 // Incomplete records a reason the caller's own walk did not reach every file
 // (a layer it could not read).
+// Every distinct reason is kept, "; "-joined, so a bound reached by removed
+// files never hides one reached by live files, or the walk's own gap.
 func (z *Session) Incomplete(reason string) {
 	z.res.Complete = false
-	if z.res.Reason == "" {
+	switch {
+	case z.res.Reason == "":
 		z.res.Reason = reason
+	case !strings.Contains(z.res.Reason, reason):
+		z.res.Reason += "; " + reason
 	}
 }
 

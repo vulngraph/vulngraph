@@ -232,3 +232,29 @@ func TestContentFindings_RemovedMalwareSaysSo(t *testing.T) {
 	require.Contains(t, fs[0].Description, "earlier layer still holds it")
 	require.Equal(t, "true", fs[0].Metadata["removed_by_later_layer"])
 }
+
+// Hits on removed files have their own cap: ten deleted .env files in a top
+// layer cannot spend the live files' hits and hide the secret the container
+// ships. Every bound reached is named in the reason.
+func TestContentScan_RemovedHitsCannotHideLiveOnes(t *testing.T) {
+	src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{MaxHits: 3}, nil)}
+	base := layerOf(t, 0, reg("app/.env", 0o644, "TOKEN="+testToken+"\n"))
+	var tree []entry
+	for i := range 10 {
+		tree = append(tree, reg(fmt.Sprintf("build/%d/.env", i), 0o644, "TOKEN="+testToken+"\n"))
+	}
+	build := layerOf(t, 0, tree...)
+	cleanup := layerOf(t, 0, reg(".wh.build", 0o644, ""))
+	w, err := src.readManifests(imageOf(t, base, build, cleanup))
+	require.NoError(t, err)
+	res := w.contentResult()
+	var live []string
+	for _, h := range res.Hits {
+		if !h.Removed {
+			live = append(live, h.Path)
+		}
+	}
+	require.Equal(t, []string{"/app/.env"}, live, "the live secret is still found")
+	require.False(t, res.Complete)
+	require.Contains(t, res.Reason, "files a later layer deletes or replaces: more than 3 secret or malware hits")
+}

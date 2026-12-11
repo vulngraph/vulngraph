@@ -3196,8 +3196,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAnchorChecksMatchTheOrders", Pkg: "./internal/graphnative",
 		File: "internal/graphnative/bind_pattern.go",
-		Old:  "case slot < 0 || d == slot:",
-		New:  "case slot < 0:",
+		Old:  "\t\t\tdefault:\n\t\t\t\tsingle = false\n",
+		New:  "\t\t\tdefault:\n",
 		Why:  "the anchor chooser would rank anchors on first-step conditions their built orders do not run",
 	},
 	{
@@ -3557,9 +3557,9 @@ var mutations = []Mutation{
 		Guard: "TestDerive_ReferenceConfiguration", Pkg: "./internal/memlimit",
 		File: "internal/memlimit/memlimit_test.go",
 		Old:  "\treferenceGoMemLimitMiB = 8192\n",
-		New:  "\treferenceGoMemLimitMiB = 18000\n",
-		Why: "loosens the reference worker.goMemLimit past the derived budget (cgroup 20480MiB − graph engine 2048MiB − reserve " +
-			"1024MiB = 17408MiB derived; 18000MiB exceeds it), which memlimit.Derive is supposed to catch by " +
+		New:  "\treferenceGoMemLimitMiB = 20000\n",
+		Why: "loosens the reference worker.goMemLimit past the derived budget (cgroup 20480MiB − reserve " +
+			"1024MiB = 19456MiB derived; 20000MiB exceeds it), which memlimit.Derive is supposed to catch by " +
 			"applying whichever of the two is TIGHTER — a goMemLimit raised past the derived ceiling without " +
 			"re-deriving is exactly how the original defect (GOMEMLIMIT and the cgroup limit drifting " +
 			"apart with nothing comparing them) recurs, and this is the test that pins a reference configuration " +
@@ -6730,7 +6730,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestIaCPostureMetadataKeepsTheSourcesThatWereMeasured", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/iac.go",
-		Old:  "\tif !failed {\n\t\tout[\"iac_checks_evaluated\"]", New: "\tif true {\n\t\tout[\"iac_checks_evaluated\"]",
+		Old:  "\tif !failed {\n\t\tout[\"iac_checks_evaluated\"]", New: "\tif _ = failed; true {\n\t\tout[\"iac_checks_evaluated\"]",
 		Why: "totals over a source that failed would read as the repository's whole IaC posture",
 	},
 	{
@@ -6784,7 +6784,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNestingDepth_LexicalStructure", Pkg: "./internal/scanner/iac",
 		File: "internal/scanner/iac/preflight_scan.go",
-		Old:  "parent.inner = max(parent.inner, 1+child.depth())", New: "parent.inner = max(parent.inner, 1)",
+		Old:  "parent.inner = max(parent.inner, 1+child.depth())", New: "parent.inner = max(parent.inner, 1); _ = child",
 		Why: "operators inside nested brackets would not add up, and !(!(...)) under the cap overflows the parser's stack",
 	},
 	{
@@ -6826,7 +6826,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestApplyWorkerMemoryKeepsGOMEMLIMIT", Pkg: "./cmd/graph",
 		File: "cmd/graph/main.go",
-		Old:  "plan := sandbox.PlanMemory(cgroupLimit, configured, ceiling)", New: "plan := sandbox.PlanMemory(cgroupLimit, configured, cgroupLimit)",
+		Old:  "plan := sandbox.PlanMemory(cgroupLimit, configured, ceiling)", New: "plan := sandbox.PlanMemory(cgroupLimit, configured, cgroupLimit); _ = ceiling",
 		Why: "a sandbox plan past the ceiling would drop the worker's Go budget below its floor, and GOMEMLIMIT would not be applied",
 	},
 	{
@@ -6844,7 +6844,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestScan_CancelIsNotATimeout", Pkg: "./internal/scanner/iac/sandbox",
 		File: "internal/scanner/iac/sandbox/sandbox.go",
-		Old:  "\tcase parent.Err() != nil:\n\t\treturn iac.Result{}, &Failure{Reason: \"cancelled\"}\n", New: "",
+		Old:  "\tcase parent.Err() != nil:\n\t\treturn iac.Result{}, &Failure{Reason: \"cancelled\"}\n", New: "\tcase parent == nil:\n",
 		Why: "a scan the caller abandoned would be reported as one that ran out of time",
 	},
 	{

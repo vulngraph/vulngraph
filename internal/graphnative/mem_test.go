@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/cypher"
 )
 
 // testPool is small so a query that would build without bound fails in
@@ -93,7 +95,7 @@ func TestPoolBoundsBuiltValues(t *testing.T) {
 			assert.Equal(t, bufferFullMessage, err.Error())
 			assertAllocBounded(t, alloc)
 			assert.Zero(t, held, "the pool must be released")
-			assert.Less(t, time.Since(start), 2*time.Second)
+			assert.Less(t, time.Since(start), 2*time.Second*raceSlowdown)
 		})
 	}
 }
@@ -121,6 +123,8 @@ func TestHugeSizesAreRefused(t *testing.T) {
 	for _, q := range []string{
 		"RETURN repeat('ab', 4611686018427387904) AS s",
 		"RETURN repeat('a', 9223372036854775807) AS s",
+		// 4 × (2^62+1) wraps to 4 when multiplied
+		"RETURN repeat('abcd', 4611686018427387905) AS s",
 		"RETURN lpad('a', 4000000000, 'b') AS s",
 		"RETURN rpad('a', 9223372036854775807, 'bc') AS s",
 		"RETURN lpad('a', 20000000, 'b') AS s",
@@ -144,7 +148,7 @@ func TestDeadlineStopsLongFunction(t *testing.T) {
 	alloc, _, err := runPooled(t, "RETURN levenshtein(repeat('a', 40000), repeat('b', 40000)) AS s", 50*time.Millisecond)
 	require.Error(t, err)
 	assert.Equal(t, ClassInterrupted, errClass(t, err))
-	assert.Less(t, time.Since(start), time.Second)
+	assert.Less(t, time.Since(start), time.Second*raceSlowdown)
 	assert.Less(t, alloc, uint64(4<<20))
 }
 
@@ -182,7 +186,7 @@ func TestFoldRunsNoFunction(t *testing.T) {
 			start := time.Now()
 			p, err := Compile(context.Background(), cat, q, Options{})
 			require.NoError(t, err)
-			assert.Less(t, time.Since(start), 100*time.Millisecond)
+			assert.Less(t, time.Since(start), 100*time.Millisecond*raceSlowdown)
 			_, err = p.Run(context.Background(), snap, nil, RunOptions{Deadline: time.Now().Add(50 * time.Millisecond), Pool: NewMemPool(testPool)})
 			require.Error(t, err)
 			runtime.ReadMemStats(&after)
@@ -195,17 +199,28 @@ func TestFoldRunsNoFunction(t *testing.T) {
 	start := time.Now()
 	_, err := Compile(context.Background(), cat, long, Options{})
 	require.NoError(t, err)
-	assert.Less(t, time.Since(start), time.Second)
+	assert.Less(t, time.Since(start), time.Second*raceSlowdown)
 	assert.Equal(t, []string{"int64(5001)"}, run(t, cat, snap, long, nil).rows)
 }
 
-// A compile cancelled before it starts stops at once; one cancelled while
-// it parses or binds is TestCompile_StopsOnceTheContextIsDone.
+// A compile cancelled before it starts stops at once, and so does one
+// cancelled while it binds a single long expression (a query of many
+// clauses and items is TestCompile_StopsOnceTheContextIsDone).
 func TestCompileHonoursContext(t *testing.T) {
 	cat := testCatalog(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := Compile(ctx, cat, "RETURN 1 AS x", Options{})
+	require.Error(t, err)
+	assert.Equal(t, ClassInterrupted, errClass(t, err))
+
+	// Cancelled once parsing is done, the binding of a long expression of
+	// calls (never folded) stops on its own context checks.
+	q := "RETURN abs(1)" + strings.Repeat(" + abs(1)", 6000)
+	probe := &countingCtx{Context: context.Background()}
+	_, err = cypher.ParseContext(probe, q)
+	require.NoError(t, err)
+	_, err = Compile(&countingCtx{Context: context.Background(), failAt: probe.calls + 1}, cat, q, Options{})
 	require.Error(t, err)
 	assert.Equal(t, ClassInterrupted, errClass(t, err))
 }
@@ -226,9 +241,15 @@ func TestCompileLongExpressionIsLinear(t *testing.T) {
 		{"RETURN 'a'" + strings.Repeat(" + 'a'", 10000), 10000},
 	} {
 		start := time.Now()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
 		p, err := Compile(context.Background(), cat, c.q, Options{})
+		runtime.ReadMemStats(&after)
 		require.NoError(t, err)
-		assert.Less(t, time.Since(start), 2*time.Second, "%.20s", c.q)
+		assert.Less(t, time.Since(start), 2*time.Second*raceSlowdown, "%.20s", c.q)
+		// About 1.5 KiB a term when linear; copying names level by level
+		// allocates tens of KiB a term at these lengths.
+		assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(4<<10*c.n), "%.20s", c.q)
 		assert.Greater(t, len(p.Columns()[0]), c.n)
 	}
 	p, err := Compile(context.Background(), cat, "RETURN 1 + 2 * 3, ('a' + 'b') IS NULL", Options{})

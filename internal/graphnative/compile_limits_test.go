@@ -81,7 +81,9 @@ func TestCompile_LongestLegalPatternIsFast(t *testing.T) {
 	took, alloc, err := compileCost(t, cat, q)
 	require.NoError(t, err)
 	assert.Less(t, took, 100*time.Millisecond*raceSlowdown)
-	assert.Less(t, alloc, uint64(8<<20))
+	// About 1.2 MiB when compile is linear in the pattern; building every
+	// anchor's order up front takes over 5 MiB.
+	assert.Less(t, alloc, uint64(3<<20))
 
 	// Its run builds the one order its id anchor needs: c's self-loop,
 	// walked 127 times.

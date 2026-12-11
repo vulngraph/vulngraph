@@ -20,7 +20,8 @@ import (
 // topology-derived, a refresh has no edges, and the rollup carries their zero
 // values — writing them would assert "not exposed / not reachable" for every node.
 // toxic_combo IS listed because it is refreshable, but only once recomputed from
-// the stashed exposure set; see RefreshSignals.
+// the stashed reach overlay (reach + runs-as identities) and the new rollup; see
+// reachOverlay.toxicCombo.
 //
 // TestSignalRefreshColsMatchNodeLoader derives the expected coverage from
 // nodeCSVCols and pins this map against it, so a new signal column or a new

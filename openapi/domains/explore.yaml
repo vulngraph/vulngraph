@@ -592,7 +592,7 @@ components:
         exposed: { type: boolean, description: "Asset is reachable from the internet." }
         has_kev: { type: boolean, description: "Asset carries a known-exploited-vulnerability finding (CISA KEV)." }
         exploitable: { type: boolean, description: "Historical active-scan evidence recorded a high/critical exposure on the asset." }
-        toxic_combo: { type: boolean, description: "Internet-exposed and carries a privilege-escalation path." }
+        toxic_combo: { type: boolean, description: "Workload within 2 hops of the internet that executes as an identity with a privilege-escalation path. Never set on the identity itself; false also covers unmeasured reach." }
         max_score: { type: integer, description: "Worst enriched finding score on the asset (0-100)." }
         privesc_count: { type: integer, description: "Count of privilege-escalation (ciem_privesc) findings on the asset." }
         encryption:

@@ -58,10 +58,12 @@ func TestSyncFromSources_ProjectsSignalsAndEdges(t *testing.T) {
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "role-1", DstType: "iam_role",
 			EdgeType: "has_role", Properties: map[string]string{}},
 	}
-	// lb-1 carries KEV + exploitable + privesc findings; exposed/toxic_combo are derived
-	// from the exposed_to_internet edge at sync time.
+	// lb-1 carries KEV + exploitable findings; the privesc findings sit on the
+	// principal, role-1, where the CIEM engine files them. exposed is derived from
+	// the exposed_to_internet edge, toxic_combo from that plus the has_role hop.
 	sigs := map[string]NodeSignals{
-		"lb-1": {HasKEV: true, Exploitable: true, MaxScore: 90, PrivescCount: 2},
+		"lb-1":   {HasKEV: true, Exploitable: true, MaxScore: 90},
+		"role-1": {PrivescCount: 2},
 	}
 
 	require.NoError(t, svc.SyncFromSources(ctx,
@@ -77,9 +79,9 @@ func TestSyncFromSources_ProjectsSignalsAndEdges(t *testing.T) {
 	require.True(t, got.HasKEV, "has_kev")
 	require.True(t, got.Exploitable, "exploitable")
 	require.True(t, got.Exposed, "exposed (derived from exposed_to_internet edge)")
-	require.True(t, got.ToxicCombo, "toxic_combo (exposed && privesc>0)")
+	require.True(t, got.ToxicCombo, "toxic_combo (exposed workload whose role has privesc)")
 	require.Equal(t, 90, got.MaxScore)
-	require.Equal(t, 2, got.PrivescCount)
+	require.Zero(t, got.PrivescCount)
 
 	// Edge mapping: the has_role edge (Asset→IamRole) must be present — proves the
 	// allowlisted type reached the graph rather than being silently dropped. Use a
@@ -89,6 +91,8 @@ func TestSyncFromSources_ProjectsSignalsAndEdges(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, roleRes.Nodes, 1, "has_role edge missing from graph")
 	require.Equal(t, "role-1", roleRes.Nodes[0].ID)
+	require.Equal(t, 2, roleRes.Nodes[0].PrivescCount)
+	require.False(t, roleRes.Nodes[0].ToxicCombo, "the identity never carries toxic_combo")
 
 	exposedRes, err := svc.RunCypher(ctx,
 		`MATCH (:Asset {id: 'lb-1'})-[:ExposedToInternet]->(d:Asset {id: 'internet'}) RETURN d`, 100, 100)

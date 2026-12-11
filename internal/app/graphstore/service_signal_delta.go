@@ -46,10 +46,12 @@ func (s *Service) changedSignalRows(current map[string]NodeSignals, ov reachOver
 		if len(signalRefreshCols[label]) == 0 {
 			return
 		}
-		if !force && canonicalSignal(s.lastSignals[id], label) == canonicalSignal(current[id], label) {
+		toxic := ov.toxicCombo(id, current)
+		if !force && canonicalSignal(s.lastSignals[id], label) == canonicalSignal(current[id], label) &&
+			ov.toxicCombo(id, s.lastSignals) == toxic {
 			return
 		}
-		rows[label] = append(rows[label], signalRow(id, current[id], ov.exposed[id]))
+		rows[label] = append(rows[label], signalRow(id, current[id], toxic))
 		count++
 	}
 	if s.signalsDirty {
@@ -64,6 +66,15 @@ func (s *Service) changedSignalRows(current map[string]NodeSignals, ov reachOver
 		}
 		for id := range s.lastSignals {
 			if _, ok := current[id]; !ok {
+				add(id, false)
+			}
+		}
+		// toxic_combo on a reachable workload moves with its identities' rollup
+		// rows, so a workload whose own row did not change still needs one.
+		for id := range ov.runsAs {
+			_, inCurrent := current[id]
+			_, inLast := s.lastSignals[id]
+			if !inCurrent && !inLast {
 				add(id, false)
 			}
 		}
@@ -86,7 +97,7 @@ func (s *Service) refreshSignalCache(current map[string]NodeSignals) {
 		if index != nil {
 			_, loaded = index.meta[id]
 		}
-		merged := ov.cachedSignals(id, sig, notReached, loaded)
+		merged := ov.cachedSignals(id, sig, current, notReached, loaded)
 		if old, ok := s.nodeSignalsCache.Load(id); !ok || servedOf(old.(NodeSignals)) != servedOf(merged) {
 			s.noteSignalChange(id)
 		}
@@ -109,6 +120,13 @@ func (s *Service) refreshSignalCache(current map[string]NodeSignals) {
 		}
 		s.noteSignalChange(id)
 		s.nodeSignalsCache.Delete(id)
+	}
+	// A reachable workload whose own row is unchanged still serves a new
+	// toxic_combo when one of its identities' privesc counts moved.
+	for id := range ov.runsAs {
+		if s.lastSignals[id] == current[id] && ov.toxicCombo(id, s.lastSignals) != ov.toxicCombo(id, current) {
+			update(id, current[id])
+		}
 	}
 	s.packageSeeds.Store(kevPackageSeeds(current))
 }

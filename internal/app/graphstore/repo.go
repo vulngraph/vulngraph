@@ -132,7 +132,7 @@ func relTableForEdge(e asset.Edge) string {
 		// executes_as from a K8sWorkload source routes to the dedicated K8sWorkload→IamRole
 		// rel table. The standard ExecutesAs REL TABLE is typed Asset→IamRole and will
 		// silently drop K8sWorkload sources because Ladybug checks endpoint label constraints.
-		relTable = "ExecutesAsK8sWorkload"
+		relTable = RelExecutesAsK8sWorkload
 	} else if e.EdgeType == "defined_in" && NodeLabelFor(e.SrcType) == NodeIamRole {
 		// defined_in from an IamRole source (repo-declared role) routes to the
 		// typed IamRole→Repo table; the default DefinedInAsset is Asset→Repo

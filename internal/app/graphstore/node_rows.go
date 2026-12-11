@@ -39,7 +39,7 @@ func buildNodeRows(assets []asset.Asset, edges []asset.Edge, sigByResource map[s
 const maxNodeCols = 20
 
 // exposedSeedSet is the CONFIRMED-tier internet-exposure set: the node ids whose
-// `exposed` column is true and, with PrivescCount, the sole input to toxic_combo.
+// `exposed` column is true.
 //
 // One function so there is exactly ONE definition of "exposed". It is deliberately NOT
 // derivable from the reach map even though the two look interchangeable: internetHops
@@ -94,9 +94,9 @@ func streamNodeRows(assets []asset.Asset, ov reachOverlay, sigByResource map[str
 	// internet, so identity sources are excluded from it (the same invariant
 	// internetHops enforces for the BFS seed).
 	//
-	// `exposed` is an assertion, not a distance: it labels the node in the UI, it
-	// is the toxic-combo input, and it is the independent witness the adjudicator
-	// corroborates a demotion against (cmd/graph/ladybug_blast.go IsExposedEdge).
+	// `exposed` is an assertion, not a distance: it labels the node in the UI and
+	// it is the independent witness the adjudicator corroborates a demotion
+	// against (cmd/graph/ladybug_blast.go IsExposedEdge).
 	// The possible tier also produces an exposed_to_internet edge, but only so
 	// the BFS can start from it one hop in (seedDepthFor) — not to claim observed
 	// unauthenticated exposure. The tier grades the claim; it does not decide
@@ -106,7 +106,7 @@ func streamNodeRows(assets []asset.Asset, ov reachOverlay, sigByResource map[str
 		notReached = ReachUnknown
 	}
 	nodeSignals := func(id string) NodeSignals {
-		return ov.signalsFor(id, sigByResource[id], notReached)
+		return ov.signalsFor(id, sigByResource[id], sigByResource, notReached)
 	}
 
 	vals := make([]any, 0, maxNodeCols)

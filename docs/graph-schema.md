@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `505eb1d730d042c6`.
+Schema fingerprint: `bf1d71b1dacb2e4d`.
 
 ## Query rules
 
@@ -37,7 +37,7 @@ generic cloud resources: every asset type without its own label. Common types: e
 | `exposed` | flag | 1 = confirmed direct internet exposure (a confirmed-tier ExposedToInternet edge leaves this node), 0 = not confirmed. Identities are never exposed |  |
 | `has_kev` | flag | 1 = an open finding on it is a CISA known-exploited vulnerability (KEV), 0 = none |  |
 | `exploitable` | flag | 1 = an active scan confirmed a high or critical exposure on it, 0 = not confirmed |  |
-| `toxic_combo` | flag | 1 = exposed = 1 and privesc_count > 0 (internet-exposed with a privilege-escalation path), 0 = otherwise |  |
+| `toxic_combo` | flag | 1 = a workload within 2 hops of the internet (internet_hops 0-2) that executes as an identity (ExecutesAs, HasRole, ExecutesAsK8sWorkload, or via its ServiceAccount) with privesc_count > 0. Never 1 on an identity. The bound is on the workload; finding enrichment bounds the identity at 2 hops instead, so a workload at hop 2 can be flagged while its identity's privesc finding is not floored. 0 = not observed or not reachable within 2 hops, including internet_hops = -2 (reach not measured), so 0 is not proof of safety |  |
 | `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings |  |
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable) | -2, -1, 0, 1, 2, 3 |
@@ -98,7 +98,7 @@ Asset types: `iam_role`, `iam_user`, `iam_group`, `gcp_service_account`, `azure_
 | `exposed` | flag | 1 = confirmed direct internet exposure (a confirmed-tier ExposedToInternet edge leaves this node), 0 = not confirmed. Identities are never exposed |  |
 | `has_kev` | flag | 1 = an open finding on it is a CISA known-exploited vulnerability (KEV), 0 = none |  |
 | `exploitable` | flag | 1 = an active scan confirmed a high or critical exposure on it, 0 = not confirmed |  |
-| `toxic_combo` | flag | 1 = exposed = 1 and privesc_count > 0 (internet-exposed with a privilege-escalation path), 0 = otherwise |  |
+| `toxic_combo` | flag | 1 = a workload within 2 hops of the internet (internet_hops 0-2) that executes as an identity (ExecutesAs, HasRole, ExecutesAsK8sWorkload, or via its ServiceAccount) with privesc_count > 0. Never 1 on an identity. The bound is on the workload; finding enrichment bounds the identity at 2 hops instead, so a workload at hop 2 can be flagged while its identity's privesc finding is not floored. 0 = not observed or not reachable within 2 hops, including internet_hops = -2 (reach not measured), so 0 is not proof of safety |  |
 | `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings |  |
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable) | -2, -1, 0, 1, 2, 3 |
@@ -122,7 +122,7 @@ Asset types: `k8s_pod`, `k8s_deployment`, `k8s_daemonset`, `k8s_statefulset`, `k
 | `exposed` | flag | 1 = confirmed direct internet exposure (a confirmed-tier ExposedToInternet edge leaves this node), 0 = not confirmed. Identities are never exposed |  |
 | `has_kev` | flag | 1 = an open finding on it is a CISA known-exploited vulnerability (KEV), 0 = none |  |
 | `exploitable` | flag | 1 = an active scan confirmed a high or critical exposure on it, 0 = not confirmed |  |
-| `toxic_combo` | flag | 1 = exposed = 1 and privesc_count > 0 (internet-exposed with a privilege-escalation path), 0 = otherwise |  |
+| `toxic_combo` | flag | 1 = a workload within 2 hops of the internet (internet_hops 0-2) that executes as an identity (ExecutesAs, HasRole, ExecutesAsK8sWorkload, or via its ServiceAccount) with privesc_count > 0. Never 1 on an identity. The bound is on the workload; finding enrichment bounds the identity at 2 hops instead, so a workload at hop 2 can be flagged while its identity's privesc finding is not floored. 0 = not observed or not reachable within 2 hops, including internet_hops = -2 (reach not measured), so 0 is not proof of safety |  |
 | `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings |  |
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable) | -2, -1, 0, 1, 2, 3 |

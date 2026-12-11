@@ -94,7 +94,7 @@ func TestSignalRefreshColsMatchNodeLoader(t *testing.T) {
 //
 // toxic_combo is the subtle case and the one that was actually broken: it IS
 // refreshable, but only because RefreshSignals recomputes it from the stashed
-// exposure set. It must never be taken straight from the rollup.
+// reach overlay. It must never be taken straight from the rollup.
 func TestSignalRefreshNeverWritesTopologyColumns(t *testing.T) {
 	for _, banned := range topologyOnlyNodeCols {
 		for label, cols := range signalRefreshCols {
@@ -152,7 +152,8 @@ func TestSignalRefreshLabelsAreStablyOrdered(t *testing.T) {
 // Exposed and InternetHops at their zero values, because NO real SignalSource
 // populates them (graphSignalSource and serveSignalSource both set only
 // HasKEV/Exploitable/MaxScore/PrivescCount/CveID/EPSSScore, and finding.ResourceSignals
-// has no such fields). ToxicCombo is derived at load time as exposed && privesc>0.
+// has no such fields). ToxicCombo is derived at load time from the exposure set and
+// the privesc count of the identity each workload executes as.
 //
 // It catches two regressions: toxic_combo written straight from the rollup's
 // false, blanket-zeroing it on every matched node; and :K8sWorkload never
@@ -164,20 +165,24 @@ func TestRefreshSignals_PreservesToxicComboAndCoversEveryLabel(t *testing.T) {
 	defer svc.Close()
 
 	assets := []asset.Asset{
-		{ID: "lb-1", Name: "web", Type: "load_balancer", Provider: "aws", RiskScore: 50},
+		{ID: "vm-1", Name: "web", Type: "ec2_instance", Provider: "aws", RiskScore: 50},
 		{ID: "pod-1", Name: "api", Type: "k8s_pod", Provider: "aws", RiskScore: 40},
+		{ID: "role-1", Name: "admin", Type: "iam_role", Provider: "aws", RiskScore: 30},
 	}
-	// Both are CONFIRMED-tier internet-exposed, so both get exposed=true and, with a
-	// privesc count, toxic_combo=true at build time.
+	// Both are CONFIRMED-tier internet-exposed and run as role-1, so both get
+	// exposed=true and, with role-1's privesc count, toxic_combo=true at build time.
 	edges := []asset.Edge{
-		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "internet", DstType: "internet",
+		{SrcID: "vm-1", SrcType: "ec2_instance", DstID: "internet", DstType: "internet",
 			EdgeType: "exposed_to_internet", Properties: map[string]string{}},
 		{SrcID: "pod-1", SrcType: "k8s_pod", DstID: "internet", DstType: "internet",
 			EdgeType: "exposed_to_internet", Properties: map[string]string{}},
+		{SrcID: "vm-1", SrcType: "ec2_instance", DstID: "role-1", DstType: "iam_role", EdgeType: "has_role"},
+		{SrcID: "pod-1", SrcType: "k8s_pod", DstID: "role-1", DstType: "iam_role", EdgeType: "executes_as"},
 	}
 	build := map[string]NodeSignals{
-		"lb-1":  {HasKEV: true, Exploitable: true, MaxScore: 90, PrivescCount: 2},
-		"pod-1": {HasKEV: true, Exploitable: true, MaxScore: 80, PrivescCount: 3},
+		"vm-1":   {HasKEV: true, Exploitable: true, MaxScore: 90},
+		"pod-1":  {HasKEV: true, Exploitable: true, MaxScore: 80},
+		"role-1": {PrivescCount: 2},
 	}
 	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{build}))
 
@@ -185,14 +190,14 @@ func TestRefreshSignals_PreservesToxicComboAndCoversEveryLabel(t *testing.T) {
 	requireToxic := func(t *testing.T, when string) {
 		t.Helper()
 		for _, q := range []string{
-			`MATCH (n:Asset {id: "lb-1"}) RETURN n`,
+			`MATCH (n:Asset {id: "vm-1"}) RETURN n`,
 			`MATCH (n:K8sWorkload {id: "pod-1"}) RETURN n`,
 		} {
 			res, qErr := svc.RunCypher(ctx, q, 10, 10)
 			require.NoError(t, qErr, "%s: %s", when, q)
 			require.Len(t, res.Nodes, 1, "%s: %s", when, q)
 			require.True(t, res.Nodes[0].ToxicCombo,
-				"%s: %s — toxic_combo is exposed && privesc>0 and both hold", when, q)
+				"%s: %s — exposed, and its role has a privesc path", when, q)
 		}
 	}
 	requireToxic(t, "after full sync")
@@ -200,8 +205,9 @@ func TestRefreshSignals_PreservesToxicComboAndCoversEveryLabel(t *testing.T) {
 	// Now a signals-only refresh with CHANGED scores, and ToxicCombo/Exposed left false
 	// exactly as every real SignalSource leaves them.
 	refresh := map[string]NodeSignals{
-		"lb-1":  {HasKEV: true, Exploitable: true, MaxScore: 95, PrivescCount: 2},
-		"pod-1": {HasKEV: true, Exploitable: true, MaxScore: 85, PrivescCount: 3},
+		"vm-1":   {HasKEV: true, Exploitable: true, MaxScore: 95},
+		"pod-1":  {HasKEV: true, Exploitable: true, MaxScore: 85},
+		"role-1": {PrivescCount: 2},
 	}
 	require.NoError(t, svc.RefreshSignals(ctx, stubSignals{refresh}))
 
@@ -216,7 +222,7 @@ func TestRefreshSignals_PreservesToxicComboAndCoversEveryLabel(t *testing.T) {
 		"K8sWorkload was not refreshed — it still serves the previous build's max_score")
 
 	// And Asset still refreshes, so the rewrite did not trade one label for another.
-	res, err = svc.RunCypher(ctx, `MATCH (n:Asset {id: "lb-1"}) RETURN n`, 10, 10)
+	res, err = svc.RunCypher(ctx, `MATCH (n:Asset {id: "vm-1"}) RETURN n`, 10, 10)
 	require.NoError(t, err)
 	require.Len(t, res.Nodes, 1)
 	require.Equal(t, 95, res.Nodes[0].MaxScore)
@@ -240,20 +246,24 @@ func TestNodeSignals_CacheServesRealExposure(t *testing.T) {
 	require.NoError(t, err)
 	defer svc.Close()
 
-	assets := []asset.Asset{{ID: "lb-1", Name: "web", Type: "load_balancer", Provider: "aws"}}
-	edges := []asset.Edge{
-		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "internet", DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{}},
+	assets := []asset.Asset{
+		{ID: "vm-1", Name: "web", Type: "ec2_instance", Provider: "aws"},
+		{ID: "role-1", Name: "admin", Type: "iam_role", Provider: "aws", RiskScore: 30},
 	}
-	// lb-1 is in the rollup, so it IS prewarmed — the cache-hit path is the one under test.
-	sigs := map[string]NodeSignals{"lb-1": {HasKEV: true, MaxScore: 90, PrivescCount: 2}}
+	edges := []asset.Edge{
+		{SrcID: "vm-1", SrcType: "ec2_instance", DstID: "internet", DstType: "internet",
+			EdgeType: "exposed_to_internet", Properties: map[string]string{}},
+		{SrcID: "vm-1", SrcType: "ec2_instance", DstID: "role-1", DstType: "iam_role", EdgeType: "has_role"},
+	}
+	// vm-1 is in the rollup, so it IS prewarmed — the cache-hit path is the one under test.
+	sigs := map[string]NodeSignals{"vm-1": {HasKEV: true, MaxScore: 90}, "role-1": {PrivescCount: 2}}
 	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
 
-	got, err := svc.NodeSignals(ctx, "lb-1")
+	got, err := svc.NodeSignals(ctx, "vm-1")
 	require.NoError(t, err)
 	require.True(t, got.Exposed,
 		"the cache served Exposed=false for a confirmed internet-exposed asset; ladybug_blast drops "+
 			"the synthetic exposure peer and IsExposed lies, under-scoring it")
-	require.True(t, got.ToxicCombo, "toxic_combo is exposed && privesc>0 and both hold")
-	require.Equal(t, 2, got.PrivescCount, "the rollup fields must still come through")
+	require.True(t, got.ToxicCombo, "vm-1 is exposed and its role has a privesc path")
+	require.Equal(t, 90, got.MaxScore, "the rollup fields must still come through")
 }

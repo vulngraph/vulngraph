@@ -3075,12 +3075,12 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCheckJunkRateAlertExcludesGuardDuty", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
-		New: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
+		New: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
 		Why: "drops the aws_guardduty exclusion from the measurable-selector half of GraphCheckJunkRateHigh " +
 			"— aws_guardduty findings have no coded 'fixed' path anywhere in this codebase, so their junk " +
 			"rate sits near 1.0 forever regardless of real detection quality, the same permanently-firing " +
@@ -3092,9 +3092,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCheckJunkRateAlertExcludesEveryNoFixedPathSource", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
 		New: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
 			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\"}[10m])) == 1\n",
@@ -3111,17 +3111,17 @@ var mutations = []Mutation{
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
 		Old: "      - alert: GraphCheckJunkRateHigh\n" +
 			"        expr: |-\n" +
-			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
 			"        for: 24h\n" +
 			"        labels:\n" +
 			"          severity: warning\n",
 		New: "      - alert: GraphCheckJunkRateHigh\n" +
 			"        expr: |-\n" +
-			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
 			"        for: 24h\n" +
 			"        labels:\n" +
 			"          severity: critical\n",

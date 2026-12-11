@@ -17,6 +17,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 	"github.com/vulngraph/vulngraph/pkg/log"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
@@ -54,6 +55,10 @@ type RegistryImageSource struct {
 	MaxStreamBytes int64
 	// Timeout bounds one image pull. Zero uses defaultPullTimeout.
 	Timeout time.Duration
+	// Content, when set, searches the files the layer walk passes for
+	// provider secrets and known-malware hashes (contentscan). Nil scans no
+	// content.
+	Content *contentscan.Scanner
 }
 
 const (
@@ -143,6 +148,7 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 		files: walk.files, packages: walk.packages, annotations: annotations,
 		incomplete: walk.incomplete, languageGap: walk.languageGap,
 		executables: walk.execs.result(walk.incomplete),
+		content:     walk.contentResult(),
 	}, func() {}, nil
 }
 
@@ -286,6 +292,7 @@ type manifestFS struct {
 	incomplete  string
 	languageGap string
 	executables Executables
+	content     *contentscan.Result
 }
 
 func (m manifestFS) Open(name string) (fs.File, error) {
@@ -330,6 +337,14 @@ func (m manifestFS) LanguageGap() string { return m.languageGap }
 
 // Executables satisfies ExecutableInventory.
 func (m manifestFS) Executables() Executables { return m.executables }
+
+// ContentScan satisfies ContentInventory.
+func (m manifestFS) ContentScan() (contentscan.Result, bool) {
+	if m.content == nil {
+		return contentscan.Result{}, false
+	}
+	return *m.content, true
+}
 
 type manifestFile struct {
 	*bytes.Reader

@@ -1,0 +1,134 @@
+package imagevuln
+
+import (
+	"archive/tar"
+	"bytes"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
+)
+
+// Built at run time so the source holds nothing a secret scanner flags.
+var testToken = "gh" + "p_" + strings.Repeat("aB3", 12)
+
+// writeTar writes entries as an uncompressed tar stream.
+func writeTar(w io.Writer, entries ...entry) error {
+	tw := tar.NewWriter(w)
+	for _, e := range entries {
+		hdr := e.hdr
+		if err := tw.WriteHeader(&hdr); err != nil {
+			return err
+		}
+		if _, err := tw.Write(e.body); err != nil {
+			return err
+		}
+	}
+	return tw.Close()
+}
+
+// The walk hands the merged filesystem's files to the content scan: a secret
+// in a plain file, in a language manifest and in an executable is found, and
+// one whited out by a newer layer is not.
+func TestContentScan_LayerWalk(t *testing.T) {
+	src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{}, nil)}
+	base := layerOf(t, 0,
+		reg("app/.env", 0o644, "TOKEN="+testToken+"\n"),
+		reg("app/removed.env", 0o644, "TOKEN="+testToken+"x\n"),
+		reg("app/node_modules/x/package.json", 0o644, `{"name":"x","version":"1.0.0","token":"`+testToken+`"}`),
+	)
+	top := layerOf(t, 0,
+		reg("app/.wh.removed.env", 0o644, ""),
+		reg("usr/local/bin/run.sh", 0o755, "#!/bin/sh\nexport T="+testToken+"\n"),
+	)
+	w, err := src.readManifests(imageOf(t, base, top))
+	require.NoError(t, err)
+	res := w.contentResult()
+	require.NotNil(t, res)
+	require.True(t, res.Complete)
+	var paths []string
+	for _, h := range res.Hits {
+		paths = append(paths, h.Path)
+	}
+	require.ElementsMatch(t, []string{"/app/.env", "/app/node_modules/x/package.json", "/usr/local/bin/run.sh"}, paths)
+}
+
+// A walk that stopped early did not reach every file: the content scan is
+// incomplete, and the scan raises a coverage finding.
+func TestContentScan_IncompleteWalkIsAGap(t *testing.T) {
+	src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{}, nil)}
+	base := layerOf(t, 0, reg("app/.env", 0o644, "TOKEN="+testToken))
+	corrupt := layerOf(t, 700, reg("app/filler", 0o644, strings.Repeat("z", 4000)))
+	w, err := src.readManifests(imageOf(t, base, corrupt))
+	require.NoError(t, err)
+	res := w.contentResult()
+	require.False(t, res.Complete)
+	require.NotEmpty(t, res.Reason)
+
+	fs := contentFindings("image/sha256:a", "app:1", *res, time.Now())
+	require.Len(t, fs, 1)
+	require.Equal(t, "coverage", fs[0].Type)
+	require.Equal(t, ContentCoverageFindingID("sha256:a"), fs[0].ID)
+}
+
+// Without a content scanner the walk reads no bodies for it and reports none.
+func TestContentScan_OffByDefault(t *testing.T) {
+	w, err := RegistryImageSource{}.readManifests(imageOf(t, layerOf(t, 0, reg("app/.env", 0o644, "TOKEN="+testToken))))
+	require.NoError(t, err)
+	require.Nil(t, w.contentResult())
+	_, ok := contentOf(manifestFS{})
+	require.False(t, ok)
+}
+
+// A hit becomes a finding that names the location and fingerprint, never the
+// value.
+func TestContentFindings_NeverHoldTheSecret(t *testing.T) {
+	res := contentscan.Result{Complete: true, Hits: []contentscan.Hit{
+		{Kind: contentscan.KindSecret, Rule: "github-token", Title: "GitHub token", Path: "/app/.env", Line: 3, Fingerprint: "0123456789abcdef"},
+		{Kind: contentscan.KindMalware, Rule: "malware-sha256", Title: "Known malware hash", Path: "/usr/bin/x", Fingerprint: strings.Repeat("ab", 32)},
+	}}
+	fs := contentFindings("image/sha256:a", "app:1", res, time.Now())
+	require.Len(t, fs, 2)
+	require.Equal(t, ContentSource, fs[0].Source)
+	require.Equal(t, "secret", fs[0].Type)
+	require.Equal(t, finding.SeverityHigh, fs[0].Severity)
+	require.Equal(t, "/app/.env", fs[0].Metadata["path"])
+	require.Equal(t, "0123456789abcdef", fs[0].Metadata["fingerprint"])
+	require.Equal(t, "malware", fs[1].Type)
+	require.Equal(t, finding.SeverityCritical, fs[1].Severity)
+	for _, f := range fs {
+		require.NotContains(t, f.Description+f.Title, testToken)
+	}
+}
+
+// FuzzLayerContent walks an arbitrary layer with the content scan on: no
+// panic, and a scan reported complete only when the walk itself was.
+func FuzzLayerContent(f *testing.F) {
+	var buf bytes.Buffer
+	_ = writeTar(&buf, reg("app/.env", 0o644, "TOKEN="+testToken), reg("usr/bin/x", 0o755, "ELF"))
+	f.Add(buf.Bytes())
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, layerBytes []byte) {
+		layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(layerBytes)), nil
+		})
+		if err != nil {
+			return
+		}
+		src := RegistryImageSource{Content: contentscan.New(contentscan.Limits{MaxTotalBytes: 1 << 20, MaxFiles: 1000}, nil)}
+		w, err := src.readManifests(imageOf(t, layer))
+		if err != nil {
+			return
+		}
+		res := w.contentResult()
+		if res.Complete && w.incomplete != "" {
+			t.Fatalf("content scan complete over an incomplete walk: %s", w.incomplete)
+		}
+	})
+}

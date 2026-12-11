@@ -187,6 +187,27 @@ func TestImageVulnWorker_ResolvesCoverageOnceMatchable(t *testing.T) {
 	require.Equal(t, finding.ReasonFixed, findings.reasons[findings.resolved[0].ID])
 }
 
+// A content scan that searched every file resolves the coverage finding an
+// earlier, incomplete one opened; an incomplete one leaves it open.
+func TestImageVulnWorker_ResolvesContentCoverageWhenComplete(t *testing.T) {
+	images := &fakeImageStore{imgs: []asset.Asset{
+		{ID: "image/sha256:full", Type: "container_image", Metadata: map[string]string{"image_id": "sha256:full", "image_ref": "a"}},
+		{ID: "image/sha256:part", Type: "container_image", Metadata: map[string]string{"image_id": "sha256:part", "image_ref": "b"}},
+	}}
+	scanner := &fakeImageScanner{byDigest: map[string]imagevuln.Result{
+		"sha256:full": {ContentComplete: true},
+		"sha256:part": {},
+	}}
+	findings := &fakeFindingStore{list: []finding.Finding{
+		{ID: imagevuln.ContentCoverageFindingID("sha256:full")},
+		{ID: imagevuln.ContentCoverageFindingID("sha256:part")},
+	}}
+	w := &ImageVulnWorker{scanner: scanner, images: images, assets: &fakeIngester{}, findings: findings}
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshImageVulnArgs]{}))
+	require.Len(t, findings.resolved, 1)
+	require.Equal(t, imagevuln.ContentCoverageFindingID("sha256:full"), findings.resolved[0].ID)
+}
+
 func TestImageVulnWorker_NoImages(t *testing.T) {
 	w := &ImageVulnWorker{
 		scanner:  &fakeImageScanner{},

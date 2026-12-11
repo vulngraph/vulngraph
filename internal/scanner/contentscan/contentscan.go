@@ -1,0 +1,328 @@
+// Package contentscan looks inside the files of an image for provider
+// secrets and, when an offline list is configured, files whose SHA-256 is a
+// known malware hash. It never keeps a secret's value: a hit carries the rule,
+// the path, the line and a fingerprint (a truncated SHA-256 of the value).
+//
+// Everything it reads is untrusted, so every read is bounded: bytes per file,
+// bytes and files per image, hits kept, and a deadline. A scan that reaches
+// any of those bounds is incomplete, and an incomplete scan can show a secret
+// is there, never that the image holds none.
+package contentscan
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+)
+
+// Limits bounds one image's scan. A zero field takes its default.
+type Limits struct {
+	// MaxFileBytes: larger files are not searched for secrets.
+	MaxFileBytes int64
+	// MaxTotalBytes: bytes searched for secrets across the image.
+	MaxTotalBytes int64
+	// MaxFiles: files examined across the image.
+	MaxFiles int
+	// MaxHits: hits kept; one more makes the scan incomplete.
+	MaxHits int
+	// MaxHashFileBytes: larger files are not hashed for the malware list.
+	MaxHashFileBytes int64
+	// MaxHashTotalBytes: bytes hashed across the image.
+	MaxHashTotalBytes int64
+	// Deadline: wall time for the image's scan.
+	Deadline time.Duration
+}
+
+// Defaults for a zero Limits field.
+const (
+	DefaultMaxFileBytes      = 1 << 20
+	DefaultMaxTotalBytes     = 1 << 30
+	DefaultMaxFiles          = 100_000
+	DefaultMaxHits           = 200
+	DefaultMaxHashFileBytes  = 64 << 20
+	DefaultMaxHashTotalBytes = 1 << 30
+	DefaultDeadline          = 2 * time.Minute
+)
+
+func (l Limits) withDefaults() Limits {
+	if l.MaxFileBytes <= 0 {
+		l.MaxFileBytes = DefaultMaxFileBytes
+	}
+	if l.MaxTotalBytes <= 0 {
+		l.MaxTotalBytes = DefaultMaxTotalBytes
+	}
+	if l.MaxFiles <= 0 {
+		l.MaxFiles = DefaultMaxFiles
+	}
+	if l.MaxHits <= 0 {
+		l.MaxHits = DefaultMaxHits
+	}
+	if l.MaxHashFileBytes <= 0 {
+		l.MaxHashFileBytes = DefaultMaxHashFileBytes
+	}
+	if l.MaxHashTotalBytes <= 0 {
+		l.MaxHashTotalBytes = DefaultMaxHashTotalBytes
+	}
+	if l.Deadline <= 0 {
+		l.Deadline = DefaultDeadline
+	}
+	return l
+}
+
+// Hit kinds.
+const (
+	KindSecret  = "secret"
+	KindMalware = "malware"
+)
+
+// Hit is one secret or known-malware file. It never holds the secret.
+type Hit struct {
+	Kind  string
+	Rule  string
+	Title string
+	Path  string
+	// Line is the 1-based line of a secret, 0 for a malware hash.
+	Line int
+	// Fingerprint is the first 16 hex characters of the SHA-256 of the secret
+	// value (or the file's full SHA-256 for malware): enough to tell two
+	// hits apart and to match a known leaked value, not to recover it.
+	Fingerprint string
+}
+
+// Result is one image's scan.
+type Result struct {
+	Hits []Hit
+	// Complete is false when a bound stopped the scan or a file could not be
+	// read; Reason says which.
+	Complete bool
+	Reason   string
+	Files    int
+	Bytes    int64
+	// MalwareListed is whether a malware list was configured.
+	MalwareListed bool
+}
+
+// Scanner holds the rules and the optional malware list. Safe for concurrent
+// use; each image gets its own Session.
+type Scanner struct {
+	lim     Limits
+	malware map[[32]byte]string
+}
+
+// New builds a scanner. malware may be nil (no list).
+func New(lim Limits, malware map[[32]byte]string) *Scanner {
+	return &Scanner{lim: lim.withDefaults(), malware: malware}
+}
+
+// maxMalwareEntries bounds the list read from disk.
+const maxMalwareEntries = 10_000_000
+
+// LoadMalwareList reads an offline list of known-malware SHA-256 hashes: one
+// per line, a 64-character hex hash and an optional name after whitespace;
+// blank lines and lines starting with # are skipped. Nothing is fetched. A
+// malformed line fails the load, so a truncated list is never used as whole.
+func LoadMalwareList(path string) (map[[32]byte]string, error) {
+	f, err := os.Open(path) //nolint:gosec // an operator-configured path
+	if err != nil {
+		return nil, fmt.Errorf("LoadMalwareList: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	return parseMalwareList(f)
+}
+
+func parseMalwareList(r io.Reader) (map[[32]byte]string, error) {
+	out := map[[32]byte]string{}
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), 64<<10)
+	n := 0
+	for sc.Scan() {
+		n++
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		hash, name, _ := strings.Cut(line, " ")
+		if tab := strings.IndexByte(hash, '\t'); tab >= 0 {
+			hash, name = hash[:tab], hash[tab+1:]
+		}
+		b, err := hex.DecodeString(strings.ToLower(hash))
+		if err != nil || len(b) != 32 {
+			return nil, fmt.Errorf("parseMalwareList: line %d is not a SHA-256 hash", n)
+		}
+		if len(out) >= maxMalwareEntries {
+			return nil, fmt.Errorf("parseMalwareList: more than %d entries", maxMalwareEntries)
+		}
+		out[[32]byte(b)] = strings.TrimSpace(name)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("parseMalwareList: %w", err)
+	}
+	return out, nil
+}
+
+// Session scans one image.
+type Session struct {
+	s        *Scanner
+	start    time.Time
+	now      func() time.Time
+	res      Result
+	hashed   int64
+	stopped  bool
+	seenHits map[string]bool
+}
+
+// Start begins one image's scan.
+func (s *Scanner) Start() *Session {
+	return &Session{s: s, start: time.Now(), now: time.Now, res: Result{Complete: true, MalwareListed: len(s.malware) > 0},
+		seenHits: map[string]bool{}}
+}
+
+func (z *Session) stop(reason string) {
+	z.stopped = true
+	z.res.Complete = false
+	if z.res.Reason == "" {
+		z.res.Reason = reason
+	}
+}
+
+// Done reports whether the session stopped at a bound: further files are not
+// read, so the caller can skip their bodies.
+func (z *Session) Done() bool { return z.stopped }
+
+// File examines one regular file of the merged filesystem, reading at most
+// what the limits allow from r. size is the file's size from its header. A
+// read error from r is returned (the walk owns that reader); the scan is then
+// incomplete.
+func (z *Session) File(path string, size int64, r io.Reader) error {
+	if z.stopped {
+		return nil
+	}
+	lim := z.s.lim
+	if z.now().Sub(z.start) > lim.Deadline {
+		z.stop(fmt.Sprintf("the content scan ran past its %s deadline", lim.Deadline))
+		return nil
+	}
+	if z.res.Files >= lim.MaxFiles {
+		z.stop(fmt.Sprintf("the image has more than %d files to examine", lim.MaxFiles))
+		return nil
+	}
+	z.res.Files++
+	path = "/" + strings.TrimPrefix(path, "/")
+	searchable := size <= lim.MaxFileBytes && !skippedPath(path)
+	hashable := len(z.s.malware) > 0 && size <= lim.MaxHashFileBytes
+	if searchable && z.res.Bytes+size > lim.MaxTotalBytes {
+		z.stop(fmt.Sprintf("the image has more than %d bytes to search for secrets", lim.MaxTotalBytes))
+		return nil
+	}
+	if hashable && z.hashed+size > lim.MaxHashTotalBytes {
+		z.stop(fmt.Sprintf("the image has more than %d bytes to hash for the malware list", lim.MaxHashTotalBytes))
+		return nil
+	}
+	if !searchable && !hashable {
+		return nil
+	}
+	h := sha256.New()
+	var body []byte
+	if searchable {
+		var buf bytes.Buffer
+		n, err := io.Copy(&buf, io.LimitReader(r, size))
+		if err != nil {
+			z.stop("a file could not be read")
+			return fmt.Errorf("File %s: %w", path, err)
+		}
+		body = buf.Bytes()
+		z.res.Bytes += n
+		h.Write(body)
+	} else {
+		n, err := io.Copy(h, io.LimitReader(r, size))
+		if err != nil {
+			z.stop("a file could not be read")
+			return fmt.Errorf("File %s: %w", path, err)
+		}
+		z.hashed += n
+	}
+	if searchable {
+		z.hashed += int64(len(body))
+		for _, hit := range findSecrets(path, body) {
+			z.add(hit)
+		}
+	}
+	if hashable {
+		sum := [32]byte(h.Sum(nil))
+		if name, bad := z.s.malware[sum]; bad {
+			title := "Known malware hash"
+			if name != "" {
+				title += ": " + name
+			}
+			z.add(Hit{Kind: KindMalware, Rule: "malware-sha256", Title: title, Path: path, Fingerprint: hex.EncodeToString(sum[:])})
+		}
+	}
+	return nil
+}
+
+func (z *Session) add(h Hit) {
+	key := h.Rule + "\x00" + h.Path + "\x00" + h.Fingerprint
+	if z.seenHits[key] {
+		return
+	}
+	if len(z.res.Hits) >= z.s.lim.MaxHits {
+		z.stop(fmt.Sprintf("more than %d secret or malware hits", z.s.lim.MaxHits))
+		return
+	}
+	z.seenHits[key] = true
+	z.res.Hits = append(z.res.Hits, h)
+}
+
+// Incomplete records a reason the caller's own walk did not reach every file
+// (a layer it could not read).
+func (z *Session) Incomplete(reason string) {
+	z.res.Complete = false
+	if z.res.Reason == "" {
+		z.res.Reason = reason
+	}
+}
+
+// Result is the scan so far.
+func (z *Session) Result() Result { return z.res }
+
+// skippedPrefixes and skippedDirs are paths whose secrets are documentation
+// or test fixtures in nearly every image: package docs, man pages, and the
+// test directories language packages ship. A key there is not one a workload
+// uses. The Debian ssl-cert package's self-signed "snakeoil" key is the same
+// on no two machines but is a placeholder by design.
+var (
+	skippedPrefixes = []string{"/usr/share/doc/", "/usr/share/man/", "/usr/share/info/"}
+	skippedDirs     = []string{"/test/", "/tests/", "/testdata/", "/__tests__/", "/fixtures/", "/examples/", "/spec/"}
+	skippedFiles    = []string{"/etc/ssl/private/ssl-cert-snakeoil.key"}
+)
+
+func skippedPath(p string) bool {
+	for _, s := range skippedPrefixes {
+		if strings.HasPrefix(p, s) {
+			return true
+		}
+	}
+	for _, s := range skippedDirs {
+		if strings.Contains(p, s) {
+			return true
+		}
+	}
+	for _, s := range skippedFiles {
+		if p == s {
+			return true
+		}
+	}
+	return false
+}
+
+// fingerprint is the first 16 hex characters of the value's SHA-256.
+func fingerprint(v []byte) string {
+	sum := sha256.Sum256(v)
+	return hex.EncodeToString(sum[:8])
+}

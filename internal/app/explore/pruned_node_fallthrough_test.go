@@ -7,17 +7,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The behaviour these tests pin: Ladybug is a FILTERED projection of ClickHouse
-// (filterLadybugAssets prunes any asset with no retention edge and no risk score —
+// The behaviour these tests pin: The graph engine is a FILTERED projection of ClickHouse
+// (filterEngineAssets prunes any asset with no retention edge and no risk score —
 // typically many dns_record and dns_zone assets), so "zero rows, nil
-// error" from a Ladybug tier is byte-identical to "no such asset". Both tier
+// error" from a graph engine tier is byte-identical to "no such asset". Both tier
 // wrappers used to switch on err alone, which made a pruned node short-circuit
 // the ClickHouse tier that still holds it: GET /api/graph/expand answered 200
 // {"nodes":[],"edges":[]} and a seeded view answered 400 ErrNoSeed for an asset
 // the inventory lists.
 
 // graphRepo is a Repo stub that can return an empty-but-successful answer, the
-// way Ladybug does for a pruned node.
+// way the graph engine does for a pruned node.
 type graphRepo struct {
 	nodes []Node
 	edges []Edge
@@ -46,28 +46,28 @@ func TestFallbackRepo_PrunedNodeReachesClickHouse(t *testing.T) {
 	ctx := context.Background()
 	pruned := "arn:aws:route53:::record/foo.example.com/CNAME"
 
-	ladybug := graphRepo{} // pruned: empty, nil error
+	engine := graphRepo{} // pruned: empty, nil error
 	ch := graphRepo{
 		nodes: []Node{{ID: pruned, Type: "dns_record"}},
 		edges: []Edge{{SrcID: pruned, DstID: "zone-1", EdgeType: "member_of_zone"}},
 	}
 	obs := &countingObserver{}
-	r := NewFallbackRepo(ladybug, ch, obs)
+	r := NewFallbackRepo(engine, ch, obs)
 
 	seeds, err := r.MatchSeed(ctx, NodeMatch{IDs: []string{pruned}}, 1)
 	require.NoError(t, err)
-	require.Len(t, seeds, 1, "an ID-keyed seed Ladybug does not hold must be answered from ClickHouse, not reported absent")
+	require.Len(t, seeds, 1, "an ID-keyed seed the graph engine does not hold must be answered from ClickHouse, not reported absent")
 	require.Equal(t, "dns_record", seeds[0].Type)
 
 	edges, _, _, err := r.Neighbors(ctx, []string{pruned}, nil, DirectionBoth)
 	require.NoError(t, err)
-	require.Len(t, edges, 1, "an ID-keyed expand Ladybug does not hold must be answered from ClickHouse")
+	require.Len(t, edges, 1, "an ID-keyed expand the graph engine does not hold must be answered from ClickHouse")
 
 	require.Equal(t, []string{"seed", "neighbors"}, obs.ops,
 		"the fall-through must be counted — a zero rate on graph_explore_tier_empty_fallthrough_total is how this ships inert")
 }
 
-// A loaded node whose Ladybug answer is legitimately populated must NOT pay for a
+// A loaded node whose the graph engine answer is legitimately populated must NOT pay for a
 // ClickHouse round-trip, and a SELECTOR seed (types/provider, no ids) must keep
 // its empty answer: "no such assets in the traversable graph" is a true statement
 // about the graph, and falling through would seed views with the isolated nodes
@@ -85,7 +85,7 @@ func TestTierFallthrough_DoesNotFireForLoadedNodeOrSelectorSeed(t *testing.T) {
 	require.Equal(t, "loaded", seeds[0].ID)
 	require.Zero(t, chCalls)
 
-	// Selector seed with an empty Ladybug answer: stays empty, no fall-through.
+	// Selector seed with an empty the graph engine answer: stays empty, no fall-through.
 	r = NewFallbackRepo(graphRepo{}, ch, obs)
 	seeds, err = r.MatchSeed(ctx, NodeMatch{Types: []string{"dns_record"}}, 10)
 	require.NoError(t, err)

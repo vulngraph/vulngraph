@@ -235,7 +235,7 @@ function useDataAssets(lens: DataFilter) {
       const assetClasses = new Map<string, Set<string>>();
       const confidence = new Map<string, Record<string, string>>();
       for (const e of result.edges) {
-        // Ladybug returns the rel-table label ("ContainsData"); collectors/CH use the
+        // The graph engine returns the rel-table label ("ContainsData"); collectors/CH use the
         // edge_type ("contains_data"). Match either so parsing is source-agnostic.
         if (e.edge_type === "ContainsData" || e.edge_type === "contains_data") {
           if (!assetClasses.has(e.src_id)) assetClasses.set(e.src_id, new Set());

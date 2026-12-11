@@ -53,8 +53,8 @@ better than applying it.
   re-run after a partial failure is harmless.
 - A Go migration uses the same per-database Goose sequence and ledger as SQL.
   Register it on that database's provider, never Goose's process-global registry.
-- A change to what the Ladybug graph loads also bumps `SchemaVersion`
-  (`internal/app/graphstore/domain.go`); there is no in-place Ladybug migration.
+- A change to what the in-memory graph loads also bumps `SchemaVersion`
+  (`internal/app/graphstore/domain.go`); there is no in-place the graph engine migration.
 
 ## External-scanning retirement and authority upgrade
 

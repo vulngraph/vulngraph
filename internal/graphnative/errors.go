@@ -12,7 +12,7 @@ type Class int
 const (
 	// ClassRejected is a query the engine refuses before running it:
 	// unparseable, or naming an unknown table, property, variable or
-	// function. Its message starts like Ladybug's ("Parser exception:",
+	// function. Its message starts like the graph engine's ("Parser exception:",
 	// "Binder exception:", "Catalog exception:").
 	ClassRejected Class = iota
 	// ClassReadOnly is a write, DDL, IO or procedure statement.
@@ -39,9 +39,9 @@ func newError(class Class, format string, args ...any) *Error {
 // ErrResultLimit is returned by Rows.Next when the result budget runs out.
 var ErrResultLimit = errors.New("graphnative: result conversion budget exceeded")
 
-// interruptedMessage is Ladybug's message for an interrupted query.
+// interruptedMessage is the graph engine's message for an interrupted query.
 const interruptedMessage = "Interrupted."
 
-// bufferFullMessage is Ladybug's message when a result outgrows its buffer
+// bufferFullMessage is the graph engine's message when a result outgrows its buffer
 // pool; the executor uses it for a result over its cell cap.
 const bufferFullMessage = "Buffer manager exception: Unable to allocate memory! The buffer pool is full and no memory could be freed!"

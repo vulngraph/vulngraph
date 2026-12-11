@@ -7,7 +7,7 @@ import (
 )
 
 // gapQueries pin the dialect gaps closed after the first parity pass, each
-// measured on Ladybug first: n.*, join hints, recursive rel filters,
+// measured on the graph engine first: n.*, join hints, recursive rel filters,
 // weighted and openCypher shortest paths, SHORTEST bounds, quantifier and
 // comprehension forms, parameters and implicit casts.
 var gapQueries = []string{
@@ -28,7 +28,7 @@ var gapQueries = []string{
 	"MATCH p = (n:Asset {id:'lb-1'})-[r:HasRole]->(m) RETURN p.*",
 	"MATCH (n:Asset {id:'lb-1'})-[r*1..2]->(m) RETURN r.*",
 	"MATCH (n:Asset) WITH n.id AS x RETURN x.*",
-	// Join hints order Ladybug's joins; the native engine checks them.
+	// Join hints order the graph engine's joins; the native engine checks them.
 	"MATCH (a:Asset)-[r:HasRole]->(b:IamRole) HINT (a JOIN r) JOIN b RETURN a.id, b.id",
 	"MATCH (a:Asset)-[r:HasRole]->(b:IamRole) HINT a JOIN (r JOIN b) RETURN a.id, b.id",
 	"MATCH (a:Asset)-[r:HasRole]->(b:IamRole) HINT b JOIN (r JOIN a) RETURN a.id, b.id",
@@ -60,7 +60,7 @@ var gapQueries = []string{
 	"MATCH (a {id:'repo-1'})-[r*1..3 (e, n | {e.trust_type, e.subject}, {n.name, n.score})]->(b) RETURN r",
 	"MATCH (a {id:'repo-1'})-[r*1..3 (e, n | {e.trust_type AS t}, {n.name})]->(b) RETURN r",
 	"MATCH (a {id:'repo-1'})-[r*1..3 (e, n | {}, {})]->(b) RETURN r",
-	// A path through a projecting filter: Ladybug sometimes pads the
+	// A path through a projecting filter: The graph engine sometimes pads the
 	// projected nodes with the path's other keys as NULL, row by row; the
 	// native engine renders the projection alone. Values agree.
 	"MATCH p = (a {id:'repo-1'})-[r*1..3 (e, n | WHERE n.provider = 'aws' | {e.trust_type}, {n.name})]->(b) RETURN length(p), properties(nodes(p), 'name')",
@@ -94,7 +94,7 @@ var gapQueries = []string{
 	"MATCH p = (a {id:'lb-1'})-[r* WSHORTEST(via) 1..4]->(b {id:'role-2'}) RETURN p",
 	"MATCH p = (a {id:'lb-1'})-[r* ALL WSHORTEST(via) 1..4]->(b {id:'role-2'}) RETURN p",
 	"MATCH p = (a {id:'lb-1'})-[r* WSHORTEST(nosuch) 1..4]->(b {id:'role-2'}) RETURN p",
-	// openCypher path functions are not in Ladybug's grammar.
+	// openCypher path functions are not in the graph engine's grammar.
 	"MATCH p = shortestPath((a {id:'lb-1'})-[*1..4]->(b {id:'role-2'})) RETURN p",
 	"MATCH p = allShortestPaths((a {id:'lb-1'})-[*1..4]->(b {id:'role-2'})) RETURN p",
 	"MATCH (x:Asset) MATCH p = shortestPath((a {id:'lb-1'})-[*1..4]->(b)) RETURN p",
@@ -106,13 +106,13 @@ var gapQueries = []string{
 	"MATCH (a {id:'lb-1'})-[r* SHORTEST 2]->(b) RETURN b.id",
 	"MATCH (a {id:'lb-1'})-[r* SHORTEST]->(b) RETURN b.id",
 	"MATCH (a {id:'sg-1'})-[r* ALL SHORTEST 1..4]-(b) RETURN b.id, length(r)",
-	// TRAIL matches Ladybug; ACYCLIC does on acyclic data (see the
+	// TRAIL matches the graph engine; ACYCLIC does on acyclic data (see the
 	// deviation test below).
 	"MATCH (a {id:'ec2-1'})-[r* TRAIL 1..3]-(b) RETURN b.id, length(r)",
 	"MATCH (a {id:'sg-1'})-[r* TRAIL 0..4]-(b) RETURN b.id, length(r)",
 	"MATCH (a {id:'sg-2'})-[r* TRAIL 1..3]-(b) RETURN b.id, length(r)",
 	"MATCH (a {id:'lb-1'})-[r* ACYCLIC 1..3]->(b) RETURN b.id, length(r)",
-	// Quantifiers are named as Kùzu's lambda rewrite; comprehensions do not
+	// Quantifiers are named as the dialect's lambda rewrite; comprehensions do not
 	// exist in its grammar.
 	"RETURN all(x IN [1,2] WHERE x > 0), any(x IN [1,2] WHERE x > 1), none(x IN [1,2] WHERE x > 5), single(x IN [1,2] WHERE x = 1)",
 	"RETURN all(x IN [] WHERE x > 0), any(x IN [null] WHERE x > 1), all(x IN [1, null] WHERE x > 0)",

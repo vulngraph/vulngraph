@@ -63,7 +63,7 @@ type RespondWorker struct {
 	respond decider
 }
 
-// Timeout overrides River's 1-minute default. Decide chains the Ladybug BFS + a
+// Timeout overrides River's 1-minute default. Decide chains the graph engine BFS + a
 // ClickHouse ContextPack + an LLM call, which on a cold graph or CH contention
 // runs well past a minute; the default caused spurious mid-decision timeouts.
 func (RespondWorker) Timeout(_ *river.Job[DecideArgs]) time.Duration {

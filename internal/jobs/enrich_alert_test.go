@@ -211,12 +211,12 @@ func (g *flakyGraph) PrivescBucket(context.Context, string) (string, error) {
 
 func (g *flakyGraph) InternetHops(context.Context, string) (int, bool, error) {
 	if g.fail {
-		return 0, false, errors.New("ladybug down")
+		return 0, false, errors.New("graph engine down")
 	}
 	return g.hops, g.found, nil
 }
 
-// A failed graph read (or Ladybug missing the node mid-rebuild) carries the last
+// A failed graph read (or the graph engine missing the node mid-rebuild) carries the last
 // measured context forward: the fingerprint does not move, so the finding is
 // not re-enriched — once on the failure and again on recovery.
 func TestEnrichWorker_GraphReadErrorIsNotAStateChange(t *testing.T) {
@@ -235,9 +235,9 @@ func TestEnrichWorker_GraphReadErrorIsNotAStateChange(t *testing.T) {
 	work(t, w, f.ID)
 	assert.Equal(t, 1, e.calls, "every graph read failing must not look like a topology change")
 
-	g.fail, g.found = false, false // Ladybug mid-rebuild: node not loaded yet
+	g.fail, g.found = false, false // The graph engine mid-rebuild: node not loaded yet
 	work(t, w, f.ID)
-	assert.Equal(t, 1, e.calls, "a node Ladybug cannot see yet is not a reachability change")
+	assert.Equal(t, 1, e.calls, "a node the graph engine cannot see yet is not a reachability change")
 
 	g.found, g.exposed = true, false // a real change
 	work(t, w, f.ID)

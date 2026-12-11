@@ -39,7 +39,7 @@ the Helm chart's defaults request about 5 GiB of memory and 2.25 CPUs and cap
 them at 13 GiB and 7 CPUs, so give Docker at least 6 GB and 4 CPUs; the worker
 alone reserves 1280 MiB for the graph engine's buffer pool. On a small machine,
 set `IMAGE_SCAN_DISABLED=true` (no container-image sweep),
-or a lower `LADYBUG_BUFFER_MB` in `app.env`.
+or a lower `GRAPH_MEMORY_MB` in `app.env`.
 
 ## What runs
 
@@ -49,7 +49,7 @@ or a lower `LADYBUG_BUFFER_MB` in `app.env`.
 | `postgres`, `clickhouse` | datastores (named volumes `vulngraph_pgdata`, `vulngraph_chdata`) |
 | `migrate` | applies schema migrations, then exits; `serve`/`worker` start after it |
 | `serve` | UI + API on `127.0.0.1:8080` (loopback only) |
-| `worker` | connector syncs, enrichment, and the graph engine. `serve` reaches the engine at `worker:8090` on the compose network, authenticated with `LADYBUG_RPC_SECRET`; its snapshot lives in the `vulngraph_ladybug` volume |
+| `worker` | connector syncs, enrichment, and the graph engine. `serve` reaches the engine at `worker:8090` on the compose network, authenticated with `GRAPH_RPC_SECRET`; its snapshot lives in the `vulngraph_engine` volume |
 
 Settings live in two optional files:
 
@@ -94,7 +94,7 @@ containers source theirs in their entrypoint.
   stored credentials is gone.
 - **To back them up,** copy the contents of `vulngraph_secrets-app` apart from
   the database backups: `docker compose exec serve cat /secrets/env`.
-- **To use your own values** for `GRAPH_SECRET_KEY` or `LADYBUG_RPC_SECRET`, set
+- **To use your own values** for `GRAPH_SECRET_KEY` or `GRAPH_RPC_SECRET`, set
   them in `app.env`: an environment variable outranks the generated file. The
   datastore passwords are fixed when the data volumes are created.
 - This is an evaluation convenience. For production use the Helm chart, where you

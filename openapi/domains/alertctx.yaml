@@ -173,8 +173,8 @@ components:
         risk_score: { type: integer }
         risk_score_source:
           type: string
-          enum: [ladybug, stored]
-          description: 'ladybug = the graph-propagated (post-BFS) score; stored = the asset row''s pre-propagation score, served when the graph engine is unavailable or does not hold the asset.'
+          enum: [graph engine, stored]
+          description: 'graph engine = the graph-propagated (post-BFS) score; stored = the asset row''s pre-propagation score, served when the graph engine is unavailable or does not hold the asset.'
         last_seen: { type: string, format: date-time }
 
     AlertFindingRef:

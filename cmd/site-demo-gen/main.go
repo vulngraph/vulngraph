@@ -4,7 +4,7 @@
 //	go run ./cmd/site-demo-gen
 //
 // The graph is the demo connector's Acme estate run through the same pure steps
-// the worker applies before a Ladybug load: the collector, the CIEM analysis,
+// the worker applies before a graph engine load: the collector, the CIEM analysis,
 // the posture checks and the correlation rules. Nothing is drawn by hand.
 // TestDemoGraphIsFresh fails CI when the committed file is stale.
 package main

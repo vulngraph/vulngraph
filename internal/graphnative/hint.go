@@ -1,8 +1,8 @@
 package graphnative
 
-// hint.go — Kùzu join hints (MATCH … HINT (a JOIN r) JOIN b). A hint only
-// orders Ladybug's joins, never what matches, so the native engine checks
-// it as Ladybug's binder and planner do and then ignores it.
+// hint.go — the dialect join hints (MATCH … HINT (a JOIN r) JOIN b). A hint only
+// orders the graph engine's joins, never what matches, so the native engine checks
+// it as the graph engine's binder and planner do and then ignores it.
 
 import (
 	"slices"
@@ -18,7 +18,7 @@ type hintGraph struct {
 	ends        map[string][2]string
 }
 
-// checkHint refuses a hint Ladybug refuses, with its message, in its order
+// checkHint refuses a hint the graph engine refuses, with its message, in its order
 // (measured): a disconnected pattern, a name that is not a node or rel
 // pattern variable, an anonymous node or rel, a MULTI_JOIN over a non-rel,
 // a node or rel the hint leaves out, and a JOIN of two sides that share no
@@ -54,7 +54,7 @@ func (b *binder) checkHint(h *cypher.JoinNode, parts []*cypher.PatternPart) {
 	}
 	g.joinNodes(h)
 	if hasMultiJoin(h) {
-		// Ladybug's planner fails every multi-way join hint this schema's
+		// the graph engine's planner fails every multi-way join hint this schema's
 		// patterns allow (measured), as an engine error.
 		fail(ClassRuntime, "unordered_map::at: key not found")
 	}

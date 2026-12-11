@@ -101,7 +101,7 @@ func TestTFOwnership_MissingRepoNoEdge(t *testing.T) {
 
 // TestTFOwnershipSafeLiveTypes_ExcludesUnsafeRoutes pins the excluded live types.
 // subnet/elastic_ip/sqs_queue/ecr_repository/ecs_cluster are excluded because they
-// would mis-route or have no Ladybug node at all. security_group and ec2_instance are
+// would mis-route or have no graph engine node at all. security_group and ec2_instance are
 // excluded by scope choice although they are routable — widening to them is a
 // coverage change that should be made deliberately, not silently.
 func TestTFOwnershipSafeLiveTypes_ExcludesUnsafeRoutes(t *testing.T) {

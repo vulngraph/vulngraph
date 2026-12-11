@@ -77,12 +77,12 @@ func checkKind(table string, p graphschema.Prop, v Value) error {
 
 // copySanitizer is graphstore's csvSanitizer: the COPY files are
 // pipe-delimited, so the loader replaces a pipe or a line break inside a value
-// with a space before Ladybug ever sees it.
+// with a space before the graph engine ever sees it.
 var copySanitizer = strings.NewReplacer("|", " ", "\r\n", " ", "\r", " ", "\n", " ")
 
-// CopyValue is the value Ladybug stores for a value graphstore's COPY loader
+// CopyValue is the value the graph engine stores for a value graphstore's COPY loader
 // emits (node_rows.go appendNodeValues, repo.go edgeRowValue), so a graph
-// built through it holds what a COPY-loaded Ladybug graph holds:
+// built through it holds what a COPY-loaded in-memory graph holds:
 //
 //   - nil and the empty string load as NULL: COPY reads an empty CSV field as
 //     NULL for every column type, STRING included.

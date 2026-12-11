@@ -1,7 +1,7 @@
 package graphnative
 
 // temporal_ops.go — arithmetic on DATE, TIMESTAMP and INTERVAL: the
-// overloads Ladybug lists for + and - (measured), and nothing else.
+// overloads the graph engine lists for + and - (measured), and nothing else.
 
 import "github.com/vulngraph/vulngraph/internal/cypher"
 

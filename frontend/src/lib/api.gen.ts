@@ -1248,8 +1248,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Execute a raw Cypher query against the Ladybug graph engine
-         * @description Runs a Cypher query directly against the embedded Ladybug property graph.
+         * Execute a raw Cypher query against the in-memory graph engine
+         * @description Runs a Cypher query directly against the embedded the graph engine property graph.
          *     Read-only: queries containing CREATE, MERGE, SET, DELETE, DROP, COPY,
          *     ALTER, or CALL are rejected with 400 (as are multiple statements and
          *     query shapes the engine cannot run safely). A query the engine cannot
@@ -1259,7 +1259,7 @@ export interface paths {
          *     `violations` (field `query`), the same checks as
          *     `POST /api/graph/cypher/validate`. A query
          *     that exceeds the engine's per-query timeout is a 504. Results are capped
-         *     at max_nodes/max_edges. Returns 503 when the Ladybug graph engine is
+         *     at max_nodes/max_edges. Returns 503 when the in-memory graph engine is
          *     unavailable and 500 when it fails.
          */
         post: operations["queryCypher"];
@@ -1307,11 +1307,11 @@ export interface paths {
         put?: never;
         /**
          * Ask a question in natural language; get Cypher + results
-         * @description Translates a natural-language question into a read-only Ladybug Cypher
+         * @description Translates a natural-language question into a read-only Cypher
          *     query via the configured LLM, runs it against the graph, and returns both the
          *     results and the generated Cypher so the analyst can see, copy, and
          *     refine exactly what ran. Returns 400 when translation is unavailable
-         *     (no LLM provider configured) or 503 when the Ladybug engine is unavailable.
+         *     (no LLM provider configured) or 503 when the graph engine is unavailable.
          */
         post: operations["queryNL"];
         delete?: never;
@@ -1809,7 +1809,7 @@ export interface paths {
         put?: never;
         /**
          * Execute a saved query now (admin only)
-         * @description Manual trigger; records a run in the history. A manual run never alerts and never moves the change-detection baseline (last_run_at / last_result_count), which only a complete scheduled run advances. A result truncated at the row budget is returned with the truncation in `error`, and so is a result the graph engine flagged multi-hop-may-be-incomplete (a node table above one engine node group on an older worker, ladybug#1341; fixed in the pinned v0.22.3 engine).
+         * @description Manual trigger; records a run in the history. A manual run never alerts and never moves the change-detection baseline (last_run_at / last_result_count), which only a complete scheduled run advances. A result truncated at the row budget is returned with the truncation in `error`, and so is a result the graph engine flagged multi-hop-may-be-incomplete (a node table above one engine node group on an older worker, graph engine#1341; fixed in the pinned v0.22.3 engine).
          */
         post: operations["runSavedQuery"];
         delete?: never;
@@ -2680,10 +2680,10 @@ export interface components {
             domain: string;
             risk_score: number;
             /**
-             * @description ladybug = the graph-propagated (post-BFS) score; stored = the asset row's pre-propagation score, served when the graph engine is unavailable or does not hold the asset.
+             * @description graph engine = the graph-propagated (post-BFS) score; stored = the asset row's pre-propagation score, served when the graph engine is unavailable or does not hold the asset.
              * @enum {string}
              */
-            risk_score_source: "ladybug" | "stored";
+            risk_score_source: "graph" | "stored";
             /** Format: date-time */
             last_seen: string;
         };
@@ -3866,7 +3866,7 @@ export interface components {
             rows: {
                 [key: string]: unknown;
             }[];
-            /** @description Legacy warning from an older worker affected by ladybug#1341 (see GraphStatus). The pinned v0.22.3 engine fixes the bug and no longer sets this flag. */
+            /** @description Legacy warning from an older worker affected by the graph engine#1341 (see GraphStatus). The pinned v0.22.3 engine fixes the bug and no longer sets this flag. */
             multi_hop_may_be_incomplete?: boolean;
         };
         TranslateRequest: {
@@ -3904,7 +3904,7 @@ export interface components {
             rows: {
                 [key: string]: unknown;
             }[];
-            /** @description Legacy warning from an older worker affected by ladybug#1341 (see GraphStatus). The pinned v0.22.3 engine fixes the bug and no longer sets this flag. */
+            /** @description Legacy warning from an older worker affected by the graph engine#1341 (see GraphStatus). The pinned v0.22.3 engine fixes the bug and no longer sets this flag. */
             multi_hop_may_be_incomplete?: boolean;
             /** @description The Cypher query Claude generated and executed. */
             generated_cypher: string;
@@ -3972,7 +3972,7 @@ export interface components {
             last_built_at?: string;
             /** @description Seconds since last_built_at; absent with it. */
             stale_seconds?: number;
-            /** @description Legacy warning from workers using an engine before v0.22.0 (ladybug#1341). The pinned v0.22.3 engine fixes this bug and reports false after loading a graph. Absent when no build has recorded its table sizes, or the state is unknown. This field does not measure other forms of incompleteness. */
+            /** @description Legacy warning from workers using an engine before v0.22.0 (graph engine#1341). The pinned v0.22.3 engine fixes this bug and reports false after loading a graph. Absent when no build has recorded its table sizes, or the state is unknown. This field does not measure other forms of incompleteness. */
             multi_hop_may_be_incomplete?: boolean;
             /** @description Legacy warnings from older workers, sorted by label. Upgraded workers return none because v0.22.3 fixes the node-group bug. Absent when there are none or nothing was measured. */
             oversized_node_tables?: components["schemas"]["OversizedNodeTable"][];

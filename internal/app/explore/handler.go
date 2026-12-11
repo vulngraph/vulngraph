@@ -23,14 +23,14 @@ import (
 
 // CypherRunner executes a raw Cypher query (read-only). *graphstore.Service
 // satisfies this via its RunCypher method. When nil, the /api/graph/cypher
-// endpoint returns 503 (Ladybug not available).
+// endpoint returns 503 (graph engine not available).
 type CypherRunner interface {
 	RunCypher(ctx context.Context, query string, maxNodes, maxEdges int) (Result, error)
 }
 
 // NodeStatsProvider is the graph engine's own account of its size and build
 // state, behind GET /api/graph/{status,stats} and MCP get_graph_stats.
-// *graphstore.Service (in-process replica), *LadybugRPCRepo (worker RPC) and
+// *graphstore.Service (in-process replica), *EngineRPCRepo (worker RPC) and
 // *TieredStats satisfy it. When nil, Status reports not_configured and Stats
 // answers 503.
 type NodeStatsProvider interface {
@@ -49,7 +49,7 @@ type NamedQueryEntry struct {
 
 type Handler struct {
 	svc          *Service
-	cypher       CypherRunner      // optional; nil when Ladybug is not running
+	cypher       CypherRunner      // optional; nil when the graph engine is not running
 	nodeStats    NodeStatsProvider // optional; nil when no graph engine is configured
 	namedQueries []NamedQueryEntry
 	examples     []graphschema.Example // worked examples served with the schema
@@ -155,7 +155,7 @@ type nlResponse struct {
 }
 
 // NL handles POST /api/graph/nl — turns a natural-language question into a
-// Ladybug Cypher query via the configured LLM provider and executes it against
+// Cypher query via the configured LLM provider and executes it against
 // the graph in one step, within the requested (clamped) node/edge caps.
 // The response includes the generated Cypher so analysts can see, copy, and
 // refine it manually via POST /api/graph/cypher.
@@ -217,13 +217,13 @@ type cypherRequest struct {
 // Route: GET /api/graph/queries/health — authenticated (read-only, no data
 // returned; probe errors are logged, never echoed). An operator diagnostic: no
 // frontend page calls it (Explore marks a library query broken only after the
-// user runs it, so page load adds no Ladybug load).
+// user runs it, so page load adds no graph engine load).
 //
 // Healthy means "probed and did not error". That alone is not enough: a query
 // whose rel table is empty parses fine and returns nothing forever, so
 // `healthy: true` was reported for the three CIEM queries built on
 // CanEscalateTo while zero such edges existed, and for every query traversing
-// HasRole/ProtectedBy while those edges were being dropped at Ladybug load.
+// HasRole/ProtectedBy while those edges were being dropped at the graph engine load.
 // Empty is therefore reported separately — a parses-but-can-never-return query
 // is a real defect that must be visible, not a pass. Probed distinguishes "we
 // checked" from the parameterised entries we cannot check at all, which report
@@ -422,7 +422,7 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 }
 
 // Cypher executes a raw Cypher query and returns {nodes, edges, truncated}.
-// The Ladybug graphstore backs this; returns 503 when Ladybug is unavailable.
+// The graph engine graphstore backs this; returns 503 when the graph engine is unavailable.
 // Route: POST /api/graph/cypher.
 func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	if h.cypher == nil {

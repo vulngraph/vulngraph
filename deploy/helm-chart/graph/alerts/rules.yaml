@@ -14,7 +14,7 @@
 # Selector convention:
 #   component="worker"  — the pod that builds the graph and runs the sweeps. The
 #                         serve pod registers only QueueDepth/Connectors/Graph and
-#                         reports graph_ladybug_node_count 0 with serveLadybug disabled,
+#                         reports graph_engine_node_count 0 with serveEngine disabled,
 #                         so anything graph- or finding-shaped MUST pin the worker
 #                         or it will be averaged against a structural zero.
 #   max by (...)        — deduplicates the sources both pods do emit, and keeps
@@ -102,8 +102,8 @@ groups:
       # dip is over in well under a minute. graph-worker and graph-scanner are
       # a different shape: worker is replicas:1, maxUnavailable:1 ("kill old
       # pod first"), and /internal/graph/ready (graphstore.Handler.Ready)
-      # only returns 200 once Ladybug's initial sync from ClickHouse completes —
-      # deployment-worker.yaml's own comment documents this Ladybug rebuild as
+      # only returns 200 once the graph engine's initial sync from ClickHouse completes —
+      # deployment-worker.yaml's own comment documents this graph engine rebuild as
       # NORMAL, by-design unavailability on every worker deploy, lasting several
       # minutes (readinessProbe failureThreshold 30 x periodSeconds 10 = 300s of
       # grace alone). A 10m for: would leave that deploy little margin and risk
@@ -201,7 +201,7 @@ groups:
       # be found by hand running ClickHouse queries. This is the alert that says
       # so instead of every other alert quietly evaluating to nothing.
       - alert: GraphMetricsPipelineDown
-        expr: absent(graph_ladybug_node_count{namespace="__NAMESPACE__", component="worker"})
+        expr: absent(graph_engine_node_count{namespace="__NAMESPACE__", component="worker"})
         for: 30m
         labels:
           severity: warning
@@ -244,8 +244,8 @@ groups:
       # that is permanent irreducible attrition (cross-account root principals that
       # are not assets and never will be), and summing the two together would make
       # the alarm fire on every build and therefore mean nothing.
-      # 30m, not the file's 10m default: graph_ladybug_edge_type_rows is one of the
-      # gauges internal/obs/metrics.go only emits once the worker's first Ladybug
+      # 30m, not the file's 10m default: graph_engine_edge_type_rows is one of the
+      # gauges internal/obs/metrics.go only emits once the worker's first the graph engine
       # build completes after a restart (gated on a non-empty
       # GraphStats.EdgeTypeParity) — until then the series is wholly ABSENT, not
       # zero, and on a cold start under ClickHouse pressure that gap can approach
@@ -253,8 +253,8 @@ groups:
       # does not bridge that; it just moves the restart-gap bug the max_over_time
       # wrapper exists to fix from "pending clock resets" to "window closes
       # empty" — same failure, one hop later.
-      - alert: GraphLadybugEdgeLabelMismatch
-        expr: max by (namespace, edge_type) (max_over_time(graph_ladybug_edge_type_rows{namespace="__NAMESPACE__", component="worker", outcome="label_mismatch"}[30m])) > 0
+      - alert: GraphEngineEdgeLabelMismatch
+        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace="__NAMESPACE__", component="worker", outcome="label_mismatch"}[30m])) > 0
         for: 30m
         labels:
           severity: warning
@@ -284,12 +284,12 @@ groups:
       # rows are edges to pods dead past the 72h liveness cut, which would put
       # several edge types at a permanent, substantial "missing" share — a noise
       # floor a real regression could hide under. Those are outcome="endpoint_expired" now.
-      # 30m: graph_ladybug_edge_dangling_over_budget is gated the same way as
-      # graph_ladybug_edge_type_rows above — absent, not zero, until the first
-      # post-restart Ladybug build completes (minutes normally, longer on a cold
-      # start). See GraphLadybugEdgeLabelMismatch's comment for the mechanism.
-      - alert: GraphLadybugEdgeDanglingOverBudget
-        expr: max by (namespace, edge_type) (max_over_time(graph_ladybug_edge_dangling_over_budget{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
+      # 30m: graph_engine_edge_dangling_over_budget is gated the same way as
+      # graph_engine_edge_type_rows above — absent, not zero, until the first
+      # post-restart the graph engine build completes (minutes normally, longer on a cold
+      # start). See GraphEngineEdgeLabelMismatch's comment for the mechanism.
+      - alert: GraphEngineEdgeDanglingOverBudget
+        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_dangling_over_budget{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
         for: 1h
         labels:
           severity: warning
@@ -314,16 +314,16 @@ groups:
       # build's expired share against the immediately preceding build's own
       # (graphschema.EdgeType.ExpiredShareStepBudget, default 15 points, floor
       # 100 fetched rows on both sides) and publishes its own verdict, exactly
-      # as GraphLadybugEdgeDanglingOverBudget reads a worker-computed gauge rather
+      # as GraphEngineEdgeDanglingOverBudget reads a worker-computed gauge rather
       # than reimplementing the arithmetic in PromQL. A step this size is the
       # shape a load-set regression, a verification-query defect, or a collector
       # losing its high-water mark would all produce, though a legitimate mass
       # pod churn (a rolling deploy, a node pool upgrade) can produce the same
       # shape — this alert says "a human should look", not "this is a bug".
-      # 30m: graph_ladybug_edge_expired_share_step_change is gated the same way as
-      # graph_ladybug_edge_type_rows above (see GraphLadybugEdgeLabelMismatch's comment).
-      - alert: GraphLadybugEdgeExpiredShareStepChange
-        expr: max by (namespace, edge_type) (max_over_time(graph_ladybug_edge_expired_share_step_change{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
+      # 30m: graph_engine_edge_expired_share_step_change is gated the same way as
+      # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment).
+      - alert: GraphEngineEdgeExpiredShareStepChange
+        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_expired_share_step_change{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
         for: 1h
         labels:
           severity: warning
@@ -334,7 +334,7 @@ groups:
             that have expired (e.g. pods deleted a while ago) changed sharply compared to
             the previous graph rebuild. Some edge types are expected to sit near 100%
             expired by design, so what matters here is the SIZE of the jump
-            (graph_ladybug_edge_expired_share_step_delta shows the signed change), not the
+            (graph_engine_edge_expired_share_step_delta shows the signed change), not the
             absolute number. Check three things: whether this build's check for expired
             resources actually ran (a check that silently did not run looks identical to
             "nothing is expired"), whether there was a real mass churn event (a deploy,
@@ -348,13 +348,13 @@ groups:
       # series at all rather than a zero, so `== 0` alone would never have caught it.
       # `unless` covers both shapes: the series went to zero, or the series vanished.
       # The `unless` side's window is 30m, not 10m: that gauge is gated the same
-      # way as GraphLadybugEdgeLabelMismatch's metric above — absent, not zero,
-      # until the first post-restart Ladybug build completes.
-      - alert: GraphLadybugEdgeTypeStoppedLoading
+      # way as GraphEngineEdgeLabelMismatch's metric above — absent, not zero,
+      # until the first post-restart the graph engine build completes.
+      - alert: GraphEngineEdgeTypeStoppedLoading
         expr: |-
-          max by (namespace, edge_type) (max_over_time(graph_ladybug_edge_type_rows{namespace="__NAMESPACE__", component="worker", outcome="loaded"}[7d] offset 6h)) > 0
+          max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace="__NAMESPACE__", component="worker", outcome="loaded"}[7d] offset 6h)) > 0
           unless
-          max by (namespace, edge_type) (max_over_time(graph_ladybug_edge_type_rows{namespace="__NAMESPACE__", component="worker", outcome="loaded"}[30m])) > 0
+          max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace="__NAMESPACE__", component="worker", outcome="loaded"}[30m])) > 0
         for: 2h
         labels:
           severity: warning
@@ -377,11 +377,11 @@ groups:
       # tier, so it stays 1 even when the fetch as a whole fails. It stays because
       # it is the tier-misconfiguration detector — it does not see Inherit types
       # being starved by some other cause — so the completeness rule is the next one down.
-      # 30m: graph_ladybug_reach_edges_untruncated is gated the same way as
-      # graph_ladybug_edge_type_rows above (see GraphLadybugEdgeLabelMismatch's comment) —
-      # absent, not 1, until the first post-restart Ladybug build completes.
-      - alert: GraphLadybugReachEdgesTruncated
-        expr: min by (namespace) (min_over_time(graph_ladybug_reach_edges_untruncated{namespace="__NAMESPACE__", component="worker"}[30m])) == 0
+      # 30m: graph_engine_reach_edges_untruncated is gated the same way as
+      # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment) —
+      # absent, not 1, until the first post-restart the graph engine build completes.
+      - alert: GraphEngineReachEdgesTruncated
+        expr: min by (namespace) (min_over_time(graph_engine_reach_edges_untruncated{namespace="__NAMESPACE__", component="worker"}[30m])) == 0
         for: 2h
         labels:
           severity: warning
@@ -405,10 +405,10 @@ groups:
       # it goes stale enough to matter.
       #
       # 15m, not hours. Correlate runs every 30m, so this is "the very next sweep did
-      # not repair it". GraphLadybugEdgeTypeStoppedLoading, the closest existing rule,
+      # not repair it". GraphEngineEdgeTypeStoppedLoading, the closest existing rule,
       # sits at 2h — far too slow for a whole-graph regression.
-      - alert: GraphLadybugPublishRefused
-        expr: max by (namespace) (increase(graph_ladybug_publish_refused_total{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
+      - alert: GraphEnginePublishRefused
+        expr: max by (namespace) (increase(graph_engine_publish_refused_total{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
         for: 15m
         labels:
           severity: warning
@@ -420,19 +420,19 @@ groups:
             check refused to publish it — the platform keeps serving the previous, older
             graph instead of a corrupted one. Answers may be STALE but should still be
             correct. Search worker logs for "REBUILD ABANDONED" to see the exact counts
-            that tripped the check, and check graph_ladybug_edge_fetch_complete to see if
+            that tripped the check, and check graph_engine_edge_fetch_complete to see if
             the underlying data fetch itself failed. If this is actually a legitimate
             change (an account was removed, a bulk cleanup happened), the next rebuild
             should publish successfully and this clears on its own.
 
-      # The completeness signal graph_ladybug_reach_complete was mistaken for. It is 0
+      # The completeness signal graph_engine_reach_complete was mistaken for. It is 0
       # whenever a synced edge tier did not come back whole, which is upstream of every
       # other graph gauge: edges that were never fetched are never "dropped", never
       # "mismatched", and never visible in any aggregate.
-      # 30m: graph_ladybug_edge_fetch_complete is gated the same way as
-      # graph_ladybug_edge_type_rows above (see GraphLadybugEdgeLabelMismatch's comment).
-      - alert: GraphLadybugEdgeFetchIncomplete
-        expr: min by (namespace) (min_over_time(graph_ladybug_edge_fetch_complete{namespace="__NAMESPACE__", component="worker"}[30m])) == 0
+      # 30m: graph_engine_edge_fetch_complete is gated the same way as
+      # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment).
+      - alert: GraphEngineEdgeFetchIncomplete
+        expr: min by (namespace) (min_over_time(graph_engine_edge_fetch_complete{namespace="__NAMESPACE__", component="worker"}[30m])) == 0
         for: 30m
         labels:
           severity: warning
@@ -447,9 +447,9 @@ groups:
 
       # The asset half of the same signal: the asset load hit the sync row cap, so
       # the rebuild is refused like a partial edge fetch. Gated (and windowed) like
-      # graph_ladybug_edge_fetch_complete above.
-      - alert: GraphLadybugAssetFetchIncomplete
-        expr: min by (namespace) (min_over_time(graph_ladybug_asset_fetch_complete{namespace="__NAMESPACE__", component="worker"}[30m])) == 0
+      # graph_engine_edge_fetch_complete above.
+      - alert: GraphEngineAssetFetchIncomplete
+        expr: min by (namespace) (min_over_time(graph_engine_asset_fetch_complete{namespace="__NAMESPACE__", component="worker"}[30m])) == 0
         for: 30m
         labels:
           severity: warning
@@ -459,19 +459,19 @@ groups:
             The asset load for the graph rebuild hit the sync row limit
             (syncAssetLimit in internal/app/asset/repo.go), so the rebuilt graph may
             be missing assets. The rebuild is refused unless accept-on-repeat
-            publishes it anyway; check graph_ladybug_publish_refused_total and
-            graph_ladybug_publish_degraded_accepted_total to see which happened.
+            publishes it anyway; check graph_engine_publish_refused_total and
+            graph_engine_publish_degraded_accepted_total to see which happened.
 
       # accept-on-repeat published a shape that failed the check, because it arrived
       # twice and refusing forever would freeze the graph on an ever-staler copy. An
       # intended purge and a permanently broken producer are indistinguishable here by
       # construction, so this rule exists to force the human answer.
-      # by (namespace, reason), not just (namespace): graph_ladybug_publish_degraded_
+      # by (namespace, reason), not just (namespace): graph_engine_publish_degraded_
       # accepted_total carries a reason label (step/cold_start/monotonic) and the
       # description below treats the three as operationally distinct — aggregating
       # it away would make $labels.reason unavailable to the annotations.
-      - alert: GraphLadybugDegradedGraphAccepted
-        expr: max by (namespace, reason) (increase(graph_ladybug_publish_degraded_accepted_total{namespace="__NAMESPACE__", component="worker"}[1h])) > 0
+      - alert: GraphEngineDegradedGraphAccepted
+        expr: max by (namespace, reason) (increase(graph_engine_publish_degraded_accepted_total{namespace="__NAMESPACE__", component="worker"}[1h])) > 0
         for: 5m
         labels:
           severity: warning
@@ -492,10 +492,10 @@ groups:
       # Legitimate hour-over-hour change in edge volume is small (on the order of
       # 1%), so a drop below 0.85 is a broken build, not churn. The window is one
       # hour (`offset 1h`), matching the description below.
-      - alert: GraphLadybugEdgeVolumeCollapse
+      - alert: GraphEngineEdgeVolumeCollapse
         expr: |-
-          max by (namespace) (graph_ladybug_edges_loaded{namespace="__NAMESPACE__", component="worker"})
-          / max by (namespace) (graph_ladybug_edges_loaded{namespace="__NAMESPACE__", component="worker"} offset 1h)
+          max by (namespace) (graph_engine_edges_loaded{namespace="__NAMESPACE__", component="worker"})
+          / max by (namespace) (graph_engine_edges_loaded{namespace="__NAMESPACE__", component="worker"} offset 1h)
           < 0.85
         for: 10m
         labels:
@@ -509,7 +509,7 @@ groups:
             partially completed (an incomplete rebuild here actively deletes existing
             relationships rather than just failing to add new ones). This should
             normally be caught and rejected automatically before publishing (see
-            GraphLadybugPublishRefused) — if it was not, either the running binary predates
+            GraphEnginePublishRefused) — if it was not, either the running binary predates
             that safety check or something is bypassing it.
 
       # Without a memory alert, worker OOMKills are only visible in restart counts.
@@ -562,10 +562,10 @@ groups:
       # the non-Go peak and the memory limit (graphstore.NodeBudget carries the
       # arithmetic), leaving a margin of warning before the limit is reached. It is deliberately NOT the primary memory signal —
       # GraphWorkerMemoryPeakNearLimit above is.
-      - alert: GraphLadybugNodeBudgetExceeded
+      - alert: GraphEngineNodeBudgetExceeded
         expr: |
-          max by (namespace) (max_over_time(graph_ladybug_node_count{namespace="__NAMESPACE__", component="worker"}[10m]))
-            > max by (namespace) (max_over_time(graph_ladybug_node_budget{namespace="__NAMESPACE__", component="worker"}[10m]))
+          max by (namespace) (max_over_time(graph_engine_node_count{namespace="__NAMESPACE__", component="worker"}[10m]))
+            > max by (namespace) (max_over_time(graph_engine_node_budget{namespace="__NAMESPACE__", component="worker"}[10m]))
         for: 1h
         labels:
           severity: warning
@@ -581,10 +581,10 @@ groups:
             resource type in the graph is dead weight — carrying no useful relationships
             (DNS-record nodes are a typical candidate).
 
-      # 30m: graph_ladybug_edge_cap_hit is gated the same way as
-      # graph_ladybug_edge_type_rows above (see GraphLadybugEdgeLabelMismatch's comment).
-      - alert: GraphLadybugEdgeCapHit
-        expr: max by (namespace, edge_type) (max_over_time(graph_ladybug_edge_cap_hit{namespace="__NAMESPACE__", component="worker"}[30m])) == 1
+      # 30m: graph_engine_edge_cap_hit is gated the same way as
+      # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment).
+      - alert: GraphEngineEdgeCapHit
+        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_cap_hit{namespace="__NAMESPACE__", component="worker"}[30m])) == 1
         for: 6h
         labels:
           severity: warning
@@ -601,10 +601,10 @@ groups:
       # internet node poisons internet_hops to 0 for everything downstream of it,
       # which is the reach-poisoning bug class: a single bad edge can push many
       # findings falsely high at once. Steady state is 0.
-      # 30m: graph_ladybug_identity_zero_hop is gated the same way as
-      # graph_ladybug_edge_type_rows above (see GraphLadybugEdgeLabelMismatch's comment).
-      - alert: GraphLadybugIdentityZeroHop
-        expr: max by (namespace) (max_over_time(graph_ladybug_identity_zero_hop{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
+      # 30m: graph_engine_identity_zero_hop is gated the same way as
+      # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment).
+      - alert: GraphEngineIdentityZeroHop
+        expr: max by (namespace) (max_over_time(graph_engine_identity_zero_hop{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
         for: 30m
         labels:
           severity: warning
@@ -624,14 +624,14 @@ groups:
       # "Every resource suddenly internet-reachable" is the leading symptom, and a
       # static threshold cannot express it because the healthy rate is a property of
       # the estate. Compare against the same series a day earlier instead.
-      # Both windows are 30m, not 10m: graph_ladybug_reachability_rate is gated the
-      # same way as graph_ladybug_edge_type_rows above (see
-      # GraphLadybugEdgeLabelMismatch's comment) — absent, not a rate, until the
-      # first post-restart Ladybug build completes.
-      - alert: GraphLadybugReachabilityRateStep
+      # Both windows are 30m, not 10m: graph_engine_reachability_rate is gated the
+      # same way as graph_engine_edge_type_rows above (see
+      # GraphEngineEdgeLabelMismatch's comment) — absent, not a rate, until the
+      # first post-restart the graph engine build completes.
+      - alert: GraphEngineReachabilityRateStep
         expr: |-
-          max by (namespace) (max_over_time(graph_ladybug_reachability_rate{namespace="__NAMESPACE__", component="worker"}[30m]))
-          - max by (namespace) (max_over_time(graph_ladybug_reachability_rate{namespace="__NAMESPACE__", component="worker"}[30m] offset 1d))
+          max by (namespace) (max_over_time(graph_engine_reachability_rate{namespace="__NAMESPACE__", component="worker"}[30m]))
+          - max by (namespace) (max_over_time(graph_engine_reachability_rate{namespace="__NAMESPACE__", component="worker"}[30m] offset 1d))
           > 0.2
         for: 1h
         labels:
@@ -648,8 +648,8 @@ groups:
       # Correlate runs every 30m by default (jobs.defaultCorrelateInterval), so 4h is
       # eight missed sweeps. A worker that stops rebuilding keeps serving the last
       # graph and answering queries normally — nothing else notices.
-      - alert: GraphLadybugRebuildStalled
-        expr: time() - max by (namespace) (max_over_time(graph_ladybug_last_built_timestamp_seconds{namespace="__NAMESPACE__", component="worker"}[10m])) > 14400
+      - alert: GraphEngineRebuildStalled
+        expr: time() - max by (namespace) (max_over_time(graph_engine_last_built_timestamp_seconds{namespace="__NAMESPACE__", component="worker"}[10m])) > 14400
         for: 30m
         labels:
           severity: warning
@@ -734,7 +734,7 @@ groups:
       # gap: the series vanishing for even one evaluation resets that instance's
       # pending countdown to zero. With for: 24h, every check_id would need 24
       # continuous hours with no scrape gap to ever reach firing. Fix: bridge the
-      # restart gap the same way GraphLadybugEdgeTypeStoppedLoading/
+      # restart gap the same way GraphEngineEdgeTypeStoppedLoading/
       # GraphWorkerMemoryPeakNearLimit already do in this file — max_over_time on
       # the junk-rate side (a real high value is never hidden by widening the
       # window, only a momentary absence is bridged) and min_over_time on the
@@ -885,7 +885,7 @@ groups:
       # internal/obs/alerts_test.go: it depends on ClickHouse merge timing with no
       # measured cadence to size a threshold against), Missing has no such
       # dependency — it is a plain "did every writer set this column" invariant,
-      # same shape as GraphLadybugIdentityZeroHop's "must be 0" below. A non-zero
+      # same shape as GraphEngineIdentityZeroHop's "must be 0" below. A non-zero
       # reading means some write path inserts finding rows without a first
       # observation, which the min-over-nonzero read in scoring deliberately
       # hides rather than misusing "unknown" as a demotion (age.go's own doc) —
@@ -1345,7 +1345,7 @@ groups:
       # even though the sweep is healthy and actively working —
       # correlate.go's own periodic registration delays the first post-restart
       # attempt 5 minutes on purpose (avoid hammering ClickHouse during the sync/
-      # enrich/Ladybug boot storm), and that same boot-storm contention can stretch a
+      # enrich/the graph engine boot storm), and that same boot-storm contention can stretch a
       # full sweep well past its steady-state time. 40m leaves real
       # margin above the cold-start cost while staying a small fraction of both
       # the 90-minute staleness condition above and the 48h topology-deletion
@@ -1431,16 +1431,16 @@ groups:
             underlying data view is timing out or tripping its row limit — both surface
             as a sweep error.
 
-      # A Ladybug rebuild gate that never matches (e.g. one keyed on a value that
+      # A graph engine rebuild gate that never matches (e.g. one keyed on a value that
       # changes every sweep regardless of content) turns every sync into a full,
       # multi-minute rebuild that consumes a large share of the graph queue. No
       # other metric can express it: the rebuild histogram only samples runs that
       # happen, so "every sync is a full sync" has no other shape. This does.
-      - alert: GraphLadybugSyncAlwaysFullRebuild
+      - alert: GraphEngineSyncAlwaysFullRebuild
         expr: |-
-          sum by (namespace) (rate(graph_ladybug_sync_total{namespace="__NAMESPACE__", path=~"noop|signals|unread"}[6h])) == 0
+          sum by (namespace) (rate(graph_engine_sync_total{namespace="__NAMESPACE__", path=~"noop|signals|unread"}[6h])) == 0
             and
-          sum by (namespace) (rate(graph_ladybug_sync_total{namespace="__NAMESPACE__", path="full"}[6h])) > 0
+          sum by (namespace) (rate(graph_engine_sync_total{namespace="__NAMESPACE__", path="full"}[6h])) > 0
         for: 6h
         labels:
           severity: warning
@@ -1455,7 +1455,7 @@ groups:
             by changing the shortcut logic — the shortcut is working correctly, it just
             can never trigger given how much the environment changes. The actionable
             lever is making the full rebuild itself cheaper (use
-            graph_ladybug_rebuild_phase_seconds to see which phase is slowest). Only treat
+            graph_engine_rebuild_phase_seconds to see which phase is slowest). Only treat
             this as an actual bug if the resource count in the graph is completely flat
             and it is still doing a full rebuild every time.
 

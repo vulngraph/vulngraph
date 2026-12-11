@@ -49,11 +49,11 @@ type relEndpoints struct {
 	prop []relProp
 }
 
-// ladybugRelProps overrides the CSV property columns for rel tables whose DDL
+// engineRelProps overrides the CSV property columns for rel tables whose DDL
 // column names differ from the default single {via ← via}. Keys must be Loaded
-// rels in the graphschema registry; TestLadybugRelSpecMatchesDDL pins every column
+// rels in the graphschema registry; TestEngineRelSpecMatchesDDL pins every column
 // name to its CREATE REL TABLE statement.
-var ladybugRelProps = map[string][]relProp{
+var engineRelProps = map[string][]relProp{
 	"GitHubAppInstallation":   {{"evidence", "evidence"}, {"coverage", "coverage"}, {"execution", "execution"}, {"permissions", "permissions"}, {"condition", "condition"}, {"scope", "scope"}},
 	"GitHubInstallationGrant": {{"evidence", "evidence"}, {"coverage", "coverage"}, {"execution", "execution"}, {"permissions", "permissions"}, {"condition", "condition"}, {"scope", "scope"}},
 	"GitHubGrantRepository":   {{"evidence", "evidence"}, {"coverage", "coverage"}, {"execution", "execution"}, {"permissions", "permissions"}, {"condition", "condition"}, {"scope", "scope"}},
@@ -106,17 +106,17 @@ var ladybugRelProps = map[string][]relProp{
 	"DefinedInIamRole": {{"confidence", "confidence"}, {"provenance", "provenance"}},
 }
 
-// ladybugRelSpec is the per-rel-table schema for the COPY path. It covers ONLY the
-// rel tables loaded into Ladybug — derived from the graphschema registry's Loaded
+// engineRelSpec is the per-rel-table schema for the COPY path. It covers ONLY the
+// rel tables loaded into the graph engine — derived from the graphschema registry's Loaded
 // flag (each unloaded rel carries a DropReason there). Edges mapping
 // to any rel table absent here are skipped at insert time; they remain in the
 // Go edge slice for risk computation and the snapshot.
-var ladybugRelSpec = buildLadybugRelSpec()
+var engineRelSpec = buildEngineRelSpec()
 
-func buildLadybugRelSpec() map[string]relEndpoints {
+func buildEngineRelSpec() map[string]relEndpoints {
 	spec := map[string]relEndpoints{}
 	for _, r := range graphschema.LoadedRels() {
-		props, ok := ladybugRelProps[r.Name]
+		props, ok := engineRelProps[r.Name]
 		if !ok {
 			props = []relProp{{"via", "via"}}
 		}
@@ -125,11 +125,11 @@ func buildLadybugRelSpec() map[string]relEndpoints {
 	return spec
 }
 
-// ladybugQueryableRelTable reports whether a rel table is loaded into Ladybug. Source
-// of truth is ladybugRelSpec; TestLadybugQueryableRelTablesCoverNamedQueries pins it to
+// engineQueryableRelTable reports whether a rel table is loaded into the graph engine. Source
+// of truth is engineRelSpec; TestEngineQueryableRelTablesCoverNamedQueries pins it to
 // the rel types named_queries.go actually traverses.
-func ladybugQueryableRelTable(relTable string) bool {
-	_, ok := ladybugRelSpec[relTable]
+func engineQueryableRelTable(relTable string) bool {
+	_, ok := engineRelSpec[relTable]
 	return ok
 }
 
@@ -301,7 +301,7 @@ func loadGraph(ctx context.Context, ld GraphLoader, assets []asset.Asset, edges 
 		Int("dropped_label_mismatch", stats.droppedLabelMismatch)
 	if stats.droppedUnsafeID > 0 {
 		logger.Warn().Int("dropped_unsafe_id", stats.droppedUnsafeID).
-			Msg("graphstore: assets whose id contains a pipe or line break were not loaded into Ladybug (the COPY format cannot carry them); their edges drop as endpoint-missing")
+			Msg("graphstore: assets whose id contains a pipe or line break were not loaded into the graph engine (the COPY format cannot carry them); their edges drop as endpoint-missing")
 	}
 	if over := stats.danglingOverBudget(); len(over) > 0 {
 		// Warn, not Info: an edge type losing more of its rows to unknown ids than

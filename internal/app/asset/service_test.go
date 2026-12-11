@@ -889,7 +889,7 @@ func TestResolveID_UsesEqualityLookupNotSubstringScan(t *testing.T) {
 }
 
 // The default blast walk follows each edge the way an attacker moves along it
-// (graphschema.AttackDirection), matching the Ladybug walk: sg_allows_from is
+// (graphschema.AttackDirection), matching the graph engine walk: sg_allows_from is
 // walked dst→src, connected_via_sg both ways, accesses_secret src→dst only.
 func TestBlastRadius_FollowsAttackerDirection(t *testing.T) {
 	repo := newFakeRepo()

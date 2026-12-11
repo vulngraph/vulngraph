@@ -5,7 +5,7 @@ package graphnative
 // next projection is DISTINCT, or aggregates only with DISTINCT, MIN or
 // MAX, or the pattern is an EXISTS), every walk to one endpoint yields the
 // same row: one breadth-first sweep per depth replaces enumerating walks,
-// the way Ladybug's factorised plan avoids them.
+// the way the graph engine's factorised plan avoids them.
 
 import (
 	"strings"

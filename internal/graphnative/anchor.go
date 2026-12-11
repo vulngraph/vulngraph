@@ -9,7 +9,7 @@ type anchorKey struct{ part, node int }
 // with an id lookup, else the node with the fewest candidates. A node whose
 // own WHERE conjuncts read nothing else is counted by those conjuncts, over
 // a scan cached for the run: a selective filter at the far end of a chain
-// is where the chain starts, as Ladybug's planner starts it (an ENDS WITH
+// is where the chain starts, as the graph engine's planner starts it (an ENDS WITH
 // on the last node of (a)-[*2..4]->(b)-[]->(c) is the anchor, not a's
 // table).
 func (s *matchSink) chooseAnchor(pi int, p *partPlan, row []any) int {

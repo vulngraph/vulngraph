@@ -81,7 +81,7 @@ func TestCypher_RPCCarriesTheMultiHopFlag(t *testing.T) {
 			_, _ = w.Write([]byte(body))
 		})
 		srv := httptest.NewServer(mux)
-		rpc := NewLadybugRPCRepo(srv.URL, "")
+		rpc := NewEngineRPCRepo(srv.URL, "")
 		h := NewHandler(NewService(graph()), rpc)
 		rec := httptest.NewRecorder()
 		h.Cypher(rec, httptest.NewRequest(http.MethodPost, "/api/graph/cypher",
@@ -105,7 +105,7 @@ func TestCypherRPC_OmittedLegacyReachIsUnknown(t *testing.T) {
 		_, _ = w.Write([]byte(`{"nodes":[{"id":"omitted","exposed":true},{"id":"null","internet_hops":null},{"id":"malformed","internet_hops":"0"},{"id":"overflow","internet_hops":9223372036854775808},{"id":"far","internet_hops":4},{"id":"old-none","internet_hops":-1},{"id":"old-three","internet_hops":3}],"edges":[]}`))
 	}))
 	defer srv.Close()
-	rpc := NewLadybugRPCRepo(srv.URL, "")
+	rpc := NewEngineRPCRepo(srv.URL, "")
 	h := NewHandler(NewService(graph()), rpc)
 	rec := httptest.NewRecorder()
 	h.Cypher(rec, httptest.NewRequest(http.MethodPost, "/api/graph/cypher", strings.NewReader(`{"query":"MATCH (n:Asset) RETURN n"}`)))

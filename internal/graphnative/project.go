@@ -377,7 +377,7 @@ func (st *aggState) result(a *aggSpec) any {
 
 func (s *aggSink) done() {
 	// With no grouping keys an aggregate over no rows is still one row
-	// (count 0, collect [], the others NULL), as in Ladybug.
+	// (count 0, collect [], the others NULL), as in the graph engine.
 	if len(s.groups) == 0 && len(s.st.keys) == 0 {
 		s.groups = append(s.groups, &aggGroup{row: make([]any, s.r.nslots), states: make([]aggState, len(s.st.aggs))})
 	}

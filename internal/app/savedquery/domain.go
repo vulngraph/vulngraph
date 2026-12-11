@@ -18,11 +18,11 @@ var (
 	// not a measurement of the full result set and must not become the baseline.
 	ErrResultTruncated = errors.New("savedquery: result truncated at the row budget — completeness unknown")
 	// ErrMultiHopMayBeIncomplete: the graph engine that answered has a node
-	// table above one engine node group (ladybug#1341), so a multi-hop or
+	// table above one engine node group (graph engine#1341), so a multi-hop or
 	// variable-length match may have missed relationships. The run is recorded
 	// and the baseline moves (single-hop matches are unaffected and it is the
 	// only measurement there is), but its status says it may be incomplete.
-	ErrMultiHopMayBeIncomplete = errors.New("savedquery: multi-hop results may be incomplete — a graph node table is above one engine node group (ladybug#1341)")
+	ErrMultiHopMayBeIncomplete = errors.New("savedquery: multi-hop results may be incomplete — a graph node table is above one engine node group (graph engine#1341)")
 	// ErrAlertUndelivered: a change alert reached no channel. The baseline is
 	// kept so the next scheduled run detects the same change and retries.
 	ErrAlertUndelivered = errors.New("savedquery: change alert was not delivered")
@@ -104,7 +104,7 @@ const (
 )
 
 // Status is ok for a run with no error, truncated for one that hit the row
-// budget (its counts are partial), incomplete for one the graph engine flagged
+// budget (its counts are partial), incomplete for one graph engine flagged
 // multi-hop-may-be-incomplete, and failed for anything else — including a
 // change alert that was not delivered or matched no channel.
 func (r Run) Status() string {

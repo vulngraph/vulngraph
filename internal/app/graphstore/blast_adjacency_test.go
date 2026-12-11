@@ -8,7 +8,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-// TestBuildBlastAdjacency_ConnectedViaSGReachable is the same-as-Ladybug pinning
+// TestBuildBlastAdjacency_ConnectedViaSGReachable is the same-as-graph-engine pinning
 // test the design note calls for: BlastRadius's retained Go
 // adjacency is pinned to graphschema.LoadedRels(), not ExpandRels() (which
 // neighbors()/the UI drill-down use and which deliberately excludes
@@ -33,7 +33,7 @@ func TestBuildBlastAdjacency_ConnectedViaSGReachable(t *testing.T) {
 	require.Equal(t, "sg-1", neighbors[0].id)
 	require.Equal(t, "connected_via_sg", neighbors[0].edgeType)
 
-	// End-to-end through the Service methods ladybugBlastProvider.BlastRadius
+	// End-to-end through the Service methods engineBlastProvider.BlastRadius
 	// actually calls: the seed resolves, and the SG-only hop is walked.
 	svc := &Service{}
 	svc.blastAdj.Store(adj)
@@ -52,15 +52,15 @@ func TestBuildBlastAdjacency_ConnectedViaSGReachable(t *testing.T) {
 }
 
 // TestBuildBlastAdjacency_PrunedEndpointExcluded verifies the second admission
-// condition: an edge whose destination was pruned by filterLadybugAssets (absent
+// condition: an edge whose destination was pruned by filterEngineAssets (absent
 // from the loaded asset slice) must not appear in the adjacency, even though
 // its edge type is loaded — bulkSyncCopy's COPY step would drop that edge for
 // the identical reason (missing endpoint node), so a Go adjacency that kept it
-// would reach further than Ladybug itself ever could.
+// would reach further than the graph engine itself ever could.
 func TestBuildBlastAdjacency_PrunedEndpointExcluded(t *testing.T) {
 	assets := []asset.Asset{
 		{ID: "i-1", Name: "instance-1", Type: "ec2_instance", Provider: "aws"},
-		// "dns-1" deliberately absent — simulates filterLadybugAssets pruning it.
+		// "dns-1" deliberately absent — simulates filterEngineAssets pruning it.
 	}
 	edges := []asset.Edge{
 		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "dns-1", DstType: "dns_record", EdgeType: "connected_via_sg"},
@@ -72,7 +72,7 @@ func TestBuildBlastAdjacency_PrunedEndpointExcluded(t *testing.T) {
 }
 
 // TestBuildBlastAdjacency_UnloadedRelExcluded verifies the first admission
-// condition: an edge_type with no Ladybug rel table (relTableForEdge returns "")
+// condition: an edge_type with no graph engine rel table (relTableForEdge returns "")
 // must not appear in the adjacency even when both endpoints are loaded —
 // e.g. PeeredWith is bfs_only (graphschema.Rels), never traversable.
 func TestBuildBlastAdjacency_UnloadedRelExcluded(t *testing.T) {
@@ -91,7 +91,7 @@ func TestBuildBlastAdjacency_UnloadedRelExcluded(t *testing.T) {
 
 // TestServiceBlastMethods_NotBuiltFallsOpen verifies BlastSeed/TryBlastNeighbors
 // both report ok=false before the first successful topology build — the state
-// ladybugBlastProvider.BlastRadius must treat identically to a Ladybug-not-ready
+// engineBlastProvider.BlastRadius must treat identically to a graph-engine-not-ready
 // startup window (fall back to the ClickHouse BFS).
 func TestServiceBlastMethods_NotBuiltFallsOpen(t *testing.T) {
 	svc := &Service{}

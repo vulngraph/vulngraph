@@ -85,7 +85,7 @@ func (b *binder) caseExpr(x *cypher.Case) *cexpr {
 	}}
 }
 
-// foldCase is Ladybug's folding of a searched CASE whose every WHEN is a
+// foldCase is the graph engine's folding of a searched CASE whose every WHEN is a
 // boolean literal: it is the chosen result, named by it (measured: CASE
 // WHEN true THEN 1 ELSE 2.5 END is the column CAST(1, DOUBLE)).
 func foldCase(x *cypher.Case, subj *cexpr, thens []*cexpr, els *cexpr) (*cexpr, bool) {
@@ -269,7 +269,7 @@ func castValue(v any, k kind) any {
 	return v
 }
 
-// valueString renders a value as Kùzu's CAST(x AS STRING) does (measured:
+// valueString renders a value as the dialect's CAST(x AS STRING) does (measured:
 // [1,2], [a,] with a NULL element, {a: x, b: [1,2]}, 1.500000, True).
 func valueString(v any) string {
 	switch x := v.(type) {
@@ -343,7 +343,7 @@ func (b *binder) withLocal(name string, k kind, elemV *varInfo, e cypher.Expr) (
 	return b.expr(e), v.slot
 }
 
-// comprehension refuses [x IN l WHERE p | m] as Ladybug does: its grammar
+// comprehension refuses [x IN l WHERE p | m] as the graph engine does: its grammar
 // has no list comprehension, so a WHERE is a parser exception, and
 // [x IN l | m] is a one-element list of the bitwise OR (x IN l) | m, which
 // never binds: x IN l is BOOL (measured).
@@ -366,7 +366,7 @@ func (b *binder) quantifier(x *cypher.Quantifier) *cexpr {
 	where, slot := b.withLocal(x.Variable, list.elem, list.elemV, x.Where)
 	requireBool(where)
 	kindQ := x.Kind
-	// Kùzu rewrites a quantifier to a lambda function, and names it so
+	// The dialect rewrites a quantifier to a lambda function, and names it so
 	// (measured: ALL(LIST_CREATION(1,2),x->x > 0), None(…), Single(…)).
 	fn := [...]string{cypher.QuantAll: "ALL", cypher.QuantAny: "ANY", cypher.QuantNone: "None", cypher.QuantSingle: "Single"}[kindQ]
 	name := fn + "(" + list.name + "," + x.Variable + "->" + x.WhereText + ")"

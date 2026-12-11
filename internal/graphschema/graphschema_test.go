@@ -110,7 +110,7 @@ func TestRegistryConsistency(t *testing.T) {
 		// THE gate: synced + mapped but not loaded ⇒ must say why.
 		if e.Tier != TierUnsynced && !rel.Loaded {
 			assert.NotEmpty(t, rel.DropReason,
-				"edge type %q (tier %s) feeds rel %q which is NOT loaded into Ladybug and has no DropReason — "+
+				"edge type %q (tier %s) feeds rel %q which is NOT loaded into the graph engine and has no DropReason — "+
 					"this is exactly the silent-empty-query drift; either load it or declare why not", e.Type, e.Tier, e.Rel)
 		}
 	}
@@ -191,7 +191,7 @@ func TestClaimEdgeTypesAreNeverWalked(t *testing.T) {
 		assert.False(t, ReachEdgeTypes()[e.Type], "claim edge type %q is in the reach set", e.Type)
 		assert.Equal(t, TierUnsynced, e.Tier,
 			"claim edge type %q must stay out of the worker: every fetched edge enters the risk BFS", e.Type)
-		assert.Empty(t, e.Rel, "claim edge type %q must have no Ladybug rel: every loaded rel is walked by the blast radius", e.Type)
+		assert.Empty(t, e.Rel, "claim edge type %q must have no graph engine rel: every loaded rel is walked by the blast radius", e.Type)
 		assert.Empty(t, e.Reroutes, "claim edge type %q must have no reroute rel", e.Type)
 		assert.Zero(t, WeightFor(e.Type), "claim edge type %q must carry no risk weight", e.Type)
 		assert.Equal(t, DirNone, AttackDirection(e.Type), "claim edge type %q must not be walked by the blast radius", e.Type)
@@ -283,7 +283,7 @@ func TestIdentityGraphRelsRegisteredAndLoaded(t *testing.T) {
 
 // TestSSOEdgesRegisteredAndLoaded pins the SSO edge slice: the Identity
 // Center collector emits assigned_to/grants_access_to/grants_admin verbatim,
-// and the Ladybug DDL wires the loaded rels these map to.
+// and the graph engine DDL wires the loaded rels these map to.
 func TestSSOEdgesRegisteredAndLoaded(t *testing.T) {
 	rels := map[string]Rel{}
 	for _, r := range Rels {

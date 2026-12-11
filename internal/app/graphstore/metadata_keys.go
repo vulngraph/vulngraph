@@ -6,7 +6,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-// SyncMetadataKeys declares every asset metadata key the Ladybug loader reads. It is
+// SyncMetadataKeys declares every asset metadata key the graph engine loader reads. It is
 // the projection the bulk sync asks ClickHouse-side readers for, so anything absent
 // here arrives as an empty string in the graph.
 //
@@ -62,7 +62,7 @@ func SyncProjection() asset.SyncProjection {
 // the rel specs rather than listed, so a new rel column cannot silently lose its value.
 //
 // Three sources, and all three are load-bearing:
-//   - ladybugRelSpec rowKeys — the property columns each rel table declares. Missing one
+//   - engineRelSpec rowKeys — the property columns each rel table declares. Missing one
 //     here loads that column empty on every row.
 //   - "origin" and "matched" — edgeRowValue's fallback chain for "via" (dns_points_to
 //     stamps "matched"), so they are read even though no spec names them.
@@ -71,7 +71,7 @@ func SyncProjection() asset.SyncProjection {
 //     would silently promote every "possible" exposure to confirmed.
 //
 // A large share of raw edge property entries are keys nothing in this package
-// reads (correlate provenance that never reaches Ladybug), so projecting is worth
+// reads (correlate provenance that never reaches the graph engine), so projecting is worth
 // the plumbing.
 func SyncEdgePropertyKeys() []string {
 	seen := map[string]bool{
@@ -79,7 +79,7 @@ func SyncEdgePropertyKeys() []string {
 		"matched":                  true, // dns_points_to via-fallback
 		asset.EdgePropPublicAccess: true, // exposure tier (reach.go, node_rows.go)
 	}
-	for _, spec := range ladybugRelSpec {
+	for _, spec := range engineRelSpec {
 		for _, p := range spec.prop {
 			seen[p.rowKey] = true
 		}

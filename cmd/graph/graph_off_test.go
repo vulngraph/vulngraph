@@ -7,16 +7,16 @@ import (
 )
 
 func TestWorkerGraphOffWarning(t *testing.T) {
-	require.Empty(t, workerGraphOffWarning(envFrom(map[string]string{"LADYBUG_INTERNAL_PORT": "8090"})))
+	require.Empty(t, workerGraphOffWarning(envFrom(map[string]string{"GRAPH_RPC_PORT": "8090"})))
 	msg := workerGraphOffWarning(noEnv)
-	require.Contains(t, msg, "LADYBUG_INTERNAL_PORT unset")
+	require.Contains(t, msg, "GRAPH_RPC_PORT unset")
 	require.Contains(t, msg, "internet-reach")
 	require.Contains(t, msg, "saved-query")
 }
 
 func TestServeGraphOffWarning(t *testing.T) {
-	rpcWithSecret := map[string]string{"LADYBUG_RPC_URL": "http://worker:8090", "LADYBUG_RPC_SECRET": "s"}
-	rpcNoSecret := map[string]string{"LADYBUG_RPC_URL": "http://worker:8090"}
+	rpcWithSecret := map[string]string{"GRAPH_RPC_URL": "http://worker:8090", "GRAPH_RPC_SECRET": "s"}
+	rpcNoSecret := map[string]string{"GRAPH_RPC_URL": "http://worker:8090"}
 	tests := []struct {
 		name string
 		env  map[string]string
@@ -24,7 +24,7 @@ func TestServeGraphOffWarning(t *testing.T) {
 	}{
 		{name: "worker RPC", env: rpcWithSecret},
 		{name: "none", env: map[string]string{}, want: []string{"raw Cypher", "NL-to-Cypher"}},
-		{name: "worker RPC without secret", env: rpcNoSecret, want: []string{"LADYBUG_RPC_SECRET unset"}},
+		{name: "worker RPC without secret", env: rpcNoSecret, want: []string{"GRAPH_RPC_SECRET unset"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

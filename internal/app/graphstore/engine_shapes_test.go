@@ -13,9 +13,9 @@ import (
 )
 
 // These tests pin the query shapes the previous engine fork crashed or misanswered on
-// (ADR 095) against the LadybugDB engine Vulngraph now links, on Vulngraph's real schema
+// (ADR 095) against the EngineDB engine Vulngraph now links, on Vulngraph's real schema
 // and loader. Each asserts the answer, not just the absence of a crash, so a
-// LadybugDB upgrade that regresses one fails here instead of in production.
+// EngineDB upgrade that regresses one fails here instead of in production.
 
 func loadShapesFixture(t *testing.T) *testConn {
 	t.Helper()

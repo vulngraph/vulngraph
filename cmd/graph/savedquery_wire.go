@@ -112,7 +112,7 @@ func stableValue(v any, ids map[explore.ElementID]string) any {
 		return map[string]any{"nodes": nodes, "rels": rels}
 	case []any:
 		// Every list hashes as a multiset: collect() returns entities in scan
-		// order and scalars in hash-table order on Ladybug, input order on
+		// order and scalars in hash-table order on the graph engine, input order on
 		// the native engine, and either reshuffles on a rebuild.
 		out := make([]any, len(t))
 		for i, e := range t {

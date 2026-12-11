@@ -73,7 +73,7 @@ func (p *parser) parseNodePattern() *NodePattern {
 }
 
 // parseLabels parses :A|B, :A|:B or :A:B. Node labels accept all three, as
-// Kùzu's grammar does; rel types and label checks accept the | forms, except
+// the dialect's grammar does; rel types and label checks accept the | forms, except
 // where '|' ends the expression (p.ctx.noPipe).
 func (p *parser) parseLabels(allowColonChain bool) []string {
 	p.expect(tokColon, "':'")

@@ -94,11 +94,11 @@ func TestGraphAnswers(t *testing.T) {
 	ids = append(ids, "nope", graphparity.InternetNodeID)
 	ans := map[string]any{}
 	{
-		scores, err := (&ladybugRiskScores{tiers: []explore.Repo{svc}}).PropagatedRiskScores(t.Context(), ids)
+		scores, err := (&engineRiskScores{tiers: []explore.Repo{svc}}).PropagatedRiskScores(t.Context(), ids)
 		require.NoError(t, err)
 		ans["PropagatedRiskScores"] = scores
-		hops := &ladybugGraphCtx{graph: svc}
-		blast := &ladybugBlastProvider{graph: svc}
+		hops := &engineGraphCtx{graph: svc}
+		blast := &engineBlastProvider{graph: svc}
 		for _, id := range ids {
 			h, ok, err := hops.InternetHops(t.Context(), id)
 			ans["InternetHops "+id] = []any{h, ok, err}

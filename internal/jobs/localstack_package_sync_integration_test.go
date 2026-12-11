@@ -328,12 +328,12 @@ func verifyMixedGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch 
 	require.NoError(t, err)
 	defer graph.Close()
 	graph.SetLoadThreads(2)
-	syncGraph := LadybugSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{findings}) })
+	syncGraph := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{findings}) })
 	limits, err := correlate.StagedViewLimitsFromEnv(os.Getenv)
 	require.NoError(t, err)
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &CorrelateWorker{correlate: correlate.NewService(correlate.NewCHRepo(ch), inv, envelopeCorrelationRules()).WithStagedViews(limits), derivedAssets: inv, findingsList: findings, ladybug: syncGraph})
-	river.AddWorker(workers, &LadybugRebuildWorker{ladybug: syncGraph})
+	river.AddWorker(workers, &CorrelateWorker{correlate: correlate.NewService(correlate.NewCHRepo(ch), inv, envelopeCorrelationRules()).WithStagedViews(limits), derivedAssets: inv, findingsList: findings, engine: syncGraph})
+	river.AddWorker(workers, &EngineRebuildWorker{engine: syncGraph})
 	queue, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: map[string]river.QueueConfig{queueGraph: queueConfig(queueGraph), queueCorrelate: queueConfig(queueCorrelate)}})
 	require.NoError(t, err)
 	require.NoError(t, queue.Start(ctx))
@@ -347,7 +347,7 @@ func verifyMixedGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch 
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		var done, failed int
-		err := pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE state='completed'),count(*) FILTER (WHERE cardinality(errors)>0) FROM river_job WHERE kind IN ('correlate','ladybug_rebuild')").Scan(&done, &failed)
+		err := pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE state='completed'),count(*) FILTER (WHERE cardinality(errors)>0) FROM river_job WHERE kind IN ('correlate','graph_rebuild')").Scan(&done, &failed)
 		require.NoError(t, err)
 		require.Zero(t, failed)
 		return done == 2

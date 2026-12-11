@@ -9,18 +9,18 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 )
 
-// ladybugRiskScores implements alertctx.PropagatedScores over the Ladybug tiers of
+// engineRiskScores implements alertctx.PropagatedScores over the graph engine tiers of
 // the explore seam only. The ClickHouse tier is deliberately absent: its node
 // score is the stored, pre-propagation value, and a tiered repo that fell
 // through to it would label that value as propagated.
 //
 // Tiers are asked in order for the ids the previous tiers did not hold; a tier
-// that reports not ready (serve Ladybug during its initial sync) is skipped.
-type ladybugRiskScores struct {
+// that reports not ready (serve graph engine during its initial sync) is skipped.
+type engineRiskScores struct {
 	tiers []explore.Repo
 }
 
-func (w *ladybugRiskScores) PropagatedRiskScores(ctx context.Context, ids []string) (map[string]uint8, error) {
+func (w *engineRiskScores) PropagatedRiskScores(ctx context.Context, ids []string) (map[string]uint8, error) {
 	out := make(map[string]uint8, len(ids))
 	remaining := ids
 	var errs []error
@@ -47,7 +47,7 @@ func (w *ladybugRiskScores) PropagatedRiskScores(ctx context.Context, ids []stri
 		remaining = missing(remaining, out)
 	}
 	if asked > 0 && len(errs) == asked {
-		return nil, fmt.Errorf("PropagatedRiskScores: every Ladybug tier failed: %w", errors.Join(errs...))
+		return nil, fmt.Errorf("PropagatedRiskScores: every graph engine tier failed: %w", errors.Join(errs...))
 	}
 	return out, nil
 }

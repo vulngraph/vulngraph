@@ -105,8 +105,8 @@ The chart uses a separate authenticated status service that reaches workers
 before graph readiness. Graph queries retain their ready-only service. A ready
 local replica still reports the graph-owning worker's capacity; an unreachable
 worker reports unknown capacity. An older worker can omit the field, which does
-not mean spare capacity. Outside Helm, `LADYBUG_HEALTH_URL` can select a status
-address separately from `LADYBUG_RPC_URL`; unset, both use the same address.
+not mean spare capacity. Outside Helm, `GRAPH_HEALTH_URL` can select a status
+address separately from `GRAPH_RPC_URL`; unset, both use the same address.
 Without a native graph, worker metrics/logs still report admission; the
 graph-status UI is not a general status endpoint for every worker topology.
 

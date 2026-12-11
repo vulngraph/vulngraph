@@ -213,7 +213,7 @@ type GraphHealth struct {
 }
 
 // MultiHopMayBeIncomplete preserves warnings from older workers during upgrades.
-// The pinned v0.22.3 engine fixes ladybug#1341. known remains false until a
+// The pinned v0.22.3 engine fixes graph engine#1341. known remains false until a
 // build has recorded its table sizes; this signal covers only that legacy bug.
 func (h GraphHealth) MultiHopMayBeIncomplete() (incomplete, known bool) {
 	return len(h.OversizedNodeTables) > 0, h.NodeTablesMeasured

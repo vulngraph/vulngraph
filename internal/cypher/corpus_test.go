@@ -71,7 +71,7 @@ func TestCorpusIsFresh(t *testing.T) {
 }
 
 // TestCorpusParses requires every shipped query to parse and round-trip.
-// Anything a person or agent was shown working on Ladybug must keep working.
+// Anything a person or agent was shown working on the graph engine must keep working.
 func TestCorpusParses(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join(corpusDir, "*.cypher"))
 	require.NoError(t, err)

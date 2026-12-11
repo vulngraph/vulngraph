@@ -164,11 +164,11 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      # DATABASE_URL, CLICKHOUSE_URL, GRAPH_SECRET_KEY and LADYBUG_RPC_SECRET.
+      # DATABASE_URL, CLICKHOUSE_URL, GRAPH_SECRET_KEY and GRAPH_RPC_SECRET.
       GRAPH_ENV_FILE: /secrets/env
       GRAPH_RETIRED_SECRET_KEYS: ${GRAPH_RETIRED_SECRET_KEYS:-}
       # Graph queries go to the worker's in-memory engine over the internal RPC.
-      LADYBUG_RPC_URL: http://worker:8090
+      GRAPH_RPC_URL: http://worker:8090
     volumes:
       - type: volume
         source: secrets-app
@@ -210,14 +210,14 @@ services:
     environment:
       GRAPH_ENV_FILE: /secrets/env
       GRAPH_RETIRED_SECRET_KEYS: ${GRAPH_RETIRED_SECRET_KEYS:-}
-      # The graph engine: on when LADYBUG_INTERNAL_PORT is set. serve reaches it
+      # The graph engine: on when GRAPH_RPC_PORT is set. serve reaches it
       # at worker:8090 on the compose network (not published to the host).
-      LADYBUG_INTERNAL_PORT: "8090"
+      GRAPH_RPC_PORT: "8090"
       # Snapshot after each rebuild so a restart warm-starts instead of
       # rebuilding the graph from ClickHouse. A disposable cache.
-      LADYBUG_SNAPSHOT_PATH: /data/ladybug/snapshot.gz
+      GRAPH_SNAPSHOT_PATH: /data/graph/snapshot.gz
     volumes:
-      - ladybug:/data/ladybug
+      - graph-data:/data/graph
       - type: volume
         source: secrets-app
         target: /secrets
@@ -238,7 +238,7 @@ services:
 volumes:
   pgdata:
   chdata:
-  ladybug:
+  graph-data:
   secrets-postgres:
   secrets-clickhouse:
   secrets-migrate:

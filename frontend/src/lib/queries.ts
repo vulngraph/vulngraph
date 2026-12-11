@@ -1076,7 +1076,7 @@ export function useUpdatePolicy() {
 
 // useEscalationPaths counts the high-risk roles (risk score >= 70) a resource's
 // role can assume. Risk score ranks findings and reachability, not the
-// permissions a role holds. Uses RETURN target (not count()) so the Ladybug
+// permissions a role holds. Uses RETURN target (not count()) so the graph engine
 // Cypher engine returns typed nodes that execCypher can process; the chain
 // count is the number of distinct target nodes returned.
 export function useEscalationPaths(resourceId: string | undefined) {

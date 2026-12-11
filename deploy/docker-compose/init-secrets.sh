@@ -49,5 +49,5 @@ write app <<EOT
 DATABASE_URL=$pg_url
 CLICKHOUSE_URL=clickhouse://graph:$ch_app@clickhouse:9000/graph
 GRAPH_SECRET_KEY=$secret_key
-LADYBUG_RPC_SECRET=$rpc_secret
+GRAPH_RPC_SECRET=$rpc_secret
 EOT

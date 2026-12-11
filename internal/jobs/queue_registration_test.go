@@ -318,12 +318,12 @@ func TestEveryJobRoutesToARegisteredQueue(t *testing.T) {
 	}
 }
 
-// The Ladybug rebuild and the per-minute scheduler ticks must NOT ride the
+// The graph engine rebuild and the per-minute scheduler ticks must NOT ride the
 // correlate queue. It has one worker by design and runs near saturation, which
 // lets a standing backlog build and makes the graph noticeably stale, turning "every minute" into "whenever correlate drains".
 func TestLatencySensitiveJobsAreOffTheCorrelateQueue(t *testing.T) {
 	for _, args := range []river.JobArgs{
-		LadybugRebuildArgs{},
+		EngineRebuildArgs{},
 		RunSavedQueriesArgs{},
 	} {
 		t.Run(args.Kind(), func(t *testing.T) {
@@ -338,7 +338,7 @@ func TestLatencySensitiveJobsAreOffTheCorrelateQueue(t *testing.T) {
 // lets the per-minute ticks stack up behind it.
 func TestGraphQueueJobsAreUniqueGated(t *testing.T) {
 	for _, args := range []river.JobArgs{
-		LadybugRebuildArgs{},
+		EngineRebuildArgs{},
 		RunSavedQueriesArgs{},
 	} {
 		t.Run(args.Kind(), func(t *testing.T) {
@@ -349,7 +349,7 @@ func TestGraphQueueJobsAreUniqueGated(t *testing.T) {
 	}
 }
 
-// The graph lane needs more than one worker: ladybug_rebuild runs for 2-4 minutes
+// The graph lane needs more than one worker: graph_rebuild runs for 2-4 minutes
 // and the ticks it shares the lane with fire every minute.
 func TestGraphQueueHasRoomForTicksBesideARebuild(t *testing.T) {
 	require.GreaterOrEqual(t, graphWorkers, 2)

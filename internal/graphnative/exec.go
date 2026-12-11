@@ -40,7 +40,7 @@ type Plan struct {
 	sets     *propSets
 	cat      *Catalog
 	// params are the parameters the query reads; a run without one of them
-	// fails, as Ladybug's execute does.
+	// fails, as the graph engine's execute does.
 	params []string
 }
 
@@ -98,7 +98,7 @@ type RunOptions struct {
 }
 
 // Run executes the plan on snap. The whole result is computed before Run
-// returns, as Ladybug computes it at execute time, so a runtime failure or
+// returns, as the graph engine computes it at execute time, so a runtime failure or
 // an interrupt is Run's error, never a row's; converting the rows to
 // result values is left to Rows.Next.
 func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[string]any, opts RunOptions) (rows *Rows, err error) {
@@ -199,7 +199,7 @@ type Rows struct {
 }
 
 // Budget bounds the conversion of a result's values, consumed across rows
-// (the Ladybug binding's ResultBudget, applied to the same value shapes).
+// (the graph engine binding's ResultBudget, applied to the same value shapes).
 type Budget struct {
 	Bytes              int
 	Values             int

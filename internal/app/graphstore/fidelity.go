@@ -83,7 +83,7 @@ import (
 )
 
 // fidelityThresholds are the Layer-2 limits, sized against the sweep-to-sweep
-// variation that graph_ladybug_edge_type_rows and graph_ladybug_node_count show across
+// variation that graph_engine_edge_type_rows and graph_engine_node_count show across
 // consecutive healthy builds.
 const (
 	// minVolumeRatio is the floor on candidate/baseline for BOTH total fetched
@@ -134,8 +134,8 @@ const minRepeatAge = 25 * time.Minute
 // compared against. Deliberately counts, not content — the load digest
 // already answers "did anything change?"; this answers "did we lose a chunk?".
 type fidelityShape struct {
-	// Assets is the POST-filterLadybugAssets count, so it matches what actually loads
-	// and what graph_ladybug_node_count reports.
+	// Assets is the POST-filterEngineAssets count, so it matches what actually loads
+	// and what graph_engine_node_count reports.
 	Assets int
 	// TotalEdges is every edge the fetch returned, before load-time drops.
 	TotalEdges int
@@ -165,7 +165,7 @@ type fidelityVerdict struct {
 	Reason string
 	// RepeatCategory is set only when Refuse is false because of an accept-on-repeat
 	// rule ("step", "cold_start" or "monotonic") — the obs layer reads it to break
-	// graph_ladybug_publish_degraded_accepted_total down by WHICH escape fired, since
+	// graph_engine_publish_degraded_accepted_total down by WHICH escape fired, since
 	// the three have very different operational meanings (a step is a one-off
 	// estate change; cold_start means the platform bootstrapped on a degraded fetch
 	// because nothing else was being served; monotonic means a multi-day teardown is
@@ -364,7 +364,7 @@ func (f *fidelityState) publishedShape(s fidelityShape) {
 
 // refusalRecord is the durable form of a pending refusal (see fidelity_persist.go):
 // small enough to write on every refusal, and independent of SchemaVersion — it
-// describes counts and a timestamp, not the Ladybug DDL or the loading set. recordRefusal
+// describes counts and a timestamp, not the graph engine DDL or the loading set. recordRefusal
 // returns one so the caller can persist it without a second lock round-trip.
 type refusalRecord struct {
 	Shape         fidelityShape
@@ -377,7 +377,7 @@ type refusalRecord struct {
 // or a continuing decline, and returns the record for the caller to persist to
 // disk (case 4 — a crash must not wipe this).
 //
-// River retries ladybug_rebuild within seconds of a refusal, so this is called far
+// River retries graph_rebuild within seconds of a refusal, so this is called far
 // more often per episode than once per real correlate sweep — a retry's
 // near-identical re-refusal must never count as a fresh, independent
 // observation. Two invariants follow:
@@ -494,7 +494,7 @@ func (s *Service) FidelityStats() FidelityStats {
 }
 
 // EdgeFetchComplete reports whether the last build's edge fetch covered every
-// synced tier in full — the signal graph_ladybug_reach_complete must not be
+// synced tier in full — the signal graph_engine_reach_complete must not be
 // mistaken for.
 func (s *Service) EdgeFetchComplete() bool { return s.edgeFetchComplete.Load() }
 

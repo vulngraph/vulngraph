@@ -1,13 +1,13 @@
 // Package graphnative is the native Cypher executor: it runs the read queries
-// internal/cypher parses over a graphmem.Snapshot, with the semantics Ladybug
-// (Kùzu) gives them, so the two engines answer every shipped query the same.
+// internal/cypher parses over a graphmem.Snapshot, with the semantics the graph engine
+// (the dialect) gives them, so the two engines answer every shipped query the same.
 //
-// Parity with Ladybug is the contract (ADR 101), down to the observable quirks:
-// result values have the Go types the Ladybug binding produced (INT32 columns
+// Parity with the graph engine is the contract (ADR 101), down to the observable quirks:
+// result values have the Go types the graph engine binding produced (INT32 columns
 // as int32, counts as int64, an integer sum as *big.Int), a node returned whole
 // carries every property of every table its pattern variable could bind to,
-// element ids are Ladybug's table ids and offsets, unaliased columns are named
-// as Kùzu names them, and errors carry Ladybug's message prefixes so callers
+// element ids are the graph engine's table ids and offsets, unaliased columns are named
+// as the dialect names them, and errors carry the graph engine's message prefixes so callers
 // classify them the same way. Each measured quirk is noted where it is
 // implemented.
 //
@@ -24,13 +24,13 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
-// Column is one DDL column: a name and its Kùzu type (STRING, INT32, DOUBLE).
+// Column is one DDL column: a name and its the dialect type (STRING, INT32, DOUBLE).
 type Column struct {
 	Name string
 	Type string
 }
 
-// TableDef is one CREATE NODE/REL TABLE statement, in DDL order. Ladybug
+// TableDef is one CREATE NODE/REL TABLE statement, in DDL order. the graph engine
 // assigns table ids in creation order, and a rel table takes two ids (the
 // rel group and its one FROM/TO pair), so DDL order fixes every ElementID.
 type TableDef struct {

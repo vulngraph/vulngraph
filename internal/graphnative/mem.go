@@ -2,10 +2,10 @@ package graphnative
 
 import "sync/atomic"
 
-// MemPool is the working memory every run of an engine shares, as Ladybug's
+// MemPool is the working memory every run of an engine shares, as the graph engine's
 // buffer pool is shared by its connections: rows held for a sort, groups
 // and collect() lists of an aggregation, DISTINCT and UNION sets, and the
-// result. A run that would take it past its limit fails with Ladybug's
+// result. A run that would take it past its limit fails with the graph engine's
 // buffer-pool-full message, so N concurrent queries fit together.
 type MemPool struct {
 	limit int64

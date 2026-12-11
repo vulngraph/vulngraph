@@ -40,7 +40,7 @@ func typePerLabel(t *testing.T) map[string]string {
 // no more, no fewer. appendNodeValues emits positionally and buildNodeRows zips
 // the values back onto those column names, so a label whose value count drifts
 // from its column list would shift every subsequent column's value into the
-// wrong Ladybug property (or fail the COPY write outright).
+// wrong the graph engine property (or fail the COPY write outright).
 func TestNodeRowKeysMatchCSVColumns(t *testing.T) {
 	for label, ty := range typePerLabel(t) {
 		if _, ok := nodeCSVCols[label]; !ok {

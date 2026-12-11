@@ -119,7 +119,7 @@ type BlastSummary struct {
 	Known        bool
 	ByType       map[string]int
 	CanAssume    []string   // "src -> dst" can_assume / can_escalate edges, capped
-	TopReachable []AssetRef // top-5 reachable assets by risk score (from Ladybug signal; empty on CH walk)
+	TopReachable []AssetRef // top-5 reachable assets by risk score (from the graph engine signal; empty on CH walk)
 	Truncated    bool
 
 	// GraphAssets and GraphEdges are the raw BFS result — populated only when
@@ -137,7 +137,7 @@ type EdgeRef struct {
 }
 
 // AssetRef is a lightweight reference to a reachable asset with its risk score.
-// Populated from Ladybug's MaxScore signal column when the Ladybug blast provider is used.
+// Populated from the graph engine's MaxScore signal column when the graph engine blast provider is used.
 type AssetRef struct {
 	ID    string
 	Name  string
@@ -577,8 +577,8 @@ func summarizeBlast(br asset.BlastRadius, known bool) BlastSummary {
 		}
 	}
 	// TopReachable: top-5 non-seed assets by RiskScore. Only populated when
-	// the Ladybug blast provider is used (RiskScore comes from the MaxScore signal
-	// column written during Ladybug sync). CH-sourced walks have RiskScore=0.
+	// the graph engine blast provider is used (RiskScore comes from the MaxScore signal
+	// column written during the graph engine sync). CH-sourced walks have RiskScore=0.
 	s.TopReachable = topReachable(br.Assets, 5)
 
 	// GraphAssets / GraphEdges: the raw BFS result for the finding-detail UI.
@@ -600,7 +600,7 @@ func summarizeBlast(br asset.BlastRadius, known bool) BlastSummary {
 
 // topReachable returns the top-n assets (excluding the seed at index 0) sorted
 // by RiskScore descending. Assets with RiskScore=0 are omitted to avoid noise
-// on CH-sourced blast walks where Ladybug signals aren't available.
+// on CH-sourced blast walks where the graph engine signals aren't available.
 func topReachable(assets []asset.Asset, n int) []AssetRef {
 	if len(assets) <= 1 {
 		return nil

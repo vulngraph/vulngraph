@@ -2,8 +2,8 @@ package graphparity
 
 import "fmt"
 
-// exprFunctions are Kùzu function calls over literals, every one either
-// engine might implement: the dialect contract is Ladybug's function list.
+// exprFunctions are the dialect function calls over literals, every one either
+// engine might implement: the dialect contract is the graph engine's function list.
 var exprFunctions = []string{
 	"abs(-3)", "ceil(1.5)", "floor(1.5)", "round(1.55, 1)", "sqrt(4.0)", "sign(-3)", "log(10.0)", "pow(2, 3)",
 	"lower('Ab')", "upper('ab')", "lcase('A')", "ucase('a')", "toLower('A')", "toUpper('a')", "trim(' a ')",

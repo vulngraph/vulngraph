@@ -1,7 +1,7 @@
 {
   "production_memory_policy": {
     "CgroupLimit": 0,
-    "LadybugBuffer": 1342177280,
+    "EngineBuffer": 1342177280,
     "Reserve": 1073741824,
     "GoLimit": 0,
     "Applied": false,

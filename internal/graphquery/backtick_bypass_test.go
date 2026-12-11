@@ -9,7 +9,7 @@ import "testing"
 // and returned a prefix, hiding both the write clause and the ';' the
 // single-statement check relies on.
 //
-// Ladybug executes every ';'-separated statement in one call, and oC_Statement admits
+// The graph engine executes every ';'-separated statement in one call, and oC_Statement admits
 // INSTALL/LOAD EXTENSION (remote code load in the worker pod), EXPORT DATABASE,
 // ATTACH and DROP. This guard is the only chokepoint for all five untrusted-Cypher
 // entry points, four of which a viewer can reach.

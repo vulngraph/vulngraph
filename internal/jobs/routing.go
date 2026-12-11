@@ -52,7 +52,7 @@ func allJobArgs() []river.JobArgs {
 		NotePurgeArgs{},
 		SyncConnectorArgs{},
 		VerifyCIRoleArgs{},
-		LadybugRebuildArgs{},
+		EngineRebuildArgs{},
 	}
 }
 

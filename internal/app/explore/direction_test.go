@@ -9,7 +9,7 @@ import (
 )
 
 // edgeListRepo returns every stored edge touching the frontier in the requested
-// direction, in stored (src→dst) orientation — the contract both the Ladybug and
+// direction, in stored (src→dst) orientation — the contract both the graph engine and
 // the ClickHouse Neighbors implement.
 type edgeListRepo struct {
 	seeds []Node

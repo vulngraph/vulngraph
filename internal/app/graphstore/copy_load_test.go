@@ -47,26 +47,26 @@ func splitAlternation(s string) []string {
 	return out
 }
 
-// TestLadybugQueryableRelTablesCoverNamedQueries pins the loaded-set rule: every rel type any named
-// query traverses MUST be loaded into Ladybug. Fails if a future query references a
-// rel table we dropped from ladybugRelSpec — preventing a silently-empty result.
-func TestLadybugQueryableRelTablesCoverNamedQueries(t *testing.T) {
+// TestEngineQueryableRelTablesCoverNamedQueries pins the loaded-set rule: every rel type any named
+// query traverses MUST be loaded into the graph engine. Fails if a future query references a
+// rel table we dropped from engineRelSpec — preventing a silently-empty result.
+func TestEngineQueryableRelTablesCoverNamedQueries(t *testing.T) {
 	used := namedQueryRelTables(t)
 	require.NotEmpty(t, used, "expected to extract rel tokens from NamedQueries")
 	var missing []string
 	for rel := range used {
-		if !ladybugQueryableRelTable(rel) {
+		if !engineQueryableRelTable(rel) {
 			missing = append(missing, rel)
 		}
 	}
 	sort.Strings(missing)
 	require.Empty(t, missing,
-		"named queries reference rel tables not loaded into Ladybug (add to ladybugRelSpec or they return empty): %v", missing)
+		"named queries reference rel tables not loaded into the graph engine (add to engineRelSpec or they return empty): %v", missing)
 }
 
 // TestBuildEdgeRowsAppliesA3 verifies the loaded-set filter: a query-traversed edge type
 // is kept; a high-volume/topology edge type with no named-query usage is dropped
-// at the Ladybug-insert step (it still exists in the Go edge slice for BFS).
+// at the graph-engine-insert step (it still exists in the Go edge slice for BFS).
 func TestBuildEdgeRowsAppliesA3(t *testing.T) {
 	edges := []asset.Edge{
 		{SrcID: "a1", DstID: "internet", EdgeType: "exposed_to_internet"},
@@ -153,7 +153,7 @@ func TestBulkSyncCopyEquivalence(t *testing.T) {
 // federated_access edge's provenance/confidence/workflow_path
 // properties — written by the ci_access correlate rule and the
 // verify_ci_role job — must survive both the UNWIND and COPY load paths into
-// real Ladybug rel columns, not just trust_type/subject. Without those columns on
+// real graph engine rel columns, not just trust_type/subject. Without those columns on
 // the FederatedAccess REL TABLE, e.provenance is null and the
 // CI-workflow-federation preset (`WHERE e.provenance IN ['gh_workflow', ...]`)
 // returns zero rows.
@@ -219,7 +219,7 @@ func TestFederatedAccessRoundTripsProvenance(t *testing.T) {
 // provenance through both the UNWIND (bulkSync) and COPY (bulkSyncCopy) load
 // paths — mirroring TestFederatedAccessRoundTripsProvenance above. Without this
 // routing, an iam_role-sourced defined_in edge would fall through to the default
-// DefinedInAsset (Asset→Repo) and be silently dropped at the Ladybug endpoint
+// DefinedInAsset (Asset→Repo) and be silently dropped at the graph engine endpoint
 // pre-filter.
 func TestDefinedInIamRoleRoundTripsProvenance(t *testing.T) {
 	ctx := context.Background()
@@ -266,7 +266,7 @@ func TestDefinedInIamRoleRoundTripsProvenance(t *testing.T) {
 }
 
 // TestBuildEdgeRowsRoutesIamRoleDefinedInToTypedTable is a narrower unit check
-// (no Ladybug connection) that buildEdgeRows itself picks RelDefinedInIamRole for
+// (no graph engine connection) that buildEdgeRows itself picks RelDefinedInIamRole for
 // an iam_role-sourced defined_in edge, and that the K8sWorkload and Asset routes
 // are unaffected.
 func TestBuildEdgeRowsRoutesIamRoleDefinedInToTypedTable(t *testing.T) {
@@ -328,7 +328,7 @@ func TestBuildEdgeRowsRoutesTargetsToK8sWorkloadTable(t *testing.T) {
 
 // TestAccessesK8sWorkload_TargetsToK8sPodRoutesToTypedTable is the end-to-end
 // counterpart of TestBuildEdgeRowsRoutesTargetsToK8sWorkloadTable: verifies the
-// edge actually loads into Ladybug under the typed rel table via bulkSync.
+// edge actually loads into the graph engine under the typed rel table via bulkSync.
 func TestAccessesK8sWorkload_TargetsToK8sPodRoutesToTypedTable(t *testing.T) {
 	ctx := context.Background()
 	assets := []asset.Asset{
@@ -368,9 +368,9 @@ func TestBulkSyncCopyEscaping(t *testing.T) {
 
 // TestBulkSyncCopyControlChars reproduces four CSV load failure modes:
 //  1. Embedded newline in name: "Orders Database (Primary,\nReplica)" shifted
-//     account_id into score (INT32) — Ladybug's CSV parser counted columns wrong.
+//     account_id into score (INT32) — the graph engine's CSV parser counted columns wrong.
 //  2. Embedded comma in name: "app-sg - 22,80,443,3000,5000,8080,8443" caused "expected 7
-//     values per row, but got more" — both parallel and serial Ladybug readers fail on
+//     values per row, but got more" — both parallel and serial the graph engine readers fail on
 //     commas inside quoted fields regardless of RFC-4180 quoting.
 //  3. Embedded pipe in name: would desync a pipe-delimited file.
 //  4. Duplicate IDs: must collapse to one node rather than aborting COPY.
@@ -387,7 +387,7 @@ func TestBulkSyncCopyControlChars(t *testing.T) {
 		{ID: "i-ok", Name: "bastion", Type: "ec2_instance", Provider: "aws",
 			Region: "eu-west-1", AccountID: "999988887777", RiskScore: 9},
 		// Comma-heavy name — an SG port-list naming pattern that broke the parallel and
-		// serial Ladybug CSV readers ("expected 7 values per row, but got more").
+		// serial the graph engine CSV readers ("expected 7 values per row, but got more").
 		{ID: "sg-1", Name: "app-sg - 22,80,443,3000,5000,8080,8443", Type: "security_group",
 			Provider: "aws", Region: "eu-west-1", AccountID: "334455667788", RiskScore: 3},
 		// Embedded pipe — must be sanitized to a space so it does not act as the field delimiter.

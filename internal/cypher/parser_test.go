@@ -130,7 +130,7 @@ func TestParse_ExpressionShapes(t *testing.T) {
 		{"1 - 2 - 3", "(- (- 1 2) 3)"},
 		{"2 ^ 3 ^ 2", "(^ (^ 2 3) 2)"},
 		{"1 | 2 & 3 << 4 + 5", "(| 1 (& 2 (<< 3 (+ 4 5))))"},
-		// Kùzu: the postfix operators bind tighter than arithmetic.
+		// The dialect: the postfix operators bind tighter than arithmetic.
 		{"a + b IN c", "(+ a (IN b c))"},
 		{"x IN [1, 2] AND y", "(AND (IN x [1 2]) y)"},
 		{"n.name STARTS WITH 'a'", `(STARTS (. n name) "a")`},
@@ -148,7 +148,7 @@ func TestParse_ExpressionShapes(t *testing.T) {
 		{"-(1)", "(neg 1)"},
 		{"- -1", "(neg -1)"},
 		{"n:Asset|Repo", "(: n Asset|Repo)"},
-		// Comprehensions: [x IN list] alone stays a list literal, as in Kùzu.
+		// Comprehensions: [x IN list] alone stays a list literal, as in the dialect.
 		{"[x IN l]", "[(IN x l)]"},
 		{"[x IN l WHERE x > 1]", "(listcomp x l (> x 1) _)"},
 		{"[x IN l | x]", "(listcomp x l _ x)"},

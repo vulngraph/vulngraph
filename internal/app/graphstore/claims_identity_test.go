@@ -69,7 +69,7 @@ func TestRefusedIdentityClaimCarriesNoRisk(t *testing.T) {
 func TestRefusedIdentityClaimIsNotLoadedOrWalked(t *testing.T) {
 	const pod, sa, role = "prod/pod/dev/p", "prod/namespace/dev/serviceaccount/x", "arn:aws:iam::111122223333:role/prod-admin"
 	claim := asset.Edge{SrcID: pod, SrcType: "k8s_pod", DstID: role, DstType: "iam_role", EdgeType: "claims_identity"}
-	require.Empty(t, relTableForEdge(claim), "a claim must not route to any Ladybug rel table")
+	require.Empty(t, relTableForEdge(claim), "a claim must not route to any graph engine rel table")
 	require.Equal(t, graphschema.TierUnsynced, graphschema.TierOf("claims_identity"))
 
 	assets, refused := refusedClaimGraph("claims_identity")

@@ -9,7 +9,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/cypher"
 )
 
-// aggregateNames are the aggregate functions, by Kùzu's upper-case name.
+// aggregateNames are the aggregate functions, by the dialect's upper-case name.
 var aggregateNames = map[string]bool{"COUNT": true, "COLLECT": true, "SUM": true, "AVG": true, "MIN": true, "MAX": true,
 	"PERCENTILECONT": true, "PERCENTILEDISC": true}
 
@@ -70,7 +70,7 @@ func (b *binder) call(fc *cypher.FunctionCall) *cexpr {
 	}
 	f, ok := scalarFuncs[name]
 	if !ok && unsupportedFuncs[name] {
-		fail(ClassRejected, "Catalog exception: function %s is a Kùzu function the native graph engine does not support (ADR 101).", name)
+		fail(ClassRejected, "Catalog exception: function %s is a dialect function the native graph engine does not support (ADR 101).", name)
 	}
 	if !ok {
 		fail(ClassRejected, "Catalog exception: function %s does not exist.", name)
@@ -145,7 +145,7 @@ func (b *binder) aggregate(name string, fc *cypher.FunctionCall) *cexpr {
 	return &cexpr{k: k, elem: elem, elemV: elemV, name: argName, deps: []int{slot}, eval: func(_ *runner, row []any) any { return row[slot] }}
 }
 
-// sumKind is SUM's result: Kùzu sums every integer type into INT128, which
+// sumKind is SUM's result: the dialect sums every integer type into INT128, which
 // the binding returns as *big.Int (measured), and doubles into DOUBLE.
 func sumKind(k kind) kind {
 	switch k {
@@ -155,14 +155,14 @@ func sumKind(k kind) kind {
 	return tInt128
 }
 
-// functionAliases are alternative spellings Ladybug binds to, and names
+// functionAliases are alternative spellings the graph engine binds to, and names
 // columns by, one canonical function (measured: lcase('A') is LOWER(A)).
 var functionAliases = map[string]string{
 	"LCASE": "LOWER", "TOLOWER": "LOWER", "UCASE": "UPPER", "TOUPPER": "UPPER",
 	"STRING": "TO_STRING", "SUBSTRING": "SUBSTR",
 }
 
-// unsupportedFuncs are Kùzu functions Ladybug has that the native engine
+// unsupportedFuncs are the dialect functions the graph engine has that the native engine
 // refuses, each over a type the projection does not hold (MAP, ARRAY,
 // UUID, BLOB, UNION, sequences) or with an algorithm no query here relies on
 // (HASH's murmur variant, SETSEED). ADR 101 lists them.
@@ -196,7 +196,7 @@ func unary(k kind, f func(v any) any) func(*binder, []*cexpr) *cexpr {
 	}
 }
 
-// stringArg casts args[i] to STRING as Ladybug's function binding does
+// stringArg casts args[i] to STRING as the graph engine's function binding does
 // (measured: upper(1) is UPPER(CAST(1, STRING))); a node, rel or path is
 // refused.
 func stringArg(name string, args []*cexpr, i int) {
@@ -363,7 +363,7 @@ func bindLength(_ *binder, args []*cexpr) *cexpr {
 	return nil
 }
 
-// bindLabel is label(n): the table name. Kùzu names it LABEL(n._ID,[…]),
+// bindLabel is label(n): the table name. The dialect names it LABEL(n._ID,[…]),
 // listing the candidate tables at their table ids, blank elsewhere.
 func bindLabel(b *binder, args []*cexpr) *cexpr {
 	a := args[0]
@@ -483,7 +483,7 @@ func bindSubstring(_ *binder, args []*cexpr) *cexpr {
 			return nil
 		}
 		runes := []rune(sv.(string))
-		from := int(toInt64(st)) - 1 // Kùzu positions are 1-based
+		from := int(toInt64(st)) - 1 // The dialect positions are 1-based
 		if from < 0 {
 			return "" // measured: substring('hello', 0, 2) and (-2, 2) are ""
 		}
@@ -520,7 +520,7 @@ func bindLeftRight(left bool) func(*binder, []*cexpr) *cexpr {
 	}
 }
 
-// lengthName is Kùzu's name for length() of a path with fixed hops and
+// lengthName is the dialect's name for length() of a path with fixed hops and
 // variable-length rels.
 func lengthName(fixed int, recNames []string) string {
 	if len(recNames) == 0 {

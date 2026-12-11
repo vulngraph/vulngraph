@@ -119,7 +119,7 @@ CREATE REL TABLE IF NOT EXISTS DefinedInAsset(FROM Asset TO Repo, confidence STR
 CREATE REL TABLE IF NOT EXISTS DefinedInIamRole(FROM IamRole TO Repo, confidence STRING, provenance STRING);
 `
 
-// cypherReservedLabels are node/rel table names that collide with a Ladybug Cypher
+// cypherReservedLabels are node/rel table names that collide with a Cypher
 // keyword and must be backtick-quoted anywhere they appear as a bare identifier —
 // CREATE TABLE, MATCH, and COPY all reject it unescaped. "Group" collides with
 // GROUP BY. Every static DDL/UNWIND string literal referencing Group is
@@ -164,7 +164,7 @@ var nodeUnwindQ = map[string]string{
 	// node through it, and GrantsAccessTo/GrantsAdmin target CloudAccount, so an
 	// unwired label would drop those edges at the COPY endpoint pre-filter.
 	NodeCloudAccount: `UNWIND $rows AS r CREATE (:CloudAccount {id: r.id, name: r.name, provider: r.provider, account_id: r.account_id})`,
-	// NodeSSOGroup is "Group" — a Ladybug Cypher keyword (GROUP BY) the parser
+	// NodeSSOGroup is "Group" — a Cypher keyword (GROUP BY) the parser
 	// rejects unescaped as a bare identifier. Every reference backtick-quotes it.
 	NodeSSOGroup:   "UNWIND $rows AS r CREATE (:`Group` {id: r.id, name: r.name, provider: r.provider})",
 	NodeSSOPermSet: `UNWIND $rows AS r CREATE (:PermissionSet {id: r.id, name: r.name, provider: r.provider, account_id: r.account_id, grants_admin: r.grants_admin})`,
@@ -172,7 +172,7 @@ var nodeUnwindQ = map[string]string{
 
 // edgeUnwindQ is the UNWIND MATCH+CREATE template per rel table.
 // MATCH inside UNWIND skips silently when src/dst nodes are absent — correct
-// behaviour since edge datasets may reference nodes not in the Ladybug graph.
+// behaviour since edge datasets may reference nodes not in the in-memory graph.
 var edgeUnwindQ = map[string]string{
 	"GitHubAppInstallation":   `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:GitHubAppInstallation {evidence: r.evidence, coverage: r.coverage, execution: r.execution, permissions: r.permissions, condition: r.condition, scope: r.scope}]->(d)`,
 	"GitHubInstallationGrant": `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:GitHubInstallationGrant {evidence: r.evidence, coverage: r.coverage, execution: r.execution, permissions: r.permissions, condition: r.condition, scope: r.scope}]->(d)`,

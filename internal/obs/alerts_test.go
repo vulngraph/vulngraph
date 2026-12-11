@@ -104,9 +104,9 @@ func emittableMetricNames(t *testing.T) map[string]bool {
 	m.ObserveConsistencyViolation("inv1_identity_zero_hop", 1)
 	m.ObserveSweep("dangling", "scanned", 1)
 	m.ObserveSweepResolved("dangling", 1720000000)
-	m.ObserveLadybugSync("full", 400)
-	m.ObserveLadybugSync("noop", 1)
-	m.ObserveLadybugPhase("copy", 53)
+	m.ObserveEngineSync("full", 400)
+	m.ObserveEngineSync("noop", 1)
+	m.ObserveEnginePhase("copy", 53)
 	m.ObserveCorrelateSweep("full", "ok")
 	m.ObserveCorrelateFullSuccess(1720000000)
 	m.ObserveCorrelateView(490258, 600000)
@@ -299,12 +299,12 @@ func TestEdgeParityAlertExcludesEndpointAbsent(t *testing.T) {
 	var expr string
 	for _, g := range loadAlertRules(t).Groups {
 		for _, r := range g.Rules {
-			if r.Alert == "GraphLadybugEdgeLabelMismatch" {
+			if r.Alert == "GraphEngineEdgeLabelMismatch" {
 				expr = r.Expr
 			}
 		}
 	}
-	require.NotEmpty(t, expr, "GraphLadybugEdgeLabelMismatch must exist")
+	require.NotEmpty(t, expr, "GraphEngineEdgeLabelMismatch must exist")
 	require.Contains(t, expr, `outcome="label_mismatch"`)
 	require.NotContains(t, expr, "endpoint_absent")
 }
@@ -313,7 +313,7 @@ func TestEdgeParityAlertExcludesEndpointAbsent(t *testing.T) {
 // counter. The budget is declared per edge type in internal/graphschema
 // (DanglingBudget) — an expression that re-derives the threshold in PromQL is
 // a second copy of a declared number. The worker publishes
-// graph_ladybug_edge_dangling_over_budget already evaluated.
+// graph_engine_edge_dangling_over_budget already evaluated.
 //
 // It must also never read endpoint_expired: that outcome is edges to
 // ephemeral resources that no longer exist, which is expected attrition and
@@ -322,13 +322,13 @@ func TestDanglingBudgetAlertReadsTheWorkerVerdict(t *testing.T) {
 	var expr string
 	for _, g := range loadAlertRules(t).Groups {
 		for _, r := range g.Rules {
-			if r.Alert == "GraphLadybugEdgeDanglingOverBudget" {
+			if r.Alert == "GraphEngineEdgeDanglingOverBudget" {
 				expr = r.Expr
 			}
 		}
 	}
-	require.NotEmpty(t, expr, "GraphLadybugEdgeDanglingOverBudget must exist")
-	require.Contains(t, expr, "graph_ladybug_edge_dangling_over_budget",
+	require.NotEmpty(t, expr, "GraphEngineEdgeDanglingOverBudget must exist")
+	require.Contains(t, expr, "graph_engine_edge_dangling_over_budget",
 		"the declared budget lives in internal/graphschema — the rule must read the verdict, not re-derive the threshold")
 	require.NotContains(t, expr, "endpoint_expired",
 		"an expired ephemeral endpoint is a corpse edge, not a loss; alarming on it fires on every build forever")
@@ -344,13 +344,13 @@ func TestExpiredShareStepAlertReadsTheWorkerVerdict(t *testing.T) {
 	var expr string
 	for _, g := range loadAlertRules(t).Groups {
 		for _, r := range g.Rules {
-			if r.Alert == "GraphLadybugEdgeExpiredShareStepChange" {
+			if r.Alert == "GraphEngineEdgeExpiredShareStepChange" {
 				expr = r.Expr
 			}
 		}
 	}
-	require.NotEmpty(t, expr, "GraphLadybugEdgeExpiredShareStepChange must exist")
-	require.Contains(t, expr, "graph_ladybug_edge_expired_share_step_change",
+	require.NotEmpty(t, expr, "GraphEngineEdgeExpiredShareStepChange must exist")
+	require.Contains(t, expr, "graph_engine_edge_expired_share_step_change",
 		"the declared step budget lives in internal/graphschema — the rule must read the worker's verdict, not re-derive it")
 	require.NotContains(t, expr, "endpoint_expired",
 		"a level comparison on endpoint_expired is the permanently-firing shape this alert replaces")
@@ -431,37 +431,37 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 		"graph_worker_admission_concurrency":    true,
 		"graph_worker_admission_deferred_total": true,
 		// Latency detail with no agreed SLO; the outcome, not the shape, is alerted.
-		"graph_job_duration_seconds":                    true,
-		"graph_job_duration_seconds_bucket":             true,
-		"graph_job_duration_seconds_sum":                true,
-		"graph_job_duration_seconds_count":              true,
-		"graph_ladybug_rebuild_duration_seconds":        true, // GraphLadybugRebuildStalled alerts the outcome
-		"graph_ladybug_rebuild_duration_seconds_bucket": true,
-		"graph_ladybug_rebuild_duration_seconds_sum":    true,
-		"graph_ladybug_rebuild_duration_seconds_count":  true,
+		"graph_job_duration_seconds":                   true,
+		"graph_job_duration_seconds_bucket":            true,
+		"graph_job_duration_seconds_sum":               true,
+		"graph_job_duration_seconds_count":             true,
+		"graph_engine_rebuild_duration_seconds":        true, // GraphEngineRebuildStalled alerts the outcome
+		"graph_engine_rebuild_duration_seconds_bucket": true,
+		"graph_engine_rebuild_duration_seconds_sum":    true,
+		"graph_engine_rebuild_duration_seconds_count":  true,
 		// The phase decomposition of the same rebuild. Deliberately not alerted: the
 		// per-phase shape has no SLO, and the outcome is already alerted on the
-		// total by GraphLadybugRebuildStalled. This exists so "the rebuild got
+		// total by GraphEngineRebuildStalled. This exists so "the rebuild got
 		// slower" can be answered without a code read.
-		"graph_ladybug_rebuild_phase_seconds":        true,
-		"graph_ladybug_rebuild_phase_seconds_bucket": true,
-		"graph_ladybug_rebuild_phase_seconds_sum":    true,
-		"graph_ladybug_rebuild_phase_seconds_count":  true,
+		"graph_engine_rebuild_phase_seconds":        true,
+		"graph_engine_rebuild_phase_seconds_bucket": true,
+		"graph_engine_rebuild_phase_seconds_sum":    true,
+		"graph_engine_rebuild_phase_seconds_count":  true,
 		// A six-figure aggregate in which one edge type losing every row is
-		// invisible — that is why graph_ladybug_edge_type_rows exists and is what
-		// GraphLadybugEdgeLabelMismatch/StoppedLoading read instead. edges_loaded is
+		// invisible — that is why graph_engine_edge_type_rows exists and is what
+		// GraphEngineEdgeLabelMismatch/StoppedLoading read instead. edges_loaded is
 		// NOT here: a collapse of the total is visible in the aggregate, and
-		// GraphLadybugEdgeVolumeCollapse reads it.
-		"graph_ladybug_edges_dropped": true,
-		// Read next to GraphLadybugPublishRefused, which fires on the counter. This gauge
+		// GraphEngineEdgeVolumeCollapse reads it.
+		"graph_engine_edges_dropped": true,
+		// Read next to GraphEnginePublishRefused, which fires on the counter. This gauge
 		// answers "is it refusing right now or did it refuse once last week", which a
 		// lifetime counter cannot — it is the diagnostic, not the trigger.
-		"graph_ladybug_last_publish_refusal_timestamp_seconds": true,
-		// The signed magnitude behind GraphLadybugEdgeExpiredShareStepChange, which
-		// fires on the paired boolean gauge (graph_ladybug_edge_expired_share_step_change).
+		"graph_engine_last_publish_refusal_timestamp_seconds": true,
+		// The signed magnitude behind GraphEngineEdgeExpiredShareStepChange, which
+		// fires on the paired boolean gauge (graph_engine_edge_expired_share_step_change).
 		// This is the diagnostic a human reads once that alert fires, not a trigger
 		// itself — a magnitude has no single alertable sign or threshold on its own.
-		"graph_ladybug_edge_expired_share_step_delta": true,
+		"graph_engine_edge_expired_share_step_delta": true,
 		// Denominators and diagnostics read next to the rule that fires.
 		"graph_check_resolutions":                     true,
 		"graph_metrics_source_age_seconds":            true,
@@ -492,7 +492,7 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 		"graph_sync_scope_enumerated_assets":               true,
 		"graph_sync_scope_last_complete_timestamp_seconds": true,
 		// Deliberately not alerted: a nonzero rate is the expected steady state
-		// (Ladybug is a filtered projection, so an ID-keyed lookup of a pruned asset
+		// (graph engine is a filtered projection, so an ID-keyed lookup of a pruned asset
 		// legitimately falls through to ClickHouse), and there is no total-lookups
 		// denominator to turn it into a ratio. Its value is the opposite
 		// direction — a flat zero on graph-serve means the emptiness check isn't
@@ -523,7 +523,7 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 		"graph_migration_applied_version": true,
 		"graph_migration_target_version":  true,
 		// Per-table counts of the served graph, a sizing signal for dashboards.
-		"graph_ladybug_node_table_rows": true,
+		"graph_engine_node_table_rows": true,
 	}
 
 	referenced := map[string]bool{}
@@ -557,13 +557,13 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 // selector (or none at all) can dodge.
 //
 // Deliberately excluded, and why:
-//   - graph_ladybug_node_count / graph_ladybug_node_budget /
-//     graph_ladybug_last_built_timestamp_seconds: serve.go's own RegisterSources
+//   - graph_engine_node_count / graph_engine_node_budget /
+//     graph_engine_last_built_timestamp_seconds: serve.go's own RegisterSources
 //     call wires a Graph source too (Nodes/NodeBudget/LastBuiltUnix only), so
 //     these are genuinely multi-component, not worker-exclusive — a worker
 //     restart does not blank them, serve's own copy keeps reporting.
-//   - graph_ladybug_sync_total / graph_ladybug_rebuild_duration_seconds* /
-//     graph_ladybug_rebuild_phase_seconds*: svc.WithSyncMetrics(metrics) is
+//   - graph_engine_sync_total / graph_engine_rebuild_duration_seconds* /
+//     graph_engine_rebuild_phase_seconds*: svc.WithSyncMetrics(metrics) is
 //     called from BOTH cmd/graph/worker.go and cmd/graph/serve.go.
 //   - graph_connector_stale / graph_river_queue_depth: Connectors/QueueDepth
 //     sources are registered in BOTH worker_metrics.go and serve.go.
@@ -614,21 +614,21 @@ var workerOnlyMetricNames = map[string]bool{
 	// nil` or a non-empty g.EdgeTypeParity/TruncatedEdgeTypes — serve's own
 	// Graph() callback never sets any of these (see the exclusion note above),
 	// so they are absent entirely from serve's series, not merely zero.
-	"graph_ladybug_reach_edges_untruncated":                true,
-	"graph_ladybug_edge_fetch_complete":                    true,
-	"graph_ladybug_asset_fetch_complete":                   true,
-	"graph_ladybug_publish_refused_total":                  true,
-	"graph_ladybug_publish_degraded_accepted_total":        true,
-	"graph_ladybug_last_publish_refusal_timestamp_seconds": true,
-	"graph_ladybug_edge_cap_hit":                           true,
-	"graph_ladybug_edges_loaded":                           true,
-	"graph_ladybug_edges_dropped":                          true,
-	"graph_ladybug_identity_zero_hop":                      true,
-	"graph_ladybug_edge_type_rows":                         true,
-	"graph_ladybug_edge_dangling_over_budget":              true,
-	"graph_ladybug_edge_expired_share_step_change":         true,
-	"graph_ladybug_edge_expired_share_step_delta":          true,
-	"graph_ladybug_reachability_rate":                      true,
+	"graph_engine_reach_edges_untruncated":                true,
+	"graph_engine_edge_fetch_complete":                    true,
+	"graph_engine_asset_fetch_complete":                   true,
+	"graph_engine_publish_refused_total":                  true,
+	"graph_engine_publish_degraded_accepted_total":        true,
+	"graph_engine_last_publish_refusal_timestamp_seconds": true,
+	"graph_engine_edge_cap_hit":                           true,
+	"graph_engine_edges_loaded":                           true,
+	"graph_engine_edges_dropped":                          true,
+	"graph_engine_identity_zero_hop":                      true,
+	"graph_engine_edge_type_rows":                         true,
+	"graph_engine_edge_dangling_over_budget":              true,
+	"graph_engine_edge_expired_share_step_change":         true,
+	"graph_engine_edge_expired_share_step_delta":          true,
+	"graph_engine_reachability_rate":                      true,
 
 	// Inline Observe*/Set* calls wired only from worker-side code: periodic
 	// jobs registered by jobs.NewClient in worker.go (internal/jobs/adjudicate.go,
@@ -665,31 +665,31 @@ var workerOnlyMetricNames = map[string]bool{
 // of silently missing this guard.
 var scannerOnlyMetricNames = map[string]bool{}
 
-// ladybugColdStartGatedMetrics is the subset of workerOnlyMetricNames that
+// engineColdStartGatedMetrics is the subset of workerOnlyMetricNames that
 // liveCollector.Collect (metrics.go) does not emit at all until the worker's
-// first Ladybug build completes after a restart — gated behind `g.ReachComplete
+// first the graph engine build completes after a restart — gated behind `g.ReachComplete
 // != nil` or a non-empty g.EdgeTypeParity/TruncatedEdgeTypes. That gap can run
 // well past an ordinary restart window under cold-start ClickHouse pressure.
 // A max_over_time/min_over_time window shorter than the worst case doesn't
 // bridge the gap, it just moves the failure from "pending clock resets to
 // zero" to "window closes empty" — the same bug with an extra step. See
-// TestLadybugColdStartGatedAlertsUseWidenedWindow.
+// TestEngineColdStartGatedAlertsUseWidenedWindow.
 //
-// graph_ladybug_node_count/node_budget/last_built_timestamp_seconds are
+// graph_engine_node_count/node_budget/last_built_timestamp_seconds are
 // deliberately not here: Collect emits them unconditionally on every scrape,
 // so their only restart exposure is the ordinary pod-down window, which the
 // file's 10m default already covers.
-var ladybugColdStartGatedMetrics = map[string]bool{
-	"graph_ladybug_reach_edges_untruncated":        true,
-	"graph_ladybug_edge_fetch_complete":            true,
-	"graph_ladybug_asset_fetch_complete":           true,
-	"graph_ladybug_identity_zero_hop":              true,
-	"graph_ladybug_reachability_rate":              true,
-	"graph_ladybug_edges_loaded":                   true,
-	"graph_ladybug_edge_type_rows":                 true,
-	"graph_ladybug_edge_dangling_over_budget":      true,
-	"graph_ladybug_edge_expired_share_step_change": true,
-	"graph_ladybug_edge_cap_hit":                   true,
+var engineColdStartGatedMetrics = map[string]bool{
+	"graph_engine_reach_edges_untruncated":        true,
+	"graph_engine_edge_fetch_complete":            true,
+	"graph_engine_asset_fetch_complete":           true,
+	"graph_engine_identity_zero_hop":              true,
+	"graph_engine_reachability_rate":              true,
+	"graph_engine_edges_loaded":                   true,
+	"graph_engine_edge_type_rows":                 true,
+	"graph_engine_edge_dangling_over_budget":      true,
+	"graph_engine_edge_expired_share_step_change": true,
+	"graph_engine_edge_cap_hit":                   true,
 }
 
 // wrapExemptAlerts lists rules deliberately excluded from
@@ -878,19 +878,19 @@ func overTimeCalls(expr string) []overTimeCall {
 	return calls
 }
 
-// TestLadybugColdStartGatedAlertsUseWidenedWindow checks that
-// graph_ladybug_edge_type_rows and its siblings in ladybugColdStartGatedMetrics —
-// which stay absent until the worker's first Ladybug build completes after a
+// TestEngineColdStartGatedAlertsUseWidenedWindow checks that
+// graph_engine_edge_type_rows and its siblings in engineColdStartGatedMetrics —
+// which stay absent until the worker's first the graph engine build completes after a
 // restart, not just for the ordinary scrape gap — are read inside a
 // max_over_time/min_over_time window wide enough to bridge that longer gap
-// (see ladybugColdStartGatedMetrics' own doc comment).
-func TestLadybugColdStartGatedAlertsUseWidenedWindow(t *testing.T) {
+// (see engineColdStartGatedMetrics' own doc comment).
+func TestEngineColdStartGatedAlertsUseWidenedWindow(t *testing.T) {
 	checked := 0
 	for _, g := range loadAlertRules(t).Groups {
 		for _, r := range g.Rules {
 			for _, call := range overTimeCalls(r.Expr) {
 				gated := false
-				for name := range ladybugColdStartGatedMetrics {
+				for name := range engineColdStartGatedMetrics {
 					if strings.Contains(call.body, name) {
 						gated = true
 						break
@@ -900,17 +900,17 @@ func TestLadybugColdStartGatedAlertsUseWidenedWindow(t *testing.T) {
 					continue
 				}
 				checked++
-				require.NotEmptyf(t, call.window, "%s: a ladybug cold-start-gated metric is read inside "+
+				require.NotEmptyf(t, call.window, "%s: a graph engine cold-start-gated metric is read inside "+
 					"max_over_time/min_over_time with no parseable [window]", r.Alert)
 				d, err := parsePromDuration(call.window)
 				require.NoErrorf(t, err, "%s: window %q does not parse", r.Alert, call.window)
-				require.GreaterOrEqualf(t, d, 30*time.Minute, "%s reads a cold-start-gated ladybug metric "+
-					"(absent until the first Ladybug build after a worker restart — see ladybugColdStartGatedMetrics) inside "+
+				require.GreaterOrEqualf(t, d, 30*time.Minute, "%s reads a cold-start-gated graph engine metric "+
+					"(absent until the first the graph engine build after a worker restart — see engineColdStartGatedMetrics) inside "+
 					"a %s window, which does not bridge that gap; widen it to at least 30m", r.Alert, call.window)
 			}
 		}
 	}
-	require.NotZerof(t, checked, "this guard should be exercising at least one ladybug cold-start alert; did rules.yaml change shape?")
+	require.NotZerof(t, checked, "this guard should be exercising at least one graph engine cold-start alert; did rules.yaml change shape?")
 }
 
 // externalMetricRef matches a bare Prometheus-style identifier (letters,

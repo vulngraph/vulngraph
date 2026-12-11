@@ -119,7 +119,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 
 	assetRepo := asset.NewCHRepo(ch)
 	// Every asset and edge write records itself against the load-set marker, so
-	// the Ladybug sync below can skip reading a load set nothing changed.
+	// the graph engine sync below can skip reading a load set nothing changed.
 	loadSetSvc := loadset.NewService(loadset.NewPGRepo(pool))
 	assetSvc := asset.NewService(assetRepo).WithDeletionProofs(connectorSvc).WithLoadSetMarker(loadSetSvc)
 
@@ -185,7 +185,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 
 	findingSvc := finding.NewService(finding.NewCHRepo(ch)).WithResolveObserver(enrichcache.NewService(enrichcache.NewPGRepo(pool)))
 
-	// Open the ladybug embedded graph engine. nil = disabled (LADYBUG_INTERNAL_PORT unset).
+	// Open the graph engine embedded graph engine. nil = disabled (GRAPH_RPC_PORT unset).
 	// defer Close ensures the WAL is checkpointed on clean shutdown, preventing
 	// data corruption on the PVC across pod restarts.
 	graphDB, err := openGraphDB(getenv)
@@ -215,8 +215,8 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// (identity, drift, attack paths, supply chain, …) are added: implement
 	// enrich.Source and append it here.
 	//
-	// Blast radius: ladybug (single Cypher traversal) as primary, CH BFS as
-	// fallback when ladybug is unavailable.
+	// Blast radius: graph engine (single Cypher traversal) as primary, CH BFS as
+	// fallback when the graph engine is unavailable.
 	blastSource := enrich.BlastRadius{Provider: assetSvc}
 	// Shared DNS resolver for the takeover-corroboration sources: both
 	// DNSTakeover and TakeoverProbe use it so TakeoverProbe can corroborate its own
@@ -225,18 +225,18 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// must never demote (see sources_takeover_probe.go).
 	takeoverResolver := enrich.NewNetResolver(3 * time.Second)
 	var respondBlast respond.BlastRadiusProvider = assetSvc
-	// SupplyChainExposure: ladybug Neighbors replaces 2 sequential CH edge hops
-	// (deploys_to + exposed_to_internet) when ladybug is available.
-	var supplyChainLadybug enrich.LadybugDeployGraph
+	// SupplyChainExposure: graph engine Neighbors replaces 2 sequential CH edge hops
+	// (deploys_to + exposed_to_internet) when the graph engine is available.
+	var supplyChainEngine enrich.EngineDeployGraph
 	// Reach provider for the must-fix reachability signal: reads the
-	// transitive internet_hops node signal from Ladybug. Nil when Ladybug is off → the
+	// transitive internet_hops node signal from the graph engine. Nil when the graph engine is off → the
 	// InternetReach source and must-fix classifier no-op (fail-open).
 	var reachProvider enrich.ReachProvider
 	if graphDB != nil {
-		blastSource.Counter = graphDB // ladybug primary for scoring (single count query)
-		respondBlast = &ladybugBlastProvider{graph: graphDB, assets: assetSvc}
-		supplyChainLadybug = &ladybugDeployGraph{graph: graphDB}
-		reachProvider = &ladybugGraphCtx{graph: graphDB} // only InternetHops is used
+		blastSource.Counter = graphDB // graph engine primary for scoring (single count query)
+		respondBlast = &engineBlastProvider{graph: graphDB, assets: assetSvc}
+		supplyChainEngine = &engineDeployGraph{graph: graphDB}
+		reachProvider = &engineGraphCtx{graph: graphDB} // only InternetHops is used
 	}
 	// supplyChainExposure is registered both as a scoring Source (below) and as
 	// the must-fix classifier's SupplyChainReachProvider (WithSupplyChainReach):
@@ -245,7 +245,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// exact same package↔deployment lineage, so they can never disagree about
 	// what "reachable" means for a supply-chain finding. Fleets lets it defer a
 	// VM-only package to its per-fleet vm_vuln findings (one finding per host fleet).
-	supplyChainExposure := enrich.SupplyChainExposure{Graph: assetSvc, Ladybug: supplyChainLadybug, Fleets: findingSvc, Reach: reachProvider}
+	supplyChainExposure := enrich.SupplyChainExposure{Graph: assetSvc, Engine: supplyChainEngine, Fleets: findingSvc, Reach: reachProvider}
 
 	// SSO-graph resolver: grounds the compensating-control decision so an
 	// SSO permission set that grants admin is not demoted as "SSO-gated". Shared by
@@ -263,7 +263,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		blastSource,
 		enrich.TeamHistory{Provider: memorySvc}, // decaying-memory model
 		&enrich.CrossCluster{Findings: findingSvc},
-		supplyChainExposure,            // ladybug: 1 call vs 3 CH hops
+		supplyChainExposure,            // graph engine: 1 call vs 3 CH hops
 		enrich.EPSS{Scores: epssCache}, // exploit probability
 		enrich.PrincipalClass{},        // human/non-production naming hints; role names never establish a control
 		// Must-fix prioritization sources: actually-reachable promotion +
@@ -288,11 +288,11 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		// fixed" (see internal/app/enrich/safety.go).
 		enrich.WithSafetyProvider(assetSvc),
 		enrich.WithPeerScoring(signalRepo, reachProvider),
-		// Evidence-backed must-fix tier: reachability (Ladybug internet_hops) + blast
-		// counter it weighs. Nil reachProvider (Ladybug off) → no-op. Wires the whole
-		// blastSource (Ladybug-primary/ClickHouse-fallback), not its bare Ladybug
+		// Evidence-backed must-fix tier: reachability (graph engine internet_hops) + blast
+		// counter it weighs. Nil reachProvider (graph engine off) → no-op. Wires the whole
+		// blastSource (graph-engine-primary/ClickHouse-fallback), not its bare the graph engine
 		// Counter — must-fix then measures blast radius through the exact same
-		// traversal scoring uses, instead of going unmeasured whenever Ladybug alone
+		// traversal scoring uses, instead of going unmeasured whenever the graph engine alone
 		// is down while scoring still has a working fallback.
 		enrich.WithMustFixProviders(reachProvider, blastSource),
 		// Must-fix for supply-chain package findings (a coverage gap): a
@@ -376,7 +376,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	notifySvc := notify.NewService(notify.NewPGRepo(pool, cipher)).WithMetrics(metrics)
 
 	// Saved-query detection-as-code: scheduled Cypher queries that alert (via
-	// notify) when their result set changes. The worker holds the Ladybug primary,
+	// notify) when their result set changes. The worker holds the graph engine primary,
 	// so it executes the queries directly. Nil graph = no runner (CRUD-only in serve).
 	savedQuerySvc := savedquery.NewService(savedquery.NewPGRepo(pool)).
 		WithAlerter(savedQueryAlerter{notify: notifySvc})
@@ -541,7 +541,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		EnrichCacheInvalidator: enrichcache.NewService(enrichcache.NewPGRepo(pool)),
 		GraphContext: func() jobs.GraphContextProvider {
 			if graphDB != nil {
-				return &ladybugGraphCtx{
+				return &engineGraphCtx{
 					graph:            graphDB,
 					assetsFallback:   assetSvc,
 					findingsFallback: findingSvc,
@@ -549,7 +549,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 			}
 			return &graphCtxSvc{assets: assetSvc, findings: findingSvc}
 		}(),
-		LadybugSync:   ladybugSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics),
+		EngineSync:    engineSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics),
 		LoadSet:       assetSvc,
 		Intel:         domainMonitor(feeds, pool, ch, llmUsage.Client(llmClient, llmusage.PurposeCTTriage)),
 		Notify:        notifySvc,
@@ -571,12 +571,12 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		return fmt.Errorf("worker: %w", err)
 	}
 
-	// Initial ladybug sync: load the graph before the River client starts so the
+	// Initial graph engine sync: load the graph before the River client starts so the
 	// readiness probe can pass. Try the PVC snapshot first (fast) to avoid
 	// a full ClickHouse read (slow on a large graph) on every pod restart.
 	if graphDB != nil {
 		signals := &graphSignalSource{findings: findingSvc, epss: epssCache}
-		syncFn := ladybugSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics)
+		syncFn := engineSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics)
 		// Warm-start: load the last good snapshot. A restart then serves in seconds
 		// instead of waiting for a cold ClickHouse rebuild. The snapshot may lag the
 		// current topology, so we ALWAYS refresh in the background afterwards — and
@@ -584,17 +584,17 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		// ClickHouse still matches the snapshot.
 		snapErr := graphDB.LoadFromSnapshot(ctx, signals)
 		if snapErr == nil {
-			log.FromContext(ctx).Info().Msg("worker: ladybug warm-started from snapshot — refreshing to current topology in background")
-			safego(ctx, "ladybug-refresh-after-warm-start", func() { refreshLadybugAfterWarmStart(ctx, syncFn) })
+			log.FromContext(ctx).Info().Msg("worker: graph engine warm-started from snapshot — refreshing to current topology in background")
+			safego(ctx, "graph-engine-refresh-after-warm-start", func() { refreshEngineAfterWarmStart(ctx, syncFn) })
 		} else {
 			// No usable snapshot (first boot, corrupt, or schema bump): do the full
 			// rebuild inline so the readiness probe has a graph to serve.
 			log.FromContext(ctx).Info().Err(snapErr).Msg("worker: snapshot unavailable — loading from ClickHouse")
 			if err := syncFn.Sync(ctx); err != nil {
-				log.FromContext(ctx).Warn().Err(err).Msg("worker: initial ladybug sync failed — retrying in background")
+				log.FromContext(ctx).Warn().Err(err).Msg("worker: initial graph engine sync failed — retrying in background")
 			}
 			if !graphDB.Ready() {
-				safego(ctx, "ladybug-retry-sync", func() { retryLadybugSync(ctx, graphDB, syncFn) })
+				safego(ctx, "graph-engine-retry-sync", func() { retryEngineSync(ctx, graphDB, syncFn) })
 			}
 		}
 	}
@@ -660,7 +660,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		}
 	})
 
-	// metrics listener — env-gated, pod-internal (like pprof / the ladybug RPC port,
+	// metrics listener — env-gated, pod-internal (like pprof / the graph engine RPC port,
 	// never Ingress-reachable). Set METRICS_PORT to expose Prometheus /metrics.
 	if metricsPort := getenv("METRICS_PORT"); metricsPort != "" {
 		safego(ctx, "metrics-listener", func() {
@@ -685,15 +685,15 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		log.FromContext(ctx).Info().Str("port", pprofPort).Msg("worker: pprof listening")
 	}
 
-	// Start the internal ladybug RPC server so the serve pod can query the graph.
+	// Start the internal graph engine RPC server so the serve pod can query the graph.
 	// This MUST run after client.Start so the worker is accepting jobs when
 	// the first RPC arrives. The goroutine exits when ctx is cancelled.
 	if graphDB != nil {
-		rpcPort := envOr(getenv, "LADYBUG_INTERNAL_PORT", "8090")
-		safego(ctx, "ladybug-internal-rpc", func() {
+		rpcPort := envOr(getenv, "GRAPH_RPC_PORT", "8090")
+		safego(ctx, "graph-engine-internal-rpc", func() {
 			h := graphstore.NewHandler(graphDB)
-			if err := graphstore.StartInternalServer(ctx, h, ":"+rpcPort, getenv("LADYBUG_RPC_SECRET")); err != nil {
-				log.FromContext(ctx).Error().Err(err).Msg("ladybug: internal RPC server exited")
+			if err := graphstore.StartInternalServer(ctx, h, ":"+rpcPort, getenv("GRAPH_RPC_SECRET")); err != nil {
+				log.FromContext(ctx).Error().Err(err).Msg("graph engine: internal RPC server exited")
 			}
 		})
 	}

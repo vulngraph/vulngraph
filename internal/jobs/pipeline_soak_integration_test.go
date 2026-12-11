@@ -116,14 +116,14 @@ func TestPipelineSoak(t *testing.T) {
 		enrich.BaseSeverity{}, enrich.KEV{}, enrich.ExposureType{}, enrich.BlastRadius{Counter: blast, Provider: blast},
 	})
 	observed := &soakEnricher{service: enrichment, values: map[string]soakEnrichmentValue{}}
-	syncGraph := LadybugSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, signals) })
+	syncGraph := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, signals) })
 	newClient := func() *river.Client[pgx.Tx] {
 		workers := river.NewWorkers()
 		river.AddWorker(workers, &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default()})
 		river.AddWorker(workers, &EnrichWorker{enrich: observed, findings: newEnrichFindingFetcher(findings), cache: cache})
 		river.AddWorker(workers, &EnrichSweepWorker{findings: findings})
-		river.AddWorker(workers, &CorrelateWorker{correlate: correlation, ladybug: syncGraph})
-		river.AddWorker(workers, &LadybugRebuildWorker{ladybug: syncGraph})
+		river.AddWorker(workers, &CorrelateWorker{correlate: correlation, engine: syncGraph})
+		river.AddWorker(workers, &EngineRebuildWorker{engine: syncGraph})
 		addRescueOnlyWorkers(workers)
 		queues := map[string]river.QueueConfig{}
 		for _, name := range soakQueues {

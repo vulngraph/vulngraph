@@ -157,7 +157,7 @@ func TestAssessMustFix_BlastRadiusErrorNeverReadsAsSafe(t *testing.T) {
 	}
 	seed := asset.Asset{ID: f.ResourceID, Type: "iam_role", LastSeen: time.Now()}
 	reach := fakeReach{hops: 1, ok: true}
-	blast := fakeCounter{err: errors.New("ladybug: query timeout")}
+	blast := fakeCounter{err: errors.New("graph engine: query timeout")}
 	class, reason := assessMustFix(context.Background(), f, seed, reach, blast, nil, nil, nil, time.Now())
 	if class == MustFix {
 		t.Fatalf("must_fix requires a KNOWN blast measurement; got %q from an errored walk", class)
@@ -245,7 +245,7 @@ func TestAssessSupplyChainMustFix(t *testing.T) {
 		},
 		{
 			name:      "lookup error → blank, fail-open, never blocks Enrich",
-			reach:     fakeSupplyChainReach{anyDeployed: true, anyExposed: true, err: errors.New("ladybug pool busy")},
+			reach:     fakeSupplyChainReach{anyDeployed: true, anyExposed: true, err: errors.New("graph engine pool busy")},
 			wantClass: "",
 		},
 		// ── image path: no dependent repo at all, reach comes from the package node ──
@@ -527,7 +527,7 @@ func TestAssessGHASCodeScanningMustFix(t *testing.T) {
 		},
 		{
 			"lineage lookup error → blank, never guesses",
-			fakeSupplyChainReach{repoDeployed: true, repoExposed: true, repoErr: errors.New("ladybug pool busy")}, "",
+			fakeSupplyChainReach{repoDeployed: true, repoExposed: true, repoErr: errors.New("graph engine pool busy")}, "",
 		},
 		{"nil provider → blank, fail-open", nil, ""},
 		{
@@ -590,7 +590,7 @@ func TestAssessMustFix_CodeScanningRoutesToDeploymentLineage(t *testing.T) {
 }
 
 // TestAssessMustFix_NonNetworkResourceNeverReachDemoted is the regression guard
-// for a Ladybug-loading-set defect: ecr_repository was synced into Ladybug
+// for a graph-engine-loading-set defect: ecr_repository was synced into the graph engine
 // purely to seed repository-policy-public exposure edges, has no
 // assessXMustFix dedicated path (unlike supply-chain/ghas_secrets/
 // ghas_code_scanning/k8s-rbac), and so fell into the general reach path once it
@@ -600,7 +600,7 @@ func TestAssessMustFix_CodeScanningRoutesToDeploymentLineage(t *testing.T) {
 // aws-ecr-scanning-disabled findings wrongly landed on MustFixContained. ecr_repository is deliberately NOT in
 // IsNetworkReachableResource (it isn't a network-addressable node) and is not
 // an identity either, so assessMustFix must never call reach.InternetHops for
-// it at all — any future type added to Ladybug's sync set for an unrelated edge
+// it at all — any future type added to the graph engine's sync set for an unrelated edge
 // gets the same protection for free, not just ECR.
 func TestAssessMustFix_NonNetworkResourceNeverReachDemoted(t *testing.T) {
 	f := finding.Finding{

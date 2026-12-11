@@ -537,7 +537,7 @@ func TestInternetHopsSecurityGroupInheritsFromItsMembers(t *testing.T) {
 // TestPrewarmSignalCache_CoversAllLoadedNodes is the full-coverage guard: every
 // loaded node gets a nodeSignalsCache entry after a prewarm, not only the
 // finding-bearing ones sigByResource carries. Before this, NodeSignals/
-// TryNodeSignals fell through to Ladybug for any loaded node with zero findings —
+// TryNodeSignals fell through to the graph engine for any loaded node with zero findings —
 // most of the graph (asset_filter.go's alwaysKeepTypes/hasSecurityEdge nodes are
 // routinely score-0 and finding-free).
 func TestPrewarmSignalCache_CoversAllLoadedNodes(t *testing.T) {
@@ -564,7 +564,7 @@ func TestPrewarmSignalCache_CoversAllLoadedNodes(t *testing.T) {
 	assert.Equal(t, 0, ec2.InternetHops, "ec2 is the internet seed — 0 hop")
 
 	// "quiet" has no finding, but IS a loaded node — it must still be cached rather
-	// than left for a Ladybug round trip on first lookup.
+	// than left for a graph engine round trip on first lookup.
 	v, ok = s.nodeSignalsCache.Load("quiet")
 	if !ok {
 		t.Fatal("quiet is a loaded node with no findings — it must still be pre-warmed")
@@ -615,7 +615,7 @@ func TestSyncFromSources_PrewarmsFindingFreeNode(t *testing.T) {
 
 	assets := []asset.Asset{
 		{ID: "lb-1", Name: "web", Type: "load_balancer", Provider: "aws"},
-		// iam_role is in alwaysKeepTypes, so it survives filterLadybugAssets even with
+		// iam_role is in alwaysKeepTypes, so it survives filterEngineAssets even with
 		// RiskScore 0 and no findings — exactly the "quiet" case this test targets.
 		{ID: "role-1", Name: "role", Type: "iam_role", Provider: "aws"},
 	}
@@ -633,7 +633,7 @@ func TestSyncFromSources_PrewarmsFindingFreeNode(t *testing.T) {
 	}
 	v, ok := svc.nodeSignalsCache.Load("role-1")
 	if !ok {
-		t.Fatal("role-1 is a loaded, finding-free node — it must be pre-warmed, not left for a Ladybug fallback")
+		t.Fatal("role-1 is a loaded, finding-free node — it must be pre-warmed, not left for a graph engine fallback")
 	}
 	role := v.(NodeSignals)
 	assert.Equal(t, ReachNone, role.InternetHops)

@@ -6,7 +6,7 @@ import (
 )
 
 // NodeRef names one node: its label and its row in that label's table. Rows
-// are dense, 0..NodeCount-1, in load order (the order Ladybug assigns node
+// are dense, 0..NodeCount-1, in load order (the order the graph engine assigns node
 // offsets in: COPY rows first, then sentinels).
 type NodeRef struct {
 	Label LabelID

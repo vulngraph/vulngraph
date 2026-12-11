@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// closeMargin is left for what runs after Stop and the flush: closing Ladybug
+// closeMargin is left for what runs after Stop and the flush: closing the graph engine
 // (its WAL checkpoint), the ClickHouse and Postgres pools, tracing.
 const closeMargin = 5 * time.Second
 

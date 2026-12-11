@@ -1,7 +1,7 @@
 package graphnative
 
 // expr_ops.go — operators: boolean logic, comparison, arithmetic, IN and the
-// string predicates, with the implicit casts and names Ladybug gives them.
+// string predicates, with the implicit casts and names the graph engine gives them.
 
 import (
 	"math"
@@ -45,7 +45,7 @@ func logic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 	name := map[cypher.BinaryOp]string{cypher.OpAnd: "AND", cypher.OpOr: "OR", cypher.OpXor: "XOR"}[op]
 	e := &cexpr{k: tBool, name: name + "(" + l.name + "," + r.name + ")", deps: mergeDeps(l, r)}
 	defer func() {
-		// Ladybug folds AND and OR over two literals, and names the column
+		// The graph engine folds AND and OR over two literals, and names the column
 		// by the result (measured: true AND null is "", false AND null
 		// "False"); XOR it leaves alone.
 		if op != cypher.OpXor && l.konst && r.konst {
@@ -96,7 +96,7 @@ func logic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 	return e
 }
 
-// comparable reports whether Ladybug's binder accepts comparing a and b.
+// comparable reports whether the graph engine's binder accepts comparing a and b.
 func comparable(a, b kind) bool {
 	switch {
 	case a == tAny || b == tAny || a == b:
@@ -113,7 +113,7 @@ func comparable(a, b kind) bool {
 	return false
 }
 
-// castNames names a numeric pair as Ladybug's comparison binding casts it:
+// castNames names a numeric pair as the graph engine's comparison binding casts it:
 // the narrower operand to the wider type.
 func castNames(l, r *cexpr) (string, string) {
 	ln, rn := idName(l), idName(r)
@@ -197,7 +197,7 @@ func arithmetic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 		if l.k != tString || r.k != tString {
 			fail(ClassRejected, "Binder exception: Cannot match a built-in function for given function +(%s,%s).", l.k, r.k)
 		}
-		// Ladybug's string + treats a NULL operand as empty (measured:
+		// the graph engine's string + treats a NULL operand as empty (measured:
 		// 'x' + n.name with n.name NULL is 'x').
 		return &cexpr{k: tString, name: "+(" + l.name + "," + r.name + ")", deps: deps, eval: func(rn *runner, row []any) any {
 			a, c := l.eval(rn, row), r.eval(rn, row)
@@ -291,7 +291,7 @@ func inList(l, r *cexpr) *cexpr {
 		}
 	}
 	if distinctKinds(l.k, r.elem) {
-		castTo(l, r.elem) // refuses what Ladybug refuses: 'a' IN [1, 2]
+		castTo(l, r.elem) // refuses what the graph engine refuses: 'a' IN [1, 2]
 	}
 	return &cexpr{k: tBool, name: "LIST_CONTAINS(" + ln + "," + en + ")", deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
 		x, list := l.eval(rn, row), r.eval(rn, row)

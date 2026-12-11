@@ -12,7 +12,7 @@ import (
 // those values straight to the engine's GraphLoader; bulkSync (the reference
 // UNWIND loader) and the tests zip them back into row maps via buildNodeRows.
 
-// buildNodeRows groups assets by Ladybug node label and constructs the per-row
+// buildNodeRows groups assets by the graph engine node label and constructs the per-row
 // property maps (keyed on DDL column names). Used by bulkSync (the reference
 // UNWIND loader) and by tests; loadGraph streams the same rows straight to
 // the loader via streamNodeRows and never materialises these maps — at large scale
@@ -78,7 +78,7 @@ func exposedSeedSet(edges []asset.Edge) map[string]bool {
 //
 // nodeLabel is filled with id→label for every emitted node AND doubles as the
 // dedup set: the same logical asset can surface under two type variants (e.g. a
-// serviceaccount under both an old and a canonical type) that map to one Ladybug
+// serviceaccount under both an old and a canonical type) that map to one graph engine
 // label + primary key, and COPY aborts the whole table on a duplicate primary
 // key, so first occurrence wins. Callers that need the index (loadGraph, for
 // the rel endpoint pre-filter) get it for free instead of building a second and
@@ -96,7 +96,7 @@ func streamNodeRows(assets []asset.Asset, ov reachOverlay, sigByResource map[str
 	//
 	// `exposed` is an assertion, not a distance: it labels the node in the UI and
 	// it is the independent witness the adjudicator corroborates a demotion
-	// against (cmd/graph/ladybug_blast.go IsExposedEdge).
+	// against (cmd/graph/engine_blast.go IsExposedEdge).
 	// The possible tier also produces an exposed_to_internet edge, but only so
 	// the BFS can start from it one hop in (seedDepthFor) — not to claim observed
 	// unauthenticated exposure. The tier grades the claim; it does not decide

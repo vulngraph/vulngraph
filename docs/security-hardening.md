@@ -46,7 +46,7 @@ internet-reachable deployment unless the "safe only when" column holds.
 | Variable | Effect | Safe only when |
 |---|---|---|
 | `BYPASS_AUTH=true` + `BYPASS_AUTH_I_UNDERSTAND=yes` | Every request runs as one synthetic admin (`admin@internal`, user id `00000000-0000-0000-0000-000000000000`). No session check. Everyone the gate lets through is that admin, so audit attribution collapses: every audit row names `admin@internal`, never the person. Cloud changes are refused (403) because no person is identified: executor runs over REST, Approve & run and stalled-run release. MCP `execute_action` is refused too: a call with an `approval_token` gets the same refusal, and one without fails asking for a second-admin grant, which cannot be minted under this flag. Second-admin grants cannot be minted either (the synthetic admin has no account age). Every other admin write (connectors and their mode, suppressions, policy, alert channels) still runs, unattributed. `serve` refuses to start when `BYPASS_AUTH=true` is set without `BYPASS_AUTH_I_UNDERSTAND=yes`, and logs a `SECURITY:` warning at startup. | A network-level auth gate (ZTNA, oauth2-proxy) fronts every path to the pod, or it is local dev on loopback. |
-| `LADYBUG_RPC_INSECURE=true` | The worker serves its internal graph RPC without `LADYBUG_RPC_SECRET`, so any pod that can reach it can query the graph. Without this flag and without the secret, only the RPC listener refuses to start: the worker keeps running its jobs, logs `ladybug: internal RPC server exited`, and fails its readiness probe, since nothing serves `/internal/graph/ready`. | Local dev only. |
+| `GRAPH_RPC_INSECURE=true` | The worker serves its internal graph RPC without `GRAPH_RPC_SECRET`, so any pod that can reach it can query the graph. Without this flag and without the secret, only the RPC listener refuses to start: the worker keeps running its jobs, logs `graph engine: internal RPC server exited`, and fails its readiness probe, since nothing serves `/internal/graph/ready`. | Local dev only. |
 | `SCAN_ALLOW_INTERNAL_TARGETS=true` | No effect: it belonged to the retired external scanner and no code reads it. The chart still refuses to render with it set under `hardened: true`. | Never needed. |
 | `COOKIE_INSECURE=true` | Drops the `Secure` attribute from the session and OAuth state cookies. | Plain-http local dev (Safari rejects `Secure` cookies on `http://localhost`). Never behind a real hostname. |
 | `OAUTH2_PROXY_ALLOW_ANY_DOMAIN=true` | With `OAUTH2_PROXY=true`, accept any email the verified proxy sends. Without this flag and without `OAUTH2_PROXY_ALLOWED_DOMAINS`, the header path is denied. | The proxy's own allowlist is the only gate you want. |
@@ -752,8 +752,8 @@ separately audited call.
 
 The same key is also the root of other secrets, through one-way, domain-
 separated derivations: the second-admin grant signing key (HKDF) and the Helm
-chart's Ladybug RPC secret (`sha256("ladybug-rpc|" + key)`, unless you set
-`secret.ladybugRpcSecret`). A leaked derived secret does not reveal the
+chart's the graph engine RPC secret (`sha256("graph-engine-rpc|" + key)`, unless you set
+`secret.graphRpcSecret`). A leaked derived secret does not reveal the
 key, but rotating the key changes them all.
 
 Rotation: set the new key as `GRAPH_SECRET_KEY` and the old one in

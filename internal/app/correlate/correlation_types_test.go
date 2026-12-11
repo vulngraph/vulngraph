@@ -81,7 +81,7 @@ func TestCorrelationTypesCoverEveryRuleAndGraphSwitch(t *testing.T) {
 // were: subnet, vpc, azure_subnet and azure_vnet,
 // fetched and JSON-decoded on every sweep for an "InSubnet" correlation rule that
 // has never existed. in_subnet/in_vpc edges come from the collectors
-// (internal/collect/aws/instances.go), and Ladybug loads its nodes from
+// (internal/collect/aws/instances.go), and the graph engine loads its nodes from
 // asset.ListAll, not from this view — so adding them here bought nothing.
 //
 // Graph has no generic all-assets accessor (every field is a typed index), so a

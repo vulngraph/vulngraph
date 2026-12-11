@@ -1,7 +1,7 @@
 package graphnative
 
 // funcs_more.go — the list, string and conversion functions measured as
-// present in Ladybug (RANGE, REPEAT, TO_STRING, …), with its NULL and
+// present in the graph engine (RANGE, REPEAT, TO_STRING, …), with its NULL and
 // bound semantics.
 
 import (

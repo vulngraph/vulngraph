@@ -31,7 +31,7 @@ type Match struct {
 	Optional bool
 	Pattern  []*PatternPart // comma-separated parts, matched together
 	Where    Expr           // nil when absent
-	Hint     *JoinNode      // Kùzu planner hint (HINT …); nil when absent
+	Hint     *JoinNode      // The dialect planner hint (HINT …); nil when absent
 	Pos      Pos
 }
 
@@ -82,7 +82,7 @@ type ProjectionItems struct {
 }
 
 // ProjectionItem is one projected expression. Alias is "" when the item has
-// no AS. Text is the expression's source text as written, which Kùzu uses as
+// no AS. Text is the expression's source text as written, which the dialect uses as
 // the column name of an unaliased item; it records spelling, not meaning, so
 // printing and re-parsing may change its spacing.
 type ProjectionItem struct {
@@ -127,7 +127,7 @@ type PatternElement struct {
 }
 
 // NodePattern is (variable:Label|Label2 {key: expr}). Every part is optional.
-// A node matches when it has any one of Labels: Kùzu reads both :A:B and
+// A node matches when it has any one of Labels: the dialect reads both :A:B and
 // :A|B as alternatives, because a node has exactly one label.
 type NodePattern struct {
 	Variable   string
@@ -184,7 +184,7 @@ const (
 	RecursiveAcyclic                           // * ACYCLIC
 )
 
-// RecursiveFilter is Kùzu's recursive comprehension: (r, n | WHERE pred |
+// RecursiveFilter is the dialect's recursive comprehension: (r, n | WHERE pred |
 // {rel items}, {node items}). RelVariable and NodeVariable name each
 // intermediate rel and node; Where filters them; the projections, when
 // present, choose which of their properties the path keeps.
@@ -203,7 +203,7 @@ type MapEntry struct {
 	Pos   Pos
 }
 
-// JoinNode is a Kùzu join hint: a table name, a binary JOIN, or a base
+// JoinNode is a dialect join hint: a table name, a binary JOIN, or a base
 // followed by MULTI_JOIN names. Exactly one form is set.
 type JoinNode struct {
 	Name       string

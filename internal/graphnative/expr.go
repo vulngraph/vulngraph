@@ -8,8 +8,8 @@ import (
 	"github.com/vulngraph/vulngraph/internal/cypher"
 )
 
-// cexpr is a bound expression: an evaluator, its Kùzu type, and the name
-// Kùzu gives it as an unaliased column.
+// cexpr is a bound expression: an evaluator, its the dialect type, and the name
+// The dialect gives it as an unaliased column.
 type cexpr struct {
 	eval func(r *runner, row []any) any
 	k    kind
@@ -56,7 +56,7 @@ func mergeDeps(es ...*cexpr) []int {
 	return out
 }
 
-// idName is how Kùzu names a node or rel operand: by its internal id.
+// idName is how the dialect names a node or rel operand: by its internal id.
 func idName(e *cexpr) string {
 	if (e.k == tNode || e.k == tRel) && e.v != nil {
 		return e.v.name + "._ID"
@@ -66,7 +66,7 @@ func idName(e *cexpr) string {
 
 func castName(e *cexpr, to kind) string { return "CAST(" + e.name + ", " + to.String() + ")" }
 
-// floatName is Kùzu's rendering of a DOUBLE literal.
+// floatName is the dialect's rendering of a DOUBLE literal.
 func floatName(f float64) string { return strconv.FormatFloat(f, 'f', 6, 64) }
 
 func (b *binder) expr(e cypher.Expr) *cexpr {
@@ -303,7 +303,7 @@ func (b *binder) list(x *cypher.ListLit) *cexpr {
 
 func (b *binder) mapLit(x *cypher.MapLit) *cexpr {
 	if len(x.Entries) == 0 {
-		// Kùzu's grammar has no empty struct literal (measured).
+		// the dialect's grammar has no empty struct literal (measured).
 		fail(ClassRejected, "Parser exception: Invalid input <{}>: an empty map literal is not supported")
 	}
 	keys := make([]string, len(x.Entries))
@@ -380,7 +380,7 @@ func (b *binder) index(x *cypher.Index) *cexpr {
 	return b.extract(b.expr(x.Subject), b.expr(x.Index))
 }
 
-// extract is l[i], Kùzu's LIST_EXTRACT: 1-based, negative from the end, on
+// extract is l[i], the dialect's LIST_EXTRACT: 1-based, negative from the end, on
 // a list or a string's characters.
 func (b *binder) extract(l, i *cexpr) *cexpr {
 	if l.k != tList && l.k != tString && l.k != tAny {
@@ -420,7 +420,7 @@ func (b *binder) extract(l, i *cexpr) *cexpr {
 	}}
 }
 
-// slice is list[from:to]: Kùzu's LIST_SLICE, 1-based with the end included
+// slice is list[from:to]: the dialect's LIST_SLICE, 1-based with the end included
 // (measured: [1,2,3][1:2] is [1,2]); an omitted bound is 1 or -1.
 func (b *binder) slice(x *cypher.Slice) *cexpr {
 	l := b.expr(x.Subject)

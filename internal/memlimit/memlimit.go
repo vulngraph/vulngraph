@@ -1,11 +1,11 @@
 // Package memlimit derives the Go heap budget (GOMEMLIMIT) from the container's
 // real memory limit minus the memory Go cannot see.
 //
-// GOMEMLIMIT governs the Go runtime ONLY. The Ladybug graph engine is a C++ library
+// GOMEMLIMIT governs the Go runtime ONLY. The in-memory graph engine is a C++ library
 // reached over cgo, so its buffer pool is invisible to the Go GC: the runtime will
-// happily grow the heap to GOMEMLIMIT while Ladybug holds gigabytes alongside it, and
+// happily grow the heap to GOMEMLIMIT while the graph engine holds gigabytes alongside it, and
 // the kernel kills the pod for the sum. GOMEMLIMIT lives in the deployment manifest
-// and the Ladybug buffer size in the pod env, with no code aware of both, so raising
+// and the graph engine buffer size in the pod env, with no code aware of both, so raising
 // either silently eats the other's headroom. Deriving the budget in the process
 // that knows both numbers closes that gap and logs the arithmetic once at boot.
 //
@@ -34,7 +34,7 @@ import (
 const MiB int64 = 1 << 20
 
 // DefaultReserveMiB is what we hold back for memory that is neither Go heap nor
-// the Ladybug buffer pool: uncounted thread stacks, the C++ allocator's overhead,
+// the graph engine buffer pool: uncounted thread stacks, the C++ allocator's overhead,
 // mapped binary/file pages, and the slack a soft limit needs to be soft.
 // Deliberately generous — over-reserving costs a slightly busier GC;
 // under-reserving costs an OOM kill mid-sweep.
@@ -68,43 +68,43 @@ const WorkerSharePercent int64 = 75
 
 // Budget is the outcome of the derivation, suitable for logging as one line.
 type Budget struct {
-	CgroupLimit   int64  // bytes; 0 when unlimited or unreadable
-	LadybugBuffer int64  // bytes reserved for the cgo buffer pool
-	Reserve       int64  // bytes held back for non-heap RSS
-	GoLimit       int64  // bytes; the value applied to debug.SetMemoryLimit
-	Applied       bool   // false = left at the runtime/env default
-	GCPercent     int    // value applied to debug.SetGCPercent; 0 = left alone
-	Reason        string // why, in one phrase — always populated
+	CgroupLimit  int64  // bytes; 0 when unlimited or unreadable
+	EngineBuffer int64  // bytes reserved for the cgo buffer pool
+	Reserve      int64  // bytes held back for non-heap RSS
+	GoLimit      int64  // bytes; the value applied to debug.SetMemoryLimit
+	Applied      bool   // false = left at the runtime/env default
+	GCPercent    int    // value applied to debug.SetGCPercent; 0 = left alone
+	Reason       string // why, in one phrase — always populated
 }
 
 func (b Budget) String() string {
-	return fmt.Sprintf("cgroup=%dMiB ladybug_buffer=%dMiB reserve=%dMiB go_limit=%dMiB applied=%t gogc=%d (%s)",
-		b.CgroupLimit/MiB, b.LadybugBuffer/MiB, b.Reserve/MiB, b.GoLimit/MiB, b.Applied, b.GCPercent, b.Reason)
+	return fmt.Sprintf("cgroup=%dMiB engine_buffer=%dMiB reserve=%dMiB go_limit=%dMiB applied=%t gogc=%d (%s)",
+		b.CgroupLimit/MiB, b.EngineBuffer/MiB, b.Reserve/MiB, b.GoLimit/MiB, b.Applied, b.GCPercent, b.Reason)
 }
 
 // Derive computes the Go heap budget. Pure — no environment, no syscalls — so the
 // arithmetic is exhaustively testable.
 //
-// The result is min(cgroup - ladybugBuffer - reserve, envLimit): whichever of the
+// The result is min(cgroup - engineBuffer - reserve, envLimit): whichever of the
 // derived budget and the operator's explicit GOMEMLIMIT is tighter. It can only
 // ever lower the runtime's ceiling, never raise it.
 //
 // cgroupLimit <= 0 means unknown or unlimited (dev machines, no container). Then
 // there is nothing to derive from, so an explicit envLimit stands as-is and absent
 // that nothing is applied — guessing a limit is worse than the runtime default.
-func Derive(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget {
-	return derive(cgroupLimit, ladybugBuffer, reserve, envLimit, 0)
+func Derive(cgroupLimit, engineBuffer, reserve, envLimit int64) Budget {
+	return derive(cgroupLimit, engineBuffer, reserve, envLimit, 0)
 }
 
 // DeriveWorker is Derive for the process that runs the admission controller:
 // the budget is additionally capped so Go plus the cgo buffer pool stay within
 // WorkerSharePercent of the container limit.
-func DeriveWorker(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget {
-	return derive(cgroupLimit, ladybugBuffer, reserve, envLimit, WorkerSharePercent)
+func DeriveWorker(cgroupLimit, engineBuffer, reserve, envLimit int64) Budget {
+	return derive(cgroupLimit, engineBuffer, reserve, envLimit, WorkerSharePercent)
 }
 
-func derive(cgroupLimit, ladybugBuffer, reserve, envLimit, sharePercent int64) Budget {
-	b := Budget{CgroupLimit: cgroupLimit, LadybugBuffer: ladybugBuffer, Reserve: reserve}
+func derive(cgroupLimit, engineBuffer, reserve, envLimit, sharePercent int64) Budget {
+	b := Budget{CgroupLimit: cgroupLimit, EngineBuffer: engineBuffer, Reserve: reserve}
 
 	if cgroupLimit <= 0 {
 		b.GoLimit = envLimit
@@ -112,9 +112,9 @@ func derive(cgroupLimit, ladybugBuffer, reserve, envLimit, sharePercent int64) B
 		return b
 	}
 
-	derived := cgroupLimit - ladybugBuffer - reserve
+	derived := cgroupLimit - engineBuffer - reserve
 	effective, source := derived, "derived from the cgroup limit minus the cgo buffer pool and reserve"
-	if share := cgroupLimit*sharePercent/100 - ladybugBuffer; sharePercent > 0 && share < derived {
+	if share := cgroupLimit*sharePercent/100 - engineBuffer; sharePercent > 0 && share < derived {
 		derived, effective = share, share
 		source = fmt.Sprintf("derived from %d%% of the cgroup limit, below the worker's admission threshold, minus the cgo buffer pool", sharePercent)
 	}
@@ -127,8 +127,8 @@ func derive(cgroupLimit, ladybugBuffer, reserve, envLimit, sharePercent int64) B
 	if effective < MinGoLimitMiB*MiB {
 		b.GoLimit = effective
 		b.Reason = fmt.Sprintf(
-			"budget %dMiB is below the %dMiB floor (container %dMiB minus ladybug %dMiB minus reserve %dMiB) — not applied; raise the memory limit or lower LADYBUG_BUFFER_MB",
-			effective/MiB, MinGoLimitMiB, cgroupLimit/MiB, ladybugBuffer/MiB, reserve/MiB)
+			"budget %dMiB is below the %dMiB floor (container %dMiB minus graph engine %dMiB minus reserve %dMiB) — not applied; raise the memory limit or lower GRAPH_MEMORY_MB",
+			effective/MiB, MinGoLimitMiB, cgroupLimit/MiB, engineBuffer/MiB, reserve/MiB)
 		return b
 	}
 
@@ -140,19 +140,19 @@ func derive(cgroupLimit, ladybugBuffer, reserve, envLimit, sharePercent int64) B
 // runtime. Returns the Budget so the caller can log exactly one line about it.
 //
 // getenv is injected for testability; pass os.Getenv.
-func Apply(getenv func(string) string, ladybugBufferMB int) Budget {
-	return apply(getenv, ladybugBufferMB, Derive)
+func Apply(getenv func(string) string, engineBufferMB int) Budget {
+	return apply(getenv, engineBufferMB, Derive)
 }
 
 // ApplyWorker is Apply with the worker's admission cap (DeriveWorker).
-func ApplyWorker(getenv func(string) string, ladybugBufferMB int) Budget {
-	return apply(getenv, ladybugBufferMB, DeriveWorker)
+func ApplyWorker(getenv func(string) string, engineBufferMB int) Budget {
+	return apply(getenv, engineBufferMB, DeriveWorker)
 }
 
-func apply(getenv func(string) string, ladybugBufferMB int, derive func(cgroupLimit, ladybugBuffer, reserve, envLimit int64) Budget) Budget {
+func apply(getenv func(string) string, engineBufferMB int, derive func(cgroupLimit, engineBuffer, reserve, envLimit int64) Budget) Budget {
 	b := derive(
 		CgroupLimit(),
-		int64(ladybugBufferMB)*MiB,
+		int64(engineBufferMB)*MiB,
 		reserveFromEnv(getenv),
 		parseGoMemLimit(getenv("GOMEMLIMIT")),
 	)

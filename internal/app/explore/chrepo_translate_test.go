@@ -21,10 +21,10 @@ func TestCHEdgeTypesTranslatesRelNames(t *testing.T) {
 	assert.Equal(t, []string{"NotARel"}, chEdgeTypes([]string{"NotARel"}))
 }
 
-// An untyped expand must answer the same question on both engines: the Ladybug
+// An untyped expand must answer the same question on both engines: the graph engine
 // path traverses only the Expand rel set, so the fallback filters to the edge
 // types feeding those rels rather than walking every edge in graph_edges.
-func TestExpandEdgeTypesMirrorsLadybugExpandView(t *testing.T) {
+func TestExpandEdgeTypesMirrorsEngineExpandView(t *testing.T) {
 	require.NotEmpty(t, expandEdgeTypes)
 	for _, et := range expandEdgeTypes {
 		assert.Equal(t, strings.ToLower(et), et, "expand filter %q must be snake_case (ClickHouse values)", et)

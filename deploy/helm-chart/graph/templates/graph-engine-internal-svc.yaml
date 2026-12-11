@@ -1,10 +1,10 @@
-{{- if .Values.ladybug.enabled }}
-# Internal ClusterIP service exposing the worker's Ladybug RPC on :8090.
-# Reachable only within the cluster; serve pod queries it via LADYBUG_RPC_URL.
+{{- if .Values.graphEngine.enabled }}
+# Internal ClusterIP service exposing the worker's the graph engine RPC on :8090.
+# Reachable only within the cluster; serve pod queries it via GRAPH_RPC_URL.
 apiVersion: v1
 kind: Service
 metadata:
-  name: graph-ladybug-internal
+  name: graph-engine-internal
   labels:
     {{- include "graph.labels" . | nindent 4 }}
 spec:
@@ -23,7 +23,7 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: graph-ladybug-status
+  name: graph-engine-status
   labels:
     {{- include "graph.labels" . | nindent 4 }}
 spec:

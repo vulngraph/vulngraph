@@ -42,7 +42,7 @@ class TrendContract(unittest.TestCase):
         costs = {k: 1 for k in ["seconds", "read_rows", "read_bytes", "max_query_memory_bytes", "process_peak_rss_bytes", "allocated_bytes", "queries"]}
         scenarios = ["initial_build", "unchanged_1", "unchanged_2", "finding_update", "topology_update_1pct", "unchanged_after_update"]
         write("storage/report.json", {"passed": True, "profile": "smoke", "fixture_version": 1,
-              "go_version": "test", "gomaxprocs": 4, "ladybug_buffer_mb": 256, "commit": "fixture",
+              "go_version": "test", "gomaxprocs": 4, "engine_buffer_mb": 256, "commit": "fixture",
               "measurements": [dict(costs, scenario=s) for s in scenarios]})
         connectors = ["aws", "gcp", "azure", "kubernetes", "github", "okta", "google_workspace", "demo"]
         sync = []

@@ -17,7 +17,7 @@ func TestLoadFromSnapshot_ReplaysBuildTimeAndCompleteness(t *testing.T) {
 	assets, edges, sigs := digestFixture()
 	write := func(t *testing.T, builtAt time.Time, complete bool) string {
 		t.Helper()
-		path := filepath.Join(t.TempDir(), "ladybug.snap")
+		path := filepath.Join(t.TempDir(), "graph engine.snap")
 		require.NoError(t, WriteSnapshot(path, GraphSnapshot{
 			SchemaVersion: SchemaVersion, BuiltAt: builtAt,
 			Assets: assets, Edges: edges, ReachComplete: true,

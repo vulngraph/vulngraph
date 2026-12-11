@@ -64,7 +64,7 @@ import (
 // interface result: a nil *explore.GraphRPCRepo stored in an interface makes
 // MCP's `stats != nil` registration guard pass, so the tool registers and then
 // panics dereferencing the nil receiver on every call.
-func graphStatsSource(graphRepo *explore.LadybugRPCRepo) explore.NodeStatsProvider {
+func graphStatsSource(graphRepo *explore.EngineRPCRepo) explore.NodeStatsProvider {
 	if graphRepo == nil {
 		return nil
 	}
@@ -108,7 +108,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 
 	// Observability, off unless env-gated (OTEL_EXPORTER_OTLP_ENDPOINT /
-	// METRICS_PORT). Sources are registered once serveLadybug + connectorSvc exist.
+	// METRICS_PORT). Sources are registered once serveEngine + connectorSvc exist.
 	shutdownTracing, err := obs.InitTracing(ctx, getenv, "serve")
 	if err != nil {
 		return fmt.Errorf("serve: tracing: %w", err)
@@ -258,11 +258,11 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	chRepo := explore.NewCHRepo(ch).WithDeletionVerifier(assetSvc)
 	var exploreRepo explore.Repo = chRepo
 	var cypherRunner explore.CypherRunner
-	var ladybugRepo *explore.LadybugRPCRepo // hoisted so serve.go can use it for NodeStats
-	if url := getenv("LADYBUG_RPC_URL"); url != "" {
-		ladybugRepo = explore.NewLadybugRPCRepo(url, getenv("LADYBUG_RPC_SECRET")).WithHealthURL(getenv("LADYBUG_HEALTH_URL"))
-		exploreRepo = explore.NewFallbackRepo(ladybugRepo, chRepo, metrics)
-		cypherRunner = ladybugRepo
+	var engineRepo *explore.EngineRPCRepo // hoisted so serve.go can use it for NodeStats
+	if url := getenv("GRAPH_RPC_URL"); url != "" {
+		engineRepo = explore.NewEngineRPCRepo(url, getenv("GRAPH_RPC_SECRET")).WithHealthURL(getenv("GRAPH_HEALTH_URL"))
+		exploreRepo = explore.NewFallbackRepo(engineRepo, chRepo, metrics)
+		cypherRunner = engineRepo
 	}
 	if msg := serveGraphOffWarning(getenv); msg != "" {
 		log.FromContext(ctx).Warn().Msg(msg)
@@ -280,7 +280,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	reasonCacheSvc := reasoncache.NewService(reasoncache.NewPGRepo(pool))
 	// Finding-detail context: read-only assembler over the existing services
 	// (graph context from respond, reasoning from the cache, factors from signals).
-	// Blast radius uses Ladybug when available (in-memory traversal, far faster than a multi-hop CH BFS).
+	// Blast radius uses the graph engine when available (in-memory traversal, far faster than a multi-hop CH BFS).
 	signalRepo := enrich.NewSignalCHRepo(ch)
 	var findingCtxBlast respond.BlastRadiusProvider = assetSvc
 	findingCtxSvc := findingctx.NewService(
@@ -293,8 +293,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	).WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
 	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc)
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
-	// graph context. Same blast provider as finding detail (Ladybug when available).
-	// Risk score is the Ladybug-served post-BFS one where a Ladybug tier holds the asset.
+	// graph context. Same blast provider as finding detail (graph engine when available).
+	// Risk score is the graph-engine-served post-BFS one where a graph engine tier holds the asset.
 	alertCtxSvc := alertctx.NewService(alertctx.NewCHRepo(ch), assetSvc, findingCtxBlast, findingSvc)
 	// Asset context for the assistants (MCP and chat): findings with their
 	// suppression standing, plus the blast radius.
@@ -304,11 +304,11 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).
 		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc)
 	var riskTiers []explore.Repo
-	if ladybugRepo != nil {
-		riskTiers = append(riskTiers, ladybugRepo)
+	if engineRepo != nil {
+		riskTiers = append(riskTiers, engineRepo)
 	}
 	if len(riskTiers) > 0 {
-		alertCtxSvc = alertCtxSvc.WithPropagatedScores(&ladybugRiskScores{tiers: riskTiers})
+		alertCtxSvc = alertCtxSvc.WithPropagatedScores(&engineRiskScores{tiers: riskTiers})
 	}
 	// Executor — cloud remediation (executor/plan.go specs). The service
 	// resolves connector credentials at call-time, so no extra deps beyond the
@@ -365,7 +365,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 
 	// Saved-query detection-as-code (serve side): CRUD + manual "run now". The
 	// scheduled execution + change alerting runs in the worker pod (which holds
-	// the Ladybug primary). A serve-side runner backs the run-now button; a
+	// the graph engine primary). A serve-side runner backs the run-now button; a
 	// manual run is history only and never moves the scheduled change baseline
 	// (savedquery.Service.Run), so it cannot swallow a change the next scheduled
 	// run should alert on.
@@ -436,7 +436,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	liveAudit := executor.NewCHAuditRepo(ch)
 
-	graphStats := graphStatsSource(ladybugRepo)
+	graphStats := graphStatsSource(engineRepo)
 	overviewSvc := overview.NewService(overview.Sources{
 		Findings:     findingSvc,
 		Graph:        graphStats,
@@ -458,7 +458,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithFindingContext(findingCtxSvc).
 			WithFindingAnnotator(assetCtxSvc).
 			WithOverview(overviewSvc)
-		// Graph: run Cypher queries against Ladybug.
+		// Graph: run Cypher queries against the graph engine.
 		if cypherRunner != nil {
 			chatSvc = chatSvc.WithCypher(chatCypherAdapter{cypherRunner})
 		}
@@ -553,7 +553,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		LLMUsage:   llmusage.NewHandler(llmUsage),
 		KEV:        kevwatch.NewHandler(kevwatch.NewService(kevwatch.NewPGRepo(pool))),
 		// Readiness: DB reachable. (Graph readiness is deliberately excluded — the
-		// serve pod stays ready and falls back to ClickHouse BFS when Ladybug is down.)
+		// serve pod stays ready and falls back to ClickHouse BFS when the graph engine is down.)
 		Ready: ready.Check,
 	})
 

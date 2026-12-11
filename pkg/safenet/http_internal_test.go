@@ -180,7 +180,7 @@ func TestNewInternal_TransportConfig(t *testing.T) {
 	}
 }
 
-// In-cluster calls (the Ladybug RPC and its shared secret) must never be
+// In-cluster calls (the graph engine RPC and its shared secret) must never be
 // routed through a chart-wide HTTP_PROXY.
 func TestNewInternal_IgnoresProxyEnvironment(t *testing.T) {
 	t.Parallel()

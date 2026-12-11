@@ -2,10 +2,10 @@ package explore
 
 import "context"
 
-// FallbackRepo prefers a primary repo (Ladybug RPC) and falls back to a secondary
+// FallbackRepo prefers a primary repo (graph engine RPC) and falls back to a secondary
 // (ClickHouse BFS) when the primary errors OR when it answers empty for an
-// ID-keyed lookup — so the structured graph views stay up if the Ladybug engine is
-// briefly unavailable, and a node Ladybug does not hold (filterLadybugAssets pruned it)
+// ID-keyed lookup — so the structured graph views stay up if the graph engine is
+// briefly unavailable, and a node the graph engine does not hold (filterEngineAssets pruned it)
 // is answered from the authoritative store instead of reported absent. See
 // emptyIsMiss for why emptiness must be a miss here.
 type FallbackRepo struct {

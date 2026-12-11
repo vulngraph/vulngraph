@@ -38,7 +38,7 @@ func blastFixture() ([]asset.Asset, []asset.Edge) {
 	return assets, edges
 }
 
-// goBlastReach walks the retained Go adjacency the way ladybugBlastProvider does.
+// goBlastReach walks the retained Go adjacency the way engineBlastProvider does.
 func goBlastReach(t *testing.T, svc *Service, seed string, depth int) []string {
 	t.Helper()
 	seen := map[string]bool{seed: true}
@@ -68,10 +68,10 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
-// The Go adjacency (respond's blast provider) and the Ladybug walks (enrich's
+// The Go adjacency (respond's blast provider) and the graph engine walks (enrich's
 // BlastRadiusCount, the blast_radius named query) must agree, and both must
 // follow sg_allows_from dst→src.
-func TestBlastWalks_GoAndLadybugAgreeOnDirection(t *testing.T) {
+func TestBlastWalks_GoAndEngineAgreeOnDirection(t *testing.T) {
 	assets, edges := blastFixture()
 	svc := &Service{}
 	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
@@ -89,7 +89,7 @@ func TestBlastWalks_GoAndLadybugAgreeOnDirection(t *testing.T) {
 
 		n, err := blastRadiusCount(wc.querier(), "lb-a", depth)
 		require.NoError(t, err)
-		require.Equal(t, len(ids), n, "Ladybug blastRadiusCount, depth %d", depth)
+		require.Equal(t, len(ids), n, "The graph engine blastRadiusCount, depth %d", depth)
 
 		res, err := blastRadiusGraph(wc.querier(), "lb-a", depth, HardBudget)
 		require.NoError(t, err)
@@ -99,7 +99,7 @@ func TestBlastWalks_GoAndLadybugAgreeOnDirection(t *testing.T) {
 				got[nd.ID] = true
 			}
 		}
-		require.Equal(t, ids, sortedKeys(got), "Ladybug blastRadiusGraph, depth %d", depth)
+		require.Equal(t, ids, sortedKeys(got), "The graph engine blastRadiusGraph, depth %d", depth)
 	}
 
 	// The reverse edge is reported in its stored orientation.

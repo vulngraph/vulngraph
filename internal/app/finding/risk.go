@@ -57,7 +57,7 @@ type ResourceSignals struct {
 //
 // cve_id is the check_id of the highest-scoring supply-chain finding per resource
 // (non-empty only when source='supply_chain' and check_id starts with 'CVE-').
-// It is used to populate the Package node's cve_id column in the Ladybug graph.
+// It is used to populate the Package node's cve_id column in the in-memory graph.
 //
 // score/known_exploited come from finding_enrichment via a LEFT JOIN in all
 // three branches. This is a full-corpus read for a graph rebuild. Ordered
@@ -140,7 +140,7 @@ GROUP BY e.src_id
 UNION ALL
 -- Supply-chain CVE rollup: per package purl (resource_id), pick the check_id of
 -- the highest-scoring CVE finding. This populates the Package node's cve_id column
--- so Ladybug queries can filter on the specific CVE without leaving the graph.
+-- so Engine queries can filter on the specific CVE without leaving the graph.
 -- NOTE: alias must NOT shadow the column name — ClickHouse resolves WHERE against
 -- aliases (code: 184 "aggregate function found in WHERE"). latest_check_id avoids
 -- the alias collision with the raw check_id column in this SAME subquery's WHERE

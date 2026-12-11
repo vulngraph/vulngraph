@@ -95,7 +95,7 @@ func TestCypherRPC_RejectionSurvivesThePodBoundary(t *testing.T) {
 	NewHandler(svc).Register(mux)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	rpc := explore.NewLadybugRPCRepo(srv.URL, "")
+	rpc := explore.NewEngineRPCRepo(srv.URL, "")
 
 	_, err = rpc.RunCypher(ctx, `MATCH (n:NoSuchLabel) RETURN n`, 10, 10)
 	var rej *explore.QueryRejection

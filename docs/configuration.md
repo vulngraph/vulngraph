@@ -241,30 +241,30 @@ package analysis remain available; VM disk scanning is opt-in.
 | `IMAGE_REGISTRY_DOCKER_KEYCHAIN` | worker | off | exact `true` (case-insensitive) | No | Lets the image scanner present credentials from the pod's docker config (`$DOCKER_CONFIG/config.json`, `~/.docker/config.json`) to registries. Off by default so the scanner never sends ambient credentials to a registry that an image reference names; private ECR (via the AWS connector) and GCR/Artifact Registry (via application-default credentials) authenticate without it. |
 | `BASE_IMAGE_CATALOGUE` | worker | unset (built-in catalogue) | path to a JSON file | No | Your preferred replacement base images, proposed ahead of the built-in vendor-neutral ones in base-image root-cause findings (ADR 088). The file is `{"replace_defaults": false, "entries": [{"name": "…", "image": "…", "runtime": "static\|glibc\|python\|node\|java\|ruby\|any", "note": "…"}]}`; `replace_defaults: true` proposes only your entries. A file that is missing or invalid stops the worker at startup. |
 
-## Ladybug graph engine
+## In-memory graph engine
 
-Ladybug is the in-memory Cypher graph engine. The worker hosts the primary
+The graph engine is the in-memory Cypher graph engine. The worker hosts the primary
 instance and exposes it to `serve` over an internal RPC.
 `serve` can optionally run its own read-only replica. The graph tab falls back
 to ClickHouse traversal when no engine is reachable.
 
 | Variable | Process | Default | Format | Sensitive | Description |
 |---|---|---|---|---|---|
-| `LADYBUG_INTERNAL_PORT` | worker | unset (engine disabled) | port number | No | Enables Ladybug on the worker and sets the internal RPC port (e.g. `8090`). The engine is only opened when this is set; there is no effective default. If it is set and the engine fails to open, the worker stops at startup instead of running without a graph. Unset, the worker logs a startup warning naming what is off. |
-| `GRAPH_ENGINE` | worker, serve (replica) | `ladybug` | `ladybug` or `native` | No | Which graph engine holds the graph: Ladybug, or the native Go engine of [ADR 101](adr/101-native-graph-engine.md), which is being proven against Ladybug and is not yet the default. Any other value stops the process at startup. |
-| `LADYBUG_RPC_URL` | serve | unset | URL of the worker RPC | No | Where `serve` reaches the worker's Ladybug. With it unset and `SERVE_LADYBUG_ENABLED` off, `serve` has no Cypher and logs a startup warning saying so. |
-| `LADYBUG_HEALTH_URL` | serve | same as `LADYBUG_RPC_URL` | URL of the worker status service | No | Health reads only; uses the same RPC secret. Helm sets a separate internal service that includes unready workers so capacity warnings remain visible before a graph is loaded. Queries keep their ready-only service. |
-| `LADYBUG_RPC_SECRET` | worker, serve | none | string | Yes | Shared secret on the internal RPC. The worker refuses to serve the RPC without it unless `LADYBUG_RPC_INSECURE=true`. Use the same value on both. |
-| `LADYBUG_RPC_INSECURE` | worker | off | exact `true` | Yes | **Dangerous.** Serves the RPC unauthenticated. See [Dev-only and dangerous](#dev-only-and-dangerous). |
-| `LADYBUG_BUFFER_MB` | worker | `1280` | int (MiB) | No | Ladybug buffer pool size. Counted out of the container's memory budget. |
-| `LADYBUG_POOL_SIZE` | worker | `8` | int | No | Concurrent Ladybug read connections. |
-| `LADYBUG_QUERY_THREADS` | worker | `2` | int | No | Query parallelism per connection. |
-| `LADYBUG_LOAD_THREADS` | worker | `min(NumCPU, 4)` | int | No | Parallelism of the bulk COPY load during a rebuild. |
-| `LADYBUG_SNAPSHOT_PATH` | worker | `/data/ladybug/snapshot.gz` | file path | No | Topology snapshot written after each full rebuild and read at startup for warm starts. The path must be writable. |
-| `LADYBUG_COPY_TMPDIR` | worker, serve (replica) | `/dev/shm` if it has at least 512 MiB free, else the OS temp dir | directory path | No | Staging directory for the transient bulk-load CSVs. |
-| `SERVE_LADYBUG_ENABLED` | serve | off | switch | No | Runs a read-only Ladybug replica inside `serve`, refreshed from ClickHouse every 30 minutes. Needs roughly 512 MB extra memory. If it is on and the replica fails to open, `serve` stops at startup. |
-| `SERVE_LADYBUG_BUFFER_MB` | serve | `512` | int (MiB) | No | Buffer pool size for the serve replica. |
-| `SERVE_LADYBUG_SNAPSHOT_PATH` | serve | unset (no snapshots) | file path | No | Lets the serve replica warm-start from its own snapshot after a restart. |
+| `GRAPH_RPC_PORT` | worker | unset (engine disabled) | port number | No | Enables the graph engine on the worker and sets the internal RPC port (e.g. `8090`). The engine is only opened when this is set; there is no effective default. If it is set and the engine fails to open, the worker stops at startup instead of running without a graph. Unset, the worker logs a startup warning naming what is off. |
+| `GRAPH_ENGINE` | worker, serve (replica) | `graph` | `graph` or `native` | No | Which graph engine holds the graph: The graph engine, or the native Go engine of [ADR 101](adr/101-native-graph-engine.md), which is being proven against the graph engine and is not yet the default. Any other value stops the process at startup. |
+| `GRAPH_RPC_URL` | serve | unset | URL of the worker RPC | No | Where `serve` reaches the worker's the graph engine. With it unset and `SERVE_GRAPH_ENABLED` off, `serve` has no Cypher and logs a startup warning saying so. |
+| `GRAPH_HEALTH_URL` | serve | same as `GRAPH_RPC_URL` | URL of the worker status service | No | Health reads only; uses the same RPC secret. Helm sets a separate internal service that includes unready workers so capacity warnings remain visible before a graph is loaded. Queries keep their ready-only service. |
+| `GRAPH_RPC_SECRET` | worker, serve | none | string | Yes | Shared secret on the internal RPC. The worker refuses to serve the RPC without it unless `GRAPH_RPC_INSECURE=true`. Use the same value on both. |
+| `GRAPH_RPC_INSECURE` | worker | off | exact `true` | Yes | **Dangerous.** Serves the RPC unauthenticated. See [Dev-only and dangerous](#dev-only-and-dangerous). |
+| `GRAPH_MEMORY_MB` | worker | `1280` | int (MiB) | No | the graph engine buffer pool size. Counted out of the container's memory budget. |
+| `GRAPH_POOL_SIZE` | worker | `8` | int | No | Concurrent the graph engine read connections. |
+| `GRAPH_QUERY_THREADS` | worker | `2` | int | No | Query parallelism per connection. |
+| `GRAPH_LOAD_THREADS` | worker | `min(NumCPU, 4)` | int | No | Parallelism of the bulk COPY load during a rebuild. |
+| `GRAPH_SNAPSHOT_PATH` | worker | `/data/graph/snapshot.gz` | file path | No | Topology snapshot written after each full rebuild and read at startup for warm starts. The path must be writable. |
+| `GRAPH_COPY_TMPDIR` | worker, serve (replica) | `/dev/shm` if it has at least 512 MiB free, else the OS temp dir | directory path | No | Staging directory for the transient bulk-load CSVs. |
+| `SERVE_GRAPH_ENABLED` | serve | off | switch | No | Runs a read-only the graph engine replica inside `serve`, refreshed from ClickHouse every 30 minutes. Needs roughly 512 MB extra memory. If it is on and the replica fails to open, `serve` stops at startup. |
+| `SERVE_GRAPH_MEMORY_MB` | serve | `512` | int (MiB) | No | Buffer pool size for the serve replica. |
+| `SERVE_GRAPH_SNAPSHOT_PATH` | serve | unset (no snapshots) | file path | No | Lets the serve replica warm-start from its own snapshot after a restart. |
 
 ## Observability
 
@@ -386,12 +386,12 @@ metadata addresses.
 
 | Variable | Process | Default | Format | Sensitive | Description |
 |---|---|---|---|---|---|
-| `GOMEMLIMIT` | all | derived from the container memory limit | Go memory-limit syntax (e.g. `3GiB`) | No | The derived limit is the cgroup limit minus the Ladybug buffer minus the reserve. On the worker it is also capped at 75% of the cgroup limit minus the Ladybug buffer, so the runtime collects before the worker stops admitting work at 80%; on a 4 GiB worker the reserve is already the tighter bound. If `GOMEMLIMIT` is set, the tighter of the two applies, so a larger value cannot raise the derived limit; to do that, lower `MEM_RESERVE_MIB` or raise the container memory limit. If there is no cgroup limit, or the budget falls under 512 MiB and so is not applied, the runtime uses `GOMEMLIMIT` as-is. At chart defaults the serve pod (1Gi limit, 1024 MiB reserve) falls under the floor, so it runs on `GOMEMLIMIT` or the runtime default. |
+| `GOMEMLIMIT` | all | derived from the container memory limit | Go memory-limit syntax (e.g. `3GiB`) | No | The derived limit is the cgroup limit minus the graph engine buffer minus the reserve. On the worker it is also capped at 75% of the cgroup limit minus the graph engine buffer, so the runtime collects before the worker stops admitting work at 80%; on a 4 GiB worker the reserve is already the tighter bound. If `GOMEMLIMIT` is set, the tighter of the two applies, so a larger value cannot raise the derived limit; to do that, lower `MEM_RESERVE_MIB` or raise the container memory limit. If there is no cgroup limit, or the budget falls under 512 MiB and so is not applied, the runtime uses `GOMEMLIMIT` as-is. At chart defaults the serve pod (1Gi limit, 1024 MiB reserve) falls under the floor, so it runs on `GOMEMLIMIT` or the runtime default. |
 | `MEM_RESERVE_MIB` | all | `1024` | int (MiB) | No | Memory held back from the Go heap budget for non-heap use (thread stacks, C++ allocator, mapped files). |
 | `GOGC` | all | `60` (set by Vulngraph when unset) | int | No | Standard Go GC percent. If you set it, Vulngraph does not override it. |
 
 Also see `PG_MAX_CONNS_*` and `CH_MAX_CONCURRENT` under
-[Core](#core-and-datastores), `LADYBUG_*` under [Ladybug](#ladybug-graph-engine), and the
+[Core](#core-and-datastores), `GRAPH_*` under [the graph engine](#graph-engine-graph-engine), and the
 `*_MAX_PAGES` collector ceilings.
 
 ClickHouse's own server-wide `max_execution_time` is not an environment variable:
@@ -439,7 +439,7 @@ covered in [oauth2-proxy](security-hardening.md#oauth2-proxy) rather than in the
 | Variable | Exact value | Process | Risk | Safe only when |
 |---|---|---|---|---|
 | `BYPASS_AUTH` + `BYPASS_AUTH_I_UNDERSTAND` | `true` + `yes` | serve | Every request runs as one synthetic admin, so audit rows name no person and cloud changes (executor runs) are refused. | A network-level auth gate fronts every path, or loopback-only local dev. |
-| `LADYBUG_RPC_INSECURE` | `true` | worker | The internal graph RPC is unauthenticated; any pod that can reach it can query the whole graph. | Local dev only. |
+| `GRAPH_RPC_INSECURE` | `true` | worker | The internal graph RPC is unauthenticated; any pod that can reach it can query the whole graph. | Local dev only. |
 | `SMTP_ALLOW_PLAINTEXT` | `true` | worker | Approval emails, and their single-use approve/deny links, can travel unencrypted to the SMTP server. | The SMTP relay is on the same host or a trusted private link. |
 | `COOKIE_INSECURE` | `true` | serve | Session cookies lose the `Secure` attribute and travel over plain http. | Plain-http localhost development. |
 | `OAUTH2_PROXY_ALLOW_ANY_DOMAIN` | `true` | serve | Any email the verified proxy sends is accepted and auto-provisioned (viewer unless `ADMIN_EMAILS`/groups say otherwise). | The proxy's own policy is the gate you want. |

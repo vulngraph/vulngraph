@@ -63,7 +63,7 @@ measured benefit. None provides the evidence this plan requires.
 Mutation checks must reject new registrations/modules, missing owners/scenarios,
 duplicate IDs and invalid weights. Query regressions compare independently
 constructed expectations and retained baseline SQL on the same fixture. Existing
-root/Ladybug lint/unit, integration and contract gates remain required. Native
+root/the graph engine lint/unit, integration and contract gates remain required. Native
 repeat runs and independent replay remain explicit acceptance work.
 
 ## Rollout

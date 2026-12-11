@@ -104,7 +104,7 @@ type Service struct {
 	db                     GraphEngine
 	newEngine              EngineFactory // opens every replacement graph
 	replacementBytes       int64         // memory a replacement engine reserves before it opens
-	snapshotPath           string        // LADYBUG_SNAPSHOT_PATH; empty = snapshots disabled
+	snapshotPath           string        // GRAPH_SNAPSHOT_PATH; empty = snapshots disabled
 	synced                 atomic.Bool   // true once the first full sync has completed
 	// lastLoadVersion and lastLoadAt describe the last successful read of the
 	// whole load set, whichever path it then took: the load-set marker version
@@ -160,10 +160,10 @@ type Service struct {
 	lastSyncPath atomic.Value // string
 	syncRecorder SyncRecorder // nil = sync-path metrics disabled
 
-	// nodeSignalsCache deduplicates NodeSignals Ladybug queries within one enrichment
+	// nodeSignalsCache deduplicates NodeSignals the graph engine queries within one enrichment
 	// cycle. Each finding in EnrichWorker calls NodeSignals for the same resourceID
 	// up to 3× (fingerprint PrivescBucket + AttackPaths + ToxicCombo). The cache
-	// turns those 3 serialised mutex-protected Ladybug queries into 1.
+	// turns those 3 serialised mutex-protected the graph engine queries into 1.
 	// Cleared atomically when SyncFromSources swaps in a new graph — stale signals
 	// from the previous graph must not pollute the next enrichment sweep.
 	nodeSignalsCache sync.Map // map[string]NodeSignals
@@ -178,16 +178,16 @@ type Service struct {
 	lastHopsMu    sync.RWMutex
 	lastOverlay   reachOverlay
 	lastReachDone bool
-	// lastNodeIDs is every node id loaded into Ladybug by the most recent topology
-	// build, taken from the asset slice after filterLadybugAssets so it matches what
+	// lastNodeIDs is every node id loaded into the graph engine by the most recent topology
+	// build, taken from the asset slice after filterEngineAssets so it matches what
 	// loadGraph actually inserted. A signal-only refresh rebuilds no topology of
 	// its own, so prewarmSignalCache reuses this list to pre-warm nodeSignalsCache
 	// for every loaded node, not only the finding-bearing ones sigByResource carries.
 	lastNodeIDs []string
 
 	// blastAdj is the retained, LoadedRels()-scoped Go adjacency
-	// ladybugBlastProvider.BlastRadius (cmd/graph/ladybug_blast.go) walks instead of
-	// querying Ladybug — see blast_adjacency.go. Replaced wholesale (never mutated)
+	// engineBlastProvider.BlastRadius (cmd/graph/engine_blast.go) walks instead of
+	// querying the graph engine — see blast_adjacency.go. Replaced wholesale (never mutated)
 	// by buildBlastAdjacency on every successful topology build
 	// (LoadFromSnapshot or SyncFromSources' full-rebuild path); nil until the
 	// first one completes, and never reset on a
@@ -210,7 +210,7 @@ type Service struct {
 // so an empty graph becomes ready once a second sweep reproduces it (see
 // emptyConfirmed). The count is recorded at swap time (the only moment the
 // graph changes), so no per-probe query is needed and the check never adds
-// Ladybug pool pressure.
+// The graph engine pool pressure.
 func (s *Service) Ready() bool {
 	return s.synced.Load() && (s.nodeCount.Load() > 0 || s.emptyConfirmed.Load())
 }
@@ -247,7 +247,7 @@ func (s *Service) storeLoadStats(ctx context.Context, st copyStats) {
 	s.lastLoadStats.Store(st)
 }
 
-// EdgeLoadStats reports the last build's edge accounting: rows loaded into Ladybug
+// EdgeLoadStats reports the last build's edge accounting: rows loaded into the graph engine
 // and rows dropped at each gate (rel not loaded / endpoint node missing).
 func (s *Service) EdgeLoadStats() (loaded, droppedNotLoaded, droppedEndpoint int64) {
 	st, ok := s.lastLoadStats.Load().(copyStats)
@@ -268,7 +268,7 @@ func (s *Service) LastBuiltAt() time.Time {
 }
 
 // GraphHealth implements explore.NodeStatsProvider from the state recorded at
-// swap time, so reading it never queries Ladybug. ctx is unused: the method
+// swap time, so reading it never queries the graph engine. ctx is unused: the method
 // matches the worker RPC, which needs one.
 func (s *Service) GraphHealth(_ context.Context) (explore.GraphHealth, error) {
 	h := explore.GraphHealth{Ready: s.Ready(), NodeCount: s.NodeCount(), LastBuiltAt: s.LastBuiltAt()}
@@ -286,7 +286,7 @@ func (s *Service) GraphHealth(_ context.Context) (explore.GraphHealth, error) {
 // newService opens the first, empty graph engine through newEngine.
 // replacementBytes is the memory each replacement engine is checked against
 // (WorkCapacity.CheckHeadroom) before it opens. snapshotPath is the
-// LADYBUG_SNAPSHOT_PATH for PVC-backed fast restarts; empty disables snapshots.
+// GRAPH_SNAPSHOT_PATH for PVC-backed fast restarts; empty disables snapshots.
 func newService(newEngine EngineFactory, replacementBytes int64, snapshotPath string) (*Service, error) {
 	db, err := newEngine()
 	if err != nil {
@@ -307,14 +307,14 @@ func (s *Service) Close() {
 
 // withRead runs fn against the live graph's shared read connection while holding
 // the swap lock for read, so SyncFromSources cannot swap-and-close the database
-// mid-query. Returns ErrLadybugUnavailable if the graph is not open. The pool wait
+// mid-query. Returns ErrEngineUnavailable if the graph is not open. The pool wait
 // honours ctx and the query is interrupted after timeout or on ctx cancellation,
 // so no reader can hold the swap lock unboundedly.
 func (s *Service) withRead(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.db == nil {
-		return ErrLadybugUnavailable
+		return ErrEngineUnavailable
 	}
 	return s.db.Read(ctx, timeout, fn)
 }
@@ -325,7 +325,7 @@ func (s *Service) withCypher(ctx context.Context, fn func(GraphQuerier) error) e
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.db == nil {
-		return ErrLadybugUnavailable
+		return ErrEngineUnavailable
 	}
 	return s.db.ReadCypher(ctx, defaultQueryTimeout, fn)
 }
@@ -337,7 +337,7 @@ func (s *Service) withTryRead(fn func(GraphQuerier) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.db == nil {
-		return ErrLadybugUnavailable
+		return ErrEngineUnavailable
 	}
 	return s.db.TryRead(defaultQueryTimeout, fn)
 }

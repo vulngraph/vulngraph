@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestNoGraphNodesWriter keeps the post-BFS risk score in Ladybug only.
+// TestNoGraphNodesWriter keeps the post-BFS risk score in the graph engine only.
 //
-// Ladybug serves the propagated score; nothing reads a ClickHouse copy of it. A
+// The graph engine serves the propagated score; nothing reads a ClickHouse copy of it. A
 // node-score write-back (a graph.nodes table re-upserted on every rebuild) would
 // put a large write on the critical path of the rebuild against zero reads.
 //
@@ -51,8 +51,8 @@ func TestNoGraphNodesWriter(t *testing.T) {
 		src := string(b)
 		for _, forbidden := range []string{"INSERT INTO graph.nodes", "INSERT INTO nodes"} {
 			assert.NotContains(t, src, forbidden,
-				"%s writes graph.nodes, a node-score copy nothing reads: Ladybug serves the post-BFS score. "+
-					"If a real reader is needed, wire it to Ladybug rather than adding an unread write path.", path)
+				"%s writes graph.nodes, a node-score copy nothing reads: The graph engine serves the post-BFS score. "+
+					"If a real reader is needed, wire it to the graph engine rather than adding an unread write path.", path)
 		}
 		return nil
 	})

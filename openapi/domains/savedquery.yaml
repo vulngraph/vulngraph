@@ -1,5 +1,5 @@
 # Savedquery domain (internal/app/savedquery). Named, optionally-scheduled Cypher
-# detections over the Ladybug graph; admin-only writes. Queries must be read-only
+# detections over the in-memory graph; admin-only writes. Queries must be read-only
 # Cypher — write operations are rejected at create/update.
 components:
   pathItems:
@@ -78,7 +78,7 @@ components:
           which only a complete scheduled run advances. A result truncated at the row
           budget is returned with the truncation in `error`, and so is a result the
           graph engine flagged multi-hop-may-be-incomplete (a node table above one
-          engine node group on an older worker, ladybug#1341; fixed in the pinned v0.22.3 engine).
+          engine node group on an older worker, graph engine#1341; fixed in the pinned v0.22.3 engine).
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         responses:
           '200':

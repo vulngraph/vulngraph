@@ -1,10 +1,10 @@
 package graphstore
 
-// blast_adjacency.go — the retained Go-side adjacency ladybugBlastProvider.BlastRadius
-// (cmd/graph/ladybug_blast.go) walks instead of querying Ladybug. Built once per
+// blast_adjacency.go — the retained Go-side adjacency engineBlastProvider.BlastRadius
+// (cmd/graph/engine_blast.go) walks instead of querying the graph engine. Built once per
 // successful topology build from the exact asset/edge slices
 // SyncFromSources/LoadFromSnapshot already hold in memory — no extra ClickHouse
-// read, no Ladybug query — and kept on Service until the next build replaces it.
+// read, no graph engine query — and kept on Service until the next build replaces it.
 //
 // Deliberately NOT shared with bfs.go's adjIndex: that structure answers "whose
 // score reaches this node" (direction per graphschema.DirectionFor, sorted for a
@@ -29,15 +29,15 @@ type blastNeighbor struct {
 }
 
 // blastNodeMeta is the fixed subset of asset fields a reached node needs to be
-// rendered as an asset.Asset by ladybugBlastProvider.BlastRadius. It is
+// rendered as an asset.Asset by engineBlastProvider.BlastRadius. It is
 // deliberately limited to the fields BlastRadius renders: widening it to the full
 // asset.Asset would change BlastRadius's output.
 type blastNodeMeta struct {
 	name, typ, provider, accountID, region string
 }
 
-// blastAdjacency is the retained, directed adjacency ladybugBlastProvider.BlastRadius
-// walks in Go instead of calling Ladybug's Neighbors. Replaced wholesale — never
+// blastAdjacency is the retained, directed adjacency engineBlastProvider.BlastRadius
+// walks in Go instead of calling the graph engine's Neighbors. Replaced wholesale — never
 // mutated in place — by the next successful topology build, the same discipline
 // lastScores/lastOverlay/lastNodeIDs already follow.
 //
@@ -52,11 +52,11 @@ type blastNodeMeta struct {
 // definition.
 //
 // An edge is admitted only when BOTH:
-//  1. relTableForEdge(e) != "" — it is a rel table actually loaded into Ladybug
+//  1. relTableForEdge(e) != "" — it is a rel table actually loaded into the graph engine
 //     (reusing relTableForEdge, the same routing authority buildEdgeRows uses).
-//  2. both endpoints are in the loaded node set (post filterLadybugAssets) — the
+//  2. both endpoints are in the loaded node set (post filterEngineAssets) — the
 //     same gate loadGraph's rel filter applies. Skipping this would let the
-//     Go adjacency reach nodes real Ladybug traversal never could, since COPY
+//     Go adjacency reach nodes real graph engine traversal never could, since COPY
 //     silently drops any edge whose endpoint asset was pruned.
 type blastAdjacency struct {
 	out  map[string][]blastNeighbor
@@ -64,7 +64,7 @@ type blastAdjacency struct {
 }
 
 // buildBlastAdjacency builds the retained adjacency from the exact
-// (post-filterLadybugAssets) asset slice and the full edge slice a topology build
+// (post-filterEngineAssets) asset slice and the full edge slice a topology build
 // already holds in memory.
 func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacency {
 	nodeLabels := make(map[string]string, len(assets))
@@ -91,10 +91,10 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 	for _, e := range edges {
 		rel := relTableForEdge(e)
 		if rel == "" {
-			continue // not loaded into Ladybug — never a real BlastRadius hop today
+			continue // not loaded into the graph engine — never a real BlastRadius hop today
 		}
-		if classifyRelEndpoints(ladybugRelSpec[rel], e.SrcID, e.DstID, nil, nodeLabels) != relRowLoads {
-			continue // one endpoint pruned by filterLadybugAssets — COPY would drop this edge too
+		if classifyRelEndpoints(engineRelSpec[rel], e.SrcID, e.DstID, nil, nodeLabels) != relRowLoads {
+			continue // one endpoint pruned by filterEngineAssets — COPY would drop this edge too
 		}
 		dir := blastWalkDir(e.EdgeType)
 		if dir != graphschema.DirReverse {
@@ -117,11 +117,11 @@ func (a *blastAdjacency) nodeIDs() []string {
 	return ids
 }
 
-// assetFromMeta synthesizes the asset.Asset ladybugBlastProvider.BlastRadius needs
+// assetFromMeta synthesizes the asset.Asset engineBlastProvider.BlastRadius needs
 // for id from the retained meta map plus nodeSignalsCache. RiskScore is set from
-// NodeSignals.MaxScore, not asset.RiskScore, mirroring the pre-existing Ladybug-path
+// NodeSignals.MaxScore, not asset.RiskScore, mirroring the pre-existing graph-engine-path
 // mapping (used for TopReachable ranking) — preserved deliberately rather than
-// "fixed" as a side effect of moving the traversal off Ladybug.
+// "fixed" as a side effect of moving the traversal off the graph engine.
 func (s *Service) assetFromMeta(id string, adj *blastAdjacency) asset.Asset {
 	m := adj.meta[id]
 	a := asset.Asset{
@@ -139,9 +139,9 @@ func (s *Service) assetFromMeta(id string, adj *blastAdjacency) asset.Asset {
 }
 
 // BlastSeed resolves seedID against the retained adjacency's node set. ok=false
-// means seedID is not a loaded node (pruned by filterLadybugAssets, unknown to the
+// means seedID is not a loaded node (pruned by filterEngineAssets, unknown to the
 // graph, or no successful topology build has completed yet); the caller
-// (ladybugBlastProvider.BlastRadius) then falls back to the ClickHouse BFS.
+// (engineBlastProvider.BlastRadius) then falls back to the ClickHouse BFS.
 func (s *Service) BlastSeed(seedID string) (asset.Asset, bool) {
 	adj := s.blastAdj.Load()
 	if adj == nil {
@@ -157,7 +157,7 @@ func (s *Service) BlastSeed(seedID string) (asset.Asset, bool) {
 // deduplicated reached-node assets for the given frontier ids, from the
 // retained Go adjacency. ok=false means no topology build has completed yet
 // (adjacency is nil) — the caller falls back to the ClickHouse BFS exactly as
-// a Ladybug neighbour-walk failure did.
+// a graph engine neighbour-walk failure did.
 func (s *Service) TryBlastNeighbors(ids []string) (edges []asset.Edge, nodes []asset.Asset, ok bool) {
 	adj := s.blastAdj.Load()
 	if adj == nil {

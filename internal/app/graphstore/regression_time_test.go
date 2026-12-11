@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// timeQueries pin DATE, TIMESTAMP and INTERVAL as Ladybug runs them: the
+// timeQueries pin DATE, TIMESTAMP and INTERVAL as the graph engine runs them: the
 // constructors and their accepted text, calendar arithmetic, comparison and
 // casts between them, date_part and date_trunc specifiers, the interval and
 // timestamp text forms, and the refusals of each. Every input is fixed;

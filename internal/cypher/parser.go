@@ -333,7 +333,7 @@ func (p *parser) parseMatch(optional bool) *Match {
 	return m
 }
 
-// parseJoinNode parses a Kùzu join hint. The grammar's left recursion reads
+// parseJoinNode parses a dialect join hint. The grammar's left recursion reads
 // as a left-to-right chain whose JOIN operands are names or parenthesized
 // hints.
 func (p *parser) parseJoinNode() *JoinNode {
@@ -420,7 +420,7 @@ func (p *parser) parseProjectionItems() *ProjectionItems {
 	}
 }
 
-// parseDataType parses a Kùzu data type and returns it as canonical text:
+// parseDataType parses a dialect data type and returns it as canonical text:
 // a name, then any [] / [n] suffixes; or STRUCT(…), UNION(…), MAP(k, v),
 // DECIMAL(p, s).
 func (p *parser) parseDataType() string {

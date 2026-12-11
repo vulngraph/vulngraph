@@ -357,7 +357,7 @@ func ParseAllowPrefixes(csv string) ([]netip.Prefix, error) {
 }
 
 // NewInternal returns a client suitable for trusted internal service calls
-// (the serve→worker Ladybug RPC, the healthcheck, the app's own API)
+// (the serve→worker graph engine RPC, the healthcheck, the app's own API)
 // where the URL comes from environment configuration rather than user input.
 // SSRF blocking is NOT applied because these endpoints may legitimately be on
 // RFC-1918 addresses in dev/staging.
@@ -372,7 +372,7 @@ func ParseAllowPrefixes(csv string) ([]netip.Prefix, error) {
 // turn): an unreachable host must fail in seconds, not hang until ctx ends.
 //
 // MaxIdleConnsPerHost is raised above http.DefaultMaxIdleConnsPerHost (2) so
-// concurrent trusted calls to one host, such as serve-pod Ladybug RPCs,
+// concurrent trusted calls to one host, such as serve-pod the graph engine RPCs,
 // reuse connections instead of opening a new one each time.
 func NewInternal(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: internalTransport(timeout, nil)}

@@ -155,7 +155,7 @@ func writeFingerprintBody(b *strings.Builder, in FingerprintInput) {
 var transitiveReachBucket = fmt.Sprintf("1-%d", graphschema.MaxReachDepth)
 
 // Measured reports which graph fields of a FingerprintInput were actually read
-// on this visit (a read error, or Ladybug not holding the node mid-rebuild, is not
+// on this visit (a read error, or the graph engine not holding the node mid-rebuild, is not
 // a measurement).
 type Measured struct {
 	Exposed, Privesc, Reach bool

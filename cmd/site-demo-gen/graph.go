@@ -220,7 +220,7 @@ func summarize(fs []finding.Finding) *findings {
 	return out
 }
 
-// loadedEdges keeps the edges Ladybug would load: a synced edge type whose
+// loadedEdges keeps the edges the graph engine would load: a synced edge type whose
 // default or rerouted rel table takes these endpoint labels, between two
 // nodes of the graph. Self-loops (an SG admitting its own members) are left
 // out: the demo draws none. It returns the edges sorted, with the docs of the

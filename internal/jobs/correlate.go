@@ -28,10 +28,10 @@ import (
 // governs it (see asset.clampExternalLimit's doc comment).
 const maxExposedAssets = 1000
 
-// LadybugSyncFn is a convenience adapter so worker.go can pass a closure as a LadybugSyncer.
-type LadybugSyncFn func(context.Context) error
+// EngineSyncFn is a convenience adapter so worker.go can pass a closure as a EngineSyncer.
+type EngineSyncFn func(context.Context) error
 
-func (f LadybugSyncFn) Sync(ctx context.Context) error { return f(ctx) }
+func (f EngineSyncFn) Sync(ctx context.Context) error { return f(ctx) }
 
 // Correlator runs the cross-asset correlation rules and writes derived edges.
 // *correlate.Service implements it.
@@ -85,7 +85,7 @@ func (CorrelateArgs) InsertOpts() river.InsertOpts {
 
 // correlateBootDelay holds the boot sweep back until the deploy's sync wave has
 // written its first rows, so correlate does not join syncs, enrich and the
-// Ladybug rebuild in saturating ClickHouse CPU. The serve pod's ClickHouse BFS
+// The graph engine rebuild in saturating ClickHouse CPU. The serve pod's ClickHouse BFS
 // fallback covers the gap.
 const correlateBootDelay = 5 * time.Minute
 
@@ -115,10 +115,10 @@ func EnqueueBootCorrelate(ctx context.Context, client jobInserter) error {
 	return nil
 }
 
-// LadybugSyncer rebuilds the Ladybug graph from ClickHouse. The concrete sync logic
+// EngineSyncer rebuilds the in-memory graph from ClickHouse. The concrete sync logic
 // (which sources to read) is captured in the closure built in worker.go.
-// Nil disables Ladybug sync.
-type LadybugSyncer interface {
+// Nil disables the graph engine sync.
+type EngineSyncer interface {
 	Sync(ctx context.Context) error
 }
 
@@ -161,14 +161,14 @@ type PendingCIVerifier interface {
 //  2. Invalidates the enrich cache for exposed assets (score freshness)
 //  3. Moves the load-set marker if the derived edge set or the risk
 //     generation changed, so the graph worker knows whether to reload
-//  4. Rebuilds the Ladybug graph (when wired) for real Cypher traversal
+//  4. Rebuilds the in-memory graph (when wired) for real Cypher traversal
 type CorrelateWorker struct {
 	river.WorkerDefaults[CorrelateArgs]
 	correlate     Correlator
 	assets        AssetExposer
 	findings      FindingsByResource
 	enrichCache   EnrichCacheInvalidator
-	ladybug       LadybugSyncer     // nil = Ladybug not configured
+	engine        EngineSyncer      // nil = the graph engine not configured
 	loadSet       LoadSetStreams    // nil = load-set marker recording disabled
 	findingsList  FindingRiskSource // nil = finding scoring disabled
 	derivedAssets DerivedAssetStore // nil = finding scoring disabled
@@ -176,7 +176,7 @@ type CorrelateWorker struct {
 	metrics       *obs.Metrics      // nil = correlate sweep metrics disabled
 }
 
-// Timeout overrides River's default 1-minute job timeout. Correlate + Ladybug sync
+// Timeout overrides River's default 1-minute job timeout. Correlate + the graph engine sync
 // currently takes several minutes end to end; 20 minutes gives headroom for growth.
 func (w *CorrelateWorker) Timeout(_ *river.Job[CorrelateArgs]) time.Duration {
 	return 20 * time.Minute
@@ -193,7 +193,7 @@ func (w *CorrelateWorker) Work(ctx context.Context, job *river.Job[CorrelateArgs
 			return err
 		}
 		if job.Args.RefreshID != 0 {
-			return queueRefreshStage(ctx, LadybugRebuildArgs{RefreshID: job.Args.RefreshID})
+			return queueRefreshStage(ctx, EngineRebuildArgs{RefreshID: job.Args.RefreshID})
 		}
 		return nil
 	}
@@ -282,14 +282,14 @@ func (w *CorrelateWorker) workFull(ctx context.Context, refreshID int64) error {
 	}
 
 	// Post-correlate: bump asset scores from high/critical findings so BFS
-	// propagates vulnerability risk through the graph on the next Ladybug sync.
+	// propagates vulnerability risk through the graph on the next the graph engine sync.
 	if w.findingsList != nil && w.derivedAssets != nil {
 		if err := scoreAssetsFromFindings(ctx, w.findingsList, w.derivedAssets); err != nil {
 			w.metrics.ObserveCorrelateSweep("full", correlateSweepStatus(err))
 			// The sweep's edges are published and the marker already reflects
 			// them. A failed risk publication must not also keep them out of
 			// the graph, so the rebuild is still enqueued before the job fails.
-			w.enqueueLadybugRebuild(ctx)
+			w.enqueueEngineRebuild(ctx)
 			return fmt.Errorf("workFull: finding risk: %w", err)
 		}
 	}
@@ -310,7 +310,7 @@ func (w *CorrelateWorker) workFull(ctx context.Context, refreshID int64) error {
 	}
 
 	if refreshID == 0 {
-		w.enqueueLadybugRebuild(ctx)
+		w.enqueueEngineRebuild(ctx)
 	}
 
 	// Post-correlate: enqueue a verify_ci_role job for every AWS CI-workflow
@@ -323,27 +323,27 @@ func (w *CorrelateWorker) workFull(ctx context.Context, refreshID int64) error {
 		enqueueVerifyCIRole(ctx, w.ciAccess.PendingLiveVerify())
 	}
 	if refreshID != 0 {
-		return queueRefreshStage(ctx, LadybugRebuildArgs{RefreshID: refreshID})
+		return queueRefreshStage(ctx, EngineRebuildArgs{RefreshID: refreshID})
 	}
 	return nil
 }
 
-// enqueueLadybugRebuild queues the graph worker's sync, the worker's only
+// enqueueEngineRebuild queues the graph worker's sync, the worker's only
 // trigger once its boot-time syncs are done. The sync decides for itself, from
-// the load-set marker, whether it has anything to load. LadybugRebuildArgs is
+// the load-set marker, whether it has anything to load. EngineRebuildArgs is
 // unique-while-queued, so a burst of correlate completions produces at most
 // one queued rebuild.
-func (w *CorrelateWorker) enqueueLadybugRebuild(ctx context.Context) {
-	if w.ladybug == nil {
+func (w *CorrelateWorker) enqueueEngineRebuild(ctx context.Context) {
+	if w.engine == nil {
 		return
 	}
 	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
 	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("ladybug rebuild enqueue failed — no river client in context; graph queries may be stale")
+		log.FromContext(ctx).Warn().Err(err).Msg("graph engine rebuild enqueue failed — no river client in context; graph queries may be stale")
 		return
 	}
-	if _, err := client.Insert(ctx, LadybugRebuildArgs{}, nil); err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("ladybug rebuild enqueue failed — graph queries may be stale")
+	if _, err := client.Insert(ctx, EngineRebuildArgs{}, nil); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("graph engine rebuild enqueue failed — graph queries may be stale")
 	}
 }
 
@@ -353,7 +353,7 @@ func (w *CorrelateWorker) enqueueLadybugRebuild(ctx context.Context) {
 // the same job-execution transaction as the correlate sweep that produced it;
 // the edges/annotations correlate itself writes go to ClickHouse,
 // which cannot share this Postgres transaction (see enqueueEnrich), so this is
-// the closest equivalent available — same pattern as the LadybugRebuildArgs
+// the closest equivalent available — same pattern as the EngineRebuildArgs
 // enqueue just above. Best-effort: a single insert failure is logged, not fatal.
 func enqueueVerifyCIRole(ctx context.Context, pending []correlate.PendingVerify) {
 	if len(pending) == 0 {

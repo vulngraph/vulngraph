@@ -22,7 +22,7 @@ type BoolLit struct {
 // folded in, so -9223372036854775808 is representable.
 type IntLit struct {
 	Value int64
-	// Big is set, and Value zero, for a literal past INT64: Kùzu's INT128.
+	// Big is set, and Value zero, for a literal past INT64: the dialect's INT128.
 	Big *big.Int
 	Pos Pos
 }
@@ -51,7 +51,7 @@ type Variable struct {
 	Pos  Pos
 }
 
-// PropertyAccess is Subject.Key. Key "*" is Kùzu's n.* (every property).
+// PropertyAccess is Subject.Key. Key "*" is the dialect's n.* (every property).
 type PropertyAccess struct {
 	Subject Expr
 	Key     string
@@ -64,7 +64,7 @@ type ListLit struct {
 	Pos   Pos
 }
 
-// MapLit is {key: value, …} (Kùzu calls it a struct literal).
+// MapLit is {key: value, …} (the dialect calls it a struct literal).
 type MapLit struct {
 	Entries []*MapEntry
 	Pos     Pos
@@ -119,10 +119,10 @@ const (
 
 // Binary applies a BinaryOp to Left and Right.
 //
-// Precedence follows Kùzu, not openCypher, where they differ: IN, STARTS
+// Precedence follows the dialect, not openCypher, where they differ: IN, STARTS
 // WITH, ENDS WITH, CONTAINS and =~ bind tighter than every arithmetic
 // operator, and their right operand is an atom with property lookups. So
-// a + b IN c is a + (b IN c), exactly as it ran on Ladybug.
+// a + b IN c is a + (b IN c), exactly as it ran on the graph engine.
 type Binary struct {
 	Op    BinaryOp
 	Left  Expr
@@ -144,7 +144,7 @@ type Index struct {
 	Pos     Pos
 }
 
-// Slice is Subject[From..To] (Kùzu also accepts From:To). Either bound may be nil.
+// Slice is Subject[From..To] (the dialect also accepts From:To). Either bound may be nil.
 type Slice struct {
 	Subject Expr
 	From    Expr
@@ -153,7 +153,7 @@ type Slice struct {
 }
 
 // LabelCheck is Subject:Label or Subject:A|B — true when the node or rel has
-// any one of Labels. Kùzu has no such predicate (it writes label(n) = 'A');
+// any one of Labels. The dialect has no such predicate (it writes label(n) = 'A');
 // it is accepted for openCypher queries.
 type LabelCheck struct {
 	Subject Expr
@@ -172,17 +172,17 @@ type FunctionCall struct {
 	Pos      Pos
 }
 
-// Lambda is a Kùzu list-function argument: x -> body or (x, y) -> body.
+// Lambda is a dialect list-function argument: x -> body or (x, y) -> body.
 type Lambda struct {
 	Params []string
 	Body   Expr
-	// Text is the lambda's source text as written, which Kùzu names its
+	// Text is the lambda's source text as written, which the dialect names its
 	// function call's column by.
 	Text string
 	Pos  Pos
 }
 
-// NamedArg is a Kùzu named function argument: name := value.
+// NamedArg is a dialect named function argument: name := value.
 type NamedArg struct {
 	Name  string
 	Value Expr
@@ -229,14 +229,14 @@ type Quantifier struct {
 	Variable string
 	List     Expr
 	Where    Expr
-	// WhereText is Where's source text, which Kùzu names the column by.
+	// WhereText is Where's source text, which the dialect names the column by.
 	WhereText string
 	Pos       Pos
 }
 
 // ListComprehension is [Variable IN List WHERE Where | Map]. Where or Map
 // may be nil, but not both: [x IN list] with neither is a one-element list
-// literal holding x IN list, as in Kùzu.
+// literal holding x IN list, as in the dialect.
 type ListComprehension struct {
 	Variable string
 	List     Expr

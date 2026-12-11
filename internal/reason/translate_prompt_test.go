@@ -30,7 +30,7 @@ func TestCypherPromptRelsAreLoaded(t *testing.T) {
 	for _, m := range matches {
 		for rel := range strings.SplitSeq(m[1], "|") {
 			assert.True(t, loaded[rel],
-				"cypherSystemPrompt example traverses %q which is not loaded into Ladybug — silent zero rows", rel)
+				"cypherSystemPrompt example traverses %q which is not loaded into the graph engine — silent zero rows", rel)
 		}
 	}
 	// The generated schema block must list every loaded rel.
@@ -121,7 +121,7 @@ func TestCypherPromptQueryShapeGuidance(t *testing.T) {
 var promptLabelToken = regexp.MustCompile("\\(\\s*\\w*\\s*:\\s*`?([A-Z][A-Za-z]*)`?")
 
 // assertPromptSchemaIsLoaded fails t when prompt traverses a rel that is not
-// loaded into Ladybug or names a node label no loaded rel reaches.
+// loaded into the graph engine or names a node label no loaded rel reaches.
 func assertPromptSchemaIsLoaded(t *testing.T, prompt string) {
 	t.Helper()
 	loaded := map[string]bool{}

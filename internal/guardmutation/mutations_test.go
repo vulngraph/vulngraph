@@ -528,22 +528,22 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAlertRulesReferenceOnlyEmittableMetrics", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "(max_over_time(graph_ladybug_edge_dangling_over_budget{namespace",
-		New:  "(max_over_time(graph_ladybug_edge_dangling_over_budget_total{namespace",
+		Old:  "(max_over_time(graph_engine_edge_dangling_over_budget{namespace",
+		New:  "(max_over_time(graph_engine_edge_dangling_over_budget_total{namespace",
 		Why:  "an alert on a metric name nothing emits evaluates to an empty vector forever and never fires, which reads as healthy",
 	},
 	{
 		Guard: "TestAlertAnnotationsNameRealMetrics", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "(graph_ladybug_edge_expired_share_step_delta shows the signed change)",
-		New:  "(graph_ladybug_edge_expired_share_step_deltas shows the signed change)",
+		Old:  "(graph_engine_edge_expired_share_step_delta shows the signed change)",
+		New:  "(graph_engine_edge_expired_share_step_deltas shows the signed change)",
 		Why:  "an annotation that names a metric which does not exist sends the person paged to a query that returns nothing",
 	},
 	{
 		Guard: "TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_ladybug_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_ladybug_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0",
+		Old:  "max_over_time(graph_engine_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0",
 		Why:  "the worker's dangling-budget verdict would be emitted with no rule reading it and no contextOnly entry saying why",
 	},
 	{
@@ -586,8 +586,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDanglingBudgetAlertReadsTheWorkerVerdict", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_ladybug_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_ladybug_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"endpoint_expired\"}[30m])) > 0",
+		Old:  "max_over_time(graph_engine_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"endpoint_expired\"}[30m])) > 0",
 		Why: "alarming on endpoint_expired is the permanently-firing alarm this rule set already had to un-break once: " +
 			"absent rows are dominated by edges to pods dead past the liveness cut, " +
 			"and re-deriving the per-type budget in PromQL puts a second copy of a declared graphschema number in a dashboard",
@@ -595,8 +595,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestExpiredShareStepAlertReadsTheWorkerVerdict", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_ladybug_edge_expired_share_step_change{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_ladybug_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"endpoint_expired\"}[30m])) > 0",
+		Old:  "max_over_time(graph_engine_edge_expired_share_step_change{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"endpoint_expired\"}[30m])) > 0",
 		Why: "alarming on a LEVEL of endpoint_expired instead of the worker's step-change verdict is exactly the " +
 			"permanently-firing shape this alert exists to avoid — endpoint_expired sits near 100% of some edge " +
 			"types' drops by design, and re-deriving the per-type step budget in PromQL puts a second copy of a " +
@@ -605,18 +605,18 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAlertRulesWrapInstantVectorsAgainstRestartGap", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max by (namespace, edge_type) (max_over_time(graph_ladybug_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0",
-		New:  "max by (namespace, edge_type) (graph_ladybug_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}) > 0",
+		Old:  "max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0",
+		New:  "max by (namespace, edge_type) (graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}) > 0",
 		Why: "an unwrapped instant-vector comparison on a component=\"worker\" gauge with for: >= 30m has its pending " +
 			"clock silently reset by every routine graph-worker redeploy (replicas:1, maxSurge:0 — a genuine total " +
 			"scrape gap), the same class an earlier fix only partially closed",
 	},
 	{
-		Guard: "TestLadybugColdStartGatedAlertsUseWidenedWindow", Pkg: "./internal/obs",
+		Guard: "TestEngineColdStartGatedAlertsUseWidenedWindow", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_ladybug_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_ladybug_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"worker\"}[10m])) > 0",
-		Why: "graph_ladybug_identity_zero_hop is absent, not zero, until the worker's first Ladybug build completes " +
+		Old:  "max_over_time(graph_engine_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"worker\"}[10m])) > 0",
+		Why: "graph_engine_identity_zero_hop is absent, not zero, until the worker's first the graph engine build completes " +
 			"after a restart, which can take tens of minutes on a cold start under ClickHouse pressure. Narrowing the " +
 			"window back to the file's 10m default doesn't bridge that gap, it just moves the restart-gap bug " +
 			"this whole change exists to fix from \"pending clock resets\" to \"window closes empty\"",
@@ -700,7 +700,7 @@ var mutations = []Mutation{
 		File: "internal/graphschema/graphschema.go",
 		Old:  "{Type: \"runs_container\", Rel: \"RunsContainer\", Tier: TierCritical, Inherit: true,",
 		New:  "{Type: \"runs_container\", Rel: \"RunsContainer\", Tier: TierBulk, Inherit: true,",
-		Why:  "a registry edit that changes what Ladybug loads/traverses must break the conscious pin, not slide through",
+		Why:  "a registry edit that changes what the graph engine loads/traverses must break the conscious pin, not slide through",
 	},
 	// The label-promotion class guard, and the guard on ITS input. The class has
 	// recurred repeatedly, including with the class guard already in the tree,
@@ -714,7 +714,7 @@ var mutations = []Mutation{
 		Old: "\t} else if e.EdgeType == \"federated_access\" && NodeLabelFor(e.SrcType) == NodeAsset {\n",
 		New: "\t} else if e.EdgeType == \"federated_access\" && NodeLabelFor(e.SrcType) == \"NeverMatches\" {\n",
 		Why: "removing a reroute sends a producer's rows to a rel table whose declared endpoints do not match the " +
-			"labels those asset types promote to — Ladybug discards every one with no error, no warning and no metric",
+			"labels those asset types promote to — the graph engine discards every one with no error, no warning and no metric",
 	},
 	{
 		Guard: "TestProducerEdgesCoverEveryLoadedEdgeType", Pkg: "./internal/app/graphstore",
@@ -867,7 +867,7 @@ var mutations = []Mutation{
 	// verifies once per guard. Deleting the return is not a hypothetical shape: it is
 	// what asset.AllEdgesForSync once did (set BulkPassFailed, log a warning,
 	// carry on) when ClickHouse ran out of memory, publishing a graph missing a
-	// large share of its edges and nodes while graph_ladybug_reach_complete read 1.
+	// large share of its edges and nodes while graph_engine_reach_complete read 1.
 	{
 		Guard: "TestSyncFromSources_AbandonsADegradedRebuild", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/service_sync.go",
@@ -931,14 +931,14 @@ var mutations = []Mutation{
 		Old:  "\t\t\tif !inCurrent && !inLast {\n",
 		New:  "\t\t\tif false && !inCurrent && !inLast {\n",
 		Why: "a reachable workload with no rollup row of its own is never revisited when its role gains a " +
-			"privesc path, so Ladybug keeps serving toxic_combo = 0 on it",
+			"privesc path, so the graph engine keeps serving toxic_combo = 0 on it",
 	},
 	{
 		Guard: "TestToxicCombo_CypherAndSignalRefresh", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/service_signal_delta.go",
 		Old:  "\t\tif s.lastSignals[id] == current[id] && ov.toxicCombo(id, s.lastSignals) != ov.toxicCombo(id, current) {\n",
 		New:  "\t\tif false && s.lastSignals[id] == current[id] && ov.toxicCombo(id, s.lastSignals) != ov.toxicCombo(id, current) {\n",
-		Why: "Ladybug is rewritten but the signal cache NodeSignals serves keeps the old toxic_combo for every " +
+		Why: "The graph engine is rewritten but the signal cache NodeSignals serves keeps the old toxic_combo for every " +
 			"workload whose own rollup row did not change",
 	},
 	{
@@ -2704,12 +2704,12 @@ var mutations = []Mutation{
 			"const upsertNodesQ = `INSERT INTO graph.nodes (id, type, label, risk_score, last_seen)`\n\n" +
 			"// AssetSource provides all assets for the bulk sync.",
 		Why: "a graph.nodes write-back is a large row volume on the rebuild's critical path against zero " +
-			"reads (Ladybug serves the post-BFS score), and its rows go stale without anyone noticing because " +
+			"reads (graph engine serves the post-BFS score), and its rows go stale without anyone noticing because " +
 			"nobody reads them. An INSERT-only path with no reader breaks nothing when it drifts, which is " +
 			"exactly why adding one has to fail loudly",
 	},
 
-	// ── ladybug rebuild gate: the load digest ───────────
+	// ── graph engine rebuild gate: the load digest ───────────
 	{
 		Guard: "TestLoadDigest_RiskScoreChangeMovesOnlyScoresHalf", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/loaddigest.go",
@@ -2833,7 +2833,7 @@ var mutations = []Mutation{
 		File: "internal/app/asset/repo.go",
 		Old:  "\t\"vpc_peering_connection\", \"gcp_firewall\",\n",
 		New:  "\t\"vpc_peering_connection\", \"gcp_firewall\", \"elastic_ip\",\n",
-		Why: "NeverSyncTypes excludes at the SQL level, BEFORE filterLadybugAssets, so retentionEdgeTypes " +
+		Why: "NeverSyncTypes excludes at the SQL level, BEFORE filterEngineAssets, so retentionEdgeTypes " +
 			"cannot rescue the endpoint and the edge is discarded at COPY as endpointAbsent — the one drop " +
 			"reason operators are told is normal attrition. elastic_ip in this list, for example, drops " +
 			"dns_points_to edges and starves dns_chain_exposure of its input",
@@ -2884,11 +2884,11 @@ var mutations = []Mutation{
 		Why:  "sentinel seeding follows COPY and must not erase a supplied reserved node's boosted score before the digest is latched",
 	},
 	{
-		Guard: "TestEngineAgnosticFilesDoNotImportLadybug", Pkg: "./internal/app/graphstore",
+		Guard: "TestEngineAgnosticFilesDoNotImportEngine", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/engine.go",
 		Old:  "\t\"fmt\"\n\t\"time\"\n)",
 		New:  "\t\"fmt\"\n\t\"time\"\n\n\t_ \"github.com/vulngraph/vulngraph/internal/graphdb/ladybug\"\n)",
-		Why:  "an engine-neutral file importing the Ladybug binding re-couples graphstore to one engine, so a second engine can no longer replace it behind GraphEngine",
+		Why:  "an engine-neutral file importing the graph engine binding re-couples graphstore to one engine, so a second engine can no longer replace it behind GraphEngine",
 	},
 	{
 		Guard: "TestRiskPropagationAllocationBudget", Pkg: "./internal/app/graphstore",
@@ -2912,7 +2912,7 @@ var mutations = []Mutation{
 		File: "internal/app/explore/tiered_repo.go",
 		Old:  "\treturn nodeCount == 0 && len(ids) > 0\n",
 		New:  "\treturn false\n",
-		Why: "Ladybug is a FILTERED projection — filterLadybugAssets prunes every asset with no retention edge and " +
+		Why: "The graph engine is a FILTERED projection — filterEngineAssets prunes every asset with no retention edge and " +
 			"no risk score (a very large number of dns_record and dns_zone assets) — so its zero-rows-nil-error " +
 			"answer for an id is byte-identical to \"no such asset\". With emptiness not a miss, both tier " +
 			"wrappers switch on err alone and the pruned node short-circuits the ClickHouse tier that still " +
@@ -2920,17 +2920,17 @@ var mutations = []Mutation{
 			"answers 400 ErrNoSeed for an asset the inventory lists",
 	},
 	{
-		Guard: "TestLadybugBlastProvider_PrunedSeedFallsBackToClickHouse", Pkg: "./cmd/graph",
-		File: "cmd/graph/ladybug_blast.go",
+		Guard: "TestEngineBlastProvider_PrunedSeedFallsBackToClickHouse", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_blast.go",
 		// Restores the exact pre-fix form (a silent typeless seed), not a broken
 		// condition — a mutation that panics on a nil map lookup would fail the
 		// guard for the wrong reason. Updated when BlastRadius was
-		// retargeted off Ladybug onto the retained Go adjacency (BlastSeed replaces
+		// retargeted off the graph engine onto the retained Go adjacency (BlastSeed replaces
 		// MatchSeed) — same bug shape, same fix, new call.
 		Old: "\tseed, ok := k.graph.BlastSeed(seedID)\n" +
 			"\tif !ok {\n" +
 			"\t\tlog.FromContext(ctx).Debug().Str(\"seed_id\", seedID).\n" +
-			"\t\t\tMsg(\"ladybug_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS\")\n" +
+			"\t\t\tMsg(\"engine_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS\")\n" +
 			"\t\treturn k.assets.BlastRadius(ctx, seedID, maxDepth)\n" +
 			"\t}\n",
 		New: "\tseed := asset.Asset{ID: seedID}\n" +
@@ -3070,7 +3070,7 @@ var mutations = []Mutation{
 		Guard: "TestEngineParity_Corpus", Pkg: "./internal/app/graphstore",
 		File: "internal/graphnative/output.go",
 		Old:  "\tfor _, cs := range cols {", New: "\tfor _, cs := range cols[:1] {",
-		Why: "a native node value carrying only its first table's columns, where Ladybug renders the union of every " +
+		Why: "a native node value carrying only its first table's columns, where the graph engine renders the union of every " +
 			"table the variable could bind to, changes the JSON of every shipped query that returns an unlabelled node",
 	},
 	{
@@ -3079,14 +3079,14 @@ var mutations = []Mutation{
 		Old:  "\tcase graphnative.ClassRejected:\n\t\treturn &explore.QueryRejection{Reason: ne.Message}",
 		New:  "\tcase graphnative.ClassRejected:\n\t\treturn errors.New(ne.Message)",
 		Why: "a native rejection that is no longer a QueryRejection turns a caller's 400 into an engine failure (500), " +
-			"where Ladybug answers the same malformed query with a 400",
+			"where the graph engine answers the same malformed query with a 400",
 	},
 	{
 		Guard: "TestEngineParity_Service", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/native_load.go",
 		Old:  "\t\tbatch.Rows = append(batch.Rows, u)", New: "\t\tbatch.Rows = append(batch.Rows[:0], u)",
 		Why: "an in-place score or signal refresh that writes only its last row leaves the native graph serving " +
-			"stale scores and signals that Ladybug's refresh replaced",
+			"stale scores and signals that graph engine's refresh replaced",
 	},
 	{
 		Guard: "TestSavedQueryDetectionKeys_EngineParity", Pkg: "./cmd/graph",
@@ -3101,8 +3101,8 @@ var mutations = []Mutation{
 		File: "internal/cypher/parser_pattern.go",
 		Old:  "\tcase p.acceptWord(\"SHORTEST\"):\n\t\trec.Kind = RecursiveShortest\n\tcase p.acceptWord(\"TRAIL\"):",
 		New:  "\tcase p.acceptWord(\"TRAIL\"):",
-		Why: "a parser that drops a construct a shipped query uses (Kùzu's * SHORTEST, in path_between) " +
-			"breaks a query that ran on Ladybug",
+		Why: "a parser that drops a construct a shipped query uses (the dialect's * SHORTEST, in path_between) " +
+			"breaks a query that ran on the graph engine",
 	},
 	{
 		Guard: "TestCorpusSourceAlertsOutlastTheRefreshInterval", Pkg: "./internal/obs",
@@ -3236,7 +3236,7 @@ var mutations = []Mutation{
 		File: "internal/memlimit/memlimit_test.go",
 		Old:  "\treferenceGoMemLimitMiB = 8192\n",
 		New:  "\treferenceGoMemLimitMiB = 18000\n",
-		Why: "loosens the reference worker.goMemLimit past the derived budget (cgroup 20480MiB − ladybug 2048MiB − reserve " +
+		Why: "loosens the reference worker.goMemLimit past the derived budget (cgroup 20480MiB − graph engine 2048MiB − reserve " +
 			"1024MiB = 17408MiB derived; 18000MiB exceeds it), which memlimit.Derive is supposed to catch by " +
 			"applying whichever of the two is TIGHTER — a goMemLimit raised past the derived ceiling without " +
 			"re-deriving is exactly how the original defect (GOMEMLIMIT and the cgroup limit drifting " +
@@ -3275,7 +3275,7 @@ var mutations = []Mutation{
 		Old:  "\tcase declines(s, *f.refused):\n\t\tf.declineStreak++\n\tcase withinTolerance(s.TotalEdges, f.refused.TotalEdges) && withinTolerance(s.Assets, f.refused.Assets):",
 		New:  "\tcase declines(s, *f.refused):\n\t\tf.declineStreak++\n\tcase false:",
 		Why: "removes the no-op branch for a retry that reproduces the last refused shape, so it falls through to " +
-			"the default (reset to 1) exactly like the original bug \u2014 River retries ladybug_rebuild within seconds " +
+			"the default (reset to 1) exactly like the original bug \u2014 River retries graph_rebuild within seconds " +
 			"of every real refusal, so the streak would be reset right before the next real sweep's check reads " +
 			"it, and a genuine multi-day monotonic decline could never accumulate declineStreak past 1",
 	},
@@ -3371,8 +3371,8 @@ var mutations = []Mutation{
 
 	// ── Cross-verification sweep: worker sync + CH query + graph consistency ──
 	{
-		Guard: "TestLadybugGraphCtx_NotFoundFallsBackToClickHouse", Pkg: "./cmd/graph",
-		File: "cmd/graph/ladybug_blast.go",
+		Guard: "TestEngineGraphCtx_NotFoundFallsBackToClickHouse", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_blast.go",
 		Old: "\t\tsig, err := g.graph.TryNodeSignals(ctx, resourceID)\n" +
 			"\t\tif err == nil && sig.InternetHops != graphstore.ReachUnknown {\n" +
 			"\t\t\treturn sig.Exposed, nil",
@@ -3385,8 +3385,8 @@ var mutations = []Mutation{
 			"for the sweep's lifetime, fingerprinting a genuinely exposed resource as clean",
 	},
 	{
-		Guard: "TestLadybugGraphCtx_NotFoundFallsBackToClickHouse", Pkg: "./cmd/graph",
-		File: "cmd/graph/ladybug_blast.go",
+		Guard: "TestEngineGraphCtx_NotFoundFallsBackToClickHouse", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_blast.go",
 		Old: "\t\tsig, err := g.graph.TryNodeSignals(ctx, resourceID)\n" +
 			"\t\tif err == nil && sig.InternetHops != graphstore.ReachUnknown {\n" +
 			"\t\t\treturn enrichcache.PrivescBucketFor(sig.PrivescCount), nil",
@@ -3603,9 +3603,9 @@ var mutations = []Mutation{
 
 	{
 		Guard: "TestNoHTTPClientConstructedOutsideSafenet", Pkg: "./pkg/safenet",
-		File: "internal/app/explore/ladybug_rpc_repo.go",
-		Old:  "\t\tclient:  safenet.NewInternal(LadybugRPCTimeout),",
-		New:  "\t\tclient:  &http.Client{Timeout: LadybugRPCTimeout},",
+		File: "internal/app/explore/graph_rpc_repo.go",
+		Old:  "\t\tclient:  safenet.NewInternal(EngineRPCTimeout),",
+		New:  "\t\tclient:  &http.Client{Timeout: EngineRPCTimeout},",
 		Why: "a hand-built client bypasses the safenet factories, so the next copy of it pointed at a " +
 			"connector-supplied URL dials private addresses with no SSRF guard",
 	},
@@ -5882,14 +5882,14 @@ var mutations = []Mutation{
 		File: "deploy/helm-chart/graph/templates/secret.yaml",
 		Old: "  {{- if .Values.config.diskScanEnabled }}\n" +
 			"  # Seals disk-scan credentials for the scanner pod. Derived from secretKey, like\n" +
-			"  # the ladybug RPC secret, so it reveals nothing about it: the whole 64-hex\n" +
+			"  # the graph engine RPC secret, so it reveals nothing about it: the whole 64-hex\n" +
 			"  # SHA-256 digest, which the binary reads as the 32 key bytes. Set\n" +
 			"  # secret.diskScanEnvelopeKey (base64 of 32 bytes) for an independent one.\n" +
 			"  # Rendered only when disk scanning is on: off means no key exists at all.\n" +
 			"  disk-scan-envelope-key: {{ default (printf \"disk-scan-envelope|%s\" .Values.secret.secretKey | sha256sum) .Values.secret.diskScanEnvelopeKey | quote }}\n" +
 			"  {{- end }}\n",
 		New: "  # Seals disk-scan credentials for the scanner pod. Derived from secretKey, like\n" +
-			"  # the ladybug RPC secret, so it reveals nothing about it: the whole 64-hex\n" +
+			"  # the graph engine RPC secret, so it reveals nothing about it: the whole 64-hex\n" +
 			"  # SHA-256 digest, which the binary reads as the 32 key bytes. Set\n" +
 			"  # secret.diskScanEnvelopeKey (base64 of 32 bytes) for an independent one.\n" +
 			"  # Rendered only when disk scanning is on: off means no key exists at all.\n" +

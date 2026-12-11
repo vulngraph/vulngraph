@@ -10,27 +10,27 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// ladybugBlastMaxNodes caps the blast walk node budget — mirrors asset.maxNodeBudget.
-const ladybugBlastMaxNodes = 500
+// engineBlastMaxNodes caps the blast walk node budget — mirrors asset.maxNodeBudget.
+const engineBlastMaxNodes = 500
 
-// signalGraph is the Ladybug surface ladybugGraphCtx needs.
+// signalGraph is the graph engine surface engineGraphCtx needs.
 // *graphstore.Service satisfies it. Narrowed to an interface (rather than the
 // concrete type) so a not-found NodeSignals response can be exercised in a unit
-// test without a live Ladybug connection.
+// test without a live graph engine connection.
 type signalGraph interface {
 	Ready() bool
 	TryNodeSignals(ctx context.Context, id string) (graphstore.NodeSignals, error)
 }
 
-// ─── Fingerprint context from ladybug ───────────────────────────────────────────
+// ─── Fingerprint context from the graph engine ───────────────────────────────────────────
 
-// ladybugGraphCtx implements jobs.GraphContextProvider using ladybug node signals
+// engineGraphCtx implements jobs.GraphContextProvider using graph engine node signals
 // instead of CH queries. The enrichment fingerprint fires on EVERY enrich job
-// (including cache-hit no-ops), so making it ladybug-backed eliminates 2 CH reads
+// (including cache-hit no-ops), so making it graph-engine-backed eliminates 2 CH reads
 // per job across every finding every sweep.
-type ladybugGraphCtx struct {
+type engineGraphCtx struct {
 	graph signalGraph
-	// fallbacks when ladybug is not ready or returns an error
+	// fallbacks when the graph engine is not ready or returns an error
 	assetsFallback interface {
 		IsExposedEdge(ctx context.Context, assetID string) (bool, error)
 	}
@@ -42,7 +42,7 @@ type ladybugGraphCtx struct {
 // SignalGeneration lets the enrichment drift sweep skip a pass while the graph
 // serves the signals a completed pass already checked. A graph that cannot
 // report one is treated as unknown, which never skips.
-func (g *ladybugGraphCtx) SignalGeneration() (uint64, bool) {
+func (g *engineGraphCtx) SignalGeneration() (uint64, bool) {
 	source, ok := g.graph.(interface{ SignalGeneration() (uint64, bool) })
 	if !ok {
 		return 0, false
@@ -53,7 +53,7 @@ func (g *ladybugGraphCtx) SignalGeneration() (uint64, bool) {
 // TakeSignalDelta names the resources whose graph inputs changed, so the
 // drift sweep can recheck only their findings. See
 // graphstore.Service.TakeSignalDelta.
-func (g *ladybugGraphCtx) TakeSignalDelta(since uint64) ([]string, uint64, bool) {
+func (g *engineGraphCtx) TakeSignalDelta(since uint64) ([]string, uint64, bool) {
 	source, ok := g.graph.(interface {
 		TakeSignalDelta(uint64) ([]string, uint64, bool)
 	})
@@ -63,7 +63,7 @@ func (g *ladybugGraphCtx) TakeSignalDelta(since uint64) ([]string, uint64, bool)
 	return source.TakeSignalDelta(since)
 }
 
-func (g *ladybugGraphCtx) IsExposedEdge(ctx context.Context, resourceID string) (bool, error) {
+func (g *engineGraphCtx) IsExposedEdge(ctx context.Context, resourceID string) (bool, error) {
 	if g.graph.Ready() {
 		// TryNodeSignals (non-blocking): a cache hit is free; on a miss it returns
 		// ErrPoolBusy immediately when the pool is saturated rather than blocking
@@ -72,7 +72,7 @@ func (g *ladybugGraphCtx) IsExposedEdge(ctx context.Context, resourceID string) 
 		// (authoritative), so a busy pool never mis-fingerprints.
 		//
 		// err==nil alone is not enough: nodeSignalByID only queries Asset/IamRole,
-		// so a resourceID it can't find (pruned by filterLadybugAssets, not yet loaded
+		// so a resourceID it can't find (pruned by filterEngineAssets, not yet loaded
 		// mid-rebuild, or simply not an Asset/IamRole) returns a nil error with the
 		// Go zero-value NodeSignals — Exposed=false. Trusting that would fingerprint
 		// a genuinely exposed resource as clean and permanently cache the false
@@ -88,12 +88,12 @@ func (g *ladybugGraphCtx) IsExposedEdge(ctx context.Context, resourceID string) 
 }
 
 // InternetHops reports the resource's transitive internet reachability from the
-// Ladybug node signal (see graphstore reach.go). ok=false means "unknown" (graph not
+// The graph engine node signal (see graphstore reach.go). ok=false means "unknown" (graph not
 // ready, pool busy, or node not found) — the reachability source contributes
 // nothing rather than guess, so absence of data never promotes or demotes. There
 // is deliberately no ClickHouse fallback: a per-finding reverse BFS in CH is
-// exactly the cost the Ladybug signal exists to avoid.
-func (g *ladybugGraphCtx) InternetHops(ctx context.Context, resourceID string) (int, bool, error) {
+// exactly the cost the graph engine signal exists to avoid.
+func (g *engineGraphCtx) InternetHops(ctx context.Context, resourceID string) (int, bool, error) {
 	if !g.graph.Ready() {
 		return 0, false, nil
 	}
@@ -107,7 +107,7 @@ func (g *ladybugGraphCtx) InternetHops(ctx context.Context, resourceID string) (
 	return sig.InternetHops, true, nil
 }
 
-func (g *ladybugGraphCtx) PrivescBucket(ctx context.Context, resourceID string) (string, error) {
+func (g *engineGraphCtx) PrivescBucket(ctx context.Context, resourceID string) (string, error) {
 	if g.graph.Ready() {
 		// See the not-found guard comment on IsExposedEdge above: err==nil is not
 		// "found" for nodeSignalByID, and trusting a not-found PrivescCount=0
@@ -134,28 +134,28 @@ func (g *ladybugGraphCtx) PrivescBucket(ctx context.Context, resourceID string) 
 	return enrichcache.PrivescBucketFor(count), nil
 }
 
-// ladybugBlastProvider implements respond.BlastRadiusProvider using the retained
+// engineBlastProvider implements respond.BlastRadiusProvider using the retained
 // Go-side adjacency (graphstore.blastAdjacency, built at sync time from the same
 // edge slice SyncFromSources already has — see graphstore/blast_adjacency.go)
 // for the graph traversal, and ClickHouse for the seed asset's provenance fields
 // (Tags, Metadata, DiscoveredAt, LastSeen — not carried by the retained
-// adjacency either, matching what the Ladybug-backed path it replaces carried).
+// adjacency either, matching what the graph-engine-backed path it replaces carried).
 //
 // This replaces many sequential ClickHouse graph_edges BFS queries per
 // enrichment with a couple of in-memory map lookups. Falls back to
 // asset.Service.BlastRadius when the retained adjacency has not been built yet
 // (startup, before the first successful sync) or when the seed is not a node in
-// it (pruned by filterLadybugAssets, or genuinely unknown).
+// it (pruned by filterEngineAssets, or genuinely unknown).
 //
 // The dependency is a narrow interface rather than the concrete service so the
 // fall-back decisions above are unit-testable. *graphstore.Service and
 // *asset.Service satisfy blastGraph/blastAssets.
-type ladybugBlastProvider struct {
+type engineBlastProvider struct {
 	graph  blastGraph
 	assets blastAssets
 }
 
-// blastGraph is the retained-adjacency surface ladybugBlastProvider needs.
+// blastGraph is the retained-adjacency surface engineBlastProvider needs.
 // *graphstore.Service satisfies it.
 type blastGraph interface {
 	// BlastSeed resolves seedID to its asset representation, or ok=false when
@@ -168,7 +168,7 @@ type blastGraph interface {
 	TryBlastNeighbors(ids []string) (edges []asset.Edge, nodes []asset.Asset, ok bool)
 }
 
-// blastAssets is the ClickHouse surface ladybugBlastProvider falls back to.
+// blastAssets is the ClickHouse surface engineBlastProvider falls back to.
 // *asset.Service satisfies it.
 type blastAssets interface {
 	BlastRadius(ctx context.Context, seedID string, maxDepth int) (asset.BlastRadius, error)
@@ -176,9 +176,9 @@ type blastAssets interface {
 }
 
 // ResolveID canonicalizes a finding's ResourceID to an asset ID. Delegated to
-// the asset service (ClickHouse): Ladybug's MatchSeed is ID-keyed, so it cannot
+// the asset service (ClickHouse): the graph engine's MatchSeed is ID-keyed, so it cannot
 // resolve the name-keyed identifiers this exists to handle.
-func (k *ladybugBlastProvider) ResolveID(ctx context.Context, identifier string) (string, error) {
+func (k *engineBlastProvider) ResolveID(ctx context.Context, identifier string) (string, error) {
 	return k.assets.ResolveID(ctx, identifier)
 }
 
@@ -186,14 +186,14 @@ func (k *ladybugBlastProvider) ResolveID(ctx context.Context, identifier string)
 // Go-side adjacency (graphstore.blastAdjacency). Falls back to CH BFS when
 // that adjacency has not been built yet (startup, before the first successful
 // sync) or when a hop reports it is unavailable, avoiding long stalls that a
-// busy Ladybug pool could otherwise cause. Seed asset is resolved from the
+// busy the graph engine pool could otherwise cause. Seed asset is resolved from the
 // retained adjacency (zero CH reads). It carries Provider, AccountID, Region
 // but not Tags/Metadata (owner/env tags), so provenance omits team/environment
-// — acceptable for the reasoning decide path, and unchanged from the Ladybug-backed
+// — acceptable for the reasoning decide path, and unchanged from the graph-engine-backed
 // path this replaces.
-func (k *ladybugBlastProvider) BlastRadius(ctx context.Context, seedID string, maxDepth int) (asset.BlastRadius, error) {
+func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, maxDepth int) (asset.BlastRadius, error) {
 	// A seed MISS is not "no blast radius": the retained adjacency is built
-	// from the same filtered node set Ladybug was, and filterLadybugAssets prunes
+	// from the same filtered node set the graph engine was, and filterEngineAssets prunes
 	// every asset with no retention edge and no risk score — a real population
 	// that can still carry open findings. Returning the walk's empty result for
 	// those would hand respond.Decide a typeless one-asset blast radius with a
@@ -202,7 +202,7 @@ func (k *ladybugBlastProvider) BlastRadius(ctx context.Context, seedID string, m
 	seed, ok := k.graph.BlastSeed(seedID)
 	if !ok {
 		log.FromContext(ctx).Debug().Str("seed_id", seedID).
-			Msg("ladybug_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS")
+			Msg("engine_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS")
 		return k.assets.BlastRadius(ctx, seedID, maxDepth)
 	}
 
@@ -219,7 +219,7 @@ func (k *ladybugBlastProvider) BlastRadius(ctx context.Context, seedID string, m
 		if !ok {
 			log.FromContext(ctx).Warn().
 				Str("seed_id", seedID).Int("depth", depth).
-				Msg("ladybug_blast: retained adjacency unavailable mid-walk, falling back to CH BFS")
+				Msg("engine_blast: retained adjacency unavailable mid-walk, falling back to CH BFS")
 			return k.assets.BlastRadius(ctx, seedID, maxDepth)
 		}
 
@@ -231,7 +231,7 @@ func (k *ladybugBlastProvider) BlastRadius(ctx context.Context, seedID string, m
 			seen[n.ID] = true
 			nextFrontier = append(nextFrontier, n.ID)
 			allAssets = append(allAssets, n)
-			if len(allAssets) >= ladybugBlastMaxNodes {
+			if len(allAssets) >= engineBlastMaxNodes {
 				return asset.BlastRadius{
 					SeedID: seedID, Assets: allAssets, Edges: allEdges,
 					MaxDepth: maxDepth, Truncated: true,
@@ -248,20 +248,20 @@ func (k *ladybugBlastProvider) BlastRadius(ctx context.Context, seedID string, m
 	}, nil
 }
 
-// ─── Supply-chain exposure via ladybug ──────────────────────────────────────────
+// ─── Supply-chain exposure via the graph engine ──────────────────────────────────────────
 
-// ladybugDeployGraph implements enrich.LadybugDeployGraph using a direct ladybug Cypher
+// engineDeployGraph implements enrich.EngineDeployGraph using a direct graph engine Cypher
 // query for the DeploysTo relationship (Repo→Asset). Neighbors() only covers
 // Asset→X and IamRole→X patterns in neighborRels — Repo→Asset is excluded,
 // so Neighbors({"DeploysTo"}) would always return zero results and silently
 // fall back to CH. DeployedWorkloadExposed uses a typed Cypher query that
 // traverses the DeploysTo rel table.
-type ladybugDeployGraph struct {
+type engineDeployGraph struct {
 	graph *graphstore.Service
 }
 
 // DeployedExposure returns whether any workload is deployed from the given repos
 // and whether any such workload carries the Exposed signal (internet-facing).
-func (k *ladybugDeployGraph) DeployedExposure(ctx context.Context, repoIDs []string) (anyDeployed, anyExposed bool, err error) {
+func (k *engineDeployGraph) DeployedExposure(ctx context.Context, repoIDs []string) (anyDeployed, anyExposed bool, err error) {
 	return k.graph.DeployedWorkloadExposed(ctx, repoIDs)
 }

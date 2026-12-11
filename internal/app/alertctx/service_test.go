@@ -480,10 +480,10 @@ func TestContext_RiskScoreSource(t *testing.T) {
 		wantText   string
 	}{
 		"no engine wired":        {nil, 71, RiskSourceStored, "stored risk score 71/100 (not graph-propagated)"},
-		"engine holds the asset": {fakeScores{scores: map[string]uint8{instance.ID: 88}}, 88, RiskSourceLadybug, "propagated risk score 88/100"},
+		"engine holds the asset": {fakeScores{scores: map[string]uint8{instance.ID: 88}}, 88, RiskSourceEngine, "propagated risk score 88/100"},
 		"engine lacks the asset": {fakeScores{scores: map[string]uint8{"other": 99}}, 71, RiskSourceStored, "stored risk score 71/100"},
-		"engine read fails":      {fakeScores{err: errors.New("ladybug down")}, 71, RiskSourceStored, "stored risk score 71/100"},
-		"propagated zero":        {fakeScores{scores: map[string]uint8{instance.ID: 0}}, 0, RiskSourceLadybug, "propagated risk score 0/100"},
+		"engine read fails":      {fakeScores{err: errors.New("graph engine down")}, 71, RiskSourceStored, "stored risk score 71/100"},
+		"propagated zero":        {fakeScores{scores: map[string]uint8{instance.ID: 0}}, 0, RiskSourceEngine, "propagated risk score 0/100"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

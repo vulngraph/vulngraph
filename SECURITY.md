@@ -42,7 +42,7 @@ release; only the latest release is supported.
 ## Scope
 
 In scope: the application (`cmd/`, `internal/`, `frontend/`), the Helm chart,
-the Dockerfile/build pipeline, and the LadybugDB cgo binding
+the Dockerfile/build pipeline, and the EngineDB cgo binding
 (`internal/graphdb/ladybug`) to the extent the vulnerability is in *our* integration
 of it rather than an upstream dependency (report those upstream too).
 

@@ -42,7 +42,7 @@ func TestChunkIDs_EmptyAndUnderSizeInputs(t *testing.T) {
 
 // TestSeedReadersApplyInventoryGate mirrors asset.TestAssetReadersApplyLiveness
 // for the graph's ClickHouse fallback tier: the fallback is taken for
-// any node Ladybug pruned — routine, not outage-only — so an ungated seed read
+// any node the graph engine pruned — routine, not outage-only — so an ungated seed read
 // resurrects dead pods/containers and IaC declared_* rows as live graph nodes,
 // the same corpse-read the Assets page was fixed for.
 func TestSeedReadersApplyInventoryGate(t *testing.T) {

@@ -18,7 +18,7 @@ import (
 // in one again and its findings become unreachable by any other path.
 //
 // Liveness is NOT redefined here. It is asset.EphemeralLivenessCond, applied in
-// SQL by Assets.LiveIDs — the same condition that keeps dead pods out of the Ladybug
+// SQL by Assets.LiveIDs — the same condition that keeps dead pods out of the graph engine
 // load and the correlate LoadView. One definition, three consumers: a pod cannot
 // be dead enough to drop from the graph but alive enough to keep its findings.
 //

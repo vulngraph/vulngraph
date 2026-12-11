@@ -58,7 +58,7 @@ func TestRunCypher_TimeoutSaysSo(t *testing.T) {
 }
 
 func TestRunCypher_OtherFailuresStayGeneric(t *testing.T) {
-	h := cypherHandler(erringCypher{errors.New("ladybug: segfault at 0xdead")})
+	h := cypherHandler(erringCypher{errors.New("graph engine: segfault at 0xdead")})
 	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (a:Asset) RETURN a LIMIT 1"}))
 	require.NotNil(t, resp.Error)
 	require.Equal(t, codeInternal, resp.Error.Code)

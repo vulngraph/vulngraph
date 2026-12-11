@@ -12,7 +12,7 @@ import (
 )
 
 // equivAssets/equivEdges are minimal graphstore.AssetSource/EdgeSource
-// implementations for building a real, synced Ladybug graph in-memory — the same
+// implementations for building a real, synced in-memory graph in-memory — the same
 // shape sync_test.go's stubAssets/stubEdges use, reimplemented here rather than
 // exported cross-package for a one-test need.
 type equivAssets struct{ a []asset.Asset }
@@ -31,12 +31,12 @@ func (s equivEdges) VerifyDepartedAssets(context.Context, []string) (map[string]
 	return nil, nil
 }
 
-// TestLadybugBlastEquivalence_RetainedAdjacencyMatchesCypherCount pins the two
+// TestEngineBlastEquivalence_RetainedAdjacencyMatchesCypherCount pins the two
 // blast-radius walks together: graphstore has TWO
 // independent implementations of "reachable from seed" over the same loaded
 // topology — the live Cypher BFS (graphstore.BlastRadiusCount, what enrich's
 // must-fix classification counts against) and the retained Go-side adjacency
-// walk (ladybugBlastProvider.BlastRadius here, what respond.Decide counts
+// walk (engineBlastProvider.BlastRadius here, what respond.Decide counts
 // against). graphschema.BlastDepth already unifies the DEPTH the two walk;
 // this pins the SET they walk over, so a future change to either one's
 // edge-type/label scope (a new rel added to LoadedRels() but not routed into
@@ -48,7 +48,7 @@ func (s equivEdges) VerifyDepartedAssets(context.Context, []string) (map[string]
 // (respond/contextpack.go) — since that is what BOTH real callers agree
 // on; a future change to either side's convention should
 // break this test, not just drift silently past it.
-func TestLadybugBlastEquivalence_RetainedAdjacencyMatchesCypherCount(t *testing.T) {
+func TestEngineBlastEquivalence_RetainedAdjacencyMatchesCypherCount(t *testing.T) {
 	ctx := context.Background()
 	svc, err := graphstore.Open(64, 0, "")
 	require.NoError(t, err)
@@ -57,7 +57,7 @@ func TestLadybugBlastEquivalence_RetainedAdjacencyMatchesCypherCount(t *testing.
 	// A 2-hop IamRole chain over can_assume — loaded, Reach-tiered, DirBoth
 	// (graphschema.go). Deliberately homogeneous (one edge type, one label pair):
 	// mixing in a cross-label edge type here would make a labelMismatch drop
-	// during the Ladybug COPY step (copy_load_parity.go's own "a bug" case) a
+	// during the graph engine COPY step (copy_load_parity.go's own "a bug" case) a
 	// confound in THIS test rather than a separate, already-tracked signal.
 	assets := []asset.Asset{
 		{ID: "role-1", Name: "role-1", Type: "iam_role", Provider: "aws"},
@@ -70,7 +70,7 @@ func TestLadybugBlastEquivalence_RetainedAdjacencyMatchesCypherCount(t *testing.
 	}
 	require.NoError(t, svc.SyncFromSources(ctx, 0, equivAssets{assets}, equivEdges{edges}, nil))
 
-	provider := &ladybugBlastProvider{graph: svc, assets: nil} // no CH fallback expected — the seed is loaded
+	provider := &engineBlastProvider{graph: svc, assets: nil} // no CH fallback expected — the seed is loaded
 
 	for _, depth := range []int{1, 2, 3} {
 		t.Run(fmt.Sprintf("depth=%d", depth), func(t *testing.T) {

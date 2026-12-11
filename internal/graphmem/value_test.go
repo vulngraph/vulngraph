@@ -10,7 +10,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
-// TestCopyValue pins the value Ladybug's COPY stores for each loader value,
+// TestCopyValue pins the value the graph engine's COPY stores for each loader value,
 // as observed on liblbug: an empty field is NULL for every type, the literal
 // text NULL is a string, and only the pipe and line breaks are rewritten.
 func TestCopyValue(t *testing.T) {

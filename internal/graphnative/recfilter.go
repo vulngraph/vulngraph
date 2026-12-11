@@ -1,6 +1,6 @@
 package graphnative
 
-// recfilter.go — Kùzu's recursive relationship filter,
+// recfilter.go — the dialect's recursive relationship filter,
 // -[r*1..3 (e, n | WHERE … | {e.a}, {n.b})]->: predicates on each rel and
 // intermediate node of a variable-length rel, and the properties its value
 // keeps.
@@ -25,7 +25,7 @@ type recFilter struct {
 // bindRecFilter binds f for the variable-length rel v. Its variables are
 // the only names in scope (measured: an outer variable is "not in scope").
 // Each WHERE conjunct must read exactly one of them; a constant one that is
-// true is dropped, as Ladybug folds it.
+// true is dropped, as the graph engine folds it.
 func (b *binder) bindRecFilter(f *cypher.RecursiveFilter, v *varInfo, relTables, nodeTables []int) *recFilter {
 	rf := &recFilter{relSlot: b.newSlot(), nodeSlot: b.newSlot()}
 	relV := &varInfo{name: f.RelVariable, slot: rf.relSlot, k: tRel, tables: relTables, set: v.set}
@@ -34,7 +34,7 @@ func (b *binder) bindRecFilter(f *cypher.RecursiveFilter, v *varInfo, relTables,
 	b.sc = newScope()
 	b.sc.declare(relV)
 	b.sc.declare(nodeV)
-	// An aggregate binds here only to be refused below, as Ladybug binds
+	// An aggregate binds here only to be refused below, as the graph engine binds
 	// it before refusing the conjunct.
 	b.agg = &aggCollector{b: b}
 	defer func() { b.sc, b.agg = saved, savedAgg }()
@@ -44,7 +44,7 @@ func (b *binder) bindRecFilter(f *cypher.RecursiveFilter, v *varInfo, relTables,
 			onRel, onNode := slices.Contains(e.deps, rf.relSlot), slices.Contains(e.deps, rf.nodeSlot)
 			switch {
 			case hasParameter(c):
-				// Ladybug splits a parameter out as its own predicate
+				// The graph engine splits a parameter out as its own predicate
 				// (measured: "Cannot evaluate $_12_ …").
 				fail(ClassRejected, "Binder exception: Cannot evaluate %s because it does not depend on %s or %s. Treating it as a node or relationship predicate is ambiguous.", firstParameter(c), f.NodeVariable, f.RelVariable)
 			case onRel && onNode:

@@ -14,7 +14,7 @@ import (
 // TestSnapshot_RoundTripsTopoDigest: the digest baseline must survive the
 // gob+gzip round trip, and a schema mismatch must still reject the snapshot.
 func TestSnapshot_RoundTripsTopoDigest(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ladybug.snap")
+	path := filepath.Join(t.TempDir(), "graph engine.snap")
 	assets, edges, _ := digestFixture()
 	snap := GraphSnapshot{
 		SchemaVersion: SchemaVersion,
@@ -43,7 +43,7 @@ func TestSnapshot_RoundTripsTopoDigest(t *testing.T) {
 // must seed the gate from the snapshot so its follow-up sync can no-op.
 func TestLoadFromSnapshot_WarmStartSkipsRebuild(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "ladybug.snap")
+	path := filepath.Join(t.TempDir(), "graph engine.snap")
 	assets, edges, sigs := digestFixture()
 
 	// First life: full sync writes the snapshot with the digest header.
@@ -83,7 +83,7 @@ func TestLoadFromSnapshot_WarmStartSkipsRebuild(t *testing.T) {
 // rebuild rather than trusting a baseline that was never computed.
 func TestLoadFromSnapshot_NoDigestHeaderFailsOpen(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "ladybug.snap")
+	path := filepath.Join(t.TempDir(), "graph engine.snap")
 	assets, edges, sigs := digestFixture()
 	require.NoError(t, WriteSnapshot(path, GraphSnapshot{
 		SchemaVersion: SchemaVersion,
@@ -111,7 +111,7 @@ func TestLoadFromSnapshot_NoDigestHeaderFailsOpen(t *testing.T) {
 // rebuild against a wrong baseline would serve stale topology indefinitely.
 func TestLoadFromSnapshot_HeaderDigestMismatchSeedsNothing(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "ladybug.snap")
+	path := filepath.Join(t.TempDir(), "graph engine.snap")
 	assets, edges, sigs := digestFixture()
 	require.NoError(t, WriteSnapshot(path, GraphSnapshot{
 		SchemaVersion: SchemaVersion,

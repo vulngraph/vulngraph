@@ -33,9 +33,9 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
 
-// openGraphDB opens the ladybug in-memory graph engine when LADYBUG_INTERNAL_PORT
+// openGraphDB opens the graph engine in-memory graph engine when GRAPH_RPC_PORT
 // is set (the enable signal: in-memory mode needs no data path). Returns nil
-// when ladybug is disabled. An engine the operator asked for that fails to
+// when the graph engine is disabled. An engine the operator asked for that fails to
 // open is an error: running on without it would read as a worker that was
 // never configured for a graph, with reach and blast-radius signals silently
 // gone.
@@ -46,33 +46,33 @@ func openGraphDB(getenv func(string) string) (*graphstore.Service, error) {
 type graphOpener func(bufferPoolMB, poolSize int, snapshotPath string) (*graphstore.Service, error)
 
 func openGraphDBWith(getenv func(string) string, open graphOpener) (*graphstore.Service, error) {
-	if getenv("LADYBUG_INTERNAL_PORT") == "" {
+	if getenv("GRAPH_RPC_PORT") == "" {
 		return nil, nil
 	}
 	// 1280MB default: too small a pool fails on large graphs, too large a pool
 	// starves the Go heap at peak respond-agent load (many concurrent LLM calls
 	// spike memory). Size it together with the container memory limit.
-	// Resolved via workerLadybugBufferMB so the memory budget (applyMemoryBudget)
+	// Resolved via workerEngineBufferMB so the memory budget (applyMemoryBudget)
 	// and the pool itself can never read different values.
-	bufferMB := workerLadybugBufferMB(getenv)
+	bufferMB := workerEngineBufferMB(getenv)
 	poolSize := 0 // 0 = use graphstore default (8)
-	if v := getenv("LADYBUG_POOL_SIZE"); v != "" {
+	if v := getenv("GRAPH_POOL_SIZE"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			poolSize = n
 		}
 	}
-	// LADYBUG_SNAPSHOT_PATH: where topology snapshots are written after each full
-	// rebuild and read at startup. Unset or empty uses /data/ladybug/snapshot.gz.
+	// GRAPH_SNAPSHOT_PATH: where topology snapshots are written after each full
+	// rebuild and read at startup. Unset or empty uses /data/graph/snapshot.gz.
 	// Snapshots cannot be disabled, so mount a writable volume there (the chart's
-	// ladybug.snapshotEnabled), or every restart logs a write failure and
+	// graph engine.snapshotEnabled), or every restart logs a write failure and
 	// cold-rebuilds from ClickHouse.
-	snapshotPath := getenv("LADYBUG_SNAPSHOT_PATH")
+	snapshotPath := getenv("GRAPH_SNAPSHOT_PATH")
 	if snapshotPath == "" {
-		snapshotPath = "/data/ladybug/snapshot.gz"
+		snapshotPath = "/data/graph/snapshot.gz"
 	}
 	db, err := open(bufferMB, poolSize, snapshotPath)
 	if err != nil {
-		return nil, fmt.Errorf("openGraphDB: LADYBUG_INTERNAL_PORT is set but the graph engine failed to open: %w", err)
+		return nil, fmt.Errorf("openGraphDB: GRAPH_RPC_PORT is set but the graph engine failed to open: %w", err)
 	}
 	return db, nil
 }
@@ -94,13 +94,13 @@ func severityAdjudicator(ctx context.Context, getenv func(string) string, ch *db
 	return adj, nil
 }
 
-// retryLadybugSync keeps rebuilding the worker's Ladybug graph with capped backoff
+// retryEngineSync keeps rebuilding the worker's in-memory graph with capped backoff
 // until it reports Ready() (or ctx is cancelled). It's the safety net for a
 // failed initial load: without it the worker would sit unready — and serve's
 // Cypher would lean entirely on its own replica — until the next correlate sweep
 // (up to 30 min). A correlate sweep that succeeds first satisfies the loop, so
 // the two never fight for long (SyncFromSources serialises on the swap lock).
-func retryLadybugSync(ctx context.Context, svc *graphstore.Service, syncFn jobs.LadybugSyncer) {
+func retryEngineSync(ctx context.Context, svc *graphstore.Service, syncFn jobs.EngineSyncer) {
 	if svc == nil || syncFn == nil {
 		return
 	}
@@ -117,19 +117,19 @@ func retryLadybugSync(ctx context.Context, svc *graphstore.Service, syncFn jobs.
 		}
 		if err := syncFn.Sync(ctx); err != nil {
 			log.FromContext(ctx).Warn().Err(err).Dur("next_retry", backoff).
-				Msg("worker: background ladybug resync failed — will retry")
+				Msg("worker: background graph engine resync failed — will retry")
 			backoff = min(backoff*2, maxBackoff)
 			continue
 		}
 	}
-	log.FromContext(ctx).Info().Msg("worker: background ladybug resync succeeded — graph ready")
+	log.FromContext(ctx).Info().Msg("worker: background graph engine resync succeeded — graph ready")
 }
 
-// refreshLadybugAfterWarmStart runs a single background sync after a snapshot
+// refreshEngineAfterWarmStart runs a single background sync after a snapshot
 // warm-start to catch the graph up to the current ClickHouse topology. The
 // snapshot already satisfies readiness, so this is best-effort with light retry
 // (a correlate sweep would refresh it anyway, just later).
-func refreshLadybugAfterWarmStart(ctx context.Context, syncFn jobs.LadybugSyncer) {
+func refreshEngineAfterWarmStart(ctx context.Context, syncFn jobs.EngineSyncer) {
 	if syncFn == nil {
 		return
 	}
@@ -142,11 +142,11 @@ func refreshLadybugAfterWarmStart(ctx context.Context, syncFn jobs.LadybugSyncer
 		case <-time.After(backoff):
 		}
 		if err := syncFn.Sync(ctx); err != nil {
-			log.FromContext(ctx).Warn().Err(err).Msg("worker: post-warm-start ladybug refresh failed — will retry")
+			log.FromContext(ctx).Warn().Err(err).Msg("worker: post-warm-start graph engine refresh failed — will retry")
 			backoff = min(backoff*2, maxBackoff)
 			continue
 		}
-		log.FromContext(ctx).Info().Msg("worker: ladybug refreshed to current topology after warm-start")
+		log.FromContext(ctx).Info().Msg("worker: graph engine refreshed to current topology after warm-start")
 		return
 	}
 }
@@ -165,13 +165,13 @@ func (b beliefFormer) FormBelief(ctx context.Context, in enrich.BeliefInput) err
 	return err
 }
 
-// ladybugSyncFn wraps a graphstore.Service as a jobs.LadybugSyncer closure.
+// engineSyncFn wraps a graphstore.Service as a jobs.EngineSyncer closure.
 // Each sync goes through graphstore.Service.SyncIfLoadSetChanged, which reads
 // the load-set marker and reads the whole load set from ClickHouse only when a
 // writer changed it, a write is in flight, or the safety interval elapsed.
 //
-// Returns nil when svc is nil (ladybug disabled).
-func ladybugSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc *finding.Service, marker *loadset.Service, epssCache *epss.Cache, metrics *obs.Metrics) jobs.LadybugSyncer {
+// Returns nil when svc is nil (graph engine disabled).
+func engineSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc *finding.Service, marker *loadset.Service, epssCache *epss.Cache, metrics *obs.Metrics) jobs.EngineSyncer {
 	if svc == nil {
 		return nil
 	}
@@ -181,8 +181,8 @@ func ladybugSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc 
 	// expose /metrics.
 	svc.WithSyncMetrics(metrics)
 
-	return jobs.LadybugSyncFn(func(ctx context.Context) error {
-		ctx, end := obs.SpanJob(ctx, "ladybug.rebuild")
+	return jobs.EngineSyncFn(func(ctx context.Context) error {
+		ctx, end := obs.SpanJob(ctx, "graph engine.rebuild")
 		defer end()
 		return svc.SyncIfLoadSetChanged(ctx, loadSetMarker{marker}, assetSvc, assetSvc, signals)
 	})
@@ -475,7 +475,7 @@ func (f forgetPopulation) ScopeCandidateIDs(ctx context.Context, connectorID, as
 // forget.TombstoneEligibleTypes is an error, and the worker does not start.
 //
 // graphDB is passed as the edge-health source and may be nil (a pod without
-// Ladybug). forget then refuses every scope with edge_health_unknown rather than
+// The graph engine). forget then refuses every scope with edge_health_unknown rather than
 // assuming the topology was read in full — the counts are still recorded, which
 // is the whole value in shadow mode.
 func forgetService(ctx context.Context, getenv func(string) string, pool *pgxpool.Pool, repo *asset.CHRepo, graphDB *graphstore.Service, metrics *obs.Metrics) (*forget.Service, error) {

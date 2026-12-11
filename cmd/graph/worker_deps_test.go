@@ -10,16 +10,16 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 )
 
-// An engine the operator asked for (LADYBUG_INTERNAL_PORT set) that fails to
+// An engine the operator asked for (GRAPH_RPC_PORT set) that fails to
 // open stops the worker. Returning nil would be indistinguishable from "no
 // graph configured", and reach and blast-radius signals would silently vanish.
 func TestOpenGraphDB_RequestedEngineThatFailsStopsStartup(t *testing.T) {
 	failing := func(int, int, string) (*graphstore.Service, error) {
 		return nil, errors.New("buffer pool allocation failed")
 	}
-	env := map[string]string{"LADYBUG_INTERNAL_PORT": "8090"}
+	env := map[string]string{"GRAPH_RPC_PORT": "8090"}
 	db, err := openGraphDBWith(func(k string) string { return env[k] }, failing)
-	require.ErrorContains(t, err, "LADYBUG_INTERNAL_PORT")
+	require.ErrorContains(t, err, "GRAPH_RPC_PORT")
 	require.ErrorContains(t, err, "buffer pool allocation failed")
 	assert.Nil(t, db)
 }

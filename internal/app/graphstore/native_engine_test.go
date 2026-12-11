@@ -13,7 +13,7 @@ import (
 )
 
 // The loader, writer and lanes of the native engine, each against the
-// Ladybug behaviour it replicates.
+// The graph engine behaviour it replicates.
 
 // engineCount runs a trusted count query on eng.
 func engineCount(t *testing.T, eng GraphEngine, q string) int64 {
@@ -112,7 +112,7 @@ func TestNativeRunCypherRefusesWriteBypasses(t *testing.T) {
 	assert.Equal(t, before, after)
 }
 
-// The lanes keep Ladybug's slot counts: TryRead refuses at once when every
+// The lanes keep the graph engine's slot counts: TryRead refuses at once when every
 // internal slot is held, the cypher lane has its own two slots, and the
 // counters say so.
 func TestNativeReadLanes(t *testing.T) {
@@ -144,7 +144,7 @@ func TestNativeReadLanes(t *testing.T) {
 	assert.Equal(t, cypherPoolSize, cap(eng.cypherSlots))
 }
 
-// An expired deadline on the cypher lane is a timeout, as on Ladybug.
+// An expired deadline on the cypher lane is a timeout, as on the graph engine.
 func TestNativeTimeoutIsATimeout(t *testing.T) {
 	assets, edges, sigs := syntheticGraph(1, 40, 60)
 	eng, err := openNative(64, 0)
@@ -157,7 +157,7 @@ func TestNativeTimeoutIsATimeout(t *testing.T) {
 	require.ErrorIs(t, err, explore.ErrQueryTimeout)
 }
 
-// Each query in one Read gets the whole timeout, as each Ladybug query
+// Each query in one Read gets the whole timeout, as each graph engine query
 // does: time spent before it does not count against it.
 func TestNativeTimeoutIsPerQuery(t *testing.T) {
 	eng, err := openNative(64, 0)
@@ -196,7 +196,7 @@ func TestNativeTimeoutStopsExpressionLoops(t *testing.T) {
 }
 
 // Working memory is bounded across the engine: a sort that outgrows the
-// pool fails as Ladybug's full buffer pool does and gives its memory back;
+// pool fails as the graph engine's full buffer pool does and gives its memory back;
 // ORDER BY … LIMIT keeps only the rows it can return.
 func TestNativeMemoryPoolBoundsWorkingMemory(t *testing.T) {
 	eng, err := openNative(64, 0)
@@ -257,7 +257,7 @@ func TestNativeSetNodeColumnsRefusesNonStringID(t *testing.T) {
 	require.ErrorContains(t, err, "not a string")
 }
 
-// Chains of variable-length hops that Ladybug answers at once stay fast on
+// Chains of variable-length hops that graph engine answers at once stay fast on
 // the native engine: a selective filter far down the chain anchors it, and
 // a walk nothing reads, under a projection that does not count rows,
 // expands as a set of endpoints.

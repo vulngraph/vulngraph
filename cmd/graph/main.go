@@ -23,11 +23,11 @@ const usage = "usage: graph <serve|worker|scanner|migrate|user|keys|bootstrap|he
 // report "dev".
 var version = "dev"
 
-// Ladybug buffer-pool defaults, mirrored by openGraphDB (worker) and the serve-Ladybug
+// The graph engine buffer-pool defaults, mirrored by openGraphDB (worker) and the serve-graph-engine
 // block. Declared here because the memory budget must account for the same numbers.
 const (
-	defaultWorkerLadybugBufferMB = 1280
-	defaultServeLadybugBufferMB  = 512
+	defaultWorkerEngineBufferMB = 1280
+	defaultServeEngineBufferMB  = 512
 )
 
 func main() {
@@ -54,10 +54,10 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 		applyMemoryBudget(ctx, getenv, 0, memlimit.Apply) // the graph lives on the worker
 		return serve(ctx, getenv)
 	case "worker":
-		applyMemoryBudget(ctx, getenv, workerLadybugBufferMB(getenv), memlimit.ApplyWorker)
+		applyMemoryBudget(ctx, getenv, workerEngineBufferMB(getenv), memlimit.ApplyWorker)
 		return worker(ctx, getenv)
 	case "scanner":
-		applyMemoryBudget(ctx, getenv, 0, memlimit.Apply) // no Ladybug on the scanner pod
+		applyMemoryBudget(ctx, getenv, 0, memlimit.Apply) // no graph engine on the scanner pod
 		return scanner(ctx, getenv)
 	case "migrate":
 		return migrate.Run(ctx, pgDSN(getenv), chDSN(getenv))
@@ -96,17 +96,17 @@ func printVersion(w io.Writer) error {
 //
 // It must run here rather than inside openGraphDB: the budget has to be installed
 // even when the graph engine is disabled, and it has to be installed BEFORE the
-// collectors and the Ladybug rebuild start allocating, not after. ladybugBufferMB is how
+// collectors and the graph engine rebuild start allocating, not after. engineBufferMB is how
 // much of the container is spoken for by the cgo buffer pool, which GOMEMLIMIT
 // cannot see — see internal/memlimit.
 //
 // apply is memlimit.ApplyWorker for the process that runs the admission
 // controller and memlimit.Apply for the others.
-func applyMemoryBudget(ctx context.Context, getenv func(string) string, ladybugBufferMB int, apply func(func(string) string, int) memlimit.Budget) {
-	b := apply(getenv, ladybugBufferMB)
+func applyMemoryBudget(ctx context.Context, getenv func(string) string, engineBufferMB int, apply func(func(string) string, int) memlimit.Budget) {
+	b := apply(getenv, engineBufferMB)
 	log.FromContext(ctx).Info().
 		Int64("cgroup_mib", b.CgroupLimit/memlimit.MiB).
-		Int64("ladybug_buffer_mib", b.LadybugBuffer/memlimit.MiB).
+		Int64("engine_buffer_mib", b.EngineBuffer/memlimit.MiB).
 		Int64("reserve_mib", b.Reserve/memlimit.MiB).
 		Int64("go_limit_mib", b.GoLimit/memlimit.MiB).
 		Bool("applied", b.Applied).
@@ -114,14 +114,14 @@ func applyMemoryBudget(ctx context.Context, getenv func(string) string, ladybugB
 		Msg("memory budget: " + b.Reason)
 }
 
-// workerLadybugBufferMB and serveLadybugBufferMB resolve the Ladybug buffer-pool size the
-// same way the code that opens Ladybug does. Kept beside the budget so the two can
+// workerEngineBufferMB and serveEngineBufferMB resolve the graph engine buffer-pool size the
+// same way the code that opens the graph engine does. Kept beside the budget so the two can
 // never read different values — the drift that made the budget unauditable.
-func workerLadybugBufferMB(getenv func(string) string) int {
-	if getenv("LADYBUG_INTERNAL_PORT") == "" {
+func workerEngineBufferMB(getenv func(string) string) int {
+	if getenv("GRAPH_RPC_PORT") == "" {
 		return 0 // graph engine disabled — no cgo pool to account for
 	}
-	return envInt(getenv, "LADYBUG_BUFFER_MB", defaultWorkerLadybugBufferMB)
+	return envInt(getenv, "GRAPH_MEMORY_MB", defaultWorkerEngineBufferMB)
 }
 
 func envInt(getenv func(string) string, key string, fallback int) int {

@@ -5,7 +5,7 @@
 // (the original DSPM bug, Identity's FederatedAccess-from-Asset bug, and the
 // oidc-escalation-chain score-gate). This test turns three structural causes of
 // that into CI failures:
-//   1. a rel that is not loaded into Ladybug (or not a rel at all),
+//   1. a rel that is not loaded into the graph engine (or not a rel at all),
 //   2. a node label that does not exist in the schema,
 //   3. an edge traversed in the wrong DIRECTION (from/to reversed).
 // It cannot catch a semantically-empty-but-valid query (e.g. a WHERE filter no
@@ -103,7 +103,7 @@ function lint(file: string, tmpl: string): Finding[] {
     for (const rel of relNames.split("|")) {
       const r = relByName.get(rel);
       if (!r) continue;
-      // Ladybug rel tables are node-type-typed: an Asset-subtype source (K8sWorkload,
+      // The graph engine rel tables are node-type-typed: an Asset-subtype source (K8sWorkload,
       // EC2Instance, …) must use the rel whose FROM is that subtype when a
       // dedicated one exists — e.g. (w:K8sWorkload)-[:ExecutesAs] matches NOTHING
       // (that rel is FROM Asset); the edges live in ExecutesAsK8sWorkload. This is

@@ -510,7 +510,7 @@ func (g *Generator) orderAndPage(p *parts, aliases []string, bs []binding) {
 		for range 1 + g.pick(2) {
 			var key string
 			// Mostly an alias; sometimes a property even after DISTINCT or
-			// aggregation, which Ladybug accepts when it names a projected
+			// aggregation, which the graph engine accepts when it names a projected
 			// expression's input.
 			if len(have) > 0 && (len(bs) == 0 || g.chance(70)) {
 				key = have[g.pick(len(have))]
@@ -640,7 +640,7 @@ func (g *Generator) unwindSeed(p *parts) {
 	g.plainReturn(p, binds)
 }
 
-// shortest is a Kùzu * SHORTEST between two bound ids.
+// shortest is a dialect * SHORTEST between two bound ids.
 func (g *Generator) shortest(p *parts) {
 	id := graphschema.Prop{Name: "id", Type: graphschema.PropString}
 	from, to := quote(g.stringValue(id)), quote(g.stringValue(id))

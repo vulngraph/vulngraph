@@ -21,7 +21,7 @@ import (
 )
 
 // The Service-level half of the harness (ADR 101: node columns, RPC
-// responses and graph answers). A graph is synced into a Ladybug-backed
+// responses and graph answers). A graph is synced into a graph-engine-backed
 // and a native-backed Service, then refreshed in place (scores, then
 // signals); after each step every node's columns, every RPC response and
 // every graph answer must be the same. A third Service runs on teeEngine, so
@@ -60,7 +60,7 @@ func regressionService(t *testing.T, w serviceWorld) *Service {
 }
 
 // The stubs hand each sync its own copy: the sync filters its input in place
-// (filterLadybugAssets), and the two Services read the same world.
+// (filterEngineAssets), and the two Services read the same world.
 
 // syncSteps are the three states ADR 101 compares: after load, after an
 // in-place score refresh, after an in-place signal refresh. Each step syncs

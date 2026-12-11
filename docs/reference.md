@@ -68,5 +68,5 @@ To understand the code, start here, in this order:
 - [`performance-assurance.md`](performance-assurance.md) — prioritised performance
   worklist, workload coverage target and evidence required to close the gaps.
 - [`graph-engine-parity.md`](graph-engine-parity.md) — the harness that proves the native
-  graph engine answers like LadybugDB, its known gaps, and how to add your own saved queries.
+  graph engine answers like EngineDB, its known gaps, and how to add your own saved queries.
 

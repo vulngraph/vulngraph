@@ -5,8 +5,8 @@ import (
 	"math/big"
 )
 
-// kind is a Kùzu logical type, as far as the executor needs one: to refuse
-// what Ladybug's binder refuses, to name implicit casts in column names, and
+// kind is a dialect logical type, as far as the executor needs one: to refuse
+// what the graph engine's binder refuses, to name implicit casts in column names, and
 // to pick result types.
 type kind uint8
 
@@ -20,7 +20,7 @@ const (
 	tString
 	tNode
 	tRel
-	tRecRel // a path: Kùzu's RECURSIVE_REL
+	tRecRel // a path: the dialect's RECURSIVE_REL
 	tList
 	tStruct
 	tID
@@ -99,7 +99,7 @@ func colType(t string) kind {
 
 // nodeRef is a node value: its catalog table, its row in that table, and the
 // property set it renders with (the union of the tables its pattern
-// variable could bind to, as Ladybug renders it).
+// variable could bind to, as the graph engine renders it).
 type nodeRef struct {
 	t   int // catalog node table
 	row uint32
@@ -182,7 +182,7 @@ func kindOf(v any) kind {
 func paramValue(v any) (any, error) {
 	switch n := v.(type) {
 	case nil, bool, string, float64, int64, int32, int16, int8, uint8, uint16, uint32, uint64, float32:
-		// Ladybug binds each Go width as its own type (measured: an int32
+		// The graph engine binds each Go width as its own type (measured: an int32
 		// parameter is INT32, a uint64 one UINT64, a float32 one FLOAT).
 		return n, nil
 	case int:

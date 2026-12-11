@@ -74,15 +74,15 @@ func TestNewInternalServer_SetsTimeouts(t *testing.T) {
 	require.GreaterOrEqual(t, srv.ReadTimeout, srv.ReadHeaderTimeout)
 
 	for name, budget := range map[string]time.Duration{
-		"defaultQueryTimeout":             defaultQueryTimeout,
-		"blastRadiusTimeout":              blastRadiusTimeout,
-		"explore.LadybugRPCTimeout":       explore.LadybugRPCTimeout,
-		"explore.LadybugRPCCypherTimeout": explore.LadybugRPCCypherTimeout,
+		"defaultQueryTimeout":            defaultQueryTimeout,
+		"blastRadiusTimeout":             blastRadiusTimeout,
+		"explore.EngineRPCTimeout":       explore.EngineRPCTimeout,
+		"explore.EngineRPCCypherTimeout": explore.EngineRPCCypherTimeout,
 	} {
 		require.Greater(t, srv.WriteTimeout, budget, "WriteTimeout must outlast %s", name)
 	}
 
-	tr, ok := safenet.NewInternal(explore.LadybugRPCTimeout).Transport.(*http.Transport)
+	tr, ok := safenet.NewInternal(explore.EngineRPCTimeout).Transport.(*http.Transport)
 	require.True(t, ok)
 	require.Greater(t, srv.IdleTimeout, tr.IdleConnTimeout,
 		"the serve-side client must retire an idle connection before the server closes it")

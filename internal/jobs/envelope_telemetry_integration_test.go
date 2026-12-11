@@ -122,10 +122,10 @@ func (r *envelopeTrace) ObserveStagedView(stats correlate.StagedViewStats) {
 	r.write(map[string]any{"event": "correlation_staged_cost", "stats": stats})
 }
 
-func (r *envelopeTrace) ObserveLadybugSync(path string, seconds float64) {
+func (r *envelopeTrace) ObserveEngineSync(path string, seconds float64) {
 	r.write(map[string]any{"event": "graph_path", "path": path, "seconds": seconds})
 }
-func (r *envelopeTrace) ObserveLadybugPhase(phase string, seconds float64) {
+func (r *envelopeTrace) ObserveEnginePhase(phase string, seconds float64) {
 	r.write(map[string]any{"event": "graph_phase_end", "phase": phase, "seconds": seconds})
 }
 

@@ -176,22 +176,22 @@ const (
 	// type's real volume grows past it. Truncation here is deterministic
 	// (bulkEdgesQ's ORDER BY), so a cap that binds always drops the SAME
 	// alphabetically-late edges on every build rather than flapping.
-	// graph_ladybug_edge_cap_hit is the gauge that catches this if it starts
-	// binding; the GraphLadybugEdgeCapHit alert fires on it.
+	// graph_engine_edge_cap_hit is the gauge that catches this if it starts
+	// binding; the GraphEngineEdgeCapHit alert fires on it.
 	//
 	// The better long-term fix for a type whose real volume keeps growing
 	// (e.g. depends_on) is gating its emission to assets that actually carry
 	// findings, not raising this cap indefinitely — the same reasoning that
 	// keeps signal-free dns_record nodes out of the graph (asset_filter.go).
 	// This must stay a cap, not a SQL filter here: scoping the edges to, say,
-	// vulnerable packages would silently narrow Ladybug/Cypher consumers that
+	// vulnerable packages would silently narrow the graph engine/Cypher consumers that
 	// need the FULL dependency graph, replacing an observable cap with an
 	// unobservable filter.
 	syncBulkPerTypeLimit = 500000
 )
 
 // SyncEdgeTypes is the union of criticalEdgeTypes and bulkEdgeTypes — every
-// edge_type value loaded into Ladybug for bulk sync. Every entry MUST have a
+// edge_type value loaded into the graph engine for bulk sync. Every entry MUST have a
 // rel-table mapping in graphstore.edgeTypeToRel AND an UNWIND template in
 // graphstore.edgeUnwindQ, or it is silently dropped at insert time —
 // graphstore's TestSyncEdgeTypesAreMapped enforces this so the two allowlists
@@ -203,11 +203,11 @@ const (
 // cap) below.
 var SyncEdgeTypes = append(criticalEdgeTypes, bulkEdgeTypes...)
 
-// NeverSyncTypes are asset types excluded from Ladybug bulk sync at the SQL level.
+// NeverSyncTypes are asset types excluded from the graph engine bulk sync at the SQL level.
 // These are pure infrastructure topology — they appear in ClickHouse but are
 // never referenced in a security Cypher query and their absence does not break
 // any traversal path. Filtering in SQL means they never load into Go heap,
-// preventing the OOM spike during Ladybug rebuild. Must stay in sync with
+// preventing the OOM spike during the graph engine rebuild. Must stay in sync with
 // graphstore.neverKeepTypes.
 // EphemeralLivenessCond keeps DEAD ephemeral resources out of the graph. Asset
 // rows are never deleted from the ReplacingMergeTree — they simply stop being
@@ -262,7 +262,7 @@ var NeverSyncTypes = []string{
 	// sqs_queue, sns_topic, kms_key and ecr_repository are deliberately NOT here
 	// even though they sit in this pure-topology group: each carries a
 	// resource-policy exposure check whose public_access key is a real
-	// observation, and excluding the type from Ladybug would mean it could never
+	// observation, and excluding the type from the graph engine would mean it could never
 	// reach an internet_hops value under any circumstance — worse than merely
 	// unreachable. All four fall back to the generic NodeAsset label, the SAFE
 	// default when no typed rel table exists for a type.
@@ -270,7 +270,7 @@ var NeverSyncTypes = []string{
 	// elastic_ip is deliberately NOT here either. An Elastic IP is not
 	// topology — it is a public IP address, i.e. attack surface, and the single
 	// most common thing a DNS record resolves to. Excluding it at the SQL level
-	// would keep the asset from reaching filterLadybugAssets, so every
+	// would keep the asset from reaching filterEngineAssets, so every
 	// dns_points_to edge landing on one would be silently discarded, and the
 	// dns_chain_exposure named query would lose most of its input.
 	"nat_gateway", "ecs_cluster", "k8s_namespace",
@@ -281,7 +281,7 @@ var NeverSyncTypes = []string{
 	"azure_network_security_group", "azure_virtual_network", "azure_subnet",
 	// The declared_* entries below are all IaC correlation intermediates: each
 	// is read by one correlate rule, joined to the live asset it describes,
-	// then never needed again — none of them must become a Ladybug Asset node.
+	// then never needed again — none of them must become a graph engine Asset node.
 	// declared_k8s_workload: correlate LoadView, joined to live k8s assets.
 	"declared_k8s_workload",
 	// declared_ci_access: the ci_access rule, joined to live iam_role/gcp_service_account.
@@ -293,12 +293,12 @@ var NeverSyncTypes = []string{
 	// iam_role/iam_user/gcp_service_account and container_image assets by the
 	// declared_identity_ownership and image_ownership rules. correlate loads
 	// them through its own query (correlate.correlationTypes), never through
-	// the Ladybug sync, so excluding them here cannot starve either rule.
+	// the graph engine sync, so excluding them here cannot starve either rule.
 	"declared_cloud_identity",
 	"declared_image_build",
 	// aws_scp_set carries an account's Service Control Policies: read by
 	// CIEM at analysis time to cap effective permissions, never traversed in a
-	// Cypher query — it must not become a Ladybug Asset node.
+	// Cypher query — it must not become a graph engine Asset node.
 	"aws_scp_set",
 }
 
@@ -315,7 +315,7 @@ var NeverSyncTypes = []string{
 //
 // This is a SUPERSET of the declared_* entries in NeverSyncTypes: correlate
 // reads every one of them through its OWN load query
-// (correlate.correlationTypes), never through the Ladybug sync, so excluding
+// (correlate.correlationTypes), never through the graph engine sync, so excluding
 // them from the graph cannot starve the rules that consume them.
 //
 // It is NOT a subset relationship in the other direction, and must not become
@@ -412,12 +412,12 @@ var assetSummary = `SELECT provider, type, uniqExact(id) AS n,
 	WHERE ` + inventoryReadCond + `
 	GROUP BY GROUPING SETS ((provider), (type), ())`
 
-// listAllForSyncQ fetches every current asset for Ladybug bulk sync, excluding
+// listAllForSyncQ fetches every current asset for the graph engine bulk sync, excluding
 // NeverSyncTypes at the SQL level so they never load into Go heap. Unlike List()
 // it does NOT apply assetPageLimit — the page cap (100) is for the web UI and
 // must never silently truncate a bulk load.
 // Dead ephemeral resources are excluded here too (EphemeralLivenessCond): otherwise a
-// very large number of dead pods would load into the Go heap and then into Ladybug on
+// very large number of dead pods would load into the Go heap and then into the graph engine on
 // every rebuild, which matters for a memory-bounded worker, and they are nodes no
 // traversal should reach.
 // Select the capped set using narrow current-version keys, then hydrate only
@@ -442,7 +442,7 @@ var listAllForSyncQ = fmt.Sprintf(selectHydratedAssets, listAllForSyncKeys) +
 //
 // contains_data is intentionally NOT critical: loading it uncapped in the
 // memory-heavy GROUP BY argMax pushed ClickHouse past its memory limit,
-// wedging the whole Ladybug rebuild. DSPM edges stay in the bulk tier.
+// wedging the whole graph engine rebuild. DSPM edges stay in the bulk tier.
 var criticalEdgeTypes = graphschema.TierEdgeTypes(graphschema.TierCritical)
 
 // Bulk edge types — high-volume topology / SBOM edges loaded after critical edges,
@@ -453,7 +453,7 @@ var criticalEdgeTypes = graphschema.TierEdgeTypes(graphschema.TierCritical)
 var bulkEdgeTypes = graphschema.TierEdgeTypes(graphschema.TierBulk)
 
 // criticalEdgesQ loads all attack-path critical edges with NO LIMIT.
-// No ORDER BY: Ladybug doesn't need ordered edges, and sorting the full set before
+// No ORDER BY: The graph engine doesn't need ordered edges, and sorting the full set before
 // returning would be pure memory pressure. max_bytes_before_external_group_by
 // spills the GROUP BY/argMax to disk instead of OOMing ClickHouse once the
 // critical-edge set grows.
@@ -871,7 +871,7 @@ func (r *CHRepo) List(ctx context.Context, f Filter) ([]Asset, error) {
 }
 
 // ListAllForSync returns every current asset without the pagination cap.
-// Use this for Ladybug bulk sync — List() is capped at assetPageLimit (100).
+// Use this for the graph engine bulk sync — List() is capped at assetPageLimit (100).
 //
 // proj narrows what is materialised: which Metadata keys to keep, and whether to retain
 // Tags at all. The zero value means everything. Passing the wrong metadata set silently
@@ -909,7 +909,7 @@ func (r *CHRepo) ListAllForSync(ctx context.Context, proj SyncProjection) (Asset
 	res := AssetSyncResult{Assets: assets, Truncated: len(assets) >= syncAssetLimit}
 	if res.Truncated {
 		log.FromContext(ctx).Warn().Int("limit", syncAssetLimit).
-			Msg("asset: ListAllForSync hit row ceiling — Ladybug graph may be missing assets")
+			Msg("asset: ListAllForSync hit row ceiling — in-memory graph may be missing assets")
 	}
 	return res, nil
 }
@@ -1150,7 +1150,7 @@ func (r *CHRepo) ProviderHighWater(ctx context.Context, provider string) (time.T
 	return out, nil
 }
 
-// AllEdgesForSync returns the full current edge set for bulk Ladybug sync.
+// AllEdgesForSync returns the full current edge set for bulk the graph engine sync.
 //
 // Two-pass strategy — attack-path critical edges are loaded with NO limit so they
 // always appear in the graph regardless of how large connected_via_sg or depends_on
@@ -1542,7 +1542,7 @@ func recoverExposureProperties(raw string) map[string]string {
 // decodeMapKeep decodes metadata JSON keeping ONLY the requested keys, without
 // allocating the values it discards.
 //
-// This exists because the Ladybug bulk sync reads a small handful of metadata
+// This exists because the graph engine bulk sync reads a small handful of metadata
 // keys per asset type while some types (gcp_service_account, iam_role) carry
 // large permission/policy blobs the graph loader never looks at — decoding
 // and discarding those blobs on every sync asset costs meaningful heap on a

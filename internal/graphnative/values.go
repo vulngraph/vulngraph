@@ -58,7 +58,7 @@ func toBig(v any) *big.Int {
 }
 
 // castString converts a string to the numeric kind it is compared or
-// combined with: Ladybug's implicit STRING cast, which fails at run time on
+// combined with: the graph engine's implicit STRING cast, which fails at run time on
 // a value that does not parse.
 func castString(s string, to kind) any {
 	t := strings.TrimSpace(s)
@@ -207,7 +207,7 @@ func toInt64(v any) int64 {
 	return 0
 }
 
-// sortCompare is ORDER BY's total order: Ladybug sorts NULL as the largest
+// sortCompare is ORDER BY's total order: The graph engine sorts NULL as the largest
 // value, so it comes last ascending and first descending (measured).
 func sortCompare(a, b any) int {
 	switch {
@@ -312,8 +312,8 @@ func sortedKeys(m map[string]any) []string {
 
 // arith applies + - * / % to two non-NULL numbers, computed in k (the
 // bound result type; the wider operand's when unknown). INT32 + INT32 stays
-// INT32, as in Ladybug; an integer overflow or division by zero is a
-// runtime failure, as in Ladybug.
+// INT32, as in the graph engine; an integer overflow or division by zero is a
+// runtime failure, as in the graph engine.
 func arith(op byte, a, b any, k kind) any {
 	if !k.numeric() {
 		k = numericJoin(kindOf(a), kindOf(b))

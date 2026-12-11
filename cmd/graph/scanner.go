@@ -66,7 +66,7 @@ func scanner(ctx context.Context, getenv func(string) string) error {
 	}
 	log.FromContext(ctx).Info().Msg("graph scanner started")
 
-	// metrics listener — env-gated, pod-internal (like pprof / the ladybug RPC
+	// metrics listener — env-gated, pod-internal (like pprof / the graph engine RPC
 	// port, never Ingress-reachable), same as worker.go/serve.go. Set
 	// METRICS_PORT to expose Prometheus /metrics.
 	if metricsPort := getenv("METRICS_PORT"); metricsPort != "" {

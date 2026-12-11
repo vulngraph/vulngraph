@@ -1,6 +1,6 @@
 package graphnative
 
-// funcs_lambda.go — Kùzu's lambda list functions: list_transform,
+// funcs_lambda.go — the dialect's lambda list functions: list_transform,
 // list_filter and list_reduce, with x -> body and (x, y) -> body.
 
 import (
@@ -22,7 +22,7 @@ type lambda struct {
 
 // bindLambda binds l over a list with the given elements. Its body sees the
 // outer scope (measured: x -> x + n.score), but not an enclosing lambda's
-// parameters, which Ladybug cannot find at run time (measured: "Lambda
+// parameters, which the graph engine cannot find at run time (measured: "Lambda
 // paramName x cannot found.").
 func (b *binder) bindLambda(l *cypher.Lambda, list *cexpr) *lambda {
 	saved := b.sc
@@ -166,7 +166,7 @@ func withoutSlots(deps, slots []int) []int {
 	return deps
 }
 
-// typeName is Kùzu's name for an expression's type, as its binder messages
+// typeName is the dialect's name for an expression's type, as its binder messages
 // print it: a list by its element type (INT64[]).
 func typeName(e *cexpr) string {
 	if e == nil {

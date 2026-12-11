@@ -4,7 +4,7 @@ import "strings"
 
 // tokenKind classifies a token. Keywords are not their own kind: a bare word
 // is tokWord, and the parser decides from context whether it is a keyword,
-// because most Kùzu keywords (MATCH, COUNT, LIMIT, TYPE, …) are also valid
+// because most the dialect keywords (MATCH, COUNT, LIMIT, TYPE, …) are also valid
 // names.
 type tokenKind int
 
@@ -91,7 +91,7 @@ func (t token) describe() string {
 
 // forbiddenWords are refused anywhere a bare word appears, whatever the
 // grammar position: graphquery.IsReadOnly's denylist, kept word for word.
-// Most are legal names in the Kùzu grammar, but refusing them outright keeps
+// Most are legal names in the dialect grammar, but refusing them outright keeps
 // read-only enforcement independent of how any clause is parsed — a write
 // cannot slip through as an unexpected parse. Backtick-quote a name that
 // collides (n.`set`).
@@ -104,8 +104,8 @@ var forbiddenWords = wordSet("CREATE MERGE SET DELETE REMOVE DROP COPY ALTER LOA
 var statementWords = wordSet("FOREACH EXPLAIN PROFILE ANALYZE COMMENT UNINSTALL UPDATE FORCE " +
 	"YIELD")
 
-// reservedWords are the Kùzu keywords that are not in its
-// iC_NonReservedKeywords rule (LadybugDB src/antlr4/keywords.txt minus
+// reservedWords are the dialect keywords that are not in its
+// iC_NonReservedKeywords rule (EngineDB src/antlr4/keywords.txt minus
 // Cypher.g4's non-reserved list, at the tag scripts/fetch-ladybug.sh pins).
 // None may be a bare variable, label, property or function name; GROUP is the
 // one the schema meets, so labels write it `Group`.

@@ -331,7 +331,7 @@ func collectSSO(ctx context.Context, sso ssoAPI, ids identityStoreAPI, accountID
 //
 // Only GROUP assignees produce an assigned_to edge into the permission set:
 // that rel is declared SSOGroup→SSOPermSet in graphschema, and pointing it at
-// a human_identity source instead would silently drop every row at Ladybug load
+// a human_identity source instead would silently drop every row at the graph engine load
 // (rel From/To node labels are load-bearing, not advisory). A user assignee
 // still gets a human_identity node emitted below — its resolved email lets
 // correlate's HumanIdentityFederation join it to github_repo/iam_role without

@@ -1,7 +1,7 @@
 package graphnative
 
-// funcs_lib.go — Kùzu's string, regular-expression, math, bitwise and
-// type functions, with the names and NULL handling measured on Ladybug.
+// funcs_lib.go — the dialect's string, regular-expression, math, bitwise and
+// type functions, with the names and NULL handling measured on the graph engine.
 
 import (
 	"crypto/md5"
@@ -17,7 +17,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/cypher"
 )
 
-// libAliases are alternative names Ladybug binds to, and names columns by,
+// libAliases are alternative names the graph engine binds to, and names columns by,
 // one function (measured: prefix('abc','ab') is STARTS_WITH(abc,ab)).
 var libAliases = map[string]string{
 	"PREFIX": "STARTS_WITH", "SUFFIX": "ENDS_WITH", "STRING_TO_ARRAY": "STRING_SPLIT", "STR_SPLIT": "STRING_SPLIT",
@@ -95,7 +95,7 @@ func addLibFuncs(m map[string]scalarFunc) {
 		})
 	}}
 	m["STRUCT_EXTRACT"] = scalarFunc{2, 2, bindStructExtract}
-	// count_if is scalar on Ladybug, a UINT8 per row (measured: 0x1 for a
+	// count_if is scalar on the graph engine, a UINT8 per row (measured: 0x1 for a
 	// true argument, 0x0 otherwise), not an aggregate.
 	m["COUNT_IF"] = scalarFunc{1, 1, func(_ *binder, a []*cexpr) *cexpr {
 		requireBool(a[0])
@@ -286,7 +286,7 @@ func bindLevenshtein(_ *binder, args []*cexpr) *cexpr {
 	})
 }
 
-// regexFunc binds a function of a string, a pattern and options. Kùzu's
+// regexFunc binds a function of a string, a pattern and options. the dialect's
 // patterns are RE2, as Go's are.
 func regexFunc(name string, k kind, f func(re *regexp.Regexp, s string, opts []any) any) func(*binder, []*cexpr) *cexpr {
 	return func(_ *binder, args []*cexpr) *cexpr {
@@ -356,7 +356,7 @@ func stringsToList(parts []string) []any {
 	return out
 }
 
-// failUntypedNull refuses a NULL literal where Ladybug cannot type the
+// failUntypedNull refuses a NULL literal where the graph engine cannot type the
 // function's result, as an engine failure (measured: nullif(null, 1) and
 // to_string(null) fail with this message).
 func failUntypedNull(a *cexpr) {
@@ -365,7 +365,7 @@ func failUntypedNull(a *cexpr) {
 	}
 }
 
-// bindTypeOf is TYPEOF(x): Kùzu's name for x's type (measured: INT64[],
+// bindTypeOf is TYPEOF(x): the dialect's name for x's type (measured: INT64[],
 // NODE, RECURSIVE_REL, NULL for an untyped NULL).
 func bindTypeOf(_ *binder, args []*cexpr) *cexpr {
 	a := args[0]
@@ -389,9 +389,9 @@ func bindTypeOf(_ *binder, args []*cexpr) *cexpr {
 	}}
 }
 
-// bindNullIf is NULLIF(a, b), which Ladybug rewrites to a CASE and names
+// bindNullIf is NULLIF(a, b), which the graph engine rewrites to a CASE and names
 // so (measured: CASE WHEN EQUALS(1,1) THEN  ELSE 1).
-// listTypeName is a list value's Kùzu type: its first non-NULL element's,
+// listTypeName is a list value's the dialect type: its first non-NULL element's,
 // with [] for each level; an empty list is INT64[] (measured).
 func listTypeName(l []any, elem kind) string {
 	for _, e := range l {
@@ -449,7 +449,7 @@ func bindStructExtract(b *binder, args []*cexpr) *cexpr {
 	}}
 }
 
-// bindKeys is KEYS(n): n's property names, which Ladybug folds to a
+// bindKeys is KEYS(n): n's property names, which the graph engine folds to a
 // literal and names by (measured: [id,name,…]).
 func bindKeys(b *binder, args []*cexpr) *cexpr {
 	a := args[0]
@@ -480,7 +480,7 @@ func bindEndNode(start bool) func(*binder, []*cexpr) *cexpr {
 				name = a.v.ends[0]
 			}
 		}
-		// The end is its pattern variable to Ladybug: named, typed and
+		// The end is its pattern variable to the graph engine: named, typed and
 		// rendered as it (measured: id(start_node(r)) is a._ID).
 		v, ok := b.sc.vars[name]
 		if !ok {

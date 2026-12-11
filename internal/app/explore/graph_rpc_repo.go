@@ -16,84 +16,84 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
 
-// LadybugRPCAuthHeader is the shared-secret header the serve pod sends and the
+// EngineRPCAuthHeader is the shared-secret header the serve pod sends and the
 // worker's internal RPC verifies. Defined here (the reader side) because the
 // import direction is graphstore → explore, never the reverse.
-const LadybugRPCAuthHeader = "X-Ladybug-Auth"
+const EngineRPCAuthHeader = "X-Graph-RPC-Auth"
 
 // How long the serve pod waits for each kind of internal RPC. The worker's
 // RPC server derives its write deadline from these, so raising one here
 // cannot cut a reply off on the worker side.
 const (
-	// LadybugRPCTimeout bounds the structured seed/neighbors/stats/health
-	// calls: short, because those fall back to ClickHouse when Ladybug is down.
-	LadybugRPCTimeout = 5 * time.Second
-	// LadybugRPCCypherTimeout bounds raw Cypher / NL calls: generous, because
-	// Ladybug is the only source for Cypher and a read can queue briefly
+	// EngineRPCTimeout bounds the structured seed/neighbors/stats/health
+	// calls: short, because those fall back to ClickHouse when the graph engine is down.
+	EngineRPCTimeout = 5 * time.Second
+	// EngineRPCCypherTimeout bounds raw Cypher / NL calls: generous, because
+	// The graph engine is the only source for Cypher and a read can queue briefly
 	// behind worker writes (single-writer).
-	LadybugRPCCypherTimeout = 25 * time.Second
+	EngineRPCCypherTimeout = 25 * time.Second
 )
 
-// LadybugRPCRepo implements Repo by calling the graphstore internal RPC on the
+// EngineRPCRepo implements Repo by calling the graphstore internal RPC on the
 // worker pod. It is wired into explore.Service in cmd/graph/serve.go when
-// LADYBUG_RPC_URL is set; otherwise the ClickHouse BFS repo is used as fallback.
-type LadybugRPCRepo struct {
+// GRAPH_RPC_URL is set; otherwise the ClickHouse BFS repo is used as fallback.
+type EngineRPCRepo struct {
 	baseURL   string
 	healthURL string
-	secret    string       // LADYBUG_RPC_SECRET; sent as LadybugRPCAuthHeader when non-empty
-	client    *http.Client // LadybugRPCTimeout
-	cypher    *http.Client // LadybugRPCCypherTimeout
+	secret    string       // GRAPH_RPC_SECRET; sent as EngineRPCAuthHeader when non-empty
+	client    *http.Client // EngineRPCTimeout
+	cypher    *http.Client // EngineRPCCypherTimeout
 }
 
 // WithHealthURL routes only health reads to a status service that can reach
 // unready workers. Queries retain the ready-endpoint service and the same auth.
-func (r *LadybugRPCRepo) WithHealthURL(url string) *LadybugRPCRepo {
+func (r *EngineRPCRepo) WithHealthURL(url string) *EngineRPCRepo {
 	r.healthURL = strings.TrimSuffix(url, "/")
 	return r
 }
 
-// NewLadybugRPCRepo builds the RPC client. secret is the shared secret for the
+// NewEngineRPCRepo builds the RPC client. secret is the shared secret for the
 // worker's internal RPC; empty sends no auth header (matches a worker with
 // enforcement disabled).
-func NewLadybugRPCRepo(baseURL, secret string) *LadybugRPCRepo {
-	return &LadybugRPCRepo{
+func NewEngineRPCRepo(baseURL, secret string) *EngineRPCRepo {
+	return &EngineRPCRepo{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		secret:  secret,
-		client:  safenet.NewInternal(LadybugRPCTimeout),
-		cypher:  safenet.NewInternal(LadybugRPCCypherTimeout),
+		client:  safenet.NewInternal(EngineRPCTimeout),
+		cypher:  safenet.NewInternal(EngineRPCCypherTimeout),
 	}
 }
 
 // setAuth adds the shared-secret header when a secret is configured.
-func (r *LadybugRPCRepo) setAuth(req *http.Request) {
+func (r *EngineRPCRepo) setAuth(req *http.Request) {
 	if r.secret != "" {
-		req.Header.Set(LadybugRPCAuthHeader, r.secret)
+		req.Header.Set(EngineRPCAuthHeader, r.secret)
 	}
 }
 
-func (r *LadybugRPCRepo) MatchSeed(ctx context.Context, m NodeMatch, limit int) ([]Node, error) {
+func (r *EngineRPCRepo) MatchSeed(ctx context.Context, m NodeMatch, limit int) ([]Node, error) {
 	body, _ := json.Marshal(map[string]any{
 		"ids": m.IDs, "types": m.Types, "provider": m.Provider, "limit": limit,
 	})
 	var resp graphResp
 	if err := r.post(ctx, r.client, "/internal/graph/seed", body, &resp); err != nil {
-		return nil, fmt.Errorf("LadybugRPCRepo.MatchSeed: %w", err)
+		return nil, fmt.Errorf("EngineRPCRepo.MatchSeed: %w", err)
 	}
 	return resp.Nodes, nil
 }
 
-func (r *LadybugRPCRepo) Neighbors(ctx context.Context, ids, edgeTypes []string, dir Direction) ([]Edge, []Node, bool, error) {
+func (r *EngineRPCRepo) Neighbors(ctx context.Context, ids, edgeTypes []string, dir Direction) ([]Edge, []Node, bool, error) {
 	body, _ := json.Marshal(map[string]any{
 		"ids": ids, "edge_types": edgeTypes, "direction": string(dir),
 	})
 	var resp graphResp
 	if err := r.post(ctx, r.client, "/internal/graph/neighbors", body, &resp); err != nil {
-		return nil, nil, false, fmt.Errorf("LadybugRPCRepo.Neighbors: %w", err)
+		return nil, nil, false, fmt.Errorf("EngineRPCRepo.Neighbors: %w", err)
 	}
 	return resp.Edges, resp.Nodes, resp.Truncated, nil
 }
 
-func (r *LadybugRPCRepo) post(ctx context.Context, client *http.Client, path string, body []byte, out any) error {
+func (r *EngineRPCRepo) post(ctx context.Context, client *http.Client, path string, body []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -128,13 +128,13 @@ func rpcError(path string, resp *http.Response) error {
 }
 
 // RunCypher implements explore.CypherRunner — forwards to worker's internal Cypher endpoint.
-func (r *LadybugRPCRepo) RunCypher(ctx context.Context, query string, maxNodes, maxEdges int) (Result, error) {
+func (r *EngineRPCRepo) RunCypher(ctx context.Context, query string, maxNodes, maxEdges int) (Result, error) {
 	body, _ := json.Marshal(map[string]any{
 		"query": query, "max_nodes": maxNodes, "max_edges": maxEdges,
 	})
 	var resp graphResp
 	if err := r.post(ctx, r.cypher, "/internal/graph/cypher", body, &resp); err != nil {
-		return Result{}, fmt.Errorf("LadybugRPCRepo.RunCypher: %w", err)
+		return Result{}, fmt.Errorf("EngineRPCRepo.RunCypher: %w", err)
 	}
 	return Result(resp), nil
 }
@@ -167,20 +167,20 @@ type rpcHealthResp struct {
 }
 
 // NodeCounts implements explore.NodeStatsProvider via the worker's internal stats endpoint.
-func (r *LadybugRPCRepo) NodeCounts(ctx context.Context) (assets, roles, repos int64, err error) {
+func (r *EngineRPCRepo) NodeCounts(ctx context.Context) (assets, roles, repos int64, err error) {
 	var s rpcStatsResp
 	if err := r.get(ctx, "/internal/graph/stats", &s); err != nil {
-		return 0, 0, 0, fmt.Errorf("LadybugRPCRepo.NodeCounts: %w", err)
+		return 0, 0, 0, fmt.Errorf("EngineRPCRepo.NodeCounts: %w", err)
 	}
 	return s.Assets, s.Roles, s.Repos, nil
 }
 
 // GraphHealth implements explore.NodeStatsProvider: the worker's own build state
 // (ready, node count, last build time), read without running a query.
-func (r *LadybugRPCRepo) GraphHealth(ctx context.Context) (GraphHealth, error) {
+func (r *EngineRPCRepo) GraphHealth(ctx context.Context) (GraphHealth, error) {
 	var s rpcHealthResp
 	if err := r.get(ctx, "/internal/graph/health", &s); err != nil {
-		return GraphHealth{WorkerCapacity: unknownWorkerCapacity()}, fmt.Errorf("LadybugRPCRepo.GraphHealth: %w", err)
+		return GraphHealth{WorkerCapacity: unknownWorkerCapacity()}, fmt.Errorf("EngineRPCRepo.GraphHealth: %w", err)
 	}
 	h := GraphHealth{
 		WorkerCapacity: s.WorkerCapacity,
@@ -193,7 +193,7 @@ func (r *LadybugRPCRepo) GraphHealth(ctx context.Context) (GraphHealth, error) {
 	return h, nil
 }
 
-func (r *LadybugRPCRepo) get(ctx context.Context, path string, out any) error {
+func (r *EngineRPCRepo) get(ctx context.Context, path string, out any) error {
 	baseURL := r.baseURL
 	if path == "/internal/graph/health" && r.healthURL != "" {
 		baseURL = r.healthURL

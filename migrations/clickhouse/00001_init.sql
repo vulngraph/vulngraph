@@ -67,7 +67,7 @@ ENGINE = ReplacingMergeTree(synced_at)
 ORDER BY (src_id, edge_type, dst_id)
 TTL synced_at + INTERVAL 30 DAY;
 
--- Monotonic topology version for the Ladybug incremental sync: the correlate
+-- Monotonic topology version for the graph engine incremental sync: the correlate
 -- worker writes a higher version after every completed full sweep, and a sync
 -- that sees an unchanged version refreshes only finding signals.
 CREATE TABLE sync_state (

@@ -46,7 +46,7 @@ func (s *relLoadSet) add(e *asset.Edge, nodeLabel map[string]string, verifiedExp
 		st = &relLoadStats{byType: map[string]edgeTypeLoad{}}
 		s.stats[relTable] = st
 	}
-	spec := ladybugRelSpec[relTable]
+	spec := engineRelSpec[relTable]
 	load := st.byType[e.EdgeType]
 	if out := classifyRelEndpoints(spec, e.SrcID, e.DstID, verifiedExpired, nodeLabel); out != relRowLoads {
 		switch out {

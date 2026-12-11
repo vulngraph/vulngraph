@@ -384,7 +384,7 @@ func (s *Service) ListExternalIDs(ctx context.Context, limit int) ([]string, err
 	return ids, nil
 }
 
-// ListAll returns ALL assets — used by the Ladybug bulk sync.
+// ListAll returns ALL assets — used by the graph engine bulk sync.
 // Calls ListAllForSync to bypass the assetPageLimit=100 pagination cap in List().
 //
 // proj narrows what each asset carries (Metadata keys, whether Tags are retained); the
@@ -398,7 +398,7 @@ func (s *Service) ListAll(ctx context.Context, proj SyncProjection) (AssetSyncRe
 }
 
 // AllEdges returns the full edge set plus truncation accounting — used by the
-// Ladybug bulk sync to decide whether internet_hops may assert ReachNone.
+// The graph engine bulk sync to decide whether internet_hops may assert ReachNone.
 func (s *Service) AllEdges(ctx context.Context, proj SyncProjection) (EdgeSyncResult, error) {
 	out, err := s.repo.AllEdgesForSync(ctx, proj)
 	if err != nil {
@@ -571,7 +571,7 @@ func (s *Service) Summary(ctx context.Context) (Summary, error) {
 //   - DirBoth walks both, for the full neighbourhood.
 //   - DirAttack follows each edge type the way an attacker moves along it
 //     (graphschema.AttackDirection) — the blast-radius default, matching the
-//     Ladybug walk so the ClickHouse fallback reports the same reach.
+//     The graph engine walk so the ClickHouse fallback reports the same reach.
 type Direction string
 
 const (
@@ -598,7 +598,7 @@ func ParseDirection(s string) Direction {
 // BlastRadius performs a bounded BFS from seedID following each edge the way an
 // attacker moves along it ("if this asset is compromised, what can be reached?").
 // It is the default used by enrichment, the responder, and MCP, and the
-// ClickHouse fallback for the Ladybug blast walk; callers needing a plain
+// ClickHouse fallback for the graph engine blast walk; callers needing a plain
 // structural direction use BlastRadiusDir.
 func (s *Service) BlastRadius(ctx context.Context, seedID string, maxDepth int) (BlastRadius, error) {
 	return s.BlastRadiusDir(ctx, seedID, maxDepth, DirAttack)

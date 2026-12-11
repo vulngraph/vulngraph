@@ -35,7 +35,7 @@ func (h *Handler) registerValidateCypher() {
 			"its direction, an unescaped `Group`, the package labels Cypher cannot query, and flags compared to true/false. " +
 			"Returns {ok, errors:[{pos, line, col, code, message, hint}]}. ok means no problem was found, not that rows exist.",
 		InputSchema: objSchema(map[string]any{
-			"query": strProp("Ladybug Cypher query to check"),
+			"query": strProp("Cypher query to check"),
 		}, "query"),
 		handler: func(_ context.Context, args map[string]any) (any, error) {
 			q, _ := args["query"].(string)

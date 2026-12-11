@@ -140,7 +140,7 @@ func resultSummary(r Result) string {
 // riskSentence names the score's source: a stored score has not been raised by
 // what the asset can reach, so it must not read as the propagated one.
 func riskSentence(a AssetSummary) string {
-	if a.RiskScoreSource == RiskSourceLadybug {
+	if a.RiskScoreSource == RiskSourceEngine {
 		return fmt.Sprintf("propagated risk score %d/100", a.RiskScore)
 	}
 	return fmt.Sprintf("stored risk score %d/100 (not graph-propagated)", a.RiskScore)

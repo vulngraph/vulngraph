@@ -119,10 +119,10 @@ func TestExpandHandler_OK(t *testing.T) {
 // Cypher is a read-only endpoint gated by RequireAuth (any authenticated user),
 // not RequireRole(Admin) — there is no NonAdmin_403 to enforce here. Auth is
 // verified at the mux layer in httpsrv/server.go. These tests cover the handler
-// logic: 503 when Ladybug is unavailable and 400 for malformed input.
+// logic: 503 when the graph engine is unavailable and 400 for malformed input.
 
 func TestCypherHandler_Unavailable_503(t *testing.T) {
-	// nil CypherRunner → Ladybug not configured → 503 (errs.Unavailable).
+	// nil CypherRunner → the graph engine not configured → 503 (errs.Unavailable).
 	h := NewHandler(NewService(&fakeRepo{}), nil)
 	req := httptest.NewRequest(http.MethodPost, "/api/graph/cypher", strings.NewReader(`{"query":"MATCH (n) RETURN n"}`))
 	rec := httptest.NewRecorder()
@@ -254,7 +254,7 @@ func (c *countingCypher) RunCypher(context.Context, string, int, int) (Result, e
 }
 
 // The worker's typed err_code, not its message, decides the sentinel.
-func TestLadybugRPCRepo_DecodesTypedErrors(t *testing.T) {
+func TestEngineRPCRepo_DecodesTypedErrors(t *testing.T) {
 	status := http.StatusBadRequest
 	write := func(w http.ResponseWriter, _ *http.Request) {
 		switch status {
@@ -268,7 +268,7 @@ func TestLadybugRPCRepo_DecodesTypedErrors(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(write))
 	defer srv.Close()
-	rpc := NewLadybugRPCRepo(srv.URL, "")
+	rpc := NewEngineRPCRepo(srv.URL, "")
 
 	_, err := rpc.RunCypher(context.Background(), "q", 1, 1)
 	var rej *QueryRejection
@@ -314,7 +314,7 @@ func TestQueryHealth_DoesNotEchoRawErrors(t *testing.T) {
 	cypher := &perQueryCypher{
 		byQuery: map[string]Result{},
 		errFor: map[string]error{
-			"BROKEN": errors.New("ladybug: binder error near MATCH (a:SecretTable)"),
+			"BROKEN": errors.New("graph engine: binder error near MATCH (a:SecretTable)"),
 			"SLOW":   fmt.Errorf("run: %w", context.DeadlineExceeded),
 		},
 	}
@@ -342,7 +342,7 @@ func TestQueryHealth_DoesNotEchoRawErrors(t *testing.T) {
 // two defects: QueryHealth reported healthy for any query
 // that merely parsed, so the three CIEM queries built on CanEscalateTo (zero such
 // edges ever written) and every query traversing HasRole/ProtectedBy (dropped at
-// Ladybug load) all looked fine. A query that runs and can never return anything
+// The graph engine load) all looked fine. A query that runs and can never return anything
 // must be visible as empty, and an unprobeable entry must not claim health.
 func TestQueryHealth_ReportsEmptyNotHealthy(t *testing.T) {
 	cypher := &perQueryCypher{

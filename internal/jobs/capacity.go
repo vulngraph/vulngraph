@@ -98,7 +98,7 @@ func heldKey(job *rivertype.JobRow) string {
 
 func capacityClass(kind string) (worklimit.Class, bool) {
 	switch kind {
-	case "ladybug_rebuild", "enqueue_syncs":
+	case "graph_rebuild", "enqueue_syncs":
 		return "", false
 	case "sync_connector", "discover_aws_orgs":
 		return worklimit.Sync, true

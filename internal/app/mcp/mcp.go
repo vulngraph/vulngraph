@@ -49,7 +49,7 @@ func runCypherDescription() string {
 	for _, r := range loaded {
 		rels = append(rels, fmt.Sprintf("%s (%s→%s)", r.Name, r.From, r.To))
 	}
-	return "Execute a read-only Ladybug Cypher query against the security asset graph. " +
+	return "Execute a read-only Cypher query against the security asset graph. " +
 		"Returns nodes and edges (relationships between them). " +
 		"Use for precise graph pattern queries: privilege escalation paths, supply-chain exposure, blast radius, DNS chains. " +
 		"Queryable node labels: " + strings.Join(labels, ", ") + "; no others exist for Cypher. " +
@@ -86,13 +86,13 @@ type (
 		Translate(ctx context.Context, nl string) (explore.GraphQuerySpec, error)
 		Run(ctx context.Context, spec explore.GraphQuerySpec) (explore.Result, error)
 		// TranslateAndRunCypher falls back to NL→Cypher when structured traversal
-		// fails (e.g. ErrNoSeed when Ladybug has no matching seed node).
+		// fails (e.g. ErrNoSeed when the graph engine has no matching seed node).
 		// explore.CypherRunner and mcp.GraphCypher are structurally identical;
 		// any value satisfying GraphCypher also satisfies explore.CypherRunner.
 		TranslateAndRunCypher(ctx context.Context, runner explore.CypherRunner, nl string, maxNodes, maxEdges int) (explore.Result, string, error)
 	}
-	// GraphCypher executes raw read-only Cypher against the Ladybug graph.
-	// explore.CypherRunner (and explore.LadybugRPCRepo) implement this.
+	// GraphCypher executes raw read-only Cypher against the in-memory graph.
+	// explore.CypherRunner (and explore.EngineRPCRepo) implement this.
 	// Nil when the graph engine is not running.
 	GraphCypher interface {
 		RunCypher(ctx context.Context, query string, maxNodes, maxEdges int) (explore.Result, error)
@@ -171,9 +171,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				if !errors.Is(runErr, explore.ErrNoSeed) {
 					return nil, runErr
 				}
-				// ErrNoSeed: Ladybug has no matching seed node — fall through to NL Cypher.
+				// ErrNoSeed: The graph engine has no matching seed node — fall through to NL Cypher.
 			}
-			// Fallback: NL → Ladybug Cypher via the configured LLM provider (handles open-ended questions,
+			// Fallback: NL → Cypher via the configured LLM provider (handles open-ended questions,
 			// multi-hop patterns, and queries that don't fit the BFS seed model).
 			if cypher == nil {
 				return nil, errors.New("graph_query: graph engine not available")
@@ -313,7 +313,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			Name:        "run_cypher",
 			Description: runCypherDescription(),
 			InputSchema: objSchema(map[string]any{
-				"query":     strProp("Ladybug Cypher query (read-only; CREATE/MERGE/SET/DELETE rejected)"),
+				"query":     strProp("Cypher query (read-only; CREATE/MERGE/SET/DELETE rejected)"),
 				"max_nodes": intProp("max nodes to return (default 500, max 2000)"),
 				"max_edges": intProp("max edges to return (default 2000, max 5000)"),
 			}, "query"),

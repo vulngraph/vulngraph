@@ -11,7 +11,7 @@ import (
 // walk that binds slots in the shared row, so a row is only stable for the
 // duration of a push; stages that keep rows copy them.
 //
-// Kùzu matches under homomorphism: nothing stops a pattern reusing a node
+// The dialect matches under homomorphism: nothing stops a pattern reusing a node
 // or a relationship (measured: (a)-[r1]-(b)-[r2]-(c) returns r1 = r2), and a
 // variable-length rel walks (edges repeat, including straight back).
 type matchSink struct {

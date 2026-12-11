@@ -7,7 +7,7 @@
 // they touch and publish a new generation, so a reader holding an older
 // Snapshot keeps a consistent view.
 //
-// Like Ladybug before it, the store is a disposable projection of ClickHouse:
+// Like the graph engine before it, the store is a disposable projection of ClickHouse:
 // it holds nothing a rebuild cannot reproduce.
 package graphmem
 
@@ -152,7 +152,7 @@ func (r RelID) Name() string { return registry.rels[r].name }
 func (r RelID) Endpoints() (from, to LabelID) { return registry.rels[r].from, registry.rels[r].to }
 
 // Loaded reports whether the loader fills this rel table. An unloaded rel
-// exists in every snapshot with zero rows, as its Ladybug table did.
+// exists in every snapshot with zero rows, as its graph engine table did.
 func (r RelID) Loaded() bool { return registry.rels[r].loaded }
 
 // Props are the rel's property columns in DDL order.

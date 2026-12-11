@@ -28,7 +28,7 @@ type GroundingFacts struct {
 	// used only as a secondary witness.
 	ExposureConfirmed bool
 	// ReachabilityEvidenced: the deterministic must-fix layer holds positive
-	// internet-reachability evidence for this finding, computed from the Ladybug
+	// internet-reachability evidence for this finding, computed from the graph engine
 	// internet-hops BFS. Deliberately not a standalone veto witness: alone it
 	// is the same (poisonable) signal the verdict already reasoned over, so
 	// vetoing a demotion with it would make the gate defend false-highs. It

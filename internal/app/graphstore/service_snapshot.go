@@ -48,7 +48,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 		// (ErrSnapshotStale). Layer 2 must still get a baseline here, or the very
 		// first post-deploy build — exactly the moment a producer regression is
 		// most likely — would go unchecked. The snapshot cannot seed the GRAPH across a version bump (no
-		// in-place Ladybug migration). Project its shape onto the current load set
+		// in-place the graph engine migration). Project its shape onto the current load set
 		// so deliberately excluded inventory does not look like lost topology.
 		// See ReadSnapshotShapeAnyVersion.
 		if errors.Is(err, ErrSnapshotStale) {
@@ -83,7 +83,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 		}
 	}
 
-	snap.Assets = filterLadybugAssets(snap.Assets, snap.Edges)
+	snap.Assets = filterEngineAssets(snap.Assets, snap.Edges)
 	ov := newReachOverlay(snap.Edges)
 
 	boosted, bfsErr := computeBoostedScores(ctx, snap.Assets, snap.Edges)

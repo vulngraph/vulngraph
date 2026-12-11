@@ -27,7 +27,7 @@ import (
 //	go test ./internal/cypher -run TestCorpusIsFresh -update
 //
 // Sources are read as text or Go syntax rather than imported, because
-// graphstore links the Ladybug engine and explore keeps its queries private.
+// graphstore links the graph engine and explore keeps its queries private.
 
 const repoRoot = "../.."
 

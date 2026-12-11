@@ -4,7 +4,7 @@
 
 import schema from "../../generated/graph-schema.json";
 
-// Cypher results label an edge with its Ladybug rel table (ExecutesAs,
+// Cypher results label an edge with its graph engine rel table (ExecutesAs,
 // ExposedToInternetK8sWorkload); the rest of the canvas speaks edge types
 // (executes_as). Rel tables split by endpoint label carry that label as a
 // suffix, so the lookup also tries the name without it.

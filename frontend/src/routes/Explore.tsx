@@ -118,7 +118,7 @@ function buildSuggestions(result: GraphResult | undefined): CypherExample[] {
 
 // Default query shown on first open — privilege escalation paths exist in every
 // real environment and immediately demonstrate the graph's value.
-// Multi-label [r:CanAssume|CanEscalateTo] doesn't return edge vars in Ladybug — nodes render
+// Multi-label [r:CanAssume|CanEscalateTo] doesn't return edge vars in the graph engine — nodes render
 // but edges are absent. CanEscalateTo is also Identity→Identity (no Identity nodes exist).
 // Use single-label CanAssume so the edge binding r is populated.
 const DEFAULT_QUERY =
@@ -208,7 +208,7 @@ export function Explore() {
   const cypherErr = runCypher.error as { status?: number; message?: string } | null;
 
   // Poll graph readiness so we can show "warming up" instead of empty silence.
-  // After a pod restart the worker restores its snapshot or rebuilds Ladybug from CH.
+  // After a pod restart the worker restores its snapshot or rebuilds the graph engine from CH.
   // A missing engine does not come back by polling, so it is polled slowly too.
   const graphStatus = useQuery({
     queryKey: ["graph-status"],
@@ -224,11 +224,11 @@ export function Explore() {
   const multiHopNotice = graphMultiHopNotice(graphStatus.data);
 
   // Track which library queries errored this session. A crashing query poisons
-  // Ladybug for all subsequent queries, so we mark it and prevent re-clicking.
-  // Lazy — no upfront probing, zero extra Ladybug load.
+  // The graph engine for all subsequent queries, so we mark it and prevent re-clicking.
+  // Lazy — no upfront probing, zero extra the graph engine load.
   const [failedQueryIds, setFailedQueryIds] = useState<Set<string>>(new Set());
 
-  // Compute query suggestions from the current graph result. Only shown when Ladybug
+  // Compute query suggestions from the current graph result. Only shown when the graph engine
   // is ready and the graph has returned nodes so we have type information to match on.
   const suggestions = useMemo(
     () => (graphStatus.data?.ready ? buildSuggestions(result) : []),
@@ -410,7 +410,7 @@ export function Explore() {
         </div>
       )}
 
-      {/* Engine-limit banner — a node table above one node group (ladybug#1341) */}
+      {/* Engine-limit banner — a node table above one node group (graph engine#1341) */}
       {multiHopNotice && (
         <div role="alert" className="mt-3 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber">
           {multiHopNotice}
@@ -597,7 +597,7 @@ function GraphResult({ result, centerId, navigate, onQueryFromNode, onLimit50 }:
       {isScalar ? (
         <ScalarResult columns={merged.columns ?? []} rows={scalarRows} />
       ) : merged.nodes.length === 0 ? (
-        <Empty message="No results. Try a different query or check the Ladybug schema — node labels include Asset, Repo, IamRole and K8sWorkload." />
+        <Empty message="No results. Try a different query or check the graph schema — node labels include Asset, Repo, IamRole and K8sWorkload." />
       ) : viewMode === "table" ? (
         <ResultTable nodes={merged.nodes} edges={merged.edges} navigate={navigate} />
       ) : tooMany ? (

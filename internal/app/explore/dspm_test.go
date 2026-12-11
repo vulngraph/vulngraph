@@ -227,7 +227,7 @@ func TestDSPMSummaryHandler_NoEngine(t *testing.T) {
 }
 
 func TestDSPMSummaryHandler_QueryError(t *testing.T) {
-	h := NewHandler(nil, &dspmFake{err: errors.New("ladybug down")})
+	h := NewHandler(nil, &dspmFake{err: errors.New("graph engine down")})
 	rec := httptest.NewRecorder()
 	h.DSPMSummary(rec, httptest.NewRequest(http.MethodGet, "/api/dspm/summary", nil))
 	require.Equal(t, http.StatusInternalServerError, rec.Code)

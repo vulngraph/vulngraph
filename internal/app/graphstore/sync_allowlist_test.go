@@ -33,13 +33,13 @@ func TestSyncEdgeTypesAreMapped(t *testing.T) {
 }
 
 // TestNamedQueryRelsAreFedBySync closes the gap that let connected_via_sg be
-// referenced by 7 named queries yet never loaded: a rel can be in ladybugRelSpec
-// (so it "exists" in Ladybug) while NO edge_type in asset.SyncEdgeTypes actually
+// referenced by 7 named queries yet never loaded: a rel can be in engineRelSpec
+// (so it "exists" in the graph engine) while NO edge_type in asset.SyncEdgeTypes actually
 // fetches edges for it — the query then silently returns empty (positive match)
 // or over-reports (negation). Every rel a named query traverses must be fed by a
 // synced edge_type, unless it's a documented known-gap.
 func TestNamedQueryRelsAreFedBySync(t *testing.T) {
-	// Rels loaded into Ladybug by at least one synced edge_type.
+	// Rels loaded into the graph engine by at least one synced edge_type.
 	fed := map[string]bool{}
 	for _, et := range asset.SyncEdgeTypes {
 		if rel, ok := RelTableFor(et); ok {
@@ -73,27 +73,27 @@ func TestNamedQueryRelsAreFedBySync(t *testing.T) {
 
 // TestUnwindQTablesExistInDDL catches the RunsImage class of bug: a rel table
 // appears in edgeUnwindQ (and thus edgeTypeToRel) but the CREATE REL TABLE
-// statement is missing from schemaDDL. At runtime Ladybug throws a binder error
+// statement is missing from schemaDDL. At runtime the graph engine throws a binder error
 // "Table X does not exist" and silently drops all edges of that type.
 func TestUnwindQTablesExistInDDL(t *testing.T) {
 	for relTable := range edgeUnwindQ {
 		if !strings.Contains(schemaDDL, "CREATE REL TABLE IF NOT EXISTS "+relTable+"(") {
 			t.Errorf("edgeUnwindQ has rel table %q but schemaDDL has no CREATE REL TABLE for it — "+
-				"Ladybug will throw a binder error at runtime and silently drop all edges of this type",
+				"The graph engine will throw a binder error at runtime and silently drop all edges of this type",
 				relTable)
 		}
 	}
 }
 
 // TestNeighborRelsMatchSchema ensures every rel label that neighbors traverses
-// (and the literal endpoint labels it pairs them with) actually exists in the Ladybug
+// (and the literal endpoint labels it pairs them with) actually exists in the graph engine
 // schema. neighbors emits these as literal Cypher, so a rel renamed/removed in
 // schemaDDL would only surface as a prepare error at runtime on /api/graph/expand —
 // this catches it at build time instead.
 func TestNeighborRelsMatchSchema(t *testing.T) {
 	for _, rs := range neighborRels {
 		// quoteLabel backtick-escapes "Group" to match the actual
-		// schemaDDL text — Ladybug's Cypher parser rejects the keyword bare.
+		// schemaDDL text — the graph engine's Cypher parser rejects the keyword bare.
 		decl := fmt.Sprintf("CREATE REL TABLE IF NOT EXISTS %s(FROM %s TO %s", rs.label, quoteLabel(rs.from), quoteLabel(rs.to))
 		if !strings.Contains(schemaDDL, decl) {
 			t.Errorf("neighborRels %q (%s→%s) has no matching REL TABLE in schemaDDL: want %q",

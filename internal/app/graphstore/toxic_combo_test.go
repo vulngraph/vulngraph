@@ -283,7 +283,7 @@ func toxicWorkload(t *testing.T, svc *Service, id string) bool {
 // engine: the Cypher an analyst or agent writes returns exactly the toxic entry
 // points, and a signal-only refresh that moves ONLY a role's privesc count (the
 // workloads' own rollup rows unchanged) rewrites the workloads that run as it, in
-// Ladybug and in the served signal cache — through the sync gate's signals path
+// The graph engine and in the served signal cache — through the sync gate's signals path
 // and through RefreshSignals directly.
 func TestToxicCombo_CypherAndSignalRefresh(t *testing.T) {
 	ctx := context.Background()

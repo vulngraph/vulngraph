@@ -14,12 +14,12 @@ export function graphNotReadyNotice(status: GraphStatus | undefined): string | n
     case "unknown":
       return "Graph engine state unknown — its build state could not be read, so results may be empty or queries may fail.";
     default:
-      return "Graph engine not ready — on restart Ladybug restores its saved snapshot, and rebuilds from ClickHouse only when the snapshot is missing or stale. Until a graph with nodes is loaded, queries return empty or fail.";
+      return "Graph engine not ready — on restart the graph engine restores its saved snapshot, and rebuilds from ClickHouse only when the snapshot is missing or stale. Until a graph with nodes is loaded, queries return empty or fail.";
   }
 }
 
 // graphMultiHopNotice is the Explore warning while a node table of the loaded
-// graph is above one engine node group (ladybug#1341), or null. Absent means
+// graph is above one engine node group (graph engine#1341), or null. Absent means
 // unmeasured, which says nothing either way, so it shows no warning and no
 // all-clear.
 export function graphMultiHopNotice(status: GraphStatus | undefined): string | null {

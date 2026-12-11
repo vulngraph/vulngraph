@@ -43,7 +43,7 @@ func checkBusyFirewallDelivery(t *testing.T, client *river.Client[pgx.Tx], conns
 	graphstore.NewHandler(graph).Register(workerMux)
 	worker := httptest.NewServer(workerMux)
 	defer worker.Close()
-	query := explore.NewHandler(nil, explore.NewLadybugRPCRepo(worker.URL, ""))
+	query := explore.NewHandler(nil, explore.NewEngineRPCRepo(worker.URL, ""))
 	assertExposure := func(net string, want bool) {
 		t.Helper()
 		body, err := json.Marshal(map[string]string{"query": "MATCH (v:Asset)-[:ExposedToInternet]->(i:Asset) WHERE v.id='project/vm/" + net + "' AND i.id='internet' RETURN count(*) AS n"})
@@ -129,7 +129,7 @@ func checkBusyFirewallDelivery(t *testing.T, client *river.Client[pgx.Tx], conns
 		require.NoError(t, err)
 		waitJob(correlateJob.Job.ID)
 		var rebuildID int64
-		require.NoError(t, pool.QueryRow(ctx, "SELECT max(id) FROM river_job WHERE kind='ladybug_rebuild' AND id>$1", correlateJob.Job.ID).Scan(&rebuildID))
+		require.NoError(t, pool.QueryRow(ctx, "SELECT max(id) FROM river_job WHERE kind='graph_rebuild' AND id>$1", correlateJob.Job.ID).Scan(&rebuildID))
 		waitJob(rebuildID)
 		assertExposure("target", wantOpen)
 		assertExposure("control", true)

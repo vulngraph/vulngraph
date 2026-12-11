@@ -43,7 +43,7 @@ type Translator interface {
 	Translate(ctx context.Context, nl string) (GraphQuerySpec, error)
 }
 
-// CypherTranslator converts natural language to a raw Ladybug Cypher query.
+// CypherTranslator converts natural language to a raw Cypher query.
 // reason.CypherTranslator implements this; nil disables the NL Cypher endpoint.
 type CypherTranslator interface {
 	TranslateToCypher(ctx context.Context, nl string) (string, error)
@@ -81,7 +81,7 @@ func WithCypherTranslator(t CypherTranslator) Option {
 	return func(s *Service) { s.cypherTranslator = t }
 }
 
-// TranslateAndRunCypher converts a natural-language question to Ladybug Cypher
+// TranslateAndRunCypher converts a natural-language question to Cypher
 // via the configured LLM provider, validates it is read-only, then executes it
 // against the graph. maxNodes/maxEdges are the caller's caps: <=0 uses the
 // defaults (500/2000), anything above the hard caps (2000/5000) is clamped.
@@ -93,7 +93,7 @@ func (s *Service) TranslateAndRunCypher(ctx context.Context, runner CypherRunner
 	if err != nil {
 		return Result{}, "", fmt.Errorf("TranslateAndRunCypher: translate: %w", err)
 	}
-	// Validate before any execution — LLM output never reaches Ladybug unvalidated.
+	// Validate before any execution — LLM output never reaches the graph engine unvalidated.
 	if !graphquery.IsReadOnly(cypher) {
 		return Result{}, cypher, fmt.Errorf("TranslateAndRunCypher: generated query is not a permitted read-only query")
 	}

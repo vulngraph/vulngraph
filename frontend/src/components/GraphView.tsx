@@ -63,7 +63,7 @@ export type GraphViewEdge = {
   label?: string; // edge_type
 };
 
-// sentinelEndpoint maps an edge whose endpoint the query didn't return (Ladybug emits
+// sentinelEndpoint maps an edge whose endpoint the query didn't return (graph engine emits
 // an empty id) to the well-known sentinel node it points at, so the edge can still
 // render. Today only internet-exposure edges have an unreturned endpoint.
 function sentinelEndpoint(label?: string): string {
@@ -120,7 +120,7 @@ export function GraphView({
   const [fullscreen, setFullscreen] = useState(false);
 
   // Exposure queries (…)-[:ExposedToInternet]->(:Asset {id:'internet'}) return the
-  // asset + edge but not the internet sentinel, so Ladybug emits the edge with an
+  // asset + edge but not the internet sentinel, so the graph engine emits the edge with an
   // EMPTY endpoint. Route those to a synthetic "internet" node so the hub-and-spoke
   // renders instead of disconnected dots. Edges still missing an endpoint are dropped.
   const edges = useMemo<GraphViewEdge[]>(() => {

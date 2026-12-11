@@ -1,6 +1,6 @@
 package graphnative
 
-// funcs_agg.go — Kùzu's percentile aggregates.
+// funcs_agg.go — the dialect's percentile aggregates.
 
 import (
 	"math"
@@ -10,7 +10,7 @@ import (
 )
 
 // percentile binds PERCENTILECONT(x, p) and PERCENTILEDISC(x, p): x numeric
-// and p a constant between 0 and 1 (named as Kùzu names them, measured:
+// and p a constant between 0 and 1 (named as the dialect names them, measured:
 // PERCENTILECONT(x,0.500000)).
 func (b *binder) percentile(name string, arg *cexpr, args []cypher.Expr) (float64, string) {
 	if !arg.k.numeric() && arg.k != tAny {

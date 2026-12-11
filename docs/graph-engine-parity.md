@@ -1,6 +1,6 @@
 # Graph engine parity harness
 
-The native graph engine replaces LadybugDB only when it gives the same answers
+The native graph engine replaces EngineDB only when it gives the same answers
 ([ADR 101](adr/101-native-graph-engine.md)). The differential harness runs both engines
 over the same graphs and fails on any difference. It is ordinary Go tests, and the
 `graph engine parity harness` CI job runs them at full size on the `native-graph-engine`
@@ -37,15 +37,15 @@ minimal repro:
 - `parityGaps`: open divergences, where the native engine still has to change. It is
   empty at present.
 - `parityDeviations`: divergences decided in the native engine's favour. Four are
-  Ladybug bugs the native engine does not copy. In the other two the native engine keeps
+  The graph engine bugs the native engine does not copy. In the other two the native engine keeps
   openCypher's answer: `x CONTAINS ''` is true, and `label()` of a NULL is NULL. The
   other deviations are pinned in `parity_deviation_test.go` and the
-  `TestEngineParity_*Deviation` tests: Ladybug's LIMIT overrun, ACYCLIC walks that
+  `TestEngineParity_*Deviation` tests: the graph engine's LIMIT overrun, ACYCLIC walks that
   repeat a node, and a TIMESTAMP's ignored UTC offset.
 
 A generated query that matches an entry in either list does not fail.
 `TestEngineParity_Quarantine` checks that every repro still diverges, so a fix or a
-Ladybug change fails it until the entry is deleted. `GRAPH_PARITY_QUARANTINE=strict`
+The graph engine change fails it until the entry is deleted. `GRAPH_PARITY_QUARANTINE=strict`
 fails on every open gap. The deviations stay pinned.
 
 ## Running it
@@ -71,7 +71,7 @@ go test ./internal/app/graphstore -run NONE -bench EngineCorpus -benchtime 1x
 
 ## Adding your saved queries
 
-Saved queries are part of the contract: a detection that ran on Ladybug must give the
+Saved queries are part of the contract: a detection that ran on the graph engine must give the
 same answer on the native engine. To test your own, export them from a running
 deployment and drop the file into the harness:
 

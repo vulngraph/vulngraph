@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// The lexer follows LadybugDB's Cypher.g4 lexer rules (the tag
+// The lexer follows EngineDB's Cypher.g4 lexer rules (the tag
 // scripts/fetch-ladybug.sh pins), with two deliberate refusals carried over
 // from graphquery's guard:
 //
@@ -164,7 +164,7 @@ func (l *lexer) lexString(start Pos) (token, *Error) {
 			return token{kind: tokString, text: b.String(), pos: start, end: l.off}, nil
 		case '\\':
 			if rest := l.src[i+1:]; len(rest) > 0 && (rest[0] == 'x' || rest[0] == 'X') {
-				// Kùzu's grammar accepts \xHH but keeps it as written: four
+				// the dialect's grammar accepts \xHH but keeps it as written: four
 				// characters, not a byte (measured: size('\x00z') is 5).
 				if _, ok := hexValue(rest[1:], 2); ok {
 					b.WriteString(l.src[i : i+4])

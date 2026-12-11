@@ -241,14 +241,14 @@ func blastRadiusCount(q GraphQuerier, seedID string, depth int) (int, error) {
 
 // blastRadiusGraph is the Go-orchestrated implementation of the blast_radius and
 // full_blast_radius_3hop named queries: it seeds and traverses across every
-// Ladybug node label, not just the generic Asset label — a Cypher form
+// The graph engine node label, not just the generic Asset label — a Cypher form
 // hardcoded to Asset would silently return empty for a
 // k8s_*/subnet/ec2_instance/security_group seed id. Each edge is walked in its attacker
 // direction (blastWalkDir).
 //
 // Edge types are captured in a typed second pass (blastRadiusEdges) once the
 // visited node set is final: the hop queries return ids only, and the label is
-// always known in Go from ladybugRelSpec, exactly like neighbors() does for the
+// always known in Go from engineRelSpec, exactly like neighbors() does for the
 // structured expand view.
 func blastRadiusGraph(q GraphQuerier, seedID string, hops int, budget QueryBudget) (explore.Result, error) {
 	if hops <= 0 || hops > 5 {
@@ -308,8 +308,8 @@ func blastRadiusGraph(q GraphQuerier, seedID string, hops int, budget QueryBudge
 }
 
 // blastRadiusEdges resolves typed edges between nodes in the visited set,
-// one bounded query per loaded rel table (ladybugRelSpec — every rel actually
-// loaded into Ladybug, not just the curated Expand-flagged subset neighbors()
+// one bounded query per loaded rel table (engineRelSpec — every rel actually
+// loaded into the graph engine, not just the curated Expand-flagged subset neighbors()
 // uses for the structured UI: blast radius needs to be as comprehensive as
 // the untyped hop-BFS that found these nodes in the first place). Endpoints
 // are constrained to the visited id set on both sides so this stays a bounded
@@ -329,7 +329,7 @@ func blastRadiusEdges(q GraphQuerier, ids []string, limit int) ([]explore.Edge, 
 	args := map[string]any{"ids": idList}
 
 	var edges []explore.Edge
-	for relTable, spec := range ladybugRelSpec {
+	for relTable, spec := range engineRelSpec {
 		if len(edges) >= limit {
 			break
 		}

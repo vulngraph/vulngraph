@@ -10,7 +10,7 @@ import (
 )
 
 func TestWorkerStatusServiceIncludesUnreadyWithoutChangingQueryService(t *testing.T) {
-	rendered := helmRender(t, "--set", "ladybug.enabled=true")
+	rendered := helmRender(t, "--set", "graph engine.enabled=true")
 	decoder := yaml.NewDecoder(strings.NewReader(rendered))
 	services := map[string]map[string]any{}
 	for {
@@ -26,15 +26,15 @@ func TestWorkerStatusServiceIncludesUnreadyWithoutChangingQueryService(t *testin
 		meta := doc["metadata"].(map[string]any)
 		services[meta["name"].(string)] = doc["spec"].(map[string]any)
 	}
-	status := services["graph-ladybug-status"]
-	query := services["graph-ladybug-internal"]
+	status := services["graph-engine-status"]
+	query := services["graph-engine-internal"]
 	require.NotNil(t, status)
 	require.NotNil(t, query)
 	require.Equal(t, true, status["publishNotReadyAddresses"])
 	require.NotEqual(t, true, query["publishNotReadyAddresses"])
 	require.Equal(t, query["selector"], status["selector"])
-	require.Contains(t, rendered, "value: http://graph-ladybug-status:8090")
-	require.Contains(t, rendered, "value: http://graph-ladybug-internal:8090")
+	require.Contains(t, rendered, "value: http://graph-engine-status:8090")
+	require.Contains(t, rendered, "value: http://graph-engine-internal:8090")
 	require.Contains(t, rendered, `exec: { command: ["/graph", "healthcheck", "worker"] }`)
-	require.Contains(t, rendered, "name: LADYBUG_RPC_SECRET")
+	require.Contains(t, rendered, "name: GRAPH_RPC_SECRET")
 }

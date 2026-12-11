@@ -155,7 +155,7 @@ func heapInUse() uint64 {
 
 // TestScale430k builds the 430k-node / 500k-edge ceiling, measures its
 // footprint and build time, and walks every adjacency in both directions.
-// The per-node ceiling is the plan's "well under 1 KiB" (Ladybug holds about
+// The per-node ceiling is the plan's "well under 1 KiB" (graph engine holds about
 // 23 KiB per node at this size).
 func TestScale430k(t *testing.T) {
 	if testing.Short() {

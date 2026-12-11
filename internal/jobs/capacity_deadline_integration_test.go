@@ -22,9 +22,9 @@ import (
 
 // Preserve the production placement: graph admission is inside Work, where
 // River has installed Worker.Timeout, rather than in global middleware.
-type shortCapacityGraphWorker struct{ LadybugRebuildWorker }
+type shortCapacityGraphWorker struct{ EngineRebuildWorker }
 
-func (*shortCapacityGraphWorker) Timeout(*river.Job[LadybugRebuildArgs]) time.Duration {
+func (*shortCapacityGraphWorker) Timeout(*river.Job[EngineRebuildArgs]) time.Duration {
 	return 50 * time.Millisecond
 }
 
@@ -73,11 +73,11 @@ func TestCapacityGraphAdmissionDeadlineDoesNotSpendRiverAttempt(t *testing.T) {
 	<-started
 	syncer := &capacityGraphSyncer{controller: controller}
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &shortCapacityGraphWorker{LadybugRebuildWorker{ladybug: syncer}})
+	river.AddWorker(workers, &shortCapacityGraphWorker{EngineRebuildWorker{engine: syncer}})
 	queue := "capacity_deadline_" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: map[string]river.QueueConfig{queue: {MaxWorkers: 1}}, Middleware: WorkerMiddleware(controller, nil)})
 	require.NoError(t, err)
-	inserted, err := client.Insert(ctx, LadybugRebuildArgs{}, &river.InsertOpts{Queue: queue, MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByQueue: true}})
+	inserted, err := client.Insert(ctx, EngineRebuildArgs{}, &river.InsertOpts{Queue: queue, MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByQueue: true}})
 	require.NoError(t, err)
 	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM river_job WHERE id=$1", inserted.Job.ID) }()
 	require.NoError(t, client.Start(ctx))

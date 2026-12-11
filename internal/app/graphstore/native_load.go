@@ -1,8 +1,8 @@
 package graphstore
 
 // native_load.go — loading and refreshing the native engine with the
-// semantics of the Ladybug COPY loader (ladybug_copy.go), sentinel seed
-// (ladybug_unwind.go) and UNWIND … SET writer (ladybug_engine.go).
+// semantics of the graph engine COPY loader (engine_copy.go), sentinel seed
+// (engine_unwind.go) and UNWIND … SET writer (engine_engine.go).
 
 import (
 	"fmt"
@@ -20,7 +20,7 @@ var (
 )
 
 // parseSchemaDDL reads schemaDDL's tables in creation order: the order that
-// fixes Ladybug's table ids, so the native engine's element ids match.
+// fixes the graph engine's table ids, so the native engine's element ids match.
 func parseSchemaDDL(ddl string) ([]graphnative.TableDef, error) {
 	unquote := func(s string) string { return strings.Trim(strings.TrimSpace(s), "`") }
 	var defs []graphnative.TableDef
@@ -105,7 +105,7 @@ func (l *nativeLoader) SeedSentinels(internetScore, secretScore uint8) error {
 			return fmt.Errorf("%s sentinel: %w", s.id, err)
 		}
 	}
-	// The UNWIND CREATE is one statement: in Ladybug a single DataClass id
+	// The UNWIND CREATE is one statement: in the graph engine a single DataClass id
 	// already loaded fails it whole, and no sentinel is created (measured).
 	// loadGraph logs the error as a warning and the load goes on.
 	for _, id := range dataClassSentinelIDs {
@@ -156,7 +156,7 @@ func (l *nativeLoader) Finish() (map[string]int64, error) {
 
 func (l *nativeLoader) Close() {}
 
-// duplicateKeyError is Ladybug's message for a CREATE that repeats a
+// duplicateKeyError is the graph engine's message for a CREATE that repeats a
 // primary key, word for word, so the logged warning reads the same.
 type duplicateKeyError string
 

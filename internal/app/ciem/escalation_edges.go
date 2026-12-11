@@ -18,7 +18,7 @@ import (
 // of which are skipped, so a writer reading it produces no edges at all.
 //
 // dst is looked up in the analysed asset set rather than trusted: an edge to an
-// id that is not an asset is dropped at Ladybug load with no signal. A target in
+// id that is not an asset is dropped at the graph engine load with no signal. A target in
 // another account (swept separately) is therefore skipped and counted in
 // dangling, not written blind.
 func EscalationEdges(input []asset.Asset, paths []PrivescResult) (edges []asset.Edge, dangling int) {

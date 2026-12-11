@@ -25,7 +25,7 @@ func NewNodeSignals() NodeSignals {
 	return NodeSignals{InternetHops: ReachUnknown}
 }
 
-// Ladybug INT32 projections may arrive as native signed integers. Only those
+// The graph engine INT32 projections may arrive as native signed integers. Only those
 // types are observations. In particular NULL and a missing column are unknown.
 func clampInternetHops(v any) explore.ReachDistance {
 	switch h := v.(type) {

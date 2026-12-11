@@ -2,8 +2,8 @@ package graphstore
 
 // engine.go — the seam between graphstore and the graph engine that holds a
 // built graph. Everything graphstore does to an engine goes through these
-// interfaces, in engine-neutral types; the Ladybug implementation lives in the
-// ladybug_*.go files (TestEngineAgnosticFilesDoNotImportLadybug).
+// interfaces, in engine-neutral types; the graph engine implementation lives in the
+// ladybug_*.go files (TestEngineAgnosticFilesDoNotImportEngine).
 
 import (
 	"context"
@@ -128,12 +128,12 @@ type GraphLoader interface {
 	// CommitNodes stores every node added so far.
 	CommitNodes() error
 	// SeedSentinels creates the synthetic nodes rels point at (seedSentinels
-	// in ladybug_unwind.go): the internet and wildcard-secret Asset nodes,
+	// in engine_unwind.go): the internet and wildcard-secret Asset nodes,
 	// carrying the given scores and replacing the other columns of an asset
 	// loaded under the same id, and the DataClass classification targets.
 	SeedSentinels(internetScore, secretScore uint8) error
 	// RelRow adds one rel whose endpoints are both loaded under the labels the
-	// rel table declares. props are in ladybugRelSpec[relTable].prop order;
+	// rel table declares. props are in engineRelSpec[relTable].prop order;
 	// they must not be retained.
 	RelRow(relTable, src, dst string, props []any) error
 	// Finish stores every rel and returns the row count of each node table

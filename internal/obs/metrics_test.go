@@ -33,11 +33,11 @@ graph_connector_stale{connector="gcp-legacy"} 1
 # TYPE graph_river_queue_depth gauge
 graph_river_queue_depth{queue="enrich",state="running"} 1
 graph_river_queue_depth{queue="sync",state="available"} 3
-# HELP graph_ladybug_node_count Nodes in the current in-memory graph.
-# TYPE graph_ladybug_node_count gauge
-graph_ladybug_node_count 200000
+# HELP graph_engine_node_count Nodes in the current in-memory graph.
+# TYPE graph_engine_node_count gauge
+graph_engine_node_count 200000
 `
-	names := []string{"graph_river_queue_depth", "graph_ladybug_node_count", "graph_connector_stale"}
+	names := []string{"graph_river_queue_depth", "graph_engine_node_count", "graph_connector_stale"}
 	if err := testutil.GatherAndCompare(m.Registry(), strings.NewReader(want), names...); err != nil {
 		t.Fatalf("live collector output mismatch:\n%v", err)
 	}
@@ -69,7 +69,7 @@ func TestNilSourcesEmitNothing(t *testing.T) {
 	m := New()
 	m.RegisterSources(Sources{}) // all callbacks nil
 	// Should not panic and should emit no live-gauge families.
-	for _, name := range []string{"graph_river_queue_depth", "graph_ladybug_node_count", "graph_connector_stale", "graph_connector_partial_streak"} {
+	for _, name := range []string{"graph_river_queue_depth", "graph_engine_node_count", "graph_connector_stale", "graph_connector_partial_streak"} {
 		if n := testutil.CollectAndCount(m.Registry(), name); n != 0 {
 			t.Errorf("expected 0 samples for %s with nil sources, got %d", name, n)
 		}
@@ -88,7 +88,7 @@ func TestObserveJobAndRebuildRecord(t *testing.T) {
 	if got := testutil.ToFloat64(m.jobRuns.WithLabelValues("enrich", "EnrichWorker", "error")); got != 1 {
 		t.Errorf("job_runs_total error = %v, want 1", got)
 	}
-	if n := testutil.CollectAndCount(m.Registry(), "graph_ladybug_rebuild_duration_seconds"); n == 0 {
+	if n := testutil.CollectAndCount(m.Registry(), "graph_engine_rebuild_duration_seconds"); n == 0 {
 		t.Error("expected rebuild duration histogram to have samples")
 	}
 }
@@ -393,34 +393,34 @@ func TestEdgeTypeParityGaugeEmitsPerOutcome(t *testing.T) {
 	})
 
 	want := `
-# HELP graph_ladybug_edge_type_rows Per edge_type, the last graph build's ClickHouse→Ladybug accounting, split by outcome: fetched (rows read out of graph_edges), loaded (rows in Ladybug), label_mismatch (endpoint node present under a DIFFERENT label than the rel declares — ALWAYS a bug), endpoint_absent (endpoint not in the inventory at all — a dangling reference, budgeted per edge type in internal/graphschema), endpoint_expired (endpoint is an ephemeral resource that is GONE — a corpse edge inside the 48h freshness window whose pod died past the 72h liveness cut; correct to drop, never a loss), not_loaded (rel deliberately gated out of Ladybug). The four drop outcomes plus loaded sum to fetched. This is the standing detector for the label-mismatch bug class: no aggregate can see it, because an edge type losing 100% of its rows is invisible inside a six-figure edges_dropped total, and rel-level counts cannot resolve it either since several edge types share one rel table. Alert on outcome="label_mismatch" going nonzero for any edge_type, on graph_ladybug_edge_dangling_over_budget, on graph_ladybug_edge_expired_share_step_change, and on outcome="loaded" falling to zero for a type whose fetched is nonzero. Never alert on the LEVEL of endpoint_expired: that level is by design for a type whose drops are dominated by ephemeral churn. graph_ladybug_edge_expired_share_step_change alerts on a STEP in that level instead.
-# TYPE graph_ladybug_edge_type_rows gauge
-graph_ladybug_edge_type_rows{edge_type="can_assume",outcome="endpoint_absent"} 384
-graph_ladybug_edge_type_rows{edge_type="can_assume",outcome="endpoint_expired"} 0
-graph_ladybug_edge_type_rows{edge_type="can_assume",outcome="fetched"} 9000
-graph_ladybug_edge_type_rows{edge_type="can_assume",outcome="label_mismatch"} 0
-graph_ladybug_edge_type_rows{edge_type="can_assume",outcome="loaded"} 8616
-graph_ladybug_edge_type_rows{edge_type="can_assume",outcome="not_loaded"} 0
-graph_ladybug_edge_type_rows{edge_type="executes_as",outcome="endpoint_absent"} 0
-graph_ladybug_edge_type_rows{edge_type="executes_as",outcome="endpoint_expired"} 14319
-graph_ladybug_edge_type_rows{edge_type="executes_as",outcome="fetched"} 86167
-graph_ladybug_edge_type_rows{edge_type="executes_as",outcome="label_mismatch"} 0
-graph_ladybug_edge_type_rows{edge_type="executes_as",outcome="loaded"} 71848
-graph_ladybug_edge_type_rows{edge_type="executes_as",outcome="not_loaded"} 0
-graph_ladybug_edge_type_rows{edge_type="federated_access",outcome="endpoint_absent"} 0
-graph_ladybug_edge_type_rows{edge_type="federated_access",outcome="endpoint_expired"} 0
-graph_ladybug_edge_type_rows{edge_type="federated_access",outcome="fetched"} 382
-graph_ladybug_edge_type_rows{edge_type="federated_access",outcome="label_mismatch"} 98
-graph_ladybug_edge_type_rows{edge_type="federated_access",outcome="loaded"} 284
-graph_ladybug_edge_type_rows{edge_type="federated_access",outcome="not_loaded"} 0
-graph_ladybug_edge_type_rows{edge_type="member_of_zone",outcome="endpoint_absent"} 0
-graph_ladybug_edge_type_rows{edge_type="member_of_zone",outcome="endpoint_expired"} 0
-graph_ladybug_edge_type_rows{edge_type="member_of_zone",outcome="fetched"} 100
-graph_ladybug_edge_type_rows{edge_type="member_of_zone",outcome="label_mismatch"} 0
-graph_ladybug_edge_type_rows{edge_type="member_of_zone",outcome="loaded"} 0
-graph_ladybug_edge_type_rows{edge_type="member_of_zone",outcome="not_loaded"} 100
+# HELP graph_engine_edge_type_rows Per edge_type, the last graph build's ClickHouse→Engine accounting, split by outcome: fetched (rows read out of graph_edges), loaded (rows in Engine), label_mismatch (endpoint node present under a DIFFERENT label than the rel declares — ALWAYS a bug), endpoint_absent (endpoint not in the inventory at all — a dangling reference, budgeted per edge type in internal/graphschema), endpoint_expired (endpoint is an ephemeral resource that is GONE — a corpse edge inside the 48h freshness window whose pod died past the 72h liveness cut; correct to drop, never a loss), not_loaded (rel deliberately gated out of Engine). The four drop outcomes plus loaded sum to fetched. This is the standing detector for the label-mismatch bug class: no aggregate can see it, because an edge type losing 100% of its rows is invisible inside a six-figure edges_dropped total, and rel-level counts cannot resolve it either since several edge types share one rel table. Alert on outcome="label_mismatch" going nonzero for any edge_type, on graph_engine_edge_dangling_over_budget, on graph_engine_edge_expired_share_step_change, and on outcome="loaded" falling to zero for a type whose fetched is nonzero. Never alert on the LEVEL of endpoint_expired: that level is by design for a type whose drops are dominated by ephemeral churn. graph_engine_edge_expired_share_step_change alerts on a STEP in that level instead.
+# TYPE graph_engine_edge_type_rows gauge
+graph_engine_edge_type_rows{edge_type="can_assume",outcome="endpoint_absent"} 384
+graph_engine_edge_type_rows{edge_type="can_assume",outcome="endpoint_expired"} 0
+graph_engine_edge_type_rows{edge_type="can_assume",outcome="fetched"} 9000
+graph_engine_edge_type_rows{edge_type="can_assume",outcome="label_mismatch"} 0
+graph_engine_edge_type_rows{edge_type="can_assume",outcome="loaded"} 8616
+graph_engine_edge_type_rows{edge_type="can_assume",outcome="not_loaded"} 0
+graph_engine_edge_type_rows{edge_type="executes_as",outcome="endpoint_absent"} 0
+graph_engine_edge_type_rows{edge_type="executes_as",outcome="endpoint_expired"} 14319
+graph_engine_edge_type_rows{edge_type="executes_as",outcome="fetched"} 86167
+graph_engine_edge_type_rows{edge_type="executes_as",outcome="label_mismatch"} 0
+graph_engine_edge_type_rows{edge_type="executes_as",outcome="loaded"} 71848
+graph_engine_edge_type_rows{edge_type="executes_as",outcome="not_loaded"} 0
+graph_engine_edge_type_rows{edge_type="federated_access",outcome="endpoint_absent"} 0
+graph_engine_edge_type_rows{edge_type="federated_access",outcome="endpoint_expired"} 0
+graph_engine_edge_type_rows{edge_type="federated_access",outcome="fetched"} 382
+graph_engine_edge_type_rows{edge_type="federated_access",outcome="label_mismatch"} 98
+graph_engine_edge_type_rows{edge_type="federated_access",outcome="loaded"} 284
+graph_engine_edge_type_rows{edge_type="federated_access",outcome="not_loaded"} 0
+graph_engine_edge_type_rows{edge_type="member_of_zone",outcome="endpoint_absent"} 0
+graph_engine_edge_type_rows{edge_type="member_of_zone",outcome="endpoint_expired"} 0
+graph_engine_edge_type_rows{edge_type="member_of_zone",outcome="fetched"} 100
+graph_engine_edge_type_rows{edge_type="member_of_zone",outcome="label_mismatch"} 0
+graph_engine_edge_type_rows{edge_type="member_of_zone",outcome="loaded"} 0
+graph_engine_edge_type_rows{edge_type="member_of_zone",outcome="not_loaded"} 100
 `
-	if err := testutil.GatherAndCompare(m.Registry(), strings.NewReader(want), "graph_ladybug_edge_type_rows"); err != nil {
+	if err := testutil.GatherAndCompare(m.Registry(), strings.NewReader(want), "graph_engine_edge_type_rows"); err != nil {
 		t.Fatalf("edge-type parity gauge mismatch:\n%v", err)
 	}
 }
@@ -718,7 +718,7 @@ func TestAssetFetchCompleteGaugeIsIndependentOfEdgeFetch(t *testing.T) {
 		require.NoError(t, err)
 		var got *float64
 		for _, mf := range mfs {
-			if mf.GetName() == "graph_ladybug_asset_fetch_complete" {
+			if mf.GetName() == "graph_engine_asset_fetch_complete" {
 				v := mf.GetMetric()[0].GetGauge().GetValue()
 				got = &v
 			}

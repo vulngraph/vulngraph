@@ -1,9 +1,9 @@
 package graphnative
 
-// unify.go — the common type Kùzu casts a list literal's elements, CASE's
+// unify.go — the common type the dialect casts a list literal's elements, CASE's
 // results and COALESCE's arguments to, and the CAST it names each cast by.
 
-// unifyMode picks the target as Kùzu does for each form (measured):
+// unifyMode picks the target as the dialect does for each form (measured):
 // a list, COALESCE or IFNULL takes its first non-STRING type, so ['a', 1]
 // fails as "expected INT64"; CASE takes its first type, so
 // THEN 'x' ELSE 1 casts 1 to STRING. Numbers widen to the widest in both.
@@ -52,7 +52,7 @@ func unify(items []*cexpr, mode unifyMode) kind {
 }
 
 // castTo is e implicitly cast to k: numbers widen, anything but a node,
-// rel or path becomes a STRING; any other cast is refused, as Ladybug's
+// rel or path becomes a STRING; any other cast is refused, as the graph engine's
 // binder refuses it.
 func castTo(e *cexpr, k kind) *cexpr {
 	switch {

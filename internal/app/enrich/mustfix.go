@@ -133,7 +133,7 @@ func IsNetworkReachableResource(rt string) bool {
 
 // ReachabilityEvidenced reports whether a finding's must-fix classification
 // carries POSITIVE internet-reachability evidence from the deterministic layer
-// (Ladybug internet-hops BFS): must_fix/elevated with a reachability-based reason.
+// (graph engine internet-hops BFS): must_fix/elevated with a reachability-based reason.
 // Kept next to mustFixReason so the phrase matching and the phrasing can never
 // drift apart. The adjudicator's corroboration gate uses it: a severity demotion
 // that contradicts deterministic reachability evidence is flagged for review,
@@ -215,14 +215,14 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 	// Only ask the network-reachability BFS about a resource type where that
 	// question is meaningful (IsNetworkReachableResource) or an identity (its
 	// own reachable-FROM framing, handled inside classifyMustFix). Every other
-	// type — anything Ladybug syncs for a reason OTHER than reachability scoring,
+	// type — anything the graph engine syncs for a reason OTHER than reachability scoring,
 	// e.g. ecr_repository (added purely to seed repository-policy-public
 	// exposure edges) — must never reach reach.InternetHops at all: it comes
 	// back reachKnown=true, reachable=false (an edgeless node, not a proven
 	// unreachable one), and classifyMustFix's unreachable-demote rule then
 	// reads that absence of data as positive "no attack path" evidence. Gating
 	// here (not just for the types known to trip it today) means the next
-	// resource type added to Ladybug's sync set for an unrelated edge can't
+	// resource type added to the graph engine's sync set for an unrelated edge can't
 	// silently trip this same category error again.
 	if reach != nil && (IsNetworkReachableResource(f.ResourceType) || in.identity) {
 		if hops, ok, err := reach.InternetHops(ctx, f.ResourceID); err == nil && ok {

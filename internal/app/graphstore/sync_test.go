@@ -36,7 +36,7 @@ func (s stubSignals) SignalsByResource(context.Context) (map[string]NodeSignals,
 }
 
 // TestSyncFromSources_ProjectsSignalsAndEdges exercises the whole rebuild path on an
-// in-memory Ladybug: it covers the INT32 signal round-trip, the edge allowlist
+// in-memory the graph engine: it covers the INT32 signal round-trip, the edge allowlist
 // mapping (has_role must reach the graph), the topology-derived exposed/toxic
 // signals, and the build-and-swap (the graph is queryable after sync).
 func TestSyncFromSources_ProjectsSignalsAndEdges(t *testing.T) {
@@ -85,7 +85,7 @@ func TestSyncFromSources_ProjectsSignalsAndEdges(t *testing.T) {
 
 	// Edge mapping: the has_role edge (Asset→IamRole) must be present — proves the
 	// allowlisted type reached the graph rather than being silently dropped. Use a
-	// label-specific pattern so the assertion holds regardless of Ladybug's type() support.
+	// label-specific pattern so the assertion holds regardless of the graph engine's type() support.
 	roleRes, err := svc.RunCypher(ctx,
 		`MATCH (:Asset {id: 'lb-1'})-[:HasRole]->(d:IamRole) RETURN d`, 100, 100)
 	require.NoError(t, err)
@@ -118,7 +118,7 @@ func TestRunCypher_ScalarResults(t *testing.T) {
 		0, stubAssets{assets}, stubEdges{nil}, stubSignals{nil}))
 
 	// Aggregate: count of assets. Must come back as one scalar row, zero nodes —
-	// the value itself is Ladybug's node count, which we don't couple to here; the
+	// the value itself is the graph engine's node count, which we don't couple to here; the
 	// point is the scalar surfaces at all (the bug returned an empty graph).
 	agg, err := svc.RunCypher(ctx, `MATCH (n:Asset) RETURN count(n) AS n`, 100, 100)
 	require.NoError(t, err)
@@ -129,7 +129,7 @@ func TestRunCypher_ScalarResults(t *testing.T) {
 	require.True(t, ok, "count must surface as an int64 scalar, got %T", agg.Rows[0]["n"])
 	require.Positive(t, n)
 
-	// Node query: still returns nodes (the two seeded assets plus Ladybug's built-in
+	// Node query: still returns nodes (the two seeded assets plus the graph engine's built-in
 	// internet/secret sentinels), and no scalar rows.
 	nodesRes, err := svc.RunCypher(ctx, `MATCH (n:Asset) RETURN n`, 100, 100)
 	require.NoError(t, err)
@@ -147,7 +147,7 @@ func TestRunCypher_ScalarResults(t *testing.T) {
 }
 
 // TestRunCypher_ContainsDataTraversable guards the DSPM route: contains_data edges
-// (Asset→DataClass) must be loaded into Ladybug so `MATCH (a)-[:ContainsData]->(dc)`
+// (Asset→DataClass) must be loaded into the graph engine so `MATCH (a)-[:ContainsData]->(dc)`
 // returns the classified assets. Regressing this to a not-loaded drop empties the whole
 // DSPM page — the exact bug this test exists to catch.
 func TestRunCypher_ContainsDataTraversable(t *testing.T) {
@@ -179,7 +179,7 @@ func TestRunCypher_ContainsDataTraversable(t *testing.T) {
 }
 
 // TestRunCypher_EncryptedPublicSignals guards the DSPM data-store signals: the
-// encrypted/public node columns must project from asset Metadata into Ladybug so
+// encrypted/public node columns must project from asset Metadata into the graph engine so
 // "unencrypted sensitive data" and "publicly-accessible store" queries work.
 func TestRunCypher_EncryptedPublicSignals(t *testing.T) {
 	ctx := context.Background()
@@ -339,7 +339,7 @@ func TestNamedQueries_ReturnGraph(t *testing.T) {
 	nodes = blast.Nodes
 	require.True(t, ids(nodes)["role-1"], "blast_radius missing role-1: %v", ids(nodes))
 
-	// BlastRadiusCount uses the same label(reached) IN [...] predicate (Ladybug has no
+	// BlastRadiusCount uses the same label(reached) IN [...] predicate (graph engine has no
 	// node-label WHERE predicate); from i-1 it reaches role-1 (and the internet node).
 	count, err := svc.BlastRadiusCount(ctx, "i-1", 3)
 	require.NoError(t, err)
@@ -364,5 +364,5 @@ func TestBlastRadiusCountTracksTopology(t *testing.T) {
 	require.Equal(t, 2, after)
 	svc.Close()
 	_, err = svc.BlastRadiusCount(ctx, "lb-a", 2)
-	require.ErrorIs(t, err, ErrLadybugUnavailable)
+	require.ErrorIs(t, err, ErrEngineUnavailable)
 }

@@ -37,7 +37,7 @@ func TestGitHubVisibilityFixtureReplay(t *testing.T) {
 			cloud := (&correlate.CIAccess{}).Correlate(correlate.NewGraph(fixture.Assets))
 			require.Len(t, cloud, 2*n)
 			fixture.Edges = append(fixture.Edges, cloud...)
-			assets := filterLadybugAssets(fixture.Assets, fixture.Edges)
+			assets := filterEngineAssets(fixture.Assets, fixture.Edges)
 			require.Len(t, assets, 4*n+4)
 			runtime.GC()
 			var before, after runtime.MemStats

@@ -15,7 +15,7 @@ import (
 
 const (
 	// defaultQueryTimeout caps ordinary Cypher queries (named queries, RunCypher).
-	// Prevents a runaway traversal from holding the Ladybug read pool indefinitely.
+	// Prevents a runaway traversal from holding the graph engine read pool indefinitely.
 	defaultQueryTimeout = explore.CypherQueryTimeout
 
 	// blastRadiusTimeout is used for known-expensive blast_radius* named queries
@@ -95,7 +95,7 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 	adj := s.blastAdj.Load()
 	s.mu.RUnlock()
 	if !open {
-		return 0, ErrLadybugUnavailable
+		return 0, ErrEngineUnavailable
 	}
 	if adj != nil {
 		if _, loaded := adj.meta[seedID]; !loaded {
@@ -201,7 +201,7 @@ func (s *Service) RunNamedQuery(ctx context.Context, name string, params map[str
 
 	// blast_radius and full_blast_radius_3hop are Go-orchestrated — see
 	// runBlastRadiusNamedQuery (repo_cypher.go) for why. Their walk is one hop
-	// per query, which ladybug#1341 does not affect, so they carry no flag.
+	// per query, which graph engine#1341 does not affect, so they carry no flag.
 	if handled, ns, es, tr, rerr := s.runBlastRadiusNamedQuery(ctx, name, params); handled {
 		return explore.Result{Nodes: ns, Edges: es, Truncated: tr}, rerr
 	}
@@ -327,12 +327,12 @@ func (s *Service) IsExposedEdge(ctx context.Context, id string) (bool, error) {
 
 // NodeSignals returns the finding-derived signal columns for an asset: whether
 // it is internet-exposed, its highest finding score, and its privilege-escalation
-// finding count. These are pre-computed during Ladybug sync from the finding rollup
+// finding count. These are pre-computed during the graph engine sync from the finding rollup
 // so this is a single in-memory point lookup with no ClickHouse reads.
 // Returns zero-values when the node is not found (best-effort).
 //
 // Results are cached in nodeSignalsCache for the lifetime of the current graph.
-// This eliminates redundant Ladybug mutex serialisation when the same resourceID is
+// This eliminates redundant the graph engine mutex serialisation when the same resourceID is
 // looked up multiple times per finding enrichment (fingerprint + AttackPaths +
 // ToxicCombo all call this for the same ID). Cache is cleared on SyncFromSources.
 //
@@ -371,7 +371,7 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 }
 
 // TryNodeSignals is the non-blocking variant of NodeSignals: it returns
-// ErrPoolBusy immediately when every Ladybug connection is in use, instead of
+// ErrPoolBusy immediately when every graph engine connection is in use, instead of
 // blocking. The enrichment fingerprint path uses it so 16 enrich workers can't
 // saturate the 8-connection pool and stall the enrich queue for minutes — on
 // ErrPoolBusy the caller falls back to ClickHouse (authoritative anyway). Cache
@@ -418,7 +418,7 @@ func (s *Service) TryNodeSignals(_ context.Context, id string) (NodeSignals, err
 // skipped once the first finds an exposed workload.
 func (s *Service) DeployedWorkloadExposed(ctx context.Context, repoIDs []string) (anyDeployed, anyExposed bool, err error) {
 	if !s.synced.Load() || len(repoIDs) == 0 {
-		return false, false, fmt.Errorf("ladybug not ready or no repos")
+		return false, false, fmt.Errorf("graph engine not ready or no repos")
 	}
 	err = s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
 		ids := repoIDs

@@ -402,7 +402,7 @@ func (b *binder) bindNodeVar(np *cypher.NodePattern) *varInfo {
 				fail(ClassRejected, "Binder exception: %s has data type %s. NODE was expected.", np.Variable, v.k)
 			}
 			if len(np.Labels) > 0 && !sameTables(v.tables, tables) {
-				// Ladybug fails a variable re-bound with other labels at
+				// The graph engine fails a variable re-bound with other labels at
 				// run time, as an engine error (measured: MATCH (a:Asset)
 				// MATCH (a:IamRole) gives unordered_map::at).
 				fail(ClassRuntime, "unordered_map::at: key not found")

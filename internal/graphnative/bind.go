@@ -7,7 +7,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/cypher"
 )
 
-// DefaultMaxPathDepth is Kùzu's var_length_extend_max_depth default: the
+// DefaultMaxPathDepth is the dialect's var_length_extend_max_depth default: the
 // upper bound of an unbounded [*], and the largest explicit one.
 const DefaultMaxPathDepth = 30
 
@@ -92,9 +92,9 @@ type varInfo struct {
 	set    int // the property set a node, rel or recursive rel renders with
 	midSet int // a variable-length rel's intermediate-node set
 	// path describes a path or variable-length rel for length() naming.
-	recLen string // Kùzu's name for its length: "r._LENGTH" or "+(n,r._LENGTH)"
+	recLen string // the dialect's name for its length: "r._LENGTH" or "+(n,r._LENGTH)"
 	fixed  int    // a path variable's fixed hop count
-	// unwound marks a variable bound by UNWIND: Ladybug reads a property of
+	// unwound marks a variable bound by UNWIND: The graph engine reads a property of
 	// an unwound node as a struct field, and names it STRUCT_EXTRACT(w,id)
 	// (measured).
 	unwound bool
@@ -250,7 +250,7 @@ func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isRetur
 		}
 		name := it.alias
 		if _, isSub := it.expr.(*cypher.Subquery); isSub && name == "" {
-			// Ladybug names an unaliased subquery by its source text.
+			// The graph engine names an unaliased subquery by its source text.
 			name = it.text
 		}
 		if name == "" {
@@ -386,7 +386,7 @@ func (b *binder) predicate(e cypher.Expr) *cexpr {
 }
 
 // foldConstant evaluates an expression of literals once at bind time, for
-// its failure only: Ladybug folds constants as it binds them, so 5 % 0
+// its failure only: The graph engine folds constants as it binds them, so 5 % 0
 // fails before a later item is bound or a row is read (measured: RETURN
 // 5 % 0, [1, 'a'] fails with Modulo by zero, not the list's refusal).
 func foldConstant(x cypher.Expr, e *cexpr) {

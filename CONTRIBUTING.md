@@ -3,7 +3,7 @@
 Thanks for helping. This page is the human-facing summary of how the project
 works; the detailed engineering rules are in [`CLAUDE.md`](CLAUDE.md) (also
 available as `AGENTS.md`), which is also read by AI coding assistants. Read
-the relevant section there before touching layering, ClickHouse, LadybugDB or
+the relevant section there before touching layering, ClickHouse, EngineDB or
 the job system.
 
 Vulngraph was developed with AI coding assistants working under those same
@@ -110,7 +110,7 @@ Then start the datastores (`docker compose up -d`) and the rest:
 
 ```sh
 docker compose up -d                                  # Postgres + ClickHouse
-cp .env.example .env                                  # then set GRAPH_SECRET_KEY and LADYBUG_RPC_SECRET
+cp .env.example .env                                  # then set GRAPH_SECRET_KEY and GRAPH_RPC_SECRET
 set -a; . ./.env; set +a                              # export it (repeat in each new shell)
 go run ./cmd/graph migrate
 go run ./cmd/graph user create --email you@example.com --role admin  # prints a generated password
@@ -126,7 +126,7 @@ go run ./cmd/graph worker
 ```
 
 `.env.example` explains how to generate both secrets and turns on the graph
-engine (`LADYBUG_*`); without those variables the worker opens no graph, serve
+engine (`GRAPH_*`); without those variables the worker opens no graph, serve
 has no Cypher, and both log a startup warning saying so. Every variable is
 documented in [`docs/configuration.md`](docs/configuration.md).
 
@@ -160,7 +160,7 @@ not approval or passing checks. See the [label guide](.github/LABELS.md).
 ```sh
 go vet ./...
 golangci-lint run                     # layering + standards enforced, not advisory
-go test ./...                         # skips the nested ladybug module:
+go test ./...                         # skips the nested graph engine module:
 (cd internal/graphdb/ladybug && go test ./...)  # the cgo binding, its own Go module
 go run ./cmd/graph migrate && go test -tags=integration -p 1 -count=1 ./...  # needs docker compose up
 cd frontend && bun run lint && bun run test && bun run build  # typecheck, vitest, bundle

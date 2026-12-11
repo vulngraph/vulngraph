@@ -128,7 +128,7 @@ func TestSavedQueryCypherAdapter_EndpointResolvedAcrossRows(t *testing.T) {
 
 // The detection keys of a saved query must not change when the graph engine
 // behind it does, or every scheduled detection re-fires once on the switch.
-// These are the keys the Ladybug binding's own value types produced before the
+// These are the keys the graph engine binding's own value types produced before the
 // engine-neutral explore values replaced them, pinned byte for byte.
 func TestSavedQueryCypherAdapter_DetectionKeysArePinned(t *testing.T) {
 	a := explore.NodeValue{ID: explore.ElementID{TableID: 0, Offset: 3}, Label: "Asset", Properties: map[string]any{"id": "i-1", "score": int32(70), "name": "web"}}

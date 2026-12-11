@@ -5,7 +5,7 @@ package explore
 // as a scalar column), whichever engine produced them.
 //
 // The field names, their order and the missing JSON tags are deliberate. They
-// match the values the Ladybug binding produced before these types existed, so
+// match the values the graph engine binding produced before these types existed, so
 // the rows encode to the same JSON over the worker RPC and print the same with
 // fmt. Saved-query detection keys and API clients depend on both.
 

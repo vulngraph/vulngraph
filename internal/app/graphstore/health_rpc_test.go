@@ -14,7 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
-// The serve pod reads the worker's build state through explore.LadybugRPCRepo.
+// The serve pod reads the worker's build state through explore.EngineRPCRepo.
 // Round-trip it against the real internal handler: before a build the worker
 // must report not ready with no build time (the serve pod used to show
 // last_rebuilt: now), and after one, ready with the real build time.
@@ -27,7 +27,7 @@ func TestInternalHealth_RoundTripsThroughRPCRepo(t *testing.T) {
 	NewHandler(svc).Register(mux)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	rpc := explore.NewLadybugRPCRepo(srv.URL, "")
+	rpc := explore.NewEngineRPCRepo(srv.URL, "")
 
 	hl, err := rpc.GraphHealth(ctx)
 	require.NoError(t, err)
@@ -107,7 +107,7 @@ func TestGraphRoutesPreserveReachEvidence(t *testing.T) {
 	NewHandler(svc).Register(mux)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	rpc := explore.NewLadybugRPCRepo(srv.URL, "")
+	rpc := explore.NewEngineRPCRepo(srv.URL, "")
 	h := explore.NewHandler(explore.NewService(rpc), rpc)
 	cases := []struct {
 		route  string

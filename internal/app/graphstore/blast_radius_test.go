@@ -16,7 +16,7 @@ import (
 // itself. blastRadiusGraph must resolve a seed under every label matchSeed
 // does. Note: EC2Instance/SecurityGroup/Subnet have no rel table declaring
 // them as an OUTBOUND source today (every generic rel table is FROM Asset,
-// and EC2Instance/SecurityGroup/Subnet are distinct Ladybug labels from Asset) —
+// and EC2Instance/SecurityGroup/Subnet are distinct the graph engine labels from Asset) —
 // a separate, already-documented, out-of-scope gap (same class as the
 // ProtectedBy Asset/SecurityGroup mismatch found earlier). So
 // the meaningful assertion for those three labels is "the seed itself

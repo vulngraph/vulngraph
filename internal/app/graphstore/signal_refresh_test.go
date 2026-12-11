@@ -127,7 +127,7 @@ func TestSignalRefreshLabelsAreStablyOrdered(t *testing.T) {
 }
 
 // TestRefreshSignals_PreservesToxicComboAndCoversEveryLabel is the behavioural test,
-// on a real in-memory Ladybug.
+// on a real in-memory the graph engine.
 //
 // It exercises the exact runtime shape: a SignalSource that leaves ToxicCombo,
 // Exposed and InternetHops at their zero values, because NO real SignalSource
@@ -211,13 +211,13 @@ func TestRefreshSignals_PreservesToxicComboAndCoversEveryLabel(t *testing.T) {
 
 // TestNodeSignals_CacheServesRealExposure guards a live scoring path, not a latent one.
 //
-// NodeSignals checks nodeSignalsCache BEFORE querying Ladybug, and prewarmSignalCache
+// NodeSignals checks nodeSignalsCache BEFORE querying the graph engine, and prewarmSignalCache
 // populates that cache from the finding rollup — which carries Exposed=false and
 // ToxicCombo=false, because they are topology-derived and no SignalSource sets them.
 // So every resource IN the rollup (i.e. exactly the finding-bearing ones being scored)
-// got Exposed=false from a cache hit even though Ladybug held the correct value.
+// got Exposed=false from a cache hit even though the graph engine held the correct value.
 //
-// That is consumed: cmd/graph/ladybug_blast.go appends a synthetic "exposure" peer finding
+// That is consumed: cmd/graph/engine_blast.go appends a synthetic "exposure" peer finding
 // when sig.Exposed is true (feeding enrich's AttackPaths/ToxicCombo) and returns
 // sig.Exposed for the enrich fingerprint's IsExposed. A false there silently
 // under-scores every exposed, finding-bearing asset.
@@ -243,7 +243,7 @@ func TestNodeSignals_CacheServesRealExposure(t *testing.T) {
 	got, err := svc.NodeSignals(ctx, "vm-1")
 	require.NoError(t, err)
 	require.True(t, got.Exposed,
-		"the cache served Exposed=false for a confirmed internet-exposed asset; ladybug_blast drops "+
+		"the cache served Exposed=false for a confirmed internet-exposed asset; engine_blast drops "+
 			"the synthetic exposure peer and IsExposed lies, under-scoring it")
 	require.True(t, got.ToxicCombo, "vm-1 is exposed and its role has a privesc path")
 	require.Equal(t, 90, got.MaxScore, "the rollup fields must still come through")

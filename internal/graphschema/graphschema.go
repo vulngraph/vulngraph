@@ -1,11 +1,11 @@
 // Package graphschema is the single source of truth for the graph edge
 // pipeline: which edge_type values exist in ClickHouse graph_edges, which sync
-// tier fetches them, which Ladybug rel table they map to, which rel tables are
+// tier fetches them, which the graph engine rel table they map to, which rel tables are
 // actually loaded (traversable), which feed the structured expand view, which
 // count as attacker-movement for reachability, and what BFS weight they carry.
 //
 // Every consumer DERIVES its list from this package instead of hand-maintaining
-// its own copy: asset (sync tiers), graphstore (edgeTypeToRel, ladybugRelSpec
+// its own copy: asset (sync tiers), graphstore (edgeTypeToRel, engineRelSpec
 // endpoints, neighborRels, reach set, BFS weights), reason (NL prompt edge
 // blocks), explore (PascalCase↔snake_case translation for the ClickHouse
 // fallback), and the frontend (generated graph-schema.json, pinned by a vitest).
@@ -39,8 +39,8 @@ var onDemandEdges = func() map[string]bool {
 	return out
 }()
 
-// Node label constants — the Ladybug node table names. graphstore's DDL is the
-// structural source; TestLadybugRelSpecMatchesDDL (graphstore) pins every
+// Node label constants — the graph engine node table names. graphstore's DDL is the
+// structural source; TestEngineRelSpecMatchesDDL (graphstore) pins every
 // loaded rel's FROM/TO label to it.
 //
 // Every asset type shares the Asset label unless it has its own dedicated
@@ -64,7 +64,7 @@ const (
 	NodeSSOPermSet   = "PermissionSet"
 )
 
-// Tier is the ClickHouse fetch tier for an edge type during Ladybug bulk sync.
+// Tier is the ClickHouse fetch tier for an edge type during the graph engine bulk sync.
 type Tier string
 
 const (
@@ -75,7 +75,7 @@ const (
 	// absence must never break an attack-path query.
 	TierBulk Tier = "bulk"
 	// TierUnsynced edges are written to graph_edges by some producer but never
-	// fetched into Ladybug. Each entry documents WHY in Doc — an unsynced type with
+	// fetched into the graph engine. Each entry documents WHY in Doc — an unsynced type with
 	// no rationale is drift, and TestRegistryConsistency fails on it.
 	TierUnsynced Tier = "unsynced"
 )
@@ -138,7 +138,7 @@ const (
 // EdgeType describes one edge_type value in ClickHouse graph_edges.
 type EdgeType struct {
 	Type     string    // snake_case edge_type column value
-	Rel      string    // default Ladybug rel table ("" = no mapping, generic Edge fallback)
+	Rel      string    // default the graph engine rel table ("" = no mapping, generic Edge fallback)
 	Tier     Tier      // fetch tier
 	OnDemand bool      // inventory traversal is served by bounded ClickHouse reads
 	Reach    bool      // attacker-movement edge for the internet_hops BFS
@@ -186,11 +186,11 @@ type EdgeType struct {
 	ExpiredShareStepBudget float64
 }
 
-// Rel describes one Ladybug rel table.
+// Rel describes one graph engine rel table.
 type Rel struct {
 	Name       string // PascalCase rel table name
 	From, To   string // typed endpoint node labels (must match schemaDDL)
-	Loaded     bool   // present in ladybugRelSpec — actually traversable in Ladybug
+	Loaded     bool   // present in engineRelSpec — actually traversable in the graph engine
 	Expand     bool   // part of the structured expand view (neighborRels)
 	DropReason string // required when a synced edge type feeds it but Loaded=false
 	Doc        string // one-line description used by the NL prompts and frontend
@@ -318,7 +318,7 @@ var EdgeTypes = []EdgeType{
 	// ── Critical tier: fetched uncapped ─────────────────────────────────────
 	// DirReverse — the internet is the origin of risk, not a recipient of it —
 	// but the BFS effect is nil either way: the `internet` dst is a sentinel
-	// seeded directly into Ladybug, never an asset, so it is absent from the score
+	// seeded directly into the graph engine, never an asset, so it is absent from the score
 	// map and contributes 0. The direction is declared because the BFS must not
 	// be the one place in the pipeline that treats exposure as symmetric.
 	{Type: "exposed_to_internet", Rel: "ExposedToInternet", Tier: TierCritical, Weight: 1.0, Dir: DirReverse,
@@ -349,7 +349,7 @@ var EdgeTypes = []EdgeType{
 	// does not run as the role. correlate.ExecutesAs emits this type instead of
 	// executes_as for exactly that verdict (confidence=low,
 	// basis=annotation_not_trusted): every reader keyed on executes_as — reach,
-	// risk BFS, the Ladybug blast radius, "role in use", dependents — then leaves
+	// risk BFS, the graph engine blast radius, "role in use", dependents — then leaves
 	// it out with no per-reader predicate. The ClickHouse attack walk follows
 	// every type it is not told to skip, so it reads AttackDirection (DirNone).
 	//
@@ -537,14 +537,14 @@ var EdgeTypes = []EdgeType{
 	{Type: "peered_with", Rel: "PeeredWith", Tier: TierBulk, Weight: defaultWeight, Dir: DirBoth,
 		Doc: "VPC peering connection"},
 	// DirReverse is inert in the BFS and declared for consistency with the other
-	// containment types: the DataClass endpoints are sentinels MERGE'd into Ladybug by
+	// containment types: the DataClass endpoints are sentinels MERGE'd into the graph engine by
 	// graphstore.seedSentinels, never assets, so they are absent from the score map
 	// the BFS reads and contribute 0 in either direction. exposed_to_internet's
 	// `internet` sentinel is inert for the same reason.
 	{Type: "contains_data", Rel: "ContainsData", Tier: TierBulk, Weight: defaultWeight, Dir: DirReverse,
 		Doc: "DSPM classification: asset contains this data class (pii/financial/…)"},
 
-	// ── Unsynced: written to graph_edges but never fetched into Ladybug ─────────
+	// ── Unsynced: written to graph_edges but never fetched into the graph engine ─────────
 	//
 	// Their Dir is latent: an unsynced type never enters the edge slice the BFS
 	// builds its adjacency from, so nothing below changes a score today. It is
@@ -556,14 +556,14 @@ var EdgeTypes = []EdgeType{
 	// the mirror of protected_by, so DirForward is the same "the control raises what
 	// it governs" claim read off the opposite src/dst order.
 	{Type: "applies_to", Rel: "ProtectedBy", Tier: TierUnsynced, Weight: defaultWeight, Dir: DirForward,
-		Doc: "gcp firewall applies to instance; unsynced ON PURPOSE — the src asset type (gcp_firewall) is in NeverSyncTypes, so its node never exists in Ladybug and the edge would be endpoint-dropped"},
+		Doc: "gcp firewall applies to instance; unsynced ON PURPOSE — the src asset type (gcp_firewall) is in NeverSyncTypes, so its node never exists in the graph engine and the edge would be endpoint-dropped"},
 	// member_of_zone + in_subnet: their rel tables are not Loaded, so every
 	// fetched row is discarded again at COPY — pure waste that also starves the
 	// alphabetically-later bulk types out of the shared fetch budget.
 	// runs_in: unlike the two above, its rel (Accesses) IS loaded, which makes it
 	// actively harmful rather than merely wasteful — its dominant source label
 	// (k8s_pod, :K8sWorkload) doesn't match Accesses' Asset→Asset typing and its
-	// dominant destination type (k8s_namespace) can never be a Ladybug node, so every
+	// dominant destination type (k8s_namespace) can never be a graph engine node, so every
 	// row arrives at the loader as a label mismatch, firing the security-edge WARN
 	// on every build. A reroute is the wrong fix here: the destination type is
 	// excluded from the graph by design, so a reroute would just convert the
@@ -572,7 +572,7 @@ var EdgeTypes = []EdgeType{
 	// changes no answer and removes the false alarm at the source.
 	{Type: "runs_in", Rel: "Accesses", Tier: TierUnsynced, Weight: 0.7, Dir: DirForward,
 		Reroutes: []string{"RunsIn"},
-		Doc:      "containment topology (pod→namespace, GCE→VPC); unsynced ON PURPOSE — most rows point at k8s_namespace, which is in NeverSyncTypes and can never be a Ladybug node, and the k8s_pod source is K8sWorkload-labelled against an Asset→Asset rel, so every row was a label mismatch on a reach rel"},
+		Doc:      "containment topology (pod→namespace, GCE→VPC); unsynced ON PURPOSE — most rows point at k8s_namespace, which is in NeverSyncTypes and can never be a graph engine node, and the k8s_pod source is K8sWorkload-labelled against an Asset→Asset rel, so every row was a label mismatch on a reach rel"},
 	// in_vpc: every destination type (vpc, azure_vnet) is in NeverSyncTypes, so
 	// the InVPC rel table can never hold a row regardless of source label —
 	// declaring it Loaded would assert a traversability that can never hold.
@@ -585,7 +585,7 @@ var EdgeTypes = []EdgeType{
 	{Type: "in_subnet", Rel: "InSubnet", Tier: TierUnsynced, Weight: defaultWeight, Dir: DirForward,
 		Doc: "asset lives inside this subnet; unsynced ON PURPOSE — same as member_of_zone: InSubnet is not Loaded, so every fetched row was discarded at COPY"},
 	// member_of is the only edge that puts a person on the other end of the SSO
-	// access graph — the sso_group and sso_permission_set nodes already in Ladybug
+	// access graph — the sso_group and sso_permission_set nodes already in the graph engine
 	// are assigned permission sets that grant admin on accounts, and without this
 	// edge nothing says WHO is in those groups. Two shapes (internal/collect/okta):
 	//
@@ -610,7 +610,7 @@ var EdgeTypes = []EdgeType{
 		Doc: "permission set confers admin on this account"},
 }
 
-// Rels is the registry of every Ladybug rel table reachable from the edge
+// Rels is the registry of every graph engine rel table reachable from the edge
 // pipeline (edgeUnwindQ keys). Order is kept in derived slices.
 var Rels = []Rel{
 	{Name: "GitHubAppInstallation", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Doc: "GitHub App/workflow visibility with evidence and coverage properties.", Props: relPropsGitHubVisibility},
@@ -624,7 +624,7 @@ var Rels = []Rel{
 	{Name: "ExposedToInternet", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
 		Doc: "internet-reachable asset", Props: relPropsVia},
 	{Name: "ExposedToInternetK8sWorkload", From: NodeK8sWorkload, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "internet-reachable k8s workload — src is :K8sWorkload, not :Asset. Split of `exposed_to_internet`, which defaults to ExposedToInternet (Asset→Asset); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. A missing split shows up as label_mismatch on graph_ladybug_edge_type_rows{edge_type=\"exposed_to_internet\"}; neither the reach-rel WARN (exposed_to_internet is the BFS SEED, not a Reach movement edge) nor the loaded=0 alert (Asset-labelled rows keep the table non-empty) would catch it.", Props: relPropsVia},
+		Doc: "internet-reachable k8s workload — src is :K8sWorkload, not :Asset. Split of `exposed_to_internet`, which defaults to ExposedToInternet (Asset→Asset); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. A missing split shows up as label_mismatch on graph_engine_edge_type_rows{edge_type=\"exposed_to_internet\"}; neither the reach-rel WARN (exposed_to_internet is the BFS SEED, not a Reach movement edge) nor the loaded=0 alert (Asset-labelled rows keep the table non-empty) would catch it.", Props: relPropsVia},
 	{Name: "DnsPointsTo", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
 		Doc: "DNS record resolves to this asset", Props: relPropsDNSMatched},
 	{Name: "ConnectedViaSG", From: NodeAsset, To: NodeAsset, Loaded: true,
@@ -721,7 +721,7 @@ var Rels = []Rel{
 	// running workload, and RunsPackage is the only edge from an image to a
 	// package — without RunsImage loaded, the chain
 	// package ← container_image ← k8s_pod dead-ends at the image, so "which pods
-	// run the image containing package X" has no answer in Ladybug.
+	// run the image containing package X" has no answer in the graph engine.
 	//
 	// The default table keeps its K8sWorkload source (the k8s collector is the
 	// bulk producer); the ECS and Cloud Run collectors emit the same edge from
@@ -736,7 +736,7 @@ var Rels = []Rel{
 	// nothing scores, queries, or reports on. The edge is fetched only for the
 	// containment closure.
 	{Name: "RunsContainer", From: NodeAsset, To: NodeAsset,
-		DropReason: "inherit_only: workload→container containment — consumed by the internetHops closure, never traversed. Unlike RunsImage (loaded) there is nothing at the far end to traverse TO: its destination type `container` is deliberately not retained in Ladybug (a very large asset population, all score 0, zero findings), and the package inventory hangs off container_image, not off `container`",
+		DropReason: "inherit_only: workload→container containment — consumed by the internetHops closure, never traversed. Unlike RunsImage (loaded) there is nothing at the far end to traverse TO: its destination type `container` is deliberately not retained in the graph engine (a very large asset population, all score 0, zero findings), and the package inventory hangs off container_image, not off `container`",
 		Doc:        "ecs_service/k8s_pod runs this container", Props: relPropsVia},
 	{Name: "Owns", From: NodeCloudAccount, To: NodeAsset,
 		DropReason: "bfs_only: account ownership is inventory context, not an attack edge; kept for BFS",
@@ -814,7 +814,7 @@ func RelByName(name string) (Rel, bool) {
 	return Rel{}, false
 }
 
-// LoadedRels returns the rel tables loaded into Ladybug (traversable), in registry order.
+// LoadedRels returns the rel tables loaded into the graph engine (traversable), in registry order.
 func LoadedRels() []Rel {
 	var out []Rel
 	for _, r := range Rels {
@@ -928,7 +928,7 @@ func DirectionFor(edgeType string) Direction {
 // IsClaimEdge reports whether an edge type records a claim the far side
 // refuses (EdgeType.Claim). No walk follows a claim edge in either direction:
 // it is not Reach or Inherit, it is never fetched into the worker (so it has no
-// risk weight and no Ladybug rel), and AttackDirection answers DirNone for it.
+// risk weight and no graph engine rel), and AttackDirection answers DirNone for it.
 // TestClaimEdgeTypesAreNeverWalked holds the registry to that.
 func IsClaimEdge(edgeType string) bool {
 	for _, e := range EdgeTypes {

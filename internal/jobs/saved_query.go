@@ -29,7 +29,7 @@ func (RunSavedQueriesArgs) InsertOpts() river.InsertOpts {
 	// The work is light (a handful of read-only Cypher queries). It runs on the
 	// graph queue rather than the single-worker correlate queue: a per-minute
 	// schedule cannot live behind a correlate backlog and still mean "every
-	// minute" (see queueGraph). Dedupe like LadybugRebuildArgs so ticks never stack
+	// minute" (see queueGraph). Dedupe like EngineRebuildArgs so ticks never stack
 	// up regardless.
 	return river.InsertOpts{
 		Queue:      queueGraph,

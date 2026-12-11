@@ -8,7 +8,7 @@ import (
 )
 
 // The two graph-input queries must both apply the ephemeral-liveness filter.
-// They are the only readers that decide what the GRAPH contains — the Ladybug bulk
+// They are the only readers that decide what the GRAPH contains — the graph engine bulk
 // sync and the correlation view — so a missing filter here silently repopulates
 // the graph with dead resources and, worse, lets correlation derive fresh edges
 // for them (e.g. pod internet-exposure reported on pods deleted weeks earlier).
@@ -17,7 +17,7 @@ import (
 // covers the sync query and pins the predicate's own properties.
 func TestListAllForSyncAppliesEphemeralLiveness(t *testing.T) {
 	require.Contains(t, listAllForSyncQ, EphemeralLivenessCond,
-		"the Ladybug bulk-sync query must exclude dead ephemeral resources")
+		"the graph engine bulk-sync query must exclude dead ephemeral resources")
 }
 
 func TestEphemeralLivenessCondProperties(t *testing.T) {

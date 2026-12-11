@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Expression grammar, loosest to tightest (Kùzu's Cypher.g4 order):
+// Expression grammar, loosest to tightest (the dialect's Cypher.g4 order):
 //
 //	OR, XOR, AND            left-associative
 //	NOT                     prefix
@@ -19,8 +19,8 @@ import (
 //	!                       postfix factorial
 //	.key, :Label            lookups on an atom
 //
-// The postfix row is where Kùzu differs from openCypher: a + b IN c is
-// a + (b IN c). Queries ran on Ladybug with that reading, so it is kept.
+// The postfix row is where the dialect differs from openCypher: a + b IN c is
+// a + (b IN c). Queries ran on the graph engine with that reading, so it is kept.
 
 // Speculative-parse rules, for memoization.
 const (
@@ -152,7 +152,7 @@ func (p *parser) parsePostfix() Expr {
 		case t.kind == tokLBracket:
 			x = p.parseIndex(x)
 		case t.kind == tokDot:
-			// Kùzu's grammar reads property lookups before list operators,
+			// the dialect's grammar reads property lookups before list operators,
 			// so l[1].k does not parse there (measured).
 			p.fail(t, CodeUnsupported, "a property lookup cannot follow a list index or slice",
 				"bind the element first: WITH l[1] AS e RETURN e.k")
@@ -265,7 +265,7 @@ func (p *parser) parsePropertyLookup(x Expr) Expr {
 }
 
 // intLit parses an integer literal: an INT64, or past its range an INT128
-// as Kùzu reads one (Big set); past INT128 it is refused.
+// as the dialect reads one (Big set); past INT128 it is refused.
 func (p *parser) intLit(text string, t token, pos Pos) *IntLit {
 	if v, err := strconv.ParseInt(text, 10, 64); err == nil {
 		return &IntLit{Value: v, Pos: pos}
@@ -364,7 +364,7 @@ func (p *parser) parseFunctionCall() Expr {
 	return f
 }
 
-// parseArgument parses a function argument: an expression, a Kùzu lambda
+// parseArgument parses a function argument: an expression, a dialect lambda
 // (x -> body, (x, y) -> body) or a named argument (name := value).
 func (p *parser) parseArgument() Expr {
 	e := p.parseArgumentExpr()
@@ -590,7 +590,7 @@ func (p *parser) parseRelChain() *PatternElement {
 
 // parseBracket parses a list literal, a list comprehension or a pattern
 // comprehension. A comprehension needs WHERE or '|': [x IN list] alone is a
-// list holding one boolean, as in Kùzu.
+// list holding one boolean, as in the dialect.
 func (p *parser) parseBracket() Expr {
 	open := p.peek()
 	if k := p.peekAt(1).kind; k == tokWord || k == tokQuoted {

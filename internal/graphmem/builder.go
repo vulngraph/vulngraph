@@ -30,7 +30,7 @@ type nodeTable struct {
 
 // relTable is one rel table. Edge e runs from src[e] (a row of the FROM
 // label) to dst[e] (a row of the TO label). Edge ids are assigned in AddRel
-// order, as Ladybug assigns rel offsets in COPY row order. fwdEdge holds the
+// order, as the graph engine assigns rel offsets in COPY row order. fwdEdge holds the
 // edge ids grouped by source row, fwdOff[r]..fwdOff[r+1] being row r's slice,
 // ascending within a row; rev* is the same grouped by destination row.
 type relTable struct {
@@ -166,13 +166,13 @@ func (b *Builder) MergeNode(label, id string, set map[string]Value) error {
 
 // AddRel adds one rel row from src to dst, ids resolved on the rel's typed
 // FROM and TO labels. props are in the rel's registry property order
-// (graphstore's ladybugRelProps order). An unloaded rel, or an endpoint not
+// (graphstore's engineRelProps order). An unloaded rel, or an endpoint not
 // loaded under the declared label, is an error: graphstore's loader filters
 // those rows out and counts why before they reach the engine
 // (classifyRelEndpoints), so one arriving here is a loader defect.
 //
 // Parallel rels are kept: two rows with the same type, endpoints and
-// properties are two edges, as in Ladybug. So are self-loops.
+// properties are two edges, as in the graph engine. So are self-loops.
 func (b *Builder) AddRel(rel, src, dst string, props []Value) error {
 	if b.built {
 		return ErrBuilt

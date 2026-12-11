@@ -1,13 +1,13 @@
 package graphnative
 
-// funcs_time.go — Kùzu's date, timestamp and interval functions, with the
-// names, casts and refusals measured on Ladybug.
+// funcs_time.go — the dialect's date, timestamp and interval functions, with the
+// names, casts and refusals measured on the graph engine.
 
 import (
 	"time"
 )
 
-// timeAliases are alternative names Ladybug binds to, and names columns
+// timeAliases are alternative names the graph engine binds to, and names columns
 // by, one function (measured: date('…') is TO_DATE(…)).
 var timeAliases = map[string]string{
 	"DATE": "TO_DATE", "INTERVAL": "TO_INTERVAL", "DURATION": "TO_INTERVAL",

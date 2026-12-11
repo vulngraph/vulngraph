@@ -13,7 +13,7 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// SyncFromSources rebuilds the Ladybug graph from ClickHouse and swaps it in.
+// SyncFromSources rebuilds the in-memory graph from ClickHouse and swaps it in.
 // Called post-correlate when topology has changed (new/removed edges or assets).
 // signals is optional (nil → no finding source is wired, and asset nodes keep
 // zero-valued signal props). A wired source that FAILS fails the sync: see below.
@@ -138,12 +138,12 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	// Filter out zero-value assets that add no graph utility: score=0, no edges,
 	// and not a security-sensitive type. Cuts a large share of assets (k8s_configmap,
 	// orphaned subnets, placeholder records) without losing any attack-path data.
-	allAssets = filterLadybugAssets(allAssets, allEdges)
+	allAssets = filterEngineAssets(allAssets, allEdges)
 	phases.mark(phaseFilter)
 	logger.Info().
 		Int("assets", len(allAssets)).
 		Int("edges", len(allEdges)).
-		Msg("graphstore: asset set ready for Ladybug sync")
+		Msg("graphstore: asset set ready for the graph engine sync")
 
 	// ── The fidelity gate ────────────────────────────────────────────────────
 	//
@@ -212,7 +212,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	ov := newReachOverlay(allEdges)
 	phases.mark(phaseReach)
 
-	// The load-digest gate. Computed here — after filterLadybugAssets, which drops
+	// The load-digest gate. Computed here — after filterEngineAssets, which drops
 	// a large share of assets and depends on the edge set — so it fingerprints exactly what
 	// loadGraph is about to load.
 	//
@@ -335,9 +335,9 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	// Evict the old NodeSignals cache entries, then immediately pre-populate EVERY
 	// loaded node (sigByResource's finding-bearing entries plus every other node in
 	// allAssets — already loaded from CH above, zero extra ClickHouse cost). This
-	// prevents a burst of Ladybug pool acquisitions when enrich workers run after
+	// prevents a burst of the graph engine pool acquisitions when enrich workers run after
 	// correlate: without pre-population every job cache-misses into several
-	// serialised Ladybug queries and the pool saturates.
+	// serialised the graph engine queries and the pool saturates.
 	s.identityZeroHop.Store(int64(ov.identityDropped))
 	adj := buildBlastAdjacency(allAssets, allEdges)
 	s.blastAdj.Store(adj)

@@ -76,7 +76,7 @@ limits are in [capabilities](capabilities.md).
 - **Graph capacity depends on the workload.** The production correlator uses bounded
   source replay and output rather than the former 600,000-asset refusal. A million-asset
   mixed/native run passes its recorded checks, but uses swap and does not establish every
-  estate size. Ladybug still rebuilds when the topology digest changes, and non-critical
+  estate size. The graph engine still rebuilds when the topology digest changes, and non-critical
   bulk relationships have per-type and combined load caps. See the
   [current sizing evidence](performance/sizing.md) and
   [graph loading boundaries](architecture.md#current-state).

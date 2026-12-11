@@ -9,7 +9,7 @@ import (
 )
 
 // Every Reach edge type MUST retain its endpoints: a reachable node pruned here
-// has its reach edge silently dropped at Ladybug insert, breaking the attack-path
+// has its reach edge silently dropped at the graph engine insert, breaking the attack-path
 // queries the graph exists to answer. This pins retentionEdgeTypes ⊇ the registry
 // Reach set so the two can never drift (routes_to/targets regressed
 // exactly this way when the set was hand-maintained).
@@ -24,7 +24,7 @@ func TestRetentionEdgeTypesCoverReachEdges(t *testing.T) {
 // and it is the one that would have caught the contains_data gap.
 //
 // The Reach-set pin only covers attacker-movement edges. But the same failure
-// applies to ANY edge whose rel table is Loaded: filterLadybugAssets prunes an
+// applies to ANY edge whose rel table is Loaded: filterEngineAssets prunes an
 // endpoint, and the edge — declared traversable, referenced by real Cypher — is
 // dropped at COPY as endpointAbsent, the one outcome operators are explicitly
 // told not to alert on. contains_data once lost a large share of the
@@ -53,7 +53,7 @@ func TestRetentionEdgeTypesCoverLoadedRels(t *testing.T) {
 		}
 		require.True(t, retentionEdgeTypes[et.Type],
 			"edge_type %q feeds a Loaded (traversable) rel table but is not in "+
-				"retentionEdgeTypes: filterLadybugAssets will prune its score-0 endpoints and "+
+				"retentionEdgeTypes: filterEngineAssets will prune its score-0 endpoints and "+
 				"the edge is then dropped at COPY as endpointAbsent — silent, and explicitly "+
 				"exempt from the drop alarm. Either retain it, or declare its rel unloaded "+
 				"with a DropReason in the registry.", et.Type)
@@ -62,8 +62,8 @@ func TestRetentionEdgeTypesCoverLoadedRels(t *testing.T) {
 
 // The k8s exposure chain reaches a score-0 service/pod only via
 // routes_to/targets. Those endpoints must survive the filter or the chain
-// vanishes from Ladybug.
-func TestFilterLadybugAssets_KeepsK8sReachChain(t *testing.T) {
+// vanishes from the graph engine.
+func TestFilterEngineAssets_KeepsK8sReachChain(t *testing.T) {
 	assets := []asset.Asset{
 		{ID: "ingress", Type: "k8s_ingress", RiskScore: 0},
 		{ID: "svc", Type: "k8s_service", RiskScore: 0},
@@ -73,7 +73,7 @@ func TestFilterLadybugAssets_KeepsK8sReachChain(t *testing.T) {
 		{SrcID: "ingress", DstID: "svc", EdgeType: "routes_to"},
 		{SrcID: "svc", DstID: "pod", EdgeType: "targets"},
 	}
-	got := filterLadybugAssets(assets, edges)
+	got := filterEngineAssets(assets, edges)
 	ids := make([]string, len(got))
 	for i, a := range got {
 		ids[i] = a.ID
@@ -82,7 +82,7 @@ func TestFilterLadybugAssets_KeepsK8sReachChain(t *testing.T) {
 		"routes_to/targets endpoints must be retained")
 }
 
-func TestFilterLadybugAssets(t *testing.T) {
+func TestFilterEngineAssets(t *testing.T) {
 	mkAsset := func(id, typ string, score uint8) asset.Asset {
 		return asset.Asset{ID: id, Type: typ, RiskScore: score}
 	}
@@ -105,7 +105,7 @@ func TestFilterLadybugAssets(t *testing.T) {
 		{SrcID: "dns1", DstID: "zone1", EdgeType: "member_of_zone"}, // not a retention edge
 	}
 
-	got := filterLadybugAssets(assets, edges)
+	got := filterEngineAssets(assets, edges)
 	ids := make([]string, len(got))
 	for i, a := range got {
 		ids[i] = a.ID
@@ -113,7 +113,7 @@ func TestFilterLadybugAssets(t *testing.T) {
 	require.ElementsMatch(t, []string{"a1", "a3", "a4", "internet"}, ids)
 }
 
-// TestFilterLadybugAssets_DNSRecordsAreEdgeGated pins the retention rule that took
+// TestFilterEngineAssets_DNSRecordsAreEdgeGated pins the retention rule that took
 // a large share of the node count out of the graph.
 //
 // dns_record was in alwaysKeepTypes on the justification "They're low-volume". At
@@ -128,7 +128,7 @@ func TestFilterLadybugAssets(t *testing.T) {
 // record that resolves to nothing must not. Getting the first half wrong would
 // silently break exposure reasoning, which is the failure mode this whole filter
 // keeps producing (see the contains_data and runs_image comments above).
-func TestFilterLadybugAssets_DNSRecordsAreEdgeGated(t *testing.T) {
+func TestFilterEngineAssets_DNSRecordsAreEdgeGated(t *testing.T) {
 	assets := []asset.Asset{
 		{ID: "rec-resolving", Type: "dns_record"},            // dns_points_to → keep
 		{ID: "rec-dangling", Type: "dns_record"},             // no edge at all → drop
@@ -142,7 +142,7 @@ func TestFilterLadybugAssets_DNSRecordsAreEdgeGated(t *testing.T) {
 		{SrcID: "rec-zone-only", DstID: "zone1", EdgeType: "member_of_zone"},
 	}
 
-	got := filterLadybugAssets(assets, edges)
+	got := filterEngineAssets(assets, edges)
 	ids := make([]string, len(got))
 	for i, a := range got {
 		ids[i] = a.ID
@@ -160,9 +160,9 @@ func TestFilterLadybugAssets_DNSRecordsAreEdgeGated(t *testing.T) {
 
 // SSO nodes are score-0 and not always-keep; they must be retained solely
 // because they participate in an SSO edge. Without the SSO edge
-// types in securityEdgeTypes the whole subgraph is filtered out of Ladybug and
+// types in securityEdgeTypes the whole subgraph is filtered out of the graph engine and
 // the Cypher presets return nothing.
-func TestFilterLadybugAssets_KeepsSSOSubgraph(t *testing.T) {
+func TestFilterEngineAssets_KeepsSSOSubgraph(t *testing.T) {
 	assets := []asset.Asset{
 		{ID: "sso_group:Example Cloud Admins", Type: "sso_group", RiskScore: 0},
 		{ID: "sso_permission_set:AdministratorAccess", Type: "sso_permission_set", RiskScore: 0},
@@ -175,7 +175,7 @@ func TestFilterLadybugAssets_KeepsSSOSubgraph(t *testing.T) {
 		{SrcID: "sso_permission_set:AdministratorAccess", DstID: "aws:444455556666", EdgeType: "grants_access_to"},
 	}
 
-	got := filterLadybugAssets(assets, edges)
+	got := filterEngineAssets(assets, edges)
 	ids := make([]string, len(got))
 	for i, a := range got {
 		ids[i] = a.ID

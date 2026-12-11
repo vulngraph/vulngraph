@@ -1,11 +1,11 @@
 package graphstore
 
-// funcQueries pin Kùzu's functions and value typing as Ladybug runs them:
+// funcQueries pin the dialect's functions and value typing as the graph engine runs them:
 // lambdas and the list functions, string, regex, math and bitwise
 // functions, implicit casts and their CAST column names, common-type
 // promotion in lists, CASE and COALESCE, ORDER BY after DISTINCT or
 // aggregation, INT128 literals, n.*, NUL bytes, and the refusals of each.
-// Every query was measured on Ladybug first (internal/graphnative names the
+// Every query was measured on the graph engine first (internal/graphnative names the
 // measurement where it is implemented).
 var funcQueries = []string{
 	`UNWIND [1,2,3] AS x RETURN count_if(x > 1), count_if(x > 5)`,
@@ -18,7 +18,7 @@ var funcQueries = []string{
 	`MATCH (a:Asset) WHERE a.id = 'zz' RETURN percentilecont(a.score, 0.5)`,
 	`RETURN typeof(random()), random() < 1.0`,
 	`RETURN to_float(1.5), to_int8(5), to_uint64(5), typeof(to_int16(5)), cast(5 AS UINT8)`,
-	// Constants fold as Ladybug binds them: the first failing item wins.
+	// Constants fold as the graph engine binds them: the first failing item wins.
 	`RETURN 5 % 0, [1, 'a'] AS e2`,
 	`RETURN 5 % 0, [x IN [1, 2, 3] | x * 2]`,
 	`MATCH (n:Nope2) RETURN n`,

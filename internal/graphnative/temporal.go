@@ -1,7 +1,7 @@
 package graphnative
 
-// temporal.go — Kùzu's DATE, TIMESTAMP and INTERVAL values: parsing,
-// formatting, calendar arithmetic and comparison, as measured on Ladybug.
+// temporal.go — the dialect's DATE, TIMESTAMP and INTERVAL values: parsing,
+// formatting, calendar arithmetic and comparison, as measured on the graph engine.
 
 import (
 	"math"
@@ -16,8 +16,8 @@ type dateVal int32
 // tsVal is a TIMESTAMP: microseconds since the Unix epoch, UTC.
 type tsVal int64
 
-// intervalVal is an INTERVAL. Kùzu keeps its parts apart: a month is not a
-// fixed number of days until it is converted (30 of them, as the Ladybug
+// intervalVal is an INTERVAL. The dialect keeps its parts apart: a month is not a
+// fixed number of days until it is converted (30 of them, as the graph engine
 // binding converts it to a Go duration).
 type intervalVal struct {
 	months, days int32
@@ -44,14 +44,14 @@ func tsOf(t time.Time) tsVal { return tsVal(t.UnixMicro()) }
 
 func (d dateVal) ts() tsVal { return tsVal(int64(d) * microsPerDay) }
 
-// duration is the Go value the Ladybug binding returns for an INTERVAL.
+// duration is the Go value the graph engine binding returns for an INTERVAL.
 func (iv intervalVal) duration() time.Duration {
 	days := int64(iv.months)*daysPerMonth + int64(iv.days)
 	return time.Duration(days*microsPerDay+iv.micros) * time.Microsecond
 }
 
 // normalized carries micros into days and days into months, the order
-// Kùzu compares intervals in (measured: 1 day > 23 hours), while equality
+// The dialect compares intervals in (measured: 1 day > 23 hours), while equality
 // compares the parts as written (measured: 30 days <> 1 month).
 func (iv intervalVal) normalized() (int64, int64, int64) {
 	micros := iv.micros
@@ -103,7 +103,7 @@ func castDate(s string) dateVal {
 }
 
 // parseTimestamp reads a date, optionally followed by ' ' or 'T',
-// H:M:S[.f] and an offset (Z, ±HH, ±HH:MM, ±HHMM). Ladybug ignores the
+// H:M:S[.f] and an offset (Z, ±HH, ±HH:MM, ±HHMM). The graph engine ignores the
 // offset (measured: …10:20:30+02:00 equals …10:20:30); the native engine
 // applies it, a deliberate deviation that keeps the instant correct.
 func parseTimestamp(s string) (tsVal, bool) {
@@ -192,7 +192,7 @@ func castTimestamp(s string) tsVal {
 	return t
 }
 
-// datePart is a specifier Kùzu accepts in date_part, date_trunc and an
+// datePart is a specifier the dialect accepts in date_part, date_trunc and an
 // interval's text, by every spelling it accepts (measured: y, yr, mon,
 // mons, hr, min, sec, msec, usec, dayofmonth; not doy, dow or weekday).
 type datePart int
@@ -239,7 +239,7 @@ func lookupPart(s string) datePart {
 	return p
 }
 
-// parseInterval reads Kùzu's interval text: amounts with units ("1 year
+// parseInterval reads the dialect's interval text: amounts with units ("1 year
 // 2 months", "1.5 days", "3d 4h") and an optional H:M:S[.f] clock. A sign
 // is refused (measured: '-1 day' does not parse).
 func parseInterval(s string) intervalVal {
@@ -329,7 +329,7 @@ func tsString(t tsVal) string {
 	return out
 }
 
-// intervalString is Kùzu's interval text (measured: "1 year 2 months 3
+// intervalString is the dialect's interval text (measured: "1 year 2 months 3
 // days 04:05:06.5", "36:00:00", "00:00:00" for zero).
 func intervalString(iv intervalVal) string {
 	var parts []string
@@ -404,7 +404,7 @@ func extractPart(part datePart, v any) int64 {
 		case partMinute:
 			return iv.micros % microsPerHour / microsPerMinute
 		}
-		// Ladybug fails an assertion on the other parts (measured).
+		// The graph engine fails an assertion on the other parts (measured).
 		fail(ClassRuntime, "Assertion failed in file \"interval_t.cpp\": UNREACHABLE_CODE")
 	}
 	var tm time.Time

@@ -1,6 +1,6 @@
 package graphstore
 
-// parityQueries pin the quirks measured against Ladybug: unlabelled scans
+// parityQueries pin the quirks measured against the graph engine: unlabelled scans
 // finding _SchemaMeta, union property maps, element ids, NULL ordering,
 // value types, column names, undirected self-loops, walk semantics and
 // error classes.
@@ -47,7 +47,7 @@ var parityQueries = []string{
 	"MATCH (n:Asset) WHERE n.id STARTS WITH 'sg' RETURN n.id, lower(n.name), upper(n.name), size(n.name)",
 	"MATCH (n:Asset) RETURN n.id AS id, CASE WHEN n.score > 30 THEN 'hi' ELSE 'lo' END",
 	"MATCH (n:Asset) RETURN coalesce(n.name, 'x'), n.name IS NULL, NOT n.score > 1, n.score > 1 AND n.exposed = 1",
-	// collect(DISTINCT x) lists in Ladybug's hash-table order, which nothing
+	// collect(DISTINCT x) lists in the graph engine's hash-table order, which nothing
 	// specifies; only its size is compared.
 	"MATCH (n:Asset) RETURN collect(n.id), size(collect(DISTINCT n.provider)), count(DISTINCT n.provider)",
 	"MATCH (n:Asset) WITH n.provider AS p, count(*) AS c RETURN p, c",
@@ -89,7 +89,7 @@ var parityQueries = []string{
 	"MATCH (n:Asset) WHERE n.score > 1 RETURN *",
 	"MATCH (n:Asset) RETURN n.score > 10 AND n.name",
 	"MATCH (a:Asset) MATCH (a:IamRole) RETURN a.id",
-	// Functions Ladybug has, and some it does not.
+	// Functions the graph engine has, and some it does not.
 	"RETURN range(1, 10, 3), repeat('ab', 3), lcase('A'), toLower('A'), reverse('abc'), substring('hello', 2, 3)",
 	"RETURN to_string(1), string(1), to_int64('5'), string_split('a,b', ','), replace('aab','a','x'), ifnull(null, 2)",
 	"RETURN list_concat([1],[2]), list_sort([3,1]), list_distinct([1,1]), sqrt(4.0), round(1.55, 1), [1,2,3][1:2], [1,2][-1]",

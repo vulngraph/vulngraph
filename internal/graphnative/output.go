@@ -9,7 +9,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphmem"
 )
 
-// propSet is the property list a node or rel value renders with. Ladybug
+// propSet is the property list a node or rel value renders with. the graph engine
 // types a pattern variable as the union of the columns of every table it
 // could bind to, and a returned node carries all of them, NULL where its
 // own table has no such column (measured: MATCH (a)-[:ContainsData]->(dc)
@@ -180,7 +180,7 @@ func (cv *converter) rel(e relRef) explore.RelValue {
 	}
 }
 
-// cutNUL ends a string at its first NUL byte, as the Ladybug binding reads
+// cutNUL ends a string at its first NUL byte, as the graph engine binding reads
 // strings as C strings (measured: 'a\u0000b' comes back as "a", and so
 // does a column named by it).
 func cutNUL(s string) string {
@@ -230,7 +230,7 @@ func (cv *converter) value(v any) any {
 	return v
 }
 
-// checkRow is the Ladybug binding's GetAsMapBounded: column names and every
+// checkRow is the graph engine binding's GetAsMapBounded: column names and every
 // value are charged before anything is converted.
 func (b *Budget) checkRow(cols []string, row []any, cv *converter) error {
 	if b.MaxCellBytes <= 0 || b.MaxCellBytes > 1<<30 || b.MaxDepth <= 0 || len(cols) > 256 {

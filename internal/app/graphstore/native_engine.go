@@ -3,7 +3,7 @@ package graphstore
 // native_engine.go — the native engine (ADR 101) as a GraphEngine: a
 // graphmem store holding the graph, internal/graphnative executing Cypher
 // over it, and the same read lanes, timeouts and error classes as the
-// Ladybug engine (ladybug_engine.go, ladybug_pool.go).
+// graph engine (engine_engine.go, engine_pool.go).
 
 import (
 	"context"
@@ -60,7 +60,7 @@ const defaultPoolSize = 8
 const cypherPoolSize = 2
 
 // nativeCellBytes approximates the memory one held result value costs, so
-// a result is capped where Ladybug's buffer pool would have filled.
+// a result is capped where the graph engine's buffer pool would have filled.
 const nativeCellBytes = 64
 
 func openNative(bufferMB, poolSize int) (*nativeEngine, error) {
@@ -71,7 +71,7 @@ func openNative(bufferMB, poolSize int) (*nativeEngine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("openNative: schema: %w", err)
 	}
-	// _SchemaMeta is the one row applySchema writes on every fresh Ladybug
+	// _SchemaMeta is the one row applySchema writes on every fresh graph engine
 	// database; an unlabelled MATCH (n) finds it there, so it does here.
 	cat, err := graphnative.NewCatalog(defs, []graphnative.MetaNode{{Table: "_SchemaMeta", Values: map[string]string{
 		"id": "schema", "version": SchemaVersion, "built_at": time.Now().UTC().Format(time.RFC3339),
@@ -106,7 +106,7 @@ type nativeEngine struct {
 	queryCount   atomic.Int64
 	maxCells     int
 	// pool is the working memory all of this engine's queries share, as
-	// Ladybug's connections share its buffer pool.
+	// the graph engine's connections share its buffer pool.
 	pool      *graphnative.MemPool
 	loaded    atomic.Bool
 	plans     sync.Map // planKey -> *graphnative.Plan
@@ -128,7 +128,7 @@ func (e *nativeEngine) ReadCypher(ctx context.Context, timeout time.Duration, fn
 	return e.runBounded(ctx, e.cypherSlots, timeout, cypherMaxPathDepth, fn)
 }
 
-// runBounded is ladybug_pool.go's runBounded: wait for a slot (giving up when
+// runBounded is engine_pool.go's runBounded: wait for a slot (giving up when
 // ctx is done), bound the queries by timeout or ctx's earlier deadline, and
 // stop them when ctx is cancelled.
 func (e *nativeEngine) runBounded(ctx context.Context, slots chan struct{}, timeout time.Duration, depth int, fn func(GraphQuerier) error) (err error) {
@@ -245,8 +245,8 @@ func planKey(cypher string, depth int, params map[string]any) string {
 }
 
 // nativeQuerier runs queries on one snapshot, inside one Read. Each query
-// gets the full timeout, bounded by ctx's deadline, as Ladybug sets its
-// timeout per query (ladybug_pool.go).
+// gets the full timeout, bounded by ctx's deadline, as the graph engine sets its
+// timeout per query (engine_pool.go).
 type nativeQuerier struct {
 	e       *nativeEngine
 	snap    *graphmem.Snapshot

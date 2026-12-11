@@ -52,7 +52,7 @@ func labelSection(block, label string) string {
 }
 
 // Every queryable label's every registry property is rendered under it with
-// its Ladybug type, and no unqueryable label gets a section.
+// its graph engine type, and no unqueryable label gets a section.
 func TestNodeLabelBlockCoversRegistry(t *testing.T) {
 	block := NodeLabelBlock()
 	queryable := map[string]bool{}

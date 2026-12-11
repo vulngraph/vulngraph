@@ -28,7 +28,7 @@ var dataClassSentinelIDs = []string{
 // index-parallel, the edge_type each row came from. The edge types are kept
 // alongside the rows rather than inside them so nothing extra leaks into the
 // COPY CSV or the UNWIND payload, while the per-edge_type load accounting behind
-// the CH-vs-Ladybug parity gauge stays exact — several edge types share one rel
+// the CH-vs-graph-engine parity gauge stays exact — several edge types share one rel
 // table (runs_in/targets/routes_to all land in Accesses), so rel-level counts
 // cannot answer "did THIS edge type make it in".
 type relRows struct {
@@ -41,8 +41,8 @@ func (r *relRows) add(e asset.Edge, row map[string]any) {
 	r.edgeTypes = append(r.edgeTypes, e.EdgeType)
 }
 
-// buildEdgeRows groups edges by Ladybug rel table and constructs per-row maps
-// (keyed "src","dst", plus prop keys). Rel tables not loaded into Ladybug (
+// buildEdgeRows groups edges by the graph engine rel table and constructs per-row maps
+// (keyed "src","dst", plus prop keys). Rel tables not loaded into the graph engine (
 // high-volume/topology context edges with no named-query usage) are skipped here
 // — they remain in the Go edge slice for risk computation and the snapshot.
 func buildEdgeRows(edges []asset.Edge) map[string]relRows {
@@ -53,7 +53,7 @@ func buildEdgeRows(edges []asset.Edge) map[string]relRows {
 			continue
 		}
 		row := map[string]any{"src": e.SrcID, "dst": e.DstID}
-		for _, p := range ladybugRelSpec[relTable].prop {
+		for _, p := range engineRelSpec[relTable].prop {
 			row[p.rowKey] = edgeRowValue(e, p.rowKey)
 		}
 		rr := byRel[relTable]
@@ -63,8 +63,8 @@ func buildEdgeRows(edges []asset.Edge) map[string]relRows {
 	return byRel
 }
 
-// relTableForEdge resolves the Ladybug rel table an edge loads into, or "" when the edge
-// does not load at all (no UNWIND template, or a rel deliberately gated out of Ladybug).
+// relTableForEdge resolves the graph engine rel table an edge loads into, or "" when the edge
+// does not load at all (no UNWIND template, or a rel deliberately gated out of the graph engine).
 //
 // This is the routing authority, factored out of buildEdgeRows so the streaming
 // CSV writer routes identically instead of reimplementing the chain. Every
@@ -96,7 +96,7 @@ func relTableForEdge(e asset.Edge) string {
 	} else if e.EdgeType == "executes_as" && NodeLabelFor(e.SrcType) == NodeK8sWorkload {
 		// executes_as from a K8sWorkload source routes to the dedicated K8sWorkload→IamRole
 		// rel table. The standard ExecutesAs REL TABLE is typed Asset→IamRole and will
-		// silently drop K8sWorkload sources because Ladybug checks endpoint label constraints.
+		// silently drop K8sWorkload sources because the graph engine checks endpoint label constraints.
 		relTable = RelExecutesAsK8sWorkload
 	} else if e.EdgeType == "defined_in" && NodeLabelFor(e.SrcType) == NodeIamRole {
 		// defined_in from an IamRole source (repo-declared role) routes to the
@@ -142,8 +142,8 @@ func relTableForEdge(e asset.Edge) string {
 		// github_repo (correlate/human_identity.go). The default Owns table is
 		// CloudAccount→Asset (the real cloud_account→ec2_instance producer) and
 		// would drop these on the source label. Dormant today because Owns is
-		// bfs_only (neither Owns nor OwnsAsset is in ladybugRelSpec, so
-		// ladybugQueryableRelTable rejects both below) — kept correct so promoting
+		// bfs_only (neither Owns nor OwnsAsset is in engineRelSpec, so
+		// engineQueryableRelTable rejects both below) — kept correct so promoting
 		// either to Loaded does not silently reintroduce the mismatch.
 		relTable = RelOwnsAsset
 	} else if e.EdgeType == "member_of" && NodeLabelFor(e.SrcType) == NodeSSOGroup {
@@ -172,8 +172,8 @@ func relTableForEdge(e asset.Edge) string {
 	if _, ok := edgeUnwindQ[relTable]; !ok {
 		return ""
 	}
-	if !ladybugQueryableRelTable(relTable) {
-		return "" // not traversed by any named query — keep out of Ladybug
+	if !engineQueryableRelTable(relTable) {
+		return "" // not traversed by any named query — keep out of the graph engine
 	}
 	return relTable
 }
@@ -185,7 +185,7 @@ func relTableForEdge(e asset.Edge) string {
 // exception: "via" falls back through origin and then matched (dns_points_to stamps
 // "matched"). TestEdgeRowKeysMatchRelSpec pins that over 233 rel-table routings, keys
 // AND values, which is what makes it safe for both the map form above and the streaming
-// CSV writer to derive rows from ladybugRelSpec rather than hand-writing a map per rel.
+// CSV writer to derive rows from engineRelSpec rather than hand-writing a map per rel.
 func edgeRowValue(e asset.Edge, rowKey string) any {
 	if rowKey != "via" {
 		return e.Properties[rowKey]
@@ -481,7 +481,7 @@ const neighborNodeCols = `m.id AS m_id, m.name AS m_name, m.type AS m_type, m.pr
 // neighborNodeColsMinimal is for labels lacking the shape above — the SSO graph's
 // Group/PermissionSet/CloudAccount/Repo Expand endpoints have no type/region/
 // account_id/score/signal columns, so projecting neighborNodeCols against them
-// is a Ladybug binder error ("Cannot find property exposed for m"), not a
+// is a graph engine binder error ("Cannot find property exposed for m"), not a
 // zero-row result — it would abort the whole neighbors() call. Fields absent
 // here read back as zero-value on explore.Node.
 const neighborNodeColsMinimal = `m.id AS m_id, m.name AS m_name, m.provider AS m_prov`
@@ -497,7 +497,7 @@ var neighborFullShapeLabels = map[string]bool{NodeAsset: true, NodeIamRole: true
 // neighborNodeColsPackage is the Package endpoint projection. Package is the one
 // expand endpoint that has no `provider` column either (schema.go gives it
 // id/name/ecosystem/version/score/has_kev/exploitable/cve_id/epss_score), so even
-// neighborNodeColsMinimal is a Ladybug binder error against it — "Cannot find
+// neighborNodeColsMinimal is a graph engine binder error against it — "Cannot find
 // property provider for m", which aborts the whole neighbors() call rather than
 // returning zero rows for that one branch.
 const neighborNodeColsPackage = `m.id AS m_id, m.name AS m_name, m.score AS m_score, ` +
@@ -567,7 +567,7 @@ func neighbors(q GraphQuerier, ids []string, edgeTypes []string, dir string, bud
 		includeOut = true
 	}
 
-	// edgeTypes (Ladybug rel-table labels, e.g. "ExposedToInternet") narrows the branch
+	// edgeTypes (graph engine rel-table labels, e.g. "ExposedToInternet") narrows the branch
 	// set, so the LIMIT applies after filtering — no over-fetch, no post-hoc Go filter.
 	var wantTypes map[string]bool
 	if len(edgeTypes) > 0 {

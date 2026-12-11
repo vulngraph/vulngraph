@@ -1,11 +1,11 @@
 package graphnative
 
-// star.go — Kùzu's n.* projection item: one column per property.
+// star.go — the dialect's n.* projection item: one column per property.
 
 import "github.com/vulngraph/vulngraph/internal/cypher"
 
 // starItems expands a projection item n.* into one item per property of n,
-// each named as Ladybug names it (measured: n.id, n.name, … for a node or
+// each named as the graph engine names it (measured: n.id, n.name, … for a node or
 // rel; STRUCT_EXTRACT(s,a) for a struct; an alias on n.* is ignored). It
 // returns nil for any other item.
 func (b *binder) starItems(e cypher.Expr) []*cypher.PropertyAccess {
@@ -18,7 +18,7 @@ func (b *binder) starItems(e cypher.Expr) []*cypher.PropertyAccess {
 	switch {
 	case (s.k == tNode || s.k == tRel) && s.v != nil:
 		if s.v.unwound {
-			// An unwound node is a struct to Kùzu, its internal id and
+			// An unwound node is a struct to the dialect, its internal id and
 			// label leading (measured).
 			keys = append(keys, "_ID", "_LABEL")
 		}
@@ -35,7 +35,7 @@ func (b *binder) starItems(e cypher.Expr) []*cypher.PropertyAccess {
 	return out
 }
 
-// starSubjectType is Kùzu's expression type for a subject n.* cannot expand.
+// starSubjectType is the dialect's expression type for a subject n.* cannot expand.
 func starSubjectType(s *cexpr) string {
 	switch {
 	case s.k == tRecRel && s.v != nil && s.v.recLen != "" && s.v.recLen != s.v.name+"._LENGTH":

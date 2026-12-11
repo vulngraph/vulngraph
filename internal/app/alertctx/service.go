@@ -25,7 +25,7 @@ type Assets interface {
 }
 
 // BlastWalker walks the attacker-direction blast radius. asset.Service
-// implements it, as does the Ladybug-backed provider wired in serve.
+// implements it, as does the graph-engine-backed provider wired in serve.
 type BlastWalker interface {
 	BlastRadius(ctx context.Context, seedID string, maxDepth int) (asset.BlastRadius, error)
 }
@@ -109,7 +109,7 @@ func (s *Service) Context(ctx context.Context, identifiers []string) (Result, er
 		a := assets[id]
 		sum := summarize(a)
 		if score, ok := propagated[id]; ok {
-			sum.RiskScore, sum.RiskScoreSource = score, RiskSourceLadybug
+			sum.RiskScore, sum.RiskScoreSource = score, RiskSourceEngine
 		}
 		res.Assets[i] = AssetContext{Asset: sum, MatchedBy: matchedBy[id]}
 		s.fill(ctx, &wg, sem, a, &res.Assets[i])

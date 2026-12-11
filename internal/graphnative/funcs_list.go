@@ -1,7 +1,7 @@
 package graphnative
 
-// funcs_list.go — Kùzu's list functions, with the NULL handling, bounds and
-// names measured on Ladybug.
+// funcs_list.go — the dialect's list functions, with the NULL handling, bounds and
+// names measured on the graph engine.
 
 import (
 	"math/big"
@@ -11,7 +11,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/cypher"
 )
 
-// listAliases are alternative names Ladybug binds to, and names columns
+// listAliases are alternative names the graph engine binds to, and names columns
 // by, one list function (measured: array_cat is LIST_CONCAT).
 var listAliases = map[string]string{
 	"LIST_CAT": "LIST_CONCAT", "ARRAY_CONCAT": "LIST_CONCAT", "ARRAY_CAT": "LIST_CONCAT",
@@ -315,7 +315,7 @@ func bindListBest(dir int) func(*binder, []*cexpr) *cexpr {
 }
 
 // bindListAnyValue is LIST_ANY_VALUE(l): its first non-NULL element.
-// Ladybug answers 0 for a list with none (measured); the native engine
+// The graph engine answers 0 for a list with none (measured); the native engine
 // answers NULL.
 func bindListAnyValue(_ *binder, args []*cexpr) *cexpr {
 	listArg("LIST_ANY_VALUE", args[0])

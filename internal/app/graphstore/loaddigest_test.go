@@ -127,7 +127,7 @@ func TestLoadDigest_OrderIndependent(t *testing.T) {
 	}
 }
 
-// Any change to what Ladybug loads structurally must move the topology half.
+// Any change to what the graph engine loads structurally must move the topology half.
 func TestLoadDigest_TopoChangeDetected(t *testing.T) {
 	assets, edges, sigs := digestFixture()
 	base := mustDigest(t, assets, edges, sigs)
@@ -349,7 +349,7 @@ func TestLoadDigest_SchemaVersionParticipates(t *testing.T) {
 }
 
 // TestSyncFromSources_GateTakesEachPath is the end-to-end proof, on a real in-memory
-// Ladybug: identical sources must take the no-op path, a pure signal change the signals
+// The graph engine: identical sources must take the no-op path, a pure signal change the signals
 // path, and a topology change the full path.
 //
 // A gate that lives in the caller and compares a counter bumped unconditionally
@@ -411,7 +411,7 @@ func TestSyncFromSources_GateTakesEachPath(t *testing.T) {
 	require.Greater(t, nodeScore(t, svc, "Asset", "lb-1"), preLB)
 
 	// A RiskScore flip that changes graph MEMBERSHIP is a topology change and must
-	// still rebuild: filterLadybugAssets keeps score>0 assets, and the digest is
+	// still rebuild: filterEngineAssets keeps score>0 assets, and the digest is
 	// computed over the post-filter slice. This is the argument for why excluding
 	// the score VALUE from the topo half loses no real topology change.
 	joiner := asset.Asset{ID: "fn-1", Name: "cron", Type: "lambda_function", Provider: "aws"}

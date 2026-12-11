@@ -458,9 +458,9 @@ func TestInternetReachability_PubliclyAccessibleRDS(t *testing.T) {
 // A leaked KMS/ECR/SQS/SNS resource policy is unauthenticated access, full
 // stop — always confirmed, no possible tier, because there is no credential to
 // check for a wildcard-principal grant with no restricting condition. Before
-// this, all four types were excluded from Ladybug sync entirely
+// this, all four types were excluded from the graph engine sync entirely
 // (asset.NeverSyncTypes) — worse than merely unreachable, since the type could
-// never become a Ladybug node under any circumstance, regardless of how public
+// never become a graph engine node under any circumstance, regardless of how public
 // the resource was.
 func TestInternetReachability_LeakedResourcePolicies(t *testing.T) {
 	g := NewGraph([]asset.Asset{

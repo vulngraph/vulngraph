@@ -475,7 +475,7 @@ func NewGraph(assets []asset.Asset) Graph {
 	// thousands of "members", regenerating the O(N²) mesh the spoke-hub design
 	// removed. It also guarantees every connected_via_sg edge points at a
 	// SecurityGroup node that exists in the graph, so the edge is never dropped
-	// at Ladybug insert.
+	// at the graph engine insert.
 	for sgID := range g.assetsBySG {
 		if _, ok := g.securityGroups[sgID]; !ok {
 			delete(g.assetsBySG, sgID)

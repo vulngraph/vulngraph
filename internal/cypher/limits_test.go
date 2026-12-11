@@ -16,6 +16,12 @@ func chain(hops int) string {
 	return "MATCH ()" + strings.Repeat("-->()", hops) + " RETURN 1"
 }
 
+// refuseBound is how long refusing an oversized query may take. The quadratic
+// work the caps prevent took seconds to minutes, and the allocation bounds
+// pin it exactly; a wall-clock bound much tighter than this measures the CI
+// runner's load, not the parser (50 ms failed on shared runners at 57-63 ms).
+const refuseBound = 500 * time.Millisecond
+
 // parseCost parses q and returns its wall time, the bytes it allocated and
 // its error.
 func parseCost(t *testing.T, q string) (time.Duration, uint64, error) {
@@ -51,7 +57,7 @@ func TestParse_LongTextIsRefusedBeforeLexing(t *testing.T) {
 	require.Greater(t, len(q), MaxQueryBytes)
 	took, alloc, err := parseCost(t, q)
 	requireTooComplex(t, err, "over the limit of 65536 bytes")
-	assert.Less(t, took, 50*time.Millisecond*raceSlowdown)
+	assert.Less(t, took, refuseBound*raceSlowdown)
 	assert.Less(t, alloc, uint64(1<<20))
 }
 
@@ -60,7 +66,7 @@ func TestParse_LongPatternIsRefusedAtTheElementCap(t *testing.T) {
 	require.LessOrEqual(t, len(q), MaxQueryBytes)
 	took, alloc, err := parseCost(t, q)
 	requireTooComplex(t, err, "more than 256 nodes and relationships")
-	assert.Less(t, took, 50*time.Millisecond*raceSlowdown)
+	assert.Less(t, took, refuseBound*raceSlowdown)
 	// Nearly all of it is the token slice of 63 KB of text, which the text
 	// cap bounds.
 	assert.Less(t, alloc, uint64(16<<20))
@@ -79,7 +85,7 @@ func TestParse_LargeASTIsRefusedAtTheNodeCap(t *testing.T) {
 	require.LessOrEqual(t, len(q), MaxQueryBytes)
 	took, alloc, err := parseCost(t, q)
 	requireTooComplex(t, err, "more than 50000 syntax nodes")
-	assert.Less(t, took, 50*time.Millisecond*raceSlowdown)
+	assert.Less(t, took, refuseBound*raceSlowdown)
 	// The densest text the caps allow: 60k tokens and 50k nodes, the most a
 	// parse ever holds (about 21 MB).
 	assert.Less(t, alloc, uint64(32<<20))

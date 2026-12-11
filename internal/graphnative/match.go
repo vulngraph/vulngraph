@@ -34,6 +34,9 @@ type matchSink struct {
 	// filtered caches, per part and node position, the nodes passing that
 	// node's own WHERE conjuncts, so the anchor choice can count them.
 	filtered map[anchorKey][]nodeRef
+	// states are the partial matches the pushed row reached (dedupe.go).
+	states     map[stateKey]bool
+	stateBytes int64
 }
 
 func (ms *matchStage) open(r *runner, next sink) sink { return &matchSink{r: r, st: ms, next: next} }
@@ -46,6 +49,7 @@ func (s *matchSink) pushN(row []any, n int64) bool {
 	s.emitted = 0
 	s.weight = n
 	s.row = row
+	s.resetStates()
 	if s.checks(s.st.pre, row) {
 		if !s.part(0, row) {
 			return false
@@ -217,6 +221,9 @@ func (r *runner) lookup(t int, id string) (nodeRef, bool) {
 
 // step runs o.steps[k:] then the parts after pi.
 func (s *matchSink) step(pi int, o *order, k int, row []any) bool {
+	if o.live != nil && s.seenState(o, k, row) {
+		return true
+	}
 	p := s.st.parts[pi]
 	if k == len(o.steps) {
 		if p.path != nil {

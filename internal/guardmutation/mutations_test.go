@@ -3201,6 +3201,20 @@ var mutations = []Mutation{
 		Why:  "the anchor chooser would rank anchors on first-step conditions their built orders do not run",
 	},
 	{
+		Guard: "TestNativeDedupeMatchesKeepingEveryRow", Pkg: "./internal/app/graphstore",
+		File: "internal/graphnative/dedupe.go",
+		Old:  "\t\t\tneed[p.nodes[st.from].v.slot] = true\n",
+		New:  "",
+		Why:  "a partial match would be keyed without the node its next step starts from, and two that differ only there would be merged: rows lost under DISTINCT, MIN or MAX",
+	},
+	{
+		Guard: "TestDedupePlacesTheWalkLast", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/bind_pattern.go",
+		Old:  "\tif p.stage.dedupe && p.path == nil && hasWalk(p.rels[a:]) && !hasWalk(p.rels[:a]) {\n",
+		New:  "\tif false {\n",
+		Why:  "a chain would walk before its fixed hops, so its states could not collapse first and every prefix row would be joined with every walk endpoint",
+	},
+	{
 		Guard: "TestCompile_StopsOnceTheContextIsDone", Pkg: "./internal/graphnative",
 		File: "internal/graphnative/exec.go",
 		Old:  "func (r *runner) tick() { r.work(1) }",

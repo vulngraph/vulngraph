@@ -17,7 +17,7 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-const usage = "usage: graph <serve|worker|scanner|migrate|user|keys|bootstrap|healthcheck|node-posture|scan|demo|version>"
+const usage = "usage: graph <serve|worker|scanner|migrate|user|keys|bootstrap|healthcheck|node-posture|scan|demo|savedquery|version>"
 
 // version is the release this binary was built from, stamped at build time with
 // -ldflags "-X main.version=<tag>" (Dockerfile ARG VERSION). Unstamped builds
@@ -80,6 +80,8 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 		return scanCmd(ctx, args[2:], getenv, os.Stdout, os.Stderr)
 	case "demo":
 		return demoCmd(ctx, args[2:], getenv, os.Stdout)
+	case "savedquery":
+		return savedQueryCmd(ctx, args[2:], getenv, os.Stdout)
 	case "version":
 		return printVersion(os.Stdout)
 	default:

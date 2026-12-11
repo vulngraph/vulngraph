@@ -9,7 +9,9 @@ on:
   workflow_call:
   merge_group:
   push:
-    branches: [main]
+    # native-graph-engine runs the gate too: the differential graph harness
+    # (graph-parity) must stay green on it until the Ladybug cut-over (ADR 101).
+    branches: [main, native-graph-engine]
   pull_request:
     branches: [main]
 
@@ -39,6 +41,7 @@ jobs:
       pull-requests: read
     outputs:
       skip_heavy: ${{ steps.classify.outputs.skip_heavy }}
+      graph: ${{ steps.classify.outputs.graph }}
     steps:
       - id: classify
         env:
@@ -66,8 +69,15 @@ jobs:
           if [ "$EVENT_NAME" = "merge_group" ]; then
             skip_heavy=true
           fi
+          # Graph code: either engine, the Cypher parser and corpus, the
+          # registry, or the saved-query detection keys (graph-parity).
+          graph=false
+          if [ -n "$files" ] && printf '%s\n' "$files" | grep -qE '^(internal/(app/graphstore|graphnative|graphmem|graphdb|graphschema|graphquery|cypher|testutil/graphparity)/|cmd/graph/(savedquery|ladybug_)|scripts/fetch-ladybug\.sh$|\.github/workflows/ci\.yaml$)'; then
+            graph=true
+          fi
           echo "skip_heavy=$skip_heavy" >> "$GITHUB_OUTPUT"
-          echo "docs_only=$docs_only skip_heavy=$skip_heavy"
+          echo "graph=$graph" >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only skip_heavy=$skip_heavy graph=$graph"
 
   # ── Fetch liblbug.so once, share via artifact ───────────────────────────
   # All jobs that need CGO against LadybugDB download this artifact: the pinned
@@ -237,6 +247,67 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
           key: ${{ steps.gocache.outputs.cache-primary-key }}
+
+  # ── Graph engine differential harness (ADR 101) ─────────────────────
+  # Both graph engines over the same graphs: the shipped query corpus, the
+  # seeded random query generator, node columns after load and in-place
+  # refreshes, the RPC answers and the saved-query detection keys. Runs on
+  # the engine branch and on pull requests that touch graph code; `unit`
+  # runs the same tests at their default (smaller) sizes everywhere. A
+  # failure uploads every divergence with its minimal query.
+  graph-parity:
+    name: graph engine parity harness
+    needs: [fetch-ladybug, changes]
+    if: github.ref == 'refs/heads/native-graph-engine' || needs.changes.outputs.graph == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.11"
+          cache: false
+
+      # Restores the build cache that `unit` saves; see there.
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-test-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-
+            go-test-${{ runner.os }}-
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: liblbug-so
+          path: /tmp/ladybug
+
+      - name: Install liblbug
+        run: sudo cp -P /tmp/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
+
+      - name: Differential harness
+        run: >-
+          go test -count=1 -timeout 25m
+          -run 'EngineParity|^TestParity|DetectionKeys|GraphAnswers|Generat|SyntheticGraph|Scrub|ExportSavedQueries|StringLiterals|Corpus'
+          ./internal/app/graphstore ./cmd/graph ./internal/testutil/graphparity ./internal/cypher/...
+        env:
+          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
+          GRAPH_PARITY_QUERIES: "3000"
+          GRAPH_PARITY_REPORT_DIR: ${{ runner.temp }}/graph-parity
+
+      - name: Upload the divergences
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: graph-parity-divergences
+          path: ${{ runner.temp }}/graph-parity/
+          if-no-files-found: ignore
+          retention-days: 14
 
   # The next three jobs were steps of `go test`. Run in series they made that one job
   # the slowest after the guards; as separate jobs they overlap with it.
@@ -1254,7 +1325,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [changes, fetch-ladybug, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review]
+    needs: [changes, fetch-ladybug, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review, graph-parity]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every applicable check to pass
@@ -1269,15 +1340,17 @@ jobs:
           required = {"changes", "fetch-ladybug", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
           pr_only = {"dependency-review", "migration-order", "docker-build", "pipeline-throughput"}
           skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
+          # Runs only on the engine branch and on pull requests touching graph code.
+          conditional = {"graph-parity"}
           skip_heavy = os.environ.get("SKIP_HEAVY") == "true"
-          expected = required | pr_only
+          expected = required | pr_only | conditional
           if set(results) != expected:
               sys.exit("Required job inventory does not match workflow dependencies")
           errors = []
           for job in sorted(expected):
               result = results[job]["result"]
               want = {"success"} if job in required or os.environ["EVENT_NAME"] == "pull_request" else {"skipped"}
-              if skip_heavy and job in skippable:
+              if skip_heavy and job in skippable or job in conditional:
                   want = {"success", "skipped"}
               if result not in want:
                   errors.append(f"{job}: {result} (expected {' or '.join(sorted(want))})")

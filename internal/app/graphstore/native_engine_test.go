@@ -46,8 +46,7 @@ func TestNativeSentinelSeedMatchesLadybug(t *testing.T) {
 	}
 	engs := openParityEngines(t, assets, nil, nil)
 	for _, q := range queries {
-		a, b := runParityQuery(engs[0], q, nil, false), runParityQuery(engs[1], q, nil, false)
-		assert.Empty(t, compareParity(q, a, b), q)
+		assert.Empty(t, diffEngines(engs, q, nil, false), q)
 	}
 	assert.EqualValues(t, 1, engineCount(t, engs[1], "MATCH (n:DataClass) RETURN count(n) AS c"))
 
@@ -80,8 +79,7 @@ func TestNativeWriterMatchesLadybug(t *testing.T) {
 		w.Close()
 	}
 	for _, q := range []string{"MATCH (n:IamRole) RETURN n", "MATCH (n:Package) RETURN n.cve_id, n.epss_score", "MATCH (n:Asset) RETURN n.score"} {
-		a, b := runParityQuery(engs[0], q, nil, false), runParityQuery(engs[1], q, nil, false)
-		assert.Empty(t, compareParity(q, a, b), q)
+		assert.Empty(t, diffEngines(engs, q, nil, false), q)
 	}
 }
 

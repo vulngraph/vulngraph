@@ -3,14 +3,7 @@ package graphstore
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"regexp"
-	"sort"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -19,9 +12,10 @@ import (
 )
 
 // The parity tests run the same queries on a Ladybug engine and a native
-// engine loaded with the same fixture, and require the same columns, the
-// same rows (as a multiset, element ids included) and the same error class.
-// They are the start of ADR 101's differential harness.
+// engine loaded with the same graph and compare them with the comparator in
+// parity_compare_test.go (ADR 101's rules). This file holds the engines, the
+// fixture and the pinned quirks; the corpus, generated, Service and
+// quarantine halves of the harness are the other parity_*_test.go files.
 
 // parityEngines are the engines under test, by name.
 var parityEngines = []struct {
@@ -75,132 +69,10 @@ func errorClass(err error) string {
 		return "rejected"
 	case errors.Is(err, explore.ErrQueryTimeout):
 		return "timeout"
+	case errors.Is(err, ErrResultLimit):
+		return "result-limit"
 	}
 	return "failed"
-}
-
-// parityResult is one engine's answer, normalised for comparison.
-type parityResult struct {
-	class string
-	err   string
-	cols  []string
-	rows  []string
-}
-
-// builtAtRE masks _SchemaMeta's build time, which differs per engine open.
-var builtAtRE = regexp.MustCompile(`"built_at":"[^"]*"`)
-
-func runParityQuery(eng GraphEngine, q string, params map[string]any, untrusted bool) parityResult {
-	var out parityResult
-	run := func(gq GraphQuerier) error {
-		var res ResultRows
-		var err error
-		if untrusted {
-			res, err = gq.QueryUntrusted(q, cypherResultBudget)
-		} else {
-			res, err = gq.Query(q, params)
-		}
-		if err != nil {
-			out.class, out.err = errorClass(err), err.Error()
-			return nil
-		}
-		defer res.Close()
-		out.class, out.cols = "ok", res.Columns()
-		for res.HasNext() {
-			vals, err := res.Next()
-			if err != nil {
-				out.rows = append(out.rows, "ERR "+errorClass(err))
-				break
-			}
-			out.rows = append(out.rows, builtAtRE.ReplaceAllString(renderParityRow(vals), `"built_at":"*"`))
-		}
-		return nil
-	}
-	var err error
-	if untrusted {
-		err = eng.ReadCypher(context.Background(), 20*time.Second, run)
-	} else {
-		err = eng.Read(context.Background(), 20*time.Second, run)
-	}
-	if err != nil {
-		out.class, out.err = errorClass(err), err.Error()
-	}
-	return out
-}
-
-// renderParityRow renders a row with each top-level list sorted: collect()
-// lists in whatever order its input arrived, which differs between the
-// engines' plans and which nothing specifies (measured: the same
-// collect(a.name) in two orders on the synthetic graph).
-func renderParityRow(vals []any) string {
-	parts := make([]string, len(vals))
-	for i, v := range vals {
-		if l, ok := v.([]any); ok {
-			elems := make([]string, len(l))
-			for j, e := range l {
-				elems[j] = fmt.Sprintf("%#v", e)
-			}
-			sort.Strings(elems)
-			parts[i] = "[" + strings.Join(elems, ", ") + "]"
-			continue
-		}
-		parts[i] = fmt.Sprintf("%#v", v)
-	}
-	return strings.Join(parts, " | ")
-}
-
-// compareParity reports how two results differ, "" when they agree. Rows
-// compare as multisets; a LIMIT without ORDER BY compares counts only, as
-// either engine may pick any rows.
-func compareParity(q string, a, b parityResult) string {
-	if a.class != b.class {
-		return fmt.Sprintf("class %s (%s) vs %s (%s)", a.class, a.err, b.class, b.err)
-	}
-	if a.class != "ok" {
-		return ""
-	}
-	if strings.Join(a.cols, "|") != strings.Join(b.cols, "|") {
-		return fmt.Sprintf("columns %q vs %q", a.cols, b.cols)
-	}
-	upper := strings.ToUpper(q)
-	if strings.Contains(upper, "LIMIT") {
-		// Without ORDER BY either engine may return any rows, and with it
-		// rows tied at the cut-off may differ: compare the count, and the
-		// rows only when no LIMIT cut anything.
-		if len(a.rows) != len(b.rows) && !ladybugLimitOverrun(q, len(a.rows), len(b.rows)) {
-			return fmt.Sprintf("row count %d vs %d", len(a.rows), len(b.rows))
-		}
-		return ""
-	}
-	ra, rb := append([]string(nil), a.rows...), append([]string(nil), b.rows...)
-	sort.Strings(ra)
-	sort.Strings(rb)
-	if strings.Join(ra, "\n") != strings.Join(rb, "\n") {
-		return fmt.Sprintf("rows differ (%d vs %d): %s", len(ra), len(rb), firstDiff(strings.Join(ra, "\n"), strings.Join(rb, "\n")))
-	}
-	return ""
-}
-
-var lastLimitRE = regexp.MustCompile(`(?is).*\bLIMIT\s+(\d+)\s*$`)
-
-// ladybugLimitOverrun recognises a Ladybug bug the native engine does not
-// copy: a final LIMIT over a factorized result (columns from different
-// pattern parts) can return more rows than the limit (measured: 46 rows for
-// LIMIT 30 on github_oidc_full_chain over the synthetic graph). The native
-// engine returns exactly the limit.
-func ladybugLimitOverrun(q string, ladybugRows, nativeRows int) bool {
-	m := lastLimitRE.FindStringSubmatch(q)
-	return m != nil && fmt.Sprint(nativeRows) == m[1] && ladybugRows > nativeRows
-}
-
-// firstDiff shows where two renderings part.
-func firstDiff(a, b string) string {
-	i := 0
-	for i < len(a) && i < len(b) && a[i] == b[i] {
-		i++
-	}
-	from := max(i-150, 0)
-	return fmt.Sprintf("\n  ladybug: …%s\n  native:  …%s", a[from:min(i+150, len(a))], b[from:min(i+150, len(b))])
 }
 
 // openParityEngines opens and loads one engine of each kind.
@@ -325,82 +197,8 @@ func TestEngineParity_Quirks(t *testing.T) {
 	assets, edges, sigs := parityFixture()
 	engs := openParityEngines(t, assets, edges, sigs)
 	for _, q := range parityQueries {
-		a := runParityQuery(engs[0], q, nil, true)
-		b := runParityQuery(engs[1], q, nil, true)
-		if diff := compareParity(q, a, b); diff != "" {
+		if diff := diffEngines(engs, q, nil, true); diff != "" {
 			t.Errorf("%s\n%s", q, diff)
 		}
 	}
-}
-
-// readCorpusQueries reads internal/cypher's committed corpus.
-func readCorpusQueries(t testing.TB) map[string]string {
-	t.Helper()
-	paths, err := filepath.Glob("../../cypher/testdata/corpus/*.cypher")
-	require.NoError(t, err)
-	require.NotEmpty(t, paths)
-	out := map[string]string{}
-	for _, p := range paths {
-		src, err := os.ReadFile(p)
-		require.NoError(t, err)
-		for _, chunk := range strings.Split(string(src), "\n// vulngraph-corpus: ")[1:] {
-			id, q, _ := strings.Cut(chunk, "\n")
-			out[filepath.Base(p)+" "+id] = strings.TrimSpace(q)
-		}
-	}
-	return out
-}
-
-// corpusParams binds the corpus's $parameters to fixture ids.
-var corpusParams = map[string]string{
-	"id": "lb-1", "src_id": "lb-1", "dst_id": "role-2", "seed_id": "lb-1", "asset_id": "lb-1",
-	"role_id": "role-1", "repo_id": "repo-1", "account_id": "acct-1", "threshold": "50",
-}
-
-var corpusParamRE = regexp.MustCompile(`\$(\w+)`)
-
-// TestEngineParity_Corpus runs every shipped query on both engines, over the
-// hand-written fixture and a seeded synthetic graph.
-func TestEngineParity_Corpus(t *testing.T) {
-	t.Run("fixture", func(t *testing.T) {
-		assets, edges, sigs := parityFixture()
-		runCorpusParity(t, assets, edges, sigs)
-	})
-	t.Run("synthetic", func(t *testing.T) {
-		assets, edges, sigs := syntheticGraph(7, 40, 60)
-		runCorpusParity(t, assets, edges, sigs)
-	})
-}
-
-func runCorpusParity(t *testing.T, assets []asset.Asset, edges []asset.Edge, sigs map[string]NodeSignals) {
-	engs := openParityEngines(t, assets, edges, sigs)
-	corpus := readCorpusQueries(t)
-	ids := make([]string, 0, len(corpus))
-	for id := range corpus {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	ran, nonEmpty := 0, 0
-	for _, id := range ids {
-		q := corpusParamRE.ReplaceAllStringFunc(corpus[id], func(m string) string {
-			v, ok := corpusParams[m[1:]]
-			if !ok {
-				v = "x"
-			}
-			return "'" + v + "'"
-		})
-		a := runParityQuery(engs[0], q, nil, true)
-		b := runParityQuery(engs[1], q, nil, true)
-		if a.class == "ok" {
-			ran++
-			if len(a.rows) > 0 {
-				nonEmpty++
-			}
-		}
-		if diff := compareParity(q, a, b); diff != "" {
-			t.Errorf("%s: %s\n%s", id, q, diff)
-		}
-	}
-	t.Logf("corpus: %d queries, %d ran, %d returned rows", len(ids), ran, nonEmpty)
-	require.Greater(t, ran, 150, "most of the corpus must run")
 }

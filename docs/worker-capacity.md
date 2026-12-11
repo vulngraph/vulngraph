@@ -102,12 +102,11 @@ for different action from insufficient RAM. Autoscaling infrastructure and
 resource-limit changes remain operator decisions.
 
 The chart uses a separate authenticated status service that reaches workers
-before graph readiness. Graph queries retain their ready-only service. A ready
-local replica still reports the graph-owning worker's capacity; an unreachable
-worker reports unknown capacity. An older worker can omit the field, which does
+before graph readiness. Graph queries retain their ready-only service. An
+unreachable worker reports unknown capacity. An older worker can omit the field, which does
 not mean spare capacity. Outside Helm, `GRAPH_HEALTH_URL` can select a status
 address separately from `GRAPH_RPC_URL`; unset, both use the same address.
-Without a native graph, worker metrics/logs still report admission; the
+Without the graph engine, worker metrics/logs still report admission; the
 graph-status UI is not a general status endpoint for every worker topology.
 
 ## Boundaries
@@ -116,11 +115,11 @@ This is admission and cooperative cancellation, **not a hard allocator limit or
 a guarantee that every workload fits any container**. A single collector still
 returns its assets and edges as one complete Result, and its findings too unless
 it streams them (`collect.FindingStreamer`; today only the demo collector does);
-decoding, rule context and native calls may allocate between samples. Synchronous native calls cannot always stop immediately.
-Replacement preflight reserves the configured additional buffer pool and a
-container margin, not a proven upper bound on native memory.
+decoding, rule context and graph builds may allocate between samples, and a synchronous
+call cannot always stop immediately. Replacement preflight checks the candidate graph
+against `GRAPH_MEMORY_MB` and a container margin, not a proven upper bound on its memory.
 
-Linux memory readings cover the whole cgroup, including Go, native allocations
+Linux memory readings cover the whole cgroup, including Go, any native allocations
 and charged file cache. No cache bytes are subtracted as guaranteed headroom.
 This can conservatively postpone work even when some cache is reclaimable.
 CPU adaptation currently requires cgroup v2 quota/usage readings; cgroup v1
@@ -145,7 +144,8 @@ The [recorded results](performance/results/worker-capacity.json) use Go 1.26.11
 on Linux ARM64, ClickHouse 26.8.34.13, one 1-CPU/4-GiB worker, a 2-CPU/4-GiB
 ClickHouse container with a 3-GiB server cap, and 1-CPU/1-GiB Postgres. Swap is
 disabled for all three. The fixtures use synthetic collector Results, real
-storage and queue workers, and the native graph engine. Each is one run, not a
+storage and queue workers, and the graph engine as it was then (the former cgo engine;
+see [ADR 101](adr/101-native-graph-engine.md)). Each is one run, not a
 statistical throughput comparison.
 
 | Cohort | Outcome | Reads | Worker sampled peak |

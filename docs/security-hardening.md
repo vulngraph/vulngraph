@@ -681,14 +681,15 @@ proxy or ingress that terminates TLS, and do not publish `ADDR` directly.
   signed-in session. `run_cypher` and `graph_query` are read-only:
   `graphquery.IsReadOnly` rejects CREATE/MERGE/SET/DELETE/REMOVE/LOAD/... in
   the MCP tool, in the explore service (for LLM-generated Cypher) and in
-  graphstore (for both the RPC and in-process paths). Raw Cypher has no
+  graphstore (for both the RPC and in-process paths), and the engine's parser has
+  no write clauses at all. Raw Cypher has no
   ClickHouse fallback; the ClickHouse BFS fallback only runs parameterised
-  SELECTs. Caller Cypher runs on a two-connection pool that scheduled
+  SELECTs. Caller Cypher runs on two slots that scheduled
   detections also use, so `POST /api/graph/cypher`, the query-health and DSPM
   routes, `run_cypher` and the structured `POST /api/graph/query` share a per-user budget
   (`CYPHER_RATE_LIMIT_PER_USER`, default 30 a minute; 429 with `Retry-After`).
   There is no queue or per-user concurrency cap, so several users sending slow
-  queries can still hold both connections for the engine timeout.
+  queries can still hold both slots for the engine timeout.
 
 ## Datastore users
 
@@ -752,7 +753,7 @@ separately audited call.
 
 The same key is also the root of other secrets, through one-way, domain-
 separated derivations: the second-admin grant signing key (HKDF) and the Helm
-chart's the graph engine RPC secret (`sha256("graph-engine-rpc|" + key)`, unless you set
+chart's graph RPC secret (`sha256("graph-engine-rpc|" + key)`, unless you set
 `secret.graphRpcSecret`). A leaked derived secret does not reveal the
 key, but rotating the key changes them all.
 

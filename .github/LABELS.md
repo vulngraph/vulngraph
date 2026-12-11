@@ -46,7 +46,7 @@ adds `area/docs`, not a second change type.
 | `area/api` | HTTP API / OpenAPI contract |
 | `area/frontend` | React UI |
 | `area/connectors` | Inventory collectors, connector configuration, sync jobs |
-| `area/graph-engine` | Ladybug, graph schema, traversal, correlation |
+| `area/graph-engine` | Native graph engine, Cypher dialect, graph schema, traversal, correlation |
 | `area/storage` | Postgres / ClickHouse adapters and migrations |
 | `area/scanning` | Scanners and posture checks |
 | `area/deploy` | Helm chart, Dockerfile, docker compose, deployment policies |

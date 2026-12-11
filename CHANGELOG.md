@@ -170,6 +170,25 @@ contain breaking changes; they are called out in its entry.
 
 ### Changed
 
+- **Breaking:** the in-memory graph runs on a native Go engine ([ADR 101](docs/adr/101-native-graph-engine.md)),
+  which replaces LadybugDB. The binary is built with `CGO_ENABLED=0` and ships no native library. The
+  graph is Go heap, so the worker's derived `GOMEMLIMIT` no longer subtracts `GRAPH_MEMORY_MB`. On the
+  first start the PVC snapshot is rejected (its schema version is now the registry fingerprint) and the
+  graph is rebuilt from ClickHouse once. Renamed, with no fallback to the old names:
+  - environment: `LADYBUG_INTERNAL_PORT` → `GRAPH_RPC_PORT`, `LADYBUG_BUFFER_MB` → `GRAPH_MEMORY_MB`,
+    `LADYBUG_POOL_SIZE` → `GRAPH_POOL_SIZE`, `LADYBUG_SNAPSHOT_PATH` → `GRAPH_SNAPSHOT_PATH`,
+    `LADYBUG_RPC_URL` → `GRAPH_RPC_URL`, `LADYBUG_RPC_SECRET` → `GRAPH_RPC_SECRET`,
+    `LADYBUG_RPC_INSECURE` → `GRAPH_RPC_INSECURE`, `LADYBUG_HEALTH_URL` → `GRAPH_HEALTH_URL`;
+    the RPC header `X-Ladybug-Auth` → `X-Graph-RPC-Auth`;
+  - metrics `graph_ladybug_*` → `graph_engine_*`, and alerts `GraphLadybug*` → `GraphEngine*`; update
+    dashboards and silences;
+  - the River job kind `ladybug_rebuild` → `graph_rebuild`. A `ladybug_rebuild` job still queued at the
+    upgrade fails as an unknown kind; the next correlate sweep enqueues its replacement;
+  - the alert-context `risk_score_source` value `ladybug` → `graph`;
+  - Helm values `ladybug` → `graphEngine`. When `secret.graphRpcSecret` is unset, the chart derives the
+    RPC secret from a new label, so it changes once on upgrade; serve and worker roll together, and
+    until both have restarted graph views answer from ClickHouse.
+
 - A saved-query detection now hashes every list in a result row as a set, a `collect()` of names or
   ids included, not only lists of nodes and relationships. The order such a list came back in was the
   graph engine's hash-table order and could change on a rebuild. After upgrading, a detection whose
@@ -225,6 +244,12 @@ contain breaking changes; they are called out in its entry.
 
 ### Removed
 
+- The serve-pod graph replica (`SERVE_LADYBUG_ENABLED`, `SERVE_LADYBUG_BUFFER_MB`,
+  `SERVE_LADYBUG_SNAPSHOT_PATH`, Helm `serveLadybug`): serve reads the graph over the worker RPC, with
+  the ClickHouse fallback for graph views. Also removed: `GRAPH_ENGINE`, `LADYBUG_LOAD_THREADS`,
+  `LADYBUG_QUERY_THREADS`, `LADYBUG_COPY_TMPDIR`, the `graph_ladybug_node_group_rows` and
+  `graph_ladybug_multihop_may_be_incomplete` gauges and the `GraphLadybugMultiHopMayBeIncomplete` alert,
+  which described the former engine. Setting a removed variable has no effect.
 - Nuclei active scanning, the template editor and template APIs, scan profiles and schedules, the
   generic scan-import API and the MCP `start_profile_scan` tool
   ([ADR 097](docs/adr/097-retire-external-scanning.md)). The removed endpoints answer 404.

@@ -7,13 +7,11 @@ Run the production ClickHouse reads, finding rollups, and in-memory graph refres
 against generated data, with no cloud account or production dump:
 
 ```sh
-scripts/fetch-ladybug.sh
 scripts/benchmark-pipeline.sh smoke /tmp/vulngraph-smoke
 scripts/benchmark-pipeline.sh medium /tmp/vulngraph-medium
 ```
 
-Requires Docker, the repository's Go toolchain, and the native library dependencies
-listed in `scripts/fetch-ladybug.sh`. The script starts fresh Postgres and ClickHouse
+Requires Docker and the repository's Go toolchain. The script starts fresh Postgres and ClickHouse
 containers on random loopback ports, applies the real Goose and River migrations,
 and removes those containers and their volumes on exit. It ignores application
 database environment variables. Results and failure logs remain in the output
@@ -60,8 +58,8 @@ not a cold-disk measurement. Snapshots are disabled. Seeding time is separate.
 - Each measured ClickHouse query's duration, rows/bytes read, result rows, memory,
   exception, SQL, and normalized hash. The phase uses a unique `log_comment`; setup,
   validation and telemetry queries are excluded.
-- Go allocations and heap after each refresh; process peak RSS includes native
-  The graph engine allocations. RSS is the cumulative process high-water mark, not an
+- Go allocations and heap after each refresh, which include the in-memory graph;
+  process peak RSS. RSS is the cumulative process high-water mark, not an
   independent per-phase peak. Query memory is a per-query maximum, not total
   ClickHouse server memory or the sum of concurrent peaks.
 - Fixture version, source commit, profile and Go platform. `environment.txt`
@@ -69,15 +67,14 @@ not a cold-disk measurement. Snapshots are disabled. Seeding time is separate.
 
 The ClickHouse container defaults to 8 GiB and four CPUs; override with
 `PERF_CH_MEMORY` and `PERF_CH_CPUS`. The CI workflows set 3 GiB and two CPUs. The Go process defaults to `GOMAXPROCS=4` and
-uses a 256 MiB the graph engine buffer pool for small profiles and 1,280 MiB (the worker
-default) for the three large profiles. Override with `PERF_GRAPH_MB` to test memory
-pressure. Both configurations use two query threads and two loader threads.
-That buffer pool is not a cap on total process memory. Budget additional host
-memory for Go, the graph engine and Docker. Run one profile at a time.
+uses a 256 MiB graph memory budget (`GRAPH_MEMORY_MB`) for small profiles and 1,280 MiB
+(the worker default) for the three large profiles. Override with `PERF_GRAPH_MB` to test
+memory pressure. That budget is not a cap on total process memory. Budget additional host
+memory for Go and Docker. Run one profile at a time.
 
 The PR workflow runs `smoke`, connector fixtures up to 1,000 resources, and the real
 sync worker over those results on native Linux AMD64 and ARM64 runners. ARM64 also
-runs the full Go and native the graph engine binding unit suites. Both architectures must
+runs the full Go unit suite. Both architectures must
 pass the existing `CI required` gate. It uploads reports, including on failure, and
 requires exact resident counts, public/private reachability, expected sync paths,
 five graph-source queries per refresh, and a read-row budget of three times the
@@ -88,7 +85,7 @@ latency threshold. `workflow_dispatch` also supports `medium`. Artifacts are nam
 
 Apple Silicon measurements are ARM64 measurements on macOS; they do not establish
 Linux cloud-instance throughput or cost. Native Linux ARM64 CI exercises the actual
-Go workers, the graph engine library and database containers without CPU emulation. It is
+Go workers, graph engine and database containers without CPU emulation. It is
 still a shared runner, not a controlled cloud-instance capacity test. Reports record
 the OS, architecture, CPU and resource limits. Compare matched workloads on the
 intended instance and include datastore/storage costs when evaluating price per

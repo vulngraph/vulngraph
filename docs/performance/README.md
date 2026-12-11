@@ -62,10 +62,10 @@ run was recorded. Use this table for current implementation status.
 | Observation and lifecycle correctness | [Derived state](../specs/asset-derived-state.md) prevents stale whole-asset rewrites; proof-aware traversal excludes confirmed-deleted endpoints. | Coherent generations across source tables and broader partial-source/recovery scenarios. |
 | Mixed execution | One [million-asset cohort](../specs/bounded-correlation.md#integrated-validation-and-limits) completes six waves with native COPY/BFS, real queues and periodic enrichment. | No-swap sizing, temporary-volume enforcement, aged/multi-replica recovery, a 24-hour soak and the combined huge-corpus workload. |
 
-The separate [the graph engine path-loss regression](../known-limitations.md#resolved-engine-limitation)
-is also fixed in the pinned engine and tested in normal CI. It is not a remaining
-million-asset correctness defect. See [sizing](sizing.md) for the actual measured
-resource configurations and tradeoffs.
+See [sizing](sizing.md) for the actual measured resource configurations and
+tradeoffs. Measurements recorded before [ADR 101](../adr/101-native-graph-engine.md) ran on
+the former cgo graph engine; their graph-phase numbers (COPY, native buffer pool) describe
+that engine, not the current in-process Go one.
 
 ## Profiles and acceptance
 
@@ -190,8 +190,7 @@ ordered aggregation, exact version/property checks and the smaller-input tradeof
 
 ### LocalStack connector sync and GitHub packages
 
-Run this opt-in integration check on a machine with Docker, AWS CLI, Go, Helm,
-and the pinned the graph engine library for the worker image's architecture. The runner
+Run this opt-in integration check on a machine with Docker, AWS CLI, Go and Helm. The runner
 creates fresh Postgres and ClickHouse stores and a private LocalStack 4.8
 container for Route 53 and EC2. A pinned Moto sidecar serves the ECS APIs on
 the same private network. The AWS CLI uses fixture credentials
@@ -220,7 +219,7 @@ through the GitHub sync worker, verifies both repository dependency edges,
 and dispatches the OSV worker against a synthetic advisory server. It checks
 the affected package, its clean counterpart, and that an immediate second
 dispatch makes zero additional advisory batch requests. After SSH remediation, the test submits a full correlation job to River. Its
-completion enqueues the graph engine rebuild. The first graph timer stops after Cypher reads
+completion enqueues the graph rebuild. The first graph timer stops after Cypher reads
 verify the 1,000 collected instance-to-security-group links and the 1,000
 independently derived group memberships. The logs report each sync, correlation,
 rebuild, and first-sync-to-verified-graph elapsed time.

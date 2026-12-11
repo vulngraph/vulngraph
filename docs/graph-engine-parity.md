@@ -1,79 +1,83 @@
-# Graph engine parity harness
+# Graph engine regression suite
 
-The native graph engine replaces EngineDB only when it gives the same answers
-([ADR 101](adr/101-native-graph-engine.md)). The differential harness runs both engines
-over the same graphs and fails on any difference. It is ordinary Go tests, and the
-`graph engine parity harness` CI job runs them at full size on the `native-graph-engine`
-branch and on pull requests that touch graph code.
+The graph engine is first-party Go ([ADR 101](adr/101-native-graph-engine.md)), so its
+answers are pinned by a regression suite: every query the product ships, a seeded set of
+generated queries, the dialect's pinned quirks and the graphstore Service's answers run
+over fixed graphs and are checked against golden answers committed in
+`internal/app/graphstore/testdata/golden/*.json`. A change that moves any answer fails the
+ordinary unit suite. It replaces the differential harness that compared the native engine with its
+predecessor (ADR 095) until that engine was removed;
+each golden answer was first checked against it.
 
-## What it compares
+## What it checks
 
-| Test | What runs on both engines |
+| Test | What it pins |
 | --- | --- |
-| `TestEngineParity_Corpus` | Every query in `internal/cypher/testdata/corpus/`: named queries, examples, frontend and DSPM queries, NL-prompt answers and the catalogue questions. Each runs on the caller-supplied Cypher lane, and one with `$parameters` also runs on the trusted lane with them bound as typed values. |
-| `TestEngineParity_Generated` | A few thousand seeded, schema-aware random queries (`internal/testutil/graphparity`). Each divergence is shrunk to a minimal query. |
-| `TestEngineParity_Service` | A full node scan, every Service answer and every `/internal/graph/*` RPC response, after the load, an in-place score refresh and an in-place signal refresh. |
-| `TestEngineParity_ServiceQueries` | Every query graphstore builds itself (seed, neighbours, blast hops, node counts, signals, package hosts), through an engine that runs each one on both. |
-| `TestSavedQueryDetectionKeys_EngineParity` | The saved-query detection keys of every corpus query, byte for byte. |
-| `TestGraphAnswers_EngineParity` | Propagated risk scores, internet hops and blast radius. |
-| `TestParity_InterruptMidRun` | A running query stops with the same error class when it is cancelled or times out. |
+| `TestGraphRegression_Corpus` | Every query in `internal/cypher/testdata/corpus/`: named queries, examples, frontend and DSPM queries, NL-prompt answers and the catalogue questions. Each runs on the caller-supplied Cypher lane with its parameters written in, and one with `$parameters` also runs on the trusted lane with them bound as typed values. |
+| `TestGraphRegression_Generated` | Seeded, schema-aware random queries (`internal/testutil/graphparity`), each with its own golden answer. |
+| `TestGraphRegression_Pinned` | The dialect's measured quirks, gaps, functions and time handling (`regression_{quirks,gaps,funcs,time}_test.go`), run on the fixture graph. |
+| `TestGraphRegression_ParamWidths` | A trusted parameter keeps its Go width as its type, with the casts and column names that follow. |
+| `TestGraphRegression_Service` | A full node and rel scan and the battery of Service and `/internal/graph/*` RPC answers, after the load, an in-place score refresh and an in-place signal refresh. |
+| `TestSavedQueryDetectionKeys`, `TestGraphAnswers` (`cmd/graph`) | The saved-query detection keys of every corpus query, byte for byte, and the propagated risk scores, internet hops and blast radius (`cmd/graph/testdata/golden`). |
+| `TestDeviation_*`, `TestInterruptMidRun` | The deliberate deviations listed in ADR 101 (an exact `LIMIT`, `* ACYCLIC` walks that repeat no node, a TIMESTAMP's UTC offset applied, `* ALL SHORTEST` to no node), and that a running query stops with the right error class when it is cancelled or times out. |
 
-The graphs are a hand-written fixture, a seeded synthetic graph over every label and
-loaded relationship, the same synthetic graph loaded through `SyncFromSources`, and a
-larger synthetic graph. `-short` skips the larger one.
+The queries run over four worlds: a hand-written fixture, a seeded synthetic graph over
+every label and loaded relationship, the same synthetic graph loaded through the Service's
+sync, and a larger synthetic graph. `-short` skips the larger one.
 
-The comparison rules are in the ADR. In short: cells compare by value and Go type and
-JSON encoding; rows compare as a multiset unless the query orders them; a `LIMIT` is
-checked against the unlimited result; `collect()` compares without order unless an
-`ORDER BY` comes before it; a single shortest path compares by length and endpoints. A
-query that hits the timeout or fills memory on either engine is counted, not compared:
-latency is `BenchmarkEngineCorpus`'s job.
+A golden answer is the error class and message, or the columns, the row count and a hash
+of the rows in the order returned (the engine's order is deterministic for one graph). A
+query whose rows depend on the clock or chance (`random()`, `current_date()`, …) pins
+only its class and columns, and the registry fingerprint (`SchemaVersion`) is masked, so
+a registry change does not move every answer that prints it.
 
-## Known gaps and deviations
-
-`internal/app/graphstore/parity_quarantine_test.go` has two lists, each entry with a
-minimal repro:
-
-- `parityGaps`: open divergences, where the native engine still has to change. It is
-  empty at present.
-- `parityDeviations`: divergences decided in the native engine's favour. Four are
-  The graph engine bugs the native engine does not copy. In the other two the native engine keeps
-  openCypher's answer: `x CONTAINS ''` is true, and `label()` of a NULL is NULL. The
-  other deviations are pinned in `parity_deviation_test.go` and the
-  `TestEngineParity_*Deviation` tests: the graph engine's LIMIT overrun, ACYCLIC walks that
-  repeat a node, and a TIMESTAMP's ignored UTC offset.
-
-A generated query that matches an entry in either list does not fail.
-`TestEngineParity_Quarantine` checks that every repro still diverges, so a fix or a
-The graph engine change fails it until the entry is deleted. `GRAPH_PARITY_QUARANTINE=strict`
-fails on every open gap. The deviations stay pinned.
-
-## Running it
+## Running it and updating the goldens
 
 ```sh
-go test ./internal/app/graphstore -run 'EngineParity|^TestParity' -count=1
-go test ./cmd/graph -run 'DetectionKeys|GraphAnswers' -count=1
+go test ./internal/app/graphstore/ -run 'TestGraphRegression|TestDeviation|TestInterruptMidRun' -count=1
+go test ./cmd/graph/ -run 'TestSavedQueryDetectionKeys|TestGraphAnswers' -count=1
 ```
+
+When a change is meant to move an answer, rewrite the goldens and commit them with the
+change:
+
+```sh
+go test ./internal/app/graphstore/ -run TestGraphRegression -update-golden
+go test ./cmd/graph/ -run 'TestSavedQueryDetectionKeys|TestGraphAnswers' -update-golden
+```
+
+A golden diff is a behaviour change to review, not noise: a changed detection key makes a
+scheduled detection fire again, and a changed corpus answer changes what a saved query or
+the UI shows.
 
 | Variable | Effect |
 | --- | --- |
-| `GRAPH_PARITY_QUERIES` | Generated queries per graph (default 1500, 300 under `-short`). |
-| `GRAPH_PARITY_CORPUS` | Extra corpus files, as a path list. |
-| `GRAPH_PARITY_REPORT_DIR` | Directory each divergence is appended to (CI uploads it). |
-| `GRAPH_PARITY_TRACE` | Print each query before it runs. liblbug can crash the test process, and the last query printed is the one that crashed it. |
+| `GRAPH_PARITY_CORPUS` | Extra corpus files, as a path list. They run but are not golden. |
 | `GRAPH_PARITY_BENCH=430k` | Adds the 430k-node size to `BenchmarkEngineCorpus`. |
 
-Latency and memory at 100k nodes, one shot:
+## Benchmark
+
+`BenchmarkEngineCorpus` replays the whole corpus over a synthetic graph and reports the
+p50/p95 latency, the load time and the Go heap the loaded graph holds:
 
 ```sh
-go test ./internal/app/graphstore -run NONE -bench EngineCorpus -benchtime 1x
+go test ./internal/app/graphstore/ -run '^$' -bench BenchmarkEngineCorpus -benchtime 1x
+GRAPH_PARITY_BENCH=430k go test ./internal/app/graphstore/ -run '^$' -bench BenchmarkEngineCorpus -benchtime 1x
 ```
+
+Measured when the native engine replaced the former one:
+
+| Nodes | Engine | p50 | p95 | Load | Go heap |
+| --- | --- | --- | --- | --- | --- |
+| 100k | former (ADR 095) | 3.915 ms | 20.25 ms | 0.279 s | — |
+| 100k | native | 0.975 ms | 2.334 ms | 0.106 s | 21.6 MiB |
+| 430k | former (ADR 095) | 7.599 ms | 28.36 ms | 0.99 s | — |
+| 430k | native | 3.816 ms | 10.14 ms | 0.539 s | 88.4 MiB |
 
 ## Adding your saved queries
 
-Saved queries are part of the contract: a detection that ran on the graph engine must give the
-same answer on the native engine. To test your own, export them from a running
-deployment and drop the file into the harness:
+To check your own saved queries against the engine, export them from a running
+deployment and drop the file into the corpus:
 
 ```sh
 docker compose exec serve /graph savedquery export --scrub > internal/cypher/testdata/corpus/saved/mine.cypher
@@ -84,6 +88,5 @@ docker compose exec serve /graph savedquery export --scrub > internal/cypher/tes
 schema word (a label, relationship, edge or asset type, or enum value), a plain word of
 letters and spaces, or a snake_case name such as `ec2_instance`. The same value gets the
 same placeholder throughout the export.
-Query names and descriptions are not exported. The `saved/` directory is gitignored.
-The harness reads it, and any file named in `GRAPH_PARITY_CORPUS`, together with the
-committed corpus.
+Query names and descriptions are not exported. The `saved/` directory is gitignored, so
+its queries run with the corpus but have no golden answers.

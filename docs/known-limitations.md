@@ -76,7 +76,7 @@ limits are in [capabilities](capabilities.md).
 - **Graph capacity depends on the workload.** The production correlator uses bounded
   source replay and output rather than the former 600,000-asset refusal. A million-asset
   mixed/native run passes its recorded checks, but uses swap and does not establish every
-  estate size. The graph engine still rebuilds when the topology digest changes, and non-critical
+  estate size. The graph still rebuilds when the topology digest changes, and non-critical
   bulk relationships have per-type and combined load caps. See the
   [current sizing evidence](performance/sizing.md) and
   [graph loading boundaries](architecture.md#current-state).
@@ -227,21 +227,3 @@ limits are in [capabilities](capabilities.md).
   replica. A workload token can be exchanged repeatedly until it expires (no `jti` tracking). Identities
   have no settings page yet; manage them over the API. Azure managed-identity tokens (as opposed to
   AKS workload tokens) are not verified to work.
-
-## Resolved engine limitation
-
-The former multi-hop path-loss bug above 131,072 rows in a node table
-([LadybugDB #1341](https://github.com/LadybugDB/ladybug/issues/1341)) is fixed in the pinned
-**v0.22.3** library. The fix first shipped in v0.22.0. A normal-CI
-[regression test](../internal/graphdb/ladybug/multihop_regression_test.go) loads 131,112 nodes and checks
-variable-length paths, path counts and two-hop matches. It reproduces missing paths with v0.21.2 and
-passes with v0.22.3. Crossing a storage node group no longer triggers the incomplete-result warning.
-This resolves that specific correctness defect; it does not establish a supported estate size or
-sync throughput. The upgrade invalidates the old graph snapshot and rebuilds it from ClickHouse.
-
-The binding also directly tests result iteration and conversion of nodes, relationships,
-paths, lists, structs and scalar values, including bounded conversion. These are additional
-to the open/close, NULL, error, native-allocation and driver tests; see the
-[binding test summary](../internal/graphdb/ladybug/README.md#tests).
-Production graphstore tests exercise the schema, COPY loader, projections and traversals.
-This test coverage is implemented; it is separate from the remaining sustained-capacity work.

@@ -42,7 +42,10 @@ refresh every sweep; no CASE; a new storage tier) and translating Cypher to Clic
 2. **A hand-written, read-only Cypher parser.** `internal/cypher` is a lexer and
    recursive-descent parser to an AST, plus a schema checker against the registry. The grammar
    has no write clauses, so read-only holds by construction. Errors carry positions and "did
-   you mean" hints. No new dependencies.
+   you mean" hints. No new dependencies. The lexer and the reserved-word list follow the
+   reference grammar, `src/antlr4/Cypher.g4` and `keywords.txt` of LadybugDB v0.22.3
+   (https://github.com/LadybugDB/ladybug/blob/v0.22.3/src/antlr4/Cypher.g4), so saved
+   queries written for the former engine lex the same way.
 3. **An executor that keeps today's limits.** A logical plan (scan, expand, bounded
    variable-length expand, shortest path, filter, optional, project, aggregate, unwind, sort,
    skip/limit) runs under the existing budgets: `HardBudget`/`DefaultBudget`, the

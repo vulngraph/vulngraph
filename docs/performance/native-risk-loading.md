@@ -1,5 +1,9 @@
 # Native graph scoring and loading
 
+> Measured on the former cgo graph engine, before [ADR 101](../adr/101-native-graph-engine.md)
+> replaced it with an in-process Go engine. "Native" here means that engine: COPY, its buffer
+> pool and its native writes no longer exist. The BFS changes still apply.
+
 Fresh graph builds compute risk scores before COPY and load the final values with
 the nodes. They no longer COPY base scores and then issue a second native write
 for every boosted node. Snapshot restoration uses the same path. Score-only

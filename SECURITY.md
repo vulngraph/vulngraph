@@ -42,9 +42,9 @@ release; only the latest release is supported.
 ## Scope
 
 In scope: the application (`cmd/`, `internal/`, `frontend/`), the Helm chart,
-the Dockerfile/build pipeline, and the EngineDB cgo binding
-(`internal/graphdb/ladybug`) to the extent the vulnerability is in *our* integration
-of it rather than an upstream dependency (report those upstream too).
+and the Dockerfile/build pipeline. A vulnerability in an upstream dependency is in
+scope to the extent it is reachable through *our* use of it (report it upstream
+too).
 
 Out of scope: issues that need the `admin` role and only let an admin do what
 the role already allows by design (for example, creating a second admin

@@ -5,7 +5,7 @@ the Go rows were filtered against `go list -deps ./cmd/graph` after retiring the
 external scanner. The counts below describe the retained report rows. This is
 not a fresh license classification of every dependency. Container builds also
 collect the license files of linked Go modules and bundled frontend packages
-with `scripts/collect-licenses.sh`; LadybugDB notices remain in `NOTICE`.
+with `scripts/collect-licenses.sh`.
 
 The removed Nuclei dependency tree no longer requires the Censys or LDAP-server
 replacement modules. There are currently no govulncheck exceptions.
@@ -19,7 +19,6 @@ replacement modules. There are currently no govulncheck exceptions.
 | BSD-3-Clause | 39 |
 | ISC | 1 |
 | MIT | 70 |
-| MIT (first-party; `internal/graphdb/ladybug/LICENSE`) | 1 |
 | MIT-0 (LICENSE verified in module) | 6 |
 | MPL-2.0 | 6 |
 | Unicode-DFS-2016 | 1 |
@@ -241,7 +240,6 @@ replacement modules. There are currently no govulncheck exceptions.
 | github.com/tidwall/pretty | MIT | https://github.com/tidwall/pretty/blob/v1.2.1/LICENSE |
 | github.com/tidwall/sjson | MIT | https://github.com/tidwall/sjson/blob/v1.2.5/LICENSE |
 | github.com/vulngraph/vulngraph | Apache-2.0 | https://github.com/vulngraph/vulngraph/blob/HEAD/LICENSE |
-| github.com/vulngraph/vulngraph/internal/graphdb/ladybug | MIT (first-party; `internal/graphdb/ladybug/LICENSE`) |  |
 | github.com/x448/float16 | MIT | https://github.com/x448/float16/blob/v0.8.4/LICENSE |
 | github.com/zclconf/go-cty/cty | MIT | https://github.com/zclconf/go-cty/blob/v1.16.3/LICENSE |
 | go.opentelemetry.io/auto/sdk | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.1/sdk/LICENSE |

@@ -3,7 +3,7 @@
 Thanks for helping. This page is the human-facing summary of how the project
 works; the detailed engineering rules are in [`CLAUDE.md`](CLAUDE.md) (also
 available as `AGENTS.md`), which is also read by AI coding assistants. Read
-the relevant section there before touching layering, ClickHouse, EngineDB or
+the relevant section there before touching layering, ClickHouse, the graph engine or
 the job system.
 
 Vulngraph was developed with AI coding assistants working under those same
@@ -69,20 +69,9 @@ there is one maintainer, nobody else reviews the maintainer's own changes
 
 ## Prerequisites
 
-- **Platform** -- Linux or macOS, on x86_64 or arm64: those are the four
-  builds of the graph engine library `scripts/fetch-ladybug.sh` fetches. On
-  Windows, work inside WSL2 and follow the Linux steps.
-- **C toolchain** -- the binary links the engine through cgo. Linux: gcc
-  (Debian/Ubuntu: `build-essential`), plus OpenSSL 3 to link and run (`libssl3t64`
-  on Debian 13 and Ubuntu 24.04, `libssl3` on older releases). macOS: the Xcode
-  Command Line Tools (`xcode-select --install`) and `brew install openssl@3`.
-  The macOS library loads OpenSSL from Homebrew's default prefix,
-  `/opt/homebrew` on Apple silicon and `/usr/local` on Intel, and the fetch
-  script warns when a path the library records is missing. With OpenSSL 3
-  anywhere else, create each path the warning lists as a symlink to its copy
-  there. Exporting `DYLD_FALLBACK_LIBRARY_PATH=<its lib directory>` works only
-  when `go` is not started through a script such as an asdf shim: macOS strips
-  `DYLD_*` variables when it runs `/usr/bin/env` or `/bin/bash`.
+- **Platform** -- Linux or macOS, on x86_64 or arm64. On Windows, work inside
+  WSL2 and follow the Linux steps. No C toolchain is needed: the binary is pure
+  Go (`CGO_ENABLED=0`), graph engine included.
 - **Go** -- the version pinned in [`.tool-versions`](.tool-versions)
   (`asdf install` / `mise install` picks it up).
 - **bun** -- for the frontend (also pinned in `.tool-versions`).
@@ -96,17 +85,7 @@ there is one maintainer, nobody else reviews the maintainer's own changes
 
 ## Dev setup
 
-Every `go run` / `go build` links the embedded graph engine,
-[LadybugDB](https://github.com/LadybugDB/ladybug) (`liblbug`), which is
-downloaded, not committed. Fetch it once after cloning, before anything else
-(and again when the pinned version in the script changes):
-
-```sh
-brew install openssl@3        # macOS only: the release links OpenSSL 3 (see Prerequisites)
-scripts/fetch-ladybug.sh      # pinned release, sha256-verified, ~seconds
-```
-
-Then start the datastores (`docker compose up -d`) and the rest:
+Start the datastores and the rest:
 
 ```sh
 docker compose up -d                                  # Postgres + ClickHouse
@@ -131,7 +110,7 @@ has no Cypher, and both log a startup warning saying so. Every variable is
 documented in [`docs/configuration.md`](docs/configuration.md).
 
 `docker compose -f deploy/docker-compose/docker-compose.yml up` needs none of
-this — the image fetches its own copy.
+this.
 
 ### Frontend development
 
@@ -160,8 +139,7 @@ not approval or passing checks. See the [label guide](.github/LABELS.md).
 ```sh
 go vet ./...
 golangci-lint run                     # layering + standards enforced, not advisory
-go test ./...                         # skips the nested graph engine module:
-(cd internal/graphdb/ladybug && go test ./...)  # the cgo binding, its own Go module
+go test ./...
 go run ./cmd/graph migrate && go test -tags=integration -p 1 -count=1 ./...  # needs docker compose up
 cd frontend && bun run lint && bun run test && bun run build  # typecheck, vitest, bundle
 ```

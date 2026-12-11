@@ -169,7 +169,7 @@ Apply it before starting new workers: a sync that cannot write a batch logs the
 failure and leaves those findings to the drift pass.
 
 An older binary does not recognize the new batch job kinds. Do not drop the new
-tables while compatible work remains. The single-worker graph engine deployment
+tables while compatible work remains. The single-graph-owner worker deployment
 strategy is not proof of arbitrary mixed-version consumer compatibility or a
 zero-downtime upgrade. Follow the normal migration and graceful shutdown process.
 

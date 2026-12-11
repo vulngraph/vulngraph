@@ -172,15 +172,17 @@ func more() []Check {
 	require.Equal(t, []string{"t"}, out["typed"].Keys)
 }
 
-// A Conclusive hook's keys are derived from a func literal, a named func, and
-// a call to a func that returns the hook, with its literal arguments bound.
-func TestScan_ConclusiveKeys(t *testing.T) {
+// An evaluability hook's keys are derived from a func literal, a named func,
+// and a call to a func that returns the hook, with its literal arguments bound
+// only where they index Metadata. Settles hooks count as hooks too.
+func TestScan_HookKeys(t *testing.T) {
 	out := scanSrc(t, `package checks
 
 type Check struct {
 	ID         string
 	Violates   func(a Asset) bool
 	Conclusive func(a Asset) bool
+	Settles    func(a Asset) (bool, bool)
 }
 
 type Asset struct{ Metadata map[string]string }
@@ -190,22 +192,74 @@ var lit = Check{ID: "lit", Violates: func(a Asset) bool { return a.Metadata["v"]
 
 var named = Check{ID: "named", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" }, Conclusive: observed}
 
-var built = Check{ID: "built", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" }, Conclusive: settledOn("state")}
+var built = Check{ID: "built", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" }, Conclusive: settledOn("state", "not-a-key")}
+
+var settles = Check{ID: "settles", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" },
+	Settles: func(a Asset) (bool, bool) { return a.Metadata["s"] == "y", a.Type != "" }}
 
 var none = Check{ID: "none", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" }}
 
 func observed(a Asset) bool { return a.Metadata["tier"] != "unknown" }
 
-func settledOn(key string) func(Asset) bool {
-	return func(a Asset) bool { return a.Metadata[key] != "" }
+func settledOn(key, label string) func(Asset) bool {
+	return func(a Asset) bool { return a.Metadata[key] != label }
 }
 `)
-	require.Equal(t, []string{"tier"}, out["lit"].ConclusiveKeys)
-	require.Equal(t, []string{"tier"}, out["named"].ConclusiveKeys)
-	require.Equal(t, []string{"state"}, out["built"].ConclusiveKeys)
-	require.Nil(t, out["none"].ConclusiveKeys)
+	require.Equal(t, []string{"tier"}, out["lit"].HookKeys)
+	require.Equal(t, []string{"tier"}, out["named"].HookKeys)
+	require.Equal(t, []string{"state"}, out["built"].HookKeys, "a builder literal is a key only where it indexes Metadata")
+	require.Equal(t, []string{"s"}, out["settles"].HookKeys)
+	require.Nil(t, out["none"].HookKeys)
 	for id, r := range out {
-		require.Falsef(t, r.ConclusiveDynamic, "%s", id)
+		require.Falsef(t, r.HookDynamic, "%s", id)
 		require.Equalf(t, []string{"v"}, r.Keys, "%s: Violates keys are unchanged", id)
+	}
+}
+
+// A hook whose reads the scanner cannot follow is dynamic, never a short key
+// set: TestEvaluabilityHooksAreAnalysable then fails for it.
+func TestScan_HookShapesTheScanCannotFollowAreDynamic(t *testing.T) {
+	const head = `package checks
+
+import "fmt"
+
+type Check struct {
+	ID         string
+	Violates   func(a Asset) bool
+	Conclusive func(a Asset) bool
+}
+
+type Asset struct{ Metadata map[string]string }
+
+func (a Asset) tier() string { return a.Metadata["tier"] }
+
+type view struct{ a Asset }
+
+func (v view) tier() string { return v.a.Metadata["tier"] }
+
+func asView(a Asset) view { return view{a} }
+
+func get(m map[string]string, k string) string { return m[k] }
+
+func pick(a Asset) string { return a.Metadata["picked"] }
+
+var _ = fmt.Sprint
+`
+	for name, hook := range map[string]string{
+		"alias":            `func(a Asset) bool { m := a.Metadata; return m["t"] != "" }`,
+		"map to a helper":  `func(a Asset) bool { return get(a.Metadata, "t") != "" }`,
+		"method on asset":  `func(a Asset) bool { return a.tier() != "" }`,
+		"method on a view": `func(a Asset) bool { return asView(a).tier() != "" }`,
+		"range":            `func(a Asset) bool { for k := range a.Metadata { _ = k }; return true }`,
+		"imported call":    `func(a Asset) bool { return fmt.Sprint(a) != "" }`,
+		"local closure":    `func(a Asset) bool { pick := func(b Asset) string { return b.Metadata["other"] }; return pick(a) != "" }`,
+		"asset escapes":    `func(a Asset) bool { b := a; return b.Metadata["t"] != "" }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := head + "\nvar c = Check{ID: \"c\", Violates: func(a Asset) bool { return a.Metadata[\"v\"] == \"x\" }, Conclusive: " + hook + "}\n"
+			r := scanSrc(t, src)["c"]
+			require.True(t, r.HookDynamic, "%s: got keys %v", name, r.HookKeys)
+			require.False(t, r.Dynamic, "Violates is not judged by the hook rules")
+		})
 	}
 }

@@ -1831,13 +1831,16 @@ var derivedProbeValues = map[string][]string{
 // an incomplete key set would be worse than none. Empty is the healthy state.
 var dynamicPredicateChecks = map[string]bool{}
 
-// derivedConclusiveKeys maps a check ID to the asset metadata keys its
-// Conclusive hook reads. Register stamps them onto Check.ConclusiveKeys.
-var derivedConclusiveKeys = map[string][]string{
+// derivedHookKeys maps a check ID to the asset metadata keys its evaluability
+// hooks (Conclusive, Settles) read. Register stamps them onto Check.HookKeys.
+var derivedHookKeys = map[string][]string{
 	"aws-backup-vault-policy-public":                   {"public_access"},
+	"aws-cloudfront-no-pqc-tls":                        {"default_certificate", "minimum_protocol_version"},
 	"aws-dynamodb-table-policy-public":                 {"public_access"},
 	"aws-ecr-repository-policy-public":                 {"public_access"},
 	"aws-efs-policy-public":                            {"public_access"},
+	"aws-elbv2-listener-no-fips-tls":                   {"tls_listener_policies", "type"},
+	"aws-elbv2-listener-no-pqc-tls":                    {"tls_listener_policies", "type"},
 	"aws-eventbridge-bus-policy-public":                {"public_access"},
 	"aws-kms-key-policy-public":                        {"public_access"},
 	"aws-lambda-public-access":                         {"public_access"},
@@ -1848,6 +1851,7 @@ var derivedConclusiveKeys = map[string][]string{
 	"cloudflare-access-bypass-everyone":                {"policies"},
 	"cloudflare-access-no-policies":                    {"policies"},
 	"cloudflare-tunnel-hostname-no-access-application": {"ingress"},
+	"gcp-cloudrun-unauthenticated":                     {"invoker_public", "public", "public_access"},
 	"gcp-cloudsql-public-ip":                           {"public_access"},
 	"oci-cloud-guard-problem-events-missing":           {"cloud_guard_event_types", "cloud_guard_event_unconfirmed_types"},
 	"oci-no-group-change-notification":                 {"event_notification_types", "event_notification_unconfirmed_types"},
@@ -1920,7 +1924,7 @@ var derivedLogicDigests = map[string]string{
 	"aws-cloudfront-logging-disabled":                                 "c0e9ff5fc8821710",
 	"aws-cloudfront-no-default-root-object":                           "a54330a7a21ca90b",
 	"aws-cloudfront-no-origin-failover":                               "57ecbd844aa87ac2",
-	"aws-cloudfront-no-pqc-tls":                                       "deb0d0e64ee2fa18",
+	"aws-cloudfront-no-pqc-tls":                                       "a8cfd62d3b758339",
 	"aws-cloudfront-no-waf":                                           "ae7c1bd4f288776b",
 	"aws-cloudfront-origin-sslv3":                                     "c8d6dbf264e17109",
 	"aws-cloudfront-origin-unencrypted":                               "2e4537e25690f202",
@@ -2073,8 +2077,8 @@ var derivedLogicDigests = map[string]string{
 	"aws-elb-target-group-health-check-unencrypted":                   "2194a9b34924c503",
 	"aws-elb-target-group-unencrypted":                                "15443f2ec53922f4",
 	"aws-elb-weak-tls-policy":                                         "9bc37049eab2a671",
-	"aws-elbv2-listener-no-fips-tls":                                  "6a21b8e79f2bbe50",
-	"aws-elbv2-listener-no-pqc-tls":                                   "97f89f40d7175042",
+	"aws-elbv2-listener-no-fips-tls":                                  "f583b4d506d83d2b",
+	"aws-elbv2-listener-no-pqc-tls":                                   "58c48bbeeacb6bed",
 	"aws-elbv2-no-listeners":                                          "17d47d272d6fe0bb",
 	"aws-emr-block-public-access-off":                                 "a652b1f4ac8ff031",
 	"aws-emr-primary-public-ip":                                       "ceea6daa4d24f902",
@@ -2482,7 +2486,7 @@ var derivedLogicDigests = map[string]string{
 	"gcp-cloud-asset-inventory-disabled":                              "d7e7dcd0aa3e4b6e",
 	"gcp-cloudrun-env-plaintext-secret":                               "220bd1b183b841d9",
 	"gcp-cloudrun-public":                                             "cad7d2df0f90d4c7",
-	"gcp-cloudrun-unauthenticated":                                    "77646ddc6ab004d7",
+	"gcp-cloudrun-unauthenticated":                                    "0ac617d3182da563",
 	"gcp-cloudsql-binary-log-disabled":                                "6ac76400164ad11d",
 	"gcp-cloudsql-iam-auth-disabled":                                  "919d8faa20711e9a",
 	"gcp-cloudsql-mysql-local-infile":                                 "877d30bdfc94591c",

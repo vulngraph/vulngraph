@@ -218,9 +218,16 @@ contain breaking changes; they are called out in its entry.
   EventBridge, KMS, SQS, SNS, ECR and Secrets Manager collectors already recorded it for a policy they could not
   decode, and a Cloud SQL instance returned without its IP configuration recorded it beside `public=false`;
   those checks read both as clean, so the finding closed. It no longer does, and compliance evidence now keeps
-  every key a check's Conclusive hook reads, so the controls those checks map to report unknown rather than
+  every key a check's evaluability hooks read, so the controls those checks map to report unknown rather than
   evaluated for such assets.
-- One-time costs after upgrading: the changed logic of those 11 checks changes the check registry fingerprint,
+- Compliance evidence agreed with the check runner only for keys a check's `Violates` reads. The ELBv2 FIPS and
+  PQC listener checks, the CloudFront PQC check and `gcp-cloudrun-unauthenticated` decided evaluability in
+  special cases the derivation could not see; they now declare it as hooks with derived keys, unchanged in
+  behaviour. A Cloud Run service with public ingress and an unread invoker binding now reads unknown in
+  compliance, as it already did for the finding. The key derivation marks a hook it cannot follow (a metadata
+  alias, the map passed to a helper, a method on the asset, a range over metadata) as unanalysable, and CI
+  fails on one, instead of deriving a short key set.
+- One-time costs after upgrading: the changed logic of those 15 checks changes the check registry fingerprint,
   so each connector runs one full-asset check backfill; the new `public_access` keys change the metadata hash of
   every snapshot, AMI, GCS bucket and GCP image, and of every EKS cluster that gains `public_access=unknown`, so
   those assets are rewritten once; and private snapshots, AMIs, buckets and images, now graded `none`, join the

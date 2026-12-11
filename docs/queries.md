@@ -719,7 +719,7 @@ LIMIT 50
 
 ### Internet-reachable pods → cloud role through their ServiceAccount
 
-Pods within 3 attacker hops of the internet whose ServiceAccount maps to a cloud identity: EKS IRSA (trust-verified, or by annotation when the trust policy could not be read) or GKE Workload Identity. One row per pod and identity; e is the federation link when there is one, else the annotation link, and via names every kind of link.
+Pods within 3 attacker hops of the internet whose ServiceAccount maps to a cloud identity: EKS IRSA (trust-verified, or by annotation when the trust policy could not be read) or GKE Workload Identity. One row per pod and identity; e is the federation link when there is one, else the executes_as link, and via names every kind of link.
 
 ```cypher
 MATCH (p:K8sWorkload)-[x:ExecutesAsK8sServiceAccount]->(sa:K8sWorkload)

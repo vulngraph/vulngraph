@@ -238,7 +238,7 @@ func (s *Service) sampleInventory(ctx context.Context, ids []string) ([]asset.As
 }
 
 // evidenceSpec is what decides evaluability for the given checks: every
-// registry check's RequiredKeys and ConclusiveKeys plus what ciem.Graded reads, the
+// registry check's RequiredKeys and HookKeys plus what ciem.Graded reads, the
 // privilege_tier value, and each multi-key check's key set as a probe set.
 func (s *Service) evidenceSpec(ids []string) EvidenceSpec {
 	typeSet, keySet := map[string]bool{}, map[string]bool{}
@@ -255,9 +255,9 @@ func (s *Service) evidenceSpec(ids []string) EvidenceSpec {
 			}
 			for _, k := range chk.RequiredKeys {
 				keySet[k] = true
-				// A Conclusive hook judges the values of the evidence, so the
+				// An evaluability hook judges the values of the evidence, so the
 				// sample must keep them.
-				if chk.Conclusive != nil {
+				if chk.Conclusive != nil || chk.Settles != nil {
 					valueSet[k] = true
 				}
 				// IAM evaluability removes partial role/tier evidence before
@@ -268,10 +268,11 @@ func (s *Service) evidenceSpec(ids []string) EvidenceSpec {
 					valueSet[k] = true
 				}
 			}
-			// A Conclusive hook can read keys Violates does not (Cloud SQL's
-			// public_access beside its public flag); the sample keeps them and
-			// their values, or the hook judges an asset stripped of its evidence.
-			for _, k := range chk.ConclusiveKeys {
+			// A hook can read keys Violates does not (Cloud SQL's public_access
+			// beside its public flag, Cloud Run's public and invoker_public); the
+			// sample keeps them and their values, or the hook judges an asset
+			// stripped of its evidence.
+			for _, k := range chk.HookKeys {
 				keySet[k] = true
 				valueSet[k] = true
 			}

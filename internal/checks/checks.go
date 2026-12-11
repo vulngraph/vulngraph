@@ -83,15 +83,20 @@ type Check struct {
 	// Register from the generated derivation, never hand-set, so a predicate
 	// that starts reading the clock cannot forget to say so.
 	TimeDependent bool
+	// Settles optionally decides Evaluable outright for a check whose evidence
+	// rules are not the required-keys test: when settled is true, evaluable is
+	// the answer and nothing else is consulted; otherwise Evaluable carries on.
+	// It is consulted first.
+	Settles func(asset.Asset) (evaluable, settled bool)
 	// Conclusive optionally narrows Evaluable for a check whose evidence can be
 	// present yet unsettled: it reports whether the evidence on a settles the
 	// check either way. It is consulted before the required-keys test.
 	Conclusive func(asset.Asset) bool
-	// ConclusiveKeys are the asset metadata keys Conclusive reads, stamped by
-	// Register from the generated derivation like RequiredKeys. A consumer that
-	// projects metadata to RequiredKeys before calling Evaluable must keep these
-	// too, or Conclusive judges a projection that lost its evidence.
-	ConclusiveKeys []string
+	// HookKeys are the asset metadata keys Settles and Conclusive read, stamped
+	// by Register from the generated derivation like RequiredKeys. A consumer
+	// that projects metadata to RequiredKeys before calling Evaluable must keep
+	// these too, or a hook judges a projection that lost its evidence.
+	HookKeys []string
 	// logic is the generated digest of this check's source (derivedLogicDigests),
 	// folded into Registry.Fingerprint.
 	logic string
@@ -122,28 +127,9 @@ const probeCombinationCap = 4096
 // A required key that is present but unreadable (malformed JSON rules) is no
 // better than an absent one: the predicate never saw the data.
 func (c Check) Evaluable(a asset.Asset) bool {
-	if c.ID == "aws-elbv2-listener-no-fips-tls" {
-		_, conclusive := elbv2ListenerPolicyPosture(a, elbv2FIPSPolicy)
-		return conclusive
-	}
-	if c.ID == "aws-elbv2-listener-no-pqc-tls" {
-		_, conclusive := elbv2ListenerPolicyPosture(a, elbv2PQCPolicy)
-		return conclusive
-	}
-	if c.ID == "aws-cloudfront-no-pqc-tls" {
-		// An unfamiliar policy can suppress emission, but cannot prove that a
-		// previously observed viewer policy now requires TLS 1.3.
-		return cloudFrontNoPQC(a) || (a.Metadata["default_certificate"] == "false" && a.Metadata["minimum_protocol_version"] == "TLSv1.3_2025")
-	}
-	if c.ID == "gcp-cloudrun-unauthenticated" {
-		if a.Metadata["public"] == "false" {
-			return true
-		} // Internal ingress excludes this check.
-		if a.Metadata["public_access"] == asset.PublicAccessPossible && a.Metadata["invoker_public"] != "false" {
-			// Public ingress was observed, but a binding was unread or conditional,
-			// or service-level IAP gates invocation.
-			// Silence cannot close an earlier confirmed grant.
-			return false
+	if c.Settles != nil {
+		if evaluable, settled := c.Settles(a); settled {
+			return evaluable
 		}
 	}
 	if c.Conclusive != nil && !c.Conclusive(a) {
@@ -314,7 +300,7 @@ func (r *Registry) Register(checks ...Check) {
 			c.RequiredKeys = derivedRequiredKeys[c.ID]
 			c.ProbeValues = append(append([]string(nil), derivedProbeValues[c.ID]...), c.TableProbes...)
 		}
-		c.ConclusiveKeys = derivedConclusiveKeys[c.ID]
+		c.HookKeys = derivedHookKeys[c.ID]
 		c.TimeDependent = derivedTimeDependent[c.ID]
 		c.logic = derivedLogicDigests[c.ID]
 		if r.byID == nil {

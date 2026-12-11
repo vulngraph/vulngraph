@@ -1,0 +1,395 @@
+package graphnative
+
+import (
+	"errors"
+	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/cypher"
+)
+
+// DefaultMaxPathDepth is Kùzu's var_length_extend_max_depth default: the
+// upper bound of an unbounded [*], and the largest explicit one.
+const DefaultMaxPathDepth = 30
+
+// Options shape a compilation.
+type Options struct {
+	// MaxPathDepth caps variable-length paths; 0 means DefaultMaxPathDepth.
+	// graphstore's untrusted lane sets cypherMaxPathDepth.
+	MaxPathDepth int
+	// Params are the parameter values the query will run with, used for
+	// their types only. A parameter absent here binds as NULL.
+	Params map[string]any
+}
+
+// readOnlyMessage is the reason a write is refused with.
+const readOnlyMessage = "the engine plans this query as a write; only read-only queries are permitted"
+
+// Compile parses and binds a query.
+func Compile(cat *Catalog, query string, opts Options) (plan *Plan, err error) {
+	q, perr := cypher.Parse(query)
+	if perr != nil {
+		var ce *cypher.Error
+		if errors.As(perr, &ce) && ce.Code == cypher.CodeNotReadOnly {
+			return nil, newError(ClassReadOnly, readOnlyMessage)
+		}
+		return nil, newError(ClassRejected, "Parser exception: %s", perr.Error())
+	}
+	if opts.MaxPathDepth <= 0 {
+		opts.MaxPathDepth = DefaultMaxPathDepth
+	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			qe, ok := rec.(queryError)
+			if !ok {
+				panic(rec)
+			}
+			plan, err = nil, qe.err
+		}
+	}()
+	plan = &Plan{sets: newPropSets(), cat: cat}
+	params := map[string]any{}
+	for k, v := range opts.Params {
+		if pv, err := paramValue(v); err == nil {
+			params[k] = pv
+		}
+	}
+	branches := append([]*cypher.SingleQuery{q.Head}, unionQueries(q)...)
+	for i, sq := range branches {
+		b := &binder{cat: cat, opts: opts, sets: plan.sets, params: params, sc: newScope()}
+		sp, cols := b.bindSingle(sq)
+		if i == 0 {
+			plan.cols = cols
+		} else if len(cols) != len(plan.cols) {
+			fail(ClassRejected, "Binder exception: The number of columns to union/union all must be the same.")
+		}
+		plan.branches = append(plan.branches, sp)
+	}
+	for _, u := range q.Unions {
+		plan.unionAll = append(plan.unionAll, u.All)
+	}
+	return plan, nil
+}
+
+func unionQueries(q *cypher.Query) []*cypher.SingleQuery {
+	out := make([]*cypher.SingleQuery, len(q.Unions))
+	for i, u := range q.Unions {
+		out[i] = u.Query
+	}
+	return out
+}
+
+// varInfo is one bound name.
+type varInfo struct {
+	name string
+	slot int
+	k    kind
+	elem kind // list element kind
+	// tables are the candidate catalog tables of a node or rel variable,
+	// or of a variable-length rel's rels.
+	tables []int
+	set    int // the property set a node, rel or recursive rel renders with
+	midSet int // a variable-length rel's intermediate-node set
+	// path describes a path or variable-length rel for length() naming.
+	recLen string // Kùzu's name for its length: "r._LENGTH" or "+(n,r._LENGTH)"
+	fixed  int    // a path variable's fixed hop count
+	// unwound marks a variable bound by UNWIND: Ladybug reads a property of
+	// an unwound node as a struct field, and names it STRUCT_EXTRACT(w,id)
+	// (measured).
+	unwound bool
+}
+
+type scope struct {
+	vars  map[string]*varInfo
+	order []string
+}
+
+func newScope() *scope { return &scope{vars: map[string]*varInfo{}} }
+
+func (s *scope) declare(v *varInfo) {
+	if _, ok := s.vars[v.name]; !ok {
+		s.order = append(s.order, v.name)
+	}
+	s.vars[v.name] = v
+}
+
+// binder resolves one single query.
+type binder struct {
+	cat    *Catalog
+	opts   Options
+	sets   *propSets
+	params map[string]any
+	nslots int
+	sc     *scope
+	agg    *aggCollector // set while binding an aggregating projection's items
+}
+
+func (b *binder) newSlot() int {
+	b.nslots++
+	return b.nslots - 1
+}
+
+func (b *binder) bindSingle(sq *cypher.SingleQuery) (*singlePlan, []string) {
+	sp := &singlePlan{}
+	var cols []string
+	for _, c := range sq.Clauses {
+		switch c := c.(type) {
+		case *cypher.Match:
+			sp.stages = append(sp.stages, b.bindMatch(c))
+		case *cypher.Unwind:
+			e := b.expr(c.Expr)
+			if e.k != tList && e.k != tAny {
+				fail(ClassRejected, "Binder exception: %s has data type %s but LIST was expected.", e.name, e.k)
+			}
+			v := &varInfo{name: c.Variable, slot: b.newSlot(), k: e.elem}
+			if e.elemV != nil {
+				cp := *e.elemV
+				cp.name, cp.slot = c.Variable, v.slot
+				v = &cp
+			}
+			v.unwound = true
+			b.sc.declare(v)
+			sp.stages = append(sp.stages, &unwindStage{e: e, slot: v.slot})
+		case *cypher.With:
+			st, _, _ := b.bindProjection(c.Projection, c.Where, false)
+			sp.stages = append(sp.stages, st...)
+		case *cypher.Return:
+			st, out, names := b.bindProjection(c.Projection, nil, true)
+			sp.stages = append(sp.stages, st...)
+			sp.out, cols = out, names
+		}
+	}
+	sp.nslots = b.nslots
+	return sp, cols
+}
+
+// projItem is one projected value and the slot it is written to.
+type projItem struct {
+	e    *cexpr
+	slot int
+}
+
+// bindProjection binds WITH or RETURN: items, then aggregation, DISTINCT,
+// ORDER BY, SKIP, LIMIT and WITH's WHERE, in that order.
+func (b *binder) bindProjection(p *cypher.Projection, where cypher.Expr, isReturn bool) (stages []stage, out []int, names []string) {
+	type item struct {
+		expr  cypher.Expr
+		alias string
+		text  string
+	}
+	var items []item
+	if p.Items.Star {
+		for _, name := range b.sc.order {
+			items = append(items, item{expr: &cypher.Variable{Name: name}, alias: name, text: name})
+		}
+		if len(items) == 0 {
+			fail(ClassRejected, "Binder exception: RETURN or WITH * is not allowed when there are no variables in scope.")
+		}
+	}
+	for _, it := range p.Items.Items {
+		items = append(items, item{expr: it.Expr, alias: it.Alias, text: it.Text})
+	}
+	aggregating := false
+	for _, it := range items {
+		if hasAggregate(it.expr) {
+			aggregating = true
+		}
+	}
+	old := b.sc
+	next := newScope()
+	var keys, post []projItem
+	var collector *aggCollector
+	if aggregating {
+		collector = &aggCollector{b: b}
+	}
+	exprText := map[string]int{} // printed expression -> slot, for ORDER BY
+	for _, it := range items {
+		var e *cexpr
+		if aggregating && hasAggregate(it.expr) {
+			b.agg = collector
+			e = b.expr(it.expr)
+			b.agg = nil
+		} else {
+			e = b.expr(it.expr)
+		}
+		name := it.alias
+		if _, isSub := it.expr.(*cypher.Subquery); isSub && name == "" {
+			// Ladybug names an unaliased subquery by its source text.
+			name = it.text
+		}
+		if name == "" {
+			if _, isVar := it.expr.(*cypher.Variable); !isVar && !isReturn {
+				fail(ClassRejected, "Binder exception: Expression in WITH must be aliased (use AS).")
+			}
+			name = e.name
+		}
+		v := &varInfo{name: name, slot: b.newSlot(), k: e.k, elem: e.elem}
+		if e.v != nil {
+			cp := *e.v
+			cp.name, cp.slot = name, v.slot
+			v = &cp
+		}
+		next.declare(v)
+		out = append(out, v.slot)
+		names = append(names, name)
+		exprText[cypher.FormatExpr(it.expr)] = v.slot
+		if aggregating && !hasAggregate(it.expr) {
+			keys = append(keys, projItem{e, v.slot})
+		} else {
+			post = append(post, projItem{e, v.slot})
+		}
+	}
+	if aggregating {
+		stages = append(stages, &aggStage{keys: keys, aggs: collector.aggs, post: post})
+	} else {
+		stages = append(stages, &projectStage{items: post})
+	}
+	if p.Distinct {
+		stages = append(stages, &distinctStage{slots: out})
+	}
+	if len(p.OrderBy) > 0 {
+		// ORDER BY sees the projected names, and the names before the
+		// projection when it neither aggregates nor removes duplicates.
+		merged := newScope()
+		if !aggregating && !p.Distinct {
+			for _, n := range old.order {
+				merged.declare(old.vars[n])
+			}
+		}
+		for _, n := range next.order {
+			merged.declare(next.vars[n])
+		}
+		b.sc = merged
+		var keysOut []sortKey
+		for _, si := range p.OrderBy {
+			if slot, ok := exprText[cypher.FormatExpr(si.Expr)]; ok && hasAggregate(si.Expr) {
+				keysOut = append(keysOut, sortKey{e: slotExpr(slot, next), desc: si.Desc})
+				continue
+			}
+			if hasAggregate(si.Expr) {
+				fail(ClassRejected, "Binder exception: Order by expression %s is not in the projection list.", cypher.FormatExpr(si.Expr))
+			}
+			keysOut = append(keysOut, sortKey{e: b.expr(si.Expr), desc: si.Desc})
+		}
+		stages = append(stages, &sortStage{keys: keysOut})
+	}
+	b.sc = newScope()
+	if p.Skip != nil || p.Limit != nil {
+		ls := &limitStage{}
+		if p.Skip != nil {
+			ls.skip = b.constInt(p.Skip, "SKIP")
+		}
+		if p.Limit != nil {
+			ls.limit = b.constInt(p.Limit, "LIMIT")
+		}
+		stages = append(stages, ls)
+	}
+	b.sc = next
+	if where != nil {
+		stages = append(stages, &filterStage{e: b.predicate(where)})
+	}
+	return stages, out, names
+}
+
+// slotExpr reads a projected slot.
+func slotExpr(slot int, sc *scope) *cexpr {
+	for _, v := range sc.vars {
+		if v.slot == slot {
+			return varExpr(v)
+		}
+	}
+	return &cexpr{eval: func(_ *runner, row []any) any { return row[slot] }, deps: []int{slot}}
+}
+
+// constInt binds SKIP or LIMIT: an expression over literals and parameters.
+func (b *binder) constInt(e cypher.Expr, clause string) *cexpr {
+	c := b.expr(e)
+	if len(c.deps) > 0 {
+		fail(ClassRejected, "Binder exception: The number of rows to %s must be a constant.", strings.ToLower(clause))
+	}
+	if c.k != tInt64 && c.k != tInt32 && c.k != tAny {
+		fail(ClassRejected, "Binder exception: The number of rows to %s must be an integer.", strings.ToLower(clause))
+	}
+	return c
+}
+
+// predicate binds a WHERE expression, which must be BOOL.
+func (b *binder) predicate(e cypher.Expr) *cexpr {
+	c := b.expr(e)
+	requireBool(c)
+	return c
+}
+
+func requireBool(c *cexpr) {
+	if c.k != tBool && c.k != tAny {
+		fail(ClassRejected, "Binder exception: Expression %s has data type %s but expected BOOL. Implicit cast is not supported.", c.name, c.k)
+	}
+}
+
+// hasAggregate reports whether e calls an aggregate outside a subquery.
+func hasAggregate(e cypher.Expr) bool {
+	found := false
+	walkExpr(e, func(x cypher.Expr) bool {
+		if fc, ok := x.(*cypher.FunctionCall); ok && isAggregate(fc.Name) {
+			found = true
+		}
+		switch x.(type) {
+		case *cypher.Subquery, *cypher.PatternExpr:
+			return false
+		}
+		return !found
+	})
+	return found
+}
+
+// walkExpr visits e and its sub-expressions while visit returns true.
+func walkExpr(e cypher.Expr, visit func(cypher.Expr) bool) {
+	if e == nil || !visit(e) {
+		return
+	}
+	switch x := e.(type) {
+	case *cypher.PropertyAccess:
+		walkExpr(x.Subject, visit)
+	case *cypher.ListLit:
+		for _, it := range x.Items {
+			walkExpr(it, visit)
+		}
+	case *cypher.MapLit:
+		for _, en := range x.Entries {
+			walkExpr(en.Value, visit)
+		}
+	case *cypher.Unary:
+		walkExpr(x.Operand, visit)
+	case *cypher.Binary:
+		walkExpr(x.Left, visit)
+		walkExpr(x.Right, visit)
+	case *cypher.IsNull:
+		walkExpr(x.Operand, visit)
+	case *cypher.Index:
+		walkExpr(x.Subject, visit)
+		walkExpr(x.Index, visit)
+	case *cypher.Slice:
+		walkExpr(x.Subject, visit)
+		walkExpr(x.From, visit)
+		walkExpr(x.To, visit)
+	case *cypher.FunctionCall:
+		for _, a := range x.Args {
+			walkExpr(a, visit)
+		}
+	case *cypher.Cast:
+		walkExpr(x.Expr, visit)
+	case *cypher.Case:
+		walkExpr(x.Subject, visit)
+		for _, w := range x.Whens {
+			walkExpr(w.When, visit)
+			walkExpr(w.Then, visit)
+		}
+		walkExpr(x.Else, visit)
+	case *cypher.Quantifier:
+		walkExpr(x.List, visit)
+		walkExpr(x.Where, visit)
+	case *cypher.ListComprehension:
+		walkExpr(x.List, visit)
+		walkExpr(x.Where, visit)
+		walkExpr(x.Map, visit)
+	}
+}

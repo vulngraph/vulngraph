@@ -1,0 +1,575 @@
+package graphnative
+
+import (
+	"slices"
+
+	"github.com/vulngraph/vulngraph/internal/cypher"
+	"github.com/vulngraph/vulngraph/internal/graphmem"
+)
+
+// matchSink runs a MATCH for every incoming row. Matching is a depth-first
+// walk that binds slots in the shared row, so a row is only stable for the
+// duration of a push; stages that keep rows copy them.
+//
+// Kùzu matches under homomorphism: nothing stops a pattern reusing a node
+// or a relationship (measured: (a)-[r1]-(b)-[r2]-(c) returns r1 = r2), and a
+// variable-length rel walks (edges repeat, including straight back).
+type matchSink struct {
+	r       *runner
+	st      *matchStage
+	next    sink
+	emitted int
+	// limit stops after this many matches (EXISTS); 0 is unbounded.
+	limit int
+}
+
+func (ms *matchStage) open(r *runner, next sink) sink { return &matchSink{r: r, st: ms, next: next} }
+
+func (s *matchSink) push(row []any) bool {
+	s.emitted = 0
+	if s.checks(s.st.pre, row) {
+		if !s.part(0, row) {
+			return false
+		}
+	}
+	if s.st.optional && s.emitted == 0 {
+		for _, sl := range s.st.newSlots {
+			row[sl] = nil
+		}
+		return s.next.push(row)
+	}
+	return true
+}
+
+func (s *matchSink) done() {
+	if s.next != nil {
+		s.next.done()
+	}
+}
+
+func (s *matchSink) checks(idx []int, row []any) bool {
+	for _, ci := range idx {
+		if s.st.conj[ci].eval(s.r, row) != true {
+			return false
+		}
+	}
+	return true
+}
+
+// part matches part pi and everything after it.
+func (s *matchSink) part(pi int, row []any) bool {
+	if pi == len(s.st.parts) {
+		s.emitted++
+		if s.next == nil {
+			return s.limit == 0 || s.emitted < s.limit
+		}
+		return s.next.push(row)
+	}
+	p := s.st.parts[pi]
+	a := s.chooseAnchor(p)
+	o := &p.orders[a]
+	anchor := p.nodes[a]
+	return s.candidates(p, a, row, func(n nodeRef) bool {
+		if !p.preBound[a] {
+			row[anchor.v.slot] = n
+		}
+		if (p.path == nil || len(o.steps) > 1) && !s.checks(o.steps[0].checks, row) {
+			return true
+		}
+		return s.step(pi, o, 1, row)
+	})
+}
+
+// chooseAnchor picks where part p starts: a node already bound, else one
+// with an id lookup, else the node whose tables hold the fewest rows.
+func (s *matchSink) chooseAnchor(p *partPlan) int {
+	for i := range p.nodes {
+		if p.preBound[i] {
+			return i
+		}
+	}
+	for i := range p.nodes {
+		if _, ok := p.anchors[i]; ok {
+			return i
+		}
+	}
+	best, bestN := 0, -1
+	for i, np := range p.nodes {
+		n := 0
+		for t, in := range np.inSet {
+			if in {
+				n += s.r.tableRows(t)
+			}
+		}
+		if bestN < 0 || n < bestN {
+			best, bestN = i, n
+		}
+	}
+	return best
+}
+
+func (r *runner) tableRows(t int) int {
+	nt := &r.cat.nodes[t]
+	if !nt.backed {
+		return len(nt.meta)
+	}
+	return r.snap.NodeCount(nt.label)
+}
+
+// candidates yields the nodes the anchor of part p can bind to.
+func (s *matchSink) candidates(p *partPlan, a int, row []any, yield func(nodeRef) bool) bool {
+	np := p.nodes[a]
+	if p.preBound[a] {
+		n, ok := row[np.v.slot].(nodeRef)
+		if !ok || !np.inSet[n.t] {
+			return true
+		}
+		return yield(n)
+	}
+	if an, ok := p.anchors[a]; ok {
+		if ids, ok := anchorIDs(an.e.eval(s.r, row), an.in); ok {
+			for _, id := range ids {
+				for t, in := range np.inSet {
+					if !in {
+						continue
+					}
+					s.r.tick()
+					if n, found := s.r.lookup(t, id); found {
+						n.set = np.v.set
+						if !yield(n) {
+							return false
+						}
+					}
+				}
+			}
+			return true
+		}
+	}
+	for t, in := range np.inSet {
+		if !in {
+			continue
+		}
+		if !s.r.scan(t, func(row uint32) bool {
+			s.r.tick()
+			return yield(nodeRef{t: t, row: row, set: np.v.set})
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// anchorIDs reads an id anchor's value: one string, or a list of strings
+// (deduplicated, as IN is a filter). Anything else is not usable for a
+// lookup and the caller scans instead.
+func anchorIDs(v any, in bool) ([]string, bool) {
+	if !in {
+		s, ok := v.(string)
+		return []string{s}, ok
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, v == nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range list {
+		if e == nil {
+			continue
+		}
+		s, ok := e.(string)
+		if !ok {
+			return nil, false
+		}
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out, true
+}
+
+func (r *runner) lookup(t int, id string) (nodeRef, bool) {
+	nt := &r.cat.nodes[t]
+	if !nt.backed {
+		for i, m := range nt.meta {
+			if m[0] == id {
+				return nodeRef{t: t, row: nt.metaRows[i]}, true
+			}
+		}
+		return nodeRef{}, false
+	}
+	n, ok := r.snap.Lookup(nt.label, id)
+	return nodeRef{t: t, row: n.Row}, ok
+}
+
+// step runs o.steps[k:] then the parts after pi.
+func (s *matchSink) step(pi int, o *order, k int, row []any) bool {
+	p := s.st.parts[pi]
+	if k == len(o.steps) {
+		if p.path != nil {
+			row[p.path.slot] = s.assemblePath(p, row)
+			if !s.checks(o.steps[k-1].checks, row) {
+				return true
+			}
+		}
+		return s.part(pi+1, row)
+	}
+	st := &o.steps[k]
+	from, ok := row[p.nodes[st.from].v.slot].(nodeRef)
+	if !ok {
+		return true
+	}
+	rp, to := p.rels[st.rel], p.nodes[st.to]
+	return s.expand(from, rp, st.reverse, to, func(rel any, nbr nodeRef) bool {
+		if st.toBound {
+			cur, ok := row[to.v.slot].(nodeRef)
+			if !ok || cur.t != nbr.t || cur.row != nbr.row {
+				return true
+			}
+		} else {
+			row[to.v.slot] = nbr
+		}
+		if st.relBound {
+			cur, ok := row[rp.v.slot].(relRef)
+			r2, _ := rel.(relRef)
+			if !ok || cur.t != r2.t || cur.edge != r2.edge {
+				return true
+			}
+		} else {
+			row[rp.v.slot] = rel
+		}
+		if p.path != nil && k == len(o.steps)-1 {
+			// The path is complete only after the last step: its checks
+			// wait for it, in the k == len branch above.
+			return s.step(pi, o, k+1, row)
+		}
+		if !s.checks(st.checks, row) {
+			return true
+		}
+		return s.step(pi, o, k+1, row)
+	})
+}
+
+// assemblePath builds a part's path value in pattern order, every element
+// rendered with the path's own property sets.
+func (s *matchSink) assemblePath(p *partPlan, row []any) *pathVal {
+	pv := &pathVal{}
+	defer func() {
+		for i := range pv.nodes {
+			pv.nodes[i].set = p.path.midSet
+		}
+		for i := range pv.rels {
+			pv.rels[i].set = p.path.set
+		}
+	}()
+	for i, np := range p.nodes {
+		n, ok := row[np.v.slot].(nodeRef)
+		if !ok {
+			return nil
+		}
+		pv.nodes = append(pv.nodes, n)
+		if i == len(p.rels) {
+			break
+		}
+		switch r := row[p.rels[i].v.slot].(type) {
+		case relRef:
+			pv.rels = append(pv.rels, r)
+		case *pathVal:
+			pv.nodes = append(pv.nodes, r.nodes...)
+			pv.rels = append(pv.rels, r.rels...)
+		}
+	}
+	return pv
+}
+
+func flip(d graphmem.Direction) graphmem.Direction {
+	if d == graphmem.Out {
+		return graphmem.In
+	}
+	return graphmem.Out
+}
+
+// directions are the graphmem directions a rel pattern walks from its left
+// node to its right node.
+func directions(d cypher.Direction, reverse bool) []graphmem.Direction {
+	var out []graphmem.Direction
+	switch d {
+	case cypher.DirectionOut:
+		out = []graphmem.Direction{graphmem.Out}
+	case cypher.DirectionIn:
+		out = []graphmem.Direction{graphmem.In}
+	default:
+		// An undirected self-loop is found once each way, so twice
+		// (measured).
+		return []graphmem.Direction{graphmem.Out, graphmem.In}
+	}
+	if reverse {
+		out[0] = flip(out[0])
+	}
+	return out
+}
+
+// hop yields from's single-hop neighbours over rp.
+func (s *matchSink) hop(from nodeRef, rp *relPos, dirs []graphmem.Direction, yield func(e relRef, nbr nodeRef) bool) bool {
+	nt := &s.r.cat.nodes[from.t]
+	if !nt.backed {
+		return true
+	}
+	gn := graphmem.NodeRef{Label: nt.label, Row: from.row}
+	for _, t := range rp.walk {
+		rel := s.r.cat.rels[t].rel
+		for _, d := range dirs {
+			for e, nbr := range s.r.snap.Expand(gn, rel, d) {
+				s.r.tick()
+				ref := relRef{t: t, edge: e.Edge, set: rp.v.set}
+				if !yield(ref, nodeRef{t: s.r.cat.byLabel[nbr.Label], row: nbr.Row}) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// expand yields (rel value, far node) pairs for one rel of a chain, the far
+// node restricted to to's tables.
+func (s *matchSink) expand(from nodeRef, rp *relPos, reverse bool, to *nodePos, yield func(rel any, nbr nodeRef) bool) bool {
+	dirs := directions(rp.dir, reverse)
+	if rp.rec == nil {
+		return s.hop(from, rp, dirs, func(e relRef, nbr nodeRef) bool {
+			if !to.inSet[nbr.t] {
+				return true
+			}
+			nbr.set = to.v.set
+			return yield(e, nbr)
+		})
+	}
+	switch rp.rec.kind {
+	case cypher.RecursiveShortest, cypher.RecursiveAllShortest:
+		return s.shortest(from, rp, dirs, reverse, to, yield)
+	}
+	return s.walk(from, rp, dirs, reverse, to, yield)
+}
+
+// walkHop is one hop of a variable-length walk.
+type walkHop struct {
+	rel  relRef
+	node nodeRef
+}
+
+// walk enumerates every walk of rp.rec.min..max hops from from (TRAIL: no
+// repeated rel; ACYCLIC: no repeated node).
+func (s *matchSink) walk(from nodeRef, rp *relPos, dirs []graphmem.Direction, reverse bool, to *nodePos, yield func(rel any, nbr nodeRef) bool) bool {
+	spec := rp.rec
+	var stack []walkHop
+	var visit func(cur nodeRef, depth int) bool
+	visit = func(cur nodeRef, depth int) bool {
+		if depth >= spec.min && to.inSet[cur.t] {
+			end := cur
+			end.set = to.v.set
+			if !yield(s.recursiveValue(rp, stack, reverse), end) {
+				return false
+			}
+		}
+		if depth == spec.max {
+			return true
+		}
+		return s.hop(cur, rp, dirs, func(e relRef, nbr nodeRef) bool {
+			switch spec.kind {
+			case cypher.RecursiveTrail:
+				if slices.ContainsFunc(stack, func(h walkHop) bool { return h.rel.t == e.t && h.rel.edge == e.edge }) {
+					return true
+				}
+			case cypher.RecursiveAcyclic:
+				if sameNode(nbr, from) || slices.ContainsFunc(stack, func(h walkHop) bool { return sameNode(h.node, nbr) }) {
+					return true
+				}
+			}
+			stack = append(stack, walkHop{rel: e, node: nbr})
+			ok := visit(nbr, depth+1)
+			stack = stack[:len(stack)-1]
+			return ok
+		})
+	}
+	return visit(from, 0)
+}
+
+func sameNode(a, b nodeRef) bool { return a.t == b.t && a.row == b.row }
+
+// recursiveValue is a variable-length rel's value: the rels walked and the
+// nodes between the ends, in pattern order.
+func (s *matchSink) recursiveValue(rp *relPos, hops []walkHop, reverse bool) *pathVal {
+	pv := &pathVal{rels: make([]relRef, len(hops))}
+	if len(hops) > 1 {
+		pv.nodes = make([]nodeRef, len(hops)-1)
+	} else {
+		pv.nodes = []nodeRef{}
+	}
+	for i, h := range hops {
+		pv.rels[i] = h.rel
+		if i < len(hops)-1 {
+			n := h.node
+			n.set = rp.v.midSet
+			pv.nodes[i] = n
+		}
+	}
+	if reverse {
+		slices.Reverse(pv.rels)
+		slices.Reverse(pv.nodes)
+	}
+	return pv
+}
+
+type bfsParent struct {
+	node bfsKey
+	rel  relRef
+	ref  nodeRef
+}
+
+// bfsKey is a node's identity, without the property set it renders with.
+type bfsKey struct {
+	t   int
+	row uint32
+}
+
+func nodeKey(n nodeRef) bfsKey { return bfsKey{t: n.t, row: n.row} }
+
+// shortest is * SHORTEST and * ALL SHORTEST: a breadth-first search from
+// from, then one shortest path (or every one) to each node it reached
+// within the bounds.
+func (s *matchSink) shortest(from nodeRef, rp *relPos, dirs []graphmem.Direction, reverse bool, to *nodePos, yield func(rel any, nbr nodeRef) bool) bool {
+	spec := rp.rec
+	all := spec.kind == cypher.RecursiveAllShortest
+	dist := map[bfsKey]int{nodeKey(from): 0}
+	parents := map[bfsKey][]bfsParent{}
+	refs := map[bfsKey]nodeRef{nodeKey(from): from}
+	var order []bfsKey
+	frontier := []nodeRef{from}
+	for depth := 1; depth <= spec.max && len(frontier) > 0; depth++ {
+		var next []nodeRef
+		for _, cur := range frontier {
+			ck := nodeKey(cur)
+			s.hop(cur, rp, dirs, func(e relRef, nbr nodeRef) bool {
+				nk := nodeKey(nbr)
+				d, seen := dist[nk]
+				switch {
+				case !seen:
+					dist[nk] = depth
+					refs[nk] = nbr
+					parents[nk] = []bfsParent{{node: ck, rel: e, ref: cur}}
+					order = append(order, nk)
+					next = append(next, nbr)
+				case all && d == depth:
+					parents[nk] = append(parents[nk], bfsParent{node: ck, rel: e, ref: cur})
+				}
+				return true
+			})
+		}
+		frontier = next
+	}
+	for _, nk := range order {
+		d := dist[nk]
+		end := refs[nk]
+		if d < spec.min || !to.inSet[end.t] {
+			continue
+		}
+		end.set = to.v.set
+		ok := s.pathsTo(nk, nil, parents, all, func(hops []walkHop) bool {
+			return yield(s.recursiveValue(rp, hops, reverse), end)
+		})
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// pathsTo follows BFS parents back to the source, yielding each path in
+// walk order: the first parent only, or all of them.
+func (s *matchSink) pathsTo(nk bfsKey, suffix []walkHop, parents map[bfsKey][]bfsParent, all bool, yield func([]walkHop) bool) bool {
+	ps, ok := parents[nk]
+	if !ok {
+		hops := slices.Clone(suffix)
+		slices.Reverse(hops)
+		return yield(hops)
+	}
+	if !all {
+		ps = ps[:1]
+	}
+	for _, p := range ps {
+		s.r.tick()
+		node := nodeRef{t: nk.t, row: nk.row}
+		if !s.pathsTo(p.node, append(suffix, walkHop{rel: p.rel, node: node}), parents, all, yield) {
+			return false
+		}
+	}
+	return true
+}
+
+// existsPattern binds a pattern predicate, EXISTS or COUNT subquery: a
+// MATCH over the current row whose variables do not escape.
+func (b *binder) existsPattern(parts []*cypher.PatternPart, where cypher.Expr, k cypher.SubqueryKind, name string) *cexpr {
+	saved := b.sc
+	inner := newScope()
+	for _, n := range saved.order {
+		inner.declare(saved.vars[n])
+	}
+	b.sc = inner
+	ms := b.bindPatternMatch(parts, where, false)
+	b.sc = saved
+	var deps []int
+	outer := map[int]bool{}
+	for _, v := range saved.vars {
+		outer[v.slot] = true
+	}
+	collect := func(slots []int) {
+		for _, d := range slots {
+			if outer[d] && !slices.Contains(deps, d) {
+				deps = append(deps, d)
+			}
+		}
+	}
+	for _, c := range ms.conj {
+		collect(c.deps)
+	}
+	for _, p := range ms.parts {
+		for _, np := range p.nodes {
+			collect([]int{np.v.slot})
+		}
+		for _, rp := range p.rels {
+			collect([]int{rp.v.slot})
+		}
+	}
+	if k == cypher.SubqueryCount {
+		return &cexpr{k: tInt64, name: name, deps: deps, eval: func(r *runner, row []any) any {
+			m := &matchSink{r: r, st: ms}
+			m.push(row)
+			return int64(m.emitted)
+		}}
+	}
+	return &cexpr{k: tBool, name: name, deps: deps, eval: func(r *runner, row []any) any {
+		m := &matchSink{r: r, st: ms, limit: 1}
+		m.push(row)
+		return m.emitted > 0
+	}}
+}
+
+// scan yields every row of node table t.
+func (r *runner) scan(t int, yield func(row uint32) bool) bool {
+	nt := &r.cat.nodes[t]
+	if !nt.backed {
+		for _, row := range nt.metaRows {
+			if !yield(row) {
+				return false
+			}
+		}
+		return true
+	}
+	for n := range r.snap.LabelScan(nt.label) {
+		if !yield(n.Row) {
+			return false
+		}
+	}
+	return true
+}

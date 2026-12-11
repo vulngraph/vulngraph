@@ -1,0 +1,455 @@
+package graphnative
+
+import (
+	"math"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/vulngraph/vulngraph/internal/cypher"
+)
+
+// aggregateNames are the aggregate functions, by Kùzu's upper-case name.
+var aggregateNames = map[string]bool{"COUNT": true, "COLLECT": true, "SUM": true, "AVG": true, "MIN": true, "MAX": true}
+
+func isAggregate(name string) bool { return aggregateNames[strings.ToUpper(name)] }
+
+// aggSpec is one aggregate call in a projection; its result is written to
+// slot before the projection's items are evaluated.
+type aggSpec struct {
+	fn       string
+	distinct bool
+	star     bool
+	arg      *cexpr
+	slot     int
+}
+
+// aggCollector gathers an aggregating projection's aggregate calls.
+type aggCollector struct {
+	b    *binder
+	aggs []*aggSpec
+}
+
+func (b *binder) call(fc *cypher.FunctionCall) *cexpr {
+	name := strings.ToUpper(fc.Name)
+	if aggregateNames[name] {
+		return b.aggregate(name, fc)
+	}
+	if fc.Distinct {
+		fail(ClassRejected, "Binder exception: DISTINCT is only supported for aggregate functions.")
+	}
+	args := make([]*cexpr, len(fc.Args))
+	names := make([]string, len(fc.Args))
+	for i, a := range fc.Args {
+		switch a.(type) {
+		case *cypher.Lambda, *cypher.NamedArg:
+			unsupported("a lambda or named function argument")
+		}
+		args[i] = b.expr(a)
+		names[i] = args[i].name
+	}
+	if canon, ok := functionAliases[name]; ok {
+		name = canon
+	}
+	f, ok := scalarFuncs[name]
+	if !ok {
+		fail(ClassRejected, "Catalog exception: function %s does not exist.", name)
+	}
+	if len(args) < f.min || (f.max >= 0 && len(args) > f.max) {
+		fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments.", name)
+	}
+	e := f.bind(b, args)
+	if e.name == "" {
+		e.name = name + "(" + strings.Join(names, ",") + ")"
+	}
+	e.deps = mergeDeps(args...)
+	return e
+}
+
+func (b *binder) aggregate(name string, fc *cypher.FunctionCall) *cexpr {
+	if b.agg == nil {
+		fail(ClassRejected, "Binder exception: Aggregate function %s is not allowed here.", name)
+	}
+	collector := b.agg
+	b.agg = nil
+	defer func() { b.agg = collector }()
+	spec := &aggSpec{fn: name, distinct: fc.Distinct, star: fc.Star, slot: b.newSlot()}
+	var argName string
+	k := tInt64
+	var elemV *varInfo
+	elem := tAny
+	if fc.Star {
+		if name != "COUNT" {
+			fail(ClassRejected, "Binder exception: * is only supported for COUNT.")
+		}
+		argName = "COUNT_STAR()"
+	} else {
+		if len(fc.Args) != 1 {
+			fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments.", name)
+		}
+		spec.arg = b.expr(fc.Args[0])
+		an := spec.arg.name
+		if name == "COUNT" {
+			an = idName(spec.arg)
+		}
+		if fc.Distinct {
+			an = "DISTINCT " + an
+		}
+		argName = name + "(" + an + ")"
+		switch name {
+		case "COLLECT":
+			k, elem, elemV = tList, spec.arg.k, spec.arg.v
+		case "SUM":
+			k = sumKind(spec.arg.k)
+		case "AVG":
+			k = tDouble
+		case "MIN", "MAX":
+			k = spec.arg.k
+		}
+		if (name == "SUM" || name == "AVG") && !spec.arg.k.numeric() && spec.arg.k != tAny {
+			fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments:\nActual:   (%s)", name, spec.arg.k)
+		}
+	}
+	collector.aggs = append(collector.aggs, spec)
+	slot := spec.slot
+	return &cexpr{k: k, elem: elem, elemV: elemV, name: argName, deps: []int{slot}, eval: func(_ *runner, row []any) any { return row[slot] }}
+}
+
+// sumKind is SUM's result: Kùzu sums every integer type into INT128, which
+// the binding returns as *big.Int (measured), and doubles into DOUBLE.
+func sumKind(k kind) kind {
+	if k == tDouble {
+		return tDouble
+	}
+	return tInt128
+}
+
+// functionAliases are alternative spellings Ladybug binds to, and names
+// columns by, one canonical function (measured: lcase('A') is LOWER(A)).
+var functionAliases = map[string]string{
+	"LCASE": "LOWER", "TOLOWER": "LOWER", "UCASE": "UPPER", "TOUPPER": "UPPER",
+	"STRING": "TO_STRING", "SUBSTRING": "SUBSTR",
+}
+
+// scalarFunc is a non-aggregate function.
+type scalarFunc struct {
+	min, max int // argument count; max -1 is unbounded
+	bind     func(b *binder, args []*cexpr) *cexpr
+}
+
+// unary builds a one-argument function that maps NULL to NULL.
+func unary(k kind, f func(v any) any) func(*binder, []*cexpr) *cexpr {
+	return func(_ *binder, args []*cexpr) *cexpr {
+		a := args[0]
+		return &cexpr{k: k, eval: func(r *runner, row []any) any {
+			v := a.eval(r, row)
+			if v == nil {
+				return nil
+			}
+			return f(v)
+		}}
+	}
+}
+
+func stringArg(name string, a *cexpr) {
+	if a.k != tString && a.k != tAny {
+		fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments:\nActual:   (%s)\nExpected: (STRING) -> STRING", name, a.k)
+	}
+}
+
+func stringUnary(name string, f func(s string) any, k kind) func(*binder, []*cexpr) *cexpr {
+	return func(b *binder, args []*cexpr) *cexpr {
+		stringArg(name, args[0])
+		return unary(k, func(v any) any { return f(v.(string)) })(b, args)
+	}
+}
+
+var scalarFuncs map[string]scalarFunc
+
+func init() {
+	lower := scalarFunc{1, 1, stringUnary("LOWER", func(s string) any { return strings.ToLower(s) }, tString)}
+	upper := scalarFunc{1, 1, stringUnary("UPPER", func(s string) any { return strings.ToUpper(s) }, tString)}
+	scalarFuncs = map[string]scalarFunc{
+		"LOWER": lower, "UPPER": upper,
+		"TRIM":    {1, 1, stringUnary("TRIM", func(s string) any { return strings.TrimSpace(s) }, tString)},
+		"LTRIM":   {1, 1, stringUnary("LTRIM", func(s string) any { return strings.TrimLeft(s, " \t\n\r") }, tString)},
+		"RTRIM":   {1, 1, stringUnary("RTRIM", func(s string) any { return strings.TrimRight(s, " \t\n\r") }, tString)},
+		"REVERSE": {1, 1, stringUnary("REVERSE", reverseString, tString)},
+		"SIZE":    {1, 1, bindSize},
+		"LENGTH":  {1, 1, bindLength},
+		"COALESCE": {1, -1, func(_ *binder, args []*cexpr) *cexpr {
+			k := tAny
+			for _, a := range args {
+				k = joinKind(k, a.k)
+			}
+			return &cexpr{k: k, eval: func(r *runner, row []any) any {
+				for _, a := range args {
+					if v := a.eval(r, row); v != nil {
+						return widen(v, k)
+					}
+				}
+				return nil
+			}}
+		}},
+		"STARTS_WITH": {2, 2, func(_ *binder, a []*cexpr) *cexpr {
+			return stringFunc("STARTS_WITH", a[0], a[1], func(x, y string) any { return strings.HasPrefix(x, y) })
+		}},
+		"ENDS_WITH": {2, 2, func(_ *binder, a []*cexpr) *cexpr {
+			return stringFunc("ENDS_WITH", a[0], a[1], func(x, y string) any { return strings.HasSuffix(x, y) })
+		}},
+		"CONTAINS": {2, 2, func(_ *binder, a []*cexpr) *cexpr {
+			return stringFunc("CONTAINS", a[0], a[1], func(x, y string) any { return strings.Contains(x, y) })
+		}},
+		"LIST_CONTAINS": {2, 2, func(_ *binder, a []*cexpr) *cexpr { return inList(a[1], a[0]) }},
+		"LABEL":         {1, 1, bindLabel},
+		"ID":            {1, 1, bindID},
+		"NODES":         {1, 1, bindPathList(true)},
+		"RELS":          {1, 1, bindPathList(false)},
+		"ABS": {1, 1, numericUnary("ABS", func(v any) any {
+			switch n := v.(type) {
+			case float64:
+				return math.Abs(n)
+			case int32:
+				if n < 0 {
+					return -n
+				}
+				return n
+			}
+			if n := toInt64(v); n < 0 {
+				return -n
+			}
+			return v
+		}, false)},
+		"FLOOR": {1, 1, numericUnary("FLOOR", func(v any) any { return math.Floor(toFloat(v)) }, true)},
+		"CEIL":  {1, 1, numericUnary("CEIL", func(v any) any { return math.Ceil(toFloat(v)) }, true)},
+		"CONCAT": {1, -1, func(_ *binder, args []*cexpr) *cexpr {
+			for _, a := range args {
+				stringArg("CONCAT", a)
+			}
+			return &cexpr{k: tString, eval: func(r *runner, row []any) any {
+				var sb strings.Builder
+				for _, a := range args {
+					if v := a.eval(r, row); v != nil {
+						sb.WriteString(v.(string))
+					}
+				}
+				return sb.String()
+			}}
+		}},
+		"SUBSTR":        {3, 3, bindSubstring},
+		"LEFT":          {2, 2, bindLeftRight(true)},
+		"ROUND":         {2, 2, bindRound},
+		"SQRT":          {1, 1, numericUnary("SQRT", func(v any) any { return math.Sqrt(toFloat(v)) }, true)},
+		"RANGE":         {2, 3, bindRange},
+		"REPEAT":        {2, 2, bindRepeat},
+		"TO_STRING":     {1, 1, bindToString},
+		"TO_INT64":      {1, 1, bindToInt64},
+		"REPLACE":       {3, 3, bindReplace},
+		"STRING_SPLIT":  {2, 2, bindStringSplit},
+		"IFNULL":        {2, 2, bindIfNull},
+		"LIST_CONCAT":   {2, 2, bindListConcat},
+		"LIST_SORT":     {1, 1, bindListSort},
+		"LIST_DISTINCT": {1, 1, bindListDistinct},
+		"RIGHT":         {2, 2, bindLeftRight(false)},
+	}
+}
+
+func reverseString(s string) any {
+	r := []rune(s)
+	for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
+		r[i], r[j] = r[j], r[i]
+	}
+	return string(r)
+}
+
+func numericUnary(name string, f func(any) any, double bool) func(*binder, []*cexpr) *cexpr {
+	return func(b *binder, args []*cexpr) *cexpr {
+		a := args[0]
+		if !a.k.numeric() && a.k != tAny {
+			fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments:\nActual:   (%s)", name, a.k)
+		}
+		k := a.k
+		if double {
+			k = tDouble
+		}
+		return unary(k, f)(b, args)
+	}
+}
+
+func bindSize(_ *binder, args []*cexpr) *cexpr {
+	a := args[0]
+	if a.k != tList && a.k != tString && a.k != tStruct && a.k != tAny {
+		fail(ClassRejected, "Binder exception: Function SIZE did not receive correct arguments:\nActual:   (%s)\nExpected: (LIST) -> INT64\n          (ARRAY) -> INT64\n          (MAP) -> INT64\n          (STRING) -> INT64\n", a.k)
+	}
+	return unary(tInt64, func(v any) any {
+		switch x := v.(type) {
+		case []any:
+			return int64(len(x))
+		case string:
+			return int64(utf8.RuneCountInString(x))
+		case *structVal:
+			return int64(len(x.keys))
+		}
+		return nil
+	})(nil, args)
+}
+
+func bindLength(_ *binder, args []*cexpr) *cexpr {
+	a := args[0]
+	switch a.k {
+	case tRecRel:
+		e := unary(tInt64, func(v any) any { return int64(len(v.(*pathVal).rels)) })(nil, args)
+		if a.v != nil && a.v.recLen != "" {
+			e.name = a.v.recLen
+		}
+		return e
+	case tAny:
+		return unary(tInt64, func(v any) any { return int64(len(v.(*pathVal).rels)) })(nil, args)
+	}
+	fail(ClassRejected, "Binder exception: Function LENGTH did not receive correct arguments:\nActual:   (%s)", a.k)
+	return nil
+}
+
+// bindLabel is label(n): the table name. Kùzu names it LABEL(n._ID,[…]),
+// listing the candidate tables at their table ids, blank elsewhere.
+func bindLabel(b *binder, args []*cexpr) *cexpr {
+	a := args[0]
+	if a.k != tNode && a.k != tRel {
+		fail(ClassRejected, "Binder exception: Function LABEL did not receive correct arguments:\nActual:   (%s)", a.k)
+	}
+	node := a.k == tNode
+	tables := allTables(b.cat, node)
+	if a.v != nil && a.v.tables != nil {
+		tables = a.v.tables
+	}
+	var maxID uint64
+	ids := map[uint64]string{}
+	for _, t := range tables {
+		var name string
+		var id uint64
+		if node {
+			name, id = b.cat.nodes[t].name, b.cat.nodes[t].tableID
+		} else {
+			name, id = b.cat.rels[t].name, b.cat.rels[t].tableID
+		}
+		ids[id] = name
+		maxID = max(maxID, id)
+	}
+	parts := make([]string, maxID+1)
+	for id, n := range ids {
+		parts[id] = n
+	}
+	e := unary(tString, func(v any) any {
+		switch x := v.(type) {
+		case nodeRef:
+			return b.cat.nodes[x.t].name
+		case relRef:
+			return b.cat.rels[x.t].name
+		}
+		return nil
+	})(b, args)
+	e.name = "LABEL(" + idName(a) + ",[" + strings.Join(parts, ",") + "])"
+	return e
+}
+
+func bindID(b *binder, args []*cexpr) *cexpr {
+	a := args[0]
+	if a.k != tNode && a.k != tRel {
+		fail(ClassRejected, "Binder exception: Function ID did not receive correct arguments:\nActual:   (%s)", a.k)
+	}
+	cv := converter{cat: b.cat}
+	e := unary(tID, func(v any) any {
+		switch x := v.(type) {
+		case nodeRef:
+			return cv.id(b.cat.nodes[x.t].tableID, uint64(x.row))
+		case relRef:
+			return cv.id(b.cat.rels[x.t].tableID, uint64(x.edge))
+		}
+		return nil
+	})(b, args)
+	e.name = idName(a)
+	return e
+}
+
+func bindPathList(nodes bool) func(*binder, []*cexpr) *cexpr {
+	return func(b *binder, args []*cexpr) *cexpr {
+		a := args[0]
+		if a.k != tRecRel && a.k != tAny {
+			fail(ClassRejected, "Binder exception: Function NODES did not receive correct arguments:\nActual:   (%s)", a.k)
+		}
+		k := tRel
+		if nodes {
+			k = tNode
+		}
+		return &cexpr{k: tList, elem: k, eval: func(r *runner, row []any) any {
+			v := a.eval(r, row)
+			if v == nil {
+				return nil
+			}
+			p := v.(*pathVal)
+			if nodes {
+				out := make([]any, len(p.nodes))
+				for i, n := range p.nodes {
+					out[i] = n
+				}
+				return out
+			}
+			out := make([]any, len(p.rels))
+			for i, x := range p.rels {
+				out[i] = x
+			}
+			return out
+		}}
+	}
+}
+
+func bindSubstring(_ *binder, args []*cexpr) *cexpr {
+	stringArg("SUBSTRING", args[0])
+	s, start, n := args[0], args[1], args[2]
+	return &cexpr{k: tString, name: "SUBSTR(" + s.name + "," + start.name + "," + n.name + ")", eval: func(r *runner, row []any) any {
+		sv, st, ln := s.eval(r, row), start.eval(r, row), n.eval(r, row)
+		if sv == nil || st == nil || ln == nil {
+			return nil
+		}
+		runes := []rune(sv.(string))
+		from := int(toInt64(st)) - 1 // Kùzu positions are 1-based
+		from = max(from, 0)
+		to := min(from+int(toInt64(ln)), len(runes))
+		if from >= len(runes) || to <= from {
+			return ""
+		}
+		return string(runes[from:to])
+	}}
+}
+
+func bindLeftRight(left bool) func(*binder, []*cexpr) *cexpr {
+	return func(_ *binder, args []*cexpr) *cexpr {
+		stringArg("LEFT", args[0])
+		s, n := args[0], args[1]
+		return &cexpr{k: tString, eval: func(r *runner, row []any) any {
+			sv, nv := s.eval(r, row), n.eval(r, row)
+			if sv == nil || nv == nil {
+				return nil
+			}
+			runes := []rune(sv.(string))
+			k := min(max(int(toInt64(nv)), 0), len(runes))
+			if left {
+				return string(runes[:k])
+			}
+			return string(runes[len(runes)-k:])
+		}}
+	}
+}
+
+// lengthName is Kùzu's name for length() of a path with fixed hops and
+// variable-length rels.
+func lengthName(fixed int, recNames []string) string {
+	if len(recNames) == 0 {
+		return strconv.Itoa(fixed)
+	}
+	name := strconv.Itoa(fixed)
+	for _, r := range recNames {
+		name = "+(" + name + "," + r + "._LENGTH)"
+	}
+	return name
+}

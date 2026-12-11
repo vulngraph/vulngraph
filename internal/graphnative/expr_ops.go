@@ -1,0 +1,317 @@
+package graphnative
+
+// expr_ops.go — operators: boolean logic, comparison, arithmetic, IN and the
+// string predicates, with the implicit casts and names Ladybug gives them.
+
+import (
+	"math"
+	"regexp"
+	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/cypher"
+)
+
+var comparisonNames = map[cypher.BinaryOp]string{
+	cypher.OpEq: "EQUALS", cypher.OpNeq: "NOT_EQUALS", cypher.OpLt: "LESS_THAN",
+	cypher.OpLe: "LESS_THAN_EQUALS", cypher.OpGt: "GREATER_THAN", cypher.OpGe: "GREATER_THAN_EQUALS",
+}
+
+func (b *binder) binary(x *cypher.Binary) *cexpr {
+	l, r := b.expr(x.Left), b.expr(x.Right)
+	switch x.Op {
+	case cypher.OpAnd, cypher.OpOr, cypher.OpXor:
+		return logic(x.Op, l, r)
+	case cypher.OpEq, cypher.OpNeq, cypher.OpLt, cypher.OpLe, cypher.OpGt, cypher.OpGe:
+		return comparison(x.Op, l, r)
+	case cypher.OpAdd, cypher.OpSub, cypher.OpMul, cypher.OpDiv, cypher.OpMod, cypher.OpPow:
+		return arithmetic(x.Op, l, r)
+	case cypher.OpIn:
+		return inList(l, r)
+	case cypher.OpStartsWith, cypher.OpEndsWith, cypher.OpContains:
+		return stringPredicate(x.Op, l, r)
+	case cypher.OpRegexMatch:
+		return regexMatch(l, r)
+	}
+	unsupported("bitwise operators")
+	return nil
+}
+
+func logic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
+	requireBool(l)
+	requireBool(r)
+	name := map[cypher.BinaryOp]string{cypher.OpAnd: "AND", cypher.OpOr: "OR", cypher.OpXor: "XOR"}[op]
+	e := &cexpr{k: tBool, name: name + "(" + l.name + "," + r.name + ")", deps: mergeDeps(l, r)}
+	defer func() {
+		// Ladybug folds AND and OR over two literals, and names the column
+		// by the result (measured: true AND null is "", false AND null
+		// "False"); XOR it leaves alone.
+		if op != cypher.OpXor && l.konst && r.konst {
+			v := e.eval(nil, nil)
+			*e = *constExpr(v, tBool, map[any]string{nil: "", true: "True", false: "False"}[v])
+		}
+	}()
+	switch op {
+	case cypher.OpAnd:
+		e.eval = func(rn *runner, row []any) any {
+			a := l.eval(rn, row)
+			if a == false {
+				return false
+			}
+			c := r.eval(rn, row)
+			if c == false {
+				return false
+			}
+			if a == nil || c == nil {
+				return nil
+			}
+			return true
+		}
+	case cypher.OpOr:
+		e.eval = func(rn *runner, row []any) any {
+			a := l.eval(rn, row)
+			if a == true {
+				return true
+			}
+			c := r.eval(rn, row)
+			if c == true {
+				return true
+			}
+			if a == nil || c == nil {
+				return nil
+			}
+			return false
+		}
+	default:
+		e.eval = func(rn *runner, row []any) any {
+			a, c := l.eval(rn, row), r.eval(rn, row)
+			if a == nil || c == nil {
+				return nil
+			}
+			return a.(bool) != c.(bool)
+		}
+	}
+	return e
+}
+
+// comparable reports whether Ladybug's binder accepts comparing a and b.
+func comparable(a, b kind) bool {
+	switch {
+	case a == tAny || b == tAny || a == b:
+		return true
+	case a.numeric() && b.numeric():
+		return true
+	case a == tString && (b.numeric() || b == tBool), b == tString && (a.numeric() || a == tBool):
+		return true // STRING casts implicitly, failing at run time
+	}
+	return false
+}
+
+// castNames names a numeric pair as Ladybug's comparison binding casts it:
+// the narrower operand to the wider type.
+func castNames(l, r *cexpr) (string, string) {
+	ln, rn := idName(l), idName(r)
+	if l.k.numeric() && r.k.numeric() && l.k != r.k {
+		if l.k < r.k {
+			ln = castName(l, r.k)
+		} else {
+			rn = castName(r, l.k)
+		}
+	}
+	return ln, rn
+}
+
+func comparison(op cypher.BinaryOp, l, r *cexpr) *cexpr {
+	if !comparable(l.k, r.k) {
+		fail(ClassRejected, "Binder exception: Type Mismatch: Cannot compare types %s and %s", l.k, r.k)
+	}
+	ln, rn := castNames(l, r)
+	return &cexpr{k: tBool, name: comparisonNames[op] + "(" + ln + "," + rn + ")", deps: mergeDeps(l, r),
+		eval: func(rn *runner, row []any) any { return compareOp(op, l.eval(rn, row), r.eval(rn, row)) }}
+}
+
+// compareOp is a comparison with three-valued logic.
+func compareOp(op cypher.BinaryOp, a, b any) any {
+	if a == nil || b == nil {
+		return nil
+	}
+	a, b = coerce(a, b)
+	c, ok := compareValues(a, b)
+	if !ok {
+		if op != cypher.OpEq && op != cypher.OpNeq {
+			return nil
+		}
+		eq := rowKey([]any{a}) == rowKey([]any{b})
+		return eq == (op == cypher.OpEq)
+	}
+	switch op {
+	case cypher.OpEq:
+		return c == 0
+	case cypher.OpNeq:
+		return c != 0
+	case cypher.OpLt:
+		return c < 0
+	case cypher.OpLe:
+		return c <= 0
+	case cypher.OpGt:
+		return c > 0
+	}
+	return c >= 0
+}
+
+var arithNames = map[cypher.BinaryOp]byte{
+	cypher.OpAdd: '+', cypher.OpSub: '-', cypher.OpMul: '*', cypher.OpDiv: '/', cypher.OpMod: '%', cypher.OpPow: '^',
+}
+
+func arithmetic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
+	sym := arithNames[op]
+	deps := mergeDeps(l, r)
+	if op == cypher.OpAdd && (l.k == tString || r.k == tString) {
+		if l.k != tString || r.k != tString {
+			fail(ClassRejected, "Binder exception: Cannot match a built-in function for given function +(%s,%s).", l.k, r.k)
+		}
+		// Ladybug's string + treats a NULL operand as empty (measured:
+		// 'x' + n.name with n.name NULL is 'x').
+		return &cexpr{k: tString, name: "+(" + l.name + "," + r.name + ")", deps: deps, eval: func(rn *runner, row []any) any {
+			a, c := l.eval(rn, row), r.eval(rn, row)
+			switch {
+			case a == nil && c == nil:
+				return nil
+			case a == nil:
+				return c
+			case c == nil:
+				return a
+			}
+			return a.(string) + c.(string)
+		}}
+	}
+	if op == cypher.OpAdd && l.k == tList && r.k == tList {
+		return &cexpr{k: tList, elem: l.elem, name: "+(" + l.name + "," + r.name + ")", deps: deps, eval: func(rn *runner, row []any) any {
+			a, c := l.eval(rn, row), r.eval(rn, row)
+			if a == nil || c == nil {
+				return nil
+			}
+			return append(append([]any{}, a.([]any)...), c.([]any)...)
+		}}
+	}
+	for _, o := range []*cexpr{l, r} {
+		if !o.k.numeric() && o.k != tAny {
+			fail(ClassRejected, "Binder exception: Cannot match a built-in function for given function %c(%s,%s).", sym, l.k, r.k)
+		}
+	}
+	ln, rn := l.name, r.name
+	k := numericJoin(l.k, r.k)
+	switch {
+	case op == cypher.OpPow:
+		k = tDouble
+		if l.k != tDouble {
+			ln = castName(l, tDouble)
+		}
+		if r.k != tDouble {
+			rn = castName(r, tDouble)
+		}
+	case l.k == tAny || r.k == tAny || l.k == r.k:
+	case k == tDouble:
+		if l.k != tDouble {
+			ln = castName(l, tDouble)
+		} else {
+			rn = castName(r, tDouble)
+		}
+	default:
+		// Mixed integer widths bind to SERIAL, an INT64 (measured:
+		// a.score * 2 is *(CAST(a.score, SERIAL),CAST(2, SERIAL))).
+		ln, rn = "CAST("+l.name+", SERIAL)", "CAST("+r.name+", SERIAL)"
+		k = tInt64
+	}
+	return &cexpr{k: k, name: string(sym) + "(" + ln + "," + rn + ")", deps: deps, eval: func(rn *runner, row []any) any {
+		a, c := l.eval(rn, row), r.eval(rn, row)
+		if a == nil || c == nil {
+			return nil
+		}
+		if sym == '^' {
+			return math.Pow(toFloat(a), toFloat(c))
+		}
+		return arith(sym, a, c)
+	}}
+}
+
+func inList(l, r *cexpr) *cexpr {
+	if r.k != tList && r.k != tAny {
+		fail(ClassRejected, "Binder exception: Cannot match a built-in function for given function LIST_CONTAINS(%s,%s).", r.k, l.k)
+	}
+	en := l.name
+	if l.k.numeric() && r.elem.numeric() && l.k < r.elem {
+		en = castName(l, r.elem)
+	}
+	return &cexpr{k: tBool, name: "LIST_CONTAINS(" + r.name + "," + en + ")", deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
+		x, list := l.eval(rn, row), r.eval(rn, row)
+		if x == nil || list == nil {
+			return nil
+		}
+		return listContains(list.([]any), x)
+	}}
+}
+
+// listContains ignores NULL elements: 2 IN [1, NULL] is false, not NULL
+// (measured).
+func listContains(list []any, x any) bool {
+	for _, e := range list {
+		if e == nil {
+			continue
+		}
+		if compareOp(cypher.OpEq, e, x) == true {
+			return true
+		}
+	}
+	return false
+}
+
+func stringPredicate(op cypher.BinaryOp, l, r *cexpr) *cexpr {
+	name := map[cypher.BinaryOp]string{cypher.OpStartsWith: "STARTS_WITH", cypher.OpEndsWith: "ENDS_WITH", cypher.OpContains: "CONTAINS"}[op]
+	return stringFunc(name, l, r, func(a, c string) any {
+		switch op {
+		case cypher.OpStartsWith:
+			return strings.HasPrefix(a, c)
+		case cypher.OpEndsWith:
+			return strings.HasSuffix(a, c)
+		}
+		return strings.Contains(a, c)
+	})
+}
+
+func stringFunc(name string, l, r *cexpr, f func(a, c string) any) *cexpr {
+	for _, o := range []*cexpr{l, r} {
+		if o.k != tString && o.k != tAny {
+			fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments:\nActual:   (%s,%s)\nExpected: (STRING,STRING) -> BOOL", name, l.k, r.k)
+		}
+	}
+	return &cexpr{k: tBool, name: name + "(" + l.name + "," + r.name + ")", deps: mergeDeps(l, r), eval: func(rn *runner, row []any) any {
+		a, c := l.eval(rn, row), r.eval(rn, row)
+		if a == nil || c == nil {
+			return nil
+		}
+		return f(a.(string), c.(string))
+	}}
+}
+
+func regexMatch(l, r *cexpr) *cexpr {
+	var fixed *regexp.Regexp
+	if r.konst {
+		if s, ok := r.val.(string); ok {
+			re, err := regexp.Compile("^(?:" + s + ")$")
+			if err != nil {
+				fail(ClassRuntime, "Runtime exception: invalid regular expression %q", s)
+			}
+			fixed = re
+		}
+	}
+	return stringFunc("REGEXP_FULL_MATCH", l, r, func(a, c string) any {
+		re := fixed
+		if re == nil {
+			var err error
+			if re, err = regexp.Compile("^(?:" + c + ")$"); err != nil {
+				fail(ClassRuntime, "Runtime exception: invalid regular expression %q", c)
+			}
+		}
+		return re.MatchString(a)
+	})
+}

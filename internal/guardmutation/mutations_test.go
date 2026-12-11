@@ -840,8 +840,55 @@ var mutations = []Mutation{
 		Old: "\t\tif asset.ExposureEdgeTier(e.Properties) != asset.PublicAccessConfirmed {\n" +
 			"\t\t\tcontinue\n\t\t}\n",
 		New: "",
-		Why: "the possible tier asserting observed exposure: `exposed` labels the node in the UI, gates " +
-			"toxic_combo, and is the independent witness the adjudicator corroborates a demotion against",
+		Why: "the possible tier asserting observed exposure: `exposed` labels the node in the UI and " +
+			"is the independent witness the adjudicator corroborates a demotion against",
+	},
+	{
+		Guard: "TestToxicCombo_JoinsReachableWorkloadToItsIdentity", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/reach.go",
+		Old:  "\ts.ToxicCombo = o.toxicCombo(id, rollup)\n",
+		New:  "\ts.ToxicCombo = s.Exposed && s.PrivescCount > 0\n",
+		Why: "the original defect: both halves read off one node, but privesc lands on the principal and " +
+			"exposure never does, so the flag is 0 on every node and every `toxic_combo = 1` query is empty",
+	},
+	{
+		Guard: "TestToxicCombo_JoinsReachableWorkloadToItsIdentity", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/toxic_combo.go",
+		Old:  "\t\tif h, ok := hops[e.SrcID]; !ok || h < 0 || h > toxicMaxHops {\n",
+		New:  "\t\tif h, ok := hops[e.SrcID]; !ok || h != 0 {\n",
+		Why: "the workload half narrowed back to direct exposure: the pods behind ingress → service and the " +
+			"ECS services behind a load balancer, the workloads that actually run as roles, never qualify",
+	},
+	{
+		Guard: "TestToxicCombo_JoinsReachableWorkloadToItsIdentity", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/toxic_combo.go",
+		Old:  "\t\t\tsaHop[e.SrcID] = append(saHop[e.SrcID], e.DstID)\n\t\t\tcontinue\n",
+		New:  "\t\t\tsaHop[e.SrcID] = append(saHop[e.SrcID], e.DstID)\n",
+		Why:  "a reachable ServiceAccount becomes a candidate itself, so the identity carries the flag its pod should",
+	},
+	{
+		Guard: "TestToxicCombo_CypherAndSignalRefresh", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_signal_delta.go",
+		Old:  "\t\t\tov.toxicCombo(id, s.lastSignals) == toxic {\n",
+		New:  "\t\t\ttrue {\n",
+		Why: "a role gaining or losing its privesc path rewrites only the role's row; the workloads that run " +
+			"as it keep serving the previous toxic_combo until the next full rebuild",
+	},
+	{
+		Guard: "TestToxicCombo_CypherAndSignalRefresh", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_signal_delta.go",
+		Old:  "\t\t\tif !inCurrent && !inLast {\n",
+		New:  "\t\t\tif false && !inCurrent && !inLast {\n",
+		Why: "a reachable workload with no rollup row of its own is never revisited when its role gains a " +
+			"privesc path, so Ladybug keeps serving toxic_combo = 0 on it",
+	},
+	{
+		Guard: "TestToxicCombo_CypherAndSignalRefresh", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_signal_delta.go",
+		Old:  "\t\tif s.lastSignals[id] == current[id] && ov.toxicCombo(id, s.lastSignals) != ov.toxicCombo(id, current) {\n",
+		New:  "\t\tif false && s.lastSignals[id] == current[id] && ov.toxicCombo(id, s.lastSignals) != ov.toxicCombo(id, current) {\n",
+		Why: "Ladybug is rewritten but the signal cache NodeSignals serves keeps the old toxic_combo for every " +
+			"workload whose own rollup row did not change",
 	},
 	{
 		Guard: "TestInternetReachability_ManagedPublic", Pkg: "./internal/app/correlate",

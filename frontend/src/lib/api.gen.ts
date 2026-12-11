@@ -3729,7 +3729,7 @@ export interface components {
             has_kev?: boolean;
             /** @description Historical active-scan evidence recorded a high/critical exposure on the asset. */
             exploitable?: boolean;
-            /** @description Internet-exposed and carries a privilege-escalation path. */
+            /** @description Workload within 2 hops of the internet that executes as an identity with a privilege-escalation path. Never set on the identity itself; false also covers unmeasured reach. */
             toxic_combo?: boolean;
             /** @description Worst enriched finding score on the asset (0-100). */
             max_score?: number;

@@ -181,7 +181,18 @@ contain breaking changes; they are called out in its entry.
 - Go 1.26.12 and `golang.org/x/net` v0.64.0 (with `golang.org/x/crypto` v0.60.0), for
   GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http` and
   `x/net`.
-
+- The graph's `toxic_combo` flag is set again. It required internet exposure and a privilege-escalation
+  finding on the same node, but privilege-escalation findings sit on the identity and identities are
+  never internet-exposed, so the flag was 0 everywhere and `MATCH (a:Asset {toxic_combo: 1})` returned
+  nothing. It is now 1 on a workload (Asset or K8sWorkload) within 2 hops of the internet
+  (`internet_hops` 0-2) that executes as an identity with `privesc_count > 0`, through `ExecutesAs`,
+  `HasRole`, `ExecutesAsK8sWorkload`, or a pod's ServiceAccount. That covers a pod behind ingress and service, and an ECS service behind its load
+  balancer. The flag is never set on an identity. 0 means not observed or not reachable within 2 hops,
+  including nodes whose reach was not measured. The bound is on the workload: the enrichment
+  `toxic_combo` factor bounds the identity at 2 hops (so the workload at 1), so the flag can mark a pod
+  behind ingress and service whose role's finding the factor does not floor. Finding scores are
+  unchanged: the factor does not read the flag. Where the attack-path view can traverse the chain, it
+  now ends such a path at the identity the workload runs as rather than at the workload.
 - A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
   Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.
 - Workload-token exchange (`POST /api/auth/agent-token`) refuses a token whose header names a `typ`

@@ -101,6 +101,9 @@ const (
 	// promote to K8sWorkload, so neither ExecutesAs (Asset→IamRole) nor
 	// ExecutesAsK8sWorkload (K8sWorkload→IamRole) can hold these rows.
 	RelExecutesAsK8sServiceAccount = "ExecutesAsK8sServiceAccount" // K8sWorkload→K8sWorkload
+	// RelExecutesAsK8sWorkload is executes_as from a K8sWorkload source to a cloud
+	// role: an annotated pod, or a ServiceAccount's IRSA/WIF role.
+	RelExecutesAsK8sWorkload = "ExecutesAsK8sWorkload" // K8sWorkload→IamRole
 
 	// Identity group membership
 	RelMemberOf      = "MemberOf"      // Asset→Group (human_identity → IdP group)

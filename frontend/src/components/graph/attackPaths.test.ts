@@ -67,7 +67,7 @@ describe("computeAttackPaths", () => {
       n("e1", { exposed: true }),
       n("med", { risk: 65 }),
       n("e2", { exposed: true }),
-      n("crit", { toxicCombo: true, risk: 88 }),
+      n("crit", { risk: 88 }),
     ];
     const edges: GraphViewEdge[] = [
       { source: "e1", target: "med", label: "can_assume" },
@@ -75,6 +75,42 @@ describe("computeAttackPaths", () => {
     ];
     const paths = computeAttackPaths(nodes, edges);
     expect(paths[0].severity).toBe("critical");
+  });
+
+  it("ends a toxic-combination workload's path at the identity it runs as", () => {
+    const nodes = [
+      n("lb", { exposed: true, sub: "load_balancer" }),
+      n("vm", { sub: "ec2_instance", toxicCombo: true }),
+      n("role", { sub: "iam_role", risk: 40 }),
+    ];
+    const edges: GraphViewEdge[] = [
+      { source: "lb", target: "vm", label: "dns_points_to" },
+      { source: "vm", target: "role", label: "has_role" },
+    ];
+    const paths = computeAttackPaths(nodes, edges);
+    expect(paths.map((p) => p.hops.map((h) => h.id))).toContainEqual(["lb", "vm", "role"]);
+    expect(paths.every((p) => p.hops[p.hops.length - 1].id !== "vm")).toBe(true);
+    // The role's own risk is low; the combination floors the path at high.
+    expect(paths.find((p) => p.hops[p.hops.length - 1].id === "role")?.severity).toBe("high");
+  });
+
+  it("follows a toxic pod through its ServiceAccount to the cloud role", () => {
+    const nodes = [
+      n("lb", { exposed: true, sub: "load_balancer" }),
+      n("pod", { sub: "k8s_pod", toxicCombo: true }),
+      n("sa", { sub: "k8s_service_account" }),
+      n("role", { sub: "iam_role", risk: 30 }),
+    ];
+    const edges: GraphViewEdge[] = [
+      { source: "lb", target: "pod", label: "dns_points_to" },
+      { source: "pod", target: "sa", label: "executes_as" },
+      { source: "sa", target: "role", label: "executes_as" },
+    ];
+    const paths = computeAttackPaths(nodes, edges);
+    const ends = paths.map((p) => p.hops[p.hops.length - 1].id);
+    expect(ends).toContain("role");
+    expect(ends).not.toContain("sa");
+    expect(paths.find((p) => p.hops[p.hops.length - 1].id === "role")?.hops.map((h) => h.id)).toEqual(["lb", "pod", "sa", "role"]);
   });
 
   it("starts the chain at the internet node the entry is exposed to", () => {

@@ -14,6 +14,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
@@ -84,7 +85,13 @@ func (s RegistryImageSource) readManifests(img v1.Image) (*manifestWalk, error) 
 	if err != nil {
 		return nil, fmt.Errorf("imagevuln: read image layers: %w", err)
 	}
+	w := s.newManifestWalk()
+	w.walk(layers, maxStream)
+	return w, nil
+}
 
+// newManifestWalk is an empty walk with the source's limits.
+func (s RegistryImageSource) newManifestWalk() *manifestWalk {
 	w := &manifestWalk{
 		files:       map[string][]byte{},
 		resolved:    map[string]struct{}{},
@@ -94,12 +101,16 @@ func (s RegistryImageSource) readManifests(img v1.Image) (*manifestWalk, error) 
 		goBudget:    maxGoProbeBytes,
 		maxEntries:  maxWalkEntries,
 		maxPackages: maxWalkPackages,
+		execs:       newExecRecorder(),
+	}
+	if s.Content != nil {
+		w.content = s.Content.Start()
+		w.contentSeen = map[string]struct{}{}
 	}
 	if w.maxFile <= 0 {
 		w.maxFile = defaultMaxManifestBytes
 	}
-	w.walk(layers, maxStream)
-	return w, nil
+	return w
 }
 
 // walk reads layers newest-first until the stream budget, the entry cap or a
@@ -148,6 +159,16 @@ type manifestWalk struct {
 	// languageGap is why some LANGUAGE packages were not inventoried, "" when
 	// none were missed; see markLanguageGap.
 	languageGap string
+
+	// execs records the merged filesystem's executable paths for drift
+	// detection (execset.go); nil records none.
+	execs *execRecorder
+	// content searches the files the walk passes for secrets and malware
+	// hashes (contentscan); nil searches none.
+	content *contentscan.Session
+	// contentSeen holds the plain files the content scan read from a newer
+	// layer (scanPlain); kept only while content scanning is on.
+	contentSeen map[string]struct{}
 
 	// Tombstones read from the layer currently being walked; see commitWhiteouts.
 	pendingResolved []string
@@ -200,8 +221,12 @@ func (w *manifestWalk) readLayer(layer v1.Layer, budget int64) (int64, error) {
 		return 0, fmt.Errorf("open layer: %w", err)
 	}
 	defer func() { _ = rc.Close() }()
+	return w.readStream(rc, budget)
+}
 
-	counted := &countingReader{r: rc, limit: budget}
+// readStream reads one layer's uncompressed tar stream.
+func (w *manifestWalk) readStream(r io.Reader, budget int64) (int64, error) {
+	counted := &countingReader{r: r, limit: budget}
 	// Tombstones this layer declares apply to OLDER layers only, so they are
 	// staged and merged once the layer is done. Applying them as they are read
 	// deletes the layer's OWN files: Docker writes a directory's opaque marker
@@ -246,7 +271,16 @@ func (w *manifestWalk) readEntry(hdr *tar.Header, tr io.Reader) error {
 		return nil
 	}
 	if !w.wanted(clean) {
+		// Not in the merged filesystem, but this layer still carries it:
+		// `COPY creds` then `RUN rm creds` leaves creds readable by anyone
+		// who pulls the image.
+		if hdr.Typeflag == tar.TypeReg {
+			return w.scanRemoved(clean, hdr.Size, tr)
+		}
 		return nil
+	}
+	if w.execs != nil {
+		w.execs.note(clean, hdr)
 	}
 	if hdr.Typeflag != tar.TypeReg {
 		// Symlinks, hardlinks and devices are never followed or read, but they
@@ -267,7 +301,7 @@ func (w *manifestWalk) readEntry(hdr *tar.Header, tr io.Reader) error {
 			// binary) still replaces an older layer's binary at this path.
 			w.resolved[clean] = struct{}{}
 		}
-		return nil
+		return w.scanPlain(clean, hdr.Size, tr)
 	case kind.IsLanguage():
 		return w.parseLanguage(kind, clean, hdr.Size, tr)
 	case kind == pkginventory.KindRpmDB:
@@ -282,7 +316,7 @@ func (w *manifestWalk) readEntry(hdr *tar.Header, tr io.Reader) error {
 		return fmt.Errorf("read %s: %w", clean, err)
 	}
 	w.keep(clean, data)
-	return nil
+	return w.scanContent(clean, hdr.Size, bytes.NewReader(data))
 }
 
 // noteUnreadHardlink records a hardlink at a manifest path whose target the walk
@@ -394,7 +428,57 @@ func (w *manifestWalk) parseLanguage(kind pkginventory.ManifestKind, clean strin
 	}
 	w.addPackages(packages)
 	w.read[clean] = struct{}{}
+	return w.scanContent(clean, size, bytes.NewReader(data))
+}
+
+// scanContent hands one file to the content scan. A read error is the
+// layer's: the tar stream is broken, so the walk stops.
+func (w *manifestWalk) scanContent(clean string, size int64, r io.Reader) error {
+	if w.content == nil || w.content.Done() {
+		return nil
+	}
+	if err := w.content.File(clean, size, r); err != nil {
+		return fmt.Errorf("read %s: %w", clean, err)
+	}
 	return nil
+}
+
+// scanRemoved hands the content scan a file a newer layer deletes or replaces.
+func (w *manifestWalk) scanRemoved(clean string, size int64, r io.Reader) error {
+	if w.content == nil || w.content.Done() {
+		return nil
+	}
+	if err := w.content.RemovedFile(clean, size, r); err != nil {
+		return fmt.Errorf("read %s: %w", clean, err)
+	}
+	return nil
+}
+
+// scanPlain scans a file that is neither a manifest nor an executable. Such a
+// file does not settle its path for the package walk, so an older layer's copy
+// at the same path reaches here too; contentSeen tells the two apart.
+func (w *manifestWalk) scanPlain(clean string, size int64, r io.Reader) error {
+	if w.content == nil || w.content.Done() {
+		return nil
+	}
+	if _, newer := w.contentSeen[clean]; newer {
+		return w.scanRemoved(clean, size, r)
+	}
+	w.contentSeen[clean] = struct{}{}
+	return w.scanContent(clean, size, r)
+}
+
+// contentResult is the content scan's result, nil when none ran. A walk that
+// stopped early did not reach every file, so the scan is incomplete too.
+func (w *manifestWalk) contentResult() *contentscan.Result {
+	if w.content == nil {
+		return nil
+	}
+	if w.incomplete != "" {
+		w.content.Incomplete("image walk incomplete: " + w.incomplete)
+	}
+	res := w.content.Result()
+	return &res
 }
 
 // addPackages keeps language packages up to the walk's package cap. Past it
@@ -419,11 +503,12 @@ func (w *manifestWalk) parseGoBinary(clean string, size int64, r io.Reader) erro
 		// Budget spent (see maxGoProbeBytes): this and later binaries are not
 		// inventoried, and that must be visible rather than read as none.
 		w.markLanguageGap(fmt.Sprintf("the %d MiB Go build-info probe budget was spent; later Go binaries were not inventoried", maxGoProbeBytes>>20))
-		return nil
+		return w.scanContent(clean, size, r)
 	}
 	head := make([]byte, pkginventory.ELFPrefixLen)
-	if _, err := io.ReadFull(r, head); err != nil || !pkginventory.IsELF(head) {
-		return nil
+	n, err := io.ReadFull(r, head)
+	if err != nil || !pkginventory.IsELF(head) {
+		return w.scanContent(clean, size, io.MultiReader(bytes.NewReader(head[:n]), r))
 	}
 	rest, err := io.ReadAll(io.LimitReader(r, size-int64(len(head))))
 	if err != nil {
@@ -431,12 +516,13 @@ func (w *manifestWalk) parseGoBinary(clean string, size int64, r io.Reader) erro
 	}
 	w.goBudget -= size
 	w.read[clean] = struct{}{}
-	packages, err := pkginventory.ParseManifest(pkginventory.KindGoBinary, clean, append(head, rest...))
+	data := append(head, rest...)
+	packages, err := pkginventory.ParseManifest(pkginventory.KindGoBinary, clean, data)
 	if err != nil {
 		w.markLanguageGap(err.Error())
 	}
 	w.addPackages(packages)
-	return nil
+	return w.scanContent(clean, size, bytes.NewReader(data))
 }
 
 // keepRPMDB retains an rpm database whole, under its own cap rather than

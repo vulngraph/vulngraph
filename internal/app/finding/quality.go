@@ -33,6 +33,7 @@ const checkQualityQ = `SELECT check_id, source,
 			argMax(resolved_at, synced_at)       AS resolved_at,
 			argMax(resolution_reason, synced_at) AS reason
 		FROM findings
+		WHERE ` + NotAlertOnlyCond + `
 		GROUP BY source, id
 	)
 	GROUP BY check_id, source

@@ -349,7 +349,10 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 		r.EksClusterDetails != nil &&
 		strings.EqualFold(awssdk.ToString(r.KubernetesDetails.KubernetesWorkloadDetails.Type), "Pod"):
 		// Inventory keyed by a bare cluster name cannot establish which account
-		// owns a pod. Use the provider's cluster identity for corroboration.
+		// owns a pod. Use the provider's cluster identity for corroboration;
+		// the sync worker moves the finding onto the Kubernetes connector's pod
+		// when both clusters state the same OIDC issuer
+		// (internal/jobs/guardduty_pods.go).
 		wl := r.KubernetesDetails.KubernetesWorkloadDetails
 		cluster := awssdk.ToString(r.EksClusterDetails.Arn)
 		if cluster == "" || awssdk.ToString(wl.Namespace) == "" || awssdk.ToString(wl.Name) == "" || awssdk.ToString(r.ContainerDetails.Name) == "" {

@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	sweepSourceRanges = `SELECT source, max(id) FROM findings GROUP BY source ORDER BY source LIMIT 129`
+	sweepSourceRanges = `SELECT source, max(id) FROM findings WHERE ` + NotAlertOnlyCond + ` GROUP BY source ORDER BY source LIMIT 129`
 	sweepSourceKeys   = `SELECT id FROM findings WHERE source = ? AND id > ? AND id <= ?
 		GROUP BY source, id ORDER BY source, id LIMIT ?`
 	sweepHydrateSuffix = ` WHERE f.source = ? AND f.id IN (%s) GROUP BY ` + findingEnrichmentGroupBy

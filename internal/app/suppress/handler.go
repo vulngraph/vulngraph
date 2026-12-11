@@ -121,6 +121,8 @@ func writeAgentError(w http.ResponseWriter, err error) bool {
 			"finding %s can only be suppressed from a signed-in session, not an API key (%s)", refused.FindingID, refused.Reason)))
 	case errors.Is(err, ErrUnknownFinding):
 		errs.WriteHTTPError(w, errs.NotFound("finding not found"))
+	case errors.Is(err, ErrAlertOnly):
+		errs.WriteHTTPError(w, errs.InvalidInput("a runtime sensor alert cannot be suppressed: mark its rule expected on the workload instead"))
 	default:
 		return false
 	}

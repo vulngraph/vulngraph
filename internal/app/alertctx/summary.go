@@ -77,6 +77,9 @@ func findingsSentence(f Findings) string {
 	if len(f.MustFix) > 0 {
 		s += fmt.Sprintf(", %d must-fix", len(f.MustFix))
 	}
+	if f.RuntimeAlerts > 0 {
+		s += fmt.Sprintf(", and %d runtime alerts", f.RuntimeAlerts)
+	}
 	return s
 }
 

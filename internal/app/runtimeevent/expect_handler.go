@@ -122,7 +122,7 @@ func writeExpectError(w http.ResponseWriter, r *http.Request, what string, err e
 	case errors.Is(err, ErrInvalidRevision):
 		out = errs.InvalidInput("revision must be the revision of the mark as returned by the runtime events read")
 	case errors.Is(err, ErrInvalidSource):
-		out = errs.InvalidInput("source must be falco or tetragon")
+		out = errs.InvalidInput("source must be falco, tetragon, sysdig, guardduty or vulngraph_drift")
 	case errors.Is(err, ErrInvalidRule):
 		out = errs.InvalidInput("rule must be 1 to 200 bytes of valid text")
 	case errors.Is(err, ErrInvalidReason):

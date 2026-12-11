@@ -183,6 +183,9 @@ func NewService(findings FindingWriter, signals SignalRepo, sources []Source, op
 // records the per-source breakdown, and returns the score so the caller can gate
 // the decision pipeline on it.
 func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) {
+	if f.AlertOnly() {
+		return Score{}, fmt.Errorf("Enrich: %s: %w", f.ID, ErrAlertOnly)
+	}
 	prepared, err := s.prepare(ctx, f, s.scoringSources(ctx, []finding.Finding{f}))
 	if err != nil {
 		return Score{}, err

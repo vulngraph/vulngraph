@@ -1,0 +1,47 @@
+{
+  "value": [
+    {
+      "id": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.Security/locations/westeurope/alerts/2517000000000000000_aaaa",
+      "name": "2517000000000000000_aaaa",
+      "type": "Microsoft.Security/Locations/alerts",
+      "properties": {
+        "status": "Active",
+        "timeGeneratedUtc": "2026-12-10T08:15:00.000Z",
+        "processingEndTimeUtc": "2026-12-10T08:16:00.000Z",
+        "vendorName": "Microsoft",
+        "alertDisplayName": "Suspicious command line detected",
+        "alertType": "VM_SuspiciousCommandLine",
+        "description": "Machine logs indicate a suspicious process execution.",
+        "severity": "High",
+        "intent": "Execution",
+        "startTimeUtc": "2026-12-10T08:00:00.000Z",
+        "endTimeUtc": "2026-12-10T08:10:00.000Z",
+        "productName": "Microsoft Defender for Cloud",
+        "productComponentName": "Servers",
+        "alertUri": "https://portal.azure.com/#blade/Microsoft_Azure_Security_AzureDefenderForData/AlertBlade/alertId/2517000000000000000_aaaa",
+        "compromisedEntity": "vm-web-1",
+        "isIncident": false,
+        "remediationSteps": ["Review the process tree.", "Isolate the machine if the activity is not expected."],
+        "resourceIdentifiers": [
+          {"type": "AzureResource", "azureResourceId": "/subscriptions/sub-1/resourcegroups/rg-app/providers/microsoft.compute/virtualmachines/vm-web-1"},
+          {"type": "LogAnalytics", "workspaceId": "00000000-0000-0000-0000-000000000001", "workspaceSubscriptionId": "sub-1", "workspaceResourceGroup": "rg-logs", "agentId": "00000000-0000-0000-0000-000000000002"}
+        ]
+      }
+    },
+    {
+      "id": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.Security/locations/westeurope/alerts/2517000000000000000_bbbb",
+      "name": "2517000000000000000_bbbb",
+      "properties": {
+        "status": "InProgress",
+        "timeGeneratedUtc": "2026-12-09T08:15:00.000Z",
+        "alertDisplayName": "Suspicious command line detected",
+        "alertType": "VM_SuspiciousCommandLine",
+        "severity": "Medium",
+        "resourceIdentifiers": [
+          {"type": "AzureResource", "azureResourceId": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/vm-web-1"}
+        ]
+      }
+    }
+  ],
+  "nextLink": "https://management.azure.com/subscriptions/sub-1/providers/Microsoft.Security/alerts?api-version=2022-01-01&$skipToken=page2"
+}

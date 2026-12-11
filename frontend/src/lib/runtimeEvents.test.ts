@@ -4,6 +4,7 @@ import {
   agoWords,
   expectedKind,
   expectedLast,
+  impactLines,
   ruleTitle,
   seenBeforeLine,
   severityTone,
@@ -30,6 +31,10 @@ test("ruleTitle rewrites only Tetragon event kinds", () => {
   expect(ruleTitle("tetragon", "process_kprobe")).toEqual({ title: "Kernel probe", raw: "process_kprobe" });
   expect(ruleTitle("tetragon", "network-egress-watch")).toEqual({ title: "network-egress-watch" });
   expect(ruleTitle("falco", "process_exec")).toEqual({ title: "process_exec" });
+  expect(ruleTitle("vulngraph_drift", "Executable not in image")).toEqual({
+    title: "Container drift: executable not in its image",
+    raw: "Executable not in image",
+  });
 });
 
 test("stripFalcoPrefix drops the leading time and priority only when both are there", () => {
@@ -227,4 +232,40 @@ test("signalContext clips a long command and a long reason", () => {
   expect(ctx).toContain(`sample command: ${"x".repeat(300)}…`);
   expect(ctx).toContain(`${"y".repeat(200)}…`);
   expect(ctx).not.toContain("y".repeat(201));
+});
+
+test("impactLines says what was hit and what was not measured", () => {
+  expect(impactLines(undefined)).toEqual([]);
+  expect(
+    impactLines({
+      images_known: true,
+      unresolved_containers: 2,
+      omitted_images: 1,
+      exposure_known: true,
+      internet_exposure: "possible",
+      images: [
+        {
+          image_id: "image/sha256:a",
+          name: "registry.example.test/payments:1.2",
+          containers: ["c"],
+          findings_known: true,
+          open_findings: 3,
+          critical: 1,
+          high: 1,
+          known_exploited: 1,
+        },
+        { image_id: "image/sha256:b", containers: ["d"], findings_known: false, open_findings: 0, critical: 0, high: 0, known_exploited: 0 },
+      ],
+    }),
+  ).toEqual([
+    "2 sampled containers could not be matched to an image; what they run is not shown.",
+    "1 more image is not shown.",
+    "Runs registry.example.test/payments:1.2: 3 open findings, 1 critical, 1 high, 1 known exploited.",
+    "Runs image/sha256:b: findings not measured.",
+    "Internet exposure: possible, not confirmed.",
+  ]);
+  expect(impactLines({ images_known: false, images: [], unresolved_containers: 0, omitted_images: 0, exposure_known: false })).toEqual([
+    "The images these containers run could not be read.",
+    "Internet exposure not measured.",
+  ]);
 });

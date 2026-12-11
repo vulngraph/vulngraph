@@ -101,6 +101,7 @@ type FindingsResponse struct {
 	Known             bool                 `json:"known"`
 	UnavailableReason string               `json:"unavailable_reason,omitempty"`
 	Total             int                  `json:"total"`
+	RuntimeAlerts     int                  `json:"runtime_alerts"`
 	BySeverity        map[string]int       `json:"by_severity"`
 	MustFix           []FindingRefResponse `json:"must_fix"`
 	Top               []FindingRefResponse `json:"top"`
@@ -169,7 +170,7 @@ func assetResponse(a AssetContext) AssetResponse {
 
 	f := a.Findings
 	r.Findings = FindingsResponse{
-		Known: f.Known, UnavailableReason: f.Reason, Total: f.Total, Truncated: f.Truncated,
+		Known: f.Known, UnavailableReason: f.Reason, Total: f.Total, RuntimeAlerts: f.RuntimeAlerts, Truncated: f.Truncated,
 		BySeverity: nonNilMap(f.BySeverity), MustFix: findingRefs(f.MustFix), Top: findingRefs(f.Top),
 	}
 	if p := a.Privileges; p != nil {

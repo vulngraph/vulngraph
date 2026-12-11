@@ -95,6 +95,8 @@ func rescueRegistrations() map[string]rescueRegistration {
 		rescueEntry[OptimizeAssetsArgs](&OptimizeAssetsWorker{}),
 		rescueEntry[SuppressionExpiryArgs](&SuppressionExpiryWorker{}),
 		rescueEntry[NotePurgeArgs](&NotePurgeWorker{}),
+		rescueEntry[RuntimeAlertArgs](&RuntimeAlertWorker{}),
+		rescueEntry[RuntimeAlertSweepArgs](&RuntimeAlertSweepWorker{}),
 		rescueEntry[DiscoverAWSOrgsArgs](&DiscoverAWSOrgsWorker{}),
 		rescueEntry[DiskScanPlanArgs](&DiskScanPlanWorker{}),
 		rescueEntry[DiskScanVolumeArgs](&DiskScanVolumeWorker{}),

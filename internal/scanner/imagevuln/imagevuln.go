@@ -171,6 +171,13 @@ type Result struct {
 	// LanguageGap is why some language packages were not inventoried, "" when
 	// none were missed — the caller then resolves LanguageCoverageFindingID.
 	LanguageGap string
+	// Executables is the image's executable paths for runtime drift
+	// detection; incomplete for a view that does not list them.
+	Executables Executables
+	// ContentComplete is true when a content scan ran and searched every
+	// file within its bounds; the caller then resolves
+	// ContentCoverageFindingID.
+	ContentComplete bool
 }
 
 // imageAssetID mirrors the container_image asset ID minted by the kubernetes
@@ -219,9 +226,13 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 		// walk that lost its base layer looks like.
 		gap, detail = asset.CVEGapScanIncomplete, incomplete
 	}
-	res := Result{OSCVEGap: gap, LanguageGap: langGap}
+	res := Result{OSCVEGap: gap, LanguageGap: langGap, Executables: executablesOf(root)}
 	if langGap != "" {
 		res.Findings = append(res.Findings, languageCoverageFinding(imgID, ref, langGap, now))
+	}
+	if content, ok := contentOf(root); ok {
+		res.Findings = append(res.Findings, contentFindings(imgID, ref, content, now)...)
+		res.ContentComplete = content.Complete
 	}
 	res.Base = identifyBase(root, eco)
 	if gap != "" {

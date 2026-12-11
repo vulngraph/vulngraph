@@ -165,6 +165,9 @@ func (w *ImageVulnWorker) resolveCoverage(ctx context.Context, digest string, re
 	if res.LanguageGap == "" && res.OSCVEGap != asset.CVEGapScanIncomplete {
 		ids = append(ids, imagevuln.LanguageCoverageFindingID(digest))
 	}
+	if res.ContentComplete {
+		ids = append(ids, imagevuln.ContentCoverageFindingID(digest))
+	}
 	found, err := w.findings.ByIDs(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("resolveCoverage: %w", err)

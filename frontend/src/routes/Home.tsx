@@ -149,6 +149,14 @@ export function Home() {
 
       {firstRun && <ConnectSourceNotice variant="panel" />}
 
+      {/* Runtime sensor alerts (ADR 103) are not findings to fix: never in the counts below. */}
+      {(summary.data?.runtime_alerts ?? 0) > 0 && (
+        <div className="rounded-lg border border-red/30 bg-red/10 px-4 py-3 text-[13px] text-red">
+          {fmt(summary.data?.runtime_alerts ?? 0)} open runtime alert{summary.data?.runtime_alerts === 1 ? "" : "s"} from your sensors, not counted as findings.{" "}
+          <Link to="/investigate/findings" className="underline hover:text-red/80">Review them →</Link>
+        </div>
+      )}
+
       {/* ── 1. What should I do right now? Exactly two doors. ── */}
       <div className="grid gap-3 sm:grid-cols-2">
         <ActionCard

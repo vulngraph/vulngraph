@@ -241,3 +241,17 @@ func TestKeyedLimiter_AllowNIsAllOrNothing(t *testing.T) {
 	ok, _ = l.AllowN("fresh", 11)
 	require.False(t, ok, "above the burst can never pass")
 }
+
+func TestKeyedLimiter_Refund(t *testing.T) {
+	l := NewKeyedLimiter(1, 2)
+	ok, _ := l.AllowN("k", 2)
+	require.True(t, ok)
+	ok, _ = l.AllowN("k", 1)
+	require.False(t, ok)
+	l.Refund("k", 5)
+	ok, _ = l.AllowN("k", 2)
+	require.True(t, ok, "refunded up to the burst")
+	ok, _ = l.AllowN("k", 1)
+	require.False(t, ok, "never past the burst")
+	l.Refund("unknown", 1)
+}

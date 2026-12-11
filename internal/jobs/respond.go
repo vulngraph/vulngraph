@@ -71,6 +71,10 @@ func (RespondWorker) Timeout(_ *river.Job[DecideArgs]) time.Duration {
 }
 
 func (w *RespondWorker) Work(ctx context.Context, job *river.Job[DecideArgs]) error {
+	// An alert-only runtime sensor finding is never decided on (ADR 103).
+	if job.Args.Finding.AlertOnly() {
+		return river.JobCancel(fmt.Errorf("Work: %s: %w", job.Args.Finding.ID, respond.ErrAlertOnly))
+	}
 	d, err := w.respond.Decide(ctx, job.Args.Finding)
 	if err != nil {
 		return fmt.Errorf("Work: %w", err)

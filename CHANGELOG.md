@@ -9,6 +9,25 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- Microsoft Defender for Cloud alerts are imported as `azure_defender` threat findings on the resource
+  they name, read with the existing `Reader` role. A dismissed or resolved alert closes its finding, and
+  so does one a complete listing no longer returns; a failed read closes nothing.
+- Runtime events accept Sysdig Secure runtime policy events (Event Forwarder) and GuardDuty Runtime
+  Monitoring findings delivered by EventBridge, beside Falco and Tetragon. A GuardDuty event that names
+  only a workload attaches to it.
+- Container drift: the image scan records each image's executable paths, and an exec a sensor reports
+  of a path its container's image does not hold, or an exec from memory, is shown as a "Container drift"
+  sample on the workload. Kubernetes container assets carry their image digest.
+- The runtime events section, the REST response (`impact`) and the investigation (`runtime_impact`) show
+  the images the sampled containers run, their open, critical, high and known-exploited findings, and the
+  asset's internet exposure.
+- `RUNTIME_EVENT_FINDINGS=critical` (default `off`, Helm `config.runtimeEventFindings`) turns a critical
+  runtime sensor event into an alert-only finding and a `runtime_alert` notification, one per asset,
+  sensor, rule and hour, with the key's provenance and an audit row. It is never scored, prioritised,
+  adjudicated, suppressed or remediated ([ADR 103](docs/adr/103-runtime-events-as-alerts.md)).
+- `IMAGE_CONTENT_SCAN=on` searches the files of every image layer, including files a later layer deletes, for provider credentials, and
+  `IMAGE_MALWARE_SHA256_FILE` matches them against an offline malware hash list. Findings never carry a
+  secret's value, and a scan that reaches a cap opens a coverage finding.
 - vulngraph.ai has a live demo graph: a slice of the bundled demo connector's Acme estate after the correlation
   rules, which you can drag, pan, zoom and inspect, with six guided questions from the example catalogue that
   highlight where their query matches. `go run ./cmd/site-demo-gen` generates it from the demo connector, and
@@ -191,6 +210,13 @@ contain breaking changes; they are called out in its entry.
   it on and `hardened: true` refuses to render without it, so a hardened install whose
   ClickHouse Secret has no `ca.crt` must add one before upgrading.
 
+- Kubernetes container assets now carry `image_digest`, which changes each container asset's content
+  hash once. The first sync after upgrading records every container as changed (one sync's worth of
+  asset change-log rows) and triggers one full graph rebuild; later syncs are unchanged.
+- Runtime alerts and the overview: open alert-only runtime findings are counted apart
+  (`runtime_alerts` on `GET /api/findings/summary` and in the alert context), not in the open
+  finding totals or severity counts.
+
 ### Removed
 
 - Nuclei active scanning, the template editor and template APIs, scan profiles and schedules, the
@@ -203,6 +229,9 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- A GuardDuty EKS runtime finding now attaches to the Kubernetes connector's pod when exactly one
+  collected cluster states the EKS cluster's OIDC issuer and the pod is live. Before, its ARN-keyed id
+  matched no asset.
 - The graph's `public` and `public_tier` agree: `public` is 1 exactly when the tier is possible (1) or confirmed
   (2). A confirmed or possible grade now stands without a `public` flag, so a DynamoDB table, Backup vault or
   other resource with a public resource policy, an MSK cluster with public brokers and a public EKS or GKE

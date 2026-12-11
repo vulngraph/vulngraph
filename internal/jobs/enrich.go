@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -187,6 +188,10 @@ func (w *EnrichWorker) Work(ctx context.Context, job *river.Job[EnrichArgs]) err
 	// every time a correlate sweep re-enqueued its resource.
 	if f.Resolved() {
 		log.FromContext(ctx).Debug().Str("finding_id", f.ID).Msg("enrich skipped — finding resolved")
+		return nil
+	}
+	// An alert-only runtime sensor finding is never scored (ADR 103).
+	if f.AlertOnly() {
 		return nil
 	}
 
@@ -600,6 +605,11 @@ const enrichSweepPriority = river.PriorityDefault + 1
 // river.Client.InsertMany merges per-call opts with the args-level opts
 // field-by-field (cmp.Or), it does not replace them wholesale.
 func enqueueEnrichPriority(ctx context.Context, found []finding.Finding, priority int) {
+	// An alert-only runtime sensor finding is never scored (ADR 103). The
+	// caller's slice is not modified.
+	if slices.ContainsFunc(found, finding.Finding.AlertOnly) {
+		found = slices.DeleteFunc(slices.Clone(found), finding.Finding.AlertOnly)
+	}
 	if len(found) == 0 {
 		return
 	}

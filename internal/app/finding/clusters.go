@@ -75,7 +75,7 @@ const clustersByCheck = `SELECT
 			FROM findings
 			%s
 			GROUP BY source, id, check_id, resource_id
-			HAVING resolved_at < toDateTime('2000-01-01 00:00:00')
+			HAVING resolved_at < toDateTime('2000-01-01 00:00:00') AND ` + NotAlertOnlyCond + `
 		) legacy
 		LEFT JOIN (
 			SELECT id,

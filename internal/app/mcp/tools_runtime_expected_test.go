@@ -113,7 +113,7 @@ func TestMarkRuntimeEventExpected_PodWithOwnerNamesTheWorkload(t *testing.T) {
 func TestMarkRuntimeEventExpected_RealServiceRefusesBadSource(t *testing.T) {
 	svc := runtimeevent.NewExpectService(nil, nil, nil, nil)
 	resp := rpcCtx(t, adminCtx(), expectedHandler(svc), markCall(
-		`{"asset_id":"a","source":"sysdig","rule":"r","reason":"x","expires_in_days":7}`))
+		`{"asset_id":"a","source":"crowdstrike","rule":"r","reason":"x","expires_in_days":7}`))
 	require.NotNil(t, resp.Error)
 	require.Equal(t, codeInvalidParams, resp.Error.Code)
 }

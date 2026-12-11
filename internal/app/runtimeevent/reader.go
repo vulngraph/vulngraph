@@ -34,6 +34,7 @@ type Reader struct {
 	store   Summaries
 	assets  AssetGetter
 	expects Expectations // nil => expected marks unknown
+	impact  ImpactReader // nil => pages carry no impact
 	now     func() time.Time
 }
 
@@ -72,7 +73,7 @@ func (r *Reader) ForAsset(ctx context.Context, a asset.Asset) (SummaryPage, erro
 			return SummaryPage{}, fmt.Errorf("ForAsset: %w", err)
 		}
 		out.MarkAssetID = a.ID
-		return r.withExpectations(ctx, out, a.ID), nil
+		return r.withImpact(ctx, r.withExpectations(ctx, out, a.ID), a), nil
 	}
 	owner, ok := checks.WorkloadOwnerID(a)
 	if !ok {
@@ -83,7 +84,19 @@ func (r *Reader) ForAsset(ctx context.Context, a asset.Asset) (SummaryPage, erro
 		return SummaryPage{}, fmt.Errorf("ForAsset: %w", err)
 	}
 	out.MarkAssetID = r.markTarget(ctx, a, owner)
-	return r.withExpectations(ctx, out, a.ID, owner), nil
+	return r.withImpact(ctx, r.withExpectations(ctx, out, a.ID, owner), a), nil
+}
+
+// withImpact joins what the graph holds about the page's samples: their
+// images' findings and the asset's internet exposure. A page with no rules
+// has nothing to join.
+func (r *Reader) withImpact(ctx context.Context, page SummaryPage, a asset.Asset) SummaryPage {
+	if r.impact == nil || len(page.Rules) == 0 {
+		return page
+	}
+	imp := r.impact.RuntimeImpact(ctx, a, page.Rules)
+	page.Impact = &imp
+	return page
 }
 
 // markTarget is the owner workload when the pod has one that is in the

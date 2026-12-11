@@ -115,7 +115,7 @@ const selectAdjudicationBacklog = `WITH adj AS (
 	FROM beliefs WHERE provenance = 'adjudicator' GROUP BY finding_id
 ), legacy AS (
 	SELECT id, argMax(resolved_at, synced_at) AS resolved_at
-	FROM findings GROUP BY id
+	FROM findings WHERE ` + finding.NotAlertOnlyCond + ` GROUP BY id
 ), eligible AS (
 	SELECT legacy.id AS id,
 		fe.score AS score,

@@ -77,9 +77,11 @@ type Service struct {
 	store    Store
 	assets   Assets
 	audit    Auditor
-	requests Limiter // charged one per request, before the body is read
-	events   Limiter // charged one per stored event
-	refusals Limiter // bounds the audit rows refusals write
+	requests Limiter          // charged one per request, before the body is read
+	events   Limiter          // charged one per stored event
+	refusals Limiter          // bounds the audit rows refusals write
+	images   ImageExecutables // nil => no drift detection (drift.go)
+	promote  *promotion       // nil => no alerts from events (promote.go)
 	now      func() time.Time
 }
 
@@ -146,9 +148,11 @@ func (s *Service) deliver(ctx context.Context, p Principal, cluster string, body
 			counts.Matched++
 		}
 	}
+	rows = append(rows, s.chargedDrift(ctx, p, s.driftRows(ctx, cluster, batch.Events, targets, Row{IngestedAt: now.UTC()}))...)
 	if err := s.store.Insert(ctx, rows); err != nil {
 		return Counts{}, total, fmt.Errorf("Deliver: %w", err)
 	}
+	s.promoteRows(ctx, p, rows)
 	return counts, total, nil
 }
 
@@ -222,14 +226,14 @@ func (s *Service) live(ctx context.Context, assets map[string]asset.Asset) (map[
 // is found. It never guesses: only assets that exist at the exact id, are of the
 // expected type, belong to this cluster and are live are used. A pod's owner
 // metadata is trusted only from a live pod; otherwise Tetragon's own workload
-// fields name the owner, if that workload exists and is live.
+// fields name the owner (GuardDuty's too), if that workload exists and is live.
 func (s *Service) attach(ctx context.Context, cluster, clusterID string, events []Event) ([]string, error) {
 	want := map[string]string{}
 	for _, ev := range events {
 		if id, ok := podID(cluster, ev); ok {
 			want[id] = typePod
 		}
-		if id, typ, ok := tetragonWorkload(cluster, ev); ok {
+		if id, typ, ok := namedWorkload(cluster, ev); ok {
 			want[id] = typ
 		}
 	}
@@ -257,7 +261,10 @@ func (s *Service) attach(ctx context.Context, cluster, clusterID string, events 
 	for i, ev := range events {
 		pid, hasPod := podID(cluster, ev)
 		if !hasPod {
-			if ev.Namespace == "" && ev.Pod == "" {
+			switch id, _, ok := namedWorkload(cluster, ev); {
+			case ok && live[id]:
+				targets[i] = id
+			case ev.Namespace == "" && ev.Pod == "" && ev.Workload == "":
 				targets[i] = clusterID
 			}
 			continue
@@ -273,7 +280,7 @@ func (s *Service) attach(ctx context.Context, cluster, clusterID string, events 
 			}
 			continue
 		}
-		if id, _, ok := tetragonWorkload(cluster, ev); ok && live[id] {
+		if id, _, ok := namedWorkload(cluster, ev); ok && live[id] {
 			targets[i] = id
 		}
 	}
@@ -314,10 +321,15 @@ func metadataOwner(pod asset.Asset) (string, string, bool) {
 	return id, "k8s_" + strings.ToLower(pod.Metadata["owner_kind"]), true
 }
 
-// tetragonWorkload is the workload a Tetragon event names as the pod's owner:
-// the fallback for a pod that is gone from the inventory.
-func tetragonWorkload(cluster string, ev Event) (string, string, bool) {
-	if ev.Source != SourceTetragon || ev.Workload == "" || ev.Namespace == "" {
+// workloadNamingSources are the sensors whose own event states the pod's owner
+// workload (Tetragon's pod.workload, GuardDuty's kubernetesWorkloadDetails).
+var workloadNamingSources = map[string]bool{SourceTetragon: true, SourceGuardDuty: true}
+
+// namedWorkload is the workload an event names as the pod's owner: the
+// fallback for a pod that is gone from the inventory, and the target of an
+// event that names a workload and no pod (GuardDuty).
+func namedWorkload(cluster string, ev Event) (string, string, bool) {
+	if !workloadNamingSources[ev.Source] || ev.Workload == "" || ev.Namespace == "" {
 		return "", "", false
 	}
 	return metadataOwner(asset.Asset{

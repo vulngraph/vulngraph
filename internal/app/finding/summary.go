@@ -22,6 +22,9 @@ type Summary struct {
 	// ByEnvironment is keyed by prod|staging|dev|unknown, "" likewise unstamped.
 	ByOwner       map[string]int
 	ByEnvironment map[string]int
+	// RuntimeAlerts counts the open alert-only findings (ADR 103). They are
+	// alerts, not findings to fix, so the counts above leave them out.
+	RuntimeAlerts int
 	// ComputedAt is when the counts were read from storage. The service sets
 	// it; a snapshot may be served for a short time after (summary_snapshot.go).
 	ComputedAt time.Time
@@ -44,11 +47,12 @@ type Summary struct {
 // so "unowned" and "not yet resolved" never share a bucket. The outer GROUP BY
 // is over four low-cardinality keys (owner teams number in the tens to
 // hundreds), so its state stays small at any corpus size.
-const summaryOpenFindings = `SELECT sev, band, owner, env, count()
+const summaryOpenFindings = `SELECT sev, band, owner, env, counted, count()
 	FROM (
-		SELECT legacy.sev AS sev, fe.band AS band, fe.owner AS owner, fe.env AS env
+		SELECT legacy.sev AS sev, fe.band AS band, fe.owner AS owner, fe.env AS env, legacy.counted AS counted
 		FROM (
 			SELECT id,
+				toUInt8(` + NotAlertOnlyCond + `) AS counted,
 				argMax(severity, synced_at)   AS sev,
 				argMax(resolved_at, synced_at) AS resolved_at
 			FROM findings
@@ -63,7 +67,7 @@ const summaryOpenFindings = `SELECT sev, band, owner, env, count()
 			FROM finding_enrichment FINAL
 		) fe ON legacy.id = fe.id
 	)
-	GROUP BY sev, band, owner, env`
+	GROUP BY sev, band, owner, env, counted`
 
 // Summary counts current open findings, grouped by severity, score band, owner
 // and environment. Filter.Source narrows it; other Filter fields are ignored (a
@@ -100,10 +104,15 @@ func (r *CHRepo) Summary(ctx context.Context, f Filter) (Summary, error) {
 		for rows.Next() {
 			var (
 				sev, band, owner, env string
+				counted               uint8
 				n                     uint64 // count() is UInt64; downcast explicitly (CLAUDE.md)
 			)
-			if err := rows.Scan(&sev, &band, &owner, &env, &n); err != nil {
+			if err := rows.Scan(&sev, &band, &owner, &env, &counted, &n); err != nil {
 				return fmt.Errorf("scan: %w", err)
+			}
+			if counted == 0 {
+				s.RuntimeAlerts += int(n)
+				continue
 			}
 			s.add(Severity(sev), band, owner, env, int(n))
 		}

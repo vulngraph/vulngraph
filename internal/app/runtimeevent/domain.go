@@ -1,5 +1,5 @@
 // Package runtimeevent accepts runtime security events from sensors a customer
-// already runs (Falco, Tetragon), attaches each to the Kubernetes workload it
+// already runs (Falco, Tetragon, Sysdig Secure, GuardDuty Runtime Monitoring), attaches each to the Kubernetes workload it
 // is about, and stores a bounded sample. Events are context for people and
 // assistants, never evidence: nothing that scores, decides or suppresses may
 // import this package (see the trust guard in internal/app/note).
@@ -58,9 +58,14 @@ const PageRules = 50
 
 // Sensors.
 const (
-	SourceFalco    = "falco"
-	SourceTetragon = "tetragon"
+	SourceFalco     = "falco"
+	SourceTetragon  = "tetragon"
+	SourceSysdig    = "sysdig"
+	SourceGuardDuty = "guardduty"
 )
+
+// Sources lists every sensor a delivery can come from.
+var Sources = []string{SourceFalco, SourceTetragon, SourceSysdig, SourceGuardDuty}
 
 // severityLevels are Falco's eight priorities, most severe first.
 var severityLevels = [...]string{"emergency", "alert", "critical", "error", "warning", "notice", "informational", "debug"}
@@ -130,6 +135,10 @@ type Event struct {
 	// used to find the asset and are not stored.
 	Workload     string
 	WorkloadKind string
+	// Exec is true when the event is a process starting (Tetragon
+	// process_exec; Falco or Sysdig execve with proc.exepath), so Binary is
+	// the path that was executed. Used for drift detection; not stored.
+	Exec bool
 }
 
 // Batch is a decoded delivery.
@@ -210,6 +219,9 @@ type SummaryPage struct {
 	// MarkAssetID is the asset a mark set from this page belongs on; empty for
 	// the unmatched page, which has no asset.
 	MarkAssetID string
+	// Impact is the read-side join of what the samples hit; nil when it is
+	// not wired or the page has no rules.
+	Impact *Impact
 }
 
 // Principal is the authenticated API key a delivery arrives with.

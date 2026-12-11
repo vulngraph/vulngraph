@@ -72,7 +72,7 @@ var threatHighMarkers = []string{
 
 // isThreatFinding reports whether a finding is a behavioral threat detection.
 func isThreatFinding(f finding.Finding) bool {
-	return f.Type == "threat" || f.Source == "aws_guardduty" || f.Source == "gcp_scc"
+	return f.Type == "threat" || f.Source == "aws_guardduty" || f.Source == "gcp_scc" || f.Source == "azure_defender"
 }
 
 // threatFloor returns the band floor for a threat finding, or 0 for none. The
@@ -137,10 +137,10 @@ func threatFloor(f finding.Finding) int {
 	if floor > 0 {
 		return floor
 	}
-	// GCP SCC threat findings are a small, GCP-curated set — floor high/critical
-	// ones to the actionable band wholesale (no per-family list to maintain, no
-	// flood risk at their volume).
-	if f.Source == "gcp_scc" && (f.Severity == finding.SeverityHigh || f.Severity == finding.SeverityCritical) {
+	// GCP SCC threat findings and Defender for Cloud alerts are small,
+	// provider-curated sets — floor high/critical ones to the actionable band
+	// wholesale (no per-family list to maintain, no flood risk at their volume).
+	if (f.Source == "gcp_scc" || f.Source == "azure_defender") && (f.Severity == finding.SeverityHigh || f.Severity == finding.SeverityCritical) {
 		return ThresholdHigh
 	}
 	return 0

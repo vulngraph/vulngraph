@@ -60,6 +60,11 @@ var ExpectedActivitySources = []string{
 var ExcludedActivitySources = map[string]string{
 	"vm_vuln": "derived VM fleet CVEs (internal/jobs/vmvuln.go) — silent by construction in any estate with no " +
 		"SSM/OS Config inventory or no vulnerable VM package; inventory liveness is the package_inventory stamp's job, not a dark-source alert",
+	"azure_defender": "Defender for Cloud alerts (internal/collect/azure/defender_alerts.go) — only on installs with an Azure " +
+		"connector, and silent by construction in a subscription with no alerts; a read that fails opens its own " +
+		"azure-defender-alerts-unread coverage finding, so a broken read is visible without a dark-source alert",
+	"image_content": "secrets and known-malware files inside container images (internal/scanner/imagevuln/content.go) — off unless " +
+		"IMAGE_CONTENT_SCAN=on, and silent by construction in any estate whose images hold no provider credential; scan coverage is its own coverage finding, not a dark-source alert",
 	"base_image": "derived container base-image findings (internal/jobs/baseimage.go) — silent by construction in any estate whose " +
 		"running images are all on supported, CVE-free bases; identification coverage is graph_base_image_running_images' job, not a dark-source alert",
 }

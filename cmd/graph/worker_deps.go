@@ -27,6 +27,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/llm"
 	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/internal/reason"
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	"github.com/vulngraph/vulngraph/internal/scanner/imagevuln"
 	"github.com/vulngraph/vulngraph/pkg/log"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
@@ -361,12 +362,47 @@ func imageVulnSource(ctx context.Context, getenv func(string) string, feeds jobs
 	if err != nil {
 		return nil, fmt.Errorf("imageVulnSource: %w", err)
 	}
-	logger.Info().Int("private_prefixes_allowed", len(allow)).Msg("worker: image-vuln scanner enabled (registry-pull source)")
+	content, err := imageContentScanner(ctx, getenv)
+	if err != nil {
+		return nil, fmt.Errorf("imageVulnSource: %w", err)
+	}
+	logger.Info().Int("private_prefixes_allowed", len(allow)).Bool("content_scan", content != nil).
+		Msg("worker: image-vuln scanner enabled (registry-pull source)")
 	return imagevuln.New(imagevuln.RegistryImageSource{
 		Keychain:       registryKeychain(getenv, connectors),
 		Transport:      safenet.NewGuardedTransport(registryDialTimeout, allow),
 		MaxStreamBytes: maxStream,
+		Content:        content,
 	}, osvAdapter).WithAdvisorySources(feeds.AdvisorySources()), nil
+}
+
+// imageContentScanner reads IMAGE_CONTENT_SCAN (off by default; on searches
+// each image's files for provider secrets) and IMAGE_MALWARE_SHA256_FILE (an
+// optional offline list of known-malware hashes, read once at startup;
+// nothing is fetched). A list that cannot be read does not stop the worker,
+// whose other jobs do not need it: malware matching is off, the error is
+// logged, and every image's content scan reports itself incomplete for that
+// reason, so no image reads as free of known malware.
+func imageContentScanner(ctx context.Context, getenv func(string) string) (*contentscan.Scanner, error) {
+	switch v := strings.ToLower(strings.TrimSpace(getenv("IMAGE_CONTENT_SCAN"))); v {
+	case "", "off", "false", "0":
+		return nil, nil
+	case "on", "true", "1":
+	default:
+		return nil, fmt.Errorf("imageContentScanner: IMAGE_CONTENT_SCAN must be on or off, not %q", v)
+	}
+	path := strings.TrimSpace(getenv("IMAGE_MALWARE_SHA256_FILE"))
+	if path == "" {
+		return contentscan.New(contentscan.Limits{}, nil), nil
+	}
+	list, err := contentscan.LoadMalwareList(path)
+	if err != nil {
+		log.FromContext(ctx).Error().Err(err).Str("path", path).
+			Msg("IMAGE_MALWARE_SHA256_FILE could not be used; malware matching is off and every image content scan reports itself incomplete")
+		return contentscan.New(contentscan.Limits{}, nil).
+			WithMalwareUnavailable("the malware hash list IMAGE_MALWARE_SHA256_FILE could not be read, so no file was matched against it"), nil
+	}
+	return contentscan.New(contentscan.Limits{}, list), nil
 }
 
 // imageScanMaxStream reads IMAGE_SCAN_MAX_STREAM_GIB, the uncompressed layer

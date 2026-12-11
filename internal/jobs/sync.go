@@ -261,6 +261,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	partial := res.Partial
 	if runErr == nil {
 		stampProvenance(res.Assets, c)
+		if c.Type == connector.TypeAWS && w.assets != nil {
+			alignGuardDutyPods(ctx, w.assets, w.findings, res.Assets, res.Findings)
+		}
 		var ciemPartial bool
 		ciemInput, ciemResult, ciemPartial, runErr = analyzeIAM(ctx, w.assets, res.Assets)
 		partial = partial || ciemPartial
@@ -490,6 +493,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// listing did not return. Best-effort, like the reconcile above.
 	if runErr == nil {
 		reconcileGuardDutyFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
+		reconcileDefenderAlerts(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
 		reconcileProviderClosures(ctx, w.findings, c.ID, res.ClosedFindings, recorded.emitted)
 		reconcileIaCFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted, res.UndecidedFindings)
 	}

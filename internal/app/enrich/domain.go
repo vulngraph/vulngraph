@@ -91,6 +91,11 @@ type Score struct {
 
 var ErrNotFound = errors.New("enrich: not found")
 
+// ErrAlertOnly refuses to score an alert-only runtime sensor finding (ADR
+// 103): its text came from a sensor's API key, so it never gets a score, a
+// band or a must-fix class.
+var ErrAlertOnly = errors.New("enrich: alert-only finding is never scored")
+
 // ErrSourceNotReady is a source's "I cannot answer yet" — e.g. the EPSS
 // catalog before its first successful load. The source is unmeasured for the
 // finding (Score.Unmeasured), exactly like any other source error, but it is

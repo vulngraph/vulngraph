@@ -63,7 +63,7 @@ func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("ProcessEnrichment: prepare: %w", err)
 		}
-		if f.Resolved() {
+		if f.Resolved() || f.AlertOnly() {
 			continue
 		}
 		cached, hit := cache[f.ID]

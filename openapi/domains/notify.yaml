@@ -98,7 +98,7 @@ components:
     EventType:
       type: string
       description: What produced a notification; used for per-channel routing.
-      enum: [phishing, finding, drift, decision, approval, connector, query_match, suppression_expiry]
+      enum: [phishing, finding, drift, decision, approval, connector, query_match, suppression_expiry, runtime_alert]
     Severity:
       type: string
       enum: [critical, high, medium, low, info]

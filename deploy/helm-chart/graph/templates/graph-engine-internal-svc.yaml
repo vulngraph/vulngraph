@@ -1,5 +1,5 @@
 {{- if .Values.graphEngine.enabled }}
-# Internal ClusterIP service exposing the worker's the graph engine RPC on :8090.
+# Internal ClusterIP service exposing the worker's graph engine RPC on :8090.
 # Reachable only within the cluster; serve pod queries it via GRAPH_RPC_URL.
 apiVersion: v1
 kind: Service

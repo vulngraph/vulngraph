@@ -20,10 +20,8 @@ report.json
 
 docs/COVERAGE.md
 
-# LadybugDB shared library — downloaded by scripts/fetch-ladybug.sh, never committed
-/internal/graphdb/ladybug/lib/
-# Ladybug snapshot of a source checkout (LADYBUG_SNAPSHOT_PATH in .env.example)
-/.ladybug/
+# Graph snapshot of a source checkout (GRAPH_SNAPSHOT_PATH in .env.example)
+/.graph/
 
 # Generated documentation site and local Python tooling
 /.site/

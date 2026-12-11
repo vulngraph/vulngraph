@@ -5,9 +5,6 @@ name: Reasoning eval (manual)
 # Anthropic calls, so they NEVER run on push/PR (real cost, non-deterministic) —
 # only when dispatched here, deliberately, before a prompt/model change or to
 # baseline the current behaviour.
-#
-# internal/reason has no ladybug/cgo dependency, so this is a plain Go job (no liblbug
-# build, unlike the main `go test` CI job).
 
 on:
   workflow_dispatch:

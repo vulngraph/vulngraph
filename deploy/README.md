@@ -35,7 +35,7 @@ docker buildx imagetools inspect "ghcr.io/vulngraph/vulngraph:<version>"
 Both native Linux architectures run the real pipeline checks in PR CI. ARM64
 hardware varies: an Apple Silicon result is not a Graviton capacity measurement.
 Use [the pipeline benchmarks](../docs/pipeline-benchmarks.md) on your target machine
-with its intended memory and CPU limits. The graph engine buffer pool is only part of
+with its intended memory and CPU limits. The in-memory graph is only part of
 the worker's memory use; account for the full process and the two datastores.
 
 ## Quickstart
@@ -188,8 +188,8 @@ file, or track the rolling main-branch build with `image.tag: edge`. Every
 release is tagged both `vX.Y.Z` and `X.Y.Z`.
 
 Running your own fork, or want a specific commit? Build your own image —
-it's self-contained, no external registry dependency (it downloads the pinned,
-checksum-verified EngineDB release instead of compiling a graph engine):
+it's self-contained, with no external registry dependency and nothing to
+pre-stage: the binary is pure Go, built with `CGO_ENABLED=0`:
 
 ```sh
 SHA=$(git rev-parse --short HEAD)
@@ -220,7 +220,7 @@ Renders: serve Deployment (migrate init container, ClusterIP by default —
 `ingress.yaml` is rendered when `ingress.enabled`), worker Deployment (River
 jobs, gated on `worker.enabled`), scanner Deployment (isolated disk reader, gated on both `scanner.enabled` and `config.diskScanEnabled`),
 Service, Secret, ServiceAccount, plus `graph-engine-internal-svc.yaml` and
-`graph-engine-pvc.yaml`, the volume for the graph engine's warm-start snapshot (the graph
+`graph-engine-pvc.yaml`, the volume for the worker's warm-start graph snapshot (the graph
 itself is in memory and is rebuilt from ClickHouse; the snapshot only speeds up
 a restart). Every value has a
 default in `deploy/helm-chart/graph/values.yaml`, documented inline — that
@@ -465,7 +465,7 @@ adjust.
 When you raise `clickhouse.resources.limits`, raise `clickhouse.tuning` with it
 (`maxThreads` ≈ CPU limit, `maxServerMemoryBytes` ≈ 75% and `maxMemoryBytes` ≈
 50% of the memory limit — see the comments in `values.yaml`). For a large
-graph, raise `graph engine.bufferPoolMB` alongside the worker's memory limit.
+graph, raise `graphEngine.memoryMB` alongside the worker's memory limit.
 
 ## Network policy
 
@@ -515,7 +515,7 @@ The chart renders a Secret named `graph-secrets` with keys: `database-url`,
 container), `secret-key` (32-byte base64; encrypts connector credentials
 and alert-channel secrets at rest and signs second-admin approval grants),
 `llm-api-key` (the LLM provider key, from `secret.llmApiKey`, or the deprecated
-`secret.anthropicApiKey`), `graph-rpc-secret` (shared-secret auth on the internal the graph engine
+`secret.anthropicApiKey`), `graph-rpc-secret` (shared-secret auth on the internal graph engine
 RPC port, read as `GRAPH_RPC_SECRET`), plus `postgres-password`,
 `postgres-superuser-password`, `postgres-scanner-password`,
 `clickhouse-password`, `clickhouse-migrate-password` and
@@ -680,8 +680,8 @@ metrics pipeline:
   declared container port even if the annotation is present — check yours),
   and plain `app`/`component` pod labels so a `component="worker"` selector
   works regardless of what your job's labelmap keeps from
-  `app.kubernetes.io/*`. The serve pod reports a structural
-  `graph_engine_node_count` of 0 unless `serveEngine.enabled`, so any rule on that
+  `app.kubernetes.io/*`. The serve pod holds no graph and reports a structural
+  `graph_engine_node_count` of 0, so any rule on that
   series (or others the worker alone populates) needs to pin `component="worker"`
   or it silently averages against the zero.
 
@@ -719,10 +719,9 @@ binary genuinely writes outside its volumes:
 
 | path | writer | volume |
 |---|---|---|
-| `/tmp` | the graph engine COPY CSV staging when `/dev/shm` has no headroom (`graphstore/copy_load.go`) | `emptyDir`, `securityContext.tmpSizeLimit` (default 2Gi) |
+| `/tmp` | the correlate sweep's staged snapshot files (`correlate/repo_staged.go`), disk-reader scratch files | `emptyDir`, `securityContext.tmpSizeLimit` (default 2Gi) |
 | `/home/nonroot` (`$HOME`) | runtime libraries that require a writable home directory | `emptyDir`, `securityContext.homeSizeLimit` (default 1Gi) |
-| `/dev/shm` | the graph engine COPY staging | provided by the runtime, unaffected |
-| `/data/graph`, `/data/serve-graph-engine` | the graph engine snapshots | PVCs, group-writable via `fsGroup` |
+| `/data/graph` | the worker's graph snapshot | PVC, group-writable via `fsGroup` |
 
 The serve (including its migrate init container), worker and scanner
 deployments mount both `emptyDir`s. The in-cluster Postgres and ClickHouse

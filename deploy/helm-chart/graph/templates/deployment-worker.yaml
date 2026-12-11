@@ -5,16 +5,12 @@
 {{ include "graph.appSecretEnv" . }}
 {{ include "graph.awsEnv" . }}
 {{- if .Values.graphEngine.enabled }}
-{{- with .Values.graphEngine.bufferPoolMB }}
+{{- with .Values.graphEngine.memoryMB }}
 - name: GRAPH_MEMORY_MB
   value: {{ . | quote }}
 {{- end }}
 - name: GRAPH_RPC_PORT
   value: "8090"
-{{- with .Values.graphEngine.engine }}
-- name: GRAPH_ENGINE
-  value: {{ . | quote }}
-{{- end }}
 {{- if .Values.graphEngine.snapshotEnabled }}
 - name: GRAPH_SNAPSHOT_PATH
   value: {{ .Values.graphEngine.snapshotPath | default "/data/graph/snapshot.gz" | quote }}
@@ -47,14 +43,6 @@
 - name: GOMEMLIMIT
   value: {{ .Values.worker.goMemLimit | quote }}
 {{- end }}
-{{- if .Values.worker.mallocArenaMax }}
-# Caps glibc's non-main malloc arenas. Sized from the NODE's core
-# count by default, not the container's CPU limit, so on a large node
-# this pod can end up with a hundred-plus 64MiB arena heaps. cgo
-# only — the Go allocator does not use malloc.
-- name: MALLOC_ARENA_MAX
-  value: {{ .Values.worker.mallocArenaMax | quote }}
-{{- end }}
 {{- if .Values.worker.pprofPort }}
 - name: PPROF_PORT
   value: {{ .Values.worker.pprofPort | quote }}
@@ -62,7 +50,7 @@
 {{- end -}}
 {{- if .Values.worker.enabled }}
 {{- if and .Values.graphEngine.enabled (gt (int .Values.worker.replicas) 1) }}
-{{- fail "worker.replicas must be 1 while graph engine.enabled: each worker holds its own in-memory graph, each graph_rebuild job rebuilds only the graph of the one pod that picks it up, graph-engine-internal spreads serve's Cypher across all of them, and the graph-engine claim is ReadWriteOnce" }}
+{{- fail "worker.replicas must be 1 while graphEngine.enabled: each worker holds its own in-memory graph, each graph_rebuild job rebuilds only the graph of the one pod that picks it up, graph-engine-internal spreads serve's Cypher across all of them, and the graph-engine claim is ReadWriteOnce" }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
@@ -94,7 +82,7 @@ spec:
         {{- include "graph.azureWorkloadIdentityLabel" . | nindent 8 }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
-      # fsGroup=65532 makes the PVC mount group-owned by nonroot so the graph engine
+      # fsGroup=65532 makes the PVC mount group-owned by nonroot so the graph
       # snapshot file (/data/graph/snapshot.gz) can be written by the worker pod.
       # Without this the PVC is owned by root and the nonroot user gets EPERM.
       {{- include "graph.podSecurityContext" (dict "fsGroup" 65532 "Values" .Values) | nindent 6 }}
@@ -110,10 +98,10 @@ spec:
       # buffered partial-correlate enqueues.
       terminationGracePeriodSeconds: 50
       volumes:
-        # The worker stages the graph engine COPY CSVs in os.TempDir() whenever /dev/shm has
-        # no headroom, so a read-only root without this mount breaks the graph
-        # rebuild rather than the pod start — a failure that would surface hours
-        # later. See graph.containerSecurityContext.
+        # The correlate sweep stages its snapshot files in os.TempDir()
+        # (correlate/repo_staged.go), so a read-only root without this mount
+        # breaks the sweep rather than the pod start — a failure that would
+        # surface hours later. See graph.containerSecurityContext.
         {{- include "graph.tmpVolume" . | nindent 8 }}
         {{- include "graph.dbCAVolume" . | nindent 8 }}
         {{- include "graph.awsVolume" . | nindent 8 }}

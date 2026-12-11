@@ -1,5 +1,5 @@
 {{- if .Values.graphEngine.enabled }}
-# in-memory graph engine data — PVC for the worker pod (single writer; the worker
+# Graph snapshot — PVC for the worker pod (single writer; the worker
 # rolls with maxSurge 0, so the old pod releases the RWO claim before the new one mounts).
 # The PVC is a disposable cache: deleting it causes the next correlate sweep to
 # rebuild the full in-memory graph from ClickHouse (several minutes on a large
@@ -23,8 +23,8 @@
 # Moving to it is an OPERATIONAL step, not a chart change, because the class cannot
 # be patched: delete the PVC and let this template recreate it. That is safe
 # precisely because the PVC is a disposable cache — the next correlate sweep
-# rebuilds the graph engine from ClickHouse. Set graph engine.storageClass ONLY when creating fresh, or
-# after deleting the existing claim.
+# rebuilds the graph from ClickHouse. Set graphEngine.storageClass ONLY when
+# creating fresh, or after deleting the existing claim.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -39,27 +39,4 @@ spec:
   resources:
     requests:
       storage: {{ .Values.graphEngine.storage | default "10Gi" }}
-{{- end }}
-{{- if and .Values.serveEngine.enabled .Values.serveEngine.snapshotEnabled }}
----
-# serve-graph-engine snapshot cache — PVC for the serve pod's read-only the graph engine replica.
-# Lets serve warm-start Cypher after a deploy instead of a cold ClickHouse
-# rebuild. Disposable cache, same contract as the worker's graph-engine PVC. RWO is
-# safe with serve's Recreate strategy (old pod releases before the new one mounts).
-# storageClassName omitted for the same reason as above — immutable on a bound
-# claim, so pinning it here would break the deploy rather than migrate anything.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: graph-serve-graph-engine
-  labels:
-    {{- include "graph.labels" . | nindent 4 }}
-spec:
-  accessModes: ["ReadWriteOnce"]
-  {{- with .Values.serveEngine.storageClass }}
-  storageClassName: {{ . | quote }}
-  {{- end }}
-  resources:
-    requests:
-      storage: {{ .Values.serveEngine.storage | default "2Gi" }}
 {{- end }}

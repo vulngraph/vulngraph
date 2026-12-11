@@ -34,10 +34,6 @@
 - name: GOMEMLIMIT
   value: {{ .Values.serve.goMemLimit | quote }}
 {{- end }}
-{{- if and .Values.serveEngine.enabled .Values.serveEngine.snapshotEnabled }}
-- name: SERVE_GRAPH_SNAPSHOT_PATH
-  value: {{ .Values.serveEngine.snapshotPath | default "/data/serve-graph-engine/snapshot.gz" | quote }}
-{{- end }}
 {{ include "graph.awsEnv" . }}
 {{- with .Values.sso.google }}
 {{- if .clientId }}
@@ -92,9 +88,6 @@
 {{- end }}
 {{- end }}
 {{- end -}}
-{{- if and .Values.serveEngine.enabled .Values.serveEngine.snapshotEnabled (gt (int .Values.serve.replicas) 1) }}
-{{- fail "serve.replicas must be 1 while serveEngine.snapshotEnabled: every serve pod mounts the one ReadWriteOnce graph-serve-graph-engine claim and writes the same snapshot file (turn snapshotEnabled off to scale serve)" }}
-{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -134,13 +127,7 @@ spec:
       # of their own; GKE Workload Identity uses the metadata server).
       automountServiceAccountToken: false
       {{- include "graph.offSpotAffinity" . | nindent 6 }}
-      {{- if and .Values.serveEngine.enabled .Values.serveEngine.snapshotEnabled }}
-      # fsGroup=65532 makes the serve-graph-engine PVC group-writable by the nonroot user
-      # so the snapshot can be written (same fix as the worker's graph-engine PVC).
-      {{- include "graph.podSecurityContext" (dict "fsGroup" 65532 "Values" .Values) | nindent 6 }}
-      {{- else }}
       {{- include "graph.podSecurityContext" (dict "Values" .Values) | nindent 6 }}
-      {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -153,11 +140,6 @@ spec:
         - name: frameworks
           configMap:
             name: {{ .Values.config.frameworksConfigMap | quote }}
-        {{- end }}
-        {{- if and .Values.serveEngine.enabled .Values.serveEngine.snapshotEnabled }}
-        - name: serve-graph-data
-          persistentVolumeClaim:
-            claimName: graph-serve-graph-engine
         {{- end }}
       # migrate runs to completion before serve starts — single migration writer.
       initContainers:
@@ -199,10 +181,6 @@ spec:
             - name: frameworks
               mountPath: /etc/vulngraph/frameworks
               readOnly: true
-            {{- end }}
-            {{- if and .Values.serveEngine.enabled .Values.serveEngine.snapshotEnabled }}
-            - name: serve-graph-data
-              mountPath: /data/serve-graph-engine
             {{- end }}
           # Readiness pings Postgres (/readyz) on a connection outside the pool,
           # so a pod that cannot reach its database leaves the Service but a busy

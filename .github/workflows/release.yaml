@@ -141,24 +141,21 @@ jobs:
           path: |
             ${{ runner.temp }}/gocache
             ${{ runner.temp }}/gomod
-          key: release-go-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-${{ github.sha }}
+          key: release-go-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            release-go-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum', 'internal/graphdb/ladybug/go.sum') }}-
+            release-go-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-
             release-go-${{ runner.os }}-${{ matrix.arch }}-
 
-      # cgo's link check needs liblbug.so: the same pinned, sha256-verified
-      # release the Dockerfile and CI use.
+      # CGO_ENABLED=0, as in the Dockerfile: the cache key covers the cgo
+      # setting, so a seed built any other way would miss.
       - name: Warm the Go build cache
         continue-on-error: true
         env:
-          CGO_ENABLED: "1"
-          CGO_LDFLAGS: "-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib"
+          CGO_ENABLED: "0"
         run: |
           set -euo pipefail
-          scripts/fetch-ladybug.sh --install-dir "$RUNNER_TEMP/ladybug"
-          sudo cp -P "$RUNNER_TEMP"/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
           go mod download
-          go list -deps -f '{{if and (ne .Name "main") (ne .ImportPath "C")}}{{.ImportPath}}{{end}}' ./cmd/graph \
+          go list -deps -f '{{if ne .Name "main"}}{{.ImportPath}}{{end}}' ./cmd/graph \
             | xargs go build -trimpath
 
       - name: Save the Go caches

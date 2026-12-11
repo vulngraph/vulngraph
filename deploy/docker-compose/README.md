@@ -37,7 +37,7 @@ Firefox are fine. For local Safari use, set `COOKIE_INSECURE=true` in `app.env` 
 components (serve, the worker, Postgres and ClickHouse)
 the Helm chart's defaults request about 5 GiB of memory and 2.25 CPUs and cap
 them at 13 GiB and 7 CPUs, so give Docker at least 6 GB and 4 CPUs; the worker
-alone reserves 1280 MiB for the graph engine's buffer pool. On a small machine,
+alone budgets 1280 MiB for the in-memory graph (`GRAPH_MEMORY_MB`). On a small machine,
 set `IMAGE_SCAN_DISABLED=true` (no container-image sweep),
 or a lower `GRAPH_MEMORY_MB` in `app.env`.
 
@@ -49,7 +49,7 @@ or a lower `GRAPH_MEMORY_MB` in `app.env`.
 | `postgres`, `clickhouse` | datastores (named volumes `vulngraph_pgdata`, `vulngraph_chdata`) |
 | `migrate` | applies schema migrations, then exits; `serve`/`worker` start after it |
 | `serve` | UI + API on `127.0.0.1:8080` (loopback only) |
-| `worker` | connector syncs, enrichment, and the graph engine. `serve` reaches the engine at `worker:8090` on the compose network, authenticated with `GRAPH_RPC_SECRET`; its snapshot lives in the `vulngraph_engine` volume |
+| `worker` | connector syncs, enrichment, and the graph engine. `serve` reaches the engine at `worker:8090` on the compose network, authenticated with `GRAPH_RPC_SECRET`; its snapshot lives in the `vulngraph_graph-data` volume |
 
 Settings live in two optional files:
 

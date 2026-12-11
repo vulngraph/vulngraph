@@ -60,17 +60,6 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
 
-      # The Go build links liblbug, the pinned prebuilt LadybugDB release.
-      - name: Fetch liblbug
-        if: github.event_name != 'merge_group' && matrix.language == 'go'
-        run: scripts/fetch-ladybug.sh --install-dir "$RUNNER_TEMP/ladybug" linux-amd64
-
-      - name: Install liblbug
-        if: github.event_name != 'merge_group' && matrix.language == 'go'
-        run: |
-          sudo cp -P "$RUNNER_TEMP"/ladybug/liblbug.so* /usr/local/lib/ && sudo ldconfig
-          echo 'CGO_LDFLAGS=-L/usr/local/lib -llbug -Wl,-rpath,/usr/local/lib' >> "$GITHUB_ENV"
-
       # Autobuild compiles every package at full parallelism under the CodeQL tracer, and
       # the cloud SDK packages are large enough to starve a hosted runner
       # ("lost communication with the server"). Build with limited parallelism and a

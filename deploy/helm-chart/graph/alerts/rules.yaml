@@ -13,8 +13,8 @@
 #
 # Selector convention:
 #   component="worker"  — the pod that builds the graph and runs the sweeps. The
-#                         serve pod registers only QueueDepth/Connectors/Graph and
-#                         reports graph_engine_node_count 0 with serveEngine disabled,
+#                         serve pod registers only QueueDepth/Connectors/Graph and,
+#                         holding no graph, reports graph_engine_node_count 0,
 #                         so anything graph- or finding-shaped MUST pin the worker
 #                         or it will be averaged against a structural zero.
 #   max by (...)        — deduplicates the sources both pods do emit, and keeps
@@ -102,8 +102,8 @@ groups:
       # dip is over in well under a minute. graph-worker and graph-scanner are
       # a different shape: worker is replicas:1, maxUnavailable:1 ("kill old
       # pod first"), and /internal/graph/ready (graphstore.Handler.Ready)
-      # only returns 200 once the graph engine's initial sync from ClickHouse completes —
-      # deployment-worker.yaml's own comment documents this graph engine rebuild as
+      # only returns 200 once the graph's initial build from ClickHouse completes —
+      # deployment-worker.yaml's own comment documents this graph rebuild as
       # NORMAL, by-design unavailability on every worker deploy, lasting several
       # minutes (readinessProbe failureThreshold 30 x periodSeconds 10 = 300s of
       # grace alone). A 10m for: would leave that deploy little margin and risk
@@ -245,7 +245,7 @@ groups:
       # are not assets and never will be), and summing the two together would make
       # the alarm fire on every build and therefore mean nothing.
       # 30m, not the file's 10m default: graph_engine_edge_type_rows is one of the
-      # gauges internal/obs/metrics.go only emits once the worker's first the graph engine
+      # gauges internal/obs/metrics.go only emits once the worker's first graph
       # build completes after a restart (gated on a non-empty
       # GraphStats.EdgeTypeParity) — until then the series is wholly ABSENT, not
       # zero, and on a cold start under ClickHouse pressure that gap can approach
@@ -286,7 +286,7 @@ groups:
       # floor a real regression could hide under. Those are outcome="endpoint_expired" now.
       # 30m: graph_engine_edge_dangling_over_budget is gated the same way as
       # graph_engine_edge_type_rows above — absent, not zero, until the first
-      # post-restart the graph engine build completes (minutes normally, longer on a cold
+      # post-restart graph build completes (minutes normally, longer on a cold
       # start). See GraphEngineEdgeLabelMismatch's comment for the mechanism.
       - alert: GraphEngineEdgeDanglingOverBudget
         expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_dangling_over_budget{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
@@ -349,7 +349,7 @@ groups:
       # `unless` covers both shapes: the series went to zero, or the series vanished.
       # The `unless` side's window is 30m, not 10m: that gauge is gated the same
       # way as GraphEngineEdgeLabelMismatch's metric above — absent, not zero,
-      # until the first post-restart the graph engine build completes.
+      # until the first post-restart graph build completes.
       - alert: GraphEngineEdgeTypeStoppedLoading
         expr: |-
           max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace="__NAMESPACE__", component="worker", outcome="loaded"}[7d] offset 6h)) > 0
@@ -379,7 +379,7 @@ groups:
       # being starved by some other cause — so the completeness rule is the next one down.
       # 30m: graph_engine_reach_edges_untruncated is gated the same way as
       # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment) —
-      # absent, not 1, until the first post-restart the graph engine build completes.
+      # absent, not 1, until the first post-restart graph build completes.
       - alert: GraphEngineReachEdgesTruncated
         expr: min by (namespace) (min_over_time(graph_engine_reach_edges_untruncated{namespace="__NAMESPACE__", component="worker"}[30m])) == 0
         for: 2h
@@ -547,19 +547,19 @@ groups:
             that would get it killed by Kubernetes (OOMKilled), at some point in the
             last 6 hours. This peak recurs with every graph rebuild, not as a one-off,
             so treat this as a crash that has not happened yet, rather than a fluke.
-            Go's own memory-limit setting (GOMEMLIMIT) only bounds Go's part of the
-            process; the in-memory graph engine's non-Go memory (its own allocator)
-            has no such ceiling
-            and is the harder part to control. Do not just raise GOMEMLIMIT — Go will
-            simply use however much it is allowed, which will not reduce the non-Go
-            usage. Re-measure actual memory usage before changing any of these limits.
+            Go's memory-limit setting (GOMEMLIMIT) is a soft target, not a ceiling:
+            the in-memory graph is live Go heap that garbage collection cannot free,
+            so a graph near the limit makes the collector run constantly rather than
+            shrink the process. Do not just raise GOMEMLIMIT — size the graph budget
+            (graphEngine.memoryMB) and the pod's memory limit together. Re-measure
+            actual memory usage before changing any of these limits.
 
       # A node budget that exists only as a comment is never compared against the
       # real graph, so the graph can silently grow to many times its design size
       # while memory settings tuned for a much smaller corpus stop being valid.
       # This is the gauge that makes an overrun loud instead of discovered by
       # OOMKill. The budget is derived from
-      # the non-Go peak and the memory limit (graphstore.NodeBudget carries the
+      # the graph memory budget and the memory limit (graphstore.NodeBudget carries the
       # arithmetic), leaving a margin of warning before the limit is reached. It is deliberately NOT the primary memory signal —
       # GraphWorkerMemoryPeakNearLimit above is.
       - alert: GraphEngineNodeBudgetExceeded
@@ -575,7 +575,7 @@ groups:
             The number of resources (nodes) loaded into the in-memory graph has
             exceeded the ceiling it was sized for — a leading indicator of a future
             out-of-memory crash, not an immediate outage. Do not just raise the ceiling
-            in isolation: the buffer-pool size and Go's memory limit were sized together
+            in isolation: the graph memory budget and Go's memory limit were sized together
             against a measured graph size, so all three need to move together based on
             a fresh measurement. The cheapest fix is usually to check first whether some
             resource type in the graph is dead weight — carrying no useful relationships
@@ -627,7 +627,7 @@ groups:
       # Both windows are 30m, not 10m: graph_engine_reachability_rate is gated the
       # same way as graph_engine_edge_type_rows above (see
       # GraphEngineEdgeLabelMismatch's comment) — absent, not a rate, until the
-      # first post-restart the graph engine build completes.
+      # first post-restart graph build completes.
       - alert: GraphEngineReachabilityRateStep
         expr: |-
           max by (namespace) (max_over_time(graph_engine_reachability_rate{namespace="__NAMESPACE__", component="worker"}[30m]))
@@ -1345,7 +1345,7 @@ groups:
       # even though the sweep is healthy and actively working —
       # correlate.go's own periodic registration delays the first post-restart
       # attempt 5 minutes on purpose (avoid hammering ClickHouse during the sync/
-      # enrich/the graph engine boot storm), and that same boot-storm contention can stretch a
+      # enrich/graph boot storm), and that same boot-storm contention can stretch a
       # full sweep well past its steady-state time. 40m leaves real
       # margin above the cold-start cost while staying a small fraction of both
       # the 90-minute staleness condition above and the 48h topology-deletion

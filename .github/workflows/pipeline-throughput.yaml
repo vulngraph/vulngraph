@@ -45,9 +45,7 @@ jobs:
         with:
           go-version: "1.26.12"
           cache: true
-      - name: Fetch pinned LadybugDB
-        run: scripts/fetch-ladybug.sh
-      - name: Test Go and native binding on ARM64
+      - name: Test Go on ARM64
         if: matrix.arch == 'arm64'
         env:
           GOMAXPROCS: "4"
@@ -55,7 +53,6 @@ jobs:
           test "$(uname -m)" = aarch64
           test "$(go env GOARCH)" = arm64
           go test ./... -count=1
-          go -C internal/graphdb/ladybug test ./... -count=1
       - name: Validate benchmark code
         run: |
           go vet -tags=integration ./internal/perfassurance ./cmd/perf-inventory ./internal/throughput ./internal/jobs ./internal/app/asset ./internal/app/finding ./internal/app/enrich ./internal/app/correlate ./internal/app/connector ./internal/migrate ./migrations/...

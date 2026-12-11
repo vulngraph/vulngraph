@@ -275,6 +275,20 @@ func tieredExposureTitle(confirmed, possible string) func(asset.Asset) string {
 	}
 }
 
+// publicAccessUnknown is the public_access value a collector writes when the
+// resource policy could not be read or decoded. Same string as
+// graphstore.PublicAccessUnknown; graphstore's TestPublicAccessUnknownLiteral
+// pins the copies.
+const publicAccessUnknown = "unknown"
+
+// resourcePolicyRead is the Conclusive of every check that reads a
+// resource-policy public_access tier: a policy that could not be read or
+// decoded is neither a violation nor clean, so it must not close an open
+// finding.
+func resourcePolicyRead(a asset.Asset) bool {
+	return a.Metadata["public_access"] != publicAccessUnknown
+}
+
 // Registry holds the registered checks.
 type Registry struct {
 	checks []Check

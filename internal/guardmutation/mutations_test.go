@@ -196,9 +196,15 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestPublicAccessUnknownLiteral", Pkg: "./internal/app/graphstore",
-		File: "internal/checks/aws_backup_dynamodb.go",
+		File: "internal/checks/checks.go",
 		Old:  `const publicAccessUnknown = "unknown"`, New: `const publicAccessUnknown = "unread"`,
-		Why: "drifts the checks' copy of the unknown tier, so an unread DynamoDB or Backup policy reads as evaluated-clean and closes its finding",
+		Why: "drifts the checks' copy of the unknown tier, so an unread or undecodable resource policy reads as evaluated-clean and closes its finding",
+	},
+	{
+		Guard: "TestResourcePolicyChecksLeaveUnknownUnevaluated", Pkg: "./internal/checks",
+		File: "internal/checks/checks.go",
+		Old:  `return a.Metadata["public_access"] != publicAccessUnknown`, New: `return true`,
+		Why: "an undecodable resource policy reads as evaluated-clean and closes the open public-policy finding",
 	},
 	{
 		Guard: "TestEveryConnectorTypeIsDocumented", Pkg: "./internal/app/connector",
@@ -473,8 +479,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestUnresolvedComparandsHaveTableProbes", Pkg: "./internal/checks",
 		File: "internal/checks/aws_app_integration.go",
-		Old:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tTableProbes: []string{asset.PublicAccessConfirmed},\n}",
-		New:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n}",
+		Old:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tTableProbes: []string{asset.PublicAccessConfirmed},\n\tConclusive:  resourcePolicyRead,\n}",
+		New:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tConclusive:  resourcePolicyRead,\n}",
 		Why:  "an EventBridge bus whose policy could not be read leaves public_access out, and the public-bus finding closes as fixed",
 	},
 

@@ -192,17 +192,36 @@ func TestStorageServiceChecksDecideOnlyWhatTheySaw(t *testing.T) {
 		a := asset.Asset{Type: c.AssetType, Provider: asset.ProviderAWS, Metadata: map[string]string{}}
 		require.Falsef(t, c.Evaluable(a), "%s: an unread policy must not close an open finding", id)
 	}
-	// The DynamoDB and Backup collectors write the unknown tier for an unread
-	// or undecodable policy, and that must settle nothing either.
-	for _, id := range []string{"aws-backup-vault-policy-public", "aws-dynamodb-table-policy-public"} {
-		c, ok := r.ByID(id)
-		require.True(t, ok)
-		a := asset.Asset{Type: c.AssetType, Provider: asset.ProviderAWS, Metadata: map[string]string{"public_access": publicAccessUnknown}}
-		require.Falsef(t, c.Evaluable(a), "%s: an unknown tier must not close an open finding", id)
-	}
 	c, _ := r.ByID("aws-backup-no-plan")
 	require.False(t, c.Evaluable(asset.Asset{Type: c.AssetType, Provider: asset.ProviderAWS, Metadata: map[string]string{"recovery_points": "4"}}))
 	c, _ = r.ByID("aws-dynamodb-no-autoscaling")
 	require.True(t, c.Evaluable(asset.Asset{Type: c.AssetType, Provider: asset.ProviderAWS, Metadata: map[string]string{"billing_mode": "PAY_PER_REQUEST"}}),
 		"an on-demand table needs no scaling targets")
+}
+
+// TestResourcePolicyChecksLeaveUnknownUnevaluated covers every check that
+// reads a resource-policy public_access tier. The collectors write unknown for
+// a policy they could not read or decode, and that must settle nothing: not a
+// violation, and not clean either, or it closes an open finding.
+func TestResourcePolicyChecksLeaveUnknownUnevaluated(t *testing.T) {
+	reg := Default()
+	for _, id := range []string{
+		"aws-backup-vault-policy-public", "aws-dynamodb-table-policy-public", "aws-efs-policy-public",
+		"aws-eventbridge-bus-policy-public", "aws-kms-key-policy-public", "aws-sqs-queue-policy-public",
+		"aws-sns-topic-policy-public", "aws-ecr-repository-policy-public", "aws-secretsmanager-resource-policy-public",
+		"aws-lambda-public-access",
+	} {
+		t.Run(id, func(t *testing.T) {
+			c, ok := reg.ByID(id)
+			require.True(t, ok)
+			at := func(tier string) asset.Asset {
+				return asset.Asset{Type: c.AssetType, Provider: asset.ProviderAWS, Metadata: map[string]string{"public_access": tier}}
+			}
+			require.False(t, c.Evaluable(at(publicAccessUnknown)), "an unknown tier must not close an open finding")
+			require.True(t, c.Evaluable(at(asset.PublicAccessConfirmed)))
+			require.True(t, c.Violates(at(asset.PublicAccessConfirmed)))
+			require.True(t, c.Evaluable(at(asset.PublicAccessNone)))
+			require.False(t, c.Violates(at(asset.PublicAccessNone)))
+		})
+	}
 }

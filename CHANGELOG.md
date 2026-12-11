@@ -201,8 +201,10 @@ contain breaking changes; they are called out in its entry.
   and disk snapshots, EBS and RDS snapshots and AMIs now record `public_access` (confirmed or none) beside
   `public`, so a bucket with an `allUsers` or `allAuthenticatedUsers` binding grades 2, not 1. A DynamoDB table
   or Backup vault whose resource policy could not be read, and an EBS or RDS snapshot whose share attribute could
-  not be read, record `public_access=unknown` (tier 3) instead of reading as not public; the DynamoDB and Backup
-  policy-public checks stay unevaluated on that value, as they were with the key absent. The DSPM summary, its
+  not be read, record `public_access=unknown` (tier 3) instead of reading as not public. Every resource-policy
+  public check (DynamoDB, Backup, EFS, EventBridge, KMS, SQS, SNS, ECR, Secrets Manager and Lambda) now stays
+  unevaluated on that value. A policy the collector could not decode already recorded it, and those checks
+  read it as clean, so an undecodable policy closed an open finding; it no longer does. The DSPM summary, its
   public lenses and the worklist count from these columns, so their counts can change. The schema notes said a
   publicly accessible database is tier 2; it is 1.
 - Go 1.26.12 and `golang.org/x/net` v0.64.0 (with `golang.org/x/crypto` v0.60.0), for

@@ -81,7 +81,7 @@ func TestPublicAccessUnknownLiteral(t *testing.T) {
 		"unknown (not observed) and none (observed, nothing public) must stay distinct")
 	for _, f := range []string{
 		"../../collect/aws/s3.go", "../../collect/gcp/cloudsql.go", "../../collect/azure/helpers.go",
-		"../../checks/aws_backup_dynamodb.go",
+		"../../checks/checks.go",
 	} {
 		src, err := os.ReadFile(f)
 		require.NoError(t, err)

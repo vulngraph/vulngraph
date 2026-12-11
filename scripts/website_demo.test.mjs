@@ -63,6 +63,18 @@ test('draws every node inside the stage and offers every question', async () => 
   }
 });
 
+test('the hero is the live graph, labelled, with its text alternative', async () => {
+  const { d, $ } = await load();
+  assert.equal($('#demo').closest('section'), $('section.hero'), 'the live demo sits in the hero');
+  assert.equal(d.querySelectorAll('.demo-stage').length, 1, 'one graph instance on the page');
+  assert.equal($('.hero svg:not(.demo-graph)'), null, 'no static illustration beside it');
+  assert.equal($('#demo').getAttribute('aria-labelledby'), 'demo-title');
+  assert.ok($('#demo-title').textContent.trim());
+  assert.equal($('.demo-graph').getAttribute('role'), 'group');
+  assert.match($('.demo-graph').getAttribute('aria-label'), /Acme demo graph/);
+  assert.ok($('.demo-fallback a[href]'), 'the no-JS fallback links to the docs');
+});
+
 test('each question highlights exactly its matches and shows its Cypher', async () => {
   const { d, $ } = await load();
   graph.questions.forEach((q, i) => {

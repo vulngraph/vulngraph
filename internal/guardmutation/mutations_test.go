@@ -5874,6 +5874,48 @@ var mutations = []Mutation{
 		Why:  "a zstd layer's frame header can make the scanner allocate the library's 512 MiB default window",
 	},
 	{
+		Guard: "TestIaCScanBudgetSpentWithholdsTheTerraformClaim", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/iac.go",
+		Old:  "repositoryCache(ctx).degrade(coveragePartial, kindIaCTFEval)", New: "_ = kindIaCTFEval",
+		Why: "a Terraform scan that ran out of budget would claim complete, and every finding it never reached would close as fixed",
+	},
+	{
+		Guard: "TestReconcileIaCFindings_UndecidedStaysOpen", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_iac.go",
+		Old:  "emittedIDs[f.ID] || held[f.ID] ||", New: "emittedIDs[f.ID] ||",
+		Why: "a finding whose check went unknown this sweep would close as fixed on the strength of missing evidence",
+	},
+	{
+		Guard: "TestReconcileIaCFindings_PerSource", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_iac.go",
+		Old:  " || !scans[f.ResourceID][iacSourceOf(f)] {", New: " {",
+		Why: "a complete Terraform scan would close manifest findings whose own scan was partial",
+	},
+	{
+		Guard: "TestSubmit_BusyWhenEverySlotIsInUse", Pkg: "./internal/app/iacplan",
+		File: "internal/app/iacplan/service.go",
+		Old:  "\tdefault:\n\t\treturn Result{}, ErrBusy\n", New: "\tdefault:\n",
+		Why: "with no slot bound, any number of 32 MiB plans decode at once and exhaust the serve pod's memory",
+	},
+	{
+		Guard: "TestParsePlan_SensitiveAtAnyDepth", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/plan.go",
+		Old:  "if planPartlyFlagged(sens[name]) || planSecretAttr.MatchString(name) {", New: "if planFlag(sens[name]) || planSecretAttr.MatchString(name) {",
+		Why: "a secret nested inside a plan attribute (one environment variable) would be decoded and read",
+	},
+	{
+		Guard: "TestParsePlan_SensitiveAtAnyDepth", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/plan.go",
+		Old:  "\tif planFlag(sensitive) {\n", New: "\tif false && planFlag(sensitive) {\n",
+		Why: "a wholly sensitive planned resource would be decoded, and its unread attributes taken as provider defaults",
+	},
+	{
+		Guard: "TestPlanSplitTypesCoverTranslatorLookups", Pkg: "./internal/scanner/iac",
+		File: "internal/scanner/iac/plan.go",
+		Old:  "\"aws_sqs_queue_policy\": true,", New: "",
+		Why: "a split resource missing from the plan reader leaves its parent reading the provider default",
+	},
+	{
 		Guard: "TestScan_BespokeRulesReportUndecided", Pkg: "./internal/scanner/iac",
 		File: "internal/scanner/iac/iac.go",
 		Old:  "\t\t\tif undecided {\n", New: "\t\t\tif false && undecided {\n",

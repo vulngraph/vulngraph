@@ -303,6 +303,18 @@ contain breaking changes; they are called out in its entry.
   truncated or partial scan, or a check that went unknown, closes nothing. Findings of the
   retired Terraform rules (security group, RDS, EBS, KMS, IAM), and module resources recorded
   under the old address-only ID, close as `provider_closed`.
+- Terraform is now parsed and evaluated in a sandboxed child process with CPU, memory, stack and
+  time limits, so input that crashes the HCL parser (deep nesting overflowed its stack and took the
+  worker down) or exhausts memory ends only the child. A failed or capped scan (more than 4 MiB of
+  Terraform per repository, a file nested more than 256 levels) is partial, closes nothing and
+  raises an `iac-terraform-scan-incomplete` finding naming the reason
+  ([ADR 102](docs/adr/102-iac-posture-reuses-the-registry.md)).
+- Terraform evaluation applies variable `type` constraints (with `optional()` defaults), merges
+  `override.tf` and `*_override.tf`, reads `*.tfvars.json`, and reports `*.tf.json` as unread, so
+  none of them gives a wrong decided value. `var["x"]` and `(var).x` are charged like `var.x`, a
+  number past about 10^10000 is unknown, a fraction where an integer is expected is unknown rather
+  than truncated, and only `"true"`/`"false"` convert to a bool.
+- `PUT /api/iac/plan` lets one API key hold at most two of the four plan body buffers.
 - Terraform functions get their arguments converted to their parameter types again (a regression in
   the evaluation budget broke `sort`, `distinct`, `compact`, `zipmap`, `upper(5)` and similar, and
   `try` then decided on its fallback). `try` now takes its first expression or is unknown, never a

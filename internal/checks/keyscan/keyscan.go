@@ -59,6 +59,14 @@ type Result struct {
 	// predicate, severity grading or wording forces one full-asset re-check per
 	// connector instead of leaving the edit dark on every unchanged asset.
 	Logic string
+	// ConclusiveKeys are the asset metadata keys the check's Conclusive hook
+	// reads, sorted and deduped; nil when it has none. A consumer that projects
+	// an asset's metadata down to the keys a check needs must keep these too,
+	// or the hook judges a projection that lost its evidence.
+	ConclusiveKeys []string
+	// ConclusiveDynamic is true when the Conclusive hook could not be analysed
+	// statically. TestConclusiveHooksAreAnalysable keeps it false everywhere.
+	ConclusiveDynamic bool
 	// TimeDependent is true when the check reads the wall clock (time.Now,
 	// time.Since, time.Until) anywhere it reaches. Its answer on an unchanged
 	// asset can change from one day to the next, so the sync worker re-evaluates
@@ -156,13 +164,21 @@ func Scan(dir string) (map[string]Result, error) {
 			if !isCheckType(cl.Type) && !elided[cl] {
 				return true
 			}
-			id, violates := checkFields(cl)
+			id, violates, conclusive := checkFields(cl)
 			if id == "" {
 				return true
 			}
 			logic, clock := s.logicOf(cl)
+			var r Result
+			if conclusive != nil {
+				keys, dynamic := s.hookKeys(conclusive)
+				sort.Strings(keys)
+				r.ConclusiveKeys, r.ConclusiveDynamic = dedupe(keys), dynamic
+			}
+			r.Logic, r.TimeDependent = logic, clock
 			if violates == nil {
-				out[id] = Result{Dynamic: true, Logic: logic, TimeDependent: clock}
+				r.Dynamic = true
+				out[id] = r
 				return true
 			}
 			keys, dynamic := s.keysOf(violates, map[string]bool{})
@@ -170,7 +186,8 @@ func Scan(dir string) (map[string]Result, error) {
 			probes, unresolved := s.probesOf(violates, map[string]bool{})
 			sort.Strings(probes)
 			sort.Strings(unresolved)
-			out[id] = Result{Keys: dedupe(keys), Dynamic: dynamic, Probes: dedupe(probes), Unresolved: dedupe(unresolved), Logic: logic, TimeDependent: clock}
+			r.Keys, r.Dynamic, r.Probes, r.Unresolved = dedupe(keys), dynamic, dedupe(probes), dedupe(unresolved)
+			out[id] = r
 			return false // a Check literal never nests another
 		})
 	}
@@ -182,11 +199,12 @@ func isCheckType(e ast.Expr) bool {
 	return ok && id.Name == "Check"
 }
 
-// checkFields pulls the literal ID and the Violates expression out of a Check
-// composite literal. A non-literal ID yields "" (the caller skips it).
-func checkFields(cl *ast.CompositeLit) (string, ast.Expr) {
+// checkFields pulls the literal ID and the Violates and Conclusive expressions
+// out of a Check composite literal. A non-literal ID yields "" (the caller
+// skips it).
+func checkFields(cl *ast.CompositeLit) (string, ast.Expr, ast.Expr) {
 	var id string
-	var violates ast.Expr
+	var violates, conclusive ast.Expr
 	for _, el := range cl.Elts {
 		kv, ok := el.(*ast.KeyValueExpr)
 		if !ok {
@@ -205,9 +223,31 @@ func checkFields(cl *ast.CompositeLit) (string, ast.Expr) {
 			}
 		case "Violates":
 			violates = kv.Value
+		case "Conclusive":
+			conclusive = kv.Value
 		}
 	}
-	return id, violates
+	return id, violates, conclusive
+}
+
+// hookKeys is keysOf for a Conclusive hook, which may also be a call to a
+// package-level func that returns the hook (ociEventConclusive("4.3")): the
+// call's literal arguments are bound and the whole body, the returned closure
+// included, is walked.
+func (s *scanner) hookKeys(e ast.Expr) ([]string, bool) {
+	call, ok := e.(*ast.CallExpr)
+	if !ok {
+		return s.keysOf(e, map[string]bool{})
+	}
+	id, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return nil, true
+	}
+	fd, ok := s.funcs[id.Name]
+	if !ok {
+		return nil, true
+	}
+	return s.callKeys(fd, id.Name, call.Args, map[string]bool{})
 }
 
 type scanner struct {
@@ -571,6 +611,25 @@ func Render(scanned map[string]Result) []byte {
 		if scanned[id].Dynamic {
 			fmt.Fprintf(&b, "\t%q: true,\n", id)
 		}
+	}
+	b.WriteString("}\n\n")
+	b.WriteString(`// derivedConclusiveKeys maps a check ID to the asset metadata keys its
+// Conclusive hook reads. Register stamps them onto Check.ConclusiveKeys.
+`)
+	b.WriteString("var derivedConclusiveKeys = map[string][]string{\n")
+	for _, id := range ids {
+		r := scanned[id]
+		if len(r.ConclusiveKeys) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\t%q: {", id)
+		for i, k := range r.ConclusiveKeys {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "%q", k)
+		}
+		b.WriteString("},\n")
 	}
 	b.WriteString("}\n\n")
 	b.WriteString(`// derivedLogicDigests maps a check ID to a digest of its literal and every

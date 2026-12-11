@@ -238,7 +238,7 @@ func (s *Service) sampleInventory(ctx context.Context, ids []string) ([]asset.As
 }
 
 // evidenceSpec is what decides evaluability for the given checks: every
-// registry check's RequiredKeys plus what ciem.Graded reads, the
+// registry check's RequiredKeys and ConclusiveKeys plus what ciem.Graded reads, the
 // privilege_tier value, and each multi-key check's key set as a probe set.
 func (s *Service) evidenceSpec(ids []string) EvidenceSpec {
 	typeSet, keySet := map[string]bool{}, map[string]bool{}
@@ -267,6 +267,13 @@ func (s *Service) evidenceSpec(ids []string) EvidenceSpec {
 					chk.Provider == asset.ProviderAWS && (chk.AssetType == "iam_role" || chk.AssetType == "iam_user") && slices.Contains(chk.RequiredKeys, ciem.MetaPrivilegeTier) {
 					valueSet[k] = true
 				}
+			}
+			// A Conclusive hook can read keys Violates does not (Cloud SQL's
+			// public_access beside its public flag); the sample keeps them and
+			// their values, or the hook judges an asset stripped of its evidence.
+			for _, k := range chk.ConclusiveKeys {
+				keySet[k] = true
+				valueSet[k] = true
 			}
 			if len(chk.RequiredKeys) > 1 && !seen[id] {
 				seen[id] = true

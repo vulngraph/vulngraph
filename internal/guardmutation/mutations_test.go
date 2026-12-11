@@ -189,6 +189,30 @@ var mutations = []Mutation{
 		Why: "registers a slice-only producer that cannot stop before accumulating its output", MutatesTest: true,
 	},
 	{
+		Guard: "TestUndeclaredExposedExampleListsTheDeclarableTypes", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/tf_ownership.go",
+		Old:  "\t\"api_gateway\":           true,\n", New: "\t\"api_gateway\":           true,\n\t\"kinesis_stream\": true,\n",
+		Why: "starts declaring a type the undeclared-exposed-assets question never lists, hiding every exposed one",
+	},
+	{
+		Guard: "TestPublicAccessUnknownLiteral", Pkg: "./internal/app/graphstore",
+		File: "internal/checks/checks.go",
+		Old:  `const publicAccessUnknown = "unknown"`, New: `const publicAccessUnknown = "unread"`,
+		Why: "drifts the checks' copy of the unknown tier, so an unread or undecodable resource policy reads as evaluated-clean and closes its finding",
+	},
+	{
+		Guard: "TestResourcePolicyChecksLeaveUnknownUnevaluated", Pkg: "./internal/checks",
+		File: "internal/checks/checks.go",
+		Old:  `return a.Metadata["public_access"] != publicAccessUnknown`, New: `return true`,
+		Why: "an undecodable resource policy reads as evaluated-clean and closes the open public-policy finding",
+	},
+	{
+		Guard: "TestCloudSQLPublicIPLeavesUnknownUnevaluated", Pkg: "./internal/checks",
+		File: "internal/checks/breadth.go",
+		Old:  "\tConclusive: publicAccessObserved,\n", New: "",
+		Why: "a Cloud SQL instance returned without its IP configuration reads public=false as evaluated-clean and closes the public-IP finding",
+	},
+	{
 		Guard: "TestEveryConnectorTypeIsDocumented", Pkg: "./internal/app/connector",
 		File: "docs/connecting.md",
 		Old:  "## Oracle Cloud Infrastructure\n", New: "## Another provider\n",
@@ -461,8 +485,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestUnresolvedComparandsHaveTableProbes", Pkg: "./internal/checks",
 		File: "internal/checks/aws_app_integration.go",
-		Old:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tTableProbes: []string{asset.PublicAccessConfirmed},\n}",
-		New:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n}",
+		Old:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tTableProbes: []string{asset.PublicAccessConfirmed},\n\tConclusive:  publicAccessObserved,\n}",
+		New:  "\t\treturn a.Metadata[\"public_access\"] == asset.PublicAccessConfirmed\n\t},\n\tConclusive:  publicAccessObserved,\n}",
 		Why:  "an EventBridge bus whose policy could not be read leaves public_access out, and the public-bus finding closes as fixed",
 	},
 

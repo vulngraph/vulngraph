@@ -26,6 +26,9 @@ var gcpCloudSQLPublicIP = Check{
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["public"] == "true" && !cloudSQLOpenAuthorizedNetwork(a)
 	},
+	// The collector writes public=false for an instance returned without its
+	// IP configuration, beside public_access=unknown.
+	Conclusive: publicAccessObserved,
 }
 
 var gcpCloudSQLNoSSL = Check{

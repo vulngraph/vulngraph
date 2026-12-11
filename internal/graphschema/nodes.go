@@ -82,8 +82,8 @@ var NodeLabels = []NodeLabel{
 		"Filter by type (e.g. {type:'security_group'}). The sentinel Asset {id:'internet'} is the target of exposure edges",
 		Props: concat(resourceHeader, signalColumns, []Prop{
 			{Name: "encrypted", Type: PropInt, Values: []string{"0", "1", "2"}, Doc: "encryption at rest for storage: 0 = observed unencrypted, 1 = observed encrypted, 2 = not observed (unknown). Test = 0 for an alarm"},
-			{Name: "public", Type: PropFlag, Doc: "1 = configuration makes the store public (S3 public policy/ACL, publicly accessible RDS/CloudSQL), 0 = not public or not observed. Distinct from exposed"},
-			{Name: "public_tier", Type: PropInt, Values: []string{"0", "1", "2", "3"}, Doc: "grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (public policy/ACL or publicly accessible database), 3 = unknown (exposure reads failed)"},
+			{Name: "public", Type: PropFlag, Doc: "1 = public_tier is 1 or 2: configuration makes it public or possibly public (a public S3 or GCS bucket, a public resource policy, a publicly accessible RDS/CloudSQL instance), 0 = not public or not observed. Distinct from exposed"},
+			{Name: "public_tier", Type: PropInt, Values: []string{"0", "1", "2", "3"}, Doc: "grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (a public policy, ACL or IAM binding; a publicly accessible database is 1), 3 = unknown (exposure reads failed)"},
 			{Name: "expires_at", Type: PropString, Doc: "certificate expiry, RFC 3339 UTC; empty for non-certificates"},
 			{Name: "days_until_expiry", Type: PropInt, Doc: "days until the certificate expires; also 0 for non-certificates, so filter on type or expires_at <> ''"},
 			{Name: "expiring_soon", Type: PropFlag, Doc: "1 = the collector flagged the certificate as expiring soon, 0 = not flagged or not a certificate"},

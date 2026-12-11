@@ -50,9 +50,11 @@ func TestCollectGCS_MapsBucketsAndPublicFlag(t *testing.T) {
 	require.Equal(t, "eu", open.Region, "location is lowercased")
 	require.Equal(t, "open-bucket.storage.googleapis.com", open.Domain)
 	require.Equal(t, "true", open.Metadata["public"])
+	require.Equal(t, asset.PublicAccessConfirmed, open.Metadata["public_access"], "an allUsers binding is confirmed")
 
 	locked := byID["locked-bucket"]
 	require.Equal(t, "false", locked.Metadata["public"])
+	require.Equal(t, asset.PublicAccessNone, locked.Metadata["public_access"])
 	require.Equal(t, "enforced", locked.Metadata["public_access_prevention"])
 }
 
@@ -115,7 +117,7 @@ func TestCollectGCS_UnknownExposureIsNotCompliant(t *testing.T) {
 	assets, _, err = collectGCS(context.Background(), read, "proj-1", gcsNow)
 	require.NoError(t, err)
 	require.True(t, c.Evaluable(assets[0]))
-	require.NotContains(t, assets[0].Metadata, "public_access")
+	require.Equal(t, asset.PublicAccessNone, assets[0].Metadata["public_access"], "a read policy with no public binding is none")
 }
 
 func TestCollectGCS_SkipsUnnamed(t *testing.T) {

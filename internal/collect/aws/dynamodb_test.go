@@ -148,8 +148,7 @@ func TestCollectDynamoDBTables(t *testing.T) {
 	require.Equal(t, "false", x["write_autoscaling"])
 	_, ok := x["deletion_protection"]
 	require.False(t, ok, "an omitted deletion-protection flag is unknown")
-	_, ok = x["public_access"]
-	require.False(t, ok, "a denied policy read is unknown")
+	require.Equal(t, publicAccessUnknown, x["public_access"], "a denied policy read is unknown")
 
 	u := got["unread"]
 	require.Equal(t, ddbTableARN("unread"), u.ID, "the ARN is built when DescribeTable fails")

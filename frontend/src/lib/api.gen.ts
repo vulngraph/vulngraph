@@ -3740,9 +3740,9 @@ export interface components {
              * @enum {string}
              */
             encryption?: "unencrypted" | "encrypted" | "unknown";
-            /** @description Config-level public accessibility of a data store (public S3 bucket, publicly-accessible RDS/CloudSQL); distinct from exposed. */
+            /** @description Config-level public accessibility (public_tier 1 or 2): a public S3 or GCS bucket, a public resource policy, a publicly accessible RDS/CloudSQL instance; distinct from exposed. */
             public?: boolean;
-            /** @description Grades public: 0 not public, 1 possible (S3 public-access-block missing/unlocked, no public policy/ACL observed), 2 confirmed unauthenticated access. */
+            /** @description Grades public: 0 not public, 1 possible (configuration permits it, e.g. S3 public-access-block missing/unlocked or a publicly accessible database), 2 confirmed (a public policy, ACL or IAM binding such as allUsers), 3 unknown (the exposure reads failed; neither public nor private). */
             public_tier?: number;
             /** @description Graph reach distance. -2 means unmeasured (also assumed for an omitted legacy field), -1 means no path within the measured depth, and 0–3 means reachable. Zero may be inherited and does not by itself prove direct public exposure. */
             internet_hops?: number;

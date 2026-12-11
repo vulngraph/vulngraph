@@ -74,6 +74,26 @@ var importedComparandValues = map[string]string{
 	"asset.PublicAccessConfirmed": asset.PublicAccessConfirmed,
 }
 
+// TestConclusiveHooksAreAnalysable: every registered Conclusive hook has its
+// keys derived. A consumer that projects metadata before calling Evaluable
+// keeps RequiredKeys and ConclusiveKeys, so a hook the scanner cannot read
+// would judge an asset stripped of its evidence.
+func TestConclusiveHooksAreAnalysable(t *testing.T) {
+	scanned, err := keyscan.Scan(".")
+	require.NoError(t, err)
+	hooks := 0
+	for _, c := range Default().All() {
+		if c.Conclusive == nil {
+			continue
+		}
+		hooks++
+		res := scanned[c.ID]
+		require.Falsef(t, res.ConclusiveDynamic, "check %q: its Conclusive hook is not statically analysable", c.ID)
+		require.NotEmptyf(t, c.ConclusiveKeys, "check %q: its Conclusive hook reads no metadata the scanner can see", c.ID)
+	}
+	require.Positive(t, hooks)
+}
+
 // TestUnresolvedComparandsHaveTableProbes: a predicate that compares metadata
 // against an imported constant (public_access == asset.PublicAccessConfirmed)
 // gets no probe for it from the derivation, so without TableProbes an absent

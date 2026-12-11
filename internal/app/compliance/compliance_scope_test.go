@@ -304,3 +304,42 @@ func TestReduceEvidence_KeepsOCIEventDeliveryValues(t *testing.T) {
 	settled := asset.Asset{Provider: asset.ProviderOCI, Type: "oci_tenancy", Metadata: map[string]string{"event_notification_types": idp, "event_notification_unconfirmed_types": ""}}
 	require.True(t, chk.Evaluable(reduceEvidence(spec, settled)))
 }
+
+// Every key a Conclusive hook reads reaches the sample with its value. A hook
+// can read keys its Violates does not, and a sample projected to RequiredKeys
+// alone hands the hook an asset stripped of the evidence it judges.
+func TestEvidenceSpecKeepsEveryConclusiveKey(t *testing.T) {
+	reg := checks.Default()
+	svc := NewService(fakeFindings{}, &fakeInventory{}, reg, &fakeConnectors{})
+	hooks := 0
+	for _, chk := range reg.All() {
+		if chk.Conclusive == nil {
+			continue
+		}
+		hooks++
+		require.NotEmptyf(t, chk.ConclusiveKeys, "%s: Conclusive keys were not derived", chk.ID)
+		spec := svc.evidenceSpec([]string{chk.ID})
+		for _, k := range chk.ConclusiveKeys {
+			require.Containsf(t, spec.Keys, k, "%s", chk.ID)
+			require.Containsf(t, spec.ValueKeys, k, "%s", chk.ID)
+		}
+	}
+	require.Positive(t, hooks)
+}
+
+// A Cloud SQL instance returned without its IP configuration is recorded
+// public=false beside public_access=unknown: the public-IP control has no
+// evidence for it, so compliance must not count it as evaluated.
+func TestCloudSQLUnknownExposureIsUnevaluated(t *testing.T) {
+	reg := checks.Default()
+	const id = "gcp-cloudsql-public-ip"
+	svc := NewService(fakeFindings{}, &fakeInventory{}, reg, &fakeConnectors{})
+	spec := svc.evidenceSpec([]string{id})
+	instance := func(meta map[string]string) asset.Asset {
+		return reduceEvidence(spec, asset.Asset{Provider: asset.ProviderGCP, Type: "cloudsql_instance", Metadata: meta})
+	}
+	unknown := instance(map[string]string{"public": "false", "public_access": "unknown"})
+	require.Equal(t, evUnevaluated, svc.classify(id, []asset.Asset{unknown}))
+	private := instance(map[string]string{"public": "false", "public_access": asset.PublicAccessNone, "authorized_networks_world": "false"})
+	require.Equal(t, evEvaluated, svc.classify(id, []asset.Asset{private}))
+}

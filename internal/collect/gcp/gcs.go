@@ -74,6 +74,7 @@ func collectGCS(ctx context.Context, client gcsAPI, projectID string, now time.T
 		}
 		if b.PublicKnown {
 			md["public"] = fmt.Sprintf("%t", b.Public)
+			md["public_access"] = publicAccessTier(b.Public)
 		} else {
 			md["public_access"] = publicAccessUnknown
 		}

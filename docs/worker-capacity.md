@@ -192,7 +192,7 @@ cache:
 
 ```sh
 mkdir -p /tmp/vulngraph-capacity-go-cache
-GOTOOLCHAIN=go1.26.11 PERF_ENVELOPE_SWAP=disabled \
+GOTOOLCHAIN=go1.26.12 PERF_ENVELOPE_SWAP=disabled \
   PERF_LINUX_GO_CACHE=/tmp/vulngraph-capacity-go-cache \
   bash scripts/benchmark-connector-envelope.sh smoke /tmp/vulngraph-capacity-smoke
 ```

@@ -11,10 +11,6 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-func exposedEdge(id, typ string) asset.Edge {
-	return asset.Edge{SrcID: id, SrcType: typ, DstID: InternetNodeID, DstType: "internet", EdgeType: "exposed_to_internet"}
-}
-
 func runsAsEdge(src, srcType, dst, dstType, edgeType string) asset.Edge {
 	return asset.Edge{SrcID: src, SrcType: srcType, DstID: dst, DstType: dstType, EdgeType: edgeType}
 }
@@ -62,14 +58,14 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 		{
 			name:   "exposed instance whose role has privesc",
 			assets: []asset.Asset{inst, role},
-			edges:  []asset.Edge{exposedEdge("inst", "ec2_instance"), runsAsEdge("inst", "ec2_instance", "role", "iam_role", "has_role")},
+			edges:  []asset.Edge{exposedEdge("inst", "ec2_instance", nil), runsAsEdge("inst", "ec2_instance", "role", "iam_role", "has_role")},
 			sigs:   map[string]NodeSignals{"role": privesc},
 			want:   map[string]int32{"inst": 1, "role": 0},
 		},
 		{
 			name:   "exposed instance whose role has no privesc",
 			assets: []asset.Asset{inst, role},
-			edges:  []asset.Edge{exposedEdge("inst", "ec2_instance"), runsAsEdge("inst", "ec2_instance", "role", "iam_role", "executes_as")},
+			edges:  []asset.Edge{exposedEdge("inst", "ec2_instance", nil), runsAsEdge("inst", "ec2_instance", "role", "iam_role", "executes_as")},
 			sigs:   map[string]NodeSignals{"role": {MaxScore: 80}},
 			want:   map[string]int32{"inst": 0, "role": 0},
 		},
@@ -84,7 +80,7 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 			name:   "ingress → service → pod (hop 2) running as a role with privesc",
 			assets: []asset.Asset{ing, svc, pod, role},
 			edges: []asset.Edge{
-				exposedEdge("ing", "k8s_ingress"),
+				exposedEdge("ing", "k8s_ingress", nil),
 				runsAsEdge("ing", "k8s_ingress", "svc", "k8s_service", "routes_to"),
 				runsAsEdge("svc", "k8s_service", "pod", "k8s_pod", "targets"),
 				runsAsEdge("pod", "k8s_pod", "role", "iam_role", "executes_as"),
@@ -96,7 +92,7 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 			name:   "ingress → service → pod → service account → role (IRSA/WIF)",
 			assets: []asset.Asset{ing, svc, pod, sa, role},
 			edges: []asset.Edge{
-				exposedEdge("ing", "k8s_ingress"),
+				exposedEdge("ing", "k8s_ingress", nil),
 				runsAsEdge("ing", "k8s_ingress", "svc", "k8s_service", "routes_to"),
 				runsAsEdge("svc", "k8s_service", "pod", "k8s_pod", "targets"),
 				runsAsEdge("pod", "k8s_pod", "sa", "k8s_service_account", "executes_as"),
@@ -109,7 +105,7 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 			name:   "load balancer → ECS service (hop 1) running as a role with privesc",
 			assets: []asset.Asset{lb, ecs, role},
 			edges: []asset.Edge{
-				exposedEdge("lb", "load_balancer"),
+				exposedEdge("lb", "load_balancer", nil),
 				runsAsEdge("lb", "load_balancer", "ecs", "ecs_service", "routes_to"),
 				runsAsEdge("ecs", "ecs_service", "role", "iam_role", "executes_as"),
 			},
@@ -120,7 +116,7 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 			name:   "three hops out is past the bound",
 			assets: []asset.Asset{ing, svc, pod, vm, role},
 			edges: []asset.Edge{
-				exposedEdge("ing", "k8s_ingress"),
+				exposedEdge("ing", "k8s_ingress", nil),
 				runsAsEdge("ing", "k8s_ingress", "svc", "k8s_service", "routes_to"),
 				runsAsEdge("svc", "k8s_service", "pod", "k8s_pod", "targets"),
 				runsAsEdge("pod", "k8s_pod", "vm", "ec2_instance", "routes_to"),
@@ -143,14 +139,14 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 		{
 			name:   "identity with privesc and a (dropped) exposure edge",
 			assets: []asset.Asset{role},
-			edges:  []asset.Edge{exposedEdge("role", "iam_role")},
+			edges:  []asset.Edge{exposedEdge("role", "iam_role", nil)},
 			sigs:   map[string]NodeSignals{"role": privesc},
 			want:   map[string]int32{"role": 0},
 		},
 		{
 			name:   "own privesc on the workload is not its identity's",
 			assets: []asset.Asset{inst},
-			edges:  []asset.Edge{exposedEdge("inst", "ec2_instance")},
+			edges:  []asset.Edge{exposedEdge("inst", "ec2_instance", nil)},
 			sigs:   map[string]NodeSignals{"inst": privesc},
 			want:   map[string]int32{"inst": 0},
 		},
@@ -158,7 +154,7 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 			name:   "k8s pod via its service account to a role with privesc",
 			assets: []asset.Asset{pod, sa, role},
 			edges: []asset.Edge{
-				exposedEdge("pod", "k8s_pod"),
+				exposedEdge("pod", "k8s_pod", nil),
 				runsAsEdge("pod", "k8s_pod", "sa", "k8s_service_account", "executes_as"),
 				runsAsEdge("sa", "k8s_service_account", "role", "iam_role", "executes_as"),
 			},
@@ -169,7 +165,7 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 			name:   "k8s pod whose service account itself has privesc",
 			assets: []asset.Asset{pod, sa},
 			edges: []asset.Edge{
-				exposedEdge("pod", "k8s_pod"),
+				exposedEdge("pod", "k8s_pod", nil),
 				runsAsEdge("pod", "k8s_pod", "sa", "k8s_service_account", "executes_as"),
 			},
 			sigs: map[string]NodeSignals{"sa": privesc},
@@ -188,7 +184,7 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 		{
 			name:   "IRSA-style direct pod to role",
 			assets: []asset.Asset{pod, role},
-			edges:  []asset.Edge{exposedEdge("pod", "k8s_pod"), runsAsEdge("pod", "k8s_pod", "role", "iam_role", "executes_as")},
+			edges:  []asset.Edge{exposedEdge("pod", "k8s_pod", nil), runsAsEdge("pod", "k8s_pod", "role", "iam_role", "executes_as")},
 			sigs:   map[string]NodeSignals{"role": privesc},
 			want:   map[string]int32{"pod": 1, "role": 0},
 		},
@@ -196,7 +192,7 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 			name:   "multiple roles, one with privesc",
 			assets: []asset.Asset{inst, role, role2},
 			edges: []asset.Edge{
-				exposedEdge("inst", "ec2_instance"),
+				exposedEdge("inst", "ec2_instance", nil),
 				runsAsEdge("inst", "ec2_instance", "role", "iam_role", "has_role"),
 				runsAsEdge("inst", "ec2_instance", "role2", "iam_role", "executes_as"),
 			},
@@ -207,7 +203,7 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 			name:   "multiple roles, none with privesc",
 			assets: []asset.Asset{inst, role, role2},
 			edges: []asset.Edge{
-				exposedEdge("inst", "ec2_instance"),
+				exposedEdge("inst", "ec2_instance", nil),
 				runsAsEdge("inst", "ec2_instance", "role", "iam_role", "has_role"),
 				runsAsEdge("inst", "ec2_instance", "role2", "iam_role", "executes_as"),
 			},
@@ -218,7 +214,7 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 			name:   "federated_access is trust, not runs-as",
 			assets: []asset.Asset{pod, sa, role},
 			edges: []asset.Edge{
-				exposedEdge("pod", "k8s_pod"),
+				exposedEdge("pod", "k8s_pod", nil),
 				runsAsEdge("pod", "k8s_pod", "sa", "k8s_service_account", "executes_as"),
 				runsAsEdge("sa", "k8s_service_account", "role", "iam_role", "federated_access"),
 			},
@@ -237,10 +233,10 @@ func TestToxicCombo_JoinsReachableWorkloadToItsIdentity(t *testing.T) {
 // real reach rules: the workloads that run as roles are behind the exposed node.
 func TestToxicCombo_ProducerChainsLandWithinTheBound(t *testing.T) {
 	hops, _ := internetHops([]asset.Edge{
-		exposedEdge("ing", "k8s_ingress"),
+		exposedEdge("ing", "k8s_ingress", nil),
 		runsAsEdge("ing", "k8s_ingress", "svc", "k8s_service", "routes_to"),
 		runsAsEdge("svc", "k8s_service", "pod", "k8s_pod", "targets"),
-		exposedEdge("lb", "load_balancer"),
+		exposedEdge("lb", "load_balancer", nil),
 		runsAsEdge("lb", "load_balancer", "ecs", "ecs_service", "routes_to"),
 	})
 	assert.Equal(t, 2, hops["pod"], "ingress → service → pod")
@@ -252,7 +248,7 @@ func TestToxicCombo_ProducerChainsLandWithinTheBound(t *testing.T) {
 // a full rebuild instead of the in-place signal refresh that owns the column.
 func TestToxicCombo_StaysOutOfTopoDigest(t *testing.T) {
 	assets := []asset.Asset{{ID: "vm", Type: "ec2_instance", RiskScore: 10}, {ID: "role", Type: "iam_role", RiskScore: 10}}
-	edges := []asset.Edge{exposedEdge("vm", "ec2_instance"), runsAsEdge("vm", "ec2_instance", "role", "iam_role", "has_role")}
+	edges := []asset.Edge{exposedEdge("vm", "ec2_instance", nil), runsAsEdge("vm", "ec2_instance", "role", "iam_role", "has_role")}
 	ov := newReachOverlay(edges)
 
 	clean, err := computeLoadDigest(assets, edges, ov, map[string]NodeSignals{}, true)
@@ -307,9 +303,9 @@ func TestToxicCombo_CypherAndSignalRefresh(t *testing.T) {
 		{ID: "role-ro", Name: "ro", Type: "iam_role", Provider: "aws", RiskScore: 30},
 	}
 	edges := []asset.Edge{
-		exposedEdge("vm-toxic", "ec2_instance"),
-		exposedEdge("vm-clean", "ec2_instance"),
-		exposedEdge("ing-1", "k8s_ingress"),
+		exposedEdge("vm-toxic", "ec2_instance", nil),
+		exposedEdge("vm-clean", "ec2_instance", nil),
+		exposedEdge("ing-1", "k8s_ingress", nil),
 		runsAsEdge("ing-1", "k8s_ingress", "svc-1", "k8s_service", "routes_to"),
 		runsAsEdge("svc-1", "k8s_service", "pod-1", "k8s_pod", "targets"),
 		runsAsEdge("vm-toxic", "ec2_instance", "role-admin", "iam_role", "has_role"),

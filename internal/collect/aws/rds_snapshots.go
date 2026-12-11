@@ -60,7 +60,9 @@ func collectRDSSnapshots(ctx context.Context, client rdsAPI, region, accountID s
 	for i, s := range snaps {
 		if flags[i].observed {
 			s.meta["public"] = strconv.FormatBool(flags[i].public)
+			s.meta["public_access"] = snapshotPublicAccess(flags[i].public)
 		} else {
+			s.meta["public_access"] = publicAccessUnknown
 			unread++
 		}
 		assets = append(assets, asset.Asset{

@@ -45,22 +45,21 @@ func assetEncrypted(meta map[string]string) int32 {
 	return encryptionUnknown
 }
 
-// assetPublic derives the "publicly accessible" signal (INT32 0/1) for a storage
-// asset from collector metadata: S3 bucket public-access (`public`), RDS
-// `publicly_accessible`, CloudSQL `public`. This is config-level public exposure —
-// distinct from the graph-path `exposed` signal (an ExposedToInternet edge). A
-// public RDS/CloudSQL DB emits no exposure edge, so DSPM relies on this to flag
-// publicly-reachable data stores. Absent = 0 (not public / non-storage).
+// assetPublic derives the "publicly accessible" signal (INT32 0/1) from collector
+// metadata: 1 exactly when assetPublicTier grades the asset possible or
+// confirmed, so the PUBLIC badge (which reads this flag) and the DSPM tiers
+// (which read public_tier) can never disagree. This is config-level public
+// exposure — distinct from the graph-path `exposed` signal (an ExposedToInternet
+// edge). A public RDS/CloudSQL DB emits no exposure edge, so DSPM relies on this
+// to flag publicly-reachable data stores.
 //
 // PublicAccessUnknown is explicitly NOT public: when the collector could not read
 // the exposure configuration at all, nothing has been observed, and an
 // unreadable bucket must not be presented as an exposed one. The blind spot is
 // carried by publicTierUnknown instead of being asserted as a finding.
 func assetPublic(meta map[string]string) int32 {
-	if meta["public_access"] == PublicAccessUnknown {
-		return 0
-	}
-	return b2i(meta["public"] == "true" || meta["publicly_accessible"] == "true")
+	tier := assetPublicTier(meta)
+	return b2i(tier == publicTierPossible || tier == publicTierConfirmed)
 }
 
 // PublicAccessUnknown is the `public_access` metadata value a collector writes
@@ -82,8 +81,8 @@ const PublicAccessUnknown = "unknown"
 // can label PUBLIC vs PUBLIC? without changing what counts as public.
 const (
 	publicTierNone      int32 = 0
-	publicTierPossible  int32 = 1 // S3: public-access-block missing/not locked, no public policy/ACL
-	publicTierConfirmed int32 = 2 // public policy/ACL, or publicly_accessible DB
+	publicTierPossible  int32 = 1 // configuration permits it: S3 without a locked public-access-block, a publicly accessible DB
+	publicTierConfirmed int32 = 2 // a public policy, ACL or IAM binding
 	// publicTierUnknown is a measurement gap, not a grade: the collector's
 	// exposure calls all failed, so this store's public status is unobserved. It
 	// sorts LAST in the DSPM worklist (see the explicit CASE in the DSPM summary
@@ -91,31 +90,32 @@ const (
 	publicTierUnknown int32 = 3
 )
 
-// assetPublicTier grades the public signal from the collector's `public_access`
-// key (see asset.PublicAccessConfirmed/Possible). Possible covers configuration
-// that permits-but-doesn't-prove exposure (S3/Azure Storage without a lockdown,
-// API Gateway behind optional authorizers, Cloud Run/Functions without a known
-// allUsers binding) AND network-reachable-but-credential-gated databases
-// (publicly_accessible RDS/CloudSQL/Azure SQL).
+// assetPublicTier grades public exposure from the collector's `public_access`
+// key (asset.PublicAccessConfirmed/Possible/None, or PublicAccessUnknown).
+// Possible covers configuration that permits-but-doesn't-prove exposure
+// (S3/Azure Storage without a lockdown, API Gateway behind optional
+// authorizers, Cloud Run/Functions without a known allUsers binding, a public
+// cluster endpoint) AND network-reachable-but-credential-gated databases
+// (publicly_accessible RDS/CloudSQL/Azure SQL). A graded key stands on its own:
+// several collectors write the tier and never the `public` flag.
 //
 // Confirmation is something a collector has to SAY, never something an absent
-// key implies — defaulting an unrecognised tier on a public signal to confirmed
-// would promote stale metadata (a public flag with no tier key) to a confirmed
-// exposure. Every storage collector that sets
-// `public`/`publicly_accessible` also sets `public_access`, so the only assets
-// affected by grading these as possible instead are ones whose tier nobody
-// ever recorded.
+// key implies. With no key (or an unrecognised one) a legacy `public` or
+// `publicly_accessible` flag grades possible, never confirmed: promoting stale
+// metadata to a confirmed exposure is the error this avoids.
 func assetPublicTier(meta map[string]string) int32 {
-	if meta["public_access"] == PublicAccessUnknown {
+	switch meta["public_access"] {
+	case PublicAccessUnknown:
 		return publicTierUnknown
-	}
-	if assetPublic(meta) == 0 {
+	case asset.PublicAccessConfirmed:
+		return publicTierConfirmed
+	case asset.PublicAccessPossible:
+		return publicTierPossible
+	case asset.PublicAccessNone:
 		return publicTierNone
 	}
-	if meta["public_access"] == asset.PublicAccessConfirmed {
-		return publicTierConfirmed
+	if meta["public"] == "true" || meta["publicly_accessible"] == "true" {
+		return publicTierPossible
 	}
-	// Possible, explicitly graded or inferred: an unrecognised/absent tier on a
-	// public signal is unproven, never confirmed.
-	return publicTierPossible
+	return publicTierNone
 }

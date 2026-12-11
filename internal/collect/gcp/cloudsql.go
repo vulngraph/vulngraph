@@ -174,6 +174,16 @@ func (r *realCloudSQL) ListInstances(ctx context.Context, projectID string) ([]c
 // it; graphstore's TestPublicAccessUnknownLiteral pins the pair.
 const publicAccessUnknown = "unknown"
 
+// publicAccessTier grades an IAM-read public flag for a bucket, image or
+// snapshot: an allUsers or allAuthenticatedUsers binding is unauthenticated
+// access, so it is confirmed; no such binding is an observation of none.
+func publicAccessTier(public bool) string {
+	if public {
+		return asset.PublicAccessConfirmed
+	}
+	return asset.PublicAccessNone
+}
+
 // cloudSQLPublicTier grades a Cloud SQL instance's public exposure:
 // possible when a public IPv4 is enabled (network reachability, credentials still
 // required — never confirmed), none when the ipConfiguration was read and no

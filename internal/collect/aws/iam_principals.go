@@ -12,6 +12,7 @@ import (
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/awspolicy"
 )
 
 // Every reader in this file follows the repo's absent-means-unknown rule: a key
@@ -86,9 +87,9 @@ func (p *principalPolicies) addManaged(ctx context.Context, cache *managedPolicy
 			meta["managed_by"] = "aws"
 			p.cloudShell = p.cloudShell || strings.HasSuffix(r.arn, ":policy/AWSCloudShellFullAccess")
 		}
-		if facts, parsed := identityGrantFacts(doc); ok && parsed {
-			maps.Copy(meta, policyGrantMetadata(facts))
-			if facts.fullAdmin {
+		if facts, parsed := awspolicy.IdentityGrants(doc); ok && parsed {
+			maps.Copy(meta, awspolicy.GrantMetadata(facts))
+			if facts.FullAdmin {
 				if meta["managed_by"] == "customer" {
 					p.customerFullAdmin = true
 				} else {
@@ -118,9 +119,9 @@ func (p *principalPolicies) addManaged(ctx context.Context, cache *managedPolicy
 func (p *principalPolicies) addInline(name, encodedDoc string) {
 	doc := decodePolicyDocument(encodedDoc)
 	p.docs = append(p.docs, policyDoc{Name: name, Type: "identity", Document: doc})
-	if facts, ok := identityGrantFacts(doc); ok {
-		p.otherFullAdmin = p.otherFullAdmin || facts.fullAdmin
-		p.inlineKMSDecryptAll = p.inlineKMSDecryptAll || facts.kmsDecryptAll
+	if facts, ok := awspolicy.IdentityGrants(doc); ok {
+		p.otherFullAdmin = p.otherFullAdmin || facts.FullAdmin
+		p.inlineKMSDecryptAll = p.inlineKMSDecryptAll || facts.KMSDecryptAll
 	}
 }
 

@@ -421,6 +421,18 @@ components:
         owner_source: { $ref: '#/components/schemas/FindingOwnerSource' }
         owner_confidence: { type: string, enum: [high, medium, low] }
         environment: { $ref: '#/components/schemas/FindingEnvironment' }
+    FindingCodeLink:
+      type: object
+      additionalProperties: false
+      required: [finding_id, source, repo, resource, resolved]
+      properties:
+        finding_id: { type: string }
+        source: { type: string, enum: [iac, cspm] }
+        repo: { type: string, description: The declaring repository. }
+        resource: { type: string, description: 'The IaC resource key, or the live resource ID.' }
+        file: { type: string }
+        line: { type: integer }
+        resolved: { type: boolean }
     FindingNote:
       type: object
       description: A note attached to a finding, as shown beside it. Context only.
@@ -439,7 +451,7 @@ components:
     FindingContext:
       type: object
       description: Full assembled detail for one finding — the connected-graph context plus reasoning and score factors.
-      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known]
+      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known]
       properties:
         id: { type: string }
         source: { type: string }
@@ -497,6 +509,21 @@ components:
             finding, newest first. Context only: they never change the score or
             the suppression. Absent when notes_known is false or there are none.
           items: { $ref: '#/components/schemas/FindingNote' }
+        code_links_known:
+          type: boolean
+          description: >
+            False when the code-to-cloud links could not be read. code_links is
+            then absent, which is not the same as there being no link.
+        code_links:
+          type: array
+          description: >
+            The same check's finding across a Terraform state ownership
+            (defined_in) edge: for a live finding, the IaC findings in the
+            repository that declares the resource, matched by Terraform type and
+            name; for an IaC finding, the live findings on the resources it
+            declares. A declared finding never closes a live one. Absent when
+            code_links_known is false or there are none.
+          items: { $ref: '#/components/schemas/FindingCodeLink' }
         narrative: { type: string, description: "Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing." }
         matched_url: { type: string, description: "Scanner-native: the exact URL/endpoint the check matched (including historical external-scanner evidence)." }
         evidence: { type: string, description: "Scanner-native: matched or extracted values that triggered the result." }

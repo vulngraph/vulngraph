@@ -244,6 +244,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		for k, v := range sourceCoverageMetadata(sources.Coverage[r.FullName]) {
 			meta[k] = v
 		}
+		for k, v := range iacPostureMetadata(sources.Coverage[r.FullName], sources.IaCPosture[r.FullName]) {
+			meta[k] = v
+		}
 		meta["app_inventory_coverage"] = appInventory.Snapshot.Coverage
 		// Absent = we never observed the branch's protection state. Writing
 		// "disabled" there would turn a missing App permission into a flood of false findings.
@@ -287,6 +290,10 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// suppress a fully observed installation removal.
 	if !reposPartial {
 		result.MarkComplete(installationID+"/github:repos", []string{"github_repo"}, len(repos))
+	}
+	markIaCScanComplete(&result, repos, sources.Coverage, sources.Findings)
+	for _, r := range repos {
+		result.UndecidedFindings = append(result.UndecidedFindings, sources.IaCPosture[r.FullName].Undecided...)
 	}
 	if !reposPartial {
 		markDeclaredComplete(&result, repos, sources.Coverage, sources.Assets)

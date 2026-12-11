@@ -144,3 +144,4 @@ unused). Each ADR's own status line carries the dates and detail.
 | [098](098-precise-storage-versions.md) | Precise storage versions and verified resumable upgrades | accepted |
 | [099](099-runtime-events-from-existing-sensors.md) | Runtime events from sensors customers already run, kept as context | accepted |
 | [100](100-federated-agent-sign-in.md) | Federated agent sign-in: a workload's OIDC token exchanged for a short-lived access token that acts as an API key | accepted |
+| [102](102-iac-posture-reuses-the-registry.md) | IaC posture reuses the posture registry; declared findings never close live ones; unknown stays unknown | accepted |

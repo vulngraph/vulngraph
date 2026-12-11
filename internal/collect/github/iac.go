@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	neturl "net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/scanner/iac"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -35,10 +37,11 @@ const (
 // fetchTerraformFiles also skips files under conventional test/example/fixture
 // paths (isTestFixturePath): without it, deliberately vulnerable scanner-test
 // fixtures are indistinguishable in severity from real misconfigurations.
-func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos []repo) []finding.Finding {
+func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, map[string]iacPosture) {
 	sem := make(chan struct{}, iacConcurrency)
 	var mu sync.Mutex
 	var all []finding.Finding
+	posture := map[string]iacPosture{}
 	var wg sync.WaitGroup
 
 	for _, r := range repos {
@@ -63,7 +66,20 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 			if len(files) == 0 {
 				return
 			}
-			issues, parseErrs := iac.Scan(files)
+			scan := iac.Scan(ctx, files)
+			issues, parseErrs := scan.Issues, scan.ParseErrors
+			mu.Lock()
+			posture[r.FullName] = newIaCPosture(r, scan.Evaluated, scan.Unknown, scan.Undecided)
+			mu.Unlock()
+			if scan.Truncated {
+				repositoryCache(ctx).degrade(coveragePartial, kindIaCTFEval)
+				log.FromContext(ctx).Warn().Str("repo", r.FullName).Msg("iac: terraform evaluation stopped early — the scan is partial")
+			}
+			if len(parseErrs) > 0 {
+				// A file that does not parse was not scanned: what it declares is
+				// unknown, so its findings must not read as fixed.
+				repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
+			}
 			for name, perr := range parseErrs {
 				log.FromContext(ctx).Debug().Err(perr).Str("repo", r.FullName).Str("file", name).Msg("iac: terraform parse failed")
 			}
@@ -73,22 +89,7 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 			now := time.Now()
 			fs := make([]finding.Finding, 0, len(issues))
 			for _, is := range issues {
-				fs = append(fs, finding.Finding{
-					ID:           fmt.Sprintf("iac:%s:%s:%s", r.FullName, is.Resource, is.RuleID),
-					Source:       "iac",
-					Type:         "misconfiguration",
-					Severity:     iacSeverity(is.Severity),
-					Title:        is.Title,
-					Description:  fmt.Sprintf("%s\n\nResource: %s (%s)", is.Detail, is.Resource, is.File),
-					ResourceType: "github_repo",
-					ResourceID:   r.FullName,
-					ResourceName: r.Name,
-					Region:       "global",
-					CheckID:      is.RuleID,
-					Remediation:  is.Fix,
-					DetectedAt:   now,
-					Metadata:     map[string]string{"iac_resource": is.Resource, "iac_file": is.File},
-				})
+				fs = append(fs, iacFinding(r, "terraform", is, now))
 			}
 			mu.Lock()
 			all = append(all, fs...)
@@ -96,7 +97,83 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 		}()
 	}
 	wg.Wait()
-	return all
+	return all, posture
+}
+
+// iacPosture is what one repository's IaC scan could evaluate: the
+// (declared resource, live check) pairs a check settled, and those it could
+// not because the configuration does not fix a value it reads.
+//
+// Undecided holds the finding IDs of the unknown pairs: the lifecycle must
+// neither raise nor close those.
+type iacPosture struct {
+	Evaluated, Unknown int
+	Undecided          []string
+}
+
+func newIaCPosture(r repo, evaluated, unknown int, undecided []iac.IssueKey) iacPosture {
+	p := iacPosture{Evaluated: evaluated, Unknown: unknown}
+	for _, k := range undecided {
+		p.Undecided = append(p.Undecided, iacFindingID(r, k.Resource, k.RuleID))
+	}
+	return p
+}
+
+func (p iacPosture) add(o iacPosture) iacPosture {
+	return iacPosture{Evaluated: p.Evaluated + o.Evaluated, Unknown: p.Unknown + o.Unknown, Undecided: append(p.Undecided, o.Undecided...)}
+}
+
+// iacPostureMetadata is the github_repo metadata for a repository's scan. A
+// repository whose Terraform was never read gets none: its posture is
+// unknown, not zero.
+func iacPostureMetadata(coverage map[string]string, p iacPosture) map[string]string {
+	read := false
+	for _, kind := range iacCoverageKinds {
+		read = read || coverage[kind] == coverageComplete || coverage[kind] == coveragePartial
+	}
+	if !read {
+		return nil
+	}
+	return map[string]string{
+		"iac_checks_evaluated": strconv.Itoa(p.Evaluated),
+		"iac_checks_unknown":   strconv.Itoa(p.Unknown),
+	}
+}
+
+func iacFindingID(r repo, resource, rule string) string {
+	return fmt.Sprintf("iac:%s:%s:%s", r.FullName, resource, rule)
+}
+
+// iacFinding maps one scan issue onto a finding on the repository. The ID
+// carries the resource key and the rule ID — a live check ID for a registry
+// check — under the "iac:" prefix, so it can never collide with the live
+// finding the same check raises on the deployed resource.
+func iacFinding(r repo, source string, is iac.Issue, now time.Time) finding.Finding {
+	md := map[string]string{"iac_resource": is.Resource, "iac_file": is.File, collect.IaCSourceKey: source}
+	location := is.File
+	if is.Line > 0 {
+		md["iac_line"] = strconv.Itoa(is.Line)
+		location = fmt.Sprintf("%s:%d", is.File, is.Line)
+	}
+	if is.AssetType != "" {
+		md["iac_asset_type"] = is.AssetType
+	}
+	return finding.Finding{
+		ID:           iacFindingID(r, is.Resource, is.RuleID),
+		Source:       "iac",
+		Type:         "misconfiguration",
+		Severity:     iacSeverity(is.Severity),
+		Title:        is.Title,
+		Description:  fmt.Sprintf("%s\n\nResource: %s (%s)", is.Detail, is.Resource, location),
+		ResourceType: "github_repo",
+		ResourceID:   r.FullName,
+		ResourceName: r.Name,
+		Region:       "global",
+		CheckID:      is.RuleID,
+		Remediation:  is.Fix,
+		DetectedAt:   now,
+		Metadata:     md,
+	}
 }
 
 // treeEntry is one node in a git tree listing.
@@ -155,7 +232,8 @@ func (c *Collector) readRepoTree(ctx context.Context, baseURL, token string, r r
 }
 
 // fetchTerraformFiles lists the repo's default-branch tree and fetches the
-// content of every *.tf file (capped). Returns filename → content.
+// content of every Terraform file — *.tf and the variable files Terraform
+// loads on its own (iac.IsTerraformFile) — capped. Returns filename → content.
 func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token string, r repo) map[string]string {
 	tree, ok := c.repoTree(ctx, baseURL, token, r)
 	if !ok || tree.Tree == nil {
@@ -169,17 +247,17 @@ func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token stri
 
 	files := map[string]string{}
 	for _, e := range tree.Tree {
+		if e.Type != "blob" || !iac.IsTerraformFile(e.Path) {
+			continue
+		}
+		if isTestFixturePath(e.Path) {
+			continue
+		}
 		if len(files) >= iacMaxFiles {
 			repositoryCache(ctx).markIncomplete()
 			repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
 			log.FromContext(ctx).Warn().Str("repo", r.FullName).Int("cap", iacMaxFiles).Msg("iac: .tf file cap hit — remaining files not scanned")
 			break
-		}
-		if e.Type != "blob" || !strings.HasSuffix(e.Path, ".tf") {
-			continue
-		}
-		if isTestFixturePath(e.Path) {
-			continue
 		}
 		content, ok := c.fetchFileContent(ctx, baseURL, token, r, e.Path)
 		if !ok {
@@ -297,6 +375,8 @@ func iacSeverity(s string) finding.Severity {
 		return finding.SeverityHigh
 	case iac.SeverityMedium:
 		return finding.SeverityMedium
+	case string(finding.SeverityInfo):
+		return finding.SeverityInfo
 	default:
 		return finding.SeverityLow
 	}

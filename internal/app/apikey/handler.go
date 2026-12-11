@@ -89,7 +89,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if scope := Scope(req.Scopes); (scope == ScopeInventory || scope == ScopeRuntimeEvents) && u.Role != auth.RoleAdmin {
+	if scope := Scope(req.Scopes); (scope == ScopeInventory || scope == ScopeRuntimeEvents || scope == ScopeIaC) && u.Role != auth.RoleAdmin {
 		errs.WriteHTTPError(w, errs.Forbidden("only an admin can create an "+req.Scopes+" API key"))
 		return
 	}
@@ -97,7 +97,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	key, plaintext, err := h.svc.Create(r.Context(), u.ID, req.Name, Scope(req.Scopes), req.ExpiresAt)
 	switch {
 	case errors.Is(err, ErrInvalidScope):
-		errs.WriteHTTPError(w, errs.InvalidInput("scope must be one of: read, write, admin, inventory, runtime_events"))
+		errs.WriteHTTPError(w, errs.InvalidInput("scope must be one of: read, write, admin, inventory, runtime_events, iac"))
 		return
 	case errors.Is(err, ErrNameRequired):
 		errs.WriteHTTPError(w, errs.InvalidInput("name is required"))

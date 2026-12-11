@@ -178,11 +178,27 @@ func TestAPIKeyCreate_RuntimeEventsScopeIsAdminOnly(t *testing.T) {
 	require.Equal(t, http.StatusCreated, rec.Code)
 }
 
+func TestAPIKeyCreate_IaCScopeIsAdminOnly(t *testing.T) {
+	h := newTestHandler()
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleAnalyst} {
+		rec := httptest.NewRecorder()
+		h.Create(rec, createReq(role, "iac"))
+		require.Equal(t, http.StatusForbidden, rec.Code, "%s must not mint an iac key", role)
+	}
+	rec := httptest.NewRecorder()
+	h.Create(rec, createReq(auth.RoleAdmin, "iac"))
+	require.Equal(t, http.StatusCreated, rec.Code)
+}
+
+func TestScopeIaCMatchesAuth(t *testing.T) {
+	require.Equal(t, auth.ScopeIaC, string(ScopeIaC))
+}
+
 func TestScope_Valid(t *testing.T) {
-	for _, s := range []Scope{ScopeRead, ScopeWrite, ScopeAdmin, ScopeInventory, ScopeRuntimeEvents} {
+	for _, s := range []Scope{ScopeRead, ScopeWrite, ScopeAdmin, ScopeInventory, ScopeRuntimeEvents, ScopeIaC} {
 		require.True(t, s.Valid(), s)
 	}
-	for _, s := range []Scope{"", "inventory ", "Inventory", "root", "runtime_events ", "Runtime_Events"} {
+	for _, s := range []Scope{"", "inventory ", "Inventory", "root", "runtime_events ", "Runtime_Events", "IaC", "iac "} {
 		require.False(t, s.Valid(), s)
 	}
 }

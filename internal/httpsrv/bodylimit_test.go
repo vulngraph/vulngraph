@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/iacplan"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 )
@@ -126,4 +127,5 @@ func TestBodyLimitFor_MCPAdmitsAFullInventory(t *testing.T) {
 // own MaxBodyBytes matches: the transport cuts the body, the decoder never sees more.
 func TestBodyLimit_RuntimeEventsMatchesTheDecoder(t *testing.T) {
 	require.Equal(t, int64(runtimeevent.MaxBodyBytes), bodyLimitFor("/api/runtime-events/prod"))
+	require.Equal(t, int64(iacplan.MaxBodyBytes), bodyLimitFor("/api/iac/plan"), "a CI plan can be tens of megabytes")
 }

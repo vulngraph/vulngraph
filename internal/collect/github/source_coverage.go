@@ -2,6 +2,7 @@ package github
 
 import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
@@ -13,6 +14,26 @@ const (
 	kindImageBuild    = "declared_image_build"
 	kindCloudIdentity = "declared_cloud_identity"
 )
+
+// The IaC coverage kinds are not declared kinds: each carries the coverage of
+// one IaC source's scan (iacCoverageKinds). Terraform reads the files
+// kindTFResource reads (without depending on the state read) and is degraded
+// further by kindIaCTFEval, an evaluation that stopped early; manifests are
+// the reads kindK8sWorkload covers, degraded by kindK8sPosture for a manifest
+// read but not judged (a template, an undecodable object); Dockerfiles are the
+// reads kindImageBuild covers. kindIaCTFEval and kindK8sPosture are recorded
+// only when degraded.
+const (
+	kindIaCTFEval  = "iac_tf_eval"
+	kindK8sPosture = "iac_k8s_posture"
+)
+
+// iacCoverageKinds maps each IaC source to its coverage kind.
+var iacCoverageKinds = map[string]string{
+	"terraform":  "iac_terraform",
+	"kubernetes": "iac_kubernetes",
+	"dockerfile": "iac_dockerfile",
+}
 
 var declaredKinds = []string{kindK8sWorkload, kindTFResource, kindImageBuild, kindCloudIdentity}
 
@@ -87,8 +108,20 @@ func declaredCoverage(r repo, files map[string]string, state string) map[string]
 			out[kind] = v
 		}
 	}
+	out[iacCoverageKinds["terraform"]] = worseCoverage(out[kindTFResource], filesCoverage(files, kindIaCTFEval))
+	out[iacCoverageKinds["kubernetes"]] = worseCoverage(out[kindK8sWorkload], filesCoverage(files, kindK8sPosture))
+	out[iacCoverageKinds["dockerfile"]] = out[kindImageBuild]
 	out[kindTFResource] = worseCoverage(out[kindTFResource], state)
 	return out
+}
+
+// filesCoverage is an internal kind's coverage, which a read records only when
+// it degrades it.
+func filesCoverage(files map[string]string, kind string) string {
+	if v, ok := files[kind]; ok {
+		return v
+	}
+	return coverageComplete
 }
 
 // sourceCoverageMetadata is the coverage metadata of one github_repo asset: a
@@ -129,6 +162,29 @@ func markDeclaredComplete(result *collect.Result, repos []repo, coverage map[str
 		for _, kind := range declaredKinds {
 			if coverage[r.FullName][kind] == coverageComplete {
 				result.MarkComplete(r.FullName+"/"+declaredFamilies[kind], []string{kind}, counts[scope{r.FullName, kind}])
+			}
+		}
+	}
+}
+
+// markIaCScanComplete claims a repository's IaC findings complete per source
+// where every file of that source was read and judged: only then does the
+// absence of a finding the store holds prove the code no longer raises it. A
+// truncated tree, a file cap, an unread or unparsable file, a scan that ran
+// out of budget or a templated manifest claims nothing for its source, and
+// nothing more.
+func markIaCScanComplete(result *collect.Result, repos []repo, coverage map[string]map[string]string, findings []finding.Finding) {
+	counts := map[string]int{}
+	for _, f := range findings {
+		if f.Source == "iac" {
+			counts[f.ResourceID+"\x00"+f.Metadata[collect.IaCSourceKey]]++
+		}
+	}
+	for _, r := range repos {
+		for _, source := range collect.IaCSources {
+			if coverage[r.FullName][iacCoverageKinds[source]] == coverageComplete {
+				result.MarkComplete(r.FullName+"/"+collect.IaCFindingsFamily+"/"+source, []string{collect.IaCFindingType},
+					counts[r.FullName+"\x00"+source])
 			}
 		}
 	}

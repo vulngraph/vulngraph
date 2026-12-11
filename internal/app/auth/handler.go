@@ -219,12 +219,14 @@ func isMachineToken(token string) bool {
 }
 
 // ScopeInventory is the API key scope that may only submit package inventory.
-// ScopeRuntimeEvents is the one that may only deliver runtime sensor events.
-// Both read as viewer everywhere else; RequireAuth additionally refuses them on
+// ScopeRuntimeEvents is the one that may only deliver runtime sensor events,
+// and ScopeIaC the one that may only submit a Terraform plan. All read as
+// viewer everywhere else; RequireAuth additionally refuses them on
 // every route outside their entry in restrictedKeyScopes.
 const (
 	ScopeInventory     = "inventory"
 	ScopeRuntimeEvents = "runtime_events"
+	ScopeIaC           = "iac"
 )
 
 // restrictedScope is what a restricted key scope may reach: the routes as the
@@ -249,6 +251,10 @@ var restrictedKeyScopes = map[string]restrictedScope{
 		routes:  map[string]bool{"POST /api/runtime-events/{cluster}": true},
 		refusal: "a runtime_events API key may only deliver runtime events",
 	},
+	ScopeIaC: {
+		routes:  map[string]bool{"PUT /api/iac/plan": true},
+		refusal: "an iac API key may only submit a Terraform plan",
+	},
 }
 
 // RestrictedScopeRoutes lists, per restricted key scope, the route patterns it
@@ -271,7 +277,7 @@ func APIKeyScopeToRole(scope string) Role {
 		return RoleAdmin
 	case "write":
 		return RoleAnalyst
-	case ScopeInventory, ScopeRuntimeEvents:
+	case ScopeInventory, ScopeRuntimeEvents, ScopeIaC:
 		return RoleViewer
 	default:
 		return RoleViewer

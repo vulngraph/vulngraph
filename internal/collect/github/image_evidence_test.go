@@ -168,7 +168,8 @@ func harvestImages(t *testing.T, files map[string]string) map[string]map[string]
 	t.Helper()
 	c := &Collector{harvestFiles: func(context.Context, string, string, repo) map[string]string { return files }}
 	out := map[string]map[string]string{}
-	for _, a := range c.collectRepoHarvest(context.Background(), "", "", []repo{{FullName: "org/app", Name: "app", DefaultBranch: "main"}}) {
+	assets, _ := c.collectRepoHarvest(context.Background(), "", "", []repo{{FullName: "org/app", Name: "app", DefaultBranch: "main"}})
+	for _, a := range assets {
 		if a.Type == kindImageBuild {
 			out[a.Metadata["image"]] = a.Metadata
 		}

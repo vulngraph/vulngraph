@@ -3,6 +3,19 @@
 Gaps that affect what Vulngraph reports, with what it does about each. Per-feature
 limits are in [capabilities](capabilities.md).
 
+- **IaC scanning judges what one repository declares.** Modules from a registry or git are
+  not fetched, Helm charts are not rendered (a templated manifest is a coverage gap that keeps the
+  repository's IaC findings open), and CloudFormation, Bicep, Pulumi and CDK are not read. Only
+  `terraform.tfvars` and `*.auto.tfvars` are loaded; a `-var-file` is a per-run choice. A setting
+  applied from another repository or by hand is invisible, so an IaC finding can fire where the
+  live resource is compliant. A module directory no file in the repository calls is judged on
+  its variable defaults, as if applied as a root module, so a reusable module meant for other
+  repositories can raise findings its callers would not. Kustomize directories are not rendered
+  and count as a gap, like Helm charts. A repository whose Terraform evaluation exceeds the
+  per-scan budget is scanned partially and its Terraform findings stay open. Terraform resources
+  whose type has no translator are not judged,
+  and Terraform state drift (`declared_not_live` for a state resource with no live asset) is
+  not reported.
 - **Lateral reachability inside a network is partial.** The security-group path queries
   (`lateral_movement_via_sg`, `databases_reachable_from_internet`) follow AWS ingress rules that
   name a security group, including a group naming itself. Sharing a security group is not a

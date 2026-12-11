@@ -27,6 +27,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
 	"github.com/vulngraph/vulngraph/internal/app/govern"
+	"github.com/vulngraph/vulngraph/internal/app/iacplan"
 	"github.com/vulngraph/vulngraph/internal/app/identity"
 	"github.com/vulngraph/vulngraph/internal/app/intel"
 	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
@@ -84,6 +85,9 @@ type Handlers struct {
 	// RuntimeEvents takes Falco and Tetragon events a customer's forwarder
 	// delivers (runtime_events-scoped API keys only); nil skips registration.
 	RuntimeEvents *runtimeevent.Handler
+	// IaCPlan judges a Terraform plan a CI job submits (iac-scoped API keys
+	// only); nil skips registration.
+	IaCPlan *iacplan.Handler
 	// DiskScan serves agentless disk-scan results and the per-connector opt-in;
 	// nil skips registration.
 	DiskScan   *diskscan.Handler
@@ -184,6 +188,11 @@ func newMux(h Handlers) *http.ServeMux {
 	if h.PkgInv != nil {
 		mux.HandleFunc("PUT /api/assets/{id}/package-inventory", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.PkgInv.PutForAsset)))
 		mux.HandleFunc("PUT /api/package-inventory", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.PkgInv.Put)))
+	}
+	// A Terraform plan from CI. Same shape as the package-inventory routes: the
+	// key maps to viewer, the handler requires the iac scope itself.
+	if h.IaCPlan != nil {
+		mux.HandleFunc("PUT /api/iac/plan", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.IaCPlan.Put)))
 	}
 	// Runtime events from a customer's own sensors, through a forwarder. Same
 	// shape as the package-inventory routes: the key maps to viewer, the handler

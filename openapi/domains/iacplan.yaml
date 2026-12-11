@@ -1,0 +1,77 @@
+# Terraform plan judgement (internal/app/iacplan): a CI job submits the output
+# of `terraform show -json <planfile>`; the planned resources are translated
+# onto the asset types the live collectors produce and run through the live
+# posture checks. Nothing is stored and only counts are audited. The route
+# needs an iac-scoped API key minted by an admin; a session, or a key of any
+# other scope, gets 403. See docs/iac-plan.md.
+components:
+  pathItems:
+    putIaCPlan:
+      put:
+        operationId: putIaCPlan
+        tags: [iacplan]
+        summary: Judge a Terraform plan with the live posture checks
+        description: >
+          Values are the plan's: what the plan knows only after apply is
+          unknown, and a check that reads it is counted in checks_unknown,
+          never reported clean. A value the plan marks sensitive, or whose
+          attribute name says it is a credential, is dropped unread. Resources
+          the plan deletes are not judged. Each finding names the live check
+          ID the deployed resource would be judged by. Limits: 32 MiB body, 30
+          requests a minute per key (bursting 5), and three plans judged at once
+          across all keys (429 with a short Retry-After when all are busy).
+        parameters:
+          - name: fail_on
+            in: query
+            required: false
+            description: The lowest severity that makes `failed` true.
+            schema: { type: string, enum: [info, low, medium, high, critical] }
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                description: '`terraform show -json` output of a saved plan.'
+                required: [format_version]
+                properties:
+                  format_version: { type: string }
+                  resource_changes: { type: array, items: { type: object } }
+                  configuration: { type: object }
+        responses:
+          '200':
+            description: The plan's findings.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/IaCPlanResult' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '413': { description: Body over 32 MiB., content: { application/problem+json: { schema: { $ref: '../openapi.yaml#/components/schemas/Problem' } } } }
+          '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
+
+  schemas:
+    IaCPlanResult:
+      type: object
+      additionalProperties: false
+      required: [findings, resources, checks_evaluated, checks_unknown, fail_on, failed]
+      properties:
+        findings:
+          type: array
+          items: { $ref: '#/components/schemas/IaCPlanFinding' }
+        resources: { type: integer, description: Planned resources a translator read. }
+        checks_evaluated: { type: integer, description: 'Resource and check pairs a check settled.' }
+        checks_unknown: { type: integer, description: 'Resource and check pairs a check could not settle before apply. Not clean.' }
+        fail_on: { type: string, description: The fail_on threshold asked for; empty for none. }
+        failed: { type: boolean, description: Whether a finding is at or above fail_on; false without a threshold. }
+    IaCPlanFinding:
+      type: object
+      additionalProperties: false
+      required: [check_id, title, severity, resource, asset_type, remediation]
+      properties:
+        check_id: { type: string, description: The live posture check ID. }
+        title: { type: string }
+        severity: { type: string, enum: [info, low, medium, high, critical] }
+        resource: { type: string, description: 'Plan address, e.g. module.net.aws_security_group.web[0].' }
+        asset_type: { type: string, description: The live asset type the check judged. }
+        remediation: { type: string }

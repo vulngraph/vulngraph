@@ -5875,9 +5875,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestParseHCL_NestedForNotEvaluated", Pkg: "./internal/scanner/iac",
-		File: "internal/scanner/iac/terraform.go",
-		Old:  "\t\tif hasFor(attr.Expr) {\n",
-		New:  "\t\tif false && hasFor(attr.Expr) {\n",
+		File: "internal/scanner/iac/terraform_eval.go",
+		Old:  "\tif hasFor(expr) {\n\t\treturn cty.NilVal, false\n",
+		New:  "\tif false && hasFor(expr) {\n\t\treturn cty.NilVal, false\n",
 		Why: "a few hundred bytes of nested for expressions in a repository's .tf keep the scan evaluating for hours, " +
 			"with no context to cancel it",
 	},

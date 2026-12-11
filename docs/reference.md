@@ -39,6 +39,7 @@ To understand the code, start here, in this order:
   Kubernetes, Oracle Cloud and Cloudflare, including workload identity.
 - [`connector-change-events.md`](connector-change-events.md) — refresh a connector from signed provider
   change notifications.
+- [`iac-plan.md`](iac-plan.md) — send a Terraform plan from CI and fail the build on posture findings
 - [`runtime-events.md`](runtime-events.md) — send Falco or Tetragon events to Vulngraph and see them
   on the workload they happened on.
 - [`../ROADMAP.md`](../ROADMAP.md) — where the project is heading, and what it will not do.

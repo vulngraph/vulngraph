@@ -8,12 +8,25 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1] / "website"
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-# A script names a plain relative path: no query, fragment, scheme, escape or space.
-SCRIPT_SRC = re.compile(r"[A-Za-z0-9._/-]+\.js")
-SCRIPT_ATTRS = {"src", "defer", "async", "type"}
-URL_ATTRS = ("href", "src", "xlink:href")
+# The one script form allowed: <script src="name.js" defer>, a lowercase
+# relative path of plain segments (no dot segments, query, fragment, scheme,
+# escape or space) to a file under website/.
+SCRIPT_SRC = re.compile(r"[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*\.js")
+SCRIPT_ATTRS = {"src", "defer"}
+# Elements that run, embed or restyle content, or hide markup from this
+# parser (raw-text elements), none of which the page uses.
+BANNED_TAGS = {
+    "iframe", "frame", "frameset", "portal", "form", "object", "embed", "applet", "base", "style",
+    "textarea", "xmp", "plaintext", "noscript", "template", "animate", "set", "animatemotion", "animatetransform",
+}
+# Attributes the browser fetches or navigates to. srcset-like values list
+# several URLs, separated by commas, each followed by a descriptor.
+URL_ATTRS = ("href", "src", "xlink:href", "poster", "background", "ping", "formaction", "action", "data",
+             "manifest", "cite", "longdesc", "code", "codebase")
+SRCSET_ATTRS = ("srcset", "imagesrcset")
 # Browsers drop ASCII whitespace and control characters inside a URL scheme.
 URL_IGNORED = re.compile(r"[\x00-\x20\x7f]")
+SCRIPT_TEXT = re.compile(r"<\s*script", re.I)
 STAR_BADGE = "https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&label=stars&color=6ce3ca&labelColor=172326"
 
 
@@ -23,7 +36,9 @@ class Page(HTMLParser):
         self.ids = set()
         self.urls = []
         self.scripts = []
+        self.script_tags = 0
         self.in_script = False
+        self.svg = 0
         self.h1 = 0
         self.viewport = False
         self.description = False
@@ -31,6 +46,9 @@ class Page(HTMLParser):
         self.lang = False
 
     def handle_starttag(self, tag, attrs):
+        # Browsers keep the FIRST of two same-named attributes, a dict the last.
+        names = [name for name, _ in attrs]
+        assert len(names) == len(set(names)), f"Duplicate attribute on <{tag}>: {names}"
         attrs = dict(attrs)
         if tag == "html":
             self.lang = attrs.get("lang") == "en"
@@ -38,24 +56,23 @@ class Page(HTMLParser):
             self.title = True
         if tag == "h1":
             self.h1 += 1
-        # <base> would re-point every relative URL, the script's included.
-        assert tag not in {"iframe", "form", "object", "embed", "base"}, f"Unexpected active content: {tag}"
-        # The only script is a same-origin file under website/, named by a
-        # relative src. Inline code, handlers and javascript: URLs stay banned.
+        assert tag not in BANNED_TAGS, f"Unexpected active content: {tag}"
         for name, value in attrs.items():
             assert not name.startswith("on"), f"Inline event handler: {name}"
+            assert name not in {"style", "http-equiv"}, f"Unexpected attribute: {name}"
             scheme = URL_IGNORED.sub("", value or "").lower()
             assert not scheme.startswith(("javascript:", "vbscript:")), f"Script URL in {name}"
-        if tag == "meta":
-            assert (attrs.get("http-equiv") or "").strip().lower() != "refresh", "meta refresh"
         if tag == "script":
+            self.script_tags += 1
             src = attrs.get("src") or ""
-            # An SVG script loads from href or xlink:href, so only src is allowed.
-            assert set(attrs) <= SCRIPT_ATTRS, f"Script attributes beyond {sorted(SCRIPT_ATTRS)}: {sorted(set(attrs) - SCRIPT_ATTRS)}"
-            assert (attrs.get("type") or "text/javascript") in {"text/javascript", "module"}, f"Script type: {attrs.get('type')}"
-            assert SCRIPT_SRC.fullmatch(src) and not src.startswith("/"), f"Script must be a relative same-origin .js file: {src!r}"
+            assert not self.svg, "Script inside <svg>"
+            assert set(attrs) <= SCRIPT_ATTRS and "src" in attrs, f"Script attributes must be src and optional defer: {sorted(attrs)}"
+            assert attrs.get("defer") in (None, ""), "defer takes no value"
+            assert SCRIPT_SRC.fullmatch(src), f"Script must be a relative same-origin .js file: {src!r}"
             self.scripts.append(src)
             self.in_script = True
+        if tag == "svg":
+            self.svg += 1
         if "id" in attrs:
             assert attrs["id"] not in self.ids, f"Duplicate ID: {attrs['id']}"
             self.ids.add(attrs["id"])
@@ -65,17 +82,29 @@ class Page(HTMLParser):
         if tag == "img":
             assert "alt" in attrs, "Image requires alt text (empty only for decorative images)"
             assert "width" in attrs and "height" in attrs, "Image dimensions must reserve layout space"
+        if tag == "link" and attrs.get("rel") == "canonical":
+            assert set(attrs) == {"rel", "href"}, f"Canonical link takes only rel and href: {sorted(attrs)}"
+        canonical = tag == "link" and attrs.get("rel") == "canonical"
         for key in URL_ATTRS:
             if key in attrs:
-                self.urls.append((tag, key, attrs[key], (attrs.get("rel") or "").lower()))
+                self.urls.append((tag, key, attrs[key], canonical, self.svg > 0))
+        for key in SRCSET_ATTRS:
+            for candidate in (attrs.get(key) or "").split(","):
+                url = candidate.strip().split(" ")[0]
+                if url:
+                    self.urls.append((tag, key, url, False, self.svg > 0))
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
         self.in_script = False
+        if tag == "svg":
+            self.svg -= 1
 
     def handle_endtag(self, tag):
         if tag == "script":
             self.in_script = False
+        if tag == "svg" and self.svg:
+            self.svg -= 1
 
     def handle_data(self, data):
         assert not (self.in_script and data.strip()), "Inline script content"
@@ -92,18 +121,23 @@ def check(html, root=ROOT):
     page = Page()
     page.feed(html)
     page.close()
+    # "<script" text the parser did not read as a script element (in a comment,
+    # CDATA, a title, a broken tag) is markup this check cannot vouch for.
+    assert len(SCRIPT_TEXT.findall(html)) == page.script_tags, "Script markup outside a script element"
     assert page.h1 == 1 and page.title and page.viewport and page.description and page.lang
-    for tag, attr, url, rel in page.urls:
+    for tag, attr, url, canonical, in_svg in page.urls:
         parsed = urlsplit(url)
-        if parsed.scheme or parsed.netloc:
-            assert parsed.scheme == "https", f"Non-HTTPS destination: {url}"
-            # External URLs are links a person follows, the canonical address,
-            # and the star badge; nothing else the browser would load.
+        # A backslash reads as a slash, so "\\host" and "/\\host" are external.
+        if parsed.scheme or parsed.netloc or "\\" in url or url.strip() != url:
+            assert parsed.scheme == "https" and parsed.netloc, f"Non-HTTPS or malformed destination: {url!r}"
+            # External URLs are HTML links a person follows, the canonical
+            # address and the star badge; nothing else the browser would load.
             if tag == "img" and attr == "src":
                 assert url == STAR_BADGE, f"Only the public repository star badge may be external: {url}"
             else:
-                assert (tag == "a" and attr == "href") or (tag == "link" and rel == "canonical"), f"External resource: <{tag} {attr}={url!r}>"
+                assert not in_svg and ((tag == "a" and attr == "href") or (canonical and attr == "href")), f"External resource: <{tag} {attr}={url!r}>"
             continue
+        assert not url.startswith("//"), f"Protocol-relative URL: {url}"
         if parsed.path:
             target = (root / unquote(parsed.path)).resolve()
             assert target.is_relative_to(root.resolve()) and target.exists(), f"Missing or unsafe local path: {url}"

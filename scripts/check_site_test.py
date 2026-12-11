@@ -51,9 +51,76 @@ class CheckSiteTest(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(AssertionError):
                 self.page(body)
 
-    def test_module_and_self_closing_scripts_are_read(self):
-        self.assertEqual(["demo.js"], self.page('<script type="module" src="demo.js"></script>').scripts)
-        self.assertEqual(["demo.js"], self.page('<svg><script src="demo.js"/></svg><p>text after</p>').scripts)
+    def rejects(self, *bodies):
+        for body in bodies:
+            with self.subTest(body=body), self.assertRaises(AssertionError):
+                self.page(body)
+
+    def test_only_src_and_defer_on_a_top_level_script(self):
+        self.rejects(
+            '<script type="module" src="demo.js"></script>',
+            '<script src="demo.js" async></script>',
+            '<script src="demo.js" type=""></script>',
+            '<script src="demo.js" defer="javascript:alert(1)"></script>',
+            '<svg><script src="demo.js"/></svg>',
+            '<svg><script src="demo.js"/>alert(1)</svg>',
+            '<script src="./demo.js"></script>',
+            '<script src="a/../demo.js"></script>',
+            '<script src="DEMO.JS"></script>',
+            '<script src=".js"></script>',
+        )
+
+    def test_duplicate_attributes_are_rejected(self):
+        # Browsers use the first of two same-named attributes; a dict keeps the last.
+        self.rejects(
+            '<script src="https://evil.example/x.js" src="demo.js"></script>',
+            '<script src="//evil.example/x.js" src="demo.js"></script>',
+            '<a href="javascript:alert(1)" href="#">x</a>',
+            '<script type="text/plain" type="module" src="demo.js"></script>',
+            '<meta http-equiv="refresh" http-equiv="x" content="0;url=https://evil.example/">',
+            '<link rel="stylesheet" rel="canonical" href="https://evil.example/x.css">',
+            '<img src="https://evil.example/x.png" src="a" alt="" width="1" height="1">',
+        )
+
+    def test_script_markup_hidden_from_the_parser_is_rejected(self):
+        self.rejects(
+            "<!--<script>alert(1)</script>-->",
+            "<![CDATA[<script>alert(1)</script>]]>",
+            "<title><script>alert(1)</script></title>",
+            "<textarea><script>alert(1)</script></textarea>",
+            "<scr<script>ipt>alert(1)</script>",
+            '<script src="demo.js"></script ><script>alert(1)</script>',
+        )
+
+    def test_styles_and_other_url_attributes_cannot_load_external_content(self):
+        self.rejects(
+            "<style>@import url(https://evil.example/x.css);</style>",
+            "<svg><style>@import url(https://evil.example/x.css);</style></svg>",
+            '<p style="background:url(https://evil.example/x.png)">x</p>',
+            '<p style="background:url(javascript:alert(1))">x</p>',
+            '<img src="demo.js" srcset="demo.js 1x, https://evil.example/x.png 2x" alt="" width="1" height="1">',
+            '<picture><source srcset="https://evil.example/x.png"></picture>',
+            '<link rel="preload" as="image" imagesrcset="https://evil.example/x.png 1x">',
+            '<link rel="canonical" href="https://vulngraph.ai/" imagesrcset="https://evil.example/x.png 1x">',
+            '<link rel="CANONICAL" href="https://evil.example/">',
+            '<video poster="https://evil.example/x.png"></video>',
+            '<div background="https://evil.example/x.png">x</div>',
+            '<a href="#" ping="https://evil.example/">x</a>',
+            '<button formaction="https://evil.example/">x</button>',
+            '<svg><a href="https://evil.example/">x</a></svg>',
+            '<img src="//evil.example/x.png" alt="" width="1" height="1">',
+            '<img src="\\\\evil.example/x.png" alt="" width="1" height="1">',
+            '<img src="/\\evil.example/x.png" alt="" width="1" height="1">',
+            '<a href="data:text/html,x">x</a>',
+            '<meta http-equiv="Content-Security-Policy" content="script-src *">',
+        )
+
+    def test_svg_animation_is_banned(self):
+        self.rejects(
+            '<svg><a><animate attributeName="href" values="#;javascript:alert(1)"/></a></svg>',
+            '<svg><a><set attributeName="href" to=" javascript:alert(1)"/></a></svg>',
+            '<svg><animateMotion dur="1s"/></svg>',
+        )
 
     def test_only_links_canonical_and_the_badge_are_external(self):
         self.page('<a href="https://example.com/">x</a><link rel="canonical" href="https://vulngraph.ai/">')

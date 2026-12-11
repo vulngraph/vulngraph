@@ -285,7 +285,7 @@ export interface paths {
         get?: never;
         /**
          * Judge a Terraform plan with the live posture checks
-         * @description Values are the plan's: what the plan knows only after apply is unknown, and a check that reads it is counted in checks_unknown, never reported clean. A value the plan marks sensitive, or whose attribute name says it is a credential, is dropped unread. Resources the plan deletes are not judged. Each finding names the live check ID the deployed resource would be judged by. Limits: 32 MiB body, 30 requests a minute per key (bursting 5), and three plans judged at once across all keys (429 with a short Retry-After when all are busy).
+         * @description Values are the plan's: what the plan knows only after apply is unknown, and a check that reads it is counted in checks_unknown, never reported clean. A value the plan marks sensitive, or whose attribute name says it is a credential, is dropped unread. Resources the plan deletes are not judged. Each finding names the live check ID the deployed resource would be judged by. Limits: 32 MiB body, 30 requests a minute per key (bursting 5), four plan bodies held and three plans judged at once across all keys (429 with a short Retry-After when all are busy).
          */
         put: operations["putIaCPlan"];
         post?: never;

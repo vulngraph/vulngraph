@@ -36,19 +36,25 @@ const (
 // per-key request rate alone does not bound the serve pod's memory.
 const maxConcurrentPlans = 3
 
+// maxBufferedPlans bounds the plan bodies held in memory at once across every
+// key, read but not yet judged: each is up to MaxBodyBytes, so this caps them
+// at maxBufferedPlans × MaxBodyBytes whatever the request rate.
+const maxBufferedPlans = 4
+
 // Service judges submitted plans.
 type Service struct {
 	audit    Auditor
 	keys     Limiter // per key, charged before the body is read
 	refusals Limiter
-	slots    chan struct{}
+	slots    chan struct{} // plans being judged
+	buffers  chan struct{} // plan bodies held in memory
 }
 
 // NewService wires a Service. keys is the per-key request budget, charged
 // before the body is decoded.
 func NewService(audit Auditor, keys Limiter) *Service {
 	return &Service{audit: audit, keys: keys, refusals: auth.NewKeyedLimiter(refusalAuditPerMinute, refusalAuditBurst),
-		slots: make(chan struct{}, maxConcurrentPlans)}
+		slots: make(chan struct{}, maxConcurrentPlans), buffers: make(chan struct{}, maxBufferedPlans)}
 }
 
 // Submit decodes the plan in body — only once the key may submit and is
@@ -74,11 +80,17 @@ func (s *Service) submit(p Principal, body io.Reader, failOn string) (Result, er
 	if failOn != "" && !ValidFailOn(failOn) {
 		return Result{}, fmt.Errorf("%w: fail_on must be one of info, low, medium, high, critical", ErrInvalid)
 	}
-	// The body is read in full, bounded by the route's MaxBytesReader, before
-	// a slot is taken, so a slow sender cannot hold one. The rate token is
-	// already spent by then and a busy refusal keeps it: charging after the
-	// read would let a key over its budget make the server read 32 MiB per
-	// request for free.
+	// The body is read in full, bounded by the route's MaxBytesReader, into one
+	// of maxBufferedPlans buffers, before a judge slot is taken, so a slow
+	// sender cannot hold a slot. The rate token is already spent by then and a
+	// busy refusal keeps it: charging after the read would let a key over its
+	// budget make the server read 32 MiB per request for free.
+	select {
+	case s.buffers <- struct{}{}:
+		defer func() { <-s.buffers }()
+	default:
+		return Result{}, ErrBusy
+	}
 	raw, err := io.ReadAll(body)
 	if err != nil {
 		if errors.As(err, new(*http.MaxBytesError)) {

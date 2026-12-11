@@ -6112,8 +6112,14 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSubmit_BusyWhenEverySlotIsInUse", Pkg: "./internal/app/iacplan",
 		File: "internal/app/iacplan/service.go",
-		Old:  "\tdefault:\n\t\treturn Result{}, ErrBusy\n", New: "\tdefault:\n",
-		Why: "with no slot bound, any number of 32 MiB plans decode at once and exhaust the serve pod's memory",
+		Old:  "\tcase s.slots <- struct{}{}:\n\t\tdefer func() { <-s.slots }()\n\tdefault:\n\t\treturn Result{}, ErrBusy\n", New: "\tcase s.slots <- struct{}{}:\n\t\tdefer func() { <-s.slots }()\n\tdefault:\n",
+		Why: "with no judge slot bound, any number of read plans decode and translate at once, each to several times its 32 MiB body",
+	},
+	{
+		Guard: "TestSubmit_BusyWhenEveryBufferIsInUse", Pkg: "./internal/app/iacplan",
+		File: "internal/app/iacplan/service.go",
+		Old:  "\tcase s.buffers <- struct{}{}:\n\t\tdefer func() { <-s.buffers }()\n\tdefault:\n\t\treturn Result{}, ErrBusy\n", New: "\tcase s.buffers <- struct{}{}:\n\t\tdefer func() { <-s.buffers }()\n\tdefault:\n",
+		Why: "with no buffer bound, every in-flight plan request holds its 32 MiB body in memory, bounded only by the request rate",
 	},
 	{
 		Guard: "TestParsePlan_SensitiveAtAnyDepth", Pkg: "./internal/scanner/iac",

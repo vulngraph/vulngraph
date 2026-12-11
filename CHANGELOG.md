@@ -281,6 +281,14 @@ contain breaking changes; they are called out in its entry.
   truncated or partial scan, or a check that went unknown, closes nothing. Findings of the
   retired Terraform rules (security group, RDS, EBS, KMS, IAM), and module resources recorded
   under the old address-only ID, close as `provider_closed`.
+- Terraform functions get their arguments converted to their parameter types again (a regression in
+  the evaluation budget broke `sort`, `distinct`, `compact`, `zipmap`, `upper(5)` and similar, and
+  `try` then decided on its fallback). `try` now takes its first expression or is unknown, never a
+  fallback, and `can` is true or unknown; both nest at most two deep. No tuple, object or value holds
+  more than 1,000 elements: anything larger is unknown, and so is what reads it. `index` is no longer
+  offered (cty's function of that name is the `collection[key]` operator, not Terraform's).
+- The bespoke Terraform rules convert `"true"`/`"false"` strings to bools and numbers or bools to
+  strings, as Terraform does, and are undecided on any other kind.
 - Terraform evaluation charges every built-in function call, nested calls included, to the per-scan
   budget: nested `jsonencode` could allocate gigabytes from a few hundred bytes, and `distinct` or a
   large literal converted to a list cost minutes per attribute. Expressions nest at most 64 nodes and
@@ -289,7 +297,7 @@ contain breaking changes; they are called out in its entry.
   unresolved attribute as undecided, so `acl = var.acl` no longer closes a public-ACL finding as
   fixed.
 - `PUT /api/iac/plan` reads and bounds the body before taking one of its three plan slots, so a slow
-  sender cannot hold a slot. Kustomize directories are recognised by `kustomization.yaml` or
+  sender cannot hold a slot, and holds at most four bodies in memory at once across all keys. Kustomize directories are recognised by `kustomization.yaml` or
   `kustomization.yml`; an extensionless `Kustomization` file is not read.
 - A disabled user signing in through oauth2-proxy gets 403 `account disabled`, as on the IAP and
   Okta paths, instead of a 401 that sent the browser back through the proxy sign-in.

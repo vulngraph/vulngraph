@@ -2556,6 +2556,20 @@ var mutations = []Mutation{
 		Why:  "the peers read filters alert-only findings only in its inner IN subquery, so the outer read of findings is not itself filtered",
 	},
 	{
+		Guard: "TestAlertDelivery_UndeliveredRotates", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/alert_delivery.go",
+		Old:  "\tstart := d.cursor\n",
+		New:  "\tstart := \"\"\n\t_ = d.cursor\n",
+		Why:  "every sweep starts from the lowest id, so alerts there that keep failing fill each batch and higher ids are never sent",
+	},
+	{
+		Guard: "TestAlertDelivery_UndeliveredTimeBudget", Pkg: "./internal/app/runtimeevent",
+		File: "internal/app/runtimeevent/alert_delivery.go",
+		Old:  "\t\tif d.now().Sub(began) > sweepReadBudget {\n",
+		New:  "\t\tif false {\n",
+		Why:  "the sweep reads up to its page bound whatever the time, so a slow ClickHouse runs it past the job's 2-minute timeout and nothing found is enqueued",
+	},
+	{
 		Guard: "TestChartRuntimeEventFindingsOffByDefault", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/values.yaml",
 		Old:  "  runtimeEventFindings: \"off\"\n",

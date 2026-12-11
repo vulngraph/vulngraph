@@ -15,7 +15,7 @@ import (
 // judges each candidate by all of its versions.
 const openAlertOnlySince = `SELECT id FROM findings
 	WHERE source = '` + AlertOnlySource + `' AND id > ? AND id IN (
-		SELECT id FROM findings WHERE source = '` + AlertOnlySource + `' AND detected_at >= ?
+		SELECT id FROM findings WHERE source = '` + AlertOnlySource + `' AND id > ? AND detected_at >= ?
 	)
 	GROUP BY id
 	HAVING min(detected_at) >= ? AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
@@ -37,7 +37,7 @@ func (r *CHRepo) OpenAlertOnlySince(ctx context.Context, since time.Time, after 
 			ids = append(ids, id)
 		}
 		return rows.Err()
-	}, openAlertOnlySince, after, since.UTC(), since.UTC(), limit)
+	}, openAlertOnlySince, after, after, since.UTC(), since.UTC(), limit)
 	if err != nil {
 		return nil, fmt.Errorf("OpenAlertOnlySince: %w", err)
 	}

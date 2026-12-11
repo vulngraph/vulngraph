@@ -218,3 +218,48 @@ func TestAlertDelivery_RecordSurvivesCancel(t *testing.T) {
 	require.NoError(t, l.recordCtx, "the record is written under a live context")
 	require.True(t, l.sent["rt-1"])
 }
+
+// Alerts at the low end of the id range that keep failing cannot starve the
+// rest: each sweep resumes after the last id it returned, and wraps round.
+func TestAlertDelivery_UndeliveredRotates(t *testing.T) {
+	d, fs, _, _ := deliveryRig()
+	for i := range 1500 {
+		fs.open = append(fs.open, fmt.Sprintf("rt-%05d", i))
+	}
+	first, err := d.Undelivered(context.Background())
+	require.NoError(t, err)
+	require.Len(t, first, maxUndelivered)
+	require.Equal(t, "rt-00999", first[len(first)-1])
+
+	// None of them was delivered (every send keeps failing): the next sweep
+	// still reaches the higher ids first, then wraps.
+	second, err := d.Undelivered(context.Background())
+	require.NoError(t, err)
+	require.Len(t, second, maxUndelivered)
+	require.Equal(t, "rt-01000", second[0])
+	require.Equal(t, "rt-01499", second[499])
+	require.Equal(t, "rt-00000", second[500], "wrapped round to the start")
+}
+
+// The read stops at its time budget, well inside the sweep job's timeout,
+// returns what it has, and the next sweep resumes where it stopped.
+func TestAlertDelivery_UndeliveredTimeBudget(t *testing.T) {
+	d, fs, _, l := deliveryRig()
+	for i := range 5000 {
+		id := fmt.Sprintf("rt-%05d", i)
+		fs.open = append(fs.open, id)
+		if i%10 != 0 {
+			l.sent[id] = true
+		}
+	}
+	clock := now
+	d.now = func() time.Time { clock = clock.Add(25 * time.Second); return clock }
+	ids, err := d.Undelivered(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 2, fs.pages, "the third page would start past the one-minute budget")
+	require.Len(t, ids, 200)
+	require.Equal(t, "rt-01990", ids[len(ids)-1])
+	next, err := d.Undelivered(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "rt-02000", next[0], "resumes after the stop")
+}

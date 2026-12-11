@@ -6278,7 +6278,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollectionSizeGates", Pkg: "./internal/scanner/iac",
 		File: "internal/scanner/iac/terraform_bounds.go",
-		Old:  "if size > maxValueBytes || elementCount(v) > maxElements || !m.charge(size) {", New: "if size > maxValueBytes || !m.charge(size) {",
+		Old:  "if !charged || size > maxValueBytes || elementCount(v) > maxElements {", New: "if !charged || size > maxValueBytes {",
 		Why: "a function that builds a collection past the element bound hands a quadratic input to every expression that reads it",
 	},
 	{

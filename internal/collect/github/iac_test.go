@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/internal/scanner/iac"
 )
 
 func TestIsTestFixturePath(t *testing.T) {
@@ -235,4 +237,35 @@ func TestIaCScanBudgetSpentWithholdsTheTerraformClaim(t *testing.T) {
 	_, k8s := scopes["org/app/"+collect.IaCFindingsFamily+"/kubernetes"]
 	require.False(t, tf)
 	require.True(t, k8s)
+}
+
+// Terraform that crashes the parser ends only the sandboxed child: the
+// collector carries on, the Terraform claim is withheld so nothing closes,
+// and a coverage finding says why. Input nested past the cap is left out
+// before parsing, with the same outcome.
+func TestIaCScanCrashOrCapIsAGapNotADeadWorker(t *testing.T) {
+	for name, tc := range map[string]struct{ file, reason string }{
+		"parser crash": {"resource \"x\" \"y\" {\n  a = " + strings.Repeat("true?1:", 140000) + "1\n}\n", "stopped"},
+		"nesting cap":  {"resource \"x\" \"y\" {\n  a = " + strings.Repeat("(", 300) + "1" + strings.Repeat(")", 300) + "\n}\n", "infra/bomb.tf: nested more than"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newDerivationRepo("tree-1")
+			repo.files["infra/bomb.tf"] = tc.file
+			estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
+
+			res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), derivationState())
+
+			_, claimed := completedScopes(res)["org/app/"+collect.IaCFindingsFamily+"/terraform"]
+			require.False(t, claimed)
+			var gap *finding.Finding
+			for i, f := range res.Findings {
+				if f.CheckID == iac.RuleScanIncomplete {
+					gap = &res.Findings[i]
+				}
+			}
+			require.NotNil(t, gap)
+			require.Contains(t, gap.Description, tc.reason)
+			require.Equal(t, "iac:org/app:terraform:"+iac.RuleScanIncomplete, gap.ID)
+		})
+	}
 }

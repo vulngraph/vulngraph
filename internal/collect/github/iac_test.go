@@ -1,6 +1,7 @@
 package github
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -46,35 +47,43 @@ func TestIsTestFixturePath(t *testing.T) {
 	}
 }
 
-// The IaC findings of a repository are claimed complete only when every
-// Terraform file was read and parsed. Anything less — a truncated tree, an
-// oversized or unreadable file, a file that does not parse — claims nothing,
-// so the sync worker cannot read a finding's absence as a fix. The state read
-// is a different question and does not gate the claim.
+// The IaC findings of a repository are claimed complete per source, only when
+// every file of that source was read and judged. Anything less — a truncated
+// tree, an oversized or unreadable file, a file that does not parse, a Helm
+// template — claims nothing for that source, so the sync worker cannot read a
+// finding's absence as a fix; the other sources are unaffected. The state
+// read is a different question and does not gate the claim.
 func TestIaCScanIsClaimedCompleteOnlyWhenEveryFileWasScanned(t *testing.T) {
-	const scope = "org/app/" + collect.IaCFindingsFamily
+	all := map[string]bool{"terraform": true, "kubernetes": true, "dockerfile": true}
+	without := func(sources ...string) map[string]bool {
+		out := map[string]bool{"terraform": true, "kubernetes": true, "dockerfile": true}
+		for _, s := range sources {
+			out[s] = false
+		}
+		return out
+	}
 	for name, tc := range map[string]struct {
 		edit  func(*derivationRepo)
 		state func() *fakeTFStateReader
-		want  bool
+		want  map[string]bool
 	}{
-		"complete read":          {func(*derivationRepo) {}, derivationState, true},
-		"no terraform at all":    {func(r *derivationRepo) { delete(r.files, "infra/main.tf"); delete(r.files, "infra/insecure.tf") }, derivationState, true},
-		"state unread":           {func(*derivationRepo) {}, func() *fakeTFStateReader { return nil }, true},
-		"tree truncated":         {func(r *derivationRepo) { r.truncated = true }, derivationState, false},
-		"tree denied":            {func(r *derivationRepo) { r.treeStatus = http.StatusForbidden }, derivationState, false},
-		"terraform file too big": {func(r *derivationRepo) { r.oversized["infra/insecure.tf"] = true }, derivationState, false},
-		"terraform file denied":  {func(r *derivationRepo) { r.deniedFiles["infra/insecure.tf"] = true }, derivationState, false},
+		"complete read":          {func(*derivationRepo) {}, derivationState, all},
+		"no terraform at all":    {func(r *derivationRepo) { delete(r.files, "infra/main.tf"); delete(r.files, "infra/insecure.tf") }, derivationState, all},
+		"state unread":           {func(*derivationRepo) {}, func() *fakeTFStateReader { return nil }, all},
+		"tree truncated":         {func(r *derivationRepo) { r.truncated = true }, derivationState, without("terraform", "kubernetes", "dockerfile")},
+		"tree denied":            {func(r *derivationRepo) { r.treeStatus = http.StatusForbidden }, derivationState, without("terraform", "kubernetes", "dockerfile")},
+		"terraform file too big": {func(r *derivationRepo) { r.oversized["infra/insecure.tf"] = true }, derivationState, without("terraform", "dockerfile")},
+		"terraform file denied":  {func(r *derivationRepo) { r.deniedFiles["infra/insecure.tf"] = true }, derivationState, without("terraform", "dockerfile")},
 		"terraform file unparsable": {func(r *derivationRepo) {
 			r.files["infra/broken.tf"] = "resource \"aws_s3_bucket\" \"b\" {\n"
-		}, derivationState, false},
+		}, derivationState, without("terraform")},
 		"helm template": {func(r *derivationRepo) {
 			r.files["chart/templates/deploy.yaml"] = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{ .Release.Name }}\n"
-		}, derivationState, false},
+		}, derivationState, without("kubernetes")},
 		"manifest unreadable": {func(r *derivationRepo) {
 			r.files["deploy/worker.yaml"] = derivationManifest
 			r.deniedFiles["deploy/worker.yaml"] = true
-		}, derivationState, false},
+		}, derivationState, without("kubernetes", "dockerfile")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := newDerivationRepo("tree-1")
@@ -83,20 +92,49 @@ func TestIaCScanIsClaimedCompleteOnlyWhenEveryFileWasScanned(t *testing.T) {
 
 			res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), tc.state())
 
-			se, ok := completedScopes(res)[scope]
-			require.Equal(t, tc.want, ok)
-			if ok {
+			for source, want := range tc.want {
+				se, ok := completedScopes(res)["org/app/"+collect.IaCFindingsFamily+"/"+source]
+				require.Equal(t, want, ok, source)
+				if !ok {
+					continue
+				}
 				require.Equal(t, []string{collect.IaCFindingType}, se.Types)
 				n := 0
 				for _, f := range res.Findings {
-					if f.Source == "iac" && f.ResourceID == "org/app" {
+					if f.Source == "iac" && f.ResourceID == "org/app" && f.Metadata[collect.IaCSourceKey] == source {
 						n++
 					}
 				}
-				require.Equal(t, n, se.Count)
+				require.Equal(t, n, se.Count, source)
 			}
 		})
 	}
+}
+
+// Exactly the file cap of Terraform files, alongside other files, is a
+// complete read: the cap counts Terraform files only.
+func TestIaCScanFileCapCountsTerraformOnly(t *testing.T) {
+	repo := newDerivationRepo("tree-1")
+	delete(repo.files, "infra/insecure.tf")
+	delete(repo.files, "infra/main.tf")
+	for i := range iacMaxFiles {
+		repo.files[fmt.Sprintf("tf/%03d.tf", i)] = "resource \"aws_ebs_volume\" \"v\" {}\n"
+	}
+	repo.files["zz/readme.md"] = "notes\n"
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
+	res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), derivationState())
+	_, ok := completedScopes(res)["org/app/"+collect.IaCFindingsFamily+"/terraform"]
+	require.True(t, ok)
+}
+
+// A check the declaration leaves unknown is reported as undecided, so the
+// lifecycle neither raises nor clears its stored finding.
+func TestIaCScanReportsUndecidedChecks(t *testing.T) {
+	repo := newDerivationRepo("tree-1")
+	repo.files["vol/main.tf"] = "variable \"enc\" {}\nresource \"aws_ebs_volume\" \"v\" {\n  encrypted = var.enc\n}\n"
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": repo})
+	res := derivationSync(t, estate, newFakeDerivationStore(), derivationConfig(t), derivationState())
+	require.Contains(t, res.UndecidedFindings, "iac:org/app:vol/aws_ebs_volume.v:aws-ebs-unencrypted")
 }
 
 // The variable files Terraform loads on its own are read with the module, so

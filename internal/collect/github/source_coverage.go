@@ -15,15 +15,25 @@ const (
 	kindCloudIdentity = "declared_cloud_identity"
 )
 
-// kindIaCScan is not a declared kind: it carries the coverage of the IaC
-// misconfiguration scan, which reads the Terraform files kindTFResource reads
-// (without depending on the Terraform state read), the manifests
-// kindK8sWorkload reads and the Dockerfiles kindImageBuild reads. kindK8sPosture records the manifests that were read
-// but could not be scanned (templates, undecodable objects); absent, none.
+// The IaC coverage kinds are not declared kinds: each carries the coverage of
+// one IaC source's scan (iacCoverageKinds). Terraform reads the files
+// kindTFResource reads (without depending on the state read) and is degraded
+// further by kindIaCTFEval, an evaluation that stopped early; manifests are
+// the reads kindK8sWorkload covers, degraded by kindK8sPosture for a manifest
+// read but not judged (a template, an undecodable object); Dockerfiles are the
+// reads kindImageBuild covers. kindIaCTFEval and kindK8sPosture are recorded
+// only when degraded.
 const (
-	kindIaCScan    = "iac_scan"
+	kindIaCTFEval  = "iac_tf_eval"
 	kindK8sPosture = "iac_k8s_posture"
 )
+
+// iacCoverageKinds maps each IaC source to its coverage kind.
+var iacCoverageKinds = map[string]string{
+	"terraform":  "iac_terraform",
+	"kubernetes": "iac_kubernetes",
+	"dockerfile": "iac_dockerfile",
+}
 
 var declaredKinds = []string{kindK8sWorkload, kindTFResource, kindImageBuild, kindCloudIdentity}
 
@@ -98,8 +108,9 @@ func declaredCoverage(r repo, files map[string]string, state string) map[string]
 			out[kind] = v
 		}
 	}
-	out[kindIaCScan] = worseCoverage(worseCoverage(out[kindTFResource], out[kindK8sWorkload]),
-		worseCoverage(out[kindImageBuild], filesCoverage(files, kindK8sPosture)))
+	out[iacCoverageKinds["terraform"]] = worseCoverage(out[kindTFResource], filesCoverage(files, kindIaCTFEval))
+	out[iacCoverageKinds["kubernetes"]] = worseCoverage(out[kindK8sWorkload], filesCoverage(files, kindK8sPosture))
+	out[iacCoverageKinds["dockerfile"]] = out[kindImageBuild]
 	out[kindTFResource] = worseCoverage(out[kindTFResource], state)
 	return out
 }
@@ -156,20 +167,25 @@ func markDeclaredComplete(result *collect.Result, repos []repo, coverage map[str
 	}
 }
 
-// markIaCScanComplete claims a repository's IaC findings complete where every
-// Terraform file of its default branch was read and parsed: only then does the
+// markIaCScanComplete claims a repository's IaC findings complete per source
+// where every file of that source was read and judged: only then does the
 // absence of a finding the store holds prove the code no longer raises it. A
-// truncated tree, a file cap, an unread or unparsable file claims nothing.
+// truncated tree, a file cap, an unread or unparsable file, a scan that ran
+// out of budget or a templated manifest claims nothing for its source, and
+// nothing more.
 func markIaCScanComplete(result *collect.Result, repos []repo, coverage map[string]map[string]string, findings []finding.Finding) {
 	counts := map[string]int{}
 	for _, f := range findings {
 		if f.Source == "iac" {
-			counts[f.ResourceID]++
+			counts[f.ResourceID+"\x00"+f.Metadata[collect.IaCSourceKey]]++
 		}
 	}
 	for _, r := range repos {
-		if coverage[r.FullName][kindIaCScan] == coverageComplete {
-			result.MarkComplete(r.FullName+"/"+collect.IaCFindingsFamily, []string{collect.IaCFindingType}, counts[r.FullName])
+		for _, source := range collect.IaCSources {
+			if coverage[r.FullName][iacCoverageKinds[source]] == coverageComplete {
+				result.MarkComplete(r.FullName+"/"+collect.IaCFindingsFamily+"/"+source, []string{collect.IaCFindingType},
+					counts[r.FullName+"\x00"+source])
+			}
 		}
 	}
 }

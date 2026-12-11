@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"context"
 	"fmt"
 	"path"
 	"sort"
@@ -87,13 +88,27 @@ func isAutoVarFile(name string) bool {
 	return base == "terraform.tfvars" || strings.HasSuffix(base, ".auto.tfvars")
 }
 
+// Parsed is one repository's parsed Terraform.
+type Parsed struct {
+	Resources []Resource
+	// ParseErrors holds the files that failed to parse; they were not read.
+	ParseErrors map[string]error
+	// Truncated reports that evaluation stopped before the end: the scan's
+	// evaluation budget was spent (maxScanWork) or ctx was cancelled. Every
+	// expression after that point is unknown and the resources after it are
+	// missing, so the scan is not complete.
+	Truncated bool
+}
+
 // Parse parses a repository's Terraform files (name → content), groups them by
 // module directory and returns every resource and data block with its
 // attributes evaluated against the module's variables, locals and the pure
 // built-in functions. A file with a syntax error is left out and reported in
-// parseErrors; the rest of its module still parses.
-func Parse(files map[string]string) (resources []Resource, parseErrors map[string]error) {
-	parseErrors = map[string]error{}
+// ParseErrors; the rest of its module still parses. ctx is checked between
+// files and between resources: evaluation itself cannot be interrupted, so
+// each expression is bounded instead.
+func Parse(ctx context.Context, files map[string]string) Parsed {
+	out := Parsed{ParseErrors: map[string]error{}}
 	dirs := map[string][]moduleFile{}
 	names := make([]string, 0, len(files))
 	for name := range files {
@@ -103,21 +118,25 @@ func Parse(files map[string]string) (resources []Resource, parseErrors map[strin
 	}
 	sort.Strings(names)
 	for _, name := range names {
+		if ctx.Err() != nil {
+			out.Truncated = true
+			return out
+		}
 		f, diags := hclsyntax.ParseConfig([]byte(files[name]), name, hcl.Pos{Line: 1, Column: 1})
 		if diags.HasErrors() {
-			parseErrors[name] = fmt.Errorf("parse %s: %s", name, diags.Error())
+			out.ParseErrors[name] = fmt.Errorf("parse %s: %s", name, diags.Error())
 			continue
 		}
 		body, ok := f.Body.(*hclsyntax.Body)
 		if !ok {
-			parseErrors[name] = fmt.Errorf("parse %s: unexpected body type", name)
+			out.ParseErrors[name] = fmt.Errorf("parse %s: unexpected body type", name)
 			continue
 		}
 		dir := path.Dir(name)
 		dirs[dir] = append(dirs[dir], moduleFile{name: name, body: body})
 	}
 
-	ev := newEvaluator(dirs)
+	ev := newEvaluator(ctx, dirs)
 	dirNames := make([]string, 0, len(dirs))
 	for dir := range dirs {
 		dirNames = append(dirNames, dir)
@@ -130,6 +149,10 @@ func Parse(files map[string]string) (resources []Resource, parseErrors map[strin
 				continue
 			}
 			for _, blk := range mf.body.Blocks {
+				if ev.meter.stopped() {
+					out.Truncated = true
+					return out
+				}
 				if (blk.Type != "resource" && blk.Type != "data") || len(blk.Labels) != 2 || sc.absent(blk.Body) {
 					continue
 				}
@@ -146,23 +169,15 @@ func Parse(files map[string]string) (resources []Resource, parseErrors map[strin
 				if blk.Type == "data" {
 					r.Address = "data." + r.Address
 				}
-				resources = append(resources, r)
+				out.Resources = append(out.Resources, r)
 			}
 		}
 	}
-	if len(parseErrors) == 0 {
-		parseErrors = nil
+	out.Truncated = out.Truncated || ev.meter.stopped()
+	if len(out.ParseErrors) == 0 {
+		out.ParseErrors = nil
 	}
-	return resources, parseErrors
-}
-
-// ParseHCL parses one Terraform file as a module of its own.
-func ParseHCL(filename, content string) ([]Resource, error) {
-	rs, errs := Parse(map[string]string{filename: content})
-	if err, ok := errs[filename]; ok {
-		return nil, err
-	}
-	return rs, nil
+	return out
 }
 
 // maxBlockDepth bounds how deep nested blocks are flattened.

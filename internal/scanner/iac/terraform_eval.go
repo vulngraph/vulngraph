@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"context"
 	"path"
 	"sort"
 	"strings"
@@ -24,11 +25,49 @@ import (
 //     locals is not evaluated, and a value over maxValueBytes is unknown, so a
 //     chain of locals that each double the last stops at the cap;
 //   - module calls nest at most maxModuleDepth deep.
+//   - every evaluation is charged, input read and output built, against one
+//     budget for the whole scan (maxScanWork): per-expression caps alone let a
+//     large local referenced by thousands of attributes cost far more work
+//     than the source is long. Once it is spent every further expression is
+//     unknown and the scan reports itself truncated.
 const (
 	maxEvalInput   = 1 << 20
 	maxValueBytes  = 256 << 10
 	maxModuleDepth = 8
+	maxScanWork    = 32 << 20
 )
+
+// meter is a scan's evaluation budget and its cancellation.
+type meter struct {
+	ctx   context.Context
+	left  int64
+	spent bool
+}
+
+// stopped reports whether evaluation must stop: the budget is spent or the
+// scan was cancelled.
+func (m *meter) stopped() bool {
+	if m.spent {
+		return true
+	}
+	if m.ctx.Err() != nil {
+		m.spent = true
+	}
+	return m.spent
+}
+
+// charge takes n units of work; false once the budget cannot cover them.
+func (m *meter) charge(n int) bool {
+	if m.stopped() {
+		return false
+	}
+	m.left -= int64(n)
+	if m.left < 0 {
+		m.spent = true
+		return false
+	}
+	return true
+}
 
 // functions is the built-in function table: the pure Terraform functions whose
 // result size is linear in their arguments. format, formatlist, join, replace,
@@ -85,6 +124,7 @@ var unknownObject = cty.DynamicVal
 // evaluator resolves the variables and locals of every module directory of
 // one repository.
 type evaluator struct {
+	meter    *meter
 	dirs     map[string][]moduleFile
 	callers  map[string][]moduleCall
 	scopes   map[string]*scope
@@ -100,6 +140,7 @@ type moduleCall struct {
 
 // scope is what an expression in one module directory can read.
 type scope struct {
+	meter     *meter
 	vars      map[string]cty.Value
 	varsObj   cty.Value
 	varSize   map[string]int
@@ -107,8 +148,8 @@ type scope struct {
 	localSize map[string]int
 }
 
-func newEvaluator(dirs map[string][]moduleFile) *evaluator {
-	ev := &evaluator{dirs: dirs, callers: map[string][]moduleCall{}, scopes: map[string]*scope{}, visiting: map[string]bool{}}
+func newEvaluator(ctx context.Context, dirs map[string][]moduleFile) *evaluator {
+	ev := &evaluator{meter: &meter{ctx: ctx, left: maxScanWork}, dirs: dirs, callers: map[string][]moduleCall{}, scopes: map[string]*scope{}, visiting: map[string]bool{}}
 	for dir, files := range dirs {
 		for _, mf := range files {
 			for _, blk := range mf.body.Blocks {
@@ -139,8 +180,8 @@ func newEvaluator(dirs map[string][]moduleFile) *evaluator {
 
 // emptyScope reads nothing: variable defaults and variable files are
 // evaluated in it, since Terraform requires them to be literal.
-func emptyScope() *scope {
-	return &scope{vars: map[string]cty.Value{}, varsObj: cty.EmptyObjectVal, varSize: map[string]int{}, locals: map[string]cty.Value{}, localSize: map[string]int{}}
+func (ev *evaluator) emptyScope() *scope {
+	return &scope{meter: ev.meter, vars: map[string]cty.Value{}, varsObj: cty.EmptyObjectVal, varSize: map[string]int{}, locals: map[string]cty.Value{}, localSize: map[string]int{}}
 }
 
 // scope returns dir's scope, building it on first use. A directory reached
@@ -156,7 +197,7 @@ func (ev *evaluator) scope(dir string, depth int) *scope {
 	ev.visiting[dir] = true
 	defer delete(ev.visiting, dir)
 
-	sc := emptyScope()
+	sc := ev.emptyScope()
 	for name, v := range ev.variables(dir, depth) {
 		sc.vars[name] = v
 		sc.varSize[name] = valueSize(v)
@@ -168,7 +209,7 @@ func (ev *evaluator) scope(dir string, depth int) *scope {
 }
 
 func (ev *evaluator) unknownScope(dir string) *scope {
-	sc := emptyScope()
+	sc := ev.emptyScope()
 	for name := range declaredVariables(ev.dirs[dir]) {
 		sc.vars[name] = cty.DynamicVal
 	}
@@ -208,7 +249,7 @@ func declaredVariables(files []moduleFile) map[string]hclsyntax.Expression {
 // the default when no caller passes one; callers that disagree, or a value
 // one cannot be known, leave it unknown. A variable with no value is unknown.
 func (ev *evaluator) variables(dir string, depth int) map[string]cty.Value {
-	empty := emptyScope()
+	empty := ev.emptyScope()
 	declared := declaredVariables(ev.dirs[dir])
 	out := make(map[string]cty.Value, len(declared))
 	defaults := make(map[string]cty.Value, len(declared))
@@ -397,7 +438,7 @@ func (s *scope) evalCty(expr hclsyntax.Expression) (cty.Value, bool) {
 			}
 		}
 	}
-	if cost > maxEvalInput {
+	if cost > maxEvalInput || !s.meter.charge(cost+1) {
 		return cty.NilVal, false
 	}
 	ctx := &hcl.EvalContext{
@@ -412,7 +453,11 @@ func (s *scope) evalCty(expr hclsyntax.Expression) (cty.Value, bool) {
 		Functions: functions,
 	}
 	v, diags := expr.Value(ctx)
-	if diags.HasErrors() || !v.IsWhollyKnown() || valueSize(v) > maxValueBytes {
+	if diags.HasErrors() || v == cty.NilVal {
+		return cty.NilVal, false
+	}
+	size := valueSize(v)
+	if !s.meter.charge(size) || !v.IsWhollyKnown() || size > maxValueBytes {
 		return cty.NilVal, false
 	}
 	return v, true

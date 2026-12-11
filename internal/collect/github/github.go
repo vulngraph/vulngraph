@@ -292,6 +292,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		result.MarkComplete(installationID+"/github:repos", []string{"github_repo"}, len(repos))
 	}
 	markIaCScanComplete(&result, repos, sources.Coverage, sources.Findings)
+	for _, r := range repos {
+		result.UndecidedFindings = append(result.UndecidedFindings, sources.IaCPosture[r.FullName].Undecided...)
+	}
 	if !reposPartial {
 		markDeclaredComplete(&result, repos, sources.Coverage, sources.Assets)
 		markDepartedComplete(&result, cache.departed(ctx, repos))

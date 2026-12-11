@@ -9,7 +9,10 @@
 // findings.
 package iac
 
-import "sort"
+import (
+	"context"
+	"sort"
+)
 
 // Severity mirrors the finding severities without importing the finding
 // package. The collector maps these strings onto finding.Severity.
@@ -45,16 +48,27 @@ type Result struct {
 	// the checks could and could not evaluate. Unknown is not clean: those
 	// checks need a value the configuration does not settle.
 	Evaluated, Unknown int
+	// Undecided names each (resource, check) pair a check could not
+	// evaluate. A stored finding for one is neither raised again nor fixed.
+	Undecided []IssueKey
+	// Truncated reports that the scan stopped early (Parsed.Truncated): its
+	// silence about anything is not evidence.
+	Truncated bool
+}
+
+// IssueKey names one (resource, rule) pair.
+type IssueKey struct {
+	Resource, RuleID string
 }
 
 // Scan parses every Terraform file (name → content) and runs the live checks
 // and the bespoke rules, returning the issues in a stable order (by file,
 // then resource, then rule).
-func Scan(files map[string]string) Result {
-	resources, parseErrors := Parse(files)
-	p := EvaluatePosture(Translate(resources))
+func Scan(ctx context.Context, files map[string]string) Result {
+	parsed := Parse(ctx, files)
+	p := EvaluatePosture(Translate(parsed.Resources))
 	issues := p.Issues
-	for _, r := range resources {
+	for _, r := range parsed.Resources {
 		if r.Mode != "resource" {
 			continue
 		}
@@ -72,5 +86,6 @@ func Scan(files map[string]string) Result {
 		}
 		return a.RuleID < b.RuleID
 	})
-	return Result{Issues: issues, ParseErrors: parseErrors, Evaluated: p.Evaluated, Unknown: p.Unknown}
+	return Result{Issues: issues, ParseErrors: parsed.ParseErrors, Evaluated: p.Evaluated, Unknown: p.Unknown,
+		Undecided: p.Undecided, Truncated: parsed.Truncated}
 }

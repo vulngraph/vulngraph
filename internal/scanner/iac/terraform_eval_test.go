@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -12,7 +13,8 @@ import (
 // parsed parses files and returns the resources by address within module dir.
 func parsed(t *testing.T, files map[string]string) map[string]Resource {
 	t.Helper()
-	rs, errs := Parse(files)
+	parsedRes := Parse(context.Background(), files)
+	rs, errs := parsedRes.Resources, parsedRes.ParseErrors
 	require.Nil(t, errs)
 	out := map[string]Resource{}
 	for _, r := range rs {
@@ -91,7 +93,7 @@ resource "aws_iam_policy" "admin" { policy = local.policy }
 	require.NotContains(t, b.Attrs, "null_v")
 	require.False(t, b.Unknown["null_v"], "an explicit null leaves the provider default")
 
-	issues := Scan(map[string]string{"main.tf": tf}).Issues
+	issues := Scan(context.Background(), map[string]string{"main.tf": tf}).Issues
 	require.Contains(t, ruleIDs(issues), "aws-iam-policy-full-admin", "a jsonencode policy is readable")
 }
 
@@ -205,7 +207,7 @@ resource "a" "b" { c = concat(var.v, var.v) }`, `v = ["x"]`)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			_, _ = Parse(map[string]string{"m/main.tf": tf, "m/terraform.tfvars": vars, "m/sub/main.tf": tf})
+			_ = Parse(context.Background(), map[string]string{"m/main.tf": tf, "m/terraform.tfvars": vars, "m/sub/main.tf": tf})
 		}()
 		select {
 		case <-done:
@@ -213,4 +215,33 @@ resource "a" "b" { c = concat(var.v, var.v) }`, `v = ["x"]`)
 			t.Fatal("Parse did not return")
 		}
 	})
+}
+
+// One large local read by tens of thousands of attributes is a little source
+// and a lot of work. The scan's budget is cumulative, so evaluation stops
+// within bounded time, everything after is unknown, and the scan says so.
+func TestParse_ScanBudgetBoundsAmplification(t *testing.T) {
+	for _, fn := range []string{`split("", local.b)`, "upper(local.b)", "jsonencode(local.b)"} {
+		var sb strings.Builder
+		sb.WriteString("locals {\n b = \"" + strings.Repeat("a", 200<<10) + "\"\n}\nresource \"aws_s3_bucket\" \"x\" {\n")
+		for n := 0; sb.Len() < 1<<20; n++ {
+			fmt.Fprintf(&sb, "a%d = %s\n", n, fn)
+		}
+		sb.WriteString("}\n")
+		start := time.Now()
+		p := Parse(context.Background(), map[string]string{"main.tf": sb.String()})
+		require.Less(t, time.Since(start), 20*time.Second, fn)
+		require.True(t, p.Truncated, "%s: a spent budget is reported, never silent", fn)
+	}
+}
+
+// A cancelled scan stops and reports itself truncated.
+func TestParse_CancelledContextStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p := Parse(ctx, map[string]string{"main.tf": `resource "aws_ebs_volume" "v" { encrypted = false }`})
+	require.True(t, p.Truncated)
+	require.Empty(t, p.Resources)
+	res := Scan(ctx, map[string]string{"main.tf": `resource "aws_ebs_volume" "v" { encrypted = false }`})
+	require.True(t, res.Truncated)
 }

@@ -30,7 +30,7 @@ func awsNetRequire(t *testing.T, tf, resource string, want map[string]Outcome) {
 // awsNetDeclared returns the declared asset of resource.
 func awsNetDeclared(t *testing.T, tf, resource string) asset.Asset {
 	t.Helper()
-	rs, errs := Parse(map[string]string{"main.tf": tf})
+	rs, errs := parseFiles(map[string]string{"main.tf": tf})
 	require.Nil(t, errs)
 	for _, d := range Translate(rs) {
 		if d.Resource.ResourceKey() == resource {

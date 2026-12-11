@@ -491,7 +491,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	if runErr == nil {
 		reconcileGuardDutyFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
 		reconcileProviderClosures(ctx, w.findings, c.ID, res.ClosedFindings, recorded.emitted)
-		reconcileIaCFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
+		reconcileIaCFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted, res.UndecidedFindings)
 	}
 
 	// On a successful full ingest (not skipped), store the new fingerprint so the

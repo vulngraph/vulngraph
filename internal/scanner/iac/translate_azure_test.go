@@ -162,7 +162,7 @@ resource "azurerm_network_security_rule" "x" {
 
 // The serialised rules match the collector's nsgRule encoding byte for byte.
 func TestAzureNSG_IngressEncoding(t *testing.T) {
-	rs, errs := Parse(map[string]string{"main.tf": `resource "azurerm_network_security_group" "nsg" {
+	rs, errs := parseFiles(map[string]string{"main.tf": `resource "azurerm_network_security_group" "nsg" {
   security_rule {
     name                       = "web"
     priority                   = 120

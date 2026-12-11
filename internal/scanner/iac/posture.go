@@ -156,6 +156,8 @@ type Posture struct {
 	Issues    []Issue
 	Evaluated int // (resource, check) pairs the checks could evaluate
 	Unknown   int // (resource, check) pairs a check could not evaluate
+	// Undecided is every pair counted in Unknown.
+	Undecided []IssueKey
 }
 
 // outcome runs one check over one declared asset. t is the asset's
@@ -216,6 +218,7 @@ func evaluate(a asset.Asset, t translator, unknownChecks []string, at issueAt, p
 			p.Evaluated++
 		default:
 			p.Unknown++
+			p.Undecided = append(p.Undecided, IssueKey{Resource: at.key, RuleID: c.ID})
 		}
 	}
 }

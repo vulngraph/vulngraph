@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ resource "aws_instance" "web" {
   associate_public_ip_address = true
 }
 `
-	res := Scan(map[string]string{"main.tf": tf})
+	res := Scan(context.Background(), map[string]string{"main.tf": tf})
 	require.Nil(t, res.ParseErrors)
 	got := ruleIDs(res.Issues)
 
@@ -123,7 +124,7 @@ resource "aws_security_group" "internal" {
   }
 }
 `
-	res := Scan(map[string]string{"safe.tf": tf})
+	res := Scan(context.Background(), map[string]string{"safe.tf": tf})
 	require.Nil(t, res.ParseErrors)
 	got := ruleIDs(res.Issues)
 	for _, absent := range []string{
@@ -135,7 +136,7 @@ resource "aws_security_group" "internal" {
 }
 
 func TestScan_ReportsParseErrors(t *testing.T) {
-	res := Scan(map[string]string{"broken.tf": `resource "aws_s3_bucket" "x" {`})
+	res := Scan(context.Background(), map[string]string{"broken.tf": `resource "aws_s3_bucket" "x" {`})
 	require.Empty(t, res.Issues)
 	require.Contains(t, res.ParseErrors, "broken.tf")
 }

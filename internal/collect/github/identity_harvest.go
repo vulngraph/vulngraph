@@ -154,7 +154,7 @@ func dockerfileFindings(r repo, p, content string, now time.Time) []finding.Find
 	issues := iacscan.ScanDockerfile(p, content)
 	out := make([]finding.Finding, 0, len(issues))
 	for _, is := range issues {
-		out = append(out, iacFinding(r, is, now))
+		out = append(out, iacFinding(r, "dockerfile", is, now))
 	}
 	return out
 }

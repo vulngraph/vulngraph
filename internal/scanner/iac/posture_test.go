@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,7 +11,8 @@ import (
 // returning each (resource key, check ID) outcome.
 func postureOutcomes(t *testing.T, files map[string]string) map[string]map[string]Outcome {
 	t.Helper()
-	rs, errs := Parse(files)
+	parsedRes := Parse(context.Background(), files)
+	rs, errs := parsedRes.Resources, parsedRes.ParseErrors
 	require.Nil(t, errs)
 	out := map[string]map[string]Outcome{}
 	for _, d := range Translate(rs) {
@@ -52,7 +54,7 @@ func TestPosture_EBSVolume(t *testing.T) {
 // A declared asset ID can never collide with a collected one, and a module's
 // resources are keyed by their directory.
 func TestTranslate_DeclaredIdentity(t *testing.T) {
-	rs, _ := Parse(map[string]string{"main.tf": `resource "aws_ebs_volume" "v" {}`, "mod/x/main.tf": `resource "aws_ebs_volume" "v" {}`})
+	rs, _ := parseFiles(map[string]string{"main.tf": `resource "aws_ebs_volume" "v" {}`, "mod/x/main.tf": `resource "aws_ebs_volume" "v" {}`})
 	var ids []string
 	for _, d := range Translate(rs) {
 		ids = append(ids, d.Asset.ID)
@@ -74,4 +76,19 @@ func runPostureCases(t *testing.T, cases []postureCase) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { requirePosture(t, tc.tf, tc.resource, tc.check, tc.want) })
 	}
+}
+
+// parseFiles parses files with no deadline.
+func parseFiles(files map[string]string) ([]Resource, map[string]error) {
+	p := Parse(context.Background(), files)
+	return p.Resources, p.ParseErrors
+}
+
+// ParseHCL parses one Terraform file as a module of its own.
+func ParseHCL(filename, content string) ([]Resource, error) {
+	rs, errs := parseFiles(map[string]string{filename: content})
+	if err, ok := errs[filename]; ok {
+		return nil, err
+	}
+	return rs, nil
 }

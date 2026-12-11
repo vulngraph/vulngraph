@@ -353,7 +353,7 @@ resource "google_container_node_pool" "np" {
 // key from its own declaration; one that is open is graded on what stays
 // reachable after the declared denies.
 func TestGCPFirewall_OpenPortsSummary(t *testing.T) {
-	rs, errs := Parse(map[string]string{"main.tf": `resource "google_compute_firewall" "web" {
+	rs, errs := parseFiles(map[string]string{"main.tf": `resource "google_compute_firewall" "web" {
   network = "projects/p/global/networks/vpc"
   allow {
     protocol = "tcp"

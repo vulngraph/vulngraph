@@ -100,9 +100,9 @@ func manifestPosture(ctx context.Context, r repo, files map[string]string) ([]fi
 	now := time.Now()
 	out := make([]finding.Finding, 0, len(p.Issues))
 	for _, is := range p.Issues {
-		out = append(out, iacFinding(r, is, now))
+		out = append(out, iacFinding(r, "kubernetes", is, now))
 	}
-	return out, iacPosture{Evaluated: p.Evaluated, Unknown: p.Unknown}
+	return out, newIaCPosture(r, p.Evaluated, p.Unknown, p.Undecided)
 }
 
 // listManifestPaths lists the repo's default-branch tree and returns *.yaml /

@@ -20,7 +20,8 @@ const (
 )
 
 // runPooled compiles and runs q on a pool of testPool bytes and returns the
-// bytes it allocated, what the pool still holds after it, and its error.
+// bytes it allocated, what the pool still holds once its rows are closed,
+// and its error.
 func runPooled(t *testing.T, q string, deadline time.Duration) (alloc uint64, held int64, err error) {
 	t.Helper()
 	cat, snap := testCatalog(t), testGraph(t)
@@ -30,10 +31,25 @@ func runPooled(t *testing.T, q string, deadline time.Duration) (alloc uint64, he
 	runtime.ReadMemStats(&before)
 	p, err := Compile(context.Background(), cat, q, Options{})
 	if err == nil {
-		_, err = p.Run(context.Background(), snap, nil, RunOptions{Deadline: time.Now().Add(deadline), Pool: pool})
+		var rows *Rows
+		rows, err = p.Run(context.Background(), snap, nil, RunOptions{Deadline: time.Now().Add(deadline), Pool: pool})
+		if rows != nil {
+			rows.Close()
+		}
 	}
 	runtime.ReadMemStats(&after)
 	return after.TotalAlloc - before.TotalAlloc, pool.Used(), err
+}
+
+// assertAllocBounded checks that a run allocated about its pool at most.
+// The race detector's runtime allocates beside the query (sync.Pool drops
+// its items), so the check is the non-race build's.
+func assertAllocBounded(t *testing.T, alloc uint64) {
+	t.Helper()
+	t.Logf("allocated %.2f× the pool", float64(alloc)/testPool)
+	if raceSlowdown == 1 {
+		assert.Less(t, alloc, uint64(boundedAlloc), "allocated %d MB on a %d MB pool", alloc>>20, testPool>>20)
+	}
 }
 
 func errClass(t *testing.T, err error) Class {
@@ -67,6 +83,7 @@ func TestPoolBoundsBuiltValues(t *testing.T) {
 		"RETURN size(regexp_extract_all(repeat('a', 10000000), 'a')) AS s",
 		"RETURN size(list_transform(range(1,60), x -> range(1, 1000000))) AS s",
 		"RETURN size(list_transform(range(1,60), x -> to_string(range(1, 1000000)))) AS s",
+		"RETURN size(regexp_split_to_array(repeat('a', 10000000), 'a')) AS s",
 	} {
 		t.Run(q, func(t *testing.T) {
 			start := time.Now()
@@ -74,7 +91,7 @@ func TestPoolBoundsBuiltValues(t *testing.T) {
 			require.Error(t, err)
 			assert.Equal(t, ClassRuntime, errClass(t, err), "%v", err)
 			assert.Equal(t, bufferFullMessage, err.Error())
-			assert.Less(t, alloc, uint64(boundedAlloc), "allocated %d MB on a %d MB pool", alloc>>20, testPool>>20)
+			assertAllocBounded(t, alloc)
 			assert.Zero(t, held, "the pool must be released")
 			assert.Less(t, time.Since(start), 2*time.Second)
 		})
@@ -169,7 +186,7 @@ func TestFoldRunsNoFunction(t *testing.T) {
 			_, err = p.Run(context.Background(), snap, nil, RunOptions{Deadline: time.Now().Add(50 * time.Millisecond), Pool: NewMemPool(testPool)})
 			require.Error(t, err)
 			runtime.ReadMemStats(&after)
-			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(boundedAlloc))
+			assertAllocBounded(t, after.TotalAlloc-before.TotalAlloc)
 		})
 	}
 	assert.Equal(t, "Runtime exception: Modulo by zero.", run(t, cat, snap, "RETURN 5 % 0, [1, 'a']", nil).err.Message)
@@ -182,20 +199,13 @@ func TestFoldRunsNoFunction(t *testing.T) {
 	assert.Equal(t, []string{"int64(5001)"}, run(t, cat, snap, long, nil).rows)
 }
 
-// A compile stops with its context: one cancelled before it starts, and
-// one whose deadline passes while a long expression binds.
+// A compile cancelled before it starts stops at once; one cancelled while
+// it parses or binds is TestCompile_StopsOnceTheContextIsDone.
 func TestCompileHonoursContext(t *testing.T) {
 	cat := testCatalog(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := Compile(ctx, cat, "RETURN 1 AS x", Options{})
-	require.Error(t, err)
-	assert.Equal(t, ClassInterrupted, errClass(t, err))
-
-	long := "RETURN 1" + strings.Repeat(" + 1", 200000) + " AS s"
-	ctx, cancel = context.WithTimeout(context.Background(), time.Millisecond)
-	defer cancel()
-	_, err = Compile(ctx, cat, long, Options{})
 	require.Error(t, err)
 	assert.Equal(t, ClassInterrupted, errClass(t, err))
 }
@@ -204,20 +214,22 @@ func TestCompileHonoursContext(t *testing.T) {
 // tree rendered once, not a string copied into every enclosing name.
 func TestCompileLongExpressionIsLinear(t *testing.T) {
 	if testing.Short() {
-		t.Skip("binds 200k-term expressions")
+		t.Skip("binds the longest expressions the parser's caps allow")
 	}
 	cat := testCatalog(t)
-	const n = 200000
-	for _, q := range []string{
-		"RETURN 1" + strings.Repeat("+1", n),
-		"RETURN true" + strings.Repeat(" IS NULL", n),
-		"RETURN 'a'" + strings.Repeat(" + 'a'", n),
+	for _, c := range []struct {
+		q string
+		n int
+	}{
+		{"RETURN 1" + strings.Repeat("+1", 20000), 20000},
+		{"RETURN true" + strings.Repeat(" IS NULL", 8000), 8000},
+		{"RETURN 'a'" + strings.Repeat(" + 'a'", 10000), 10000},
 	} {
 		start := time.Now()
-		p, err := Compile(context.Background(), cat, q, Options{})
+		p, err := Compile(context.Background(), cat, c.q, Options{})
 		require.NoError(t, err)
-		assert.Less(t, time.Since(start), 2*time.Second, "%.20s", q)
-		assert.Greater(t, len(p.Columns()[0]), n)
+		assert.Less(t, time.Since(start), 2*time.Second, "%.20s", c.q)
+		assert.Greater(t, len(p.Columns()[0]), c.n)
 	}
 	p, err := Compile(context.Background(), cat, "RETURN 1 + 2 * 3, ('a' + 'b') IS NULL", Options{})
 	require.NoError(t, err)

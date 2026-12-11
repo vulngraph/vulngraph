@@ -1,6 +1,8 @@
 package cypher
 
 import (
+	"context"
+	"strconv"
 	"strings"
 )
 
@@ -8,10 +10,38 @@ import (
 // exhaust the stack.
 const maxDepth = 200
 
+// Size caps. Binding and planning a query cost time and memory in proportion
+// to its size, so a query past any of them is refused before an AST is
+// complete. Each sits far above the shipped queries' largest (testdata/corpus
+// and the catalogue examples: 619 bytes, 76 AST nodes, 18 pattern elements).
+const (
+	// MaxQueryBytes caps the query text, checked before it is lexed.
+	MaxQueryBytes = 64 << 10
+	// MaxASTNodes caps the syntax nodes the parser builds, counted as each
+	// one is created, speculative ones included.
+	MaxASTNodes = 50_000
+	// MaxPatternElements caps the nodes and relationships of every pattern
+	// in the query together: MATCH, subquery, path-expression and
+	// comprehension patterns alike.
+	MaxPatternElements = 256
+)
+
+// ctxCheckEvery is how many AST nodes are built between context checks.
+const ctxCheckEvery = 1024
+
 // Parse parses one read-only Cypher statement. A trailing ';' is allowed;
 // anything after it is refused as a second statement. Every error is an
 // *Error.
 func Parse(q string) (*Query, error) {
+	return ParseContext(context.Background(), q)
+}
+
+// ParseContext is Parse, stopped with ctx's error once ctx is done.
+func ParseContext(ctx context.Context, q string) (*Query, error) {
+	if len(q) > MaxQueryBytes {
+		return nil, &Error{Pos: Pos{Line: 1, Col: 1}, Code: CodeTooComplex,
+			Message: "the query is " + strconv.Itoa(len(q)) + " bytes long, over the limit of " + strconv.Itoa(MaxQueryBytes) + " bytes"}
+	}
 	toks, lerr := lex(q)
 	if lerr != nil {
 		return nil, lerr
@@ -19,7 +49,7 @@ func Parse(q string) (*Query, error) {
 	if err := refuseForbidden(toks); err != nil {
 		return nil, err
 	}
-	p := &parser{src: q, toks: toks, memo: map[memoKey]memoEntry{}}
+	p := &parser{src: q, toks: toks, memo: map[memoKey]memoEntry{}, done: ctx}
 	query, err := p.run()
 	if err != nil {
 		return nil, err
@@ -52,7 +82,15 @@ type parser struct {
 	depth int
 	ctx   exprContext
 	memo  map[memoKey]memoEntry
+	// done stops the parse; nodes and elements count what it has built
+	// against MaxASTNodes and MaxPatternElements.
+	done     context.Context
+	nodes    int
+	elements int
 }
+
+// stopped carries ctx's error out of a parse.
+type stopped struct{ err error }
 
 // exprContext switches off the two operators that collide with surrounding
 // syntax. Every bracketing construct resets it.
@@ -75,6 +113,10 @@ type memoEntry struct {
 func (p *parser) run() (q *Query, err error) {
 	defer func() {
 		if r := recover(); r != nil {
+			if s, ok := r.(stopped); ok {
+				q, err = nil, s.err
+				return
+			}
 			e, ok := r.(*Error)
 			if !ok {
 				panic(r)
@@ -178,6 +220,30 @@ func (p *parser) enter() {
 
 func (p *parser) leave() { p.depth-- }
 
+// node counts one AST node about to be built, refusing the query past
+// MaxASTNodes, and stops the parse once its context is done.
+func (p *parser) node() {
+	p.nodes++
+	if p.nodes > MaxASTNodes {
+		p.fail(p.peek(), CodeTooComplex, "the query has more than "+strconv.Itoa(MaxASTNodes)+" syntax nodes, the limit",
+			"split it into smaller queries")
+	}
+	if p.nodes%ctxCheckEvery == 0 && p.done.Err() != nil {
+		panic(stopped{p.done.Err()})
+	}
+}
+
+// element counts one pattern node or relationship about to be built,
+// refusing the query past MaxPatternElements.
+func (p *parser) element() {
+	p.node()
+	p.elements++
+	if p.elements > MaxPatternElements {
+		p.fail(p.peek(), CodeTooComplex, "the query's patterns have more than "+strconv.Itoa(MaxPatternElements)+
+			" nodes and relationships in all, the limit", "match a long chain with a variable-length relationship, [*min..max]")
+	}
+}
+
 // grouped parses f in a fresh expression context, as every bracketing
 // construct does.
 func (p *parser) grouped(f func()) {
@@ -248,8 +314,10 @@ func (p *parser) isNameStart() bool {
 // --- query structure ---
 
 func (p *parser) parseQuery() *Query {
+	p.node()
 	q := &Query{Head: p.parseSingleQuery()}
 	for p.isWord("UNION") {
+		p.node()
 		u := &Union{Pos: p.next().pos}
 		u.All = p.acceptWord("ALL")
 		u.Query = p.parseSingleQuery()
@@ -259,6 +327,7 @@ func (p *parser) parseQuery() *Query {
 }
 
 func (p *parser) parseSingleQuery() *SingleQuery {
+	p.node()
 	sq := &SingleQuery{}
 	for {
 		c := p.parseClause()
@@ -299,12 +368,14 @@ func (p *parser) parseClause() Clause {
 		return c
 	case "UNWIND":
 		p.i++
+		p.node()
 		u := &Unwind{Pos: t.pos, Expr: p.parseExpr()}
 		p.expectWord("AS")
 		u.Variable, _ = p.parseName("variable")
 		return u
 	case "WITH":
 		p.i++
+		p.node()
 		w := &With{Pos: t.pos, Projection: p.parseProjection()}
 		if p.acceptWord("WHERE") {
 			w.Where = p.parseExpr()
@@ -312,6 +383,7 @@ func (p *parser) parseClause() Clause {
 		return w
 	case "RETURN":
 		p.i++
+		p.node()
 		return &Return{Pos: t.pos, Projection: p.parseProjection()}
 	}
 	if w := t.upper(); statementWords[w] {
@@ -322,6 +394,7 @@ func (p *parser) parseClause() Clause {
 }
 
 func (p *parser) parseMatch(optional bool) *Match {
+	p.node()
 	m := &Match{Optional: optional, Pos: p.next().pos}
 	m.Pattern = p.parsePattern()
 	if p.acceptWord("WHERE") {
@@ -343,8 +416,10 @@ func (p *parser) parseJoinNode() *JoinNode {
 	for {
 		switch {
 		case p.acceptWord("JOIN"):
+			p.node()
 			n = &JoinNode{JoinLeft: n, JoinRight: p.parseJoinPrimary()}
 		case p.isWord("MULTI_JOIN"):
+			p.node()
 			m := &JoinNode{MultiBase: n}
 			for p.acceptWord("MULTI_JOIN") {
 				name, _ := p.parseName("table name")
@@ -364,17 +439,20 @@ func (p *parser) parseJoinPrimary() *JoinNode {
 		return n
 	}
 	name, _ := p.parseName("table name")
+	p.node()
 	return &JoinNode{Name: name}
 }
 
 // parseProjection parses the body WITH and RETURN share.
 func (p *parser) parseProjection() *Projection {
+	p.node()
 	pr := &Projection{Distinct: p.acceptWord("DISTINCT")}
 	pr.Items = p.parseProjectionItems()
 	if p.isWord("ORDER") {
 		p.i++
 		p.expectWord("BY")
 		for {
+			p.node()
 			si := &SortItem{Expr: p.parseExpr()}
 			switch p.peek().upper() {
 			case "DESC", "DESCENDING":
@@ -399,6 +477,7 @@ func (p *parser) parseProjection() *Projection {
 }
 
 func (p *parser) parseProjectionItems() *ProjectionItems {
+	p.node()
 	items := &ProjectionItems{}
 	if p.accept(tokStar) {
 		items.Star = true
@@ -408,6 +487,7 @@ func (p *parser) parseProjectionItems() *ProjectionItems {
 	}
 	for {
 		start := p.peek()
+		p.node()
 		it := &ProjectionItem{Pos: start.pos, Expr: p.parseExpr()}
 		it.Text = strings.TrimSpace(p.src[start.pos.Offset:p.toks[p.i-1].end])
 		if p.acceptWord("AS") {

@@ -96,13 +96,13 @@ func castString(s string, to kind) any {
 
 // coerce applies the implicit cast between a string and a numeric or bool
 // operand, so the pair can be compared.
-func coerce(a, b any) (any, any) {
+func (r *runner) coerce(a, b any) (any, any) {
 	ka, kb := kindOf(a), kindOf(b)
 	if ka == tString && kb.temporal() {
-		return castValue(a, kb), b
+		return r.castValue(a, kb), b
 	}
 	if kb == tString && ka.temporal() {
-		return a, castValue(b, ka)
+		return a, r.castValue(b, ka)
 	}
 	if ka == tString && (kb.numeric() || kb == tBool) {
 		return castString(a.(string), kb), b
@@ -115,7 +115,11 @@ func coerce(a, b any) (any, any) {
 
 // compareValues orders two non-NULL values of compatible kinds. ok is false
 // when they cannot be compared.
-func compareValues(a, b any) (c int, ok bool) {
+func (r *runner) compareValues(a, b any) (c int, ok bool) { return r.compareAt(a, b, 1) }
+
+// compareAt is compareValues of values depth levels into the ones compared;
+// it ticks once a list item.
+func (r *runner) compareAt(a, b any, depth int) (c int, ok bool) {
 	ka, kb := kindOf(a), kindOf(b)
 	switch {
 	case ka.numeric() && kb.numeric():
@@ -153,16 +157,18 @@ func compareValues(a, b any) (c int, ok bool) {
 	case relRef:
 		y := b.(relRef)
 		return cmp.Or(cmp.Compare(x.t, y.t), cmp.Compare(x.edge, y.edge)), true
-	case []any:
-		y := b.([]any)
-		for i := 0; i < len(x) && i < len(y); i++ {
-			if x[i] == nil || y[i] == nil {
-				if x[i] == nil && y[i] == nil {
+	case *listVal:
+		checkDepth(depth)
+		xs, ys := x.items, b.(*listVal).items
+		for i := 0; i < len(xs) && i < len(ys); i++ {
+			r.tick()
+			if xs[i] == nil || ys[i] == nil {
+				if xs[i] == nil && ys[i] == nil {
 					continue
 				}
 				return 0, false
 			}
-			c, ok := compareValues(x[i], y[i])
+			c, ok := r.compareAt(xs[i], ys[i], depth+1)
 			if !ok {
 				return 0, false
 			}
@@ -170,7 +176,7 @@ func compareValues(a, b any) (c int, ok bool) {
 				return c, true
 			}
 		}
-		return cmp.Compare(len(x), len(y)), true
+		return cmp.Compare(len(xs), len(ys)), true
 	}
 	return 0, false
 }
@@ -209,7 +215,7 @@ func toInt64(v any) int64 {
 
 // sortCompare is ORDER BY's total order: The graph engine sorts NULL as the largest
 // value, so it comes last ascending and first descending (measured).
-func sortCompare(a, b any) int {
+func (r *runner) sortCompare(a, b any) int {
 	switch {
 	case a == nil && b == nil:
 		return 0
@@ -218,7 +224,7 @@ func sortCompare(a, b any) int {
 	case b == nil:
 		return -1
 	}
-	c, ok := compareValues(a, b)
+	c, ok := r.compareValues(a, b)
 	if !ok {
 		return cmp.Compare(kindOf(a), kindOf(b))
 	}
@@ -226,7 +232,11 @@ func sortCompare(a, b any) int {
 }
 
 // valueKey is a canonical encoding of a value for grouping and DISTINCT.
-func valueKey(b *strings.Builder, v any) {
+func (r *runner) valueKey(b *strings.Builder, v any) { r.keyAt(b, v, 1) }
+
+// keyAt is valueKey of a value depth levels into the one encoded; it ticks
+// once a list or struct item.
+func (r *runner) keyAt(b *strings.Builder, v any, depth int) {
 	switch x := v.(type) {
 	case nil:
 		b.WriteByte('_')
@@ -258,18 +268,21 @@ func valueKey(b *strings.Builder, v any) {
 		b.WriteString("R" + strconv.Itoa(int(x.t)) + "." + strconv.FormatUint(uint64(x.edge), 10))
 	case *pathVal:
 		b.WriteString("P(")
+		r.work(len(x.nodes) + len(x.rels))
 		for _, n := range x.nodes {
-			valueKey(b, n)
+			r.keyAt(b, n, depth+1)
 		}
 		b.WriteByte('|')
-		for _, r := range x.rels {
-			valueKey(b, r)
+		for _, e := range x.rels {
+			r.keyAt(b, e, depth+1)
 		}
 		b.WriteByte(')')
-	case []any:
+	case *listVal:
+		checkDepth(depth)
 		b.WriteString("L(")
-		for _, e := range x {
-			valueKey(b, e)
+		for _, e := range x.items {
+			r.tick()
+			r.keyAt(b, e, depth+1)
 			b.WriteByte(',')
 		}
 		b.WriteByte(')')
@@ -280,10 +293,12 @@ func valueKey(b *strings.Builder, v any) {
 	case intervalVal:
 		b.WriteString("Di" + strconv.FormatInt(int64(x.months), 10) + "." + strconv.FormatInt(int64(x.days), 10) + "." + strconv.FormatInt(x.micros, 10))
 	case *structVal:
+		checkDepth(depth)
 		b.WriteString("M(")
 		for i, k := range x.keys {
+			r.tick()
 			b.WriteString(k + "=")
-			valueKey(b, x.vals[i])
+			r.keyAt(b, x.vals[i], depth+1)
 			b.WriteByte(',')
 		}
 		b.WriteByte(')')
@@ -292,10 +307,10 @@ func valueKey(b *strings.Builder, v any) {
 	}
 }
 
-func rowKey(vals []any) string {
+func (r *runner) rowKey(vals []any) string {
 	var b strings.Builder
 	for _, v := range vals {
-		valueKey(&b, v)
+		r.valueKey(&b, v)
 		b.WriteByte(';')
 	}
 	return b.String()

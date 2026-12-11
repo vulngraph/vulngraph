@@ -235,7 +235,7 @@ func (b *binder) param(x *cypher.Parameter) *cexpr {
 	k, elem := tAny, tAny
 	if v, ok := b.params[name]; ok {
 		k = kindOf(v)
-		if l, ok := v.([]any); ok {
+		if l, ok := v.(*listVal); ok {
 			elem = listElemKind(l)
 		}
 	}
@@ -372,7 +372,7 @@ func (b *binder) list(x *cypher.ListLit) *cexpr {
 			for i, it := range items {
 				out[i] = it.eval(r, row)
 			}
-			return out
+			return newList(out)
 		}}
 }
 
@@ -395,12 +395,12 @@ func (b *binder) mapLit(x *cypher.MapLit) *cexpr {
 	}
 	return &cexpr{k: tStruct, fields: keys, fieldKinds: kinds, name: nameOf("STRUCT_PACK(", nameJoin(names, ","), ")"), deps: mergeDeps(vals...),
 		eval: func(r *runner, row []any) any {
-			r.alloc(entryBytes + slotsBytes(len(vals)))
-			sv := &structVal{keys: keys, vals: make([]any, len(vals))}
+			r.alloc(structBoxBytes + slotBytes*int64(len(vals)))
+			out := make([]any, len(vals))
 			for i, v := range vals {
-				sv.vals[i] = v.eval(r, row)
+				out[i] = v.eval(r, row)
 			}
-			return sv
+			return newStruct(keys, out)
 		}}
 }
 
@@ -476,6 +476,7 @@ func (b *binder) extract(l, i *cexpr) *cexpr {
 			fail(ClassRuntime, "Runtime exception: List extract takes 1-based position.")
 		}
 		if s, ok := lv.(string); ok {
+			r.work(len(s))
 			count := int64(utf8.RuneCountInString(s))
 			if n < 0 {
 				n += count + 1
@@ -485,7 +486,7 @@ func (b *binder) extract(l, i *cexpr) *cexpr {
 			}
 			return runeRange(s, n-1, n)
 		}
-		list := lv.([]any)
+		list := lv.(*listVal).items
 		if n < 0 {
 			n += int64(len(list)) + 1
 		}
@@ -524,13 +525,14 @@ func (b *binder) sliceOf(l, from, to *cexpr) *cexpr {
 			return nil
 		}
 		s, isString := lv.(string)
-		var list []any
+		var list *listVal
 		n := 0
 		if isString {
+			r.work(len(s))
 			n = utf8.RuneCountInString(s)
 		} else {
-			list = lv.([]any)
-			n = len(list)
+			list = lv.(*listVal)
+			n = len(list.items)
 		}
 		pos := func(i int64) int64 {
 			if i < 0 {
@@ -543,13 +545,13 @@ func (b *binder) sliceOf(l, from, to *cexpr) *cexpr {
 			if isString {
 				return ""
 			}
-			return []any{}
+			return emptyList()
 		}
 		if isString {
 			return runeRange(s, start-1, end)
 		}
 		r.alloc(slotsBytes(int(end - start + 1)))
-		return append([]any{}, list[start-1:end]...)
+		return subList(append([]any{}, list.items[start-1:end]...), list.depth)
 	}}
 }
 

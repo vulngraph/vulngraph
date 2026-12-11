@@ -214,9 +214,9 @@ func (cv *converter) value(v any) any {
 			p.Relationships[i] = cv.rel(r)
 		}
 		return p
-	case []any:
-		out := make([]any, len(x))
-		for i, e := range x {
+	case *listVal:
+		out := make([]any, len(x.items))
+		for i, e := range x.items {
 			out[i] = cv.value(e)
 		}
 		return out
@@ -285,11 +285,11 @@ func (b *Budget) check(v any, depth int, cv *converter) error {
 	switch x := v.(type) {
 	case string:
 		return b.text(x)
-	case []any:
-		if err := b.collection(len(x)); err != nil {
+	case *listVal:
+		if err := b.collection(len(x.items)); err != nil {
 			return err
 		}
-		for _, e := range x {
+		for _, e := range x.items {
 			if err := b.check(e, depth+1, cv); err != nil {
 				return err
 			}
@@ -319,10 +319,10 @@ func (b *Budget) check(v any, depth int, cv *converter) error {
 		for i, r := range x.rels {
 			rels[i] = r
 		}
-		if err := b.check(nodes, depth+1, cv); err != nil {
+		if err := b.check(flatList(nodes), depth+1, cv); err != nil {
 			return err
 		}
-		return b.check(rels, depth+1, cv)
+		return b.check(flatList(rels), depth+1, cv)
 	}
 	return nil
 }

@@ -31,13 +31,14 @@ func bindProperties(b *binder, args []*cexpr) *cexpr {
 		if v == nil {
 			return nil
 		}
-		items := v.([]any)
+		items := v.(*listVal).items
+		r.checkTransient(slotsBytes(len(items)) + (stringBytes+wordBytes)*int64(len(items)))
 		out := make([]any, len(items))
 		for i, it := range items {
 			r.tick()
 			out[i] = elementProp(r, it, name)
 		}
-		return out
+		return flatList(out)
 	}}
 	e.name = nameOf("PROPERTIES(", l.name, ","+name+")")
 	return e

@@ -22,12 +22,12 @@ import (
 )
 
 // Open opens graphstore on the native graph engine (ADR 101). memoryMB
-// sizes the result cap and the query memory pool, and is the headroom a
-// replacement graph is checked against on a cold start only: once a graph
-// is live, the check uses its measured size (service_capacity.go).
-// poolSize is the internal read lane
-// (0 = 8 slots); snapshotPath is the PVC snapshot for warm restarts, empty
-// to disable snapshots.
+// sizes the result cap and the two lanes' query memory pools, and is the
+// headroom a replacement graph is checked against on a cold start only:
+// once a graph is live, the check uses its measured size
+// (service_capacity.go). poolSize is the internal read lane (0 = 8 slots);
+// snapshotPath is the PVC snapshot for warm restarts, empty to disable
+// snapshots.
 func Open(memoryMB, poolSize int, snapshotPath string) (*Service, error) {
 	if memoryMB <= 0 {
 		memoryMB = 256
@@ -86,7 +86,8 @@ func openNative(bufferMB, poolSize int) (*nativeEngine, error) {
 		readSlots:   make(chan struct{}, poolSize),
 		cypherSlots: make(chan struct{}, cypherPoolSize),
 		maxCells:    bufferMB << 20 / nativeCellBytes,
-		pool:        graphnative.NewMemPool(int64(bufferMB) << 20),
+		pool:        graphnative.NewMemPool(int64(bufferMB) << 20 / 2),
+		cypherPool:  graphnative.NewMemPool(int64(bufferMB) << 20 / 2),
 	}
 	empty, err := graphmem.NewBuilder().Build()
 	if err != nil {
@@ -107,12 +108,15 @@ type nativeEngine struct {
 	poolBusyHits atomic.Int64
 	queryCount   atomic.Int64
 	maxCells     int
-	// pool is the working memory all of this engine's queries share, as
-	// the graph engine's connections share its buffer pool.
-	pool      *graphnative.MemPool
-	loaded    atomic.Bool
-	plans     sync.Map // planKey -> *graphnative.Plan
-	planCount atomic.Int64
+	// pool is the working memory the internal lane's queries share, as the
+	// graph engine's connections share its buffer pool; cypherPool is the
+	// caller-Cypher lane's. Each is half the engine's memory, so a user
+	// query that fills its pool cannot fail an internal read.
+	pool       *graphnative.MemPool
+	cypherPool *graphnative.MemPool
+	loaded     atomic.Bool
+	plans      sync.Map // planKey -> *graphnative.Plan
+	planCount  atomic.Int64
 }
 
 // maxCachedPlans bounds the plan cache; past it the cache is emptied.
@@ -123,17 +127,17 @@ const maxCachedPlans = 1024
 const maxCachedQueryBytes = 4096
 
 func (e *nativeEngine) Read(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
-	return e.runBounded(ctx, e.readSlots, timeout, graphnative.DefaultMaxPathDepth, fn)
+	return e.runBounded(ctx, e.readSlots, e.pool, timeout, graphnative.DefaultMaxPathDepth, fn)
 }
 
 func (e *nativeEngine) ReadCypher(ctx context.Context, timeout time.Duration, fn func(GraphQuerier) error) error {
-	return e.runBounded(ctx, e.cypherSlots, timeout, cypherMaxPathDepth, fn)
+	return e.runBounded(ctx, e.cypherSlots, e.cypherPool, timeout, cypherMaxPathDepth, fn)
 }
 
 // runBounded is engine_pool.go's runBounded: wait for a slot (giving up when
 // ctx is done), bound the queries by timeout or ctx's earlier deadline, and
 // stop them when ctx is cancelled.
-func (e *nativeEngine) runBounded(ctx context.Context, slots chan struct{}, timeout time.Duration, depth int, fn func(GraphQuerier) error) (err error) {
+func (e *nativeEngine) runBounded(ctx context.Context, slots chan struct{}, pool *graphnative.MemPool, timeout time.Duration, depth int, fn func(GraphQuerier) error) (err error) {
 	waitStart := time.Now()
 	select {
 	case slots <- struct{}{}:
@@ -157,8 +161,9 @@ func (e *nativeEngine) runBounded(ctx context.Context, slots chan struct{}, time
 	if timeout <= 0 {
 		return fmt.Errorf("native: no time left for the query: %w", context.DeadlineExceeded)
 	}
-	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: ctx, timeout: max(timeout, time.Millisecond), depth: depth}
+	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: ctx, pool: pool, timeout: max(timeout, time.Millisecond), depth: depth}
 	err = fn(q)
+	q.closeRows()
 	if ctx.Err() != nil {
 		// As runInterruptible: a query the context stopped is not trusted.
 		if err == nil {
@@ -183,9 +188,10 @@ func (e *nativeEngine) TryRead(ctx context.Context, timeout time.Duration, fn fu
 		e.queryCount.Add(1)
 		<-e.readSlots
 	}()
-	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: ctx,
+	q := &nativeQuerier{e: e, snap: e.store.Current(), ctx: ctx, pool: e.pool,
 		timeout: max(timeout, time.Millisecond), depth: graphnative.DefaultMaxPathDepth}
 	err := fn(q)
+	q.closeRows()
 	if ctx.Err() != nil {
 		// As runBounded: a query the context stopped is not trusted.
 		if err == nil {
@@ -265,8 +271,24 @@ type nativeQuerier struct {
 	e       *nativeEngine
 	snap    *graphmem.Snapshot
 	ctx     context.Context
+	pool    *graphnative.MemPool
 	timeout time.Duration
 	depth   int
+	// results hold the pool until converted or closed; the Read closes
+	// whatever its callback left open.
+	results []*graphnative.Rows
+}
+
+// opened tracks rows the Read closes, and wraps them.
+func (q *nativeQuerier) opened(rows *graphnative.Rows) *nativeRows {
+	q.results = append(q.results, rows)
+	return &nativeRows{rows: rows}
+}
+
+func (q *nativeQuerier) closeRows() {
+	for _, rows := range q.results {
+		rows.Close()
+	}
 }
 
 // compile plans a query within the deadline its run gets: one query's
@@ -283,7 +305,7 @@ func (q *nativeQuerier) runOptions() graphnative.RunOptions {
 	if d, ok := q.ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	return graphnative.RunOptions{Deadline: deadline, MaxCells: q.e.maxCells, Pool: q.e.pool}
+	return graphnative.RunOptions{Deadline: deadline, MaxCells: q.e.maxCells, Pool: q.pool}
 }
 
 // Query runs trusted graphstore Cypher; errors are the engine's own.
@@ -297,7 +319,7 @@ func (q *nativeQuerier) Query(cypher string, params map[string]any) (ResultRows,
 	if err != nil {
 		return nil, fmt.Errorf("run: %w", err)
 	}
-	return &nativeRows{rows: rows}, nil
+	return q.opened(rows), nil
 }
 
 // QueryUntrusted runs caller-supplied Cypher, read-only by construction:
@@ -316,7 +338,7 @@ func (q *nativeQuerier) QueryUntrusted(cypher string, budget ResultBudget) (Resu
 		Bytes: budget.Bytes, Values: budget.Values, MaxCellBytes: budget.MaxCellBytes,
 		MaxCollectionItems: budget.MaxCollectionItems, MaxDepth: budget.MaxDepth,
 	})
-	return &nativeRows{rows: rows}, nil
+	return q.opened(rows), nil
 }
 
 // classifyNativeError maps the executor's classes to the explore sentinels.
@@ -341,7 +363,7 @@ type nativeRows struct{ rows *graphnative.Rows }
 
 func (r *nativeRows) Columns() []string { return r.rows.Columns() }
 func (r *nativeRows) HasNext() bool     { return r.rows.HasNext() }
-func (r *nativeRows) Close()            {}
+func (r *nativeRows) Close()            { r.rows.Close() }
 
 func (r *nativeRows) Next() ([]any, error) {
 	vals, err := r.rows.Next()

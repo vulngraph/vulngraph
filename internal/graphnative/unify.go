@@ -71,7 +71,7 @@ func castTo(e *cexpr, k kind) *cexpr {
 			return r.text(v)
 		}
 		if k.temporal() {
-			return castValue(v, k)
+			return r.castValue(v, k)
 		}
 		return widen(v, k)
 	}}

@@ -93,18 +93,18 @@ func bindLambdaList(b *binder, name string, fc *cypher.FunctionCall) *cexpr {
 	case "LIST_TRANSFORM":
 		e.k, e.elem, e.elemV = tList, fn.body.k, fn.body.v
 		e.eval = func(r *runner, row []any) any {
-			items, ok := list.eval(r, row).([]any)
+			l, ok := list.eval(r, row).(*listVal)
 			if !ok {
 				return nil
 			}
-			r.checkTransient(slotsBytes(len(items)))
-			out := make([]any, len(items))
-			for i, it := range items {
+			r.checkTransient(slotsBytes(len(l.items)))
+			out := make([]any, len(l.items))
+			for i, it := range l.items {
 				r.tick()
 				fn.bind(row, it)
 				out[i] = fn.body.eval(r, row)
 			}
-			return out
+			return newList(out)
 		}
 	case "LIST_FILTER":
 		if fn.body.k != tBool && fn.body.k != tAny {
@@ -112,12 +112,14 @@ func bindLambdaList(b *binder, name string, fc *cypher.FunctionCall) *cexpr {
 		}
 		e.k, e.elem, e.elemV = tList, list.elem, list.elemV
 		e.eval = func(r *runner, row []any) any {
-			items, ok := list.eval(r, row).([]any)
+			l, ok := list.eval(r, row).(*listVal)
 			if !ok {
 				return nil
 			}
+			// The kept items are at most the list's.
+			r.checkTransient(slotsBytes(len(l.items)))
 			out := []any{}
-			for _, it := range items {
+			for _, it := range l.items {
 				r.tick()
 				fn.bind(row, it)
 				// The body's answer holds nothing it built.
@@ -128,15 +130,16 @@ func bindLambdaList(b *binder, name string, fc *cypher.FunctionCall) *cexpr {
 					out = append(out, it)
 				}
 			}
-			return out
+			return subList(out, l.depth)
 		}
 	default: // LIST_REDUCE
 		e.k = fn.body.k
 		e.eval = func(r *runner, row []any) any {
-			items, ok := list.eval(r, row).([]any)
+			l, ok := list.eval(r, row).(*listVal)
 			if !ok {
 				return nil
 			}
+			items := l.items
 			if len(items) == 0 {
 				fail(ClassRuntime, "Runtime exception: Cannot execute list_reduce on an empty list.")
 			}

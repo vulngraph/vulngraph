@@ -143,7 +143,7 @@ func (s *matchSink) walkEnds(from nodeRef, rp *relPos, dirs []graphmem.Direction
 	if s.walkMemo == nil {
 		s.walkMemo = map[walkKey]memoEnds{}
 	}
-	s.r.charge(int64(entryBytes * (1 + len(ends))))
+	s.r.charge(entryBytes * int64(1+len(ends)))
 	s.walkMemo[k] = memoEnds{ends: ends, ok: ok}
 	return ends, ok
 }
@@ -206,7 +206,7 @@ func (s *matchSink) countWalks(from nodeRef, rp *relPos, dirs []graphmem.Directi
 		expanded[st] = nbrs
 	}
 	visit(from, 0)
-	s.r.checkTransient(int64(entryBytes * (len(expanded) + len(ends))))
+	s.r.checkTransient(entryBytes * int64(len(expanded)+len(ends)))
 
 	level := map[bfsKey]int64{nodeKey(from): 1}
 	refs := map[bfsKey]nodeRef{nodeKey(from): from}

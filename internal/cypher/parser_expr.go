@@ -39,6 +39,7 @@ func (p *parser) parseOr() Expr {
 	l := p.parseXor()
 	for p.isWord("OR") {
 		p.i++
+		p.node()
 		l = &Binary{Op: OpOr, Left: l, Right: p.parseXor(), Pos: l.Position()}
 	}
 	return l
@@ -48,6 +49,7 @@ func (p *parser) parseXor() Expr {
 	l := p.parseAnd()
 	for p.isWord("XOR") {
 		p.i++
+		p.node()
 		l = &Binary{Op: OpXor, Left: l, Right: p.parseAnd(), Pos: l.Position()}
 	}
 	return l
@@ -57,6 +59,7 @@ func (p *parser) parseAnd() Expr {
 	l := p.parseNot()
 	for p.isWord("AND") {
 		p.i++
+		p.node()
 		l = &Binary{Op: OpAnd, Left: l, Right: p.parseNot(), Pos: l.Position()}
 	}
 	return l
@@ -67,6 +70,7 @@ func (p *parser) parseNot() Expr {
 		t := p.next()
 		p.enter()
 		defer p.leave()
+		p.node()
 		return &Unary{Op: OpNot, Operand: p.parseNot(), Pos: t.pos}
 	}
 	return p.parseComparison()
@@ -86,6 +90,7 @@ func (p *parser) parseComparison() Expr {
 		return l
 	}
 	p.i++
+	p.node()
 	e := &Binary{Op: op, Left: l, Right: p.parseArith(0), Pos: l.Position()}
 	if _, chained := comparisonOps[p.peek().kind]; chained || p.is(tokBangEq) {
 		p.fail(p.peek(), CodeSyntax, "comparisons cannot be chained", "write a < b AND b < c")
@@ -116,6 +121,7 @@ func (p *parser) parseArith(level int) Expr {
 			return l
 		}
 		p.i++
+		p.node()
 		l = &Binary{Op: op, Left: l, Right: p.parseArith(level + 1), Pos: l.Position()}
 	}
 }
@@ -129,6 +135,7 @@ func (p *parser) parsePostfix() Expr {
 		switch {
 		case t.upper() == "IN":
 			p.i++
+			p.node()
 			x = &Binary{Op: OpIn, Left: x, Right: p.parseLookups(), Pos: x.Position()}
 		case t.upper() == "STARTS" || t.upper() == "ENDS":
 			p.i++
@@ -137,15 +144,19 @@ func (p *parser) parsePostfix() Expr {
 			if t.upper() == "ENDS" {
 				op = OpEndsWith
 			}
+			p.node()
 			x = &Binary{Op: op, Left: x, Right: p.parseLookups(), Pos: x.Position()}
 		case t.upper() == "CONTAINS":
 			p.i++
+			p.node()
 			x = &Binary{Op: OpContains, Left: x, Right: p.parseLookups(), Pos: x.Position()}
 		case t.kind == tokRegex:
 			p.i++
+			p.node()
 			x = &Binary{Op: OpRegexMatch, Left: x, Right: p.parseLookups(), Pos: x.Position()}
 		case t.upper() == "IS":
 			p.i++
+			p.node()
 			n := &IsNull{Operand: x, Not: p.acceptWord("NOT"), Pos: x.Position()}
 			p.expectWord("NULL")
 			x = n
@@ -174,6 +185,7 @@ func (p *parser) parseIndex(x Expr) Expr {
 		from = p.parseExpr()
 	}
 	if p.accept(tokDotDot) || p.accept(tokColon) {
+		p.node()
 		s := &Slice{Subject: x, From: from, Pos: x.Position()}
 		if !p.is(tokRBracket) {
 			s.To = p.parseExpr()
@@ -182,6 +194,7 @@ func (p *parser) parseIndex(x Expr) Expr {
 		return s
 	}
 	p.expect(tokRBracket, "']' to close the index")
+	p.node()
 	return &Index{Subject: x, Index: from, Pos: x.Position()}
 }
 
@@ -195,16 +208,19 @@ func (p *parser) parseUnary() Expr {
 		}
 		p.enter()
 		defer p.leave()
+		p.node()
 		return &Unary{Op: OpNegate, Operand: p.parseUnary(), Pos: t.pos}
 	case tokPlus:
 		p.i++
 		p.enter()
 		defer p.leave()
+		p.node()
 		return &Unary{Op: OpPlus, Operand: p.parseUnary(), Pos: t.pos}
 	}
 	x := p.parseLookups()
 	if p.is(tokBang) {
 		p.i++
+		p.node()
 		return &Unary{Op: OpFactorial, Operand: x, Pos: x.Position()}
 	}
 	return x
@@ -229,6 +245,7 @@ func (p *parser) foldNegative(minus token) Expr {
 	p.i++
 	if t.kind == tokFloat {
 		v, _ := strconv.ParseFloat("-"+t.text, 64)
+		p.node()
 		return &FloatLit{Value: v, Pos: minus.pos}
 	}
 	return p.intLit("-"+t.text, t, minus.pos)
@@ -242,6 +259,7 @@ func (p *parser) parseLookups() Expr {
 		case p.is(tokDot):
 			x = p.parsePropertyLookup(x)
 		case p.is(tokColon) && !p.ctx.noLabel:
+			p.node()
 			lc := &LabelCheck{Subject: x, Labels: p.parseLabels(false), Pos: x.Position()}
 			if p.is(tokColon) {
 				p.fail(p.peek(), CodeUnsupported, "a label check takes one label or alternatives, not a chain",
@@ -258,9 +276,11 @@ func (p *parser) parsePropertyLookup(x Expr) Expr {
 	p.next() // .
 	if t := p.peek(); t.kind == tokStar {
 		p.i++
+		p.node()
 		return &PropertyAccess{Subject: x, Key: "*", Pos: x.Position()}
 	}
 	key, _ := p.parseName("property name")
+	p.node()
 	return &PropertyAccess{Subject: x, Key: key, Pos: x.Position()}
 }
 
@@ -268,6 +288,7 @@ func (p *parser) parsePropertyLookup(x Expr) Expr {
 // as the dialect reads one (Big set); past INT128 it is refused.
 func (p *parser) intLit(text string, t token, pos Pos) *IntLit {
 	if v, err := strconv.ParseInt(text, 10, 64); err == nil {
+		p.node()
 		return &IntLit{Value: v, Pos: pos}
 	}
 	b, ok := new(big.Int).SetString(text, 10)
@@ -275,6 +296,7 @@ func (p *parser) intLit(text string, t token, pos Pos) *IntLit {
 	if !ok || b.Cmp(limit) >= 0 || b.Cmp(new(big.Int).Neg(limit)) < 0 {
 		p.fail(t, CodeInvalidNumber, "integer "+text+" is out of the INT128 range", "")
 	}
+	p.node()
 	return &IntLit{Big: b, Pos: pos}
 }
 
@@ -289,12 +311,15 @@ func (p *parser) parseAtom() Expr {
 	case tokFloat:
 		p.i++
 		v, _ := strconv.ParseFloat(t.text, 64)
+		p.node()
 		return &FloatLit{Value: v, Pos: t.pos}
 	case tokString:
 		p.i++
+		p.node()
 		return &StringLit{Value: t.text, Pos: t.pos}
 	case tokParam:
 		p.i++
+		p.node()
 		return &Parameter{Name: t.text, Pos: t.pos}
 	case tokLBracket:
 		return p.parseBracket()
@@ -307,6 +332,7 @@ func (p *parser) parseAtom() Expr {
 			return p.parseFunctionCall()
 		}
 		name, pos := p.parseName("variable")
+		p.node()
 		return &Variable{Name: name, Pos: pos}
 	case tokWord:
 		return p.parseWordAtom(t)
@@ -320,9 +346,11 @@ func (p *parser) parseWordAtom(t token) Expr {
 	switch w := t.upper(); {
 	case w == "TRUE" || w == "FALSE":
 		p.i++
+		p.node()
 		return &BoolLit{Value: w == "TRUE", Pos: t.pos}
 	case w == "NULL":
 		p.i++
+		p.node()
 		return &NullLit{Pos: t.pos}
 	case w == "CASE":
 		return p.parseCase()
@@ -339,11 +367,13 @@ func (p *parser) parseWordAtom(t token) Expr {
 		return p.parseFunctionCall()
 	}
 	name, pos := p.parseName("variable")
+	p.node()
 	return &Variable{Name: name, Pos: pos}
 }
 
 func (p *parser) parseFunctionCall() Expr {
 	nameTok := p.next()
+	p.node()
 	f := &FunctionCall{Name: nameTok.text, Pos: nameTok.pos}
 	p.next() // (
 	p.grouped(func() {
@@ -381,15 +411,18 @@ func (p *parser) parseArgumentExpr() Expr {
 		case p.peekAt(1).kind == tokMinus && p.peekAt(2).kind == tokGt:
 			name, _ := p.parseName("lambda parameter")
 			p.i += 2
+			p.node()
 			return &Lambda{Params: []string{name}, Body: p.parseExpr(), Pos: start.pos}
 		case p.peekAt(1).kind == tokColon && p.peekAt(2).kind == tokEq:
 			name, _ := p.parseName("argument name")
 			p.i += 2
+			p.node()
 			return &NamedArg{Name: name, Value: p.parseExpr(), Pos: start.pos}
 		}
 	}
 	if start.kind == tokLParen {
 		if params, ok := p.lambdaParams(); ok {
+			p.node()
 			return &Lambda{Params: params, Body: p.parseExpr(), Pos: start.pos}
 		}
 	}
@@ -432,10 +465,12 @@ func (p *parser) parseCast() Expr {
 	p.grouped(func() {
 		x := p.parseExpr()
 		if p.acceptWord("AS") {
+			p.node()
 			e = &Cast{Expr: x, Type: p.parseDataType(), Pos: t.pos}
 			return
 		}
 		p.expect(tokComma, "AS or ',' in CAST")
+		p.node()
 		e = &FunctionCall{Name: t.text, Args: []Expr{x, p.parseExpr()}, Pos: t.pos}
 	})
 	p.expect(tokRParen, "')' to close CAST")
@@ -444,12 +479,14 @@ func (p *parser) parseCast() Expr {
 
 func (p *parser) parseCase() Expr {
 	t := p.next()
+	p.node()
 	c := &Case{Pos: t.pos}
 	p.grouped(func() {
 		if !p.isWord("WHEN") {
 			c.Subject = p.parseExpr()
 		}
 		for p.acceptWord("WHEN") {
+			p.node()
 			w := &CaseWhen{When: p.parseExpr()}
 			p.expectWord("THEN")
 			w.Then = p.parseExpr()
@@ -468,6 +505,7 @@ func (p *parser) parseCase() Expr {
 
 func (p *parser) parseQuantifier() Expr {
 	t := p.next()
+	p.node()
 	q := &Quantifier{Kind: map[string]QuantifierKind{"ALL": QuantAll, "ANY": QuantAny, "NONE": QuantNone, "SINGLE": QuantSingle}[t.upper()], Pos: t.pos}
 	p.next() // (
 	p.grouped(func() {
@@ -485,6 +523,7 @@ func (p *parser) parseQuantifier() Expr {
 
 func (p *parser) parseSubquery() Expr {
 	t := p.next()
+	p.node()
 	s := &Subquery{Kind: SubqueryExists, Pos: t.pos}
 	if t.upper() == "COUNT" {
 		s.Kind = SubqueryCount
@@ -506,9 +545,11 @@ func (p *parser) parseSubquery() Expr {
 
 func (p *parser) parseMapLit() Expr {
 	open := p.next()
+	p.node()
 	m := &MapLit{Entries: []*MapEntry{}, Pos: open.pos}
 	p.grouped(func() {
 		for !p.is(tokRBrace) {
+			p.node()
 			e := &MapEntry{Pos: p.peek().pos}
 			if p.is(tokString) {
 				e.Key = p.next().text
@@ -568,6 +609,7 @@ func (p *parser) matchingParen() int {
 func (p *parser) parsePathPatternExpr() Expr {
 	start := p.peek()
 	el := p.parseRelChain()
+	p.node()
 	return &PatternExpr{Element: el, Pos: start.pos}
 }
 
@@ -576,6 +618,7 @@ func (p *parser) parsePathPatternExpr() Expr {
 func (p *parser) parseRelChain() *PatternElement {
 	var el *PatternElement
 	p.grouped(func() {
+		p.node()
 		el = &PatternElement{Nodes: []*NodePattern{p.parseNodePattern()}}
 		if !p.is(tokMinus) && !p.is(tokLt) {
 			p.failExpected("a relationship pattern")
@@ -606,6 +649,7 @@ func (p *parser) parseBracket() Expr {
 		}
 	}
 	p.next() // [
+	p.node()
 	l := &ListLit{Items: []Expr{}, Pos: open.pos}
 	p.grouped(func() {
 		for !p.is(tokRBracket) {
@@ -621,6 +665,7 @@ func (p *parser) parseBracket() Expr {
 
 func (p *parser) parseListComprehension() any {
 	open := p.next()
+	p.node()
 	c := &ListComprehension{Pos: open.pos}
 	saved := p.ctx
 	defer func() { p.ctx = saved }()
@@ -644,6 +689,7 @@ func (p *parser) parseListComprehension() any {
 
 func (p *parser) parsePatternComprehension() any {
 	open := p.next()
+	p.node()
 	c := &PatternComprehension{Pos: open.pos}
 	saved := p.ctx
 	defer func() { p.ctx = saved }()

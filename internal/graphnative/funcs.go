@@ -237,6 +237,7 @@ func stringUnary(name string, f func(s string) any, k kind) func(*binder, []*cex
 				return nil
 			}
 			s := v.(string)
+			r.work(len(s))
 			r.checkTransient(4 * int64(len(s)))
 			return f(s)
 		}}
@@ -368,8 +369,8 @@ func bindSize(_ *binder, args []*cexpr) *cexpr {
 	}
 	return unary(tInt64, func(v any) any {
 		switch x := v.(type) {
-		case []any:
-			return int64(len(x))
+		case *listVal:
+			return int64(len(x.items))
 		case string:
 			return int64(utf8.RuneCountInString(x))
 		case *structVal:
@@ -490,19 +491,20 @@ func bindPathList(nodes bool) func(*binder, []*cexpr) *cexpr {
 				return nil
 			}
 			p := v.(*pathVal)
-			r.checkTransient(slotsBytes(len(p.nodes) + len(p.rels)))
+			// Each item is a slot and its boxed ref.
+			r.checkTransient(slotsBytes(len(p.nodes)+len(p.rels)) + nodeBytes*int64(len(p.nodes)) + relBytes*int64(len(p.rels)))
 			if nodes {
 				out := make([]any, len(p.nodes))
 				for i, n := range p.nodes {
 					out[i] = n
 				}
-				return out
+				return flatList(out)
 			}
 			out := make([]any, len(p.rels))
 			for i, x := range p.rels {
 				out[i] = x
 			}
-			return out
+			return flatList(out)
 		}}
 	}
 }
@@ -516,6 +518,7 @@ func bindSubstring(_ *binder, args []*cexpr) *cexpr {
 			return nil
 		}
 		str := sv.(string)
+		r.work(len(str))
 		from := toInt64(st) - 1 // The dialect positions are 1-based
 		if from < 0 {
 			return "" // measured: substring('hello', 0, 2) and (-2, 2) are ""
@@ -539,6 +542,7 @@ func bindLeftRight(left bool) func(*binder, []*cexpr) *cexpr {
 				return nil
 			}
 			str := sv.(string)
+			r.work(len(str))
 			count := int64(utf8.RuneCountInString(str))
 			k := toInt64(nv)
 			if k < 0 {

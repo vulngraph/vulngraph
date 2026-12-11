@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
 // A slow caller query holds no lock a writer needs: while it runs, the
@@ -34,7 +36,11 @@ func TestSlowQueryDoesNotBlockWriter(t *testing.T) {
 		t.Fatalf("the query finished before the writer took the lock (%v); it must outlast it", err)
 	default:
 	}
-	require.NoError(t, <-done)
+	// Under the race detector the query can outlive the cypher timeout; either
+	// way it ended on its own, which is all this test needs of it.
+	if err := <-done; err != nil {
+		require.ErrorIs(t, err, explore.ErrQueryTimeout)
+	}
 }
 
 // A query's compile shares its deadline: a context that is already done

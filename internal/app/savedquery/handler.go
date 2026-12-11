@@ -75,7 +75,9 @@ func toResponse(q SavedQuery) queryResponse {
 	if a := q.LastAttempt; a != nil {
 		out.LastAttemptAt = a.RanAt.UTC().Format(time.RFC3339)
 		out.LastAttemptStatus = a.Status()
-		out.LastAttemptError = a.Error
+		if out.LastAttemptStatus != RunStatusOK {
+			out.LastAttemptError = a.Error
+		}
 		out.LastAttemptTrigger = a.Trigger
 	}
 	return out

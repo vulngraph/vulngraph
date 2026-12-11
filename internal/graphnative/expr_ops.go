@@ -6,7 +6,6 @@ package graphnative
 import (
 	"math"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/cypher"
@@ -146,27 +145,27 @@ func comparison(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 	}
 	ln, rn := castNames(l, r)
 	return &cexpr{k: tBool, name: nameOf(comparisonNames[op]+"(", ln, ",", rn, ")"), deps: mergeDeps(l, r),
-		eval: func(rn *runner, row []any) any { return compareOp(op, l.eval(rn, row), r.eval(rn, row)) }}
+		eval: func(rn *runner, row []any) any { return rn.compareOp(op, l.eval(rn, row), r.eval(rn, row)) }}
 }
 
 // compareOp is a comparison with three-valued logic.
-func compareOp(op cypher.BinaryOp, a, b any) any {
+func (r *runner) compareOp(op cypher.BinaryOp, a, b any) any {
 	if a == nil || b == nil {
 		return nil
 	}
-	a, b = coerce(a, b)
+	a, b = r.coerce(a, b)
 	if x, isIv := a.(intervalVal); isIv && (op == cypher.OpEq || op == cypher.OpNeq) {
 		// Equality compares an interval's parts as written (measured:
 		// 30 days <> 1 month); ordering normalizes them.
 		y, ok := b.(intervalVal)
 		return ok && x == y == (op == cypher.OpEq)
 	}
-	c, ok := compareValues(a, b)
+	c, ok := r.compareValues(a, b)
 	if !ok {
 		if op != cypher.OpEq && op != cypher.OpNeq {
 			return nil
 		}
-		eq := rowKey([]any{a}) == rowKey([]any{b})
+		eq := r.rowKey([]any{a}) == r.rowKey([]any{b})
 		return eq == (op == cypher.OpEq)
 	}
 	switch op {
@@ -221,9 +220,9 @@ func arithmetic(op cypher.BinaryOp, l, r *cexpr) *cexpr {
 			if a == nil || c == nil {
 				return nil
 			}
-			x, y := a.([]any), c.([]any)
-			rn.alloc(slotsBytes(len(x) + len(y)))
-			return append(slices.Clip(x), y...)
+			x, y := a.(*listVal), c.(*listVal)
+			rn.alloc(slotsBytes(len(x.items) + len(y.items)))
+			return concatLists(x, y)
 		}}
 	}
 	for _, o := range []*cexpr{l, r} {
@@ -303,18 +302,19 @@ func inList(l, r *cexpr) *cexpr {
 		if x == nil || list == nil {
 			return nil
 		}
-		return listContains(list.([]any), x)
+		return rn.listContains(list.(*listVal), x)
 	}}
 }
 
 // listContains ignores NULL elements: 2 IN [1, NULL] is false, not NULL
-// (measured).
-func listContains(list []any, x any) bool {
-	for _, e := range list {
+// (measured). It ticks once an element.
+func (r *runner) listContains(list *listVal, x any) bool {
+	for _, e := range list.items {
+		r.tick()
 		if e == nil {
 			continue
 		}
-		if compareOp(cypher.OpEq, e, x) == true {
+		if r.compareOp(cypher.OpEq, e, x) == true {
 			return true
 		}
 	}
@@ -346,6 +346,7 @@ func stringFunc(name string, l, r *cexpr, f func(a, c string) any) *cexpr {
 		if a == nil || c == nil {
 			return nil
 		}
+		rn.work(len(a.(string)) + len(c.(string)))
 		return f(a.(string), c.(string))
 	}}
 }

@@ -16,6 +16,7 @@ func (p *parser) parsePattern() []*PatternPart {
 // parsePatternPart parses [var =] element, where the element may be wrapped
 // in shortestPath(…) or allShortestPaths(…).
 func (p *parser) parsePatternPart() *PatternPart {
+	p.node()
 	part := &PatternPart{Pos: p.peek().pos}
 	if p.isNameStart() && p.peekAt(1).kind == tokEq {
 		part.Variable, _ = p.parseName("path variable")
@@ -48,6 +49,7 @@ func (p *parser) parsePatternElement() *PatternElement {
 		p.expect(tokRParen, "')' to close the parenthesized pattern")
 		return el
 	}
+	p.node()
 	el := &PatternElement{Nodes: []*NodePattern{p.parseNodePattern()}}
 	for p.is(tokMinus) || p.is(tokLt) {
 		el.Rels = append(el.Rels, p.parseRelPattern())
@@ -58,6 +60,7 @@ func (p *parser) parsePatternElement() *PatternElement {
 
 func (p *parser) parseNodePattern() *NodePattern {
 	open := p.expect(tokLParen, "'(' to start a node pattern")
+	p.element()
 	n := &NodePattern{Pos: open.pos}
 	if p.is(tokWord) || p.is(tokQuoted) {
 		n.Variable, _ = p.parseName("node variable")
@@ -95,6 +98,7 @@ func (p *parser) parseLabels(allowColonChain bool) []string {
 }
 
 func (p *parser) parseRelPattern() *RelPattern {
+	p.element()
 	r := &RelPattern{Pos: p.peek().pos, Direction: DirectionBoth}
 	left := p.accept(tokLt)
 	p.expect(tokMinus, "'-' in the relationship pattern")
@@ -135,6 +139,7 @@ func (p *parser) parseRelDetail(r *RelPattern) {
 // parseRecursive parses * [kind] [range] [(r, n | WHERE … | {…}, {…})].
 func (p *parser) parseRecursive() *Recursive {
 	p.next() // *
+	p.node()
 	rec := &Recursive{}
 	switch {
 	case p.acceptWord("SHORTEST"):
@@ -200,6 +205,7 @@ func (p *parser) parseBound() int64 {
 
 func (p *parser) parseRecursiveFilter() *RecursiveFilter {
 	p.next() // (
+	p.node()
 	f := &RecursiveFilter{}
 	f.RelVariable, _ = p.parseName("relationship variable")
 	p.expect(tokComma, "',' between the relationship and node variables")
@@ -230,6 +236,7 @@ func (p *parser) parseRecursiveProjections() (*ProjectionItems, *ProjectionItems
 
 func (p *parser) parseBracedItems() *ProjectionItems {
 	p.expect(tokLBrace, "'{' to start a projection")
+	p.node()
 	items := &ProjectionItems{}
 	if !p.is(tokRBrace) {
 		p.grouped(func() { items = p.parseProjectionItems() })
@@ -244,6 +251,7 @@ func (p *parser) parsePropertyMap() []*MapEntry {
 	entries := []*MapEntry{}
 	p.grouped(func() {
 		for !p.is(tokRBrace) {
+			p.node()
 			e := &MapEntry{}
 			e.Key, e.Pos = p.parseName("property name")
 			p.expect(tokColon, "':' after the property name")

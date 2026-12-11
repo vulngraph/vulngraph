@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 )
 
@@ -58,6 +59,12 @@ func (s *Service) Neighbors(ctx context.Context, ids, edgeTypes []string, dir ex
 // authenticated user cannot DETACH DELETE / SET the graph via the public
 // /api/graph/cypher endpoint.
 func (s *Service) RunCypherBudget(ctx context.Context, query string, budget QueryBudget) (explore.Result, error) {
+	// The parser's length cap, applied before the read-only checks lex the
+	// text: a multi-megabyte query is refused in constant time.
+	if len(query) > cypher.MaxQueryBytes {
+		return explore.Result{}, fmt.Errorf("RunCypherBudget: %w", &explore.QueryRejection{
+			Reason: fmt.Sprintf("the query is %d bytes long, over the limit of %d bytes", len(query), cypher.MaxQueryBytes)})
+	}
 	if !graphquery.IsReadOnly(query) {
 		reason := "only single read-only queries are permitted"
 		if kw := graphquery.Forbidden(query); kw != "" {

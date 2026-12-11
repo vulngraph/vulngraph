@@ -52,7 +52,7 @@ func bindListCreation(b *binder, args []*cexpr) *cexpr {
 		for i, a := range args {
 			out[i] = a.eval(r, row)
 		}
-		return out
+		return newList(out)
 	}}
 	if len(args) > 0 {
 		e.elemV = args[0].v
@@ -76,12 +76,17 @@ func bindListAppend(appendX bool) func(*binder, []*cexpr) *cexpr {
 			fail(ClassRejected, "Binder exception: Cannot bind %s with parameter type %s and %s.", name, typeName(l), typeName(x))
 		}
 		e := nullable(tList, args, func(r *runner, v []any) any {
-			list := v[0].([]any)
-			r.checkTransient(slotsBytes(len(list) + 1))
+			list := v[0].(*listVal)
+			r.checkTransient(slotsBytes(len(list.items) + 1))
+			out := make([]any, 0, len(list.items)+1)
 			if appendX {
-				return append(slices.Clone(list), v[1])
+				out = append(append(out, list.items...), v[1])
+			} else {
+				out = append(append(out, v[1]), list.items...)
 			}
-			return append([]any{v[1]}, list...)
+			depth := max(list.depth, depthOf(v[1])+1)
+			checkDepth(depth)
+			return subList(out, depth)
 		})
 		e.elem, e.elemV = joinKind(l.elem, x.k), l.elemV
 		return e
@@ -94,9 +99,9 @@ func bindListPosition(_ *binder, args []*cexpr) *cexpr {
 	listArg("LIST_POSITION", args[0])
 	args[1] = castTo(args[1], args[0].elem)
 	return nullable(tInt64, args, func(r *runner, v []any) any {
-		for i, e := range v[0].([]any) {
+		for i, e := range v[0].(*listVal).items {
 			r.tick()
-			if e != nil && compareOp(cypher.OpEq, e, v[1]) == true {
+			if e != nil && r.compareOp(cypher.OpEq, e, v[1]) == true {
 				return int64(i + 1)
 			}
 		}
@@ -111,13 +116,13 @@ func bindListHas(all bool) func(*binder, []*cexpr) *cexpr {
 		listArg("LIST_HAS", args[0])
 		listArg("LIST_HAS", args[1])
 		return nullable(tBool, args, func(r *runner, v []any) any {
-			list := v[0].([]any)
-			for _, x := range v[1].([]any) {
+			list := v[0].(*listVal)
+			for _, x := range v[1].(*listVal).items {
 				r.tick()
 				if x == nil {
 					continue
 				}
-				has := listContains(list, x)
+				has := r.listContains(list, x)
 				if has != all {
 					return has
 				}
@@ -132,10 +137,11 @@ func bindListReverse(_ *binder, args []*cexpr) *cexpr {
 		fail(ClassRejected, "Binder exception: Function LIST_REVERSE did not receive correct arguments:\nActual:   (%s)\nExpected: (LIST) -> ANY\n", typeName(args[0]))
 	}
 	e := nullable(tList, args, func(r *runner, v []any) any {
-		r.checkTransient(slotsBytes(len(v[0].([]any))))
-		out := slices.Clone(v[0].([]any))
+		l := v[0].(*listVal)
+		r.checkTransient(slotsBytes(len(l.items)))
+		out := slices.Clone(l.items)
 		slices.Reverse(out)
-		return out
+		return subList(out, l.depth)
 	})
 	e.elem, e.elemV = args[0].elem, args[0].elemV
 	return e
@@ -160,9 +166,11 @@ func bindListSort(reverse bool) func(*binder, []*cexpr) *cexpr {
 			if len(opts) > 0 {
 				nullsLast = strings.EqualFold(opts[0].(string), "NULLS LAST")
 			}
-			r.checkTransient(slotsBytes(len(v[0].([]any))))
-			out := slices.Clone(v[0].([]any))
+			l := v[0].(*listVal)
+			r.checkTransient(slotsBytes(len(l.items)))
+			out := slices.Clone(l.items)
 			slices.SortStableFunc(out, func(a, c any) int {
+				r.tick()
 				switch {
 				case a == nil && c == nil:
 					return 0
@@ -171,13 +179,13 @@ func bindListSort(reverse bool) func(*binder, []*cexpr) *cexpr {
 				case c == nil:
 					return -boolInt(!nullsLast)
 				}
-				n := sortCompare(a, c)
+				n := r.sortCompare(a, c)
 				if desc {
 					n = -n
 				}
 				return n
 			})
-			return out
+			return subList(out, l.depth)
 		})
 		e.elem, e.elemV = args[0].elem, args[0].elemV
 		return e
@@ -197,10 +205,11 @@ func bindListUnique(_ *binder, args []*cexpr) *cexpr {
 	listArg("LIST_UNIQUE", args[0])
 	return nullable(tInt64, args, func(r *runner, v []any) any {
 		seen := map[string]bool{}
-		for _, x := range v[0].([]any) {
+		for _, x := range v[0].(*listVal).items {
+			r.tick()
 			if x != nil {
 				k := r.keyOf([]any{x})
-				r.alloc(int64(len(k) + entryBytes))
+				r.alloc(int64(len(k)) + entryBytes)
 				seen[k] = true
 			}
 		}
@@ -214,13 +223,13 @@ func bindListToString(_ *binder, args []*cexpr) *cexpr {
 	stringArg("LIST_TO_STRING", args, 0)
 	listArg("LIST_TO_STRING", args[1])
 	return nullable(tString, args, func(r *runner, v []any) any {
-		list, sep := v[1].([]any), v[0].(string)
-		r.checkTransient(2*valueBytes(list, r.room()) + int64(len(list))*int64(len(sep)))
+		list, sep := v[1].(*listVal), v[0].(string)
+		r.checkTransient(2*r.valueBytes(list, r.room()) + int64(len(list.items))*int64(len(sep)))
 		var parts []string
-		for _, x := range list {
+		for _, x := range list.items {
 			r.tick()
 			if x != nil {
-				parts = append(parts, valueString(x))
+				parts = append(parts, r.valueString(x))
 			}
 		}
 		return strings.Join(parts, sep)
@@ -265,7 +274,7 @@ func bindListFold(name string) func(*binder, []*cexpr) *cexpr {
 			if product {
 				i, f, bi = 1, 1, big.NewInt(1)
 			}
-			for _, x := range v[0].([]any) {
+			for _, x := range v[0].(*listVal).items {
 				r.tick()
 				if x == nil {
 					continue
@@ -303,12 +312,12 @@ func bindListBest(dir int) func(*binder, []*cexpr) *cexpr {
 		listArg("LIST_MIN", args[0])
 		e := nullable(args[0].elem, args, func(r *runner, v []any) any {
 			var best any
-			for _, x := range v[0].([]any) {
+			for _, x := range v[0].(*listVal).items {
 				r.tick()
 				if x == nil {
 					continue
 				}
-				if c, ok := compareValues(x, best); best == nil || (ok && c*dir > 0) {
+				if c, ok := r.compareValues(x, best); best == nil || (ok && c*dir > 0) {
 					best = x
 				}
 			}
@@ -325,7 +334,8 @@ func bindListBest(dir int) func(*binder, []*cexpr) *cexpr {
 func bindListAnyValue(_ *binder, args []*cexpr) *cexpr {
 	listArg("LIST_ANY_VALUE", args[0])
 	e := nullable(args[0].elem, args, func(r *runner, v []any) any {
-		for _, x := range v[0].([]any) {
+		for _, x := range v[0].(*listVal).items {
+			r.tick()
 			if x != nil {
 				return x
 			}

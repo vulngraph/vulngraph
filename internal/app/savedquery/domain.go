@@ -96,12 +96,17 @@ const (
 	RunStatusFailed    = "failed"
 )
 
+// legacyMultiHopIncomplete is the error the former graph engine's runs
+// recorded beside a full result: a warning about that engine's node-group
+// bug, not a failure. Rows stored with it still read as ok.
+const legacyMultiHopIncomplete = "savedquery: multi-hop results may be incomplete — a graph node table is above one engine node group (the former engine's node-group bug)"
+
 // Status is ok for a run with no error, truncated for one that hit the row
 // budget (its counts are partial), and failed for anything else — including a
 // change alert that was not delivered or matched no channel.
 func (r Run) Status() string {
 	switch r.Error {
-	case "":
+	case "", legacyMultiHopIncomplete:
 		return RunStatusOK
 	case ErrResultTruncated.Error():
 		return RunStatusTruncated

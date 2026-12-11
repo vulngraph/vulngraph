@@ -62,8 +62,10 @@ type runner struct {
 	out      [][]any
 	stopped  bool
 	pool     *MemPool
-	held     int64 // bytes held for the rest of the run (mem.go)
-	scratch  int64 // bytes of produced values, released per row (mem.go)
+	held     int64        // bytes held for the rest of the run (mem.go)
+	kept     map[any]bool // lists and structs keepRow charged
+	result   int64        // of held, what the result rows hold
+	scratch  int64        // bytes of produced values, released per row (mem.go)
 	// folding marks the runner a bind-time fold evaluates with.
 	folding bool
 }
@@ -110,9 +112,15 @@ type RunOptions struct {
 // result values is left to Rows.Next.
 func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[string]any, opts RunOptions) (rows *Rows, err error) {
 	r := &runner{ctx: ctx, deadline: opts.Deadline, snap: snap, cat: p.cat, sets: p.sets, maxCells: opts.MaxCells, pool: opts.Pool}
-	// The rows are returned and outlive the run; the pool bounds the run's
-	// working memory, which ends here.
-	defer r.release()
+	// The run's working memory ends here; its result rows stay charged
+	// until the caller has converted or closed them.
+	defer func() {
+		if err != nil {
+			r.release()
+			return
+		}
+		rows.pool, rows.charge = r.pool, r.releaseWorking()
+	}()
 	r.params = make(map[string]any, len(params))
 	for k, v := range params {
 		pv, perr := paramValue(v)
@@ -146,7 +154,7 @@ func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[stri
 				r.tick()
 				k := r.keyOf(row)
 				if !seen[k] {
-					r.charge(int64(len(k) + entryBytes))
+					r.charge(int64(len(k)) + entryBytes)
 					seen[k] = true
 					merged = append(merged, row)
 				}
@@ -181,7 +189,7 @@ func (c *collector) push(row []any) bool {
 		vals[i] = row[s]
 	}
 	c.r.tick()
-	c.r.holdRow(vals)
+	c.r.result += c.r.keepRow(vals)
 	c.r.cells += len(vals)
 	if c.r.maxCells > 0 && c.r.cells > c.r.maxCells {
 		fail(ClassRuntime, bufferFullMessage)
@@ -192,13 +200,26 @@ func (c *collector) push(row []any) bool {
 
 func (c *collector) done() {}
 
-// Rows is a computed result. Next converts one row at a time.
+// Rows is a computed result. Next converts one row at a time. The rows
+// hold their run's pool until the last is converted or Close is called;
+// a Rows is used by one goroutine at a time.
 type Rows struct {
 	plan   *Plan
 	snap   *graphmem.Snapshot
 	rows   [][]any
 	next   int
 	budget *Budget
+	pool   *MemPool
+	charge int64 // what the rows hold of pool
+}
+
+// Close returns what the rows hold to their pool; Next after it still
+// converts the rows. Closing twice is a no-op.
+func (rs *Rows) Close() {
+	if rs.pool != nil && rs.charge != 0 {
+		rs.pool.used.Add(-rs.charge)
+		rs.charge = 0
+	}
 }
 
 // Budget bounds the conversion of a result's values, consumed across rows
@@ -231,7 +252,17 @@ func (rs *Rows) Next() ([]any, error) {
 	}
 	row := rs.rows[rs.next]
 	rs.next++
+	if rs.next == len(rs.rows) {
+		defer rs.Close()
+	}
 	cv := converter{snap: rs.snap, cat: rs.plan.cat, sets: rs.plan.sets}
+	for _, v := range row {
+		// The conversion recurses a level a list or struct nests, which
+		// construction bounds (nest.go).
+		if depthOf(v) > maxValueDepth {
+			return nil, ErrResultLimit
+		}
+	}
 	if rs.budget != nil {
 		if err := rs.budget.checkRow(rs.plan.cols, row, &cv); err != nil {
 			return nil, err

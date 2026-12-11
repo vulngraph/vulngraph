@@ -4,6 +4,9 @@ import (
 	"math"
 	"math/big"
 	"sync/atomic"
+	"unsafe"
+
+	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
 // MemPool is the working memory every run of an engine shares, as the graph
@@ -22,12 +25,28 @@ func NewMemPool(limit int64) *MemPool { return &MemPool{limit: limit} }
 // Used is the memory held by running queries.
 func (p *MemPool) Used() int64 { return p.used.Load() }
 
-// Sizes the pool charges: a row slot is an interface value, a list or
-// string header sits beside its contents.
+// Sizes the pool charges, of the types values are made of. A slot (a list
+// item, a row column) is an interface; a value that is not a pointer is
+// boxed beside its slot: a string's header, a number's word, a node's ref.
 const (
-	slotBytes   = 16
-	headerBytes = 24
-	entryBytes  = 48 // a map entry or slice header beside its contents
+	slotBytes      = int64(unsafe.Sizeof(any(nil)))
+	stringBytes    = int64(unsafe.Sizeof(""))
+	sliceBytes     = int64(unsafe.Sizeof([]any(nil)))
+	wordBytes      = int64(unsafe.Sizeof(uintptr(0)))
+	listBoxBytes   = int64(unsafe.Sizeof(listVal{}))
+	structBoxBytes = int64(unsafe.Sizeof(structVal{}))
+	pathBoxBytes   = int64(unsafe.Sizeof(pathVal{}))
+	nodeBytes      = int64(unsafe.Sizeof(nodeRef{}))
+	relBytes       = int64(unsafe.Sizeof(relRef{}))
+	idBytes        = int64(unsafe.Sizeof(explore.ElementID{}))
+	intervalBytes  = int64(unsafe.Sizeof(intervalVal{}))
+	bigBytes       = int64(unsafe.Sizeof(big.Int{}))
+	// entryBytes is a map[string]… entry: the key's header, the value and
+	// the table's slack at half load. The key's bytes are charged apart.
+	entryBytes = 2 * (stringBytes + wordBytes)
+	// rowBytes is a held row's slice header, and its header in the result
+	// slice that holds it, which grows by doubling.
+	rowBytes = 3 * sliceBytes
 )
 
 // largeAlloc is the size from which an allocation checks the query's
@@ -107,17 +126,42 @@ func (r *runner) checkFits(n int64) {
 // chargeValue charges v's size as produced scratch.
 func (r *runner) chargeValue(v any) {
 	switch v.(type) {
-	case string, []any, *structVal, *pathVal, *big.Int:
-		r.alloc(valueBytes(v, r.room()))
+	case string, *listVal, *structVal, *pathVal, *big.Int:
+		r.alloc(r.valueBytes(v, r.room()))
 	}
 }
 
 // holdRow holds a row's slots and values for the rest of the run, and
 // returns what it charged.
 func (r *runner) holdRow(vals []any) int64 {
-	n := int64(entryBytes + slotBytes*len(vals))
+	n := rowBytes + slotBytes*int64(len(vals))
 	for _, v := range vals {
-		n += valueBytes(v, r.room()-n)
+		n += r.valueBytes(v, r.room()-n)
+	}
+	r.charge(n)
+	return n
+}
+
+// keepRow holds a row for the rest of the run, as holdRow, but charges a
+// list or struct it shares with a row kept before only once: an
+// aggregation's groups and a result's rows often all point at one list
+// (WITH collect(x) AS xs UNWIND xs AS x … count(*)), which is in memory
+// once. Rows released before the run ends (a top-k sort's) use holdRow.
+func (r *runner) keepRow(vals []any) int64 {
+	n := rowBytes + slotBytes*int64(len(vals))
+	for _, v := range vals {
+		switch v.(type) {
+		case *listVal, *structVal:
+			if r.kept[v] {
+				continue
+			}
+			if r.kept == nil {
+				r.kept = map[any]bool{}
+			}
+			r.kept[v] = true
+			n += entryBytes
+		}
+		n += r.valueBytes(v, r.room()-n)
 	}
 	r.charge(n)
 	return n
@@ -156,50 +200,84 @@ func (r *runner) release() {
 	}
 }
 
+// releaseWorking returns what the run charged but its result rows, and
+// returns what they hold: the rows stay charged until they are converted
+// or closed (Rows.Close).
+func (r *runner) releaseWorking() int64 {
+	if r.pool == nil {
+		return 0
+	}
+	kept := r.result
+	r.pool.used.Add(-(r.held - kept + r.scratch))
+	r.held, r.scratch = 0, 0
+	return kept
+}
+
 // keyOf is rowKey(vals), refused before it is built when it would not fit:
 // a key is as large as the values it encodes.
 func (r *runner) keyOf(vals []any) string {
 	n := int64(len(vals))
 	for _, v := range vals {
-		n += valueBytes(v, r.room()-n)
+		n += r.valueBytes(v, r.room()-n)
 	}
 	r.checkTransient(n)
-	return rowKey(vals)
+	return r.rowKey(vals)
 }
 
-// valueBytes is the memory v holds beyond its own slot: a string's bytes,
-// a list's or struct's slots and, recursively, their values. A part
-// shared between values counts each time it appears. The walk stops once
-// the total passes limit, so its cost is bounded by the pool.
-func valueBytes(v any, limit int64) int64 {
+// valueBytes is the memory v holds beyond its own slot: a scalar's box, a
+// string's header and bytes, a list's or struct's slots and, recursively,
+// their values. A part shared between values counts each time it appears.
+// The walk stops once the total passes limit, so its cost is bounded by
+// the pool, and it ticks once an item.
+func (r *runner) valueBytes(v any, limit int64) int64 { return r.sizeAt(v, limit, 1) }
+
+// sizeAt is valueBytes of a value depth levels into the one walked.
+func (r *runner) sizeAt(v any, limit int64, depth int) int64 {
 	switch x := v.(type) {
+	case nil, bool:
+		return 0 // never boxed
 	case string:
-		return int64(len(x))
-	case []any:
-		return listBytes(x, limit)
+		return stringBytes + int64(len(x))
+	case *listVal:
+		checkDepth(depth)
+		return r.itemsBytes(listBoxBytes, x.items, limit, depth)
 	case *structVal:
-		return entryBytes + listBytes(x.vals, limit)
+		checkDepth(depth)
+		return r.itemsBytes(structBoxBytes, x.vals, limit, depth)
 	case *pathVal:
-		return 2*headerBytes + slotBytes*int64(len(x.nodes)+len(x.rels))
+		return pathBoxBytes + nodeBytes*int64(len(x.nodes)) + relBytes*int64(len(x.rels))
 	case *big.Int:
-		return entryBytes + 8*int64(len(x.Bits()))
+		return bigBytes + wordBytes*int64(len(x.Bits()))
+	case nodeRef:
+		return nodeBytes
+	case relRef:
+		return relBytes
+	case explore.ElementID:
+		return idBytes
+	case intervalVal:
+		return intervalBytes
 	}
-	return 0
+	return wordBytes // a boxed number, date or timestamp
 }
 
-func listBytes(l []any, limit int64) int64 {
-	n := headerBytes + slotBytes*int64(len(l))
-	for _, e := range l {
+// itemsBytes is a list's or struct's box, its slots and their values.
+func (r *runner) itemsBytes(box int64, items []any, limit int64, depth int) int64 {
+	n := box + slotBytes*int64(len(items))
+	for _, e := range items {
 		if n > limit {
 			break
 		}
-		n += valueBytes(e, limit-n)
+		r.tick()
+		n += r.sizeAt(e, limit-n, depth+1)
 	}
 	return n
 }
 
-// slotsBytes is the size of a new list of n slots.
-func slotsBytes(n int) int64 { return headerBytes + slotBytes*int64(n) }
+// slotsBytes is the size of a new list of n slots, before its items.
+func slotsBytes(n int) int64 { return listBoxBytes + slotBytes*int64(n) }
+
+// stringsBytes is the size of a new list of n strings of total bytes.
+func stringsBytes(n int, bytes int64) int64 { return slotsBytes(n) + stringBytes*int64(n) + bytes }
 
 // foldBudget is the panic a bind-time fold raises when the constant it
 // evaluates outgrows foldBytes: the fold is dropped, and the expression is

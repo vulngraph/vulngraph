@@ -52,7 +52,7 @@ func (s *matchSink) filteredCount(pi int, p *partPlan, i int, row []any) int {
 	if list, ok := s.filtered[key]; ok {
 		return len(list)
 	}
-	checks := p.orders[i].steps[0].checks
+	checks := p.anchorChecks[i]
 	if len(checks) == 0 {
 		return -1
 	}

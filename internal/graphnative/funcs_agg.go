@@ -37,12 +37,15 @@ func (b *binder) percentile(name string, arg *cexpr, args []cypher.Expr) (float6
 
 // percentileOf is the p-th percentile of vals: interpolated between the two
 // closest ranks (cont) or the first value at or past it (disc).
-func percentileOf(vals []any, p float64, cont bool) any {
+func percentileOf(r *runner, vals []any, p float64, cont bool) any {
 	if len(vals) == 0 {
 		return nil
 	}
 	sorted := slices.Clone(vals)
-	slices.SortFunc(sorted, sortCompare)
+	slices.SortFunc(sorted, func(a, b any) int {
+		r.tick()
+		return r.sortCompare(a, b)
+	})
 	if !cont {
 		i := max(int(math.Ceil(p*float64(len(sorted))))-1, 0)
 		return sorted[i]

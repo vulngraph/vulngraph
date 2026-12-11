@@ -223,7 +223,7 @@ func TestNativeMemoryPoolBoundsWorkingMemory(t *testing.T) {
 	_, err = run("UNWIND range(1, 1000000) AS x RETURN x ORDER BY x DESC")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "The buffer pool is full")
-	assert.Zero(t, eng.pool.Used(), "a failed run returns what it held")
+	assert.Zero(t, eng.cypherPool.Used(), "a failed run returns what it held")
 	n, err := run("UNWIND range(1, 1000000) AS x RETURN x ORDER BY x DESC SKIP 2 LIMIT 5")
 	require.NoError(t, err)
 	assert.Equal(t, 5, n)
@@ -231,7 +231,7 @@ func TestNativeMemoryPoolBoundsWorkingMemory(t *testing.T) {
 	assert.ErrorContains(t, err, "The buffer pool is full")
 	_, err = run("UNWIND range(1, 1000000) AS x RETURN DISTINCT x")
 	assert.ErrorContains(t, err, "The buffer pool is full")
-	assert.Zero(t, eng.pool.Used())
+	assert.Zero(t, eng.cypherPool.Used())
 }
 
 // Plans are cached by parameter types as the binder sees them: a list by

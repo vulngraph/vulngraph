@@ -166,6 +166,14 @@ contain breaking changes; they are called out in its entry.
 
 ### Changed
 
+- Graph: caller-supplied Cypher (API, NL-to-Cypher, MCP, saved queries, chat) has its own memory pool,
+  half of `GRAPH_MEMORY_MB`, apart from internal graph reads, so a user query that fills it can no
+  longer make blast-radius walks or named queries fail with "buffer pool is full".
+- Graph: Cypher is refused with a 400 when it is over 64 KiB, has more than 50,000 syntax nodes or has
+  more than 256 nodes and relationships across its patterns, and a query that builds a value nested
+  deeper than 64 levels fails. Shipped queries stay far below every limit.
+- Saved queries: a run the former graph engine recorded with its "multi-hop results may be incomplete"
+  warning reads as `ok`, with no error.
 - The worker's replacement-graph headroom check uses the served graph's measured size, scaled by the
   incoming asset and edge rows; `GRAPH_MEMORY_MB` is used only before the first graph is built.
 - **Breaking:** the in-memory graph runs on a native Go engine ([ADR 101](docs/adr/101-native-graph-engine.md)),

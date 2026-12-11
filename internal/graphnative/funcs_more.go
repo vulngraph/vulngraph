@@ -7,7 +7,6 @@ package graphnative
 import (
 	"math"
 	"math/big"
-	"slices"
 	"strings"
 )
 
@@ -48,13 +47,15 @@ func bindRange(_ *binder, args []*cexpr) *cexpr {
 		if n > maxRange {
 			fail(ClassRuntime, bufferFullMessage)
 		}
-		r.alloc(slotsBytes(int(n)))
+		// Each item is a slot and its boxed INT64; the list is charged
+		// once built (charged).
+		r.checkTransient(slotsBytes(int(n)) + wordBytes*n)
 		out := make([]any, n)
 		for i := range out {
 			r.tick()
 			out[i] = from + int64(i)*step
 		}
-		return out
+		return flatList(out)
 	})
 	e.elem = tInt64
 	return e
@@ -98,13 +99,17 @@ func bindRepeat(_ *binder, args []*cexpr) *cexpr {
 
 func bindToString(_ *binder, args []*cexpr) *cexpr {
 	failUntypedNull(args[0])
-	e := nullable(tString, args, func(r *runner, v []any) any { return castValue(v[0], tString) })
+	e := nullable(tString, args, func(r *runner, v []any) any {
+		// A value's text is about as large as the value.
+		r.checkTransient(2 * r.valueBytes(v[0], r.room()))
+		return r.castValue(v[0], tString)
+	})
 	e.name = nameOf("TO_STRING(", args[0].name, ")")
 	return e
 }
 
 func bindToInt64(_ *binder, args []*cexpr) *cexpr {
-	return nullable(tInt64, args, func(r *runner, v []any) any { return castValue(v[0], tInt64) })
+	return nullable(tInt64, args, func(r *runner, v []any) any { return r.castValue(v[0], tInt64) })
 }
 
 func bindReplace(_ *binder, args []*cexpr) *cexpr {
@@ -113,6 +118,7 @@ func bindReplace(_ *binder, args []*cexpr) *cexpr {
 	}
 	return nullable(tString, args, func(r *runner, v []any) any {
 		s, old, rep := v[0].(string), v[1].(string), v[2].(string)
+		r.work(len(s))
 		if grow := int64(len(rep)) - int64(len(old)); grow > 0 {
 			r.checkTransient(int64(len(s)) + int64(strings.Count(s, old))*grow)
 		}
@@ -125,14 +131,12 @@ func bindStringSplit(_ *binder, args []*cexpr) *cexpr {
 	stringArg("STRING_SPLIT", args, 1)
 	e := nullable(tList, args, func(r *runner, v []any) any {
 		s, sep := v[0].(string), v[1].(string)
-		// Each part is a string header and a list slot.
-		r.checkTransient(int64(strings.Count(s, sep)+1) * (slotBytes + slotBytes))
-		parts := strings.Split(s, sep)
-		out := make([]any, len(parts))
-		for i, p := range parts {
-			out[i] = p
-		}
-		return out
+		r.work(len(s))
+		// The parts share s's bytes; each is a string in Split's result
+		// and one boxed in a list slot.
+		n := strings.Count(s, sep) + 1
+		r.checkTransient(stringsBytes(n, 0) + stringBytes*int64(n))
+		return stringsToList(strings.Split(s, sep))
 	})
 	e.elem = tString
 	return e
@@ -161,9 +165,9 @@ func bindListConcat(_ *binder, args []*cexpr) *cexpr {
 		fail(ClassRejected, "Binder exception: Cannot bind LIST_CONCAT with parameter type %s and %s.", typeName(args[0]), typeName(args[1]))
 	}
 	e := nullable(tList, args, func(r *runner, v []any) any {
-		a, c := v[0].([]any), v[1].([]any)
-		r.checkTransient(slotsBytes(len(a) + len(c)))
-		return append(slices.Clip(a), c...)
+		a, c := v[0].(*listVal), v[1].(*listVal)
+		r.checkTransient(slotsBytes(len(a.items) + len(c.items)))
+		return concatLists(a, c)
 	})
 	e.elem = joinKind(args[0].elem, args[1].elem)
 	return e
@@ -172,21 +176,22 @@ func bindListConcat(_ *binder, args []*cexpr) *cexpr {
 func bindListDistinct(_ *binder, args []*cexpr) *cexpr {
 	listArg("LIST_DISTINCT", args[0])
 	e := nullable(tList, args, func(r *runner, v []any) any {
+		l := v[0].(*listVal)
 		seen := map[string]bool{}
 		out := []any{}
-		for _, x := range v[0].([]any) {
+		for _, x := range l.items {
 			r.tick()
 			if x == nil {
 				continue
 			}
 			k := r.keyOf([]any{x})
 			if !seen[k] {
-				r.alloc(int64(len(k)+entryBytes) + slotBytes)
+				r.alloc(int64(len(k)) + entryBytes + slotBytes)
 				seen[k] = true
 				out = append(out, x)
 			}
 		}
-		return out
+		return subList(out, l.depth)
 	})
 	e.elem, e.elemV = args[0].elem, args[0].elemV
 	return e

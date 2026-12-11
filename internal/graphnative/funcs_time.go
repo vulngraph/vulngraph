@@ -75,7 +75,7 @@ func floorDiv(a, b int64) int64 {
 func fromString(name string, k kind) func(*binder, []*cexpr) *cexpr {
 	return func(_ *binder, args []*cexpr) *cexpr {
 		stringArg(name, args, 0)
-		return nullable(k, args, func(_ *runner, v []any) any { return castValue(v[0], k) })
+		return nullable(k, args, func(r *runner, v []any) any { return r.castValue(v[0], k) })
 	}
 }
 
@@ -182,8 +182,8 @@ func bindExtreme(name string, dir int) func(*binder, []*cexpr) *cexpr {
 			fail(ClassRejected, "Binder exception: Function %s did not receive correct arguments:\nActual:   (%s)\nExpected: (DATE,DATE) -> DATE\n          (TIMESTAMP,TIMESTAMP) -> TIMESTAMP\n", name, actual)
 		}
 		k := unify(args, unifyList)
-		return nullable(k, args, func(_ *runner, v []any) any {
-			if c, _ := compareValues(v[0], v[1]); c*dir >= 0 {
+		return nullable(k, args, func(r *runner, v []any) any {
+			if c, _ := r.compareValues(v[0], v[1]); c*dir >= 0 {
 				return v[0]
 			}
 			return v[1]

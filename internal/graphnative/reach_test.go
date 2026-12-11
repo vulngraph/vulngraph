@@ -53,7 +53,7 @@ func TestPercentileOf(t *testing.T) {
 		{0.5, true, 2.5}, {0.25, true, 1.75}, {0, true, 1.0}, {1, true, 4.0},
 		{0.5, false, int64(2)}, {0.25, false, int64(1)}, {0, false, int64(1)}, {1, false, int64(4)},
 	} {
-		assert.Equal(t, c.want, percentileOf(vals, c.p, c.cont), "%v %v", c.p, c.cont)
+		assert.Equal(t, c.want, percentileOf(nil, vals, c.p, c.cont), "%v %v", c.p, c.cont)
 	}
-	assert.Nil(t, percentileOf(nil, 0.5, true))
+	assert.Nil(t, percentileOf(nil, nil, 0.5, true))
 }

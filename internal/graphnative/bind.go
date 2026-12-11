@@ -31,8 +31,11 @@ func Compile(ctx context.Context, cat *Catalog, query string, opts Options) (pla
 	if ctx.Err() != nil {
 		return nil, newError(ClassInterrupted, interruptedMessage)
 	}
-	q, perr := cypher.Parse(query)
+	q, perr := cypher.ParseContext(ctx, query)
 	if perr != nil {
+		if ctx.Err() != nil {
+			return nil, newError(ClassInterrupted, interruptedMessage)
+		}
 		var ce *cypher.Error
 		if errors.As(perr, &ce) && ce.Code == cypher.CodeNotReadOnly {
 			return nil, newError(ClassReadOnly, readOnlyMessage)
@@ -167,6 +170,7 @@ func (b *binder) bindSingle(sq *cypher.SingleQuery) (*singlePlan, []string) {
 	var cols []string
 	b.refs = countRefs(sq)
 	for i, c := range sq.Clauses {
+		b.fold.tick()
 		switch c := c.(type) {
 		case *cypher.Match:
 			b.setSemantics = setSemanticsAfter(sq.Clauses, i)

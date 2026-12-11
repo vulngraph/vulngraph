@@ -67,8 +67,11 @@ func (s *unwindSink) push(row []any) bool {
 	m := s.r.mark()
 	defer s.r.releaseTo(m)
 	v := s.st.e.eval(s.r, row)
-	list, _ := v.([]any)
-	for _, e := range list {
+	list, _ := v.(*listVal)
+	if list == nil {
+		return true
+	}
+	for _, e := range list.items {
 		s.r.tick()
 		row[s.st.slot] = e
 		if !s.next.push(row) {
@@ -103,7 +106,7 @@ func (s *distinctSink) push(row []any) bool {
 	if s.seen[k] {
 		return true
 	}
-	s.r.charge(int64(len(k) + entryBytes))
+	s.r.charge(int64(len(k)) + entryBytes)
 	s.seen[k] = true
 	return s.next.push(row)
 }
@@ -154,8 +157,9 @@ func (s *sortStage) open(r *runner, next sink) sink {
 const topKSlack = 1024
 
 func (s *sortSink) less(a, b sortedRow) int {
+	s.r.tick()
 	for i, k := range s.keys {
-		c := sortCompare(a.keys[i], b.keys[i])
+		c := s.r.sortCompare(a.keys[i], b.keys[i])
 		if k.desc {
 			c = -c
 		}
@@ -268,6 +272,7 @@ type aggState struct {
 	count int64
 	seen  map[string]bool
 	list  []any
+	depth int // the deepest collected value's
 	isum  *big.Int
 	fsum  float64
 	best  any
@@ -298,8 +303,8 @@ func (s *aggSink) push(row []any) bool {
 	key := s.r.keyOf(s.kv)
 	g, ok := s.index[key]
 	if !ok {
-		s.r.charge(int64(len(key) + entryBytes*len(s.st.aggs)))
-		s.r.holdRow(row)
+		s.r.charge(int64(len(key)) + entryBytes*int64(len(s.st.aggs)))
+		s.r.keepRow(row)
 		g = &aggGroup{row: slices.Clone(row), states: make([]aggState, len(s.st.aggs))}
 		s.index[key] = g
 		s.groups = append(s.groups, g)
@@ -327,13 +332,17 @@ func (st *aggState) add(r *runner, a *aggSpec, row []any) {
 		if st.seen[k] {
 			return
 		}
-		r.charge(int64(len(k) + entryBytes))
+		r.charge(int64(len(k)) + entryBytes)
 		st.seen[k] = true
 	}
 	st.count++
 	switch a.fn {
 	case "COLLECT", "PERCENTILECONT", "PERCENTILEDISC":
-		r.charge(slotBytes + valueBytes(v, r.room()))
+		// A collected value is held in its slot, in a list that grows by
+		// doubling.
+		r.charge(2*slotBytes + r.valueBytes(v, r.room()))
+		st.depth = max(st.depth, depthOf(v))
+		checkDepth(st.depth + 1)
 		st.list = append(st.list, v)
 	case "SUM", "AVG":
 		if k := kindOf(v); k == tDouble || k == tFloat {
@@ -350,7 +359,7 @@ func (st *aggState) add(r *runner, a *aggSpec, row []any) {
 			st.keepBest(r, v)
 			return
 		}
-		c, ok := compareValues(v, st.best)
+		c, ok := r.compareValues(v, st.best)
 		if ok && ((a.fn == "MIN" && c < 0) || (a.fn == "MAX" && c > 0)) {
 			st.keepBest(r, v)
 		}
@@ -361,20 +370,20 @@ func (st *aggState) add(r *runner, a *aggSpec, row []any) {
 // of the value it replaces.
 func (st *aggState) keepBest(r *runner, v any) {
 	r.uncharge(st.bestBytes)
-	st.bestBytes = valueBytes(v, r.room())
+	st.bestBytes = r.valueBytes(v, r.room())
 	r.charge(st.bestBytes)
 	st.best = v
 }
 
-func (st *aggState) result(a *aggSpec) any {
+func (st *aggState) result(r *runner, a *aggSpec) any {
 	switch a.fn {
 	case "COUNT":
 		return st.count
 	case "COLLECT":
 		if st.list == nil {
-			return []any{}
+			return emptyList()
 		}
-		return st.list
+		return subList(st.list, st.depth+1)
 	case "SUM":
 		switch {
 		case st.count == 0:
@@ -389,7 +398,7 @@ func (st *aggState) result(a *aggSpec) any {
 		}
 		return st.fsum / float64(st.count)
 	case "PERCENTILECONT", "PERCENTILEDISC":
-		return percentileOf(st.list, a.frac, a.fn == "PERCENTILECONT")
+		return percentileOf(r, st.list, a.frac, a.fn == "PERCENTILECONT")
 	}
 	return st.best
 }
@@ -414,7 +423,7 @@ func (s *aggSink) emit(g *aggGroup) bool {
 	m := s.r.mark()
 	defer s.r.releaseTo(m)
 	for i, a := range s.st.aggs {
-		g.row[a.slot] = g.states[i].result(a)
+		g.row[a.slot] = g.states[i].result(s.r, a)
 	}
 	for _, k := range s.st.keys {
 		g.row[k.slot] = k.e.eval(s.r, g.row)

@@ -92,7 +92,7 @@ func (s *matchSink) part(pi int, row []any) bool {
 	}
 	p := s.st.parts[pi]
 	a := s.chooseAnchor(pi, p, row)
-	o := &p.orders[a]
+	o := p.order(a)
 	anchor := p.nodes[a]
 	if list, ok := s.filtered[anchorKey{pi, a}]; ok {
 		// The anchor's own filters already ran over its tables.
@@ -134,7 +134,7 @@ func (s *matchSink) candidates(p *partPlan, a int, row []any, yield func(nodeRef
 		return yield(n)
 	}
 	if an, ok := p.anchors[a]; ok {
-		if ids, ok := anchorIDs(an.e.eval(s.r, row), an.in); ok {
+		if ids, ok := s.r.anchorIDs(an.e.eval(s.r, row), an.in); ok {
 			for _, id := range ids {
 				for t, in := range np.inSet {
 					if !in {
@@ -169,18 +169,21 @@ func (s *matchSink) candidates(p *partPlan, a int, row []any, yield func(nodeRef
 // anchorIDs reads an id anchor's value: one string, or a list of strings
 // (deduplicated, as IN is a filter). Anything else is not usable for a
 // lookup and the caller scans instead.
-func anchorIDs(v any, in bool) ([]string, bool) {
+func (r *runner) anchorIDs(v any, in bool) ([]string, bool) {
 	if !in {
 		s, ok := v.(string)
 		return []string{s}, ok
 	}
-	list, ok := v.([]any)
+	list, ok := v.(*listVal)
 	if !ok {
 		return nil, v == nil
 	}
+	// The ids are deduplicated in a map and kept in a slice.
+	r.checkTransient(int64(len(list.items)) * (entryBytes + stringBytes))
 	seen := map[string]bool{}
 	var out []string
-	for _, e := range list {
+	for _, e := range list.items {
+		r.tick()
 		if e == nil {
 			continue
 		}

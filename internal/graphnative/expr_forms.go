@@ -70,7 +70,7 @@ func (b *binder) caseExpr(x *cypher.Case) *cexpr {
 		for i, when := range whens {
 			w := when.eval(r, row)
 			if subj != nil {
-				w = compareOp(cypher.OpEq, sv, w)
+				w = r.compareOp(cypher.OpEq, sv, w)
 			}
 			if w == true {
 				return thens[i].eval(r, row)
@@ -181,20 +181,20 @@ func (b *binder) cast(x *cypher.Cast) *cexpr {
 		if k == tString {
 			return r.text(v)
 		}
-		return castValue(v, k)
+		return r.castValue(v, k)
 	}}
 }
 
 // text is v cast to STRING, charged: a value's text is about as large as
 // the value, which bounds it before it is built.
 func (r *runner) text(v any) any {
-	r.checkTransient(2 * valueBytes(v, r.room()))
-	s := castValue(v, tString)
+	r.checkTransient(2 * r.valueBytes(v, r.room()))
+	s := r.castValue(v, tString)
 	r.chargeValue(s)
 	return s
 }
 
-func castValue(v any, k kind) any {
+func (r *runner) castValue(v any, k kind) any {
 	if v == nil {
 		return nil
 	}
@@ -234,10 +234,10 @@ func castValue(v any, k kind) any {
 		}
 		fail(ClassRuntime, "Conversion exception: Unsupported casting function from %s to INTERVAL.", kindOf(v))
 	case tString:
-		return valueString(v)
+		return r.valueString(v)
 	case tDouble, tFloat:
 		if _, ok := v.(bool); ok {
-			fail(ClassRuntime, "Conversion exception: Cast failed. %s is not in %s range.", valueString(v), k)
+			fail(ClassRuntime, "Conversion exception: Cast failed. %s is not in %s range.", r.valueString(v), k)
 		}
 		return widen(v, k)
 	case tBool:
@@ -249,7 +249,7 @@ func castValue(v any, k kind) any {
 		if b, ok := v.(*big.Int); ok {
 			return b
 		}
-		return toBig(castValue(v, tInt64))
+		return toBig(r.castValue(v, tInt64))
 	case tInt64:
 		if f, ok := v.(float64); ok {
 			return int64(math.RoundToEven(f)) // measured: to_int64(2.5) is 2
@@ -265,13 +265,13 @@ func castValue(v any, k kind) any {
 		if b := toBig(v); b != nil && b.Sign() >= 0 && b.IsUint64() {
 			return b.Uint64()
 		}
-		n := toInt64(castValue(v, tInt64))
+		n := toInt64(r.castValue(v, tInt64))
 		if n < 0 {
 			fail(ClassRuntime, "Overflow exception: Value %d is not within UINT64 range", n)
 		}
 		return uint64(n)
 	case tInt8, tInt16, tInt32, tUInt8, tUInt16, tUInt32:
-		n := toInt64(castValue(v, tInt64))
+		n := toInt64(r.castValue(v, tInt64))
 		if !fits(n, k) {
 			fail(ClassRuntime, "Overflow exception: Value %d is not within %s range", n, k)
 		}
@@ -282,7 +282,11 @@ func castValue(v any, k kind) any {
 
 // valueString renders a value as the dialect's CAST(x AS STRING) does (measured:
 // [1,2], [a,] with a NULL element, {a: x, b: [1,2]}, 1.500000, True).
-func valueString(v any) string {
+func (r *runner) valueString(v any) string { return r.stringAt(v, 1) }
+
+// stringAt is valueString of a value depth levels into the one rendered;
+// it ticks once a list or struct item.
+func (r *runner) stringAt(v any, depth int) string {
 	switch x := v.(type) {
 	case nil:
 		return ""
@@ -311,16 +315,20 @@ func valueString(v any) string {
 		return tsString(x)
 	case intervalVal:
 		return intervalString(x)
-	case []any:
-		parts := make([]string, len(x))
-		for i, e := range x {
-			parts[i] = valueString(e)
+	case *listVal:
+		checkDepth(depth)
+		parts := make([]string, len(x.items))
+		for i, e := range x.items {
+			r.tick()
+			parts[i] = r.stringAt(e, depth+1)
 		}
 		return "[" + strings.Join(parts, ",") + "]"
 	case *structVal:
+		checkDepth(depth)
 		parts := make([]string, len(x.keys))
 		for i, k := range x.keys {
-			parts[i] = k + ": " + valueString(x.vals[i])
+			r.tick()
+			parts[i] = k + ": " + r.stringAt(x.vals[i], depth+1)
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
 	}
@@ -328,7 +336,7 @@ func valueString(v any) string {
 		return s.String()
 	}
 	var sb strings.Builder
-	valueKey(&sb, v)
+	r.valueKey(&sb, v)
 	return sb.String()
 }
 
@@ -387,7 +395,7 @@ func (b *binder) quantifier(x *cypher.Quantifier) *cexpr {
 			return nil
 		}
 		n := 0
-		items := lv.([]any)
+		items := lv.(*listVal).items
 		for _, e := range items {
 			r.tick()
 			row[slot] = e

@@ -76,8 +76,7 @@ func addLibFuncs(m map[string]scalarFunc) {
 	m["REGEXP_EXTRACT"] = scalarFunc{2, 3, regexFunc("REGEXP_EXTRACT", tString, regexExtract)}
 	m["REGEXP_EXTRACT_ALL"] = scalarFunc{2, 3, regexFunc("REGEXP_EXTRACT_ALL", tList, regexExtractAll)}
 	m["REGEXP_SPLIT_TO_ARRAY"] = scalarFunc{2, 2, regexFunc("REGEXP_SPLIT_TO_ARRAY", tList, func(r *runner, re *regexp.Regexp, s string, _ []any) any {
-		// Each part is a string header and a list slot.
-		most := r.itemLimit(2*slotBytes, len(s)+1)
+		most := r.itemLimit(splitPartBytes, len(s)+1)
 		parts := re.Split(s, most+1)
 		if len(parts) > most {
 			fail(ClassRuntime, bufferFullMessage)
@@ -95,8 +94,8 @@ func addLibFuncs(m map[string]scalarFunc) {
 		}}
 	}}
 	m["ERROR"] = scalarFunc{1, 1, func(_ *binder, a []*cexpr) *cexpr {
-		return nullable(tAny, a, func(_ *runner, v []any) any {
-			fail(ClassRuntime, "Runtime exception: %s", valueString(v[0]))
+		return nullable(tAny, a, func(r *runner, v []any) any {
+			fail(ClassRuntime, "Runtime exception: %s", r.valueString(v[0]))
 			return nil
 		})
 	}}
@@ -125,7 +124,7 @@ func addLibFuncs(m map[string]scalarFunc) {
 		"TO_INT8": tInt8, "TO_UINT8": tUInt8, "TO_UINT16": tUInt16, "TO_UINT32": tUInt32, "TO_UINT64": tUInt64,
 		"TO_INT128": tInt128, "TO_BOOL": tBool, "TO_SERIAL": tInt64} {
 		m[name] = scalarFunc{1, 1, func(_ *binder, a []*cexpr) *cexpr {
-			return nullable(k, a, func(_ *runner, v []any) any { return castValue(v[0], k) })
+			return nullable(k, a, func(r *runner, v []any) any { return r.castValue(v[0], k) })
 		}}
 	}
 }
@@ -197,6 +196,7 @@ func bindPad(left bool) func(*binder, []*cexpr) *cexpr {
 		stringArg("LPAD", args, 2)
 		return nullable(tString, args, func(r *runner, v []any) any {
 			str, n, pat := v[0].(string), toInt64(v[1]), v[2].(string)
+			r.work(len(str))
 			if n <= 0 {
 				return ""
 			}
@@ -213,15 +213,16 @@ func bindPad(left bool) func(*binder, []*cexpr) *cexpr {
 			padLen := n - count
 			rem := padLen % int64(len(p))
 			padBytes := repeatBytes(int64(len(pat)), padLen/int64(len(p))) + int64(len(string(p[:rem])))
-			r.checkTransient(int64(len(str)) + padBytes)
+			// The whole copies are built once, then copied into the result.
+			r.checkTransient(int64(len(str)) + 2*padBytes)
 			var b strings.Builder
 			b.Grow(len(str) + int(padBytes))
 			if !left {
 				b.WriteString(str)
 			}
-			for i := int64(0); i < padLen; i++ {
-				b.WriteRune(p[i%int64(len(p))])
-			}
+			r.work(int(padBytes))
+			b.WriteString(strings.Repeat(pat, int(padLen/int64(len(p)))))
+			b.WriteString(string(p[:rem]))
 			if left {
 				b.WriteString(str)
 			}
@@ -269,7 +270,8 @@ func bindConcatWS(_ *binder, args []*cexpr) *cexpr {
 func bindSplitPart(_ *binder, args []*cexpr) *cexpr {
 	stringArg("SPLIT_PART", args, 0)
 	stringArg("SPLIT_PART", args, 1)
-	return nullable(tString, args, func(_ *runner, v []any) any {
+	return nullable(tString, args, func(r *runner, v []any) any {
+		r.work(len(v[0].(string)))
 		return splitPart(v[0].(string), v[1].(string), toInt64(v[2]))
 	})
 }
@@ -337,6 +339,8 @@ func regexFunc(name string, k kind, f func(r *runner, re *regexp.Regexp, s strin
 			if err != nil {
 				fail(ClassRuntime, "Runtime exception: invalid regular expression %q", v[1])
 			}
+			// A match is linear in the string and the pattern.
+			r.work(len(v[0].(string)) + len(v[1].(string)))
 			return f(r, re, v[0].(string), v[2:])
 		})
 		if k == tList {
@@ -363,7 +367,7 @@ func (r *runner) itemLimit(per int64, most int) int {
 func regexReplace(r *runner, re *regexp.Regexp, s string, opts []any) any {
 	rep := regexp.MustCompile(`\\(\d)`).ReplaceAllString(opts[0].(string), "$${$1}")
 	refs, n := int64(strings.Count(rep, "$")), int64(len(s))
-	if len(opts) > 1 && strings.Contains(valueString(opts[1]), "g") {
+	if len(opts) > 1 && strings.Contains(r.valueString(opts[1]), "g") {
 		r.checkTransient(n + (n+1)*int64(len(rep)) + refs*n)
 		return re.ReplaceAllString(s, rep)
 	}
@@ -375,47 +379,62 @@ func regexReplace(r *runner, re *regexp.Regexp, s string, opts []any) any {
 	return s[:loc[0]] + string(re.ExpandString(nil, rep, s, loc)) + s[loc[1]:]
 }
 
-func regexGroup(opts []any) int {
-	if len(opts) > 0 {
-		return int(toInt64(opts[0]))
+// regexpMatchBytes is what the regexp package allocates a match its
+// FindAll functions find: the match's offsets and its share of the result
+// slice, which grows by doubling (measured: 144 bytes a match).
+const regexpMatchBytes = 144
+
+// splitPartBytes is what regexp_split_to_array builds a part: its match,
+// the part in Split's result (which grows by doubling), and its slot and
+// boxed header in the list.
+const splitPartBytes = regexpMatchBytes + 2*stringBytes + slotBytes + stringBytes
+
+// regexGroup is the group a regexp_extract option names: 0, the whole
+// match, by default; one the pattern does not have is refused.
+func regexGroup(re *regexp.Regexp, opts []any) int {
+	if len(opts) == 0 {
+		return 0
 	}
-	return 0
+	g := toInt64(opts[0])
+	if g < 0 || g > int64(re.NumSubexp()) {
+		fail(ClassRuntime, "Runtime exception: Pattern has %d groups. Cannot access group %d.", re.NumSubexp(), g)
+	}
+	return int(g)
 }
 
 // regexExtract is the first match's group, "" without a match (measured).
 func regexExtract(_ *runner, re *regexp.Regexp, s string, opts []any) any {
+	g := regexGroup(re, opts)
 	m := re.FindStringSubmatch(s)
-	g := regexGroup(opts)
-	if m == nil || g >= len(m) {
+	if m == nil {
 		return ""
 	}
 	return m[g]
 }
 
 func regexExtractAll(r *runner, re *regexp.Regexp, s string, opts []any) any {
-	g := regexGroup(opts)
-	out := []any{}
-	// Each match is the matcher's group offsets, a slice of the groups,
-	// and the slots of two growing lists: about this much a group.
-	most := r.itemLimit(4*headerBytes+4*slotBytes*int64(re.NumSubexp()+1), len(s)+1)
+	g := regexGroup(re, opts)
+	// Each match is its offsets, a string a group, and the item's slot and
+	// boxed header in the list.
+	most := r.itemLimit(regexpMatchBytes+stringBytes*int64(re.NumSubexp())+slotBytes+stringBytes, len(s)+1)
 	matches := re.FindAllStringSubmatch(s, most+1)
 	if len(matches) > most {
 		fail(ClassRuntime, bufferFullMessage)
 	}
-	for _, m := range matches {
-		if g < len(m) {
-			out = append(out, m[g])
-		}
+	out := make([]any, len(matches))
+	for i, m := range matches {
+		out[i] = m[g]
 	}
-	return out
+	return flatList(out)
 }
 
-func stringsToList(parts []string) []any {
+// stringsToList is a list of parts.
+func stringsToList(parts []string) *listVal {
 	out := make([]any, len(parts))
 	for i, p := range parts {
 		out[i] = p
 	}
-	return out
+	return flatList(out)
 }
 
 // failUntypedNull refuses a NULL literal where the graph engine cannot type the
@@ -437,7 +456,7 @@ func bindTypeOf(_ *binder, args []*cexpr) *cexpr {
 	}
 	return &cexpr{k: tString, eval: func(r *runner, row []any) any {
 		v := a.eval(r, row)
-		if l, ok := v.([]any); ok {
+		if l, ok := v.(*listVal); ok {
 			return listTypeName(l, a.elem)
 		}
 		if sv, ok := v.(*structVal); ok {
@@ -455,9 +474,9 @@ func bindTypeOf(_ *binder, args []*cexpr) *cexpr {
 // so (measured: CASE WHEN EQUALS(1,1) THEN  ELSE 1).
 // listTypeName is a list value's the dialect type: its first non-NULL element's,
 // with [] for each level; an empty list is INT64[] (measured).
-func listTypeName(l []any, elem kind) string {
-	for _, e := range l {
-		if inner, ok := e.([]any); ok {
+func listTypeName(l *listVal, elem kind) string {
+	for _, e := range l.items {
+		if inner, ok := e.(*listVal); ok {
 			return listTypeName(inner, tAny) + "[]"
 		}
 		if e != nil {
@@ -475,7 +494,7 @@ func bindNullIf(_ *binder, args []*cexpr) *cexpr {
 	k := unify(args, unifyList)
 	return &cexpr{k: k, name: nameOf("CASE WHEN EQUALS(", args[0].name, ",", args[1].name, ") THEN  ELSE ", args[0].name), eval: func(r *runner, row []any) any {
 		a := args[0].eval(r, row)
-		if compareOp(cypher.OpEq, a, args[1].eval(r, row)) == true {
+		if r.compareOp(cypher.OpEq, a, args[1].eval(r, row)) == true {
 			return nil
 		}
 		return a

@@ -122,8 +122,9 @@ type pathVal struct {
 
 // structVal is a STRUCT: a map literal, keys in literal order.
 type structVal struct {
-	keys []string
-	vals []any
+	keys  []string
+	vals  []any
+	depth int // as a list's (nest.go)
 }
 
 // kindOf is the runtime kind of a value.
@@ -163,7 +164,7 @@ func kindOf(v any) kind {
 		return tRel
 	case *pathVal:
 		return tRecRel
-	case []any:
+	case *listVal:
 		return tList
 	case *structVal:
 		return tStruct
@@ -179,7 +180,11 @@ func kindOf(v any) kind {
 
 // paramValue normalises a caller's parameter to an executor value: a Go
 // int is INT64 and a uint UINT64, and every sized type keeps its width.
-func paramValue(v any) (any, error) {
+func paramValue(v any) (any, error) { return paramAt(v, 1) }
+
+// paramAt is paramValue for a value depth levels into a parameter, which
+// nests no deeper than a built value may.
+func paramAt(v any, depth int) (any, error) {
 	switch n := v.(type) {
 	case nil, bool, string, float64, int64, int32, int16, int8, uint8, uint16, uint32, uint64, float32:
 		// The graph engine binds each Go width as its own type (measured: an int32
@@ -194,36 +199,42 @@ func paramValue(v any) (any, error) {
 		for i, s := range n {
 			out[i] = s
 		}
-		return out, nil
+		return flatList(out), nil
 	case []any:
+		if depth > maxValueDepth {
+			return nil, errTooDeep
+		}
 		out := make([]any, len(n))
 		for i, e := range n {
-			pv, err := paramValue(e)
+			pv, err := paramAt(e, depth+1)
 			if err != nil {
 				return nil, err
 			}
 			out[i] = pv
 		}
-		return out, nil
+		return subList(out, innerDepth(out)+1), nil
 	case map[string]any:
+		if depth > maxValueDepth {
+			return nil, errTooDeep
+		}
 		keys := sortedKeys(n)
-		sv := &structVal{keys: keys, vals: make([]any, len(keys))}
+		vals := make([]any, len(keys))
 		for i, k := range keys {
-			pv, err := paramValue(n[k])
+			pv, err := paramAt(n[k], depth+1)
 			if err != nil {
 				return nil, err
 			}
-			sv.vals[i] = pv
+			vals[i] = pv
 		}
-		return sv, nil
+		return &structVal{keys: keys, vals: vals, depth: innerDepth(vals) + 1}, nil
 	}
 	return nil, fmt.Errorf("unsupported parameter type %T", v)
 }
 
 // listElemKind is the element kind of a list value: the first non-NULL
 // element's.
-func listElemKind(l []any) kind {
-	for _, e := range l {
+func listElemKind(l *listVal) kind {
+	for _, e := range l.items {
 		if e != nil {
 			return kindOf(e)
 		}

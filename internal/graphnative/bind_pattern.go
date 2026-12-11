@@ -3,6 +3,7 @@ package graphnative
 import (
 	"slices"
 	"sort"
+	"sync"
 
 	"github.com/vulngraph/vulngraph/internal/cypher"
 )
@@ -61,15 +62,30 @@ type step struct {
 // order is the step sequence for one anchor choice.
 type order struct{ steps []step }
 
+// lazyOrder is an order built the first time a run anchors there: building
+// every anchor's order at compile time is quadratic in the pattern's length.
+type lazyOrder struct {
+	once sync.Once
+	o    order
+}
+
 // partPlan is one comma-separated pattern part.
 type partPlan struct {
 	nodes    []*nodePos
 	rels     []*relPos
 	path     *varInfo // nil when the part binds no path variable
 	anchors  map[int]idAnchor
-	preBound []bool  // node positions bound before the part runs
-	orders   []order // by anchor node position
-	unread   []bool  // by node position: anonymous or never read
+	preBound []bool      // node positions bound before the part runs
+	orders   []lazyOrder // by anchor node position; read them with order
+	// anchorChecks are, by node position, the conjuncts an order anchored
+	// there checks at its first step, known without building the order.
+	anchorChecks [][]int
+	unread       []bool // by node position: anonymous or never read
+	// ix is the part's position in its clause, and conj the clause's
+	// conjuncts placed in it: what its orders are built from.
+	ix    int
+	conj  []int
+	stage *matchStage
 }
 
 // matchStage is MATCH or OPTIONAL MATCH.
@@ -79,6 +95,16 @@ type matchStage struct {
 	conj     []*cexpr
 	pre      []int // conjuncts decidable before any part runs
 	newSlots []int
+	// partOf is the part that first binds each new slot; outer are the
+	// slots bound before the clause.
+	partOf map[int]int
+	outer  map[int]bool
+}
+
+// earlier reports whether slot is bound before part pi runs.
+func (ms *matchStage) earlier(pi, slot int) bool {
+	p, local := ms.partOf[slot]
+	return ms.outer[slot] || (local && p < pi)
 }
 
 // bindMatch binds a MATCH clause. It also binds EXISTS/COUNT subqueries and
@@ -89,27 +115,25 @@ func (b *binder) bindMatch(m *cypher.Match) stage {
 }
 
 func (b *binder) bindPatternMatch(parts []*cypher.PatternPart, where cypher.Expr, hint *cypher.JoinNode, optional bool) *matchStage {
-	ms := &matchStage{optional: optional}
-	outer := map[int]bool{}
+	ms := &matchStage{optional: optional, partOf: map[int]int{}, outer: map[int]bool{}}
 	for _, v := range b.sc.vars {
-		outer[v.slot] = true
+		ms.outer[v.slot] = true
 	}
-	partOfSlot := map[int]int{}
 	var anchorsAST []anchorAST
 	for pi, pp := range parts {
 		plan := b.bindPart(pp, ms, &anchorsAST, pi)
 		for _, np := range plan.nodes {
-			if _, ok := partOfSlot[np.v.slot]; !ok && !outer[np.v.slot] {
-				partOfSlot[np.v.slot] = pi
+			if _, ok := ms.partOf[np.v.slot]; !ok && !ms.outer[np.v.slot] {
+				ms.partOf[np.v.slot] = pi
 			}
 		}
 		for _, rp := range plan.rels {
-			if _, ok := partOfSlot[rp.v.slot]; !ok && !outer[rp.v.slot] {
-				partOfSlot[rp.v.slot] = pi
+			if _, ok := ms.partOf[rp.v.slot]; !ok && !ms.outer[rp.v.slot] {
+				ms.partOf[rp.v.slot] = pi
 			}
 		}
 		if plan.path != nil {
-			partOfSlot[plan.path.slot] = pi
+			ms.partOf[plan.path.slot] = pi
 		}
 		ms.parts = append(ms.parts, plan)
 	}
@@ -118,13 +142,14 @@ func (b *binder) bindPatternMatch(parts []*cypher.PatternPart, where cypher.Expr
 	}
 	if where != nil {
 		for _, c := range splitAnd(where) {
+			b.fold.tick()
 			if a, ok := idAnchorAST(c); ok {
 				anchorsAST = append(anchorsAST, a)
 			}
 			ms.conj = append(ms.conj, b.predicate(c))
 		}
 	}
-	for s := range partOfSlot {
+	for s := range ms.partOf {
 		ms.newSlots = append(ms.newSlots, s)
 	}
 	sort.Ints(ms.newSlots)
@@ -132,13 +157,14 @@ func (b *binder) bindPatternMatch(parts []*cypher.PatternPart, where cypher.Expr
 	// Anchors: an id comparison whose other side is known before the part.
 	boundBefore := func(pi int, deps []int) bool {
 		for _, d := range deps {
-			if p, local := partOfSlot[d]; local && p >= pi {
+			if p, local := ms.partOf[d]; local && p >= pi {
 				return false
 			}
 		}
 		return true
 	}
 	for _, a := range anchorsAST {
+		b.fold.tick()
 		v, ok := b.sc.vars[a.variable]
 		if a.v != nil {
 			v, ok = a.v, true
@@ -146,7 +172,7 @@ func (b *binder) bindPatternMatch(parts []*cypher.PatternPart, where cypher.Expr
 		if !ok {
 			continue
 		}
-		pi, local := partOfSlot[v.slot]
+		pi, local := ms.partOf[v.slot]
 		if !local {
 			continue
 		}
@@ -164,91 +190,132 @@ func (b *binder) bindPatternMatch(parts []*cypher.PatternPart, where cypher.Expr
 		}
 	}
 
-	// Place each conjunct at the first point its variables are all bound.
-	assigned := make([]int, len(ms.conj)) // part index, or -1 for pre
+	// Place each conjunct in the part that binds the last of its variables.
 	for ci, c := range ms.conj {
-		assigned[ci] = -1
+		b.fold.tick()
+		pi := -1
 		for _, d := range c.deps {
-			if p, ok := partOfSlot[d]; ok && p > assigned[ci] {
-				assigned[ci] = p
+			if p, ok := ms.partOf[d]; ok && p > pi {
+				pi = p
 			}
 		}
-		if assigned[ci] < 0 {
+		if pi < 0 {
 			ms.pre = append(ms.pre, ci)
+			continue
 		}
+		ms.parts[pi].conj = append(ms.parts[pi].conj, ci)
 	}
 	for pi, plan := range ms.parts {
-		earlier := map[int]bool{}
-		for s := range outer {
-			earlier[s] = true
-		}
-		for s, p := range partOfSlot {
-			if p < pi {
-				earlier[s] = true
-			}
-		}
+		b.fold.tick()
+		plan.ix, plan.stage = pi, ms
 		plan.preBound = make([]bool, len(plan.nodes))
 		for i, np := range plan.nodes {
-			plan.preBound[i] = earlier[np.v.slot]
+			plan.preBound[i] = ms.earlier(pi, np.v.slot)
 		}
-		plan.orders = make([]order, len(plan.nodes))
-		for a := range plan.nodes {
-			plan.orders[a] = buildOrder(plan, a, earlier, ms, assigned, pi)
-		}
+		plan.orders = make([]lazyOrder, len(plan.nodes))
+		plan.anchorChecks = anchorChecks(plan)
 	}
 	return ms
 }
 
-// buildOrder lays out the steps for anchoring part pi at node a: the
-// anchor, the chain to its right, then the chain to its left.
-func buildOrder(plan *partPlan, a int, earlier map[int]bool, ms *matchStage, assigned []int, pi int) order {
-	bound := map[int]bool{}
-	for s := range earlier {
-		bound[s] = true
+// pending is the part's own slots among a conjunct's dependencies: those
+// an order binds.
+func (p *partPlan) pending(ci int) []int {
+	var out []int
+	for _, d := range p.stage.conj[ci].deps {
+		if part, local := p.stage.partOf[d]; local && part == p.ix {
+			out = append(out, d)
+		}
 	}
-	var steps []step
-	bound[plan.nodes[a].v.slot] = true
+	return out
+}
+
+// anchorChecks finds, for every node position at once, the conjuncts an
+// order anchored there places at its first step (buildOrder): those whose
+// pending slots are that node's alone, and the path's when the part has no
+// rels, its one step binding the path too.
+func anchorChecks(p *partPlan) [][]int {
+	out := make([][]int, len(p.nodes))
+	bySlot := map[int][]int{}
+	for i, np := range p.nodes {
+		bySlot[np.v.slot] = append(bySlot[np.v.slot], i)
+	}
+	for _, ci := range p.conj {
+		slot, single := -1, true
+		for _, d := range p.pending(ci) {
+			switch {
+			case p.path != nil && d == p.path.slot && len(p.rels) == 0:
+			case slot < 0 || d == slot:
+				slot = d
+			default:
+				single = false
+			}
+		}
+		if !single {
+			continue
+		}
+		positions := bySlot[slot]
+		if slot < 0 {
+			positions = []int{0} // a lone path node: its only position
+		}
+		for _, i := range positions {
+			out[i] = append(out[i], ci)
+		}
+	}
+	return out
+}
+
+// order is the steps for anchoring the part at node a, built on first use.
+func (p *partPlan) order(a int) *order {
+	lo := &p.orders[a]
+	lo.once.Do(func() { lo.o = buildOrder(p, a) })
+	return &lo.o
+}
+
+// buildOrder lays out the steps for anchoring the part at node a: the
+// anchor, the chain to its right, then the chain to its left. Each of the
+// part's conjuncts is checked at the first step that binds all its pending
+// slots. It is linear in the part's length and conjuncts.
+func buildOrder(p *partPlan, a int) order {
+	// stepOf is the step that first binds each of the part's slots.
+	stepOf := map[int]int{p.nodes[a].v.slot: 0}
+	bound := func(slot int) bool {
+		_, seen := stepOf[slot]
+		return seen || p.stage.earlier(p.ix, slot)
+	}
+	steps := make([]step, 0, len(p.rels)+1)
 	steps = append(steps, step{rel: -1, to: a})
-	for i := a; i < len(plan.rels); i++ {
-		st := step{rel: i, from: i, to: i + 1, leaf: i == len(plan.rels)-1, toBound: bound[plan.nodes[i+1].v.slot], relBound: bound[plan.rels[i].v.slot]}
-		bound[plan.nodes[i+1].v.slot], bound[plan.rels[i].v.slot] = true, true
+	add := func(st step) {
+		node, rel := p.nodes[st.to].v.slot, p.rels[st.rel].v.slot
+		st.toBound, st.relBound = bound(node), bound(rel)
+		for _, s := range []int{node, rel} {
+			if _, seen := stepOf[s]; !seen {
+				stepOf[s] = len(steps)
+			}
+		}
 		steps = append(steps, st)
+	}
+	for i := a; i < len(p.rels); i++ {
+		add(step{rel: i, from: i, to: i + 1, leaf: i == len(p.rels)-1})
 	}
 	for i := a - 1; i >= 0; i-- {
-		st := step{rel: i, from: i + 1, to: i, reverse: true, leaf: i == 0, toBound: bound[plan.nodes[i].v.slot], relBound: bound[plan.rels[i].v.slot]}
-		bound[plan.nodes[i].v.slot], bound[plan.rels[i].v.slot] = true, true
-		steps = append(steps, st)
+		add(step{rel: i, from: i + 1, to: i, reverse: true, leaf: i == 0})
 	}
-	// Re-walk the steps to place the conjuncts.
-	have := map[int]bool{}
-	for s := range earlier {
-		have[s] = true
+	if p.path != nil {
+		stepOf[p.path.slot] = len(steps) - 1
 	}
-	placed := map[int]bool{}
-	for k := range steps {
-		st := &steps[k]
-		have[plan.nodes[st.to].v.slot] = true
-		if st.rel >= 0 {
-			have[plan.rels[st.rel].v.slot] = true
+	for _, ci := range p.conj {
+		k, ready := 0, true
+		for _, d := range p.pending(ci) {
+			at, seen := stepOf[d]
+			if !seen {
+				ready = false
+				break
+			}
+			k = max(k, at)
 		}
-		if k == len(steps)-1 && plan.path != nil {
-			have[plan.path.slot] = true
-		}
-		for ci, c := range ms.conj {
-			if assigned[ci] != pi || placed[ci] {
-				continue
-			}
-			ready := true
-			for _, d := range c.deps {
-				if !have[d] && slices.Contains(ms.newSlots, d) {
-					ready = false
-					break
-				}
-			}
-			if ready {
-				placed[ci] = true
-				st.checks = append(st.checks, ci)
-			}
+		if ready {
+			steps[k].checks = append(steps[k].checks, ci)
 		}
 	}
 	return order{steps: steps}
@@ -304,6 +371,7 @@ func (b *binder) bindPart(pp *cypher.PatternPart, ms *matchStage, anchors *[]anc
 	el := pp.Element
 	plan := &partPlan{anchors: map[int]idAnchor{}}
 	for _, np := range el.Nodes {
+		b.fold.tick()
 		plan.unread = append(plan.unread, b.unread(np.Variable) && np.Properties == nil)
 		v := b.bindNodeVar(np)
 		pos := &nodePos{v: v, inSet: tableSet(len(b.cat.nodes), v.tables)}
@@ -313,6 +381,7 @@ func (b *binder) bindPart(pp *cypher.PatternPart, ms *matchStage, anchors *[]anc
 	var recNames []string
 	fixed := 0
 	for i, rp := range el.Rels {
+		b.fold.tick()
 		pos := b.bindRelVar(rp)
 		pos.valued = rp.Variable != "" || pp.Variable != ""
 		pos.setWalk = b.setSemantics && pp.Variable == "" && b.unread(rp.Variable) &&

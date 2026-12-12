@@ -62,15 +62,21 @@ func TestNewAuthHandler_RefusesForgeableConfig(t *testing.T) {
 // when that address can be trusted: without TRUSTED_PROXY_CIDRS every caller
 // behind the ingress would share one budget.
 func TestMCPRegistrationLimiter_OnlyWithTrustedProxies(t *testing.T) {
-	env := func(v string) func(string) string {
+	env := func(cidrs, header string) func(string) string {
 		return func(k string) string {
-			if k == "TRUSTED_PROXY_CIDRS" {
-				return v
+			switch k {
+			case "TRUSTED_PROXY_CIDRS":
+				return cidrs
+			case "CLIENT_IP_HEADER":
+				return header
 			}
 			return ""
 		}
 	}
-	require.Nil(t, mcpRegistrationLimiter(context.Background(), env("")))
-	require.Nil(t, mcpRegistrationLimiter(context.Background(), env("  ")))
-	require.NotNil(t, mcpRegistrationLimiter(context.Background(), env("10.0.0.0/8")))
+	ctx := context.Background()
+	require.Nil(t, mcpRegistrationLimiter(ctx, env("", "")))
+	require.Nil(t, mcpRegistrationLimiter(ctx, env("  ", "X-Forwarded-For")))
+	// CIDRs without a header key on the TCP peer, which is the proxy.
+	require.Nil(t, mcpRegistrationLimiter(ctx, env("10.0.0.0/8", "")))
+	require.NotNil(t, mcpRegistrationLimiter(ctx, env("10.0.0.0/8", "X-Forwarded-For")))
 }

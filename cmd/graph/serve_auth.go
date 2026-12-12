@@ -324,10 +324,10 @@ const mcpOAuthExtraSchemesEnv = "MCP_OAUTH_EXTRA_REDIRECT_SCHEMES"
 // trusted, every caller shares the ingress's address, and one caller could
 // spend everyone's budget for a day.
 func mcpRegistrationLimiter(ctx context.Context, getenv func(string) string) *auth.KeyedLimiter {
-	if strings.TrimSpace(getenv("TRUSTED_PROXY_CIDRS")) == "" {
-		log.FromContext(ctx).Warn().Msg("MCP OAuth: TRUSTED_PROXY_CIDRS is unset, so the per-address daily registration cap is off " +
-			"(behind a proxy every client would share one address); registration is still limited per minute and capped at " +
-			"1000 clients")
+	if strings.TrimSpace(getenv("TRUSTED_PROXY_CIDRS")) == "" || strings.TrimSpace(getenv("CLIENT_IP_HEADER")) == "" {
+		log.FromContext(ctx).Warn().Msg("MCP OAuth: TRUSTED_PROXY_CIDRS and CLIENT_IP_HEADER are not both set, so the per-address daily " +
+			"registration cap is off (without both, every client behind a proxy reads as the proxy's address); registration is " +
+			"still limited per minute and capped at 1000 clients")
 		return nil
 	}
 	perDay := mcpauth.RegistrationsPerAddressPerDay

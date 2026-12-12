@@ -30,6 +30,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	cypherparse "github.com/vulngraph/vulngraph/internal/cypher"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -193,11 +194,13 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, _ := args["asset_id"].(string)
 			a, err := assets.GetInventory(ctx, id)
+			if _, scoped := estatescope.From(ctx); scoped && (errors.Is(err, asset.ErrNotFound) || (err == nil && !inScope(ctx, a.AccountID))) {
+				// Absent and out of reach read the same, so a limited agent
+				// cannot tell that another account holds the id.
+				return nil, errOutOfScope("asset", id)
+			}
 			if err != nil {
 				return nil, err
-			}
-			if !inScope(ctx, a.AccountID) {
-				return nil, errOutOfScope("asset", id)
 			}
 			out := map[string]any{"asset": a}
 			if scopeAccounts(ctx) != nil {

@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -21,6 +23,9 @@ type scopedAssets struct {
 }
 
 func (s scopedAssets) GetInventory(_ context.Context, id string) (asset.Asset, error) {
+	if id == "missing" {
+		return asset.Asset{}, fmt.Errorf("GetInventory: %w", asset.ErrNotFound)
+	}
 	return asset.Asset{ID: id, AccountID: map[string]string{"in-111": "111", "in-222": "222"}[id]}, nil
 }
 
@@ -97,6 +102,11 @@ func TestAccountLimitedCredential(t *testing.T) {
 	resp = rpcCtx(t, ctx, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_asset_context","arguments":{"asset_id":"in-222"}}}`)
 	require.NotNil(t, resp.Error, "an asset of another account reads as absent")
 	assert.Equal(t, codeInvalidParams, resp.Error.Code)
+	other := resp.Error
+	resp = rpcCtx(t, ctx, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_asset_context","arguments":{"asset_id":"missing"}}}`)
+	require.NotNil(t, resp.Error)
+	assert.Equal(t, other.Code, resp.Error.Code, "absent and another account's read the same")
+	assert.Equal(t, strings.Replace(other.Message, "in-222", "missing", 1), resp.Error.Message)
 	resp = rpcCtx(t, ctx, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_asset_context","arguments":{"asset_id":"in-111"}}}`)
 	require.Nil(t, resp.Error)
 	assert.Contains(t, resultText(t, resp), `"blast_radius_known":false`, "the cross-account walk is not run")

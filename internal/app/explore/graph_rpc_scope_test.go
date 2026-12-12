@@ -18,6 +18,9 @@ func TestEngineRPCRepoSendsTheScope(t *testing.T) {
 	var headers []http.Header
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		headers = append(headers, r.Header.Clone())
+		if v := r.Header.Get(EngineRPCScopeHeader); v != "" {
+			w.Header().Set(EngineRPCScopeAppliedHeader, v)
+		}
 		_, _ = w.Write([]byte(`{"nodes":[],"edges":[]}`))
 	}))
 	defer srv.Close()
@@ -36,4 +39,20 @@ func TestEngineRPCRepoSendsTheScope(t *testing.T) {
 	assert.Empty(t, headers[0].Values(EngineRPCScopeHeader))
 	assert.Equal(t, `["111","222"]`, headers[1].Get(EngineRPCScopeHeader))
 	assert.Equal(t, `["111","222"]`, headers[2].Get(EngineRPCScopeHeader))
+}
+
+// A worker that answers a scoped request without echoing the accounts it
+// applied (an older worker, a proxy that dropped the header) is refused, not
+// trusted to have limited the read.
+func TestEngineRPCRepoRefusesAnUnconfirmedScope(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"nodes":[],"edges":[]}`))
+	}))
+	defer srv.Close()
+	rpc := NewEngineRPCRepo(srv.URL, "")
+	s, _ := estatescope.New([]string{"111"})
+	_, err := rpc.RunCypher(estatescope.With(context.Background(), s), "MATCH (n) RETURN n", 10, 10)
+	require.ErrorIs(t, err, ErrScopeNotApplied)
+	_, err = rpc.RunCypher(context.Background(), "MATCH (n) RETURN n", 10, 10)
+	require.NoError(t, err, "an unscoped request needs no echo")
 }

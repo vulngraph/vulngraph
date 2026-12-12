@@ -404,12 +404,13 @@ func (r *nativeRows) Next() ([]any, error) {
 // answering from the whole estate.
 var ErrScopeUnsupported = errors.New("graphstore: this read cannot be limited to an agent's accounts")
 
-// scopeSharedLabels hold reference data that belongs to no account: package
-// versions and the fixed data-classification sentinels. A scoped read sees
-// them whole. Every other label without an account_id (Repo, Group, DNSZone)
-// is hidden from a scoped read, as nothing ties its nodes to an account.
+// scopeSharedLabels hold reference data that belongs to no account: the
+// fixed data-classification sentinels. A scoped read sees them whole. Every
+// other label without an account_id is hidden from a scoped read, as nothing
+// ties its nodes to an account: Repo, Group, DNSZone, and Package, whose
+// nodes exist because some asset runs them, so listing them would list the
+// software of accounts the reader cannot see.
 var scopeSharedLabels = map[string]bool{
-	graphschema.NodePackage:   true,
 	graphschema.NodeDataClass: true,
 }
 

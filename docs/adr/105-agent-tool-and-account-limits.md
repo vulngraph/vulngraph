@@ -24,14 +24,17 @@ table, so no reader can take it to mean "nothing" while another takes it to mean
 - **Accounts travel in the context.** `RequireAuth` puts the accounts on the request context
   (`internal/estatescope`), and the serve pod sends them to the worker on every graph RPC as a
   header (`X-Graph-RPC-Accounts`). A malformed or empty header is refused, never read as the
-  whole estate.
+  whole estate. The worker echoes the accounts it applied (`X-Graph-RPC-Accounts-Applied`) and
+  the serve pod refuses an answer that does not, so a proxy or an older worker that drops the
+  header cannot widen the read.
 - **The graph engine hides nodes, not rows.** `graphnative.RunOptions.Visible` is a per-snapshot
   bitset; a hidden node is skipped at the three places a run reaches a node: a label scan, a
   lookup by id, and an edge expansion. Counts, variable-length walks, shortest paths and
   aggregates therefore never see it. Nodes with an `account_id` are shown when it is one of the
-  accounts. Package and data-classification nodes belong to no account and are shown whole, as
-  is the internet node. Other labels without an account (repositories, SSO groups, DNS zones) are
-  hidden. The visibility is cached per snapshot and set of accounts.
+  accounts. The data-classification nodes and the internet node are fixed and shown. Other
+  labels without an account are hidden: repositories, SSO groups, DNS zones and packages (a
+  package node exists because some asset runs it, so listing them would list other accounts'
+  software). The visibility is cached per snapshot and set of accounts.
 - **Fail closed per tool.** Only tools that honour the limit are open to an account-limited
   credential (`mcp.accountScopedTools`): Cypher, schema and examples, asset search, finding lists
   (filtered on the resource's account in ClickHouse), asset context without the cross-account
@@ -40,14 +43,16 @@ table, so no reader can take it to mean "nothing" while another takes it to mean
 - **Changes stay in the accounts.** A proposal is accepted, and carried out, only when the
   connector's execution account (the AWS account in the execution role ARN, the GCP project, the
   Azure subscription) is one of the accounts; the check runs again before the change, as the
-  connector may have changed. A limited agent is offered and can claim only work a person
-  addressed to it, since the open pool can name anything.
+  connector may have changed. Another agent's proposal is open to a limited agent (to read or
+  review) only when its change runs in one of the accounts. A limited agent is offered and can
+  claim only work a person addressed to it, or the decisions on its own proposals: the open pool
+  and other agents' review requests can name anything.
 
 ## Consequences
 
 - One agent can be given one account, read-only, with three tools, and nothing it calls can
   return another account's nodes, assets or findings.
-- Node scores (`score`, `internet_hops`, `max_score`) are computed over the whole estate, so a
+- Node scores (`score`, `internet_hops`, `max_score`, `privesc_count`, `toxic_combo`) are computed over the whole estate, so a
   limited agent can see a score that reflects a path through an account it cannot see. The score
   is shown; the path is not.
 - A limited credential cannot use the REST API or the tools that do not honour the limit

@@ -3292,6 +3292,27 @@ var mutations = []Mutation{
 		Why:  "an account-limited agent could propose, and carry out, a change in an account it cannot read",
 	},
 	{
+		Guard: "TestGet_AccountLimitedAgentSeesOnlyItsAccountsProposals", Pkg: "./internal/app/agentwork",
+		File: "internal/app/agentwork/service.go",
+		Old:  "\tif err != nil || planInScope(ctx, preview) != nil {\n",
+		New:  "\tif err != nil || planInScope(ctx, preview) != nil && preview.Account == \"\" {\n",
+		Why:  "an account-limited agent could read the plan and rationale of a change in an account it cannot see",
+	},
+	{
+		Guard: "TestNativeScopedReadsSeeOnlyTheirAccounts", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/native_engine.go",
+		Old:  "var scopeSharedLabels = map[string]bool{\n",
+		New:  "var scopeSharedLabels = map[string]bool{\n\tgraphschema.NodePackage: true,\n",
+		Why:  "an account-limited Cypher query could list every package version running anywhere in the estate",
+	},
+	{
+		Guard: "TestEngineRPCRepoRefusesAnUnconfirmedScope", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/graph_rpc_repo.go",
+		Old:  "\tif sent != \"\" && resp.Header.Get(EngineRPCScopeAppliedHeader) != sent {\n",
+		New:  "\tif sent == \"-\" && resp.Header.Get(EngineRPCScopeAppliedHeader) != sent {\n",
+		Why:  "a worker or proxy that dropped the account header would answer a limited agent from the whole estate, unnoticed",
+	},
+	{
 		Guard: "TestCompile_StopsOnceTheContextIsDone", Pkg: "./internal/graphnative",
 		File: "internal/graphnative/exec.go",
 		Old:  "func (r *runner) tick() { r.work(1) }",

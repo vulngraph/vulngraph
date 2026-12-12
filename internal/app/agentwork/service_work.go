@@ -131,6 +131,9 @@ func (s *Service) SubmitReview(ctx context.Context, workItemID, verdict, notes s
 	if p.Agent == c.agent {
 		return Review{}, fmt.Errorf("SubmitReview: %w", ErrOwnProposal)
 	}
+	if err := s.proposalInScope(ctx, c, p); err != nil {
+		return Review{}, fmt.Errorf("SubmitReview: %w", err)
+	}
 	now := s.now()
 	rv, err := s.repo.InsertReview(ctx, Review{
 		ProposalID: p.ID, Verdict: verdict, Notes: notes, Reviewer: c.name(), ReviewerKind: ByAgent, Agent: c.agent,

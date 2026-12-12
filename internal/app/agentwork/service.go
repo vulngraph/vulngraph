@@ -316,7 +316,8 @@ func (s *Service) Withdraw(ctx context.Context, id string) (Proposal, error) {
 // Get returns one proposal with its reviews. Any signed-in caller: an agent
 // reviewing it needs to read it.
 func (s *Service) Get(ctx context.Context, id string) (Proposal, error) {
-	if _, err := callerFrom(ctx); err != nil {
+	c, err := callerFrom(ctx)
+	if err != nil {
 		return Proposal{}, fmt.Errorf("Get: %w", err)
 	}
 	if !validID(id) {
@@ -326,7 +327,24 @@ func (s *Service) Get(ctx context.Context, id string) (Proposal, error) {
 	if err != nil {
 		return Proposal{}, fmt.Errorf("Get: %w", err)
 	}
+	if err := s.proposalInScope(ctx, c, p); err != nil {
+		return Proposal{}, fmt.Errorf("Get: %w", err)
+	}
 	return p, nil
+}
+
+// proposalInScope lets an account-limited agent see another agent's
+// proposal only when the change runs in one of its accounts; one outside
+// them reads as absent. Its own proposals were checked when it made them.
+func (s *Service) proposalInScope(ctx context.Context, c caller, p Proposal) error {
+	if _, scoped := estatescope.From(ctx); !scoped || p.Agent == c.agent {
+		return nil
+	}
+	preview, err := s.planner.DescribePlan(ctx, p.ConnectorID, executor.Action(p.Action), p.Params)
+	if err != nil || planInScope(ctx, preview) != nil {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // List returns proposals, newest first. mine limits an agent to its own.

@@ -78,6 +78,7 @@ UPDATE agent_work_items SET
     status = 'claimed', claimed_by = $1::text, claimed_at = $2::timestamptz, lease_until = $3::timestamptz
 WHERE id = $4 AND expires_at > $2::timestamptz
   AND (assignee = $1::text OR (assignee = '' AND NOT $5::boolean))
+  AND (NOT $5::boolean OR created_by_kind <> 'agent')
   AND exclude_agent <> $1::text
   AND (status = 'open' OR (status = 'claimed' AND (lease_until <= $2::timestamptz OR claimed_by = $1::text)))
 RETURNING id, kind, status, subject_kind, subject_id, title, instructions, assignee, exclude_agent, created_by, created_by_kind, created_at, expires_at, claimed_by, claimed_at, lease_until, completed_at, result
@@ -744,6 +745,7 @@ const listAgentWorkForAgent = `-- name: ListAgentWorkForAgent :many
 SELECT id, kind, status, subject_kind, subject_id, title, instructions, assignee, exclude_agent, created_by, created_by_kind, created_at, expires_at, claimed_by, claimed_at, lease_until, completed_at, result FROM agent_work_items
 WHERE expires_at > $1::timestamptz
   AND (assignee = $2::text OR (assignee = '' AND NOT $3::boolean))
+  AND (NOT $3::boolean OR created_by_kind <> 'agent')
   AND exclude_agent <> $2::text
   AND (status = 'open' OR (status = 'claimed' AND (lease_until <= $1::timestamptz OR claimed_by = $2::text)))
   AND (cardinality($4::text[]) = 0 OR kind = ANY($4::text[]))
@@ -762,7 +764,9 @@ type ListAgentWorkForAgentParams struct {
 // What one agent can see in its queue: unexpired items addressed to it or,
 // unless assigned_only, to any agent (but not ones that exclude it), open or
 // with a lapsed lease, and the ones it holds. Oldest first. An agent limited
-// to some accounts sees only what a person addressed to it.
+// to some accounts (assigned_only) sees only what a person, or the system
+// about its own proposals, addressed to it: another agent's review request
+// could name a change in any account.
 func (q *Queries) ListAgentWorkForAgent(ctx context.Context, arg ListAgentWorkForAgentParams) ([]AgentWorkItem, error) {
 	rows, err := q.db.Query(ctx, listAgentWorkForAgent,
 		arg.Now,

@@ -14,8 +14,9 @@ contain breaking changes; they are called out in its entry.
   With an account limit the graph engine hides every other account's nodes from `run_cypher`
   (scans, lookups by id and edges, so counts, paths and aggregates leave them out), `search_assets`
   and `list_findings` read only the accounts, `get_asset_context` refuses other accounts' assets,
-  proposals and their execution must run in one of the accounts, and the agent sees only work
-  addressed to it. Every other tool refuses an account-limited credential. The API keys page takes
+  proposals and their execution must run in one of the accounts, another agent's proposal is
+  readable only when it runs in one of them, and the agent sees only work a person addressed to it.
+  The worker confirms the accounts it applied on every graph answer. Every other tool refuses an account-limited credential. The API keys page takes
   both limits.
 - Agents propose fixes, and carry out approved ones, through a queue (ADR 104). Over MCP an agent
   proposes a fix with `propose_fix`; a person approves, denies or asks for changes in **Decisions**;

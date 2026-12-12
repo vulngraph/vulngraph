@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,16 @@ const EngineRPCAuthHeader = "X-Graph-RPC-Auth"
 // (estatescope) to the worker, as a JSON array of account ids. Absent means
 // the whole estate. It can only narrow what the worker answers.
 const EngineRPCScopeHeader = "X-Graph-RPC-Accounts"
+
+// EngineRPCScopeAppliedHeader is the worker's echo of the accounts it limited
+// a request to. A scoped request whose answer does not carry the same
+// accounts is refused, so a proxy or an older worker that drops the request
+// header cannot widen the read.
+const EngineRPCScopeAppliedHeader = "X-Graph-RPC-Accounts-Applied"
+
+// ErrScopeNotApplied: the worker answered a scoped request without
+// confirming it applied the scope.
+var ErrScopeNotApplied = errors.New("explore: the graph worker did not confirm the account limit")
 
 // How long the serve pod waits for each kind of internal RPC. The worker's
 // RPC server derives its write deadline from these, so raising one here
@@ -118,7 +129,19 @@ func (r *EngineRPCRepo) post(ctx context.Context, client *http.Client, path stri
 	if resp.StatusCode != http.StatusOK {
 		return rpcError(path, resp)
 	}
+	if err := scopeApplied(req, resp); err != nil {
+		return fmt.Errorf("RPC %s: %w", path, err)
+	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// scopeApplied checks the worker echoed the accounts a scoped request sent.
+func scopeApplied(req *http.Request, resp *http.Response) error {
+	sent := req.Header.Get(EngineRPCScopeHeader)
+	if sent != "" && resp.Header.Get(EngineRPCScopeAppliedHeader) != sent {
+		return ErrScopeNotApplied
+	}
+	return nil
 }
 
 // rpcError decodes the worker's problem+json failure back into the sentinel
@@ -219,6 +242,9 @@ func (r *EngineRPCRepo) get(ctx context.Context, path string, out any) error {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: HTTP %d", path, resp.StatusCode)
+	}
+	if err := scopeApplied(req, resp); err != nil {
+		return fmt.Errorf("GET %s: %w", path, err)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return fmt.Errorf("GET %s: decode: %w", path, err)

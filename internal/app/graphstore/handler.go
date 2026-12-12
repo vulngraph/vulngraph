@@ -382,6 +382,7 @@ func applyRPCScope(next http.Handler) http.Handler {
 			badRequest(w, "invalid account scope")
 			return
 		}
+		w.Header().Set(explore.EngineRPCScopeAppliedHeader, raw[0])
 		next.ServeHTTP(w, r.WithContext(estatescope.With(r.Context(), scope)))
 	})
 }

@@ -81,6 +81,9 @@ func TestNativeScopedReadsSeeOnlyTheirAccounts(t *testing.T) {
 		{"MATCH (a:Asset)-[:ExposedToInternet]->(i) RETURN a.id, i.id", []string{`"lb-a" | "internet"`}, []string{`"lb-a" | "internet"`}},
 		{"MATCH (r:Repo) RETURN r.id", []string{`"repo-1"`}, nil},
 		{"MATCH (n:Asset) WHERE n.account_id = '222' RETURN count(n)", []string{"1"}, []string{"0"}},
+		// Packages exist because some asset runs them: hidden, or the
+		// listing would show the software of every account.
+		{"MATCH (n) WHERE n.ecosystem IS NOT NULL RETURN count(n)", []string{"1"}, []string{"0"}},
 	} {
 		assert.Equal(t, c.all, rows(all, c.q), "whole estate: %s", c.q)
 		assert.Equal(t, c.scoped, rows(scoped, c.q), "account 111: %s", c.q)
@@ -97,6 +100,7 @@ func TestNativeScopedReadsSeeOnlyTheirAccounts(t *testing.T) {
 func TestApplyRPCScope(t *testing.T) {
 	var got estatescope.Scope
 	var scoped bool
+	var applied string
 	h := applyRPCScope(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got, scoped = estatescope.From(r.Context())
 		w.WriteHeader(http.StatusOK)
@@ -109,13 +113,16 @@ func TestApplyRPCScope(t *testing.T) {
 		rec := httptest.NewRecorder()
 		scoped = false
 		h.ServeHTTP(rec, req)
+		applied = rec.Header().Get(explore.EngineRPCScopeAppliedHeader)
 		return rec.Code
 	}
 	assert.Equal(t, http.StatusOK, call())
 	assert.False(t, scoped)
+	assert.Empty(t, applied)
 	assert.Equal(t, http.StatusOK, call(`["111","222"]`))
 	assert.True(t, scoped)
 	assert.Equal(t, []string{"111", "222"}, got.Accounts())
+	assert.Equal(t, `["111","222"]`, applied, "the worker echoes the accounts it applied")
 	for _, bad := range [][]string{{`[]`}, {`[""]`}, {`not json`}, {`"111"`}, {`["111"]`, `["222"]`}} {
 		assert.Equal(t, http.StatusBadRequest, call(bad...), "%q", bad)
 	}

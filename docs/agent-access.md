@@ -53,15 +53,17 @@ An account limit is enforced where the data is read:
 
 | Tool | With an account limit |
 |---|---|
-| `run_cypher` | The graph engine hides every node outside the accounts: it is not scanned, not found by id and not reached over an edge, so counts, paths and aggregates leave it out. Package and data-classification nodes, which belong to no account, stay visible, as does the internet node. Repositories, SSO groups and DNS zones, which carry no account, are hidden. |
+| `run_cypher` | The graph engine hides every node outside the accounts: it is not scanned, not found by id and not reached over an edge, so counts, paths and aggregates leave it out. The data-classification nodes and the internet node stay visible. Packages, repositories, SSO groups and DNS zones carry no account and are hidden (a package node exists because some asset runs it). The worker confirms on every answer that it applied the accounts; an answer without that confirmation is refused. |
 | `search_assets`, `list_findings` | Only assets of the accounts, and findings whose resource is one of them. |
 | `get_asset_context` | An asset of another account reads as absent. The blast radius is not measured (`blast_radius_known: false`), because that walk crosses accounts; use `run_cypher`. |
 | `validate_cypher`, `get_graph_schema`, `list_graph_examples` | Unchanged: they hold no estate data. |
-| Proposals and the queue | A fix can be proposed and carried out only when the connector's execution account (the AWS account of its execution role, its GCP project or Azure subscription) is one of the accounts; this is checked again before the change runs. The agent is offered and can claim only work a person addressed to it, never the open pool. |
+| Proposals and the queue | A fix can be proposed and carried out only when the connector's execution account (the AWS account of its execution role, its GCP project or Azure subscription) is one of the accounts; this is checked again before the change runs. Another agent's proposal, and a review of it, is open to the agent only when its change runs in one of the accounts. The agent is offered and can claim only work a person addressed to it (and the decisions on its own proposals), never the open pool or another agent's review request. |
 
 Every other tool is refused to an account-limited credential, including any tool added later
-until it honours the limit. Node scores such as `score` and `internet_hops` are computed over
-the whole estate, so they can reflect paths through accounts the agent cannot see.
+until it honours the limit. Node scores such as `score`, `internet_hops`, `privesc_count` and
+`toxic_combo` are computed over the whole estate, so they can reflect paths through accounts the
+agent cannot see. An S3 bucket name is global, so for S3 actions the account check is on the
+execution role, and the bucket's own policy decides whether that role can reach it.
 
 ## Sign in with a workload identity instead of a key
 

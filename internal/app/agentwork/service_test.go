@@ -188,3 +188,26 @@ func TestAccountLimitedAgentStaysInItsAccounts(t *testing.T) {
 	})
 	require.ErrorIs(t, err, ErrForbidden, "the connector now points outside the agent's accounts")
 }
+
+// An account-limited agent reads another agent's proposal only when its
+// change runs in one of its accounts; otherwise it reads as absent. Its own
+// it always reads.
+func TestGet_AccountLimitedAgentSeesOnlyItsAccountsProposals(t *testing.T) {
+	s111, _ := estatescope.New([]string{"111"})
+	limited := estatescope.With(agentKey(auth.RoleAdmin, "admin"), s111)
+	other := Proposal{ID: someID, Agent: "key:k9", ConnectorID: "c2", Action: "ec2_stop"}
+
+	_, err := NewService(refusingRepo{t: t, proposal: other}, planner{account: "222"}).Get(limited, someID)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = NewService(refusingRepo{t: t, proposal: other}, planner{err: executor.ErrCapabilityMissing}).Get(limited, someID)
+	require.ErrorIs(t, err, ErrNotFound, "a plan that no longer resolves reads as absent")
+	got, err := NewService(refusingRepo{t: t, proposal: other}, planner{account: "111"}).Get(limited, someID)
+	require.NoError(t, err)
+	assert.Equal(t, someID, got.ID)
+
+	own := Proposal{ID: someID, Agent: "key:k1"}
+	_, err = NewService(refusingRepo{t: t, proposal: own}, planner{account: "222"}).Get(limited, someID)
+	require.NoError(t, err, "its own proposal was checked when it made it")
+	_, err = NewService(refusingRepo{t: t, proposal: other}, planner{account: "222"}).Get(agentKey(auth.RoleAdmin, "admin"), someID)
+	require.NoError(t, err, "an unlimited agent reads any proposal")
+}

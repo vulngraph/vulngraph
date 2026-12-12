@@ -12,17 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countOAuthClients = `-- name: CountOAuthClients :one
-SELECT count(*) FROM oauth_clients
-`
-
-func (q *Queries) CountOAuthClients(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countOAuthClients)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countPendingOAuthAuthRequests = `-- name: CountPendingOAuthAuthRequests :one
 SELECT count(*) FROM oauth_auth_requests WHERE client_id = $1 AND expires_at > $2::timestamptz
 `

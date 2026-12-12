@@ -71,6 +71,9 @@ type Service struct {
 	// principals loads an approving admin's current standing for
 	// ExecuteApproved; nil refuses every stored approval.
 	principals PrincipalLookup
+	// runs reports executor runs on a resource since a stored approval was
+	// given; nil refuses every stored approval.
+	runs RunHistory
 }
 
 // NewService constructs an executor Service.
@@ -190,6 +193,9 @@ func (s *Service) execute(ctx context.Context, req ExecutionRequest, extra map[s
 		}
 	}
 
+	// What the change touches, so a stored approval of another change to the
+	// same resource can tell it ran since (ExecuteApproved).
+	extra["resource"] = resourceKey(req.Action, params)
 	if err := s.recordIntent(ctx, req, planned, extra); err != nil {
 		return ExecutionResult{}, err
 	}
@@ -327,6 +333,13 @@ func (s *Service) approve(ctx context.Context, req ExecutionRequest) (Approval, 
 // for API keys); an unknown account age fails closed — a zero time would
 // otherwise read as an account two thousand years old.
 func (s *Service) checkAccountAge(p Principal, role string) error {
+	return s.checkAccountAgeAt(p, role, s.now())
+}
+
+// checkAccountAgeAt is checkAccountAge measured at a given time: a stored
+// approval is measured when it was given as well as when it runs, so an
+// approval from an admin too new to approve never comes to count by waiting.
+func (s *Service) checkAccountAgeAt(p Principal, role string, at time.Time) error {
 	if p.ID == "" {
 		return fmt.Errorf("%w: a two-person action must name the %s admin", ErrApprovalInvalid, role)
 	}
@@ -334,11 +347,11 @@ func (s *Service) checkAccountAge(p Principal, role string) error {
 	if start.IsZero() {
 		return fmt.Errorf("%w: the %s account's age is unknown, so it cannot take part in a two-person action", ErrApprovalInvalid, role)
 	}
-	if age := s.now().Sub(start); age < s.minApproverAge {
+	if age := at.Sub(start); age < s.minApproverAge {
 		return fmt.Errorf("%w: the %s account has been an admin for %s; two-person actions need accounts that have been admin for at least %s",
 			ErrApprovalInvalid, role, age.Truncate(time.Minute), s.minApproverAge)
 	}
-	if p.AdminSince.IsZero() || s.now().Sub(p.AdminSince) < s.minApproverAge {
+	if p.AdminSince.IsZero() || at.Sub(p.AdminSince) < s.minApproverAge {
 		return fmt.Errorf("%w: the %s administrator tenure must be known and at least %s", ErrApprovalInvalid, role, s.minApproverAge)
 	}
 

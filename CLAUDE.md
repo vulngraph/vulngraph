@@ -86,6 +86,9 @@ warning, and returns a value indistinguishable from a good one.*
   `observe` class (`TestAutoExecuteGateRequiresKnownEvidence`,
   `TestGate_NoStateChangingInputIsAutonomous`), and `executor.ExecutionRequest` is built
   only by human-driven transports (`TestOnlyHumanTransportsBuildExecutionRequests`).
+  An agent's proposal runs on a person's stored approval (ADR 087's 2026-12-12 amendment,
+  ADR 104): the executor mints the grant at execution, checks the approver's age as of the
+  approval, and voids it after any other run on the resource.
   `policy.Input` carries no evidence fields today; one added later must be paired with a
   `<Field>Known bool` whose zero value is the safe value, and
   `TestAutoExecuteGateRequiresKnownEvidence` fails until it is.

@@ -28,16 +28,21 @@ func (r refusingRepo) GetWorkItem(context.Context, string) (WorkItem, error) {
 }
 
 type planner struct {
-	err     error
-	account string
+	err         error
+	account     string
+	destructive bool
+	// approverErr is what CheckApprover says of every admin.
+	approverErr error
 }
 
 func (p planner) DescribePlan(_ context.Context, _ string, a executor.Action, params map[string]string) (executor.PlanPreview, error) {
 	if p.err != nil {
 		return executor.PlanPreview{}, p.err
 	}
-	return executor.PlanPreview{Plan: string(a), PlanHash: executor.PlanFingerprint(string(a)), Params: params, Account: p.account}, nil
+	return executor.PlanPreview{Plan: string(a), PlanHash: executor.PlanFingerprint(string(a)), Params: params, Account: p.account, Destructive: p.destructive}, nil
 }
+
+func (p planner) CheckApprover(auth.User) error { return p.approverErr }
 
 const someID = "6f1c9e1a-1b2c-4d5e-8f90-123456789abc"
 

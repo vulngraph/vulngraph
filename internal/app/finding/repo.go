@@ -303,6 +303,15 @@ func (r *CHRepo) List(ctx context.Context, f Filter) ([]Finding, error) {
 // listKeysQuery builds List's phase-one page-selection query. It is a pure
 // function so the shape it emits — narrow column set, filters split correctly
 // across WHERE and HAVING — is directly testable without ClickHouse.
+// resourceInAccountsCond keeps a collapsed finding whose latest resource is a
+// live inventory asset whose latest row is in one of the accounts; ph is the
+// accounts' placeholder list. Per id, like every assets read: an asset's rows
+// are never deleted, so an older row in an account it has left must not count.
+func resourceInAccountsCond(ph string) string {
+	return "argMax(f.resource_id, f.synced_at) IN (SELECT id FROM assets WHERE " + asset.InventoryReadCond +
+		" GROUP BY id HAVING argMax(account_id, synced_at) IN (" + ph + "))"
+}
+
 func listKeysQuery(f Filter) (string, []any, error) {
 	return listKeyProjectionQuery(f, false)
 }
@@ -503,9 +512,12 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 	}
 	if len(f.ResourceAccountIn) > 0 {
 		// On the latest observation's resource: a finding that moved to a
-		// resource outside the accounts no longer matches.
+		// resource outside the accounts no longer matches. The asset side is
+		// gated like every inventory read and takes each id's latest account,
+		// so an asset that moved out of the accounts, or is no longer live,
+		// does not let its findings through.
 		ph, accountArgs := dbutil.CHIn(f.ResourceAccountIn)
-		cond := "argMax(f.resource_id, f.synced_at) IN (SELECT id FROM assets WHERE account_id IN (" + ph + "))"
+		cond := resourceInAccountsCond(ph)
 		if match != "" {
 			inner += " AND " + cond
 		} else {

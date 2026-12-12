@@ -33,7 +33,7 @@ const MCP_TOOLS = [
   { name: "claim_work_item",      description: "Claim a queue item for 30 minutes so no other agent works on it; claim again to renew." },
   { name: "complete_work_item",   description: "Finish an item you claimed, with what you found or did, for a person to read." },
   { name: "release_work_item",    description: "Hand an item you claimed back to the queue." },
-  { name: "execute_proposal",     description: "Carry out one of your proposals that a person approved, once, before the approval expires. The executor re-checks the approval and runs the change with short-lived credentials, on AWS scoped to that one action and resource. Admin credentials only." },
+  { name: "execute_proposal",     description: "Carry out one of your proposals that a person approved, once, before the approval expires. The executor re-checks the approval and runs the change as the connector's execution identity (on AWS a 15-minute session limited to that action and resource; on GCP a 10-minute token). Admin credentials only." },
   { name: "get_graph_schema",     description: "The graph schema to read before writing Cypher: query rules, labels and properties, traversable relationships with their direction, and worked examples. Optional label filter; format json for the full schema." },
   { name: "list_graph_examples",  description: "Worked Cypher examples to adapt (console catalogue and named queries), filtered by category or text." },
   { name: "run_cypher",           description: "Execute a read-only Cypher query against the security asset graph — precise graph pattern queries (privilege escalation paths, supply-chain exposure, blast radius, DNS chains)." },

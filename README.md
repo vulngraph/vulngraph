@@ -28,8 +28,8 @@ People work in the web UI and with read-only Cypher. **Agents get the same evide
 Connect Claude, Cursor, Codex or your own agent with OAuth or an API key, and limit each one to
 some tools and some cloud accounts; the graph engine hides everything else, Cypher included. An
 agent can investigate, propose a fix, ask another agent for a second opinion and work a queue your
-team hands it. A person approves every cloud change before the agent carries it out; on AWS its
-credentials are scoped to that one change for 15 minutes.
+team hands it. A person approves every fix before the agent carries it out; on AWS the executor's
+session is limited to that action on that resource, for 15 minutes.
 
 Product security teams trace software and repositories to exposed workloads. Cloud security teams
 investigate posture, identities and access paths. Detection and response teams run scheduled
@@ -60,7 +60,7 @@ notifications from your cloud providers.
   stay proposed until a person confirms them.
 - **Let agents fix, with a person deciding.** An agent proposes a fix as the executor's own plan; a
   person approves, denies or asks for changes; other agents can review it. An approved fix runs once,
-  on AWS with a session limited to that action on that resource. No cloud change runs without a
+  on AWS with a session limited to that action on that resource. No fix runs without a
   person's approval, and every step is audited.
 - **Put AI to work on the evidence.** Investigation chat and natural-language graph queries are built in.
   Admins can verify uncertain evidence with audited, read-only cloud calls.
@@ -113,7 +113,7 @@ ready-made configs for Claude Desktop and Cursor ([agent access](https://docs.vu
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
 | **Runtime context** | Events from the Falco, Tetragon, Sysdig Secure or GuardDuty sensors you already run, attached to the workload they happened on, with container drift and the image findings and exposure of what they hit, shown on the asset page and given to the assistant and MCP. GuardDuty, GCP SCC and Defender for Cloud detections are imported as findings. A person can mark a rule as expected, and critical events can raise alert-only findings if you opt in. ([How](https://docs.vulngraph.ai/runtime-events/).) |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |
-| **Agents** | An MCP endpoint with the estate overview, investigations, read-only Cypher and findings. Clients connect with OAuth or API keys, can be limited to some tools and cloud accounts, propose fixes a person approves, carry them out once (on AWS with credentials scoped to that change), and work a queue your team hands them ([agent access](https://docs.vulngraph.ai/agent-access/)). |
+| **Agents** | An MCP endpoint with the estate overview, investigations, read-only Cypher and findings. Clients connect with OAuth or API keys, can be limited to some tools and cloud accounts, propose fixes a person approves, carry them out once (on AWS in a session limited to that action and resource), and work a queue your team hands them ([agent access](https://docs.vulngraph.ai/agent-access/)). |
 | **Operations** | Scheduled Cypher detections, Slack and webhook alerts, and an audit trail. |
 | **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); GitHub webhooks, [signed change notifications](https://docs.vulngraph.ai/connector-change-events/) and API calls enqueue earlier syncs, and EC2 security-group rule changes can refresh one group from a queue. ([How](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh).) |
 
@@ -126,7 +126,9 @@ Each, with its limits, is in [`docs/capabilities.md`](https://docs.vulngraph.ai/
   Secure or GuardDuty Runtime Monitoring, it can [show their events](https://docs.vulngraph.ai/runtime-events/)
   on the workloads in the graph.
 - **Not a SIEM or an event pipeline.** It tracks inventory, configuration and exposure.
-- **Not an auto-remediator.** It proposes fixes. A person approves every cloud change.
+- **Not an auto-remediator.** It proposes fixes. A person approves every fix. Two writes need no per-action
+  approval: opt-in disk scanning creates and deletes tagged snapshots, and the security-group queue
+  reader deletes the messages it has read ([threat model](https://docs.vulngraph.ai/threat-model/)).
 - **Not a replacement for your other controls.** Treat a clean result as clean within what it reads
   ([known limitations](https://docs.vulngraph.ai/known-limitations/)).
 

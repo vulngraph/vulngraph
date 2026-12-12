@@ -17,7 +17,8 @@ records get the subdomain-takeover checks and its Access policies get three
 posture checks, and a tunnel hostname with no Access application gets one candidate check.
 Inventory lands in ClickHouse, and a
 correlation sweep turns it into a property graph of typed edges (`graphschema.EdgeTypes`:
-`ExposedToInternet`, `CanAssume`, `RunsPackage`, `DeploysTo`, `ConnectedViaSG`, …). Internet
+`ExposedToInternet`, `CanAssume`, `DeploysTo`, `ConnectedViaSG`, …; package edges such as `RunsPackage`
+are read from ClickHouse on demand and are not in Cypher). Internet
 exposure is derived from observed network rules and public-access configuration, re-computed
 every sweep. Risk propagates by BFS (attenuating by 0.7 × the edge type's
 registry weight per hop, at most 4 hops and 20 nodes per walk, adding at most 30 points).
@@ -335,7 +336,7 @@ identity tokens work too.
 
 Agents can also propose a fix instead of running it: a person approves, denies or asks for changes,
 other agents can give second opinions, and the proposing agent carries out an approved fix once
-through the executor, with AWS credentials scoped to that one action and resource. People hand
+through the executor, on AWS in a session limited to that one action and resource. People hand
 investigations to agents through the same queue
 ([proposals and the agent queue](agent-access.md#proposals-and-the-agent-queue)).
 

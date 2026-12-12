@@ -14,7 +14,7 @@
   <link rel="canonical" href="https://vulngraph.ai/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Vulngraph — Security context for your team and your agents">
-  <meta property="og:description" content="One self-hosted graph of your cloud, code and identities on ClickHouse. Agents investigate over MCP and propose fixes; a person approves every cloud change.">
+  <meta property="og:description" content="One self-hosted graph of your cloud, code and identities on ClickHouse. Agents investigate over MCP and propose fixes; a person approves every fix.">
   <meta property="og:url" content="https://vulngraph.ai/">
   <meta property="og:image" content="https://vulngraph.ai/assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -38,7 +38,7 @@
       <div class="hero-copy">
         <p class="project-meta">Open source, Apache-2.0 · Self-hosted</p>
         <h1 id="hero-title">Security context<br>for your team and your agents</h1>
-        <p class="intro">A scanner tells you a package has a critical CVE. Vulngraph tells you whether it matters: where that package runs, whether the internet can reach it, what identity it runs as and what data that identity can touch. Your team sees it in the UI, your agents read it over MCP, and a person approves every cloud change.</p>
+        <p class="intro">A scanner tells you a package has a critical CVE. Vulngraph tells you whether it matters: where that package runs, whether the internet can reach it, what identity it runs as and what data that identity can touch. Your team sees it in the UI, your agents read it over MCP, and a person approves every fix.</p>
         <div class="actions"><a class="button primary" href="#start">Run the demo</a><a class="button secondary" href="#how">How it works</a></div>
         <p class="hero-note">No LLM required. ClickHouse underneath, graph traversal in memory. <a href="#performance">What has been measured</a>.</p>
       </div>
@@ -49,8 +49,8 @@
           <desc id="map-description">Illustrative relationships: the repository acme-corp/ai-gateway deploys the internet-facing service ai-gateway. The service runs the litellm package, which has findings, and executes as the role acme-ai-gateway-task, which can read the secret prod/llm-provider-keys.</desc>
           <defs><pattern id="map-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".75" fill="#2b3e41"/></pattern></defs>
           <rect width="580" height="470" fill="url(#map-grid)"/>
-          <g class="map-lines" fill="none" stroke="#456361" stroke-width="1.4"><path d="M133 116 V151 Q133 168 151 168 H268 V194"/><path d="M440 116 V151 Q440 168 422 168 H313 V194"/><path class="risk-path" d="M268 267 V295 Q268 312 250 312 H128 V347"/><path d="M313 267 V295 Q313 312 331 312 H440 V347"/></g>
-          <g class="edge-labels"><text x="133" y="148">deploys</text><text x="444" y="148">executes as</text><text x="128" y="321">runs package</text><text x="443" y="336">can read</text></g>
+          <g class="map-lines" fill="none" stroke="#456361" stroke-width="1.4"><path d="M133 116 V151 Q133 168 151 168 H268 V194"/><path d="M440 116 V151 Q440 168 422 168 H313 V194"/><path class="risk-path" d="M268 267 V295 Q268 312 250 312 H128 V347"/><path d="M540 116 V347"/></g>
+          <g class="edge-labels"><text x="133" y="148">deploys</text><text x="444" y="148">executes as</text><text x="128" y="321">runs package</text><text x="540" y="290">can read</text></g>
           <g class="map-node" transform="translate(18 44)"><rect width="230" height="72" rx="9"/><g class="node-symbol" transform="translate(16 24)"><path d="m8 0-7 7 7 7m7-14 7 7-7 7M13-3l-4 20"/></g><text class="node-kind" x="51" y="27">Repository</text><text class="node-name" x="51" y="49">acme-corp/ai-gateway</text></g>
           <g class="map-node" transform="translate(320 44)"><rect width="240" height="72" rx="9"/><g class="node-symbol" transform="translate(17 22)"><circle cx="9" cy="4" r="4"/><path d="M1 21v-3a8 8 0 0 1 16 0v3"/></g><text class="node-kind" x="51" y="27">Identity</text><text class="node-name" x="51" y="49">acme-ai-gateway-task</text></g>
           <g class="map-node central" transform="translate(183 194)"><rect class="node-halo" x="-6" y="-6" width="230" height="85" rx="14"/><rect width="218" height="73" rx="9"/><g class="node-symbol" transform="translate(17 23)"><path d="m10 0 10 6v13l-10 6-10-6V6Zm0 12 10-6M10 12 0 6m10 6v13"/></g><text class="node-kind" x="54" y="28">Running service</text><text class="node-name" x="54" y="51">ai-gateway</text><rect class="exposed-tag" x="96" y="-12" width="114" height="24" rx="5"/><text class="exposed-text" x="153" y="4">Internet-facing</text></g>
@@ -128,7 +128,7 @@
             <p class="step-num">Step 3</p>
             <h3 id="step-ask-title">Ask it, as a person or an agent</h3>
             <p>Your team uses the web UI: prioritised findings, attack paths, the graph explorer and posture by framework. Agents call the MCP endpoint and get the same evidence: the schema, the shipped queries and read-only Cypher.</p>
-            <p>This query follows ai-gateway from the repository that deploys it to the internet, the image it runs, the role it runs as and the secret that role can read. Package inventory is not in Cypher: it is read from ClickHouse on demand.</p>
+            <p>This query finds internet-facing services with the repository that deploys them, the image each runs, the role it runs as and the secrets that role can read; on the demo that is ai-gateway. Package inventory is not in Cypher: it is read from ClickHouse on demand.</p>
             <a href="https://docs.vulngraph.ai/examples/">Query examples</a>
           </div>
           <figure class="product">
@@ -142,8 +142,8 @@
           <div class="step-copy">
             <p class="step-num">Step 4</p>
             <h3 id="step-decide-title">Decide, with a person in charge</h3>
-            <p>Hand the finding to an agent from the agent queue. It investigates and reports back: upgrade litellm in acme-corp/ai-gateway to a release that fixes its advisories, while support-bot, with no path from the internet, can wait. That is a code change, so your team makes it in the repository.</p>
-            <p>A cloud change the executor can make, such as revoking an ingress rule open to the internet, the agent proposes with its reasoning. Another agent can review it. It waits on the Decisions page until a person other than the one who connected the agent approves, denies or asks for changes, and then runs once; on AWS, in a session that can make only that change. No cloud change runs without a person.</p>
+            <p>Hand the finding to an agent from the agent queue. It investigates and reports back, for example: upgrade litellm in acme-corp/ai-gateway to a release that fixes its advisories, while support-bot, with no path from the internet, can wait. That is a code change, so your team makes it in the repository.</p>
+            <p>A cloud change the executor can make, such as revoking an ingress rule open to the internet, the agent proposes with its reasoning. Another agent can review it. It waits on the Decisions page until a person other than the one who connected the agent approves, denies or asks for changes, and then runs once; on AWS, in a session limited to that action on that resource. No fix runs without a person.</p>
             <a href="https://docs.vulngraph.ai/agent-access/#proposals-and-the-agent-queue">Proposals and the queue</a>
           </div>
           <figure class="product">
@@ -168,11 +168,11 @@
       <div class="section-heading"><div><p class="eyebrow">For agents</p><h2 id="agents-title">Bring your own agent</h2></div><p>Claude, Cursor, Codex or your own agent connect to one MCP endpoint. They never hold your cloud credentials, and they cannot approve their own work.</p></div>
       <div class="agent-grid">
         <div class="terminal"><div class="terminal-header"><span>An agent's session</span><span>MCP</span></div><pre tabindex="0" aria-label="Example agent tool calls"><code><span class="code-comment"># Read the evidence</span>
-investigate_resource  ai-gateway
-run_cypher            MATCH (s)-[:RunsImageAsset]-&gt;() ...
+investigate_resource  acme-web-1
+run_cypher            MATCH (a:Asset {name: 'acme-web-1'}) ...
 
 <span class="code-comment"># Propose, and ask another agent to check</span>
-propose_fix           <span class="code-ok">pending</span>
+propose_fix           sg_rule_remove <span class="code-ok">pending</span>
 request_second_opinion
 
 <span class="code-comment"># A person approves on the Decisions page</span>
@@ -223,11 +223,11 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
                 </div>
               </div>
               <div class="optional">
-                <p class="zone-label">4 · Decide <em>every state-changing action</em></p>
+                <p class="zone-label">4 · Decide <em>every fix</em></p>
                 <ol class="path" aria-label="Proposal, approval and execution path">
                   <li class="llm"><h3>Agent or model proposes</h3><p><strong>Can</strong> explain a finding, query the graph, propose a fix and review another agent's proposal.</p><p><strong>Cannot</strong> run a change nobody approved, or approve its own proposal.</p></li>
-                  <li class="gate"><h3>A person approves</h3><p>Not the person who connected the agent, and never an API key. When an admin runs an action directly instead, destructive ones also need a second admin&rsquo;s grant.</p></li>
-                  <li class="exec"><h3>Executor runs it once</h3><p>Rechecks the approval, runs the fix with short-lived credentials (on AWS, scoped to that action and resource), and writes it to the audit log. Only read-only <code>observe</code> actions run without a person.</p></li>
+                  <li class="gate"><h3>A person approves</h3><p>Not the person who connected the agent, and never an API key. For an agent&rsquo;s proposal that approval is the grant; a destructive fix run any other way also needs a second admin.</p></li>
+                  <li class="exec"><h3>Executor runs it once</h3><p>Rechecks the approval, runs the fix as the connector&rsquo;s execution identity (on AWS a 15-minute session limited to that action and resource), and writes it to the audit log. Only read-only <code>observe</code> actions run without a person.</p></li>
                 </ol>
               </div>
             </div>
@@ -277,7 +277,7 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
         </div>
         <div class="boundaries">
           <article><h3>Read-only by default</h3><p>Connectors start read-only. Live cloud reads and every state-changing action are admin-gated.</p></article>
-          <article><h3>Isolated disk reads</h3><p>Opt-in per connector. The Helm chart runs the reader in its own pod, without the master key, LLM key or cloud identity.</p></article>
+          <article><h3>Isolated disk reads</h3><p>Opt-in per connector. The Helm chart runs the reader in its own pod, without the master key, LLM key or cloud identity. In snapshot mode it creates and deletes tagged snapshots without a per-snapshot approval.</p></article>
           <article><h3>Compose or Helm</h3><p>Compose for evaluation: about 6&nbsp;GB and 4 CPUs for Docker. Helm for Kubernetes: serve and worker pods, a graph snapshot volume, amd64 and arm64 images.</p></article>
         </div>
         <nav class="arch-links" aria-label="Architecture documentation"><a href="https://docs.vulngraph.ai/architecture/">Architecture documentation</a><a href="https://docs.vulngraph.ai/security-hardening/">Security model</a><a href="https://docs.vulngraph.ai/agent-access/">Agent access and AI</a></nav>

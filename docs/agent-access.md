@@ -326,7 +326,8 @@ score, a finding or a suppression. The design is in [ADR 104](adr/104-agent-prop
    their authority has not changed since they approved, they are not the agent's owner, the approver
    had held admin for the minimum age when they approved and both accounts have now, the plan
    (account included) is exactly the one they read, and no other execution has touched the same
-   resource since the approval, so an approved start cannot undo a stop someone ran after it. It then
+   resource since the proposal, through any connector, so an approved start cannot undo a stop someone
+   ran after it. It then
    mints a single-use grant from that approval and runs the change as `execute_action` would, intent
    row first. A refusal or a failure is final for that revision.
 

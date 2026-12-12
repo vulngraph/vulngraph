@@ -19,9 +19,16 @@ import (
 // check a grant gets still applies: the approver differs from the agent's
 // owner, the approver's authority is current, both accounts are old enough,
 // the grant is spent once, and the intent row is written first. On top of
-// those, the approver must have been old enough when they approved, and no
-// other executor run may have touched the resource since: an approval of
-// ec2_start must not undo a containment someone ran after it was given.
+// those, the approver must have been old enough when they approved, a
+// destructive change's approval counts for at most DestructiveApprovalTTL,
+// and no other executor run may have touched the resource since the plan was
+// proposed: an approval of ec2_start must not undo a containment someone ran
+// after it was proposed. That last check runs again once this run's intent row
+// is written, so a run that started meanwhile is seen too.
+
+// DestructiveApprovalTTL is the longest a stored approval of a destructive
+// change counts, whatever expiry it was stored with.
+const DestructiveApprovalTTL = time.Hour
 
 // StoredApproval is a person's recorded approval of one plan.
 type StoredApproval struct {
@@ -29,6 +36,9 @@ type StoredApproval struct {
 	AuthorityVersion int64
 	// PlanHash is PlanFingerprint of the plan text the approver read.
 	PlanHash string
+	// PlannedAt is when the plan they read was proposed; a run on its resource
+	// since then voids the approval.
+	PlannedAt time.Time
 	// ApprovedAt is when they approved it; ExpiresAt when it stops counting.
 	ApprovedAt time.Time
 	ExpiresAt  time.Time
@@ -50,9 +60,10 @@ func (s *Service) WithPrincipals(p PrincipalLookup) *Service {
 
 // RunHistory reads the executor's own intent rows. *CHAuditRepo implements it.
 type RunHistory interface {
-	// ResourceRunSince reports whether any execution on the connector touched
-	// the resource (resourceKey) at or after since.
-	ResourceRunSince(ctx context.Context, connectorID, resource string, since time.Time) (bool, error)
+	// ResourceRunSince reports whether any execution, on any connector, touched
+	// the resource (resourceKey) at or after since, leaving out the run tagged
+	// exceptRunID ("" leaves out none).
+	ResourceRunSince(ctx context.Context, resource string, since time.Time, exceptRunID string) (bool, error)
 }
 
 // WithRunHistory wires the run lookup ExecuteApproved needs. Without it every
@@ -164,7 +175,7 @@ func (s *Service) DescribePlan(ctx context.Context, connectorID string, action A
 // expired, was for a different plan, or its approver can no longer approve,
 // and whatever Execute returns otherwise.
 func (s *Service) ExecuteApproved(ctx context.Context, req ExecutionRequest, a StoredApproval) (ExecutionResult, error) {
-	grant, err := s.grantFromApproval(ctx, req, a)
+	grant, resource, err := s.grantFromApproval(ctx, req, a)
 	if err != nil {
 		s.recordRefusal(ctx, "execute_approved", req.ConnectorID,
 			withDecision(req, map[string]any{"action": string(req.Action), "params": req.Params, "approver_user_id": a.ApproverID}), err)
@@ -172,76 +183,101 @@ func (s *Service) ExecuteApproved(ctx context.Context, req ExecutionRequest, a S
 	}
 	req.ApprovalToken = grant
 	req.RequireGrant = true
-	return s.Execute(ctx, req)
+	since := approvalSince(a)
+	return s.executeChecked(ctx, req, func(ctx context.Context, runID string) error {
+		touched, err := s.runs.ResourceRunSince(ctx, resource, since, runID)
+		if err != nil {
+			return fmt.Errorf("%w: cannot tell whether another change touched %s since the proposal: %w", ErrAuditUnavailable, resource, err)
+		}
+		if touched {
+			return fmt.Errorf("%w: another change on %s started while this one was starting; ask for a new approval", ErrApprovalInvalid, resource)
+		}
+		return nil
+	})
 }
 
-func (s *Service) grantFromApproval(ctx context.Context, req ExecutionRequest, a StoredApproval) (string, error) {
+// approvalSince is the earlier of when the plan was proposed and when it was
+// approved: a run on the resource after it voids the approval.
+func approvalSince(a StoredApproval) time.Time {
+	if a.PlannedAt.Before(a.ApprovedAt) {
+		return a.PlannedAt
+	}
+	return a.ApprovedAt
+}
+
+// grantFromApproval checks a stored approval and mints its grant, returning
+// the grant and the resource the change touches.
+func (s *Service) grantFromApproval(ctx context.Context, req ExecutionRequest, a StoredApproval) (string, string, error) {
 	switch {
 	case req.DryRun:
-		return "", fmt.Errorf("%w: a dry run needs no approval", ErrApprovalNotRequired)
+		return "", "", fmt.Errorf("%w: a dry run needs no approval", ErrApprovalNotRequired)
 	case req.ApprovalToken != "":
-		return "", fmt.Errorf("%w: a stored approval replaces the token, it is not added to one", ErrApprovalInvalid)
+		return "", "", fmt.Errorf("%w: a stored approval replaces the token, it is not added to one", ErrApprovalInvalid)
 	case s.approver == nil:
-		return "", fmt.Errorf("%w: no approval seam is configured", ErrApprovalRequired)
+		return "", "", fmt.Errorf("%w: no approval seam is configured", ErrApprovalRequired)
 	case s.principals == nil:
-		return "", fmt.Errorf("%w: approver lookup is not configured, so a stored approval cannot be checked", ErrApprovalRequired)
+		return "", "", fmt.Errorf("%w: approver lookup is not configured, so a stored approval cannot be checked", ErrApprovalRequired)
 	case s.runs == nil:
-		return "", fmt.Errorf("%w: run history is not configured, so a stored approval cannot be checked", ErrApprovalRequired)
-	case a.ApproverID == "" || a.AuthorityVersion <= 0 || a.PlanHash == "" || a.ApprovedAt.IsZero():
-		return "", fmt.Errorf("%w: the approval does not name its approver, authority, plan and time", ErrApprovalInvalid)
+		return "", "", fmt.Errorf("%w: run history is not configured, so a stored approval cannot be checked", ErrApprovalRequired)
+	case a.ApproverID == "" || a.AuthorityVersion <= 0 || a.PlanHash == "" || a.ApprovedAt.IsZero() || a.PlannedAt.IsZero():
+		return "", "", fmt.Errorf("%w: the approval does not name its approver, authority, plan and times", ErrApprovalInvalid)
 	}
 	now := s.now().UTC()
 	if !now.Before(a.ExpiresAt) {
-		return "", fmt.Errorf("%w: the approval expired at %s; ask for a new one", ErrApprovalInvalid, a.ExpiresAt.Format(time.RFC3339))
+		return "", "", fmt.Errorf("%w: the approval expired at %s; ask for a new one", ErrApprovalInvalid, a.ExpiresAt.Format(time.RFC3339))
 	}
 	c, err := s.connectors.Get(ctx, req.ConnectorID)
 	if err != nil {
-		return "", fmt.Errorf("ExecuteApproved: load connector: %w", err)
+		return "", "", fmt.Errorf("ExecuteApproved: load connector: %w", err)
 	}
 	spec, ok := specs[req.Action]
 	if !ok || c.Type != spec.connectorType {
-		return "", fmt.Errorf("%w: %s cannot run on connector %s", ErrCapabilityMissing, req.Action, c.ID)
+		return "", "", fmt.Errorf("%w: %s cannot run on connector %s", ErrCapabilityMissing, req.Action, c.ID)
 	}
 	resolved, err := spec.resolve(c, req.Params)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	planned := spec.describe(c, resolved)
 	if shown := previewPlan(c, planned); hashPlan(shown) != a.PlanHash {
-		return "", fmt.Errorf("%w: the change no longer matches the plan that was approved: %s", ErrApprovalInvalid, shown)
+		return "", "", fmt.Errorf("%w: the change no longer matches the plan that was approved: %s", ErrApprovalInvalid, shown)
+	}
+	if spec.destructive(resolved) && now.Sub(a.ApprovedAt) > DestructiveApprovalTTL {
+		return "", "", fmt.Errorf("%w: an approval of a destructive change counts for %s, and this one was given at %s; ask for a new one",
+			ErrApprovalInvalid, DestructiveApprovalTTL, a.ApprovedAt.UTC().Format(time.RFC3339))
 	}
 	resource := resourceKey(req.Action, resolved)
-	touched, err := s.runs.ResourceRunSince(ctx, c.ID, resource, a.ApprovedAt)
+	touched, err := s.runs.ResourceRunSince(ctx, resource, approvalSince(a), "")
 	if err != nil {
-		return "", fmt.Errorf("%w: cannot tell whether another change touched %s since the approval: %w", ErrAuditUnavailable, resource, err)
+		return "", "", fmt.Errorf("%w: cannot tell whether another change touched %s since the proposal: %w", ErrAuditUnavailable, resource, err)
 	}
 	if touched {
-		return "", fmt.Errorf("%w: another change ran on %s after this was approved; ask for a new approval", ErrApprovalInvalid, resource)
+		return "", "", fmt.Errorf("%w: another change ran on %s after this was proposed; ask for a new approval", ErrApprovalInvalid, resource)
 	}
 	u, err := s.principals.GetUserByID(ctx, a.ApproverID)
 	if err != nil {
-		return "", fmt.Errorf("%w: the approving admin cannot be found: %w", ErrApprovalInvalid, err)
+		return "", "", fmt.Errorf("%w: the approving admin cannot be found: %w", ErrApprovalInvalid, err)
 	}
 	switch {
 	case u.DisabledAt != nil:
-		return "", fmt.Errorf("%w: the approving admin's account is disabled", ErrApprovalInvalid)
+		return "", "", fmt.Errorf("%w: the approving admin's account is disabled", ErrApprovalInvalid)
 	case u.Role != auth.RoleAdmin:
-		return "", fmt.Errorf("%w: the approving user is no longer an admin", ErrApprovalInvalid)
+		return "", "", fmt.Errorf("%w: the approving user is no longer an admin", ErrApprovalInvalid)
 	case u.AuthorityVersion != a.AuthorityVersion:
-		return "", fmt.Errorf("%w: the approving admin's authority changed since they approved", ErrApprovalInvalid)
+		return "", "", fmt.Errorf("%w: the approving admin's authority changed since they approved", ErrApprovalInvalid)
 	}
 	approver := Principal{ID: u.ID, Name: u.Email, CreatedAt: u.CreatedAt, AdminSince: u.AdminSince, AuthorityVersion: u.AuthorityVersion}
 	if err := s.checkAccountAgeAt(approver, "approving", a.ApprovedAt); err != nil {
-		return "", fmt.Errorf("when they approved: %w", err)
+		return "", "", fmt.Errorf("%w, as of the approval at %s", err, a.ApprovedAt.UTC().Format(time.RFC3339))
 	}
 	if err := s.checkAccountAge(approver, "approving"); err != nil {
-		return "", err
+		return "", "", err
 	}
 	approval, err := s.approver.Mint(c.ID, req.Action, planned, approver)
 	if err != nil {
-		return "", fmt.Errorf("ExecuteApproved: %w", err)
+		return "", "", fmt.Errorf("ExecuteApproved: %w", err)
 	}
-	return approval.Token, nil
+	return approval.Token, resource, nil
 }
 
 // CheckApprover refuses an admin who could not approve a two-person action

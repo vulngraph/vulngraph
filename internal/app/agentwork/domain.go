@@ -97,7 +97,8 @@ const (
 	// DestructiveApprovalTTL caps the approval of a destructive change (one
 	// the executor gates on a second admin: a stop, a start that undoes a
 	// containment, a delete), whatever AGENT_APPROVAL_TTL says: the longer it
-	// waits, the more likely the estate has moved under it.
+	// waits, the more likely the estate has moved under it. The executor holds
+	// stored approvals to the same bound (executor.DestructiveApprovalTTL).
 	DestructiveApprovalTTL = time.Hour
 	// WorkItemTTL is how long an item stays in the queue unclaimed or undone.
 	WorkItemTTL = 7 * 24 * time.Hour

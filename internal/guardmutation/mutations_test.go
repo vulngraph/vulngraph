@@ -2260,7 +2260,7 @@ var mutations = []Mutation{
 		// physical line and reported a correctly-wired call as unwired. The guard
 		// is an AST walk now, so the mutation has to remove the option outright
 		// rather than merely reformat it.
-		Old: "executor.NewService(connectorSvc).\n\t\tWithAudit(executor.NewCHAuditRepo(ch)).\n\t\tWithApprovals(executorApprover)",
+		Old: "executor.NewService(connectorSvc).\n\t\tWithAudit(executorAudit).\n\t\tWithApprovals(executorApprover)",
 		New: "executor.NewService(connectorSvc).\n\t\tWithApprovals(executorApprover)",
 		Why: "a construction that forgets the audit option compiles and looks identical to one that does not — while the doc comment still promises every execution is audited",
 	},
@@ -3217,9 +3217,30 @@ var mutations = []Mutation{
 	{
 		Guard: "TestExecuteApproved_RefusesAfterAnotherRunOnTheResource", Pkg: "./internal/app/executor",
 		File: "internal/app/executor/service_approved.go",
-		Old:  "\tif touched {\n",
-		New:  "\tif touched && false {\n",
+		Old:  "\tif touched {\n\t\treturn \"\", \"\", fmt.Errorf(",
+		New:  "\tif touched && false {\n\t\treturn \"\", \"\", fmt.Errorf(",
 		Why:  "an approved ec2_start would undo a containment someone ran on the instance after it was approved",
+	},
+	{
+		Guard: "TestExecuteApproved_RefusesAfterAnotherRunOnTheResource", Pkg: "./internal/app/executor",
+		File: "internal/app/executor/service_approved.go",
+		Old:  "\tif a.PlannedAt.Before(a.ApprovedAt) {\n",
+		New:  "\tif false {\n",
+		Why:  "a containment run between the proposal and the approval would not void an approval of the plan proposed before it",
+	},
+	{
+		Guard: "TestExecuteApproved_RefusesARunThatStartedMeanwhile", Pkg: "./internal/app/executor",
+		File: "internal/app/executor/service_approved.go",
+		Old:  "\t\tif touched {\n\t\t\treturn fmt.Errorf(",
+		New:  "\t\tif touched && false {\n\t\t\treturn fmt.Errorf(",
+		Why:  "a run that started on the resource between the stored-approval check and the cloud call would not stop this one",
+	},
+	{
+		Guard: "TestExecuteApproved_RefusesALongLivedDestructiveApproval", Pkg: "./internal/app/executor",
+		File: "internal/app/executor/service_approved.go",
+		Old:  "\tif spec.destructive(resolved) && now.Sub(a.ApprovedAt) > DestructiveApprovalTTL {\n",
+		New:  "\tif spec.destructive(resolved) && now.Sub(a.ApprovedAt) > DestructiveApprovalTTL && false {\n",
+		Why:  "a destructive approval stored before the one-hour cap, or with a longer expiry, would still run days later",
 	},
 	{
 		Guard: "TestExecuteApproved_RefusesAConnectorRepointedAtAnotherAccount", Pkg: "./internal/app/executor",
@@ -5023,7 +5044,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestExecute_CallCutOffAfterIntentIsOutcomeUnknown", Pkg: "./internal/app/executor",
-		File: "internal/app/executor/service.go",
+		File: "internal/app/executor/service_audit.go",
 		Old:  "\t\taction = AuditActionExecuteOutcomeUnknown\n",
 		New:  "\t\taction = AuditActionExecuteFailed\n",
 		Why:  "a cut-off call is audited as failed, indistinguishable from one that changed nothing",

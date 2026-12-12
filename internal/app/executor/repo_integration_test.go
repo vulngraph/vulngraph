@@ -215,8 +215,8 @@ func TestCHAuditRepo_DecisionAudit(t *testing.T) {
 	require.Equal(t, AuditActionExecuteIntent, events[1].Action)
 }
 
-// Only an intent row on the same connector and resource, at or after the
-// approval, counts as a run since it.
+// An intent row on the resource at or after the time counts, on any connector,
+// except the run left out by its run_id.
 func TestCHAuditRepo_ResourceRunSince(t *testing.T) {
 	ctx := context.Background()
 	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
@@ -224,28 +224,34 @@ func TestCHAuditRepo_ResourceRunSince(t *testing.T) {
 	t.Cleanup(func() { _ = ch.Close() })
 	repo := NewCHAuditRepo(ch)
 
-	conn := "it-conn-res-" + time.Now().Format("150405.000000")
-	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE audit_events DELETE WHERE target_id = ?", conn) })
+	suffix := time.Now().Format("150405.000000")
+	conn, other := "it-conn-res-"+suffix, "it-conn-res2-"+suffix
+	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE audit_events DELETE WHERE target_id IN (?, ?)", conn, other) })
+	i1, i2, i3 := "aws-ec2-instance:eu-west-1/i-1-"+suffix, "aws-ec2-instance:eu-west-1/i-2-"+suffix, "aws-ec2-instance:eu-west-1/i-3-"+suffix
 	ts := time.Now().UTC().Truncate(time.Second)
 	for i, e := range []AuditEvent{
-		{TS: ts, Action: AuditActionExecuteIntent, Details: `{"resource":"aws-ec2-instance:eu-west-1/i-1"}`},
-		{TS: ts.Add(time.Second), Action: AuditActionDryRun, Details: `{"resource":"aws-ec2-instance:eu-west-1/i-2"}`},
+		{TS: ts, TargetID: conn, Action: AuditActionExecuteIntent, Details: `{"resource":"` + i1 + `","run_id":"r1"}`},
+		{TS: ts.Add(time.Second), TargetID: conn, Action: AuditActionDryRun, Details: `{"resource":"` + i2 + `"}`},
+		{TS: ts, TargetID: other, Action: AuditActionExecuteIntent, Details: `{"resource":"` + i3 + `"}`},
 	} {
-		e.Actor, e.TargetType, e.TargetID = "a", AuditTargetConnector, conn
+		e.Actor, e.TargetType = "a", AuditTargetConnector
 		require.NoError(t, repo.RecordAudit(ctx, e), i)
 	}
 	for _, c := range []struct {
-		resource string
-		since    time.Time
-		want     bool
+		resource, except string
+		since            time.Time
+		want             bool
 	}{
-		{"aws-ec2-instance:eu-west-1/i-1", ts, true},
-		{"aws-ec2-instance:eu-west-1/i-1", ts.Add(time.Second), false},
-		{"aws-ec2-instance:eu-west-1/i-2", ts, false},
+		{i1, "", ts, true},
+		{i1, "", ts.Add(time.Second), false},
+		{i1, "r1", ts, false},
+		{i1, "r2", ts, true},
+		{i2, "", ts, false},
+		{i3, "", ts, true},
 	} {
-		got, err := repo.ResourceRunSince(ctx, conn, c.resource, c.since)
+		got, err := repo.ResourceRunSince(ctx, c.resource, c.since, c.except)
 		require.NoError(t, err)
-		require.Equal(t, c.want, got, "%s since %s", c.resource, c.since)
+		require.Equal(t, c.want, got, "%s since %s except %q", c.resource, c.since, c.except)
 	}
 }
 

@@ -21,9 +21,20 @@ const ROLE_LABEL: Record<string, string> = {
   admin: "admin: also propose fixes and carry out approved ones",
 };
 
+// schemeOf is a redirect URI's scheme without the colon, lower-cased; "" when
+// it does not parse.
+function schemeOf(uri: string): string {
+  try {
+    return new URL(uri).protocol.replace(/:$/, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
 // The page an MCP client sends a person to (GET /oauth/authorize redirects
-// here). The person sees who is asking and where the code goes, picks the
-// role (no higher than asked for or held) and optional limits, and decides.
+// here). The person sees who is asking and the full address the code goes to,
+// picks the role (no higher than asked for or held) and optional limits, and
+// decides.
 export function OAuthConsent() {
   const params = new URLSearchParams(useRouterState({ select: (st) => st.location.searchStr }));
   const id = params.get("request") ?? "";
@@ -57,6 +68,8 @@ export function OAuthConsent() {
   );
   // The least access by default; the person raises it if they mean to.
   const chosen = role || roles[0];
+  const scheme = schemeOf(data.redirect_uri);
+  const nativeApp = scheme !== "http" && scheme !== "https";
 
   function go(approve: boolean) {
     decide.mutate(
@@ -73,11 +86,17 @@ export function OAuthConsent() {
           <span className="font-medium">{data.client_name}</span> wants to use Vulngraph's MCP endpoint as you.
         </p>
         <p className="text-xs text-text-2">
-          The approval goes to <span className="font-mono text-teal">{data.redirect_host}</span>
+          The approval goes to <span className="break-all font-mono text-teal">{data.redirect_uri}</span>
           {data.loopback ? " (a program on your own computer)." : "."} The client named itself; Vulngraph has not
           verified that name.
         </p>
-        {!data.loopback && (
+        {nativeApp && (
+          <p className="rounded border border-amber/30 bg-amber/10 px-2 py-1.5 text-xs text-amber">
+            This address opens whichever app on your computer handles <span className="font-mono">{scheme}:</span> links,
+            not a website. Approve only if you started this connection from that app.
+          </p>
+        )}
+        {!data.loopback && !nativeApp && (
           <p className="rounded border border-amber/30 bg-amber/10 px-2 py-1.5 text-xs text-amber">
             Approve only if you started this connection and you expect {data.redirect_host} to receive it.
           </p>

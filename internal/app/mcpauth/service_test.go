@@ -41,20 +41,51 @@ func TestCanonicalIssuer(t *testing.T) {
 
 func TestRedirectURIs(t *testing.T) {
 	for raw, ok := range map[string]bool{
-		"https://client.example/cb":                          true,
-		"http://localhost:33418/cb":                          true,
-		"http://127.0.0.1/callback":                          true,
-		"http://[::1]:9000/cb":                               true,
-		"http://client.example/cb":                           false,
-		"https://client.example/cb#frag":                     false,
-		"https://u:p@client.example/cb":                      false,
-		"javascript:alert(1)":                                false,
-		"/relative":                                          false,
-		"cursor://anysphere.cursor-retrieval/oauth/callback": true,
-		"vbscript:msgbox":                                    false,
-		"file:///etc/passwd":                                 false,
+		"https://client.example/cb":                              true,
+		"http://localhost:33418/cb":                              true,
+		"http://127.0.0.1/callback":                              true,
+		"http://[::1]:9000/cb":                                   true,
+		"http://client.example/cb":                               false,
+		"https://client.example/cb#frag":                         false,
+		"https://u:p@client.example/cb":                          false,
+		"javascript:alert(1)":                                    false,
+		"/relative":                                              false,
+		"cursor://anysphere.cursor-retrieval/oauth/callback":     true,
+		"vscode://vscode.github-authentication/did-authenticate": true,
+		"vscode-insiders://cb":                                   true,
+		"windsurf://codeium.windsurf/cb":                         true,
+		"claude://claude.ai/mcp/cb":                              true,
+		"zed://cb":                                               true,
+		"com.example.app:/oauth2redirect":                        true, // RFC 8252 section 7.1, hostless
+		"com.example.app://cb":                                   true,
+		"com.example.app:cb":                                     false, // opaque, no path
+		"com..app:/cb":                                           false,
+		"https:/cb":                                              false,
+		"https://":                                               false,
+		"vbscript:msgbox":                                        false,
+		"file:///etc/passwd":                                     false,
+		"data:text/html,x":                                       false,
+		"smb://attacker.example/share":                           false,
+		"search-ms://query=x":                                    false,
+		"search://query=x":                                       false,
+		"ms-msdt://id":                                           false,
+		"ms-settings://x":                                        false,
+		"x-safari-https://evil.example/cb":                       false,
+		"microsoft-edge://evil.example/cb":                       false,
+		"intent://evil.example/cb":                               false,
+		"jar://evil.example/cb":                                  false,
+		"view-source://evil.example/cb":                          false,
+		"mk://x/y":                                               false,
+		"its://x/y":                                              false,
+		"res://x/y":                                              false,
+		"shell://x/y":                                            false,
+		"evil://localhost/cb":                                    false,
+		"x-apple.systempreferences:/x":                           false,
+		"microsoft.windows.camera:/x":                            false,
+		"ms-settings.app:/x":                                     false,
+		"x-safari-https.example:/x":                              false,
 	} {
-		assert.Equal(t, ok, validRedirectURI(raw) == nil, raw)
+		assert.Equal(t, ok, validRedirectURI(raw, nil) == nil, raw)
 	}
 	reg := []string{"https://client.example/cb", "http://127.0.0.1:5000/cb"}
 	assert.True(t, redirectMatches(reg, "https://client.example/cb"))
@@ -103,13 +134,14 @@ func TestMaxRole(t *testing.T) {
 	assert.Equal(t, RoleRead, MaxRole("nonsense"))
 }
 
-// A key, an agent token or the bypass admin never decides a consent.
+// A key, an agent token or the bypass admin never decides a consent, lists
+// or revokes grants, or manages the client registry.
 func TestOnlyAPersonDecides(t *testing.T) {
-	svc, err := NewService(nil, "https://vg.example")
+	svc, err := NewService(newFakeRepo(), "https://vg.example")
 	require.NoError(t, err)
 	u := auth.User{ID: "6f1c9e1a-1b2c-4d5e-8f90-123456789abc", Role: auth.RoleAdmin}
 	viaKey := auth.ContextWithAPIKey(auth.ContextWithUser(context.Background(), u), auth.APIKeyRecord{ID: "k"})
-	for name, ctx := range map[string]context.Context{"no user": context.Background(), "via key": viaKey} {
+	for name, ctx := range map[string]context.Context{"no user": context.Background(), "via key": viaKey, "bypass admin": bypassCtx(t)} {
 		_, err := svc.Approve(ctx, "6f1c9e1a-1b2c-4d5e-8f90-123456789abc", Approval{Role: RoleRead})
 		assert.ErrorIs(t, err, ErrForbidden, name)
 		_, err = svc.Deny(ctx, "6f1c9e1a-1b2c-4d5e-8f90-123456789abc")
@@ -118,6 +150,11 @@ func TestOnlyAPersonDecides(t *testing.T) {
 		assert.ErrorIs(t, err, ErrForbidden, name)
 		_, err = svc.Revoke(ctx, "6f1c9e1a-1b2c-4d5e-8f90-123456789abc")
 		assert.ErrorIs(t, err, ErrForbidden, name)
+		_, err = svc.ListGrants(ctx, false)
+		assert.ErrorIs(t, err, ErrForbidden, name)
+		_, err = svc.ListClients(ctx)
+		assert.ErrorIs(t, err, ErrForbidden, name)
+		assert.ErrorIs(t, svc.DeleteClient(ctx, ClientIDPrefix+strings.Repeat("0", 32)), ErrForbidden, name)
 	}
 	_, err = svc.GetRequest(auth.ContextWithUser(context.Background(), u), "not-a-uuid")
 	assert.ErrorIs(t, err, ErrNotFound, "a malformed id is not found, without a query")

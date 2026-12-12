@@ -33,7 +33,9 @@ test("the consent page caps the role, warns about a remote redirect, and approve
   renderApp(`/oauth/consent?request=${consent.id}`);
 
   expect(await screen.findByText("Claude Code")).toBeInTheDocument();
-  expect(screen.getByText(/Approve only if you started this connection/)).toBeInTheDocument();
+  expect(screen.getByText("https://evil.example/cb")).toBeInTheDocument();
+  expect(screen.getByText(/Approve only if you started this connection and you expect evil.example/)).toBeInTheDocument();
+  expect(screen.queryByText(/whichever app/)).toBeNull();
   const select = screen.getByLabelText("Access") as HTMLSelectElement;
   expect(Array.from(select.options).map((o) => o.value)).toEqual(["read", "write"]);
   expect(select.value).toBe("read");
@@ -44,6 +46,33 @@ test("the consent page caps the role, warns about a remote redirect, and approve
   await waitFor(() => expect(assign).toHaveBeenCalledWith("https://evil.example/cb?code=c&state=s"));
   expect(body).toEqual({ role: "write", allowed_tools: null, allowed_accounts: ["111", "222"] });
   assign.mockRestore();
+});
+
+test("a native app's scheme shows the full address and warns, even with host localhost", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/oauth/requests/:id", () =>
+      HttpResponse.json({ ...consent, redirect_uri: "cursor://localhost/cb", redirect_host: "localhost", loopback: false }),
+    ),
+  );
+  renderApp(`/oauth/consent?request=${consent.id}`);
+  expect(await screen.findByText("cursor://localhost/cb")).toBeInTheDocument();
+  expect(screen.getByText(/whichever app on your computer handles/)).toBeInTheDocument();
+  expect(screen.queryByText(/a program on your own computer/)).toBeNull();
+});
+
+test("a loopback listener is named as a program on this computer, without a warning", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/oauth/requests/:id", () =>
+      HttpResponse.json({ ...consent, redirect_uri: "http://127.0.0.1:5000/cb", redirect_host: "127.0.0.1", loopback: true }),
+    ),
+  );
+  renderApp(`/oauth/consent?request=${consent.id}`);
+  expect(await screen.findByText("http://127.0.0.1:5000/cb")).toBeInTheDocument();
+  expect(screen.getByText(/a program on your own computer/)).toBeInTheDocument();
+  expect(screen.queryByText(/Approve only if/)).toBeNull();
+  expect(screen.queryByText(/whichever app/)).toBeNull();
 });
 
 test("an expired request and a refused one say so", async () => {

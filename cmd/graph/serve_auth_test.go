@@ -57,3 +57,26 @@ func TestNewAuthHandler_RefusesForgeableConfig(t *testing.T) {
 		})
 	}
 }
+
+// The daily registration cap keys on the client address, so it is on only
+// when that address can be trusted: without TRUSTED_PROXY_CIDRS every caller
+// behind the ingress would share one budget.
+func TestMCPRegistrationLimiter_OnlyWithTrustedProxies(t *testing.T) {
+	env := func(cidrs, header string) func(string) string {
+		return func(k string) string {
+			switch k {
+			case "TRUSTED_PROXY_CIDRS":
+				return cidrs
+			case "CLIENT_IP_HEADER":
+				return header
+			}
+			return ""
+		}
+	}
+	ctx := context.Background()
+	require.Nil(t, mcpRegistrationLimiter(ctx, env("", "")))
+	require.Nil(t, mcpRegistrationLimiter(ctx, env("  ", "X-Forwarded-For")))
+	// CIDRs without a header key on the TCP peer, which is the proxy.
+	require.Nil(t, mcpRegistrationLimiter(ctx, env("10.0.0.0/8", "")))
+	require.NotNil(t, mcpRegistrationLimiter(ctx, env("10.0.0.0/8", "X-Forwarded-For")))
+}

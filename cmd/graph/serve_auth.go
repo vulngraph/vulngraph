@@ -284,7 +284,11 @@ func newMCPAuth(ctx context.Context, getenv func(string) string, pool *pgxpool.P
 	if err != nil {
 		return nil, nil, err
 	}
-	svc.WithAudit(audit)
+	extra, err := mcpauth.ParseExtraRedirectSchemes(getenv(mcpOAuthExtraSchemesEnv))
+	if err != nil {
+		return nil, nil, err
+	}
+	svc.WithAudit(audit).WithExtraRedirectSchemes(extra)
 	authHandler.WithOAuthTokens(mcpauth.TokenAuthenticator{Svc: svc}, svc.ResourceMetadataURL())
 	safego(ctx, "mcp-oauth-sweep", func() {
 		ticker := time.NewTicker(time.Hour)
@@ -301,6 +305,31 @@ func newMCPAuth(ctx context.Context, getenv func(string) string, pool *pgxpool.P
 		}
 	})
 	log.FromContext(ctx).Info().Str("issuer", svc.Issuer()).Msg("serve: MCP OAuth authorization server on")
-	// 30 registrations or token requests a minute per address, bursting 10.
-	return svc, mcpauth.NewHandler(svc, authHandler.ClientAddr, auth.NewKeyedLimiter(30, 10)), nil
+	// 30 registrations, authorizations or token requests a minute per
+	// address, bursting 10.
+	h := mcpauth.NewHandler(svc, authHandler.ClientAddr, auth.NewKeyedLimiter(30, 10))
+	if l := mcpRegistrationLimiter(ctx, getenv); l != nil {
+		h.WithRegistrationLimiter(l)
+	}
+	return svc, h, nil
+}
+
+// mcpOAuthExtraSchemesEnv lists native-app redirect schemes to accept beyond
+// the built-in ones.
+const mcpOAuthExtraSchemesEnv = "MCP_OAUTH_EXTRA_REDIRECT_SCHEMES"
+
+// mcpRegistrationLimiter is the per-address daily registration budget
+// (mcpauth.RegistrationsPerAddressPerDay), or nil without
+// TRUSTED_PROXY_CIDRS: behind an ingress whose client address is not
+// trusted, every caller shares the ingress's address, and one caller could
+// spend everyone's budget for a day.
+func mcpRegistrationLimiter(ctx context.Context, getenv func(string) string) *auth.KeyedLimiter {
+	if strings.TrimSpace(getenv("TRUSTED_PROXY_CIDRS")) == "" || strings.TrimSpace(getenv("CLIENT_IP_HEADER")) == "" {
+		log.FromContext(ctx).Warn().Msg("MCP OAuth: TRUSTED_PROXY_CIDRS and CLIENT_IP_HEADER are not both set, so the per-address daily " +
+			"registration cap is off (without both, every client behind a proxy reads as the proxy's address); registration is " +
+			"still limited per minute and capped at 1000 clients")
+		return nil
+	}
+	perDay := mcpauth.RegistrationsPerAddressPerDay
+	return auth.NewKeyedLimiter(float64(perDay)/(24*60), perDay)
 }

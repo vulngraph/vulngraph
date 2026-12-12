@@ -4315,6 +4315,7 @@
         "http:/api/",
         "http:DELETE /api/agent-identities/{id}",
         "http:DELETE /api/keys/{id}",
+        "http:DELETE /api/oauth/clients/{id}",
         "http:DELETE /api/oauth/grants/{id}",
         "http:DELETE /api/users/{id}",
         "http:GET /.well-known/oauth-authorization-server",
@@ -4323,6 +4324,7 @@
         "http:GET /api/agent-identities",
         "http:GET /api/beliefs/{finding_id}",
         "http:GET /api/keys",
+        "http:GET /api/oauth/clients",
         "http:GET /api/oauth/grants",
         "http:GET /api/oauth/requests/{id}",
         "http:GET /api/policy",
@@ -4359,6 +4361,8 @@
         "openapi:/api/beliefs/{finding_id}",
         "openapi:/api/keys",
         "openapi:/api/keys/{id}",
+        "openapi:/api/oauth/clients",
+        "openapi:/api/oauth/clients/{id}",
         "openapi:/api/oauth/grants",
         "openapi:/api/oauth/grants/{id}",
         "openapi:/api/oauth/requests/{id}",
@@ -5447,6 +5451,7 @@
         "module:internal/app/mcpauth/handler.go",
         "module:internal/app/mcpauth/repo.go",
         "module:internal/app/mcpauth/service.go",
+        "module:internal/app/mcpauth/service_clients.go",
         "module:internal/app/mcpauth/service_token.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6337,6 +6342,7 @@
         "migration:migrations/postgres/00026_agent_work.sql",
         "migration:migrations/postgres/00027_credential_limits.sql",
         "migration:migrations/postgres/00028_mcp_oauth.sql",
+        "migration:migrations/postgres/00029_mcp_oauth_last_granted.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

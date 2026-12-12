@@ -47,6 +47,7 @@ import {
   type Suppression,
   type User,
   type UserList,
+  OAuthClient,
   OAuthConsent,
   OAuthGrant,
   OAuthRedirect,
@@ -1168,6 +1169,27 @@ export function useRevokeOAuthGrant() {
   return useMutation({
     mutationFn: (id: string) => api.del<void>(`/api/oauth/grants/${encodeURIComponent(id)}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["oauth-grants"] }),
+  });
+}
+
+// The client registry, for an admin.
+export function useOAuthClients(enabled: boolean) {
+  return useQuery({
+    queryKey: ["oauth-clients"],
+    queryFn: () => api.get<{ items: OAuthClient[] }>("/api/oauth/clients"),
+    enabled,
+    retry: false,
+  });
+}
+
+export function useDeleteOAuthClient() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del<void>(`/api/oauth/clients/${encodeURIComponent(id)}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["oauth-clients"] });
+      qc.invalidateQueries({ queryKey: ["oauth-grants"] });
+    },
   });
 }
 

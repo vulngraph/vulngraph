@@ -598,7 +598,8 @@ func chatUnavailable(w http.ResponseWriter, _ *http.Request) {
 // registerMCPAuth mounts the MCP OAuth authorization server (ADR 106). The
 // metadata, registration, authorize and token routes take no session: an MCP
 // client calls them, and the token is its credential afterwards. Deciding a
-// consent and managing grants take a signed-in session.
+// consent and managing grants take a signed-in session; the client registry
+// is an admin's.
 func registerMCPAuth(mux *http.ServeMux, authH *auth.Handler, m *mcpauth.Handler) {
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", mcpauth.CORS(m.ProtectedResource))
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/api/mcp", mcpauth.CORS(m.ProtectedResource))
@@ -613,4 +614,6 @@ func registerMCPAuth(mux *http.ServeMux, authH *auth.Handler, m *mcpauth.Handler
 	mux.HandleFunc("POST /api/oauth/requests/{id}/deny", authH.RequireAuth(authH.RequireSession(m.Deny)))
 	mux.HandleFunc("GET /api/oauth/grants", authH.RequireAuth(authH.RequireSession(m.ListGrants)))
 	mux.HandleFunc("DELETE /api/oauth/grants/{id}", authH.RequireAuth(authH.RequireSession(m.RevokeGrant)))
+	mux.HandleFunc("GET /api/oauth/clients", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, m.ListClients))))
+	mux.HandleFunc("DELETE /api/oauth/clients/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, m.DeleteClient))))
 }

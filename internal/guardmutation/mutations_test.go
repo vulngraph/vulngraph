@@ -3236,6 +3236,20 @@ var mutations = []Mutation{
 		Why:  "a partial match would be keyed without the node its next step starts from, and two that differ only there would be merged: rows lost under DISTINCT, MIN or MAX",
 	},
 	{
+		Guard: "TestDistinctAggregatesSeeEveryRow", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/reach.go",
+		Old:  "\t\tif p.Distinct {\n\t\t\treturn !sensitive\n\t\t}\n",
+		New:  "\t\tif p.Distinct {\n\t\t\treturn true\n\t\t}\n",
+		Why:  "RETURN DISTINCT c, count(*) would dedupe or set-walk the matches its count needs: DISTINCT applies after aggregation, so the counts come out low",
+	},
+	{
+		Guard: "TestWalkExprVisitsEverySubexpression", Pkg: "./internal/graphnative",
+		File: "internal/graphnative/bind.go",
+		Old:  "\tcase *cypher.Lambda:\n\t\twalkExpr(x.Body, visit)\n",
+		New:  "",
+		Why:  "a variable read only inside a lambda would count as unread: dropped from the dedupe key, so rows merge, and a walk it reads matched as a set with no value",
+	},
+	{
 		Guard: "TestDedupePlacesTheWalkLast", Pkg: "./internal/graphnative",
 		File: "internal/graphnative/bind_pattern.go",
 		Old:  "\tif p.stage.dedupe && p.path == nil && hasWalk(p.rels[a:]) && !hasWalk(p.rels[:a]) {\n",
@@ -3549,6 +3563,13 @@ var mutations = []Mutation{
 		Old:  "\t\tif out.LastAttemptStatus != RunStatusOK {\n\t\t\tout.LastAttemptError = a.Error\n\t\t}",
 		New:  "\t\tout.LastAttemptError = a.Error",
 		Why:  "an ok run would carry the former engine's warning as its error, against the contract's absent-when-it-succeeded",
+	},
+	{
+		Guard: "TestToRunResponse_StatusAndErrorAgree", Pkg: "./internal/app/savedquery",
+		File: "internal/app/savedquery/handler.go",
+		Old:  "\tif out.Status != RunStatusOK {\n\t\tout.Error = run.Error\n\t}",
+		New:  "\tout.Error = run.Error",
+		Why:  "an ok history row would carry the former engine's warning as its error beside status ok",
 	},
 	{
 		Guard: "TestSavedQueryDetectionKeys", Pkg: "./cmd/graph",

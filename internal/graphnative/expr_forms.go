@@ -3,6 +3,7 @@ package graphnative
 // expr_forms.go — CASE, CAST, list comprehensions and quantifiers.
 
 import (
+	"math"
 	"math/big"
 	"slices"
 	"strconv"
@@ -244,36 +245,65 @@ func (r *runner) castValue(v any, k kind) any {
 			return b
 		}
 		fail(ClassRuntime, "Conversion exception: Unsupported casting function from %s to BOOL.", kindOf(v))
-	case tInt128:
-		if b, ok := v.(*big.Int); ok {
-			return b
-		}
-		return toBig(r.castValue(v, tInt64))
-	case tInt64:
-		if bv, ok := v.(bool); ok {
-			if bv {
-				return int64(1)
-			}
-			return int64(0)
-		}
-		return toInt64(v)
-	case tUInt64:
-		if b := toBig(v); b != nil && b.Sign() >= 0 && b.IsUint64() {
-			return b.Uint64()
-		}
-		n := toInt64(r.castValue(v, tInt64))
-		if n < 0 {
-			fail(ClassRuntime, "Overflow exception: Value %d is not within UINT64 range", n)
-		}
-		return uint64(n)
-	case tInt8, tInt16, tInt32, tUInt8, tUInt16, tUInt32:
-		n := toInt64(r.castValue(v, tInt64))
-		if !fits(n, k) {
-			fail(ClassRuntime, "Overflow exception: Value %d is not within %s range", n, k)
-		}
-		return narrow(n, k)
+	case tInt8, tInt16, tInt32, tInt64, tInt128, tUInt8, tUInt16, tUInt32, tUInt64:
+		return castInt(v, k)
 	}
 	return v
+}
+
+// int128Min and int128Max bound INT128.
+var (
+	int128Max = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 127), big.NewInt(1))
+	int128Min = new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 127))
+)
+
+// castInt is a BOOL or number cast to the integer kind k. A DOUBLE or FLOAT
+// rounds half to even (measured: to_int64(2.5) is 2). The value is
+// range-checked against k itself, never through INT64, so CAST(1e19 AS
+// UINT64) fits and an overflow names k.
+func castInt(v any, k kind) any {
+	var z *big.Int
+	shown := ""
+	switch x := v.(type) {
+	case bool:
+		z = big.NewInt(0)
+		if x {
+			z = big.NewInt(1)
+		}
+	case float64, float32:
+		f := toFloat(x)
+		shown = strconv.FormatFloat(f, 'g', -1, 64)
+		rounded := math.RoundToEven(f)
+		if math.IsNaN(rounded) || math.IsInf(rounded, 0) {
+			fail(ClassRuntime, "Overflow exception: Value %s is not within %s range", shown, k)
+		}
+		z, _ = big.NewFloat(rounded).Int(nil)
+	default:
+		z = toBig(v)
+		if z == nil {
+			fail(ClassRuntime, "Conversion exception: Unsupported casting function from %s to %s.", kindOf(v), k)
+		}
+		shown = z.String()
+	}
+	var ok bool
+	switch k {
+	case tInt128:
+		ok = z.Cmp(int128Min) >= 0 && z.Cmp(int128Max) <= 0
+	case tUInt64:
+		ok = z.Sign() >= 0 && z.IsUint64()
+	default:
+		ok = z.IsInt64() && fits(z.Int64(), k)
+	}
+	if !ok {
+		fail(ClassRuntime, "Overflow exception: Value %s is not within %s range", shown, k)
+	}
+	switch k {
+	case tInt128:
+		return z
+	case tUInt64:
+		return z.Uint64()
+	}
+	return narrow(z.Int64(), k)
 }
 
 // valueString renders a value as the dialect's CAST(x AS STRING) does (measured:

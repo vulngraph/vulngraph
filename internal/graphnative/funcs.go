@@ -289,11 +289,6 @@ func init() {
 				return math.Abs(n)
 			case float32:
 				return float32(math.Abs(float64(n)))
-			case int32:
-				if n < 0 {
-					return -n
-				}
-				return n
 			}
 			switch x := v.(type) {
 			case uint8, uint16, uint32, uint64:

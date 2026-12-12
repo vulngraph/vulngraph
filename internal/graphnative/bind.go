@@ -494,7 +494,7 @@ func hasAggregate(e cypher.Expr) bool {
 			found = true
 		}
 		switch x.(type) {
-		case *cypher.Subquery, *cypher.PatternExpr:
+		case *cypher.Subquery, *cypher.PatternExpr, *cypher.PatternComprehension:
 			return false
 		}
 		return !found
@@ -552,5 +552,50 @@ func walkExpr(e cypher.Expr, visit func(cypher.Expr) bool) {
 		walkExpr(x.List, visit)
 		walkExpr(x.Where, visit)
 		walkExpr(x.Map, visit)
+	case *cypher.LabelCheck:
+		walkExpr(x.Subject, visit)
+	case *cypher.Lambda:
+		walkExpr(x.Body, visit)
+	case *cypher.NamedArg:
+		walkExpr(x.Value, visit)
+	case *cypher.PatternExpr:
+		walkPattern(x.Element, visit)
+	case *cypher.PatternComprehension:
+		walkPattern(x.Element, visit)
+		walkExpr(x.Where, visit)
+		walkExpr(x.Map, visit)
+	case *cypher.Subquery:
+		for _, pp := range x.Pattern {
+			walkPattern(pp.Element, visit)
+		}
+		walkExpr(x.Where, visit)
+	}
+}
+
+// walkPattern is walkExpr over every expression a pattern holds: property
+// values and a recursive filter's predicate and projections.
+func walkPattern(el *cypher.PatternElement, visit func(cypher.Expr) bool) {
+	for _, n := range el.Nodes {
+		for _, p := range n.Properties {
+			walkExpr(p.Value, visit)
+		}
+	}
+	for _, r := range el.Rels {
+		for _, p := range r.Properties {
+			walkExpr(p.Value, visit)
+		}
+		if r.Recursive == nil || r.Recursive.Filter == nil {
+			continue
+		}
+		f := r.Recursive.Filter
+		walkExpr(f.Where, visit)
+		for _, items := range []*cypher.ProjectionItems{f.RelProjection, f.NodeProjection} {
+			if items == nil {
+				continue
+			}
+			for _, it := range items.Items {
+				walkExpr(it.Expr, visit)
+			}
+		}
 	}
 }

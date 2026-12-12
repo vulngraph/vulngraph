@@ -42,6 +42,8 @@ import {
   type LLMUsageSummary,
   type Note,
   type NoteSubjectKind,
+  type AgentProposal,
+  type AgentWorkItem,
   type Suppression,
   type User,
   type UserList,
@@ -328,6 +330,76 @@ export function useDeleteNote() {
   return useMutation({
     mutationFn: (id: string) => api.del<void>(`/api/notes/${encodeURIComponent(id)}`),
     onSuccess: () => invalidateNotes(qc),
+  });
+}
+
+// ── Agent work ──────────────────────────────────────────────────────────────
+// Fixes agents propose for a person to decide, and the queue of work handed to
+// agents. Deciding and cancelling are admin-only on a signed-in session; any
+// signed-in user reads; analysts and admins queue work and reviews.
+
+export function useAgentProposals(status: string) {
+  return useQuery({
+    queryKey: ["agent-proposals", status],
+    queryFn: () => api.get<AgentProposal[]>(`/api/agent/proposals?status=${encodeURIComponent(status)}&limit=100`),
+  });
+}
+
+export function useAgentWorkItems(status: string) {
+  return useQuery({
+    queryKey: ["agent-work", status],
+    queryFn: () => api.get<AgentWorkItem[]>(`/api/agent/work-items?status=${encodeURIComponent(status)}&limit=100`),
+  });
+}
+
+function invalidateAgentWork(qc: ReturnType<typeof useQueryClient>) {
+  return Promise.all(["agent-proposals", "agent-work"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+}
+
+export function useDecideAgentProposal() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (d: { id: string; decision: "approved" | "denied" | "changes_requested"; reason: string }) =>
+      api.post<AgentProposal>(`/api/agent/proposals/${encodeURIComponent(d.id)}/decision`, {
+        decision: d.decision,
+        reason: d.reason,
+      }),
+    onSuccess: () => invalidateAgentWork(qc),
+  });
+}
+
+export function useRequestAgentReview() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (r: { id: string; question: string; assignee: string }) =>
+      api.post<AgentWorkItem>(`/api/agent/proposals/${encodeURIComponent(r.id)}/review-requests`, {
+        question: r.question,
+        assignee: r.assignee,
+      }),
+    onSuccess: () => invalidateAgentWork(qc),
+  });
+}
+
+export function useCreateAgentWork() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (w: { subjectKind: "finding" | "asset"; subjectId: string; title: string; instructions: string; assignee: string }) =>
+      api.post<AgentWorkItem>("/api/agent/work-items", {
+        subject_kind: w.subjectKind,
+        subject_id: w.subjectId,
+        title: w.title,
+        instructions: w.instructions,
+        assignee: w.assignee,
+      }),
+    onSuccess: () => invalidateAgentWork(qc),
+  });
+}
+
+export function useCancelAgentWork() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.post<AgentWorkItem>(`/api/agent/work-items/${encodeURIComponent(id)}/cancel`, {}),
+    onSuccess: () => invalidateAgentWork(qc),
   });
 }
 

@@ -59,7 +59,11 @@ const (
 // gains no write path from them. An org child whose hub role trusts a principal
 // (hub_role_arn) first assumes that hub role from the ambient identity, since
 // the execution role trusts only the hub.
-func executionAWSConfig(ctx context.Context, c connector.Connector, region string) (awssdk.Config, error) {
+//
+// The execution role is assumed just in time for one action (jit.go): with an
+// inline session policy allowing only that action's calls on its resource, for
+// awsSessionDuration, under a session name that names the action.
+func executionAWSConfig(ctx context.Context, c connector.Connector, region string, action Action, params map[string]string) (awssdk.Config, error) {
 	if region == "" {
 		return awssdk.Config{}, fmt.Errorf("executionAWSConfig: region is required")
 	}
@@ -79,6 +83,10 @@ func executionAWSConfig(ctx context.Context, c connector.Connector, region strin
 			ErrNoExecutionRole, ConfigExecuteRoleARN, c.ID)
 	}
 
+	policy, err := awsSessionPolicy(action, params)
+	if err != nil {
+		return awssdk.Config{}, fmt.Errorf("executionAWSConfig: %w", err)
+	}
 	base, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
 	if err != nil {
 		return awssdk.Config{}, fmt.Errorf("executionAWSConfig: load ambient config: %w", err)
@@ -95,6 +103,9 @@ func executionAWSConfig(ctx context.Context, c connector.Connector, region strin
 			if ext := c.Config[ConfigExecuteExternalID]; ext != "" {
 				o.ExternalID = awssdk.String(ext)
 			}
+			o.Policy = awssdk.String(policy)
+			o.Duration = awsSessionDuration
+			o.RoleSessionName = awsSessionName(action)
 		}),
 	)
 	return base, nil
@@ -121,6 +132,7 @@ func executionGCPOptions(ctx context.Context, c connector.Connector, scope strin
 	ts, err := impersonate.CredentialsTokenSource(ctx, impersonate.CredentialsConfig{
 		TargetPrincipal: sa,
 		Scopes:          []string{scope},
+		Lifetime:        gcpTokenLifetime,
 	})
 	if err != nil {
 		return nil, fmt.Errorf(

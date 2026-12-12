@@ -818,6 +818,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List agent proposals, newest first */
+        get: operations["listAgentProposals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/proposals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One agent proposal with its reviews */
+        get: operations["getAgentProposal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/proposals/{id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve, deny or ask for changes on a pending proposal (admin, signed-in session)
+         * @description An API key is refused (403). Nobody decides a proposal their own key or agent identity made (403). Approving re-resolves the plan; if it no longer reads as proposed the call is a 409 and the agent must revise. An approval counts for AGENT_APPROVAL_TTL (24 hours by default). A deny or a request for changes needs a reason. The decision is queued for the proposing agent.
+         */
+        post: operations["decideAgentProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/proposals/{id}/review-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask agents for a second opinion on a proposal (analyst or admin)
+         * @description Queues a review item for any agent but the proposer, or for the one agent assignee names (identity:<id> or key:<id>). Only a proposal waiting for a decision can be reviewed (409 otherwise).
+         */
+        post: operations["requestAgentReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the agent queue, newest first (signed-in people) */
+        get: operations["listAgentWorkItems"];
+        put?: never;
+        /**
+         * Hand an investigation of a finding or an asset to agents (analyst or admin)
+         * @description An API key is refused (403). The item expires after 7 days. The queue holds at most 5000 open items (409).
+         */
+        post: operations["createAgentWorkItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/work-items/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw an unfinished work item (admin, signed-in session) */
+        post: operations["cancelAgentWorkItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/decisions": {
         parameters: {
             query?: never;
@@ -3368,6 +3480,82 @@ export interface components {
              * @description Required. Must be in the future and at most 365 days away (one day of slack for date pickers), or 30 days on an API key.
              */
             expires_at: string;
+        };
+        AgentReview: {
+            /** @enum {string} */
+            verdict: "agree" | "disagree" | "needs_changes";
+            notes: string;
+            reviewer: string;
+            /** @enum {string} */
+            reviewer_kind: "agent" | "person";
+            /** Format: date-time */
+            created_at: string;
+        };
+        AgentProposal: {
+            id: string;
+            /** @description The first revision's id. */
+            root_id: string;
+            revision: number;
+            /** @description The revision this one replaced; empty for the first. */
+            supersedes_id: string;
+            /**
+             * @description expired is an approval that ran out before the agent carried it out.
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "denied" | "changes_requested" | "superseded" | "withdrawn" | "executing" | "executed" | "failed" | "outcome_unknown" | "expired";
+            finding_id: string;
+            work_item_id: string;
+            connector_id: string;
+            action: string;
+            params: {
+                [key: string]: string;
+            };
+            /** @description What the change would do, rendered by the executor. */
+            plan: string;
+            destructive: boolean;
+            rationale: string;
+            /** @description The proposing credential, identity:<id> or key:<id>. */
+            agent: string;
+            /** @description That credential's owner. */
+            proposed_by: string;
+            /** Format: date-time */
+            created_at: string;
+            decided_by: string;
+            /** Format: date-time */
+            decided_at: string | null;
+            decision_reason: string;
+            /** Format: date-time */
+            approval_expires_at: string | null;
+            /** Format: date-time */
+            executed_at: string | null;
+            execution_detail: string;
+            execution_error: string;
+            reviews: components["schemas"]["AgentReview"][];
+        };
+        AgentWorkItem: {
+            id: string;
+            /** @enum {string} */
+            kind: "investigate" | "review" | "proposal_decided";
+            /** @enum {string} */
+            status: "open" | "claimed" | "done" | "cancelled" | "expired";
+            /** @enum {string} */
+            subject_kind: "finding" | "asset" | "proposal" | "";
+            subject_id: string;
+            title: string;
+            instructions: string;
+            /** @description One agent, or empty for any agent. */
+            assignee: string;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            claimed_by: string;
+            /** Format: date-time */
+            lease_until: string | null;
+            /** Format: date-time */
+            completed_at: string | null;
+            result: string;
         };
         /**
          * @description The executor action that would carry out the decision's plan, for the
@@ -6099,6 +6287,217 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listAgentProposals: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated statuses to include; empty is all. */
+                status?: string;
+                finding_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proposals, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProposal"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAgentProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proposal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProposal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    decideAgentProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    decision: "approved" | "denied" | "changes_requested";
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The decided proposal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProposal"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    requestAgentReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    question?: string;
+                    assignee?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The review item. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentWorkItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listAgentWorkItems: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated statuses (open, claimed, done, cancelled); empty is all. */
+                status?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Work items, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentWorkItem"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAgentWorkItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    subject_kind: "finding" | "asset";
+                    subject_id: string;
+                    title: string;
+                    instructions?: string;
+                    /** @description One agent (identity:<id> or key:<id>); empty is any agent. */
+                    assignee?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The queued item. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentWorkItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    cancelAgentWorkItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancelled item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentWorkItem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listDecisions: {

@@ -36,12 +36,75 @@ type AgentIdentity struct {
 	UpdatedAt            time.Time
 }
 
+type AgentProposal struct {
+	ID                string
+	RootID            string
+	Revision          int32
+	SupersedesID      pgtype.UUID
+	Status            string
+	FindingID         string
+	WorkItemID        pgtype.UUID
+	ConnectorID       string
+	Action            string
+	Params            []byte
+	Plan              string
+	PlanHash          string
+	Destructive       bool
+	Rationale         string
+	Agent             string
+	ProposedByUserID  string
+	ProposedBy        string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	DecidedByUserID   pgtype.UUID
+	DecidedBy         string
+	DecidedAt         pgtype.Timestamptz
+	DecisionReason    string
+	ApproverAuthority pgtype.Int8
+	ApprovalExpiresAt pgtype.Timestamptz
+	ExecutedAt        pgtype.Timestamptz
+	ExecutionDetail   string
+	ExecutionError    string
+}
+
+type AgentProposalReview struct {
+	ID           string
+	ProposalID   string
+	Verdict      string
+	Notes        string
+	Reviewer     string
+	ReviewerKind string
+	Agent        string
+	CreatedAt    time.Time
+}
+
 type AgentToken struct {
 	ID         string
 	IdentityID string
 	TokenHash  string
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
+}
+
+type AgentWorkItem struct {
+	ID            string
+	Kind          string
+	Status        string
+	SubjectKind   string
+	SubjectID     string
+	Title         string
+	Instructions  string
+	Assignee      string
+	ExcludeAgent  string
+	CreatedBy     string
+	CreatedByKind string
+	CreatedAt     time.Time
+	ExpiresAt     time.Time
+	ClaimedBy     string
+	ClaimedAt     pgtype.Timestamptz
+	LeaseUntil    pgtype.Timestamptz
+	CompletedAt   pgtype.Timestamptz
+	Result        string
 }
 
 type AlertChannel struct {

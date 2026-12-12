@@ -328,6 +328,12 @@ conversation so far is cached between the steps of a tool loop. MCP `add_note` a
 `investigate_resource` carries the [runtime events](runtime-events.md) your runtime sensor
 reported for the asset (samples, context only, never used for scoring).
 
+Agents can also propose a fix instead of running it: a person approves, denies or asks for changes,
+other agents can give second opinions, and the proposing agent carries out an approved fix once
+through the executor, with AWS credentials scoped to that one action and resource. People hand
+investigations to agents through the same queue
+([proposals and the agent queue](agent-access.md#proposals-and-the-agent-queue)).
+
 ## Runtime
 
 Vulngraph runs no sensor of its own. It takes what the sensors and cloud detectors you already run

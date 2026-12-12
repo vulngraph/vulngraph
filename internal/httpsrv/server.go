@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/agentidentity"
+	"github.com/vulngraph/vulngraph/internal/app/agentwork"
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -60,6 +61,7 @@ type Handlers struct {
 	Belief        *belief.Handler
 	Suppress      *suppress.Handler
 	Note          *note.Handler
+	AgentWork     *agentwork.Handler // nil skips registration
 	Respond       *respond.Handler
 	Refine        *respond.RefineHandler
 	Compliance    *compliance.Handler
@@ -294,6 +296,15 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("POST /api/notes", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Note.Add)))
 	mux.HandleFunc("POST /api/notes/{id}/confirm", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Note.Confirm))))
 	mux.HandleFunc("DELETE /api/notes/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Note.Delete))))
+	if h.AgentWork != nil {
+		mux.HandleFunc("GET /api/agent/proposals", authH.RequireAuth(h.AgentWork.ListProposals))
+		mux.HandleFunc("GET /api/agent/proposals/{id}", authH.RequireAuth(h.AgentWork.GetProposal))
+		mux.HandleFunc("POST /api/agent/proposals/{id}/decision", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.AgentWork.Decide))))
+		mux.HandleFunc("POST /api/agent/proposals/{id}/review-requests", authH.RequireAuth(auth.RequireRole(auth.RoleAnalyst, h.AgentWork.RequestReview)))
+		mux.HandleFunc("GET /api/agent/work-items", authH.RequireAuth(h.AgentWork.ListWork))
+		mux.HandleFunc("POST /api/agent/work-items", authH.RequireAuth(auth.RequireRole(auth.RoleAnalyst, h.AgentWork.CreateWork)))
+		mux.HandleFunc("POST /api/agent/work-items/{id}/cancel", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.AgentWork.CancelWork))))
+	}
 
 	mux.HandleFunc("GET /api/decisions", authH.RequireAuth(h.Respond.ListDecisions))
 	mux.HandleFunc("GET /api/decisions/summary", authH.RequireAuth(h.Respond.DecisionsSummary))

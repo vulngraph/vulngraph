@@ -246,6 +246,8 @@ var sessionOnlyRoutes = []string{
 	"POST /api/decisions/{id}/execution/run",
 	"POST /api/decisions/{id}/execution/mark-failed",
 	"POST /api/notes/{id}/confirm",
+	"POST /api/agent/proposals/{id}/decision",
+	"POST /api/agent/work-items/{id}/cancel",
 	"DELETE /api/notes/{id}",
 	"POST /api/assets/{id}/runtime-events/expected/confirm",
 	"DELETE /api/assets/{id}/runtime-events/expected",

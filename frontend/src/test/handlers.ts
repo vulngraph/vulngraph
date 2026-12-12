@@ -20,6 +20,8 @@ export const defaultHandlers = [
     }),
   ),
   http.get("/api/notes", () => HttpResponse.json([])),
+  http.get("/api/agent/proposals", () => HttpResponse.json([])),
+  http.get("/api/agent/work-items", () => HttpResponse.json([])),
   http.get("/api/drift/analyses", () => HttpResponse.json({ enabled: false, analyses: [] })),
   http.get("/api/assets/:id/disk-scan", ({ params }) =>
     HttpResponse.json({ asset_id: params.id, state: "none", volumes: [] }),

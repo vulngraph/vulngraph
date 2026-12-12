@@ -68,6 +68,9 @@ type Service struct {
 	call func(ctx context.Context, c connector.Connector, action Action, p map[string]string) (ExecutionResult, error)
 	// execTimeout is ExecutionTimeout; tests shorten it.
 	execTimeout time.Duration
+	// principals loads an approving admin's current standing for
+	// ExecuteApproved; nil refuses every stored approval.
+	principals PrincipalLookup
 }
 
 // NewService constructs an executor Service.
@@ -536,7 +539,7 @@ func (s *Service) revokeSGRule(ctx context.Context, c connector.Connector, param
 		return ExecutionResult{}, fmt.Errorf("%w: to_port: %v", ErrBadParams, err)
 	}
 
-	awsCfg, err := executionAWSConfig(ctx, c, region)
+	awsCfg, err := executionAWSConfig(ctx, c, region, ActionSGRuleRemove, params)
 	if err != nil {
 		return ExecutionResult{}, fmt.Errorf("Execute sg_rule_remove: %w", err)
 	}
@@ -585,7 +588,7 @@ func (s *Service) disableIAMKey(ctx context.Context, c connector.Connector, para
 	deleteKey := params[ParamDeleteKey] == "true"
 
 	// IAM is a global service; the region only picks the STS/credential endpoint.
-	awsCfg, err := executionAWSConfig(ctx, c, params[ParamRegion])
+	awsCfg, err := executionAWSConfig(ctx, c, params[ParamRegion], ActionIAMKeyDisable, params)
 	if err != nil {
 		return ExecutionResult{}, fmt.Errorf("Execute iam_key_disable: %w", err)
 	}
@@ -633,7 +636,7 @@ func (s *Service) stopEC2Instance(ctx context.Context, c connector.Connector, pa
 	instanceID := params[ParamInstanceID]
 	region := params[ParamRegion]
 
-	awsCfg, err := executionAWSConfig(ctx, c, region)
+	awsCfg, err := executionAWSConfig(ctx, c, region, ActionEC2Stop, params)
 	if err != nil {
 		return ExecutionResult{}, fmt.Errorf("Execute ec2_stop: %w", err)
 	}
@@ -661,7 +664,7 @@ func (s *Service) startEC2Instance(ctx context.Context, c connector.Connector, p
 	instanceID := params[ParamInstanceID]
 	region := params[ParamRegion]
 
-	awsCfg, err := executionAWSConfig(ctx, c, region)
+	awsCfg, err := executionAWSConfig(ctx, c, region, ActionEC2Start, params)
 	if err != nil {
 		return ExecutionResult{}, fmt.Errorf("Execute ec2_start: %w", err)
 	}
@@ -691,7 +694,7 @@ func (s *Service) s3BlockPublicAccess(ctx context.Context, c connector.Connector
 	bucketName := params[ParamBucketName]
 	region := params[ParamRegion]
 
-	awsCfg, err := executionAWSConfig(ctx, c, region)
+	awsCfg, err := executionAWSConfig(ctx, c, region, ActionS3BlockPublic, params)
 	if err != nil {
 		return ExecutionResult{}, fmt.Errorf("Execute s3_block_public: %w", err)
 	}

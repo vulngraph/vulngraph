@@ -172,7 +172,8 @@ same pull request as the feature it describes, and check it with `python3 script
 `TestEveryConnectorTypeIsDocumented`. The `vulngraph.github.io` repository publishes the directory from
 `main`: the "Website deploy" workflow asks it to as soon as a merge changes `website/` (with the
 `SITE_DEPLOY_TOKEN` secret, a fine-grained token with Actions read and write on that repository only), its own
-schedule is the fallback, and the "Website published" workflow fails if the live site falls six hours behind.
+schedule is the fallback, and the "Website published" workflow, a daily check, fails if the live site still
+lags a `website/` change made more than six hours earlier.
 
 ## Performance evidence
 

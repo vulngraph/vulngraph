@@ -38,7 +38,7 @@ LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
 
    ![Clip: the All tab of Findings ranked by score, the top LiteLLM advisory opened to its fix and the affected package](images/clip-findings-dark.gif)
 
-2. **Find where it runs.** One query returns every workload, image and package.
+2. **Find where it runs.** One query returns every service and its image; expanding the images adds the package.
 
    ![Where litellm runs](images/litellm-where-running-dark.png)
 
@@ -111,29 +111,42 @@ Cypher, the graph answers.
 
 ## Where is this package running?
 
+Package inventory is not in the in-memory graph, so Cypher cannot match `Package` or `RunsPackage`.
+Query the services and the images they run, then select an image and choose **Expand**: expanding a node
+reads its packages from ClickHouse on demand.
+
 ```cypher
-MATCH (img:Asset)-[rp:RunsPackage]->(pkg:Package)
-WHERE pkg.name = 'litellm'
-MATCH (w)-[ri:RunsImage|RunsImageAsset]->(img)
-RETURN w, ri, img, rp, pkg
-ORDER BY w.score DESC
+MATCH (w)-[ri:RunsImage|RunsImageAsset]->(img:Asset)
+RETURN w, ri, img
 ```
 
-![ai-gateway and support-bot both run litellm; only ai-gateway is exposed to the internet](images/litellm-where-running-dark.png)
+![ai-gateway and support-bot run two images; expanding them adds litellm, which both images run. Only ai-gateway is exposed to the internet](images/litellm-where-running-dark.png)
 
 The same LiteLLM release (1.83.0, affected by CVE-2026-40217, which CISA lists as exploited) runs on two
 services. Only `ai-gateway`, marked with the red dot, faces the internet.
 
+A script or an agent gets the same answer in one call from the structured query API, seeded with the
+package:
+
+```sh
+curl -s -X POST http://localhost:8080/api/graph/query \
+  -H "Authorization: Bearer gph_..." -H "Content-Type: application/json" \
+  -d '{"seed": {"ids": ["pkg:pypi/litellm@1.83.0"]},
+       "traverse": [{"edge_types": ["runs_package"], "direction": "in"},
+                    {"edge_types": ["runs_image"], "direction": "in"}]}'
+```
+
 ## Which repository is it coming from, and is it exposed?
 
 ```cypher
-MATCH (repo:Repo)-[d:DeploysToService]->(w:Asset)-[ri:RunsImage|RunsImageAsset]->(img:Asset)-[rp:RunsPackage]->(pkg:Package)
-WHERE pkg.name = 'litellm'
-MATCH (w)-[x:ExposedToInternet]->(i:Asset {id: 'internet'})
-RETURN repo, d, w, ri, img, rp, pkg, x, i
+MATCH (repo:Repo)-[d:DeploysToService]->(w:Asset)-[x:ExposedToInternet]->(i:Asset {id: 'internet'})
+MATCH (w)-[ri:RunsImage|RunsImageAsset]->(img:Asset)
+RETURN repo, d, w, x, i, ri, img
 ```
 
-![acme-corp/ai-gateway deploys the ai-gateway service, which runs an image with litellm and is exposed to the internet](images/supply-chain-dark.png)
+Expand the image to bring in its packages:
+
+![acme-corp/ai-gateway deploys the ai-gateway service, which is exposed to the internet and runs an image; expanding the image adds litellm](images/supply-chain-dark.png)
 
 The fix goes to `acme-corp/ai-gateway`. `support-bot` runs the same library but has no path from the
 internet, so it does not appear.
@@ -235,15 +248,17 @@ RETURN repo, w, wf, f, role, e, adm, t, scope
 ## An agent fixes a finding, with a person deciding
 
 Connect Claude Code (or any MCP client) with OAuth, approve it on the consent page with admin access,
-and ask it to handle the exposed load balancer from the first walkthrough. Against the demo account the
-calls go like this; no LLM is needed on the Vulngraph side.
+and ask it to handle the web server from the first walkthrough: `acme-web-1`, whose security group
+`acme-web` opens SSH (port 22) to `0.0.0.0/0`. No LLM is needed on the Vulngraph side. The calls go like
+this with a connector set up for remediation; the demo connector cannot run changes, so on the demo
+`propose_fix` is refused with the reason and the steps after it do not happen.
 
-1. The agent reads the evidence: `investigate_resource` on the load balancer, then `run_cypher` for what
-   reaches it.
-2. It proposes the fix: `propose_fix` with the finding, the connector, the action
-   `sg_rule_remove` and the rule to remove, plus its reasoning. Vulngraph resolves the
+1. The agent reads the evidence: `investigate_resource` on `acme-web-1`, then `run_cypher` for what
+   reaches it and what it reaches.
+2. It proposes the fix: `propose_fix` with the finding, the connector, the action `sg_rule_remove` and
+   the rule to remove (`acme-web`, tcp 22, `0.0.0.0/0`), plus its reasoning. Vulngraph resolves the
    plan itself (the execution role, the security group, that it changes state) and returns it as
-   `pending`. The demo connector cannot run changes, so on the demo `propose_fix` stops here and says why; with a connector set up for remediation the steps below follow.
+   `pending`.
 3. It asks for a second opinion: `request_second_opinion`. Another connected agent sees the request in
    `get_agent_queue`, claims it and answers with `submit_review` (agree, disagree or needs changes).
 4. A person decides on the Decisions page, where the proposal shows the plan, the agent's reasoning and
@@ -251,7 +266,8 @@ calls go like this; no LLM is needed on the Vulngraph side.
    request changes with instructions.
 5. The decision reaches the agent in `get_agent_queue`. On "changes requested" it calls `revise_proposal`.
    On approval it calls `execute_proposal`: Vulngraph checks the approval again, then runs the change once
-   with an AWS session that can only revoke that rule on that group, for 15 minutes.
+   with an AWS session that can only revoke ingress rules on that group, for 15 minutes, and the proposal
+   becomes `executed`.
 
 Each step is in the audit trail as an `agent.*` event
 ([proposals and the agent queue](agent-access.md#proposals-and-the-agent-queue)).

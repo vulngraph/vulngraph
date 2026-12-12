@@ -96,7 +96,7 @@ export function Login() {
           </span>
           <h1 className="font-display text-lg font-semibold text-text">Vulngraph</h1>
         </div>
-        <p className="mb-6 text-xs text-text-3">Vulngraph proposes fixes; a person approves every change. Sign in to review.</p>
+        <p className="mb-6 text-xs text-text-3">Vulngraph proposes fixes; a person approves every fix. Sign in to review.</p>
 
         {expired && (
           <p role="status" className="mb-4 rounded border border-amber/30 bg-amber/10 px-2.5 py-2 text-[11px] text-amber">

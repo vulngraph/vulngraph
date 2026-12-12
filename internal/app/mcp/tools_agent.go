@@ -356,8 +356,9 @@ func (h *Handler) registerExecuteProposal(work AgentWork, exec ApprovedExecutor)
 		Name: "execute_proposal",
 		Description: "Carry out one of your proposals that a person approved, once, before its approval expires. The " +
 			"executor re-checks the approval (the approver is still an admin, is not your owner, and approved exactly this " +
-			"plan) and runs the change with short-lived credentials scoped to this one action and resource. A refusal or " +
-			"failure is final for this revision: revise it and ask again. Admin credentials only.",
+			"plan) and runs the change as the connector's execution identity (on AWS a 15-minute session limited to this " +
+			"action and resource; on GCP a 10-minute token). " +
+			"A refusal or failure is final for this revision: revise it and ask again. Admin credentials only.",
 		InputSchema: objSchema(map[string]any{"proposal_id": strProp("your approved proposal")}, "proposal_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			run := func(ctx context.Context, p agentwork.Proposal, a executor.StoredApproval) (executor.ExecutionResult, error) {

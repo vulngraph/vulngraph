@@ -91,8 +91,9 @@ and to DNS-resolution confirmation of dangling CNAMEs (ADR 050, ADR 051).
 ## 2. Correlate: inventory into graph structure
 
 Correlation rules turn flat metadata into a property graph: `ExposedToInternet`,
-`CanAssume`, `Accesses`, `RunsPackage`, `DeploysTo`, `ConnectedViaSG` and the other edge types
-declared in `graphschema.EdgeTypes`. This includes the SSO access graph
+`CanAssume`, `Accesses`, `DeploysTo`, `ConnectedViaSG` and the other edge types
+declared in `graphschema.EdgeTypes`. Package edges (`RunsPackage`, `DependsOn`) are not loaded into
+the in-memory graph: package inventory is read from ClickHouse on demand, and Cypher refuses them. This includes the SSO access graph
 (`AssignedTo`/`GrantsAccessTo`/`GrantsAdmin`) from the AWS Identity Center API, and IaC
 ownership (`defined_in`, resource → declaring repo) joined from k8s manifests, Terraform state
 and identifiers harvested from repo text by deterministic keys.

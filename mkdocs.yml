@@ -1,6 +1,6 @@
 site_name: Vulngraph
 site_url: https://docs.vulngraph.ai/
-site_description: An open-source security graph for product security, cloud security, and detection and response.
+site_description: The security context layer for your team and your agents. One graph of your cloud, code and identities, self-hosted on ClickHouse. Agents propose fixes; a person approves every change.
 repo_url: https://github.com/vulngraph/vulngraph
 repo_name: vulngraph/vulngraph
 edit_uri: edit/main/docs/

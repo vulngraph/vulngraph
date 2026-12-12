@@ -7,7 +7,7 @@ A package alert gives you a library name. To find the team that can ship a fix, 
 
 ```cypher
 MATCH (repo:Repo)-[d:DeploysToService]->(w:Asset)-[x:ExposedToInternet]->(i:Asset {id: 'internet'})
-MATCH (w)-[ri:RunsImageAsset]->(img:Asset)
+MATCH (w)-[ri:RunsImage|RunsImageAsset]->(img:Asset)
 RETURN repo, d, w, x, i, ri, img
 ```
 

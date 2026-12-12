@@ -116,7 +116,7 @@ Query the services and the images they run, then select an image and choose **Ex
 reads its packages from ClickHouse on demand.
 
 ```cypher
-MATCH (w:Asset)-[ri:RunsImageAsset]->(img:Asset)
+MATCH (w)-[ri:RunsImage|RunsImageAsset]->(img:Asset)
 RETURN w, ri, img
 ```
 
@@ -140,7 +140,7 @@ curl -s -X POST http://localhost:8080/api/graph/query \
 
 ```cypher
 MATCH (repo:Repo)-[d:DeploysToService]->(w:Asset)-[x:ExposedToInternet]->(i:Asset {id: 'internet'})
-MATCH (w)-[ri:RunsImageAsset]->(img:Asset)
+MATCH (w)-[ri:RunsImage|RunsImageAsset]->(img:Asset)
 RETURN repo, d, w, x, i, ri, img
 ```
 

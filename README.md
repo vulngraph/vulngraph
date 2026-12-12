@@ -126,9 +126,9 @@ Each, with its limits, is in [`docs/capabilities.md`](https://docs.vulngraph.ai/
   Secure or GuardDuty Runtime Monitoring, it can [show their events](https://docs.vulngraph.ai/runtime-events/)
   on the workloads in the graph.
 - **Not a SIEM or an event pipeline.** It tracks inventory, configuration and exposure.
-- **Not an auto-remediator.** It proposes fixes. A person approves every fix. Two writes need no per-action
-  approval: opt-in disk scanning creates and deletes tagged snapshots, and the security-group queue
-  reader deletes the messages it has read ([threat model](https://docs.vulngraph.ai/threat-model/)).
+- **Not an auto-remediator.** It proposes fixes. A person approves every fix. A few writes need no per-action
+  approval: opt-in disk scanning creates and deletes tagged snapshots (and on Azure grants and revokes a
+  short read SAS on each snapshot), and the security-group queue reader deletes the messages it has read ([threat model](https://docs.vulngraph.ai/threat-model/)).
 - **Not a replacement for your other controls.** Treat a clean result as clean within what it reads
   ([known limitations](https://docs.vulngraph.ai/known-limitations/)).
 

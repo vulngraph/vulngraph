@@ -277,7 +277,7 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
         </div>
         <div class="boundaries">
           <article><h3>Read-only by default</h3><p>Connectors start read-only. Live cloud reads and every state-changing action are admin-gated.</p></article>
-          <article><h3>Isolated disk reads</h3><p>Opt-in per connector. The Helm chart runs the reader in its own pod, without the master key, LLM key or cloud identity. In snapshot mode it creates and deletes tagged snapshots without a per-snapshot approval.</p></article>
+          <article><h3>Isolated disk reads</h3><p>Opt-in per connector. The Helm chart runs the reader in its own pod, without the master key, LLM key or a cloud identity of its own; it works through short sessions the worker seals for it. In snapshot mode it creates and deletes tagged snapshots without a per-snapshot approval.</p></article>
           <article><h3>Compose or Helm</h3><p>Compose for evaluation: about 6&nbsp;GB and 4 CPUs for Docker. Helm for Kubernetes: serve and worker pods, a graph snapshot volume, amd64 and arm64 images.</p></article>
         </div>
         <nav class="arch-links" aria-label="Architecture documentation"><a href="https://docs.vulngraph.ai/architecture/">Architecture documentation</a><a href="https://docs.vulngraph.ai/security-hardening/">Security model</a><a href="https://docs.vulngraph.ai/agent-access/">Agent access and AI</a></nav>

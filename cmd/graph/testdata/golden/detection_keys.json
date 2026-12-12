@@ -115,7 +115,7 @@
   "examples.cypher zombie-lbs": "nodes=0 edges=0 rows=0 truncated=false sha=0b9e24d5c285e617",
   "frontend.cypher frontend/src/components/CypherEditor.tsx#s0": "nodes=27 edges=26 rows=0 truncated=false sha=2ff3d781e9494d74",
   "frontend.cypher frontend/src/components/DataClassification.tsx#0.0": "nodes=0 edges=0 rows=0 truncated=false sha=0b9e24d5c285e617",
-  "frontend.cypher frontend/src/lib/queries.ts#49.0": "nodes=0 edges=0 rows=0 truncated=false sha=0b9e24d5c285e617",
+  "frontend.cypher frontend/src/lib/queries.ts#54.0": "nodes=0 edges=0 rows=0 truncated=false sha=0b9e24d5c285e617",
   "frontend.cypher frontend/src/routes/DSPM.tsx#0.0": "nodes=36 edges=48 rows=0 truncated=false sha=d4ef154b1d855477",
   "frontend.cypher frontend/src/routes/DSPM.tsx#1.0": "nodes=28 edges=35 rows=0 truncated=false sha=6f940c7b744bceef",
   "frontend.cypher frontend/src/routes/DSPM.tsx#2.0": "nodes=0 edges=0 rows=0 truncated=false sha=0b9e24d5c285e617",

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 // TestListKeysQueryStaysNarrow is the signal for the two-phase List.
@@ -423,12 +425,20 @@ func TestListKeysQueryLimitsToResourceAccounts(t *testing.T) {
 		require.NoError(t, err)
 		groupByIdx := strings.Index(q, " GROUP BY f.id")
 		require.Greater(t, groupByIdx, -1)
-		cond := "argMax(f.resource_id, f.synced_at) IN (SELECT id FROM assets WHERE account_id IN (?, ?))"
-		require.Contains(t, q[groupByIdx:], cond, "the account check reads the latest version's resource")
+		cond := "argMax(f.resource_id, f.synced_at) IN (SELECT id FROM assets WHERE " + asset.InventoryReadCond +
+			" AND id IN (SELECT id FROM assets WHERE account_id IN (?, ?))" +
+			" GROUP BY id HAVING argMax(account_id, synced_at) IN (?, ?))"
+		require.Contains(t, q[groupByIdx:], cond, "the account check reads the latest version's resource, "+
+			"and each live asset's latest account, aggregating only ids ever in the accounts")
 		require.NotContains(t, q[:groupByIdx], "account_id", "never a pre-aggregation filter")
 		require.Equal(t, strings.Count(q, "?"), len(args), "every placeholder has its argument")
-		require.Contains(t, args, "111")
-		require.Contains(t, args, "222")
+		var bound []any
+		for _, a := range args {
+			if a == "111" || a == "222" {
+				bound = append(bound, a)
+			}
+		}
+		require.Equal(t, []any{"111", "222", "111", "222"}, bound, "the accounts are bound for the pre-narrowing IN and the HAVING")
 	}
 	q, _, err := listKeysQuery(Filter{})
 	require.NoError(t, err)

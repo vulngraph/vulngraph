@@ -311,16 +311,23 @@ score, a finding or a suppression. The design is in [ADR 104](adr/104-agent-prop
    revision has at most 10 reviews. People can queue a review from the proposal in the UI too.
 3. **A person decides.** In **Decisions → Agent proposals** an admin on a signed-in session approves,
    denies, or asks for changes with a reason. Nobody decides a proposal their own key or agent identity
-   made. Approving re-resolves the plan: if the connector changed so the plan no longer reads the same,
-   the proposal has to be revised.
+   made, and an admin who has not yet held admin for the minimum age
+   (`EXECUTOR_APPROVER_MIN_ACCOUNT_AGE`, a day by default) cannot approve. Approving re-resolves the
+   plan: if the connector changed so the plan no longer reads the same, the proposal has to be revised.
+   The plan ends with the account the change runs in, so a connector pointed at another account no
+   longer reads the same.
 4. **The decision reaches the agent.** It lands in `get_agent_queue` as a `proposal_decided` item. A
    changes-requested or denied proposal carries the reason; the agent revises with `revise_proposal`,
    which supersedes the old revision, voids any approval of it and cancels its open review requests.
 5. **Carry it out.** `execute_proposal` runs an approved proposal once, while the approval counts
-   (24 hours by default, `AGENT_APPROVAL_TTL`, at most 7 days). Only the agent that proposed it can run
-   it. The executor checks the approval again before any cloud call: the approver is still an enabled
-   admin, their authority has not changed since they approved, they are not the agent's owner, both
-   accounts have held admin for the minimum age, and the plan is exactly the one they read. It then
+   (24 hours by default, `AGENT_APPROVAL_TTL`, at most 7 days; at most one hour for a destructive
+   change such as stopping or starting an instance). Only the agent that proposed it can run it. The
+   executor checks the approval again before any cloud call: the approver is still an enabled admin,
+   their authority has not changed since they approved, they are not the agent's owner, the approver
+   had held admin for the minimum age when they approved and both accounts have now, the plan
+   (account included) is exactly the one they read, and no other execution has touched the same
+   resource since the proposal, through any connector, so an approved start cannot undo a stop someone
+   ran after it. It then
    mints a single-use grant from that approval and runs the change as `execute_action` would, intent
    row first. A refusal or a failure is final for that revision.
 

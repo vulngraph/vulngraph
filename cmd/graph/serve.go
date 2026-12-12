@@ -338,11 +338,13 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			return fmt.Errorf("serve: EXECUTOR_APPROVER_MIN_ACCOUNT_AGE must be a non-negative duration, got %q", v)
 		}
 	}
+	executorAudit := executor.NewCHAuditRepo(ch)
 	executorSvc := executor.NewService(connectorSvc).
-		WithAudit(executor.NewCHAuditRepo(ch)).
+		WithAudit(executorAudit).
 		WithApprovals(executorApprover).
 		WithMinApproverAge(approverMinAge).
-		WithPrincipals(authRepo)
+		WithPrincipals(authRepo).
+		WithRunHistory(executorAudit)
 	agentApprovalTTL := agentwork.DefaultApprovalTTL
 	if v := getenv("AGENT_APPROVAL_TTL"); v != "" {
 		if agentApprovalTTL, err = time.ParseDuration(v); err != nil || agentApprovalTTL <= 0 || agentApprovalTTL > agentwork.MaxApprovalTTL {

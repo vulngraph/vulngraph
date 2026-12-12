@@ -94,6 +94,12 @@ const (
 	// otherwise; MaxApprovalTTL caps the setting.
 	DefaultApprovalTTL = 24 * time.Hour
 	MaxApprovalTTL     = 7 * 24 * time.Hour
+	// DestructiveApprovalTTL caps the approval of a destructive change (one
+	// the executor gates on a second admin: a stop, a start that undoes a
+	// containment, a delete), whatever AGENT_APPROVAL_TTL says: the longer it
+	// waits, the more likely the estate has moved under it. The executor holds
+	// stored approvals to the same bound (executor.DestructiveApprovalTTL).
+	DestructiveApprovalTTL = time.Hour
 	// WorkItemTTL is how long an item stays in the queue unclaimed or undone.
 	WorkItemTTL = 7 * 24 * time.Hour
 	// LeaseTTL is how long a claim holds an item before another agent may
@@ -233,16 +239,21 @@ type AuditEvent struct {
 
 // Audit actions.
 const (
-	AuditPropose       = "agent.proposal.submit"
-	AuditRevise        = "agent.proposal.revise"
-	AuditWithdraw      = "agent.proposal.withdraw"
-	AuditDecide        = "agent.proposal.decide"
-	AuditExecute       = "agent.proposal.execute"
-	AuditReview        = "agent.proposal.review"
-	AuditWorkCreate    = "agent.work.create"
-	AuditWorkClaim     = "agent.work.claim"
-	AuditWorkComplete  = "agent.work.complete"
-	AuditWorkCancel    = "agent.work.cancel"
+	AuditPropose      = "agent.proposal.submit"
+	AuditRevise       = "agent.proposal.revise"
+	AuditWithdraw     = "agent.proposal.withdraw"
+	AuditDecide       = "agent.proposal.decide"
+	AuditExecute      = "agent.proposal.execute"
+	AuditReview       = "agent.proposal.review"
+	AuditWorkCreate   = "agent.work.create"
+	AuditWorkClaim    = "agent.work.claim"
+	AuditWorkComplete = "agent.work.complete"
+	AuditWorkCancel   = "agent.work.cancel"
+	AuditWorkRelease  = "agent.work.release"
+	// AuditExecuteSwept records a run the sweep found cut off mid-flight.
+	AuditExecuteSwept = "agent.proposal.outcome_unknown"
+	// AuditActorSystem is the actor of rows the sweep writes.
+	AuditActorSystem   = "system"
 	AuditTargetProp    = "agent_proposal"
 	AuditTargetWork    = "agent_work_item"
 	AuditActorUnknown  = "unknown"

@@ -863,7 +863,7 @@ export interface paths {
         put?: never;
         /**
          * Approve, deny or ask for changes on a pending proposal (admin, signed-in session)
-         * @description An API key is refused (403). Nobody decides a proposal their own key or agent identity made (403). Approving re-resolves the plan; if it no longer reads as proposed the call is a 409 and the agent must revise. An approval counts for AGENT_APPROVAL_TTL (24 hours by default). A deny or a request for changes needs a reason. The decision is queued for the proposing agent.
+         * @description An API key is refused (403). Nobody decides a proposal their own key or agent identity made (403), and an admin who has not held admin for the minimum age cannot approve (403). Approving re-resolves the plan; if it no longer reads as proposed the call is a 409 and the agent must revise. An approval counts for AGENT_APPROVAL_TTL (24 hours by default), at most one hour for a destructive change. A deny or a request for changes needs a reason. The decision is queued for the proposing agent.
          */
         post: operations["decideAgentProposal"];
         delete?: never;

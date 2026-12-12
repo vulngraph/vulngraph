@@ -65,7 +65,7 @@ func insertProposalParams(p Proposal, now time.Time) (sqlcgen.InsertAgentProposa
 func (r *PGRepo) InsertProposal(ctx context.Context, p Proposal, now time.Time, maxOpen int) (Proposal, error) {
 	var out Proposal
 	err := r.inTx(ctx, "InsertProposal", func(q *sqlcgen.Queries) error {
-		n, err := q.CountOpenAgentProposals(ctx, p.Agent)
+		n, err := q.CountOpenAgentProposals(ctx, sqlcgen.CountOpenAgentProposalsParams{Agent: p.Agent, Now: now})
 		if err != nil {
 			return fmt.Errorf("InsertProposal: count: %w", err)
 		}
@@ -263,9 +263,19 @@ func (r *PGRepo) FinishExecution(ctx context.Context, id, status, detail, execEr
 }
 
 // InsertReview stores a second opinion unless the revision already has max.
-func (r *PGRepo) InsertReview(ctx context.Context, rv Review, now time.Time, max int) (Review, error) {
+// InsertReview completes the review item the reviewer holds and stores its
+// review in one transaction, so one claim yields one review; ErrWrongState
+// when the reviewer no longer holds the item.
+func (r *PGRepo) InsertReview(ctx context.Context, rv Review, itemID, result string, now time.Time, max int) (Review, error) {
 	var out Review
 	err := r.inTx(ctx, "InsertReview", func(q *sqlcgen.Queries) error {
+		_, err := q.CompleteAgentWorkItem(ctx, sqlcgen.CompleteAgentWorkItemParams{ID: itemID, Agent: rv.Agent, Result: result, Now: now})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: claim the item first; a claim lasts %s", ErrWrongState, LeaseTTL)
+		}
+		if err != nil {
+			return fmt.Errorf("InsertReview: complete: %w", err)
+		}
 		n, err := q.CountAgentProposalReviews(ctx, rv.ProposalID)
 		if err != nil {
 			return fmt.Errorf("InsertReview: count: %w", err)
@@ -304,6 +314,15 @@ func (r *PGRepo) InsertWorkItem(ctx context.Context, w NewWorkItem, byKind, by s
 		}
 		if n >= int64(maxOpen) {
 			return fmt.Errorf("%w: the agent queue has %d open items", ErrTooMany, n)
+		}
+		if w.Kind == KindReview {
+			open, err := q.CountOpenReviewRequests(ctx, sqlcgen.CountOpenReviewRequestsParams{SubjectID: w.SubjectID, Now: now})
+			if err != nil {
+				return fmt.Errorf("InsertWorkItem: count reviews: %w", err)
+			}
+			if open >= MaxOpenReviewRequests {
+				return fmt.Errorf("%w: this proposal already has %d open review requests", ErrTooMany, open)
+			}
 		}
 		row, err := q.InsertAgentWorkItem(ctx, workItemParams(w, byKind, by, expires, now))
 		if err != nil {
@@ -491,4 +510,14 @@ func (r *CHAuditRepo) RecordAudit(ctx context.Context, e AuditEvent) error {
 		return fmt.Errorf("RecordAudit: %w", err)
 	}
 	return nil
+}
+
+// MarkStaleExecutions moves runs started before startedBefore that never
+// recorded a result to outcome_unknown, and returns their ids.
+func (r *PGRepo) MarkStaleExecutions(ctx context.Context, startedBefore, now time.Time) ([]string, error) {
+	ids, err := r.q.MarkStaleAgentExecutions(ctx, sqlcgen.MarkStaleAgentExecutionsParams{StartedBefore: startedBefore, Now: now})
+	if err != nil {
+		return nil, fmt.Errorf("MarkStaleExecutions: %w", err)
+	}
+	return ids, nil
 }

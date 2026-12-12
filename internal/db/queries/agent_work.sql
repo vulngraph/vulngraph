@@ -28,8 +28,25 @@ ORDER BY created_at DESC
 LIMIT @lim;
 
 -- name: CountOpenAgentProposals :one
+-- An approval that ran out no longer holds a place: it can never run.
 SELECT count(*) FROM agent_proposals
-WHERE agent = @agent AND status IN ('pending', 'approved', 'changes_requested', 'executing');
+WHERE agent = @agent
+  AND (status IN ('pending', 'changes_requested', 'executing')
+       OR (status = 'approved' AND approval_expires_at > @now::timestamptz));
+
+-- name: CountOpenReviewRequests :one
+SELECT count(*) FROM agent_work_items
+WHERE kind = 'review' AND subject_id = @subject_id AND status IN ('open', 'claimed') AND expires_at > @now::timestamptz;
+
+-- name: MarkStaleAgentExecutions :many
+-- A run cut off between its start and its recorded result (the process
+-- died): its outcome is unknown, never still executing.
+UPDATE agent_proposals SET
+    status = 'outcome_unknown', executed_at = @now::timestamptz,
+    execution_error = 'the run was cut off before its result was recorded; check the resource in the cloud console',
+    updated_at = @now::timestamptz
+WHERE status = 'executing' AND updated_at < @started_before::timestamptz
+RETURNING id;
 
 -- name: DecideAgentProposal :one
 -- A person's decision on a pending proposal. Only a pending one can be decided.

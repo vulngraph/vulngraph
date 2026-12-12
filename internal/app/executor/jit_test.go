@@ -34,7 +34,15 @@ func TestAWSSessionPolicy(t *testing.T) {
 		require.NoError(t, err, c.action)
 		var doc policyDocument
 		require.NoError(t, json.Unmarshal([]byte(raw), &doc))
-		require.Len(t, doc.Statement, 1, c.action)
+		if c.action == ActionEC2Start {
+			require.Len(t, doc.Statement, 2, "starting an instance may decrypt its EBS volumes")
+			kms := doc.Statement[1]
+			assert.Contains(t, kms.Action, "kms:CreateGrant")
+			assert.Equal(t, map[string]any{"StringEquals": map[string]any{"kms:ViaService": "ec2.us-east-1.amazonaws.com"}}, kms.Condition,
+				"only EC2 in the instance's region may use the key for the session")
+		} else {
+			require.Len(t, doc.Statement, 1, c.action)
+		}
 		assert.Equal(t, "Allow", doc.Statement[0].Effect)
 		assert.Equal(t, c.calls, doc.Statement[0].Action, c.action)
 		assert.Equal(t, c.resources, doc.Statement[0].Resource, c.action)

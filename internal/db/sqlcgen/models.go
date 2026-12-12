@@ -559,10 +559,11 @@ type OauthAuthRequest struct {
 }
 
 type OauthClient struct {
-	ID           string
-	Name         string
-	RedirectUris []string
-	CreatedAt    time.Time
+	ID            string
+	Name          string
+	RedirectUris  []string
+	CreatedAt     time.Time
+	LastGrantedAt pgtype.Timestamptz
 }
 
 type OauthGrant struct {

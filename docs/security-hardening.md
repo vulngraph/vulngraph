@@ -168,15 +168,25 @@ With `MCP_OAUTH_ISSUER` set, Vulngraph is the OAuth 2.1 authorization server for
 ([ADR 106](adr/106-mcp-oauth.md)).
 
 - Clients register themselves (`POST /oauth/register`): public clients only, a printable name (no
-  control, bidi, zero-width or private-use character), redirect URIs https, http on a loopback host,
+  control, bidi, zero-width or private-use character, not blank, no pile of combining marks), redirect URIs https, http on a loopback host,
   or a native app's own scheme in reverse-DNS form (`com.example.app:/cb`) or a known IDE's
-  (`cursor`, `vscode`, `vscode-insiders`, `windsurf`, `claude`, `zed`). Any other scheme is refused, so
+  (`cursor`, `vscode`, `vscode-insiders`, `windsurf`, `claude`, `zed`, and any listed in
+  `MCP_OAUTH_EXTRA_REDIRECT_SCHEMES`). Any other scheme is refused, as is a dotted one in the `ms-*`,
+  `microsoft*`, `x-apple*` or `x-safari*` families, so
   neither a browser scheme (`javascript:`, `data:`, `file:`) nor an operating-system handler (`smb:`,
   `search-ms:`, `ms-msdt:`, `x-safari-https:`, `microsoft-edge:`, `intent:`) can receive a code. At most
-  1000 clients (counted under an advisory lock), 30 registrations, authorizations or token requests a
-  minute and 50 registrations a day per address. Registering grants nothing. A client with no grant a
-  day after it registered is deleted; a pending consent does not keep it, and grants that can no
-  longer authenticate (revoked, past 90 days, or with no live code or token) are deleted first. An
+  1000 clients (counted under an advisory lock), and 30 registrations, authorizations or token
+  requests a minute per address. With `TRUSTED_PROXY_CIDRS` set, one address (an IPv6 one by its /64)
+  also registers at most 50 clients a day; without it the daily cap is off and `serve` warns, since
+  behind an ingress every caller would share the ingress's address. Hosted MCP clients such as
+  claude.ai or ChatGPT register from their providers' shared egress addresses, so many people's
+  registrations count against one address's minute and day budgets: a busy provider, or someone
+  registering through it, can use them up and that provider's new registrations get 429 until the
+  budget refills. Registering grants nothing. Grants that can no longer authenticate (revoked, past
+  90 days, or with no live code or token) are deleted. A client that never got a grant is deleted a
+  day after it registered, however many consents it opens; one that was granted is kept for 120 days
+  after its last grant, so it can be approved again under the same client id. A token request from a
+  client that is no longer registered gets `invalid_client`, so it registers again. An
   admin lists the registry and removes a client, with every grant and token under it, in Settings →
   MCP (`GET /api/oauth/clients`, `DELETE /api/oauth/clients/{id}`), audited as
   `mcp_oauth.client_delete`.

@@ -65,7 +65,7 @@ func (q *Queries) DeleteExpiredOAuthSecrets(ctx context.Context, now time.Time) 
 }
 
 const deleteOAuthClient = `-- name: DeleteOAuthClient :one
-DELETE FROM oauth_clients WHERE id = $1 RETURNING id, name, redirect_uris, created_at
+DELETE FROM oauth_clients WHERE id = $1 RETURNING id, name, redirect_uris, created_at, last_granted_at
 `
 
 // Removes a client with its consents, grants and every code and token under
@@ -78,6 +78,7 @@ func (q *Queries) DeleteOAuthClient(ctx context.Context, id string) (OauthClient
 		&i.Name,
 		&i.RedirectUris,
 		&i.CreatedAt,
+		&i.LastGrantedAt,
 	)
 	return i, err
 }
@@ -96,16 +97,23 @@ func (q *Queries) DeleteOAuthSecretsForGrant(ctx context.Context, grantID string
 
 const deleteUnusedOAuthClients = `-- name: DeleteUnusedOAuthClients :execrows
 DELETE FROM oauth_clients c
-WHERE c.created_at < $1::timestamptz
-  AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)
+WHERE NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)
+  AND ((c.last_granted_at IS NULL AND c.created_at < $1::timestamptz)
+       OR c.last_granted_at < $2::timestamptz)
 `
 
-// Clients that registered before the cutoff and hold no grant: what an
-// abandoned or junk registration leaves behind, and what is left once every
-// grant of a client has been swept (DeleteDeadOAuthGrants runs first). A
-// pending consent does not keep a client: anyone can open one.
-func (q *Queries) DeleteUnusedOAuthClients(ctx context.Context, cutoff time.Time) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteUnusedOAuthClients, cutoff)
+type DeleteUnusedOAuthClientsParams struct {
+	UnusedCutoff  time.Time
+	GrantedCutoff time.Time
+}
+
+// Clients that hold no grant and either never got one and registered before
+// unused_cutoff (an abandoned or junk registration: a pending consent, which
+// anyone can open, does not keep it), or were last granted before
+// granted_cutoff, past the longest any grant of theirs could have lived.
+// DeleteDeadOAuthGrants runs first.
+func (q *Queries) DeleteUnusedOAuthClients(ctx context.Context, arg DeleteUnusedOAuthClientsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnusedOAuthClients, arg.UnusedCutoff, arg.GrantedCutoff)
 	if err != nil {
 		return 0, err
 	}
@@ -156,7 +164,7 @@ func (q *Queries) GetOAuthAuthRequest(ctx context.Context, arg GetOAuthAuthReque
 }
 
 const getOAuthClient = `-- name: GetOAuthClient :one
-SELECT id, name, redirect_uris, created_at FROM oauth_clients WHERE id = $1
+SELECT id, name, redirect_uris, created_at, last_granted_at FROM oauth_clients WHERE id = $1
 `
 
 func (q *Queries) GetOAuthClient(ctx context.Context, id string) (OauthClient, error) {
@@ -167,6 +175,7 @@ func (q *Queries) GetOAuthClient(ctx context.Context, id string) (OauthClient, e
 		&i.Name,
 		&i.RedirectUris,
 		&i.CreatedAt,
+		&i.LastGrantedAt,
 	)
 	return i, err
 }
@@ -225,7 +234,7 @@ const insertOAuthClient = `-- name: InsertOAuthClient :one
 INSERT INTO oauth_clients (id, name, redirect_uris)
 SELECT $1::text, $2::text, $3::text[]
 WHERE (SELECT count(*) FROM oauth_clients) < $4::bigint
-RETURNING id, name, redirect_uris, created_at
+RETURNING id, name, redirect_uris, created_at, last_granted_at
 `
 
 type InsertOAuthClientParams struct {
@@ -250,6 +259,7 @@ func (q *Queries) InsertOAuthClient(ctx context.Context, arg InsertOAuthClientPa
 		&i.Name,
 		&i.RedirectUris,
 		&i.CreatedAt,
+		&i.LastGrantedAt,
 	)
 	return i, err
 }
@@ -322,12 +332,20 @@ func (q *Queries) InsertOAuthSecret(ctx context.Context, arg InsertOAuthSecretPa
 
 const listOAuthClients = `-- name: ListOAuthClients :many
 SELECT c.id, c.name, c.redirect_uris, c.created_at,
-       (SELECT count(*) FROM oauth_grants g WHERE g.client_id = c.id AND g.revoked_at IS NULL)::bigint AS live_grants,
-       (SELECT count(*) FROM oauth_auth_requests r WHERE r.client_id = c.id AND r.expires_at > $1::timestamptz)::bigint AS pending_requests
+       (SELECT count(*) FROM oauth_grants g
+        WHERE g.client_id = c.id AND g.revoked_at IS NULL AND g.created_at > $1::timestamptz
+          AND EXISTS (SELECT 1 FROM oauth_secrets s
+                      WHERE s.grant_id = g.id AND s.used_at IS NULL AND s.expires_at > $2::timestamptz))::bigint AS live_grants,
+       (SELECT count(*) FROM oauth_auth_requests r WHERE r.client_id = c.id AND r.expires_at > $2::timestamptz)::bigint AS pending_requests
 FROM oauth_clients c
 ORDER BY c.created_at DESC
 LIMIT 1000
 `
+
+type ListOAuthClientsParams struct {
+	GrantNotBefore time.Time
+	Now            time.Time
+}
 
 type ListOAuthClientsRow struct {
 	ID              string
@@ -338,10 +356,11 @@ type ListOAuthClientsRow struct {
 	PendingRequests int64
 }
 
-// Every registered client with its unrevoked grants and unexpired consents,
-// newest first.
-func (q *Queries) ListOAuthClients(ctx context.Context, now time.Time) ([]ListOAuthClientsRow, error) {
-	rows, err := q.db.Query(ctx, listOAuthClients, now)
+// Every registered client with its live grants (unrevoked, within the
+// maximum age, holding an unspent unexpired code or token) and unexpired
+// consents, newest first.
+func (q *Queries) ListOAuthClients(ctx context.Context, arg ListOAuthClientsParams) ([]ListOAuthClientsRow, error) {
+	rows, err := q.db.Query(ctx, listOAuthClients, arg.GrantNotBefore, arg.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -370,14 +389,19 @@ func (q *Queries) ListOAuthClients(ctx context.Context, now time.Time) ([]ListOA
 const listOAuthGrants = `-- name: ListOAuthGrants :many
 SELECT g.id, g.client_id, g.user_id, g.scope, g.allowed_tools, g.allowed_accounts, g.resource, g.created_at, g.last_used_at, g.revoked_at, c.name AS client_name, c.redirect_uris
 FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
-WHERE g.revoked_at IS NULL AND ($1::boolean OR g.user_id = $2::uuid)
+WHERE g.revoked_at IS NULL AND g.created_at > $1::timestamptz
+  AND EXISTS (SELECT 1 FROM oauth_secrets s
+              WHERE s.grant_id = g.id AND s.used_at IS NULL AND s.expires_at > $2::timestamptz)
+  AND ($3::boolean OR g.user_id = $4::uuid)
 ORDER BY g.created_at DESC
 LIMIT 500
 `
 
 type ListOAuthGrantsParams struct {
-	AnyUser bool
-	UserID  string
+	GrantNotBefore time.Time
+	Now            time.Time
+	AnyUser        bool
+	UserID         string
 }
 
 type ListOAuthGrantsRow struct {
@@ -386,9 +410,16 @@ type ListOAuthGrantsRow struct {
 	RedirectUris []string
 }
 
-// Live grants with their client, newest first: one user's, or everyone's.
+// Live grants with their client, newest first: one user's, or everyone's. A
+// live grant is unrevoked, within its maximum age and holds an unspent,
+// unexpired code or token.
 func (q *Queries) ListOAuthGrants(ctx context.Context, arg ListOAuthGrantsParams) ([]ListOAuthGrantsRow, error) {
-	rows, err := q.db.Query(ctx, listOAuthGrants, arg.AnyUser, arg.UserID)
+	rows, err := q.db.Query(ctx, listOAuthGrants,
+		arg.GrantNotBefore,
+		arg.Now,
+		arg.AnyUser,
+		arg.UserID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -440,6 +471,21 @@ SELECT pg_advisory_xact_lock(hashtext('oauth_clients'))
 func (q *Queries) LockOAuthClients(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, lockOAuthClients)
 	return err
+}
+
+const markOAuthClientGranted = `-- name: MarkOAuthClientGranted :one
+UPDATE oauth_clients SET last_granted_at = now() WHERE id = $1::text RETURNING id
+`
+
+// Stamps a client as granted, in the transaction that stores the grant. The
+// row lock it takes makes a concurrent DeleteUnusedOAuthClients wait and
+// then re-check the row, which no longer matches; no row when the client was
+// already deleted.
+func (q *Queries) MarkOAuthClientGranted(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, markOAuthClientGranted, id)
+	var id_2 string
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const revokeOAuthGrant = `-- name: RevokeOAuthGrant :one

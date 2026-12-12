@@ -36,7 +36,7 @@ type Repo interface {
 	SpentGrant(ctx context.Context, hash, kind string) (string, error)
 	VerifyAccessToken(ctx context.Context, hash string, now time.Time) (VerifiedToken, error)
 	Revoke(ctx context.Context, id, userID string, anyUser bool, now time.Time) (Grant, error)
-	ListGrants(ctx context.Context, userID string, anyUser bool) ([]Grant, error)
+	ListGrants(ctx context.Context, userID string, anyUser bool, now time.Time) ([]Grant, error)
 	Sweep(ctx context.Context, now time.Time) error
 }
 
@@ -52,7 +52,10 @@ type Service struct {
 	resource  string // issuer + MCPPath
 	audit     AuditRecorder
 	knownTool func(string) bool
-	now       func() time.Time
+	// extraSchemes are the operator's native-app redirect schemes
+	// (MCP_OAUTH_EXTRA_REDIRECT_SCHEMES).
+	extraSchemes map[string]bool
+	now          func() time.Time
 }
 
 // MCPPath is the MCP endpoint, the one resource tokens are issued for.
@@ -72,6 +75,13 @@ func NewService(repo Repo, issuer string) (*Service, error) {
 // WithAudit records consents, revocations and replays.
 func (s *Service) WithAudit(a AuditRecorder) *Service {
 	s.audit = a
+	return s
+}
+
+// WithExtraRedirectSchemes accepts more native-app redirect schemes, from
+// ParseExtraRedirectSchemes.
+func (s *Service) WithExtraRedirectSchemes(schemes map[string]bool) *Service {
+	s.extraSchemes = schemes
 	return s
 }
 
@@ -142,8 +152,8 @@ func (s *Service) record(ctx context.Context, action, target, id string, details
 func (s *Service) Register(ctx context.Context, name string, redirectURIs []string, authMethod string, grantTypes, responseTypes []string) (Client, error) {
 	name = strings.TrimSpace(name)
 	switch {
-	case name == "" || utf8.RuneCountInString(name) > MaxClientNameRunes || strings.ContainsFunc(name, unprintable):
-		return Client{}, oauthErr(ErrCodeInvalidClientMeta, fmt.Sprintf("client_name is required: at most %d printable characters", MaxClientNameRunes))
+	case !validClientName(name):
+		return Client{}, oauthErr(ErrCodeInvalidClientMeta, fmt.Sprintf("client_name is required: at most %d printable characters, at least one visible", MaxClientNameRunes))
 	case authMethod != "" && authMethod != "none":
 		return Client{}, oauthErr(ErrCodeInvalidClientMeta, "only public clients are supported: token_endpoint_auth_method must be none")
 	case len(redirectURIs) == 0 || len(redirectURIs) > MaxRedirectURIs:
@@ -160,7 +170,7 @@ func (s *Service) Register(ctx context.Context, name string, redirectURIs []stri
 		}
 	}
 	for _, u := range redirectURIs {
-		if err := validRedirectURI(u); err != nil {
+		if err := validRedirectURI(u, s.extraSchemes); err != nil {
 			return Client{}, err
 		}
 	}
@@ -179,6 +189,38 @@ func (s *Service) Register(ctx context.Context, name string, redirectURIs []stri
 	return c, nil
 }
 
+// validClientName reports whether a client name reads as what it is: at
+// most MaxClientNameRunes printable characters, at least one of them visible,
+// and no more than maxCombiningRun combining marks on one character.
+func validClientName(name string) bool {
+	if name == "" || utf8.RuneCountInString(name) > MaxClientNameRunes || strings.ContainsFunc(name, unprintable) {
+		return false
+	}
+	visible, marks := false, 0
+	for _, r := range name {
+		if unicode.In(r, unicode.Mn, unicode.Me) {
+			if marks++; marks > maxCombiningRun {
+				return false
+			}
+			continue
+		}
+		marks = 0
+		if !unicode.IsSpace(r) && !blankLetters[r] {
+			visible = true
+		}
+	}
+	return visible
+}
+
+// maxCombiningRun is enough for stacked diacritics in real scripts and too
+// few for text that spills over the lines around it.
+const maxCombiningRun = 3
+
+// blankLetters are letters and symbols that render as nothing.
+var blankLetters = map[rune]bool{
+	'\u115f': true, '\u1160': true, '\u2800': true, '\u3164': true, '\uffa0': true,
+}
+
 // unprintable reports a rune a client name must not carry: a control
 // character (C0, DEL, C1), a format character such as a bidi override or a
 // zero-width joiner, a private-use one, a line or paragraph separator, or
@@ -189,9 +231,9 @@ func unprintable(r rune) bool {
 }
 
 // validRedirectURI accepts an https URI, an http one on a loopback host (a
-// native client's local listener), or a native app's own scheme, with no
-// fragment or credentials.
-func validRedirectURI(raw string) error {
+// native client's local listener), or a native app's own scheme (extra adds
+// the operator's), with no fragment or credentials.
+func validRedirectURI(raw string, extra map[string]bool) error {
 	bad := oauthErr(ErrCodeInvalidRedirectURI, "a redirect URI must be https, http on localhost, or a native app's reverse-DNS or known IDE scheme, with no fragment")
 	if len(raw) > MaxRedirectURIBytes {
 		return bad
@@ -204,7 +246,7 @@ func validRedirectURI(raw string) error {
 	case u.Scheme == "https" && u.Host != "":
 	case u.Scheme == "http" && isLoopback(u.Hostname()):
 	// RFC 8252 section 7.1: com.example.app:/cb, with or without a host.
-	case privateUseScheme(u.Scheme) && (u.Host != "" || strings.HasPrefix(u.Path, "/")):
+	case (privateUseScheme(u.Scheme) || extra[u.Scheme]) && (u.Host != "" || strings.HasPrefix(u.Path, "/")):
 	default:
 		return bad
 	}
@@ -222,13 +264,13 @@ var nativeAppSchemes = map[string]bool{
 // else is accepted, so no scheme a browser runs or reads locally (javascript,
 // data, file) and no operating-system handler (smb, search-ms, ms-msdt,
 // x-safari-https, microsoft-edge, intent, jar, view-source, shell) can
-// receive a code.
+// receive a code; osHandler also refuses dotted forms of the latter.
 func privateUseScheme(scheme string) bool {
 	if nativeAppSchemes[scheme] {
 		return true
 	}
 	labels := strings.Split(scheme, ".")
-	if len(labels) < 2 {
+	if len(labels) < 2 || osHandler(scheme) {
 		return false
 	}
 	for _, l := range labels {
@@ -239,6 +281,51 @@ func privateUseScheme(scheme string) bool {
 		}
 	}
 	return true
+}
+
+// browserOrOSSchemes are schemes a browser runs or reads locally, or an
+// operating system hands to a handler that opens files, runs searches or
+// starts programs.
+var browserOrOSSchemes = map[string]bool{
+	"http": true, "https": true, "javascript": true, "data": true, "file": true, "vbscript": true, "about": true,
+	"blob": true, "filesystem": true, "ftp": true, "ws": true, "wss": true, "smb": true, "search": true,
+	"search-ms": true, "intent": true, "jar": true, "view-source": true, "mk": true, "its": true, "res": true,
+	"shell": true, "mhtml": true,
+}
+
+// osHandler reports a scheme, or a dotted scheme whose first label, belongs
+// to a browser or operating-system handler: browserOrOSSchemes, and the
+// ms-*, microsoft*, x-apple* and x-safari* families.
+func osHandler(scheme string) bool {
+	first, _, _ := strings.Cut(scheme, ".")
+	for _, p := range []string{"ms-", "microsoft", "x-apple", "x-safari"} {
+		if strings.HasPrefix(first, p) {
+			return true
+		}
+	}
+	return browserOrOSSchemes[first]
+}
+
+// ParseExtraRedirectSchemes reads MCP_OAUTH_EXTRA_REDIRECT_SCHEMES: comma-
+// separated URI schemes of native MCP clients the built-in list does not
+// know. A browser or operating-system scheme is refused.
+func ParseExtraRedirectSchemes(raw string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, sc := range strings.Split(raw, ",") {
+		sc = strings.ToLower(strings.TrimSpace(sc))
+		if sc == "" {
+			continue
+		}
+		u, err := url.Parse(sc + "://x")
+		if err != nil || u.Scheme != sc {
+			return nil, fmt.Errorf("MCP_OAUTH_EXTRA_REDIRECT_SCHEMES: %q is not a URI scheme", sc)
+		}
+		if osHandler(sc) {
+			return nil, fmt.Errorf("MCP_OAUTH_EXTRA_REDIRECT_SCHEMES: %q is a browser or operating-system scheme", sc)
+		}
+		out[sc] = true
+	}
+	return out, nil
 }
 
 // redirectMatches reports whether a presented redirect URI is one the client

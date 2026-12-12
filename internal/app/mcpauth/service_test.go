@@ -80,8 +80,12 @@ func TestRedirectURIs(t *testing.T) {
 		"res://x/y":                                              false,
 		"shell://x/y":                                            false,
 		"evil://localhost/cb":                                    false,
+		"x-apple.systempreferences:/x":                           false,
+		"microsoft.windows.camera:/x":                            false,
+		"ms-settings.app:/x":                                     false,
+		"x-safari-https.example:/x":                              false,
 	} {
-		assert.Equal(t, ok, validRedirectURI(raw) == nil, raw)
+		assert.Equal(t, ok, validRedirectURI(raw, nil) == nil, raw)
 	}
 	reg := []string{"https://client.example/cb", "http://127.0.0.1:5000/cb"}
 	assert.True(t, redirectMatches(reg, "https://client.example/cb"))

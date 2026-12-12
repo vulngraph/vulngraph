@@ -9,8 +9,7 @@ import { browser } from "../lib/returnTo";
 // What a refused authorization request means. The description in the URL is
 // not shown: anyone can put text in a link to this page.
 const REFUSALS: Record<string, string> = {
-  invalid_client:
-    "the client is not registered here (a registration nobody uses is removed after a day); clear the client's saved sign-in for this server and connect again",
+  invalid_client: "the client is not registered here",
   invalid_request: "the client's redirect address is not one it registered, or the request is malformed",
   temporarily_unavailable: "too many requests are pending; try again in a few minutes",
 };

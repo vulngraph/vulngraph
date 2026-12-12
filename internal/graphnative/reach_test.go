@@ -1,6 +1,13 @@
 package graphnative
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,6 +31,16 @@ func TestSetSemanticsAfter(t *testing.T) {
 		{"MATCH (a)-[*1..3]->(b) RETURN DISTINCT * ", true},
 		{"MATCH (a)-[*1..3]->(b) RETURN *, min(b.id)", false},
 		{"MATCH (a)-[*1..3]->(b) MATCH (b)-[]->(c) RETURN DISTINCT c.id", true},
+		// DISTINCT applies after aggregation: an aggregate that counts rows
+		// still needs every one.
+		{"MATCH (a)-[*1..3]->(b) RETURN DISTINCT b.id, count(*)", false},
+		{"MATCH (a)-[*1..3]->(b) WITH DISTINCT b.id AS b, count(*) AS n RETURN b, n", false},
+		{"MATCH (a)-[*1..3]->(b) RETURN DISTINCT sum(1)", false},
+		{"MATCH (a)-[*1..3]->(b) RETURN DISTINCT b.id, collect(a.id)", false},
+		{"MATCH (a)-[*1..3]->(b) RETURN DISTINCT b.id, count(*) + 1", false},
+		{"MATCH (a)-[*1..3]->(b) RETURN DISTINCT b.id, min(a.id), max(a.id)", true},
+		{"MATCH (a)-[*1..3]->(b) RETURN DISTINCT b.id, count(DISTINCT a)", true},
+		{"MATCH (a)-[*1..3]->(b) RETURN DISTINCT *, min(b.id)", true},
 	} {
 		q, err := cypher.Parse(c.q)
 		require.NoError(t, err, c.q)
@@ -41,6 +58,101 @@ func TestCountRefs(t *testing.T) {
 	assert.Equal(t, 2, refs["s"])
 	assert.Equal(t, 2, refs["c"], "an EXISTS pattern reads c")
 	assert.Equal(t, 1, refs["d"])
+
+	// A variable read only inside a lambda, a named argument or a label
+	// check is read.
+	for _, q := range []string{
+		"MATCH (a)-[r*1..2]->(c) RETURN DISTINCT list_transform([1], x -> size(rels(r)))",
+		"MATCH (a)-[r*1..2]->(c) RETURN DISTINCT list_filter([1], x -> r IS NOT NULL)",
+		"MATCH (a)-[r*1..2]->(c) WHERE r:ConnectedViaSG RETURN DISTINCT c.id",
+	} {
+		parsed, err := cypher.Parse(q)
+		require.NoError(t, err, q)
+		assert.Equal(t, 2, countRefs(parsed.Head)["r"], q)
+	}
+}
+
+// walkExpr reaches every sub-expression of every expression type: a type it
+// skips hides the variables under it from countRefs, which then treats them
+// as unread. Each type, built with a distinct variable in every expression
+// field (through slices, pointers and patterns), must yield all of them.
+func TestWalkExprVisitsEverySubexpression(t *testing.T) {
+	samples := []cypher.Expr{
+		&cypher.NullLit{}, &cypher.BoolLit{}, &cypher.IntLit{}, &cypher.FloatLit{}, &cypher.StringLit{},
+		&cypher.Parameter{}, &cypher.Variable{}, &cypher.PropertyAccess{}, &cypher.ListLit{}, &cypher.MapLit{},
+		&cypher.Unary{}, &cypher.Binary{}, &cypher.IsNull{}, &cypher.Index{}, &cypher.Slice{},
+		&cypher.LabelCheck{}, &cypher.FunctionCall{}, &cypher.Lambda{}, &cypher.NamedArg{}, &cypher.Cast{},
+		&cypher.Case{}, &cypher.Quantifier{}, &cypher.ListComprehension{}, &cypher.PatternExpr{},
+		&cypher.PatternComprehension{}, &cypher.Subquery{},
+	}
+	var names []string
+	for _, e := range samples {
+		names = append(names, reflect.TypeOf(e).Elem().Name())
+	}
+	assert.ElementsMatch(t, exprNodeTypes(t), names, "a new cypher.Expr type needs a sample here and a case in walkExpr")
+
+	exprType := reflect.TypeFor[cypher.Expr]()
+	for _, e := range samples {
+		var want []string
+		var fill func(v reflect.Value, depth int)
+		fill = func(v reflect.Value, depth int) {
+			switch {
+			case v.Type() == exprType:
+				name := fmt.Sprintf("v%d", len(want))
+				want = append(want, name)
+				v.Set(reflect.ValueOf(&cypher.Variable{Name: name}))
+			case v.Kind() == reflect.Pointer && v.Type().Elem().Kind() == reflect.Struct && depth < 8:
+				p := reflect.New(v.Type().Elem())
+				fill(p.Elem(), depth+1)
+				v.Set(p)
+			case v.Kind() == reflect.Slice:
+				s := reflect.MakeSlice(v.Type(), 1, 1)
+				fill(s.Index(0), depth)
+				v.Set(s)
+			case v.Kind() == reflect.Struct:
+				for i := range v.NumField() {
+					if v.Field(i).CanSet() {
+						fill(v.Field(i), depth)
+					}
+				}
+			}
+		}
+		fill(reflect.ValueOf(e).Elem(), 0)
+		var got []string
+		walkExpr(e, func(x cypher.Expr) bool {
+			if v, ok := x.(*cypher.Variable); ok && v != e {
+				got = append(got, v.Name)
+			}
+			return true
+		})
+		assert.ElementsMatch(t, want, got, "%T", e)
+	}
+}
+
+// exprNodeTypes names every type with an exprNode method in internal/cypher.
+func exprNodeTypes(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("../cypher/*.go")
+	require.NoError(t, err)
+	var names []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)
+		require.NoError(t, err)
+		for _, d := range file.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Name.Name != "exprNode" || fd.Recv == nil {
+				continue
+			}
+			if star, ok := fd.Recv.List[0].Type.(*ast.StarExpr); ok {
+				names = append(names, star.X.(*ast.Ident).Name)
+			}
+		}
+	}
+	require.NotEmpty(t, names)
+	return names
 }
 
 func TestPercentileOf(t *testing.T) {

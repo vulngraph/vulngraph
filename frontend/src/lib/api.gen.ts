@@ -4762,6 +4762,12 @@ export interface components {
             edge_count: number;
             /** @enum {string} */
             trigger: "manual" | "schedule";
+            /**
+             * @description Outcome of the run: ok, truncated (hit the row budget; its counts are partial) or failed (the query errored, or its change alert was not delivered or matched no channel).
+             * @enum {string}
+             */
+            status: "ok" | "truncated" | "failed";
+            /** @description The run's error; absent when it is ok. */
             error?: string;
         };
         RunList: {

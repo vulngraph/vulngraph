@@ -187,13 +187,20 @@ components:
         error: { type: string, description: Empty when the run succeeded. }
     Run:
       type: object
-      required: [ran_at, node_count, edge_count, trigger]
+      required: [ran_at, node_count, edge_count, trigger, status]
       properties:
         ran_at: { type: string, format: date-time }
         node_count: { type: integer }
         edge_count: { type: integer }
         trigger: { type: string, enum: [manual, schedule] }
-        error: { type: string }
+        status:
+          type: string
+          enum: [ok, truncated, failed]
+          description: >-
+            Outcome of the run: ok, truncated (hit the row budget; its counts
+            are partial) or failed (the query errored, or its change alert was
+            not delivered or matched no channel).
+        error: { type: string, description: The run's error; absent when it is ok. }
     RunList:
       type: object
       required: [runs]

@@ -34,3 +34,50 @@ func sortedInts(s []int) []int {
 	slices.Sort(out)
 	return out
 }
+
+// DISTINCT applies after aggregation, so a projection that is DISTINCT and
+// also counts rows sees every match: neither the dedupe nor a set walk may
+// collapse the rows its aggregate counts. A variable read only inside a
+// lambda keeps its rows apart, and a walk it reads keeps its value.
+func TestDistinctAggregatesSeeEveryRow(t *testing.T) {
+	cat, snap := testCatalog(t), testGraph(t)
+	for _, tc := range []struct {
+		q    string
+		want []string
+	}{
+		{"MATCH (a)-[]->(b)-[]->(c) RETURN DISTINCT c.id AS c, count(*) AS n",
+			[]string{"string(c) | int64(4)", "string(r2) | int64(1)"}},
+		{"MATCH (a)-[]->(b)-[]->(c) WITH DISTINCT c.id AS c, count(*) AS n RETURN c, n",
+			[]string{"string(c) | int64(4)", "string(r2) | int64(1)"}},
+		{"MATCH (a)-[]->(b), (b)-[]->(c) RETURN DISTINCT c.id AS c, count(*) AS n",
+			[]string{"string(c) | int64(4)", "string(r2) | int64(1)"}},
+		{"MATCH (a)-[]->(b)-[]->(c) RETURN DISTINCT sum(1) AS n", []string{"int128(5)"}},
+		{"MATCH (a)-[]->(b)-[]->(c) RETURN DISTINCT c.id, collect(a.id)",
+			[]string{"string(c) | [string(a),string(a),string(b),string(c)]", "string(r2) | [string(a)]"}},
+		{"MATCH (a)-[*1..2]->(c) RETURN DISTINCT c.id AS c, count(*) AS n",
+			[]string{"string(b) | int64(2)", "string(r1) | int64(1)", "string(c) | int64(6)", "string(r2) | int64(2)"}},
+		{"MATCH (a)-[]->(b)-[]->(c) RETURN DISTINCT list_transform([1], x -> a.id) AS l, c.id",
+			[]string{"[string(a)] | string(c)", "[string(a)] | string(r2)", "[string(b)] | string(c)", "[string(c)] | string(c)"}},
+		{"MATCH (a)-[r*1..2]->(c) RETURN DISTINCT c.id, list_transform([1], x -> size(rels(r))) AS l",
+			[]string{"string(b) | [int64(1)]", "string(c) | [int64(2)]", "string(r1) | [int64(1)]", "string(r2) | [int64(2)]", "string(c) | [int64(1)]", "string(r2) | [int64(1)]"}},
+	} {
+		r := run(t, cat, snap, tc.q, nil)
+		require.Nil(t, r.err, tc.q)
+		assert.ElementsMatch(t, tc.want, r.rows, tc.q)
+	}
+}
+
+// TestAggregateInsideLambdaIsRefused pins that a lambda body is not an
+// aggregation site: the engine refuses these, so a made-up row would be wrong.
+func TestAggregateInsideLambdaIsRefused(t *testing.T) {
+	cat, snap := testCatalog(t), testGraph(t)
+	for _, q := range []string{
+		"UNWIND [1,2] AS y RETURN list_transform([1], x -> count(*))",
+		"UNWIND [1,2] AS y RETURN list_transform([1], x -> sum(x))",
+		"UNWIND [1,2] AS y RETURN list_filter([1], x -> count(*) > 0)",
+		"UNWIND [1,2] AS y RETURN list_reduce([1], (acc, x) -> acc + sum(x))",
+	} {
+		r := run(t, cat, snap, q, nil)
+		assert.NotNil(t, r.err, q)
+	}
+}

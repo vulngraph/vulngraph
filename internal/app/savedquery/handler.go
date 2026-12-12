@@ -201,21 +201,34 @@ func (h *Handler) Runs(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("list runs failed"))
 		return
 	}
-	type runResp struct {
-		RanAt     string `json:"ran_at"`
-		NodeCount int    `json:"node_count"`
-		EdgeCount int    `json:"edge_count"`
-		Trigger   string `json:"trigger"`
-		Error     string `json:"error,omitempty"`
-	}
-	out := make([]runResp, len(runs))
+	out := make([]runResponse, len(runs))
 	for i, run := range runs {
-		out[i] = runResp{
-			RanAt: run.RanAt.Format("2006-01-02T15:04:05Z"), NodeCount: run.NodeCount,
-			EdgeCount: run.EdgeCount, Trigger: run.Trigger, Error: run.Error,
-		}
+		out[i] = toRunResponse(run)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"runs": out})
+}
+
+type runResponse struct {
+	RanAt     string `json:"ran_at"`
+	NodeCount int    `json:"node_count"`
+	EdgeCount int    `json:"edge_count"`
+	Trigger   string `json:"trigger"`
+	Status    string `json:"status"`
+	Error     string `json:"error,omitempty"`
+}
+
+// toRunResponse is one history row. Its error is absent when the run is ok,
+// as last_attempt_error is: a run the former engine recorded with its
+// multi-hop warning returned its rows.
+func toRunResponse(run Run) runResponse {
+	out := runResponse{
+		RanAt: run.RanAt.Format("2006-01-02T15:04:05Z"), NodeCount: run.NodeCount,
+		EdgeCount: run.EdgeCount, Trigger: run.Trigger, Status: run.Status(),
+	}
+	if out.Status != RunStatusOK {
+		out.Error = run.Error
+	}
+	return out
 }
 
 func (h *Handler) writeErr(w http.ResponseWriter, err error) {

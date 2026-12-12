@@ -2,10 +2,10 @@ package graphnative
 
 // reach.go — a variable-length rel matched as a set of endpoints. When
 // nothing reads the walk itself and nothing downstream counts rows (the
-// next projection is DISTINCT, or aggregates only with DISTINCT, MIN or
-// MAX, or the pattern is an EXISTS), every walk to one endpoint yields the
-// same row: one breadth-first sweep per depth replaces enumerating walks,
-// the way the graph engine's factorised plan avoids them.
+// next projection aggregates only with DISTINCT, MIN or MAX, or is DISTINCT
+// with no other aggregate, or the pattern is an EXISTS), every walk to one
+// endpoint yields the same row: one breadth-first sweep per depth replaces
+// enumerating walks, the way the graph engine's factorised plan avoids them.
 
 import (
 	"strings"
@@ -99,8 +99,10 @@ func (b *binder) unread(name string) bool {
 }
 
 // setSemanticsAfter reports whether the projection after clause i ignores
-// how many times a row repeats: DISTINCT, or aggregation whose every
-// aggregate is DISTINCT, MIN or MAX.
+// how many times a row repeats: aggregation whose every aggregate is
+// DISTINCT, MIN or MAX, or DISTINCT with no other aggregate. DISTINCT
+// applies after aggregation, so RETURN DISTINCT c, count(*) still counts
+// every row.
 func setSemanticsAfter(clauses []cypher.Clause, i int) bool {
 	for _, c := range clauses[i+1:] {
 		var p *cypher.Projection
@@ -111,9 +113,6 @@ func setSemanticsAfter(clauses []cypher.Clause, i int) bool {
 			p = c.Projection
 		default:
 			continue
-		}
-		if p.Distinct {
-			return true
 		}
 		aggregates, sensitive := 0, false
 		for _, it := range p.Items.Items {
@@ -130,6 +129,9 @@ func setSemanticsAfter(clauses []cypher.Clause, i int) bool {
 				}
 				return false
 			})
+		}
+		if p.Distinct {
+			return !sensitive
 		}
 		return aggregates > 0 && !sensitive && !p.Items.Star
 	}

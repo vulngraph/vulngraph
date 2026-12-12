@@ -1,12 +1,13 @@
 package graphnative
 
 // dedupe.go — partial matches deduplicated under set semantics. When nothing
-// after a MATCH counts its rows (the next projection is DISTINCT, or
-// aggregates only with DISTINCT, MIN or MAX: setSemanticsAfter), two partial
-// matches that agree on every slot still to be read lead to the same rows
-// downstream, so the second is skipped. A chain whose middle is unread then
-// costs its distinct states rather than their product: (a)<--(b)<--(c)-[*]->(d)
-// under min(a.x) GROUP BY d expands each (a, c) once, not once per b.
+// after a MATCH counts its rows (the next projection aggregates only with
+// DISTINCT, MIN or MAX, or is DISTINCT with no other aggregate:
+// setSemanticsAfter), two partial matches that agree on every slot still to
+// be read lead to the same rows downstream, so the second is skipped. A chain
+// whose middle is unread then costs its distinct states rather than their
+// product: (a)<--(b)<--(c)-[*]->(d) under min(a.x) GROUP BY d expands each
+// (a, c) once, not once per b.
 //
 // A slot is live at a step when the stage's output reads it, or when a
 // later step, check or part reads it. A part that binds a path is not

@@ -258,8 +258,9 @@ func bindListSlice(b *binder, args []*cexpr) *cexpr {
 }
 
 // bindListFold is LIST_SUM and LIST_PRODUCT over the non-NULL elements:
-// INT64 arithmetic that wraps (measured), or DOUBLE; an empty list is the
-// identity.
+// INT64 arithmetic that wraps (measured: list_sum([9223372036854775807, 1])
+// returns a row), INT128, or DOUBLE or FLOAT arithmetic at the element type;
+// an empty list is the identity.
 func bindListFold(name string) func(*binder, []*cexpr) *cexpr {
 	return func(_ *binder, args []*cexpr) *cexpr {
 		listArg(name, args[0])
@@ -284,10 +285,15 @@ func bindListFold(name string) func(*binder, []*cexpr) *cexpr {
 					continue
 				}
 				switch {
-				case k == tDouble && product:
-					f *= toFloat(x)
-				case k == tDouble:
-					f += toFloat(x)
+				case k == tDouble || k == tFloat:
+					if product {
+						f *= toFloat(x)
+					} else {
+						f += toFloat(x)
+					}
+					if k == tFloat {
+						f = float64(float32(f))
+					}
 				case k == tInt128 && product:
 					bi.Mul(bi, toBig(x))
 				case k == tInt128:
@@ -301,6 +307,8 @@ func bindListFold(name string) func(*binder, []*cexpr) *cexpr {
 			switch k {
 			case tDouble:
 				return f
+			case tFloat:
+				return float32(f)
 			case tInt128:
 				return bi
 			}

@@ -130,3 +130,22 @@ func TestRun_GraphNotReadyIs503(t *testing.T) {
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	require.Empty(t, repo.recorded)
 }
+
+// A history row carries its outcome, and a legacy incomplete-warning run is
+// ok with no error beside it, as the query's last attempt is.
+func TestToRunResponse_StatusAndErrorAgree(t *testing.T) {
+	ranAt := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		err, status, wantErr string
+	}{
+		{"", RunStatusOK, ""},
+		{legacyMultiHopIncomplete, RunStatusOK, ""},
+		{ErrResultTruncated.Error(), RunStatusTruncated, ErrResultTruncated.Error()},
+		{"cypher syntax error", RunStatusFailed, "cypher syntax error"},
+	} {
+		resp := toRunResponse(Run{RanAt: ranAt, Trigger: TriggerSchedule, Error: tt.err})
+		require.Equal(t, tt.status, resp.Status, tt.err)
+		require.Equal(t, tt.wantErr, resp.Error, tt.err)
+		require.Equal(t, "2026-10-01T00:00:00Z", resp.RanAt)
+	}
+}

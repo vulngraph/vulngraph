@@ -340,6 +340,18 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 
+- Cypher on the native graph engine: `RETURN DISTINCT c.id, count(*)` (and `WITH DISTINCT … count(*)`,
+  `sum`, `collect`, with chains, comma patterns or a variable-length walk) counted too few rows, because
+  DISTINCT was taken to mean the rows' multiplicity did not matter; DISTINCT applies after aggregation,
+  so only MIN, MAX and DISTINCT aggregates allow it. A variable read only inside a lambda, a named
+  argument or a label check is now counted as read, so its rows are not merged and a walk it reads keeps
+  its value (`list_transform([1], x -> size(rels(r)))` was NULL). `abs` of the smallest INT32 is an
+  overflow instead of a wrapped value. A DOUBLE or FLOAT cast to UINT64 or INT128 is range-checked
+  against the target itself (`CAST(1e19 AS UINT64)` no longer overflows), and an overflow names the
+  cast's target type. `list_sum` and `list_product` of a FLOAT list compute in FLOAT instead of
+  rounding each element to an integer.
+- `GET /api/saved-queries/{id}/runs` gives each run's `status` (ok, truncated or failed), and an ok run
+  carries no `error`: a run the former engine recorded with its multi-hop warning read as an error.
 - Cypher on the native graph engine: under a projection that does not count rows (DISTINCT, or only
   DISTINCT, MIN or MAX aggregates), a partial match equal to an earlier one on every variable still to be
   read is skipped, chains run their fixed hops before a variable-length walk, and a walk's endpoints are

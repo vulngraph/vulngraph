@@ -16,8 +16,12 @@
 
 Vulngraph is a **self-hosted security graph for your cloud**: a map of how your servers,
 accounts, permissions, code repositories and software connect, together with their security
-findings and change history. Observations are stored in ClickHouse and served from an in-memory
-graph. It shows which problems an attacker could actually reach, so you fix those first.
+findings and change history. It shows which problems an attacker could actually reach, so you fix
+those first.
+
+**Fast at estate scale.** Built on ClickHouse with an in-memory graph engine: inventory reads in about
+40 ms at 100,000 assets while ingesting, and millions of assets and findings on a single node
+([measurements](https://docs.vulngraph.ai/performance/query-measurements/), [sizing](https://docs.vulngraph.ai/performance/sizing/)).
 
 People work in the web UI and with read-only Cypher. **Agents get the same evidence over MCP.**
 Connect Claude, Cursor, Codex or your own agent with OAuth or an API key, and limit each one to

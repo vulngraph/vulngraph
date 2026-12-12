@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/agentidentity"
+	"github.com/vulngraph/vulngraph/internal/app/agentwork"
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -131,7 +132,9 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		Webhook:       webhook.NewHandler(connSvc, jobs.NewEnqueuer(insertClient)),
 		// Optional domains — wired so the role-gate guard below exercises their
 		// write routes too (unwired handlers fall through to the SPA catch-all).
-		Executor:   executor.NewHandler(executor.NewService(connSvc).WithAudit(executor.NewCHAuditRepo(ch))),
+		Executor: executor.NewHandler(executor.NewService(connSvc).WithAudit(executor.NewCHAuditRepo(ch))),
+		// The agent queue's person routes; its planner is never reached by a viewer or an unauthenticated caller.
+		AgentWork:  agentwork.NewHandler(agentwork.NewService(agentwork.NewPGRepo(pool), executor.NewService(connSvc))),
 		Alert:      notify.NewHandler(notify.NewService(notify.NewPGRepo(pool, cipher))),
 		SavedQuery: savedquery.NewHandler(savedquery.NewService(savedquery.NewPGRepo(pool))),
 		Policy:     policy.NewHandler(policy.NewService(policy.NewPGRepo(pool))),

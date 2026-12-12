@@ -19,16 +19,17 @@ accounts, permissions, code repositories and software connect, together with the
 findings and change history. It shows which problems an attacker could actually reach, so you fix
 those first.
 
-**Fast at estate scale.** Built on ClickHouse with an in-memory graph engine: inventory reads in about
-40 ms at 100,000 assets while ingesting, and millions of assets and findings on a single node
-([measurements](https://docs.vulngraph.ai/performance/query-measurements/), [sizing](https://docs.vulngraph.ai/performance/sizing/)).
+Built on ClickHouse, with graph traversal in memory. What has been measured, on synthetic data with
+fixed resource limits, is in [query measurements](https://docs.vulngraph.ai/performance/query-measurements/)
+and the [sizing guide](https://docs.vulngraph.ai/performance/sizing/); there is no validated whole-estate
+sizing guarantee yet.
 
 People work in the web UI and with read-only Cypher. **Agents get the same evidence over MCP.**
 Connect Claude, Cursor, Codex or your own agent with OAuth or an API key, and limit each one to
 some tools and some cloud accounts; the graph engine hides everything else, Cypher included. An
 agent can investigate, propose a fix, ask another agent for a second opinion and work a queue your
-team hands it. A person approves every change, and the agent then carries it out with credentials
-scoped to that one change for 15 minutes.
+team hands it. A person approves every cloud change before the agent carries it out; on AWS its
+credentials are scoped to that one change for 15 minutes.
 
 Product security teams trace software and repositories to exposed workloads. Cloud security teams
 investigate posture, identities and access paths. Detection and response teams run scheduled
@@ -59,8 +60,8 @@ notifications from your cloud providers.
   stay proposed until a person confirms them.
 - **Let agents fix, with a person deciding.** An agent proposes a fix as the executor's own plan; a
   person approves, denies or asks for changes; other agents can review it. An approved fix runs once,
-  with a cloud session limited to that action on that resource. Nothing changes without a person's
-  approval, and every step is audited.
+  on AWS with a session limited to that action on that resource. No cloud change runs without a
+  person's approval, and every step is audited.
 - **Put AI to work on the evidence.** Investigation chat and natural-language graph queries are built in.
   Admins can verify uncertain evidence with audited, read-only cloud calls.
 - **Inspect the evidence.** Coverage and observation times show what each finding is based on, and
@@ -70,7 +71,7 @@ notifications from your cloud providers.
   local models. [Outbound connections](https://docs.vulngraph.ai/configuration/#network-egress) are documented.
 
 Connects to AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Cloudflare, Okta and Google Workspace.
-[See it in action](https://docs.vulngraph.ai/examples/), or [try the demo graph](https://vulngraph.ai/#demo) in your browser.
+[See it in action](https://docs.vulngraph.ai/examples/), or [run the bundled demo](#quickstart) locally.
 
 ## Quickstart
 
@@ -112,7 +113,7 @@ ready-made configs for Claude Desktop and Cursor ([agent access](https://docs.vu
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
 | **Runtime context** | Events from the Falco, Tetragon, Sysdig Secure or GuardDuty sensors you already run, attached to the workload they happened on, with container drift and the image findings and exposure of what they hit, shown on the asset page and given to the assistant and MCP. GuardDuty, GCP SCC and Defender for Cloud detections are imported as findings. A person can mark a rule as expected, and critical events can raise alert-only findings if you opt in. ([How](https://docs.vulngraph.ai/runtime-events/).) |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |
-| **Agents** | An MCP endpoint with the estate overview, investigations, read-only Cypher and findings. Clients connect with OAuth or API keys, can be limited to some tools and cloud accounts, propose fixes a person approves, carry them out with credentials scoped to that change, and work a queue your team hands them ([agent access](https://docs.vulngraph.ai/agent-access/)). |
+| **Agents** | An MCP endpoint with the estate overview, investigations, read-only Cypher and findings. Clients connect with OAuth or API keys, can be limited to some tools and cloud accounts, propose fixes a person approves, carry them out once (on AWS with credentials scoped to that change), and work a queue your team hands them ([agent access](https://docs.vulngraph.ai/agent-access/)). |
 | **Operations** | Scheduled Cypher detections, Slack and webhook alerts, and an audit trail. |
 | **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); GitHub webhooks, [signed change notifications](https://docs.vulngraph.ai/connector-change-events/) and API calls enqueue earlier syncs, and EC2 security-group rule changes can refresh one group from a queue. ([How](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh).) |
 
@@ -125,7 +126,7 @@ Each, with its limits, is in [`docs/capabilities.md`](https://docs.vulngraph.ai/
   Secure or GuardDuty Runtime Monitoring, it can [show their events](https://docs.vulngraph.ai/runtime-events/)
   on the workloads in the graph.
 - **Not a SIEM or an event pipeline.** It tracks inventory, configuration and exposure.
-- **Not an auto-remediator.** It proposes fixes. A person approves every state-changing action.
+- **Not an auto-remediator.** It proposes fixes. A person approves every cloud change.
 - **Not a replacement for your other controls.** Treat a clean result as clean within what it reads
   ([known limitations](https://docs.vulngraph.ai/known-limitations/)).
 

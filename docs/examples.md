@@ -235,15 +235,17 @@ RETURN repo, w, wf, f, role, e, adm, t, scope
 ## An agent fixes a finding, with a person deciding
 
 Connect Claude Code (or any MCP client) with OAuth, approve it on the consent page with admin access,
-and ask it to handle the exposed load balancer from the first walkthrough. Against the demo account the
-calls go like this; no LLM is needed on the Vulngraph side.
+and ask it to handle the web server from the first walkthrough: `acme-web-1`, whose security group
+`acme-web` opens SSH (port 22) to `0.0.0.0/0`. No LLM is needed on the Vulngraph side. The calls go like
+this with a connector set up for remediation; the demo connector cannot run changes, so on the demo
+`propose_fix` is refused with the reason and the steps after it do not happen.
 
-1. The agent reads the evidence: `investigate_resource` on the load balancer, then `run_cypher` for what
-   reaches it.
-2. It proposes the fix: `propose_fix` with the finding, the connector, the action
-   `sg_rule_remove` and the rule to remove, plus its reasoning. Vulngraph resolves the
+1. The agent reads the evidence: `investigate_resource` on `acme-web-1`, then `run_cypher` for what
+   reaches it and what it reaches.
+2. It proposes the fix: `propose_fix` with the finding, the connector, the action `sg_rule_remove` and
+   the rule to remove (`acme-web`, tcp 22, `0.0.0.0/0`), plus its reasoning. Vulngraph resolves the
    plan itself (the execution role, the security group, that it changes state) and returns it as
-   `pending`. The demo connector cannot run changes, so on the demo `propose_fix` stops here and says why; with a connector set up for remediation the steps below follow.
+   `pending`.
 3. It asks for a second opinion: `request_second_opinion`. Another connected agent sees the request in
    `get_agent_queue`, claims it and answers with `submit_review` (agree, disagree or needs changes).
 4. A person decides on the Decisions page, where the proposal shows the plan, the agent's reasoning and
@@ -251,7 +253,8 @@ calls go like this; no LLM is needed on the Vulngraph side.
    request changes with instructions.
 5. The decision reaches the agent in `get_agent_queue`. On "changes requested" it calls `revise_proposal`.
    On approval it calls `execute_proposal`: Vulngraph checks the approval again, then runs the change once
-   with an AWS session that can only revoke that rule on that group, for 15 minutes.
+   with an AWS session that can only revoke that rule on that group, for 15 minutes, and the proposal
+   becomes `executed`.
 
 Each step is in the audit trail as an `agent.*` event
 ([proposals and the agent queue](agent-access.md#proposals-and-the-agent-queue)).

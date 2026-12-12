@@ -275,7 +275,7 @@ Every tool the endpoint registers:
 | `claim_work_item` | Analyst or admin. Claims a queue item for 30 minutes; claiming again renews it. |
 | `complete_work_item` | Analyst or admin. Finishes a claimed item with what the agent found or did. |
 | `release_work_item` | Analyst or admin. Hands a claimed item back to the queue. |
-| `execute_proposal` | Admin only. Carries out one of the agent's approved proposals, once, before the approval expires. The executor re-checks the approval and runs the change with credentials scoped to that one action and resource. |
+| `execute_proposal` | Admin only. Carries out one of the agent's approved proposals, once, before the approval expires. The executor re-checks the approval and runs the change with short-lived credentials, on AWS scoped to that one action and resource ([credentials for one change](#credentials-for-one-change)). |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
 
 Write Cypher in three steps: read the schema with `get_graph_schema`, check the query with

@@ -167,11 +167,15 @@ is the same per-user view. To respond to a leaked key:
 With `MCP_OAUTH_ISSUER` set, Vulngraph is the OAuth 2.1 authorization server for `POST /api/mcp`
 ([ADR 106](adr/106-mcp-oauth.md)).
 
-- Clients register themselves (`POST /oauth/register`): public clients only, redirect URIs https or
-  http on a loopback host, at most 1000 clients, 30 a minute per address. Registering grants nothing.
+- Clients register themselves (`POST /oauth/register`): public clients only, redirect URIs https, http
+  on a loopback host, or a native app's own scheme (`cursor://`; never `javascript:`, `data:` or
+  `file:`), at most 1000 clients (checked atomically), 30 registrations, authorizations or token requests
+  a minute per address. Registering grants nothing, and a client that has no grant a day after it
+  registered is deleted.
 - `GET /oauth/authorize` requires the registered redirect URI exactly (a loopback one on any port),
   PKCE with `S256` and this server's resource; a bad client or redirect URI is shown on the consent
-  page, never redirected to. The consent is held for 10 minutes.
+  page (as a fixed message, never text from the link), never redirected to. The consent is held for 10
+  minutes, at most 50 at a time per client. The page offers read by default.
 - Only a signed-in person decides a consent (a key, a token or `BYPASS_AUTH`'s admin cannot, and
   `MCP_OAUTH_ISSUER` refuses to start with `BYPASS_AUTH`). The page shows the client's self-chosen
   name, the redirect host and a warning when it is not loopback. The role granted is at most what the

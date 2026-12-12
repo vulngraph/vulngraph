@@ -23,6 +23,22 @@ func (q *Queries) CountOAuthClients(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countPendingOAuthAuthRequests = `-- name: CountPendingOAuthAuthRequests :one
+SELECT count(*) FROM oauth_auth_requests WHERE client_id = $1 AND expires_at > $2::timestamptz
+`
+
+type CountPendingOAuthAuthRequestsParams struct {
+	ClientID string
+	Now      time.Time
+}
+
+func (q *Queries) CountPendingOAuthAuthRequests(ctx context.Context, arg CountPendingOAuthAuthRequestsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingOAuthAuthRequests, arg.ClientID, arg.Now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteExpiredOAuthAuthRequests = `-- name: DeleteExpiredOAuthAuthRequests :execrows
 DELETE FROM oauth_auth_requests WHERE expires_at <= $1::timestamptz
 `
@@ -53,6 +69,23 @@ DELETE FROM oauth_secrets WHERE grant_id = $1::uuid
 
 func (q *Queries) DeleteOAuthSecretsForGrant(ctx context.Context, grantID string) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOAuthSecretsForGrant, grantID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteUnusedOAuthClients = `-- name: DeleteUnusedOAuthClients :execrows
+DELETE FROM oauth_clients c
+WHERE c.created_at < $1::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM oauth_auth_requests r WHERE r.client_id = c.id)
+`
+
+// Clients that registered before the cutoff and never got a grant: what an
+// abandoned or junk registration leaves behind.
+func (q *Queries) DeleteUnusedOAuthClients(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnusedOAuthClients, cutoff)
 	if err != nil {
 		return 0, err
 	}
@@ -160,17 +193,27 @@ func (q *Queries) InsertOAuthAuthRequest(ctx context.Context, arg InsertOAuthAut
 }
 
 const insertOAuthClient = `-- name: InsertOAuthClient :one
-INSERT INTO oauth_clients (id, name, redirect_uris) VALUES ($1, $2, $3) RETURNING id, name, redirect_uris, created_at
+INSERT INTO oauth_clients (id, name, redirect_uris)
+SELECT $1::text, $2::text, $3::text[]
+WHERE (SELECT count(*) FROM oauth_clients) < $4::bigint
+RETURNING id, name, redirect_uris, created_at
 `
 
 type InsertOAuthClientParams struct {
 	ID           string
 	Name         string
 	RedirectUris []string
+	MaxClients   int64
 }
 
+// Inserts a client while fewer than max are registered; no row past the cap.
 func (q *Queries) InsertOAuthClient(ctx context.Context, arg InsertOAuthClientParams) (OauthClient, error) {
-	row := q.db.QueryRow(ctx, insertOAuthClient, arg.ID, arg.Name, arg.RedirectUris)
+	row := q.db.QueryRow(ctx, insertOAuthClient,
+		arg.ID,
+		arg.Name,
+		arg.RedirectUris,
+		arg.MaxClients,
+	)
 	var i OauthClient
 	err := row.Scan(
 		&i.ID,

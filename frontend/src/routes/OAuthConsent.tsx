@@ -6,6 +6,14 @@ import { useDecideOAuthRequest, useOAuthRequest } from "../lib/queries";
 import { splitList } from "./ApiKeys";
 import { browser } from "../lib/returnTo";
 
+// What a refused authorization request means. The description in the URL is
+// not shown: anyone can put text in a link to this page.
+const REFUSALS: Record<string, string> = {
+  invalid_client: "the client is not registered here",
+  invalid_request: "the client's redirect address is not one it registered, or the request is malformed",
+  temporarily_unavailable: "too many requests are pending; try again in a few minutes",
+};
+
 const ROLE_RANK: Record<string, number> = { read: 1, write: 2, admin: 3 };
 const ROLE_LABEL: Record<string, string> = {
   read: "read: query the graph, assets and findings",
@@ -30,7 +38,7 @@ export function OAuthConsent() {
     return (
       <div className="space-y-4">
         <PageHeader title="Connect an MCP client" />
-        <ErrorNote message={`The client's request was refused: ${params.get("error_description") ?? error}`} />
+        <ErrorNote message={`The client's request was refused (${error}): ${REFUSALS[error] ?? "the authorization request is invalid"}. Start the connection again from the client.`} />
       </div>
     );
   }
@@ -47,7 +55,8 @@ export function OAuthConsent() {
   const roles = ["read", "write", "admin"].filter(
     (r) => ROLE_RANK[r] <= ROLE_RANK[data.requested_role] && ROLE_RANK[r] <= ROLE_RANK[data.max_role],
   );
-  const chosen = role || roles[roles.length - 1];
+  // The least access by default; the person raises it if they mean to.
+  const chosen = role || roles[0];
 
   function go(approve: boolean) {
     decide.mutate(

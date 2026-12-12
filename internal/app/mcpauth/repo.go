@@ -38,16 +38,13 @@ type PGRepo struct {
 
 func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool, q: sqlcgen.New(pool)} }
 
-func (r *PGRepo) CountClients(ctx context.Context) (int, error) {
-	n, err := r.q.CountOAuthClients(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("CountClients: %w", err)
+// InsertClient stores a client while fewer than maxClients are registered;
+// ErrTooManyClients past the cap, which the insert checks atomically.
+func (r *PGRepo) InsertClient(ctx context.Context, c Client, maxClients int) (Client, error) {
+	row, err := r.q.InsertOAuthClient(ctx, sqlcgen.InsertOAuthClientParams{ID: c.ID, Name: c.Name, RedirectUris: c.RedirectURIs, MaxClients: int64(maxClients)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Client{}, ErrTooManyClients
 	}
-	return int(n), nil
-}
-
-func (r *PGRepo) InsertClient(ctx context.Context, c Client) (Client, error) {
-	row, err := r.q.InsertOAuthClient(ctx, sqlcgen.InsertOAuthClientParams{ID: c.ID, Name: c.Name, RedirectUris: c.RedirectURIs})
 	if err != nil {
 		return Client{}, fmt.Errorf("InsertClient: %w", err)
 	}
@@ -63,6 +60,14 @@ func (r *PGRepo) GetClient(ctx context.Context, id string) (Client, error) {
 		return Client{}, fmt.Errorf("GetClient: %w", err)
 	}
 	return Client{ID: row.ID, Name: row.Name, RedirectURIs: row.RedirectUris, CreatedAt: row.CreatedAt}, nil
+}
+
+func (r *PGRepo) CountPendingRequests(ctx context.Context, clientID string, now time.Time) (int, error) {
+	n, err := r.q.CountPendingOAuthAuthRequests(ctx, sqlcgen.CountPendingOAuthAuthRequestsParams{ClientID: clientID, Now: now})
+	if err != nil {
+		return 0, fmt.Errorf("CountPendingRequests: %w", err)
+	}
+	return int(n), nil
 }
 
 func (r *PGRepo) InsertAuthRequest(ctx context.Context, a AuthRequest) (AuthRequest, error) {
@@ -235,8 +240,12 @@ func (r *PGRepo) ListGrants(ctx context.Context, userID string, anyUser bool) ([
 	return out, nil
 }
 
-// Sweep deletes expired consents and secrets.
+// Sweep deletes expired consents and secrets, and clients that never got a
+// grant within UnusedClientTTL.
 func (r *PGRepo) Sweep(ctx context.Context, now time.Time) error {
+	if _, err := r.q.DeleteUnusedOAuthClients(ctx, now.Add(-UnusedClientTTL)); err != nil {
+		return fmt.Errorf("Sweep: %w", err)
+	}
 	if _, err := r.q.DeleteExpiredOAuthAuthRequests(ctx, now); err != nil {
 		return fmt.Errorf("Sweep: %w", err)
 	}

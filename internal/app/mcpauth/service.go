@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -21,8 +22,8 @@ import (
 // Repo persists clients, consents, grants and their secrets. PGRepo
 // implements it.
 type Repo interface {
-	CountClients(ctx context.Context) (int, error)
-	InsertClient(ctx context.Context, c Client) (Client, error)
+	InsertClient(ctx context.Context, c Client, maxClients int) (Client, error)
+	CountPendingRequests(ctx context.Context, clientID string, now time.Time) (int, error)
 	GetClient(ctx context.Context, id string) (Client, error)
 	InsertAuthRequest(ctx context.Context, a AuthRequest) (AuthRequest, error)
 	GetAuthRequest(ctx context.Context, id string, now time.Time) (AuthRequest, error)
@@ -59,7 +60,7 @@ const MCPPath = "/api/mcp"
 // reachable base URL of Vulngraph (MCP_OAUTH_ISSUER). It must be https, or
 // http on a loopback host for local use, with no query or fragment.
 func NewService(repo Repo, issuer string) (*Service, error) {
-	canon, err := canonicalIssuer(issuer)
+	canon, err := canonicalOrigin(issuer)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +91,7 @@ func (s *Service) ResourceMetadataURL() string {
 	return s.issuer + "/.well-known/oauth-protected-resource" + MCPPath
 }
 
-func canonicalIssuer(raw string) (string, error) {
+func canonicalURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", fmt.Errorf("MCP_OAUTH_ISSUER must be an absolute URL without credentials, query or fragment")
@@ -103,6 +104,19 @@ func canonicalIssuer(raw string) (string, error) {
 		return "", fmt.Errorf("MCP_OAUTH_ISSUER must be https (http only on localhost)")
 	}
 	return strings.TrimRight(u.Scheme+"://"+u.Host+u.Path, "/"), nil
+}
+
+// canonicalOrigin is canonicalURL for the issuer, which must be an origin:
+// the RFC 8414 and RFC 9728 metadata is served at the root.
+func canonicalOrigin(raw string) (string, error) {
+	c, err := canonicalURL(raw)
+	if err != nil {
+		return "", err
+	}
+	if strings.Count(c, "/") > 2 {
+		return "", fmt.Errorf("MCP_OAUTH_ISSUER must be the site's origin, without a path: the metadata is served at the root")
+	}
+	return c, nil
 }
 
 func isLoopback(host string) bool {
@@ -148,18 +162,14 @@ func (s *Service) Register(ctx context.Context, name string, redirectURIs []stri
 			return Client{}, err
 		}
 	}
-	n, err := s.repo.CountClients(ctx)
-	if err != nil {
-		return Client{}, fmt.Errorf("Register: %w", err)
-	}
-	if n >= MaxClients {
-		return Client{}, ErrTooManyClients
-	}
 	id, err := randomToken(ClientIDPrefix, 16)
 	if err != nil {
 		return Client{}, fmt.Errorf("Register: %w", err)
 	}
-	c, err := s.repo.InsertClient(ctx, Client{ID: id, Name: name, RedirectURIs: slices.Compact(slices.Sorted(slices.Values(redirectURIs)))})
+	c, err := s.repo.InsertClient(ctx, Client{ID: id, Name: name, RedirectURIs: slices.Compact(slices.Sorted(slices.Values(redirectURIs)))}, MaxClients)
+	if errors.Is(err, ErrTooManyClients) {
+		return Client{}, ErrTooManyClients
+	}
 	if err != nil {
 		return Client{}, fmt.Errorf("Register: %w", err)
 	}
@@ -180,10 +190,24 @@ func validRedirectURI(raw string) error {
 	if err != nil || u.Host == "" || u.Fragment != "" || u.User != nil || !u.IsAbs() {
 		return bad
 	}
-	if u.Scheme == "https" || (u.Scheme == "http" && isLoopback(u.Hostname())) {
+	if u.Scheme == "https" || (u.Scheme == "http" && isLoopback(u.Hostname())) || privateUseScheme(u.Scheme) {
 		return nil
 	}
 	return bad
+}
+
+// privateUseScheme accepts a native app's own URI scheme (RFC 8252 section
+// 7.1, such as cursor:// or vscode://), never one a browser would run or
+// read locally.
+func privateUseScheme(scheme string) bool {
+	switch scheme {
+	case "http", "https", "javascript", "data", "file", "vbscript", "about", "blob", "ftp", "ws", "wss":
+		return false
+	}
+	schemeChar := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.'
+	}
+	return scheme != "" && !strings.ContainsFunc(scheme, func(r rune) bool { return !schemeChar(r) })
 }
 
 // redirectMatches reports whether a presented redirect URI is one the client
@@ -243,6 +267,13 @@ func (s *Service) Authorize(ctx context.Context, p AuthorizeParams) (AuthRequest
 	if err != nil {
 		return AuthRequest{}, redirect, err
 	}
+	n, err := s.repo.CountPendingRequests(ctx, c.ID, s.now())
+	if err != nil {
+		return AuthRequest{}, redirect, fmt.Errorf("Authorize: %w", err)
+	}
+	if n >= MaxPendingRequests {
+		return AuthRequest{}, redirect, oauthErr(ErrCodeTemporarilyUnavail, "too many pending authorization requests for this client; try again in a few minutes")
+	}
 	a, err := s.repo.InsertAuthRequest(ctx, AuthRequest{
 		ClientID: c.ID, ClientName: c.Name, RedirectURI: p.RedirectURI, State: p.State, CodeChallenge: p.CodeChallenge,
 		Role: role, Resource: s.resource, ExpiresAt: s.now().Add(AuthRequestTTL),
@@ -261,7 +292,7 @@ func (s *Service) isResource(raw string) bool {
 	if raw == "" {
 		return true
 	}
-	canon, err := canonicalIssuer(raw)
+	canon, err := canonicalURL(raw)
 	return err == nil && (canon == s.resource || canon == s.issuer)
 }
 
@@ -402,7 +433,11 @@ func (s *Service) Approve(ctx context.Context, id string, a Approval) (string, e
 		details["allowed_accounts"] = a.Limits.Accounts
 	}
 	s.record(ctx, AuditApprove, AuditTarget, g.ID, details)
-	return withQuery(req.RedirectURI, url.Values{"code": {code}, "state": {req.State}, "iss": {s.issuer}}), nil
+	v := url.Values{"code": {code}, "iss": {s.issuer}}
+	if req.State != "" {
+		v.Set("state", req.State)
+	}
+	return withQuery(req.RedirectURI, v), nil
 }
 
 // Deny refuses a consent; the client is told access_denied.
@@ -431,16 +466,18 @@ func ErrorRedirect(redirectURI, state, issuer, code, desc string) string {
 	return withQuery(redirectURI, v)
 }
 
+// withQuery appends v to raw's query, keeping the registered query exactly
+// as it was (RFC 6749 section 3.1.2).
 func withQuery(raw string, v url.Values) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return raw
 	}
-	q := u.Query()
-	for k, vals := range v {
-		q[k] = vals
+	if u.RawQuery == "" {
+		u.RawQuery = v.Encode()
+	} else {
+		u.RawQuery += "&" + v.Encode()
 	}
-	u.RawQuery = q.Encode()
 	return u.String()
 }
 

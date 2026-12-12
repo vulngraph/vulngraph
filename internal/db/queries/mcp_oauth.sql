@@ -1,8 +1,20 @@
--- name: CountOAuthClients :one
-SELECT count(*) FROM oauth_clients;
-
 -- name: InsertOAuthClient :one
-INSERT INTO oauth_clients (id, name, redirect_uris) VALUES ($1, $2, $3) RETURNING *;
+-- Inserts a client while fewer than max are registered; no row past the cap.
+INSERT INTO oauth_clients (id, name, redirect_uris)
+SELECT @id::text, @name::text, @redirect_uris::text[]
+WHERE (SELECT count(*) FROM oauth_clients) < @max_clients::bigint
+RETURNING *;
+
+-- name: CountPendingOAuthAuthRequests :one
+SELECT count(*) FROM oauth_auth_requests WHERE client_id = $1 AND expires_at > @now::timestamptz;
+
+-- name: DeleteUnusedOAuthClients :execrows
+-- Clients that registered before the cutoff and never got a grant: what an
+-- abandoned or junk registration leaves behind.
+DELETE FROM oauth_clients c
+WHERE c.created_at < @cutoff::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM oauth_auth_requests r WHERE r.client_id = c.id);
 
 -- name: GetOAuthClient :one
 SELECT * FROM oauth_clients WHERE id = $1;

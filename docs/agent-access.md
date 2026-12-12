@@ -40,7 +40,7 @@ claude mcp add --transport http vulngraph https://vulngraph.example/api/mcp
 
 The client finds the authorization server from the 401 it gets, registers itself, and opens a browser
 on the consent page. Sign in if asked, check the client's name and where the approval goes (a warning
-shows when it is not your own machine), choose its access (no more than it asked for or you hold) and,
+shows when it is not your own machine), choose its access (read by default, up to what it asked for and you hold) and,
 optionally, [tool and account limits](#limit-an-agent-to-some-tools-or-accounts), and approve. The
 client gets an access token that works only on `POST /api/mcp`, acts as you, lasts an hour and is
 renewed with a rotating refresh token for up to 30 days of use. Settings → MCP lists your connected

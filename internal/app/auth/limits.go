@@ -123,7 +123,9 @@ func (h *Handler) challenge(w http.ResponseWriter, r *http.Request, extra string
 	if h.mcpResourceMetadata == "" || !limitedCredentialRoutes[r.Pattern] {
 		return
 	}
-	v := `Bearer resource_metadata="` + h.mcpResourceMetadata + `", scope="vulngraph:read"`
+	// Every scope: a client asks for what the challenge names, and the person
+	// then grants any role up to their own on the consent page.
+	v := `Bearer resource_metadata="` + h.mcpResourceMetadata + `", scope="vulngraph:read vulngraph:write vulngraph:admin"`
 	if extra != "" {
 		v += ", " + extra
 	}

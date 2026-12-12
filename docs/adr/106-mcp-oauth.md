@@ -23,13 +23,16 @@ the request's `Host`.
   issuer. A 401 on `POST /api/mcp` carries `WWW-Authenticate: Bearer resource_metadata="…"`.
   `/.well-known/oauth-authorization-server` is RFC 8414 metadata, with `S256` the only PKCE method.
 - **Registration.** `POST /oauth/register` (RFC 7591) takes public clients only (no client
-  secret), redirect URIs that are https or http on a loopback host, at most 1000 clients,
-  rate-limited per address. A client gets nothing until a person approves it. Client ID metadata
+  secret), redirect URIs that are https, http on a loopback host or a native app's own scheme, at
+  most 1000 clients, rate-limited per address. A client gets nothing until a person approves it,
+  and one with no grant a day after it registered is deleted. Client ID metadata
   documents are not supported: fetching a client-chosen URL from the server is an SSRF surface
   this does not need.
 - **Consent.** `GET /oauth/authorize` checks the client and its exact redirect URI (any port for a
   loopback one, RFC 8252), requires PKCE S256 and the resource, and holds the request for ten
-  minutes; the browser goes to `/oauth/consent`. A refusal with a bad client or redirect is shown,
+  minutes, at most 50 per client; the browser goes to `/oauth/consent`. The metadata and the 401
+  challenge name every scope, so a client asks for all of them and the person grants any role up to
+  their own, read by default. A refusal with a bad client or redirect is shown,
   never redirected. The signed-in person (never a key, a token or the bypass admin) sees the
   client's self-chosen name and where the code goes, with a warning when that is not their own
   machine, and picks the role (no higher than the client asked for or they hold) and optional tool

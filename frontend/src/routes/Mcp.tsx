@@ -66,6 +66,9 @@ export function MCPSection() {
     });
   }
 
+  const claudeCodeOAuth = `claude mcp add --transport http vulngraph ${mcpUrl}`;
+  const cursorOAuthConfig = JSON.stringify({ mcpServers: { vulngraph: { url: mcpUrl, type: "http" } } }, null, 2);
+
   const claudeConfig = JSON.stringify({
     mcpServers: {
       graph: {
@@ -111,6 +114,23 @@ export function MCPSection() {
           <span className="font-mono text-teal">&lt;your API key&gt;</span> below.
         </p>
 
+        <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">With OAuth (you approve the client in the browser)</div>
+        <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <ConfigSnippet
+            label="Claude Code"
+            value={claudeCodeOAuth}
+            copied={copied === "claude-code"}
+            onCopy={() => copy(claudeCodeOAuth, "claude-code")}
+          />
+          <ConfigSnippet
+            label="Cursor (.cursor/mcp.json)"
+            value={cursorOAuthConfig}
+            copied={copied === "cursor-oauth"}
+            onCopy={() => copy(cursorOAuthConfig, "cursor-oauth")}
+          />
+        </div>
+
+        <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">With an API key</div>
         <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
           <ConfigSnippet
             label="Claude Desktop (macOS: ~/Library/Application Support/Claude/claude_desktop_config.json — Windows: %APPDATA%\Claude\claude_desktop_config.json)"

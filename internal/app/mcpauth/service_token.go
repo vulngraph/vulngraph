@@ -23,8 +23,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, redirectURI,
 	hash := hashSecret(code)
 	sp, err := s.repo.SpendSecret(ctx, hash, kindCode, s.now())
 	if errors.Is(err, ErrNotFound) {
-		s.revokeReplayed(ctx, hash, kindCode)
-		return Tokens{}, oauthErr(ErrCodeInvalidGrant, "the code is unknown, expired or already used")
+		return Tokens{}, s.refuseUnspendable(ctx, clientID, hash, kindCode, "the code is unknown, expired or already used")
 	}
 	if err != nil {
 		return Tokens{}, fmt.Errorf("ExchangeCode: %w", err)
@@ -56,8 +55,7 @@ func (s *Service) Refresh(ctx context.Context, clientID, refreshToken, resource 
 	hash := hashSecret(refreshToken)
 	sp, err := s.repo.SpendSecret(ctx, hash, kindRefresh, s.now())
 	if errors.Is(err, ErrNotFound) {
-		s.revokeReplayed(ctx, hash, kindRefresh)
-		return Tokens{}, oauthErr(ErrCodeInvalidGrant, "the refresh token is unknown, expired, revoked or already used")
+		return Tokens{}, s.refuseUnspendable(ctx, clientID, hash, kindRefresh, "the refresh token is unknown, expired, revoked or already used")
 	}
 	if err != nil {
 		return Tokens{}, fmt.Errorf("Refresh: %w", err)
@@ -66,6 +64,23 @@ func (s *Service) Refresh(ctx context.Context, clientID, refreshToken, resource 
 		return Tokens{}, oauthErr(ErrCodeInvalidGrant, "the refresh token was issued to another client")
 	}
 	return s.issue(ctx, sp.GrantID, sp.Role)
+}
+
+// refuseUnspendable answers a code or refresh token that could not be spent,
+// first revoking the grant of one that was already spent, whichever client
+// presents it. When the presenting client is no longer registered the answer
+// is invalid_client, so an MCP client registers again instead of sending the
+// person to a consent page that cannot know it; otherwise invalid_grant.
+func (s *Service) refuseUnspendable(ctx context.Context, clientID, hash, kind, desc string) error {
+	s.revokeReplayed(ctx, hash, kind)
+	_, err := s.repo.GetClient(ctx, clientID)
+	if errors.Is(err, ErrNotFound) {
+		return oauthErr(ErrCodeInvalidClient, "the client is not registered; register again")
+	}
+	if err != nil {
+		return fmt.Errorf("refuseUnspendable: %w", err)
+	}
+	return oauthErr(ErrCodeInvalidGrant, desc)
 }
 
 // revokeReplayed revokes the grant of a code or refresh token that was
@@ -137,7 +152,7 @@ func (s *Service) ListGrants(ctx context.Context, all bool) ([]Grant, error) {
 	if all && u.Role != auth.RoleAdmin {
 		return nil, fmt.Errorf("%w: only an admin lists everyone's MCP clients", ErrForbidden)
 	}
-	gs, err := s.repo.ListGrants(ctx, u.ID, all)
+	gs, err := s.repo.ListGrants(ctx, u.ID, all, s.now())
 	if err != nil {
 		return nil, fmt.Errorf("ListGrants: %w", err)
 	}
@@ -162,7 +177,8 @@ func (s *Service) Revoke(ctx context.Context, id string) (Grant, error) {
 	return g, nil
 }
 
-// Sweep deletes expired consents, codes and tokens.
+// Sweep deletes expired consents, codes and tokens, grants that can no
+// longer authenticate, and clients left without a grant (PGRepo.Sweep).
 func (s *Service) Sweep(ctx context.Context) error {
 	if err := s.repo.Sweep(ctx, s.now()); err != nil {
 		return fmt.Errorf("Sweep: %w", err)

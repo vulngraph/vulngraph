@@ -6342,6 +6342,7 @@
         "migration:migrations/postgres/00026_agent_work.sql",
         "migration:migrations/postgres/00027_credential_limits.sql",
         "migration:migrations/postgres/00028_mcp_oauth.sql",
+        "migration:migrations/postgres/00029_mcp_oauth_last_granted.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

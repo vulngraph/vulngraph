@@ -47,9 +47,8 @@ client gets an access token that works only on `POST /api/mcp`, acts as you, las
 renewed with a rotating refresh token for up to 30 days of use, and the connection ends 90 days after
 you approved it, when you approve the client again. Settings → MCP lists your connected
 clients; disconnecting one ends its tokens at once. An admin also sees every registered client there and
-can remove one, which disconnects everyone using it. A client left with no connection is removed a day
-after it registered; if a client then says it is not registered, clear its saved sign-in for this
-server and connect again. A refresh token used twice disconnects the client,
+can remove one, which disconnects everyone using it; the client registers itself again the next time
+it is used. A refresh token used twice disconnects the client,
 since a copy of it exists somewhere.
 
 ## Limit an agent to some tools or accounts

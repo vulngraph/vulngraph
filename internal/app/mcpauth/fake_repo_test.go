@@ -177,7 +177,7 @@ func (f *fakeRepo) Revoke(_ context.Context, id, userID string, anyUser bool, _ 
 	return g.Grant, nil
 }
 
-func (f *fakeRepo) ListGrants(_ context.Context, userID string, anyUser bool) ([]Grant, error) {
+func (f *fakeRepo) ListGrants(_ context.Context, userID string, anyUser bool, _ time.Time) ([]Grant, error) {
 	f.listedAnyUser = append(f.listedAnyUser, anyUser)
 	out := []Grant{}
 	for _, g := range f.grants {

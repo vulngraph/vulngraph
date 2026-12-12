@@ -213,20 +213,28 @@ func TestRegister_ClientNames(t *testing.T) {
 	svc, err := NewService(newFakeRepo(), "https://vg.example")
 	require.NoError(t, err)
 	for name, ok := range map[string]bool{
-		"Claude Code":            true,
-		"Café ☕ 客户端":             true,
-		"  padded  ":             true,
-		"":                       false,
-		"Good\u202egnp.exe":      false, // right-to-left override
-		"Cla\u200bude":           false, // zero-width space
-		"Claude\u2066Code":       false, // left-to-right isolate
-		"next\u0085line":         false, // C1 control
-		"private\ue000use":       false,
-		"line\u2028separator":    false,
-		"tab\tbed":               false,
-		"bad\xffutf8":            false,
-		strings.Repeat("a", 101): false,
-		strings.Repeat("é", 100): true,
+		"Claude Code":                true,
+		"Café ☕ 客户端":                 true,
+		"  padded  ":                 true,
+		"":                           false,
+		"Good\u202egnp.exe":          false, // right-to-left override
+		"Cla\u200bude":               false, // zero-width space
+		"Claude\u2066Code":           false, // left-to-right isolate
+		"next\u0085line":             false, // C1 control
+		"private\ue000use":           false,
+		"line\u2028separator":        false,
+		"tab\tbed":                   false,
+		"bad\xffutf8":                false,
+		strings.Repeat("a", 101):     false,
+		strings.Repeat("é", 100):     true,
+		"\u3164":                     false, // Hangul filler
+		"\u2800 \u2800":              false, // braille blank
+		"\u115f\u1160\uffa0":         false,
+		"\u3000":                     false, // ideographic space
+		"\u0301\u0301":               false, // marks on nothing
+		"Vie\u0302\u0301t":           true,  // stacked diacritics
+		"Z\u0300\u0301\u0302\u0303o": false, // a combining-mark pile
+		"\u3164Claude\u3164":         true,
 	} {
 		_, err := svc.Register(context.Background(), name, []string{"https://client.example/cb"}, "", nil, nil)
 		if ok {
@@ -340,5 +348,56 @@ func TestConsentLoopbackIsHTTPOnly(t *testing.T) {
 		} else {
 			assert.Contains(t, rec.Body.String(), `"loopback":false`, redirect)
 		}
+	}
+}
+
+// A token request from a client that is no longer registered is told
+// invalid_client, so an MCP client registers again rather than sending the
+// person to a consent page that cannot know it. A spent secret it presents
+// is still treated as a replay.
+func TestTokenRequestFromAGoneClientIsInvalidClient(t *testing.T) {
+	f := newFlow(t, auth.RoleAdmin)
+	tok, err := f.exchange(f.client.ID, f.redirect, f.verifier, "")
+	require.NoError(t, err)
+	delete(f.repo.clients, f.client.ID)
+	_, err = f.svc.Refresh(context.Background(), f.client.ID, tok.RefreshToken+"x", "")
+	requireOAuthCode(t, err, ErrCodeInvalidClient)
+	_, err = f.exchange(f.client.ID, f.redirect, f.verifier, "")
+	requireOAuthCode(t, err, ErrCodeInvalidClient)
+	assert.True(t, f.repo.grants[f.grantID].revoked, "the replayed code still revoked its grant")
+
+	f = newFlow(t, auth.RoleAdmin)
+	f.svc.now = func() time.Time { return time.Now().Add(CodeTTL + time.Second) }
+	_, err = f.exchange(f.client.ID, f.redirect, f.verifier, "")
+	requireOAuthCode(t, err, ErrCodeInvalidGrant)
+	f.repo.getClientErr = errors.New("connection reset")
+	_, err = f.exchange(f.client.ID, f.redirect, f.verifier, "")
+	var oe *OAuthError
+	assert.False(t, errors.As(err, &oe), "a store failure is a server error")
+}
+
+// The daily registration budget keys an IPv6 client by its /64.
+func TestRegistrationKey(t *testing.T) {
+	for ip, want := range map[string]string{
+		"203.0.113.7":               "203.0.113.7",
+		"2001:db8:1:2:aaaa::1":      "2001:db8:1:2::/64",
+		"2001:db8:1:2:bbbb:cccc::9": "2001:db8:1:2::/64",
+		"::ffff:203.0.113.7":        "::ffff:203.0.113.7",
+		"not-an-address":            "not-an-address",
+	} {
+		key := registrationKey(func(*http.Request) string { return ip })
+		assert.Equal(t, want, key(httptest.NewRequest(http.MethodPost, "/oauth/register", nil)), ip)
+	}
+}
+
+func TestParseExtraRedirectSchemes(t *testing.T) {
+	got, err := ParseExtraRedirectSchemes(" Goose, lmstudio ,,")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"goose": true, "lmstudio": true}, got)
+	require.NoError(t, validRedirectURI("goose://oauth/cb", got))
+	require.Error(t, validRedirectURI("goose://oauth/cb", nil))
+	for _, bad := range []string{"https", "javascript", "smb", "ms-msdt", "microsoft-edge", "x-apple.systempreferences", "1abc", "a b"} {
+		_, err := ParseExtraRedirectSchemes(bad)
+		assert.Error(t, err, bad)
 	}
 }

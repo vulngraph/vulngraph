@@ -74,7 +74,7 @@ func (r *PGRepo) GetClient(ctx context.Context, id string) (Client, error) {
 
 // ListClients returns every registered client, newest first.
 func (r *PGRepo) ListClients(ctx context.Context, now time.Time) ([]RegisteredClient, error) {
-	rows, err := r.q.ListOAuthClients(ctx, now)
+	rows, err := r.q.ListOAuthClients(ctx, sqlcgen.ListOAuthClientsParams{GrantNotBefore: now.Add(-MaxGrantAge), Now: now})
 	if err != nil {
 		return nil, fmt.Errorf("ListClients: %w", err)
 	}
@@ -156,11 +156,17 @@ func (r *PGRepo) TakeAuthRequest(ctx context.Context, id string, now time.Time) 
 }
 
 // InsertGrantWithCode stores a grant and its authorization code in one
-// transaction.
+// transaction, stamping the client as granted first: ErrNotFound when the
+// client was deleted meanwhile.
 func (r *PGRepo) InsertGrantWithCode(ctx context.Context, g Grant, codeHash, redirectURI, challenge string, codeExpires time.Time) (Grant, error) {
 	var out Grant
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
+		if _, err := q.MarkOAuthClientGranted(ctx, g.ClientID); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
 		row, err := q.InsertOAuthGrant(ctx, sqlcgen.InsertOAuthGrantParams{
 			ClientID: g.ClientID, UserID: g.UserID, Scope: string(g.Role),
 			AllowedTools: g.Limits.Tools, AllowedAccounts: g.Limits.Accounts, Resource: g.Resource,
@@ -173,6 +179,9 @@ func (r *PGRepo) InsertGrantWithCode(ctx context.Context, g Grant, codeHash, red
 			SecretHash: codeHash, GrantID: row.ID, Kind: kindCode, RedirectUri: redirectURI, CodeChallenge: challenge, ExpiresAt: codeExpires,
 		})
 	})
+	if errors.Is(err, ErrNotFound) {
+		return Grant{}, ErrNotFound
+	}
 	if err != nil {
 		return Grant{}, fmt.Errorf("InsertGrantWithCode: %w", err)
 	}
@@ -273,8 +282,12 @@ func (r *PGRepo) Revoke(ctx context.Context, id, userID string, anyUser bool, no
 	return out, nil
 }
 
-func (r *PGRepo) ListGrants(ctx context.Context, userID string, anyUser bool) ([]Grant, error) {
-	rows, err := r.q.ListOAuthGrants(ctx, sqlcgen.ListOAuthGrantsParams{UserID: nullUUID(userID), AnyUser: anyUser})
+// ListGrants returns live grants: unrevoked, within MaxGrantAge and holding
+// an unspent, unexpired code or token.
+func (r *PGRepo) ListGrants(ctx context.Context, userID string, anyUser bool, now time.Time) ([]Grant, error) {
+	rows, err := r.q.ListOAuthGrants(ctx, sqlcgen.ListOAuthGrantsParams{
+		UserID: nullUUID(userID), AnyUser: anyUser, GrantNotBefore: now.Add(-MaxGrantAge), Now: now,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("ListGrants: %w", err)
 	}
@@ -287,8 +300,10 @@ func (r *PGRepo) ListGrants(ctx context.Context, userID string, anyUser bool) ([
 }
 
 // Sweep deletes expired consents and secrets, grants that can no longer
-// authenticate, and then clients left without a grant UnusedClientTTL after
-// they registered.
+// authenticate, and then clients without a grant: one that never got a
+// grant UnusedClientTTL after it registered, and one that did once its last
+// grant could no longer be alive (MaxGrantAge plus RefreshTokenTTL after it
+// was granted), so a client that keeps its client_id can be approved again.
 func (r *PGRepo) Sweep(ctx context.Context, now time.Time) error {
 	if _, err := r.q.DeleteExpiredOAuthAuthRequests(ctx, now); err != nil {
 		return fmt.Errorf("Sweep: %w", err)
@@ -301,7 +316,9 @@ func (r *PGRepo) Sweep(ctx context.Context, now time.Time) error {
 	if _, err := r.q.DeleteExpiredOAuthSecrets(ctx, now); err != nil {
 		return fmt.Errorf("Sweep: %w", err)
 	}
-	if _, err := r.q.DeleteUnusedOAuthClients(ctx, now.Add(-UnusedClientTTL)); err != nil {
+	if _, err := r.q.DeleteUnusedOAuthClients(ctx, sqlcgen.DeleteUnusedOAuthClientsParams{
+		UnusedCutoff: now.Add(-UnusedClientTTL), GrantedCutoff: now.Add(-MaxGrantAge - RefreshTokenTTL),
+	}); err != nil {
 		return fmt.Errorf("Sweep: %w", err)
 	}
 	return nil

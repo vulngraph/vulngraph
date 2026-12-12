@@ -11,14 +11,18 @@ contain breaking changes; they are called out in its entry.
 
 - MCP OAuth hardening (ADR 106). An admin lists registered MCP clients and removes one, with every
   grant and token under it, in Settings → MCP (`GET /api/oauth/clients`,
-  `DELETE /api/oauth/clients/{id}`). Only a grant that can still authenticate keeps a client past its
-  first day (a pending consent no longer does), and dead grants are swept; the registry and pending
-  caps are counted under an advisory lock, and one address registers at most 50 clients a day. A
+  `DELETE /api/oauth/clients/{id}`). A client that never got a grant is deleted a day after it
+  registered however many consents it opens; one that was granted is kept 120 days after its last
+  grant, and a token request from a deleted client gets `invalid_client` so it registers again. Dead
+  grants are swept. The registry and pending caps are counted under an advisory lock, and with
+  `TRUSTED_PROXY_CIDRS` set one address (an IPv6 /64) registers at most 50 clients a day.
+  `MCP_OAUTH_EXTRA_REDIRECT_SCHEMES` accepts more native-app redirect schemes. A
   redirect URI with a custom scheme must be reverse-DNS (`com.example.app:/cb`, now also hostless) or
   a known IDE's (`cursor`, `vscode`, `vscode-insiders`, `windsurf`, `claude`, `zed`), so `smb:`,
   `search-ms:`, `ms-msdt:` and other OS handlers are refused. The consent page shows the full redirect
   URI and warns about a native app's scheme, and is no longer told `evil://localhost` is loopback.
-  Client names refuse bidi, zero-width, private-use and C1 characters. A disabled person's client can
+  Client names refuse bidi, zero-width, private-use and C1 characters, blank-looking names and piles of
+  combining marks. Connected-client lists count only grants that can still authenticate. A disabled person's client can
   no longer refresh, and a grant ends 90 days after approval. A store failure during authorize is a
   server error, not `invalid_client`, and a failed replay lookup is logged at error.
 

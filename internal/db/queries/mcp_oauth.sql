@@ -12,19 +12,32 @@ WHERE (SELECT count(*) FROM oauth_clients) < @max_clients::bigint
 RETURNING *;
 
 -- name: DeleteUnusedOAuthClients :execrows
--- Clients that registered before the cutoff and hold no grant: what an
--- abandoned or junk registration leaves behind, and what is left once every
--- grant of a client has been swept (DeleteDeadOAuthGrants runs first). A
--- pending consent does not keep a client: anyone can open one.
+-- Clients that hold no grant and either never got one and registered before
+-- unused_cutoff (an abandoned or junk registration: a pending consent, which
+-- anyone can open, does not keep it), or were last granted before
+-- granted_cutoff, past the longest any grant of theirs could have lived.
+-- DeleteDeadOAuthGrants runs first.
 DELETE FROM oauth_clients c
-WHERE c.created_at < @cutoff::timestamptz
-  AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id);
+WHERE NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)
+  AND ((c.last_granted_at IS NULL AND c.created_at < @unused_cutoff::timestamptz)
+       OR c.last_granted_at < @granted_cutoff::timestamptz);
+
+-- name: MarkOAuthClientGranted :one
+-- Stamps a client as granted, in the transaction that stores the grant. The
+-- row lock it takes makes a concurrent DeleteUnusedOAuthClients wait and
+-- then re-check the row, which no longer matches; no row when the client was
+-- already deleted.
+UPDATE oauth_clients SET last_granted_at = now() WHERE id = @id::text RETURNING id;
 
 -- name: ListOAuthClients :many
--- Every registered client with its unrevoked grants and unexpired consents,
--- newest first.
+-- Every registered client with its live grants (unrevoked, within the
+-- maximum age, holding an unspent unexpired code or token) and unexpired
+-- consents, newest first.
 SELECT c.id, c.name, c.redirect_uris, c.created_at,
-       (SELECT count(*) FROM oauth_grants g WHERE g.client_id = c.id AND g.revoked_at IS NULL)::bigint AS live_grants,
+       (SELECT count(*) FROM oauth_grants g
+        WHERE g.client_id = c.id AND g.revoked_at IS NULL AND g.created_at > @grant_not_before::timestamptz
+          AND EXISTS (SELECT 1 FROM oauth_secrets s
+                      WHERE s.grant_id = g.id AND s.used_at IS NULL AND s.expires_at > @now::timestamptz))::bigint AS live_grants,
        (SELECT count(*) FROM oauth_auth_requests r WHERE r.client_id = c.id AND r.expires_at > @now::timestamptz)::bigint AS pending_requests
 FROM oauth_clients c
 ORDER BY c.created_at DESC
@@ -121,10 +134,15 @@ RETURNING *;
 DELETE FROM oauth_secrets WHERE grant_id = @grant_id::uuid;
 
 -- name: ListOAuthGrants :many
--- Live grants with their client, newest first: one user's, or everyone's.
+-- Live grants with their client, newest first: one user's, or everyone's. A
+-- live grant is unrevoked, within its maximum age and holds an unspent,
+-- unexpired code or token.
 SELECT sqlc.embed(g), c.name AS client_name, c.redirect_uris
 FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
-WHERE g.revoked_at IS NULL AND (@any_user::boolean OR g.user_id = @user_id::uuid)
+WHERE g.revoked_at IS NULL AND g.created_at > @grant_not_before::timestamptz
+  AND EXISTS (SELECT 1 FROM oauth_secrets s
+              WHERE s.grant_id = g.id AND s.used_at IS NULL AND s.expires_at > @now::timestamptz)
+  AND (@any_user::boolean OR g.user_id = @user_id::uuid)
 ORDER BY g.created_at DESC
 LIMIT 500;
 

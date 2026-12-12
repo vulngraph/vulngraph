@@ -3404,6 +3404,27 @@ var mutations = []Mutation{
 		Why:  "a code could be redeemed at a redirect URI other than the one the person approved it for",
 	},
 	{
+		Guard: "TestTokenRequestFromAGoneClientIsInvalidClient", Pkg: "./internal/app/mcpauth",
+		File: "internal/app/mcpauth/service_token.go",
+		Old:  "\t\treturn oauthErr(ErrCodeInvalidClient, \"the client is not registered; register again\")\n",
+		New:  "\t\treturn oauthErr(ErrCodeInvalidGrant, \"the client is not registered; register again\")\n",
+		Why:  "an MCP client whose registration was swept or removed keeps its client id and strands the person on a consent error instead of registering again",
+	},
+	{
+		Guard: "TestRegistrationKey", Pkg: "./internal/app/mcpauth",
+		File: "internal/app/mcpauth/handler.go",
+		Old:  "\t\tif err != nil || !a.Is6() || a.Is4In6() {\n\t\t\treturn ip\n",
+		New:  "\t\tif true {\n\t\t\treturn ip\n",
+		Why:  "one IPv6 host could spend a fresh daily registration budget from every address in its /64",
+	},
+	{
+		Guard: "TestRegister_ClientNames", Pkg: "./internal/app/mcpauth",
+		File: "internal/app/mcpauth/service.go",
+		Old:  "\treturn visible\n",
+		New:  "\treturn true\n",
+		Why:  "a client could register a name made of fillers that renders as nothing on the consent page",
+	},
+	{
 		Guard: "TestCompile_StopsOnceTheContextIsDone", Pkg: "./internal/graphnative",
 		File: "internal/graphnative/exec.go",
 		Old:  "func (r *runner) tick() { r.work(1) }",

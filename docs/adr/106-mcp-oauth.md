@@ -24,17 +24,29 @@ the request's `Host`.
   `/.well-known/oauth-authorization-server` is RFC 8414 metadata, with `S256` the only PKCE method.
 - **Registration.** `POST /oauth/register` (RFC 7591) takes public clients only (no client
   secret), a printable name (no control, format such as bidi or zero-width, private-use or
-  separator character), and redirect URIs that are https, http on a loopback host, or a native
+  separator character, at least one visible character, at most three combining marks in a row), and redirect URIs that are https, http on a loopback host, or a native
   app's own scheme: one in reverse-DNS form (`com.example.app:/cb` or `com.example.app://host/cb`,
   RFC 8252 section 7.1) or a known IDE's (`cursor`, `vscode`, `vscode-insiders`, `windsurf`,
-  `claude`, `zed`). No other scheme is accepted, so no operating-system handler (`smb:`,
+  `claude`, `zed`, plus any the operator lists in `MCP_OAUTH_EXTRA_REDIRECT_SCHEMES`). No other
+  scheme is accepted, and a dotted one whose first label is a known handler family (`ms-*`,
+  `microsoft*`, `x-apple*`, `x-safari*`) is refused too, so no operating-system handler (`smb:`,
   `search-ms:`, `ms-msdt:`, `x-safari-https:`, `microsoft-edge:`, `intent:` and the like) can
   receive a code. At most 1000 clients, counted under an advisory lock so concurrent
-  registrations cannot overshoot; 30 requests a minute and 50 registrations a day per address. A
-  client gets nothing until a person approves it. A client left with no grant a day after it
-  registered is deleted: a pending consent, which anyone can open, does not keep it, and the
-  sweep first deletes every grant that can no longer authenticate (revoked, past its maximum age,
-  or holding no live code or token). An admin lists the registry and removes a client with every
+  registrations cannot overshoot; 30 requests a minute per address and, when `TRUSTED_PROXY_CIDRS` is set so the client
+  address can be trusted, 50 registrations a day per address (an IPv6 one by its /64). Without it,
+  behind an ingress every caller would share one address and one caller could spend the day's
+  budget for everyone, so the daily cap is off and `serve` logs a warning. A
+  client gets nothing until a person approves it. The sweep first deletes every grant that can no
+  longer authenticate (revoked, past its maximum age, or holding no live code or token; a secret
+  spent in the last minute still counts, so a refresh in flight is not swept). A client that never
+  got a grant is deleted a day after it registered: a pending consent, which anyone can open, does
+  not keep it. A client that was granted is kept, with or without a live grant, until
+  `last_granted_at` plus `MaxGrantAge` plus `RefreshTokenTTL`, so an MCP client that keeps its
+  client id is approved again rather than stranded; the 1000-client cap still bounds the
+  registry. Storing a grant stamps `last_granted_at` on the client row in the same transaction,
+  so a sweep running alongside an approval waits for it and then keeps the client. A token
+  request whose secret cannot be spent and whose client is no longer registered gets
+  `invalid_client`, so the client registers again. An admin lists the registry and removes a client with every
   grant and token under it (`GET /api/oauth/clients`, `DELETE /api/oauth/clients/{id}`, Settings →
   MCP). Client ID metadata documents are not supported: fetching a client-chosen URL from the
   server is an SSRF surface this does not need.
@@ -81,7 +93,5 @@ the request's `Host`.
   person signs in to Vulngraph as usual (password, Google, Okta, IAP or oauth2-proxy) and that
   session approves the client.
 - Registration stays open, so a flood from many addresses can still fill the registry for up to a
-  day; an admin clears it from Settings → MCP. A client whose grants were all revoked or expired is
-  deleted the next day, and the MCP client must register again: one that keeps its old client id
-  is told on the consent page to clear its saved sign-in for this server.
+  day; an admin clears it from Settings → MCP.
 - `gph_` keys and `gpa_` tokens keep working for clients without OAuth and for workloads.

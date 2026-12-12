@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"time"
 
@@ -35,6 +36,23 @@ const RegistrationsPerAddressPerDay = 50
 // unauthenticated register, authorize and token routes.
 func NewHandler(svc *Service, clientIP func(*http.Request) string, limiter *auth.KeyedLimiter) *Handler {
 	return &Handler{svc: svc, clientIP: clientIP, limiter: limiter}
+}
+
+// registrationKey keys the daily registration budget by client address, an
+// IPv6 one by its /64: one host or subscriber usually holds the whole prefix.
+func registrationKey(clientIP func(*http.Request) string) func(*http.Request) string {
+	return func(r *http.Request) string {
+		ip := clientIP(r)
+		a, err := netip.ParseAddr(ip)
+		if err != nil || !a.Is6() || a.Is4In6() {
+			return ip
+		}
+		p, err := a.WithZone("").Prefix(64)
+		if err != nil {
+			return ip
+		}
+		return p.String()
+	}
 }
 
 // WithRegistrationLimiter adds a second, per-address budget that only
@@ -98,7 +116,7 @@ type registerResponse struct {
 // Register handles POST /oauth/register (RFC 7591). Unknown metadata fields
 // are ignored, as the RFC requires.
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
-	if !h.allow(w, r, h.limiter) || !h.allow(w, r, h.registerLimiter) {
+	if !h.allow(w, r, h.limiter, h.clientIP) || !h.allow(w, r, h.registerLimiter, registrationKey(h.clientIP)) {
 		return
 	}
 	var req registerRequest
@@ -130,7 +148,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 // the browser to the consent page. A refusal goes to the client's redirect
 // URI when that checked out, and to the consent page's error view otherwise.
 func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
-	if !h.allow(w, r, h.limiter) {
+	if !h.allow(w, r, h.limiter, h.clientIP) {
 		return
 	}
 	q := r.URL.Query()
@@ -165,7 +183,7 @@ type tokenResponse struct {
 
 // Token handles POST /oauth/token (form-encoded, RFC 6749 section 3.2).
 func (h *Handler) Token(w http.ResponseWriter, r *http.Request) {
-	if !h.allow(w, r, h.limiter) {
+	if !h.allow(w, r, h.limiter, h.clientIP) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
@@ -200,11 +218,11 @@ func (h *Handler) Token(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) allow(w http.ResponseWriter, r *http.Request, l *auth.KeyedLimiter) bool {
+func (h *Handler) allow(w http.ResponseWriter, r *http.Request, l *auth.KeyedLimiter, key func(*http.Request) string) bool {
 	if l == nil {
 		return true
 	}
-	if ok, wait := l.Allow(h.clientIP(r)); !ok {
+	if ok, wait := l.Allow(key(r)); !ok {
 		errs.WriteHTTPRateLimitError(r.Context(), w, max(1, int(math.Ceil(wait.Seconds()))))
 		return false
 	}

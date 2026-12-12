@@ -6,10 +6,10 @@ Vulngraph's inventory, posture checks, deterministic scoring and graph queries d
 an LLM. An external agent can use the map as security context without receiving the cloud
 credentials stored by connectors.
 
-The current MCP endpoint is `POST /api/mcp`, authenticated with a `gph_` API key or, when you turn
-on [workload identity sign-in](#sign-in-with-a-workload-identity-instead-of-a-key), a short-lived
-`gpa_` access token. Use a client
-that supports the implemented transport and key authentication. Deterministic inventory and
+The MCP endpoint is `POST /api/mcp` (Streamable HTTP, MCP 2025-11-25 back to 2024-11-05). A client
+authenticates with [OAuth](#connect-a-client-with-oauth) when an admin set `MCP_OAUTH_ISSUER`, a `gph_`
+API key, or, with [workload identity sign-in](#sign-in-with-a-workload-identity-instead-of-a-key), a
+short-lived `gpa_` access token. Deterministic inventory and
 graph tools do not invoke a second model inside Vulngraph; natural-language `graph_query`
 uses the configured server-side model.
 
@@ -27,6 +27,25 @@ Key scopes are application roles such as read, write and admin, capped by the ow
 You can also [limit a key or an agent identity](#limit-an-agent-to-some-tools-or-accounts) to
 some MCP tools, some cloud accounts, or both. Do not treat stored observations of cloud
 permissions as authorization for an agent to exercise them.
+
+## Connect a client with OAuth
+
+With `MCP_OAUTH_ISSUER` set to Vulngraph's external https URL ([configuration](configuration.md#auth-and-sessions)),
+Vulngraph is the OAuth authorization server for its MCP endpoint ([ADR 106](adr/106-mcp-oauth.md)). Give
+the client the endpoint URL and nothing else:
+
+```sh
+claude mcp add --transport http vulngraph https://vulngraph.example/api/mcp
+```
+
+The client finds the authorization server from the 401 it gets, registers itself, and opens a browser
+on the consent page. Sign in if asked, check the client's name and where the approval goes (a warning
+shows when it is not your own machine), choose its access (no more than it asked for or you hold) and,
+optionally, [tool and account limits](#limit-an-agent-to-some-tools-or-accounts), and approve. The
+client gets an access token that works only on `POST /api/mcp`, acts as you, lasts an hour and is
+renewed with a rotating refresh token for up to 30 days of use. Settings → MCP lists your connected
+clients; disconnecting one ends its tokens at once. A refresh token used twice disconnects the client,
+since a copy of it exists somewhere.
 
 ## Limit an agent to some tools or accounts
 
@@ -286,7 +305,7 @@ score, a finding or a suppression. The design is in [ADR 104](adr/104-agent-prop
    execution role, or bad params is refused with the reason, so a person only sees fixes that can run.
    An agent has at most 50 open proposals.
 2. **Get a second opinion (optional).** `request_second_opinion` puts a review item in the queue for any
-   other agent connected to this endpoint, or for one named as `identity:<id>` or `key:<id>` (a Claude
+   other agent connected to this endpoint, or for one named as `identity:<id>`, `oauth:<grant id>` or `key:<id>` (a Claude
    or Codex agent signed in with its own key, say). That agent claims it, reads the proposal with
    `get_proposal` and answers with `submit_review`. A proposal's own agent never reviews it, and a
    revision has at most 10 reviews. People can queue a review from the proposal in the UI too.
@@ -343,5 +362,5 @@ security-sensitive operations, but not every ordinary graph or inventory read.
 
 For continuous or delegated agents, review the [security model](security-hardening.md),
 [current capabilities](capabilities.md#detections-alerting-mcp) and
-[roadmap](https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md). OAuth and a general agent runtime
-are future work, not requirements for using today's deterministic graph.
+[roadmap](https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md). A general agent runtime is future
+work, not a requirement for using today's deterministic graph.

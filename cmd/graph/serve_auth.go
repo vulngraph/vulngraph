@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/vulngraph/vulngraph/internal/app/agentidentity"
 	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/mcpauth"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -259,4 +261,46 @@ func newAgentIdentityService(ctx context.Context, getenv func(string) string, po
 	}
 	return agentidentity.NewService(agentidentity.NewPGRepo(pool), agentidentity.WorkloadVerifier{V: auth.NewWorkloadVerifier()}).
 		WithAudit(audit).WithFederation(enabled)
+}
+
+// mcpOAuthIssuerEnv turns on the MCP OAuth authorization server (ADR 106):
+// the externally reachable base URL of Vulngraph, which MCP clients discover
+// and send people to. Unset leaves it off.
+const mcpOAuthIssuerEnv = "MCP_OAUTH_ISSUER"
+
+// newMCPAuth builds the MCP OAuth authorization server, or returns nil when
+// MCP_OAUTH_ISSUER is unset. It refuses BYPASS_AUTH: the synthetic admin
+// identifies nobody, so it cannot approve a client. It wires the tokens into
+// authHandler and starts the hourly sweep of expired consents and tokens.
+func newMCPAuth(ctx context.Context, getenv func(string) string, pool *pgxpool.Pool, audit mcpauth.AuditRecorder, authHandler *auth.Handler, bypassAuth bool) (*mcpauth.Service, *mcpauth.Handler, error) {
+	issuer := getenv(mcpOAuthIssuerEnv)
+	if issuer == "" {
+		return nil, nil, nil
+	}
+	if bypassAuth {
+		return nil, nil, fmt.Errorf("%s cannot be used with BYPASS_AUTH: approving an MCP client needs a signed-in person", mcpOAuthIssuerEnv)
+	}
+	svc, err := mcpauth.NewService(mcpauth.NewPGRepo(pool), issuer)
+	if err != nil {
+		return nil, nil, err
+	}
+	svc.WithAudit(audit)
+	authHandler.WithOAuthTokens(mcpauth.TokenAuthenticator{Svc: svc}, svc.ResourceMetadataURL())
+	safego(ctx, "mcp-oauth-sweep", func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			if err := svc.Sweep(ctx); err != nil {
+				log.FromContext(ctx).Warn().Err(err).Msg("serve: MCP OAuth sweep failed")
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	})
+	log.FromContext(ctx).Info().Str("issuer", svc.Issuer()).Msg("serve: MCP OAuth authorization server on")
+	// 30 registrations or token requests a minute per address, bursting 10.
+	return svc, mcpauth.NewHandler(svc, authHandler.ClientAddr, auth.NewKeyedLimiter(30, 10)), nil
 }

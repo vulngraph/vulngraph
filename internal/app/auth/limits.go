@@ -87,8 +87,9 @@ func (l CredentialLimits) Validate(knownTool func(string) bool) error {
 	return nil
 }
 
-// limitedCredentialRoutes are the route patterns a limited credential may
-// reach: the MCP endpoint, whose tools each honour the limits.
+// limitedCredentialRoutes are the route patterns a limited credential, or an
+// MCP OAuth token, may reach: the MCP endpoint, whose tools each honour the
+// limits.
 var limitedCredentialRoutes = map[string]bool{"POST /api/mcp": true}
 
 // applyCredentialLimits puts a limited credential's account scope on the
@@ -97,13 +98,13 @@ var limitedCredentialRoutes = map[string]bool{"POST /api/mcp": true}
 // refusal.
 func applyCredentialLimits(w http.ResponseWriter, r *http.Request, k APIKeyRecord) (context.Context, bool) {
 	ctx := r.Context()
-	if !k.Limits.Limited() {
+	if !k.Limits.Limited() && k.OAuthGrantID == "" {
 		return ctx, true
 	}
 	if !limitedCredentialRoutes[r.Pattern] {
 		log.FromContext(ctx).Warn().Str("api_key_id", k.ID).Str("route", r.Pattern).
 			Msg("SECURITY: limited credential refused outside the MCP endpoint")
-		errs.WriteHTTPError(w, errs.Forbidden("this credential is limited to some tools or accounts and can only be used on the MCP endpoint"))
+		errs.WriteHTTPError(w, errs.Forbidden("this credential was issued for the MCP endpoint, or is limited to some tools or accounts, and can only be used there"))
 		return nil, false
 	}
 	if k.Limits.Accounts != nil {
@@ -113,4 +114,18 @@ func applyCredentialLimits(w http.ResponseWriter, r *http.Request, k APIKeyRecor
 		ctx = estatescope.With(ctx, scope)
 	}
 	return ctx, true
+}
+
+// challenge sets the WWW-Authenticate header of a 401 on the MCP endpoint
+// when MCP OAuth is on, so a client finds the authorization server
+// (RFC 9728 section 5.1). extra is an RFC 6750 error parameter, or "".
+func (h *Handler) challenge(w http.ResponseWriter, r *http.Request, extra string) {
+	if h.mcpResourceMetadata == "" || !limitedCredentialRoutes[r.Pattern] {
+		return
+	}
+	v := `Bearer resource_metadata="` + h.mcpResourceMetadata + `", scope="vulngraph:read"`
+	if extra != "" {
+		v += ", " + extra
+	}
+	w.Header().Set("WWW-Authenticate", v)
 }

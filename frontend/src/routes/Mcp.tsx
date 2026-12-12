@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { Card } from "../components/ui";
+import { Card, Empty, ErrorNote } from "../components/ui";
+import { ConfirmButton } from "../components/form";
 import { copyText } from "../lib/clipboard";
+import { useIsAdmin, useOAuthGrants, useRevokeOAuthGrant } from "../lib/queries";
 
 // Mirrors every tool registered in internal/app/mcp — keep in lockstep when a
 // tool is added, removed, or reworded. TestEveryMCPToolIsDocumented fails when
@@ -102,8 +104,10 @@ export function MCPSection() {
             {mcpUrl}
           </button>
           <span className="ml-1 inline-block w-14 text-[11px] text-emerald">{copied === "url" ? "copied" : ""}</span>
-          . Connect Claude, Cursor, or any MCP-compatible client to query your security data in plain language. The
-          endpoint requires authentication — mint an API key under Settings → API Keys and substitute it for{" "}
+          . Connect Claude, Cursor, or any MCP-compatible client to query your security data in plain language. A
+          client that supports MCP OAuth only needs the URL: it sends you to a consent page, where you choose its
+          access (when an admin set <span className="font-mono text-teal">MCP_OAUTH_ISSUER</span>). Otherwise mint
+          an API key under Settings → API Keys and substitute it for{" "}
           <span className="font-mono text-teal">&lt;your API key&gt;</span> below.
         </p>
 
@@ -121,6 +125,8 @@ export function MCPSection() {
             onCopy={() => copy(cursorConfig, "cursor")}
           />
         </div>
+
+        <ConnectedClients />
 
         <div className="border-t border-border-subtle pt-3">
           <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">Available tools</div>
@@ -148,6 +154,51 @@ function ConfigSnippet({ label, value, copied, onCopy }: { label: string; value:
         </button>
       </div>
       <pre className="overflow-auto rounded border border-border-subtle bg-bg p-2 font-mono text-[11px] leading-relaxed text-text-2">{value}</pre>
+    </div>
+  );
+}
+
+// ConnectedClients lists the MCP clients connected through OAuth (yours; an
+// admin can show everyone's) with a disconnect. Hidden while MCP OAuth is off.
+function ConnectedClients() {
+  const isAdmin = useIsAdmin();
+  const [all, setAll] = useState(false);
+  const { data, error, isLoading } = useOAuthGrants(all);
+  const revoke = useRevokeOAuthGrant();
+  if (isLoading || error) return null;
+  const grants = data?.items ?? [];
+  return (
+    <div className="mb-4 border-t border-border-subtle pt-3">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-[11px] uppercase tracking-wide text-text-3">Connected clients</span>
+        {isAdmin && (
+          <label className="flex items-center gap-1.5 text-[11px] text-text-3">
+            <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> everyone's
+          </label>
+        )}
+      </div>
+      {revoke.isError && <ErrorNote message={(revoke.error as Error).message} />}
+      {grants.length === 0 && <Empty message="No MCP client is connected through OAuth." />}
+      {grants.map((g) => (
+        <div key={g.id} className="flex items-start justify-between gap-3 border-b border-border-subtle/40 py-2 last:border-0">
+          <div className="min-w-0 text-[11px] text-text-2">
+            <div className="text-xs text-text">{g.client_name}</div>
+            <div className="text-text-3">
+              {g.role} · connected {new Date(g.created_at).toLocaleDateString()}
+              {g.last_used_at ? ` · last used ${new Date(g.last_used_at).toLocaleString()}` : " · never used"}
+              {g.allowed_tools && ` · tools: ${g.allowed_tools.join(", ")}`}
+              {g.allowed_accounts && ` · accounts: ${g.allowed_accounts.join(", ")}`}
+            </div>
+          </div>
+          <ConfirmButton
+            className="flex-shrink-0"
+            label="disconnect"
+            verb="disconnect"
+            onConfirm={() => revoke.mutate(g.id)}
+            isPending={revoke.isPending && revoke.variables === g.id}
+          />
+        </div>
+      ))}
     </div>
   );
 }

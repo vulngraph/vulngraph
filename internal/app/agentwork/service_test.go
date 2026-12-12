@@ -211,3 +211,14 @@ func TestGet_AccountLimitedAgentSeesOnlyItsAccountsProposals(t *testing.T) {
 	_, err = NewService(refusingRepo{t: t, proposal: other}, planner{account: "222"}).Get(agentKey(auth.RoleAdmin, "admin"), someID)
 	require.NoError(t, err, "an unlimited agent reads any proposal")
 }
+
+// An MCP OAuth client is named by its grant, which outlives every token.
+func TestCallerNamesTheOAuthGrant(t *testing.T) {
+	ctx := auth.ContextWithAPIKey(auth.ContextWithUser(context.Background(), auth.User{ID: "u", Role: auth.RoleAdmin}),
+		auth.APIKeyRecord{ID: "grant-3", OAuthGrantID: "grant-3"})
+	c, err := callerFrom(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "oauth:grant-3", c.agent)
+	assert.True(t, ValidAgentRef("oauth:grant-3"))
+	assert.False(t, ValidAgentRef("session:x"))
+}

@@ -328,6 +328,11 @@ conversation so far is cached between the steps of a tool loop. MCP `add_note` a
 `investigate_resource` carries the [runtime events](runtime-events.md) your runtime sensor
 reported for the asset (samples, context only, never used for scoring).
 
+MCP clients connect with OAuth when `MCP_OAUTH_ISSUER` is set: a client needs only the endpoint URL,
+and a person approves it on a consent page, choosing its role and limits
+([connect a client with OAuth](agent-access.md#connect-a-client-with-oauth)). API keys and workload
+identity tokens work too.
+
 Agents can also propose a fix instead of running it: a person approves, denies or asks for changes,
 other agents can give second opinions, and the proposing agent carries out an approved fix once
 through the executor, with AWS credentials scoped to that one action and resource. People hand

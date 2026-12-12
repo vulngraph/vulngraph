@@ -90,7 +90,7 @@ components:
         summary: Ask agents for a second opinion on a proposal (analyst or admin)
         description: >
           Queues a review item for any agent but the proposer, or for the one agent
-          assignee names (identity:<id> or key:<id>). Only a proposal waiting for a
+          assignee names (identity:<id>, oauth:<grant id> or key:<id>). Only a proposal waiting for a
           decision can be reviewed (409 otherwise).
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         requestBody:
@@ -158,7 +158,7 @@ components:
                   assignee:
                     type: string
                     maxLength: 512
-                    description: One agent (identity:<id> or key:<id>); empty is any agent.
+                    description: One agent (identity:<id>, oauth:<grant id> or key:<id>); empty is any agent.
         responses:
           '201':
             description: The queued item.
@@ -221,7 +221,7 @@ components:
         plan: { type: string, description: 'What the change would do, rendered by the executor.' }
         destructive: { type: boolean }
         rationale: { type: string }
-        agent: { type: string, description: 'The proposing credential, identity:<id> or key:<id>.' }
+        agent: { type: string, description: 'The proposing credential, identity:<id>, oauth:<grant id> or key:<id>.' }
         proposed_by: { type: string, description: 'That credential''s owner.' }
         created_at: { type: string, format: date-time }
         decided_by: { type: string }

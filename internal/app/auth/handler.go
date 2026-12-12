@@ -75,6 +75,9 @@ func CredentialAuditDetails(ctx context.Context) map[string]any {
 	if k.AgentIdentityID != "" {
 		out["agent_identity_id"] = k.AgentIdentityID
 	}
+	if k.OAuthGrantID != "" {
+		out["oauth_grant_id"] = k.OAuthGrantID
+	}
 	return out
 }
 
@@ -133,6 +136,10 @@ type APIKeyRecord struct {
 	// Limits narrow the credential below its scope: the MCP tools it may call
 	// and the accounts it may read. Zero is unlimited.
 	Limits CredentialLimits
+	// OAuthGrantID is set when the credential is an MCP OAuth access token
+	// (gpo_*): ID is then the grant's id too. Such a token reaches only the
+	// MCP endpoint, which it was issued for.
+	OAuthGrantID string
 }
 
 type Handler struct {
@@ -162,6 +169,10 @@ type Handler struct {
 	// agentTokens verifies gpa_* federated access tokens; nil = agent
 	// federation is off and every gpa_* token is refused.
 	agentTokens apiKeyVerifier
+	// oauthTokens verifies MCP OAuth access tokens; mcpResourceMetadata is
+	// where a 401 on the MCP endpoint points (WithOAuthTokens).
+	oauthTokens         apiKeyVerifier
+	mcpResourceMetadata string
 	// insecureCookies drops the Secure attribute; see CookieInsecureEnv.
 	insecureCookies bool
 	// Login brute-force limits; see WithLoginRateLimit.
@@ -202,6 +213,18 @@ func (h *Handler) WithAPIKeys(v apiKeyVerifier) *Handler {
 // authenticates as an API key does: RequireAuth resolves it to an
 // APIKeyRecord, so every rule that refuses an API key refuses it too.
 const AgentTokenPrefix = "gpa_"
+
+// OAuthTokenPrefix marks an MCP OAuth access token (ADR 106).
+const OAuthTokenPrefix = "gpo_"
+
+// WithOAuthTokens enables MCP OAuth access tokens (MCP_OAUTH_ISSUER).
+// resourceMetadataURL is the protected resource metadata a 401 on the MCP
+// endpoint points clients to (RFC 9728 section 5.1).
+func (h *Handler) WithOAuthTokens(v apiKeyVerifier, resourceMetadataURL string) *Handler {
+	h.oauthTokens = v
+	h.mcpResourceMetadata = resourceMetadataURL
+	return h
+}
 
 // WithAgentTokens enables federated agent access tokens (AGENT_FEDERATION_ENABLED).
 // Without it a gpa_ Bearer token is refused.
@@ -480,6 +503,7 @@ func (h *Handler) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 
 		token, ok := sessionToken(r)
 		if !ok {
+			h.challenge(w, r, "")
 			errs.WriteHTTPErrorCtx(r.Context(), w, "not authenticated", http.StatusUnauthorized)
 			return
 		}
@@ -490,6 +514,7 @@ func (h *Handler) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 		if verifier := h.machineVerifier(token); verifier != nil {
 			key, err := verifier.Verify(r.Context(), token)
 			if err != nil {
+				h.challenge(w, r, `error="invalid_token"`)
 				errs.WriteHTTPErrorCtx(r.Context(), w, "invalid api key", http.StatusUnauthorized)
 				return
 			}
@@ -523,6 +548,7 @@ func (h *Handler) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 		user, err := h.svc.Authenticate(r.Context(), token)
 		if err != nil {
 			if errors.Is(err, ErrUnauthenticated) {
+				h.challenge(w, r, `error="invalid_token"`)
 				errs.WriteHTTPErrorCtx(r.Context(), w, "not authenticated", http.StatusUnauthorized)
 				return
 			}
@@ -543,6 +569,8 @@ func (h *Handler) machineVerifier(token string) apiKeyVerifier {
 		return h.apikeys
 	case h.agentTokens != nil && strings.HasPrefix(token, AgentTokenPrefix):
 		return h.agentTokens
+	case h.oauthTokens != nil && strings.HasPrefix(token, OAuthTokenPrefix):
+		return h.oauthTokens
 	}
 	return nil
 }

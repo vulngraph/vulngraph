@@ -36,6 +36,7 @@ tags:
   - name: suppressions
   - name: notes
   - name: agent-work
+  - name: mcp-oauth
   - name: decisions
   - name: govern
   - name: chat
@@ -158,6 +159,17 @@ paths:
     $ref: './domains/agentwork.yaml#/components/pathItems/workItems'
   /api/agent/work-items/{id}/cancel:
     $ref: './domains/agentwork.yaml#/components/pathItems/cancelWorkItem'
+
+  /api/oauth/requests/{id}:
+    $ref: './domains/mcpauth.yaml#/components/pathItems/request'
+  /api/oauth/requests/{id}/approve:
+    $ref: './domains/mcpauth.yaml#/components/pathItems/approve'
+  /api/oauth/requests/{id}/deny:
+    $ref: './domains/mcpauth.yaml#/components/pathItems/deny'
+  /api/oauth/grants:
+    $ref: './domains/mcpauth.yaml#/components/pathItems/grants'
+  /api/oauth/grants/{id}:
+    $ref: './domains/mcpauth.yaml#/components/pathItems/grant'
 
   /api/decisions:
     $ref: './domains/respond.yaml#/components/pathItems/listDecisions'

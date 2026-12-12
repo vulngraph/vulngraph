@@ -149,6 +149,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	mcpAuthSvc, mcpAuthHandler, err := newMCPAuth(ctx, getenv, pool, adminAudit, authHandler, bypassAuth)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	agentIdentityHandler := agentidentity.NewHandler(agentSvc, authHandler.ClientAddr,
 		auth.NewKeyedLimiter(agentidentity.DefaultExchangePerIPPerMinute, agentidentity.DefaultExchangePerIPPerMinute))
 	// Expired-session reaper. Deliberately a serve-pod ticker rather than a River
@@ -516,6 +520,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// A credential's tool limit may name only the tools MCP serves.
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
 	agentSvc.WithKnownTools(mcpHandler.IsTool)
+	if mcpAuthSvc != nil {
+		mcpAuthSvc.WithKnownTools(mcpHandler.IsTool)
+	}
 	srv := httpsrv.New(addr, httpsrv.Handlers{
 		Security: security,
 		Auth:     authHandler,
@@ -556,6 +563,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Policy:        policy.NewHandler(policySvc),
 		APIKey:        apikey.NewHandler(apiKeySvc),
 		AgentIdentity: agentIdentityHandler,
+		MCPAuth:       mcpAuthHandler,
 		Chat:          chatHandler,
 		CostData:      costdata.NewHandler(costdataSvc),
 		DriftData:     asset.NewDriftHandlerWithPool(assetCHRepo, pool),

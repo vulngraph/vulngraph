@@ -271,6 +271,8 @@ func (s *stubPlanner) DescribePlan(_ context.Context, connectorID string, action
 	return executor.PlanPreview{Plan: plan, PlanHash: executor.PlanFingerprint(plan), Params: params}, nil
 }
 
+func (s *stubPlanner) CheckApprover(auth.User) error { return nil }
+
 func agentCtx(ctx context.Context, userID, keyID string, role auth.Role) context.Context {
 	ctx = auth.ContextWithUser(ctx, auth.User{ID: uuidFor(userID), Email: userID + "@example.com", Role: role, AuthorityVersion: 1})
 	return auth.ContextWithAPIKey(ctx, auth.APIKeyRecord{ID: keyID, UserID: uuidFor(userID), Scope: "admin"})

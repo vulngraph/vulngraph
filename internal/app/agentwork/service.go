@@ -39,10 +39,11 @@ type Repo interface {
 	Cancel(ctx context.Context, id string, now time.Time) (WorkItem, error)
 }
 
-// Planner resolves a proposed action the way the executor will run it.
-// *executor.Service implements it.
+// Planner resolves a proposed action the way the executor will run it, and
+// says whether an admin may approve one now. *executor.Service implements it.
 type Planner interface {
 	DescribePlan(ctx context.Context, connectorID string, action executor.Action, params map[string]string) (executor.PlanPreview, error)
+	CheckApprover(u auth.User) error
 }
 
 // Auditor appends to the insert-only audit trail. *CHAuditRepo implements it.
@@ -395,9 +396,13 @@ func clampLimit(n int) int {
 // Decide records a person's decision on a pending proposal and queues it for
 // the agent: approve, deny, or ask for changes (with a reason). Admins on a
 // signed-in session only, and never on a proposal their own credential made:
-// the approval is the person's half of the two-person rule. Approving
+// the approval is the person's half of the two-person rule. Approving needs an
+// admin old enough to approve now (the executor measures the approval at the
+// time it was given, so waiting does not make a too-new one count), and
 // re-resolves the plan first; if the connector changed so the plan no longer
-// matches what the agent proposed, the proposal must be revised.
+// matches what the agent proposed, the proposal must be revised. An approval
+// of a destructive change, which includes starting a contained instance,
+// counts for at most DestructiveApprovalTTL.
 func (s *Service) Decide(ctx context.Context, id, status, reason string) (Proposal, error) {
 	c, err := personCaller(ctx, auth.RoleAdmin)
 	if err != nil {
@@ -425,6 +430,9 @@ func (s *Service) Decide(ctx context.Context, id, status, reason string) (Propos
 		if c.user.AuthorityVersion <= 0 {
 			return Proposal{}, fmt.Errorf("Decide: %w: your admin authority is not recorded", ErrForbidden)
 		}
+		if err := s.planner.CheckApprover(c.user); err != nil {
+			return Proposal{}, fmt.Errorf("Decide: %w: %s", ErrForbidden, strings.TrimPrefix(err.Error(), "executor: "))
+		}
 		preview, err := s.planner.DescribePlan(ctx, p.ConnectorID, executor.Action(p.Action), p.Params)
 		if err != nil {
 			return Proposal{}, fmt.Errorf("Decide: %w", planError(err))
@@ -432,7 +440,11 @@ func (s *Service) Decide(ctx context.Context, id, status, reason string) (Propos
 		if preview.PlanHash != p.PlanHash {
 			return Proposal{}, fmt.Errorf("Decide: %w: the plan now reads %q, not what was proposed; ask for changes", ErrWrongState, preview.Plan)
 		}
-		d.ApproverAuthority, d.ApprovalExpiresAt = c.user.AuthorityVersion, now.Add(s.approvalTTL)
+		ttl := s.approvalTTL
+		if preview.Destructive {
+			ttl = min(ttl, DestructiveApprovalTTL)
+		}
+		d.ApproverAuthority, d.ApprovalExpiresAt = c.user.AuthorityVersion, now.Add(ttl)
 	}
 	saved, err := s.repo.Decide(ctx, id, d, decisionNotice(p, d), now.Add(WorkItemTTL), now)
 	if err != nil {

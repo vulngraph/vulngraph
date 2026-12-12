@@ -121,6 +121,38 @@ func (r *CHAuditRepo) DecisionRunEvents(ctx context.Context, decisionID string, 
 	return out, nil
 }
 
+// countResourceRuns counts the intent rows of executions on one connector's
+// resource since a time. Every execution writes its intent row before the
+// cloud call and refuses to run without it, so a run that may have changed the
+// resource cannot be missing here. The ts lower bound keeps it a range read.
+const countResourceRuns = `
+	SELECT count()
+	FROM audit_events
+	WHERE ts >= ?
+	  AND action = 'executor.execute_intent'
+	  AND target_id = ?
+	  AND JSONExtractString(details, 'resource') = ?`
+
+// ResourceRunSince reports whether an execution on connectorID touched
+// resource at or after since.
+func (r *CHAuditRepo) ResourceRunSince(ctx context.Context, connectorID, resource string, since time.Time) (bool, error) {
+	qCtx, cancel := context.WithTimeout(ctx, auditReadTimeout)
+	defer cancel()
+	var n uint64
+	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			if err := rows.Scan(&n); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+		}
+		return rows.Err()
+	}, countResourceRuns, since.UTC(), connectorID, resource)
+	if err != nil {
+		return false, fmt.Errorf("ResourceRunSince: %w", err)
+	}
+	return n > 0, nil
+}
+
 // PGDecisionRuns stores each decision's execution state in Postgres
 // (decision_executions).
 type PGDecisionRuns struct {

@@ -19,8 +19,9 @@ import (
 // Vulngraph never executes a remediation without a person's explicit yes (ADR 087).
 // These guards hold that at the executor, structurally and behaviourally:
 //
-//   - TestOnlyHumanTransportsBuildExecutionRequests: no file outside the two
-//     transports a person drives writes an ExecutionRequest composite literal.
+//   - TestOnlyHumanTransportsBuildExecutionRequests: no file outside the
+//     transports a person drives writes an ExecutionRequest composite literal,
+//     and the agent transport hands its requests only to ExecuteApproved.
 //     It sees only literals; a zero-value var or new(ExecutionRequest) passes
 //     it, so the behavioural guarantee is the next test.
 //   - TestExecute_RefusesWithoutAPrincipal: a context with no authenticated
@@ -41,9 +42,22 @@ var humanTransports = map[string]string{
 		"the destructive subset still needs a second admin's grant, and so does every action on an API key",
 	"internal/app/mcp/tools_cloud.go": "MCP execute_action: an LLM client may hold the admin key, so every request " +
 		"carries RequireGrant and runs only with a grant a DIFFERENT admin minted",
-	"internal/app/mcp/tools_agent.go": "MCP execute_proposal: the request carries RequireGrant and goes only to " +
-		"ExecuteApproved, which mints the grant from a DIFFERENT admin's recorded approval of exactly this plan",
+	// The agent's own credential sends this request, and no person is on the
+	// call. It is here because the yes was given earlier by a person: an admin on
+	// a signed-in session (agentwork.Decide is RequireSession and refuses the
+	// proposer's owner) approved exactly this plan, and ExecuteApproved re-checks
+	// that approval and mints the grant from it (ADR 087's 2026-12-12 amendment).
+	// That holds only while the request goes nowhere but ExecuteApproved, which
+	// storedApprovalOnly pins.
+	"internal/app/mcp/tools_agent.go": "MCP execute_proposal: a person approved this plan on a signed-in session " +
+		"in the agent queue; the request carries RequireGrant and goes only to ExecuteApproved, which mints the grant " +
+		"from that DIFFERENT admin's recorded approval of exactly this plan",
 }
+
+// storedApprovalOnly lists the transports whose requests may be passed only,
+// directly, to ExecuteApproved: there is no person on the call, so Execute
+// with a token from anywhere else would be a change nobody approved.
+var storedApprovalOnly = map[string]bool{"internal/app/mcp/tools_agent.go": true}
 
 // grantRequired lists the transports whose requests must set RequireGrant:
 // true — the ones an agent, not a person, may be typing into.
@@ -113,6 +127,38 @@ func TestOnlyHumanTransportsBuildExecutionRequests(t *testing.T) {
 					"mutate without a different admin's grant", file)
 		}
 	}
+	for file := range storedApprovalOnly {
+		parsed, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, file), nil, 0)
+		require.NoError(t, err)
+		passed := literalsPassedTo(parsed, "ExecuteApproved")
+		for _, lit := range sites[file] {
+			require.Truef(t, passed[lit.Pos()],
+				"%s builds an ExecutionRequest that is not passed straight to ExecuteApproved — no person is on this "+
+					"call, so the request may run only on a person's stored approval", file)
+		}
+	}
+}
+
+// literalsPassedTo returns the positions of the composite literals passed
+// directly as an argument to a method named method.
+func literalsPassedTo(file *ast.File, method string) map[token.Pos]bool {
+	out := map[token.Pos]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != method {
+			return true
+		}
+		for _, arg := range call.Args {
+			if lit, ok := arg.(*ast.CompositeLit); ok {
+				out[lit.Pos()] = true
+			}
+		}
+		return true
+	})
+	return out
 }
 
 // executionRequestLiterals returns the ExecutionRequest composite literals in

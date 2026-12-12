@@ -2,6 +2,7 @@ package agentwork
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -185,7 +186,36 @@ func (s *Service) Queue(ctx context.Context, kinds []string, limit int) ([]WorkI
 	if err != nil {
 		return nil, fmt.Errorf("Queue: %w", err)
 	}
-	return items, nil
+	if !scoped {
+		return items, nil
+	}
+	// A review item's title is the plan, so an account-limited agent sees one
+	// only when the change runs in its accounts, however it was addressed.
+	out := items[:0]
+	for _, w := range items {
+		err := s.reviewInScope(ctx, c, w)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("Queue: %w", err)
+		}
+		out = append(out, w)
+	}
+	return out, nil
+}
+
+// reviewInScope is proposalInScope for the proposal a review item is about;
+// any other item passes. A proposal gone from storage reads as absent.
+func (s *Service) reviewInScope(ctx context.Context, c caller, w WorkItem) error {
+	if w.Kind != KindReview {
+		return nil
+	}
+	p, err := s.repo.GetProposal(ctx, w.SubjectID)
+	if err != nil {
+		return err
+	}
+	return s.proposalInScope(ctx, c, p)
 }
 
 // Claim takes a work item for LeaseTTL; claiming one already held renews the
@@ -200,6 +230,15 @@ func (s *Service) Claim(ctx context.Context, id string) (WorkItem, error) {
 	}
 	now := s.now()
 	_, scoped := estatescope.From(ctx)
+	if scoped {
+		item, err := s.repo.GetWorkItem(ctx, id)
+		if err != nil {
+			return WorkItem{}, fmt.Errorf("Claim: %w", err)
+		}
+		if err := s.reviewInScope(ctx, c, item); err != nil {
+			return WorkItem{}, fmt.Errorf("Claim: %w", err)
+		}
+	}
 	w, err := s.repo.Claim(ctx, id, c.agent, scoped, now.Add(LeaseTTL), now)
 	if err != nil {
 		return WorkItem{}, fmt.Errorf("Claim: %w", err)
@@ -245,6 +284,7 @@ func (s *Service) Release(ctx context.Context, id string) (WorkItem, error) {
 	if err != nil {
 		return WorkItem{}, fmt.Errorf("Release: %w", err)
 	}
+	s.record(ctx, c, AuditWorkRelease, AuditTargetWork, w.ID, workDetails(w))
 	return w, nil
 }
 
@@ -303,8 +343,12 @@ func (s *Service) SweepStaleExecutions(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("SweepStaleExecutions: %w", err)
 	}
+	system := caller{user: auth.User{ID: AuditActorSystem}}
 	for _, id := range ids {
 		log.FromContext(ctx).Warn().Str("proposal_id", id).Msg("agentwork: a run was cut off before its result was recorded; its outcome is unknown")
+		s.record(ctx, system, AuditExecuteSwept, AuditTargetProp, id, map[string]any{
+			"proposal_id": id, "outcome": StatusOutcomeUnknown, "started_before": now.Add(-StaleExecutionAfter).UTC().Format(time.RFC3339),
+		})
 	}
 	return nil
 }

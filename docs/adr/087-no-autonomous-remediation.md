@@ -1,6 +1,6 @@
 # ADR 087 — No autonomous remediation: Vulngraph proposes, a person says yes
 
-**Status:** accepted (2026-10-07) · amended 2026-10-08 (approve and run), 2026-12-10 (second admin is a signed-in person) · supersedes in part ADR 005, 006, 030, 080, 082 and 085
+**Status:** accepted (2026-10-07) · amended 2026-10-08 (approve and run), 2026-12-10 (second admin is a signed-in person), 2026-12-12 (stored approvals of agent proposals) · supersedes in part ADR 005, 006, 030, 080, 082 and 085
 
 ## Context
 
@@ -141,6 +141,37 @@ they checked the resource. Both routes are also wrapped in `RequireSession`. Pin
 `TestRunDecisionREST_APIKey_403` and `TestHighImpactWritesRequireSession`. The raw executor
 endpoints are unchanged: a key may still execute with a grant a different admin minted for it
 from a session, because that admin minted it for that agent's execution.
+
+### Stored approvals of agent proposals
+
+*Amendment (2026-12-12).* ADR 104 lets an agent carry out a fix a person approved in the agent
+queue, later, on its own credential. That changes three things this ADR states, so they are
+recorded here rather than left implied:
+
+- **Where the grant comes from.** The person's yes is a stored approval in Postgres
+  (`agent_proposals`): the approving admin, their authority version, the hash of the plan they
+  read and when they approved. It is not a grant. The grant is minted **at execution**, inside
+  the agent's API-key or agent-token request (`executor.ExecuteApproved`), for the approving
+  admin, and then spent through `Execute` like any other. "An API key can never mint a grant"
+  still holds for `Service.Approve`; `ExecuteApproved` is the one place a grant is minted on a
+  key's request, and it mints only from a different admin's stored approval.
+- **How long a yes lasts.** A grant lives 10 minutes. A stored approval lives
+  `AGENT_APPROVAL_TTL` (24 hours by default, at most 7 days), and at most one hour for a
+  destructive change, which includes `ec2_start`. It is void sooner when a newer revision
+  supersedes it, when the approver is disabled, demoted or their authority changes, when the
+  plan or its account no longer resolves to the hash they approved, or when any executor run
+  touched the same resource after the approval (an approved `ec2_start` must not undo a
+  containment someone ran since).
+- **When the age floor is measured.** At approval as well as at execution. `agentwork.Decide`
+  refuses an admin who has not held admin for the minimum age, and `ExecuteApproved` checks the
+  approver's tenure as of `ApprovedAt`, so an approval from an admin minutes old never comes to
+  count by waiting a day.
+
+The approval is still a person's explicit yes on a signed-in session (`RequireSession`), never
+the proposing credential's owner, so the rule this ADR exists for is unchanged: nothing
+state-changing runs without a person. `internal/app/mcp/tools_agent.go` is on the
+`TestOnlyHumanTransportsBuildExecutionRequests` allowlist for that reason, with `RequireGrant`
+set, and its requests go only to `ExecuteApproved`.
 
 ## Alternatives considered
 

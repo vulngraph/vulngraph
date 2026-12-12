@@ -215,6 +215,40 @@ func TestCHAuditRepo_DecisionAudit(t *testing.T) {
 	require.Equal(t, AuditActionExecuteIntent, events[1].Action)
 }
 
+// Only an intent row on the same connector and resource, at or after the
+// approval, counts as a run since it.
+func TestCHAuditRepo_ResourceRunSince(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	repo := NewCHAuditRepo(ch)
+
+	conn := "it-conn-res-" + time.Now().Format("150405.000000")
+	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE audit_events DELETE WHERE target_id = ?", conn) })
+	ts := time.Now().UTC().Truncate(time.Second)
+	for i, e := range []AuditEvent{
+		{TS: ts, Action: AuditActionExecuteIntent, Details: `{"resource":"aws-ec2-instance:eu-west-1/i-1"}`},
+		{TS: ts.Add(time.Second), Action: AuditActionDryRun, Details: `{"resource":"aws-ec2-instance:eu-west-1/i-2"}`},
+	} {
+		e.Actor, e.TargetType, e.TargetID = "a", AuditTargetConnector, conn
+		require.NoError(t, repo.RecordAudit(ctx, e), i)
+	}
+	for _, c := range []struct {
+		resource string
+		since    time.Time
+		want     bool
+	}{
+		{"aws-ec2-instance:eu-west-1/i-1", ts, true},
+		{"aws-ec2-instance:eu-west-1/i-1", ts.Add(time.Second), false},
+		{"aws-ec2-instance:eu-west-1/i-2", ts, false},
+	} {
+		got, err := repo.ResourceRunSince(ctx, conn, c.resource, c.since)
+		require.NoError(t, err)
+		require.Equal(t, c.want, got, "%s since %s", c.resource, c.since)
+	}
+}
+
 // Single use is enforced by the primary key, so it is exercised against real
 // Postgres: the second redemption of a grant affects no row.
 func TestPGGrantLedger_RedeemsOnce(t *testing.T) {

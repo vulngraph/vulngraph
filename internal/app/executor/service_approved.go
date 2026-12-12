@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -17,7 +18,10 @@ import (
 // fresh grant for that admin and runs the change through Execute, so every
 // check a grant gets still applies: the approver differs from the agent's
 // owner, the approver's authority is current, both accounts are old enough,
-// the grant is spent once, and the intent row is written first.
+// the grant is spent once, and the intent row is written first. On top of
+// those, the approver must have been old enough when they approved, and no
+// other executor run may have touched the resource since: an approval of
+// ec2_start must not undo a containment someone ran after it was given.
 
 // StoredApproval is a person's recorded approval of one plan.
 type StoredApproval struct {
@@ -44,9 +48,71 @@ func (s *Service) WithPrincipals(p PrincipalLookup) *Service {
 	return s
 }
 
-// PlanFingerprint is the hash a grant binds to, for a caller that stores an
-// approval of plan text and must later show it is the same plan.
+// RunHistory reads the executor's own intent rows. *CHAuditRepo implements it.
+type RunHistory interface {
+	// ResourceRunSince reports whether any execution on the connector touched
+	// the resource (resourceKey) at or after since.
+	ResourceRunSince(ctx context.Context, connectorID, resource string, since time.Time) (bool, error)
+}
+
+// WithRunHistory wires the run lookup ExecuteApproved needs. Without it every
+// stored approval is refused.
+func (s *Service) WithRunHistory(h RunHistory) *Service {
+	s.runs = h
+	return s
+}
+
+// PlanFingerprint is the hash a stored approval binds to: of the PlanPreview
+// text, for a caller that stores an approval of it and must later show it is
+// the same plan.
 func PlanFingerprint(plan string) string { return hashPlan(plan) }
+
+// resourceRef names what an action changes, the same for every action on it
+// (ec2_stop and ec2_start name one instance), so a run of any of them is seen
+// by an approval of another.
+type resourceRef struct {
+	kind   string
+	params []string
+}
+
+var resourceOf = map[Action]resourceRef{
+	ActionSGRuleRemove:       {"aws-security-group", []string{ParamRegion, ParamGroupID}},
+	ActionIAMKeyDisable:      {"aws-iam-access-key", []string{ParamUsername, ParamKeyID}},
+	ActionEC2Stop:            {"aws-ec2-instance", []string{ParamRegion, ParamInstanceID}},
+	ActionEC2Start:           {"aws-ec2-instance", []string{ParamRegion, ParamInstanceID}},
+	ActionS3BlockPublic:      {"aws-s3-bucket", []string{ParamBucketName}},
+	ActionGCPSAKeyDisable:    {"gcp-sa-key", []string{ParamKeyName}},
+	ActionGCPFirewallRemove:  {"gcp-firewall-rule", []string{ParamProject, ParamFirewallRule}},
+	ActionAzureNSGRuleRemove: {"azure-nsg", []string{ParamSubscriptionID, ParamResourceGroup, ParamNSGName}},
+}
+
+// resourceKey is the resource a resolved action changes, as intent rows
+// record it. An action with no entry gets its own name, so it still never
+// matches another action's resource by accident.
+func resourceKey(action Action, p map[string]string) string {
+	ref, ok := resourceOf[action]
+	if !ok {
+		return "action:" + string(action)
+	}
+	vals := make([]string, 0, len(ref.params))
+	for _, k := range ref.params {
+		vals = append(vals, p[k])
+	}
+	return ref.kind + ":" + strings.Join(vals, "/")
+}
+
+// previewPlan is the plan text with the account the change runs in, so the
+// person approving reads it and the stored approval's hash binds it: a
+// connector repointed at another account between approval and execution no
+// longer matches.
+func previewPlan(c connector.Connector, planned string) string {
+	account := executionAccount(c)
+	if account == "" {
+		return planned
+	}
+	label := map[connector.Type]string{connector.TypeAWS: "AWS account", connector.TypeGCP: "GCP project", connector.TypeAzure: "Azure subscription"}[c.Type]
+	return planned + " [in " + label + " " + account + "]"
+}
 
 // PlanPreview is what a proposed action would change, resolved against the
 // connector it would run on.
@@ -88,7 +154,7 @@ func (s *Service) DescribePlan(ctx context.Context, connectorID string, action A
 	if err != nil {
 		return PlanPreview{}, err
 	}
-	plan := spec.describe(c, p)
+	plan := previewPlan(c, spec.describe(c, p))
 	return PlanPreview{Plan: plan, PlanHash: hashPlan(plan), Destructive: spec.destructive(p), Params: p, Account: executionAccount(c)}, nil
 }
 
@@ -119,8 +185,10 @@ func (s *Service) grantFromApproval(ctx context.Context, req ExecutionRequest, a
 		return "", fmt.Errorf("%w: no approval seam is configured", ErrApprovalRequired)
 	case s.principals == nil:
 		return "", fmt.Errorf("%w: approver lookup is not configured, so a stored approval cannot be checked", ErrApprovalRequired)
-	case a.ApproverID == "" || a.AuthorityVersion <= 0 || a.PlanHash == "":
-		return "", fmt.Errorf("%w: the approval does not name its approver, authority and plan", ErrApprovalInvalid)
+	case s.runs == nil:
+		return "", fmt.Errorf("%w: run history is not configured, so a stored approval cannot be checked", ErrApprovalRequired)
+	case a.ApproverID == "" || a.AuthorityVersion <= 0 || a.PlanHash == "" || a.ApprovedAt.IsZero():
+		return "", fmt.Errorf("%w: the approval does not name its approver, authority, plan and time", ErrApprovalInvalid)
 	}
 	now := s.now().UTC()
 	if !now.Before(a.ExpiresAt) {
@@ -130,12 +198,25 @@ func (s *Service) grantFromApproval(ctx context.Context, req ExecutionRequest, a
 	if err != nil {
 		return "", fmt.Errorf("ExecuteApproved: load connector: %w", err)
 	}
-	planned, _, err := Plan(c, req.Action, req.Params)
+	spec, ok := specs[req.Action]
+	if !ok || c.Type != spec.connectorType {
+		return "", fmt.Errorf("%w: %s cannot run on connector %s", ErrCapabilityMissing, req.Action, c.ID)
+	}
+	resolved, err := spec.resolve(c, req.Params)
 	if err != nil {
 		return "", err
 	}
-	if hashPlan(planned) != a.PlanHash {
-		return "", fmt.Errorf("%w: the change no longer matches the plan that was approved: %s", ErrApprovalInvalid, planned)
+	planned := spec.describe(c, resolved)
+	if shown := previewPlan(c, planned); hashPlan(shown) != a.PlanHash {
+		return "", fmt.Errorf("%w: the change no longer matches the plan that was approved: %s", ErrApprovalInvalid, shown)
+	}
+	resource := resourceKey(req.Action, resolved)
+	touched, err := s.runs.ResourceRunSince(ctx, c.ID, resource, a.ApprovedAt)
+	if err != nil {
+		return "", fmt.Errorf("%w: cannot tell whether another change touched %s since the approval: %w", ErrAuditUnavailable, resource, err)
+	}
+	if touched {
+		return "", fmt.Errorf("%w: another change ran on %s after this was approved; ask for a new approval", ErrApprovalInvalid, resource)
 	}
 	u, err := s.principals.GetUserByID(ctx, a.ApproverID)
 	if err != nil {
@@ -150,6 +231,9 @@ func (s *Service) grantFromApproval(ctx context.Context, req ExecutionRequest, a
 		return "", fmt.Errorf("%w: the approving admin's authority changed since they approved", ErrApprovalInvalid)
 	}
 	approver := Principal{ID: u.ID, Name: u.Email, CreatedAt: u.CreatedAt, AdminSince: u.AdminSince, AuthorityVersion: u.AuthorityVersion}
+	if err := s.checkAccountAgeAt(approver, "approving", a.ApprovedAt); err != nil {
+		return "", fmt.Errorf("when they approved: %w", err)
+	}
 	if err := s.checkAccountAge(approver, "approving"); err != nil {
 		return "", err
 	}
@@ -158,4 +242,11 @@ func (s *Service) grantFromApproval(ctx context.Context, req ExecutionRequest, a
 		return "", fmt.Errorf("ExecuteApproved: %w", err)
 	}
 	return approval.Token, nil
+}
+
+// CheckApprover refuses an admin who could not approve a two-person action
+// now: unknown or too short an admin tenure. agentwork checks it when a person
+// approves a proposal, so an approval that could never count is not stored.
+func (s *Service) CheckApprover(u auth.User) error {
+	return s.checkAccountAge(Principal{ID: u.ID, Name: u.Email, CreatedAt: u.CreatedAt, AdminSince: u.AdminSince, AuthorityVersion: u.AuthorityVersion}, "approving")
 }

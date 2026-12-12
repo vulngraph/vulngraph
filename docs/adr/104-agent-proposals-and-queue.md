@@ -11,7 +11,10 @@ decision. An agent had no way to put a fix in front of a person, to learn what t
 to change the fix when asked, or to ask another agent to check it. People had no way to hand an
 agent work.
 
-ADR 087 is unchanged: only a person's explicit yes runs a state-changing action.
+ADR 087's rule holds: only a person's explicit yes runs a state-changing action. How that yes is
+stored and later turned into a grant departs from what ADR 087 described for grants (minted on a
+signed-in session, living 10 minutes, never on an API key's request), so ADR 087 carries an
+amendment (2026-12-12) for it.
 
 ## Decision
 
@@ -32,18 +35,43 @@ tokens change on every exchange) or `key:<id>` for an API key.
 
 **A person decides, on a session.** Approve, deny or ask for changes is admin-only and
 session-only (`RequireSession`); a deny or a request for changes needs a reason. Nobody decides a
-proposal their own credential made. Approving re-resolves the plan and refuses when it no longer
-reads as proposed. An approval records the approver, their authority version and an expiry
-(`AGENT_APPROVAL_TTL`, 24 hours by default, at most 7 days).
+proposal their own credential made. Approving needs an admin who has held admin for the minimum
+age (`EXECUTOR_APPROVER_MIN_ACCOUNT_AGE`), re-resolves the plan, and refuses when it no longer
+reads as proposed. An approval records the approver, their authority version, when they approved
+and an expiry (`AGENT_APPROVAL_TTL`, 24 hours by default, at most 7 days; at most
+`DestructiveApprovalTTL`, one hour, for a destructive change such as `ec2_stop` or `ec2_start`).
+
+**The plan names the account.** The plan a proposal stores and a person reads ends with the
+account the change runs in (`[in AWS account …]`, the GCP project or the Azure subscription), and
+its hash covers it. An execution role repointed at another account after the approval no longer
+matches, whoever carries the approval out.
 
 **The agent carries it out, through the executor.** `execute_proposal` moves an approved,
 unexpired proposal to `executing` with a conditional update, so it runs once. It then calls
 `executor.ExecuteApproved` with the stored approval. The executor refuses unless the approver
-still exists, is enabled, is an admin, has the same authority version and has held admin for the
-minimum age, and the plan resolves to the same hash. It then mints a grant for that approver and
+still exists, is enabled, is an admin and has the same authority version, had held admin for the
+minimum age when they approved and still has, the plan resolves to the same hash, and no executor
+run touched the same resource since the approval. It then mints a grant for that approver and
 runs the change through `Execute`, so every existing check applies: the executor's principal (the
 agent's owner) differs from the approver, the grant is spent once in the ledger, and the intent
 row is written before the cloud call. A refusal or a failure is final for that revision.
+
+**A later run on the resource voids the approval.** Every execution's intent row, written before
+the cloud call and required for it, records the resource it changes (`resource`: the instance,
+the security group, the bucket, the key, the rule's NSG; one value for `ec2_stop` and
+`ec2_start`). `ExecuteApproved` refuses when any intent row on the same connector and resource
+is newer than the approval, and refuses when it cannot read the trail. So an approved
+`ec2_start` cannot undo a containment someone ran after it was approved, and two approved
+changes to one resource cannot both run on the strength of the state each was approved against.
+Checking at execution rather than voiding approvals when a run lands keeps it to one place every
+path passes through, with no second write that a crash could lose. Intent rows written before
+this field existed carry no resource, which only matters for approvals given before the upgrade.
+
+**An account-limited agent sees reviews only in its accounts.** A review item's title is the
+plan, so `get_agent_queue` drops, and `claim_work_item` refuses, a review whose proposal runs
+outside a limited agent's accounts, however the item was addressed. The proposal's scope is not
+checked against the assignee's when the review is requested: the assignee's limits live with its
+credential, and the queue check holds for every assignee.
 
 **Why a stored approval rather than a token.** A grant token handed to the agent would have to sit
 at rest until the agent picked it up, and would outlive the ten-minute grant TTL that bounds a

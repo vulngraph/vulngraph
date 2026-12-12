@@ -342,7 +342,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithAudit(executor.NewCHAuditRepo(ch)).
 		WithApprovals(executorApprover).
 		WithMinApproverAge(approverMinAge).
-		WithPrincipals(authRepo)
+		WithPrincipals(authRepo).
+		WithRunHistory(executor.NewCHAuditRepo(ch))
 	agentApprovalTTL := agentwork.DefaultApprovalTTL
 	if v := getenv("AGENT_APPROVAL_TTL"); v != "" {
 		if agentApprovalTTL, err = time.ParseDuration(v); err != nil || agentApprovalTTL <= 0 || agentApprovalTTL > agentwork.MaxApprovalTTL {

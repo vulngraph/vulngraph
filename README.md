@@ -5,7 +5,7 @@
   <img alt="Vulngraph" src="docs/images/logo-light.svg" width="420">
 </picture>
 
-**An open-source security graph for product security, cloud security, and detection and response.**
+**The security context layer for your team and your agents: one graph of your cloud, code and identities.**
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/vulngraph/vulngraph/badge)](https://scorecard.dev/viewer/?uri=github.com/vulngraph/vulngraph)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -16,16 +16,21 @@
 
 Vulngraph is a **self-hosted security graph for your cloud**: a map of how your servers,
 accounts, permissions, code repositories and software connect, together with their security
-findings and change history. It shows which problems an attacker could actually reach, so
-you fix those first.
-Product security teams can trace software and repositories to exposed workloads. Cloud security teams
-can investigate posture, identities and access paths. Detection and response teams can run scheduled
-graph detections, investigate changes, and review proposed actions with evidence.
+findings and change history. Observations are stored in ClickHouse and served from an in-memory
+graph. It shows which problems an attacker could actually reach, so you fix those first.
 
-The map stays current through scheduled collection and event triggers from your providers, at a
-predictable self-hosting cost. Inspect it in the web UI, query it with Cypher, or give your own
-agents read access through MCP. Optional AI features help explain the evidence and propose fixes.
-A person approves every cloud remediation.
+People work in the web UI and with read-only Cypher. **Agents get the same evidence over MCP.**
+Connect Claude, Cursor, Codex or your own agent with OAuth or an API key, and limit each one to
+some tools and some cloud accounts; the graph engine hides everything else, Cypher included. An
+agent can investigate, propose a fix, ask another agent for a second opinion and work a queue your
+team hands it. A person approves every change, and the agent then carries it out with credentials
+scoped to that one change for 15 minutes.
+
+Product security teams trace software and repositories to exposed workloads. Cloud security teams
+investigate posture, identities and access paths. Detection and response teams run scheduled
+graph detections, investigate changes, and review proposed actions with evidence. The map stays
+current through scheduled collection and event triggers from your providers, at a predictable
+self-hosting cost.
 
 **The map works without an LLM.** Inventory, graph queries, checks and deterministic scoring do not
 incur inference charges. Hosted or local models are optional; external agents can use deterministic
@@ -43,12 +48,17 @@ notifications from your cloud providers.
   then inspect the evidence and relationships behind the score.
 - **Investigate across systems.** Which exposed workload can reach an administrator role? Where is a
   vulnerable package running, and which repository ships it? Follow those relationships in one graph.
-- **Put AI to work on the evidence.** Investigation chat, natural-language graph queries and MCP are
-  built in. Read-scoped API keys let external agents query inventory without holding your cloud credentials.
-  Admins can verify uncertain evidence with audited, read-only cloud calls. Notes on an asset or a
-  finding record why it is the way it is for people and assistants, and never change a score.
-- **Keep control of changes.** Connectors start read-only. Proposed fixes require human approval;
-  an API key cannot approve its own action. Credentials are isolated and actions are audited.
+- **Give agents the context, not the keys.** An MCP endpoint with an estate overview, one-call
+  investigations, read-only Cypher and finding lists. Agents connect with OAuth (you approve each one
+  and choose its role) or an API key, never with your cloud credentials, and can be limited to some
+  tools and accounts ([agent access](https://docs.vulngraph.ai/agent-access/)). Notes an agent leaves
+  stay proposed until a person confirms them.
+- **Let agents fix, with a person deciding.** An agent proposes a fix as the executor's own plan; a
+  person approves, denies or asks for changes; other agents can review it. An approved fix runs once,
+  with a cloud session limited to that action on that resource. Nothing changes without a person's
+  approval, and every step is audited.
+- **Put AI to work on the evidence.** Investigation chat and natural-language graph queries are built in.
+  Admins can verify uncertain evidence with audited, read-only cloud calls.
 - **Inspect the evidence.** Coverage and observation times show what each finding is based on, and
   missing data is reported as unknown, never as clean
   ([known limitations](https://docs.vulngraph.ai/known-limitations/)).

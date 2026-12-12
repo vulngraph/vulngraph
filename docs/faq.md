@@ -12,7 +12,8 @@ plain-English query box, chat and fix proposals, and it only proposes
 **Can I use a cheaper model or an external agent?** Yes, through the documented provider or MCP
 interfaces. `LLM_FAST_MODEL` currently selects only CT phishing triage; it does not automatically
 reroute every feature. An external agent can call deterministic tools without a second Vulngraph model
-call. Its own inference cost is separate. Cheaper hosted and local models still need task-specific
+call. Its own inference cost is separate. Agents connect with OAuth or an API key and can be limited
+to some tools and accounts ([agent access](agent-access.md)). Cheaper hosted and local models still need task-specific
 quality checks; see [cost controls](llm-providers.md#controlling-inference-cost).
 
 **What leaves my network?** Only what [the egress list](configuration.md#network-egress) shows, each

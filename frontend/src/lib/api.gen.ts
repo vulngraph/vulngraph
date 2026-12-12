@@ -883,7 +883,7 @@ export interface paths {
         put?: never;
         /**
          * Ask agents for a second opinion on a proposal (analyst or admin)
-         * @description Queues a review item for any agent but the proposer, or for the one agent assignee names (identity:<id> or key:<id>). Only a proposal waiting for a decision can be reviewed (409 otherwise).
+         * @description Queues a review item for any agent but the proposer, or for the one agent assignee names (identity:<id>, oauth:<grant id> or key:<id>). Only a proposal waiting for a decision can be reviewed (409 otherwise).
          */
         post: operations["requestAgentReview"];
         delete?: never;
@@ -925,6 +925,103 @@ export interface paths {
         /** Withdraw an unfinished work item (admin, signed-in session) */
         post: operations["cancelAgentWorkItem"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oauth/requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a pending MCP client consent (session only)
+         * @description What a client asked for, for the consent page: its name, the redirect URI its code would go to (loopback is true for a local listener) and the role it asked for. max_role is the highest role the signed-in person can grant. A consent expires 10 minutes after the client asked. A request authenticated with an API key or token gets 403.
+         */
+        get: operations["getOAuthRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oauth/requests/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a pending MCP client (session only)
+         * @description Grants the client a role no higher than it asked for or the person holds, with optional tool and account limits (ADR 105), and returns the redirect URI carrying the authorization code. The client's token acts as the person, works only on POST /api/mcp, and is capped at the person's current role whenever it is used.
+         */
+        post: operations["approveOAuthRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oauth/requests/{id}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refuse a pending MCP client (session only) */
+        post: operations["denyOAuthRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oauth/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connected MCP clients (session only)
+         * @description The signed-in person's live grants; all=true lists everyone's, for an admin.
+         */
+        get: operations["listOAuthGrants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oauth/grants/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect an MCP client (session only)
+         * @description Revokes the grant and every code and token issued under it. A person revokes their own; an admin, anyone's.
+         */
+        delete: operations["revokeOAuthGrant"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3514,7 +3611,7 @@ export interface components {
             plan: string;
             destructive: boolean;
             rationale: string;
-            /** @description The proposing credential, identity:<id> or key:<id>. */
+            /** @description The proposing credential, identity:<id>, oauth:<grant id> or key:<id>. */
             agent: string;
             /** @description That credential's owner. */
             proposed_by: string;
@@ -3556,6 +3653,41 @@ export interface components {
             /** Format: date-time */
             completed_at: string | null;
             result: string;
+        };
+        OAuthConsent: {
+            id: string;
+            client_id: string;
+            /** @description Chosen by the client when it registered; not verified. */
+            client_name: string;
+            redirect_uri: string;
+            redirect_host: string;
+            /** @description The code goes to a listener on this machine. */
+            loopback: boolean;
+            /** @enum {string} */
+            requested_role: "read" | "write" | "admin";
+            /** @enum {string} */
+            max_role: "read" | "write" | "admin";
+            resource: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        OAuthRedirect: {
+            redirect_to: string;
+        };
+        OAuthGrant: {
+            id: string;
+            client_id: string;
+            client_name: string;
+            redirect_uris: string[];
+            user_id: string;
+            /** @enum {string} */
+            role: "read" | "write" | "admin";
+            allowed_tools?: string[];
+            allowed_accounts?: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_used_at: string | null;
         };
         /**
          * @description The executor action that would carry out the decision's plan, for the
@@ -6469,7 +6601,7 @@ export interface operations {
                     subject_id: string;
                     title: string;
                     instructions?: string;
-                    /** @description One agent (identity:<id> or key:<id>); empty is any agent. */
+                    /** @description One agent (identity:<id>, oauth:<grant id> or key:<id>); empty is any agent. */
                     assignee?: string;
                 };
             };
@@ -6514,6 +6646,140 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getOAuthRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pending consent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthConsent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveOAuthRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    role: "read" | "write" | "admin";
+                    allowed_tools?: string[] | null;
+                    allowed_accounts?: string[] | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Where to send the browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthRedirect"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    denyOAuthRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where to send the browser (the client is told access_denied). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthRedirect"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listOAuthGrants: {
+        parameters: {
+            query?: {
+                all?: "true" | "false";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Live grants, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["OAuthGrant"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    revokeOAuthGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listDecisions: {

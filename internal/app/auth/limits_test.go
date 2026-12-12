@@ -96,3 +96,40 @@ func TestRequireAuth_LimitedCredentialIsConfinedToMCP(t *testing.T) {
 	assert.Equal(t, http.StatusOK, code)
 	assert.False(t, scoped)
 }
+
+// With MCP OAuth on, a 401 on the MCP endpoint names the resource metadata
+// (RFC 9728 section 5.1); other routes and an off server send no challenge.
+// An OAuth token reaches only the MCP endpoint, even with no limits.
+func TestRequireAuth_MCPOAuthChallengeAndConfinement(t *testing.T) {
+	exp := time.Now().Add(time.Hour)
+	tokens := fakeKeys{"gpo_tok": {ID: "g1", UserID: "u1", Scope: "read", OwnerEmail: "a@corp.example", OwnerRole: RoleAdmin, ExpiresAt: exp, OAuthGrantID: "g1"}}
+	run := func(h *Handler, key, pattern, method, path string) *httptest.ResponseRecorder {
+		mux := http.NewServeMux()
+		mux.HandleFunc(pattern, h.RequireAuth(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+		req := httptest.NewRequest(method, path, nil)
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	on := NewHandler(NewService(newFakeRepo())).WithOAuthTokens(tokens, "https://vg.example/.well-known/oauth-protected-resource/api/mcp")
+
+	rec := run(on, "", "POST /api/mcp", http.MethodPost, "/api/mcp")
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Equal(t, `Bearer resource_metadata="https://vg.example/.well-known/oauth-protected-resource/api/mcp", scope="vulngraph:read vulngraph:write vulngraph:admin"`, rec.Header().Get("WWW-Authenticate"))
+	rec = run(on, "gpo_unknown", "POST /api/mcp", http.MethodPost, "/api/mcp")
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Contains(t, rec.Header().Get("WWW-Authenticate"), `error="invalid_token"`)
+	rec = run(on, "", "GET /api/findings", http.MethodGet, "/api/findings")
+	assert.Empty(t, rec.Header().Get("WWW-Authenticate"), "only the MCP endpoint challenges")
+	rec = run(NewHandler(NewService(newFakeRepo())), "", "POST /api/mcp", http.MethodPost, "/api/mcp")
+	assert.Empty(t, rec.Header().Get("WWW-Authenticate"), "no challenge while MCP OAuth is off")
+
+	assert.Equal(t, http.StatusOK, run(on, "gpo_tok", "POST /api/mcp", http.MethodPost, "/api/mcp").Code)
+	assert.Equal(t, http.StatusForbidden, run(on, "gpo_tok", "GET /api/findings", http.MethodGet, "/api/findings").Code,
+		"an OAuth token was issued for the MCP endpoint alone")
+	assert.Equal(t, http.StatusUnauthorized, run(NewHandler(NewService(newFakeRepo())), "gpo_tok", "POST /api/mcp", http.MethodPost, "/api/mcp").Code,
+		"with MCP OAuth off a gpo_ token is not accepted")
+}

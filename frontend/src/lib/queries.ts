@@ -47,6 +47,9 @@ import {
   type Suppression,
   type User,
   type UserList,
+  OAuthConsent,
+  OAuthGrant,
+  OAuthRedirect,
 } from "./api";
 
 export const meQuery = queryOptions({
@@ -1124,6 +1127,47 @@ export function useDeleteAPIKey() {
   return useMutation({
     mutationFn: (id: string) => api.del<void>(`/api/keys/${encodeURIComponent(id)}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }),
+  });
+}
+
+// ── MCP OAuth (ADR 106) ───────────────────────────────────────────────────────
+
+export function useOAuthRequest(id: string) {
+  return useQuery({
+    queryKey: ["oauth-request", id],
+    queryFn: () => api.get<OAuthConsent>(`/api/oauth/requests/${encodeURIComponent(id)}`),
+    enabled: id !== "",
+    retry: false,
+  });
+}
+
+export function useDecideOAuthRequest() {
+  return useMutation({
+    mutationFn: (d: { id: string; approve: boolean; role?: string; allowed_tools?: string[] | null; allowed_accounts?: string[] | null }) =>
+      d.approve
+        ? api.post<OAuthRedirect>(`/api/oauth/requests/${encodeURIComponent(d.id)}/approve`, {
+            role: d.role,
+            allowed_tools: d.allowed_tools ?? null,
+            allowed_accounts: d.allowed_accounts ?? null,
+          })
+        : api.post<OAuthRedirect>(`/api/oauth/requests/${encodeURIComponent(d.id)}/deny`),
+  });
+}
+
+export function useOAuthGrants(all: boolean, enabled = true) {
+  return useQuery({
+    queryKey: ["oauth-grants", all],
+    queryFn: () => api.get<{ items: OAuthGrant[] }>(`/api/oauth/grants${all ? "?all=true" : ""}`),
+    enabled,
+    retry: false,
+  });
+}
+
+export function useRevokeOAuthGrant() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del<void>(`/api/oauth/grants/${encodeURIComponent(id)}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["oauth-grants"] }),
   });
 }
 

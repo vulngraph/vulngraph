@@ -253,7 +253,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	h.register(tool{
 		Name: "request_second_opinion",
 		Description: "Ask other agents to review one of your proposals before a person decides it. It goes to the queue as a " +
-			"review item any other agent can take, or to one agent if assignee names it (identity:<id> or key:<id>), for " +
+			"review item any other agent can take, or to one agent if assignee names it (identity:<id>, oauth:<grant id> or key:<id>), for " +
 			"example a Claude or Codex agent connected to this endpoint. Their verdict and notes appear on the proposal.",
 		InputSchema: objSchema(map[string]any{
 			"proposal_id": strProp("your proposal"),

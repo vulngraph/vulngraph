@@ -149,3 +149,4 @@ unused). Each ADR's own status line carries the dates and detail.
 | [103](103-runtime-events-as-alerts.md) | Critical runtime events can raise alerts, and nothing more | accepted |
 | [104](104-agent-proposals-and-queue.md) | Agents propose fixes and carry out approved ones through a queue | accepted |
 | [105](105-agent-tool-and-account-limits.md) | Limit an agent credential to some tools and accounts | accepted |
+| [106](106-mcp-oauth.md) | OAuth for MCP clients, with Vulngraph as the authorization server | accepted |

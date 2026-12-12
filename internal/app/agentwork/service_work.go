@@ -55,7 +55,7 @@ func cleanWork(in NewWorkItem) (NewWorkItem, error) {
 		return in, err
 	}
 	if in.Assignee != "" && !ValidAgentRef(in.Assignee) {
-		return in, fmt.Errorf("%w: assignee must be identity:<id> or key:<id>", ErrInvalid)
+		return in, fmt.Errorf("%w: assignee must be identity:<id>, oauth:<grant id> or key:<id>", ErrInvalid)
 	}
 	return in, nil
 }

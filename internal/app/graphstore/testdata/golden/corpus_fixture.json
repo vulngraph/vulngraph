@@ -115,7 +115,7 @@
   "examples.cypher zombie-lbs": "ok [\"dns\",\"p\",\"lb\"] rows=0 sha=e3b0c44298fc1c14",
   "frontend.cypher frontend/src/components/CypherEditor.tsx#s0": "ok [\"n\",\"r\",\"m\"] rows=1 sha=3b1a0e39098216d2",
   "frontend.cypher frontend/src/components/DataClassification.tsx#0.0": "ok [\"encrypted\",\"public\",\"public_tier\",\"exposed\",\"classes\"] rows=0 sha=e3b0c44298fc1c14",
-  "frontend.cypher frontend/src/lib/queries.ts#54.0": "ok [\"target\"] rows=0 sha=e3b0c44298fc1c14",
+  "frontend.cypher frontend/src/lib/queries.ts#59.0": "ok [\"target\"] rows=0 sha=e3b0c44298fc1c14",
   "frontend.cypher frontend/src/routes/DSPM.tsx#0.0": "ok [\"a\",\"r\",\"dc\"] rows=2 sha=9ce98d5fc5f8a2e6",
   "frontend.cypher frontend/src/routes/DSPM.tsx#1.0": "ok [\"a\",\"r\",\"dc\"] rows=0 sha=e3b0c44298fc1c14",
   "frontend.cypher frontend/src/routes/DSPM.tsx#2.0": "ok [\"a\",\"r\",\"dc\"] rows=0 sha=e3b0c44298fc1c14",

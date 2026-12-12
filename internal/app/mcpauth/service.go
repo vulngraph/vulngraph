@@ -1,0 +1,497 @@
+package mcpauth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+)
+
+// Repo persists clients, consents, grants and their secrets. PGRepo
+// implements it.
+type Repo interface {
+	InsertClient(ctx context.Context, c Client, maxClients int) (Client, error)
+	CountPendingRequests(ctx context.Context, clientID string, now time.Time) (int, error)
+	GetClient(ctx context.Context, id string) (Client, error)
+	InsertAuthRequest(ctx context.Context, a AuthRequest) (AuthRequest, error)
+	GetAuthRequest(ctx context.Context, id string, now time.Time) (AuthRequest, error)
+	TakeAuthRequest(ctx context.Context, id string, now time.Time) (AuthRequest, error)
+	InsertGrantWithCode(ctx context.Context, g Grant, codeHash, redirectURI, challenge string, codeExpires time.Time) (Grant, error)
+	InsertTokens(ctx context.Context, grantID, accessHash string, accessExpires time.Time, refreshHash string, refreshExpires time.Time) error
+	SpendSecret(ctx context.Context, hash, kind string, now time.Time) (spent, error)
+	SpentGrant(ctx context.Context, hash, kind string) (string, error)
+	VerifyAccessToken(ctx context.Context, hash string, now time.Time) (VerifiedToken, error)
+	Revoke(ctx context.Context, id, userID string, anyUser bool, now time.Time) (Grant, error)
+	ListGrants(ctx context.Context, userID string, anyUser bool) ([]Grant, error)
+	Sweep(ctx context.Context, now time.Time) error
+}
+
+// AuditRecorder writes an audit_events row (audit.Service).
+type AuditRecorder interface {
+	Record(ctx context.Context, action, targetType, targetID string, details map[string]any)
+}
+
+// Service is the authorization server.
+type Service struct {
+	repo      Repo
+	issuer    string // canonical, no trailing slash
+	resource  string // issuer + MCPPath
+	audit     AuditRecorder
+	knownTool func(string) bool
+	now       func() time.Time
+}
+
+// MCPPath is the MCP endpoint, the one resource tokens are issued for.
+const MCPPath = "/api/mcp"
+
+// NewService returns the authorization server for issuer, the externally
+// reachable base URL of Vulngraph (MCP_OAUTH_ISSUER). It must be https, or
+// http on a loopback host for local use, with no query or fragment.
+func NewService(repo Repo, issuer string) (*Service, error) {
+	canon, err := canonicalOrigin(issuer)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{repo: repo, issuer: canon, resource: canon + MCPPath, now: time.Now}, nil
+}
+
+// WithAudit records consents, revocations and replays.
+func (s *Service) WithAudit(a AuditRecorder) *Service {
+	s.audit = a
+	return s
+}
+
+// WithKnownTools sets the MCP tool names a tool limit may list.
+func (s *Service) WithKnownTools(known func(string) bool) *Service {
+	s.knownTool = known
+	return s
+}
+
+// Issuer is the authorization server's issuer identifier.
+func (s *Service) Issuer() string { return s.issuer }
+
+// Resource is the canonical URI of the MCP endpoint.
+func (s *Service) Resource() string { return s.resource }
+
+// ResourceMetadataURL is where the protected resource metadata is served
+// (RFC 9728, the path-suffixed form).
+func (s *Service) ResourceMetadataURL() string {
+	return s.issuer + "/.well-known/oauth-protected-resource" + MCPPath
+}
+
+func canonicalURL(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("MCP_OAUTH_ISSUER must be an absolute URL without credentials, query or fragment")
+	}
+	u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	switch {
+	case u.Scheme == "https":
+	case u.Scheme == "http" && isLoopback(u.Hostname()):
+	default:
+		return "", fmt.Errorf("MCP_OAUTH_ISSUER must be https (http only on localhost)")
+	}
+	return strings.TrimRight(u.Scheme+"://"+u.Host+u.Path, "/"), nil
+}
+
+// canonicalOrigin is canonicalURL for the issuer, which must be an origin:
+// the RFC 8414 and RFC 9728 metadata is served at the root.
+func canonicalOrigin(raw string) (string, error) {
+	c, err := canonicalURL(raw)
+	if err != nil {
+		return "", err
+	}
+	if strings.Count(c, "/") > 2 {
+		return "", fmt.Errorf("MCP_OAUTH_ISSUER must be the site's origin, without a path: the metadata is served at the root")
+	}
+	return c, nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func (s *Service) record(ctx context.Context, action, target, id string, details map[string]any) {
+	if s.audit != nil {
+		s.audit.Record(ctx, action, target, id, details)
+	}
+}
+
+// ── Registration (RFC 7591) ─────────────────────────────────────────────────
+
+// Register stores a public client. Only the authorization code grant, the
+// "code" response type and no client authentication are accepted.
+func (s *Service) Register(ctx context.Context, name string, redirectURIs []string, authMethod string, grantTypes, responseTypes []string) (Client, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "" || utf8.RuneCountInString(name) > MaxClientNameRunes || strings.ContainsFunc(name, isControl):
+		return Client{}, oauthErr(ErrCodeInvalidClientMeta, fmt.Sprintf("client_name is required, at most %d characters", MaxClientNameRunes))
+	case authMethod != "" && authMethod != "none":
+		return Client{}, oauthErr(ErrCodeInvalidClientMeta, "only public clients are supported: token_endpoint_auth_method must be none")
+	case len(redirectURIs) == 0 || len(redirectURIs) > MaxRedirectURIs:
+		return Client{}, oauthErr(ErrCodeInvalidRedirectURI, fmt.Sprintf("redirect_uris must list 1 to %d URIs", MaxRedirectURIs))
+	}
+	for _, g := range grantTypes {
+		if g != "authorization_code" && g != "refresh_token" {
+			return Client{}, oauthErr(ErrCodeInvalidClientMeta, "grant_types may only be authorization_code and refresh_token")
+		}
+	}
+	for _, rt := range responseTypes {
+		if rt != "code" {
+			return Client{}, oauthErr(ErrCodeInvalidClientMeta, "response_types may only be code")
+		}
+	}
+	for _, u := range redirectURIs {
+		if err := validRedirectURI(u); err != nil {
+			return Client{}, err
+		}
+	}
+	id, err := randomToken(ClientIDPrefix, 16)
+	if err != nil {
+		return Client{}, fmt.Errorf("Register: %w", err)
+	}
+	c, err := s.repo.InsertClient(ctx, Client{ID: id, Name: name, RedirectURIs: slices.Compact(slices.Sorted(slices.Values(redirectURIs)))}, MaxClients)
+	if errors.Is(err, ErrTooManyClients) {
+		return Client{}, ErrTooManyClients
+	}
+	if err != nil {
+		return Client{}, fmt.Errorf("Register: %w", err)
+	}
+	s.record(ctx, AuditRegister, AuditTargetClnt, c.ID, map[string]any{"client_name": c.Name, "redirect_uris": c.RedirectURIs})
+	return c, nil
+}
+
+func isControl(r rune) bool { return r < 0x20 || r == 0x7f }
+
+// validRedirectURI accepts an https URI, or an http one on a loopback host
+// (a native client's local listener), with no fragment or credentials.
+func validRedirectURI(raw string) error {
+	bad := oauthErr(ErrCodeInvalidRedirectURI, "a redirect URI must be https, or http on localhost, with no fragment")
+	if len(raw) > MaxRedirectURIBytes {
+		return bad
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Fragment != "" || u.User != nil || !u.IsAbs() {
+		return bad
+	}
+	if u.Scheme == "https" || (u.Scheme == "http" && isLoopback(u.Hostname())) || privateUseScheme(u.Scheme) {
+		return nil
+	}
+	return bad
+}
+
+// privateUseScheme accepts a native app's own URI scheme (RFC 8252 section
+// 7.1, such as cursor:// or vscode://), never one a browser would run or
+// read locally.
+func privateUseScheme(scheme string) bool {
+	switch scheme {
+	case "http", "https", "javascript", "data", "file", "vbscript", "about", "blob", "ftp", "ws", "wss":
+		return false
+	}
+	schemeChar := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.'
+	}
+	return scheme != "" && !strings.ContainsFunc(scheme, func(r rune) bool { return !schemeChar(r) })
+}
+
+// redirectMatches reports whether a presented redirect URI is one the client
+// registered: exactly, or for a loopback http URI with any port (RFC 8252
+// section 7.3: a native client picks its port when it runs).
+func redirectMatches(registered []string, presented string) bool {
+	if slices.Contains(registered, presented) {
+		return true
+	}
+	p, err := url.Parse(presented)
+	if err != nil || p.Scheme != "http" || !isLoopback(p.Hostname()) {
+		return false
+	}
+	for _, r := range registered {
+		q, err := url.Parse(r)
+		if err == nil && q.Scheme == "http" && q.Hostname() == p.Hostname() && q.EscapedPath() == p.EscapedPath() && q.RawQuery == p.RawQuery {
+			return true
+		}
+	}
+	return false
+}
+
+// ── Authorization ───────────────────────────────────────────────────────────
+
+// AuthorizeParams is an authorization request's query.
+type AuthorizeParams struct {
+	ResponseType, ClientID, RedirectURI, State string
+	CodeChallenge, CodeChallengeMethod         string
+	Scope, Resource                            string
+}
+
+// Authorize validates an authorization request and holds it for consent.
+// A refusal comes back with the redirect URI to send it to when the client
+// and its redirect URI checked out (RFC 6749 section 4.1.2.1); with none,
+// the refusal must be shown to the person, never redirected.
+func (s *Service) Authorize(ctx context.Context, p AuthorizeParams) (AuthRequest, string, error) {
+	c, err := s.repo.GetClient(ctx, p.ClientID)
+	if err != nil {
+		return AuthRequest{}, "", oauthErr(ErrCodeInvalidClient, "unknown client_id")
+	}
+	if p.RedirectURI == "" || !redirectMatches(c.RedirectURIs, p.RedirectURI) {
+		return AuthRequest{}, "", oauthErr(ErrCodeInvalidRequest, "redirect_uri is not registered for this client")
+	}
+	redirect := p.RedirectURI
+	switch {
+	case p.ResponseType != "code":
+		return AuthRequest{}, redirect, oauthErr(ErrCodeUnsupportedResponse, "response_type must be code")
+	case len(p.State) > MaxStateBytes:
+		return AuthRequest{}, redirect, oauthErr(ErrCodeInvalidRequest, "state is too long")
+	case p.CodeChallengeMethod != "S256" || !validChallenge(p.CodeChallenge):
+		return AuthRequest{}, redirect, oauthErr(ErrCodeInvalidRequest, "PKCE is required: code_challenge with code_challenge_method S256")
+	}
+	if !s.isResource(p.Resource) {
+		return AuthRequest{}, redirect, oauthErr(ErrCodeInvalidTarget, "resource must be "+s.resource)
+	}
+	role, err := roleFromScope(p.Scope)
+	if err != nil {
+		return AuthRequest{}, redirect, err
+	}
+	n, err := s.repo.CountPendingRequests(ctx, c.ID, s.now())
+	if err != nil {
+		return AuthRequest{}, redirect, fmt.Errorf("Authorize: %w", err)
+	}
+	if n >= MaxPendingRequests {
+		return AuthRequest{}, redirect, oauthErr(ErrCodeTemporarilyUnavail, "too many pending authorization requests for this client; try again in a few minutes")
+	}
+	a, err := s.repo.InsertAuthRequest(ctx, AuthRequest{
+		ClientID: c.ID, ClientName: c.Name, RedirectURI: p.RedirectURI, State: p.State, CodeChallenge: p.CodeChallenge,
+		Role: role, Resource: s.resource, ExpiresAt: s.now().Add(AuthRequestTTL),
+	})
+	if err != nil {
+		return AuthRequest{}, redirect, fmt.Errorf("Authorize: %w", err)
+	}
+	return a, redirect, nil
+}
+
+// isResource accepts the MCP endpoint's canonical URI, or the issuer itself
+// (this server issues tokens for one resource only), compared without a
+// trailing slash and with scheme and host case-folded. An absent resource
+// means this one, as RFC 8707 leaves it optional.
+func (s *Service) isResource(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	canon, err := canonicalURL(raw)
+	return err == nil && (canon == s.resource || canon == s.issuer)
+}
+
+// roleFromScope reads the requested scopes as the highest role they name;
+// none is read.
+func roleFromScope(scope string) (Role, error) {
+	role := RoleRead
+	for _, sc := range strings.Fields(scope) {
+		switch sc {
+		case ScopeRead:
+		case ScopeWrite:
+			if role == RoleRead {
+				role = RoleWrite
+			}
+		case ScopeAdmin:
+			role = RoleAdmin
+		default:
+			return "", oauthErr(ErrCodeInvalidScope, "unknown scope "+sc+"; supported: "+strings.Join(SupportedScopes, " "))
+		}
+	}
+	return role, nil
+}
+
+// scopeOf is the scope string a grant's role is reported as.
+func scopeOf(r Role) string { return "vulngraph:" + string(r) }
+
+func validChallenge(c string) bool {
+	if len(c) != 43 {
+		return false
+	}
+	return !strings.ContainsFunc(c, func(r rune) bool { return !isBase64URL(r) })
+}
+
+// isBase64URL reports whether r is in the base64url alphabet.
+func isBase64URL(r rune) bool {
+	return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_'
+}
+
+// person is the signed-in person deciding a consent: never an API key or
+// agent token, never the synthetic bypass admin, who identifies nobody.
+func person(ctx context.Context) (auth.User, error) {
+	u, ok := auth.UserFromContext(ctx)
+	if !ok || u.ID == "" || auth.BypassFromContext(ctx) {
+		return auth.User{}, fmt.Errorf("%w: sign in to approve an MCP client", ErrForbidden)
+	}
+	if _, viaKey := auth.APIKeyFromContext(ctx); viaKey {
+		return auth.User{}, fmt.Errorf("%w: a key or token cannot approve an MCP client", ErrForbidden)
+	}
+	return u, nil
+}
+
+// validID reports whether id is a uuid: the ids of consents and grants are,
+// and anything else is answered as not found without a query.
+func validID(id string) bool {
+	_, err := uuid.Parse(id)
+	return err == nil && len(id) == 36
+}
+
+// GetRequest returns a pending consent for the person to decide.
+func (s *Service) GetRequest(ctx context.Context, id string) (AuthRequest, error) {
+	if _, err := person(ctx); err != nil {
+		return AuthRequest{}, err
+	}
+	if !validID(id) {
+		return AuthRequest{}, ErrNotFound
+	}
+	a, err := s.repo.GetAuthRequest(ctx, id, s.now())
+	if err != nil {
+		return AuthRequest{}, fmt.Errorf("GetRequest: %w", err)
+	}
+	return a, nil
+}
+
+// MaxRole is the highest role a person can grant: their own.
+func MaxRole(r auth.Role) Role {
+	switch r {
+	case auth.RoleAdmin:
+		return RoleAdmin
+	case auth.RoleAnalyst:
+		return RoleWrite
+	}
+	return RoleRead
+}
+
+func rank(r Role) int {
+	switch r {
+	case RoleAdmin:
+		return 3
+	case RoleWrite:
+		return 2
+	case RoleRead:
+		return 1
+	}
+	return 0
+}
+
+// Approve decides a consent: the person grants the client a role no higher
+// than they hold or the client asked for, with optional limits, and the
+// client gets a code at its redirect URI.
+func (s *Service) Approve(ctx context.Context, id string, a Approval) (string, error) {
+	u, err := person(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !validID(id) {
+		return "", ErrNotFound
+	}
+	a.Limits = a.Limits.Normalize()
+	if err := a.Limits.Validate(s.knownTool); err != nil {
+		return "", fmt.Errorf("Approve: %w", err)
+	}
+	now := s.now()
+	req, err := s.repo.GetAuthRequest(ctx, id, now)
+	if err != nil {
+		return "", fmt.Errorf("Approve: %w", err)
+	}
+	if rank(a.Role) == 0 || rank(a.Role) > rank(req.Role) || rank(a.Role) > rank(MaxRole(u.Role)) {
+		return "", fmt.Errorf("%w: the role must be one the client asked for and you hold", ErrForbidden)
+	}
+	if req, err = s.repo.TakeAuthRequest(ctx, id, now); err != nil {
+		return "", fmt.Errorf("Approve: %w", err)
+	}
+	code, err := randomToken("", 32)
+	if err != nil {
+		return "", fmt.Errorf("Approve: %w", err)
+	}
+	g, err := s.repo.InsertGrantWithCode(ctx, Grant{
+		ClientID: req.ClientID, UserID: u.ID, Role: a.Role, Limits: a.Limits, Resource: req.Resource,
+	}, hashSecret(code), req.RedirectURI, req.CodeChallenge, now.Add(CodeTTL))
+	if err != nil {
+		return "", fmt.Errorf("Approve: %w", err)
+	}
+	details := map[string]any{"client_id": req.ClientID, "role": string(a.Role), auditDetailsUser: u.ID, "redirect_uri": req.RedirectURI}
+	if a.Limits.Tools != nil {
+		details["allowed_tools"] = a.Limits.Tools
+	}
+	if a.Limits.Accounts != nil {
+		details["allowed_accounts"] = a.Limits.Accounts
+	}
+	s.record(ctx, AuditApprove, AuditTarget, g.ID, details)
+	v := url.Values{"code": {code}, "iss": {s.issuer}}
+	if req.State != "" {
+		v.Set("state", req.State)
+	}
+	return withQuery(req.RedirectURI, v), nil
+}
+
+// Deny refuses a consent; the client is told access_denied.
+func (s *Service) Deny(ctx context.Context, id string) (string, error) {
+	u, err := person(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !validID(id) {
+		return "", ErrNotFound
+	}
+	req, err := s.repo.TakeAuthRequest(ctx, id, s.now())
+	if err != nil {
+		return "", fmt.Errorf("Deny: %w", err)
+	}
+	s.record(ctx, AuditDeny, AuditTargetClnt, req.ClientID, map[string]any{auditDetailsUser: u.ID})
+	return ErrorRedirect(req.RedirectURI, req.State, s.issuer, ErrCodeAccessDenied, "the person denied access"), nil
+}
+
+// ErrorRedirect is redirectURI carrying an authorization error.
+func ErrorRedirect(redirectURI, state, issuer, code, desc string) string {
+	v := url.Values{"error": {code}, "error_description": {desc}, "iss": {issuer}}
+	if state != "" {
+		v.Set("state", state)
+	}
+	return withQuery(redirectURI, v)
+}
+
+// withQuery appends v to raw's query, keeping the registered query exactly
+// as it was (RFC 6749 section 3.1.2).
+func withQuery(raw string, v url.Values) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	if u.RawQuery == "" {
+		u.RawQuery = v.Encode()
+	} else {
+		u.RawQuery += "&" + v.Encode()
+	}
+	return u.String()
+}
+
+func randomToken(prefix string, n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("random: %w", err)
+	}
+	return prefix + hex.EncodeToString(b), nil
+}
+
+// hashSecret is how codes and tokens are stored: hex SHA-256 (each carries at
+// least 256 random bits, so an unsalted digest cannot be brute-forced).
+func hashSecret(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}

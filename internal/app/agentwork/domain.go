@@ -121,8 +121,8 @@ type Proposal struct {
 	PlanHash    string
 	Destructive bool
 	Rationale   string
-	// Agent names the credential that proposed it ("identity:<id>" or
-	// "key:<id>"); ProposedBy is that credential's owner.
+	// Agent names the credential that proposed it ("identity:<id>",
+	// "oauth:<grant id>" or "key:<id>"); ProposedBy is that credential's owner.
 	Agent            string
 	ProposedByUserID string
 	ProposedBy       string
@@ -212,7 +212,8 @@ type NewWorkItem struct {
 	SubjectID    string
 	Title        string
 	Instructions string
-	// Assignee addresses one agent ("identity:<id>" or "key:<id>"); empty is
+	// Assignee addresses one agent ("identity:<id>", "oauth:<grant id>" or
+	// "key:<id>"); empty is
 	// any agent.
 	Assignee string
 	// excludeAgent keeps the item from one agent: a review request from the
@@ -308,5 +309,5 @@ func cleanID(field, s string, required bool) (string, error) {
 // ValidAgentRef reports whether s names an agent credential.
 func ValidAgentRef(s string) bool {
 	kind, id, ok := strings.Cut(s, ":")
-	return ok && (kind == "identity" || kind == "key") && id != "" && len(s) <= MaxIDBytes
+	return ok && (kind == "identity" || kind == "key" || kind == "oauth") && id != "" && len(s) <= MaxIDBytes
 }

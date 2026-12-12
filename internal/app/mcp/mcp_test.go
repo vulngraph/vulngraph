@@ -147,7 +147,50 @@ func TestInitialize(t *testing.T) {
 	resp := rpc(t, newHandler(), `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
 	require.Nil(t, resp.Error)
 	result := resp.Result.(map[string]any)
-	require.Equal(t, "graph", result["serverInfo"].(map[string]any)["name"])
+	require.Equal(t, "vulngraph", result["serverInfo"].(map[string]any)["name"])
+	require.Equal(t, protocolVersions[0], result["protocolVersion"], "no version asked for: the newest")
+}
+
+// initialize answers with the client's protocol version when the server
+// speaks it, and its newest otherwise.
+func TestInitialize_NegotiatesTheVersion(t *testing.T) {
+	for asked, want := range map[string]string{
+		"2025-06-18": "2025-06-18", "2024-11-05": "2024-11-05", "2025-11-25": "2025-11-25", "1999-01-01": protocolVersions[0],
+	} {
+		resp := rpc(t, newHandler(), `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+asked+`"}}`)
+		require.Nil(t, resp.Error)
+		require.Equal(t, want, resp.Result.(map[string]any)["protocolVersion"], asked)
+	}
+}
+
+// A notification gets 202 and no body; ping answers; an unsupported
+// MCP-Protocol-Version header is a 400; GET is 405 with Allow: POST.
+func TestStreamableHTTPTransport(t *testing.T) {
+	h := newHandler()
+	send := func(body string, header map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(body)).WithContext(viewerCtx())
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`, nil)
+	require.Equal(t, http.StatusAccepted, rec.Code)
+	require.Empty(t, rec.Body.String())
+
+	rec = send(`{"jsonrpc":"2.0","id":7,"method":"ping"}`, map[string]string{"MCP-Protocol-Version": "2025-06-18"})
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.JSONEq(t, `{"jsonrpc":"2.0","id":7,"result":{}}`, rec.Body.String())
+
+	rec = send(`{"jsonrpc":"2.0","id":8,"method":"ping"}`, map[string]string{"MCP-Protocol-Version": "2020-01-01"})
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	rec = httptest.NewRecorder()
+	MethodNotAllowed(rec, httptest.NewRequest(http.MethodGet, "/api/mcp", nil))
+	require.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+	require.Equal(t, http.MethodPost, rec.Header().Get("Allow"))
 }
 
 func TestToolsList(t *testing.T) {

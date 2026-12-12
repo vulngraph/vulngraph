@@ -21,6 +21,7 @@ import { Identity } from "./routes/Identity";
 import { DSPM } from "./routes/DSPM";
 import { DomainMonitor } from "./routes/DomainMonitor";
 import { Drift } from "./routes/Drift";
+import { OAuthConsent } from "./routes/OAuthConsent";
 
 const rootRoute = createRootRoute({
   component: () => (
@@ -120,6 +121,7 @@ export const routeTree = rootRoute.addChildren([
   route("/decisions", Decisions),
   route("/compliance", Compliance),
   route("/settings", Settings),
+  route("/oauth/consent", OAuthConsent),
 
 
   investigateRoute.addChildren([

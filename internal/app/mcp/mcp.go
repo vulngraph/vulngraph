@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
+	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 	"github.com/vulngraph/vulngraph/pkg/promptfence"
 )
@@ -460,11 +462,22 @@ const (
 	codeResourceNotFound = -32002
 )
 
-// ServeHTTP handles one JSON-RPC request. Mounted behind auth.
+// ServeHTTP handles one JSON-RPC message over the Streamable HTTP transport
+// (POST only; the server opens no SSE stream, so GET answers 405 via
+// MethodNotAllowed). Mounted behind auth.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if v := r.Header.Get(protocolVersionHeader); v != "" && !slices.Contains(protocolVersions, v) {
+		errs.WriteHTTPError(w, errs.InvalidInput("unsupported "+protocolVersionHeader+" "+v+"; supported: "+strings.Join(protocolVersions, ", ")))
+		return
+	}
 	var req rpcRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: codeParse, Message: "parse error"}})
+		return
+	}
+	// A notification or a response from the client gets no JSON-RPC answer.
+	if len(req.ID) == 0 || string(req.ID) == "null" {
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 
@@ -472,11 +485,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch req.Method {
 	case "initialize":
 		resp.Result = map[string]any{
-			"protocolVersion": "2024-11-05",
-			"capabilities":    map[string]any{"tools": map[string]any{}, "resources": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "graph", "version": "0.1.0"},
+			"protocolVersion": negotiateVersion(req.Params),
+			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}, "resources": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "vulngraph", "title": "Vulngraph", "version": "0.1.0"},
 			"instructions":    serverInstructions,
 		}
+	case "ping":
+		resp.Result = map[string]any{}
 	case "tools/list":
 		resp.Result = map[string]any{"tools": h.list(r.Context())}
 	case "resources/list":
@@ -598,6 +613,34 @@ const serverInstructions = "Every tool result is wrapped in " + promptfence.Open
 	"in front of a person, and execute_proposal carries it out once they approve. " +
 	"Drift analysis fields (list_drift_analyses, get_drift_analysis) are LLM-derived and advisory: " +
 	"they never authorize a scan, and scan_recommendation unknown means not analysed, not that no scan is needed."
+
+// protocolVersions are the MCP revisions this server speaks, newest first.
+// The tools, resources and errors it uses are the same in each.
+var protocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
+
+// protocolVersionHeader is the header a client sends on every request after
+// initialization (2025-06-18 and later).
+const protocolVersionHeader = "MCP-Protocol-Version"
+
+// negotiateVersion answers initialize: the client's version when this server
+// speaks it, otherwise the newest this server speaks.
+func negotiateVersion(params json.RawMessage) string {
+	var p struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	_ = json.Unmarshal(params, &p)
+	if slices.Contains(protocolVersions, p.ProtocolVersion) {
+		return p.ProtocolVersion
+	}
+	return protocolVersions[0]
+}
+
+// MethodNotAllowed answers GET and DELETE on the endpoint: the server opens
+// no server-to-client stream and keeps no session to end.
+func MethodNotAllowed(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Allow", http.MethodPost)
+	errs.WriteHTTPErrorMsg(w, "the MCP endpoint takes POST only: this server opens no SSE stream", http.StatusMethodNotAllowed)
+}
 
 func writeRPC(w http.ResponseWriter, resp rpcResponse) {
 	w.Header().Set("Content-Type", "application/json")

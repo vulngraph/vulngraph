@@ -546,6 +546,49 @@ type Note struct {
 	ConfirmedAt pgtype.Timestamptz
 }
 
+type OauthAuthRequest struct {
+	ID            string
+	ClientID      string
+	RedirectUri   string
+	State         string
+	CodeChallenge string
+	Scope         string
+	Resource      string
+	ExpiresAt     time.Time
+	CreatedAt     time.Time
+}
+
+type OauthClient struct {
+	ID           string
+	Name         string
+	RedirectUris []string
+	CreatedAt    time.Time
+}
+
+type OauthGrant struct {
+	ID              string
+	ClientID        string
+	UserID          string
+	Scope           string
+	AllowedTools    []string
+	AllowedAccounts []string
+	Resource        string
+	CreatedAt       time.Time
+	LastUsedAt      pgtype.Timestamptz
+	RevokedAt       pgtype.Timestamptz
+}
+
+type OauthSecret struct {
+	SecretHash    string
+	GrantID       string
+	Kind          string
+	RedirectUri   string
+	CodeChallenge string
+	ExpiresAt     time.Time
+	UsedAt        pgtype.Timestamptz
+	CreatedAt     time.Time
+}
+
 type OsvMalfeedWatermark struct {
 	ID        int16
 	LastSha   string

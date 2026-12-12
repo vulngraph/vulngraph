@@ -25,6 +25,8 @@ const specPath = "../../openapi/openapi.yaml"
 // and the frontend client is generated from this spec.
 var specExemptRoutes = map[string]string{
 	"POST /api/mcp":                      "JSON-RPC 2.0 seam, out of contract scope by design",
+	"GET /api/mcp":                       "the MCP transport's 405: the server opens no SSE stream",
+	"DELETE /api/mcp":                    "the MCP transport's 405: the server keeps no session",
 	"POST /api/webhooks/connectors/{id}": "relay webhook authenticated by connector-specific timestamped HMAC",
 	"POST /api/webhooks/github/{id}":     "provider webhook, HMAC-authed, caller is GitHub not the API client",
 

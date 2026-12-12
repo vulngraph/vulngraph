@@ -111,9 +111,12 @@ func callerFrom(ctx context.Context) (caller, error) {
 		if k.Scope == auth.ScopeInventory {
 			return caller{}, fmt.Errorf("%w: an inventory key cannot use the agent queue", ErrForbidden)
 		}
-		if k.AgentIdentityID != "" {
+		switch {
+		case k.AgentIdentityID != "":
 			c.agent = "identity:" + k.AgentIdentityID
-		} else {
+		case k.OAuthGrantID != "":
+			c.agent = "oauth:" + k.OAuthGrantID
+		default:
 			c.agent = "key:" + k.ID
 		}
 	}

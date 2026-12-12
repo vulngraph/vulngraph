@@ -36,6 +36,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/intel"
 	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
 	"github.com/vulngraph/vulngraph/internal/app/llmusage"
+	"github.com/vulngraph/vulngraph/internal/app/mcpauth"
 	"github.com/vulngraph/vulngraph/internal/app/memory"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
@@ -111,6 +112,10 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 	authHandler := auth.NewHandler(authSvc).WithLoginRateLimit(nil, nil).
 		WithAPIKeys(keyVerifier{apikey.NewService(apikey.NewPGRepo(pool))}).
 		WithAgentTokens(agentidentity.TokenAuthenticator{Svc: agentSvc})
+	// MCP OAuth is on, so its signed-in routes are served and contract-checked.
+	mcpAuthSvc, err := mcpauth.NewService(mcpauth.NewPGRepo(pool), "http://localhost")
+	require.NoError(t, err)
+	authHandler.WithOAuthTokens(mcpauth.TokenAuthenticator{Svc: mcpAuthSvc}, mcpAuthSvc.ResourceMetadataURL())
 
 	srv := New(":0", Handlers{
 		// The tests log in many times; login brute-force limits are covered in auth.
@@ -134,6 +139,7 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		// write routes too (unwired handlers fall through to the SPA catch-all).
 		Executor: executor.NewHandler(executor.NewService(connSvc).WithAudit(executor.NewCHAuditRepo(ch))),
 		// The agent queue's person routes; its planner is never reached by a viewer or an unauthenticated caller.
+		MCPAuth:    mcpauth.NewHandler(mcpAuthSvc, authHandler.ClientAddr, nil),
 		AgentWork:  agentwork.NewHandler(agentwork.NewService(agentwork.NewPGRepo(pool), executor.NewService(connSvc))),
 		Alert:      notify.NewHandler(notify.NewService(notify.NewPGRepo(pool, cipher))),
 		SavedQuery: savedquery.NewHandler(savedquery.NewService(savedquery.NewPGRepo(pool))),

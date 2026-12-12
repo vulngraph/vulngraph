@@ -1,0 +1,165 @@
+# MCP OAuth domain (internal/app/mcpauth), ADR 106. Vulngraph is the OAuth 2.1
+# authorization server for its own MCP endpoint. The protocol endpoints
+# (/.well-known/oauth-protected-resource, /.well-known/oauth-authorization-server,
+# /oauth/register, /oauth/authorize, /oauth/token) follow RFC 9728, RFC 8414,
+# RFC 7591 and OAuth 2.1 and are outside this contract; these are the
+# signed-in routes behind the consent page and the list of connected clients.
+# Registered only when MCP_OAUTH_ISSUER is set.
+
+components:
+  pathItems:
+    request:
+      get:
+        operationId: getOAuthRequest
+        tags: [mcp-oauth]
+        summary: Read a pending MCP client consent (session only)
+        description: >
+          What a client asked for, for the consent page: its name, the redirect
+          URI its code would go to (loopback is true for a local listener) and
+          the role it asked for. max_role is the highest role the signed-in
+          person can grant. A consent expires 10 minutes after the client
+          asked. A request authenticated with an API key or token gets 403.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '200':
+            description: The pending consent.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/OAuthConsent' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+    approve:
+      post:
+        operationId: approveOAuthRequest
+        tags: [mcp-oauth]
+        summary: Approve a pending MCP client (session only)
+        description: >
+          Grants the client a role no higher than it asked for or the person
+          holds, with optional tool and account limits (ADR 105), and returns
+          the redirect URI carrying the authorization code. The client's token
+          acts as the person, works only on POST /api/mcp, and is capped at
+          the person's current role whenever it is used.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [role]
+                additionalProperties: false
+                properties:
+                  role: { type: string, enum: [read, write, admin] }
+                  allowed_tools:
+                    type: [array, 'null']
+                    items: { type: string }
+                    minItems: 1
+                    maxItems: 100
+                  allowed_accounts:
+                    type: [array, 'null']
+                    items: { type: string, minLength: 1, maxLength: 128 }
+                    minItems: 1
+                    maxItems: 100
+        responses:
+          '200':
+            description: Where to send the browser.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/OAuthRedirect' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+    deny:
+      post:
+        operationId: denyOAuthRequest
+        tags: [mcp-oauth]
+        summary: Refuse a pending MCP client (session only)
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '200':
+            description: Where to send the browser (the client is told access_denied).
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/OAuthRedirect' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+    grants:
+      get:
+        operationId: listOAuthGrants
+        tags: [mcp-oauth]
+        summary: List connected MCP clients (session only)
+        description: The signed-in person's live grants; all=true lists everyone's, for an admin.
+        parameters:
+          - name: all
+            in: query
+            schema: { type: string, enum: ['true', 'false'] }
+        responses:
+          '200':
+            description: Live grants, newest first.
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required: [items]
+                  properties:
+                    items:
+                      type: array
+                      items: { $ref: '#/components/schemas/OAuthGrant' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+    grant:
+      delete:
+        operationId: revokeOAuthGrant
+        tags: [mcp-oauth]
+        summary: Disconnect an MCP client (session only)
+        description: Revokes the grant and every code and token issued under it. A person revokes their own; an admin, anyone's.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '204': { description: Revoked. }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
+  schemas:
+    OAuthConsent:
+      type: object
+      required: [id, client_id, client_name, redirect_uri, redirect_host, loopback, requested_role, max_role, resource, expires_at]
+      properties:
+        id: { type: string }
+        client_id: { type: string }
+        client_name: { type: string, description: Chosen by the client when it registered; not verified. }
+        redirect_uri: { type: string }
+        redirect_host: { type: string }
+        loopback: { type: boolean, description: The code goes to a listener on this machine. }
+        requested_role: { type: string, enum: [read, write, admin] }
+        max_role: { type: string, enum: [read, write, admin] }
+        resource: { type: string }
+        expires_at: { type: string, format: date-time }
+    OAuthRedirect:
+      type: object
+      required: [redirect_to]
+      properties:
+        redirect_to: { type: string }
+    OAuthGrant:
+      type: object
+      required: [id, client_id, client_name, redirect_uris, user_id, role, created_at, last_used_at]
+      properties:
+        id: { type: string }
+        client_id: { type: string }
+        client_name: { type: string }
+        redirect_uris:
+          type: array
+          items: { type: string }
+        user_id: { type: string }
+        role: { type: string, enum: [read, write, admin] }
+        allowed_tools:
+          type: array
+          items: { type: string }
+        allowed_accounts:
+          type: array
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, 'null'], format: date-time }

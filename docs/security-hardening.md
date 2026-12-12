@@ -162,6 +162,36 @@ is the same per-user view. To respond to a leaked key:
 4. Review what the key did: audit rows carry `api_key_id` for requests that
    authenticated with an API key ([Audit trail](#audit-trail)).
 
+### MCP OAuth
+
+With `MCP_OAUTH_ISSUER` set, Vulngraph is the OAuth 2.1 authorization server for `POST /api/mcp`
+([ADR 106](adr/106-mcp-oauth.md)).
+
+- Clients register themselves (`POST /oauth/register`): public clients only, redirect URIs https, http
+  on a loopback host, or a native app's own scheme (`cursor://`; never `javascript:`, `data:` or
+  `file:`), at most 1000 clients (checked atomically), 30 registrations, authorizations or token requests
+  a minute per address. Registering grants nothing, and a client that has no grant a day after it
+  registered is deleted.
+- `GET /oauth/authorize` requires the registered redirect URI exactly (a loopback one on any port),
+  PKCE with `S256` and this server's resource; a bad client or redirect URI is shown on the consent
+  page (as a fixed message, never text from the link), never redirected to. The consent is held for 10
+  minutes, at most 50 at a time per client. The page offers read by default.
+- Only a signed-in person decides a consent (a key, a token or `BYPASS_AUTH`'s admin cannot, and
+  `MCP_OAUTH_ISSUER` refuses to start with `BYPASS_AUTH`). The page shows the client's self-chosen
+  name, the redirect host and a warning when it is not loopback. The role granted is at most what the
+  client asked for and what the person holds, with optional tool and account limits.
+- A code lives one minute and is spent once. An access token (`gpo_`) lives an hour; a refresh token
+  (`gpr_`) 30 days and rotates on use. A spent code or refresh token presented again revokes the grant
+  and every token under it, with a `SECURITY:` warning and an `mcp_oauth.replay_revoked` audit row.
+  Only SHA-256 digests are stored.
+- A `gpo_` token acts as the approving person at the granted role capped at their current role, with
+  the grant's limits, and is refused on every route but `POST /api/mcp`. It stops when the grant is
+  revoked (Settings → MCP, `DELETE /api/oauth/grants/{id}`) or the person is disabled. Audit rows
+  carry `oauth_grant_id`. Registrations, approvals, denials and revocations are audited as
+  `mcp_oauth.*`.
+- A 401 on `POST /api/mcp` names the protected resource metadata in `WWW-Authenticate` so a client
+  can find the authorization server.
+
 ### Agent identities
 
 With `AGENT_FEDERATION_ENABLED=true` an admin can register a workload identity that exchanges
@@ -387,6 +417,10 @@ key and the route:
   cannot approve, deny or send back an agent's proposal, or withdraw work handed to agents. Nobody
   decides a proposal their own key or agent identity made, and an approval is carried out only
   through the executor's checks ([agent access](agent-access.md#proposals-and-the-agent-queue)).
+- `GET /api/oauth/requests/{id}`, `POST /api/oauth/requests/{id}/approve`,
+  `POST /api/oauth/requests/{id}/deny`, `GET /api/oauth/grants` and `DELETE /api/oauth/grants/{id}`: a
+  key or token cannot approve an MCP client, so a client can never mint another
+  ([MCP OAuth](#mcp-oauth)).
 - `POST /api/assets/{id}/runtime-events/expected/confirm` and
   `DELETE /api/assets/{id}/runtime-events/expected`: a key cannot vouch for an expected
   mark or remove one a person set. A mark a key sets is stored as proposed, for at most 30 days, and

@@ -178,11 +178,19 @@ var ungatedWriteRoutes = map[string]string{
 	"POST /api/context/alert":         "read-only alert-context lookup; POST only because the identifier list travels in the body",
 
 	// Credentials that are not a session, each carrying its own gate.
-	"POST /api/mcp":                        "JSON-RPC seam behind RequireAuth; its admin-gated tools self-check the session role",
-	"POST /api/queue/approve-link/{token}": "HMAC bearer token minted by the email notifier IS the credential; no session exists (security: [] in openapi/domains/govern.yaml)",
-	"POST /api/queue/deny-link/{token}":    "HMAC bearer token, same contract as approve-link",
-	"POST /api/webhooks/connectors/{id}":   "relay webhook authenticated by connector-specific timestamped HMAC",
-	"POST /api/webhooks/github/{id}":       "unauthenticated by design — GitHub cannot hold a session; authenticity is the HMAC signature check in Webhook.GitHub",
+	"POST /api/mcp":   "JSON-RPC seam behind RequireAuth; its admin-gated tools self-check the session role",
+	"DELETE /api/mcp": "answers 405 and does nothing: the MCP transport keeps no session to end",
+
+	// MCP OAuth (ADR 106). The consent and grant routes are session-only and
+	// act for the signed-in person alone (an admin may also revoke anyone's
+	// grant); the role a person grants is capped at their own.
+	"POST /api/oauth/requests/{id}/approve": "the signed-in person approves a client for themselves, at most at their own role; session-only",
+	"POST /api/oauth/requests/{id}/deny":    "the signed-in person refuses a client; session-only",
+	"DELETE /api/oauth/grants/{id}":         "revokes the caller's own grant (an admin: anyone's); session-only",
+	"POST /api/queue/approve-link/{token}":  "HMAC bearer token minted by the email notifier IS the credential; no session exists (security: [] in openapi/domains/govern.yaml)",
+	"POST /api/queue/deny-link/{token}":     "HMAC bearer token, same contract as approve-link",
+	"POST /api/webhooks/connectors/{id}":    "relay webhook authenticated by connector-specific timestamped HMAC",
+	"POST /api/webhooks/github/{id}":        "unauthenticated by design — GitHub cannot hold a session; authenticity is the HMAC signature check in Webhook.GitHub",
 }
 
 func TestEveryWriteRouteIsGatedOrExempt(t *testing.T) {
@@ -248,6 +256,11 @@ var sessionOnlyRoutes = []string{
 	"POST /api/notes/{id}/confirm",
 	"POST /api/agent/proposals/{id}/decision",
 	"POST /api/agent/work-items/{id}/cancel",
+	"GET /api/oauth/requests/{id}",
+	"POST /api/oauth/requests/{id}/approve",
+	"POST /api/oauth/requests/{id}/deny",
+	"GET /api/oauth/grants",
+	"DELETE /api/oauth/grants/{id}",
 	"DELETE /api/notes/{id}",
 	"POST /api/assets/{id}/runtime-events/expected/confirm",
 	"DELETE /api/assets/{id}/runtime-events/expected",

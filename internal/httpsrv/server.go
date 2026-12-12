@@ -34,6 +34,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
 	"github.com/vulngraph/vulngraph/internal/app/llmusage"
 	"github.com/vulngraph/vulngraph/internal/app/mcp"
+	"github.com/vulngraph/vulngraph/internal/app/mcpauth"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
@@ -76,9 +77,12 @@ type Handlers struct {
 	// AgentIdentity serves agent identity admin and the workload token
 	// exchange; nil skips registration.
 	AgentIdentity *agentidentity.Handler
-	Chat          *chat.Handler
-	CostData      *costdata.Handler
-	DriftData     *asset.DriftHandler
+	// MCPAuth is the OAuth authorization server for the MCP endpoint (ADR
+	// 106); nil when MCP_OAUTH_ISSUER is unset.
+	MCPAuth   *mcpauth.Handler
+	Chat      *chat.Handler
+	CostData  *costdata.Handler
+	DriftData *asset.DriftHandler
 	// DriftAnalysis serves the advisory drift verdicts; read-only, nil skips registration.
 	DriftAnalysis *driftanalysis.Handler
 	// PkgInv takes package inventories from a customer's own agent
@@ -372,6 +376,12 @@ func newMux(h Handlers) *http.ServeMux {
 			WithCypherLimit(cypherLimiter)
 	}
 	mux.HandleFunc("POST /api/mcp", authH.RequireAuth(h.MCP.ServeHTTP))
+	// Streamable HTTP: no server-to-client stream and no session to end.
+	mux.HandleFunc("GET /api/mcp", mcp.MethodNotAllowed)
+	mux.HandleFunc("DELETE /api/mcp", mcp.MethodNotAllowed)
+	if h.MCPAuth != nil {
+		registerMCPAuth(mux, authH, h.MCPAuth)
+	}
 
 	// Provider webhooks (event-driven freshness). NOT session-authed —
 	// the caller is the provider; authenticity is the HMAC signature verified in
@@ -583,4 +593,24 @@ func newRequestID() string {
 // chatUnavailable answers POST /api/chat when no LLM provider is configured.
 func chatUnavailable(w http.ResponseWriter, _ *http.Request) {
 	errs.WriteHTTPError(w, errs.Unavailable("no LLM provider configured"))
+}
+
+// registerMCPAuth mounts the MCP OAuth authorization server (ADR 106). The
+// metadata, registration, authorize and token routes take no session: an MCP
+// client calls them, and the token is its credential afterwards. Deciding a
+// consent and managing grants take a signed-in session.
+func registerMCPAuth(mux *http.ServeMux, authH *auth.Handler, m *mcpauth.Handler) {
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource", mcpauth.CORS(m.ProtectedResource))
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/api/mcp", mcpauth.CORS(m.ProtectedResource))
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", mcpauth.CORS(m.AuthorizationServer))
+	mux.HandleFunc("OPTIONS /oauth/register", mcpauth.CORS(nil))
+	mux.HandleFunc("POST /oauth/register", mcpauth.CORS(m.Register))
+	mux.HandleFunc("GET /oauth/authorize", m.Authorize)
+	mux.HandleFunc("OPTIONS /oauth/token", mcpauth.CORS(nil))
+	mux.HandleFunc("POST /oauth/token", mcpauth.CORS(m.Token))
+	mux.HandleFunc("GET /api/oauth/requests/{id}", authH.RequireAuth(authH.RequireSession(m.GetRequest)))
+	mux.HandleFunc("POST /api/oauth/requests/{id}/approve", authH.RequireAuth(authH.RequireSession(m.Approve)))
+	mux.HandleFunc("POST /api/oauth/requests/{id}/deny", authH.RequireAuth(authH.RequireSession(m.Deny)))
+	mux.HandleFunc("GET /api/oauth/grants", authH.RequireAuth(authH.RequireSession(m.ListGrants)))
+	mux.HandleFunc("DELETE /api/oauth/grants/{id}", authH.RequireAuth(authH.RequireSession(m.RevokeGrant)))
 }

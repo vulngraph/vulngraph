@@ -9,6 +9,15 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- MCP clients connect with OAuth (ADR 106). Set `MCP_OAUTH_ISSUER` to Vulngraph's external URL and
+  give a client only `https://<host>/api/mcp`: it discovers the authorization server from the 401
+  (RFC 9728), registers itself (RFC 7591), and sends you to a consent page where you choose its role
+  and optional tool and account limits. Its token works only on the MCP endpoint, lasts an hour and
+  is renewed with a rotating refresh token; Settings → MCP lists connected clients and disconnects
+  them.
+- The MCP endpoint speaks MCP 2025-11-25 back to 2024-11-05: `initialize` negotiates the version,
+  notifications get 202, `ping` answers, an unsupported `MCP-Protocol-Version` header is a 400, and
+  `GET`/`DELETE` answer 405.
 - Limit a key or an agent identity to some MCP tools (`allowed_tools`) and some cloud accounts
   (`allowed_accounts`), set at creation (ADR 105). A limited credential works only on `POST /api/mcp`.
   With an account limit the graph engine hides every other account's nodes from `run_cypher`

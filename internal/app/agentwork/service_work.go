@@ -1,0 +1,283 @@
+package agentwork
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+)
+
+// CreateWork queues an investigation for agents: a finding or an asset to
+// look into, with what a person wants from it. People only (analysts and
+// admins); agents queue work for each other only as review requests.
+func (s *Service) CreateWork(ctx context.Context, in NewWorkItem) (WorkItem, error) {
+	c, err := personCaller(ctx, auth.RoleAnalyst)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("CreateWork: %w", err)
+	}
+	if in.Kind == "" {
+		in.Kind = KindInvestigate
+	}
+	if in.Kind != KindInvestigate {
+		return WorkItem{}, fmt.Errorf("CreateWork: %w: a person queues investigate items", ErrInvalid)
+	}
+	if in.SubjectKind != SubjectFinding && in.SubjectKind != SubjectAsset {
+		return WorkItem{}, fmt.Errorf("CreateWork: %w: subject_kind must be finding or asset", ErrInvalid)
+	}
+	if in, err = cleanWork(in); err != nil {
+		return WorkItem{}, fmt.Errorf("CreateWork: %w", err)
+	}
+	if in.SubjectID == "" {
+		return WorkItem{}, fmt.Errorf("CreateWork: %w: subject_id is required", ErrInvalid)
+	}
+	now := s.now()
+	w, err := s.repo.InsertWorkItem(ctx, in, ByPerson, c.name(), now.Add(WorkItemTTL), now, MaxOpenWorkItems)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("CreateWork: %w", err)
+	}
+	s.record(ctx, c, AuditWorkCreate, AuditTargetWork, w.ID, workDetails(w))
+	return w, nil
+}
+
+func cleanWork(in NewWorkItem) (NewWorkItem, error) {
+	var err error
+	if in.SubjectID, err = cleanID("subject_id", in.SubjectID, false); err != nil {
+		return in, err
+	}
+	if in.Title, err = cleanText("title", in.Title, true, MaxTitleRunes); err != nil {
+		return in, err
+	}
+	if in.Instructions, err = cleanText("instructions", in.Instructions, false, MaxInstructionsRunes); err != nil {
+		return in, err
+	}
+	if in.Assignee != "" && !ValidAgentRef(in.Assignee) {
+		return in, fmt.Errorf("%w: assignee must be identity:<id> or key:<id>", ErrInvalid)
+	}
+	return in, nil
+}
+
+// RequestReview asks other agents for a second opinion on a proposal that is
+// still open: a review item any agent but the proposer can take, or one
+// agent if assignee names it. The proposing agent or a person may ask.
+func (s *Service) RequestReview(ctx context.Context, proposalID, question, assignee string) (WorkItem, error) {
+	c, err := callerFrom(ctx)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("RequestReview: %w", err)
+	}
+	if !validID(proposalID) {
+		return WorkItem{}, fmt.Errorf("RequestReview: %w", ErrNotFound)
+	}
+	p, err := s.repo.GetProposal(ctx, proposalID)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("RequestReview: %w", err)
+	}
+	switch {
+	case c.agent != "" && p.Agent != c.agent:
+		return WorkItem{}, fmt.Errorf("RequestReview: %w: only the proposing agent or a person asks for reviews", ErrNotYours)
+	case c.agent == "" && c.user.Role.Privilege() < auth.RoleAnalyst.Privilege():
+		return WorkItem{}, fmt.Errorf("RequestReview: %w: needs the analyst role", ErrForbidden)
+	case p.Status != StatusPending && p.Status != StatusChangesRequested:
+		return WorkItem{}, fmt.Errorf("RequestReview: %w: only a proposal waiting for a decision can be reviewed", ErrWrongState)
+	case assignee == p.Agent && assignee != "":
+		return WorkItem{}, fmt.Errorf("RequestReview: %w", ErrOwnProposal)
+	}
+	in := NewWorkItem{
+		Kind: KindReview, SubjectKind: SubjectProposal, SubjectID: p.ID, Assignee: assignee,
+		Title: truncate("Second opinion: "+p.Plan, MaxTitleRunes), Instructions: question, excludeAgent: p.Agent,
+	}
+	if in, err = cleanWork(in); err != nil {
+		return WorkItem{}, fmt.Errorf("RequestReview: %w", err)
+	}
+	by := ByPerson
+	if c.agent != "" {
+		by = ByAgent
+	}
+	now := s.now()
+	w, err := s.repo.InsertWorkItem(ctx, in, by, c.name(), now.Add(WorkItemTTL), now, MaxOpenWorkItems)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("RequestReview: %w", err)
+	}
+	s.record(ctx, c, AuditWorkCreate, AuditTargetWork, w.ID, workDetails(w))
+	return w, nil
+}
+
+// SubmitReview records an agent's second opinion on the proposal a review
+// item it holds is about, and completes the item. The reviewer is never the
+// proposer.
+func (s *Service) SubmitReview(ctx context.Context, workItemID, verdict, notes string) (Review, error) {
+	c, err := agentCaller(ctx, auth.RoleAnalyst)
+	if err != nil {
+		return Review{}, fmt.Errorf("SubmitReview: %w", err)
+	}
+	if verdict != VerdictAgree && verdict != VerdictDisagree && verdict != VerdictNeedsChanges {
+		return Review{}, fmt.Errorf("SubmitReview: %w: verdict must be agree, disagree or needs_changes", ErrInvalid)
+	}
+	if notes, err = cleanText("notes", notes, true, MaxNotesRunes); err != nil {
+		return Review{}, fmt.Errorf("SubmitReview: %w", err)
+	}
+	w, err := s.heldItem(ctx, c, workItemID)
+	if err != nil {
+		return Review{}, fmt.Errorf("SubmitReview: %w", err)
+	}
+	if w.Kind != KindReview {
+		return Review{}, fmt.Errorf("SubmitReview: %w: this item is not a review request", ErrInvalid)
+	}
+	p, err := s.repo.GetProposal(ctx, w.SubjectID)
+	if err != nil {
+		return Review{}, fmt.Errorf("SubmitReview: %w", err)
+	}
+	if p.Agent == c.agent {
+		return Review{}, fmt.Errorf("SubmitReview: %w", ErrOwnProposal)
+	}
+	now := s.now()
+	rv, err := s.repo.InsertReview(ctx, Review{
+		ProposalID: p.ID, Verdict: verdict, Notes: notes, Reviewer: c.name(), ReviewerKind: ByAgent, Agent: c.agent,
+	}, now, MaxReviewsPerProposal)
+	if err != nil {
+		return Review{}, fmt.Errorf("SubmitReview: %w", err)
+	}
+	if _, err := s.repo.Complete(ctx, w.ID, c.agent, verdict+": "+truncate(notes, MaxResultRunes-32), now); err != nil {
+		return Review{}, fmt.Errorf("SubmitReview: %w", err)
+	}
+	s.record(ctx, c, AuditReview, AuditTargetProp, p.ID, map[string]any{
+		"proposal_id": p.ID, "work_item_id": w.ID, "verdict": verdict, auditDetailsAgent: c.agent,
+	})
+	return rv, nil
+}
+
+// heldItem loads a work item and requires that agent c holds its claim.
+func (s *Service) heldItem(ctx context.Context, c caller, id string) (WorkItem, error) {
+	if !validID(id) {
+		return WorkItem{}, ErrNotFound
+	}
+	w, err := s.repo.GetWorkItem(ctx, id)
+	if err != nil {
+		return WorkItem{}, err
+	}
+	if w.EffectiveStatus(s.now()) != WorkClaimed || w.ClaimedBy != c.agent {
+		return WorkItem{}, fmt.Errorf("%w: claim the item first", ErrWrongState)
+	}
+	return w, nil
+}
+
+// Queue is what the calling agent can work on: open items addressed to it or
+// to any agent (review requests for others' proposals among them), the
+// decisions on its proposals, and the items it holds.
+func (s *Service) Queue(ctx context.Context, kinds []string, limit int) ([]WorkItem, error) {
+	c, err := agentCaller(ctx, auth.RoleViewer)
+	if err != nil {
+		return nil, fmt.Errorf("Queue: %w", err)
+	}
+	for _, k := range kinds {
+		if !slices.Contains([]string{KindInvestigate, KindReview, KindProposalDecided}, k) {
+			return nil, fmt.Errorf("Queue: %w: unknown kind %q", ErrInvalid, k)
+		}
+	}
+	items, err := s.repo.ListWorkForAgent(ctx, c.agent, kinds, s.now(), clampLimit(limit))
+	if err != nil {
+		return nil, fmt.Errorf("Queue: %w", err)
+	}
+	return items, nil
+}
+
+// Claim takes a work item for LeaseTTL; claiming one already held renews the
+// lease. Analysts and admins.
+func (s *Service) Claim(ctx context.Context, id string) (WorkItem, error) {
+	c, err := agentCaller(ctx, auth.RoleAnalyst)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("Claim: %w", err)
+	}
+	if !validID(id) {
+		return WorkItem{}, fmt.Errorf("Claim: %w", ErrNotFound)
+	}
+	now := s.now()
+	w, err := s.repo.Claim(ctx, id, c.agent, now.Add(LeaseTTL), now)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("Claim: %w", err)
+	}
+	s.record(ctx, c, AuditWorkClaim, AuditTargetWork, w.ID, workDetails(w))
+	return w, nil
+}
+
+// Complete finishes a held item with what the agent found or did.
+func (s *Service) Complete(ctx context.Context, id, result string) (WorkItem, error) {
+	c, err := agentCaller(ctx, auth.RoleAnalyst)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("Complete: %w", err)
+	}
+	if result, err = cleanText("result", result, true, MaxResultRunes); err != nil {
+		return WorkItem{}, fmt.Errorf("Complete: %w", err)
+	}
+	held, err := s.heldItem(ctx, c, id)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("Complete: %w", err)
+	}
+	if held.Kind == KindReview {
+		return WorkItem{}, fmt.Errorf("Complete: %w: finish a review with submit_review", ErrInvalid)
+	}
+	w, err := s.repo.Complete(ctx, id, c.agent, result, s.now())
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("Complete: %w", err)
+	}
+	s.record(ctx, c, AuditWorkComplete, AuditTargetWork, w.ID, workDetails(w))
+	return w, nil
+}
+
+// Release hands a held item back to the queue.
+func (s *Service) Release(ctx context.Context, id string) (WorkItem, error) {
+	c, err := agentCaller(ctx, auth.RoleAnalyst)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("Release: %w", err)
+	}
+	if !validID(id) {
+		return WorkItem{}, fmt.Errorf("Release: %w", ErrNotFound)
+	}
+	w, err := s.repo.Release(ctx, id, c.agent)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("Release: %w", err)
+	}
+	return w, nil
+}
+
+// ListWork returns every work item, newest first: what people see. Any
+// signed-in person.
+func (s *Service) ListWork(ctx context.Context, statuses []string, limit int) ([]WorkItem, error) {
+	if _, err := personCaller(ctx, auth.RoleViewer); err != nil {
+		return nil, fmt.Errorf("ListWork: %w", err)
+	}
+	for _, st := range statuses {
+		if !slices.Contains([]string{WorkOpen, WorkClaimed, WorkDone, WorkCancelled}, st) {
+			return nil, fmt.Errorf("ListWork: %w: unknown status %q", ErrInvalid, st)
+		}
+	}
+	items, err := s.repo.ListWorkItems(ctx, statuses, clampLimit(limit))
+	if err != nil {
+		return nil, fmt.Errorf("ListWork: %w", err)
+	}
+	return items, nil
+}
+
+// CancelWork withdraws an unfinished item. Admins on a session.
+func (s *Service) CancelWork(ctx context.Context, id string) (WorkItem, error) {
+	c, err := personCaller(ctx, auth.RoleAdmin)
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("CancelWork: %w", err)
+	}
+	if !validID(id) {
+		return WorkItem{}, fmt.Errorf("CancelWork: %w", ErrNotFound)
+	}
+	w, err := s.repo.Cancel(ctx, id, s.now())
+	if err != nil {
+		return WorkItem{}, fmt.Errorf("CancelWork: %w", err)
+	}
+	s.record(ctx, c, AuditWorkCancel, AuditTargetWork, w.ID, workDetails(w))
+	return w, nil
+}
+
+func workDetails(w WorkItem) map[string]any {
+	return map[string]any{
+		"work_item_id": w.ID, "kind": w.Kind, auditDetailsStatus: w.Status, "subject_kind": w.SubjectKind,
+		"subject_id": w.SubjectID, "assignee": w.Assignee, "claimed_by": w.ClaimedBy,
+	}
+}

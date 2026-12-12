@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/agentidentity"
+	"github.com/vulngraph/vulngraph/internal/app/agentwork"
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/apikey"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -336,7 +337,16 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	executorSvc := executor.NewService(connectorSvc).
 		WithAudit(executor.NewCHAuditRepo(ch)).
 		WithApprovals(executorApprover).
-		WithMinApproverAge(approverMinAge)
+		WithMinApproverAge(approverMinAge).
+		WithPrincipals(authRepo)
+	agentApprovalTTL := agentwork.DefaultApprovalTTL
+	if v := getenv("AGENT_APPROVAL_TTL"); v != "" {
+		if agentApprovalTTL, err = time.ParseDuration(v); err != nil || agentApprovalTTL <= 0 || agentApprovalTTL > agentwork.MaxApprovalTTL {
+			return fmt.Errorf("serve: AGENT_APPROVAL_TTL must be a duration above 0 and at most %s, got %q", agentwork.MaxApprovalTTL, v)
+		}
+	}
+	agentWorkSvc := agentwork.NewService(agentwork.NewPGRepo(pool), executorSvc).
+		WithAudit(agentwork.NewCHAuditRepo(ch)).WithApprovalTTL(agentApprovalTTL)
 
 	// Governor queue: surfaces parked/escalated decisions for human approval and
 	// feeds denials back into decaying memory (executed fixes arrive via the executor).
@@ -518,7 +528,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 			WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithRuntimeExpected(runtimeExpectSvc).
 			WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
 			WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
-			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()),
+			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
+			WithAgentWork(agentWorkSvc, executorSvc),
+		AgentWork:     agentwork.NewHandler(agentWorkSvc),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),
 		// 30 plans a minute per key, bursting 5, charged before the body is read.

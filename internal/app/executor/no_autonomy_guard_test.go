@@ -41,11 +41,13 @@ var humanTransports = map[string]string{
 		"the destructive subset still needs a second admin's grant, and so does every action on an API key",
 	"internal/app/mcp/tools_cloud.go": "MCP execute_action: an LLM client may hold the admin key, so every request " +
 		"carries RequireGrant and runs only with a grant a DIFFERENT admin minted",
+	"internal/app/mcp/tools_agent.go": "MCP execute_proposal: the request carries RequireGrant and goes only to " +
+		"ExecuteApproved, which mints the grant from a DIFFERENT admin's recorded approval of exactly this plan",
 }
 
 // grantRequired lists the transports whose requests must set RequireGrant:
 // true — the ones an agent, not a person, may be typing into.
-var grantRequired = map[string]bool{"internal/app/mcp/tools_cloud.go": true}
+var grantRequired = map[string]bool{"internal/app/mcp/tools_cloud.go": true, "internal/app/mcp/tools_agent.go": true}
 
 func TestOnlyHumanTransportsBuildExecutionRequests(t *testing.T) {
 	root := guardModuleRoot(t)

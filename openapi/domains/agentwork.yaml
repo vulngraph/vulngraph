@@ -1,0 +1,256 @@
+# Agent work domain (internal/app/agentwork, ADR 104). Fixes agents propose for
+# a person to decide, second opinions other agents give on them, and the queue
+# of work agents read. Agents use the MCP tools; these routes are the people's
+# side. Nothing here runs a change: an approved proposal is carried out by its
+# agent through the executor, which checks the recorded approval itself.
+components:
+  pathItems:
+    proposals:
+      get:
+        operationId: listAgentProposals
+        tags: [agent-work]
+        summary: List agent proposals, newest first
+        parameters:
+          - name: status
+            in: query
+            description: Comma-separated statuses to include; empty is all.
+            schema: { type: string }
+          - name: finding_id
+            in: query
+            schema: { type: string, maxLength: 512 }
+          - name: limit
+            in: query
+            schema: { type: integer, minimum: 1, maximum: 200 }
+        responses:
+          '200':
+            description: Proposals, newest first.
+            content:
+              application/json:
+                schema:
+                  type: array
+                  items: { $ref: '#/components/schemas/AgentProposal' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+
+    proposal:
+      get:
+        operationId: getAgentProposal
+        tags: [agent-work]
+        summary: One agent proposal with its reviews
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '200':
+            description: The proposal.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AgentProposal' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
+    decision:
+      post:
+        operationId: decideAgentProposal
+        tags: [agent-work]
+        summary: Approve, deny or ask for changes on a pending proposal (admin, signed-in session)
+        description: >
+          An API key is refused (403). Nobody decides a proposal their own key or agent
+          identity made (403). Approving re-resolves the plan; if it no longer reads as
+          proposed the call is a 409 and the agent must revise. An approval counts for
+          AGENT_APPROVAL_TTL (24 hours by default). A deny or a request for changes needs a
+          reason. The decision is queued for the proposing agent.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [decision]
+                properties:
+                  decision: { type: string, enum: [approved, denied, changes_requested] }
+                  reason: { type: string, maxLength: 2000 }
+        responses:
+          '200':
+            description: The decided proposal.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AgentProposal' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+    reviewRequests:
+      post:
+        operationId: requestAgentReview
+        tags: [agent-work]
+        summary: Ask agents for a second opinion on a proposal (analyst or admin)
+        description: >
+          Queues a review item for any agent but the proposer, or for the one agent
+          assignee names (identity:<id> or key:<id>). Only a proposal waiting for a
+          decision can be reviewed (409 otherwise).
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  question: { type: string, maxLength: 4000 }
+                  assignee: { type: string, maxLength: 512 }
+        responses:
+          '201':
+            description: The review item.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AgentWorkItem' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+    workItems:
+      get:
+        operationId: listAgentWorkItems
+        tags: [agent-work]
+        summary: List the agent queue, newest first (signed-in people)
+        parameters:
+          - name: status
+            in: query
+            description: Comma-separated statuses (open, claimed, done, cancelled); empty is all.
+            schema: { type: string }
+          - name: limit
+            in: query
+            schema: { type: integer, minimum: 1, maximum: 200 }
+        responses:
+          '200':
+            description: Work items, newest first.
+            content:
+              application/json:
+                schema:
+                  type: array
+                  items: { $ref: '#/components/schemas/AgentWorkItem' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+      post:
+        operationId: createAgentWorkItem
+        tags: [agent-work]
+        summary: Hand an investigation of a finding or an asset to agents (analyst or admin)
+        description: An API key is refused (403). The item expires after 7 days. The queue holds at most 5000 open items (409).
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject_kind, subject_id, title]
+                properties:
+                  subject_kind: { type: string, enum: [finding, asset] }
+                  subject_id: { type: string, minLength: 1, maxLength: 512 }
+                  title: { type: string, minLength: 1, maxLength: 200 }
+                  instructions: { type: string, maxLength: 4000 }
+                  assignee:
+                    type: string
+                    maxLength: 512
+                    description: One agent (identity:<id> or key:<id>); empty is any agent.
+        responses:
+          '201':
+            description: The queued item.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AgentWorkItem' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+    cancelWorkItem:
+      post:
+        operationId: cancelAgentWorkItem
+        tags: [agent-work]
+        summary: Withdraw an unfinished work item (admin, signed-in session)
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '200':
+            description: The cancelled item.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AgentWorkItem' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+  schemas:
+    AgentReview:
+      type: object
+      required: [verdict, notes, reviewer, reviewer_kind, created_at]
+      properties:
+        verdict: { type: string, enum: [agree, disagree, needs_changes] }
+        notes: { type: string }
+        reviewer: { type: string }
+        reviewer_kind: { type: string, enum: [agent, person] }
+        created_at: { type: string, format: date-time }
+    AgentProposal:
+      type: object
+      required: [id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params,
+        plan, destructive, rationale, agent, proposed_by, created_at, decided_by, decided_at, decision_reason,
+        approval_expires_at, executed_at, execution_detail, execution_error, reviews]
+      properties:
+        id: { type: string }
+        root_id: { type: string, description: 'The first revision''s id.' }
+        revision: { type: integer, minimum: 1 }
+        supersedes_id: { type: string, description: 'The revision this one replaced; empty for the first.' }
+        status:
+          type: string
+          enum: [pending, approved, denied, changes_requested, superseded, withdrawn, executing, executed, failed, outcome_unknown, expired]
+          description: expired is an approval that ran out before the agent carried it out.
+        finding_id: { type: string }
+        work_item_id: { type: string }
+        connector_id: { type: string }
+        action: { type: string }
+        params:
+          type: object
+          additionalProperties: { type: string }
+        plan: { type: string, description: 'What the change would do, rendered by the executor.' }
+        destructive: { type: boolean }
+        rationale: { type: string }
+        agent: { type: string, description: 'The proposing credential, identity:<id> or key:<id>.' }
+        proposed_by: { type: string, description: 'That credential''s owner.' }
+        created_at: { type: string, format: date-time }
+        decided_by: { type: string }
+        decided_at: { type: [string, 'null'], format: date-time }
+        decision_reason: { type: string }
+        approval_expires_at: { type: [string, 'null'], format: date-time }
+        executed_at: { type: [string, 'null'], format: date-time }
+        execution_detail: { type: string }
+        execution_error: { type: string }
+        reviews:
+          type: array
+          items: { $ref: '#/components/schemas/AgentReview' }
+    AgentWorkItem:
+      type: object
+      required: [id, kind, status, subject_kind, subject_id, title, instructions, assignee, created_by, created_at,
+        expires_at, claimed_by, lease_until, completed_at, result]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [investigate, review, proposal_decided] }
+        status: { type: string, enum: [open, claimed, done, cancelled, expired] }
+        subject_kind: { type: string, enum: [finding, asset, proposal, ''] }
+        subject_id: { type: string }
+        title: { type: string }
+        instructions: { type: string }
+        assignee: { type: string, description: 'One agent, or empty for any agent.' }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        claimed_by: { type: string }
+        lease_until: { type: [string, 'null'], format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        result: { type: string }

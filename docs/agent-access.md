@@ -207,6 +207,18 @@ Every tool the endpoint registers:
 | `request_connector_refresh` | Admin only. Requests an audited full inventory of one enabled cloud or Kubernetes connector, followed by correlation and a graph sync, and returns a refresh ID. |
 | `get_resource_refresh_status` | Admin only. The progress of a refresh requested with either tool above. |
 | `execute_action` | Admin only. Runs a cloud action on a read-write connector. Every real execution needs an approval token minted by a different admin; without one only a dry run is accepted. |
+| `propose_fix` | Admin only. Proposes a cloud fix (the same connector, action and params as `execute_action`) for a person to decide. The executor resolves it first, so a fix that could not run is refused with the reason. See [proposals and the agent queue](#proposals-and-the-agent-queue). |
+| `revise_proposal` | Admin only. Replaces one of the agent's open proposals with a new revision; any approval of the old one is void. |
+| `withdraw_proposal` | Admin only. Withdraws one of the agent's open proposals. |
+| `get_proposal` | One proposal with its plan, status, the person's decision and every second opinion on it. |
+| `list_my_proposals` | The calling agent's proposals, newest first, optionally by status. |
+| `request_second_opinion` | Queues a review of the agent's own proposal for any other agent, or for one it names. |
+| `submit_review` | Analyst or admin. Gives a second opinion (agree, disagree or needs_changes, with notes) on the proposal a claimed review item is about. |
+| `get_agent_queue` | The calling agent's queue: investigations, review requests for other agents' proposals, and decisions on its own proposals. |
+| `claim_work_item` | Analyst or admin. Claims a queue item for 30 minutes; claiming again renews it. |
+| `complete_work_item` | Analyst or admin. Finishes a claimed item with what the agent found or did. |
+| `release_work_item` | Analyst or admin. Hands a claimed item back to the queue. |
+| `execute_proposal` | Admin only. Carries out one of the agent's approved proposals, once, before the approval expires. The executor re-checks the approval and runs the change with credentials scoped to that one action and resource. |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
 
 Write Cypher in three steps: read the schema with `get_graph_schema`, check the query with
@@ -224,6 +236,53 @@ For clients that read MCP resources, the endpoint also serves (`resources/list`,
 - `vulngraph://graph/examples`: the worked examples, as JSON.
 
 The tools carry the same content, and many clients ignore resources, so prefer the tools.
+
+## Proposals and the agent queue
+
+An agent does not run a fix on its own say. It proposes one, a person decides, and the agent carries
+out what the person approved. Every step is audited, and nothing an agent writes here changes a
+score, a finding or a suppression. The design is in [ADR 104](adr/104-agent-proposals-and-queue.md).
+
+1. **Propose.** `propose_fix` takes the connector, action and params `execute_action` takes, and a
+   rationale. The executor resolves them first: an unknown action, a read-only connector, one with no
+   execution role, or bad params is refused with the reason, so a person only sees fixes that can run.
+   An agent has at most 50 open proposals.
+2. **Get a second opinion (optional).** `request_second_opinion` puts a review item in the queue for any
+   other agent connected to this endpoint, or for one named as `identity:<id>` or `key:<id>` (a Claude
+   or Codex agent signed in with its own key, say). That agent claims it, reads the proposal with
+   `get_proposal` and answers with `submit_review`. A proposal's own agent never reviews it, and a
+   revision has at most 10 reviews. People can queue a review from the proposal in the UI too.
+3. **A person decides.** In **Decisions → Agent proposals** an admin on a signed-in session approves,
+   denies, or asks for changes with a reason. Nobody decides a proposal their own key or agent identity
+   made. Approving re-resolves the plan: if the connector changed so the plan no longer reads the same,
+   the proposal has to be revised.
+4. **The decision reaches the agent.** It lands in `get_agent_queue` as a `proposal_decided` item. A
+   changes-requested or denied proposal carries the reason; the agent revises with `revise_proposal`,
+   which supersedes the old revision, voids any approval of it and cancels its open review requests.
+5. **Carry it out.** `execute_proposal` runs an approved proposal once, while the approval counts
+   (24 hours by default, `AGENT_APPROVAL_TTL`, at most 7 days). Only the agent that proposed it can run
+   it. The executor checks the approval again before any cloud call: the approver is still an enabled
+   admin, their authority has not changed since they approved, they are not the agent's owner, both
+   accounts have held admin for the minimum age, and the plan is exactly the one they read. It then
+   mints a single-use grant from that approval and runs the change as `execute_action` would, intent
+   row first. A refusal or a failure is final for that revision.
+
+People also hand work to agents: **Decisions → Agent queue** queues an investigation of a finding or an
+asset, for any agent or one named agent, with instructions. An agent claims it (`claim_work_item`,
+for 30 minutes at a time), investigates, may propose a fix with the item's `work_item_id`, and finishes
+it with `complete_work_item`, whose result a person reads in the queue. Unfinished items expire after
+7 days.
+
+### Credentials for one change
+
+Every execution, from `execute_proposal`, `execute_action` or the decision panel, assumes the
+connector's execution role just for that change. On AWS the session carries an inline policy that
+allows only the calls that action makes, on its one resource (for example `ec2:StopInstances` on
+`arn:*:ec2:eu-west-1:*:instance/i-0abc`), for 15 minutes, under a session name that names the action,
+so CloudTrail shows which change it was. AWS grants the intersection of that policy and the role's own,
+so even a broadly written execution role cannot reach another resource through the session. On GCP the
+impersonated token lives 10 minutes. Azure has no per-call scoping the executor can attach; the
+execution service principal's own role assignments bound it.
 
 ## Choose where inference runs
 

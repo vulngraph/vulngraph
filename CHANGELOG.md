@@ -9,6 +9,17 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- Agents propose fixes, and carry out approved ones, through a queue (ADR 104). Over MCP an agent
+  proposes a fix with `propose_fix`; a person approves, denies or asks for changes in **Decisions**;
+  the decision reaches the agent's `get_agent_queue`; the agent revises with `revise_proposal`, asks
+  other agents for a second opinion with `request_second_opinion` and `submit_review`, and runs an
+  approved proposal once with `execute_proposal` before `AGENT_APPROVAL_TTL` (default 24 hours) runs
+  out. The executor re-checks the person's approval before any cloud call. People hand investigations
+  of a finding or an asset to agents in the same queue. New REST routes under `/api/agent/`.
+- Every execution now assumes the connector's execution role just in time for that change: on AWS
+  with an inline session policy that allows only that action's calls on its one resource, for 15
+  minutes, under a session name naming the action; GCP execution tokens live 10 minutes. An
+  execution role that allowed more than the actions use no longer matters to a single run.
 - Microsoft Defender for Cloud alerts are imported as `azure_defender` threat findings on the resource
   they name, read with the existing `Reader` role. A dismissed or resolved alert closes its finding, and
   so does one a complete listing no longer returns; a failed read closes nothing.

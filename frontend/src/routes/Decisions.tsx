@@ -5,6 +5,7 @@ import type { Decision } from "../lib/api";
 import { useDecisionsInfinite, useDecisionsSummary, useIsAdmin, useQueue } from "../lib/queries";
 import { Button, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { DecisionDetailPanel, parseAuditDetail } from "../components/DecisionDetailPanel";
+import { AgentProposals, AgentQueue } from "../components/AgentWork";
 import { SafetyBadge, FixLocationLine, type FixLocation } from "../components/SafetyBadge";
 import {
   ACTION_CLASSES,
@@ -281,6 +282,12 @@ export function Decisions() {
       {/* Queue — needs action tab shows live queue items with approve/deny.
           Repeated patterns are grouped so one verdict can teach the ledger N
           lessons at once instead of N identical clicks. */}
+      {outcome === "needs_action" && (
+        <>
+          <AgentProposals />
+          <AgentQueue />
+        </>
+      )}
       {outcome === "needs_action" && (
         <div className="mb-6">
           {queue.isLoading && <Loading />}

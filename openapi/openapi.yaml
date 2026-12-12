@@ -35,6 +35,7 @@ tags:
   - name: findings
   - name: suppressions
   - name: notes
+  - name: agent-work
   - name: decisions
   - name: govern
   - name: chat
@@ -144,6 +145,19 @@ paths:
     $ref: './domains/note.yaml#/components/pathItems/note'
   /api/notes/{id}/confirm:
     $ref: './domains/note.yaml#/components/pathItems/confirmNote'
+
+  /api/agent/proposals:
+    $ref: './domains/agentwork.yaml#/components/pathItems/proposals'
+  /api/agent/proposals/{id}:
+    $ref: './domains/agentwork.yaml#/components/pathItems/proposal'
+  /api/agent/proposals/{id}/decision:
+    $ref: './domains/agentwork.yaml#/components/pathItems/decision'
+  /api/agent/proposals/{id}/review-requests:
+    $ref: './domains/agentwork.yaml#/components/pathItems/reviewRequests'
+  /api/agent/work-items:
+    $ref: './domains/agentwork.yaml#/components/pathItems/workItems'
+  /api/agent/work-items/{id}/cancel:
+    $ref: './domains/agentwork.yaml#/components/pathItems/cancelWorkItem'
 
   /api/decisions:
     $ref: './domains/respond.yaml#/components/pathItems/listDecisions'

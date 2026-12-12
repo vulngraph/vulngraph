@@ -22,7 +22,7 @@ func TestExecutionAWSConfig_RefusesWithoutAnExecutionRole(t *testing.T) {
 		"region":   "eu-west-1",
 		"role_arn": "arn:aws:iam::1:role/collector",
 	})
-	_, err := executionAWSConfig(context.Background(), c, "eu-west-1")
+	_, err := executionAWSConfig(context.Background(), c, "eu-west-1", ActionEC2Stop, jitParams)
 	require.ErrorIs(t, err, ErrNoExecutionRole)
 	require.Contains(t, err.Error(), ConfigExecuteRoleARN)
 }
@@ -35,7 +35,7 @@ func TestExecutionAWSConfig_RefusesTheCollectionRole(t *testing.T) {
 		"role_arn":           "arn:aws:iam::1:role/collector",
 		ConfigExecuteRoleARN: "arn:aws:iam::1:role/collector",
 	})
-	_, err := executionAWSConfig(context.Background(), c, "eu-west-1")
+	_, err := executionAWSConfig(context.Background(), c, "eu-west-1", ActionEC2Stop, jitParams)
 	require.ErrorIs(t, err, ErrNoExecutionRole)
 	require.Contains(t, err.Error(), "collects with")
 }
@@ -49,7 +49,7 @@ func TestExecutionAWSConfig_RefusesTheReadOnlyRole(t *testing.T) {
 		"readonly_role_arn":  "arn:aws:iam::1:role/viewonly",
 		ConfigExecuteRoleARN: "arn:aws:iam::1:role/viewonly",
 	})
-	_, err := executionAWSConfig(context.Background(), c, "eu-west-1")
+	_, err := executionAWSConfig(context.Background(), c, "eu-west-1", ActionEC2Stop, jitParams)
 	require.ErrorIs(t, err, ErrNoExecutionRole)
 	require.Contains(t, err.Error(), "read ceiling")
 }
@@ -63,7 +63,7 @@ func TestExecutionAWSConfig_StaticCollectionKeysAreNotAWritePath(t *testing.T) {
 		"aws_access_key_id":     "AKIAEXAMPLE",
 		"aws_secret_access_key": "shhh",
 	})
-	_, err := executionAWSConfig(context.Background(), c, "eu-west-1")
+	_, err := executionAWSConfig(context.Background(), c, "eu-west-1", ActionEC2Stop, jitParams)
 	require.ErrorIs(t, err, ErrNoExecutionRole)
 }
 
@@ -81,22 +81,32 @@ func TestExecutionAWSConfig_AssumesTheHubRoleFirst(t *testing.T) {
 		ConfigExecuteRoleARN:       "arn:aws:iam::222222222222:role/GraphExecute",
 		ConfigExecuteExternalID:    "ext-123",
 	})
-	cfg, err := executionAWSConfig(context.Background(), c, "eu-west-1")
+	cfg, err := executionAWSConfig(context.Background(), c, "eu-west-1", ActionEC2Stop, jitParams)
 	require.NoError(t, err)
 	creds, err := cfg.Credentials.Retrieve(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "ASIAROLE", creds.AccessKeyID)
-	require.Equal(t, []stsHop{
-		{role: "arn:aws:iam::333333333333:role/GraphHub", signedBy: "AKIAAMBIENT"},
-		{role: "arn:aws:iam::222222222222:role/GraphExecute", signedBy: "ASIAHUB"},
-	}, *hops)
+	require.Len(t, *hops, 2)
+	hub, exec := (*hops)[0], (*hops)[1]
+	require.Equal(t, "arn:aws:iam::333333333333:role/GraphHub", hub.role)
+	require.Equal(t, "AKIAAMBIENT", hub.signedBy)
+	require.Empty(t, hub.policy, "the hub hop is not narrowed: the execution role trusts only the hub")
+	require.Equal(t, "arn:aws:iam::222222222222:role/GraphExecute", exec.role)
+	require.Equal(t, "ASIAHUB", exec.signedBy)
+	require.Equal(t, "900", exec.duration)
+	require.Equal(t, "vulngraph-exec-ec2_stop", exec.session)
+	require.JSONEq(t, `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["ec2:StopInstances"],`+
+		`"Resource":["arn:*:ec2:eu-west-1:*:instance/i-0abc"]}]}`, exec.policy)
 }
+
+// jitParams are resolved ec2_stop params.
+var jitParams = map[string]string{ParamRegion: "eu-west-1", ParamInstanceID: "i-0abc"}
 
 // hubChainSTS is a fake STS endpoint that records each AssumeRole (role and
 // signing key). The hub role's session is ASIAHUB, any other role's ASIAROLE,
 // so a test can tell which identity signed each hop. It also gives the
 // process an ambient key (AKIAAMBIENT), as an instance role would.
-type stsHop struct{ role, signedBy string }
+type stsHop struct{ role, signedBy, policy, duration, session string }
 
 func hubChainSTS(t *testing.T) *[]stsHop {
 	t.Helper()
@@ -111,7 +121,10 @@ func hubChainSTS(t *testing.T) *[]stsHop {
 			signer, _, _ = strings.Cut(after, "/")
 		}
 		mu.Lock()
-		hops = append(hops, stsHop{role: form.Get("RoleArn"), signedBy: signer})
+		hops = append(hops, stsHop{
+			role: form.Get("RoleArn"), signedBy: signer, policy: form.Get("Policy"),
+			duration: form.Get("DurationSeconds"), session: form.Get("RoleSessionName"),
+		})
 		mu.Unlock()
 		key := "ASIAROLE"
 		if strings.HasSuffix(form.Get("RoleArn"), ":role/GraphHub") {

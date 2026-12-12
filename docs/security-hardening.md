@@ -377,6 +377,10 @@ key and the route:
 - `POST /api/notes/{id}/confirm` and `DELETE /api/notes/{id}`: a key cannot
   vouch for a note or remove one a person wrote. A note a key adds is stored
   as proposed ([Notes](notes.md)).
+- `POST /api/agent/proposals/{id}/decision` and `POST /api/agent/work-items/{id}/cancel`: a key
+  cannot approve, deny or send back an agent's proposal, or withdraw work handed to agents. Nobody
+  decides a proposal their own key or agent identity made, and an approval is carried out only
+  through the executor's checks ([agent access](agent-access.md#proposals-and-the-agent-queue)).
 - `POST /api/assets/{id}/runtime-events/expected/confirm` and
   `DELETE /api/assets/{id}/runtime-events/expected`: a key cannot vouch for an expected
   mark or remove one a person set. A mark a key sets is stored as proposed, for at most 30 days, and

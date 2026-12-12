@@ -147,3 +147,4 @@ unused). Each ADR's own status line carries the dates and detail.
 | [101](101-native-graph-engine.md) | Replace LadybugDB with a native Go graph engine | accepted |
 | [102](102-iac-posture-reuses-the-registry.md) | IaC posture reuses the posture registry; declared findings never close live ones; unknown stays unknown | accepted |
 | [103](103-runtime-events-as-alerts.md) | Critical runtime events can raise alerts, and nothing more | accepted |
+| [104](104-agent-proposals-and-queue.md) | Agents propose fixes and carry out approved ones through a queue | accepted |

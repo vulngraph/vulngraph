@@ -251,8 +251,9 @@ func TestAgentWork_AccountLimitedAgentSeesOnlyItsOwnWork(t *testing.T) {
 	q, err = svc.Queue(limited, nil, 0)
 	require.NoError(t, err)
 	require.NotContains(t, workIDs(q), review.ID)
+	// Out of scope reads as absent, so the refusal names nothing about the change.
 	_, err = svc.Claim(limited, review.ID)
-	require.ErrorIs(t, err, ErrWrongState)
+	require.ErrorIs(t, err, ErrNotFound)
 }
 
 type stubPlanner struct {

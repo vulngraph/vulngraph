@@ -519,7 +519,7 @@ func (s *Service) Execute(ctx context.Context, id string, run RunFunc) (Proposal
 	}
 	approval := executor.StoredApproval{
 		ApproverID: p.DecidedByUserID, AuthorityVersion: p.ApproverAuthority, PlanHash: p.PlanHash,
-		ApprovedAt: p.DecidedAt, ExpiresAt: p.ApprovalExpiresAt,
+		PlannedAt: p.CreatedAt, ApprovedAt: p.DecidedAt, ExpiresAt: p.ApprovalExpiresAt,
 	}
 	res, runErr := run(ctx, p, approval)
 	status, detail, errText := StatusExecuted, res.Detail, ""

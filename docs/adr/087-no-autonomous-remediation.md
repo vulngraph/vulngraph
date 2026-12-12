@@ -159,9 +159,10 @@ recorded here rather than left implied:
   `AGENT_APPROVAL_TTL` (24 hours by default, at most 7 days), and at most one hour for a
   destructive change, which includes `ec2_start`. It is void sooner when a newer revision
   supersedes it, when the approver is disabled, demoted or their authority changes, when the
-  plan or its account no longer resolves to the hash they approved, or when any executor run
-  touched the same resource after the approval (an approved `ec2_start` must not undo a
-  containment someone ran since).
+  plan or its account no longer resolves to the hash they approved, or when any executor run, on
+  any connector, touched the same resource after the change was proposed (an approved `ec2_start`
+  must not undo a containment someone ran since). The executor enforces the one-hour bound
+  itself, and checks the resource again between its intent row and the cloud call.
 - **When the age floor is measured.** At approval as well as at execution. `agentwork.Decide`
   refuses an admin who has not held admin for the minimum age, and `ExecuteApproved` checks the
   approver's tenure as of `ApprovedAt`, so an approval from an admin minutes old never comes to

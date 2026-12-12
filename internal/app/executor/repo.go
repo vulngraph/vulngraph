@@ -121,21 +121,24 @@ func (r *CHAuditRepo) DecisionRunEvents(ctx context.Context, decisionID string, 
 	return out, nil
 }
 
-// countResourceRuns counts the intent rows of executions on one connector's
-// resource since a time. Every execution writes its intent row before the
-// cloud call and refuses to run without it, so a run that may have changed the
-// resource cannot be missing here. The ts lower bound keeps it a range read.
+// countResourceRuns counts the intent rows of executions on one resource
+// since a time, on any connector: two connectors can reach one account, and a
+// containment run through either must void an approval made through the
+// other. Every execution writes its intent row before the cloud call and
+// refuses to run without it, so a run that may have changed the resource
+// cannot be missing here. The ts lower bound keeps it a range read. The last
+// two arguments leave out one run by its run_id ("" leaves out none).
 const countResourceRuns = `
 	SELECT count()
 	FROM audit_events
 	WHERE ts >= ?
 	  AND action = 'executor.execute_intent'
-	  AND target_id = ?
-	  AND JSONExtractString(details, 'resource') = ?`
+	  AND JSONExtractString(details, 'resource') = ?
+	  AND (? = '' OR JSONExtractString(details, 'run_id') != ?)`
 
-// ResourceRunSince reports whether an execution on connectorID touched
-// resource at or after since.
-func (r *CHAuditRepo) ResourceRunSince(ctx context.Context, connectorID, resource string, since time.Time) (bool, error) {
+// ResourceRunSince reports whether an execution other than exceptRunID
+// touched resource at or after since.
+func (r *CHAuditRepo) ResourceRunSince(ctx context.Context, resource string, since time.Time, exceptRunID string) (bool, error) {
 	qCtx, cancel := context.WithTimeout(ctx, auditReadTimeout)
 	defer cancel()
 	var n uint64
@@ -146,7 +149,7 @@ func (r *CHAuditRepo) ResourceRunSince(ctx context.Context, connectorID, resourc
 			}
 		}
 		return rows.Err()
-	}, countResourceRuns, since.UTC(), connectorID, resource)
+	}, countResourceRuns, since.UTC(), resource, exceptRunID, exceptRunID)
 	if err != nil {
 		return false, fmt.Errorf("ResourceRunSince: %w", err)
 	}

@@ -343,8 +343,9 @@ contain breaking changes; they are called out in its entry.
 - Agent proposals (ADR 104, ADR 087 amended 2026-12-12): an admin who has not held admin for the
   minimum age can no longer approve one, and the executor measures the approver's tenure as of the
   approval too, so a too-new approval no longer comes to count by waiting. An approval is void once
-  any other execution touches the same resource after it (an approved `ec2_start` cannot undo a
-  later containment), and a destructive change's approval counts for at most one hour. The plan an
+  any other execution, through any connector, touches the same resource after the proposal (an
+  approved `ec2_start` cannot undo a later containment), and a destructive change's approval counts
+  for at most one hour, which the executor enforces too. The plan an
   agent proposes now ends with the account the change runs in and the approval binds it, so an
   execution role repointed at another account is refused; proposals still pending from before the
   upgrade must be revised. An account-limited agent no longer sees or claims a review of a change

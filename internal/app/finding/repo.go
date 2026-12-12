@@ -300,18 +300,26 @@ func (r *CHRepo) List(ctx context.Context, f Filter) ([]Finding, error) {
 	return out, nil
 }
 
-// listKeysQuery builds List's phase-one page-selection query. It is a pure
-// function so the shape it emits — narrow column set, filters split correctly
-// across WHERE and HAVING — is directly testable without ClickHouse.
 // resourceInAccountsCond keeps a collapsed finding whose latest resource is a
 // live inventory asset whose latest row is in one of the accounts; ph is the
-// accounts' placeholder list. Per id, like every assets read: an asset's rows
-// are never deleted, so an older row in an account it has left must not count.
+// accounts' placeholder list, bound twice (resourceInAccountsArgs). Per id,
+// like every assets read: an asset's rows are never deleted, so an older row
+// in an account it has left must not count. The inner IN narrows the
+// aggregation to ids that were ever in the accounts before argMax runs.
 func resourceInAccountsCond(ph string) string {
 	return "argMax(f.resource_id, f.synced_at) IN (SELECT id FROM assets WHERE " + asset.InventoryReadCond +
+		" AND id IN (SELECT id FROM assets WHERE account_id IN (" + ph + "))" +
 		" GROUP BY id HAVING argMax(account_id, synced_at) IN (" + ph + "))"
 }
 
+// resourceInAccountsArgs binds resourceInAccountsCond's two account lists.
+func resourceInAccountsArgs(accountArgs []any) []any {
+	return append(append([]any(nil), accountArgs...), accountArgs...)
+}
+
+// listKeysQuery builds List's phase-one page-selection query. It is a pure
+// function so the shape it emits — narrow column set, filters split correctly
+// across WHERE and HAVING — is directly testable without ClickHouse.
 func listKeysQuery(f Filter) (string, []any, error) {
 	return listKeyProjectionQuery(f, false)
 }
@@ -523,7 +531,7 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		} else {
 			inner += " HAVING " + cond
 		}
-		args = append(args, accountArgs...)
+		args = append(args, resourceInAccountsArgs(accountArgs)...)
 		predicate = " AND "
 	}
 	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly ||

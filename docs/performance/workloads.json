@@ -5701,6 +5701,7 @@
         "module:internal/app/executor/repo.go",
         "module:internal/app/executor/service.go",
         "module:internal/app/executor/service_approved.go",
+        "module:internal/app/executor/service_audit.go",
         "module:internal/app/executor/service_decision.go",
         "module:internal/app/executor/service_stalled.go"
       ],

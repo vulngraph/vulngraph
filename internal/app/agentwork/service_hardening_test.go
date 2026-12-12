@@ -96,6 +96,12 @@ func TestDecide_RefusesAPlanThatChanged(t *testing.T) {
 	require.Nil(t, repo.decided)
 }
 
+// The queue stores a destructive approval for no longer than the executor
+// will honour one.
+func TestDestructiveApprovalTTLMatchesTheExecutor(t *testing.T) {
+	require.Equal(t, executor.DestructiveApprovalTTL, DestructiveApprovalTTL)
+}
+
 // A destructive change's approval counts for at most DestructiveApprovalTTL,
 // whatever the configured TTL; any other keeps the configured one.
 func TestDecide_CapsADestructiveApproval(t *testing.T) {

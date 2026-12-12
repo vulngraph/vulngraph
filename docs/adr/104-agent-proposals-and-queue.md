@@ -50,8 +50,9 @@ matches, whoever carries the approval out.
 unexpired proposal to `executing` with a conditional update, so it runs once. It then calls
 `executor.ExecuteApproved` with the stored approval. The executor refuses unless the approver
 still exists, is enabled, is an admin and has the same authority version, had held admin for the
-minimum age when they approved and still has, the plan resolves to the same hash, and no executor
-run touched the same resource since the approval. It then mints a grant for that approver and
+minimum age when they approved and still has, the plan resolves to the same hash, a destructive
+change was approved less than an hour ago, and no executor run touched the same resource since the
+revision was proposed. It then mints a grant for that approver and
 runs the change through `Execute`, so every existing check applies: the executor's principal (the
 agent's owner) differs from the approver, the grant is spent once in the ledger, and the intent
 row is written before the cloud call. A refusal or a failure is final for that revision.
@@ -59,13 +60,18 @@ row is written before the cloud call. A refusal or a failure is final for that r
 **A later run on the resource voids the approval.** Every execution's intent row, written before
 the cloud call and required for it, records the resource it changes (`resource`: the instance,
 the security group, the bucket, the key, the rule's NSG; one value for `ec2_stop` and
-`ec2_start`). `ExecuteApproved` refuses when any intent row on the same connector and resource
-is newer than the approval, and refuses when it cannot read the trail. So an approved
-`ec2_start` cannot undo a containment someone ran after it was approved, and two approved
-changes to one resource cannot both run on the strength of the state each was approved against.
-Checking at execution rather than voiding approvals when a run lands keeps it to one place every
-path passes through, with no second write that a crash could lose. Intent rows written before
-this field existed carry no resource, which only matters for approvals given before the upgrade.
+`ec2_start`). `ExecuteApproved` refuses when any intent row on that resource, through any
+connector (two connectors can reach one account), is newer than the revision's proposal, and
+refuses when it cannot read the trail. It checks again once its own intent row is written and
+before the cloud call, leaving out only its own row (by `run_id`), so a run that started in
+between is caught; two runs racing on one resource then both refuse. So an approved `ec2_start`
+cannot undo a containment someone ran after it was proposed, and two approved changes to one
+resource cannot both run on the strength of the state each was approved against. Checking at
+execution rather than voiding approvals when a run lands keeps it to one place every path passes
+through, with no second write that a crash could lose. Intent rows written before this field
+existed carry no resource, which only matters for approvals given before the upgrade. The
+executor holds a destructive change's stored approval to one hour as well, so one stored before
+the cap was introduced does not run.
 
 **An account-limited agent sees reviews only in its accounts.** A review item's title is the
 plan, so `get_agent_queue` drops, and `claim_work_item` refuses, a review whose proposal runs

@@ -241,7 +241,7 @@ func (h *Handler) ClientAddr(r *http.Request) string { return h.clientAddr(r) }
 // isMachineToken reports whether token is shaped like an API key or agent
 // access token rather than a session token.
 func isMachineToken(token string) bool {
-	return strings.HasPrefix(token, "gph_") || strings.HasPrefix(token, AgentTokenPrefix)
+	return strings.HasPrefix(token, "gph_") || strings.HasPrefix(token, AgentTokenPrefix) || strings.HasPrefix(token, OAuthTokenPrefix)
 }
 
 // ScopeInventory is the API key scope that may only submit package inventory.

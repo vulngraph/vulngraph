@@ -19,7 +19,7 @@ import (
 func TestCanonicalIssuer(t *testing.T) {
 	for raw, want := range map[string]string{
 		"https://Vulngraph.Example/": "https://vulngraph.example",
-		"https://vg.example/base":    "https://vg.example/base",
+		"https://vg.example/base":    "",
 		"http://localhost:8080":      "http://localhost:8080",
 		"http://127.0.0.1:8080/":     "http://127.0.0.1:8080",
 		"http://vg.example":          "",
@@ -29,7 +29,7 @@ func TestCanonicalIssuer(t *testing.T) {
 		"https://vg.example/#frag":   "",
 		"ftp://vg.example":           "",
 	} {
-		got, err := canonicalIssuer(raw)
+		got, err := canonicalOrigin(raw)
 		if want == "" {
 			assert.Error(t, err, raw)
 			continue
@@ -41,16 +41,18 @@ func TestCanonicalIssuer(t *testing.T) {
 
 func TestRedirectURIs(t *testing.T) {
 	for raw, ok := range map[string]bool{
-		"https://client.example/cb":      true,
-		"http://localhost:33418/cb":      true,
-		"http://127.0.0.1/callback":      true,
-		"http://[::1]:9000/cb":           true,
-		"http://client.example/cb":       false,
-		"https://client.example/cb#frag": false,
-		"https://u:p@client.example/cb":  false,
-		"javascript:alert(1)":            false,
-		"/relative":                      false,
-		"cursor://callback":              false,
+		"https://client.example/cb":                          true,
+		"http://localhost:33418/cb":                          true,
+		"http://127.0.0.1/callback":                          true,
+		"http://[::1]:9000/cb":                               true,
+		"http://client.example/cb":                           false,
+		"https://client.example/cb#frag":                     false,
+		"https://u:p@client.example/cb":                      false,
+		"javascript:alert(1)":                                false,
+		"/relative":                                          false,
+		"cursor://anysphere.cursor-retrieval/oauth/callback": true,
+		"vbscript:msgbox":                                    false,
+		"file:///etc/passwd":                                 false,
 	} {
 		assert.Equal(t, ok, validRedirectURI(raw) == nil, raw)
 	}
@@ -153,4 +155,11 @@ func TestIsResource(t *testing.T) {
 	} {
 		assert.Equal(t, ok, svc.isResource(raw), raw)
 	}
+}
+
+// The client's registered query survives the code being added, and no
+// empty state is invented.
+func TestWithQueryKeepsTheRegisteredQuery(t *testing.T) {
+	assert.Equal(t, "https://good.example/cb?x=1;y=2&code=C", withQuery("https://good.example/cb?x=1;y=2", map[string][]string{"code": {"C"}}))
+	assert.Equal(t, "http://127.0.0.1:5/cb?code=C", withQuery("http://127.0.0.1:5/cb", map[string][]string{"code": {"C"}}))
 }

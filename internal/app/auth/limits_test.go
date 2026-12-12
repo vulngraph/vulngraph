@@ -118,7 +118,7 @@ func TestRequireAuth_MCPOAuthChallengeAndConfinement(t *testing.T) {
 
 	rec := run(on, "", "POST /api/mcp", http.MethodPost, "/api/mcp")
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.Equal(t, `Bearer resource_metadata="https://vg.example/.well-known/oauth-protected-resource/api/mcp", scope="vulngraph:read"`, rec.Header().Get("WWW-Authenticate"))
+	assert.Equal(t, `Bearer resource_metadata="https://vg.example/.well-known/oauth-protected-resource/api/mcp", scope="vulngraph:read vulngraph:write vulngraph:admin"`, rec.Header().Get("WWW-Authenticate"))
 	rec = run(on, "gpo_unknown", "POST /api/mcp", http.MethodPost, "/api/mcp")
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 	assert.Contains(t, rec.Header().Get("WWW-Authenticate"), `error="invalid_token"`)

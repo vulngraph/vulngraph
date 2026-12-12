@@ -36,7 +36,8 @@ test("the consent page caps the role, warns about a remote redirect, and approve
   expect(screen.getByText(/Approve only if you started this connection/)).toBeInTheDocument();
   const select = screen.getByLabelText("Access") as HTMLSelectElement;
   expect(Array.from(select.options).map((o) => o.value)).toEqual(["read", "write"]);
-  expect(select.value).toBe("write");
+  expect(select.value).toBe("read");
+  fireEvent.change(select, { target: { value: "write" } });
 
   fireEvent.change(screen.getByLabelText("Limit to accounts (optional)"), { target: { value: "111, 222" } });
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
@@ -53,6 +54,7 @@ test("an expired request and a refused one say so", async () => {
 
 test("an unregistered redirect is shown, never followed", async () => {
   server.use(meHandler("admin"));
-  renderApp("/oauth/consent?error=invalid_request&error_description=redirect_uri%20is%20not%20registered");
-  expect(await screen.findByText(/redirect_uri is not registered/)).toBeInTheDocument();
+  renderApp("/oauth/consent?error=invalid_request&error_description=Call%20support%20at%20555");
+  expect(await screen.findByText(/redirect address is not one it registered/)).toBeInTheDocument();
+  expect(screen.queryByText(/Call support/)).toBeNull();
 });

@@ -155,3 +155,37 @@ func TestMCPAuth_ApproveCapsTheRole(t *testing.T) {
 		CodeChallenge: challengeFor(strings.Repeat("x", 43)), CodeChallengeMethod: "S256", Resource: "https://other.example/api/mcp"})
 	require.ErrorContains(t, err, ErrCodeInvalidTarget)
 }
+
+// A client holds at most MaxPendingRequests open consents, and a client that
+// never got a grant is swept after UnusedClientTTL.
+func TestMCPAuth_PendingCapAndUnusedClientSweep(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	svc, err := NewService(NewPGRepo(pool), "https://vg.example")
+	require.NoError(t, err)
+	c, err := svc.Register(ctx, "flood", []string{"https://client.example/cb"}, "", nil, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM oauth_clients WHERE id = $1", c.ID) })
+	ask := func() error {
+		_, _, err := svc.Authorize(ctx, AuthorizeParams{ResponseType: "code", ClientID: c.ID, RedirectURI: "https://client.example/cb",
+			CodeChallenge: challengeFor(strings.Repeat("x", 43)), CodeChallengeMethod: "S256"})
+		return err
+	}
+	for range MaxPendingRequests {
+		require.NoError(t, ask())
+	}
+	require.ErrorContains(t, ask(), ErrCodeTemporarilyUnavail)
+
+	old, err := svc.Register(ctx, "abandoned", []string{"https://client.example/cb"}, "", nil, nil)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, "UPDATE oauth_clients SET created_at = now() - interval '2 days' WHERE id = $1", old.ID)
+	require.NoError(t, err)
+	svc.now = func() time.Time { return time.Now().Add(time.Hour) } // the flood's consents have expired
+	require.NoError(t, svc.Sweep(ctx))
+	_, err = NewPGRepo(pool).GetClient(ctx, old.ID)
+	require.ErrorIs(t, err, ErrNotFound, "a client that never got a grant is swept")
+	_, err = NewPGRepo(pool).GetClient(ctx, c.ID)
+	require.NoError(t, err, "a client registered within the day is kept")
+}

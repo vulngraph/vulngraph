@@ -39,7 +39,7 @@ func (h *Handler) ProtectedResource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(r.Context(), w, http.StatusOK, map[string]any{
 		"resource":                 h.svc.Resource(),
 		"authorization_servers":    []string{h.svc.Issuer()},
-		"scopes_supported":         []string{ScopeRead},
+		"scopes_supported":         SupportedScopes,
 		"bearer_methods_supported": []string{"header"},
 		"resource_name":            "Vulngraph MCP",
 	})
@@ -118,6 +118,9 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 // the browser to the consent page. A refusal goes to the client's redirect
 // URI when that checked out, and to the consent page's error view otherwise.
 func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
+	if !h.allow(w, r) {
+		return
+	}
 	q := r.URL.Query()
 	req, redirect, err := h.svc.Authorize(r.Context(), AuthorizeParams{
 		ResponseType: q.Get("response_type"), ClientID: q.Get("client_id"), RedirectURI: q.Get("redirect_uri"),

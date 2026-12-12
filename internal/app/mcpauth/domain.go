@@ -23,7 +23,9 @@ const (
 
 // Lifetimes.
 const (
-	AuthRequestTTL  = 10 * time.Minute
+	AuthRequestTTL = 10 * time.Minute
+	// UnusedClientTTL is how long a client that never got a grant is kept.
+	UnusedClientTTL = 24 * time.Hour
 	CodeTTL         = time.Minute
 	AccessTokenTTL  = time.Hour
 	RefreshTokenTTL = 30 * 24 * time.Hour
@@ -32,6 +34,7 @@ const (
 // Bounds on what a client may register and request.
 const (
 	MaxClients          = 1000
+	MaxPendingRequests  = 50 // per client, unexpired
 	MaxRedirectURIs     = 10
 	MaxClientNameRunes  = 100
 	MaxRedirectURIBytes = 2048

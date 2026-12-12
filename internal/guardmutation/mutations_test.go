@@ -3420,8 +3420,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRegister_ClientNames", Pkg: "./internal/app/mcpauth",
 		File: "internal/app/mcpauth/service.go",
-		Old:  "\treturn visible\n",
-		New:  "\treturn true\n",
+		Old:  "\t\tif !unicode.IsSpace(r) && !blankLetters[r] {\n",
+		New:  "\t\tif true {\n",
 		Why:  "a client could register a name made of fillers that renders as nothing on the consent page",
 	},
 	{

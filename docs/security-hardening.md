@@ -176,9 +176,11 @@ With `MCP_OAUTH_ISSUER` set, Vulngraph is the OAuth 2.1 authorization server for
   neither a browser scheme (`javascript:`, `data:`, `file:`) nor an operating-system handler (`smb:`,
   `search-ms:`, `ms-msdt:`, `x-safari-https:`, `microsoft-edge:`, `intent:`) can receive a code. At most
   1000 clients (counted under an advisory lock), and 30 registrations, authorizations or token
-  requests a minute per address. With `TRUSTED_PROXY_CIDRS` set, one address (an IPv6 one by its /64)
-  also registers at most 50 clients a day; without it the daily cap is off and `serve` warns, since
-  behind an ingress every caller would share the ingress's address. Hosted MCP clients such as
+  requests a minute per address. With both `TRUSTED_PROXY_CIDRS` and `CLIENT_IP_HEADER` set, one
+  address (an IPv6 one by its /64) also registers at most 50 clients a day; without both the daily
+  cap is off and `serve` warns, since behind an ingress every caller would share the ingress's
+  address. `serve` cannot tell a direct deployment from one behind a proxy, so a deployment exposed
+  with no proxy also runs without the daily cap; the minute limit and the 1000-client cap still apply. Hosted MCP clients such as
   claude.ai or ChatGPT register from their providers' shared egress addresses, so many people's
   registrations count against one address's minute and day budgets: a busy provider, or someone
   registering through it, can use them up and that provider's new registrations get 429 until the

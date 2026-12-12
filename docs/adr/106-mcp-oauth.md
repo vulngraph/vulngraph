@@ -32,7 +32,7 @@ the request's `Host`.
   `microsoft*`, `x-apple*`, `x-safari*`) is refused too, so no operating-system handler (`smb:`,
   `search-ms:`, `ms-msdt:`, `x-safari-https:`, `microsoft-edge:`, `intent:` and the like) can
   receive a code. At most 1000 clients, counted under an advisory lock so concurrent
-  registrations cannot overshoot; 30 requests a minute per address and, when `TRUSTED_PROXY_CIDRS` is set so the client
+  registrations cannot overshoot; 30 requests a minute per address and, when `TRUSTED_PROXY_CIDRS` and `CLIENT_IP_HEADER` are both set so the client
   address can be trusted, 50 registrations a day per address (an IPv6 one by its /64). Without it,
   behind an ingress every caller would share one address and one caller could spend the day's
   budget for everyone, so the daily cap is off and `serve` logs a warning. A

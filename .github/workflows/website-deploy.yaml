@@ -1,0 +1,45 @@
+name: Website deploy
+
+# website/ is the source of vulngraph.ai, but this repository's Pages site is
+# docs.vulngraph.ai and a repository has one Pages site, so
+# vulngraph/vulngraph.github.io publishes the page. A merge that changes
+# website/ asks that repository's Website workflow to publish now, rather than
+# waiting for its schedule, which GitHub delays or skips on a quiet repository.
+#
+# SITE_DEPLOY_TOKEN is a fine-grained token scoped to vulngraph.github.io with
+# Actions: read and write and nothing else. Without it the job says so and
+# passes; Website published still fails once the site is six hours behind.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - website/**
+      - scripts/check-site.py
+      - .github/workflows/website-deploy.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-deploy
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Ask vulngraph.github.io to publish
+    if: github.repository == 'vulngraph/vulngraph' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch the Website workflow
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DEPLOY_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::SITE_DEPLOY_TOKEN is not set, so vulngraph.ai waits for vulngraph.github.io's schedule. Run its Website workflow by hand, or add the secret."
+            exit 0
+          fi
+          gh workflow run pages.yaml --repo vulngraph/vulngraph.github.io --ref main
+          echo "Requested a publish of vulngraph.ai from main."

@@ -170,7 +170,9 @@ Content-Security-Policy that limits scripts, styles and fetches to the site itse
 badge); `check-site.py` requires that exact policy and rejects inline code, handlers and external hosts as well. Change the site in the
 same pull request as the feature it describes, and check it with `python3 scripts/check-site.py`. A connector type that the page does not name fails
 `TestEveryConnectorTypeIsDocumented`. The `vulngraph.github.io` repository publishes the directory from
-`main` every hour, and the "Website published" workflow fails if the live site falls behind.
+`main`: the "Website deploy" workflow asks it to as soon as a merge changes `website/` (with the
+`SITE_DEPLOY_TOKEN` secret, a fine-grained token with Actions read and write on that repository only), its own
+schedule is the fallback, and the "Website published" workflow fails if the live site falls six hours behind.
 
 ## Performance evidence
 

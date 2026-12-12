@@ -34,6 +34,8 @@ contain breaking changes; they are called out in its entry.
   approved proposal once with `execute_proposal` before `AGENT_APPROVAL_TTL` (default 24 hours) runs
   out. The executor re-checks the person's approval before any cloud call. People hand investigations
   of a finding or an asset to agents in the same queue. New REST routes under `/api/agent/`.
+  A proposal takes at most 5 open review requests, and a run cut off by a crash is recorded as
+  `outcome_unknown` after an hour.
 - Every execution now assumes the connector's execution role just in time for that change: on AWS
   with an inline session policy that allows only that action's calls on its one resource, for 15
   minutes, under a session name naming the action; GCP execution tokens live 10 minutes. An

@@ -317,3 +317,70 @@ func findFor(t *testing.T, items []WorkItem, subject string) WorkItem {
 	t.Fatalf("no work item for %s in %d items", subject, len(items))
 	return WorkItem{}
 }
+
+// A proposal holds at most MaxOpenReviewRequests open review requests, so one
+// agent cannot fill the queue; and one claim yields one review, however many
+// times the reviewer submits at once.
+func TestAgentWork_ReviewRequestCapAndOneReviewPerClaim(t *testing.T) {
+	svc, planner, ctx := itService(t)
+	agent := agentCtx(ctx, "u-it-cap", "key-cap-"+uuid.NewString(), auth.RoleAdmin)
+	reviewer := agentCtx(ctx, "u-it-rev", "key-rev-"+uuid.NewString(), auth.RoleAnalyst)
+	p, err := svc.Propose(agent, NewProposal{ConnectorID: planner.connector, Action: "ec2_stop",
+		Params: map[string]string{"instance_id": "i-" + uuid.NewString()}, Rationale: "r"})
+	require.NoError(t, err)
+	var first WorkItem
+	for i := range MaxOpenReviewRequests {
+		w, err := svc.RequestReview(agent, p.ID, "check", "")
+		require.NoError(t, err)
+		if i == 0 {
+			first = w
+		}
+	}
+	_, err = svc.RequestReview(agent, p.ID, "check", "")
+	require.ErrorIs(t, err, ErrTooMany)
+
+	_, err = svc.Claim(reviewer, first.ID)
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	var ok atomic.Int32
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := svc.SubmitReview(reviewer, first.ID, VerdictAgree, "fine"); err == nil {
+				ok.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, int32(1), ok.Load())
+	got, err := svc.Get(personCtx(ctx, "u-it-h", auth.RoleAdmin), p.ID)
+	require.NoError(t, err)
+	require.Len(t, got.Reviews, 1, "one claim, one review")
+}
+
+// A run that never recorded its result reads as outcome_unknown once it is
+// older than StaleExecutionAfter.
+func TestAgentWork_StaleExecutionSweep(t *testing.T) {
+	svc, planner, ctx := itService(t)
+	agent := agentCtx(ctx, "u-it-stale", "key-stale-"+uuid.NewString(), auth.RoleAdmin)
+	human := personCtx(ctx, "u-it-stale-h", auth.RoleAdmin)
+	p, err := svc.Propose(agent, NewProposal{ConnectorID: planner.connector, Action: "ec2_stop",
+		Params: map[string]string{"instance_id": "i-" + uuid.NewString()}, Rationale: "r"})
+	require.NoError(t, err)
+	_, err = svc.Decide(human, p.ID, StatusApproved, "")
+	require.NoError(t, err)
+	_, err = svc.repo.StartExecution(ctx, p.ID, time.Now())
+	require.NoError(t, err)
+
+	require.NoError(t, svc.SweepStaleExecutions(ctx))
+	got, err := svc.Get(human, p.ID)
+	require.NoError(t, err)
+	require.Equal(t, StatusExecuting, got.Status, "a run in flight is left alone")
+
+	svc.now = func() time.Time { return time.Now().Add(2 * StaleExecutionAfter) }
+	require.NoError(t, svc.SweepStaleExecutions(ctx))
+	got, err = svc.Get(human, p.ID)
+	require.NoError(t, err)
+	require.Equal(t, StatusOutcomeUnknown, got.Status)
+}

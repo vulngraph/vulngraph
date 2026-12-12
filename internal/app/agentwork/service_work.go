@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // CreateWork queues an investigation for agents: a finding or an asset to
@@ -134,14 +136,14 @@ func (s *Service) SubmitReview(ctx context.Context, workItemID, verdict, notes s
 	if err := s.proposalInScope(ctx, c, p); err != nil {
 		return Review{}, fmt.Errorf("SubmitReview: %w", err)
 	}
+	if p.Status != StatusPending && p.Status != StatusChangesRequested {
+		return Review{}, fmt.Errorf("SubmitReview: %w: the proposal is %s; a review only counts before a person decides", ErrWrongState, p.Status)
+	}
 	now := s.now()
 	rv, err := s.repo.InsertReview(ctx, Review{
 		ProposalID: p.ID, Verdict: verdict, Notes: notes, Reviewer: c.name(), ReviewerKind: ByAgent, Agent: c.agent,
-	}, now, MaxReviewsPerProposal)
+	}, w.ID, verdict+": "+truncate(notes, MaxResultRunes-32), now, MaxReviewsPerProposal)
 	if err != nil {
-		return Review{}, fmt.Errorf("SubmitReview: %w", err)
-	}
-	if _, err := s.repo.Complete(ctx, w.ID, c.agent, verdict+": "+truncate(notes, MaxResultRunes-32), now); err != nil {
 		return Review{}, fmt.Errorf("SubmitReview: %w", err)
 	}
 	s.record(ctx, c, AuditReview, AuditTargetProp, p.ID, map[string]any{
@@ -286,4 +288,23 @@ func workDetails(w WorkItem) map[string]any {
 		"work_item_id": w.ID, "kind": w.Kind, auditDetailsStatus: w.Status, "subject_kind": w.SubjectKind,
 		"subject_id": w.SubjectID, "assignee": w.Assignee, "claimed_by": w.ClaimedBy,
 	}
+}
+
+// StaleExecutionAfter is how long a run may go without recording its result
+// before it reads as outcome_unknown: longer than any executor call.
+const StaleExecutionAfter = time.Hour
+
+// SweepStaleExecutions records runs cut off mid-flight (the process died
+// between the start and the result) as outcome_unknown, so the proposal no
+// longer reads as executing forever and a person checks the resource.
+func (s *Service) SweepStaleExecutions(ctx context.Context) error {
+	now := s.now()
+	ids, err := s.repo.MarkStaleExecutions(ctx, now.Add(-StaleExecutionAfter), now)
+	if err != nil {
+		return fmt.Errorf("SweepStaleExecutions: %w", err)
+	}
+	for _, id := range ids {
+		log.FromContext(ctx).Warn().Str("proposal_id", id).Msg("agentwork: a run was cut off before its result was recorded; its outcome is unknown")
+	}
+	return nil
 }

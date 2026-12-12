@@ -49,9 +49,10 @@ var sessionPolicyParams = map[Action][]string{
 }
 
 type policyStatement struct {
-	Effect   string   `json:"Effect"`
-	Action   []string `json:"Action"`
-	Resource []string `json:"Resource"`
+	Effect    string         `json:"Effect"`
+	Action    []string       `json:"Action"`
+	Resource  []string       `json:"Resource"`
+	Condition map[string]any `json:"Condition,omitempty"`
 }
 
 type policyDocument struct {
@@ -110,7 +111,20 @@ func awsSessionPolicy(action Action, p map[string]string) (string, error) {
 		}
 	}
 	st.Effect = "Allow"
-	doc, err := json.Marshal(policyDocument{Version: "2012-10-17", Statement: []policyStatement{st}})
+	statements := []policyStatement{st}
+	if action == ActionEC2Start {
+		// EC2 decrypts an instance's customer-managed-key EBS volumes with
+		// the caller's credentials when it starts; without these calls the
+		// start is accepted and the instance falls back to stopped. Only EC2
+		// in this region may make them on the session's behalf.
+		statements = append(statements, policyStatement{
+			Effect:    "Allow",
+			Action:    []string{"kms:CreateGrant", "kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"},
+			Resource:  []string{"*"},
+			Condition: map[string]any{"StringEquals": map[string]string{"kms:ViaService": "ec2." + region + ".amazonaws.com"}},
+		})
+	}
+	doc, err := json.Marshal(policyDocument{Version: "2012-10-17", Statement: statements})
 	if err != nil {
 		return "", fmt.Errorf("awsSessionPolicy: %w", err)
 	}

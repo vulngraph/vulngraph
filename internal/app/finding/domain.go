@@ -354,6 +354,11 @@ type Filter struct {
 	// gets their AND, which is likely not what either meant, but is not a
 	// data-safety issue either way.
 	CVEIn []string
+	// ResourceAccountIn restricts to findings whose resource (as it was last
+	// observed) is an inventoried asset of one of these accounts: an agent
+	// limited to some accounts (estatescope). A finding whose resource is not
+	// in the inventory matches none. Empty means no filter.
+	ResourceAccountIn []string
 }
 
 // EnrichmentPage carries IDs and the original selection seek key. It is not a

@@ -501,6 +501,19 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		args = append(args, matchArgs...)
 		predicate = " AND "
 	}
+	if len(f.ResourceAccountIn) > 0 {
+		// On the latest observation's resource: a finding that moved to a
+		// resource outside the accounts no longer matches.
+		ph, accountArgs := dbutil.CHIn(f.ResourceAccountIn)
+		cond := "argMax(f.resource_id, f.synced_at) IN (SELECT id FROM assets WHERE account_id IN (" + ph + "))"
+		if match != "" {
+			inner += " AND " + cond
+		} else {
+			inner += " HAVING " + cond
+		}
+		args = append(args, accountArgs...)
+		predicate = " AND "
+	}
 	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly ||
 		f.Unenriched || f.StaleFirst || !f.EnrichedBefore.IsZero() || feHaving != ""
 	if needsEnrichment {

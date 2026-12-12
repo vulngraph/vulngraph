@@ -24,8 +24,8 @@ type keyRepo struct {
 	deleteErr error
 }
 
-func (r *keyRepo) Create(ctx context.Context, userID, name string, scope Scope, expiresAt *time.Time) (APIKey, string, error) {
-	k, plain, err := r.recordingRepo.Create(ctx, userID, name, scope, expiresAt)
+func (r *keyRepo) Create(ctx context.Context, userID, name string, scope Scope, expiresAt *time.Time, limits Limits) (APIKey, string, error) {
+	k, plain, err := r.recordingRepo.Create(ctx, userID, name, scope, expiresAt, limits)
 	k.ID = "key-1"
 	return k, plain, err
 }
@@ -40,7 +40,7 @@ func TestCreateAndRevoke_AreAudited(t *testing.T) {
 	s := NewService(repo).WithAudit(a)
 	s.now = func() time.Time { return now }
 
-	_, plain, err := s.Create(context.Background(), "u-1", "ci", ScopeAdmin, nil)
+	_, plain, err := s.Create(context.Background(), "u-1", "ci", ScopeAdmin, nil, Limits{})
 	require.NoError(t, err)
 	require.NoError(t, s.Delete(context.Background(), "key-1", "u-1"))
 
@@ -60,7 +60,7 @@ func TestCreateAndRevoke_AreAudited(t *testing.T) {
 func TestCreateAndRevoke_RefusedWritesNoRow(t *testing.T) {
 	a := &fakeAudit{}
 	s := NewService(&keyRepo{deleteErr: ErrNotFound}).WithAudit(a)
-	_, _, err := s.Create(context.Background(), "u-1", "", ScopeRead, nil)
+	_, _, err := s.Create(context.Background(), "u-1", "", ScopeRead, nil, Limits{})
 	require.ErrorIs(t, err, ErrNameRequired)
 	require.ErrorIs(t, s.Delete(context.Background(), "nope", "u-1"), ErrNotFound)
 	require.Empty(t, a.rows)

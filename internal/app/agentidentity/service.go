@@ -69,6 +69,9 @@ type Service struct {
 	enabled  bool
 	now      func() time.Time
 	failures failureThrottle
+	// knownTool accepts the MCP tool names a tool limit may list; nil
+	// refuses every tool limit.
+	knownTool func(string) bool
 }
 
 // NewService returns a Service with agent federation off: Exchange refuses
@@ -86,6 +89,12 @@ func (s *Service) WithFederation(enabled bool) *Service {
 // WithAudit records identity changes and exchanges in audit_events.
 func (s *Service) WithAudit(a AuditRecorder) *Service {
 	s.audit = a
+	return s
+}
+
+// WithKnownTools sets the MCP tool names an identity's tool limit may list.
+func (s *Service) WithKnownTools(known func(string) bool) *Service {
+	s.knownTool = known
 	return s
 }
 
@@ -107,6 +116,7 @@ type NewIdentity struct {
 	Scope         Scope
 	MaxTTLSeconds int // 0 = DefaultMaxTTLSeconds
 	OwnerUserID   string
+	Limits        auth.CredentialLimits
 }
 
 // Create validates and stores an identity. It refuses while agent federation
@@ -121,17 +131,29 @@ func (s *Service) Create(ctx context.Context, in NewIdentity) (Identity, error) 
 	if err := validate(in); err != nil {
 		return Identity{}, fmt.Errorf("Create: %w", err)
 	}
+	in.Limits = in.Limits.Normalize()
+	if err := in.Limits.Validate(s.knownTool); err != nil {
+		return Identity{}, fmt.Errorf("Create: %w", err)
+	}
 	id, err := s.repo.Create(ctx, Identity{
 		Name: in.Name, Issuer: in.Issuer, Audience: in.Audience, Subject: in.Subject,
 		Scope: in.Scope, MaxTTLSeconds: in.MaxTTLSeconds, Enabled: true, OwnerUserID: in.OwnerUserID,
+		Limits: in.Limits,
 	})
 	if err != nil {
 		return Identity{}, fmt.Errorf("Create: %w", err)
 	}
-	s.record(ctx, AuditActionCreate, id.ID, map[string]any{
+	details := map[string]any{
 		"name": id.Name, "issuer": id.Issuer, "audience": id.Audience, "subject": id.Subject,
 		"scope": string(id.Scope), "max_ttl_seconds": id.MaxTTLSeconds, "owner_user_id": id.OwnerUserID,
-	})
+	}
+	if id.Limits.Tools != nil {
+		details["allowed_tools"] = id.Limits.Tools
+	}
+	if id.Limits.Accounts != nil {
+		details["allowed_accounts"] = id.Limits.Accounts
+	}
+	s.record(ctx, AuditActionCreate, id.ID, details)
 	return id, nil
 }
 

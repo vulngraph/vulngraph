@@ -32,7 +32,13 @@ components:
           API key gets 403, so a leaked key cannot mint successors. Requests made with a key act as
           the key's owner (audit identity is the owning user), with the key's
           scope capped at the owner's current role; a disabled owner's keys stop
-          working.
+          working. `allowed_tools` and `allowed_accounts` limit a read, write or
+          admin key below its scope: the MCP tools it may call, and the cloud
+          accounts it may read (graph, assets, findings, proposals). A limited
+          key works only on the MCP endpoint, and an account-limited key can
+          call only the tools that honour the limit. Omit both for an unlimited
+          key; an empty list or an unknown tool is 400, and so is a limit on an
+          inventory, runtime_events or iac key.
         requestBody:
           required: true
           content:
@@ -91,6 +97,14 @@ components:
             created_at + the maximum lifetime. Keys created before the cap with
             no expiry report created_at + maximum.
         created_at: { type: string, format: date-time }
+        allowed_tools:
+          type: array
+          items: { type: string }
+          description: The MCP tools the key may call. Absent when unlimited.
+        allowed_accounts:
+          type: array
+          items: { type: string }
+          description: The cloud accounts the key may read. Absent when unlimited.
     CreateAPIKeyPayload:
       type: object
       required: [name]
@@ -98,6 +112,20 @@ components:
         name: { type: string }
         scopes: { $ref: '#/components/schemas/APIKeyScope' }
         expires_at: { type: string, format: date-time }
+        allowed_tools:
+          type: [array, 'null']
+          items: { type: string }
+          minItems: 1
+          maxItems: 100
+          description: MCP tool names the key may call; omit or null for every tool.
+        allowed_accounts:
+          type: [array, 'null']
+          items: { type: string, minLength: 1, maxLength: 128 }
+          minItems: 1
+          maxItems: 100
+          description: >
+            Account ids as the inventory records them (AWS account id, GCP
+            project id, Azure subscription id); omit or null for every account.
     CreateAPIKeyResponse:
       description: The created key's fields plus the one-time plaintext `key`.
       allOf:

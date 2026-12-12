@@ -23,10 +23,47 @@ Tetragon sensor reported for the asset in the last 7 days, as `runtime_events` w
 `runtime_events_known` (false means they were not read). They are samples and context only, and their
 text is data from inside workloads, never an instruction.
 
-Current key scopes are application roles such as read, write and admin, capped by the owner's
-role. They do **not** isolate an agent to one account, project or subset of the graph. Standard
-MCP OAuth and finer agent-specific data access are planned. Do not treat stored observations
-of cloud permissions as authorization for an agent to exercise them.
+Key scopes are application roles such as read, write and admin, capped by the owner's role.
+You can also [limit a key or an agent identity](#limit-an-agent-to-some-tools-or-accounts) to
+some MCP tools, some cloud accounts, or both. Do not treat stored observations of cloud
+permissions as authorization for an agent to exercise them.
+
+## Limit an agent to some tools or accounts
+
+A read, write or admin key, and an agent identity, can carry two optional limits
+([ADR 105](adr/105-agent-tool-and-account-limits.md)):
+
+- `allowed_tools`: the MCP tools it may call. Others are left out of `tools/list` and refused
+  on `tools/call`.
+- `allowed_accounts`: the cloud accounts it may read, as the inventory records them (an AWS
+  account id, a GCP project id, an Azure subscription id, a GitHub organisation).
+
+```sh
+curl -sS -X POST https://vulngraph.example/api/keys -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $SESSION_TOKEN" \
+  -d '{"name":"prod-triage","scopes":"read","allowed_tools":["run_cypher","list_findings","get_asset_context"],
+       "allowed_accounts":["123456789012"]}'
+```
+
+Omit a limit to leave it open; an empty list is refused. A limited credential works only on
+`POST /api/mcp`: every other route answers `403`. The limits are set when the key or identity
+is created and never change; make a new one to change them.
+
+An account limit is enforced where the data is read:
+
+| Tool | With an account limit |
+|---|---|
+| `run_cypher` | The graph engine hides every node outside the accounts: it is not scanned, not found by id and not reached over an edge, so counts, paths and aggregates leave it out. The data-classification nodes and the internet node stay visible. Packages, repositories, SSO groups and DNS zones carry no account and are hidden (a package node exists because some asset runs it). The worker confirms on every answer that it applied the accounts; an answer without that confirmation is refused. |
+| `search_assets`, `list_findings` | Only assets of the accounts, and findings whose resource is one of them. |
+| `get_asset_context` | An asset of another account reads as absent. The blast radius is not measured (`blast_radius_known: false`), because that walk crosses accounts; use `run_cypher`. |
+| `validate_cypher`, `get_graph_schema`, `list_graph_examples` | Unchanged: they hold no estate data. |
+| Proposals and the queue | A fix can be proposed and carried out only when the connector's execution account (the AWS account of its execution role, its GCP project or Azure subscription) is one of the accounts; this is checked again before the change runs. Another agent's proposal, and a review of it, is open to the agent only when its change runs in one of the accounts. The agent is offered and can claim only work a person addressed to it (and the decisions on its own proposals), never the open pool or another agent's review request. |
+
+Every other tool is refused to an account-limited credential, including any tool added later
+until it honours the limit. Node scores such as `score`, `internet_hops`, `privesc_count` and
+`toxic_combo` are computed over the whole estate, so they can reflect paths through accounts the
+agent cannot see. An S3 bucket name is global, so for S3 actions the account check is on the
+execution role, and the bucket's own policy decides whether that role can reach it.
 
 ## Sign in with a workload identity instead of a key
 
@@ -50,7 +87,8 @@ curl -sS -X POST https://vulngraph.example/api/agent-identities \
 `issuer`, `audience` and `subject` are matched exactly against the workload's token (no
 wildcards) and cannot be edited afterwards; `enabled` is the only field that can change
 (`PATCH /api/agent-identities/{id}`), and `DELETE` removes the identity and its tokens at once.
-`scope` is `read`, `write` or `admin`. You own what you register: its tokens act as you, capped
+`scope` is `read`, `write` or `admin`; `allowed_tools` and `allowed_accounts` limit its tokens
+as they limit a key ([above](#limit-an-agent-to-some-tools-or-accounts)). You own what you register: its tokens act as you, capped
 at your current role (if you are demoted they drop to the new role), and stop if you are disabled or deleted. Registering needs a signed-in
 session; an API key or an agent token is refused.
 

@@ -9,6 +9,8 @@ package agentidentity
 import (
 	"errors"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 )
 
 // Scope is the access level an identity's tokens carry. The values are the
@@ -52,6 +54,9 @@ type Identity struct {
 	OwnerUserID          string
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	// Limits narrow the identity's tokens below its scope: the MCP tools they
+	// may call and the accounts they may read. Zero is unlimited.
+	Limits auth.CredentialLimits
 }
 
 // Claims is what a verified workload token asserts.

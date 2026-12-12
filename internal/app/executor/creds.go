@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -190,6 +191,26 @@ func missingExecutionPrincipal(c connector.Connector) string {
 		if c.Config[ConfigExecuteClientID] == "" || c.Config[ConfigExecuteClientSecret] == "" {
 			return ConfigExecuteClientID + "/" + ConfigExecuteClientSecret
 		}
+	}
+	return ""
+}
+
+// executionAccount is the account a connector's executor changes run in: the
+// AWS account named in the execution role's ARN, the GCP project or the
+// Azure subscription (resolve refuses a change aimed at another). Empty when
+// the connector does not name one.
+func executionAccount(c connector.Connector) string {
+	switch c.Type {
+	case connector.TypeAWS:
+		// arn:<partition>:iam::<account>:role/<name>
+		parts := strings.SplitN(c.Config[ConfigExecuteRoleARN], ":", 6)
+		if len(parts) == 6 && parts[0] == "arn" && parts[2] == "iam" && len(parts[4]) == 12 && strings.Trim(parts[4], "0123456789") == "" {
+			return parts[4]
+		}
+	case connector.TypeGCP:
+		return c.Config["project_id"]
+	case connector.TypeAzure:
+		return c.Config["subscription_id"]
 	}
 	return ""
 }

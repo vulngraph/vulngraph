@@ -9,6 +9,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypher"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 )
 
@@ -94,6 +95,9 @@ func (s *Service) RunCypherBudget(ctx context.Context, query string, budget Quer
 func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
+	}
+	if _, scoped := estatescope.From(ctx); scoped {
+		return 0, fmt.Errorf("BlastRadiusCount: %w", ErrScopeUnsupported)
 	}
 	s.mu.RLock()
 	open := s.db != nil

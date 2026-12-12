@@ -4,6 +4,8 @@ package apikey
 import (
 	"errors"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 )
 
 // Scope is the access level granted to an API key.
@@ -32,6 +34,10 @@ func (s Scope) Valid() bool {
 	return s == ScopeRead || s == ScopeWrite || s == ScopeAdmin || s == ScopeInventory || s == ScopeRuntimeEvents || s == ScopeIaC
 }
 
+// Limits narrow a key below its scope: the MCP tools it may call and the
+// accounts it may read (auth.CredentialLimits). Zero is unlimited.
+type Limits = auth.CredentialLimits
+
 // APIKey is the domain representation of an API key.
 // KeyHash and any plaintext key are never present here — only the prefix is
 // shown in the UI so users can identify which key is which.
@@ -53,6 +59,7 @@ type APIKey struct {
 	OwnerCreatedAt        time.Time
 	OwnerAdminSince       time.Time
 	OwnerAuthorityVersion int64
+	Limits                Limits
 }
 
 // Audit actions the service writes to audit_events, target_type

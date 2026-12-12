@@ -1986,7 +1986,7 @@ export interface paths {
         put?: never;
         /**
          * Create a new API key
-         * @description A key may not carry more privilege than its creator's role, and the scope must be one of read/write/admin/inventory/runtime_events/iac. An inventory key may only submit package inventory (PUT /api/assets/{id}/package-inventory, PUT /api/package-inventory, MCP submit_package_inventory) and only an admin can create one. A runtime_events key may only deliver runtime sensor events (POST /api/runtime-events/{cluster}), reads nothing, and only an admin can create one. An iac key may only submit a Terraform plan (PUT /api/iac/plan), reads nothing, and only an admin can create one. Every key expires: omit `expires_at` to get the maximum lifetime (API_KEY_MAX_LIFETIME_DAYS, default 90 days); an `expires_at` in the past or beyond the maximum is 400. Creating a key needs a session: a request authenticated with an API key gets 403, so a leaked key cannot mint successors. Requests made with a key act as the key's owner (audit identity is the owning user), with the key's scope capped at the owner's current role; a disabled owner's keys stop working.
+         * @description A key may not carry more privilege than its creator's role, and the scope must be one of read/write/admin/inventory/runtime_events/iac. An inventory key may only submit package inventory (PUT /api/assets/{id}/package-inventory, PUT /api/package-inventory, MCP submit_package_inventory) and only an admin can create one. A runtime_events key may only deliver runtime sensor events (POST /api/runtime-events/{cluster}), reads nothing, and only an admin can create one. An iac key may only submit a Terraform plan (PUT /api/iac/plan), reads nothing, and only an admin can create one. Every key expires: omit `expires_at` to get the maximum lifetime (API_KEY_MAX_LIFETIME_DAYS, default 90 days); an `expires_at` in the past or beyond the maximum is 400. Creating a key needs a session: a request authenticated with an API key gets 403, so a leaked key cannot mint successors. Requests made with a key act as the key's owner (audit identity is the owning user), with the key's scope capped at the owner's current role; a disabled owner's keys stop working. `allowed_tools` and `allowed_accounts` limit a read, write or admin key below its scope: the MCP tools it may call, and the cloud accounts it may read (graph, assets, findings, proposals). A limited key works only on the MCP endpoint, and an account-limited key can call only the tools that honour the limit. Omit both for an unlimited key; an empty list or an unknown tool is 400, and so is a limit on an inventory, runtime_events or iac key.
          */
         post: operations["createAPIKey"];
         delete?: never;
@@ -4678,12 +4678,20 @@ export interface components {
             expires_at: string | null;
             /** Format: date-time */
             created_at: string;
+            /** @description The MCP tools the key may call. Absent when unlimited. */
+            allowed_tools?: string[];
+            /** @description The cloud accounts the key may read. Absent when unlimited. */
+            allowed_accounts?: string[];
         };
         CreateAPIKeyPayload: {
             name: string;
             scopes?: components["schemas"]["APIKeyScope"];
             /** Format: date-time */
             expires_at?: string;
+            /** @description MCP tool names the key may call; omit or null for every tool. */
+            allowed_tools?: string[] | null;
+            /** @description Account ids as the inventory records them (AWS account id, GCP project id, Azure subscription id); omit or null for every account. */
+            allowed_accounts?: string[] | null;
         };
         /** @description The created key's fields plus the one-time plaintext `key`. */
         CreateAPIKeyResponse: components["schemas"]["APIKey"] & {
@@ -4709,6 +4717,10 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /** @description The MCP tools the identity's tokens may call. Absent when unlimited. */
+            allowed_tools?: string[];
+            /** @description The cloud accounts the identity's tokens may read. Absent when unlimited. */
+            allowed_accounts?: string[];
         };
         CreateAgentIdentityPayload: {
             name: string;
@@ -4719,6 +4731,10 @@ export interface components {
             scope?: components["schemas"]["AgentIdentityScope"];
             /** @default 900 */
             max_ttl_seconds: number;
+            /** @description MCP tool names the identity's tokens may call; omit or null for every tool. A limited token works only on the MCP endpoint. */
+            allowed_tools?: string[] | null;
+            /** @description Account ids the identity's tokens may read; omit or null for every account. An account-limited token can call only the MCP tools that honour the limit. */
+            allowed_accounts?: string[] | null;
         };
         SGRuleRemoveRequest: {
             connector_id: string;

@@ -159,6 +159,14 @@ components:
         owner_user_id: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        allowed_tools:
+          type: array
+          items: { type: string }
+          description: The MCP tools the identity's tokens may call. Absent when unlimited.
+        allowed_accounts:
+          type: array
+          items: { type: string }
+          description: The cloud accounts the identity's tokens may read. Absent when unlimited.
     CreateAgentIdentityPayload:
       type: object
       required: [name, issuer, audience, subject]
@@ -170,3 +178,20 @@ components:
         subject: { type: string, maxLength: 512, description: "Exact match; wildcards are not supported." }
         scope: { $ref: '#/components/schemas/AgentIdentityScope' }
         max_ttl_seconds: { type: integer, minimum: 60, maximum: 3600, default: 900 }
+        allowed_tools:
+          type: [array, 'null']
+          items: { type: string }
+          minItems: 1
+          maxItems: 100
+          description: >
+            MCP tool names the identity's tokens may call; omit or null for
+            every tool. A limited token works only on the MCP endpoint.
+        allowed_accounts:
+          type: [array, 'null']
+          items: { type: string, minLength: 1, maxLength: 128 }
+          minItems: 1
+          maxItems: 100
+          description: >
+            Account ids the identity's tokens may read; omit or null for every
+            account. An account-limited token can call only the MCP tools that
+            honour the limit.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/executor"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
 // refusingRepo fails the test if a refused call reaches storage.
@@ -26,13 +27,16 @@ func (r refusingRepo) GetWorkItem(context.Context, string) (WorkItem, error) {
 	return WorkItem{}, ErrNotFound
 }
 
-type planner struct{ err error }
+type planner struct {
+	err     error
+	account string
+}
 
 func (p planner) DescribePlan(_ context.Context, _ string, a executor.Action, params map[string]string) (executor.PlanPreview, error) {
 	if p.err != nil {
 		return executor.PlanPreview{}, p.err
 	}
-	return executor.PlanPreview{Plan: string(a), PlanHash: executor.PlanFingerprint(string(a)), Params: params}, nil
+	return executor.PlanPreview{Plan: string(a), PlanHash: executor.PlanFingerprint(string(a)), Params: params, Account: p.account}, nil
 }
 
 const someID = "6f1c9e1a-1b2c-4d5e-8f90-123456789abc"
@@ -162,4 +166,48 @@ func TestEffectiveStatus(t *testing.T) {
 	assert.Equal(t, StatusApproved, Proposal{Status: StatusApproved, ApprovalExpiresAt: now.Add(time.Second)}.EffectiveStatus(now))
 	assert.Equal(t, WorkOpen, WorkItem{Status: WorkClaimed, ExpiresAt: now.Add(time.Hour), LeaseUntil: now}.EffectiveStatus(now))
 	assert.Equal(t, StatusExpired, WorkItem{Status: WorkOpen, ExpiresAt: now}.EffectiveStatus(now))
+}
+
+// An agent limited to some accounts may propose and carry out a change only
+// in one of them; a connector that names no account is refused too.
+func TestAccountLimitedAgentStaysInItsAccounts(t *testing.T) {
+	s111, _ := estatescope.New([]string{"111"})
+	limited := estatescope.With(agentKey(auth.RoleAdmin, "admin"), s111)
+	in := NewProposal{ConnectorID: "c1", Action: "ec2_stop", Rationale: "r"}
+	for _, account := range []string{"222", ""} {
+		svc := NewService(refusingRepo{t: t}, planner{account: account})
+		_, err := svc.Propose(limited, in)
+		require.ErrorIs(t, err, ErrForbidden, "account %q", account)
+	}
+
+	own := Proposal{ID: someID, Agent: "key:k1", ConnectorID: "c1", Action: "ec2_stop", Status: StatusApproved}
+	svc := NewService(refusingRepo{t: t, proposal: own}, planner{account: "222"})
+	_, _, err := svc.Execute(limited, someID, func(context.Context, Proposal, executor.StoredApproval) (executor.ExecutionResult, error) {
+		t.Fatal("a change outside the agent's accounts must not run")
+		return executor.ExecutionResult{}, nil
+	})
+	require.ErrorIs(t, err, ErrForbidden, "the connector now points outside the agent's accounts")
+}
+
+// An account-limited agent reads another agent's proposal only when its
+// change runs in one of its accounts; otherwise it reads as absent. Its own
+// it always reads.
+func TestGet_AccountLimitedAgentSeesOnlyItsAccountsProposals(t *testing.T) {
+	s111, _ := estatescope.New([]string{"111"})
+	limited := estatescope.With(agentKey(auth.RoleAdmin, "admin"), s111)
+	other := Proposal{ID: someID, Agent: "key:k9", ConnectorID: "c2", Action: "ec2_stop"}
+
+	_, err := NewService(refusingRepo{t: t, proposal: other}, planner{account: "222"}).Get(limited, someID)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = NewService(refusingRepo{t: t, proposal: other}, planner{err: executor.ErrCapabilityMissing}).Get(limited, someID)
+	require.ErrorIs(t, err, ErrNotFound, "a plan that no longer resolves reads as absent")
+	got, err := NewService(refusingRepo{t: t, proposal: other}, planner{account: "111"}).Get(limited, someID)
+	require.NoError(t, err)
+	assert.Equal(t, someID, got.ID)
+
+	own := Proposal{ID: someID, Agent: "key:k1"}
+	_, err = NewService(refusingRepo{t: t, proposal: own}, planner{account: "222"}).Get(limited, someID)
+	require.NoError(t, err, "its own proposal was checked when it made it")
+	_, err = NewService(refusingRepo{t: t, proposal: other}, planner{account: "222"}).Get(agentKey(auth.RoleAdmin, "admin"), someID)
+	require.NoError(t, err, "an unlimited agent reads any proposal")
 }

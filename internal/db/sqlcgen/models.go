@@ -34,6 +34,8 @@ type AgentIdentity struct {
 	OwnerUserID          string
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	AllowedTools         []string
+	AllowedAccounts      []string
 }
 
 type AgentProposal struct {
@@ -128,16 +130,18 @@ type AlertChannel struct {
 }
 
 type ApiKey struct {
-	ID         string
-	UserID     string
-	Name       string
-	KeyHash    string
-	Prefix     string
-	Scopes     string
-	LastUsedAt pgtype.Timestamptz
-	ExpiresAt  pgtype.Timestamptz
-	CreatedAt  time.Time
-	LookupID   string
+	ID              string
+	UserID          string
+	Name            string
+	KeyHash         string
+	Prefix          string
+	Scopes          string
+	LastUsedAt      pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+	CreatedAt       time.Time
+	LookupID        string
+	AllowedTools    []string
+	AllowedAccounts []string
 }
 
 type ApprovalLinkNonce struct {

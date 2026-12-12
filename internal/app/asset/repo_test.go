@@ -235,6 +235,7 @@ func TestAssetReadersApplyLiveness(t *testing.T) {
 		{Provider: "aws"},
 		{Type: "k8s_pod"},
 		{Region: "eu-west-1", AccountID: "1234"},
+		{AccountIn: []string{"111", "222"}},
 		{Search: "prod"},
 		{Exposed: true},
 		{MinScore: 70},
@@ -331,4 +332,16 @@ func namedQueryDecls(t *testing.T, file string) map[string]string {
 	}
 	require.NotEmpty(t, out, "%s: found no named query declarations — the pattern is broken, not the code", file)
 	return out
+}
+
+// An account-limited list filters on the account set, every account bound.
+func TestListQueryAccountIn(t *testing.T) {
+	q, args, err := listQuery(Filter{AccountIn: []string{"111", "222"}, Search: "web"})
+	require.NoError(t, err)
+	require.Contains(t, q, "account_id IN (?, ?)")
+	require.Contains(t, args, "111")
+	require.Contains(t, args, "222")
+	q, _, err = listQuery(Filter{})
+	require.NoError(t, err)
+	require.NotContains(t, q, "account_id IN")
 }

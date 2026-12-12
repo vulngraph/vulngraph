@@ -13,6 +13,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypher"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -288,7 +289,7 @@ func StartInternalServer(ctx context.Context, h *Handler, addr, secret string) e
 	if err != nil {
 		return fmt.Errorf("StartInternalServer: listen %s: %w", addr, err)
 	}
-	srv := newInternalServer(requireRPCSecret(secret, mux))
+	srv := newInternalServer(requireRPCSecret(secret, applyRPCScope(mux)))
 	// Deferred recover, not cmd/graph's safego: safego is package main and this is
 	// a library package. A panic here would kill the whole single-binary worker
 	// pod — this goroutine outlives every request, so an unrecovered panic in it is
@@ -358,6 +359,31 @@ func requireRPCSecret(secret string, next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// applyRPCScope limits a request that carries explore.EngineRPCScopeHeader to
+// its accounts. A header that does not parse to at least one account is
+// refused: answering it from the whole estate would widen the caller's read.
+func applyRPCScope(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, present := r.Header[http.CanonicalHeaderKey(explore.EngineRPCScopeHeader)]
+		if !present {
+			next.ServeHTTP(w, r)
+			return
+		}
+		var accounts []string
+		if len(raw) != 1 || json.Unmarshal([]byte(raw[0]), &accounts) != nil {
+			badRequest(w, "invalid account scope")
+			return
+		}
+		scope, ok := estatescope.New(accounts)
+		if !ok {
+			badRequest(w, "invalid account scope")
+			return
+		}
+		w.Header().Set(explore.EngineRPCScopeAppliedHeader, raw[0])
+		next.ServeHTTP(w, r.WithContext(estatescope.With(r.Context(), scope)))
 	})
 }
 

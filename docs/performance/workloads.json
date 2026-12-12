@@ -6003,6 +6003,7 @@
         "module:internal/app/mcp/limits.go",
         "module:internal/app/mcp/live_aws.go",
         "module:internal/app/mcp/mcp.go",
+        "module:internal/app/mcp/scope.go",
         "module:internal/app/mcp/tools_agent.go",
         "module:internal/app/mcp/tools_alert.go",
         "module:internal/app/mcp/tools_cloud.go",
@@ -6290,6 +6291,7 @@
         "migration:migrations/postgres/00024_agent_identities.sql",
         "migration:migrations/postgres/00025_runtime_alert_deliveries.sql",
         "migration:migrations/postgres/00026_agent_work.sql",
+        "migration:migrations/postgres/00027_credential_limits.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"
@@ -6381,6 +6383,7 @@
         "module:internal/app/auth/iap.go",
         "module:internal/app/auth/idtoken.go",
         "module:internal/app/auth/keycache.go",
+        "module:internal/app/auth/limits.go",
         "module:internal/app/auth/login.go",
         "module:internal/app/auth/oidc.go",
         "module:internal/app/auth/okta.go",

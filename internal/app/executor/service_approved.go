@@ -56,6 +56,10 @@ type PlanPreview struct {
 	Destructive bool
 	// Params are the resolved params: what an approval and an execution use.
 	Params map[string]string
+	// Account is the cloud account the change runs in (the AWS account of the
+	// execution role, the GCP project, the Azure subscription); empty when the
+	// connector does not say.
+	Account string
 }
 
 // DescribePlan resolves an action against its connector the way Execute will,
@@ -85,7 +89,7 @@ func (s *Service) DescribePlan(ctx context.Context, connectorID string, action A
 		return PlanPreview{}, err
 	}
 	plan := spec.describe(c, p)
-	return PlanPreview{Plan: plan, PlanHash: hashPlan(plan), Destructive: spec.destructive(p), Params: p}, nil
+	return PlanPreview{Plan: plan, PlanHash: hashPlan(plan), Destructive: spec.destructive(p), Params: p, Account: executionAccount(c)}, nil
 }
 
 // ExecuteApproved runs req on the strength of a stored approval. The request

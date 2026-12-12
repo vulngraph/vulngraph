@@ -9,6 +9,15 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- Limit a key or an agent identity to some MCP tools (`allowed_tools`) and some cloud accounts
+  (`allowed_accounts`), set at creation (ADR 105). A limited credential works only on `POST /api/mcp`.
+  With an account limit the graph engine hides every other account's nodes from `run_cypher`
+  (scans, lookups by id and edges, so counts, paths and aggregates leave them out), `search_assets`
+  and `list_findings` read only the accounts, `get_asset_context` refuses other accounts' assets,
+  proposals and their execution must run in one of the accounts, another agent's proposal is
+  readable only when it runs in one of them, and the agent sees only work a person addressed to it.
+  The worker confirms the accounts it applied on every graph answer. Every other tool refuses an account-limited credential. The API keys page takes
+  both limits.
 - Agents propose fixes, and carry out approved ones, through a queue (ADR 104). Over MCP an agent
   proposes a fix with `propose_fix`; a person approves, denies or asks for changes in **Decisions**;
   the decision reaches the agent's `get_agent_queue`; the agent revises with `revise_proposal`, asks

@@ -206,7 +206,7 @@ func TestListKeysQueryJoinsOnlyWhenNeeded(t *testing.T) {
 		"OldestFirst":    {true, false}, "IncludeResolved": {true, false},
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {10, false}, "Cursor": {EncodeCursor(Finding{ID: "id", DetectedAt: now}, false), false},
-		"CVEIn": {[]string{"CVE-2024-0001"}, false},
+		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify every filter's enrichment dependency")
 	q, _, err := listKeysQuery(Filter{})
@@ -237,7 +237,7 @@ func TestListMergeJoinIsLimitedToUnfilteredScorePages(t *testing.T) {
 		"EnrichedBefore": {now, false}, "OldestFirst": {true, false}, "IncludeResolved": {true, false},
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {25, true}, "Cursor": {EncodeCursor(Finding{ID: "id", Score: 40}, true), true},
-		"CVEIn": {[]string{"CVE-2024-0001"}, false},
+		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before extending the merge policy")
 	require.True(t, unfilteredScorePage(Filter{SortByScore: true}))
@@ -323,7 +323,7 @@ func TestRankedPagePlanClassifiesEveryFilter(t *testing.T) {
 		"EnrichedBefore": {now, false}, "OldestFirst": {true, false}, "IncludeResolved": {true, false},
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {25, true}, "Cursor": {EncodeCursor(Finding{ID: "id", Score: 40}, true), true},
-		"CVEIn": {[]string{"CVE-2024-0001"}, false},
+		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before the shortcut serves them")
 	for name, tc := range cases {
@@ -409,4 +409,28 @@ func TestEffectiveLimit(t *testing.T) {
 	} {
 		require.Equal(t, want, effectiveLimit(requested), "requested %d", requested)
 	}
+}
+
+// An account-limited list keeps the findings whose latest resource is an
+// asset of those accounts, checked after the collapse to the latest version,
+// and keeps every other filter's placement.
+func TestListKeysQueryLimitsToResourceAccounts(t *testing.T) {
+	for _, f := range []Filter{
+		{ResourceAccountIn: []string{"111", "222"}},
+		{ResourceAccountIn: []string{"111", "222"}, ResourceID: "arn:x", Severity: SeverityHigh, MinScore: 1},
+	} {
+		q, args, err := listKeysQuery(f)
+		require.NoError(t, err)
+		groupByIdx := strings.Index(q, " GROUP BY f.id")
+		require.Greater(t, groupByIdx, -1)
+		cond := "argMax(f.resource_id, f.synced_at) IN (SELECT id FROM assets WHERE account_id IN (?, ?))"
+		require.Contains(t, q[groupByIdx:], cond, "the account check reads the latest version's resource")
+		require.NotContains(t, q[:groupByIdx], "account_id", "never a pre-aggregation filter")
+		require.Equal(t, strings.Count(q, "?"), len(args), "every placeholder has its argument")
+		require.Contains(t, args, "111")
+		require.Contains(t, args, "222")
+	}
+	q, _, err := listKeysQuery(Filter{})
+	require.NoError(t, err)
+	require.NotContains(t, q, "account_id")
 }

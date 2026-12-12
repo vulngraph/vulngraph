@@ -16,6 +16,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/executor"
 	"github.com/vulngraph/vulngraph/internal/db"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
 const pgDSN = "postgres://graph:graph@localhost:5432/graph?sslmode=disable"
@@ -203,6 +204,55 @@ func TestAgentWork_ClaimsAndAddressing(t *testing.T) {
 	w, err := svc.Complete(a, addressed.ID, "the bucket is public on purpose")
 	require.NoError(t, err)
 	require.Equal(t, WorkDone, w.Status)
+}
+
+// An agent limited to some accounts is offered and may claim only the work
+// a person addressed to it, never the open pool, which can name anything in
+// the estate.
+func TestAgentWork_AccountLimitedAgentSeesOnlyItsOwnWork(t *testing.T) {
+	svc, planner, ctx := itService(t)
+	human := personCtx(ctx, "u-it-human", auth.RoleAnalyst)
+	s111, _ := estatescope.New([]string{"111"})
+	limited := estatescope.With(agentCtx(ctx, "u-it-l", "key-l-"+uuid.NewString(), auth.RoleAnalyst), s111)
+	ref := "key:" + mustKey(limited)
+
+	open, err := svc.CreateWork(human, NewWorkItem{SubjectKind: SubjectFinding, SubjectID: "f-" + uuid.NewString(), Title: "anyone"})
+	require.NoError(t, err)
+	mine, err := svc.CreateWork(human, NewWorkItem{SubjectKind: SubjectFinding, SubjectID: "f-" + uuid.NewString(), Title: "you", Assignee: ref})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = svc.repo.Cancel(context.Background(), open.ID, time.Now())
+		_, _ = svc.repo.Cancel(context.Background(), mine.ID, time.Now())
+	})
+
+	q, err := svc.Queue(limited, nil, 0)
+	require.NoError(t, err)
+	require.Contains(t, workIDs(q), mine.ID)
+	require.NotContains(t, workIDs(q), open.ID)
+	_, err = svc.Claim(limited, open.ID)
+	require.ErrorIs(t, err, ErrWrongState)
+	_, err = svc.Claim(limited, mine.ID)
+	require.NoError(t, err)
+
+	unlimited := agentCtx(ctx, "u-it-l", "key-u-"+uuid.NewString(), auth.RoleAnalyst)
+	q, err = svc.Queue(unlimited, nil, 0)
+	require.NoError(t, err)
+	require.Contains(t, workIDs(q), open.ID, "an unlimited agent still sees the open pool")
+
+	// Another agent's review request, addressed to the limited agent, could
+	// name a change in any account: it is neither offered nor claimable.
+	proposer := agentCtx(ctx, "u-it-p", "key-p-"+uuid.NewString(), auth.RoleAdmin)
+	p, err := svc.Propose(proposer, NewProposal{ConnectorID: planner.connector, Action: "ec2_stop", Params: map[string]string{"instance_id": "i-" + uuid.NewString()}, Rationale: "r"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = svc.repo.Withdraw(context.Background(), p.ID, time.Now()) })
+	review, err := svc.RequestReview(proposer, p.ID, "check this", ref)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = svc.repo.Cancel(context.Background(), review.ID, time.Now()) })
+	q, err = svc.Queue(limited, nil, 0)
+	require.NoError(t, err)
+	require.NotContains(t, workIDs(q), review.ID)
+	_, err = svc.Claim(limited, review.ID)
+	require.ErrorIs(t, err, ErrWrongState)
 }
 
 type stubPlanner struct {

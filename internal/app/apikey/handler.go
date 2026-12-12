@@ -28,6 +28,9 @@ type apiKeyResponse struct {
 	LastUsedAt *time.Time `json:"last_used_at"`
 	ExpiresAt  *time.Time `json:"expires_at"`
 	CreatedAt  time.Time  `json:"created_at"`
+	// AllowedTools and AllowedAccounts are absent when unlimited.
+	AllowedTools    []string `json:"allowed_tools,omitempty"`
+	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
 }
 
 // createResponse extends apiKeyResponse with the one-time plaintext key.
@@ -40,6 +43,10 @@ type createRequest struct {
 	Name      string     `json:"name"`
 	Scopes    string     `json:"scopes"`
 	ExpiresAt *time.Time `json:"expires_at"`
+	// AllowedTools and AllowedAccounts limit the key; omitted (null) leaves
+	// that axis unlimited.
+	AllowedTools    []string `json:"allowed_tools"`
+	AllowedAccounts []string `json:"allowed_accounts"`
 }
 
 // List returns all API keys owned by the authenticated user.
@@ -94,7 +101,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key, plaintext, err := h.svc.Create(r.Context(), u.ID, req.Name, Scope(req.Scopes), req.ExpiresAt)
+	key, plaintext, err := h.svc.Create(r.Context(), u.ID, req.Name, Scope(req.Scopes), req.ExpiresAt,
+		Limits{Tools: req.AllowedTools, Accounts: req.AllowedAccounts})
 	switch {
 	case errors.Is(err, ErrInvalidScope):
 		errs.WriteHTTPError(w, errs.InvalidInput("scope must be one of: read, write, admin, inventory, runtime_events, iac"))
@@ -104,6 +112,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, ErrBadExpiry):
 		errs.WriteHTTPError(w, errs.InvalidInput(ErrBadExpiry.Error()))
+		return
+	case errors.Is(err, auth.ErrInvalidLimits):
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
 	case err != nil:
 		log.FromContext(r.Context()).Error().Err(err).Msg("create api key failed")
@@ -163,13 +174,14 @@ func sessionPrincipal(w http.ResponseWriter, r *http.Request) (auth.User, bool) 
 
 func toResponse(k APIKey) apiKeyResponse {
 	return apiKeyResponse{
-		ID:         k.ID,
-		Name:       k.Name,
-		Prefix:     k.Prefix,
-		Scopes:     string(k.Scopes),
-		LastUsedAt: k.LastUsedAt,
-		ExpiresAt:  k.ExpiresAt,
-		CreatedAt:  k.CreatedAt,
+		ID:           k.ID,
+		Name:         k.Name,
+		Prefix:       k.Prefix,
+		Scopes:       string(k.Scopes),
+		LastUsedAt:   k.LastUsedAt,
+		ExpiresAt:    k.ExpiresAt,
+		CreatedAt:    k.CreatedAt,
+		AllowedTools: k.Limits.Tools, AllowedAccounts: k.Limits.Accounts,
 	}
 }
 

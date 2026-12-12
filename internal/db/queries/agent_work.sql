@@ -107,12 +107,16 @@ SELECT * FROM agent_work_items WHERE id = @id;
 SELECT count(*) FROM agent_work_items WHERE status IN ('open', 'claimed') AND expires_at > @now::timestamptz;
 
 -- name: ListAgentWorkForAgent :many
--- What one agent can see in its queue: unexpired items addressed to it or to
--- any agent (but not ones that exclude it), open or with a lapsed lease, and
--- the ones it holds. Oldest first.
+-- What one agent can see in its queue: unexpired items addressed to it or,
+-- unless assigned_only, to any agent (but not ones that exclude it), open or
+-- with a lapsed lease, and the ones it holds. Oldest first. An agent limited
+-- to some accounts (assigned_only) sees only what a person, or the system
+-- about its own proposals, addressed to it: another agent's review request
+-- could name a change in any account.
 SELECT * FROM agent_work_items
 WHERE expires_at > @now::timestamptz
-  AND (assignee = '' OR assignee = @agent::text)
+  AND (assignee = @agent::text OR (assignee = '' AND NOT @assigned_only::boolean))
+  AND (NOT @assigned_only::boolean OR created_by_kind <> 'agent')
   AND exclude_agent <> @agent::text
   AND (status = 'open' OR (status = 'claimed' AND (lease_until <= @now::timestamptz OR claimed_by = @agent::text)))
   AND (cardinality(@kinds::text[]) = 0 OR kind = ANY(@kinds::text[]))
@@ -130,7 +134,8 @@ LIMIT @lim;
 UPDATE agent_work_items SET
     status = 'claimed', claimed_by = @agent::text, claimed_at = @now::timestamptz, lease_until = @lease_until::timestamptz
 WHERE id = @id AND expires_at > @now::timestamptz
-  AND (assignee = '' OR assignee = @agent::text)
+  AND (assignee = @agent::text OR (assignee = '' AND NOT @assigned_only::boolean))
+  AND (NOT @assigned_only::boolean OR created_by_kind <> 'agent')
   AND exclude_agent <> @agent::text
   AND (status = 'open' OR (status = 'claimed' AND (lease_until <= @now::timestamptz OR claimed_by = @agent::text)))
 RETURNING *;

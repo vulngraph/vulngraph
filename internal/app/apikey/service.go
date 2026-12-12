@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 )
 
 // Repository is the persistence the Service needs. PGRepo implements it.
 type Repository interface {
-	Create(ctx context.Context, userID, name string, scope Scope, expiresAt *time.Time) (APIKey, string, error)
+	Create(ctx context.Context, userID, name string, scope Scope, expiresAt *time.Time, limits Limits) (APIKey, string, error)
 	List(ctx context.Context, userID string) ([]APIKey, error)
 	Delete(ctx context.Context, id, userID string) error
 	Verify(ctx context.Context, plaintext string) (APIKey, error)
@@ -26,6 +28,9 @@ type Service struct {
 	maxLifetime time.Duration
 	now         func() time.Time
 	audit       AuditRecorder // nil: no audit rows (tests)
+	// knownTool accepts the MCP tool names a tool limit may list; nil
+	// refuses every tool limit.
+	knownTool func(string) bool
 }
 
 func NewService(repo Repository) *Service {
@@ -37,6 +42,12 @@ func (s *Service) WithMaxLifetime(d time.Duration) *Service {
 	if d > 0 {
 		s.maxLifetime = d
 	}
+	return s
+}
+
+// WithKnownTools sets the MCP tool names a key's tool limit may list.
+func (s *Service) WithKnownTools(known func(string) bool) *Service {
+	s.knownTool = known
 	return s
 }
 
@@ -71,12 +82,19 @@ func (s *Service) EffectiveExpiry(k APIKey) time.Time {
 // explicit expiresAt beyond the maximum is refused rather than silently
 // shortened. Keys are created from a session only (see the handler), so no
 // key ever mints a successor.
-func (s *Service) Create(ctx context.Context, userID, name string, scope Scope, expiresAt *time.Time) (APIKey, string, error) {
+func (s *Service) Create(ctx context.Context, userID, name string, scope Scope, expiresAt *time.Time, limits Limits) (APIKey, string, error) {
 	if !scope.Valid() {
 		return APIKey{}, "", fmt.Errorf("Create: %w", ErrInvalidScope)
 	}
 	if name == "" {
 		return APIKey{}, "", fmt.Errorf("Create: %w", ErrNameRequired)
+	}
+	limits = limits.Normalize()
+	if err := limits.Validate(s.knownTool); err != nil {
+		return APIKey{}, "", fmt.Errorf("Create: %w", err)
+	}
+	if limits.Limited() && (scope == ScopeInventory || scope == ScopeRuntimeEvents || scope == ScopeIaC) {
+		return APIKey{}, "", fmt.Errorf("Create: %w: a single-purpose key takes no tool or account limits", auth.ErrInvalidLimits)
 	}
 	now := s.now()
 	limit := now.Add(s.maxLifetime)
@@ -87,13 +105,15 @@ func (s *Service) Create(ctx context.Context, userID, name string, scope Scope, 
 		}
 		expiry = *expiresAt
 	}
-	key, plaintext, err := s.repo.Create(ctx, userID, name, scope, &expiry)
+	key, plaintext, err := s.repo.Create(ctx, userID, name, scope, &expiry, limits)
 	if err != nil {
 		return APIKey{}, "", fmt.Errorf("Create: %w", err)
 	}
-	s.record(ctx, AuditActionCreate, key.ID, map[string]any{
+	details := map[string]any{
 		"owner_user_id": userID, "name": name, "scope": string(scope), "expires_at": expiry.UTC().Format(time.RFC3339),
-	})
+	}
+	addLimitDetails(details, limits)
+	s.record(ctx, AuditActionCreate, key.ID, details)
 	return key, plaintext, nil
 }
 
@@ -134,4 +154,15 @@ func (s *Service) Verify(ctx context.Context, plaintext string) (APIKey, error) 
 	}
 	key.ExpiresAt = &exp
 	return key, nil
+}
+
+// addLimitDetails records a limited key's limits in its audit row; an
+// unlimited key's row is unchanged.
+func addLimitDetails(details map[string]any, l Limits) {
+	if l.Tools != nil {
+		details["allowed_tools"] = l.Tools
+	}
+	if l.Accounts != nil {
+		details["allowed_accounts"] = l.Accounts
+	}
 }

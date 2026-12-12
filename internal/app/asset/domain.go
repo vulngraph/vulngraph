@@ -388,6 +388,9 @@ type Filter struct {
 	Type      string
 	Region    string
 	AccountID string
+	// AccountIn restricts to assets of these accounts: an agent limited to
+	// some accounts (estatescope). Empty means no filter.
+	AccountIn []string
 	Search    string
 	Exposed   bool // only assets with an ExposedToInternet edge
 	MinScore  int  // only assets with risk_score >= MinScore (0 = no filter)

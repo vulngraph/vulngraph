@@ -13,7 +13,7 @@ import (
 )
 
 const deleteAgentIdentity = `-- name: DeleteAgentIdentity :one
-DELETE FROM agent_identities WHERE id = $1 RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at
+DELETE FROM agent_identities WHERE id = $1 RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at, allowed_tools, allowed_accounts
 `
 
 func (q *Queries) DeleteAgentIdentity(ctx context.Context, id string) (AgentIdentity, error) {
@@ -32,6 +32,8 @@ func (q *Queries) DeleteAgentIdentity(ctx context.Context, id string) (AgentIden
 		&i.OwnerUserID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowedTools,
+		&i.AllowedAccounts,
 	)
 	return i, err
 }
@@ -66,19 +68,21 @@ func (q *Queries) DeleteExpiredAgentTokens(ctx context.Context, arg DeleteExpire
 }
 
 const insertAgentIdentity = `-- name: InsertAgentIdentity :one
-INSERT INTO agent_identities (name, issuer, audience, subject, scope, max_ttl_seconds, owner_user_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at
+INSERT INTO agent_identities (name, issuer, audience, subject, scope, max_ttl_seconds, owner_user_id, allowed_tools, allowed_accounts)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at, allowed_tools, allowed_accounts
 `
 
 type InsertAgentIdentityParams struct {
-	Name          string
-	Issuer        string
-	Audience      string
-	Subject       string
-	Scope         string
-	MaxTtlSeconds int32
-	OwnerUserID   string
+	Name            string
+	Issuer          string
+	Audience        string
+	Subject         string
+	Scope           string
+	MaxTtlSeconds   int32
+	OwnerUserID     string
+	AllowedTools    []string
+	AllowedAccounts []string
 }
 
 func (q *Queries) InsertAgentIdentity(ctx context.Context, arg InsertAgentIdentityParams) (AgentIdentity, error) {
@@ -90,6 +94,8 @@ func (q *Queries) InsertAgentIdentity(ctx context.Context, arg InsertAgentIdenti
 		arg.Scope,
 		arg.MaxTtlSeconds,
 		arg.OwnerUserID,
+		arg.AllowedTools,
+		arg.AllowedAccounts,
 	)
 	var i AgentIdentity
 	err := row.Scan(
@@ -105,6 +111,8 @@ func (q *Queries) InsertAgentIdentity(ctx context.Context, arg InsertAgentIdenti
 		&i.OwnerUserID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowedTools,
+		&i.AllowedAccounts,
 	)
 	return i, err
 }
@@ -138,7 +146,7 @@ func (q *Queries) InsertAgentTokenIfRoom(ctx context.Context, arg InsertAgentTok
 }
 
 const listAgentIdentities = `-- name: ListAgentIdentities :many
-SELECT id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at FROM agent_identities ORDER BY created_at DESC, id
+SELECT id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at, allowed_tools, allowed_accounts FROM agent_identities ORDER BY created_at DESC, id
 `
 
 func (q *Queries) ListAgentIdentities(ctx context.Context) ([]AgentIdentity, error) {
@@ -163,6 +171,8 @@ func (q *Queries) ListAgentIdentities(ctx context.Context) ([]AgentIdentity, err
 			&i.OwnerUserID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AllowedTools,
+			&i.AllowedAccounts,
 		); err != nil {
 			return nil, err
 		}
@@ -175,7 +185,7 @@ func (q *Queries) ListAgentIdentities(ctx context.Context) ([]AgentIdentity, err
 }
 
 const listAgentIdentityCandidates = `-- name: ListAgentIdentityCandidates :many
-SELECT i.id, i.name, i.issuer, i.audience, i.subject, i.scope, i.max_ttl_seconds, i.enabled, i.revocation_generation, i.owner_user_id, i.created_at, i.updated_at FROM agent_identities i
+SELECT i.id, i.name, i.issuer, i.audience, i.subject, i.scope, i.max_ttl_seconds, i.enabled, i.revocation_generation, i.owner_user_id, i.created_at, i.updated_at, i.allowed_tools, i.allowed_accounts FROM agent_identities i
 JOIN users u ON u.id = i.owner_user_id
 WHERE i.issuer = $1 AND i.enabled AND u.disabled_at IS NULL
 ORDER BY i.created_at, i.id
@@ -205,6 +215,8 @@ func (q *Queries) ListAgentIdentityCandidates(ctx context.Context, issuer string
 			&i.OwnerUserID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AllowedTools,
+			&i.AllowedAccounts,
 		); err != nil {
 			return nil, err
 		}
@@ -245,7 +257,7 @@ SET enabled = $1::boolean,
     updated_at = now(),
     revocation_generation = revocation_generation + CASE WHEN $1::boolean THEN 0 ELSE 1 END
 WHERE id = $2::uuid
-RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at
+RETURNING id, name, issuer, audience, subject, scope, max_ttl_seconds, enabled, revocation_generation, owner_user_id, created_at, updated_at, allowed_tools, allowed_accounts
 `
 
 type SetAgentIdentityEnabledParams struct {
@@ -269,13 +281,15 @@ func (q *Queries) SetAgentIdentityEnabled(ctx context.Context, arg SetAgentIdent
 		&i.OwnerUserID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowedTools,
+		&i.AllowedAccounts,
 	)
 	return i, err
 }
 
 const verifyAgentToken = `-- name: VerifyAgentToken :one
 SELECT t.id AS token_id, t.expires_at AS token_expires_at,
-       i.id, i.name, i.issuer, i.audience, i.subject, i.scope, i.max_ttl_seconds, i.enabled, i.revocation_generation, i.owner_user_id, i.created_at, i.updated_at,
+       i.id, i.name, i.issuer, i.audience, i.subject, i.scope, i.max_ttl_seconds, i.enabled, i.revocation_generation, i.owner_user_id, i.created_at, i.updated_at, i.allowed_tools, i.allowed_accounts,
        u.email AS owner_email, u.role AS owner_role, u.created_at AS owner_created_at,
        u.admin_since AS owner_admin_since, u.authority_version AS owner_authority_version
 FROM agent_tokens t
@@ -323,6 +337,8 @@ func (q *Queries) VerifyAgentToken(ctx context.Context, arg VerifyAgentTokenPara
 		&i.AgentIdentity.OwnerUserID,
 		&i.AgentIdentity.CreatedAt,
 		&i.AgentIdentity.UpdatedAt,
+		&i.AgentIdentity.AllowedTools,
+		&i.AgentIdentity.AllowedAccounts,
 		&i.OwnerEmail,
 		&i.OwnerRole,
 		&i.OwnerCreatedAt,

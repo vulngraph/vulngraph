@@ -54,6 +54,9 @@ type identityResponse struct {
 	OwnerUserID   string    `json:"owner_user_id"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+	// AllowedTools and AllowedAccounts are absent when unlimited.
+	AllowedTools    []string `json:"allowed_tools,omitempty"`
+	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
 }
 
 func toResponse(i Identity) identityResponse {
@@ -61,6 +64,7 @@ func toResponse(i Identity) identityResponse {
 		ID: i.ID, Name: i.Name, Issuer: i.Issuer, Audience: i.Audience, Subject: i.Subject,
 		Scope: string(i.Scope), MaxTTLSeconds: i.MaxTTLSeconds, Enabled: i.Enabled,
 		OwnerUserID: i.OwnerUserID, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
+		AllowedTools: i.Limits.Tools, AllowedAccounts: i.Limits.Accounts,
 	}
 }
 
@@ -86,6 +90,10 @@ type createRequest struct {
 	Subject       string `json:"subject"`
 	Scope         string `json:"scope"`
 	MaxTTLSeconds int    `json:"max_ttl_seconds"`
+	// AllowedTools and AllowedAccounts limit the identity's tokens; omitted
+	// (null) leaves that axis unlimited.
+	AllowedTools    []string `json:"allowed_tools"`
+	AllowedAccounts []string `json:"allowed_accounts"`
 }
 
 // Create registers an identity owned by the calling admin (admin; the router
@@ -112,6 +120,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	id, err := h.svc.Create(r.Context(), NewIdentity{
 		Name: req.Name, Issuer: req.Issuer, Audience: req.Audience, Subject: req.Subject,
 		Scope: Scope(req.Scope), MaxTTLSeconds: req.MaxTTLSeconds, OwnerUserID: u.ID,
+		Limits: auth.CredentialLimits{Tools: req.AllowedTools, Accounts: req.AllowedAccounts},
 	})
 	switch {
 	case errors.Is(err, ErrFederationDisabled):
@@ -129,7 +138,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 func isValidation(err error) bool {
-	for _, v := range []error{ErrNameRequired, ErrInvalidIssuer, ErrInvalidAudience, ErrInvalidSubject, ErrInvalidScope, ErrInvalidTTL} {
+	for _, v := range []error{ErrNameRequired, ErrInvalidIssuer, ErrInvalidAudience, ErrInvalidSubject, ErrInvalidScope, ErrInvalidTTL, auth.ErrInvalidLimits} {
 		if errors.Is(err, v) {
 			return true
 		}

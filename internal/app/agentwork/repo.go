@@ -345,9 +345,9 @@ func (r *PGRepo) GetWorkItem(ctx context.Context, id string) (WorkItem, error) {
 	return toWorkItem(row), nil
 }
 
-func (r *PGRepo) ListWorkForAgent(ctx context.Context, agent string, kinds []string, now time.Time, limit int) ([]WorkItem, error) {
+func (r *PGRepo) ListWorkForAgent(ctx context.Context, agent string, kinds []string, assignedOnly bool, now time.Time, limit int) ([]WorkItem, error) {
 	rows, err := r.q.ListAgentWorkForAgent(ctx, sqlcgen.ListAgentWorkForAgentParams{
-		Agent: agent, Kinds: nonNil(kinds), Now: now, Lim: int32(limit),
+		Agent: agent, AssignedOnly: assignedOnly, Kinds: nonNil(kinds), Now: now, Lim: int32(limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("ListWorkForAgent: %w", err)
@@ -365,9 +365,9 @@ func (r *PGRepo) ListWorkItems(ctx context.Context, statuses []string, limit int
 
 // Claim takes an item for agent until lease. ErrWrongState when the item is
 // not claimable by it.
-func (r *PGRepo) Claim(ctx context.Context, id, agent string, lease, now time.Time) (WorkItem, error) {
+func (r *PGRepo) Claim(ctx context.Context, id, agent string, assignedOnly bool, lease, now time.Time) (WorkItem, error) {
 	row, err := r.q.ClaimAgentWorkItem(ctx, sqlcgen.ClaimAgentWorkItemParams{
-		ID: id, Agent: agent, Now: now, LeaseUntil: lease,
+		ID: id, Agent: agent, AssignedOnly: assignedOnly, Now: now, LeaseUntil: lease,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WorkItem{}, fmt.Errorf("%w: the item is not open to this agent, or another agent holds it", ErrWrongState)

@@ -346,7 +346,7 @@ func mintKey(t *testing.T, scope apikey.Scope) string {
 	user, err := auth.NewService(auth.NewPGRepo(pool, cipher)).CreateUser(ctx, email, pw, auth.RoleAdmin)
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM users WHERE id = $1", user.ID) })
-	_, plaintext, err := apikey.NewService(apikey.NewPGRepo(pool)).Create(ctx, user.ID, "contract", scope, nil)
+	_, plaintext, err := apikey.NewService(apikey.NewPGRepo(pool)).Create(ctx, user.ID, "contract", scope, nil, apikey.Limits{})
 	require.NoError(t, err)
 	return plaintext
 }

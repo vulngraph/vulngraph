@@ -42,9 +42,8 @@ func TestImplicitNumericCasts(t *testing.T) {
 		{"RETURN CAST(-1.7014118346046923e38 AS INT128)", "int128(-170141183460469231731687303715884105728)"},
 		{"RETURN CAST(2.5 AS UINT64)", "uint64(2)"},
 		{"RETURN CAST(3.5 AS INT128)", "int128(4)"},
-		{"RETURN CAST(-0.5 AS UINT64)", "uint64(0)"},
+		{"RETURN CAST(0.4 AS UINT64)", "uint64(0)"},
 		{"RETURN CAST(127.4 AS INT8)", "int8(127)"},
-		{"RETURN CAST(true AS INT8)", "int8(1)"},
 		{"RETURN CAST(CAST(5 AS INT128) AS INT8)", "int8(5)"},
 		{"RETURN list_sum([CAST(1.5 AS FLOAT), CAST(2.25 AS FLOAT)])", "float32(3.75)"},
 		{"RETURN list_product([CAST(1.5 AS FLOAT), CAST(2.5 AS FLOAT)])", "float32(3.75)"},
@@ -63,6 +62,17 @@ func TestImplicitNumericCasts(t *testing.T) {
 		"RETURN abs(-9223372036854775808)",
 		"RETURN abs(CAST(-128 AS INT8))",
 		"RETURN abs(CAST(-2147483648 AS INT32))",
+		// Below the minimum overflows before rounding, as the engine does.
+		"RETURN CAST(-0.5 AS UINT64)",
+		"RETURN CAST(-128.5 AS INT8)",
+		// The engine wraps these; a wrapped number is not a measurement.
+		"RETURN CAST(127.5 AS INT8)",
+		"RETURN CAST(255.5 AS UINT8)",
+		// BOOL has no integer cast.
+		"RETURN CAST(true AS INT8)",
+		"RETURN CAST(false AS INT64)",
+		"RETURN CAST(true AS UINT64)",
+		"RETURN CAST(true AS INT128)",
 	} {
 		r := run(t, cat, snap, q, nil)
 		if assert.NotNil(t, r.err, q) {

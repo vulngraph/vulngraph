@@ -494,7 +494,7 @@ func hasAggregate(e cypher.Expr) bool {
 			found = true
 		}
 		switch x.(type) {
-		case *cypher.Subquery, *cypher.PatternExpr, *cypher.PatternComprehension:
+		case *cypher.Subquery, *cypher.PatternExpr, *cypher.PatternComprehension, *cypher.Lambda:
 			return false
 		}
 		return !found

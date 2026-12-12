@@ -66,3 +66,18 @@ func TestDistinctAggregatesSeeEveryRow(t *testing.T) {
 		assert.ElementsMatch(t, tc.want, r.rows, tc.q)
 	}
 }
+
+// TestAggregateInsideLambdaIsRefused pins that a lambda body is not an
+// aggregation site: the engine refuses these, so a made-up row would be wrong.
+func TestAggregateInsideLambdaIsRefused(t *testing.T) {
+	cat, snap := testCatalog(t), testGraph(t)
+	for _, q := range []string{
+		"UNWIND [1,2] AS y RETURN list_transform([1], x -> count(*))",
+		"UNWIND [1,2] AS y RETURN list_transform([1], x -> sum(x))",
+		"UNWIND [1,2] AS y RETURN list_filter([1], x -> count(*) > 0)",
+		"UNWIND [1,2] AS y RETURN list_reduce([1], (acc, x) -> acc + sum(x))",
+	} {
+		r := run(t, cat, snap, q, nil)
+		assert.NotNil(t, r.err, q)
+	}
+}

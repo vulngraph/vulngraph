@@ -35,8 +35,8 @@
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
         <p class="project-meta">Open source, Apache-2.0</p>
-        <h1 id="hero-title">Security graph<br>for your cloud</h1>
-        <p class="intro">Vulngraph collects cloud resources, identities, repositories and security findings, then links them in a queryable graph. Use it to inspect access, exposure and software dependencies.</p>
+        <h1 id="hero-title">Security context<br>for people and agents</h1>
+        <p class="intro">Vulngraph collects cloud resources, identities, repositories and security findings into ClickHouse and links them in a queryable graph. Your team inspects access, exposure and software dependencies in the web UI; your agents read the same evidence over MCP.</p>
         <div class="actions"><a class="button primary" href="https://docs.vulngraph.ai/getting-started/">Installation guide</a><a class="button secondary" href="#explorer">Query examples</a></div>
         <p class="hero-note">Self-hosted. No LLM required.</p>
       </div>
@@ -73,6 +73,14 @@
         <a class="product-image" href="assets/supply-chain.png" aria-label="Open the full-size graph explorer screenshot"><img src="assets/supply-chain.png" width="2000" height="1432" loading="lazy" alt="Actual Vulngraph graph explorer: a repository connects to the api-gateway service, its container image, the litellm package and internet exposure."></a>
         <figcaption><span>Actual product UI. Synthetic data.</span><a href="https://docs.vulngraph.ai/examples/">Query examples</a></figcaption>
       </figure>
+    </section>
+    <section class="wrap section use-cases" id="agents" aria-labelledby="agents-title">
+      <div class="section-heading"><div><h2 id="agents-title">For your agents</h2></div><p>Connect Claude, Cursor, Codex or your own agent to the MCP endpoint. It reads the graph, proposes fixes and works a queue your team hands it. A person approves every change.</p></div>
+      <div class="workflows">
+        <article><p class="label">Connect</p><h3>OAuth or a key</h3><p>Give a client the endpoint URL; it registers and sends you to a consent page, where you choose its role. Or mint an API key. Agents never hold your cloud credentials.</p><a href="https://docs.vulngraph.ai/agent-access/#connect-a-client-with-oauth">Connect a client</a></article>
+        <article><p class="label">Limit</p><h3>Some tools, some accounts</h3><p>Limit an agent to the MCP tools and cloud accounts it needs. The graph engine hides every other account's nodes from Cypher, and tools that cannot honour the limit refuse it.</p><a href="https://docs.vulngraph.ai/agent-access/#limit-an-agent-to-some-tools-or-accounts">Agent limits</a></article>
+        <article><p class="label">Act</p><h3>Propose, approve, carry out</h3><p>An agent proposes a fix and other agents can review it. A person approves; the agent then runs it once, with a cloud session limited to that action on that resource for 15 minutes.</p><a href="https://docs.vulngraph.ai/agent-access/#proposals-and-the-agent-queue">Proposals and the queue</a></article>
+      </div>
     </section>
     <section class="wrap section runtime" id="runtime" aria-labelledby="runtime-title">
       <div class="section-heading"><div><h2 id="runtime-title">Runtime context</h2></div><p>Send the events your Falco or Tetragon sensor already produces. Each one lands on the workload it happened on, next to that workload's exposure, findings and blast radius. Ask the assistant about a rule, and mark the ones a person has confirmed as expected.</p></div>
@@ -126,7 +134,7 @@
                     <li><b>Web UI</b><span>Embedded in the binary. Graph views read the worker's graph over RPC, with a ClickHouse traversal fallback.</span></li>
                     <li><b>REST and OpenAPI</b><span>The same surface the UI uses. Writes are role-gated.</span></li>
                     <li><b>Read-only Cypher</b><span>Read-only by construction: the dialect has no write clauses. It returns an error if the graph is unavailable.</span></li>
-                    <li><b>MCP endpoint</b><span>For your own agents. Scoped <code>gph_</code> API keys, no cloud credentials.</span></li>
+                    <li><b>MCP endpoint</b><span>For your own agents. OAuth or API keys, limits by tool and account, no cloud credentials.</span></li>
                   </ul>
                 </div>
               </div>

@@ -7,7 +7,7 @@ hide:
 
 # Investigate your cloud with Vulngraph
 
-Which repository ships the service exposed to the internet? Which GitHub App can reach that repository? Vulngraph connects cloud inventory, identities, code and findings in a self-hosted security graph. Follow the evidence in the browser or query it from your own tools.
+Which repository ships the service exposed to the internet? Which GitHub App can reach that repository? Vulngraph connects cloud inventory, identities, code and findings in a self-hosted security graph. Follow the evidence in the browser, query it from your own tools, or connect your agents over MCP: they investigate, propose fixes and work a queue, and a person approves every change.
 
 [Run the local demo](getting-started.md#1-run-it-locally){ .md-button .md-button--primary }
 [Connect a real account](connecting.md){ .md-button }
@@ -55,7 +55,7 @@ resources and their relationships.
 - [Product security](use-cases/product-security.md)
 - [Cloud security](use-cases/cloud-security.md)
 - [Detection and response](use-cases/detection-response.md)
-- [Agent access and optional AI](agent-access.md)
+- [Agent access and optional AI](agent-access.md): connect an agent with OAuth or a key, limit it to some tools and accounts, and let it propose fixes
 - [Notes on assets and findings](notes.md)
 - [Runtime events from Falco and Tetragon](runtime-events.md)
 - [Check a Terraform plan in CI](iac-plan.md)

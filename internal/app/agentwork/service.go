@@ -13,6 +13,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/executor"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -29,9 +30,9 @@ type Repo interface {
 	InsertReview(ctx context.Context, rv Review, now time.Time, max int) (Review, error)
 	InsertWorkItem(ctx context.Context, w NewWorkItem, byKind, by string, expires, now time.Time, maxOpen int) (WorkItem, error)
 	GetWorkItem(ctx context.Context, id string) (WorkItem, error)
-	ListWorkForAgent(ctx context.Context, agent string, kinds []string, now time.Time, limit int) ([]WorkItem, error)
+	ListWorkForAgent(ctx context.Context, agent string, kinds []string, assignedOnly bool, now time.Time, limit int) ([]WorkItem, error)
 	ListWorkItems(ctx context.Context, statuses []string, limit int) ([]WorkItem, error)
-	Claim(ctx context.Context, id, agent string, lease, now time.Time) (WorkItem, error)
+	Claim(ctx context.Context, id, agent string, assignedOnly bool, lease, now time.Time) (WorkItem, error)
 	Complete(ctx context.Context, id, agent, result string, now time.Time) (WorkItem, error)
 	Release(ctx context.Context, id, agent string) (WorkItem, error)
 	Cancel(ctx context.Context, id string, now time.Time) (WorkItem, error)
@@ -226,6 +227,9 @@ func (s *Service) prepare(ctx context.Context, c caller, in NewProposal) (Propos
 	preview, err := s.planner.DescribePlan(ctx, p.ConnectorID, executor.Action(p.Action), params)
 	if err != nil {
 		return Proposal{}, planError(err)
+	}
+	if err := planInScope(ctx, preview); err != nil {
+		return Proposal{}, err
 	}
 	p.Params, p.Plan, p.PlanHash, p.Destructive = preview.Params, preview.Plan, preview.PlanHash, preview.Destructive
 	return p, nil
@@ -460,8 +464,19 @@ func (s *Service) Execute(ctx context.Context, id string, run RunFunc) (Proposal
 	if err != nil {
 		return Proposal{}, executor.ExecutionResult{}, fmt.Errorf("Execute: %w", err)
 	}
-	if _, err := s.ownProposal(ctx, c, id); err != nil {
+	own, err := s.ownProposal(ctx, c, id)
+	if err != nil {
 		return Proposal{}, executor.ExecutionResult{}, fmt.Errorf("Execute: %w", err)
+	}
+	if _, scoped := estatescope.From(ctx); scoped {
+		// The connector may have been repointed since the proposal.
+		preview, err := s.planner.DescribePlan(ctx, own.ConnectorID, executor.Action(own.Action), own.Params)
+		if err != nil {
+			return Proposal{}, executor.ExecutionResult{}, fmt.Errorf("Execute: %w", planError(err))
+		}
+		if err := planInScope(ctx, preview); err != nil {
+			return Proposal{}, executor.ExecutionResult{}, fmt.Errorf("Execute: %w", err)
+		}
 	}
 	now := s.now()
 	p, err := s.repo.StartExecution(ctx, id, now)
@@ -498,6 +513,19 @@ func (s *Service) Execute(ctx context.Context, id string, run RunFunc) (Proposal
 		return done, res, fmt.Errorf("Execute: %w", runErr)
 	}
 	return done, res, nil
+}
+
+// planInScope refuses a plan outside an account-limited caller's accounts,
+// or one whose account the connector does not name.
+func planInScope(ctx context.Context, preview executor.PlanPreview) error {
+	scope, ok := estatescope.From(ctx)
+	if !ok {
+		return nil
+	}
+	if preview.Account == "" || !scope.Has(preview.Account) {
+		return fmt.Errorf("%w: the change runs in account %q, which this credential is not limited to", ErrForbidden, preview.Account)
+	}
+	return nil
 }
 
 func proposalDetails(p Proposal) map[string]any {

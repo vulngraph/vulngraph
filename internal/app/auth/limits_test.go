@@ -1,0 +1,98 @@
+package auth
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/estatescope"
+)
+
+func TestCredentialLimitsValidate(t *testing.T) {
+	known := func(name string) bool { return name == "run_cypher" || name == "list_findings" }
+	many := make([]string, MaxLimitEntries+1)
+	for i := range many {
+		many[i] = "run_cypher"
+	}
+	for _, c := range []struct {
+		name string
+		l    CredentialLimits
+		ok   bool
+	}{
+		{"unlimited", CredentialLimits{}, true},
+		{"tools", CredentialLimits{Tools: []string{"run_cypher"}}, true},
+		{"accounts", CredentialLimits{Accounts: []string{"123456789012", "my-project"}}, true},
+		{"empty tools is refused, not nothing", CredentialLimits{Tools: []string{}}, false},
+		{"empty accounts is refused, not nothing", CredentialLimits{Accounts: []string{}}, false},
+		{"unknown tool", CredentialLimits{Tools: []string{"drop_database"}}, false},
+		{"too many", CredentialLimits{Tools: many}, false},
+		{"blank account", CredentialLimits{Accounts: []string{""}}, false},
+		{"account with a space", CredentialLimits{Accounts: []string{"a b"}}, false},
+		{"account with a control character", CredentialLimits{Accounts: []string{"a\x00b"}}, false},
+	} {
+		err := c.l.Validate(known)
+		if c.ok {
+			assert.NoError(t, err, c.name)
+		} else {
+			assert.ErrorIs(t, err, ErrInvalidLimits, c.name)
+		}
+	}
+	assert.ErrorIs(t, CredentialLimits{Tools: []string{"run_cypher"}}.Validate(nil), ErrInvalidLimits, "no tool list means no tool is known")
+
+	n := CredentialLimits{Tools: []string{" run_cypher", "list_findings", "run_cypher"}}.Normalize()
+	assert.Equal(t, []string{"list_findings", "run_cypher"}, n.Tools)
+	assert.Nil(t, n.Accounts, "nil stays unlimited")
+	assert.True(t, n.AllowsTool("run_cypher"))
+	assert.False(t, n.AllowsTool("execute_action"))
+	assert.True(t, CredentialLimits{}.AllowsTool("execute_action"))
+}
+
+// A limited credential reaches only the MCP endpoint, and its account limit
+// is on the request's context there.
+func TestRequireAuth_LimitedCredentialIsConfinedToMCP(t *testing.T) {
+	exp := time.Now().Add(time.Hour)
+	h := NewHandler(NewService(newFakeRepo())).WithAPIKeys(fakeKeys{
+		"gph_scoped": {ID: "k1", UserID: "u1", Scope: "read", OwnerEmail: "a@corp.example", OwnerRole: RoleAdmin, ExpiresAt: exp,
+			Limits: CredentialLimits{Accounts: []string{"111"}}},
+		"gph_tools": {ID: "k2", UserID: "u1", Scope: "read", OwnerEmail: "a@corp.example", OwnerRole: RoleAdmin, ExpiresAt: exp,
+			Limits: CredentialLimits{Tools: []string{"run_cypher"}}},
+		"gph_plain": {ID: "k3", UserID: "u1", Scope: "read", OwnerEmail: "a@corp.example", OwnerRole: RoleAdmin, ExpiresAt: exp},
+	})
+	run := func(key, pattern, method, path string) (int, estatescope.Scope, bool) {
+		var scope estatescope.Scope
+		var scoped bool
+		mux := http.NewServeMux()
+		mux.HandleFunc(pattern, h.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+			scope, scoped = estatescope.From(r.Context())
+			w.WriteHeader(http.StatusOK)
+		}))
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code, scope, scoped
+	}
+
+	code, scope, scoped := run("gph_scoped", "POST /api/mcp", http.MethodPost, "/api/mcp")
+	require.Equal(t, http.StatusOK, code)
+	require.True(t, scoped)
+	assert.Equal(t, []string{"111"}, scope.Accounts())
+
+	code, _, scoped = run("gph_tools", "POST /api/mcp", http.MethodPost, "/api/mcp")
+	require.Equal(t, http.StatusOK, code)
+	assert.False(t, scoped, "a tool limit alone does not limit the accounts")
+
+	for _, key := range []string{"gph_scoped", "gph_tools"} {
+		code, _, _ = run(key, "GET /api/findings", http.MethodGet, "/api/findings")
+		assert.Equal(t, http.StatusForbidden, code, "%s on REST", key)
+		code, _, _ = run(key, "POST /api/graph/cypher", http.MethodPost, "/api/graph/cypher")
+		assert.Equal(t, http.StatusForbidden, code, "%s on REST Cypher", key)
+	}
+	code, _, scoped = run("gph_plain", "GET /api/findings", http.MethodGet, "/api/findings")
+	assert.Equal(t, http.StatusOK, code)
+	assert.False(t, scoped)
+}

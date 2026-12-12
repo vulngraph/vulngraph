@@ -924,3 +924,53 @@ func TestCHRepo_CurrentCheckMembership(t *testing.T) {
 		require.ElementsMatch(t, []string{check, src + "-other"}, checks)
 	})
 }
+
+// An account-limited List returns the findings on that account's assets and
+// none on another account's, or on a resource the inventory does not hold.
+// The ClickHouse half of TestListKeysQueryLimitsToResourceAccounts.
+func TestCHRepo_List_ResourceAccountIn(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	svc := NewService(NewCHRepo(ch))
+
+	suffix := time.Now().Format("150405.000000")
+	inA, inB, unknown := "acct-a-"+suffix, "acct-b-"+suffix, "acct-none-"+suffix
+	acctA, acctB := "a-"+suffix, "b-"+suffix
+	now := time.Now().Truncate(time.Second)
+	t.Cleanup(func() {
+		for _, id := range []string{inA, inB, unknown} {
+			_ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE resource_id = ?", id)
+			_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id = ?", id)
+		}
+	})
+	insertAsset := `INSERT INTO assets
+		(id, name, type, provider, region, account_id, discovered_at, last_seen, synced_at)
+		VALUES (?, ?, 'ec2_instance', 'aws', 'eu-west-1', ?, ?, ?, ?)`
+	require.NoError(t, ch.Exec(ctx, insertAsset, inA, "a", acctA, now, now, now))
+	require.NoError(t, ch.Exec(ctx, insertAsset, inB, "b", acctB, now, now, now))
+	var fs []Finding
+	for _, res := range []string{inA, inB, unknown} {
+		fs = append(fs, Finding{ID: "f-" + res, Source: "cspm", Type: "exposure", Severity: SeverityHigh,
+			Title: "t", ResourceID: res, CheckID: "chk-" + suffix, DetectedAt: now})
+	}
+	require.NoError(t, svc.Record(ctx, fs))
+
+	ids := func(f Filter) []string {
+		f.CheckID, f.Limit = "chk-"+suffix, 50
+		got, err := svc.List(ctx, f)
+		require.NoError(t, err)
+		var out []string
+		for _, g := range got {
+			out = append(out, g.ResourceID)
+		}
+		return out
+	}
+	require.ElementsMatch(t, []string{inA, inB, unknown}, ids(Filter{}))
+	require.Equal(t, []string{inA}, ids(Filter{ResourceAccountIn: []string{acctA}}))
+	require.ElementsMatch(t, []string{inA, inB}, ids(Filter{ResourceAccountIn: []string{acctA, acctB}}))
+	require.Empty(t, ids(Filter{ResourceAccountIn: []string{"nobody-" + suffix}}))
+	require.Equal(t, []string{inB}, ids(Filter{ResourceAccountIn: []string{acctB}, SortByScore: true}),
+		"the ranked shortcut never serves an account-limited page")
+}

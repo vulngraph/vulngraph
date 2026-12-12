@@ -196,7 +196,16 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			if err != nil {
 				return nil, err
 			}
+			if !inScope(ctx, a.AccountID) {
+				return nil, errOutOfScope("asset", id)
+			}
 			out := map[string]any{"asset": a}
+			if scopeAccounts(ctx) != nil {
+				// The walk crosses accounts and lists what it reaches.
+				out["blast_radius_known"], out["blast_radius_reason"] = false,
+					"not measured: the blast-radius walk is not limited to this credential's accounts; use run_cypher, which is"
+				return out, nil
+			}
 			br, err := assets.BlastRadius(ctx, id, 2)
 			if err != nil {
 				log.FromContext(ctx).Warn().Err(err).Str("asset_id", id).Msg("mcp: get_asset_context blast radius unavailable")
@@ -221,7 +230,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			"severity": strProp("filter by severity"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			f := finding.Filter{}
+			f := finding.Filter{ResourceAccountIn: scopeAccounts(ctx)}
 			f.Source, _ = args["source"].(string)
 			if s, ok := args["severity"].(string); ok {
 				f.Severity = finding.Severity(s)
@@ -374,9 +383,10 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				limit = 50
 			}
 			results, err := assets.List(ctx, asset.Filter{
-				Search: q,
-				Type:   typ,
-				Limit:  limit,
+				Search:    q,
+				Type:      typ,
+				Limit:     limit,
+				AccountIn: scopeAccounts(ctx),
 			})
 			if err != nil {
 				return nil, fmt.Errorf("search_assets: %w", err)
@@ -502,6 +512,9 @@ func (h *Handler) list(ctx context.Context) []tool {
 		if inventoryKeyOnly(ctx) && name != toolSubmitPackageInventory {
 			continue
 		}
+		if toolRefusal(ctx, name) != "" {
+			continue
+		}
 		out = append(out, h.tools[name])
 	}
 	return out
@@ -521,6 +534,9 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 	}
 	if inventoryKeyOnly(ctx) && p.Name != toolSubmitPackageInventory {
 		return nil, &rpcError{Code: codeForbidden, Message: "an inventory API key may only call " + toolSubmitPackageInventory}
+	}
+	if msg := toolRefusal(ctx, p.Name); msg != "" {
+		return nil, &rpcError{Code: codeForbidden, Message: msg}
 	}
 	if rerr := h.checkLimit(ctx, t); rerr != nil {
 		return nil, rerr

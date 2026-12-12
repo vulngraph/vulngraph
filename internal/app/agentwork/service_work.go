@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
 // CreateWork queues an investigation for agents: a finding or an asset to
@@ -174,7 +175,8 @@ func (s *Service) Queue(ctx context.Context, kinds []string, limit int) ([]WorkI
 			return nil, fmt.Errorf("Queue: %w: unknown kind %q", ErrInvalid, k)
 		}
 	}
-	items, err := s.repo.ListWorkForAgent(ctx, c.agent, kinds, s.now(), clampLimit(limit))
+	_, scoped := estatescope.From(ctx)
+	items, err := s.repo.ListWorkForAgent(ctx, c.agent, kinds, scoped, s.now(), clampLimit(limit))
 	if err != nil {
 		return nil, fmt.Errorf("Queue: %w", err)
 	}
@@ -192,7 +194,8 @@ func (s *Service) Claim(ctx context.Context, id string) (WorkItem, error) {
 		return WorkItem{}, fmt.Errorf("Claim: %w", ErrNotFound)
 	}
 	now := s.now()
-	w, err := s.repo.Claim(ctx, id, c.agent, now.Add(LeaseTTL), now)
+	_, scoped := estatescope.From(ctx)
+	w, err := s.repo.Claim(ctx, id, c.agent, scoped, now.Add(LeaseTTL), now)
 	if err != nil {
 		return WorkItem{}, fmt.Errorf("Claim: %w", err)
 	}

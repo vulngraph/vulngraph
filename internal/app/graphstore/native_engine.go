@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/internal/graphmem"
 	"github.com/vulngraph/vulngraph/internal/graphnative"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -118,6 +120,8 @@ type nativeEngine struct {
 	plans      sync.Map // planKey -> *graphnative.Plan
 	planCount  atomic.Int64
 	planBytes  atomic.Int64 // the cached plans' planCost, summed
+	// visible holds what reads limited to an agent's accounts may see.
+	visible visibilityCache
 }
 
 const (
@@ -322,7 +326,7 @@ func (q *nativeQuerier) runOptions() graphnative.RunOptions {
 	if d, ok := q.ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	return graphnative.RunOptions{Deadline: deadline, MaxCells: q.e.maxCells, Pool: q.pool}
+	return graphnative.RunOptions{Deadline: deadline, MaxCells: q.e.maxCells, Pool: q.pool, Visible: q.e.visible.visibility(q.ctx, q.snap)}
 }
 
 // Query runs trusted graphstore Cypher; errors are the engine's own.
@@ -393,4 +397,80 @@ func (r *nativeRows) Next() ([]any, error) {
 		return nil, fmt.Errorf("next row: %w", err)
 	}
 	return vals, nil
+}
+
+// ErrScopeUnsupported refuses a read limited to some accounts
+// (estatescope) on a path that cannot honour the limit, rather than
+// answering from the whole estate.
+var ErrScopeUnsupported = errors.New("graphstore: this read cannot be limited to an agent's accounts")
+
+// scopeSharedLabels hold reference data that belongs to no account: package
+// versions and the fixed data-classification sentinels. A scoped read sees
+// them whole. Every other label without an account_id (Repo, Group, DNSZone)
+// is hidden from a scoped read, as nothing ties its nodes to an account.
+var scopeSharedLabels = map[string]bool{
+	graphschema.NodePackage:   true,
+	graphschema.NodeDataClass: true,
+}
+
+// maxCachedVisibilities bounds the visibility cache; past it the cache is
+// emptied. A visibility costs a bit per node of the labels it filters.
+const maxCachedVisibilities = 32
+
+// visibilityCache holds the visibilities built for the current snapshot, one
+// per scope. A new snapshot empties it.
+type visibilityCache struct {
+	mu    sync.Mutex
+	snap  *graphmem.Snapshot
+	byKey map[string]*graphnative.Visibility
+}
+
+// visibility returns what a read limited to ctx's scope may see of snap, or
+// nil when ctx is not limited.
+func (c *visibilityCache) visibility(ctx context.Context, snap *graphmem.Snapshot) *graphnative.Visibility {
+	scope, ok := estatescope.From(ctx)
+	if !ok {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.snap != snap || len(c.byKey) >= maxCachedVisibilities {
+		c.snap, c.byKey = snap, map[string]*graphnative.Visibility{}
+	}
+	key := scope.Key()
+	if v, ok := c.byKey[key]; ok {
+		return v
+	}
+	v := scopeVisibility(snap, scope)
+	c.byKey[key] = v
+	return v
+}
+
+// scopeVisibility shows the nodes of the scope's accounts, the shared labels
+// and the internet sentinel, and hides the rest.
+func scopeVisibility(snap *graphmem.Snapshot, scope estatescope.Scope) *graphnative.Visibility {
+	v := graphnative.NewVisibility()
+	for l := range graphmem.LabelCount() {
+		label := graphmem.LabelID(l)
+		if scopeSharedLabels[label.Name()] {
+			v.ShowLabel(label)
+			continue
+		}
+		col, ok := label.Prop("account_id")
+		if !ok {
+			continue
+		}
+		rows := snap.NodeCount(label)
+		for n := range snap.LabelScan(label) {
+			if a := snap.NodeProp(n, col); a.Kind == graphmem.KindString && scope.Has(a.S) {
+				v.Show(n, rows)
+			}
+		}
+	}
+	if asset, ok := graphmem.LabelByName(graphschema.NodeAsset); ok {
+		if n, ok := snap.Lookup(asset, InternetNodeID); ok {
+			v.Show(n, snap.NodeCount(asset))
+		}
+	}
+	return v
 }

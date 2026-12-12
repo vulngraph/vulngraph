@@ -216,7 +216,10 @@ func (r *runner) lookup(t int, id string) (nodeRef, bool) {
 		return nodeRef{}, false
 	}
 	n, ok := r.snap.Lookup(nt.label, id)
-	return nodeRef{t: t, row: n.Row}, ok
+	if !ok || !r.vis.Shows(n) {
+		return nodeRef{}, false
+	}
+	return nodeRef{t: t, row: n.Row}, true
 }
 
 // step runs o.steps[k:] then the parts after pi.
@@ -368,6 +371,9 @@ func (s *matchSink) hop(from nodeRef, rp *relPos, dirs []graphmem.Direction, yie
 			nbrTable := s.r.cat.byLabel[nbrLabel]
 			for _, e := range edges {
 				s.r.tick()
+				if !s.r.vis.Shows(graphmem.NodeRef{Label: nbrLabel, Row: nbrs[e]}) {
+					continue
+				}
 				ref := relRef{t: t, edge: e, set: rp.v.set}
 				if !yield(ref, nodeRef{t: nbrTable, row: nbrs[e]}) {
 					return false
@@ -628,6 +634,9 @@ func (r *runner) scan(t int, yield func(row uint32) bool) bool {
 		return true
 	}
 	for n := range r.snap.LabelScan(nt.label) {
+		if !r.vis.Shows(n) {
+			continue
+		}
 		if !yield(n.Row) {
 			return false
 		}

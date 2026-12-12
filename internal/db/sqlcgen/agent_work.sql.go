@@ -77,17 +77,18 @@ const claimAgentWorkItem = `-- name: ClaimAgentWorkItem :one
 UPDATE agent_work_items SET
     status = 'claimed', claimed_by = $1::text, claimed_at = $2::timestamptz, lease_until = $3::timestamptz
 WHERE id = $4 AND expires_at > $2::timestamptz
-  AND (assignee = '' OR assignee = $1::text)
+  AND (assignee = $1::text OR (assignee = '' AND NOT $5::boolean))
   AND exclude_agent <> $1::text
   AND (status = 'open' OR (status = 'claimed' AND (lease_until <= $2::timestamptz OR claimed_by = $1::text)))
 RETURNING id, kind, status, subject_kind, subject_id, title, instructions, assignee, exclude_agent, created_by, created_by_kind, created_at, expires_at, claimed_by, claimed_at, lease_until, completed_at, result
 `
 
 type ClaimAgentWorkItemParams struct {
-	Agent      string
-	Now        time.Time
-	LeaseUntil time.Time
-	ID         string
+	Agent        string
+	Now          time.Time
+	LeaseUntil   time.Time
+	ID           string
+	AssignedOnly bool
 }
 
 func (q *Queries) ClaimAgentWorkItem(ctx context.Context, arg ClaimAgentWorkItemParams) (AgentWorkItem, error) {
@@ -96,6 +97,7 @@ func (q *Queries) ClaimAgentWorkItem(ctx context.Context, arg ClaimAgentWorkItem
 		arg.Now,
 		arg.LeaseUntil,
 		arg.ID,
+		arg.AssignedOnly,
 	)
 	var i AgentWorkItem
 	err := row.Scan(
@@ -741,28 +743,31 @@ func (q *Queries) ListAgentProposals(ctx context.Context, arg ListAgentProposals
 const listAgentWorkForAgent = `-- name: ListAgentWorkForAgent :many
 SELECT id, kind, status, subject_kind, subject_id, title, instructions, assignee, exclude_agent, created_by, created_by_kind, created_at, expires_at, claimed_by, claimed_at, lease_until, completed_at, result FROM agent_work_items
 WHERE expires_at > $1::timestamptz
-  AND (assignee = '' OR assignee = $2::text)
+  AND (assignee = $2::text OR (assignee = '' AND NOT $3::boolean))
   AND exclude_agent <> $2::text
   AND (status = 'open' OR (status = 'claimed' AND (lease_until <= $1::timestamptz OR claimed_by = $2::text)))
-  AND (cardinality($3::text[]) = 0 OR kind = ANY($3::text[]))
+  AND (cardinality($4::text[]) = 0 OR kind = ANY($4::text[]))
 ORDER BY created_at
-LIMIT $4
+LIMIT $5
 `
 
 type ListAgentWorkForAgentParams struct {
-	Now   time.Time
-	Agent string
-	Kinds []string
-	Lim   int32
+	Now          time.Time
+	Agent        string
+	AssignedOnly bool
+	Kinds        []string
+	Lim          int32
 }
 
-// What one agent can see in its queue: unexpired items addressed to it or to
-// any agent (but not ones that exclude it), open or with a lapsed lease, and
-// the ones it holds. Oldest first.
+// What one agent can see in its queue: unexpired items addressed to it or,
+// unless assigned_only, to any agent (but not ones that exclude it), open or
+// with a lapsed lease, and the ones it holds. Oldest first. An agent limited
+// to some accounts sees only what a person addressed to it.
 func (q *Queries) ListAgentWorkForAgent(ctx context.Context, arg ListAgentWorkForAgentParams) ([]AgentWorkItem, error) {
 	rows, err := q.db.Query(ctx, listAgentWorkForAgent,
 		arg.Now,
 		arg.Agent,
+		arg.AssignedOnly,
 		arg.Kinds,
 		arg.Lim,
 	)

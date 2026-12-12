@@ -75,6 +75,8 @@ type runner struct {
 	scratch  int64        // bytes of produced values, released per row (mem.go)
 	// folding marks the runner a bind-time fold evaluates with.
 	folding bool
+	// vis hides nodes from the run; nil shows every node.
+	vis *Visibility
 }
 
 // tickEvery is how many units of work run between interruption checks.
@@ -111,6 +113,9 @@ type RunOptions struct {
 	MaxCells int
 	// Pool is the working memory the run charges; nil means unbounded.
 	Pool *MemPool
+	// Visible restricts the run to the nodes it shows; nil shows every node.
+	// It must have been built for the snapshot the run reads.
+	Visible *Visibility
 }
 
 // Run executes the plan on snap. The whole result is computed before Run
@@ -118,7 +123,7 @@ type RunOptions struct {
 // an interrupt is Run's error, never a row's; converting the rows to
 // result values is left to Rows.Next.
 func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[string]any, opts RunOptions) (rows *Rows, err error) {
-	r := &runner{ctx: ctx, deadline: opts.Deadline, snap: snap, cat: p.cat, sets: p.sets, maxCells: opts.MaxCells, pool: opts.Pool}
+	r := &runner{ctx: ctx, deadline: opts.Deadline, snap: snap, cat: p.cat, sets: p.sets, maxCells: opts.MaxCells, pool: opts.Pool, vis: opts.Visible}
 	// The run's working memory ends here; its result rows stay charged
 	// until the caller has converted or closed them.
 	defer func() {

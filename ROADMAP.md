@@ -31,7 +31,7 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 | Code to cloud | Repository to service to image to package | More deployment sources |
 | Freshness | Scheduled sync, GitHub webhooks, [signed change notifications](docs/connector-change-events.md) from GCP Pub/Sub, Azure Event Grid or your own sender, an AWS queue that refreshes one EC2 security group after a rule change, refreshes an assistant can request, and drift analysis of what changed | Refreshing one resource for more than security groups, and a measured time from a cloud change to a visible graph |
 | Runtime context | Falco and Tetragon events from your own forwarder, attached to Kubernetes workloads, pods and clusters, shown on asset pages and to assistants as sampled context ([docs](docs/runtime-events.md)) | Tracee, and using runtime evidence in scoring (below) |
-| Agents | MCP endpoint with an estate overview, one-call resource investigations, suppression state, notes and refresh requests; application-role API keys, optional workload-identity sign-in for agents, live verification, advisory drift analysis. Agents propose fixes for a person to decide, revise them, ask other agents for second opinions, work a queue people hand them, and carry out approved fixes with credentials scoped to one action ([ADR 104](docs/adr/104-agent-proposals-and-queue.md)). What an agent writes is stored as proposed until a person confirms it | Current MCP interoperability, OAuth, agent/tool/estate permissions and durable investigation runs; general runtime remains [proposed](docs/adr/085-agent-runtime.md) |
+| Agents | MCP endpoint with an estate overview, one-call resource investigations, suppression state, notes and refresh requests; application-role API keys, optional workload-identity sign-in for agents, live verification, advisory drift analysis. Agents propose fixes for a person to decide, revise them, ask other agents for second opinions, work a queue people hand them, and carry out approved fixes with credentials scoped to one action ([ADR 104](docs/adr/104-agent-proposals-and-queue.md)). Keys and agent identities can be limited to some MCP tools and some cloud accounts, enforced in the graph engine and every tool open to them ([ADR 105](docs/adr/105-agent-tool-and-account-limits.md)). What an agent writes is stored as proposed until a person confirms it | Current MCP interoperability, OAuth, account limits on the remaining tools and durable investigation runs; general runtime remains [proposed](docs/adr/085-agent-runtime.md) |
 | AI | Optional providers, plain-English queries, chat, fix proposals, reasoning cache and usage budgets | Validate cheaper models by task, measure quality beyond small golden sets, and keep agent memory separate from current observations |
 | Performance | Measured query/source improvements and a bounded production correlator, with scoped million-asset evidence | Lower unchanged-sync write cost, bound retained collector/graph inputs and validate sustained mixed workloads |
 
@@ -51,8 +51,9 @@ an established performance improvement. See [sizing evidence](docs/performance/s
   deletion proofs and cross-account relationships. Validate with successful throughput, freshness,
   whole-process memory, database work and recovery, not only isolated query latency.
 - **A dependable agent interface.** Modernize MCP transport/lifecycle and add OAuth through an
-  authorization server. Enforce agent tool and estate scope in every read, including Cypher. Agents
-  should receive compact evidence and coverage, with query and inference budgets.
+  authorization server. Extend account limits ([ADR 105](docs/adr/105-agent-tool-and-account-limits.md))
+  to the tools that refuse a limited credential today. Agents should receive compact evidence and
+  coverage, with query and inference budgets.
 - **Measured inference choices.** Reuse unchanged reasoning, start investigations from relevant changes,
   and compare cheaper models on the same tasks. Report cost per correct answer, retries and missed risks;
   a low token price or a structurally valid response is not quality proof.
@@ -99,10 +100,12 @@ agents use Vulngraph's API/MCP surface under separately granted authority.
 
 Today, keys have application-level read/write/admin roles (or the restricted package-inventory role),
 and the key owner's current role caps their authority. Live cloud tools are role-gated and audited.
-Cloud changes through MCP require a human approval grant for the specific action. OAuth discovery,
-agent-specific estate/tool scopes and a general agent-run ledger remain planned work. An optional, off-by-default
-sign-in lets an agent exchange its platform's workload identity token for a short-lived key-equivalent token
-([ADR 100](docs/adr/100-federated-agent-sign-in.md)); it adds no estate or tool scoping.
+Cloud changes through MCP require a person's approval of the specific plan. A key or agent identity can be
+limited to some MCP tools and some cloud accounts; the graph engine hides other accounts' nodes from Cypher,
+and tools that cannot honour the limit refuse such a credential
+([ADR 105](docs/adr/105-agent-tool-and-account-limits.md)). OAuth discovery and a general agent-run ledger
+remain planned work. An optional, off-by-default sign-in lets an agent exchange its platform's workload
+identity token for a short-lived key-equivalent token ([ADR 100](docs/adr/100-federated-agent-sign-in.md)).
 
 The target access contract is a named, revocable agent/client identity, an accountable owner, explicit
 tool and estate permissions, bounded queries and spend, and an audit trail of scope decisions, tool

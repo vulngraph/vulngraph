@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
 // Each AWS action's session allows exactly the calls its implementation
@@ -67,4 +69,22 @@ func TestAWSSessionPolicyRefusesWideResources(t *testing.T) {
 	_, err := awsSessionPolicy(ActionGCPFirewallRemove, nil)
 	assert.ErrorIs(t, err, ErrCapabilityMissing)
 	assert.Equal(t, "vulngraph-exec-sg_rule_remove", awsSessionName(ActionSGRuleRemove))
+}
+
+func TestExecutionAccount(t *testing.T) {
+	for _, c := range []struct {
+		c    connector.Connector
+		want string
+	}{
+		{connector.Connector{Type: connector.TypeAWS, Config: map[string]string{ConfigExecuteRoleARN: "arn:aws:iam::123456789012:role/vg-exec"}}, "123456789012"},
+		{connector.Connector{Type: connector.TypeAWS, Config: map[string]string{ConfigExecuteRoleARN: "arn:aws-us-gov:iam::210987654321:role/x"}}, "210987654321"},
+		{connector.Connector{Type: connector.TypeAWS, Config: map[string]string{ConfigExecuteRoleARN: "arn:aws:iam::12345:role/short"}}, ""},
+		{connector.Connector{Type: connector.TypeAWS, Config: map[string]string{ConfigExecuteRoleARN: "arn:aws:sts::123456789012:assumed-role/x"}}, ""},
+		{connector.Connector{Type: connector.TypeAWS}, ""},
+		{connector.Connector{Type: connector.TypeGCP, Config: map[string]string{"project_id": "prod-1"}}, "prod-1"},
+		{connector.Connector{Type: connector.TypeAzure, Config: map[string]string{"subscription_id": "sub-1"}}, "sub-1"},
+		{connector.Connector{Type: connector.TypeGitHub}, ""},
+	} {
+		assert.Equal(t, c.want, executionAccount(c.c), "%v", c.c.Config)
+	}
 }

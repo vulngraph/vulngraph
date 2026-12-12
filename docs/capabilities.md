@@ -334,6 +334,12 @@ through the executor, with AWS credentials scoped to that one action and resourc
 investigations to agents through the same queue
 ([proposals and the agent queue](agent-access.md#proposals-and-the-agent-queue)).
 
+A key or an agent identity can be limited to some MCP tools and some cloud accounts. With an
+account limit, Cypher runs over the accounts' part of the graph only (other accounts' nodes are
+hidden from scans, lookups and edges, so counts and paths leave them out), asset and finding reads
+are filtered, and tools that cannot honour the limit refuse the credential
+([limit an agent](agent-access.md#limit-an-agent-to-some-tools-or-accounts)).
+
 ## Runtime
 
 Vulngraph runs no sensor of its own. It takes what the sensors and cloud detectors you already run

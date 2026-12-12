@@ -506,6 +506,16 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	runtimeExpectSvc := runtimeevent.NewExpectService(runtimeExpectRepo, assetSvc, runtimeEventRepo, adminAudit)
 	diskScanSvc := serveDiskScan(pool)
+	mcpHandler := mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
+		WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
+		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithRuntimeExpected(runtimeExpectSvc).
+		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
+		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
+		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
+		WithAgentWork(agentWorkSvc, executorSvc)
+	// A credential's tool limit may name only the tools MCP serves.
+	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
+	agentSvc.WithKnownTools(mcpHandler.IsTool)
 	srv := httpsrv.New(addr, httpsrv.Handlers{
 		Security: security,
 		Auth:     authHandler,
@@ -520,16 +530,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Respond: respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
 			WithRepeatHotspots(repeatHotspotsAdapter(reasonCacheSvc)).
 			WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide)),
-		Refine:     respond.NewRefineHandler(respond.NewCHRepo(ch), findingSvc, llmUsage.Client(llmClient, llmusage.PurposeRefine)),
-		Compliance: compliance.NewHandler(complianceSvc),
-		Govern:     governHandler,
-		MCP: mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
-			WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
-			WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithRuntimeExpected(runtimeExpectSvc).
-			WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
-			WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
-			WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
-			WithAgentWork(agentWorkSvc, executorSvc),
+		Refine:        respond.NewRefineHandler(respond.NewCHRepo(ch), findingSvc, llmUsage.Client(llmClient, llmusage.PurposeRefine)),
+		Compliance:    compliance.NewHandler(complianceSvc),
+		Govern:        governHandler,
+		MCP:           mcpHandler,
 		AgentWork:     agentwork.NewHandler(agentWorkSvc),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),

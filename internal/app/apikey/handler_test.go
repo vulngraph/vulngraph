@@ -21,7 +21,7 @@ import (
 // fakeRepo is a no-op Repository that never touches a DB.
 type fakeRepo struct{}
 
-func (f *fakeRepo) Create(_ context.Context, _, _ string, _ Scope, _ *time.Time) (APIKey, string, error) {
+func (f *fakeRepo) Create(_ context.Context, _, _ string, _ Scope, _ *time.Time, _ Limits) (APIKey, string, error) {
 	return APIKey{}, "", nil
 }
 func (f *fakeRepo) List(_ context.Context, _ string) ([]APIKey, error) { return nil, nil }

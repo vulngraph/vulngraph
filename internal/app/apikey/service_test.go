@@ -5,19 +5,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 )
 
 // recordingRepo captures what the service asks the repo to persist and serves
 // a fixed key from Verify/List.
 type recordingRepo struct {
 	createdExpiry *time.Time
+	createdLimits Limits
 	key           APIKey
 }
 
-func (r *recordingRepo) Create(_ context.Context, userID, name string, scope Scope, expiresAt *time.Time) (APIKey, string, error) {
+func (r *recordingRepo) Create(_ context.Context, userID, name string, scope Scope, expiresAt *time.Time, limits Limits) (APIKey, string, error) {
 	r.createdExpiry = expiresAt
-	return APIKey{UserID: userID, Name: name, Scopes: scope, ExpiresAt: expiresAt}, "gph_x", nil
+	r.createdLimits = limits
+	return APIKey{UserID: userID, Name: name, Scopes: scope, ExpiresAt: expiresAt, Limits: limits}, "gph_x", nil
 }
 func (r *recordingRepo) List(context.Context, string) ([]APIKey, error) { return []APIKey{r.key}, nil }
 func (r *recordingRepo) Delete(context.Context, string, string) error   { return nil }
@@ -49,7 +54,7 @@ func TestCreate_EnforcesMaxLifetime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &recordingRepo{}
-			_, _, err := newLifetimeService(repo, now).Create(ctx, "u", "k", ScopeRead, tc.expiresAt)
+			_, _, err := newLifetimeService(repo, now).Create(ctx, "u", "k", ScopeRead, tc.expiresAt, Limits{})
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 				require.Nil(t, repo.createdExpiry, "nothing persisted")
@@ -61,7 +66,7 @@ func TestCreate_EnforcesMaxLifetime(t *testing.T) {
 		})
 	}
 
-	_, _, err := newLifetimeService(&recordingRepo{}, now).Create(ctx, "u", "", ScopeRead, nil)
+	_, _, err := newLifetimeService(&recordingRepo{}, now).Create(ctx, "u", "", ScopeRead, nil, Limits{})
 	require.ErrorIs(t, err, ErrNameRequired)
 }
 
@@ -87,4 +92,36 @@ func TestVerify_LegacyNonExpiringKeyCappedAtCreatedPlusMax(t *testing.T) {
 	keys, err := newLifetimeService(recent, now).List(ctx, "u")
 	require.NoError(t, err)
 	require.True(t, now.Add(80*24*time.Hour).Equal(*keys[0].ExpiresAt), "List shows the effective expiry")
+}
+
+// A key's limits are normalised and checked against the MCP tool names; an
+// empty list, an unknown tool or a limit on a single-purpose key is refused.
+func TestCreate_Limits(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	repo := &recordingRepo{}
+	svc := newLifetimeService(repo, now).WithKnownTools(func(n string) bool { return n == "run_cypher" || n == "list_findings" })
+
+	k, _, err := svc.Create(ctx, "u", "agent", ScopeRead, nil, Limits{Tools: []string{"run_cypher", " list_findings"}, Accounts: []string{"111", "111"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"list_findings", "run_cypher"}, repo.createdLimits.Tools)
+	assert.Equal(t, []string{"111"}, repo.createdLimits.Accounts)
+	assert.Equal(t, repo.createdLimits, k.Limits)
+
+	_, _, err = svc.Create(ctx, "u", "agent", ScopeRead, nil, Limits{})
+	require.NoError(t, err)
+	assert.Nil(t, repo.createdLimits.Tools, "no limit stays unlimited")
+
+	for name, l := range map[string]Limits{
+		"empty tools":   {Tools: []string{}},
+		"unknown tool":  {Tools: []string{"drop_everything"}},
+		"blank account": {Accounts: []string{" "}},
+	} {
+		_, _, err := svc.Create(ctx, "u", "agent", ScopeRead, nil, l)
+		assert.ErrorIs(t, err, auth.ErrInvalidLimits, name)
+	}
+	_, _, err = svc.Create(ctx, "u", "inv", ScopeInventory, nil, Limits{Accounts: []string{"111"}})
+	assert.ErrorIs(t, err, auth.ErrInvalidLimits, "a single-purpose key takes no limits")
+	_, _, err = newLifetimeService(repo, now).Create(ctx, "u", "agent", ScopeRead, nil, Limits{Tools: []string{"run_cypher"}})
+	assert.ErrorIs(t, err, auth.ErrInvalidLimits, "without a tool list no tool limit is accepted")
 }

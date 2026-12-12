@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/internal/worklimit"
 
 	"github.com/vulngraph/vulngraph/pkg/errs"
@@ -20,6 +21,11 @@ import (
 // worker's internal RPC verifies. Defined here (the reader side) because the
 // import direction is graphstore → explore, never the reverse.
 const EngineRPCAuthHeader = "X-Graph-RPC-Auth"
+
+// EngineRPCScopeHeader carries the accounts a request is limited to
+// (estatescope) to the worker, as a JSON array of account ids. Absent means
+// the whole estate. It can only narrow what the worker answers.
+const EngineRPCScopeHeader = "X-Graph-RPC-Accounts"
 
 // How long the serve pod waits for each kind of internal RPC. The worker's
 // RPC server derives its write deadline from these, so raising one here
@@ -68,6 +74,10 @@ func NewEngineRPCRepo(baseURL, secret string) *EngineRPCRepo {
 func (r *EngineRPCRepo) setAuth(req *http.Request) {
 	if r.secret != "" {
 		req.Header.Set(EngineRPCAuthHeader, r.secret)
+	}
+	if scope, ok := estatescope.From(req.Context()); ok {
+		accounts, _ := json.Marshal(scope.Accounts())
+		req.Header.Set(EngineRPCScopeHeader, string(accounts))
 	}
 }
 

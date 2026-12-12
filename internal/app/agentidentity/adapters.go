@@ -40,5 +40,6 @@ func (a TokenAuthenticator) Verify(ctx context.Context, plaintext string) (auth.
 		OwnerAuthorityVersion: tok.OwnerAuthorityVersion,
 		ExpiresAt:             tok.ExpiresAt,
 		AgentIdentityID:       tok.Identity.ID,
+		Limits:                tok.Identity.Limits,
 	}, nil
 }

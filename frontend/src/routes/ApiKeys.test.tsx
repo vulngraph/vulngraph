@@ -199,3 +199,43 @@ test("only an admin is offered the iac scope, with what it can do", async () => 
   fireEvent.change(option.closest("select")!, { target: { value: "iac" } });
   expect(screen.getByText(/For a CI job/)).toBeInTheDocument();
 });
+
+test("tool and account limits are sent as lists, blank as unlimited, and shown on the key", async () => {
+  const bodies: unknown[] = [];
+  server.use(
+    meHandler("admin"),
+    http.get("/api/keys", () =>
+      HttpResponse.json([
+        {
+          id: "k9",
+          name: "triage agent",
+          prefix: "gph_z9",
+          scopes: "read",
+          last_used_at: null,
+          expires_at: null,
+          created_at: "2026-08-20T00:00:00Z",
+          allowed_tools: ["run_cypher"],
+          allowed_accounts: ["111"],
+        },
+      ]),
+    ),
+    http.post("/api/keys", async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json(
+        { id: "k1", name: "a", prefix: "gph_a", scopes: "read", last_used_at: null, expires_at: null, created_at: "2026-08-20T00:00:00Z", key: "gph_x" },
+        { status: 201 },
+      );
+    }),
+  );
+  renderApp("/settings?sub=apikeys");
+
+  expect(await screen.findByText("tools: run_cypher")).toBeInTheDocument();
+  expect(screen.getByText("accounts: 111")).toBeInTheDocument();
+
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "agent" } });
+  fireEvent.change(screen.getByLabelText("Limit to MCP tools (optional)"), { target: { value: "run_cypher, list_findings" } });
+  fireEvent.change(screen.getByLabelText("Limit to accounts (optional)"), { target: { value: "  " } });
+  fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]).toMatchObject({ allowed_tools: ["run_cypher", "list_findings"], allowed_accounts: null });
+});

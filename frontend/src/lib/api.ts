@@ -262,12 +262,18 @@ export interface APIKey {
   last_used_at: string | null;
   expires_at?: string | null;
   created_at: string;
+  // Absent when unlimited (credential limits: MCP only, these tools/accounts).
+  allowed_tools?: string[];
+  allowed_accounts?: string[];
 }
 
 export interface CreateAPIKeyPayload {
   name: string;
   scopes: string;
   expires_at?: string | null;
+  // Omit (or null) to leave that axis unlimited; never send an empty list.
+  allowed_tools?: string[] | null;
+  allowed_accounts?: string[] | null;
 }
 
 // The create response is the API key fields plus the one-time plaintext `key`

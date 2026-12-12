@@ -233,6 +233,7 @@ func (a apiKeyAdapter) Verify(ctx context.Context, plaintext string) (auth.APIKe
 		OwnerCreatedAt:        key.OwnerCreatedAt,
 		OwnerAdminSince:       key.OwnerAdminSince,
 		OwnerAuthorityVersion: key.OwnerAuthorityVersion,
+		Limits:                key.Limits,
 	}
 	if key.ExpiresAt != nil {
 		rec.ExpiresAt = *key.ExpiresAt

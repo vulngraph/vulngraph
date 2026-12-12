@@ -41,6 +41,8 @@ export function APIKeysSection() {
   const scopes = allowedScopes(me?.role);
   const [name, setName] = useState("");
   const [scope, setScope] = useState<APIScope>("read");
+  const [tools, setTools] = useState("");
+  const [accounts, setAccounts] = useState("");
   const [revealed, setRevealed] = useState<string | null>(null);
   const [created, setCreated] = useState(false);
   const [copyStates, setCopyStates] = useState<Record<string, CopyState>>({});
@@ -69,14 +71,22 @@ export function APIKeysSection() {
 
   function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    const limitable = !SINGLE_PURPOSE.has(scope);
     createKey.mutate(
-      { name, scopes: scope },
+      {
+        name,
+        scopes: scope,
+        allowed_tools: limitable ? splitList(tools) : null,
+        allowed_accounts: limitable ? splitList(accounts) : null,
+      },
       {
         onSuccess: (res) => {
           setRevealed(res.key);
           setCreated(true);
           setName("");
           setScope("read");
+          setTools("");
+          setAccounts("");
         },
       },
     );
@@ -170,6 +180,16 @@ export function APIKeysSection() {
                         expired
                       </span>
                     )}
+                    {k.allowed_tools && (
+                      <span className="rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-3">
+                        tools: {k.allowed_tools.join(", ")}
+                      </span>
+                    )}
+                    {k.allowed_accounts && (
+                      <span className="rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-3">
+                        accounts: {k.allowed_accounts.join(", ")}
+                      </span>
+                    )}
                   </div>
                   <div className="mt-1 text-[11px] text-text-3">
                     created {timeAgo(k.created_at)}
@@ -241,6 +261,30 @@ export function APIKeysSection() {
                 else.
               </p>
             )}
+            {!SINGLE_PURPOSE.has(scope) && (
+              <>
+                <FormField
+                  label="Limit to MCP tools (optional)"
+                  type="text"
+                  placeholder="e.g. run_cypher, list_findings"
+                  value={tools}
+                  onChange={(e) => setTools(e.target.value)}
+                />
+                <FormField
+                  label="Limit to accounts (optional)"
+                  type="text"
+                  placeholder="e.g. 123456789012, prod-project"
+                  value={accounts}
+                  onChange={(e) => setAccounts(e.target.value)}
+                />
+                {(tools.trim() || accounts.trim()) && (
+                  <p className="text-xs text-text-3">
+                    A limited key works only on the MCP endpoint. Limited to accounts, it reads only their graph,
+                    assets and findings, and can call only the tools that honour the limit.
+                  </p>
+                )}
+              </>
+            )}
             {createKey.isError && <ErrorNote message={(createKey.error as Error).message} />}
             <FormActions submitLabel="Create key" isPending={createKey.isPending} type="submit" />
           </form>
@@ -248,4 +292,17 @@ export function APIKeysSection() {
       )}
     </div>
   );
+}
+
+// Single-purpose scopes take no tool or account limits (apikey/service.go).
+const SINGLE_PURPOSE = new Set<string>(["inventory", "runtime_events", "iac"]);
+
+// splitList reads a comma- or space-separated list; empty means unlimited
+// (null), never an empty list, which the server refuses.
+export function splitList(raw: string): string[] | null {
+  const items = raw
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return items.length ? items : null;
 }

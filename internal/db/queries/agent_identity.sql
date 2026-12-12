@@ -1,6 +1,6 @@
 -- name: InsertAgentIdentity :one
-INSERT INTO agent_identities (name, issuer, audience, subject, scope, max_ttl_seconds, owner_user_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO agent_identities (name, issuer, audience, subject, scope, max_ttl_seconds, owner_user_id, allowed_tools, allowed_accounts)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
 
 -- name: ListAgentIdentities :many

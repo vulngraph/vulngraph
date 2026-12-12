@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
 )
 
@@ -28,6 +29,7 @@ func (r *PGRepo) Create(ctx context.Context, id Identity) (Identity, error) {
 	row, err := r.q.InsertAgentIdentity(ctx, sqlcgen.InsertAgentIdentityParams{
 		Name: id.Name, Issuer: id.Issuer, Audience: id.Audience, Subject: id.Subject,
 		Scope: string(id.Scope), MaxTtlSeconds: int32(id.MaxTTLSeconds), OwnerUserID: id.OwnerUserID,
+		AllowedTools: id.Limits.Tools, AllowedAccounts: id.Limits.Accounts,
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
@@ -148,6 +150,7 @@ func toIdentity(r sqlcgen.AgentIdentity) Identity {
 		ID: r.ID, Name: r.Name, Issuer: r.Issuer, Audience: r.Audience, Subject: r.Subject,
 		Scope: Scope(r.Scope), MaxTTLSeconds: int(r.MaxTtlSeconds), Enabled: r.Enabled,
 		OwnerUserID: r.OwnerUserID, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, RevocationGeneration: r.RevocationGeneration,
+		Limits: auth.CredentialLimits{Tools: r.AllowedTools, Accounts: r.AllowedAccounts},
 	}
 }
 

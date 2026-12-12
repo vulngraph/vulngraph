@@ -348,7 +348,13 @@ the one MCP tool, and it stops working if its owner is no longer an admin
 ([bring your own agent](iam/byoa-inventory.md)). The `runtime_events` scope is the same shape: only an
 admin can create one, it is refused on every route but `POST /api/runtime-events/{cluster}` (so it
 reads nothing, including the runtime-event read routes), and it stops working if its owner is no
-longer an admin ([runtime events](runtime-events.md)). Its refusals are audited only where the
+longer an admin ([runtime events](runtime-events.md)). A read, write or admin key (and an agent
+identity) can also be limited to some MCP tools and some cloud accounts
+([ADR 105](adr/105-agent-tool-and-account-limits.md)). A limited key is refused on every route but
+`POST /api/mcp`, with a `SECURITY: limited credential refused outside the MCP endpoint` warning log;
+there, tools outside its list are hidden and refused, and with an account limit only the tools that
+honour it are open, the graph engine hides other accounts' nodes from Cypher, and the worker refuses a
+graph RPC whose account header is empty or malformed. The `runtime_events` scope's refusals are audited only where the
 runtime-events service makes them, and rate-bounded ([what is recorded](#what-is-recorded)). An admin key may be held by an agent, so these routes take a
 signed-in session and answer 403 to a key, whatever its scope, before the
 request body is read; each refusal is an `auth.api_key_refused` row naming the

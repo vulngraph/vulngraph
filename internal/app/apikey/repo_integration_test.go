@@ -34,7 +34,7 @@ func TestPGRepo_VerifyEnforcesExpiry(t *testing.T) {
 
 	// A valid (unexpired) key authenticates.
 	future := time.Now().Add(time.Hour)
-	_, validPlain, err := repo.Create(ctx, user.ID, "valid", ScopeRead, &future)
+	_, validPlain, err := repo.Create(ctx, user.ID, "valid", ScopeRead, &future, Limits{})
 	require.NoError(t, err)
 	got, err := repo.Verify(ctx, validPlain)
 	require.NoError(t, err)
@@ -45,16 +45,38 @@ func TestPGRepo_VerifyEnforcesExpiry(t *testing.T) {
 		"the owner's account age rides along for the executor's approver check")
 	require.WithinDuration(t, user.AdminSince, got.OwnerAdminSince, time.Second,
 		"so does when the owner became admin")
+	require.Nil(t, got.Limits.Tools, "an unlimited key reads back unlimited (NULL), not limited to nothing")
+	require.Nil(t, got.Limits.Accounts)
+
+	// Limits round-trip through Create, Verify and List.
+	_, limitedPlain, err := repo.Create(ctx, user.ID, "limited", ScopeRead, &future,
+		Limits{Tools: []string{"run_cypher"}, Accounts: []string{"111", "222"}})
+	require.NoError(t, err)
+	limited, err := repo.Verify(ctx, limitedPlain)
+	require.NoError(t, err)
+	require.Equal(t, Limits{Tools: []string{"run_cypher"}, Accounts: []string{"111", "222"}}, limited.Limits)
+	listed, err := repo.List(ctx, user.ID)
+	require.NoError(t, err)
+	var seen bool
+	for _, k := range listed {
+		if k.ID == limited.ID {
+			seen = true
+			require.Equal(t, limited.Limits, k.Limits)
+		}
+	}
+	require.True(t, seen)
+	_, _, err = repo.Create(ctx, user.ID, "nothing", ScopeRead, &future, Limits{Tools: []string{}})
+	require.Error(t, err, "the table refuses an empty limit as well as the service")
 
 	// An expired key must NOT authenticate, even though lookup_id+hash still match.
 	past := time.Now().Add(-time.Hour)
-	_, expiredPlain, err := repo.Create(ctx, user.ID, "expired", ScopeRead, &past)
+	_, expiredPlain, err := repo.Create(ctx, user.ID, "expired", ScopeRead, &past, Limits{})
 	require.NoError(t, err)
 	_, err = repo.Verify(ctx, expiredPlain)
 	require.ErrorIs(t, err, ErrNotFound)
 
 	// A key with no expiry (nil) authenticates indefinitely.
-	_, foreverPlain, err := repo.Create(ctx, user.ID, "forever", ScopeAdmin, nil)
+	_, foreverPlain, err := repo.Create(ctx, user.ID, "forever", ScopeAdmin, nil, Limits{})
 	require.NoError(t, err)
 	_, err = repo.Verify(ctx, foreverPlain)
 	require.NoError(t, err)
@@ -81,7 +103,7 @@ func TestPGRepo_LookupIDNeedsTheSecretAndUserCascade(t *testing.T) {
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM users WHERE email = $1", email) })
 
 	repo := NewPGRepo(pool)
-	created, fresh, err := repo.Create(ctx, user.ID, "fresh", ScopeRead, nil)
+	created, fresh, err := repo.Create(ctx, user.ID, "fresh", ScopeRead, nil, Limits{})
 	require.NoError(t, err)
 	var stored string
 	require.NoError(t, pool.QueryRow(ctx, "SELECT key_hash FROM api_keys WHERE id = $1", created.ID).Scan(&stored))
@@ -95,7 +117,7 @@ func TestPGRepo_LookupIDNeedsTheSecretAndUserCascade(t *testing.T) {
 	require.WithinDuration(t, *first.LastUsedAt, *second.LastUsedAt, time.Microsecond,
 		"a key used again within lastUsedResolution does not rewrite last_used_at")
 
-	revoked, revokedPlain, err := repo.Create(ctx, user.ID, "revoked", ScopeRead, nil)
+	revoked, revokedPlain, err := repo.Create(ctx, user.ID, "revoked", ScopeRead, nil, Limits{})
 	require.NoError(t, err)
 	require.NoError(t, repo.Delete(ctx, revoked.ID, user.ID))
 	_, err = repo.Verify(ctx, revokedPlain)

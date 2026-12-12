@@ -792,6 +792,11 @@ func listQuery(f Filter) (string, []any, error) {
 		conds = append(conds, "account_id = ?")
 		args = append(args, f.AccountID)
 	}
+	if len(f.AccountIn) > 0 {
+		ph, accountArgs := dbutil.CHIn(f.AccountIn)
+		conds = append(conds, "account_id IN ("+ph+")")
+		args = append(args, accountArgs...)
+	}
 	if f.Search != "" {
 		cond, searchArgs := assetSearchCondition(f.Search)
 		conds = append(conds, cond)

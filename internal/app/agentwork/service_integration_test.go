@@ -16,6 +16,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/executor"
 	"github.com/vulngraph/vulngraph/internal/db"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
 const pgDSN = "postgres://graph:graph@localhost:5432/graph?sslmode=disable"
@@ -203,6 +204,40 @@ func TestAgentWork_ClaimsAndAddressing(t *testing.T) {
 	w, err := svc.Complete(a, addressed.ID, "the bucket is public on purpose")
 	require.NoError(t, err)
 	require.Equal(t, WorkDone, w.Status)
+}
+
+// An agent limited to some accounts is offered and may claim only the work
+// a person addressed to it, never the open pool, which can name anything in
+// the estate.
+func TestAgentWork_AccountLimitedAgentSeesOnlyItsOwnWork(t *testing.T) {
+	svc, _, ctx := itService(t)
+	human := personCtx(ctx, "u-it-human", auth.RoleAnalyst)
+	s111, _ := estatescope.New([]string{"111"})
+	limited := estatescope.With(agentCtx(ctx, "u-it-l", "key-l-"+uuid.NewString(), auth.RoleAnalyst), s111)
+	ref := "key:" + mustKey(limited)
+
+	open, err := svc.CreateWork(human, NewWorkItem{SubjectKind: SubjectFinding, SubjectID: "f-" + uuid.NewString(), Title: "anyone"})
+	require.NoError(t, err)
+	mine, err := svc.CreateWork(human, NewWorkItem{SubjectKind: SubjectFinding, SubjectID: "f-" + uuid.NewString(), Title: "you", Assignee: ref})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = svc.repo.Cancel(context.Background(), open.ID, time.Now())
+		_, _ = svc.repo.Cancel(context.Background(), mine.ID, time.Now())
+	})
+
+	q, err := svc.Queue(limited, nil, 0)
+	require.NoError(t, err)
+	require.Contains(t, workIDs(q), mine.ID)
+	require.NotContains(t, workIDs(q), open.ID)
+	_, err = svc.Claim(limited, open.ID)
+	require.ErrorIs(t, err, ErrWrongState)
+	_, err = svc.Claim(limited, mine.ID)
+	require.NoError(t, err)
+
+	unlimited := agentCtx(ctx, "u-it-l", "key-u-"+uuid.NewString(), auth.RoleAnalyst)
+	q, err = svc.Queue(unlimited, nil, 0)
+	require.NoError(t, err)
+	require.Contains(t, workIDs(q), open.ID, "an unlimited agent still sees the open pool")
 }
 
 type stubPlanner struct {

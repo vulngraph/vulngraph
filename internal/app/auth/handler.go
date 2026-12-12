@@ -130,6 +130,9 @@ type APIKeyRecord struct {
 	// token (gpa_*): ID is then the token's id, and the id of the registered
 	// identity it was exchanged for is here. Empty for a gph_* key.
 	AgentIdentityID string
+	// Limits narrow the credential below its scope: the MCP tools it may call
+	// and the accounts it may read. Zero is unlimited.
+	Limits CredentialLimits
 }
 
 type Handler struct {
@@ -508,7 +511,11 @@ func (h *Handler) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 				AdminSince:       key.OwnerAdminSince,
 				AuthorityVersion: key.OwnerAuthorityVersion,
 			}
-			ctx := ContextWithAPIKey(ContextWithUser(r.Context(), user), key)
+			ctx, ok := applyCredentialLimits(w, r, key)
+			if !ok {
+				return
+			}
+			ctx = ContextWithAPIKey(ContextWithUser(ctx, user), key)
 			next(w, r.WithContext(ctx))
 			return
 		}

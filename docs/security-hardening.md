@@ -167,22 +167,35 @@ is the same per-user view. To respond to a leaked key:
 With `MCP_OAUTH_ISSUER` set, Vulngraph is the OAuth 2.1 authorization server for `POST /api/mcp`
 ([ADR 106](adr/106-mcp-oauth.md)).
 
-- Clients register themselves (`POST /oauth/register`): public clients only, redirect URIs https, http
-  on a loopback host, or a native app's own scheme (`cursor://`; never `javascript:`, `data:` or
-  `file:`), at most 1000 clients (checked atomically), 30 registrations, authorizations or token requests
-  a minute per address. Registering grants nothing, and a client that has no grant a day after it
-  registered is deleted.
+- Clients register themselves (`POST /oauth/register`): public clients only, a printable name (no
+  control, bidi, zero-width or private-use character), redirect URIs https, http on a loopback host,
+  or a native app's own scheme in reverse-DNS form (`com.example.app:/cb`) or a known IDE's
+  (`cursor`, `vscode`, `vscode-insiders`, `windsurf`, `claude`, `zed`). Any other scheme is refused, so
+  neither a browser scheme (`javascript:`, `data:`, `file:`) nor an operating-system handler (`smb:`,
+  `search-ms:`, `ms-msdt:`, `x-safari-https:`, `microsoft-edge:`, `intent:`) can receive a code. At most
+  1000 clients (counted under an advisory lock), 30 registrations, authorizations or token requests a
+  minute and 50 registrations a day per address. Registering grants nothing. A client with no grant a
+  day after it registered is deleted; a pending consent does not keep it, and grants that can no
+  longer authenticate (revoked, past 90 days, or with no live code or token) are deleted first. An
+  admin lists the registry and removes a client, with every grant and token under it, in Settings →
+  MCP (`GET /api/oauth/clients`, `DELETE /api/oauth/clients/{id}`), audited as
+  `mcp_oauth.client_delete`.
 - `GET /oauth/authorize` requires the registered redirect URI exactly (a loopback one on any port),
   PKCE with `S256` and this server's resource; a bad client or redirect URI is shown on the consent
   page (as a fixed message, never text from the link), never redirected to. The consent is held for 10
-  minutes, at most 50 at a time per client. The page offers read by default.
+  minutes, at most 50 at a time per client (counted under an advisory lock). The page offers read by
+  default.
 - Only a signed-in person decides a consent (a key, a token or `BYPASS_AUTH`'s admin cannot, and
   `MCP_OAUTH_ISSUER` refuses to start with `BYPASS_AUTH`). The page shows the client's self-chosen
-  name, the redirect host and a warning when it is not loopback. The role granted is at most what the
+  name and the full redirect URI. Only http on a loopback host is called a program on the person's
+  own computer; a native app's scheme gets a warning that whichever app handles it receives the code,
+  and a remote host another. The role granted is at most what the
   client asked for and what the person holds, with optional tool and account limits.
 - A code lives one minute and is spent once. An access token (`gpo_`) lives an hour; a refresh token
   (`gpr_`) 30 days and rotates on use. A spent code or refresh token presented again revokes the grant
-  and every token under it, with a `SECURITY:` warning and an `mcp_oauth.replay_revoked` audit row.
+  and every token under it, with a `SECURITY:` warning and an `mcp_oauth.replay_revoked` audit row
+  (a failure to look the secret up is logged at error with `SECURITY:`). A grant ends 90 days after it
+  was approved however often it is refreshed, and a disabled person's client cannot refresh.
   Only SHA-256 digests are stored.
 - A `gpo_` token acts as the approving person at the granted role capped at their current role, with
   the grant's limits, and is refused on every route but `POST /api/mcp`. It stops when the grant is
@@ -418,8 +431,9 @@ key and the route:
   decides a proposal their own key or agent identity made, and an approval is carried out only
   through the executor's checks ([agent access](agent-access.md#proposals-and-the-agent-queue)).
 - `GET /api/oauth/requests/{id}`, `POST /api/oauth/requests/{id}/approve`,
-  `POST /api/oauth/requests/{id}/deny`, `GET /api/oauth/grants` and `DELETE /api/oauth/grants/{id}`: a
-  key or token cannot approve an MCP client, so a client can never mint another
+  `POST /api/oauth/requests/{id}/deny`, `GET /api/oauth/grants`, `DELETE /api/oauth/grants/{id}`,
+  `GET /api/oauth/clients` and `DELETE /api/oauth/clients/{id}`: a key or token cannot approve an MCP
+  client, so a client can never mint another, nor manage the client registry
   ([MCP OAuth](#mcp-oauth)).
 - `POST /api/assets/{id}/runtime-events/expected/confirm` and
   `DELETE /api/assets/{id}/runtime-events/expected`: a key cannot vouch for an expected

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Card, Empty, ErrorNote } from "../components/ui";
 import { ConfirmButton } from "../components/form";
 import { copyText } from "../lib/clipboard";
-import { useIsAdmin, useOAuthGrants, useRevokeOAuthGrant } from "../lib/queries";
+import { useDeleteOAuthClient, useIsAdmin, useOAuthClients, useOAuthGrants, useRevokeOAuthGrant } from "../lib/queries";
 
 // Mirrors every tool registered in internal/app/mcp — keep in lockstep when a
 // tool is added, removed, or reworded. TestEveryMCPToolIsDocumented fails when
@@ -147,6 +147,7 @@ export function MCPSection() {
         </div>
 
         <ConnectedClients />
+        <RegisteredClients />
 
         <div className="border-t border-border-subtle pt-3">
           <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">Available tools</div>
@@ -216,6 +217,43 @@ function ConnectedClients() {
             verb="disconnect"
             onConfirm={() => revoke.mutate(g.id)}
             isPending={revoke.isPending && revoke.variables === g.id}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// RegisteredClients is the client registry, for an admin: every client that
+// registered itself, with a remove that also disconnects everyone using it.
+// Registration is open, so this is where junk registrations filling the
+// registry are cleared. Hidden while MCP OAuth is off.
+function RegisteredClients() {
+  const isAdmin = useIsAdmin();
+  const { data, error, isLoading } = useOAuthClients(isAdmin);
+  const remove = useDeleteOAuthClient();
+  if (!isAdmin || isLoading || error) return null;
+  const clients = data?.items ?? [];
+  return (
+    <div className="mb-4 border-t border-border-subtle pt-3">
+      <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">Registered clients ({clients.length})</div>
+      {remove.isError && <ErrorNote message={(remove.error as Error).message} />}
+      {clients.length === 0 && <Empty message="No MCP client has registered." />}
+      {clients.map((c) => (
+        <div key={c.id} className="flex items-start justify-between gap-3 border-b border-border-subtle/40 py-2 last:border-0">
+          <div className="min-w-0 text-[11px] text-text-2">
+            <div className="text-xs text-text">{c.client_name}</div>
+            <div className="break-all font-mono text-text-3">{c.redirect_uris.join(" ")}</div>
+            <div className="text-text-3">
+              registered {new Date(c.created_at).toLocaleString()} · {c.live_grants} connected · {c.pending_requests} pending
+            </div>
+          </div>
+          <ConfirmButton
+            className="flex-shrink-0"
+            label="remove"
+            verb="remove"
+            onConfirm={() => remove.mutate(c.id)}
+            isPending={remove.isPending && remove.variables === c.id}
           />
         </div>
       ))}

@@ -72,7 +72,11 @@ func (s *Service) Refresh(ctx context.Context, clientID, refreshToken, resource 
 // already spent. A secret that is merely unknown or expired revokes nothing.
 func (s *Service) revokeReplayed(ctx context.Context, hash, kind string) {
 	grantID, err := s.repo.SpentGrant(ctx, hash, kind)
+	if errors.Is(err, ErrNotFound) {
+		return
+	}
 	if err != nil {
+		log.FromContext(ctx).Error().Err(err).Str("kind", kind).Msg("SECURITY: could not tell whether a refused OAuth secret was a replay; its grant, if any, is not revoked")
 		return
 	}
 	if _, err := s.repo.Revoke(ctx, grantID, "", true, s.now()); err != nil && !errors.Is(err, ErrNotFound) {

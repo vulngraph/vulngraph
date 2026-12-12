@@ -1,6 +1,6 @@
 apiVersion: v2
 name: graph
-description: Vulngraph — single-binary cloud security platform (serve, worker and scanner pods)
+description: Vulngraph — security context for your team and your agents, as one binary (serve, worker and scanner pods)
 type: application
 version: 0.1.0
 # The image tag the chart pulls when image.tag is empty. The release workflow

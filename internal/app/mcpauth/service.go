@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -23,9 +24,10 @@ import (
 // implements it.
 type Repo interface {
 	InsertClient(ctx context.Context, c Client, maxClients int) (Client, error)
-	CountPendingRequests(ctx context.Context, clientID string, now time.Time) (int, error)
 	GetClient(ctx context.Context, id string) (Client, error)
-	InsertAuthRequest(ctx context.Context, a AuthRequest) (AuthRequest, error)
+	ListClients(ctx context.Context, now time.Time) ([]RegisteredClient, error)
+	DeleteClient(ctx context.Context, id string) (Client, error)
+	InsertAuthRequest(ctx context.Context, a AuthRequest, maxPending int, now time.Time) (AuthRequest, error)
 	GetAuthRequest(ctx context.Context, id string, now time.Time) (AuthRequest, error)
 	TakeAuthRequest(ctx context.Context, id string, now time.Time) (AuthRequest, error)
 	InsertGrantWithCode(ctx context.Context, g Grant, codeHash, redirectURI, challenge string, codeExpires time.Time) (Grant, error)
@@ -140,8 +142,8 @@ func (s *Service) record(ctx context.Context, action, target, id string, details
 func (s *Service) Register(ctx context.Context, name string, redirectURIs []string, authMethod string, grantTypes, responseTypes []string) (Client, error) {
 	name = strings.TrimSpace(name)
 	switch {
-	case name == "" || utf8.RuneCountInString(name) > MaxClientNameRunes || strings.ContainsFunc(name, isControl):
-		return Client{}, oauthErr(ErrCodeInvalidClientMeta, fmt.Sprintf("client_name is required, at most %d characters", MaxClientNameRunes))
+	case name == "" || utf8.RuneCountInString(name) > MaxClientNameRunes || strings.ContainsFunc(name, unprintable):
+		return Client{}, oauthErr(ErrCodeInvalidClientMeta, fmt.Sprintf("client_name is required: at most %d printable characters", MaxClientNameRunes))
 	case authMethod != "" && authMethod != "none":
 		return Client{}, oauthErr(ErrCodeInvalidClientMeta, "only public clients are supported: token_endpoint_auth_method must be none")
 	case len(redirectURIs) == 0 || len(redirectURIs) > MaxRedirectURIs:
@@ -177,37 +179,66 @@ func (s *Service) Register(ctx context.Context, name string, redirectURIs []stri
 	return c, nil
 }
 
-func isControl(r rune) bool { return r < 0x20 || r == 0x7f }
+// unprintable reports a rune a client name must not carry: a control
+// character (C0, DEL, C1), a format character such as a bidi override or a
+// zero-width joiner, a private-use one, a line or paragraph separator, or
+// invalid UTF-8. Each can make the name on the consent page read as
+// something it is not.
+func unprintable(r rune) bool {
+	return r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Co, unicode.Zl, unicode.Zp)
+}
 
-// validRedirectURI accepts an https URI, or an http one on a loopback host
-// (a native client's local listener), with no fragment or credentials.
+// validRedirectURI accepts an https URI, an http one on a loopback host (a
+// native client's local listener), or a native app's own scheme, with no
+// fragment or credentials.
 func validRedirectURI(raw string) error {
-	bad := oauthErr(ErrCodeInvalidRedirectURI, "a redirect URI must be https, or http on localhost, with no fragment")
+	bad := oauthErr(ErrCodeInvalidRedirectURI, "a redirect URI must be https, http on localhost, or a native app's reverse-DNS or known IDE scheme, with no fragment")
 	if len(raw) > MaxRedirectURIBytes {
 		return bad
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Fragment != "" || u.User != nil || !u.IsAbs() {
+	if err != nil || !u.IsAbs() || u.Opaque != "" || u.Fragment != "" || u.User != nil {
 		return bad
 	}
-	if u.Scheme == "https" || (u.Scheme == "http" && isLoopback(u.Hostname())) || privateUseScheme(u.Scheme) {
-		return nil
+	switch {
+	case u.Scheme == "https" && u.Host != "":
+	case u.Scheme == "http" && isLoopback(u.Hostname()):
+	// RFC 8252 section 7.1: com.example.app:/cb, with or without a host.
+	case privateUseScheme(u.Scheme) && (u.Host != "" || strings.HasPrefix(u.Path, "/")):
+	default:
+		return bad
 	}
-	return bad
+	return nil
+}
+
+// nativeAppSchemes are the IDE schemes MCP clients register that are not in
+// reverse-DNS form.
+var nativeAppSchemes = map[string]bool{
+	"cursor": true, "vscode": true, "vscode-insiders": true, "windsurf": true, "claude": true, "zed": true,
 }
 
 // privateUseScheme accepts a native app's own URI scheme (RFC 8252 section
-// 7.1, such as cursor:// or vscode://), never one a browser would run or
-// read locally.
+// 7.1): one in reverse-DNS form (com.example.app) or a known IDE's. Nothing
+// else is accepted, so no scheme a browser runs or reads locally (javascript,
+// data, file) and no operating-system handler (smb, search-ms, ms-msdt,
+// x-safari-https, microsoft-edge, intent, jar, view-source, shell) can
+// receive a code.
 func privateUseScheme(scheme string) bool {
-	switch scheme {
-	case "http", "https", "javascript", "data", "file", "vbscript", "about", "blob", "ftp", "ws", "wss":
+	if nativeAppSchemes[scheme] {
+		return true
+	}
+	labels := strings.Split(scheme, ".")
+	if len(labels) < 2 {
 		return false
 	}
-	schemeChar := func(r rune) bool {
-		return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.'
+	for _, l := range labels {
+		if l == "" || l[0] < 'a' || l[0] > 'z' || strings.ContainsFunc(l, func(r rune) bool {
+			return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-'
+		}) {
+			return false
+		}
 	}
-	return scheme != "" && !strings.ContainsFunc(scheme, func(r rune) bool { return !schemeChar(r) })
+	return true
 }
 
 // redirectMatches reports whether a presented redirect URI is one the client
@@ -245,8 +276,11 @@ type AuthorizeParams struct {
 // the refusal must be shown to the person, never redirected.
 func (s *Service) Authorize(ctx context.Context, p AuthorizeParams) (AuthRequest, string, error) {
 	c, err := s.repo.GetClient(ctx, p.ClientID)
-	if err != nil {
+	if errors.Is(err, ErrNotFound) {
 		return AuthRequest{}, "", oauthErr(ErrCodeInvalidClient, "unknown client_id")
+	}
+	if err != nil {
+		return AuthRequest{}, "", fmt.Errorf("Authorize: %w", err)
 	}
 	if p.RedirectURI == "" || !redirectMatches(c.RedirectURIs, p.RedirectURI) {
 		return AuthRequest{}, "", oauthErr(ErrCodeInvalidRequest, "redirect_uri is not registered for this client")
@@ -267,17 +301,14 @@ func (s *Service) Authorize(ctx context.Context, p AuthorizeParams) (AuthRequest
 	if err != nil {
 		return AuthRequest{}, redirect, err
 	}
-	n, err := s.repo.CountPendingRequests(ctx, c.ID, s.now())
-	if err != nil {
-		return AuthRequest{}, redirect, fmt.Errorf("Authorize: %w", err)
-	}
-	if n >= MaxPendingRequests {
-		return AuthRequest{}, redirect, oauthErr(ErrCodeTemporarilyUnavail, "too many pending authorization requests for this client; try again in a few minutes")
-	}
+	now := s.now()
 	a, err := s.repo.InsertAuthRequest(ctx, AuthRequest{
 		ClientID: c.ID, ClientName: c.Name, RedirectURI: p.RedirectURI, State: p.State, CodeChallenge: p.CodeChallenge,
-		Role: role, Resource: s.resource, ExpiresAt: s.now().Add(AuthRequestTTL),
-	})
+		Role: role, Resource: s.resource, ExpiresAt: now.Add(AuthRequestTTL),
+	}, MaxPendingRequests, now)
+	if errors.Is(err, ErrTooManyRequests) {
+		return AuthRequest{}, redirect, oauthErr(ErrCodeTemporarilyUnavail, "too many pending authorization requests for this client; try again in a few minutes")
+	}
 	if err != nil {
 		return AuthRequest{}, redirect, fmt.Errorf("Authorize: %w", err)
 	}

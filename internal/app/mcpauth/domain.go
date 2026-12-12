@@ -24,11 +24,15 @@ const (
 // Lifetimes.
 const (
 	AuthRequestTTL = 10 * time.Minute
-	// UnusedClientTTL is how long a client that never got a grant is kept.
+	// UnusedClientTTL is how long a client is kept without a grant: one that
+	// never got one, or whose grants were all swept.
 	UnusedClientTTL = 24 * time.Hour
 	CodeTTL         = time.Minute
 	AccessTokenTTL  = time.Hour
 	RefreshTokenTTL = 30 * 24 * time.Hour
+	// MaxGrantAge ends a grant however often it is refreshed: the person
+	// approves the client again.
+	MaxGrantAge = 90 * 24 * time.Hour
 )
 
 // Bounds on what a client may register and request.
@@ -82,6 +86,14 @@ type AuthRequest struct {
 	ExpiresAt     time.Time
 }
 
+// RegisteredClient is a client as an admin reviews the registry: with its
+// unrevoked grants and unexpired consents.
+type RegisteredClient struct {
+	Client
+	LiveGrants      int
+	PendingRequests int
+}
+
 // Grant is what a person approved for a client.
 type Grant struct {
 	ID         string
@@ -131,6 +143,7 @@ const (
 	AuditDeny        = "mcp_oauth.deny"
 	AuditRevoke      = "mcp_oauth.revoke"
 	AuditReplay      = "mcp_oauth.replay_revoked"
+	AuditDeleteClnt  = "mcp_oauth.client_delete"
 	AuditTarget      = "oauth_grant"
 	AuditTargetClnt  = "oauth_client"
 	auditDetailsUser = "user_id"
@@ -168,4 +181,6 @@ var (
 	ErrForbidden = errors.New("mcpauth: not allowed")
 	// ErrTooManyClients: MaxClients are registered.
 	ErrTooManyClients = errors.New("mcpauth: too many registered clients")
+	// ErrTooManyRequests: the client holds MaxPendingRequests open consents.
+	ErrTooManyRequests = errors.New("mcpauth: too many pending authorization requests")
 )

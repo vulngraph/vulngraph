@@ -39,12 +39,17 @@ claude mcp add --transport http vulngraph https://vulngraph.example/api/mcp
 ```
 
 The client finds the authorization server from the 401 it gets, registers itself, and opens a browser
-on the consent page. Sign in if asked, check the client's name and where the approval goes (a warning
-shows when it is not your own machine), choose its access (read by default, up to what it asked for and you hold) and,
+on the consent page. Sign in if asked, check the client's name and the full address the approval goes
+to (a warning shows when it is not a listener on your own machine, including an app's own scheme such
+as `cursor://`), choose its access (read by default, up to what it asked for and you hold) and,
 optionally, [tool and account limits](#limit-an-agent-to-some-tools-or-accounts), and approve. The
 client gets an access token that works only on `POST /api/mcp`, acts as you, lasts an hour and is
-renewed with a rotating refresh token for up to 30 days of use. Settings → MCP lists your connected
-clients; disconnecting one ends its tokens at once. A refresh token used twice disconnects the client,
+renewed with a rotating refresh token for up to 30 days of use, and the connection ends 90 days after
+you approved it, when you approve the client again. Settings → MCP lists your connected
+clients; disconnecting one ends its tokens at once. An admin also sees every registered client there and
+can remove one, which disconnects everyone using it. A client left with no connection is removed a day
+after it registered; if a client then says it is not registered, clear its saved sign-in for this
+server and connect again. A refresh token used twice disconnects the client,
 since a copy of it exists somewhere.
 
 ## Limit an agent to some tools or accounts

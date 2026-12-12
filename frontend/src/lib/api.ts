@@ -200,6 +200,7 @@ export type AgentProposal = Schemas["AgentProposal"];
 export type AgentWorkItem = Schemas["AgentWorkItem"];
 export type OAuthConsent = Schemas["OAuthConsent"];
 export type OAuthGrant = Schemas["OAuthGrant"];
+export type OAuthClient = Schemas["OAuthClient"];
 export type OAuthRedirect = Schemas["OAuthRedirect"];
 export type NoteSubjectKind = Schemas["NoteSubjectKind"];
 export type AssetRuntimeEvents = Schemas["AssetRuntimeEvents"];

@@ -301,6 +301,9 @@ func newMCPAuth(ctx context.Context, getenv func(string) string, pool *pgxpool.P
 		}
 	})
 	log.FromContext(ctx).Info().Str("issuer", svc.Issuer()).Msg("serve: MCP OAuth authorization server on")
-	// 30 registrations or token requests a minute per address, bursting 10.
-	return svc, mcpauth.NewHandler(svc, authHandler.ClientAddr, auth.NewKeyedLimiter(30, 10)), nil
+	// 30 registrations, authorizations or token requests a minute per
+	// address, bursting 10, and at most 50 registrations a day per address.
+	perDay := mcpauth.RegistrationsPerAddressPerDay
+	return svc, mcpauth.NewHandler(svc, authHandler.ClientAddr, auth.NewKeyedLimiter(30, 10)).
+		WithRegistrationLimiter(auth.NewKeyedLimiter(float64(perDay)/(24*60), perDay)), nil
 }

@@ -15,7 +15,8 @@ components:
         summary: Read a pending MCP client consent (session only)
         description: >
           What a client asked for, for the consent page: its name, the redirect
-          URI its code would go to (loopback is true for a local listener) and
+          URI its code would go to (loopback is true for an http listener on
+          this machine) and
           the role it asked for. max_role is the highest role the signed-in
           person can grant. A consent expires 10 minutes after the client
           asked. A request authenticated with an API key or token gets 403.
@@ -122,6 +123,44 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+    clients:
+      get:
+        operationId: listOAuthClients
+        tags: [mcp-oauth]
+        summary: List registered MCP clients (admin, session only)
+        description: >
+          Every client that registered itself, newest first, with its unrevoked
+          grants and unexpired consents, so an admin can remove junk
+          registrations from a full registry (at most 1000 clients).
+        responses:
+          '200':
+            description: Registered clients, newest first.
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required: [items]
+                  properties:
+                    items:
+                      type: array
+                      items: { $ref: '#/components/schemas/OAuthClient' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+    client:
+      delete:
+        operationId: deleteOAuthClient
+        tags: [mcp-oauth]
+        summary: Remove a registered MCP client (admin, session only)
+        description: >
+          Deletes the client with its pending consents and every grant, code
+          and token issued to it, so each person who connected it is
+          disconnected at once.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '204': { description: Removed. }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
 
   schemas:
     OAuthConsent:
@@ -133,7 +172,7 @@ components:
         client_name: { type: string, description: Chosen by the client when it registered; not verified. }
         redirect_uri: { type: string }
         redirect_host: { type: string }
-        loopback: { type: boolean, description: The code goes to a listener on this machine. }
+        loopback: { type: boolean, description: "The code goes to an http listener on this machine (http on a loopback host only; a native app's scheme is never loopback)." }
         requested_role: { type: string, enum: [read, write, admin] }
         max_role: { type: string, enum: [read, write, admin] }
         resource: { type: string }
@@ -163,3 +202,15 @@ components:
           items: { type: string }
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, 'null'], format: date-time }
+    OAuthClient:
+      type: object
+      required: [id, client_name, redirect_uris, created_at, live_grants, pending_requests]
+      properties:
+        id: { type: string }
+        client_name: { type: string, description: Chosen by the client when it registered; not verified. }
+        redirect_uris:
+          type: array
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+        live_grants: { type: integer, description: Unrevoked grants. }
+        pending_requests: { type: integer, description: Unexpired consents waiting for a person. }

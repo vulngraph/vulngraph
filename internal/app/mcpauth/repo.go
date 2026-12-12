@@ -39,9 +39,19 @@ type PGRepo struct {
 func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool, q: sqlcgen.New(pool)} }
 
 // InsertClient stores a client while fewer than maxClients are registered;
-// ErrTooManyClients past the cap, which the insert checks atomically.
+// ErrTooManyClients past the cap. The count and the insert run under one
+// advisory lock, so concurrent registrations cannot all see room.
 func (r *PGRepo) InsertClient(ctx context.Context, c Client, maxClients int) (Client, error) {
-	row, err := r.q.InsertOAuthClient(ctx, sqlcgen.InsertOAuthClientParams{ID: c.ID, Name: c.Name, RedirectUris: c.RedirectURIs, MaxClients: int64(maxClients)})
+	var row sqlcgen.OauthClient
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		if err := q.LockOAuthClients(ctx); err != nil {
+			return err
+		}
+		var err error
+		row, err = q.InsertOAuthClient(ctx, sqlcgen.InsertOAuthClientParams{ID: c.ID, Name: c.Name, RedirectUris: c.RedirectURIs, MaxClients: int64(maxClients)})
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Client{}, ErrTooManyClients
 	}
@@ -62,19 +72,54 @@ func (r *PGRepo) GetClient(ctx context.Context, id string) (Client, error) {
 	return Client{ID: row.ID, Name: row.Name, RedirectURIs: row.RedirectUris, CreatedAt: row.CreatedAt}, nil
 }
 
-func (r *PGRepo) CountPendingRequests(ctx context.Context, clientID string, now time.Time) (int, error) {
-	n, err := r.q.CountPendingOAuthAuthRequests(ctx, sqlcgen.CountPendingOAuthAuthRequestsParams{ClientID: clientID, Now: now})
+// ListClients returns every registered client, newest first.
+func (r *PGRepo) ListClients(ctx context.Context, now time.Time) ([]RegisteredClient, error) {
+	rows, err := r.q.ListOAuthClients(ctx, now)
 	if err != nil {
-		return 0, fmt.Errorf("CountPendingRequests: %w", err)
+		return nil, fmt.Errorf("ListClients: %w", err)
 	}
-	return int(n), nil
+	out := make([]RegisteredClient, len(rows))
+	for i, row := range rows {
+		out[i] = RegisteredClient{
+			Client:     Client{ID: row.ID, Name: row.Name, RedirectURIs: row.RedirectUris, CreatedAt: row.CreatedAt},
+			LiveGrants: int(row.LiveGrants), PendingRequests: int(row.PendingRequests),
+		}
+	}
+	return out, nil
 }
 
-func (r *PGRepo) InsertAuthRequest(ctx context.Context, a AuthRequest) (AuthRequest, error) {
-	row, err := r.q.InsertOAuthAuthRequest(ctx, sqlcgen.InsertOAuthAuthRequestParams{
-		ClientID: a.ClientID, RedirectUri: a.RedirectURI, State: a.State, CodeChallenge: a.CodeChallenge,
-		Scope: string(a.Role), Resource: a.Resource, ExpiresAt: a.ExpiresAt,
+// DeleteClient removes a client with its consents, grants, codes and tokens.
+func (r *PGRepo) DeleteClient(ctx context.Context, id string) (Client, error) {
+	row, err := r.q.DeleteOAuthClient(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Client{}, ErrNotFound
+	}
+	if err != nil {
+		return Client{}, fmt.Errorf("DeleteClient: %w", err)
+	}
+	return Client{ID: row.ID, Name: row.Name, RedirectURIs: row.RedirectUris, CreatedAt: row.CreatedAt}, nil
+}
+
+// InsertAuthRequest holds a consent while its client has fewer than
+// maxPending unexpired ones; ErrTooManyRequests past the cap. The count and
+// the insert run under the client's advisory lock.
+func (r *PGRepo) InsertAuthRequest(ctx context.Context, a AuthRequest, maxPending int, now time.Time) (AuthRequest, error) {
+	var row sqlcgen.OauthAuthRequest
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		if err := q.LockOAuthClientRequests(ctx, a.ClientID); err != nil {
+			return err
+		}
+		var err error
+		row, err = q.InsertOAuthAuthRequest(ctx, sqlcgen.InsertOAuthAuthRequestParams{
+			ClientID: a.ClientID, RedirectUri: a.RedirectURI, State: a.State, CodeChallenge: a.CodeChallenge,
+			Scope: string(a.Role), Resource: a.Resource, ExpiresAt: a.ExpiresAt, Now: now, MaxPending: int64(maxPending),
+		})
+		return err
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AuthRequest{}, ErrTooManyRequests
+	}
 	if err != nil {
 		return AuthRequest{}, fmt.Errorf("InsertAuthRequest: %w", err)
 	}
@@ -154,9 +199,10 @@ func (r *PGRepo) InsertTokens(ctx context.Context, grantID, accessHash string, a
 }
 
 // SpendSecret marks a live code or refresh token used. ErrNotFound when it
-// is unknown, expired, spent or its grant revoked.
+// is unknown, expired or spent, its grant revoked or older than MaxGrantAge,
+// or its owner disabled.
 func (r *PGRepo) SpendSecret(ctx context.Context, hash, kind string, now time.Time) (spent, error) {
-	row, err := r.q.SpendOAuthSecret(ctx, sqlcgen.SpendOAuthSecretParams{SecretHash: hash, Kind: kind, Now: now})
+	row, err := r.q.SpendOAuthSecret(ctx, sqlcgen.SpendOAuthSecretParams{SecretHash: hash, Kind: kind, Now: now, GrantNotBefore: now.Add(-MaxGrantAge)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return spent{}, ErrNotFound
 	}
@@ -181,7 +227,7 @@ func (r *PGRepo) SpentGrant(ctx context.Context, hash, kind string) (string, err
 }
 
 func (r *PGRepo) VerifyAccessToken(ctx context.Context, hash string, now time.Time) (VerifiedToken, error) {
-	row, err := r.q.VerifyOAuthAccessToken(ctx, sqlcgen.VerifyOAuthAccessTokenParams{SecretHash: hash, Now: now})
+	row, err := r.q.VerifyOAuthAccessToken(ctx, sqlcgen.VerifyOAuthAccessTokenParams{SecretHash: hash, Now: now, GrantNotBefore: now.Add(-MaxGrantAge)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return VerifiedToken{}, ErrNotFound
 	}
@@ -240,16 +286,22 @@ func (r *PGRepo) ListGrants(ctx context.Context, userID string, anyUser bool) ([
 	return out, nil
 }
 
-// Sweep deletes expired consents and secrets, and clients that never got a
-// grant within UnusedClientTTL.
+// Sweep deletes expired consents and secrets, grants that can no longer
+// authenticate, and then clients left without a grant UnusedClientTTL after
+// they registered.
 func (r *PGRepo) Sweep(ctx context.Context, now time.Time) error {
-	if _, err := r.q.DeleteUnusedOAuthClients(ctx, now.Add(-UnusedClientTTL)); err != nil {
-		return fmt.Errorf("Sweep: %w", err)
-	}
 	if _, err := r.q.DeleteExpiredOAuthAuthRequests(ctx, now); err != nil {
 		return fmt.Errorf("Sweep: %w", err)
 	}
+	if _, err := r.q.DeleteDeadOAuthGrants(ctx, sqlcgen.DeleteDeadOAuthGrantsParams{
+		GrantNotBefore: now.Add(-MaxGrantAge), Now: now, SpentAfter: now.Add(-time.Minute),
+	}); err != nil {
+		return fmt.Errorf("Sweep: %w", err)
+	}
 	if _, err := r.q.DeleteExpiredOAuthSecrets(ctx, now); err != nil {
+		return fmt.Errorf("Sweep: %w", err)
+	}
+	if _, err := r.q.DeleteUnusedOAuthClients(ctx, now.Add(-UnusedClientTTL)); err != nil {
 		return fmt.Errorf("Sweep: %w", err)
 	}
 	return nil

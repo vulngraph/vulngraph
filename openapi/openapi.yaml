@@ -170,6 +170,10 @@ paths:
     $ref: './domains/mcpauth.yaml#/components/pathItems/grants'
   /api/oauth/grants/{id}:
     $ref: './domains/mcpauth.yaml#/components/pathItems/grant'
+  /api/oauth/clients:
+    $ref: './domains/mcpauth.yaml#/components/pathItems/clients'
+  /api/oauth/clients/{id}:
+    $ref: './domains/mcpauth.yaml#/components/pathItems/client'
 
   /api/decisions:
     $ref: './domains/respond.yaml#/components/pathItems/listDecisions'

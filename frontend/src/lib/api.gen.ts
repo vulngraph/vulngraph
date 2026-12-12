@@ -939,7 +939,7 @@ export interface paths {
         };
         /**
          * Read a pending MCP client consent (session only)
-         * @description What a client asked for, for the consent page: its name, the redirect URI its code would go to (loopback is true for a local listener) and the role it asked for. max_role is the highest role the signed-in person can grant. A consent expires 10 minutes after the client asked. A request authenticated with an API key or token gets 403.
+         * @description What a client asked for, for the consent page: its name, the redirect URI its code would go to (loopback is true for an http listener on this machine) and the role it asked for. max_role is the highest role the signed-in person can grant. A consent expires 10 minutes after the client asked. A request authenticated with an API key or token gets 403.
          */
         get: operations["getOAuthRequest"];
         put?: never;
@@ -1022,6 +1022,46 @@ export interface paths {
          * @description Revokes the grant and every code and token issued under it. A person revokes their own; an admin, anyone's.
          */
         delete: operations["revokeOAuthGrant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oauth/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List registered MCP clients (admin, session only)
+         * @description Every client that registered itself, newest first, with its unrevoked grants and unexpired consents, so an admin can remove junk registrations from a full registry (at most 1000 clients).
+         */
+        get: operations["listOAuthClients"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oauth/clients/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a registered MCP client (admin, session only)
+         * @description Deletes the client with its pending consents and every grant, code and token issued to it, so each person who connected it is disconnected at once.
+         */
+        delete: operations["deleteOAuthClient"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3661,7 +3701,7 @@ export interface components {
             client_name: string;
             redirect_uri: string;
             redirect_host: string;
-            /** @description The code goes to a listener on this machine. */
+            /** @description The code goes to an http listener on this machine (http on a loopback host only; a native app's scheme is never loopback). */
             loopback: boolean;
             /** @enum {string} */
             requested_role: "read" | "write" | "admin";
@@ -3688,6 +3728,18 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             last_used_at: string | null;
+        };
+        OAuthClient: {
+            id: string;
+            /** @description Chosen by the client when it registered; not verified. */
+            client_name: string;
+            redirect_uris: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** @description Unrevoked grants. */
+            live_grants: number;
+            /** @description Unexpired consents waiting for a person. */
+            pending_requests: number;
         };
         /**
          * @description The executor action that would carry out the decision's plan, for the
@@ -6777,6 +6829,53 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listOAuthClients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registered clients, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["OAuthClient"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    deleteOAuthClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
             204: {
                 headers: {
                     [name: string]: unknown;

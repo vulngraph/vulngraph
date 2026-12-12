@@ -115,9 +115,14 @@ func splitList(v string) []string {
 	return strings.Split(v, ",")
 }
 
+// limitParam reads ?limit=; anything unparsable, or out of int32 range, is 0
+// (the default page), and the service clamps the rest.
 func limitParam(r *http.Request) int {
-	n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	return n
+	n, err := strconv.ParseInt(r.URL.Query().Get("limit"), 10, 32)
+	if err != nil {
+		return 0
+	}
+	return int(n)
 }
 
 // ListProposals returns proposals, newest first, by ?status= (comma-separated)

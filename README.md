@@ -88,6 +88,16 @@ explore a fictional AWS account in a few minutes. The [getting started guide](ht
 every step, and covers your own cloud, an LLM and production. To check one account from the command line
 with no database, see [quick scan](https://docs.vulngraph.ai/quick-scan/).
 
+Then connect an agent. With `MCP_OAUTH_ISSUER` set to the URL people reach Vulngraph at, a client needs only
+the endpoint, and you approve it in the browser:
+
+```sh
+claude mcp add --transport http vulngraph https://vulngraph.example/api/mcp
+```
+
+Without it, mint an API key under Settings → API Keys and pass it as a bearer token. Settings → MCP has
+ready-made configs for Claude Desktop and Cursor ([agent access](https://docs.vulngraph.ai/agent-access/)).
+
 ## What it covers
 
 | | |
@@ -98,7 +108,8 @@ with no database, see [quick scan](https://docs.vulngraph.ai/quick-scan/).
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, matched against OSV, CISA KEV and EPSS. |
 | **Runtime context** | Events from the Falco, Tetragon, Sysdig Secure or GuardDuty sensors you already run, attached to the workload they happened on, with container drift and the image findings and exposure of what they hit, shown on the asset page and given to the assistant and MCP. GuardDuty, GCP SCC and Defender for Cloud detections are imported as findings. A person can mark a rule as expected, and critical events can raise alert-only findings if you opt in. ([How](https://docs.vulngraph.ai/runtime-events/).) |
 | **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, with a "safe to fix" class and an evidence-backed "must fix" class. |
-| **Operations** | Scheduled Cypher detections, Slack and webhook alerts, an MCP endpoint, and an audit trail. |
+| **Agents** | An MCP endpoint with the estate overview, investigations, read-only Cypher and findings. Clients connect with OAuth or API keys, can be limited to some tools and cloud accounts, propose fixes a person approves, carry them out with credentials scoped to that change, and work a queue your team hands them ([agent access](https://docs.vulngraph.ai/agent-access/)). |
+| **Operations** | Scheduled Cypher detections, Slack and webhook alerts, and an audit trail. |
 | **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours); GitHub webhooks, [signed change notifications](https://docs.vulngraph.ai/connector-change-events/) and API calls enqueue earlier syncs, and EC2 security-group rule changes can refresh one group from a queue. ([How](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh).) |
 
 Each, with its limits, is in [`docs/capabilities.md`](https://docs.vulngraph.ai/capabilities/).

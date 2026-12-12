@@ -351,6 +351,21 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	agentWorkSvc := agentwork.NewService(agentwork.NewPGRepo(pool), executorSvc).
 		WithAudit(agentwork.NewCHAuditRepo(ch)).WithApprovalTTL(agentApprovalTTL)
+	// Runs cut off by a crash read as outcome_unknown, never executing forever.
+	safego(ctx, "agent-work-stale-runs", func() {
+		ticker := time.NewTicker(15 * time.Minute)
+		defer ticker.Stop()
+		for {
+			if err := agentWorkSvc.SweepStaleExecutions(ctx); err != nil {
+				log.FromContext(ctx).Warn().Err(err).Msg("serve: stale agent run sweep failed")
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	})
 
 	// Governor queue: surfaces parked/escalated decisions for human approval and
 	// feeds denials back into decaying memory (executed fixes arrive via the executor).

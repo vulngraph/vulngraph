@@ -231,11 +231,19 @@ func (q *Queries) CountAgentProposalReviews(ctx context.Context, proposalID stri
 
 const countOpenAgentProposals = `-- name: CountOpenAgentProposals :one
 SELECT count(*) FROM agent_proposals
-WHERE agent = $1 AND status IN ('pending', 'approved', 'changes_requested', 'executing')
+WHERE agent = $1
+  AND (status IN ('pending', 'changes_requested', 'executing')
+       OR (status = 'approved' AND approval_expires_at > $2::timestamptz))
 `
 
-func (q *Queries) CountOpenAgentProposals(ctx context.Context, agent string) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpenAgentProposals, agent)
+type CountOpenAgentProposalsParams struct {
+	Agent string
+	Now   time.Time
+}
+
+// An approval that ran out no longer holds a place: it can never run.
+func (q *Queries) CountOpenAgentProposals(ctx context.Context, arg CountOpenAgentProposalsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenAgentProposals, arg.Agent, arg.Now)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -247,6 +255,23 @@ SELECT count(*) FROM agent_work_items WHERE status IN ('open', 'claimed') AND ex
 
 func (q *Queries) CountOpenAgentWorkItems(ctx context.Context, now time.Time) (int64, error) {
 	row := q.db.QueryRow(ctx, countOpenAgentWorkItems, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOpenReviewRequests = `-- name: CountOpenReviewRequests :one
+SELECT count(*) FROM agent_work_items
+WHERE kind = 'review' AND subject_id = $1 AND status IN ('open', 'claimed') AND expires_at > $2::timestamptz
+`
+
+type CountOpenReviewRequestsParams struct {
+	SubjectID string
+	Now       time.Time
+}
+
+func (q *Queries) CountOpenReviewRequests(ctx context.Context, arg CountOpenReviewRequestsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenReviewRequests, arg.SubjectID, arg.Now)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -873,6 +898,42 @@ SELECT pg_advisory_xact_lock(hashtext('agent_work'))
 func (q *Queries) LockAgentWork(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, lockAgentWork)
 	return err
+}
+
+const markStaleAgentExecutions = `-- name: MarkStaleAgentExecutions :many
+UPDATE agent_proposals SET
+    status = 'outcome_unknown', executed_at = $1::timestamptz,
+    execution_error = 'the run was cut off before its result was recorded; check the resource in the cloud console',
+    updated_at = $1::timestamptz
+WHERE status = 'executing' AND updated_at < $2::timestamptz
+RETURNING id
+`
+
+type MarkStaleAgentExecutionsParams struct {
+	Now           time.Time
+	StartedBefore time.Time
+}
+
+// A run cut off between its start and its recorded result (the process
+// died): its outcome is unknown, never still executing.
+func (q *Queries) MarkStaleAgentExecutions(ctx context.Context, arg MarkStaleAgentExecutionsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, markStaleAgentExecutions, arg.Now, arg.StartedBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const releaseAgentWorkItem = `-- name: ReleaseAgentWorkItem :one

@@ -83,6 +83,9 @@ const (
 	MaxOpenProposalsPerAgent = 50
 	// MaxOpenWorkItems bounds the queue as a whole.
 	MaxOpenWorkItems = 5000
+	// MaxOpenReviewRequests bounds the review requests open on one proposal,
+	// so one agent cannot fill the queue people hand work through.
+	MaxOpenReviewRequests = 5
 	// MaxReviewsPerProposal bounds second opinions on one revision.
 	MaxReviewsPerProposal = 10
 	// MaxRevisions bounds how often one proposal is revised.

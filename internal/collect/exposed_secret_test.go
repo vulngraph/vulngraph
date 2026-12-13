@@ -50,3 +50,25 @@ func TestAddExposedSecrets_UserData(t *testing.T) {
 		assert.NotEmpty(t, a.Metadata["rule"])
 	}
 }
+
+// Applying the pass twice (a collector, then the disk overlay) must not repeat a node.
+func TestAddExposedSecrets_IsIdempotent(t *testing.T) {
+	res := &Result{Assets: []asset.Asset{{ID: "vm", Type: "ec2_instance", Metadata: map[string]string{"disk_secrets": "github-token:0123456789abcdef:/home/a/.env"}}}}
+	AddExposedSecrets(res)
+	AddExposedSecrets(res)
+	var nodes, edges int
+	for _, a := range res.Assets {
+		if a.Type == "exposed_secret" {
+			nodes++
+			require.Equal(t, "/home/a/.env", a.Metadata["path"])
+			require.Equal(t, "github-token", a.Name)
+		}
+	}
+	for _, e := range res.Edges {
+		if e.EdgeType == "holds_secret" {
+			edges++
+		}
+	}
+	require.Equal(t, 1, nodes)
+	require.Equal(t, 1, edges)
+}

@@ -291,6 +291,18 @@ type DiskScanConnectorMode struct {
 	DiskScanMode string
 }
 
+type DiskScanContent struct {
+	AssetID    string
+	VolumeRef  string
+	RunID      string
+	SnapshotID string
+	Hits       []byte
+	Complete   bool
+	Reason     string
+	Files      int32
+	ObservedAt time.Time
+}
+
 type DiskScanPackage struct {
 	AssetID    string
 	VolumeRef  string

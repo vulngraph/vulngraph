@@ -35,7 +35,7 @@ func TestScannerGrantsNameRealObjects(t *testing.T) {
 		}
 	}
 	require.ElementsMatch(t, []string{
-		"disk_scan_runs", "disk_scan_volumes", "disk_scan_snapshots", "disk_scan_cache", "disk_scan_packages",
+		"disk_scan_runs", "disk_scan_volumes", "disk_scan_snapshots", "disk_scan_cache", "disk_scan_packages", "disk_scan_contents",
 		"disk_scan_connector_modes",
 	}, granted,
 		"the scanner touches only the disk-scan tables and the connector-mode view; "+

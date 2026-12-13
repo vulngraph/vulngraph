@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -21,6 +22,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/distro"
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -40,6 +42,9 @@ type InventoryRecord struct {
 	ObservedAt time.Time
 	Ecosystem  string
 	Packages   []pkginventory.InstalledPackage
+	// Contents is the disk scan's file walk of the same volume and snapshot, nil
+	// when none was read. It is applied whichever inventory is believed.
+	Contents *diskscan.ContentSet
 	// Stamp, when set, writes the VM's known-ness keys itself and the record
 	// carries no packages: its source wrote the package edges on its own (the
 	// bring-your-own-agent ingest). Unset, the overlay stamps from the fields
@@ -124,6 +129,7 @@ func (o *inventoryOverlay) apply(ctx context.Context, c connector.Connector, res
 			}
 		}
 		stampDiskScan(vm, cands)
+		stampDiskContents(vm, cands)
 		best, ok := o.pick(vm.Metadata, cands)
 		if !ok {
 			stampGap(vm, cands)
@@ -153,6 +159,7 @@ func (o *inventoryOverlay) apply(ctx context.Context, c connector.Connector, res
 	}
 	res.Assets = append(res.Assets, newAssets...)
 	res.Edges = append(res.Edges, newEdges...)
+	collect.AddExposedSecrets(res)
 }
 
 // pick returns the newest known record that beats what the collector stamped:
@@ -243,6 +250,40 @@ func stampDiskScan(vm *asset.Asset, cands []InventoryRecord) {
 	}
 }
 
+// stampDiskContents writes what the disk scan's file walk found: the secrets
+// and malware as entries, and whether the walk finished. A VM with no walk keeps
+// its keys absent, which reads as unknown. An incomplete walk lists what it found
+// and says it is incomplete, so no empty list reads as clean.
+func stampDiskContents(vm *asset.Asset, cands []InventoryRecord) {
+	for _, r := range cands {
+		if r.Source != asset.PackageInventoryDisk || r.Contents == nil {
+			continue
+		}
+		if vm.Metadata == nil {
+			vm.Metadata = map[string]string{}
+		}
+		var secrets, malware []string
+		for _, h := range r.Contents.Hits {
+			path := strings.ReplaceAll(strings.ReplaceAll(h.Path, ",", "%2C"), "\n", " ")
+			switch h.Kind {
+			case contentscan.KindSecret:
+				secrets = append(secrets, h.Rule+":"+h.Fingerprint+":"+path)
+			case contentscan.KindMalware:
+				malware = append(malware, h.Fingerprint+":"+path)
+			}
+		}
+		slices.Sort(secrets)
+		slices.Sort(malware)
+		vm.Metadata[asset.MetaDiskSecrets] = strings.Join(secrets, ",")
+		vm.Metadata[asset.MetaDiskMalware] = strings.Join(malware, ",")
+		vm.Metadata[asset.MetaDiskContents] = asset.DiskContentsIncomplete
+		if r.Contents.Complete {
+			vm.Metadata[asset.MetaDiskContents] = asset.DiskContentsComplete
+		}
+		return
+	}
+}
+
 // diskInventorySource adapts the disk scan's results to an InventorySource.
 type diskInventorySource struct {
 	svc        diskInventoryReader
@@ -255,6 +296,7 @@ type diskInventoryReader interface {
 	EnabledConnectors(ctx context.Context) ([]diskscan.ConnectorSettings, error)
 	Latest(ctx context.Context, assetIDs []string) (map[string]diskscan.VolumeResult, error)
 	Packages(ctx context.Context, assetIDs []string) ([]diskscan.PackageSet, error)
+	Contents(ctx context.Context, assetIDs []string) ([]diskscan.ContentSet, error)
 }
 
 func newDiskInventorySource(svc diskInventoryReader, staleAfter time.Duration) *diskInventorySource {
@@ -287,6 +329,10 @@ func (s *diskInventorySource) Latest(ctx context.Context, connectorID string, vm
 	if err != nil {
 		return nil, fmt.Errorf("Latest: %w", err)
 	}
+	contents, err := s.svc.Contents(ctx, vmIDs)
+	if err != nil {
+		return nil, fmt.Errorf("Latest: %w", err)
+	}
 	now := s.now()
 	for _, id := range vmIDs {
 		res, ok := results[id]
@@ -294,9 +340,25 @@ func (s *diskInventorySource) Latest(ctx context.Context, connectorID string, vm
 			out[id] = InventoryRecord{Source: asset.PackageInventoryDisk}
 			continue
 		}
-		out[id] = s.record(res, sets, now)
+		rec := s.record(res, sets, now)
+		rec.Contents = s.contentsOf(res, contents, now)
+		out[id] = rec
 	}
 	return out, nil
+}
+
+// contentsOf returns the file walk that belongs to res: the same volume and
+// snapshot, from a result still inside its freshness window.
+func (s *diskInventorySource) contentsOf(res diskscan.VolumeResult, sets []diskscan.ContentSet, now time.Time) *diskscan.ContentSet {
+	if !res.InventoryKnown || now.Sub(res.ObservedAt) > s.staleAfter {
+		return nil
+	}
+	for i := range sets {
+		if sets[i].AssetID == res.AssetID && sets[i].VolumeRef == res.VolumeRef && sets[i].SnapshotID == res.SnapshotID {
+			return &sets[i]
+		}
+	}
+	return nil
 }
 
 func (s *diskInventorySource) record(res diskscan.VolumeResult, sets []diskscan.PackageSet, now time.Time) InventoryRecord {

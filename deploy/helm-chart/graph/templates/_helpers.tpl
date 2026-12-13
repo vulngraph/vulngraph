@@ -288,6 +288,8 @@ metadata:
   value: "1"
 - name: DISK_SCAN_ENVELOPE_KEY
   valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: disk-scan-envelope-key } }
+- name: DISK_SCAN_CONTENTS
+  value: {{ ternary "on" "off" (default false .Values.config.diskScanContents) | quote }}
 {{- end }}
 {{- if .Values.config.syncInterval }}
 - name: SYNC_INTERVAL

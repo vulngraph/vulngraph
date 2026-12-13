@@ -272,6 +272,7 @@ func TestChartDiskScanOffMeansOff(t *testing.T) {
 	cfg, ok := v["config"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, false, cfg["diskScanEnabled"], "disk scanning is off by default")
+	assert.Equal(t, false, cfg["diskScanContents"], "the file walk is off by default, apart from disk scanning")
 
 	hardened, err := os.ReadFile("../../deploy/helm-values/hardened.yaml")
 	require.NoError(t, err)

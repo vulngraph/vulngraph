@@ -12,6 +12,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/diskscan"
 	"github.com/vulngraph/vulngraph/internal/distro"
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	engine "github.com/vulngraph/vulngraph/internal/scanner/diskscan"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -40,6 +41,8 @@ type DiskScanVolumeWorker struct {
 	clouds   DiskScanClouds
 	advisory distro.Sources
 	limits   DiskScanLimits
+	// contents walks the root filesystem for secrets and malware; nil is off.
+	contents *contentscan.Scanner
 	now      func() time.Time
 	// scanDisk reads a disk; nil means engine.ScanDisk. Tests inject a fake.
 	scanDisk func(context.Context, engine.BlockSource, engine.Limits) (engine.DiskResult, error)
@@ -443,7 +446,7 @@ func (v *volumeRun) scan(ctx context.Context, snap engine.Snapshot, others []eng
 	if scan == nil {
 		scan = engine.ScanDisk
 	}
-	dr, err := scan(ctx, rec, engine.Limits{MaxVolumeBytes: v.w.limits.MaxVolumeBytes, MaxBytesRead: v.w.limits.MaxBytesRead})
+	dr, err := scan(ctx, rec, engine.Limits{MaxVolumeBytes: v.w.limits.MaxVolumeBytes, MaxBytesRead: v.w.limits.MaxBytesRead, Contents: v.w.contents})
 	if err != nil {
 		return fmt.Errorf("scan: read %s: %w", snap.ID, err)
 	}
@@ -454,13 +457,22 @@ func (v *volumeRun) scan(ctx context.Context, snap engine.Snapshot, others []eng
 		}
 		return v.recordGap(ctx, snap, source, gap, false)
 	}
-	return v.recordKnown(ctx, snap, source, dr.Ecosystem, dr.Packages, rec.Extents())
+	return v.recordKnown(ctx, snap, source, dr.Ecosystem, dr.Packages, dr.Contents, rec.Extents())
 }
 
 // recordKnown stores the packages first, then the result that vouches for them.
 func (v *volumeRun) recordKnown(ctx context.Context, snap engine.Snapshot, source diskscan.SnapshotSource,
-	ecosystem string, pkgs []pkginventory.InstalledPackage, touched []engine.Extent) error {
+	ecosystem string, pkgs []pkginventory.InstalledPackage, contents *engine.ContentResult, touched []engine.Extent) error {
 	observed := v.capturedAt(snap)
+	if contents != nil {
+		err := v.w.svc.RecordContents(ctx, diskscan.ContentSet{
+			AssetID: v.a.AssetID, VolumeRef: v.a.VolumeRef, RunID: v.a.RunID, SnapshotID: snap.ID,
+			Hits: contents.Hits, Complete: contents.Complete, Reason: contents.Reason, Files: contents.Files, ObservedAt: observed,
+		})
+		if err != nil {
+			return fmt.Errorf("recordKnown: %w", err)
+		}
+	}
 	err := v.w.svc.RecordPackages(ctx, diskscan.PackageSet{
 		AssetID: v.a.AssetID, VolumeRef: v.a.VolumeRef, RunID: v.a.RunID, SnapshotID: snap.ID,
 		Ecosystem: ecosystem, Packages: pkgs, ObservedAt: observed,
@@ -536,6 +548,12 @@ func (v *volumeRun) replay(ctx context.Context, snap engine.Snapshot, source dis
 		} else if !ok {
 			return false, nil
 		}
+		// A cached result from before contents were switched on has none: read the disk.
+		if _, ok, err := v.contentsOf(ctx, snap.ID); err != nil {
+			return false, err
+		} else if v.w.contents != nil && !ok {
+			return false, nil
+		}
 	}
 	if err := v.record(ctx, res); err != nil {
 		return false, fmt.Errorf("replay: %w", err)
@@ -554,6 +572,20 @@ func (v *volumeRun) packagesOf(ctx context.Context, snapshotID string) (diskscan
 		}
 	}
 	return diskscan.PackageSet{}, false, nil
+}
+
+// contentsOf returns the stored content-scan result of the volume's snapshot.
+func (v *volumeRun) contentsOf(ctx context.Context, snapshotID string) (diskscan.ContentSet, bool, error) {
+	sets, err := v.w.svc.Contents(ctx, []string{v.a.AssetID})
+	if err != nil {
+		return diskscan.ContentSet{}, false, fmt.Errorf("contentsOf: %w", err)
+	}
+	for _, s := range sets {
+		if s.VolumeRef == v.a.VolumeRef && s.SnapshotID == snapshotID {
+			return s, true, nil
+		}
+	}
+	return diskscan.ContentSet{}, false, nil
 }
 
 func (v *volumeRun) reuseByDiff(ctx context.Context, provider engine.Provider, snap engine.Snapshot, others []engine.Snapshot, source diskscan.SnapshotSource) (bool, error) {
@@ -585,8 +617,24 @@ func (v *volumeRun) reuseByDiff(ctx context.Context, provider engine.Provider, s
 		return false, err
 	}
 	set.RunID, set.SnapshotID, set.ObservedAt = v.a.RunID, snap.ID, v.capturedAt(snap)
+	// The walk's reads are in the touched extents, so an unchanged range means
+	// unchanged files; with contents on, the base snapshot's result must exist.
+	var carried *diskscan.ContentSet
+	if v.w.contents != nil {
+		cs, ok, err := v.contentsOf(ctx, last.SnapshotID)
+		if err != nil || !ok {
+			return false, err
+		}
+		cs.RunID, cs.SnapshotID, cs.ObservedAt = v.a.RunID, snap.ID, set.ObservedAt
+		carried = &cs
+	}
 	if err := v.w.svc.RecordPackages(ctx, set); err != nil {
 		return false, fmt.Errorf("reuseByDiff: %w", err)
+	}
+	if carried != nil {
+		if err := v.w.svc.RecordContents(ctx, *carried); err != nil {
+			return false, fmt.Errorf("reuseByDiff: %w", err)
+		}
 	}
 	res := entry.Result
 	res.SnapshotID, res.SnapshotSource, res.Encrypted, res.ObservedAt = snap.ID, source, snap.Encrypted, set.ObservedAt

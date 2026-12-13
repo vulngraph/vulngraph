@@ -21,6 +21,42 @@ func (q *Queries) GetDiskScanConnectorMode(ctx context.Context, connectorID stri
 	return disk_scan_mode, err
 }
 
+const listDiskScanContents = `-- name: ListDiskScanContents :many
+SELECT asset_id, volume_ref, run_id, snapshot_id, hits, complete, reason, files, observed_at
+FROM disk_scan_contents
+WHERE asset_id = ANY($1::text[])
+`
+
+func (q *Queries) ListDiskScanContents(ctx context.Context, assetIds []string) ([]DiskScanContent, error) {
+	rows, err := q.db.Query(ctx, listDiskScanContents, assetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DiskScanContent
+	for rows.Next() {
+		var i DiskScanContent
+		if err := rows.Scan(
+			&i.AssetID,
+			&i.VolumeRef,
+			&i.RunID,
+			&i.SnapshotID,
+			&i.Hits,
+			&i.Complete,
+			&i.Reason,
+			&i.Files,
+			&i.ObservedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDiskScanPackages = `-- name: ListDiskScanPackages :many
 SELECT asset_id, volume_ref, run_id, snapshot_id, ecosystem, packages, observed_at
 FROM disk_scan_packages
@@ -53,6 +89,41 @@ func (q *Queries) ListDiskScanPackages(ctx context.Context, assetIds []string) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const upsertDiskScanContents = `-- name: UpsertDiskScanContents :exec
+INSERT INTO disk_scan_contents (asset_id, volume_ref, run_id, snapshot_id, hits, complete, reason, files, observed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (asset_id, volume_ref) DO UPDATE SET
+    run_id = EXCLUDED.run_id, snapshot_id = EXCLUDED.snapshot_id, hits = EXCLUDED.hits,
+    complete = EXCLUDED.complete, reason = EXCLUDED.reason, files = EXCLUDED.files, observed_at = EXCLUDED.observed_at
+`
+
+type UpsertDiskScanContentsParams struct {
+	AssetID    string
+	VolumeRef  string
+	RunID      string
+	SnapshotID string
+	Hits       []byte
+	Complete   bool
+	Reason     string
+	Files      int32
+	ObservedAt time.Time
+}
+
+func (q *Queries) UpsertDiskScanContents(ctx context.Context, arg UpsertDiskScanContentsParams) error {
+	_, err := q.db.Exec(ctx, upsertDiskScanContents,
+		arg.AssetID,
+		arg.VolumeRef,
+		arg.RunID,
+		arg.SnapshotID,
+		arg.Hits,
+		arg.Complete,
+		arg.Reason,
+		arg.Files,
+		arg.ObservedAt,
+	)
+	return err
 }
 
 const upsertDiskScanPackages = `-- name: UpsertDiskScanPackages :exec

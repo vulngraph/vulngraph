@@ -74,10 +74,15 @@ func workerDiskScan(ctx context.Context, getenv func(string) string, pool *pgxpo
 		return nil, err
 	}
 	log.FromContext(ctx).Info().Msg("worker: disk scanning enabled (each connector still opts in)")
+	contents, err := diskContentScanner(ctx, getenv)
+	if err != nil {
+		return nil, fmt.Errorf("workerDiskScan: %w", err)
+	}
 	return &jobs.DiskScanDeps{
 		Service:  diskscan.NewService(diskscan.NewPGRepo(pool), diskScanConnectors{svc: connectors}),
 		Clouds:   &diskClouds{key: key, connectors: connectors},
 		Advisory: feeds.AdvisorySources(),
+		Contents: contents,
 	}, nil
 }
 
@@ -94,9 +99,14 @@ func scannerDiskScan(ctx context.Context, getenv func(string) string, pool *pgxp
 		return nil, fmt.Errorf("scannerDiskScan: %w", err)
 	}
 	log.FromContext(ctx).Info().Msg("scanner: disk scan volume jobs enabled")
+	contents, err := diskContentScanner(ctx, getenv)
+	if err != nil {
+		return nil, fmt.Errorf("scannerDiskScan: %w", err)
+	}
 	return &jobs.DiskScanDeps{
 		Service:  diskscan.NewService(diskscan.NewPGRepo(pool), diskscan.NewModeView(pool)),
 		Clouds:   &diskClouds{key: key},
 		Advisory: feeds.AdvisorySources(),
+		Contents: contents,
 	}, nil
 }

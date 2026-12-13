@@ -33,7 +33,7 @@ func addDiskScanVolumeWorker(workers *river.Workers, d *DiskScanDeps) {
 		return
 	}
 	river.AddWorker(workers, &DiskScanVolumeWorker{
-		svc: d.Service, clouds: d.Clouds, advisory: d.Advisory, limits: d.limits(),
+		svc: d.Service, clouds: d.Clouds, advisory: d.Advisory, limits: d.limits(), contents: d.Contents,
 	})
 }
 

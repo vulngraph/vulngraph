@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/distro"
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
@@ -198,6 +199,7 @@ type fakeDiskReader struct {
 	enabled []diskscan.ConnectorSettings
 	latest  map[string]diskscan.VolumeResult
 	sets    []diskscan.PackageSet
+	content []diskscan.ContentSet
 	reads   int
 }
 
@@ -212,6 +214,10 @@ func (f *fakeDiskReader) Latest(context.Context, []string) (map[string]diskscan.
 
 func (f *fakeDiskReader) Packages(context.Context, []string) ([]diskscan.PackageSet, error) {
 	return f.sets, nil
+}
+
+func (f *fakeDiskReader) Contents(context.Context, []string) ([]diskscan.ContentSet, error) {
+	return f.content, nil
 }
 
 func diskSource(r *fakeDiskReader) *diskInventorySource {
@@ -262,4 +268,75 @@ func TestDiskSource_FreshKnownResultAndUnscannedVM(t *testing.T) {
 	require.Equal(t, "Debian:12", got["vm"].Ecosystem)
 	require.False(t, got["unscanned"].Known)
 	require.Empty(t, got["unscanned"].Gap)
+}
+
+func contentSet(complete bool, hits ...contentscan.Hit) diskscan.ContentSet {
+	return diskscan.ContentSet{AssetID: "vm", VolumeRef: "v", SnapshotID: "s", Hits: hits, Complete: complete, Reason: "bound", Files: 9}
+}
+
+func contentsOverlay(t *testing.T, set *diskscan.ContentSet) (collect.Result, *diskscan.ContentSet) {
+	t.Helper()
+	latest, sets := goodResult(time.Hour)
+	r := &fakeDiskReader{latest: latest, sets: sets, enabled: []diskscan.ConnectorSettings{{ConnectorID: "c1"}}}
+	if set != nil {
+		r.content = []diskscan.ContentSet{*set}
+	}
+	res := collect.Result{Assets: []asset.Asset{{ID: "vm", Type: "ec2_instance", Metadata: map[string]string{}}}}
+	overlayFor(diskSource(r)).apply(context.Background(), connector.Connector{ID: "c1"}, &res)
+	return res, set
+}
+
+// A file walk that found a credential stamps the VM and becomes graph structure:
+// an exposed_secret node held by the VM, naming the path and fingerprint only.
+func TestOverlay_DiskContentsBecomeExposedSecretsOnTheVM(t *testing.T) {
+	set := contentSet(true,
+		contentscan.Hit{Kind: contentscan.KindSecret, Rule: "github-token", Path: "/home/a/ci,env", Fingerprint: "0123456789abcdef"},
+		contentscan.Hit{Kind: contentscan.KindMalware, Rule: "malware-sha256", Path: "/tmp/x", Fingerprint: "ab12"})
+	res, _ := contentsOverlay(t, &set)
+
+	vm := res.Assets[0]
+	require.Equal(t, asset.DiskContentsComplete, vm.Metadata[asset.MetaDiskContents])
+	require.Equal(t, "github-token:0123456789abcdef:/home/a/ci%2Cenv", vm.Metadata[asset.MetaDiskSecrets])
+	require.Equal(t, "ab12:/tmp/x", vm.Metadata[asset.MetaDiskMalware])
+
+	var secret *asset.Asset
+	for i := range res.Assets {
+		if res.Assets[i].Type == "exposed_secret" {
+			secret = &res.Assets[i]
+		}
+	}
+	require.NotNil(t, secret)
+	require.Equal(t, "disk", secret.Metadata["location"])
+	require.Equal(t, "/home/a/ci%2Cenv", secret.Metadata["path"])
+	require.Contains(t, res.Edges, asset.Edge{SrcID: "vm", SrcType: "ec2_instance", DstID: secret.ID, DstType: "exposed_secret", EdgeType: "holds_secret"})
+}
+
+// Unknown is never clean: no walk leaves the keys absent, an incomplete walk
+// says so, and a complete empty one is the only read-and-clean state.
+func TestOverlay_DiskContentsKnownnessIsNeverFlattened(t *testing.T) {
+	res, _ := contentsOverlay(t, nil)
+	for _, k := range []string{asset.MetaDiskContents, asset.MetaDiskSecrets, asset.MetaDiskMalware} {
+		require.NotContains(t, res.Assets[0].Metadata, k, "no walk: unknown")
+	}
+
+	incomplete := contentSet(false)
+	res, _ = contentsOverlay(t, &incomplete)
+	require.Equal(t, asset.DiskContentsIncomplete, res.Assets[0].Metadata[asset.MetaDiskContents])
+
+	clean := contentSet(true)
+	res, _ = contentsOverlay(t, &clean)
+	require.Equal(t, asset.DiskContentsComplete, res.Assets[0].Metadata[asset.MetaDiskContents])
+	require.Contains(t, res.Assets[0].Metadata, asset.MetaDiskSecrets)
+	require.Empty(t, res.Assets[0].Metadata[asset.MetaDiskSecrets])
+	for _, a := range res.Assets {
+		require.NotEqual(t, "exposed_secret", a.Type)
+	}
+}
+
+// A walk of another snapshot than the result vouches for is not applied.
+func TestOverlay_DiskContentsOfAnotherSnapshotAreIgnored(t *testing.T) {
+	set := contentSet(true, contentscan.Hit{Kind: contentscan.KindSecret, Rule: "r", Path: "/p", Fingerprint: "f"})
+	set.SnapshotID = "older"
+	res, _ := contentsOverlay(t, &set)
+	require.NotContains(t, res.Assets[0].Metadata, asset.MetaDiskContents)
 }

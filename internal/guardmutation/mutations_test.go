@@ -6262,10 +6262,38 @@ var mutations = []Mutation{
 	{
 		Guard: "TestScanDisk_LanguageManifestsAreNeverRead", Pkg: "./internal/scanner/diskscan",
 		File: "internal/scanner/diskscan/scan.go",
-		Old:  "InventoryKnown: true, LanguageGap: true}, true",
-		New:  "InventoryKnown: true, LanguageGap: false}, true",
+		Old:  "InventoryKnown: true, LanguageGap: true}\n",
+		New:  "InventoryKnown: true, LanguageGap: false}\n",
 		Why: "a disk inventory stops declaring that language manifests were never walked, so an OS-only inventory " +
 			"reads as complete application coverage",
+	},
+	{
+		Guard: "TestScanDisk_ContentsFindsSecretsAndSkipsSystemTrees", Pkg: "./internal/scanner/diskscan",
+		File: "internal/scanner/diskscan/contents.go",
+		Old:  "if contentSkipDirs[p] || strings.Contains(p, \"/node_modules/\") {",
+		New:  "if strings.Contains(p, \"/node_modules/\") {",
+		Why:  "the walk enters the OS's own binary and library trees, so one disk costs the whole read budget on files no workload owns",
+	},
+	{
+		Guard: "TestScanDisk_ContentsMatchesMalwareHash", Pkg: "./internal/scanner/diskscan",
+		File: "internal/scanner/diskscan/contents.go",
+		Old:  "\t\t\tcase modeReg:\n",
+		New:  "\t\t\tcase modeLink:\n",
+		Why:  "the walk hands no regular file to the scanner, so a disk full of malware and credentials reads as having none",
+	},
+	{
+		Guard: "TestScanDisk_ContentsNotRequestedIsUnknown", Pkg: "./internal/scanner/diskscan",
+		File: "internal/scanner/diskscan/scan.go",
+		Old:  "InventoryKnown: true, LanguageGap: true}\n",
+		New:  "InventoryKnown: true, LanguageGap: true, Contents: &ContentResult{Complete: true}}\n",
+		Why:  "a disk whose files were never read reports a complete, empty walk, so unread reads as clean",
+	},
+	{
+		Guard: "TestScanDisk_ContentsOverFileBoundIsIncomplete", Pkg: "./internal/scanner/diskscan",
+		File: "internal/scanner/diskscan/contents.go",
+		Old:  "return ContentResult{Hits: res.Hits, Complete: res.Complete,",
+		New:  "return ContentResult{Hits: res.Hits, Complete: true,",
+		Why:  "a walk that stopped at a bound reports itself complete, so an empty hit list reads as a clean disk",
 	},
 	{
 		Guard: "TestScanDisk_Layouts", Pkg: "./internal/scanner/diskscan",

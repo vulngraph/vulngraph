@@ -37,7 +37,7 @@ var scannerGrants = []string{
 	"GRANT SELECT, INSERT, UPDATE, DELETE ON river_job, river_leader, river_queue TO " + ScannerRole,
 	"GRANT USAGE ON SEQUENCE river_job_id_seq TO " + ScannerRole,
 	"GRANT SELECT, UPDATE ON disk_scan_runs TO " + ScannerRole,
-	"GRANT SELECT, INSERT, UPDATE ON disk_scan_volumes, disk_scan_snapshots, disk_scan_cache, disk_scan_packages TO " + ScannerRole,
+	"GRANT SELECT, INSERT, UPDATE ON disk_scan_volumes, disk_scan_snapshots, disk_scan_cache, disk_scan_packages, disk_scan_contents TO " + ScannerRole,
 	"GRANT SELECT ON disk_scan_connector_modes TO " + ScannerRole,
 }
 

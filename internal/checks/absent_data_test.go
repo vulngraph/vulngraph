@@ -1290,6 +1290,30 @@ func TestChecksNeverFireOnAbsentData(t *testing.T) {
 			unknown:   map[string]string{},
 		},
 		{
+			name: "aws-ec2-disk-secret", check: awsEC2DiskSecret,
+			violating: map[string]string{"disk_secrets": "private-key:0123456789abcdef:/home/a/id"},
+			compliant: map[string]string{"disk_secrets": ""},
+			unknown:   map[string]string{},
+		},
+		{
+			name: "azure-vm-disk-secret", check: azureVMDiskSecret,
+			violating: map[string]string{"disk_secrets": "private-key:0123456789abcdef:/home/a/id"},
+			compliant: map[string]string{"disk_secrets": ""},
+			unknown:   map[string]string{},
+		},
+		{
+			name: "aws-ec2-disk-malware", check: awsEC2DiskMalware,
+			violating: map[string]string{"disk_malware": "ab12:/tmp/x"},
+			compliant: map[string]string{"disk_malware": ""},
+			unknown:   map[string]string{},
+		},
+		{
+			name: "azure-vm-disk-malware", check: azureVMDiskMalware,
+			violating: map[string]string{"disk_malware": "ab12:/tmp/x"},
+			compliant: map[string]string{"disk_malware": ""},
+			unknown:   map[string]string{},
+		},
+		{
 			name: "aws-ec2-userdata-secret", check: awsEC2UserDataSecret,
 			violating: map[string]string{"userdata_secrets": "private-key:0123456789abcdef"},
 			compliant: map[string]string{"userdata_secrets": ""},

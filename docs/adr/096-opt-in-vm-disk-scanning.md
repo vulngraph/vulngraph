@@ -1,6 +1,6 @@
 # ADR 096 — Opt-in VM disk scanning, and the one cloud write it needs
 
-**Status:** accepted (2026-11-25) · amends ADR 034 (disk acquisition was deferred) and ADR 087
+**Status:** accepted (2026-11-25), amended 2026-12-13 · amends ADR 034 (disk acquisition was deferred) and ADR 087
 (no cloud mutation runs without a person)
 
 ## Context
@@ -67,3 +67,40 @@ decision has to be explicit.
 - GCP reads existing snapshots only in a later change, and creating them there is not planned.
 - Journals are not replayed, so a snapshot taken mid-write can show torn metadata. That reads as
   a gap, not a result.
+
+## Amendment, 2026-12-13: an opt-in file walk for secrets and known malware
+
+Decision 6 said only package databases and OS release files are read. That kept the disk scan to a
+package inventory, which leaves a VM's own files (a `.env`, a key in a home directory, a dropped
+binary) unread, while the image scan already searches every file of an image. This amendment lets a
+disk scan read the root filesystem's files as well, behind its own switch.
+
+1. **Separate switch.** `DISK_SCAN_CONTENTS` (chart: `config.diskScanContents`) is off by default and
+   does nothing unless `DISK_SCAN_ENABLED` is on and the connector has opted in. It adds no cloud
+   permission and no cloud write: it reads the same snapshot through the same read path.
+2. **What is read.** The walk starts at the root filesystem the package scan chose and reads regular
+   files only: it follows no symlink and leaves no filesystem. It does not enter kernel views,
+   device nodes, the OS's own binary and library trees or package caches. The contents go through
+   the image scan's own session (`internal/scanner/contentscan`), so the same bounds and the same
+   rule pack apply: 1 MiB per file, 100,000 files, 200 hits and a 2 minute deadline, plus a
+   block-read budget of its own so a large tree cannot cost the package inventory its budget.
+3. **What is kept.** A rule, a path, a line and a fingerprint (the first 16 hex characters of the
+   value's SHA-256) per secret, and the file's SHA-256 per malware match. Never a value. The result
+   is written to `disk_scan_contents` by the scanner pod (its grants are pinned, and gain exactly that
+   table) and read by the worker's sync overlay.
+4. **Unknown is never clean.** A walk that stopped at a bound, could not list a directory or could
+   not read a file is stored incomplete with its reason. A volume whose files were not read leaves
+   the VM's keys absent. Only a complete walk with no hits is read-and-clean.
+5. **Graph-native.** The overlay stamps `disk_secrets`, `disk_malware` and `disk_contents` on the
+   VM. Each secret becomes an `exposed_secret` asset held by the VM through `holds_secret`, so it
+   raises the VM's score like any credential in a workload's configuration and is answerable in the
+   graph engine. The same VM-disk checks raise findings; none of them acts on the VM.
+6. **Caches.** A cached result from before the switch was turned on carries no contents, so it is
+   not replayed: the disk is read again. A changed-block reuse is allowed only when the base
+   snapshot's walk exists, because the walk's reads are part of the touched extents the diff is
+   compared with.
+
+The scanner still parses untrusted disks without the master key, and the file walk adds no new
+parser: it uses the ext4 and XFS readers the package scan already runs. What it adds is more bytes
+of an attacker-controlled disk through a rule pack made of RE2 expressions, which the image scan
+already accepts; threat 27 records it.

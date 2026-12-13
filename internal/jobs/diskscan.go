@@ -29,6 +29,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/diskscan"
 	"github.com/vulngraph/vulngraph/internal/distro"
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	engine "github.com/vulngraph/vulngraph/internal/scanner/diskscan"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -165,6 +166,9 @@ type DiskScanDeps struct {
 	Service  *diskscan.Service
 	Clouds   DiskScanClouds
 	Advisory distro.Sources
+	// Contents, when set, makes each volume scan also walk the root filesystem
+	// for secrets and known malware (ADR 096 amendment). Nil leaves it off.
+	Contents *contentscan.Scanner
 	// Limits: the zero value means DefaultDiskScanLimits.
 	Limits DiskScanLimits
 }
@@ -187,6 +191,8 @@ type diskScanService interface {
 	RecordResult(ctx context.Context, runID string, t diskscan.DiskScanTarget, res diskscan.VolumeResult) error
 	RecordPackages(ctx context.Context, set diskscan.PackageSet) error
 	Packages(ctx context.Context, assetIDs []string) ([]diskscan.PackageSet, error)
+	RecordContents(ctx context.Context, set diskscan.ContentSet) error
+	Contents(ctx context.Context, assetIDs []string) ([]diskscan.ContentSet, error)
 	Grant(ctx context.Context, connectorID string) (engine.ConnectorGrant, error)
 	RegisterSnapshotIntent(ctx context.Context, in diskscan.SnapshotIntent) (diskscan.SnapshotIntent, error)
 	AttachSnapshot(ctx context.Context, intentID, snapshotID string) error

@@ -503,6 +503,7 @@
         "module:internal/checks/upstream/parse.go",
         "module:internal/checks/upstream/prowler_cis.go",
         "module:internal/checks/upstream/sources.go",
+        "module:internal/checks/vm_disk_contents.go",
         "module:internal/checks/vm_eol.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -3684,6 +3685,7 @@
         "job:disk_scan_plan",
         "job:disk_scan_sweep",
         "job:disk_scan_volume",
+        "module:internal/app/diskscan/contents.go",
         "module:internal/app/diskscan/domain.go",
         "module:internal/app/diskscan/envelope/envelope.go",
         "module:internal/app/diskscan/handler.go",
@@ -3698,6 +3700,7 @@
         "module:internal/jobs/diskscan_register.go",
         "module:internal/jobs/diskscan_sweep.go",
         "module:internal/jobs/diskscan_volume.go",
+        "module:internal/scanner/diskscan/contents.go",
         "module:internal/scanner/diskscan/contracts.go",
         "module:internal/scanner/diskscan/limitedfs.go",
         "module:internal/scanner/diskscan/scan.go",
@@ -6364,6 +6367,7 @@
         "migration:migrations/postgres/00027_credential_limits.sql",
         "migration:migrations/postgres/00028_mcp_oauth.sql",
         "migration:migrations/postgres/00029_mcp_oauth_last_granted.sql",
+        "migration:migrations/postgres/00030_disk_scan_contents.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

@@ -27,6 +27,7 @@ type fakeDiskSvc struct {
 	latest   map[string]diskscan.VolumeResult
 	recorded []diskscan.VolumeResult
 	packages []diskscan.PackageSet
+	contents []diskscan.ContentSet
 	intents  map[string]*diskscan.SnapshotIntent
 	cache    map[string]diskscan.CacheEntry
 	orphans  []diskscan.SnapshotIntent
@@ -104,6 +105,16 @@ func (f *fakeDiskSvc) RecordPackages(_ context.Context, set diskscan.PackageSet)
 
 func (f *fakeDiskSvc) Packages(context.Context, []string) ([]diskscan.PackageSet, error) {
 	return f.packages, nil
+}
+
+func (f *fakeDiskSvc) RecordContents(_ context.Context, set diskscan.ContentSet) error {
+	f.event("contents")
+	f.contents = append(f.contents, set)
+	return nil
+}
+
+func (f *fakeDiskSvc) Contents(context.Context, []string) ([]diskscan.ContentSet, error) {
+	return f.contents, nil
 }
 
 func (f *fakeDiskSvc) Grant(context.Context, string) (engine.ConnectorGrant, error) {

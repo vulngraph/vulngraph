@@ -360,6 +360,7 @@ func TestDefaultsApplyToZeroLimits(t *testing.T) {
 	assert.Positive(t, l.MaxBytesRead)
 	assert.Positive(t, l.MaxFileBytes)
 	assert.Positive(t, l.MaxTotalBytes)
-	assert.Equal(t, Limits{MaxVolumeBytes: 1, MaxBytesRead: 2, MaxFileBytes: 3, MaxTotalBytes: 4},
-		Limits{MaxVolumeBytes: 1, MaxBytesRead: 2, MaxFileBytes: 3, MaxTotalBytes: 4}.withDefaults())
+	assert.Positive(t, l.MaxContentBytesRead)
+	assert.Equal(t, Limits{MaxVolumeBytes: 1, MaxBytesRead: 2, MaxFileBytes: 3, MaxTotalBytes: 4, MaxContentBytesRead: 5},
+		Limits{MaxVolumeBytes: 1, MaxBytesRead: 2, MaxFileBytes: 3, MaxTotalBytes: 4, MaxContentBytesRead: 5}.withDefaults())
 }

@@ -347,12 +347,23 @@ func imageVulnSource(ctx context.Context, getenv func(string) string, feeds jobs
 // logged, and every image's content scan reports itself incomplete for that
 // reason, so no image reads as free of known malware.
 func imageContentScanner(ctx context.Context, getenv func(string) string) (*contentscan.Scanner, error) {
-	switch v := strings.ToLower(strings.TrimSpace(getenv("IMAGE_CONTENT_SCAN"))); v {
+	return contentScannerFor(ctx, getenv, "IMAGE_CONTENT_SCAN")
+}
+
+// diskContentScanner is the VM disk scan's counterpart, switched by
+// DISK_SCAN_CONTENTS and sharing the malware list. Off by default: a disk's
+// file walk reads far more than its package inventory.
+func diskContentScanner(ctx context.Context, getenv func(string) string) (*contentscan.Scanner, error) {
+	return contentScannerFor(ctx, getenv, "DISK_SCAN_CONTENTS")
+}
+
+func contentScannerFor(ctx context.Context, getenv func(string) string, flag string) (*contentscan.Scanner, error) {
+	switch v := strings.ToLower(strings.TrimSpace(getenv(flag))); v {
 	case "", "off", "false", "0":
 		return nil, nil
 	case "on", "true", "1":
 	default:
-		return nil, fmt.Errorf("imageContentScanner: IMAGE_CONTENT_SCAN must be on or off, not %q", v)
+		return nil, fmt.Errorf("contentScannerFor: %s must be on or off, not %q", flag, v)
 	}
 	path := strings.TrimSpace(getenv("IMAGE_MALWARE_SHA256_FILE"))
 	if path == "" {

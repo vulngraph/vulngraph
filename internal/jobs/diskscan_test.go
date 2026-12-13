@@ -19,6 +19,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/diskscan"
 	"github.com/vulngraph/vulngraph/internal/distro"
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	engine "github.com/vulngraph/vulngraph/internal/scanner/diskscan"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
@@ -776,4 +777,70 @@ func TestJobsNeverImportCloudMutators(t *testing.T) {
 	require.NoError(t, err)
 	_, statErr := os.Stat("diskscan.go")
 	require.NoError(t, statErr, "the walk ran in the jobs package")
+}
+
+func contentScan(c *engine.ContentResult) func(context.Context, engine.BlockSource, engine.Limits) (engine.DiskResult, error) {
+	known := knownScan(1)
+	return func(ctx context.Context, src engine.BlockSource, lim engine.Limits) (engine.DiskResult, error) {
+		out, err := known(ctx, src, lim)
+		out.Contents = c
+		return out, err
+	}
+}
+
+// The walk is handed to the engine only when contents are on, and its result is
+// stored before the verdict that vouches for the volume, incomplete flag intact.
+func TestVolume_ContentsAreStoredBeforeTheResultAndKeepTheirCompleteness(t *testing.T) {
+	svc := newFakeDiskSvc(diskscan.DiskScanModeExistingSnapshots)
+	cloud := &fakeCloud{snaps: []engine.Snapshot{snapOld}}
+	var sawScanner bool
+	scan := contentScan(&engine.ContentResult{Complete: false, Reason: "more than 100000 files to examine", Files: 7})
+	w := newVolumeWorker(svc, cloud, "", func(ctx context.Context, src engine.BlockSource, lim engine.Limits) (engine.DiskResult, error) {
+		sawScanner = lim.Contents != nil
+		return scan(ctx, src, lim)
+	})
+	w.contents = contentscan.New(contentscan.Limits{}, nil)
+
+	require.NoError(t, w.Work(context.Background(), volumeJob(1)))
+
+	require.True(t, sawScanner)
+	require.Equal(t, []string{"contents", "packages", "record:"}, svc.events, "both are stored before the result that vouches for them")
+	require.Len(t, svc.contents, 1)
+	require.False(t, svc.contents[0].Complete)
+	require.Equal(t, "snap-1", svc.contents[0].SnapshotID)
+}
+
+func TestVolume_ContentsOffStoresNoContentsAndAsksForNone(t *testing.T) {
+	svc := newFakeDiskSvc(diskscan.DiskScanModeExistingSnapshots)
+	cloud := &fakeCloud{snaps: []engine.Snapshot{snapOld}}
+	var asked bool
+	w := newVolumeWorker(svc, cloud, "", func(ctx context.Context, src engine.BlockSource, lim engine.Limits) (engine.DiskResult, error) {
+		asked = lim.Contents != nil
+		return knownScan(1)(ctx, src, lim)
+	})
+	require.NoError(t, w.Work(context.Background(), volumeJob(1)))
+	require.False(t, asked)
+	require.Empty(t, svc.contents)
+}
+
+// A cached result from before contents were switched on has no contents, so it
+// is not replayed: the disk is read again.
+func TestVolume_ReplayWithoutContentsRereadsWhenContentsAreOn(t *testing.T) {
+	svc := newFakeDiskSvc(diskscan.DiskScanModeExistingSnapshots)
+	cloud := &fakeCloud{snaps: []engine.Snapshot{snapOld}}
+	reads := 0
+	scan := contentScan(&engine.ContentResult{Complete: true, Files: 3})
+	counting := func(ctx context.Context, src engine.BlockSource, lim engine.Limits) (engine.DiskResult, error) {
+		reads++
+		return scan(ctx, src, lim)
+	}
+	first := newVolumeWorker(svc, cloud, "", knownScan(1))
+	require.NoError(t, first.Work(context.Background(), volumeJob(1)))
+	require.Empty(t, svc.contents)
+
+	second := newVolumeWorker(svc, cloud, "", counting)
+	second.contents = contentscan.New(contentscan.Limits{}, nil)
+	require.NoError(t, second.Work(context.Background(), volumeJob(1)))
+	require.Equal(t, 1, reads, "the cache hit had no contents, so the disk was read")
+	require.Len(t, svc.contents, 1)
 }

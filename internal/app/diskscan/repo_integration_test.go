@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/db"
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	engine "github.com/vulngraph/vulngraph/internal/scanner/diskscan"
 )
 
@@ -216,4 +217,40 @@ func TestPGRepo_BundledImageSourceRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, vols, 1)
 	assert.Equal(t, SourceBundledImage, vols[0].SnapshotSource)
+}
+
+func TestPGRepo_ContentsRoundTripKeepsCompletenessAndNeverStoresValues(t *testing.T) {
+	ctx := context.Background()
+	pool := integrationPool(t)
+	svc := NewService(NewPGRepo(pool), &fakeConns{})
+	asset := "vm-contents-" + time.Now().Format("150405.000000")
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM disk_scan_contents WHERE asset_id = $1", asset) })
+	set := ContentSet{
+		AssetID: asset, VolumeRef: "vol-1", RunID: "run-1", SnapshotID: "snap-1",
+		Hits:     []contentscan.Hit{{Kind: contentscan.KindSecret, Rule: "github-token", Path: "/home/a/.env", Line: 3, Fingerprint: "0123456789abcdef"}},
+		Complete: false, Reason: "bound", Files: 12, ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
+	}
+	require.NoError(t, svc.RecordContents(ctx, set))
+
+	got, err := svc.Contents(ctx, []string{asset})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.True(t, set.ObservedAt.Equal(got[0].ObservedAt))
+	got[0].ObservedAt = set.ObservedAt
+	assert.Equal(t, set, got[0])
+
+	// A later scan replaces it, and an empty complete walk is stored as an empty list.
+	set.RunID, set.SnapshotID, set.Hits, set.Complete, set.Reason = "run-2", "snap-2", nil, true, ""
+	require.NoError(t, svc.RecordContents(ctx, set))
+	got, err = svc.Contents(ctx, []string{asset})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "snap-2", got[0].SnapshotID)
+	assert.True(t, got[0].Complete)
+	assert.Empty(t, got[0].Hits)
+
+	// An incomplete walk must say why.
+	bad := set
+	bad.Complete, bad.Reason = false, ""
+	require.ErrorIs(t, svc.RecordContents(ctx, bad), ErrInvalid)
 }

@@ -20,6 +20,7 @@ import (
 const (
 	defaultMaxVolumeBytes = 64 << 40
 	defaultMaxBytesRead   = 1 << 30
+	defaultMaxContentRead = 4 << 30
 	defaultMaxTotalBytes  = 512 << 20
 	defaultMaxFileBytes   = pkginventory.MaxRPMDBBytes
 
@@ -34,6 +35,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxBytesRead <= 0 {
 		l.MaxBytesRead = defaultMaxBytesRead
+	}
+	if l.MaxContentBytesRead <= 0 {
+		l.MaxContentBytesRead = defaultMaxContentRead
 	}
 	if l.MaxFileBytes <= 0 {
 		l.MaxFileBytes = defaultMaxFileBytes
@@ -84,6 +88,10 @@ func ScanDisk(ctx context.Context, src BlockSource, lim Limits) (DiskResult, err
 	br.remaining.Store(lim.MaxBytesRead)
 
 	var st scanState
+	if lim.Contents != nil {
+		st.contents = &budgetReader{ctx: ctx, r: src}
+		st.contents.remaining.Store(lim.MaxContentBytesRead)
+	}
 	cands := st.candidates(br, size)
 	for _, c := range cands {
 		if res, ok := st.scan(ctx, br, c, lim); ok {
@@ -102,6 +110,9 @@ type candidate struct{ offset, size int64 }
 // when none yields an inventory.
 type scanState struct {
 	overCap, readErr, encrypted, unsupportedFS, unsupportedPart, rootNoDB bool
+	// contents reads the disk for the contents walk under its own budget; nil
+	// when contents are not requested.
+	contents *budgetReader
 }
 
 func (s *scanState) note(err error) {
@@ -189,7 +200,12 @@ func (s *scanState) scan(ctx context.Context, r io.ReaderAt, c candidate, lim Li
 		s.readErr = true
 		return DiskResult{}, false
 	}
-	return DiskResult{Packages: inv.Packages, Ecosystem: eco, InventoryKnown: true, LanguageGap: true}, true
+	res := DiskResult{Packages: inv.Packages, Ecosystem: eco, InventoryKnown: true, LanguageGap: true}
+	if s.contents != nil {
+		cr := s.walkContents(ctx, c, head[:], lim)
+		res.Contents = &cr
+	}
+	return res, true
 }
 
 // openFS picks the reader by superblock magic: XFS announces itself at the
@@ -216,4 +232,15 @@ func hasOSPackages(pkgs []pkginventory.InstalledPackage) bool {
 		}
 	}
 	return false
+}
+
+// walkContents opens the root again over the contents budget and walks it. A
+// filesystem that will not reopen is an incomplete walk, never a clean one.
+func (s *scanState) walkContents(ctx context.Context, c candidate, head []byte, lim Limits) ContentResult {
+	sec := io.NewSectionReader(s.contents, c.offset, c.size)
+	fsys, err := openFS(sec, c.size, head)
+	if err != nil {
+		return ContentResult{Reason: "the filesystem could not be reopened for the contents walk"}
+	}
+	return scanContents(ctx, fsys, lim.Contents)
 }

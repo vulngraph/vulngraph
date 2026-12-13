@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
@@ -176,6 +177,13 @@ type Limits struct {
 	MaxBytesRead   int64
 	MaxFileBytes   int64
 	MaxTotalBytes  int64
+	// Contents, when set, makes ScanDisk also walk the root filesystem for
+	// secrets and known malware (ADR 096, 2026-12-13 amendment). Nil means the
+	// contents were not read, which DiskResult.Contents reports as nil.
+	Contents *contentscan.Scanner
+	// MaxContentBytesRead is the block-read budget of the contents walk, apart
+	// from MaxBytesRead so a large file tree cannot cost the package inventory.
+	MaxContentBytesRead int64
 }
 
 // DiskResult is the outcome of ScanDisk. Packages is meaningful only when
@@ -186,4 +194,7 @@ type DiskResult struct {
 	Gap            string
 	InventoryKnown bool
 	LanguageGap    bool
+	// Contents is nil when the contents were not read (not requested, or the
+	// root was not reached): unknown, never clean.
+	Contents *ContentResult
 }

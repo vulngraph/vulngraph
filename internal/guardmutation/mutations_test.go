@@ -6270,9 +6270,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestScanDisk_ContentsFindsSecretsAndSkipsSystemTrees", Pkg: "./internal/scanner/diskscan",
 		File: "internal/scanner/diskscan/contents.go",
-		Old:  "if contentSkipDirs[p] || strings.Contains(p, \"/node_modules/\") {",
-		New:  "if strings.Contains(p, \"/node_modules/\") {",
+		Old:  "if contentSkipDirs[p] {",
+		New:  "if false {",
 		Why:  "the walk enters the OS's own binary and library trees, so one disk costs the whole read budget on files no workload owns",
+	},
+	{
+		Guard: "TestScanDisk_ContentsReadsLanguagePackages", Pkg: "./internal/scanner/diskscan",
+		File: "internal/scanner/diskscan/contents.go",
+		Old:  "lang.read(p, k.ino, mode, size)\n",
+		New:  "\n",
+		Why:  "the walk never reads application manifests, so a VM reads as having no vulnerable application dependencies when none were looked at",
 	},
 	{
 		Guard: "TestScanDisk_ContentsMatchesMalwareHash", Pkg: "./internal/scanner/diskscan",

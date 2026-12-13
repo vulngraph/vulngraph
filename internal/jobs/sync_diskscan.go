@@ -130,6 +130,19 @@ func (o *inventoryOverlay) apply(ctx context.Context, c connector.Connector, res
 		}
 		stampDiskScan(vm, cands)
 		stampDiskContents(vm, cands)
+		for _, r := range cands {
+			if r.Source != asset.PackageInventoryDisk || r.Contents == nil || len(r.Contents.Packages) == 0 {
+				continue
+			}
+			langAssets, langEdges := pkginventory.InventoryGraph(vm.ID, vm.Type, r.Contents.Packages, now)
+			for _, pa := range langAssets {
+				if !known[pa.ID] {
+					known[pa.ID] = true
+					newAssets = append(newAssets, pa)
+				}
+			}
+			newEdges = append(newEdges, langEdges...)
+		}
 		best, ok := o.pick(vm.Metadata, cands)
 		if !ok {
 			stampGap(vm, cands)
@@ -277,8 +290,12 @@ func stampDiskContents(vm *asset.Asset, cands []InventoryRecord) {
 		vm.Metadata[asset.MetaDiskSecrets] = strings.Join(secrets, ",")
 		vm.Metadata[asset.MetaDiskMalware] = strings.Join(malware, ",")
 		vm.Metadata[asset.MetaDiskContents] = asset.DiskContentsIncomplete
+		vm.Metadata[asset.MetaDiskLanguagePackages] = asset.DiskContentsIncomplete
 		if r.Contents.Complete {
 			vm.Metadata[asset.MetaDiskContents] = asset.DiskContentsComplete
+			if r.Contents.PackageGap == "" {
+				vm.Metadata[asset.MetaDiskLanguagePackages] = asset.DiskContentsComplete
+			}
 		}
 		return
 	}

@@ -39,3 +39,41 @@ func TestImageContentScanner(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, s)
 }
+
+// MALWARE_RULES_FILE follows the same rule as the hash list: a rule file that
+// is missing, malformed or uses a construct the subset lacks does not stop the
+// worker, and every scan reports itself incomplete.
+func TestContentScanner_MalwareRulesFile(t *testing.T) {
+	env := func(path string) func(string) string {
+		return func(k string) string {
+			switch k {
+			case "IMAGE_CONTENT_SCAN":
+				return "on"
+			case "MALWARE_RULES_FILE":
+				return path
+			}
+			return ""
+		}
+	}
+	dir := t.TempDir()
+	unsupported := filepath.Join(dir, "pe.yar")
+	require.NoError(t, os.WriteFile(unsupported, []byte(`import "pe" rule r { condition: pe.is_dll }`), 0o600))
+	for _, path := range []string{"/nonexistent/rules.yar", unsupported} {
+		s, err := imageContentScanner(t.Context(), env(path))
+		require.NoError(t, err, path)
+		res := s.Start().Result()
+		require.False(t, res.Complete, path)
+		require.Contains(t, res.Reason, "MALWARE_RULES_FILE")
+	}
+
+	good := filepath.Join(dir, "good.yar")
+	require.NoError(t, os.WriteFile(good, []byte(`rule m { strings: $a = "MARK" condition: $a }`), 0o600))
+	s, err := imageContentScanner(t.Context(), env(good))
+	require.NoError(t, err)
+	z := s.Start()
+	require.NoError(t, z.File("/bin/x", 4, strings.NewReader("MARK")))
+	res := z.Result()
+	require.True(t, res.Complete)
+	require.Len(t, res.Hits, 1)
+	require.Equal(t, "yara:m", res.Hits[0].Rule)
+}

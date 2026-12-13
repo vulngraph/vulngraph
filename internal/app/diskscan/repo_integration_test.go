@@ -15,6 +15,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
 	engine "github.com/vulngraph/vulngraph/internal/scanner/diskscan"
+	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
 // Needs a Postgres with the migrations applied: the compose one, or any other
@@ -228,7 +229,9 @@ func TestPGRepo_ContentsRoundTripKeepsCompletenessAndNeverStoresValues(t *testin
 	set := ContentSet{
 		AssetID: asset, VolumeRef: "vol-1", RunID: "run-1", SnapshotID: "snap-1",
 		Hits:     []contentscan.Hit{{Kind: contentscan.KindSecret, Rule: "github-token", Path: "/home/a/.env", Line: 3, Fingerprint: "0123456789abcdef"}},
-		Complete: false, Reason: "bound", Files: 12, ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
+		Complete: false, Reason: "bound", Files: 12,
+		Packages:   []pkginventory.InstalledPackage{{Ecosystem: "npm", Name: "left-pad", Version: "1.3.0", Source: "opt/a/node_modules/left-pad/package.json"}},
+		PackageGap: "more than 50000 language packages", ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
 	}
 	require.NoError(t, svc.RecordContents(ctx, set))
 

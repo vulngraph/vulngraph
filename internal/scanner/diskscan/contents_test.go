@@ -73,3 +73,25 @@ func TestScanDisk_ContentsMatchesMalwareHash(t *testing.T) {
 }
 
 func sha256Of(b []byte) [32]byte { return sha256.Sum256(b) }
+
+// The file walk reads installed language packages with the image scanner's own
+// classifier: npm, PyPI and RubyGems, deduplicated, and a vendored tree's files
+// are not searched for secrets.
+func TestScanDisk_ContentsReadsLanguagePackages(t *testing.T) {
+	ghp := "ghp_" + strings.Repeat("a1B2", 9)
+	e := debianRoot(t)
+	e.WriteFile("opt/app/node_modules/left-pad/package.json", []byte(`{"name":"left-pad","version":"1.3.0"}`))
+	e.WriteFile("opt/app/node_modules/left-pad/leak.txt", []byte("TOKEN="+ghp+"\n"))
+	e.WriteFile("opt/venv/lib/python3.11/site-packages/requests-2.31.0.dist-info/METADATA", []byte("Metadata-Version: 2.1\nName: requests\nVersion: 2.31.0\n\nbody"))
+	e.WriteFile("var/lib/gems/3.1.0/specifications/rack-2.2.3.gemspec", []byte("# stub"))
+
+	res := scanWithContents(t, e.Bytes(), contentscan.New(contentscan.Limits{}, nil))
+	require.NotNil(t, res.Contents)
+	got := map[string]string{}
+	for _, p := range res.Contents.Packages {
+		got[p.Ecosystem+"/"+p.Name] = p.Version
+	}
+	assert.Equal(t, map[string]string{"npm/left-pad": "1.3.0", "PyPI/requests": "2.31.0", "RubyGems/rack": "2.2.3"}, got)
+	assert.Empty(t, res.Contents.PackageGap)
+	assert.Empty(t, res.Contents.Hits, "a vendored node_modules file is not searched for secrets")
+}

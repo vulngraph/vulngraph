@@ -99,8 +99,18 @@ disk scan read the root filesystem's files as well, behind its own switch.
    not replayed: the disk is read again. A changed-block reuse is allowed only when the base
    snapshot's walk exists, because the walk's reads are part of the touched extents the diff is
    compared with.
+7. **Language packages.** The same walk reads the manifests of npm, PyPI and RubyGems packages
+   and Go binaries (the image scan's classifier and parsers, with a 4 MiB manifest cap, 50,000
+   packages and a 512 MiB Go probe budget). They become `package` assets joined to the VM by
+   `runs_package` and are matched by the existing vulnerability sweep. `node_modules` is read for
+   packages but not searched for secrets. The VM's `disk_language_packages` key is `complete`
+   only for a complete walk with no package gap, and `incomplete` otherwise.
+8. **Rule files.** `MALWARE_RULES_FILE` adds file rules in a documented YARA subset (pure Go,
+   linear-time matching, one unsupported construct rejects the whole file). A match is a malware hit
+   named `yara:<rule>` with the file's SHA-256; a rule file that cannot be used makes every scan
+   incomplete. Images use it too.
 
 The scanner still parses untrusted disks without the master key, and the file walk adds no new
 parser: it uses the ext4 and XFS readers the package scan already runs. What it adds is more bytes
-of an attacker-controlled disk through a rule pack made of RE2 expressions, which the image scan
+of an attacker-controlled disk through a rule pack and an optional rule file, both made of RE2 expressions and bounded literals, which the image scan
 already accepts; threat 27 records it.

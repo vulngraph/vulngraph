@@ -467,7 +467,8 @@ func (v *volumeRun) recordKnown(ctx context.Context, snap engine.Snapshot, sourc
 	if contents != nil {
 		err := v.w.svc.RecordContents(ctx, diskscan.ContentSet{
 			AssetID: v.a.AssetID, VolumeRef: v.a.VolumeRef, RunID: v.a.RunID, SnapshotID: snap.ID,
-			Hits: contents.Hits, Complete: contents.Complete, Reason: contents.Reason, Files: contents.Files, ObservedAt: observed,
+			Hits: contents.Hits, Complete: contents.Complete, Reason: contents.Reason, Files: contents.Files,
+			Packages: contents.Packages, PackageGap: contents.PackageGap, ObservedAt: observed,
 		})
 		if err != nil {
 			return fmt.Errorf("recordKnown: %w", err)

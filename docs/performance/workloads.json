@@ -3965,7 +3965,9 @@
         "module:internal/scanner/imagevuln/imagevuln.go",
         "module:internal/scanner/imagevuln/layerwalk.go",
         "module:internal/scanner/imagevuln/osv_adapter.go",
-        "module:internal/scanner/imagevuln/registry.go"
+        "module:internal/scanner/imagevuln/registry.go",
+        "module:internal/scanner/yarasubset/parse.go",
+        "module:internal/scanner/yarasubset/yarasubset.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

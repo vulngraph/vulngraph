@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/scanner/yarasubset"
 )
 
 // Limits bounds one image's scan. A zero field takes its default.
@@ -36,6 +38,10 @@ type Limits struct {
 	MaxHashFileBytes int64
 	// MaxHashTotalBytes: bytes hashed across the image.
 	MaxHashTotalBytes int64
+	// MaxRuleFileBytes: larger files are not matched against the rule file.
+	MaxRuleFileBytes int64
+	// MaxRuleTotalBytes: bytes matched against the rule file across the image.
+	MaxRuleTotalBytes int64
 	// Deadline: wall time for the image's scan.
 	Deadline time.Duration
 }
@@ -48,6 +54,8 @@ const (
 	DefaultMaxHits           = 200
 	DefaultMaxHashFileBytes  = 64 << 20
 	DefaultMaxHashTotalBytes = 1 << 30
+	DefaultMaxRuleFileBytes  = 16 << 20
+	DefaultMaxRuleTotalBytes = 1 << 30
 	DefaultDeadline          = 2 * time.Minute
 )
 
@@ -69,6 +77,12 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxHashTotalBytes <= 0 {
 		l.MaxHashTotalBytes = DefaultMaxHashTotalBytes
+	}
+	if l.MaxRuleFileBytes <= 0 {
+		l.MaxRuleFileBytes = DefaultMaxRuleFileBytes
+	}
+	if l.MaxRuleTotalBytes <= 0 {
+		l.MaxRuleTotalBytes = DefaultMaxRuleTotalBytes
 	}
 	if l.Deadline <= 0 {
 		l.Deadline = DefaultDeadline
@@ -109,7 +123,7 @@ type Result struct {
 	Reason   string
 	Files    int
 	Bytes    int64
-	// MalwareListed is whether a malware list was configured.
+	// MalwareListed is whether a malware hash list or rule file was in use.
 	MalwareListed bool
 }
 
@@ -121,6 +135,29 @@ type Scanner struct {
 	// malwareGap is why a configured malware list is not in use, "" when it
 	// is or none was configured. Every scan is then incomplete with it.
 	malwareGap string
+	// rules is the optional rule file (a YARA subset); a match is a malware hit.
+	rules *yarasubset.RuleSet
+}
+
+// WithRules attaches rules to match every file against. Nil or empty is none.
+func (s *Scanner) WithRules(r *yarasubset.RuleSet) *Scanner {
+	if r.Len() > 0 {
+		s.rules = r
+	}
+	return s
+}
+
+// WithRulesUnavailable records that a configured rule file could not be used:
+// every scan is then incomplete for that reason, as for the hash list.
+func (s *Scanner) WithRulesUnavailable(reason string) *Scanner {
+	s.rules = nil
+	switch {
+	case s.malwareGap == "":
+		s.malwareGap = reason
+	case !strings.Contains(s.malwareGap, reason):
+		s.malwareGap += "; " + reason
+	}
+	return s
 }
 
 // New builds a scanner. malware may be nil (no list).
@@ -206,12 +243,13 @@ type Session struct {
 type budget struct {
 	files, hits   int
 	bytes, hashed int64
+	matched       int64
 	spent         bool
 }
 
 // Start begins one image's scan.
 func (s *Scanner) Start() *Session {
-	z := &Session{s: s, now: time.Now, res: Result{Complete: true, MalwareListed: len(s.malware) > 0},
+	z := &Session{s: s, now: time.Now, res: Result{Complete: true, MalwareListed: len(s.malware) > 0 || s.rules.Len() > 0},
 		seenHits: map[string]bool{}}
 	if s.malwareGap != "" {
 		z.Incomplete(s.malwareGap)
@@ -293,12 +331,17 @@ func (z *Session) file(path string, size int64, r io.Reader, removed bool) error
 		z.overBudget(removed, fmt.Sprintf("the image has more than %d bytes to hash for the malware list", lim.MaxHashTotalBytes))
 		return nil
 	}
-	if !searchable && !hashable {
+	matchable := z.s.rules.Len() > 0 && size <= lim.MaxRuleFileBytes
+	if matchable && b.matched+size > lim.MaxRuleTotalBytes {
+		z.overBudget(removed, fmt.Sprintf("the image has more than %d bytes to match against the rules", lim.MaxRuleTotalBytes))
+		return nil
+	}
+	if !searchable && !hashable && !matchable {
 		return nil
 	}
 	h := sha256.New()
 	var body []byte
-	if searchable {
+	if searchable || matchable {
 		var buf bytes.Buffer
 		n, err := io.Copy(&buf, io.LimitReader(r, size))
 		if err != nil {
@@ -306,8 +349,13 @@ func (z *Session) file(path string, size int64, r io.Reader, removed bool) error
 			return fmt.Errorf("File %s: %w", path, err)
 		}
 		body = buf.Bytes()
-		b.bytes += n
-		z.res.Bytes += n
+		if searchable {
+			b.bytes += n
+			z.res.Bytes += n
+		}
+		if matchable {
+			b.matched += n
+		}
 		h.Write(body)
 	} else {
 		n, err := io.Copy(h, io.LimitReader(r, size))
@@ -317,8 +365,19 @@ func (z *Session) file(path string, size int64, r io.Reader, removed bool) error
 		}
 		b.hashed += n
 	}
-	if searchable {
+	if searchable || matchable {
 		b.hashed += int64(len(body))
+	}
+	if matchable {
+		for _, m := range z.s.rules.Match(body) {
+			title := "Matches malware rule " + m.Rule
+			if m.Description != "" {
+				title += ": " + m.Description
+			}
+			z.add(Hit{Kind: KindMalware, Rule: "yara:" + m.Rule, Title: title, Path: path, Fingerprint: hex.EncodeToString(h.Sum(nil)), Removed: removed})
+		}
+	}
+	if searchable {
 		for _, hit := range findSecrets(path, body) {
 			hit.Removed = removed
 			z.add(hit)

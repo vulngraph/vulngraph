@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/scanner/yarasubset"
 )
 
 // Test values are built at run time from repeated characters, so the source
@@ -260,4 +263,61 @@ func TestRemovedFilesGetHalfTheDeadline(t *testing.T) {
 	require.Equal(t, "/app/.env", res.Hits[0].Path)
 	require.False(t, res.Hits[0].Removed)
 	require.Contains(t, res.Reason, "files a later layer deletes or replaces")
+}
+
+func TestRules_MatchIsAMalwareHit(t *testing.T) {
+	rules, err := yarasubset.Parse(`rule dropper { meta: description = "drops a payload" strings: $a = "PAYLOAD_MARKER" condition: $a }`)
+	require.NoError(t, err)
+	z := New(Limits{}, nil).WithRules(rules).Start()
+	require.NoError(t, z.File("/usr/bin/tool", 20, strings.NewReader("xx PAYLOAD_MARKER xx")))
+	require.NoError(t, z.File("/usr/bin/ok", 6, strings.NewReader("benign")))
+	res := z.Result()
+	require.Len(t, res.Hits, 1)
+	h := res.Hits[0]
+	assert.Equal(t, KindMalware, h.Kind)
+	assert.Equal(t, "yara:dropper", h.Rule)
+	assert.Equal(t, "/usr/bin/tool", h.Path)
+	assert.Contains(t, h.Title, "drops a payload")
+	assert.Len(t, h.Fingerprint, 64)
+	assert.True(t, res.MalwareListed)
+	assert.True(t, res.Complete)
+}
+
+func TestRules_MatchBinaryFilesTooLargeForSecretSearch(t *testing.T) {
+	rules, err := yarasubset.Parse(`rule m { strings: $a = "MARK" condition: $a }`)
+	require.NoError(t, err)
+	body := strings.Repeat("x", DefaultMaxFileBytes+10) + "MARK"
+	z := New(Limits{}, nil).WithRules(rules).Start()
+	require.NoError(t, z.File("/opt/big.bin", int64(len(body)), strings.NewReader(body)))
+	require.Len(t, z.Result().Hits, 1)
+}
+
+func TestRules_OverBudgetIsIncomplete(t *testing.T) {
+	rules, err := yarasubset.Parse(`rule m { strings: $a = "MARK" condition: $a }`)
+	require.NoError(t, err)
+	z := New(Limits{MaxRuleTotalBytes: 10}, nil).WithRules(rules).Start()
+	require.NoError(t, z.File("/a", 20, strings.NewReader(strings.Repeat("x", 20))))
+	res := z.Result()
+	assert.False(t, res.Complete)
+	assert.Contains(t, res.Reason, "match against the rules")
+}
+
+func TestRules_UnavailableMakesEveryScanIncomplete(t *testing.T) {
+	z := New(Limits{}, nil).WithRulesUnavailable("rule file unreadable").Start()
+	res := z.Result()
+	assert.False(t, res.Complete)
+	assert.Contains(t, res.Reason, "rule file unreadable")
+}
+
+func TestRules_FileWithOtherContentStillMatches(t *testing.T) {
+	rules, err := yarasubset.Parse(`rule m { strings: $a = "zzz" condition: $a }`)
+	require.NoError(t, err)
+	z := New(Limits{}, nil).WithRules(rules).Start()
+	body := "AKIAIOSFODNN7EXAMPLE zzz"
+	require.NoError(t, z.File("/home/u/f", int64(len(body)), strings.NewReader(body)))
+	kinds := map[string]bool{}
+	for _, h := range z.Result().Hits {
+		kinds[h.Kind] = true
+	}
+	assert.True(t, kinds[KindMalware])
 }

@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -339,4 +340,27 @@ func TestOverlay_DiskContentsOfAnotherSnapshotAreIgnored(t *testing.T) {
 	set.SnapshotID = "older"
 	res, _ := contentsOverlay(t, &set)
 	require.NotContains(t, res.Assets[0].Metadata, asset.MetaDiskContents)
+}
+
+// Language packages from the walk join the VM as package assets with runs_package
+// edges, and the VM says whether that list is everything or only what a bound left.
+func TestOverlay_DiskLanguagePackagesJoinTheVM(t *testing.T) {
+	set := contentSet(true)
+	set.Packages = []pkginventory.InstalledPackage{
+		{Ecosystem: "npm", Name: "left-pad", Version: "1.3.0", Source: "opt/app/node_modules/left-pad/package.json"},
+		{Ecosystem: "PyPI", Name: "requests", Version: "2.31.0"},
+	}
+	res, _ := contentsOverlay(t, &set)
+	require.Equal(t, asset.DiskContentsComplete, res.Assets[0].Metadata[asset.MetaDiskLanguagePackages])
+	var langEdges int
+	for _, e := range res.Edges {
+		if e.SrcID == "vm" && e.EdgeType == "runs_package" && (strings.HasPrefix(e.DstID, "pkg:npm/") || strings.HasPrefix(e.DstID, "pkg:pypi/")) {
+			langEdges++
+		}
+	}
+	require.Equal(t, 2, langEdges)
+
+	set.PackageGap = "more than 50000 language packages; the rest were not kept"
+	res, _ = contentsOverlay(t, &set)
+	require.Equal(t, asset.DiskContentsIncomplete, res.Assets[0].Metadata[asset.MetaDiskLanguagePackages], "a capped list is not everything installed")
 }

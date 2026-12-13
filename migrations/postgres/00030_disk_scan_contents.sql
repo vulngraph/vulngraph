@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS disk_scan_contents (
     complete    boolean     NOT NULL,
     reason      text        NOT NULL,
     files       integer     NOT NULL,
+    -- Language packages (npm, PyPI, RubyGems, Go) read from the same walk, and
+    -- why some were not (package_gap, empty when none were missed).
+    packages    jsonb       NOT NULL DEFAULT '[]'::jsonb,
+    package_gap text        NOT NULL DEFAULT '',
     observed_at timestamptz NOT NULL,
     PRIMARY KEY (asset_id, volume_ref)
 );

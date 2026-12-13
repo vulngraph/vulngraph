@@ -8,6 +8,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
 	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
+	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
 // ContentSet is what a disk scan found in one volume's files: the latest per
@@ -24,6 +25,10 @@ type ContentSet struct {
 	Complete   bool
 	Reason     string
 	Files      int
+	// Packages are the language packages the same walk read; PackageGap is why
+	// some were not ("" when none were missed).
+	Packages   []pkginventory.InstalledPackage
+	PackageGap string
 	ObservedAt time.Time
 }
 
@@ -80,9 +85,18 @@ func (r *PGRepo) PutContents(ctx context.Context, set ContentSet) error {
 	if err != nil {
 		return fmt.Errorf("PutContents: marshal: %w", err)
 	}
+	pkgs := set.Packages
+	if pkgs == nil {
+		pkgs = []pkginventory.InstalledPackage{}
+	}
+	pkgRaw, err := json.Marshal(pkgs)
+	if err != nil {
+		return fmt.Errorf("PutContents: marshal packages: %w", err)
+	}
 	err = r.q.UpsertDiskScanContents(ctx, sqlcgen.UpsertDiskScanContentsParams{
 		AssetID: set.AssetID, VolumeRef: set.VolumeRef, RunID: set.RunID, SnapshotID: set.SnapshotID,
-		Hits: raw, Complete: set.Complete, Reason: set.Reason, Files: int32(set.Files), ObservedAt: set.ObservedAt,
+		Hits: raw, Complete: set.Complete, Reason: set.Reason, Files: int32(set.Files),
+		Packages: pkgRaw, PackageGap: set.PackageGap, ObservedAt: set.ObservedAt,
 	})
 	if err != nil {
 		return fmt.Errorf("PutContents: %w", err)
@@ -101,9 +115,14 @@ func (r *PGRepo) ListContents(ctx context.Context, assetIDs []string) ([]Content
 		if err := json.Unmarshal(row.Hits, &hits); err != nil {
 			return nil, fmt.Errorf("ListContents: %s: %w", row.AssetID, err)
 		}
+		var pkgs []pkginventory.InstalledPackage
+		if err := json.Unmarshal(row.Packages, &pkgs); err != nil {
+			return nil, fmt.Errorf("ListContents: %s: packages: %w", row.AssetID, err)
+		}
 		out = append(out, ContentSet{
 			AssetID: row.AssetID, VolumeRef: row.VolumeRef, RunID: row.RunID, SnapshotID: row.SnapshotID,
-			Hits: hits, Complete: row.Complete, Reason: row.Reason, Files: int(row.Files), ObservedAt: row.ObservedAt,
+			Hits: hits, Complete: row.Complete, Reason: row.Reason, Files: int(row.Files),
+			Packages: pkgs, PackageGap: row.PackageGap, ObservedAt: row.ObservedAt,
 		})
 	}
 	return out, nil

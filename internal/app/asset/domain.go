@@ -113,6 +113,11 @@ const (
 	MetaDiskSecrets  = "disk_secrets"
 	MetaDiskMalware  = "disk_malware"
 
+	// MetaDiskLanguagePackages says whether the language packages read from the
+	// disk are everything installed (DiskContentsComplete) or only what a bound
+	// left (DiskContentsIncomplete). Absent: the files were not read.
+	MetaDiskLanguagePackages = "disk_language_packages"
+
 	DiskContentsComplete   = "complete"
 	DiskContentsIncomplete = "incomplete"
 

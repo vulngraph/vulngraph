@@ -388,7 +388,7 @@ findings.
   because the earlier layer still holds it. A finding names the file, line and a fingerprint, never the
   value; a scan that reached a cap says so ([configuration](configuration.md)).
 - **Secrets and malware on VM disks, if you opt in.** With `DISK_SCAN_ENABLED` and
-  `DISK_SCAN_CONTENTS=on`, the agentless disk scan also walks each VM's files with the same rules.
+  `DISK_SCAN_CONTENTS=on`, the agentless disk scan also walks each VM's files with the same rules, lists the npm, PyPI, RubyGems and Go packages it finds, and applies `MALWARE_RULES_FILE` (a YARA subset) when set.
   A credential becomes a node the VM holds, so it raises the VM's score; a walk that reached a bound
   says so, and a disk not walked reads as unknown ([ADR 096](adr/096-opt-in-vm-disk-scanning.md)).
 

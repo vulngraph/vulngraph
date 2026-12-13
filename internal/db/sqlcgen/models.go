@@ -300,6 +300,8 @@ type DiskScanContent struct {
 	Complete   bool
 	Reason     string
 	Files      int32
+	Packages   []byte
+	PackageGap string
 	ObservedAt time.Time
 }
 

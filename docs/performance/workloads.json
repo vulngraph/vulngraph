@@ -3922,6 +3922,7 @@
         "module:internal/scanner/iac/translate_aws_services.go",
         "module:internal/scanner/iac/translate_aws_storage.go",
         "module:internal/scanner/iac/translate_azure.go",
+        "module:internal/scanner/iac/translate_azure_webapp.go",
         "module:internal/scanner/iac/translate_gcp.go",
         "module:internal/scanner/iac/translate_gcp_gke.go"
       ],

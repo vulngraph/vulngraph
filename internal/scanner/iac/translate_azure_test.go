@@ -368,3 +368,31 @@ func TestPosture_AzureFileStorageHasNoBlobService(t *testing.T) {
 	}
 	requirePosture(t, strings.Replace(tf, "FileStorage", "StorageV2", 1), "azurerm_storage_account.sa", "azure-storage-blob-soft-delete-off", OutcomeViolates)
 }
+
+func TestPosture_AzureWebApp(t *testing.T) {
+	const app = "azurerm_linux_web_app.app"
+	web := func(body string) string {
+		return `resource "azurerm_linux_web_app" "app" {
+  name                = "app"
+  resource_group_name = "rg"
+  location            = "westeurope"
+  service_plan_id     = "plan"
+  site_config {
+` + body + `
+  }
+}`
+	}
+	runPostureCases(t, []postureCase{
+		{"https not forced", web(``), app, "azure-webapp-no-https-only", OutcomeViolates},
+		{"https forced", `resource "azurerm_linux_web_app" "app" {
+  name                = "app"
+  resource_group_name = "rg"
+  location            = "westeurope"
+  service_plan_id     = "plan"
+  https_only          = true
+  site_config {}
+}`, app, "azure-webapp-no-https-only", OutcomeClean},
+		{"old tls", web(`minimum_tls_version = "1.0"`), app, "azure-webapp-no-tls12", OutcomeViolates},
+		{"default tls", web(``), app, "azure-webapp-no-tls12", OutcomeClean},
+	})
+}

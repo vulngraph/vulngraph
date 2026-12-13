@@ -8,6 +8,7 @@ contain breaking changes; they are called out in its entry.
 ## [Unreleased]
 
 ### Added
+- ECR images that no workload runs yet are listed as `container_image` assets (newest 20 per repository, 500 per region) and scanned by the existing image-vulnerability sweep; an image that is also running stays one node.
 - The scenario coverage matrix now also covers CloudGoat (31 scenarios) and Stratus Red Team (103 attack techniques), each with its own checkout env var for the completeness test.
 - Compute Engine instance metadata (startup scripts included) is scanned for credentials (`gcp-gce-metadata-secret`), and `aws-iam-role-cross-account-no-external-id` flags a role another account can assume without `sts:ExternalId`. Credentials feed the same `exposed_secret` / `holds_secret` graph nodes.
 - EC2 user data is scanned for credentials (`aws-ec2-userdata-secret`). Findings become `exposed_secret` nodes joined by `holds_secret`; the script and the values are never stored, and an unreadable instance is unknown, not clean.

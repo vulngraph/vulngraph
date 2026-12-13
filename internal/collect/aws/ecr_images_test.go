@@ -1,0 +1,76 @@
+package aws
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ecr"
+	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type fakeECRImages struct {
+	repos  []ecrtypes.Repository
+	images map[string][]ecrtypes.ImageDetail
+	denied map[string]bool
+}
+
+func (f fakeECRImages) DescribeRepositories(context.Context, *ecr.DescribeRepositoriesInput, ...func(*ecr.Options)) (*ecr.DescribeRepositoriesOutput, error) {
+	return &ecr.DescribeRepositoriesOutput{Repositories: f.repos}, nil
+}
+
+func (f fakeECRImages) DescribeImages(_ context.Context, in *ecr.DescribeImagesInput, _ ...func(*ecr.Options)) (*ecr.DescribeImagesOutput, error) {
+	if f.denied[awssdk.ToString(in.RepositoryName)] {
+		return nil, errors.New("AccessDenied")
+	}
+	return &ecr.DescribeImagesOutput{ImageDetails: f.images[awssdk.ToString(in.RepositoryName)]}, nil
+}
+
+func detail(digest string, tags []string, pushed time.Time) ecrtypes.ImageDetail {
+	return ecrtypes.ImageDetail{ImageDigest: awssdk.String(digest), ImageTags: tags, ImagePushedAt: &pushed}
+}
+
+func TestCollectECRImageList(t *testing.T) {
+	now := time.Now()
+	f := fakeECRImages{
+		repos: []ecrtypes.Repository{
+			{RepositoryName: awssdk.String("app"), RepositoryUri: awssdk.String("1.dkr.ecr.eu-west-1.amazonaws.com/app")},
+			{RepositoryName: awssdk.String("locked"), RepositoryUri: awssdk.String("1.dkr.ecr.eu-west-1.amazonaws.com/locked")},
+		},
+		images: map[string][]ecrtypes.ImageDetail{"app": {
+			detail("sha256:old", []string{"v1"}, now.Add(-48*time.Hour)),
+			detail("sha256:new", []string{"v2"}, now.Add(-time.Hour)),
+			detail("not-a-digest", nil, now),
+		}},
+		denied: map[string]bool{"locked": true},
+	}
+	got, err := collectECRImageList(context.Background(), f, "eu-west-1", "1", now)
+	require.Error(t, err, "an unreadable repository is reported, not read as empty")
+	assert.Contains(t, err.Error(), "locked")
+	require.Len(t, got, 2, "what was readable is kept")
+	assert.Equal(t, "image/sha256:new", got[0].ID, "newest first")
+	assert.Equal(t, "1.dkr.ecr.eu-west-1.amazonaws.com/app:v2", got[0].Metadata["image_ref"])
+	assert.Equal(t, "sha256:new", got[0].Metadata["image_id"])
+	assert.Equal(t, "true", got[0].Metadata["in_registry"])
+}
+
+func TestCollectECRImageList_BoundsPerRepo(t *testing.T) {
+	now := time.Now()
+	var many []ecrtypes.ImageDetail
+	for i := 0; i < ecrImagesPerRepo+10; i++ {
+		many = append(many, detail(fmt.Sprintf("sha256:%03d", i), nil, now.Add(-time.Duration(i)*time.Minute)))
+	}
+	f := fakeECRImages{
+		repos:  []ecrtypes.Repository{{RepositoryName: awssdk.String("big"), RepositoryUri: awssdk.String("1.dkr.ecr.x/big")}},
+		images: map[string][]ecrtypes.ImageDetail{"big": many},
+	}
+	got, err := collectECRImageList(context.Background(), f, "r", "1", now)
+	require.NoError(t, err)
+	assert.Len(t, got, ecrImagesPerRepo)
+	assert.Equal(t, "image/sha256:000", got[0].ID)
+}

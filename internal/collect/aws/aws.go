@@ -452,6 +452,17 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					result.Assets = append(result.Assets, more...)
 				},
 				func() {
+					more, err := collectECRImages(ctx, rcfg, region, accountID, now)
+					if len(more) > 0 {
+						resultMu.Lock()
+						result.Assets = append(result.Assets, more...)
+						resultMu.Unlock()
+					}
+					if err != nil {
+						regionSkip(err, region, "ecr images")
+					}
+				},
+				func() {
 					more, partial, nodegroupsPartial, err := collectEKS(ctx, rcfg, region, accountID, now)
 					if err != nil {
 						regionSkip(err, region, "eks")

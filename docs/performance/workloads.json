@@ -901,6 +901,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/collect/aws/ecr_images.go",
         "module:internal/collect/aws/ecr_scanning.go",
         "module:internal/collect/aws/ecrauth.go"
       ],
@@ -1368,6 +1369,8 @@
         "collection:internal/collect/aws:Collect",
         "collection:internal/collect/aws:collectAll",
         "collection:internal/collect/aws:collectECR",
+        "collection:internal/collect/aws:collectECRImageList",
+        "collection:internal/collect/aws:collectECRImages",
         "collection:internal/collect/aws:collectECRRepos",
         "collection:internal/collect/aws:collectGlobalServices",
         "collection:internal/collect/aws:collectKMS",

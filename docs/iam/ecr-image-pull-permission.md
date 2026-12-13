@@ -97,3 +97,13 @@ A denied or failed `ListTasks`/`DescribeTasks`, `DescribeTaskDefinition` or
 `DescribeTargetGroups` keeps the services but marks the sweep partial and logs
 a warning: a missing image or load-balancer link is never read as "runs
 nothing" or "not exposed".
+
+## Registry images that nothing runs yet
+
+The collector also lists each ECR repository's newest 20 images (500 per
+region) as `container_image` assets, so the image-vulnerability sweep scans
+them before a workload deploys them. Listing needs `ecr:DescribeRepositories`
+and `ecr:DescribeImages`, which `SecurityAudit` grants; pulling them for the
+scan needs the same pull permissions as above. A repository whose images cannot
+be listed is reported as skipped, not as empty. An image that is also running
+is the same node (keyed by digest), with `in_registry` set.

@@ -100,8 +100,8 @@ rules:
     status: covered
     check_ids: [gcp-image-public]
   - match: cspm-gcp-compute-secrets-expose
-    status: missing
-    reason: Compute instance metadata and startup scripts are not scanned for secrets.
+    status: covered
+    check_ids: [gcp-gce-metadata-secret]
   - match: cspm-gcp-function-env-secrets
     status: covered
     check_ids: [gcp-function-env-plaintext-secret]

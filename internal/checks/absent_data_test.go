@@ -1278,6 +1278,12 @@ func TestChecksNeverFireOnAbsentData(t *testing.T) {
 			unknown:   map[string]string{},
 		},
 		{
+			name: "gcp-gce-metadata-secret", check: gcpGCEMetadataSecret,
+			violating: map[string]string{"metadata_secrets": "private-key:0123456789abcdef"},
+			compliant: map[string]string{"metadata_secrets": ""},
+			unknown:   map[string]string{},
+		},
+		{
 			name: "aws-ec2-userdata-secret", check: awsEC2UserDataSecret,
 			violating: map[string]string{"userdata_secrets": "private-key:0123456789abcdef"},
 			compliant: map[string]string{"userdata_secrets": ""},

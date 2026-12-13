@@ -15,6 +15,7 @@ import (
 var secretSources = []struct{ key, location string }{
 	{"plaintext_secret_env", "environment"},
 	{"userdata_secrets", "user_data"},
+	{"metadata_secrets", "instance_metadata"},
 }
 
 // AddExposedSecrets turns every workload that carries credentials into graph
@@ -36,7 +37,7 @@ func AddExposedSecrets(res *Result) {
 				sum := sha256.Sum256([]byte(w.ID + "\x00" + src.location + "\x00" + entry))
 				id := "exposed_secret:" + hex.EncodeToString(sum[:8])
 				name, rule := entry, ""
-				if src.location == "user_data" {
+				if src.location != "environment" {
 					rule, _, _ = strings.Cut(entry, ":")
 					name = rule
 				}

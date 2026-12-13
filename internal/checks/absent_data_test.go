@@ -1278,6 +1278,12 @@ func TestChecksNeverFireOnAbsentData(t *testing.T) {
 			unknown:   map[string]string{},
 		},
 		{
+			name: "aws-ec2-userdata-secret", check: awsEC2UserDataSecret,
+			violating: map[string]string{"userdata_secrets": "private-key:0123456789abcdef"},
+			compliant: map[string]string{"userdata_secrets": ""},
+			unknown:   map[string]string{},
+		},
+		{
 			name: "aws-ecs-container-privileged", check: awsECSContainerPrivileged,
 			violating: map[string]string{"privileged": "true"},
 			compliant: map[string]string{"privileged": "false"},

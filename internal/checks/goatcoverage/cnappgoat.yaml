@@ -6,8 +6,8 @@ rules:
     status: covered
     check_ids: [aws-iam-role-full-admin]
   - match: ciem-aws-iam-external-id-3rd-party-role
-    status: missing
-    reason: Role trust is collected, but no check flags a cross-account trust to a third party that lacks an sts:ExternalId condition.
+    status: covered
+    check_ids: [aws-iam-role-cross-account-no-external-id]
   - match: ciem-aws-iam-new-privileged-role
     status: partial
     check_ids: [aws-iam-role-full-admin]
@@ -56,8 +56,8 @@ rules:
     status: covered
     check_ids: [aws-sg-open-all-ports, aws-security-group-world-open-admin-port, aws-ec2-public-ip]
   - match: cspm-aws-ec2-secrets-expose
-    status: missing
-    reason: EC2 user data is not collected, so a secret written into it is invisible.
+    status: covered
+    check_ids: [aws-ec2-userdata-secret]
   - match: cspm-aws-lambda-env-secrets
     status: covered
     check_ids: [aws-lambda-env-plaintext-secret]

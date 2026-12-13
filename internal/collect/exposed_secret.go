@@ -9,41 +9,47 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-// AddExposedSecrets turns every workload that names plaintext credential
-// variables (the plaintext_secret_env metadata key) into graph structure: one
-// exposed_secret asset per variable, linked by a holds_secret edge, so the
-// credential raises the holder's risk score and answers "which workloads carry
-// a credential" in the graph engine.
+// secretSource is a metadata key a collector stamps with the credentials a
+// workload carries, and where they live. An entry is a variable name
+// (environment) or "rule:fingerprint" (a scanned script); never a value.
+var secretSources = []struct{ key, location string }{
+	{"plaintext_secret_env", "environment"},
+	{"userdata_secrets", "user_data"},
+}
+
+// AddExposedSecrets turns every workload that carries credentials into graph
+// structure: one exposed_secret asset per credential, linked by a holds_secret
+// edge, so the credential raises the holder's risk score and answers "which
+// workloads carry a credential" in the graph engine.
 //
-// The node carries the variable's name and the holder's id, never the value:
-// its id is a hash of both, scoped to the holder, so two workloads that share a
-// variable name stay separate nodes. A workload whose key is absent (environment
-// unreadable) or empty (read, clean) adds nothing.
+// The node's id is a hash of the holder, location and entry, so two workloads
+// sharing a variable name stay separate nodes. A workload whose key is absent
+// (unreadable) or empty (read, clean) adds nothing.
 func AddExposedSecrets(res *Result) {
 	n := len(res.Assets)
 	for _, w := range res.Assets[:n] {
-		for _, name := range strings.Split(w.Metadata["plaintext_secret_env"], ",") {
-			if name == "" {
-				continue
+		for _, src := range secretSources {
+			for _, entry := range strings.Split(w.Metadata[src.key], ",") {
+				if entry == "" {
+					continue
+				}
+				sum := sha256.Sum256([]byte(w.ID + "\x00" + src.location + "\x00" + entry))
+				id := "exposed_secret:" + hex.EncodeToString(sum[:8])
+				name, rule := entry, ""
+				if src.location == "user_data" {
+					rule, _, _ = strings.Cut(entry, ":")
+					name = rule
+				}
+				res.Assets = append(res.Assets, asset.Asset{
+					ID: id, Name: name, Type: "exposed_secret",
+					Provider: w.Provider, Region: w.Region, AccountID: w.AccountID,
+					Metadata:     map[string]string{"location": src.location, "rule": rule, "holder_type": w.Type},
+					DiscoveredAt: w.DiscoveredAt, LastSeen: w.LastSeen,
+				})
+				res.Edges = append(res.Edges, asset.Edge{
+					SrcID: w.ID, SrcType: w.Type, DstID: id, DstType: "exposed_secret", EdgeType: "holds_secret",
+				})
 			}
-			sum := sha256.Sum256([]byte(w.ID + "\x00" + name))
-			id := "exposed_secret:" + hex.EncodeToString(sum[:8])
-			res.Assets = append(res.Assets, asset.Asset{
-				ID:           id,
-				Name:         name,
-				Type:         "exposed_secret",
-				Provider:     w.Provider,
-				Region:       w.Region,
-				AccountID:    w.AccountID,
-				Metadata:     map[string]string{"location": "environment", "variable": name, "holder_type": w.Type},
-				DiscoveredAt: w.DiscoveredAt,
-				LastSeen:     w.LastSeen,
-			})
-			res.Edges = append(res.Edges, asset.Edge{
-				SrcID: w.ID, SrcType: w.Type,
-				DstID: id, DstType: "exposed_secret",
-				EdgeType: "holds_secret",
-			})
 		}
 	}
 	sort.SliceStable(res.Assets[n:], func(i, j int) bool { return res.Assets[n+i].ID < res.Assets[n+j].ID })

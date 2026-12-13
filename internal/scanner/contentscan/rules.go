@@ -83,3 +83,7 @@ func findSecrets(path string, body []byte) []Hit {
 func lineAt(body []byte, at int) int {
 	return bytes.Count(body[:at], []byte{'\n'}) + 1
 }
+
+// ScanText runs the secret rule pack over text that is not a file in an
+// image, such as an instance's user data. Hits carry fingerprints, never values.
+func ScanText(name string, body []byte) []Hit { return findSecrets(name, body) }

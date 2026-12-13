@@ -329,6 +329,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					regionSkip(err, region, "ec2 instance")
 					return
 				}
+				stampUserDataSecrets(ctx, client, instances)
 				complete(region, "ec2:instances", []string{"ec2_instance"}, len(instances))
 				ledger.coreSucceeded()
 				resultMu.Lock()

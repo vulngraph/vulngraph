@@ -37,3 +37,16 @@ func TestAddExposedSecrets(t *testing.T) {
 	AddExposedSecrets(&again)
 	assert.Equal(t, res.Assets, again.Assets, "deterministic ids")
 }
+
+func TestAddExposedSecrets_UserData(t *testing.T) {
+	res := Result{Assets: []asset.Asset{
+		{ID: "i-1", Type: "ec2_instance", Metadata: map[string]string{"userdata_secrets": "private-key:aaaa,github-token:bbbb"}},
+		{ID: "i-2", Type: "ec2_instance", Metadata: map[string]string{"userdata_secrets": ""}},
+	}}
+	AddExposedSecrets(&res)
+	require.Len(t, res.Edges, 2)
+	for _, a := range res.Assets[2:] {
+		assert.Equal(t, "user_data", a.Metadata["location"])
+		assert.NotEmpty(t, a.Metadata["rule"])
+	}
+}

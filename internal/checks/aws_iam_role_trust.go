@@ -32,6 +32,7 @@ func awsIAMRoleTrustChecks() []Check {
 		awsIAMRoleCrossAccountReadOnly,
 		awsIAMRoleServiceConfusedDeputy,
 		awsIAMRoleServiceTrustUnpinnedSource,
+		awsIAMRoleThirdPartyNoExternalID,
 	}
 }
 

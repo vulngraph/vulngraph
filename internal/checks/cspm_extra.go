@@ -337,6 +337,7 @@ func cspmExtraChecks() []Check {
 		// S3
 		// EC2
 		awsEC2NoIAMRole,
+		awsEC2UserDataSecret,
 		// Security groups
 		awsSGOpenDatabasePorts,
 		awsSGOpenAllPorts,

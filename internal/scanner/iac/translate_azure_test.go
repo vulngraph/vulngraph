@@ -394,5 +394,12 @@ func TestPosture_AzureWebApp(t *testing.T) {
 }`, app, "azure-webapp-no-https-only", OutcomeClean},
 		{"old tls", web(`minimum_tls_version = "1.0"`), app, "azure-webapp-no-tls12", OutcomeViolates},
 		{"default tls", web(``), app, "azure-webapp-no-tls12", OutcomeClean},
+		{"function app without https only", `resource "azurerm_linux_function_app" "fn" {
+  name                = "fn"
+  resource_group_name = "rg"
+  location            = "westeurope"
+  service_plan_id     = "plan"
+  site_config {}
+}`, "azurerm_linux_function_app.fn", "azure-webapp-no-https-only", OutcomeViolates},
 	})
 }

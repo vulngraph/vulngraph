@@ -9,6 +9,10 @@ var azureWebAppTranslators = map[string]translator{
 	"azurerm_linux_web_app":   {provider: asset.ProviderAzure, assetType: "azure_webapp", build: azWebApp},
 	"azurerm_windows_web_app": {provider: asset.ProviderAzure, assetType: "azure_webapp", build: azWebApp},
 	"azurerm_app_service":     {provider: asset.ProviderAzure, assetType: "azure_webapp", build: azWebApp},
+	// Function apps are App Service sites in ARM, so the collector lists them as web apps.
+	"azurerm_function_app":         {provider: asset.ProviderAzure, assetType: "azure_webapp", build: azWebApp},
+	"azurerm_linux_function_app":   {provider: asset.ProviderAzure, assetType: "azure_webapp", build: azWebApp},
+	"azurerm_windows_function_app": {provider: asset.ProviderAzure, assetType: "azure_webapp", build: azWebApp},
 }
 
 // azWebApp mirrors the web app collector: azurewebsites.net is always

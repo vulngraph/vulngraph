@@ -24,6 +24,6 @@ func TestUndirectedVarLengthCountStaysFast(t *testing.T) {
 	r := runParityQuery(svc.db, q, nil, true)
 	elapsed := time.Since(start)
 	require.Equal(t, "ok", r.class, r.err)
-	assert.Equal(t, [][]any{{int64(0), int64(6796874)}}, r.rows)
+	assert.Equal(t, [][]any{{int64(0), int64(7710101)}}, r.rows)
 	assert.Less(t, elapsed, 500*time.Millisecond*raceSlowdown, q)
 }

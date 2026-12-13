@@ -342,6 +342,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	result.Assets = append(result.Assets, pkgAssets...)
 	result.Edges = append(result.Edges, pkgEdges...)
 	applyPostureJoins(&result, projectID, settings, joinInputs{firewalls: firewallsKnown, instances: computeComplete, gke: gkeComplete}, now)
+	collect.AddExposedSecrets(&result)
 	return result, nil
 }
 

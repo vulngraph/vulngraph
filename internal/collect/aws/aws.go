@@ -606,6 +606,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	annotateRouting(result.Assets, routesByRegion)
 	annotateVolumeSnapshots(result.Assets, snapshotVolumesByRegion)
 	joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
+	collect.AddExposedSecrets(&result)
 
 	// Inventory coverage: EKS clusters GuardDuty reports threats about that this
 	// sweep's asset inventory does not contain. Runs last so it sees every asset

@@ -8,6 +8,7 @@ contain breaking changes; they are called out in its entry.
 ## [Unreleased]
 
 ### Added
+- Plaintext credentials in a workload's configuration are now graph nodes: an `exposed_secret` asset (variable name and holder only, never the value) linked by a `holds_secret` edge, so the holder's risk score rises and the graph answers "which workloads carry a credential". Fed by Lambda, ECS task definitions, Cloud Run and Cloud Functions environment variables.
 
 - Lambda environment secrets. The AWS collector reads each function's environment from the
   `ListFunctions` response it already makes and records only the names of variables that hold a

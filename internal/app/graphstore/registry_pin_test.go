@@ -38,6 +38,9 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		// false forever. graphschema.TestReachAndInheritTypesAreCritical is the
 		// invariant; this is the conscious pin.
 		"runs_image", "runs_container",
+		// holds_secret: workload→exposed_secret, a contents (DirReverse) edge on
+		// a small population, critical for the same starvation reason.
+		"holds_secret",
 		// member_of is critical-tier. It is not a Reach type, so the
 		// invariant test does not force the tier — this is the deliberate choice:
 		// the bulk tier's shared cap is at its limit and starves alphabetically-late
@@ -109,6 +112,9 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		// Run services, which RunsImage's K8sWorkload source would drop at COPY.
 		"RunsImageAsset",
 		"RunsImage",
+		// HoldsSecret: workload→exposed_secret, so "which workloads carry a
+		// plaintext credential" is answerable in the graph engine.
+		"HoldsSecret",
 		// The identity graph. FederatedAccessAsset reroutes the label-promotion
 		// class (human_identity carries the catch-all Asset label against a
 		// Repo→IamRole table). MemberOf/MemberOfGroup are the human→group→group chain that puts
@@ -159,6 +165,8 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		// RunsImageAsset: expanding an ECS / Cloud Run image reaches the
 		// service running it, exactly as RunsImage does for a pod.
 		"RunsImageAsset",
+		// HoldsSecret: expanding a workload reaches the credentials it carries.
+		"HoldsSecret",
 		// ExecutesAsK8sWorkload: ExecutesAs (the Asset-sourced half of the same edge
 		// type) is in the expand view; without this half, expanding an EC2 instance
 		// shows its IAM role and expanding a pod shows nothing.

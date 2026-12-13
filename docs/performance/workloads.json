@@ -1942,6 +1942,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/collect/collect.go",
+        "module:internal/collect/exposed_secret.go",
         "module:internal/collect/kubernetes_identity.go",
         "module:internal/collect/image.go"
       ],

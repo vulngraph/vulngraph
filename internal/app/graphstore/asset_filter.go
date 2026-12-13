@@ -35,6 +35,7 @@ var retentionEdgeTypes = func() map[string]bool {
 		// survive the prune or the edge is dropped as endpointAbsent and the pod
 		// half of "where does this package run" goes missing.
 		"runs_image",
+		"holds_secret", // workload→exposed_secret: both ends must survive the prune
 		"binds",
 		// contains_data (DSPM). ContainsData is a Loaded rel the DSPM route's
 		// Cypher traverses, but a data-bearing asset that is score-0 and not in

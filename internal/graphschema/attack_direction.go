@@ -54,6 +54,7 @@ var (
 		"allows_action":   true,
 		"runs_package":    true,
 		"runs_image":      true,
+		"holds_secret":    true,
 		"runs_container":  true,
 		"depends_on":      true,
 		"contains_data":   true,

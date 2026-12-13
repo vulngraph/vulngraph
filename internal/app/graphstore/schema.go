@@ -107,6 +107,7 @@ CREATE REL TABLE IF NOT EXISTS InSubnet(FROM Asset TO Subnet, via STRING);
 CREATE REL TABLE IF NOT EXISTS MemberOfZone(FROM Asset TO DNSZone, via STRING);
 CREATE REL TABLE IF NOT EXISTS RunsImage(FROM K8sWorkload TO Asset, image_ref STRING);
 CREATE REL TABLE IF NOT EXISTS RunsImageAsset(FROM Asset TO Asset, image_ref STRING);
+CREATE REL TABLE IF NOT EXISTS HoldsSecret(FROM Asset TO Asset, via STRING);
 CREATE REL TABLE IF NOT EXISTS RunsContainer(FROM Asset TO Asset, via STRING);
 CREATE REL TABLE IF NOT EXISTS ContainsData(FROM Asset TO DataClass, classification STRING, confidence STRING);
 CREATE REL TABLE IF NOT EXISTS MemberOf(FROM Asset TO ` + "`Group`" + `, via STRING);
@@ -218,6 +219,7 @@ var edgeUnwindQ = map[string]string{
 	"RunsImageAsset": `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:RunsImageAsset {image_ref: r.image_ref}]->(d)`,
 	"MemberOf":       "UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:`Group` {id: r.dst}) CREATE (s)-[:MemberOf {via: r.via}]->(d)",
 	"MemberOfGroup":  "UNWIND $rows AS r MATCH (s:`Group` {id: r.src}), (d:`Group` {id: r.dst}) CREATE (s)-[:MemberOfGroup {via: r.via}]->(d)",
+	"HoldsSecret":    `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:HoldsSecret {via: r.via}]->(d)`,
 	"RunsContainer":  `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:RunsContainer {via: r.via}]->(d)`,
 	"Owns":           `UNWIND $rows AS r MATCH (s:CloudAccount {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:Owns {via: r.via}]->(d)`,
 	"OwnsAsset":      `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Repo {id: r.dst}) CREATE (s)-[:OwnsAsset {via: r.via}]->(d)`,

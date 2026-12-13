@@ -94,8 +94,8 @@ rules:
 
   # ---- CSPM (GCP) ----
   - match: cspm-gcp-cloudbuild-build-secrets
-    status: missing
-    reason: There is no Cloud Build collector, so build configuration is not read.
+    status: covered
+    check_ids: [gcp-cloudbuild-trigger-secret]
   - match: cspm-gcp-compute-public-image-registry
     status: covered
     check_ids: [gcp-image-public]

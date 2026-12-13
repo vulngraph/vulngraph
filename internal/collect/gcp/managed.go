@@ -65,6 +65,18 @@ func collectManaged(ctx context.Context, projectID string, now time.Time, result
 		result.Assets = append(result.Assets, assets...)
 		return nil
 	})
+	bestEffort(ctx, result, "gcp cloudbuild", func() error {
+		c, err := newCloudBuildClient(ctx)
+		if err != nil {
+			return err
+		}
+		assets, err := collectCloudBuild(ctx, c, projectID, now)
+		if err != nil {
+			return err
+		}
+		result.Assets = append(result.Assets, assets...)
+		return nil
+	})
 	// External Forwarding Rules are GCP cloud load balancer VIPs — each is a
 	// direct internet entry point.
 	bestEffort(ctx, result, "gcp forwardingrules", func() error {

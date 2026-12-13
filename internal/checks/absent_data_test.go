@@ -1278,6 +1278,12 @@ func TestChecksNeverFireOnAbsentData(t *testing.T) {
 			unknown:   map[string]string{},
 		},
 		{
+			name: "gcp-cloudbuild-trigger-secret", check: gcpCloudBuildTriggerSecret,
+			violating: map[string]string{"plaintext_secret_env": "DB_PASSWORD", "config_secrets": ""},
+			compliant: map[string]string{"plaintext_secret_env": "", "config_secrets": ""},
+			unknown:   map[string]string{},
+		},
+		{
 			name: "gcp-gce-metadata-secret", check: gcpGCEMetadataSecret,
 			violating: map[string]string{"metadata_secrets": "private-key:0123456789abcdef"},
 			compliant: map[string]string{"metadata_secrets": ""},

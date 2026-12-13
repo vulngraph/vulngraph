@@ -339,6 +339,7 @@ func cspmExtraChecks() []Check {
 		awsEC2NoIAMRole,
 		awsEC2UserDataSecret,
 		gcpGCEMetadataSecret,
+		gcpCloudBuildTriggerSecret,
 		// Security groups
 		awsSGOpenDatabasePorts,
 		awsSGOpenAllPorts,

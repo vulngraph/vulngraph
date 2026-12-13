@@ -16,6 +16,7 @@ var secretSources = []struct{ key, location string }{
 	{"plaintext_secret_env", "environment"},
 	{"userdata_secrets", "user_data"},
 	{"metadata_secrets", "instance_metadata"},
+	{"config_secrets", "build_config"},
 }
 
 // AddExposedSecrets turns every workload that carries credentials into graph

@@ -307,12 +307,14 @@
         "module:internal/checks/aws_dms.go",
         "module:internal/checks/aws_docdb_neptune.go",
         "module:internal/checks/aws_ec2_posture.go",
+        "module:internal/checks/aws_ec2_userdata.go",
         "module:internal/checks/aws_edge_tls.go",
         "module:internal/checks/aws_efs_fsx.go",
         "module:internal/checks/aws_elasticache.go",
         "module:internal/checks/aws_elb.go",
         "module:internal/checks/aws_emr_appsync_beanstalk.go",
         "module:internal/checks/aws_iam_groups.go",
+        "module:internal/checks/aws_iam_external_id.go",
         "module:internal/checks/aws_iam_inline_policies.go",
         "module:internal/checks/aws_iam_observed.go",
         "module:internal/checks/aws_iam_policies.go",
@@ -385,8 +387,10 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/checks/gcp_cloudbuild_secret.go",
         "module:internal/checks/gcp_cloudsql.go",
         "module:internal/checks/gcp_compute.go",
+        "module:internal/checks/gcp_gce_metadata_secret.go",
         "module:internal/checks/gcp_data.go",
         "module:internal/checks/gcp_gke.go",
         "module:internal/checks/gcp_gke_nodes.go",
@@ -879,6 +883,7 @@
         "module:internal/collect/aws/autoscaling.go",
         "module:internal/collect/aws/ec2_fields.go",
         "module:internal/collect/aws/instances.go",
+        "module:internal/collect/aws/instances_userdata.go",
         "module:internal/collect/aws/protocol_fixture_integration.go",
         "module:internal/collect/aws/launch_templates.go"
       ],
@@ -2159,8 +2164,11 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "collection:internal/collect/gcp:collectCloudBuild",
         "collection:internal/collect/gcp:collectFunctions",
-        "module:internal/collect/gcp/functions.go"
+        "module:internal/collect/gcp/cloudbuild.go",
+        "module:internal/collect/gcp/functions.go",
+        "module:internal/collect/gcp/metadata_secrets.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

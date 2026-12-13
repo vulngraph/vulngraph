@@ -68,6 +68,7 @@ also stay unknown. A bucket with prevention explicitly `enforced` needs no ances
 | `cloudresourcemanager.organizations.get` | `resourcemanager.organizations.get` | **Organization role** | GCP 1.2 |
 | `accesscontextmanager.accessPolicies.list`, `servicePerimeters.list` | `accesscontextmanager.policies.list`, `accesscontextmanager.servicePerimeters.list` | **Organization role** | GCP 3.8 |
 | `cloudfunctions.functions.list`, `run.services.list` (environment variables) | already granted for the function and Cloud Run inventory | Viewer / [Cloud Run](gcp-cloud-run-permissions.md) | GCP 1.18 |
+| `cloudbuild.buildtriggers.list` (inline build steps, substitutions) | `cloudbuild.buildtriggers.list` | Viewer | CNAPPgoat cloud-build secrets |
 | `osconfig.inventories.list` (available packages) | already granted for VM software inventory | see [vm-software-inventory.md](vm-software-inventory.md) | GCP 4.12 |
 | Admin SDK Directory `users.list` (`isEnrolledIn2Sv`) | the Workspace connector's existing `admin.directory.user.readonly` scope | Workspace connector | GCP 1.3 |
 

@@ -2028,7 +2028,9 @@
       "status": "unmeasured",
       "entries": [
         "collection:internal/collect/gcp:collectArtifactRegistry",
-        "module:internal/collect/gcp/artifactregistry.go"
+        "collection:internal/collect/gcp:collectRegistryImages",
+        "module:internal/collect/gcp/artifactregistry.go",
+        "module:internal/collect/gcp/artifactregistry_images.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

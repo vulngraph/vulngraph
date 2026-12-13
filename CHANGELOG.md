@@ -8,6 +8,7 @@ contain breaking changes; they are called out in its entry.
 ## [Unreleased]
 
 ### Added
+- Artifact Registry Docker images that no workload runs yet are listed as `container_image` assets and scanned, as ECR images are. The secret rule pack gains fifteen provider formats (npm, PyPI, Google API key, SendGrid, Shopify, DigitalOcean, Terraform Cloud, Docker Hub, Databricks, Grafana, Postman, Linear, Anthropic, OpenAI project key, Azure storage connection string).
 - ECR images that no workload runs yet are listed as `container_image` assets (newest 20 per repository, 500 per region) and scanned by the existing image-vulnerability sweep; an image that is also running stays one node.
 - The scenario coverage matrix now also covers CloudGoat (31 scenarios) and Stratus Red Team (103 attack techniques), each with its own checkout env var for the completeness test.
 - Compute Engine instance metadata (startup scripts included) is scanned for credentials (`gcp-gce-metadata-secret`), and `aws-iam-role-cross-account-no-external-id` flags a role another account can assume without `sts:ExternalId`. Credentials feed the same `exposed_secret` / `holds_secret` graph nodes.

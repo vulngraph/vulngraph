@@ -36,6 +36,33 @@ func scanOne(t *testing.T, path, body string) []Hit {
 	return res.Hits
 }
 
+// Each added format must be hit once, built at run time from pieces.
+func TestFindSecrets_WiderProviderFormats(t *testing.T) {
+	take := func(unit string, n int) string { return rep(unit, n/len(unit)+1)[:n] }
+	for rule, value := range map[string]string{
+		"npm-token":             "npm" + "_" + take("aB3", 36),
+		"pypi-token":            "pypi-AgEIcHlwaS5vcmc" + take("Ab9_", 60),
+		"google-api-key":        "AI" + "za" + take("Sy9", 35),
+		"sendgrid-key":          "S" + "G." + take("aB1", 22) + "." + take("cD2", 43),
+		"shopify-token":         "shp" + "at_" + take("a1b2", 32),
+		"digitalocean-token":    "dop" + "_v1_" + take("a1b2", 64),
+		"terraform-cloud-token": take("aB1", 14) + ".atlas" + "v1." + take("Zy9_", 64),
+		"dockerhub-token":       "dckr" + "_pat_" + take("aB3", 27),
+		"databricks-token":      "da" + "pi" + take("a1b2", 32),
+		"grafana-token":         "gl" + "sa_" + take("aB3", 32) + "_" + take("a1b2", 8),
+		"postman-key":           "PM" + "AK-" + take("a1b2", 24) + "-" + take("a1b2", 34),
+		"linear-key":            "lin" + "_api_" + take("aB3", 40),
+		"anthropic-key":         "sk-" + "ant-api03-" + take("Ab9_", 90),
+		"openai-project-key":    "sk-" + "proj-" + take("Ab9_", 56),
+		"azure-storage-key":     "DefaultEndpointsProtocol=https;AccountName=acct" + "name;AccountKey=" + take("aB3/", 86) + "==",
+	} {
+		hits := scanOne(t, "app/config.env", "VALUE="+value+"\n")
+		require.Len(t, hits, 1, rule)
+		require.Equal(t, rule, hits[0].Rule)
+		require.Len(t, hits[0].Fingerprint, 16)
+	}
+}
+
 func TestFindSecrets_ProviderFormats(t *testing.T) {
 	for rule, body := range map[string]string{
 		"github-token":            "token=" + ghToken + "\n",

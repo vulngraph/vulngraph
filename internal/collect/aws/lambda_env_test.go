@@ -31,7 +31,7 @@ func TestLambdaSecretEnv(t *testing.T) {
 		{"secret-named literal", envOf(map[string]string{"DB_PASSWORD": "hunter2hunter2", "TABLE": "orders"}), []string{"DB_PASSWORD"}, true},
 		{"reference to a secret is not a secret", envOf(map[string]string{"DB_PASSWORD": "arn:aws:secretsmanager:eu-west-1:111122223333:secret:db", "TOKEN_FILE": "/run/token"}), nil, true},
 		{"short placeholder is not a secret", envOf(map[string]string{"API_KEY": "changeme"}), nil, true},
-		{"sorted names", envOf(map[string]string{"B_TOKEN": "0123456789abcdef", "A_SECRET": "0123456789abcdef"}), []string{"A_SECRET", "B_TOKEN"}, true},
+		{"sorted names", envOf(map[string]string{"B_TOKEN": "aaaaaaaaaaaaaaaa", "A_SECRET": "aaaaaaaaaaaaaaaa"}), []string{"A_SECRET", "B_TOKEN"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := lambdaSecretEnv(tc.fn)

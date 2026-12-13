@@ -1,8 +1,8 @@
 package collect
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"fmt"
+	"hash/fnv"
 	"sort"
 	"strings"
 
@@ -40,8 +40,9 @@ func AddExposedSecrets(res *Result) {
 				if entry == "" {
 					continue
 				}
-				sum := sha256.Sum256([]byte(w.ID + "\x00" + src.location + "\x00" + entry))
-				id := "exposed_secret:" + hex.EncodeToString(sum[:8])
+				h := fnv.New64a()
+				_, _ = h.Write([]byte(w.ID + "\x00" + src.location + "\x00" + entry))
+				id := fmt.Sprintf("exposed_secret:%016x", h.Sum64())
 				name, rule, path := entry, "", ""
 				if src.location != "environment" {
 					var rest string

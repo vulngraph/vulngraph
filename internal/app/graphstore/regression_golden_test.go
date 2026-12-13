@@ -68,6 +68,11 @@ var volatileRE = regexp.MustCompile(`(?i)\b(random|current_date|current_timestam
 // the columns, the row count and a hash of the rows in the order returned
 // (the native engine's order is deterministic for one graph).
 func answer(q string, r parityResult) string {
+	// Which bound a heavy query reaches first, memory or the clock, depends on the
+	// host (the race detector's run is slower), so both are one pinned outcome.
+	if r.class == "timeout" || strings.Contains(r.err, "exceeded a resource limit") {
+		return "bounded: the engine stopped the query at a resource bound"
+	}
 	if r.class != "ok" {
 		msg := r.err
 		for _, p := range []string{"explore: invalid graph query: ", "compile: ", "run: "} {

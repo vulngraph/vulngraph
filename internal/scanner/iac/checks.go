@@ -100,6 +100,11 @@ var BespokeRuleIDs = map[string]bool{
 	ruleDockerSecretEnv:                      true,
 	ruleDockerSecretLiteral:                  true,
 	ruleDockerInsecureTLS:                    true,
+	ruleCISecret:                             true,
+	ruleCIPipeToShell:                        true,
+	ruleCIUnpinnedImg:                        true,
+	ruleCIPrivileged:                         true,
+	ruleCIInsecureTLS:                        true,
 }
 
 // Produces reports whether a scan can still raise ruleID: a bespoke rule or

@@ -3902,6 +3902,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/scanner/iac/checks.go",
+        "module:internal/scanner/iac/ciconfig.go",
         "module:internal/scanner/iac/cloudformation.go",
         "module:internal/scanner/iac/dockerfile.go",
         "module:internal/scanner/iac/iac.go",

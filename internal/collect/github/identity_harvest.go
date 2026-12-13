@@ -100,6 +100,9 @@ func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token strin
 			}
 			var dockerfiles []string
 			for p, content := range files {
+				if iacscan.IsCIConfig(p) {
+					repoFindings = append(repoFindings, ciConfigFindings(r, p, content, now)...)
+				}
 				if isDockerfile(p) {
 					if isBuildRecipe(content) {
 						dockerfiles = append(dockerfiles, p)
@@ -159,6 +162,20 @@ func dockerfileFindings(r repo, p, content string, now time.Time) []finding.Find
 	return out
 }
 
+// ciConfigFindings runs the pipeline rules over one CI definition. The file
+// is still harvested for identifiers afterwards; a fixture is skipped.
+func ciConfigFindings(r repo, p, content string, now time.Time) []finding.Finding {
+	if isTestFixturePath(p) {
+		return nil
+	}
+	issues := iacscan.ScanCIConfig(p, content)
+	out := make([]finding.Finding, 0, len(issues))
+	for _, is := range issues {
+		out = append(out, iacFinding(r, "ci_config", is, now))
+	}
+	return out
+}
+
 // fetchHarvestFiles lists a repo's tree once and returns the contents of as
 // many candidate files as the cap allows.
 func (c *Collector) fetchHarvestFiles(ctx context.Context, baseURL, token string, r repo) map[string]string {
@@ -213,5 +230,5 @@ func harvestCandidate(p string) bool {
 			return false
 		}
 	}
-	return dockerfile || harvestExtensions[strings.ToLower(path.Ext(p))]
+	return dockerfile || iacscan.IsCIConfig(p) || harvestExtensions[strings.ToLower(path.Ext(p))]
 }

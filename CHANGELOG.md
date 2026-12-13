@@ -8,6 +8,7 @@ contain breaking changes; they are called out in its entry.
 ## [Unreleased]
 
 ### Added
+- The scenario coverage matrix now also covers CloudGoat (31 scenarios) and Stratus Red Team (103 attack techniques), each with its own checkout env var for the completeness test.
 - Compute Engine instance metadata (startup scripts included) is scanned for credentials (`gcp-gce-metadata-secret`), and `aws-iam-role-cross-account-no-external-id` flags a role another account can assume without `sts:ExternalId`. Credentials feed the same `exposed_secret` / `holds_secret` graph nodes.
 - EC2 user data is scanned for credentials (`aws-ec2-userdata-secret`). Findings become `exposed_secret` nodes joined by `holds_secret`; the script and the values are never stored, and an unreadable instance is unknown, not clean.
 - Plaintext credentials in a workload's configuration are now graph nodes: an `exposed_secret` asset (variable name and holder only, never the value) linked by a `holds_secret` edge, so the holder's risk score rises and the graph answers "which workloads carry a credential". Fed by Lambda, ECS task definitions, Cloud Run and Cloud Functions environment variables.

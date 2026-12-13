@@ -23,6 +23,22 @@ import (
 //go:embed cnappgoat.yaml
 var cnappgoatYAML []byte
 
+//go:embed cloudgoat.yaml
+var cloudgoatYAML []byte
+
+//go:embed stratus.yaml
+var stratusYAML []byte
+
+// Corpus names accepted by LoadNamed.
+const (
+	CNAPPgoat = "cnappgoat"
+	CloudGoat = "cloudgoat"
+	Stratus   = "stratus"
+)
+
+// Names lists the corpora in a stable order.
+func Names() []string { return []string{CNAPPgoat, CloudGoat, Stratus} }
+
 // Status is how far graph flags the flaw one scenario plants.
 type Status string
 
@@ -58,12 +74,26 @@ type Corpus struct {
 
 // Load parses the embedded CNAPPgoat mapping strictly: an unknown key is an
 // error, so a misspelt field cannot read as a gap.
-func Load() (Corpus, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(cnappgoatYAML))
+func Load() (Corpus, error) { return LoadNamed(CNAPPgoat) }
+
+// LoadNamed parses one embedded corpus mapping strictly.
+func LoadNamed(name string) (Corpus, error) {
+	var src []byte
+	switch name {
+	case CNAPPgoat:
+		src = cnappgoatYAML
+	case CloudGoat:
+		src = cloudgoatYAML
+	case Stratus:
+		src = stratusYAML
+	default:
+		return Corpus{}, fmt.Errorf("LoadNamed: unknown corpus %q", name)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(src))
 	dec.KnownFields(true)
 	var c Corpus
 	if err := dec.Decode(&c); err != nil {
-		return Corpus{}, fmt.Errorf("Load: %w", err)
+		return Corpus{}, fmt.Errorf("LoadNamed %s: %w", name, err)
 	}
 	return c, nil
 }

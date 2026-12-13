@@ -1,0 +1,115 @@
+corpus: CloudGoat scenarios
+source: https://github.com/RhinoSecurityLabs/cloudgoat
+rules:
+  # IDs are <platform>-<scenario directory>. Declared from reading each
+  # scenario's README against the registry; none was deployed.
+  - match: aws-agentcore_identity_confusion
+    status: partial
+    check_ids: [aws-agentcore-gateway-no-inbound-auth]
+    reason: The iam:PassRole path to an agent runtime role is a CIEM matter; the confused-deputy hop between agent and tools is not modelled.
+  - match: aws-beanstalk_secrets
+    status: missing
+    reason: Elastic Beanstalk environment variables are not collected, so a secret in one is invisible.
+  - match: aws-bedrock_agent_hijacking
+    status: missing
+    reason: Bedrock agents and their action groups are not collected.
+  - match: aws-cloud_breach_s3
+    status: partial
+    check_ids: [aws-ec2-imdsv2-not-required, aws-ec2-public-ip]
+    reason: The IMDSv1 exposure and public host are flagged; the reverse-proxy SSRF in the application is not.
+  - match: aws-codebuild_secrets
+    status: partial
+    check_ids: [aws-codebuild-plaintext-aws-credentials]
+    reason: Credentials in a CodeBuild project are flagged when they are an AWS key pair; the SSH keys in SSM parameters are not read.
+  - match: aws-data_secrets
+    status: partial
+    check_ids: [aws-lambda-env-plaintext-secret, aws-ec2-userdata-secret]
+    reason: Secrets in function environments and user data are flagged; the scenario's other hiding places (parameters, bucket contents) are not read.
+  - match: aws-detection_evasion
+    status: missing
+    reason: Evading detection is an audit-log matter; no CloudTrail event detection exists.
+  - match: aws-ec2_ssrf
+    status: covered
+    check_ids: [aws-lambda-env-plaintext-secret, aws-ec2-imdsv2-not-required]
+  - match: aws-ecs_efs_attack
+    status: partial
+    check_ids: [aws-efs-not-encrypted, aws-efs-access-point-root-directory, aws-ecs-task-definition-privileged]
+    reason: The EFS and task-definition weaknesses are flagged; backdooring a running container from the instance profile is an action, not a configuration.
+  - match: aws-ecs_privesc_evade_protection
+    status: partial
+    check_ids: [aws-ecs-task-definition-privileged, aws-ec2-imdsv2-not-required]
+    reason: The weak task and host settings are flagged; evading GuardDuty is runtime behaviour.
+  - match: aws-ecs_takeover
+    status: partial
+    check_ids: [aws-ecs-task-definition-shares-host-namespace, aws-ecs-task-definition-privileged]
+    reason: The task settings that allow a takeover are flagged; the remote code execution in the web application is not.
+  - match: aws-federated_console_takeover
+    status: partial
+    check_ids: [aws-ec2-imdsv2-not-required]
+    engine: ciem privilege-escalation techniques
+    reason: The role chain is a CIEM path and the metadata exposure is flagged; SSM Session Manager access to the instance is not judged.
+  - match: aws-glue_privesc
+    status: partial
+    engine: ciem privilege-escalation techniques
+    reason: The Glue passrole escalation is a CIEM path; the SQL injection that leaks the manager key is application behaviour.
+  - match: aws-iam_enum_basics
+    status: missing
+    reason: The scenario teaches enumeration; it plants no misconfiguration to flag.
+  - match: aws-iam_privesc_by_attachment
+    status: covered
+    engine: ciem privilege-escalation techniques
+  - match: aws-iam_privesc_by_ec2
+    status: covered
+    engine: ciem privilege-escalation techniques
+  - match: aws-iam_privesc_by_key_rotation
+    status: covered
+    engine: ciem privilege-escalation techniques
+  - match: aws-iam_privesc_by_rollback
+    status: covered
+    engine: ciem privilege-escalation techniques
+  - match: aws-lambda_privesc
+    status: covered
+    engine: ciem privilege-escalation techniques
+  - match: aws-rce_web_app
+    status: partial
+    check_ids: [aws-ec2-public-ip, aws-rds-publicly-accessible]
+    reason: The exposed host and database are flagged; the remote code execution flaw and the SSH keys in the bucket are not.
+  - match: aws-rds_snapshot
+    status: partial
+    check_ids: [aws-rds-snapshot-public, aws-ec2-imdsv2-not-required]
+    reason: A public or unencrypted snapshot is flagged; restoring a snapshot with stolen credentials is an action.
+  - match: aws-s3_version_rollback_via_cfn
+    status: partial
+    check_ids: [aws-s3-no-versioning]
+    reason: Missing versioning is flagged; the object-lock bypass through CloudFormation is not modelled.
+  - match: aws-secrets_in_the_cloud
+    status: missing
+    reason: A URL and API key kept in bucket objects and the application are content, which is not scanned.
+  - match: aws-sns_secrets
+    status: partial
+    check_ids: [aws-sns-topic-policy-public]
+    reason: A topic open to everyone is flagged; a secret carried in a message is not.
+  - match: aws-sqs_flag_shop
+    status: partial
+    check_ids: [aws-sqs-queue-policy-public]
+    reason: An open queue is flagged; the business-logic flaw in the shop is not.
+  - match: aws-static
+    status: missing
+    reason: A public bucket that serves scripts is flagged by the storage checks only as public; that the site loads code from it is not modelled.
+  - match: aws-vpc_peering_overexposed
+    status: partial
+    check_ids: [aws-sg-open-all-ports]
+    reason: Open security groups are flagged; that a peering connection makes them reachable from another VPC is not judged.
+  - match: aws-vulnerable_cognito
+    status: partial
+    check_ids: [aws-cognito-identity-pool-guest-access, aws-cognito-user-pool-no-mfa]
+    reason: Guest access and missing MFA are flagged; the attribute-tampering flaw in sign-up is not.
+  - match: aws-vulnerable_lambda
+    status: covered
+    engine: ciem privilege-escalation techniques
+  - match: azure-azure_test
+    status: missing
+    reason: A smoke-test scenario that plants no misconfiguration.
+  - match: azure-datafactory_secret_theft
+    status: missing
+    reason: Azure Data Factory is not collected.

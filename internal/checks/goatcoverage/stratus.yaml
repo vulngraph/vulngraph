@@ -1,0 +1,59 @@
+corpus: Stratus Red Team attack techniques
+source: https://github.com/DataDog/stratus-red-team
+rules:
+  # IDs are <platform>.<tactic>.<technique>. A technique is a runtime attack
+  # action. Vulngraph raises one only through a configuration that allows it,
+  # the resulting state, or a provider detector's own finding (GuardDuty,
+  # Defender, SCC) that it ingests. It has no CloudTrail, Activity Log or Audit
+  # Log event detection of its own, so a technique with nothing below is missing.
+  # Which techniques a provider detector reports is not verified per technique.
+  - match: aws.persistence.iam-create-admin-user
+    status: partial
+    check_ids: [aws-iam-user-full-admin]
+    reason: The resulting admin user is flagged; that it was just created is visible only through drift analysis.
+  - match: aws.persistence.iam-backdoor-role
+    status: partial
+    check_ids: [aws-iam-role-cross-account-no-external-id]
+    reason: A role that trusts a foreign account is flagged; the modification event is not.
+  - match: aws.persistence.iam-create-backdoor-role
+    status: partial
+    check_ids: [aws-iam-role-cross-account-no-external-id]
+    reason: A role that trusts a foreign account is flagged; the creation event is not.
+  - match: aws.discovery.ec2-get-user-data
+    status: partial
+    check_ids: [aws-ec2-userdata-secret]
+    reason: A credential left in user data is flagged; the read of it is an audit-log event.
+  - match: aws.credential-access.ec2-steal-instance-credentials
+    status: partial
+    check_ids: [aws-ec2-imdsv2-not-required]
+    reason: The IMDSv1 exposure that makes theft easy is flagged; the theft itself is an event.
+  - match: k8s.privilege-escalation.hostpath-volume
+    status: partial
+    check_ids: [k8s-pod-host-path-volume]
+    reason: A pod with a host path volume is flagged; creating one is an audit-log event.
+  - match: k8s.privilege-escalation.privileged-pod
+    status: partial
+    check_ids: [k8s-container-allow-privilege-escalation]
+    reason: A container that can escalate is flagged; creating a privileged pod is an audit-log event.
+  - match: k8s.persistence.create-admin-clusterrole
+    status: partial
+    check_ids: [k8s-cluster-admin-binding]
+    reason: A cluster-admin binding is flagged; its creation is an audit-log event.
+  - match: aws.*
+    status: missing
+    reason: A runtime attack action in CloudTrail; no event detection exists.
+  - match: gcp.*
+    status: missing
+    reason: A runtime attack action in Cloud Audit Logs; no event detection exists.
+  - match: azure.*
+    status: missing
+    reason: A runtime attack action in the Activity Log; no event detection exists.
+  - match: entra-id.*
+    status: missing
+    reason: A runtime attack action in Entra sign-in and audit logs; no event detection exists.
+  - match: eks.*
+    status: missing
+    reason: A runtime attack action in the cluster audit log; no event detection exists.
+  - match: k8s.*
+    status: missing
+    reason: A runtime attack action in the Kubernetes audit log; no event detection exists.

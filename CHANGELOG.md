@@ -8,6 +8,7 @@ contain breaking changes; they are called out in its entry.
 ## [Unreleased]
 
 ### Added
+- CloudFormation templates (and CDK synth output) in a repository are read by the IaC scanner: S3 buckets, EC2 security groups and RDS instances are judged by the same live checks as Terraform. An intrinsic function is an unknown value, and a property the projection does not model is unknown, not the default. Other resource types are not read yet.
 - Artifact Registry Docker images that no workload runs yet are listed as `container_image` assets and scanned, as ECR images are. The secret rule pack gains fifteen provider formats (npm, PyPI, Google API key, SendGrid, Shopify, DigitalOcean, Terraform Cloud, Docker Hub, Databricks, Grafana, Postman, Linear, Anthropic, OpenAI project key, Azure storage connection string).
 - ECR images that no workload runs yet are listed as `container_image` assets (newest 20 per repository, 500 per region) and scanned by the existing image-vulnerability sweep; an image that is also running stays one node.
 - The scenario coverage matrix now also covers CloudGoat (31 scenarios) and Stratus Red Team (103 attack techniques), each with its own checkout env var for the completeness test.

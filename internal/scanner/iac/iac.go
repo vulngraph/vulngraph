@@ -12,6 +12,7 @@ package iac
 import (
 	"context"
 	"sort"
+	"strings"
 )
 
 // Severity mirrors the finding severities without importing the finding
@@ -79,7 +80,9 @@ func Scan(ctx context.Context, files map[string]string) Result {
 
 // ScanWith is Scan with options.
 func ScanWith(ctx context.Context, files map[string]string, opts ScanOptions) Result {
-	parsed := parse(ctx, files, opts)
+	tf, cfn := splitCloudFormation(files)
+	parsed := parse(ctx, tf, opts)
+	parsed.Resources = append(parsed.Resources, cfn...)
 	p := EvaluatePosture(Translate(parsed.Resources))
 	issues := p.Issues
 	for _, r := range parsed.Resources {
@@ -107,4 +110,37 @@ func ScanWith(ctx context.Context, files map[string]string, opts ScanOptions) Re
 	})
 	return Result{Issues: issues, ParseErrors: parsed.ParseErrors, Evaluated: p.Evaluated, Unknown: p.Unknown,
 		Undecided: p.Undecided, Truncated: parsed.Truncated}
+}
+
+// splitCloudFormation separates the CloudFormation templates from the files
+// the Terraform parser reads, returning the templates' resources.
+func splitCloudFormation(files map[string]string) (rest map[string]string, resources []Resource) {
+	rest = make(map[string]string, len(files))
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if !IsTerraformFile(name) && IsCloudFormationCandidate(name) {
+			if rs, ok := ParseCloudFormation(name, files[name]); ok {
+				resources = append(resources, rs...)
+				continue
+			}
+		}
+		rest[name] = files[name]
+	}
+	return rest, resources
+}
+
+// IsCloudFormationCandidate names the files worth parsing as a template: YAML or JSON
+// whose name says so, or a CDK synth output.
+func IsCloudFormationCandidate(name string) bool {
+	low := strings.ToLower(name)
+	if !strings.HasSuffix(low, ".yaml") && !strings.HasSuffix(low, ".yml") && !strings.HasSuffix(low, ".json") && !strings.HasSuffix(low, ".template") {
+		return false
+	}
+	base := low[strings.LastIndex(low, "/")+1:]
+	return strings.Contains(base, "template") || strings.Contains(base, "cloudformation") ||
+		strings.Contains(low, "cloudformation/") || strings.Contains(low, "cfn/") || strings.Contains(low, "cdk.out/")
 }

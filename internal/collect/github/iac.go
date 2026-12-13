@@ -418,7 +418,7 @@ func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token stri
 
 	files := map[string]string{}
 	for _, e := range tree.Tree {
-		if e.Type != "blob" || !iac.IsTerraformFile(e.Path) {
+		if e.Type != "blob" || !(iac.IsTerraformFile(e.Path) || iac.IsCloudFormationCandidate(e.Path)) {
 			continue
 		}
 		if isTestFixturePath(e.Path) {

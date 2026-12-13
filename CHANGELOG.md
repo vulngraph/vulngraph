@@ -9,6 +9,19 @@ contain breaking changes; they are called out in its entry.
 
 ### Added
 
+- Lambda environment secrets. The AWS collector reads each function's environment from the
+  `ListFunctions` response it already makes and records only the names of variables that hold a
+  credential in clear (`plaintext_secret_env`), using the rule the ECS checks use; values are never
+  stored. New check `aws-lambda-env-plaintext-secret` grades a static AWS key High and any other
+  password or token-named literal Medium. An environment AWS could not decrypt for the collector is
+  unknown, never clean.
+
+- Scenario coverage matrix for the CNAPPgoat test corpus (`internal/checks/goatcoverage`). Each of
+  its 100 scenarios is mapped to the registry checks, or the non-check engine, judged to flag the flaw
+  it plants, with what is missing where they do not. Tests fail when a cited check is renamed, and,
+  with `CNAPPGOAT_SCENARIOS_DIR` set to a checkout, when an upstream scenario has no rule. The mapping is
+  declared from reading the code; no scenario has been deployed against it.
+
 - MCP OAuth hardening (ADR 106). An admin lists registered MCP clients and removes one, with every
   grant and token under it, in Settings → MCP (`GET /api/oauth/clients`,
   `DELETE /api/oauth/clients/{id}`). A client that never got a grant is deleted a day after it

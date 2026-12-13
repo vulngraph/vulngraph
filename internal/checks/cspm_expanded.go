@@ -765,6 +765,7 @@ func cspmExpandedChecks() []Check {
 		awsLambdaPublicAccess,
 		awsLambdaNoVPC,
 		awsLambdaDeprecatedRuntime,
+		awsLambdaEnvPlaintextSecret,
 		// Resource-based policy public exposure (KMS/SQS/SNS/ECR/Secrets Manager)
 		awsKMSKeyPolicyPublic,
 		awsSQSQueuePolicyPublic,

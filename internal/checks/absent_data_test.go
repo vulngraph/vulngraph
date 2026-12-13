@@ -1272,6 +1272,12 @@ func TestChecksNeverFireOnAbsentData(t *testing.T) {
 			unknown: map[string]string{"runtime": ""},
 		},
 		{
+			name: "aws-lambda-env-plaintext-secret", check: awsLambdaEnvPlaintextSecret,
+			violating: map[string]string{"plaintext_secret_env": "DB_PASSWORD"},
+			compliant: map[string]string{"plaintext_secret_env": ""},
+			unknown:   map[string]string{},
+		},
+		{
 			name: "aws-ecs-container-privileged", check: awsECSContainerPrivileged,
 			violating: map[string]string{"privileged": "true"},
 			compliant: map[string]string{"privileged": "false"},

@@ -144,3 +144,25 @@ func TestECSWritableRootFSSkipsWindows(t *testing.T) {
 func TestECSPlaintextSecretEnvIsNotAnExposure(t *testing.T) {
 	require.NotEqual(t, "exposure", awsECSContainerPlaintextSecretEnv.Type, "enrichment reads exposure as an internet-facing asset")
 }
+
+func TestLambdaEnvPlaintextSecret(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		meta map[string]string
+		want bool
+		sev  finding.Severity
+	}{
+		{"static AWS key is High", map[string]string{"plaintext_secret_env": "AWS_SECRET_ACCESS_KEY"}, true, finding.SeverityHigh},
+		{"password-named literal is Medium", map[string]string{"plaintext_secret_env": "DB_PASSWORD"}, true, finding.SeverityMedium},
+		{"no secret variables", map[string]string{"plaintext_secret_env": ""}, false, finding.SeverityMedium},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := awsAsset("lambda_function", tc.meta)
+			require.Equal(t, tc.want, awsLambdaEnvPlaintextSecret.Violates(a))
+			if tc.want {
+				require.Equal(t, tc.sev, awsLambdaEnvPlaintextSecret.SeverityFor(a))
+				require.Equal(t, tc.meta["plaintext_secret_env"], awsLambdaEnvPlaintextSecret.EvidenceFor(a)["variables"])
+			}
+		})
+	}
+}

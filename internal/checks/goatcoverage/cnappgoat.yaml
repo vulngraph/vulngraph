@@ -1,0 +1,164 @@
+corpus: CNAPPgoat scenarios
+source: https://github.com/tenable/cnappgoat-scenarios
+rules:
+  # ---- CIEM (AWS) ----
+  - match: ciem-aws-codebuild-administrator-servicerole
+    status: covered
+    check_ids: [aws-iam-role-full-admin]
+  - match: ciem-aws-iam-external-id-3rd-party-role
+    status: missing
+    reason: Role trust is collected, but no check flags a cross-account trust to a third party that lacks an sts:ExternalId condition.
+  - match: ciem-aws-iam-new-privileged-role
+    status: partial
+    check_ids: [aws-iam-role-full-admin]
+    reason: The admin role is flagged; that it is new is only visible through drift analysis, not a check.
+  - match: ciem-aws-iam-new-privileged-user
+    status: partial
+    check_ids: [aws-iam-user-full-admin]
+    reason: The admin user is flagged; that it is new is only visible through drift analysis, not a check.
+  - match: ciem-aws-iam-overprivileged-group
+    status: covered
+    check_ids: [aws-iam-group-full-admin]
+  - match: ciem-aws-iam-overprivileged-role
+    status: covered
+    check_ids: [aws-iam-overprivileged-role, aws-iam-role-full-admin]
+  - match: ciem-aws-iam-overprivileged-user
+    status: covered
+    check_ids: [aws-iam-user-full-admin]
+  - match: ciem-aws-iam-privesc-ec2-passrole
+    status: covered
+    engine: ciem privilege-escalation techniques
+  - match: ciem-aws-iam-public-role
+    status: covered
+    check_ids: [aws-iam-public-trust-policy]
+  - match: ciem-aws-iam-user-mfa-not-enabled
+    status: covered
+    check_ids: [aws-iam-user-no-mfa]
+  - match: ciem-aws-iam-weak-password
+    status: covered
+    check_ids: [aws-iam-weak-password-policy]
+  - match: ciem-aws-public-ecr-repository
+    status: covered
+    check_ids: [aws-ecr-repository-policy-public]
+
+  # ---- CSPM (AWS) ----
+  - match: cspm-aws-codebuild-build-secrets
+    status: partial
+    check_ids: [aws-codebuild-plaintext-aws-credentials]
+    reason: AWS credentials in build environment variables are flagged; other secret types in a build environment are not matched.
+  - match: cspm-aws-ec2-ami-public-volume
+    status: covered
+    check_ids: [aws-ami-public, aws-ebs-snapshot-public]
+  - match: cspm-aws-ec2-imds-v1-enabled
+    status: covered
+    check_ids: [aws-ec2-imdsv2-not-required]
+  - match: cspm-aws-ec2-open-public
+    status: covered
+    check_ids: [aws-sg-open-all-ports, aws-security-group-world-open-admin-port, aws-ec2-public-ip]
+  - match: cspm-aws-ec2-secrets-expose
+    status: missing
+    reason: EC2 user data is not collected, so a secret written into it is invisible.
+  - match: cspm-aws-lambda-env-secrets
+    status: covered
+    check_ids: [aws-lambda-env-plaintext-secret]
+  - match: cspm-aws-s3-public-bucket-secrets
+    status: partial
+    check_ids: [aws-s3-public-read]
+    reason: The public bucket is flagged; secrets inside its objects are not looked for.
+  - match: cspm-aws-s3-unencrypted-transport
+    status: covered
+    check_ids: [aws-s3-no-tls-enforcement]
+
+  # ---- CSPM (Azure) ----
+  - match: cspm-azure-key-vault-delete-protection-disabled
+    status: covered
+    check_ids: [azure-keyvault-no-purge-protection]
+  - match: cspm-azure-key-without-expiration
+    status: covered
+    check_ids: [azure-keyvault-rbac-key-no-expiry, azure-keyvault-policy-key-no-expiry]
+  - match: cspm-azure-storage-account-public-network
+    status: covered
+    check_ids: [azure-storage-public-network-access]
+  - match: cspm-azure-unrestricted-rdp
+    status: covered
+    check_ids: [azure-nsg-rdp-not-open-internet]
+  - match: cspm-azure-unrestricted-ssh
+    status: covered
+    check_ids: [azure-nsg-ssh-not-open-internet]
+  - match: cspm-azure-vm-open-public
+    status: covered
+    check_ids: [azure-vm-direct-public-ip, azure-nsg-all-ports-open-internet]
+  - match: cspm-azure-vm-secretes-exposed
+    status: missing
+    reason: Azure VM custom data and extension settings are not collected, so a secret in them is invisible.
+
+  # ---- CSPM (GCP) ----
+  - match: cspm-gcp-cloudbuild-build-secrets
+    status: missing
+    reason: There is no Cloud Build collector, so build configuration is not read.
+  - match: cspm-gcp-compute-public-image-registry
+    status: covered
+    check_ids: [gcp-image-public]
+  - match: cspm-gcp-compute-secrets-expose
+    status: missing
+    reason: Compute instance metadata and startup scripts are not scanned for secrets.
+  - match: cspm-gcp-function-env-secrets
+    status: covered
+    check_ids: [gcp-function-env-plaintext-secret]
+  - match: cspm-gcp-storage-public-bucket-secrets
+    status: partial
+    check_ids: [gcp-gcs-public-bucket]
+    reason: The public bucket is flagged; secrets inside its objects are not looked for.
+
+  # ---- CWPP ----
+  - match: cwpp-aws-end-of-life-ec2
+    status: covered
+    check_ids: [aws-ec2-os-end-of-life]
+  - match: cwpp-aws-vulnerable-ec2-thunderbird
+    status: covered
+    engine: VM package inventory (SSM Inventory, or opt-in disk scan) matched to OSV
+  - match: cwpp-aws-vulnerable-container-parse-url-on-ec2
+    status: missing
+    reason: Containers on a VM are not enumerated, and disk scanning reads OS packages only, not application dependencies.
+  - match: cwpp-aws-malicious-ec2-xmrig
+    status: missing
+    reason: Only whether GuardDuty malware protection is switched on is checked; a miner on the host is not detected from configuration.
+  - match: cwpp-*-end-of-life-container-on-vm
+    status: missing
+    reason: Containers running on a VM are not enumerated, so their base image is never read.
+  - match: cwpp-aws-end-of-life-container-on-ec2
+    status: missing
+    reason: Containers running on a VM are not enumerated, so their base image is never read.
+  - match: cwpp-*-end-of-life-container-on-*
+    status: partial
+    engine: base-image end-of-life job (ADR 088)
+    reason: Graded only for an image a running workload uses; an image that only sits in the registry is not pulled.
+  - match: cwpp-*-malicious-container-xmrig-on-ec2
+    status: missing
+    reason: Containers running on a VM are not enumerated, so their layers are never read.
+  - match: cwpp-*-malicious-container-xmrig-on-vm
+    status: missing
+    reason: Containers running on a VM are not enumerated, so their layers are never read.
+  - match: cwpp-*-malicious-container-xmrig-on-*
+    status: partial
+    engine: image content scan against the offline malware-hash list
+    reason: Matches only a configured list of known hashes, and only for an image a running workload uses.
+  - match: cwpp-*-vulnerable-container-*-on-ec2
+    status: missing
+    reason: Containers running on a VM are not enumerated, so their packages are never read.
+  - match: cwpp-*-vulnerable-container-*-on-vm
+    status: missing
+    reason: Containers running on a VM are not enumerated, so their packages are never read.
+  - match: cwpp-*-vulnerable-container-*-on-*
+    status: partial
+    engine: image vulnerability scan matched to OSV, KEV and EPSS
+    reason: Scanned only for an image a running workload uses; an image that only sits in the registry is not pulled.
+
+  # ---- DSPM ----
+  - match: dspm-aws-s3-public-storage-*
+    status: partial
+    check_ids: [aws-s3-public-read]
+    reason: The public exposure of the store is flagged; what the objects contain is not classified.
+  - match: dspm-*
+    status: missing
+    reason: Storage contents are not read, so personal, health, payment or key material in them is not classified.

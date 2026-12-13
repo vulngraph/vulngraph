@@ -37,19 +37,24 @@ func plaintextSecretEnv(env []ecstypes.KeyValuePair) []string {
 	var out []string
 	for _, kv := range env {
 		name, value := awssdk.ToString(kv.Name), awssdk.ToString(kv.Value)
-		if name == "" {
-			continue
-		}
-		if slices.Contains(awsCredentialEnvNames, strings.ToUpper(name)) && value != "" {
-			out = append(out, name)
-			continue
-		}
-		if secretEnvName(name) && len(value) > 8 && !envValueIsReference(value) {
+		if isPlaintextSecretVar(name, value) {
 			out = append(out, name)
 		}
 	}
 	slices.Sort(out)
 	return out
+}
+
+// isPlaintextSecretVar is the per-variable rule behind plaintextSecretEnv,
+// shared with every other AWS source of environment variables.
+func isPlaintextSecretVar(name, value string) bool {
+	if name == "" {
+		return false
+	}
+	if slices.Contains(awsCredentialEnvNames, strings.ToUpper(name)) && value != "" {
+		return true
+	}
+	return secretEnvName(name) && len(value) > 8 && !envValueIsReference(value)
 }
 
 func secretEnvName(name string) bool {

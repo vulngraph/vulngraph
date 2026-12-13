@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +77,14 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 				},
 				DiscoveredAt: now,
 				LastSeen:     now,
+			}
+
+			// plaintext_secret_env names the variables that hold a credential in
+			// clear. An environment AWS could not decrypt for us (a customer key
+			// the collector cannot use) is unknown, so the key stays absent; a
+			// function with no variables is an observation, an empty list.
+			if names, ok := lambdaSecretEnv(fn); ok {
+				a.Metadata["plaintext_secret_env"] = strings.Join(names, ",")
 			}
 
 			// Best-effort: fetch the function URL if one exists. A missing URL
@@ -202,4 +211,24 @@ func urlDomain(url string) string {
 		s = s[:i]
 	}
 	return s
+}
+
+// lambdaSecretEnv returns the names of a function's environment variables that
+// hold a credential in plaintext. Only names leave this function: the values
+// are read from the response and dropped. ok is false when the environment
+// could not be read, which must never be graded as "no secrets".
+func lambdaSecretEnv(fn lambdatypes.FunctionConfiguration) (names []string, ok bool) {
+	if fn.Environment == nil {
+		return nil, true
+	}
+	if fn.Environment.Error != nil {
+		return nil, false
+	}
+	for name, value := range fn.Environment.Variables {
+		if isPlaintextSecretVar(name, value) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names, true
 }

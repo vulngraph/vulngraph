@@ -40,7 +40,7 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		"runs_image", "runs_container",
 		// holds_secret: workload→exposed_secret, a contents (DirReverse) edge on
 		// a small population, critical for the same starvation reason.
-		"holds_secret",
+		"holds_secret", "key_exposed_in",
 		// member_of is critical-tier. It is not a Reach type, so the
 		// invariant test does not force the tier — this is the deliberate choice:
 		// the bulk tier's shared cap is at its limit and starves alphabetically-late
@@ -114,7 +114,7 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		"RunsImage",
 		// HoldsSecret: workload→exposed_secret, so "which workloads carry a
 		// plaintext credential" is answerable in the graph engine.
-		"HoldsSecret",
+		"HoldsSecret", "KeyExposedIn",
 		// The identity graph. FederatedAccessAsset reroutes the label-promotion
 		// class (human_identity carries the catch-all Asset label against a
 		// Repo→IamRole table). MemberOf/MemberOfGroup are the human→group→group chain that puts
@@ -166,7 +166,7 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		// service running it, exactly as RunsImage does for a pod.
 		"RunsImageAsset",
 		// HoldsSecret: expanding a workload reaches the credentials it carries.
-		"HoldsSecret",
+		"HoldsSecret", "KeyExposedIn",
 		// ExecutesAsK8sWorkload: ExecutesAs (the Asset-sourced half of the same edge
 		// type) is in the expand view; without this half, expanding an EC2 instance
 		// shows its IAM role and expanding a pod shows nothing.

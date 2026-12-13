@@ -4,6 +4,7 @@ import (
 	"iter"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -21,6 +22,7 @@ const (
 	kindIamUser    = "iam_user"
 	kindGCPSA      = "gcp_service_account"
 	kindGitHubOIDC = "github_oidc_sub"
+	kindAccessKey  = "aws_access_key"
 )
 
 // DeclaredIdentityOwnership joins declared_cloud_identity intermediates — cloud
@@ -116,12 +118,43 @@ func (DeclaredIdentityOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 			referencers[value][repoID] = true
 		}
 
+		// usersByKey indexes live users by the public id of each active access key.
+		usersByKey := map[string]asset.Asset{}
+		for _, u := range g.PermissionPrincipals() {
+			if u.Type != "iam_user" {
+				continue
+			}
+			for _, id := range strings.Split(u.Metadata["access_key_ids"], ",") {
+				if id != "" {
+					usersByKey[id] = u
+				}
+			}
+		}
+
 		for _, d := range g.DeclaredIdentities() {
 			repoID, value := d.Metadata["repo"], d.Metadata["value"]
 			if repoID == "" || value == "" {
 				continue
 			}
 			path := d.Metadata["path"]
+			if d.Metadata["kind"] == kindAccessKey {
+				repo, ok := g.RepoByFullName(repoID)
+				user, live := usersByKey[value]
+				if !ok || !live {
+					continue
+				}
+				if !add(asset.Edge{
+					SrcID: user.ID, SrcType: "iam_user", DstID: repo.ID, DstType: "github_repo",
+					EdgeType: EdgeKeyExposedIn,
+					Properties: map[string]string{
+						"origin": edgeOrigin, "rule": "declared_identity_ownership",
+						"provenance": "secret_scan", "confidence": confidenceMedium, "path": path,
+					},
+				}) {
+					return
+				}
+				continue
+			}
 
 			switch d.Metadata["kind"] {
 			case kindIamRole, kindIamUser, kindGCPSA:

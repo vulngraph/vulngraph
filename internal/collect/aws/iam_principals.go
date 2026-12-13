@@ -277,13 +277,17 @@ func accessKeyState(ctx context.Context, c iamAPI, keys []iamtypes.AccessKeyMeta
 		active         int
 		stale          bool
 		lookupFailed   bool
-		maxIdle        = -1 // the longest any active key has gone unused (never used: its age)
+		activeIDs      []string // public key ids, which a repo-side secret scan joins on
+		maxIdle        = -1     // the longest any active key has gone unused (never used: its age)
 	)
 	for _, k := range keys {
 		if k.Status != iamtypes.StatusTypeActive || k.CreateDate == nil {
 			continue
 		}
 		active++
+		if k.AccessKeyId != nil {
+			activeIDs = append(activeIDs, *k.AccessKeyId)
+		}
 		if oldest.IsZero() || k.CreateDate.Before(oldest) {
 			oldest = *k.CreateDate
 		}
@@ -312,6 +316,7 @@ func accessKeyState(ctx context.Context, c iamAPI, keys []iamtypes.AccessKeyMeta
 	meta := map[string]string{
 		"active_key_count":    strconv.Itoa(active),
 		"access_key_age_days": "0",
+		"access_key_ids":      strings.Join(activeIDs, ","),
 	}
 	if !oldest.IsZero() {
 		meta["access_key_age_days"] = strconv.Itoa(int(now.Sub(oldest).Hours() / 24))

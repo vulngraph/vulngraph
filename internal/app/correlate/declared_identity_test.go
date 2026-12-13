@@ -29,6 +29,7 @@ func TestDeclaredIdentityKindsMatchCollector(t *testing.T) {
 	require.Equal(t, iac.IdentityIamUser, kindIamUser)
 	require.Equal(t, iac.IdentityGCPSA, kindGCPSA)
 	require.Equal(t, iac.IdentityGitHubOIDC, kindGitHubOIDC)
+	require.Equal(t, iac.IdentityAccessKey, kindAccessKey)
 }
 
 // Whichever repo's text names a live identity gets an edge. One rule, no
@@ -179,4 +180,25 @@ func TestDeclaredIdentityOwnership_TerraformStateDefinitionWins(t *testing.T) {
 	require.Len(t, edges, 1)
 	require.Equal(t, "tf_ownership", edges[0].Properties["rule"])
 	require.Equal(t, "high", edges[0].Properties["confidence"])
+}
+
+// A repo holding a working key pair for a live user is joined on the key's
+// public id: the user's blast radius becomes the repo's. A revoked key, an
+// unknown id, or a repo outside the view yields nothing.
+func TestDeclaredIdentityOwnership_AccessKeyExposure(t *testing.T) {
+	const userARN = "arn:aws:iam::123456789012:user/deployer"
+	g := NewGraph([]asset.Asset{
+		{ID: userARN, Type: "iam_user", Name: "deployer", Metadata: map[string]string{"access_key_ids": "AKIAAAAAAAAAAAAAAAAA,AKIABBBBBBBBBBBBBBBB"}},
+		{ID: "example-corp/api", Type: "github_repo"},
+		declaredIdentity("example-corp/api", ".gitlab-ci.yml", kindAccessKey, "AKIABBBBBBBBBBBBBBBB"),
+		declaredIdentity("example-corp/api", "old.yml", kindAccessKey, "AKIACCCCCCCCCCCCCCCC"),
+		declaredIdentity("example-corp/missing", "ci.yml", kindAccessKey, "AKIAAAAAAAAAAAAAAAAA"),
+	})
+	edges := DeclaredIdentityOwnership{}.Correlate(g)
+	require.Len(t, edges, 1)
+	e := edges[0]
+	require.Equal(t, EdgeKeyExposedIn, e.EdgeType)
+	require.Equal(t, userARN, e.SrcID)
+	require.Equal(t, "example-corp/api", e.DstID)
+	require.Equal(t, ".gitlab-ci.yml", e.Properties["path"])
 }

@@ -110,6 +110,9 @@ func (c *Collector) collectRepoHarvest(ctx context.Context, baseURL, token strin
 					}
 					continue
 				}
+				if keys := exposedAccessKeys(p, content); len(keys) > 0 {
+					repoAssets = append(repoAssets, iac.ProjectDeclaredIdentities(keys, r.FullName, p, now)...)
+				}
 				if ids := iac.HarvestIdentities([]byte(content)); len(ids) > 0 {
 					repoAssets = append(repoAssets, iac.ProjectDeclaredIdentities(ids, r.FullName, p, now)...)
 				}

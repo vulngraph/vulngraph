@@ -511,6 +511,12 @@ var EdgeTypes = []EdgeType{
 	// only a rule id, a fingerprint and a location, never the value.
 	{Type: "holds_secret", Rel: "HoldsSecret", Tier: TierCritical, Weight: defaultWeight, Dir: DirReverse,
 		Doc: "workload carries a plaintext credential in its configuration (environment, user data, metadata); dst is an exposed_secret node holding the rule and fingerprint, never the value"},
+	// DirForward: the identity is src, the repo that holds its key is dst, and the
+	// repo takes the identity's score — a repo holding a working admin key is as
+	// serious as that admin. Matched on the key's public id found beside a secret
+	// in the repo, against the live user's active keys; never on the secret value.
+	{Type: "key_exposed_in", Rel: "KeyExposedIn", Tier: TierCritical, Weight: defaultWeight, Dir: DirForward,
+		Doc: "a repository file holds a working access key for this identity (key id and secret together; the id is matched to the identity's live active keys)"},
 	// Inherit in the FORWARD direction, unlike deploys_to above: every defined_in
 	// rel is <resource> → Repo, so the repo is already the destination and takes
 	// the declared resource's hop count directly. This is the IaC-ownership half
@@ -735,6 +741,8 @@ var Rels = []Rel{
 		Doc: "k8s pod runs this container image — the image side of the supply-chain chain (pod →RunsImage→ container_image →RunsPackage→ package)", Props: relPropsImageRef},
 	{Name: "HoldsSecret", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
 		Doc: "workload (Lambda function, VM instance) carries a plaintext credential in its configuration; dst is an exposed_secret asset (rule, fingerprint, location — never the value)", Props: relPropsVia},
+	{Name: "KeyExposedIn", From: NodeIamRole, To: NodeRepo, Loaded: true, Expand: true,
+		Doc: "iam_user whose live access key is committed in this repository (IamRole→Repo; the default DefinedInAsset is Asset→Repo)", Props: relPropsOwnership},
 	{Name: "RunsImageAsset", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
 		Doc: "ECS service / Cloud Run service runs this container image — src is :Asset, not :K8sWorkload. Split of `runs_image`, which defaults to RunsImage (K8sWorkload→Asset); buildEdgeRows reroutes here when the source is not K8sWorkload-labeled, or every non-k8s workload→image row would be discarded at COPY.", Props: relPropsImageRef},
 	// RunsContainer stays unloaded: `container` is a large asset population that

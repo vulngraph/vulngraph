@@ -2528,6 +2528,7 @@
         "collection:internal/collect/github:collectRepoHarvest",
         "module:internal/collect/github/identity_harvest.go",
         "module:internal/collect/github/image_harvest.go",
+        "module:internal/collect/github/key_exposure.go",
         "module:internal/collect/github/workflow_ingest.go"
       ],
       "next_action": "Retain populated deterministic API/native fixtures; complete latency, quota, denied/partial and recovery scenarios across profiles before coverage credit. Async SBOM ready and pending report costs are distinct."

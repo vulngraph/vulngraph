@@ -97,6 +97,7 @@ const (
 	RelRunsImage        = "RunsImage"        // K8sWorkload(k8s_pod)→Asset(container_image)
 	RelRunsImageAsset   = "RunsImageAsset"   // Asset(ecs_service/cloudrun_service)→Asset(container_image)
 	RelHoldsSecret      = "HoldsSecret"      // Asset(workload)→Asset(exposed_secret)
+	RelKeyExposedIn     = "KeyExposedIn"     // IamRole(iam_user)→Repo
 	RelHasPolicy        = "HasPolicy"        // Asset→IamPolicy
 	RelInSubnet         = "InSubnet"         // Asset→Subnet
 	RelMemberOfZone     = "MemberOfZone"     // Asset→DNSZone

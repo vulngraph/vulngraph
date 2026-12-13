@@ -273,6 +273,7 @@ func TestCollectUsers_AccessKeyAgeDays(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, users, 1)
 	require.Equal(t, "10", users[0].Metadata["access_key_age_days"])
+	require.Equal(t, "AKIAEXAMPLE", users[0].Metadata["access_key_ids"], "the public id, for the repo-side join")
 }
 
 type activeKeyIAM struct {

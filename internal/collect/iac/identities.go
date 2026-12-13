@@ -29,6 +29,9 @@ const (
 	IdentityIamUser    = "iam_user"
 	IdentityGCPSA      = "gcp_service_account"
 	IdentityGitHubOIDC = "github_oidc_sub"
+	// IdentityAccessKey is a long-lived AWS access key id found beside its
+	// secret in a file. Value is the id, which is public; the secret is never kept.
+	IdentityAccessKey = "aws_access_key"
 )
 
 var (

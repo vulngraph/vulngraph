@@ -34,6 +34,7 @@ const (
 	EdgeDNSPointsTo       = "dns_points_to"
 	EdgeCanAssume         = "can_assume"
 	EdgeDeploysTo         = "deploys_to"
+	EdgeKeyExposedIn      = "key_exposed_in"
 	EdgeSGAllowsFrom      = "sg_allows_from"      // security_group → security_group (A permits ingress from B)
 	EdgeFirewallAppliesTo = "applies_to"          // gcp_firewall → gce_instance
 	EdgeExposedToInternet = "exposed_to_internet" // asset → internet sentinel (computed reachability)

@@ -104,6 +104,7 @@ var engineRelProps = map[string][]relProp{
 	// DefinedInIamRole (IAM-role ownership) has no path column, unlike the
 	// manifest-sourced ownership edges above.
 	"DefinedInIamRole": {{"confidence", "confidence"}, {"provenance", "provenance"}},
+	"KeyExposedIn":     {{"confidence", "confidence"}, {"provenance", "provenance"}},
 }
 
 // engineRelSpec is the per-rel-table schema for the COPY path. It covers ONLY the

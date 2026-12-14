@@ -303,6 +303,8 @@ type DiskScanContent struct {
 	Packages   []byte
 	PackageGap string
 	ObservedAt time.Time
+	Images     []byte
+	ImageGap   string
 }
 
 type DiskScanPackage struct {

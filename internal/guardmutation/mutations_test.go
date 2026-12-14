@@ -6282,6 +6282,13 @@ var mutations = []Mutation{
 		Why:  "the walk never reads application manifests, so a VM reads as having no vulnerable application dependencies when none were looked at",
 	},
 	{
+		Guard: "TestScanDisk_ContentsListsDockerImages", Pkg: "./internal/scanner/diskscan",
+		File: "internal/scanner/diskscan/contents.go",
+		Old:  "images, imageGap := readDockerImages(ctx, raw)\n",
+		New:  "var images []ContainerImage\n\tvar imageGap string\n",
+		Why:  "the scan never reads the engine's image list, so a VM running vulnerable containers reads as running none",
+	},
+	{
 		Guard: "TestScanDisk_ContentsMatchesMalwareHash", Pkg: "./internal/scanner/diskscan",
 		File: "internal/scanner/diskscan/contents.go",
 		Old:  "\t\t\tcase modeReg:\n",

@@ -92,7 +92,10 @@ limits are in [capabilities](capabilities.md).
   package databases, and with `DISK_SCAN_CONTENTS=on` also the language packages it finds (npm
   `node_modules`, PyPI `dist-info`/`egg-info`, RubyGems specifications, Go binaries); with that
   switch off, a VM can read as having no known OS package vulnerabilities while its application
-  dependencies are unscanned. Language packages inside container images on the disk, and those
+  dependencies are unscanned. Docker images the engine holds are listed from its image index and scanned by the image
+  sweep when they have a registry digest; locally built images, other engines (containerd, Podman, CRI-O)
+  and a stopped or removed container's state are not covered, and the list is images held, not images running.
+  Language packages inside the disk's own container layers, and those
   past a bound, are not listed, and a walk that hit a bound says so. A disk it cannot read is a gap (`unsupported_fs`, `unsupported_partition`,
   `encrypted_no_key`, `read_error`, `over_cap`), never a clean result. GCP has no disk reader yet. On
   Azure, `existing_snapshots` mode needs the dedicated disk-scan principal too (a read-only role: snapshot

@@ -3705,6 +3705,7 @@
         "module:internal/jobs/diskscan_volume.go",
         "module:internal/scanner/diskscan/contents.go",
         "module:internal/scanner/diskscan/contracts.go",
+        "module:internal/scanner/diskscan/docker.go",
         "module:internal/scanner/diskscan/limitedfs.go",
         "module:internal/scanner/diskscan/scan.go",
         "worker:DiskScanPlanWorker",
@@ -6378,6 +6379,7 @@
         "migration:migrations/postgres/00028_mcp_oauth.sql",
         "migration:migrations/postgres/00029_mcp_oauth_last_granted.sql",
         "migration:migrations/postgres/00030_disk_scan_contents.sql",
+        "migration:migrations/postgres/00031_disk_scan_images.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

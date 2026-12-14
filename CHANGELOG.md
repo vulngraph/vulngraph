@@ -8,6 +8,7 @@ contain breaking changes; they are called out in its entry.
 ## [Unreleased]
 
 ### Added
+- Disk scanning (`DISK_SCAN_CONTENTS=on`) lists the Docker images a VM's engine holds from its image index and joins each registry-pulled image to the VM with a `runs_image` edge, so the existing image sweep scans it and its CVEs reach the VM. An image with no registry digest (built locally) or an unreadable index makes the VM's `disk_container_images` key `incomplete`, never clean. Docker only; the list is images held, not running. Migration 00031.
 - A GDPR technical-safeguards example mapping (`docs/frameworks/gdpr_security.yaml`) for `FRAMEWORKS_DIR`, covering Articles 5, 25, 32 and 33. It is derived by analogy from the HIPAA example, not from a published GDPR mapping, and every mapped requirement is marked so it can fail or show unknown but never pass. HIPAA, PCI DSS, ISO 27001 and SOC 2 examples already existed in the same directory.
 - Two Azure Container Registry checks (`azure-acr-admin-user-enabled`, `azure-acr-anonymous-pull-enabled`) read the new registry assets. An unreported setting is unknown, not clean.
 - The Terraform sweep translates `azurerm_container_registry` and `azurerm_managed_disk` (Azure) and `google_kms_crypto_key` and `google_bigquery_dataset` (GCP), so the matching cloud checks (registry access, disk exportability, key rotation, public and unencrypted datasets) also run on code before deploy. A value the configuration does not state, or a dataset another resource may add access entries to, leaves the setting unknown rather than clean.

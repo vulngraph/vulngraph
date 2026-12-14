@@ -8,6 +8,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
 	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
+	engine "github.com/vulngraph/vulngraph/internal/scanner/diskscan"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
@@ -29,6 +30,10 @@ type ContentSet struct {
 	// some were not ("" when none were missed).
 	Packages   []pkginventory.InstalledPackage
 	PackageGap string
+	// Images are the Docker images the volume's engine holds; ImageGap is why the
+	// list leaves some out ("" when none).
+	Images     []engine.ContainerImage
+	ImageGap   string
 	ObservedAt time.Time
 }
 
@@ -93,10 +98,18 @@ func (r *PGRepo) PutContents(ctx context.Context, set ContentSet) error {
 	if err != nil {
 		return fmt.Errorf("PutContents: marshal packages: %w", err)
 	}
+	images := set.Images
+	if images == nil {
+		images = []engine.ContainerImage{}
+	}
+	imageRaw, err := json.Marshal(images)
+	if err != nil {
+		return fmt.Errorf("PutContents: marshal images: %w", err)
+	}
 	err = r.q.UpsertDiskScanContents(ctx, sqlcgen.UpsertDiskScanContentsParams{
 		AssetID: set.AssetID, VolumeRef: set.VolumeRef, RunID: set.RunID, SnapshotID: set.SnapshotID,
 		Hits: raw, Complete: set.Complete, Reason: set.Reason, Files: int32(set.Files),
-		Packages: pkgRaw, PackageGap: set.PackageGap, ObservedAt: set.ObservedAt,
+		Packages: pkgRaw, PackageGap: set.PackageGap, Images: imageRaw, ImageGap: set.ImageGap, ObservedAt: set.ObservedAt,
 	})
 	if err != nil {
 		return fmt.Errorf("PutContents: %w", err)
@@ -119,10 +132,14 @@ func (r *PGRepo) ListContents(ctx context.Context, assetIDs []string) ([]Content
 		if err := json.Unmarshal(row.Packages, &pkgs); err != nil {
 			return nil, fmt.Errorf("ListContents: %s: packages: %w", row.AssetID, err)
 		}
+		var images []engine.ContainerImage
+		if err := json.Unmarshal(row.Images, &images); err != nil {
+			return nil, fmt.Errorf("ListContents: %s: images: %w", row.AssetID, err)
+		}
 		out = append(out, ContentSet{
 			AssetID: row.AssetID, VolumeRef: row.VolumeRef, RunID: row.RunID, SnapshotID: row.SnapshotID,
 			Hits: hits, Complete: row.Complete, Reason: row.Reason, Files: int(row.Files),
-			Packages: pkgs, PackageGap: row.PackageGap, ObservedAt: row.ObservedAt,
+			Packages: pkgs, PackageGap: row.PackageGap, Images: images, ImageGap: row.ImageGap, ObservedAt: row.ObservedAt,
 		})
 	}
 	return out, nil

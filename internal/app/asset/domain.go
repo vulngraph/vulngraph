@@ -118,6 +118,12 @@ const (
 	// left (DiskContentsIncomplete). Absent: the files were not read.
 	MetaDiskLanguagePackages = "disk_language_packages"
 
+	// MetaDiskContainerImages says whether the Docker images read from the disk
+	// are every image its engine holds (DiskContentsComplete) or leave some out
+	// (DiskContentsIncomplete: built locally, over the cap, or unreadable).
+	// Absent: the files were not read.
+	MetaDiskContainerImages = "disk_container_images"
+
 	DiskContentsComplete   = "complete"
 	DiskContentsIncomplete = "incomplete"
 

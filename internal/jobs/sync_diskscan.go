@@ -143,6 +143,20 @@ func (o *inventoryOverlay) apply(ctx context.Context, c connector.Connector, res
 			}
 			newEdges = append(newEdges, langEdges...)
 		}
+		for _, r := range cands {
+			if r.Source != asset.PackageInventoryDisk || r.Contents == nil {
+				continue
+			}
+			for _, im := range r.Contents.Images {
+				img := collect.RunningImage{Ref: im.Ref, Digest: im.Digest}
+				id := collect.ImageAssetID(img.Digest)
+				if !known[id] {
+					known[id] = true
+					newAssets = append(newAssets, collect.ImageAsset(img, vm.Provider, vm.Region, vm.AccountID, now))
+				}
+				newEdges = append(newEdges, collect.RunsImageEdge(vm.ID, vm.Type, img))
+			}
+		}
 		best, ok := o.pick(vm.Metadata, cands)
 		if !ok {
 			stampGap(vm, cands)
@@ -291,6 +305,10 @@ func stampDiskContents(vm *asset.Asset, cands []InventoryRecord) {
 		vm.Metadata[asset.MetaDiskMalware] = strings.Join(malware, ",")
 		vm.Metadata[asset.MetaDiskContents] = asset.DiskContentsIncomplete
 		vm.Metadata[asset.MetaDiskLanguagePackages] = asset.DiskContentsIncomplete
+		vm.Metadata[asset.MetaDiskContainerImages] = asset.DiskContentsIncomplete
+		if r.Contents.ImageGap == "" {
+			vm.Metadata[asset.MetaDiskContainerImages] = asset.DiskContentsComplete
+		}
 		if r.Contents.Complete {
 			vm.Metadata[asset.MetaDiskContents] = asset.DiskContentsComplete
 			if r.Contents.PackageGap == "" {

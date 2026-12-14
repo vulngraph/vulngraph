@@ -55,6 +55,10 @@ type ContentResult struct {
 	// Like Hits, a gap means the list shows what is installed, not all of it.
 	Packages   []pkginventory.InstalledPackage
 	PackageGap string
+	// Images are the Docker images the disk holds (see docker.go); ImageGap says
+	// which the list leaves out, "" when none.
+	Images   []ContainerImage
+	ImageGap string
 }
 
 // scanContents walks raw from the root, feeding each regular file to a session
@@ -133,7 +137,8 @@ func scanContents(ctx context.Context, raw RawFS, sc *contentscan.Scanner) Conte
 	}
 	res := z.Result()
 	pkgs, gap := lang.result()
-	return ContentResult{Hits: res.Hits, Complete: res.Complete, Reason: res.Reason, Files: res.Files, Packages: pkgs, PackageGap: gap}
+	images, imageGap := readDockerImages(ctx, raw)
+	return ContentResult{Hits: res.Hits, Complete: res.Complete, Reason: res.Reason, Files: res.Files, Packages: pkgs, PackageGap: gap, Images: images, ImageGap: imageGap}
 }
 
 // languageReader collects the language packages of the files the walk passes,

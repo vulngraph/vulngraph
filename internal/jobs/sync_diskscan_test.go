@@ -16,6 +16,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/distro"
 	"github.com/vulngraph/vulngraph/internal/scanner/contentscan"
+	engine "github.com/vulngraph/vulngraph/internal/scanner/diskscan"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
@@ -363,4 +364,38 @@ func TestOverlay_DiskLanguagePackagesJoinTheVM(t *testing.T) {
 	set.PackageGap = "more than 50000 language packages; the rest were not kept"
 	res, _ = contentsOverlay(t, &set)
 	require.Equal(t, asset.DiskContentsIncomplete, res.Assets[0].Metadata[asset.MetaDiskLanguagePackages], "a capped list is not everything installed")
+}
+
+// Docker images read from the disk join the VM as container_image assets keyed
+// by digest, so the image sweep scans them and a CVE in one reaches the VM. A
+// gap (a locally built image, a cap) says the list is not every image.
+func TestOverlay_DiskContainerImagesJoinTheVM(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("d", 64)
+	set := contentSet(true)
+	set.Images = []engine.ContainerImage{{Ref: "docker.io/library/nginx:1.25", Digest: digest}}
+	res, _ := contentsOverlay(t, &set)
+
+	require.Equal(t, asset.DiskContentsComplete, res.Assets[0].Metadata[asset.MetaDiskContainerImages])
+	var img *asset.Asset
+	for i := range res.Assets {
+		if res.Assets[i].Type == "container_image" {
+			img = &res.Assets[i]
+		}
+	}
+	require.NotNil(t, img)
+	require.Equal(t, collect.ImageAssetID(digest), img.ID)
+	require.Equal(t, "docker.io/library/nginx:1.25", img.Metadata["image_ref"])
+	require.Equal(t, digest, img.Metadata["image_id"])
+	require.Contains(t, res.Edges, collect.RunsImageEdge("vm", "ec2_instance", collect.RunningImage{Ref: "docker.io/library/nginx:1.25", Digest: digest}))
+
+	set.ImageGap = "1 images have no registry digest"
+	res, _ = contentsOverlay(t, &set)
+	require.Equal(t, asset.DiskContentsIncomplete, res.Assets[0].Metadata[asset.MetaDiskContainerImages], "an image that cannot be scanned is not a clean list")
+
+	none := contentSet(true)
+	res, _ = contentsOverlay(t, &none)
+	require.Equal(t, asset.DiskContentsComplete, res.Assets[0].Metadata[asset.MetaDiskContainerImages])
+	for _, a := range res.Assets {
+		require.NotEqual(t, "container_image", a.Type)
+	}
 }

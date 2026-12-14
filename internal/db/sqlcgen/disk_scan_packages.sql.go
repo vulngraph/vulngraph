@@ -22,20 +22,36 @@ func (q *Queries) GetDiskScanConnectorMode(ctx context.Context, connectorID stri
 }
 
 const listDiskScanContents = `-- name: ListDiskScanContents :many
-SELECT asset_id, volume_ref, run_id, snapshot_id, hits, complete, reason, files, packages, package_gap, observed_at
+SELECT asset_id, volume_ref, run_id, snapshot_id, hits, complete, reason, files, packages, package_gap, images, image_gap, observed_at
 FROM disk_scan_contents
 WHERE asset_id = ANY($1::text[])
 `
 
-func (q *Queries) ListDiskScanContents(ctx context.Context, assetIds []string) ([]DiskScanContent, error) {
+type ListDiskScanContentsRow struct {
+	AssetID    string
+	VolumeRef  string
+	RunID      string
+	SnapshotID string
+	Hits       []byte
+	Complete   bool
+	Reason     string
+	Files      int32
+	Packages   []byte
+	PackageGap string
+	Images     []byte
+	ImageGap   string
+	ObservedAt time.Time
+}
+
+func (q *Queries) ListDiskScanContents(ctx context.Context, assetIds []string) ([]ListDiskScanContentsRow, error) {
 	rows, err := q.db.Query(ctx, listDiskScanContents, assetIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []DiskScanContent
+	var items []ListDiskScanContentsRow
 	for rows.Next() {
-		var i DiskScanContent
+		var i ListDiskScanContentsRow
 		if err := rows.Scan(
 			&i.AssetID,
 			&i.VolumeRef,
@@ -47,6 +63,8 @@ func (q *Queries) ListDiskScanContents(ctx context.Context, assetIds []string) (
 			&i.Files,
 			&i.Packages,
 			&i.PackageGap,
+			&i.Images,
+			&i.ImageGap,
 			&i.ObservedAt,
 		); err != nil {
 			return nil, err
@@ -94,12 +112,13 @@ func (q *Queries) ListDiskScanPackages(ctx context.Context, assetIds []string) (
 }
 
 const upsertDiskScanContents = `-- name: UpsertDiskScanContents :exec
-INSERT INTO disk_scan_contents (asset_id, volume_ref, run_id, snapshot_id, hits, complete, reason, files, packages, package_gap, observed_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO disk_scan_contents (asset_id, volume_ref, run_id, snapshot_id, hits, complete, reason, files, packages, package_gap, images, image_gap, observed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (asset_id, volume_ref) DO UPDATE SET
     run_id = EXCLUDED.run_id, snapshot_id = EXCLUDED.snapshot_id, hits = EXCLUDED.hits,
     complete = EXCLUDED.complete, reason = EXCLUDED.reason, files = EXCLUDED.files,
-    packages = EXCLUDED.packages, package_gap = EXCLUDED.package_gap, observed_at = EXCLUDED.observed_at
+    packages = EXCLUDED.packages, package_gap = EXCLUDED.package_gap,
+    images = EXCLUDED.images, image_gap = EXCLUDED.image_gap, observed_at = EXCLUDED.observed_at
 `
 
 type UpsertDiskScanContentsParams struct {
@@ -113,6 +132,8 @@ type UpsertDiskScanContentsParams struct {
 	Files      int32
 	Packages   []byte
 	PackageGap string
+	Images     []byte
+	ImageGap   string
 	ObservedAt time.Time
 }
 
@@ -128,6 +149,8 @@ func (q *Queries) UpsertDiskScanContents(ctx context.Context, arg UpsertDiskScan
 		arg.Files,
 		arg.Packages,
 		arg.PackageGap,
+		arg.Images,
+		arg.ImageGap,
 		arg.ObservedAt,
 	)
 	return err

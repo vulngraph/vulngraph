@@ -5,6 +5,7 @@ package diskscan
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -231,7 +232,9 @@ func TestPGRepo_ContentsRoundTripKeepsCompletenessAndNeverStoresValues(t *testin
 		Hits:     []contentscan.Hit{{Kind: contentscan.KindSecret, Rule: "github-token", Path: "/home/a/.env", Line: 3, Fingerprint: "0123456789abcdef"}},
 		Complete: false, Reason: "bound", Files: 12,
 		Packages:   []pkginventory.InstalledPackage{{Ecosystem: "npm", Name: "left-pad", Version: "1.3.0", Source: "opt/a/node_modules/left-pad/package.json"}},
-		PackageGap: "more than 50000 language packages", ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
+		PackageGap: "more than 50000 language packages",
+		Images:     []engine.ContainerImage{{Ref: "docker.io/library/nginx:1.25", Digest: "sha256:" + strings.Repeat("a", 64)}},
+		ImageGap:   "1 images have no registry digest", ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
 	}
 	require.NoError(t, svc.RecordContents(ctx, set))
 

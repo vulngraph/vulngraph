@@ -109,6 +109,14 @@ disk scan read the root filesystem's files as well, behind its own switch.
    linear-time matching, one unsupported construct rejects the whole file). A match is a malware hit
    named `yara:<rule>` with the file's SHA-256; a rule file that cannot be used makes every scan
    incomplete. Images use it too.
+9. **Docker images.** The walk skips the engine's `var/lib/docker`, but one file in it is read by
+   path (regular file, no symlink, 4 MiB cap, 500 images): `image/overlay2/repositories.json`.
+   Each entry with a registry digest becomes a `container_image` asset keyed by that digest and a
+   `runs_image` edge from the VM, so the existing image sweep pulls and scans it and a CVE in it
+   reaches the VM. The list says what the engine holds, not what is running now. An image with no
+   registry digest (built on the host or loaded from a file) cannot be pulled; it is counted in
+   `image_gap` and the VM's `disk_container_images` key reads `incomplete`, never `complete`.
+   Docker only: containerd, Podman and CRI-O stores are not read.
 
 The scanner still parses untrusted disks without the master key, and the file walk adds no new
 parser: it uses the ext4 and XFS readers the package scan already runs. What it adds is more bytes

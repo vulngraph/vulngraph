@@ -74,9 +74,11 @@ var tfOwnershipSafeLiveTypes = map[string]bool{
 // asset each one names, and emits a state-anchored ownership edge (live
 // asset)-[:defined_in]->(github_repo).
 //
-// Confidence is ALWAYS "high": the join key comes directly from Terraform's own
-// state (an ARN or provider-assigned id actually applied to the cloud), not a
-// heuristic name guess, so a match is authoritative.
+// Confidence is "high" for root and local-module instances: the join key comes
+// directly from Terraform's own state (an ARN or provider-assigned id actually
+// applied to the cloud), not a heuristic name guess. An instance created inside
+// a REMOTE module is "medium" and carries module_source, module_ref and
+// module_path: the repo deploys it but did not write it (ADR 065 amendment).
 //
 // Matching tries target_arn first, then target_id — ProjectDeclaredTF (see
 // internal/collect/iac/project_tf.go) sets exactly one of the two per
@@ -121,17 +123,30 @@ func (TFOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 				continue
 			}
 
+			props := map[string]string{
+				"origin":     edgeOrigin,
+				"rule":       "tf_ownership",
+				"confidence": "high",
+				"provenance": "iac_terraform",
+				"address":    d.Metadata["address"],
+			}
+			if v := d.Metadata["module_path"]; v != "" {
+				props["module_path"] = v
+			}
+			if v := d.Metadata["module_ref"]; v != "" {
+				props["module_ref"] = v
+			}
+			if v := d.Metadata["module_source"]; v != "" {
+				props["module_source"] = v
+				// The repo deploys a module whose code lives elsewhere: state
+				// proves what was applied from here, not that this repo wrote it.
+				props["confidence"] = "medium"
+			}
 			if !yield(asset.Edge{
 				SrcID: m.ID, SrcType: m.Type,
 				DstID: repoID, DstType: "github_repo",
-				EdgeType: EdgeDefinedIn,
-				Properties: map[string]string{
-					"origin":     edgeOrigin,
-					"rule":       "tf_ownership",
-					"confidence": "high",
-					"provenance": "iac_terraform",
-					"address":    d.Metadata["address"],
-				},
+				EdgeType:   EdgeDefinedIn,
+				Properties: props,
 			}) {
 				return
 			}

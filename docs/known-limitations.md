@@ -3,6 +3,11 @@
 Gaps that affect what Vulngraph reports, with what it does about each. Per-feature
 limits are in [capabilities](capabilities.md).
 
+- **Terraform state ownership of remote modules is medium confidence.** A resource created inside a
+  module fetched from git or a registry has no `resource` block in the repo that deploys it, so the repo is
+  credited as the deployer, not the author, and the edge says so (`module_source`, `module_ref`,
+  `module_path`). Resources in a module the repo does not call are not credited to it, even when a root
+  module declares the same `TYPE.NAME`.
 - **IaC scanning judges what one repository declares.** Modules from a registry or git are
   not fetched, Helm charts are not rendered (a templated manifest is a coverage gap that keeps the
   repository's IaC findings open), and CloudFormation, Bicep, Pulumi and CDK are not read. Only

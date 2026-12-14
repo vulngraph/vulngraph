@@ -41,6 +41,15 @@ func ProjectDeclaredTF(resources []StateResource, repo string, now time.Time) []
 			"state":         r.State,
 			"state_address": r.StateAddress(),
 		}
+		if r.Module != "" {
+			meta["module_path"] = r.Module
+		}
+		if r.ModuleSource != "" {
+			meta["module_source"] = r.ModuleSource
+			if r.ModuleRef != "" {
+				meta["module_ref"] = r.ModuleRef
+			}
+		}
 		if r.ARN != "" {
 			meta["target_arn"] = r.ARN
 			meta["account_id"] = accountFromARN(r.ARN)

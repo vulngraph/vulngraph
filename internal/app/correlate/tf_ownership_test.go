@@ -128,3 +128,47 @@ func TestTFIdentifierTypesCoverJoinableLiveTypes(t *testing.T) {
 		require.Truef(t, mapped[live], "no Terraform type in iac.TFIdentifierTypes maps to joinable type %s", live)
 	}
 }
+
+func TestTFOwnership_ModuleInstances(t *testing.T) {
+	live := []asset.Asset{
+		{ID: "bucket-remote", Type: "s3_bucket"},
+		{ID: "bucket-local", Type: "s3_bucket"},
+	}
+	remote := declaredTF("org/infra", "aws_s3_bucket.this", "", "bucket-remote")
+	remote.Metadata["module_path"] = "module.net"
+	remote.Metadata["module_source"] = "git::https://github.com/org/m.git//s3?ref=v3"
+	remote.Metadata["module_ref"] = "v3"
+	local := declaredTF("org/infra", "aws_s3_bucket.this", "", "bucket-local")
+	local.Metadata["module_path"] = "module.s3"
+
+	edges := TFOwnership{}.Correlate(NewGraph(append(live, remote, local)))
+	require.Len(t, edges, 2)
+	byDst := map[string]asset.Edge{}
+	for _, e := range edges {
+		byDst[e.SrcID] = e
+	}
+
+	r := byDst["bucket-remote"].Properties
+	require.Equal(t, "medium", r["confidence"])
+	require.Equal(t, "module.net", r["module_path"])
+	require.Equal(t, "git::https://github.com/org/m.git//s3?ref=v3", r["module_source"])
+	require.Equal(t, "v3", r["module_ref"])
+
+	l := byDst["bucket-local"].Properties
+	require.Equal(t, "high", l["confidence"])
+	require.Equal(t, "module.s3", l["module_path"])
+	require.NotContains(t, l, "module_source")
+}
+
+func TestTFOwnership_RootInstanceCarriesNoModuleProperties(t *testing.T) {
+	g := NewGraph([]asset.Asset{
+		{ID: "bucket", Type: "s3_bucket"},
+		declaredTF("org/infra", "aws_s3_bucket.this", "", "bucket"),
+	})
+	edges := TFOwnership{}.Correlate(g)
+	require.Len(t, edges, 1)
+	require.Equal(t, map[string]string{
+		"origin": edgeOrigin, "rule": "tf_ownership", "confidence": "high",
+		"provenance": "iac_terraform", "address": "aws_s3_bucket.this",
+	}, edges[0].Properties)
+}

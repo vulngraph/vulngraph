@@ -264,7 +264,8 @@ with the same check IDs as the deployed resource ([ADR 102](adr/102-iac-posture-
 
 Declared infrastructure (k8s manifests, Terraform state, CI-workflow role federation, role ARNs
 and service-account emails written in repo files) is also joined to the live graph by
-deterministic keys.
+deterministic keys. Terraform state resources inside a remote module are tied to the deploying repo at
+medium confidence, with the module source and ref on the edge.
 
 ## Data-sensitivity tagging
 

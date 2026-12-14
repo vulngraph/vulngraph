@@ -1,6 +1,6 @@
 # ADR 065: Terraform-state ownership (address-confirmed, high confidence)
 
-**Status:** accepted (2026-07-18) · amended 2026-07-31 (one state per root module)
+**Status:** accepted (2026-07-18) · amended 2026-07-31 (one state per root module) · amended 2026-12-14 (module-path attribution)
 
 ## Context
 
@@ -170,3 +170,42 @@ sibling directory.
 backends are supported; GCS backends are reported as `no_backend`, so those
 repos produce no `unreadable_tf_state` signal. GCS support (note: `prefix`,
 not `key`) is not built.
+
+## Amendment 2026-12-14 — attribution follows the module path
+
+The repo-wide address filter matched `TYPE.NAME` and ignored the module path, which broke two ways.
+A resource created inside a REMOTE module (`module.net.aws_security_group.this`, source
+`git::github.com/org/tf-modules//vpc?ref=v3`) was dropped because the calling repo has no such
+`resource` block, so the asset read as unowned. Worse, when any unrelated root module in the repo
+declared the same `TYPE.NAME` (the `this` convention makes that common), the module instance was
+credited to the repo with high confidence on the strength of a block that does not create it.
+
+- **Module calls are parsed** from the `.tf` the collector already fetches: `ParseTFModuleCalls`
+  reads each `module "NAME" { source = "..." }` block (only its own top-level arguments, so a
+  `source` key in a nested map is ignored) and records the calling file, name, `source` and a ref
+  (the `ref` query parameter of a git source, else the `version` argument). A source starting
+  `./` or `../` is local; everything else (git, registry, http, s3, gcs) is remote. Each directory's
+  declared addresses are kept beside them. Both ride in the stored derivation, so
+  `derivationVersion` is bumped.
+- **Root-module resources are unchanged**: kept when the address is declared anywhere in the repo.
+- **A resource with a module path is kept only when the chain resolves in the repo.** Every
+  `module.X` segment (instance keys stripped) must match a call in the repo; the first may be
+  called from any file (a repo can hold several root modules), each later one from the directory the
+  previous local call resolved to. A chain of local modules counts when the last call's directory
+  (exact directory, as Terraform defines a module) declares `TYPE.NAME`: confidence `high`.
+- **A chain that reaches a remote module** stops there, since its inside cannot be read. The repo
+  holds the state, so it is credited as the deploying repo at `medium` confidence, and the edge carries
+  `module_source` and `module_ref` (the first remote call of the chain) plus `module_path`. A
+  local chain that resolves wins over a remote one when both exist.
+- **A module path that matches no call in the repo is dropped**, counted as `module_unmatched` in
+  the ingest coverage summary and logged at debug per resource. It is not credited from a root
+  declaration of the same address.
+- **Edge properties:** `tf_ownership` copies `module_path` (every module instance), `module_source`
+  and `module_ref` (remote only) from the `declared_tf_resource` onto the `defined_in` edge, which
+  `asset.ResolveOwnership` reads from `graph_edges`. They are not Ladybug rel properties, so there is no
+  graph schema or `SchemaVersion` change. `module_*` are added to the correlate metadata projection.
+- **Confidence and ADR 089.** The "always high" statement above now holds for root and local-module
+  instances only. ADR 089 caps a claim with no declaring path at medium only when it would otherwise
+  be high and a CODEOWNERS rule matches; a medium remote-module claim passes through unchanged.
+- **Limit:** a local module is judged by the files in its directory. A module call whose `source`
+  is not a literal is not seen, so its instances are dropped and counted.

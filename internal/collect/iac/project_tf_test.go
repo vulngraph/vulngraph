@@ -102,3 +102,19 @@ func TestProjectDeclaredTF_GeneratedIDNeverStored(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectDeclaredTF_ModuleProperties(t *testing.T) {
+	now := time.Now()
+	assets := ProjectDeclaredTF([]StateResource{
+		{Address: "aws_s3_bucket.b", Module: "module.net", ID: "b", ModuleSource: "registry/x/aws", ModuleRef: "1.0.0"},
+		{Address: "aws_s3_bucket.c", Module: "module.vpc", ID: "c"},
+		{Address: "aws_s3_bucket.d", ID: "d"},
+	}, "org/repo", now)
+	require.Len(t, assets, 3)
+	assert.Equal(t, "module.net", assets[0].Metadata["module_path"])
+	assert.Equal(t, "registry/x/aws", assets[0].Metadata["module_source"])
+	assert.Equal(t, "1.0.0", assets[0].Metadata["module_ref"])
+	assert.Equal(t, "module.vpc", assets[1].Metadata["module_path"])
+	assert.NotContains(t, assets[1].Metadata, "module_source")
+	assert.NotContains(t, assets[2].Metadata, "module_path")
+}

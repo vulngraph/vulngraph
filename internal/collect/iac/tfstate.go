@@ -40,6 +40,11 @@ type StateResource struct {
 	State string
 	ARN   string
 	ID    string
+	// ModuleSource and ModuleRef name the first remote module the Module path
+	// passes through, set by the reader when the repo only deploys the
+	// resource and does not hold its code. Empty for root and local modules.
+	ModuleSource string
+	ModuleRef    string
 }
 
 // StateAddress is the instance's address within its state file, unique there:

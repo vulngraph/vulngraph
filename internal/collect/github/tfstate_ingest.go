@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -96,6 +98,11 @@ type tfStateInputs struct {
 	HasFiles bool
 	Declared []string
 	Backends []iac.S3Backend
+	// Modules are the module calls found in the repo's .tf files, and
+	// DirDeclared the addresses each directory declares: together they
+	// attribute state resources that live inside a module.
+	Modules     []iac.ModuleCall
+	DirDeclared map[string][]string
 }
 
 // parseTFStateInputs returns sorted, de-duplicated inputs so the result does
@@ -110,12 +117,20 @@ func parseTFStateInputs(files map[string]string) tfStateInputs {
 		}
 		in.HasFiles = true
 		b := []byte(content)
+		dir := path.Dir(name)
 		for _, addr := range iac.ParseTFResourceAddresses(b) {
 			if !declared[addr] {
 				declared[addr] = true
 				in.Declared = append(in.Declared, addr)
 			}
+			if in.DirDeclared == nil {
+				in.DirDeclared = map[string][]string{}
+			}
+			if !slices.Contains(in.DirDeclared[dir], addr) {
+				in.DirDeclared[dir] = append(in.DirDeclared[dir], addr)
+			}
 		}
+		in.Modules = append(in.Modules, iac.ParseTFModuleCalls(name, b)...)
 		for _, be := range iac.ParseTFBackend(b) {
 			k := be.Bucket + "/" + be.Key
 			if seenBackend[k] {
@@ -126,6 +141,15 @@ func parseTFStateInputs(files map[string]string) tfStateInputs {
 		}
 	}
 	sort.Strings(in.Declared)
+	for _, addrs := range in.DirDeclared {
+		sort.Strings(addrs)
+	}
+	sort.Slice(in.Modules, func(i, j int) bool {
+		if in.Modules[i].File != in.Modules[j].File {
+			return in.Modules[i].File < in.Modules[j].File
+		}
+		return in.Modules[i].Name < in.Modules[j].Name
+	})
 	// EVERY root module has its own backend and its own state file, so a
 	// monorepo has many: an IAM-config repo may carry one state.tf per team
 	// directory, and an infra repo one backend.tf per environment. Reading
@@ -165,7 +189,7 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 	var mu sync.Mutex
 	var all []asset.Asset
 	var findings []finding.Finding
-	var noBackend, noAccount, readFailed, parseFailed int
+	var noBackend, noAccount, readFailed, parseFailed, moduleUnmatched int
 	var wg sync.WaitGroup
 
 	for _, r := range repos {
@@ -201,7 +225,7 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 				mu.Lock()
 				noBackend++
 				coverage[r.FullName] = coverageComplete
-				if len(in.Declared) > 0 {
+				if len(in.Declared) > 0 || len(in.Modules) > 0 {
 					// Resources with no S3 backend this ingest can read:
 					// their state is somewhere else, not empty.
 					coverage[r.FullName] = coverageUnknown
@@ -209,7 +233,7 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 				mu.Unlock()
 				return
 			}
-			if len(in.Declared) == 0 {
+			if len(in.Declared) == 0 && len(in.Modules) == 0 {
 				setCoverage(coverageComplete)
 				return
 			}
@@ -225,6 +249,7 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 				backends = backends[:maxTFBackendsPerRepo]
 			}
 
+			modules := iac.NewModuleIndex(in.Modules, in.DirDeclared)
 			var kept []iac.StateResource
 			for _, backend := range backends {
 				accountID, ok := resolveBucketAccount(ctx, bucketAcct, backend.Bucket, stateAccountID)
@@ -263,9 +288,9 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 					continue
 				}
 
-				// The attribution filter is repo-wide on purpose: a resource address is
-				// kept if ANY .tf in the repo declares it, so a module's state joins
-				// even though the address was read from a sibling directory's file.
+				// Root-module resources are filtered repo-wide on purpose: an address is
+				// kept if ANY .tf in the repo declares it, so a root module's state
+				// joins even though the address was read from a sibling directory.
 				resources, err := iac.ParseTFState(state)
 				if err != nil {
 					unread++
@@ -277,10 +302,27 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 					continue
 				}
 				for _, res := range resources {
-					if _, ok := declared[res.Address]; ok {
-						res.State = backend.Bucket + "/" + backend.Key
-						kept = append(kept, res)
+					res.State = backend.Bucket + "/" + backend.Key
+					if res.Module == "" {
+						if _, ok := declared[res.Address]; ok {
+							kept = append(kept, res)
+						}
+						continue
 					}
+					// A module instance is not credited to the repo because some
+					// root module declares the same TYPE.NAME: its module path must
+					// resolve to a call in this repo.
+					att, ok := modules.Attribute(res.Module, res.Address)
+					if !ok {
+						mu.Lock()
+						moduleUnmatched++
+						mu.Unlock()
+						logger.Debug().Str("repo", r.FullName).Str("address", res.StateAddress()).
+							Msg("tfstate: module path matches no module call in the repo; dropped")
+						continue
+					}
+					res.ModuleSource, res.ModuleRef = att.Source, att.Ref
+					kept = append(kept, res)
 				}
 			}
 			switch {
@@ -302,9 +344,9 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 		}()
 	}
 	wg.Wait()
-	if noBackend > 0 || noAccount > 0 || readFailed > 0 || parseFailed > 0 {
+	if noBackend > 0 || noAccount > 0 || readFailed > 0 || parseFailed > 0 || moduleUnmatched > 0 {
 		logger.Info().Int("no_backend", noBackend).Int("no_account", noAccount).Int("read_failed", readFailed).
-			Int("parse_failed", parseFailed).Msg("tfstate ingest: coverage summary")
+			Int("parse_failed", parseFailed).Int("module_unmatched", moduleUnmatched).Msg("tfstate ingest: coverage summary")
 	}
 	return all, findings, coverage
 }

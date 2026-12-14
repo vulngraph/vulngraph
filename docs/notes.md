@@ -37,7 +37,7 @@ decision, and `accountable_team` does not feed ownership routing.
 
 | Relation | Value | May attach to |
 |---|---|---|
-| `deploys_from`, `module_source` | `{repo, path?, ref?}`: `repo` is `owner/name`, `path` is relative with no `..` | an asset or an account |
+| `deploys_from`, `module_source` | `{repo, path?, ref?}`: `repo` is `owner/name` (neither part `.` or `..`, case-insensitive), `path` is relative with no `..` | an asset or an account |
 | `accountable_team` | `{team}` | an asset or an account |
 | `reviewers` | `{teams: [...]}`, 1 to 10 teams | an asset or an account |
 | `runbook` | `{url}`, https only, no credentials | anything |
@@ -45,9 +45,11 @@ decision, and `accountable_team` does not feed ownership routing.
 | `escalation` | `{channel}` | anything |
 | `ground_rule` | `{text}`, at most 500 characters | anything |
 
-Subjects are an asset, a finding, an account (the account id) or the whole estate (subject id
-`estate`). Every string is at most 256 characters (a ground rule's text, 500) and holds no
-control characters. A claim expires like a note (up to 365 days) and counts toward the 20 per subject.
+Subjects are an asset, an account (the account id) or the whole estate (subject id `estate`); a
+claim never attaches to a finding. Every string is at most 256 characters (a ground rule's text,
+500) and holds no control characters and no invisible formatting characters (zero-width spaces, bidi
+overrides); a ground rule's text may hold newlines. A claim expires like a note (up to 365 days).
+Claims are counted apart from notes: at most 50 unexpired claims on one subject and 2000 in all.
 
 **Audience.** An account-limited credential (see [Agent access](agent-access.md#limit-an-agent-to-some-tools-or-accounts))
 sees a claim only if its `audience` lists one of the credential's accounts, or `*`, **and** the
@@ -63,7 +65,7 @@ the expiry) and must be at or before `expires_at`. Past it, the claim is `verify
 | `use` | Meaning | When |
 |---|---|---|
 | `answer` | State it, with the citation | none of the cases below |
-| `verify_first` | Say it must be verified before relying on it | `verify_by` has passed; or the latest check says `changed`; or an asset claim of a checked relation has never been checked, or was last checked more than 3 hours ago |
+| `verify_first` | Say it must be verified before relying on it | `verify_by` has passed; or the latest check is `contradicted`; or an asset claim of a checked relation has never been checked, was last checked more than 3 hours ago, or has a check stamped more than 5 minutes in the future; or the claim is a checked relation on an account (below) |
 | `lead` | An unconfirmed hint, never a fact | the claim is `proposed` |
 | `withheld` | Not served to assistants | the claim expired, or its check says `missing` or `unknown` |
 
@@ -71,12 +73,29 @@ Anything that cannot be confirmed is never `answer`.
 
 **The recheck.** An hourly worker job (`note_claim_recheck`) compares each `deploys_from`,
 `module_source`, `accountable_team` and `reviewers` claim on an asset with the asset's
-`fix_location`: the first check records a fingerprint of the repo candidates (repo, path, CODEOWNERS
-state and team) and the routed team as the baseline (`fresh`); a later difference is `changed`. An
-asset that is gone from inventory is `missing`. An asset not seen in recent syncs (48 hours), or any
-failed read, is `unknown`, never `fresh` and never read as a deletion. A claim on an account or the
-estate has no recheck and relies on `verify_by`. To change a claim, delete it and declare it again:
-the new claim is baselined afresh. `CLAIM_RECHECK_MAX` (default 5000) bounds the claims one run checks.
+`fix_location`, every time, and records one of four states (the state is computed afresh from the
+current evidence, never latched):
+
+| `check.state` | Meaning |
+|---|---|
+| `fresh` | The evidence agrees with the declared value. `deploys_from` and `module_source`: a repo candidate has the declared repo (and, if the claim has a path, a declaring file at or under it). `accountable_team`: the routed owner, or the CODEOWNERS team of a strongest repo candidate, is the declared team. `reviewers`: a declared team is a CODEOWNERS team of a repo candidate. |
+| `contradicted` | The evidence is readable and names something else: other repos, another path, another team. |
+| `missing` | The asset is gone from inventory. |
+| `unknown` | The read failed, the asset was not seen in recent syncs (48 hours, which is not read as a deletion), or the evidence names nothing to compare ("no observed evidence to compare": no repo candidates, no team). |
+
+A claim whose evidence has not been read yet is `verify_first` until the next hourly run, so a
+claim is never an answer on the strength of the graph at some earlier moment. A claim of a checked
+relation on an **account** has no recheck until a later release, so it is `verify_first` however
+recent its `verify_by`. A claim on the estate, and the other relations, rely on `verify_by`. To
+change a claim, delete it and declare it again. Each run checks at most `CLAIM_RECHECK_MAX`
+(default 5000) claims, never-checked ones first and then the least recently checked, so every claim
+is reached.
+
+**Listing.** `GET /api/notes?claims=all` lists every claim relation, newest first, with `use` and
+`check`; narrow with `subject_kind` and `subject_id`, page with `limit` (1 to 200, default 100) and
+`cursor` (the `X-Next-Cursor` response header of the previous page, absent on the last page). Do not
+combine it with `relation`. A plain subject listing (`subject_kind` and `subject_id` alone) is for
+assets and findings and returns only plain notes.
 
 ## Notes never change a decision
 

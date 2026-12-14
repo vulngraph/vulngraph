@@ -3,6 +3,7 @@ package agentwork
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -196,6 +197,24 @@ func TestAccountLimitedAgentStaysInItsAccounts(t *testing.T) {
 	})
 	require.ErrorIs(t, err, ErrForbidden, "the connector now points outside the agent's accounts")
 	assert.NotContains(t, err.Error(), "222")
+}
+
+// The executor's out-of-scope reason quotes the connector's configured project;
+// an account-limited agent gets the refusal without it, a person keeps it.
+func TestOutsideConnectorScope_ReasonHiddenFromLimitedAgent(t *testing.T) {
+	s111, _ := estatescope.New([]string{"111"})
+	limited := estatescope.With(agentKey(auth.RoleAdmin, "admin"), s111)
+	refusal := fmt.Errorf("%w: project_id \"guess\" is not the connector's project_id \"prod-secret-proj\"", executor.ErrOutsideConnectorScope)
+	in := NewProposal{ConnectorID: "c1", Action: "gcp_disable_sa_key", Rationale: "r"}
+	svc := NewService(refusingRepo{t: t}, planner{err: refusal})
+
+	_, err := svc.Propose(limited, in)
+	require.ErrorIs(t, err, ErrNotRunnable)
+	assert.NotContains(t, err.Error(), "prod-secret-proj")
+
+	_, err = svc.Propose(agentKey(auth.RoleAdmin, "admin"), in)
+	require.ErrorIs(t, err, ErrNotRunnable)
+	assert.Contains(t, err.Error(), "prod-secret-proj", "an unlimited caller keeps the reason")
 }
 
 // An account-limited agent reads another agent's proposal only when its

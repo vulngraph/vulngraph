@@ -155,8 +155,13 @@ func personCaller(ctx context.Context, role auth.Role) (caller, error) {
 }
 
 // planError maps the executor's refusal of a proposed action to one the agent
-// can act on, keeping its reason.
-func planError(err error) error {
+// can act on, keeping its reason. An account-limited caller is not told why a
+// target is outside the connector's scope: that reason quotes the connector's
+// configured project or service account, which says where it points.
+func planError(ctx context.Context, err error) error {
+	if _, scoped := estatescope.From(ctx); scoped && errors.Is(err, executor.ErrOutsideConnectorScope) {
+		return fmt.Errorf("%w: the target is outside the connector's scope", ErrNotRunnable)
+	}
 	for _, e := range []error{executor.ErrBadParams, executor.ErrCapabilityMissing, executor.ErrNoExecutionRole, executor.ErrOutsideConnectorScope} {
 		if errors.Is(err, e) {
 			return fmt.Errorf("%w: %s", ErrNotRunnable, strings.TrimPrefix(err.Error(), "executor: "))
@@ -231,7 +236,7 @@ func (s *Service) prepare(ctx context.Context, c caller, in NewProposal) (Propos
 	}
 	preview, err := s.planner.DescribePlan(ctx, p.ConnectorID, executor.Action(p.Action), params)
 	if err != nil {
-		return Proposal{}, planError(err)
+		return Proposal{}, planError(ctx, err)
 	}
 	if err := planInScope(ctx, preview); err != nil {
 		return Proposal{}, err
@@ -435,7 +440,7 @@ func (s *Service) Decide(ctx context.Context, id, status, reason string) (Propos
 		}
 		preview, err := s.planner.DescribePlan(ctx, p.ConnectorID, executor.Action(p.Action), p.Params)
 		if err != nil {
-			return Proposal{}, fmt.Errorf("Decide: %w", planError(err))
+			return Proposal{}, fmt.Errorf("Decide: %w", planError(ctx, err))
 		}
 		if preview.PlanHash != p.PlanHash {
 			return Proposal{}, fmt.Errorf("Decide: %w: the plan now reads %q, not what was proposed; ask for changes", ErrWrongState, preview.Plan)
@@ -506,7 +511,7 @@ func (s *Service) Execute(ctx context.Context, id string, run RunFunc) (Proposal
 		// The connector may have been repointed since the proposal.
 		preview, err := s.planner.DescribePlan(ctx, own.ConnectorID, executor.Action(own.Action), own.Params)
 		if err != nil {
-			return Proposal{}, executor.ExecutionResult{}, fmt.Errorf("Execute: %w", planError(err))
+			return Proposal{}, executor.ExecutionResult{}, fmt.Errorf("Execute: %w", planError(ctx, err))
 		}
 		if err := planInScope(ctx, preview); err != nil {
 			return Proposal{}, executor.ExecutionResult{}, fmt.Errorf("Execute: %w", err)

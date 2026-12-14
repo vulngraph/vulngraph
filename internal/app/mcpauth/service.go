@@ -328,24 +328,37 @@ func ParseExtraRedirectSchemes(raw string) (map[string]bool, error) {
 	return out, nil
 }
 
-// redirectMatches reports whether a presented redirect URI is one the client
-// registered: exactly, or for a loopback http URI with any port (RFC 8252
-// section 7.3: a native client picks its port when it runs).
-func redirectMatches(registered []string, presented string) bool {
-	if slices.Contains(registered, presented) {
-		return true
-	}
-	p, err := url.Parse(presented)
-	if err != nil || p.Scheme != "http" || !isLoopback(p.Hostname()) {
-		return false
-	}
-	for _, r := range registered {
-		q, err := url.Parse(r)
-		if err == nil && q.Scheme == "http" && q.Hostname() == p.Hostname() && q.EscapedPath() == p.EscapedPath() && q.RawQuery == p.RawQuery {
-			return true
+// registeredRedirect returns the stored URI, allowing only the port of an
+// HTTP loopback callback to vary for a native client (RFC 8252 section 7.3).
+func registeredRedirect(registered []string, presented string) string {
+	for _, raw := range registered {
+		if raw == presented {
+			return raw
 		}
 	}
-	return false
+	p, err := url.Parse(presented)
+	if err != nil || p.Scheme != "http" || !isLoopback(p.Hostname()) || len(presented) > MaxRedirectURIBytes {
+		return ""
+	}
+	for _, raw := range registered {
+		q, err := url.Parse(raw)
+		if err != nil || q.Scheme != "http" || q.Hostname() != p.Hostname() {
+			continue
+		}
+		host := q.Hostname()
+		if port := p.Port(); port != "" {
+			q.Host = net.JoinHostPort(host, port)
+		} else if strings.Contains(host, ":") {
+			q.Host = "[" + host + "]"
+		} else {
+			q.Host = host
+		}
+		candidate := q.String()
+		if candidate == presented {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // ── Authorization ───────────────────────────────────────────────────────────
@@ -369,10 +382,10 @@ func (s *Service) Authorize(ctx context.Context, p AuthorizeParams) (AuthRequest
 	if err != nil {
 		return AuthRequest{}, "", fmt.Errorf("Authorize: %w", err)
 	}
-	if p.RedirectURI == "" || !redirectMatches(c.RedirectURIs, p.RedirectURI) {
+	redirect := registeredRedirect(c.RedirectURIs, p.RedirectURI)
+	if redirect == "" {
 		return AuthRequest{}, "", oauthErr(ErrCodeInvalidRequest, "redirect_uri is not registered for this client")
 	}
-	redirect := p.RedirectURI
 	switch {
 	case p.ResponseType != "code":
 		return AuthRequest{}, redirect, oauthErr(ErrCodeUnsupportedResponse, "response_type must be code")
@@ -390,7 +403,7 @@ func (s *Service) Authorize(ctx context.Context, p AuthorizeParams) (AuthRequest
 	}
 	now := s.now()
 	a, err := s.repo.InsertAuthRequest(ctx, AuthRequest{
-		ClientID: c.ID, ClientName: c.Name, RedirectURI: p.RedirectURI, State: p.State, CodeChallenge: p.CodeChallenge,
+		ClientID: c.ID, ClientName: c.Name, RedirectURI: redirect, State: p.State, CodeChallenge: p.CodeChallenge,
 		Role: role, Resource: s.resource, ExpiresAt: now.Add(AuthRequestTTL),
 	}, MaxPendingRequests, now)
 	if errors.Is(err, ErrTooManyRequests) {

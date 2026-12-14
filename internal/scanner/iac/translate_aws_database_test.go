@@ -1,6 +1,9 @@
 package iac
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 const rdsSecure = `
 resource "aws_db_instance" "db" {
@@ -105,6 +108,16 @@ resource "aws_rds_cluster" "c" {
 
 func TestPosture_RDSCluster(t *testing.T) {
 	const c = "aws_rds_cluster.c"
+	for _, count := range []string{"-1", "9223372036854775807"} {
+		tf := strings.Replace(auroraDefaults, "= 2", "= "+count, 1) + `
+resource "aws_rds_cluster_instance" "another" {
+ cluster_identifier = aws_rds_cluster.c.id
+}`
+		a := awsNetDeclared(t, tf, c)
+		if _, ok := a.Metadata["member_count"]; ok {
+			t.Fatalf("invalid aggregate for count %s", count)
+		}
+	}
 	runPostureCases(t, []postureCase{
 		{"encrypted", auroraSecure, c, "aws-rds-cluster-not-encrypted", OutcomeClean},
 		{"provisioned default unencrypted", auroraDefaults, c, "aws-rds-cluster-not-encrypted", OutcomeViolates},

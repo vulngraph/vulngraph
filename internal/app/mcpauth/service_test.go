@@ -88,12 +88,17 @@ func TestRedirectURIs(t *testing.T) {
 		assert.Equal(t, ok, validRedirectURI(raw, nil) == nil, raw)
 	}
 	reg := []string{"https://client.example/cb", "http://127.0.0.1:5000/cb"}
-	assert.True(t, redirectMatches(reg, "https://client.example/cb"))
-	assert.False(t, redirectMatches(reg, "https://client.example/cb/"), "exact match only")
-	assert.False(t, redirectMatches(reg, "https://client.example/cb?x=1"))
-	assert.True(t, redirectMatches(reg, "http://127.0.0.1:61234/cb"), "a loopback redirect may use any port (RFC 8252)")
-	assert.False(t, redirectMatches(reg, "http://127.0.0.1:61234/other"))
-	assert.False(t, redirectMatches(reg, "http://localhost:5000/cb"), "a loopback host is matched as registered")
+	assert.Equal(t, "https://client.example/cb", registeredRedirect(reg, "https://client.example/cb"))
+	assert.Empty(t, registeredRedirect(reg, "https://client.example/cb/"), "exact match only")
+	assert.Empty(t, registeredRedirect(reg, "https://client.example/cb?x=1"))
+	assert.Equal(t, "http://127.0.0.1:61234/cb", registeredRedirect(reg, "http://127.0.0.1:61234/cb"), "a loopback redirect may use any port (RFC 8252)")
+	assert.Empty(t, registeredRedirect(reg, "http://127.0.0.1:61234/other"))
+	assert.Empty(t, registeredRedirect(reg, "http://localhost:5000/cb"), "a loopback host is matched as registered")
+	for _, uri := range []string{"http://user@127.0.0.1:61234/cb", "http://127.0.0.1:61234/cb#fragment", "http://127.0.0.1:61234/cb?"} {
+		assert.Empty(t, registeredRedirect(reg, uri), uri)
+	}
+	assert.Equal(t, "http://[::1]:54321/cb", registeredRedirect([]string{"http://[::1]/cb"}, "http://[::1]:54321/cb"))
+
 }
 
 func TestRoleFromScope(t *testing.T) {

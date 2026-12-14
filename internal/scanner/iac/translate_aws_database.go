@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -224,7 +225,7 @@ func rdsClusterMembers(r Resource, ix *Index) (int, bool) {
 			return 0, false
 		}
 		c, ok := mem.Num("count", 1, true)
-		if !ok {
+		if !ok || c < 0 || c > int64(math.MaxInt-n) {
 			return 0, false
 		}
 		n += int(c)

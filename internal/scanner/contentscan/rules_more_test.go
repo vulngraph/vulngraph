@@ -1,6 +1,7 @@
 package contentscan
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -124,5 +125,30 @@ func TestMoreRules_OrdinaryTextIsNotAHit(t *testing.T) {
 		"example":      "LTAI" + rep("a", 10) + "EXAMPLE" + rep("a", 3),
 	} {
 		assert.Empty(t, findSecrets("/f", []byte(body)), name)
+	}
+}
+
+func TestWebhookSecretsInFileContent(t *testing.T) {
+	for rule, token := range map[string]string{
+		"slack-webhook":   "https://hooks.slack.com/services/T" + rep("A", 8) + "/B" + rep("A", 8) + "/" + rep("a", 24),
+		"discord-webhook": moreSamples()["discord-webhook"],
+	} {
+		t.Run(rule, func(t *testing.T) {
+			for _, tc := range []struct {
+				body string
+				want bool
+			}{
+				{"before\ncallback = \"" + token + "\"\nafter", true},
+				{strings.Replace(token, ".com/", ".com.example.org/", 1), false},
+			} {
+				found := false
+				for _, hit := range findSecrets("/config", []byte(tc.body)) {
+					if hit.Rule == rule {
+						found = true
+					}
+				}
+				assert.Equal(t, tc.want, found)
+			}
+		})
 	}
 }

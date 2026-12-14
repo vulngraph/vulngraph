@@ -103,6 +103,7 @@ func TestPosture_AzureNSG(t *testing.T) {
 }`
 	}
 	runPostureCases(t, []postureCase{
+		{"overflow cannot change rule ordering", strings.Replace(rule("22", "*"), "= 100", "= 4294967396", 1), nsg, "azure-nsg-ssh-not-open-internet", OutcomeUnknown},
 		{"ssh from anywhere", rule("22", "*"), nsg, "azure-nsg-ssh-not-open-internet", OutcomeViolates},
 		{"ssh from a private range", rule("22", "10.0.0.0/8"), nsg, "azure-nsg-ssh-not-open-internet", OutcomeClean},
 		{"rdp from the internet tag", rule("3389", "Internet"), nsg, "azure-nsg-rdp-not-open-internet", OutcomeViolates},

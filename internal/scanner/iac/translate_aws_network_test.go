@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -66,6 +67,7 @@ resource "aws_vpc_security_group_ingress_rule" "db" {
   cidr_ipv4         = "0.0.0.0/0"
 }
 `
+	awsNetRequire(t, strings.Replace(open, "from_port        = 22", "from_port        = 4294967318", 1), "aws_security_group.web", map[string]Outcome{"aws-security-group-world-open-admin-port": awsNetU})
 	awsNetRequire(t, open, "aws_security_group.web", map[string]Outcome{
 		"aws-security-group-world-open-admin-port": awsNetV, // the IPv6 world range counts
 		"aws-security-group-unrestricted-egress":   awsNetV,

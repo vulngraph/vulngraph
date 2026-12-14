@@ -2,6 +2,7 @@ package iac
 
 import (
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 
@@ -153,7 +154,7 @@ func (s *awsNetRuleSet) rule(f awsNetFields) {
 		var okFrom, okTo bool
 		from, okFrom = f.body.Num(f.attr("from_port"), 0, false)
 		to, okTo = f.body.Num(f.attr("to_port"), 0, false)
-		if !okFrom || !okTo {
+		if !okFrom || !okTo || from < math.MinInt32 || from > math.MaxInt32 || to < math.MinInt32 || to > math.MaxInt32 {
 			s.known = false
 			return
 		}

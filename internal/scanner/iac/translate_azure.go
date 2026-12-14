@@ -2,6 +2,7 @@ package iac
 
 import (
 	"encoding/json"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -231,7 +232,7 @@ func azNSGRuleEntries(b Body) (entries []azNSGRule, full, ok bool) {
 	access, ok2 := str("access")
 	proto, ok3 := str("protocol")
 	priority, ok4 := b.Num("priority", 0, true)
-	if !ok1 || !ok2 || !ok3 || !ok4 {
+	if !ok1 || !ok2 || !ok3 || !ok4 || priority < math.MinInt32 || priority > math.MaxInt32 {
 		return nil, false, false
 	}
 	src, ok5 := str("source_address_prefix")

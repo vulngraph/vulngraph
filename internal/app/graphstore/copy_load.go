@@ -67,6 +67,7 @@ var engineRelProps = map[string][]relProp{
 	// RunsImage carries the pod's resolved image reference, not a `via` — the
 	// kubernetes collector emits Properties{"image_ref": …}.
 	"RunsImage":        {{"image_ref", "image_ref"}},
+	"HoldsImage":       {{"image_ref", "image_ref"}},
 	"RunsImageAsset":   {{"image_ref", "image_ref"}},
 	"DeploysTo":        {{"confidence", "confidence"}},
 	"DeploysToService": {{"confidence", "confidence"}},

@@ -122,6 +122,8 @@ func TestBuildAdjIndexHonoursRegistryDirections(t *testing.T) {
 		idx := buildAdjIndex([]asset.Edge{{SrcID: "src", DstID: "dst", EdgeType: et.Type}}, nil)
 		dir := graphschema.DirectionFor(et.Type)
 		switch dir {
+		case graphschema.DirNone:
+			require.Empty(t, idx, et.Type)
 		case graphschema.DirForward:
 			require.Equal(t, []adjEntry{{"src", et.Type}}, idx["dst"], "%s: forward must index under dst", et.Type)
 			require.Empty(t, idx["src"], "%s: forward must not index under src", et.Type)

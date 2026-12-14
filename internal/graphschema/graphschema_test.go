@@ -49,7 +49,7 @@ func TestRegistryConsistency(t *testing.T) {
 		require.False(t, seenType[e.Type], "duplicate edge type %q", e.Type)
 		seenType[e.Type] = true
 		require.NotEmpty(t, e.Doc, "edge type %q missing Doc", e.Type)
-		if e.Claim {
+		if e.Claim || e.Dir == DirNone {
 			assert.Zero(t, e.Weight, "claim edge type %q must carry no risk weight", e.Type)
 		} else {
 			assert.Greater(t, e.Weight, 0.0, "edge type %q weight must be positive", e.Type)
@@ -62,7 +62,7 @@ func TestRegistryConsistency(t *testing.T) {
 		// where an asset inherited risk from principals that cannot reach it.
 		// DirectionFor's fail-open default covers an unknown edge type from a new
 		// producer; it must not become the answer for a registered one.
-		assert.Contains(t, []Direction{DirForward, DirReverse, DirBoth}, e.Dir,
+		assert.Contains(t, []Direction{DirForward, DirReverse, DirBoth, DirNone}, e.Dir,
 			"edge type %q declares no valid Dir — the BFS would fall back to indexing it in both "+
 				"directions, which is the undirected-risk defect", e.Type)
 

@@ -117,6 +117,8 @@ rules:
   - match: cwpp-aws-vulnerable-ec2-thunderbird
     status: covered
     engine: VM package inventory (SSM Inventory, or opt-in disk scan) matched to OSV
+  # The local package-to-MCP fixture exercises CVE-2022-2216 with a fixed
+  # advisory and synthetic workload observations. It does not deploy the VM.
   - match: cwpp-aws-vulnerable-container-parse-url-on-ec2
     status: partial
     engine: VM disk scan Docker image list, then the image vulnerability scan matched to OSV, KEV and EPSS
@@ -125,14 +127,15 @@ rules:
     status: partial
     engine: VM disk file walk against the malware-hash list and the rule file
     reason: Needs the opt-in disk scan; matches only a configured hash list and rule file, and finds a file on the disk, not a running miner or its network traffic.
-  - match: cwpp-*-end-of-life-container-on-vm
-    status: partial
-    engine: VM disk scan Docker image list, then the base-image end-of-life job (ADR 088)
-    reason: Needs the opt-in disk scan and a Docker engine; only images pulled by registry digest are read, and an image the engine holds is graded as one the VM runs.
+  - match: cwpp-gcp-end-of-life-container-on-vm
+    status: missing
+    reason: GCP has no disk reader for Docker inventory.
+  - match: cwpp-azure-end-of-life-container-on-vm
+    status: missing
+    reason: Disk inventory can establish image presence, but the end-of-life job requires a workload using that image.
   - match: cwpp-aws-end-of-life-container-on-ec2
-    status: partial
-    engine: VM disk scan Docker image list, then the base-image end-of-life job (ADR 088)
-    reason: Needs the opt-in disk scan and a Docker engine; only images pulled by registry digest are read, and an image the engine holds is graded as one the VM runs.
+    status: missing
+    reason: Disk inventory can establish image presence, but the end-of-life job requires a workload using that image.
   - match: cwpp-*-end-of-life-container-on-*
     status: partial
     engine: base-image end-of-life job (ADR 088)
@@ -141,7 +144,10 @@ rules:
     status: partial
     engine: VM disk scan Docker image list, then the image content scan against the malware-hash list and the rule file
     reason: Needs the opt-in disk scan and a Docker engine; matches only a configured hash list and rule file, and only registry-pulled images are read.
-  - match: cwpp-*-malicious-container-xmrig-on-vm
+  - match: cwpp-gcp-malicious-container-xmrig-on-vm
+    status: missing
+    reason: GCP has no disk reader for Docker inventory.
+  - match: cwpp-azure-malicious-container-xmrig-on-vm
     status: partial
     engine: VM disk scan Docker image list, then the image content scan against the malware-hash list and the rule file
     reason: Needs the opt-in disk scan and a Docker engine; matches only a configured hash list and rule file, and only registry-pulled images are read.
@@ -153,7 +159,10 @@ rules:
     status: partial
     engine: VM disk scan Docker image list, then the image vulnerability scan matched to OSV, KEV and EPSS
     reason: Needs the opt-in disk scan and a Docker engine; only images pulled by registry digest are scanned, a locally built one is reported as a gap, and the list is images held, not containers running.
-  - match: cwpp-*-vulnerable-container-*-on-vm
+  - match: cwpp-gcp-vulnerable-container-*-on-vm
+    status: missing
+    reason: GCP has no disk reader for Docker inventory.
+  - match: cwpp-azure-vulnerable-container-*-on-vm
     status: partial
     engine: VM disk scan Docker image list, then the image vulnerability scan matched to OSV, KEV and EPSS
     reason: Needs the opt-in disk scan and a Docker engine; only images pulled by registry digest are scanned, a locally built one is reported as a gap, and the list is images held, not containers running.

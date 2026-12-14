@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `34982b2915b1cf87`.
+Schema fingerprint: `99974dc1bff59eaa`.
 
 ## Query rules
 
@@ -268,6 +268,7 @@ Only loaded relationships can be traversed; a query over any other returns nothi
 | `RunsImage` | K8sWorkload → Asset | yes | `image_ref` | k8s pod runs this container image — the image side of the supply-chain chain (pod →RunsImage→ container_image →RunsPackage→ package) |
 | `HoldsSecret` | Asset → Asset | yes | `via` | workload (Lambda function, VM instance) carries a plaintext credential in its configuration; dst is an exposed_secret asset (rule, fingerprint, location — never the value) |
 | `KeyExposedIn` | IamRole → Repo | yes | `confidence`, `provenance` | iam_user whose live access key is committed in this repository (IamRole→Repo; the default DefinedInAsset is Asset→Repo) |
+| `HoldsImage` | Asset → Asset | yes | `image_ref` | VM disk inventory holds this image. Disk evidence alone cannot establish execution. |
 | `RunsImageAsset` | Asset → Asset | yes | `image_ref` | ECS service / Cloud Run service runs this container image — src is :Asset, not :K8sWorkload. Split of `runs_image`, which defaults to RunsImage (K8sWorkload→Asset); buildEdgeRows reroutes here when the source is not K8sWorkload-labeled, or every non-k8s workload→image row would be discarded at COPY. |
 | `RunsContainer` | Asset → Asset | no: inherit_only: workload→container containment — consumed by the internetHops closure, never traversed. Unlike RunsImage (loaded) there is nothing at the far end to traverse TO: its destination type `container` is deliberately not retained in the graph engine (a very large asset population, all score 0, zero findings), and the package inventory hangs off container_image, not off `container` | `via` | ecs_service/k8s_pod runs this container |
 | `Owns` | CloudAccount → Asset | no: bfs_only: account ownership is inventory context, not an attack edge; kept for BFS | `via` | cloud account owns asset (collect/aws/aws.go: cloud_account -> ec2_instance) |

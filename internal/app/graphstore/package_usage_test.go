@@ -143,9 +143,11 @@ func TestPackageUsage_NonK8sWorkloadsRunTheImage(t *testing.T) {
 	)
 	assets, edges := packageUsageFixture()
 	assets = append(assets,
+		asset.Asset{ID: "cached-vm", Type: "ec2_instance", RiskScore: 40},
 		asset.Asset{ID: ecsID, Name: "api", Type: "ecs_service", Provider: asset.ProviderAWS},
 		asset.Asset{ID: runID, Name: "api", Type: "cloudrun_service", Provider: asset.ProviderGCP},
 	)
+	edges = append(edges, asset.Edge{SrcID: "cached-vm", SrcType: "ec2_instance", DstID: "image/sha256:abc", DstType: "container_image", EdgeType: "holds_image"})
 	for _, src := range []struct{ id, typ string }{{ecsID, "ecs_service"}, {runID, "cloudrun_service"}} {
 		edges = append(edges, asset.Edge{
 			SrcID: src.id, SrcType: src.typ, DstID: "image/sha256:abc", DstType: "container_image",
@@ -163,6 +165,12 @@ func TestPackageUsage_NonK8sWorkloadsRunTheImage(t *testing.T) {
 		runners[e.SrcID] = e.EdgeType
 	}
 	require.Equal(t, "RunsImage", runners["pod-1"], "%v", imgEdges)
+	require.Equal(t, "HoldsImage", runners["cached-vm"])
+	require.Empty(t, goBlastReach(t, svc, "cached-vm", 2))
+	out, in := relWalk("HoldsImage")
+	require.False(t, out)
+	require.False(t, in)
+	require.Empty(t, buildAdjIndex([]asset.Edge{{SrcID: "cached-vm", DstID: "image/sha256:abc", EdgeType: "holds_image"}}, nil))
 	require.Equal(t, "RunsImageAsset", runners[ecsID], "%v", imgEdges)
 	require.Equal(t, "RunsImageAsset", runners[runID], "%v", imgEdges)
 
@@ -170,6 +178,7 @@ func TestPackageUsage_NonK8sWorkloadsRunTheImage(t *testing.T) {
 		map[string]string{"name": "@example-corp/db-client"})
 	require.NoError(t, err)
 	runNodes := runRes.Nodes
+	require.False(t, nodeIDPresent(runNodes, "cached-vm"))
 	for _, id := range []string{"pod-1", ecsID, runID} {
 		require.True(t, nodeIDPresent(runNodes, id),
 			"package_running_workloads must name %s: %v", id, nodeIDs(runNodes))

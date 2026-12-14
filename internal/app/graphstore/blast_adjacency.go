@@ -97,6 +97,9 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 			continue // one endpoint pruned by filterEngineAssets — COPY would drop this edge too
 		}
 		dir := blastWalkDir(e.EdgeType)
+		if dir == graphschema.DirNone {
+			continue
+		}
 		if dir != graphschema.DirReverse {
 			out[e.SrcID] = append(out[e.SrcID], blastNeighbor{id: e.DstID, edgeType: e.EdgeType})
 		}

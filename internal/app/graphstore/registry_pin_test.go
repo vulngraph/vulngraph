@@ -66,7 +66,7 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		// attack-path edges.
 		// defined_in LEFT this tier (→ critical): see the Inherit note
 		// in the critical list above.
-		"assigned_to", "grants_access_to",
+		"assigned_to", "grants_access_to", "holds_image",
 		// runs_in LEFT this tier (→ unsynced): un-starving it revealed
 		// that most of its rows are k8s_pod→k8s_namespace, whose destination type is
 		// in NeverSyncTypes and whose K8sWorkload-labelled source made every row a
@@ -110,7 +110,7 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		// in the same version (its only producer emits k8s_pod sources).
 		// RunsImageAsset: the same hop from the Asset-labelled ECS / Cloud
 		// Run services, which RunsImage's K8sWorkload source would drop at COPY.
-		"RunsImageAsset",
+		"HoldsImage", "RunsImageAsset",
 		"RunsImage",
 		// HoldsSecret: workload→exposed_secret, so "which workloads carry a
 		// plaintext credential" is answerable in the graph engine.
@@ -164,7 +164,7 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		"RunsImage", "DeploysTo", "DeploysToService",
 		// RunsImageAsset: expanding an ECS / Cloud Run image reaches the
 		// service running it, exactly as RunsImage does for a pod.
-		"RunsImageAsset",
+		"HoldsImage", "RunsImageAsset",
 		// HoldsSecret: expanding a workload reaches the credentials it carries.
 		"HoldsSecret", "KeyExposedIn",
 		// ExecutesAsK8sWorkload: ExecutesAs (the Asset-sourced half of the same edge

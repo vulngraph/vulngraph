@@ -36,6 +36,7 @@ func (s *scriptedImageScanner) ScanImage(_ context.Context, digest, _ string) (i
 // their last-known runs_package edges, and records what is re-stamped.
 type fakeImageEdges struct {
 	mu        sync.Mutex
+	held      map[string]bool
 	running   map[string]bool         // image asset id → a workload runs it
 	packages  map[string][]asset.Edge // image asset id → fresh runs_package edges
 	restamped []asset.Edge
@@ -44,6 +45,9 @@ type fakeImageEdges struct {
 func (f *fakeImageEdges) EdgesTo(_ context.Context, ids []string) ([]asset.Edge, error) {
 	var out []asset.Edge
 	for _, id := range ids {
+		if f.held[id] {
+			out = append(out, asset.Edge{SrcID: "vm", DstID: id, EdgeType: "holds_image"})
+		}
 		if f.running[id] {
 			out = append(out, asset.Edge{SrcID: "k8s_pod/p", DstID: id, EdgeType: "runs_image"})
 		}
@@ -123,7 +127,7 @@ func TestImageVulnWorker_FailedScanKeepsLastKnownPackagesLive(t *testing.T) {
 // graph-edge freshness.
 func TestImageVulnWorker_BackedOffImageKeepsLastKnownPackagesLive(t *testing.T) {
 	edges := &fakeImageEdges{
-		running:  map[string]bool{"image/sha256:off": true, "image/sha256:ok": true},
+		held: map[string]bool{"image/sha256:off": true}, running: map[string]bool{"image/sha256:ok": true},
 		packages: map[string][]asset.Edge{"image/sha256:off": pkgEdges("sha256:off", "pkg:npm/lodash@4")},
 	}
 	cursor := &fakeCursor{states: map[string]imageScanState{

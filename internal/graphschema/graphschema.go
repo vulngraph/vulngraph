@@ -503,6 +503,7 @@ var EdgeTypes = []EdgeType{
 	// critical CVE; the CVE is not more dangerous because a pod exists.
 	{Type: "runs_package", Rel: "RunsPackage", Tier: TierUnsynced, OnDemand: true, Weight: defaultWeight, Dir: DirReverse,
 		Doc: "runtime package inventory; queried on demand from ClickHouse, with reach evaluated on its running workload"},
+	{Type: "holds_image", Rel: "HoldsImage", Tier: TierBulk, Dir: DirNone, Doc: "VM disk inventory contains this image digest. Execution is unknown; use runs_image for workload usage."},
 	{Type: "runs_image", Rel: "RunsImage", Tier: TierCritical, Inherit: true, Weight: defaultWeight, Dir: DirReverse,
 		Reroutes: []string{"RunsImageAsset"},
 		Doc:      "workload (k8s pod, ECS service, Cloud Run service) runs this container image (Inherit: the image's contents are the workload's own attack surface, not a hop away from it). Loaded and expand-traversable: it is the ONLY link from a container_image back to a running workload, so it is what answers \"which workloads run the image that contains package X\". Asset-labelled sources (ecs_service, cloudrun_service) reroute to RunsImageAsset in buildEdgeRows."},
@@ -743,6 +744,7 @@ var Rels = []Rel{
 		Doc: "workload (Lambda function, VM instance) carries a plaintext credential in its configuration; dst is an exposed_secret asset (rule, fingerprint, location — never the value)", Props: relPropsVia},
 	{Name: "KeyExposedIn", From: NodeIamRole, To: NodeRepo, Loaded: true, Expand: true,
 		Doc: "iam_user whose live access key is committed in this repository (IamRole→Repo; the default DefinedInAsset is Asset→Repo)", Props: relPropsOwnership},
+	{Name: "HoldsImage", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Props: relPropsImageRef, Doc: "VM disk inventory holds this image. Disk evidence alone cannot establish execution."},
 	{Name: "RunsImageAsset", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
 		Doc: "ECS service / Cloud Run service runs this container image — src is :Asset, not :K8sWorkload. Split of `runs_image`, which defaults to RunsImage (K8sWorkload→Asset); buildEdgeRows reroutes here when the source is not K8sWorkload-labeled, or every non-k8s workload→image row would be discarded at COPY.", Props: relPropsImageRef},
 	// RunsContainer stays unloaded: `container` is a large asset population that
@@ -932,7 +934,7 @@ func DirectionFor(edgeType string) Direction {
 			continue
 		}
 		switch e.Dir {
-		case DirForward, DirReverse, DirBoth:
+		case DirForward, DirReverse, DirBoth, DirNone:
 			return e.Dir
 		}
 		return DirBoth

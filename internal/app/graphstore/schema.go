@@ -106,6 +106,7 @@ CREATE REL TABLE IF NOT EXISTS AllowsAction(FROM IamRole TO IamPolicy, category 
 CREATE REL TABLE IF NOT EXISTS InSubnet(FROM Asset TO Subnet, via STRING);
 CREATE REL TABLE IF NOT EXISTS MemberOfZone(FROM Asset TO DNSZone, via STRING);
 CREATE REL TABLE IF NOT EXISTS RunsImage(FROM K8sWorkload TO Asset, image_ref STRING);
+CREATE REL TABLE IF NOT EXISTS HoldsImage(FROM Asset TO Asset, image_ref STRING);
 CREATE REL TABLE IF NOT EXISTS RunsImageAsset(FROM Asset TO Asset, image_ref STRING);
 CREATE REL TABLE IF NOT EXISTS HoldsSecret(FROM Asset TO Asset, via STRING);
 CREATE REL TABLE IF NOT EXISTS KeyExposedIn(FROM IamRole TO Repo, confidence STRING, provenance STRING);
@@ -217,6 +218,7 @@ var edgeUnwindQ = map[string]string{
 	// RunsImageAsset is the same edge from an Asset-labelled workload
 	// (ecs_service, cloudrun_service).
 	"RunsImage":      `UNWIND $rows AS r MATCH (s:K8sWorkload {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:RunsImage {image_ref: r.image_ref}]->(d)`,
+	"HoldsImage":     `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:HoldsImage {image_ref: r.image_ref}]->(d)`,
 	"RunsImageAsset": `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:RunsImageAsset {image_ref: r.image_ref}]->(d)`,
 	"MemberOf":       "UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:`Group` {id: r.dst}) CREATE (s)-[:MemberOf {via: r.via}]->(d)",
 	"MemberOfGroup":  "UNWIND $rows AS r MATCH (s:`Group` {id: r.src}), (d:`Group` {id: r.dst}) CREATE (s)-[:MemberOfGroup {via: r.via}]->(d)",

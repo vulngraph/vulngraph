@@ -86,6 +86,8 @@ func buildAdjIndex(edges []asset.Edge, scoreByID map[string]uint8) adjIndex {
 		case graphschema.DirForward:
 			// Risk flows src→dst, so dst is the node that receives src's score.
 			idx[e.DstID] = append(idx[e.DstID], adjEntry{e.SrcID, e.EdgeType})
+		case graphschema.DirNone:
+			continue
 		case graphschema.DirReverse:
 			idx[e.SrcID] = append(idx[e.SrcID], adjEntry{e.DstID, e.EdgeType})
 		default:

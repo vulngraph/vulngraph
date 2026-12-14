@@ -25,21 +25,20 @@ package graphschema
 // TestAttackDirectionClassifiesEveryReverseType fails when a new DirReverse
 // type is added without being placed in one of the two sets.
 func AttackDirection(edgeType string) Direction {
+	dir := DirectionFor(edgeType)
 	switch {
-	case IsClaimEdge(edgeType):
+	case dir == DirNone || IsClaimEdge(edgeType):
 		return DirNone
 	case attackReverseTypes[edgeType]:
 		return DirReverse
-	case DirectionFor(edgeType) == DirBoth:
+	case dir == DirBoth:
 		return DirBoth
 	default:
 		return DirForward
 	}
 }
 
-// DirNone is an AttackDirection answer only: the edge is not walked at all.
-// It is never a registry Dir — DirectionFor would read it as the fail-open
-// DirBoth.
+// DirNone marks evidence that carries no attack path or risk propagation.
 const DirNone Direction = "none"
 
 var (

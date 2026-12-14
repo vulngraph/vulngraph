@@ -154,7 +154,7 @@ func (o *inventoryOverlay) apply(ctx context.Context, c connector.Connector, res
 					known[id] = true
 					newAssets = append(newAssets, collect.ImageAsset(img, vm.Provider, vm.Region, vm.AccountID, now))
 				}
-				newEdges = append(newEdges, collect.RunsImageEdge(vm.ID, vm.Type, img))
+				newEdges = append(newEdges, asset.Edge{SrcID: vm.ID, SrcType: vm.Type, DstID: id, DstType: "container_image", EdgeType: "holds_image", Properties: map[string]string{"image_ref": img.Ref}})
 			}
 		}
 		best, ok := o.pick(vm.Metadata, cands)

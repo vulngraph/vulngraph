@@ -415,3 +415,18 @@ curl -sS -X PUT "$VULNGRAPH/api/assets/i-0abc123def456/package-inventory" \
 `"complete": false`, or a list older than 7 days, comes back with `inventory_known: false` and a `gap`: the VM
 reads as unknown, not clean. The full field list, limits and the MCP tool are in
 [bring your own agent](iam/byoa-inventory.md).
+
+### Which workloads use a vulnerable digest, and which VMs only hold it?
+
+Start with the exact package version on the finding and the digest from the image scan. A tag can move to a patched image. Use the digest for both reads. For an Asset-labelled service (ECS or Cloud Run), ask the agent to call `run_cypher` with the following query, substituting the observed digest.
+
+```cypher
+MATCH (w:Asset)-[:RunsImageAsset]->(img:Asset)
+WHERE img.id = 'image/sha256:REPLACE_WITH_DIGEST'
+RETURN w.id AS workload, img.id AS image
+LIMIT 100
+```
+
+For Kubernetes, use `(w:K8sWorkload)-[:RunsImage]->(img:Asset)`. For disk inventory, change the first line to `MATCH (w:Asset)-[:HoldsImage]->(img:Asset)`. A disk match locates the cached digest on a VM. Its execution state remains unknown. An empty inventory read can also mean disk scanning is disabled, unsupported, stale, or incomplete. Check the connector and disk scan status before claiming absence.
+
+The executable example uses parse-url 6.0.0 and its 6.0.1 patched twin for CVE-2022-2216, the CVE in CNAPPgoat’s AWS parse-url scenario, with both images sharing the same tag. It checks the package finding and both graph answers before and after the service moves to the patched digest. Run `go test ./internal/app/mcp -run '^TestAgentDistinguishesCachedVulnerableImageFromWorkloadUse$' -count=1`. The test uses local image files, a fixed advisory response, collected-observation fixtures, the native graph and the MCP JSON-RPC handler.

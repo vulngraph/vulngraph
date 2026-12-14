@@ -1,6 +1,7 @@
 package diskscan
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,6 +20,9 @@ func TestParseDockerRepositories(t *testing.T) {
 		want    []ContainerImage
 		gapPart string
 	}{
+		{name: "unexpected index schema is unmeasured", in: `{"Images":[]}`, gapPart: "could not be parsed"},
+		{name: "empty index is measured", in: `{"Repositories":{}}`},
+		{name: "non-hex digest is not a pullable identity", in: `{"Repositories":{"app":{"app@sha256:` + strings.Repeat("z", 64) + `":"id"}}}`, gapPart: "no registry digest"},
 		{
 			name: "pulled image keeps its tag and digest",
 			in:   `{"Repositories":{"nginx":{"nginx:1.25":"sha256:id1","nginx@` + d1 + `":"sha256:id1"}}}`,
@@ -113,5 +117,30 @@ func TestQualifyDockerRef(t *testing.T) {
 		"reg.example.com:8443/a/b:v1": "reg.example.com:8443/a/b:v1",
 	} {
 		assert.Equal(t, want, qualifyDockerRef(in), in)
+	}
+}
+
+func BenchmarkDockerImageInventory(b *testing.B) {
+	for _, n := range []int{10, 500, 501} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			var s strings.Builder
+			s.WriteString(`{"Repositories":{"repo":{`)
+			for i := range n {
+				if i != 0 {
+					s.WriteByte(',')
+				}
+				s.WriteString(`"repo@sha256:` + strings.Repeat("0", 56) + hex8(i) + `":"id` + hex8(i) + `"`)
+			}
+			s.WriteString(`}}}`)
+			data := []byte(s.String())
+			b.SetBytes(int64(len(data)))
+			b.ReportAllocs()
+			for b.Loop() {
+				images, gap := parseDockerRepositories(data)
+				if len(images) != min(n, maxDockerImages) || (gap != "") != (n > maxDockerImages) {
+					b.Fatal("unexpected inventory or gap")
+				}
+			}
+		})
 	}
 }

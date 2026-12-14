@@ -27,6 +27,8 @@ func relWalk(relTable string) (out, in bool) {
 		}
 		named = true
 		switch blastWalkDir(e.Type) {
+		case graphschema.DirNone:
+			continue
 		case graphschema.DirReverse:
 			in = true
 		case graphschema.DirBoth:

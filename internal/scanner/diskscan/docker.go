@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -55,13 +56,15 @@ func readDockerImages(ctx context.Context, raw RawFS) (images []ContainerImage, 
 	return parseDockerRepositories(data)
 }
 
+var dockerManifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 // parseDockerRepositories reads repositories.json:
 // {"Repositories": {"<repo>": {"<repo>:<tag>": "<image id>", "<repo>@sha256:<digest>": "<image id>"}}}.
 func parseDockerRepositories(data []byte) ([]ContainerImage, string) {
 	var doc struct {
 		Repositories map[string]map[string]string `json:"Repositories"`
 	}
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := json.Unmarshal(data, &doc); err != nil || doc.Repositories == nil {
 		return nil, "the Docker image list could not be parsed"
 	}
 	var out []ContainerImage
@@ -92,7 +95,7 @@ func parseDockerRepositories(data []byte) ([]ContainerImage, string) {
 		for _, ref := range refs {
 			id := entries[ref]
 			name, digest, ok := strings.Cut(ref, "@")
-			if !ok || !strings.HasPrefix(digest, "sha256:") || len(digest) != len("sha256:")+64 {
+			if !ok || !dockerManifestDigest.MatchString(digest) {
 				continue
 			}
 			withDigest[id] = true

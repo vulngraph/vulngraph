@@ -150,6 +150,8 @@ var producerEdges = []producerEdge{
 	// services; buildEdgeRows reroutes them to RunsImageAsset.
 	{"runs_image", "ecs_service", "container_image", "collect/aws/ecs.go"},
 	{"runs_image", "cloudrun_service", "container_image", "collect/gcp/cloudrun.go"},
+	{"holds_image", "ec2_instance", "container_image", "jobs/sync_diskscan.go"},
+	{"holds_image", "azure_vm", "container_image", "jobs/sync_diskscan.go"},
 	{"holds_secret", "lambda_function", "exposed_secret", "collect/aws/lambda.go"},
 	{"holds_secret", "ec2_instance", "exposed_secret", "collect/aws/instances.go"},
 	{"key_exposed_in", "iam_user", "github_repo", "app/correlate/declared_identity.go"},

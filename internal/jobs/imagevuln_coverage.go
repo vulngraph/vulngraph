@@ -12,7 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// imageEdgeStore reads which images are running and their last-known package
+// imageEdgeStore reads which images are present and their last-known package
 // edges, and re-stamps those edges. *asset.Service satisfies it.
 type imageEdgeStore interface {
 	EdgesTo(ctx context.Context, dstIDs []string) ([]asset.Edge, error)
@@ -23,7 +23,7 @@ type imageEdgeStore interface {
 // imageEdgeBatch bounds one image-id IN list on the edge reads.
 const imageEdgeBatch = 100
 
-// coverUnscanned keeps a running image that this sweep did not scan from
+// coverUnscanned keeps an observed image that this sweep did not scan from
 // reading as gone or clean.
 //
 // Package liveness is a fresh runs_package edge, and only a successful scan
@@ -31,8 +31,8 @@ const imageEdgeBatch = 100
 // or that the sweep never reached (the per-sweep cap, the deadline) would see
 // its edges age past graph_edges freshness, and the OSV reconcile would then
 // resolve every CVE on its packages as resource_gone while the image still
-// runs. So for every RUNNING image among failed and unscanned (a fresh
-// runs_image edge into it — container_image rows are never deleted, and a
+// runs. So for every observed image among failed and unscanned (a fresh
+// runs_image or holds_image edge into it — container_image rows are never deleted, and a
 // stopped image's packages should age out), the last-known runs_package
 // edges are re-stamped as they stand, and a failed one gets a scan-failure
 // finding saying why.
@@ -79,19 +79,19 @@ func (w *ImageVulnWorker) coverUnscanned(ctx context.Context, failed []imageFail
 	)
 	for start := 0; start < len(ids); start += imageEdgeBatch {
 		batch := ids[start:min(start+imageEdgeBatch, len(ids))]
-		running, err := w.runningImages(ctx, batch)
+		observed, err := w.observedImages(ctx, batch)
 		if err != nil {
 			logger.Error().Err(err).Int("images", len(batch)).
-				Msg("imagevuln: could not read which unscanned images are running; their package edges were not re-stamped")
+				Msg("imagevuln: could not read which unscanned images are present; their package edges were not re-stamped")
 			continue
 		}
-		n, err := w.restampPackageEdges(imageRestampLoadSet(ctx, start/imageEdgeBatch), running)
+		n, err := w.restampPackageEdges(imageRestampLoadSet(ctx, start/imageEdgeBatch), observed)
 		if err != nil {
-			logger.Error().Err(err).Int("images", len(running)).
-				Msg("imagevuln: could not re-stamp unscanned running images' package edges")
+			logger.Error().Err(err).Int("images", len(observed)).
+				Msg("imagevuln: could not re-stamp unscanned observed images' package edges")
 		}
 		restamped += n
-		for _, id := range running {
+		for _, id := range observed {
 			if f, ok := failures[id]; ok {
 				findings = append(findings, imagevuln.ScanFailedFinding(digests[id], refs[id], f.reason, f.noManifests, now))
 			}
@@ -106,19 +106,19 @@ func (w *ImageVulnWorker) coverUnscanned(ctx context.Context, failed []imageFail
 	}
 	logger.Info().Int("failed", len(failed)).Int("unscanned", len(unscanned)).
 		Int("edges_restamped", restamped).Int("scan_failed_findings", len(findings)).
-		Msg("imagevuln: kept unscanned running images' last-known packages live")
+		Msg("imagevuln: kept unscanned observed images' last-known packages live")
 }
 
-// runningImages returns the image asset ids in ids that a workload runs now.
-func (w *ImageVulnWorker) runningImages(ctx context.Context, ids []string) ([]string, error) {
+// observedImages returns the image asset ids in ids with fresh evidence of workload use or disk inventory.
+func (w *ImageVulnWorker) observedImages(ctx context.Context, ids []string) ([]string, error) {
 	in, err := w.edges.EdgesTo(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("runningImages: %w", err)
+		return nil, fmt.Errorf("observedImages: %w", err)
 	}
 	seen := map[string]bool{}
 	var out []string
 	for _, e := range in {
-		if e.EdgeType == "runs_image" && !seen[e.DstID] {
+		if (e.EdgeType == "runs_image" || e.EdgeType == "holds_image") && !seen[e.DstID] {
 			seen[e.DstID] = true
 			out = append(out, e.DstID)
 		}

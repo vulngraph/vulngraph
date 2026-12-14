@@ -34,7 +34,7 @@ var retentionEdgeTypes = func() map[string]bool {
 		// RunsImage is a Loaded, expand-traversable rel, so its pod endpoint must
 		// survive the prune or the edge is dropped as endpointAbsent and the pod
 		// half of "where does this package run" goes missing.
-		"runs_image",
+		"runs_image", "holds_image",
 		"holds_secret",   // workload→exposed_secret: both ends must survive the prune
 		"key_exposed_in", // iam_user→repo: both ends must survive the prune
 		"binds",

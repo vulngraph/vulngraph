@@ -367,7 +367,7 @@ func TestOverlay_DiskLanguagePackagesJoinTheVM(t *testing.T) {
 }
 
 // Docker images read from the disk join the VM as container_image assets keyed
-// by digest, so the image sweep scans them and a CVE in one reaches the VM. A
+// by digest, so the image can be scanned without asserting that the VM runs it. A
 // gap (a locally built image, a cap) says the list is not every image.
 func TestOverlay_DiskContainerImagesJoinTheVM(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("d", 64)
@@ -386,7 +386,8 @@ func TestOverlay_DiskContainerImagesJoinTheVM(t *testing.T) {
 	require.Equal(t, collect.ImageAssetID(digest), img.ID)
 	require.Equal(t, "docker.io/library/nginx:1.25", img.Metadata["image_ref"])
 	require.Equal(t, digest, img.Metadata["image_id"])
-	require.Contains(t, res.Edges, collect.RunsImageEdge("vm", "ec2_instance", collect.RunningImage{Ref: "docker.io/library/nginx:1.25", Digest: digest}))
+	require.Contains(t, res.Edges, asset.Edge{SrcID: "vm", SrcType: "ec2_instance", DstID: img.ID, DstType: "container_image", EdgeType: "holds_image", Properties: map[string]string{"image_ref": img.Metadata["image_ref"]}})
+	require.NotContains(t, res.Edges, collect.RunsImageEdge("vm", "ec2_instance", collect.RunningImage{Ref: "docker.io/library/nginx:1.25", Digest: digest}))
 
 	set.ImageGap = "1 images have no registry digest"
 	res, _ = contentsOverlay(t, &set)

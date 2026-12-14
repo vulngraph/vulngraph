@@ -2,12 +2,11 @@ package jobs
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"path"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -37,7 +36,8 @@ const (
 )
 
 // NoteClaimRecheckArgs rechecks the declared repo and team claims on assets
-// against what the graph shows now.
+// against what the graph shows now: fresh only where the evidence names the
+// declared value.
 type NoteClaimRecheckArgs struct{}
 
 func (NoteClaimRecheckArgs) Kind() string { return "note_claim_recheck" }
@@ -48,10 +48,10 @@ func (NoteClaimRecheckArgs) InsertOpts() river.InsertOpts {
 	return periodicSingletonOpts(queueClaims, 2)
 }
 
-// ClaimStore pages through the claims to recheck and stores their checks.
-// *note.Service implements it.
+// ClaimStore lists the claims to recheck and stores their checks. *note.Service
+// implements it.
 type ClaimStore interface {
-	ClaimsToRecheck(ctx context.Context, after string, limit int) ([]note.Note, error)
+	ClaimsToRecheck(ctx context.Context, runStarted time.Time, limit int) ([]note.Note, error)
 	Checks(ctx context.Context, ids []string) (map[string]note.AnchorCheck, error)
 	SaveCheck(ctx context.Context, c note.AnchorCheck) error
 }
@@ -64,8 +64,9 @@ type ClaimAssets interface {
 }
 
 // NoteClaimRecheckWorker compares each unexpired asset claim of a checked
-// relation with the asset's fix_location. It never writes `fresh` for
-// evidence it could not read.
+// relation with the asset's fix_location. A claim is fresh only when the
+// evidence names the declared value: it never writes fresh for evidence it could
+// not read, or that names nothing to compare.
 type NoteClaimRecheckWorker struct {
 	river.WorkerDefaults[NoteClaimRecheckArgs]
 	claims  ClaimStore
@@ -85,9 +86,12 @@ func (w *NoteClaimRecheckWorker) Timeout(_ *river.Job[NoteClaimRecheckArgs]) tim
 }
 
 type recheckCounts struct {
-	checked, fresh, changed, missing, unknown, writeFailed int
+	checked, fresh, contradicted, missing, unknown, writeFailed int
 }
 
+// Work rechecks up to the configured number of claims, the never-checked and
+// then the least recently checked first, so a backlog larger than one run is
+// worked off across runs instead of starving its tail.
 func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClaimRecheckArgs]) error {
 	if w.claims == nil || w.assets == nil {
 		return nil
@@ -96,14 +100,13 @@ func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClai
 	if limit <= 0 {
 		limit = defaultClaimRecheckMax
 	}
-	now := w.now
+	started := w.now()
 
 	var counts recheckCounts
 	var writeErr error
-	observed := map[string]note.Observation{} // by asset id: claims on one asset share a read
-	after := "00000000-0000-0000-0000-000000000000"
+	evidence := map[string]assetEvidence{} // by asset id: claims on one asset share a read
 	for counts.checked < limit {
-		page, err := w.claims.ClaimsToRecheck(ctx, after, min(claimRecheckPageSize, limit-counts.checked))
+		page, err := w.claims.ClaimsToRecheck(ctx, started, min(claimRecheckPageSize, limit-counts.checked))
 		if err != nil {
 			return fmt.Errorf("note_claim_recheck: list claims: %w", err)
 		}
@@ -118,18 +121,20 @@ func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClai
 		if err != nil {
 			return fmt.Errorf("note_claim_recheck: read checks: %w", err)
 		}
+		pageFailed := false
 		for _, c := range page {
-			o, ok := observed[c.SubjectID]
+			ev, ok := evidence[c.SubjectID]
 			if !ok {
-				o = w.observe(ctx, c.SubjectID, now())
-				observed[c.SubjectID] = o
+				ev = w.read(ctx, c.SubjectID, w.now())
+				evidence[c.SubjectID] = ev
 			}
 			var before *note.AnchorCheck
 			if p, ok := prev[c.ID]; ok {
 				before = &p
 			}
-			next := note.NextCheck(c.ID, before, o, now())
+			next := note.NextCheck(c.ID, before, ev.judge(c), w.now())
 			if err := w.claims.SaveCheck(ctx, next); err != nil {
+				pageFailed = true
 				counts.writeFailed++
 				writeErr = errors.Join(writeErr, fmt.Errorf("save check %s: %w", c.ID, err))
 				continue
@@ -137,13 +142,13 @@ func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClai
 			counts.add(next.State)
 		}
 		counts.checked += len(page)
-		after = page[len(page)-1].ID
-		if len(page) < claimRecheckPageSize {
+		// A claim whose check could not be saved would head the next page again.
+		if pageFailed || len(page) < claimRecheckPageSize {
 			break
 		}
 	}
 	log.FromContext(ctx).Info().
-		Int("checked", counts.checked).Int("fresh", counts.fresh).Int("changed", counts.changed).
+		Int("checked", counts.checked).Int("fresh", counts.fresh).Int("contradicted", counts.contradicted).
 		Int("missing", counts.missing).Int("unknown", counts.unknown).Int("write_failed", counts.writeFailed).
 		Msg("note claims rechecked")
 	if writeErr != nil {
@@ -156,8 +161,8 @@ func (c *recheckCounts) add(state string) {
 	switch state {
 	case note.CheckFresh:
 		c.fresh++
-	case note.CheckChanged:
-		c.changed++
+	case note.CheckContradicted:
+		c.contradicted++
 	case note.CheckMissing:
 		c.missing++
 	default:
@@ -165,59 +170,158 @@ func (c *recheckCounts) add(state string) {
 	}
 }
 
-// observe reads one asset. Anything short of a successful, recent read of its
-// fix location is missing (the asset is gone) or unknown (it could not be
-// read, or was not seen in recent syncs, which does not mean it was deleted).
-func (w *NoteClaimRecheckWorker) observe(ctx context.Context, assetID string, now time.Time) note.Observation {
+// noEvidence is the reason when the graph names nothing to compare a claim with.
+const noEvidence = "no observed evidence to compare"
+
+// assetEvidence is what one read of an asset yielded: its fix location, or the
+// observation that explains why there is none.
+type assetEvidence struct {
+	fix asset.FixLocation
+	obs *note.Observation // set when the fix location could not be used
+}
+
+// read reads one asset. Anything short of a successful, recent read of its fix
+// location is missing (the asset is gone) or unknown (it could not be read, or
+// was not seen in recent syncs, which does not mean it was deleted).
+func (w *NoteClaimRecheckWorker) read(ctx context.Context, assetID string, now time.Time) assetEvidence {
 	ctx, cancel := context.WithTimeout(ctx, claimReadTimeout)
 	defer cancel()
 
+	unusable := func(state, reason string) assetEvidence {
+		return assetEvidence{obs: &note.Observation{State: state, Reason: reason}}
+	}
 	a, err := w.assets.GetInventory(ctx, assetID)
 	switch {
 	case errors.Is(err, asset.ErrNotFound):
-		return note.Observation{State: note.CheckMissing, Reason: "the asset is not in inventory"}
+		return unusable(note.CheckMissing, "the asset is not in inventory")
 	case err != nil:
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", assetID).Msg("note_claim_recheck: asset read failed")
-		return note.Observation{State: note.CheckUnknown, Reason: "the asset could not be read"}
+		return unusable(note.CheckUnknown, "the asset could not be read")
 	case now.Sub(a.LastSeen) > graphschema.EdgeFreshnessWindow:
-		return note.Observation{State: note.CheckUnknown, Reason: "not seen in recent syncs"}
+		return unusable(note.CheckUnknown, "not seen in recent syncs")
 	}
 	fl, err := w.assets.FixLocation(ctx, a, w.tagKeys)
 	if err != nil || !fl.Known {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", assetID).Msg("note_claim_recheck: fix location unavailable")
-		return note.Observation{State: note.CheckUnknown, Reason: "the fix location could not be read"}
+		return unusable(note.CheckUnknown, "the fix location could not be read")
 	}
-	return note.Observation{Fingerprint: fixFingerprint(fl)}
+	return assetEvidence{fix: fl}
 }
 
-// fixFingerprint hashes what a declared repo or team is compared against: each
-// repo candidate's repo, path, CODEOWNERS state and team, and the routed
-// owner's team. It leaves out fields that vary without the answer changing.
-func fixFingerprint(fl asset.FixLocation) string {
-	type repo struct {
-		Repo       string `json:"repo"`
-		Path       string `json:"path"`
-		Codeowners string `json:"codeowners"`
-		Team       string `json:"team"`
+// judge compares one claim with the evidence.
+func (e assetEvidence) judge(c note.Note) note.Observation {
+	if e.obs != nil {
+		return *e.obs
 	}
-	in := struct {
-		Repos  []repo `json:"repos"`
-		Winner string `json:"winner"`
-	}{Repos: []repo{}}
+	switch c.Relation {
+	case note.RelationDeploysFrom, note.RelationModuleSource:
+		return compareRepo(c, e.fix)
+	case note.RelationAccountableTeam:
+		return compareTeam(c, e.fix)
+	case note.RelationReviewers:
+		return compareReviewers(c, e.fix)
+	}
+	return note.Observation{State: note.CheckUnknown, Reason: "this relation is not checked"}
+}
+
+func fresh(reason string) note.Observation {
+	return note.Observation{State: note.CheckFresh, Reason: reason}
+}
+func unknown(reason string) note.Observation {
+	return note.Observation{State: note.CheckUnknown, Reason: reason}
+}
+func contradicted(format string, args ...any) note.Observation {
+	return note.Observation{State: note.CheckContradicted, Reason: fmt.Sprintf(format, args...)}
+}
+
+// compareRepo checks a declared repo (and path, when declared) against the
+// repos that claim to declare the asset.
+func compareRepo(c note.Note, fl asset.FixLocation) note.Observation {
+	repo, declaredPath, _ := c.DeclaredRepo()
+	if len(fl.Repos) == 0 {
+		return unknown(noEvidence)
+	}
+	var pathUnobserved, otherPath bool
+	var seen []string
 	for _, r := range fl.Repos {
-		in.Repos = append(in.Repos, repo{Repo: r.Repo, Path: r.Path, Codeowners: r.Codeowners, Team: r.Team})
-	}
-	sort.Slice(in.Repos, func(i, j int) bool {
-		a, b := in.Repos[i], in.Repos[j]
-		if a.Repo != b.Repo {
-			return a.Repo < b.Repo
+		seen = append(seen, r.Repo)
+		if !sameRepo(r.Repo, repo) {
+			continue
 		}
-		return a.Path < b.Path
-	})
-	if fl.Winner != nil {
-		in.Winner = fl.Winner.Team
+		switch {
+		case declaredPath == "":
+			return fresh("the evidence names the declared repo")
+		case r.Path == "":
+			pathUnobserved = true
+		case pathWithin(r.Path, declaredPath):
+			return fresh("the evidence names the declared repo and path")
+		default:
+			otherPath = true
+		}
 	}
-	b, _ := json.Marshal(in)
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	switch {
+	case pathUnobserved:
+		return unknown("the declared repo is observed but not its path")
+	case otherPath:
+		return contradicted("the evidence names the declared repo at a different path")
+	case fl.Truncated:
+		return unknown("more repos claim the asset than were listed, and none listed is the declared one")
+	}
+	return contradicted("the evidence names %s, not the declared repo", strings.Join(seen, ", "))
+}
+
+// sameRepo compares repo names case-insensitively, ignoring a host prefix or .git suffix.
+func sameRepo(observed, declared string) bool {
+	observed = strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(observed), "github.com/"), ".git")
+	return observed == strings.ToLower(declared)
+}
+
+// pathWithin reports whether an observed declaring file is the declared path or under it.
+func pathWithin(observed, declared string) bool {
+	observed, declared = path.Clean(observed), path.Clean(declared)
+	return observed == declared || strings.HasPrefix(observed, declared+"/")
+}
+
+// compareTeam checks a declared accountable team against the routed owner and
+// the CODEOWNERS team on the strongest repo candidates.
+func compareTeam(c note.Note, fl asset.FixLocation) note.Observation {
+	observed := map[string]bool{}
+	if fl.Winner != nil && fl.Winner.Team != "" {
+		observed[asset.NormalizeOwner(fl.Winner.Team)] = true
+	}
+	for _, r := range fl.Repos {
+		if r.Confidence == fl.Repos[0].Confidence && r.Team != "" {
+			observed[asset.NormalizeOwner(r.Team)] = true
+		}
+	}
+	return compareTeams(c, observed)
+}
+
+// compareReviewers checks the declared reviewer teams against every CODEOWNERS
+// team the repo candidates name; one in common agrees.
+func compareReviewers(c note.Note, fl asset.FixLocation) note.Observation {
+	observed := map[string]bool{}
+	for _, r := range fl.Repos {
+		if r.Team != "" {
+			observed[asset.NormalizeOwner(r.Team)] = true
+		}
+	}
+	return compareTeams(c, observed)
+}
+
+func compareTeams(c note.Note, observed map[string]bool) note.Observation {
+	if len(observed) == 0 {
+		return unknown(noEvidence)
+	}
+	for _, t := range c.DeclaredTeams() {
+		if observed[asset.NormalizeOwner(t)] {
+			return fresh("the evidence names the declared team")
+		}
+	}
+	names := make([]string, 0, len(observed))
+	for t := range observed {
+		names = append(names, t)
+	}
+	slices.Sort(names)
+	return contradicted("the evidence names %s, not the declared team", strings.Join(names, ", "))
 }

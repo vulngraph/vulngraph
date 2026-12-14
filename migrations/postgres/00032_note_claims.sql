@@ -19,15 +19,16 @@ ALTER TABLE notes
 CREATE INDEX IF NOT EXISTS notes_relation_idx ON notes (relation) WHERE relation <> 'note';
 
 -- The latest re-check of what an asset-subject claim says against what the
--- graph shows now. One row per claim, written only by the note_claim_recheck job.
+-- graph shows now: fresh (the evidence agrees), contradicted (it names something
+-- else), missing (the asset is gone) or unknown (not readable, or nothing to
+-- compare). One row per claim, written only by the note_claim_recheck job;
+-- changed_at is when the state last changed.
 CREATE TABLE IF NOT EXISTS note_anchor_checks (
-    note_id              uuid        PRIMARY KEY REFERENCES notes (id) ON DELETE CASCADE,
-    baseline_fingerprint text        NOT NULL DEFAULT '',
-    current_fingerprint  text        NOT NULL DEFAULT '',
-    state                text        NOT NULL CHECK (state IN ('fresh', 'changed', 'missing', 'unknown')),
-    reason               text        NOT NULL DEFAULT '',
-    checked_at           timestamptz NOT NULL,
-    changed_at           timestamptz
+    note_id    uuid        PRIMARY KEY REFERENCES notes (id) ON DELETE CASCADE,
+    state      text        NOT NULL CHECK (state IN ('fresh', 'contradicted', 'missing', 'unknown')),
+    reason     text        NOT NULL DEFAULT '',
+    checked_at timestamptz NOT NULL,
+    changed_at timestamptz
 );
 
 -- +goose Down

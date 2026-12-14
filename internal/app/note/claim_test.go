@@ -70,7 +70,20 @@ func TestAdd_ClaimValues(t *testing.T) {
 		{"ground rule empty", RelationGroundRule, SubjectEstate, "estate", `{"text":""}`, "", "text is required"},
 		{"deploys_from on estate", RelationDeploysFrom, SubjectEstate, "estate", `{"repo":"a/b"}`, "", "cannot attach"},
 		{"team on finding", RelationAccountableTeam, SubjectFinding, "f-1", `{"team":"a"}`, "", "cannot attach"},
-		{"tracker on finding", RelationTracker, SubjectFinding, "f-1", `{"system":"github","key":"1"}`, `{"system":"github","key":"1"}`, ""},
+		{"tracker on finding", RelationTracker, SubjectFinding, "f-1", `{"system":"github","key":"1"}`, "", "cannot attach"},
+		{"ground rule on finding", RelationGroundRule, SubjectFinding, "f-1", `{"text":"x"}`, "", "cannot attach"},
+		{"repo dot name", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/.."}`, "", "owner/name"},
+		{"repo single dot name", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/."}`, "", "owner/name"},
+		{"repo dotdot owner", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"../x"}`, "", "owner/name"},
+		{"repo dot owner", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"./x"}`, "", "owner/name"},
+		{"team with right-to-left override", RelationAccountableTeam, SubjectAsset, "a-1", `{"team":"pay\u202Ements"}`, "", "invisible"},
+		{"team with zero-width space", RelationAccountableTeam, SubjectAsset, "a-1", `{"team":"pay\u200Bments"}`, "", "invisible"},
+		{"channel with bom", RelationEscalation, SubjectEstate, "estate", `{"channel":"\ufeff#sec"}`, "", "invisible"},
+		{"ground rule with zero-width space", RelationGroundRule, SubjectEstate, "estate", `{"text":"a\u200Bb"}`, "", "invisible"},
+		{"ground rule with bidi override", RelationGroundRule, SubjectEstate, "estate", `{"text":"a\u202Eb"}`, "", "invisible"},
+		{"ground rule with escape char", RelationGroundRule, SubjectEstate, "estate", `{"text":"a\u001bb"}`, "", "invisible"},
+		{"ground rule with newline", RelationGroundRule, SubjectEstate, "estate", `{"text":"line one\nline two"}`, `{"text":"line one\nline two"}`, ""},
+		{"ground rule with tab", RelationGroundRule, SubjectEstate, "estate", `{"text":"a\tb"}`, "", "invisible"},
 		{"estate wrong id", RelationGroundRule, SubjectEstate, "other", `{"text":"x"}`, "", "estate"},
 		{"account bad id", RelationRunbook, SubjectAccount, "bad id!", `{"url":"https://a.example.com"}`, "", "account id"},
 	}
@@ -220,6 +233,19 @@ func TestContentHash(t *testing.T) {
 		require.NotEqual(t, base, other, name)
 	}
 
+	require.Equal(t,
+		ContentHash(SubjectAsset, "a-1", RelationDeploysFrom, json.RawMessage(`{"repo":"Acme/Infra"}`), nil),
+		ContentHash(SubjectAsset, "a-1", RelationDeploysFrom, json.RawMessage(`{"repo":"acme/infra"}`), nil), "repo names are case-insensitive")
+	require.Equal(t,
+		ContentHash(SubjectAsset, "a-1", RelationReviewers, json.RawMessage(`{"teams":["b","a","b"]}`), nil),
+		ContentHash(SubjectAsset, "a-1", RelationReviewers, json.RawMessage(`{"teams":["a","b"]}`), nil), "reviewer teams are a set")
+	require.NotEqual(t,
+		ContentHash(SubjectAsset, "a-1", RelationReviewers, json.RawMessage(`{"teams":["a"]}`), nil),
+		ContentHash(SubjectAsset, "a-1", RelationReviewers, json.RawMessage(`{"teams":["a","b"]}`), nil))
+	require.NotEqual(t,
+		ContentHash(SubjectAsset, "a-1", RelationRunbook, json.RawMessage(`{"url":"https://A.example.com"}`), nil),
+		ContentHash(SubjectAsset, "a-1", RelationRunbook, json.RawMessage(`{"url":"https://a.example.com"}`), nil), "only repos are case-folded")
+
 	svc, _ := clockedService(newFakeRepo())
 	got, err := svc.Add(context.Background(), claimReq(RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"a/b"}`))
 	require.NoError(t, err)
@@ -312,11 +338,17 @@ func TestUse(t *testing.T) {
 		{"asset claim, check just past the limit", asset, check(CheckFresh, within+time.Second), UseVerifyFirst},
 		{"asset claim, never checked", asset, nil, UseVerifyFirst},
 		{"asset claim, check with zero time", asset, &AnchorCheck{State: CheckFresh}, UseVerifyFirst},
-		{"asset claim, changed", asset, check(CheckChanged, time.Hour), UseVerifyFirst},
+		{"asset claim, contradicted", asset, check(CheckContradicted, time.Hour), UseVerifyFirst},
+		{"asset claim, contradicted and stale", asset, check(CheckContradicted, 10*time.Hour), UseVerifyFirst},
 		{"asset claim, missing", asset, check(CheckMissing, time.Hour), UseWithheld},
 		{"asset claim, unknown", asset, check(CheckUnknown, time.Hour), UseWithheld},
 		{"asset claim, state not recognised", asset, check("", time.Hour), UseWithheld},
 		{"asset claim, state invented", asset, check("fine", time.Hour), UseWithheld},
+		{"asset claim, the retired changed state", asset, check("changed", time.Hour), UseWithheld},
+		{"asset claim, check stamped a minute ahead is tolerated", asset, check(CheckFresh, -time.Minute), UseAnswer},
+		{"asset claim, check stamped 5 minutes ahead is tolerated", asset, check(CheckFresh, -5*time.Minute), UseAnswer},
+		{"asset claim, check stamped over 5 minutes ahead", asset, check(CheckFresh, -5*time.Minute-time.Second), UseVerifyFirst},
+		{"asset claim, check stamped a day ahead", asset, check(CheckFresh, -day), UseVerifyFirst},
 		{"asset claim, missing and verify_by passed", verifyBy(asset, now.Add(-time.Hour)), check(CheckMissing, time.Hour), UseWithheld},
 		{"asset claim, verify_by passed", verifyBy(asset, now.Add(-time.Hour)), check(CheckFresh, time.Hour), UseVerifyFirst},
 		{"asset claim, verify_by is now", verifyBy(asset, now), check(CheckFresh, time.Hour), UseVerifyFirst},
@@ -325,7 +357,7 @@ func TestUse(t *testing.T) {
 		{"asset claim, expires now", expires(asset, now), check(CheckFresh, time.Hour), UseWithheld},
 		{"asset claim, proposed and fresh", withStatus(asset, StatusProposed), check(CheckFresh, time.Hour), UseLead},
 		{"asset claim, proposed and unchecked", withStatus(asset, StatusProposed), nil, UseVerifyFirst},
-		{"asset claim, proposed and changed", withStatus(asset, StatusProposed), check(CheckChanged, time.Hour), UseVerifyFirst},
+		{"asset claim, proposed and contradicted", withStatus(asset, StatusProposed), check(CheckContradicted, time.Hour), UseVerifyFirst},
 		{"asset claim, proposed and missing", withStatus(asset, StatusProposed), check(CheckMissing, time.Hour), UseWithheld},
 		{"module_source needs a check", claim(RelationModuleSource, SubjectAsset), nil, UseVerifyFirst},
 		{"accountable_team needs a check", claim(RelationAccountableTeam, SubjectAsset), nil, UseVerifyFirst},
@@ -333,10 +365,15 @@ func TestUse(t *testing.T) {
 		{"reviewers fresh", claim(RelationReviewers, SubjectAsset), check(CheckFresh, time.Minute), UseAnswer},
 		{"asset runbook needs no check", claim(RelationRunbook, SubjectAsset), nil, UseAnswer},
 		{"asset ground rule needs no check", claim(RelationGroundRule, SubjectAsset), nil, UseAnswer},
-		{"account claim needs no check", claim(RelationDeploysFrom, SubjectAccount), nil, UseAnswer},
-		{"account claim, verify_by passed", verifyBy(claim(RelationAccountableTeam, SubjectAccount), now.Add(-day)), nil, UseVerifyFirst},
-		{"account claim, proposed", withStatus(claim(RelationAccountableTeam, SubjectAccount), StatusProposed), nil, UseLead},
-		{"account claim, expired", expires(claim(RelationAccountableTeam, SubjectAccount), now.Add(-day)), nil, UseWithheld},
+		{"account deploys_from has no recheck yet", claim(RelationDeploysFrom, SubjectAccount), nil, UseVerifyFirst},
+		{"account module_source has no recheck yet", claim(RelationModuleSource, SubjectAccount), nil, UseVerifyFirst},
+		{"account accountable_team has no recheck yet", claim(RelationAccountableTeam, SubjectAccount), nil, UseVerifyFirst},
+		{"account reviewers has no recheck yet", claim(RelationReviewers, SubjectAccount), nil, UseVerifyFirst},
+		{"account accountable_team stays verify_first even with a fresh check row", claim(RelationAccountableTeam, SubjectAccount), check(CheckFresh, time.Minute), UseVerifyFirst},
+		{"account accountable_team, expired", expires(claim(RelationAccountableTeam, SubjectAccount), now.Add(-day)), nil, UseWithheld},
+		{"account runbook needs no check", claim(RelationRunbook, SubjectAccount), nil, UseAnswer},
+		{"account escalation, verify_by passed", verifyBy(claim(RelationEscalation, SubjectAccount), now.Add(-day)), nil, UseVerifyFirst},
+		{"account tracker, proposed", withStatus(claim(RelationTracker, SubjectAccount), StatusProposed), nil, UseLead},
 		{"estate ground rule", claim(RelationGroundRule, SubjectEstate), nil, UseAnswer},
 		{"estate ground rule, verify_by passed", verifyBy(claim(RelationGroundRule, SubjectEstate), now.Add(-day)), nil, UseVerifyFirst},
 		{"estate ground rule, proposed and overdue", withStatus(verifyBy(claim(RelationGroundRule, SubjectEstate), now.Add(-day)), StatusProposed), nil, UseVerifyFirst},
@@ -351,7 +388,7 @@ func TestUse(t *testing.T) {
 func TestUse_UnknownNeverAnswers(t *testing.T) {
 	now := testNow
 	n := Note{SubjectKind: SubjectAsset, Relation: RelationDeploysFrom, Status: StatusConfirmed, ExpiresAt: now.Add(day), VerifyBy: now.Add(day)}
-	for _, state := range []string{"", CheckUnknown, CheckMissing, "x"} {
+	for _, state := range []string{"", CheckUnknown, CheckMissing, CheckContradicted, "x"} {
 		require.NotEqual(t, UseAnswer, Use(n, &AnchorCheck{State: state, CheckedAt: now}, now, time.Hour), state)
 	}
 	require.NotEqual(t, UseAnswer, Use(n, nil, now, time.Hour))
@@ -359,45 +396,24 @@ func TestUse_UnknownNeverAnswers(t *testing.T) {
 
 func TestNextCheck(t *testing.T) {
 	t0 := testNow
-	t1, t2, t3 := t0.Add(time.Hour), t0.Add(2*time.Hour), t0.Add(3*time.Hour)
+	t1, t2 := t0.Add(time.Hour), t0.Add(2*time.Hour)
 
-	first := NextCheck("n1", nil, Observation{Fingerprint: "fp1"}, t0)
-	require.Equal(t, AnchorCheck{NoteID: "n1", BaselineFingerprint: "fp1", CurrentFingerprint: "fp1", State: CheckFresh, CheckedAt: t0}, first)
+	first := NextCheck("n1", nil, Observation{State: CheckFresh, Reason: "agrees"}, t0)
+	require.Equal(t, AnchorCheck{NoteID: "n1", State: CheckFresh, Reason: "agrees", CheckedAt: t0, ChangedAt: t0}, first)
 
-	same := NextCheck("n1", &first, Observation{Fingerprint: "fp1"}, t1)
-	require.Equal(t, CheckFresh, same.State)
+	same := NextCheck("n1", &first, Observation{State: CheckFresh}, t1)
 	require.Equal(t, t1, same.CheckedAt)
-	require.True(t, same.ChangedAt.IsZero())
+	require.Equal(t, t0, same.ChangedAt, "changed_at moves only when the state does")
 
-	changed := NextCheck("n1", &same, Observation{Fingerprint: "fp2"}, t2)
-	require.Equal(t, CheckChanged, changed.State)
-	require.Equal(t, "fp1", changed.BaselineFingerprint, "the baseline stays what was declared against")
-	require.Equal(t, "fp2", changed.CurrentFingerprint)
-	require.Equal(t, t2, changed.ChangedAt)
+	contradicted := NextCheck("n1", &same, Observation{State: CheckContradicted, Reason: "other repo"}, t2)
+	require.Equal(t, CheckContradicted, contradicted.State)
+	require.Equal(t, t2, contradicted.ChangedAt)
 
-	stillChanged := NextCheck("n1", &changed, Observation{Fingerprint: "fp3"}, t3)
-	require.Equal(t, CheckChanged, stillChanged.State)
-	require.Equal(t, t2, stillChanged.ChangedAt, "changed_at is when it first changed")
+	back := NextCheck("n1", &contradicted, Observation{State: CheckFresh}, t2.Add(time.Hour))
+	require.Equal(t, CheckFresh, back.State, "the state is computed from the evidence each time, never latched")
 
-	reverted := NextCheck("n1", &changed, Observation{Fingerprint: "fp1"}, t3)
-	require.Equal(t, CheckFresh, reverted.State)
-	require.True(t, reverted.ChangedAt.IsZero())
-
-	t.Run("an unreadable asset keeps the baseline and is never fresh", func(t *testing.T) {
-		for _, state := range []string{CheckMissing, CheckUnknown, "", "fresh"} {
-			c := NextCheck("n1", &same, Observation{State: state, Reason: "r"}, t2)
-			require.NotEqual(t, CheckFresh, c.State, state)
-			require.Equal(t, "fp1", c.BaselineFingerprint)
-			require.Empty(t, c.CurrentFingerprint)
-		}
-		require.Equal(t, CheckMissing, NextCheck("n1", nil, Observation{State: CheckMissing}, t0).State)
-	})
-
-	t.Run("a claim that was never readable gets its baseline on the first read", func(t *testing.T) {
-		unread := NextCheck("n1", nil, Observation{State: CheckUnknown, Reason: "r"}, t0)
-		require.Empty(t, unread.BaselineFingerprint)
-		later := NextCheck("n1", &unread, Observation{Fingerprint: "fp9"}, t1)
-		require.Equal(t, CheckFresh, later.State)
-		require.Equal(t, "fp9", later.BaselineFingerprint)
-	})
+	for _, state := range []string{"", "changed", "bogus", CheckUnknown} {
+		require.Equal(t, CheckUnknown, NextCheck("n1", &first, Observation{State: state}, t1).State, "%q is not a state the evidence can earn", state)
+	}
+	require.Equal(t, CheckMissing, NextCheck("n1", nil, Observation{State: CheckMissing}, t0).State)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -59,18 +60,32 @@ type addRequest struct {
 	VerifyBy    time.Time       `json:"verify_by"`
 }
 
-// List returns unexpired notes, newest first. Without relation it returns one
-// subject's plain notes (subject_kind and subject_id required). With relation
-// it returns that relation's rows across subjects, optionally narrowed by
-// subject_kind and subject_id: how a settings page lists declared knowledge.
-// Any signed-in user.
+// defaultListLimit is the page size of a claims listing without a limit.
+const defaultListLimit = 100
+
+// NextCursorHeader carries the cursor of the next page of a claims listing; it is absent on the last page.
+const NextCursorHeader = "X-Next-Cursor"
+
+// List returns unexpired rows, newest first. Any signed-in user. Three forms:
+//   - subject_kind and subject_id (asset or finding): that subject's plain notes;
+//   - relation=<relation>: that relation's rows across subjects, optionally
+//     narrowed by subject_kind and subject_id;
+//   - claims=all: every claim relation, optionally narrowed by subject_kind
+//     and subject_id, paged by limit (1 to 200, default 100) and cursor; the
+//     next page's cursor is in the X-Next-Cursor header.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	var rows []Evaluated
 	var err error
-	if relation := q.Get("relation"); relation != "" {
-		rows, err = h.svc.ListByRelation(r.Context(), relation, q.Get("subject_kind"), q.Get("subject_id"))
-	} else {
+	switch {
+	case q.Get("claims") != "":
+		rows, err = h.listClaims(w, r)
+		if rows == nil && err == nil {
+			return
+		}
+	case q.Get("relation") != "":
+		rows, err = h.svc.ListByRelation(r.Context(), q.Get("relation"), q.Get("subject_kind"), q.Get("subject_id"))
+	default:
 		var notes []Note
 		notes, err = h.svc.ForSubject(r.Context(), q.Get("subject_kind"), q.Get("subject_id"))
 		for _, n := range notes {
@@ -90,6 +105,39 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		out[i] = toResponse(n)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
+}
+
+// listClaims serves claims=all. It writes the cursor header on success; a
+// request it refuses it answers itself and returns nil rows and a nil error.
+func (h *Handler) listClaims(w http.ResponseWriter, r *http.Request) ([]Evaluated, error) {
+	q := r.URL.Query()
+	limit := defaultListLimit
+	switch {
+	case q.Get("claims") != "all":
+		errs.WriteHTTPError(w, errs.InvalidInput("claims must be all"))
+		return nil, nil
+	case q.Get("relation") != "":
+		errs.WriteHTTPError(w, errs.InvalidInput("claims=all lists every relation; drop relation or drop claims"))
+		return nil, nil
+	}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return nil, ErrInvalidLimit
+		}
+		limit = n
+	}
+	rows, next, err := h.svc.ListClaims(r.Context(), q.Get("subject_kind"), q.Get("subject_id"), q.Get("cursor"), limit)
+	if err != nil {
+		return nil, err
+	}
+	if next != "" {
+		w.Header().Set(NextCursorHeader, next)
+	}
+	if rows == nil {
+		rows = []Evaluated{}
+	}
+	return rows, nil
 }
 
 // Add attaches a note to an asset or a finding. Admin-only (gated by the
@@ -171,6 +219,12 @@ func writeInputError(w http.ResponseWriter, err error) bool {
 		out = errs.InvalidInput(invalid.Detail)
 	case errors.Is(err, ErrInvalidRelation):
 		out = errs.InvalidInput("relation must be note, deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation or ground_rule")
+	case errors.Is(err, ErrTooManyClaims):
+		out = errs.Conflict("this subject, or the estate as a whole, already has the maximum number of claims (50 per subject, 2000 in all); delete one or wait for one to expire")
+	case errors.Is(err, ErrInvalidCursor):
+		out = errs.InvalidInput("cursor is not one a previous page returned")
+	case errors.Is(err, ErrInvalidLimit):
+		out = errs.InvalidInput("limit must be between 1 and 200")
 	case errors.Is(err, ErrClaimNeedsPerson):
 		out = errs.Forbidden("a claim can only be declared from a signed-in session, not an API key")
 	case errors.Is(err, ErrNotFound):
@@ -182,7 +236,7 @@ func writeInputError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, ErrTooManyAgentNotes):
 		out = errs.Conflict("agents already have the maximum of 5000 unexpired notes; delete some or wait for them to expire")
 	case errors.Is(err, ErrInvalidSubjectKind):
-		out = errs.InvalidInput("subject_kind must be asset or finding (a note) or asset, finding, account or estate (a claim)")
+		out = errs.InvalidInput("subject_kind must be asset or finding")
 	case errors.Is(err, ErrMissingSubjectID):
 		out = errs.InvalidInput("subject_id is required")
 	case errors.Is(err, ErrSubjectIDTooLong):

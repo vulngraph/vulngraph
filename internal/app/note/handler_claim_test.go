@@ -38,7 +38,11 @@ func TestAddHandler_AccountAndEstateClaims(t *testing.T) {
 	h, _, _ := newTestHandler()
 	rec := doAdd(h, claimBody("accountable_team", "account", "123456789012", `{"team":"payments"}`, `,"verify_by":"2026-10-15T00:00:00Z"`))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), `"use":"answer"`, "an account claim needs no recheck")
+	require.Contains(t, rec.Body.String(), `"use":"verify_first"`, "an account's team has no recheck until P1b, so it is never an answer")
+
+	rec = doAdd(h, claimBody("runbook", "account", "123456789012", `{"url":"https://wiki.example.com/rb"}`, ``))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"use":"answer"`)
 
 	rec = doAdd(h, claimBody("ground_rule", "estate", "estate", `{"text":"prod changes need two reviewers"}`, `,"audience":["*"]`))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -118,7 +122,7 @@ func TestListHandler_ClaimCarriesItsCheck(t *testing.T) {
 	for k := range repo.rows {
 		id = k
 	}
-	repo.checks[id] = AnchorCheck{NoteID: id, State: CheckChanged, Reason: "moved", CheckedAt: testNow, ChangedAt: testNow}
+	repo.checks[id] = AnchorCheck{NoteID: id, State: CheckContradicted, Reason: "moved", CheckedAt: testNow, ChangedAt: testNow}
 
 	rec := httptest.NewRecorder()
 	h.List(rec, httptest.NewRequest(http.MethodGet, "/api/notes?relation=deploys_from", nil))
@@ -126,7 +130,7 @@ func TestListHandler_ClaimCarriesItsCheck(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, "verify_first", got[0]["use"])
 	check, _ := got[0]["check"].(map[string]any)
-	require.Equal(t, "changed", check["state"])
+	require.Equal(t, "contradicted", check["state"])
 	require.Equal(t, "moved", check["reason"])
 }
 

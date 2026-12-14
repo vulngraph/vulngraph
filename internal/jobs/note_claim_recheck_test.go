@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -26,18 +27,30 @@ type fakeClaimStore struct {
 	pages     int
 }
 
-func (f *fakeClaimStore) ClaimsToRecheck(_ context.Context, after string, limit int) ([]note.Note, error) {
+// ClaimsToRecheck orders as the Postgres query does: never checked first, then
+// least recently checked, leaving out anything checked since the run started.
+func (f *fakeClaimStore) ClaimsToRecheck(_ context.Context, runStarted time.Time, limit int) ([]note.Note, error) {
 	f.pages++
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
 	var out []note.Note
 	for _, c := range f.claims {
-		if c.ID > after {
+		if ch, ok := f.checks[c.ID]; !ok || ch.CheckedAt.Before(runStarted) {
 			out = append(out, c)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool {
+		ci, iok := f.checks[out[i].ID]
+		cj, jok := f.checks[out[j].ID]
+		switch {
+		case iok != jok:
+			return !iok
+		case iok && !ci.CheckedAt.Equal(cj.CheckedAt):
+			return ci.CheckedAt.Before(cj.CheckedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
 	if len(out) > limit {
 		out = out[:limit]
 	}
@@ -92,18 +105,36 @@ func (f *fakeClaimAssets) FixLocation(_ context.Context, a asset.Asset, _ []stri
 	return f.fixes[a.ID], nil
 }
 
+var recheckClock = recheckNow
+
+// newRecheckFixture's worker reads the package clock, which a test moves with advance.
 func newRecheckFixture() (*NoteClaimRecheckWorker, *fakeClaimStore, *fakeClaimAssets) {
+	recheckClock = recheckNow
 	store := &fakeClaimStore{checks: map[string]note.AnchorCheck{}, saveErr: map[string]error{}}
 	assets := &fakeClaimAssets{
 		assets: map[string]asset.Asset{}, getErr: map[string]error{}, fixes: map[string]asset.FixLocation{},
 		fixErr: map[string]error{}, getCalls: map[string]int{},
 	}
-	w := &NoteClaimRecheckWorker{claims: store, assets: assets, now: func() time.Time { return recheckNow }}
+	w := &NoteClaimRecheckWorker{claims: store, assets: assets, now: func() time.Time { return recheckClock }}
 	return w, store, assets
 }
 
+func advance(d time.Duration) { recheckClock = recheckClock.Add(d) }
+
 func claimOn(id, assetID string) note.Note {
-	return note.Note{ID: id, SubjectKind: note.SubjectAsset, SubjectID: assetID, Relation: note.RelationDeploysFrom}
+	return deploysClaim(id, assetID, "acme/infra", "")
+}
+
+func deploysClaim(id, assetID, repo, path string) note.Note {
+	v := fmt.Sprintf(`{"repo":%q}`, repo)
+	if path != "" {
+		v = fmt.Sprintf(`{"repo":%q,"path":%q}`, repo, path)
+	}
+	return note.Note{ID: id, SubjectKind: note.SubjectAsset, SubjectID: assetID, Relation: note.RelationDeploysFrom, Value: json.RawMessage(v)}
+}
+
+func teamClaim(id, relation, value string) note.Note {
+	return note.Note{ID: id, SubjectKind: note.SubjectAsset, SubjectID: "a-1", Relation: relation, Value: json.RawMessage(value)}
 }
 
 func liveAsset(id string) asset.Asset {
@@ -113,7 +144,7 @@ func liveAsset(id string) asset.Asset {
 func fixAt(repo string) asset.FixLocation {
 	return asset.FixLocation{
 		Known:  true,
-		Repos:  []asset.FixRepo{{Repo: repo, Path: "main.tf", Codeowners: asset.CodeownersMatched, Team: "payments"}},
+		Repos:  []asset.FixRepo{{Repo: repo, Path: "main.tf", Confidence: "high", Codeowners: asset.CodeownersMatched, Team: "payments"}},
 		Winner: &asset.FixWinner{Team: "payments"},
 	}
 }
@@ -123,32 +154,96 @@ func recheck(t *testing.T, w *NoteClaimRecheckWorker) error {
 	return w.Work(context.Background(), &river.Job[NoteClaimRecheckArgs]{})
 }
 
-func TestNoteClaimRecheck_BaselineThenFreshThenChanged(t *testing.T) {
+func TestNoteClaimRecheck_FreshOnlyWhenTheEvidenceAgrees(t *testing.T) {
 	w, store, assets := newRecheckFixture()
 	store.claims = []note.Note{claimOn("c1", "a-1")}
 	assets.assets["a-1"] = liveAsset("a-1")
-	assets.fixes["a-1"] = fixAt("acme/infra")
 
-	require.NoError(t, recheck(t, w))
-	first := store.checks["c1"]
-	require.Equal(t, note.CheckFresh, first.State, "the first check is the baseline")
-	require.NotEmpty(t, first.BaselineFingerprint)
-	require.Equal(t, first.BaselineFingerprint, first.CurrentFingerprint)
-	require.Equal(t, recheckNow, first.CheckedAt)
+	t.Run("the first check already contradicts a claim the evidence disputes", func(t *testing.T) {
+		assets.fixes["a-1"] = fixAt("acme/legacy")
+		require.NoError(t, recheck(t, w))
+		got := store.checks["c1"]
+		require.Equal(t, note.CheckContradicted, got.State, "the first read is not a baseline to absorb")
+		require.Contains(t, got.Reason, "acme/legacy")
+	})
+	t.Run("the evidence moving to the declared value is fresh", func(t *testing.T) {
+		advance(time.Hour)
+		assets.fixes["a-1"] = fixAt("acme/infra")
+		require.NoError(t, recheck(t, w))
+		require.Equal(t, note.CheckFresh, store.checks["c1"].State)
+	})
+	t.Run("the evidence moving away is contradicted", func(t *testing.T) {
+		advance(time.Hour)
+		assets.fixes["a-1"] = fixAt("acme/moved")
+		require.NoError(t, recheck(t, w))
+		require.Equal(t, note.CheckContradicted, store.checks["c1"].State)
+	})
+	t.Run("and coming back is fresh again", func(t *testing.T) {
+		advance(time.Hour)
+		assets.fixes["a-1"] = fixAt("acme/infra")
+		require.NoError(t, recheck(t, w))
+		require.Equal(t, note.CheckFresh, store.checks["c1"].State)
+	})
+	t.Run("unrelated churn changes nothing", func(t *testing.T) {
+		before := store.checks["c1"]
+		advance(time.Hour)
+		fl := fixAt("acme/infra")
+		fl.Repos[0].Team = "someone-else"
+		fl.Winner = &asset.FixWinner{Team: "someone-else", Evidence: "new words"}
+		assets.fixes["a-1"] = fl
+		require.NoError(t, recheck(t, w))
+		after := store.checks["c1"]
+		require.Equal(t, note.CheckFresh, after.State, "a different owner does not contradict a repo claim")
+		require.Equal(t, before.ChangedAt, after.ChangedAt)
+	})
+}
 
-	require.NoError(t, recheck(t, w))
-	require.Equal(t, note.CheckFresh, store.checks["c1"].State)
+func TestCompareClaims(t *testing.T) {
+	repo := func(r, p, conf, team string) asset.FixRepo {
+		return asset.FixRepo{Repo: r, Path: p, Confidence: conf, Team: team}
+	}
+	cases := []struct {
+		name  string
+		claim note.Note
+		fix   asset.FixLocation
+		want  string
+		why   string
+	}{
+		{"repo agrees", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "x.tf", "high", "")}}, note.CheckFresh, ""},
+		{"repo agrees case-insensitively", deploysClaim("c", "a", "Acme/Infra", ""), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "", "high", "")}}, note.CheckFresh, ""},
+		{"repo with a host prefix and .git", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Repos: []asset.FixRepo{repo("github.com/acme/infra.git", "", "high", "")}}, note.CheckFresh, ""},
+		{"one of several candidates is the declared repo", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/legacy", "", "high", ""), repo("acme/infra", "", "low", "")}}, note.CheckFresh, ""},
+		{"repo differs", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/legacy", "", "high", "")}}, note.CheckContradicted, "acme/legacy"},
+		{"no candidates", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{}, note.CheckUnknown, noEvidence},
+		{"declared repo not among truncated candidates", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Truncated: true, Repos: []asset.FixRepo{repo("acme/legacy", "", "high", "")}}, note.CheckUnknown, "more repos"},
+		{"path agrees exactly", deploysClaim("c", "a", "acme/infra", "stacks/db/main.tf"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "stacks/db/main.tf", "high", "")}}, note.CheckFresh, ""},
+		{"declared directory contains the file", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "stacks/db/main.tf", "high", "")}}, note.CheckFresh, ""},
+		{"a sibling directory is not within", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "stacks/dbx/main.tf", "high", "")}}, note.CheckContradicted, "different path"},
+		{"path unobserved", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "", "high", "")}}, note.CheckUnknown, "not its path"},
+		{"a second candidate at the declared path wins over a first at another", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "other/x.tf", "high", ""), repo("acme/infra", "stacks/db/x.tf", "low", "")}}, note.CheckFresh, ""},
 
-	assets.fixes["a-1"] = fixAt("acme/moved")
-	require.NoError(t, recheck(t, w))
-	moved := store.checks["c1"]
-	require.Equal(t, note.CheckChanged, moved.State)
-	require.Equal(t, first.BaselineFingerprint, moved.BaselineFingerprint)
-	require.Equal(t, recheckNow, moved.ChangedAt)
+		{"team is the routed owner", teamClaim("c", note.RelationAccountableTeam, `{"team":"Payments"}`), asset.FixLocation{Winner: &asset.FixWinner{Team: "payments"}}, note.CheckFresh, ""},
+		{"team is a handle", teamClaim("c", note.RelationAccountableTeam, `{"team":"payments"}`), asset.FixLocation{Repos: []asset.FixRepo{repo("a/b", "", "high", "@acme/payments")}}, note.CheckFresh, ""},
+		{"team is the CODEOWNERS team of a strongest candidate", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`),
+			asset.FixLocation{Winner: &asset.FixWinner{Team: "other"}, Repos: []asset.FixRepo{repo("a/b", "", "high", "other"), repo("c/d", "", "high", "net")}}, note.CheckFresh, ""},
+		{"team is only on a weaker candidate", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`),
+			asset.FixLocation{Winner: &asset.FixWinner{Team: "other"}, Repos: []asset.FixRepo{repo("a/b", "", "high", "other"), repo("c/d", "", "low", "net")}}, note.CheckContradicted, "other"},
+		{"team differs", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`), asset.FixLocation{Winner: &asset.FixWinner{Team: "payments"}}, note.CheckContradicted, "payments"},
+		{"no team observed", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`), asset.FixLocation{Winner: &asset.FixWinner{}}, note.CheckUnknown, noEvidence},
+		{"no winner and no repos", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`), asset.FixLocation{}, note.CheckUnknown, noEvidence},
 
-	assets.fixes["a-1"] = fixAt("acme/infra")
-	require.NoError(t, recheck(t, w))
-	require.Equal(t, note.CheckFresh, store.checks["c1"].State, "it reads fresh again once the graph matches the baseline")
+		{"reviewers overlap", teamClaim("c", note.RelationReviewers, `{"teams":["a","net"]}`), asset.FixLocation{Repos: []asset.FixRepo{repo("a/b", "", "high", "net")}}, note.CheckFresh, ""},
+		{"reviewers do not overlap", teamClaim("c", note.RelationReviewers, `{"teams":["a","b"]}`), asset.FixLocation{Repos: []asset.FixRepo{repo("a/b", "", "high", "net")}}, note.CheckContradicted, "net"},
+		{"reviewers with no CODEOWNERS team", teamClaim("c", note.RelationReviewers, `{"teams":["a"]}`), asset.FixLocation{Winner: &asset.FixWinner{Team: "tag-team"}, Repos: []asset.FixRepo{repo("a/b", "", "high", "")}}, note.CheckUnknown, noEvidence},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.fix.Known = true
+			got := assetEvidence{fix: tc.fix}.judge(tc.claim)
+			require.Equal(t, tc.want, got.State, got.Reason)
+			require.Contains(t, got.Reason, tc.why)
+		})
+	}
 }
 
 func TestNoteClaimRecheck_NeverFreshOnUnreadEvidence(t *testing.T) {
@@ -172,6 +267,7 @@ func TestNoteClaimRecheck_NeverFreshOnUnreadEvidence(t *testing.T) {
 		{"inventory read fails", func(a *fakeClaimAssets) { a.getErr["a-1"] = errors.New("pg down") }, note.CheckUnknown, "could not be read"},
 		{"fix location read fails", func(a *fakeClaimAssets) { a.fixErr["a-1"] = errors.New("ch down") }, note.CheckUnknown, "could not be read"},
 		{"fix location unknown without an error", func(a *fakeClaimAssets) { a.fixes["a-1"] = asset.FixLocation{Known: false} }, note.CheckUnknown, "could not be read"},
+		{"no repo evidence at all", func(a *fakeClaimAssets) { a.fixes["a-1"] = asset.FixLocation{Known: true} }, note.CheckUnknown, noEvidence},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -185,29 +281,27 @@ func TestNoteClaimRecheck_NeverFreshOnUnreadEvidence(t *testing.T) {
 			got := store.checks["c1"]
 			require.Equal(t, tc.state, got.State)
 			require.Contains(t, got.Reason, tc.why)
-			require.Empty(t, got.CurrentFingerprint)
-			require.Empty(t, got.BaselineFingerprint, "unread evidence is never a baseline")
 		})
 	}
 }
 
-func TestNoteClaimRecheck_KeepsBaselineThroughAnOutage(t *testing.T) {
+func TestNoteClaimRecheck_AnOutageIsUnknownAndRecovers(t *testing.T) {
 	w, store, assets := newRecheckFixture()
 	store.claims = []note.Note{claimOn("c1", "a-1")}
 	assets.assets["a-1"] = liveAsset("a-1")
 	assets.fixes["a-1"] = fixAt("acme/infra")
 	require.NoError(t, recheck(t, w))
-	baseline := store.checks["c1"].BaselineFingerprint
+	require.Equal(t, note.CheckFresh, store.checks["c1"].State)
 
+	advance(time.Hour)
 	assets.fixErr["a-1"] = errors.New("ch down")
 	require.NoError(t, recheck(t, w))
 	require.Equal(t, note.CheckUnknown, store.checks["c1"].State)
-	require.Equal(t, baseline, store.checks["c1"].BaselineFingerprint)
 
+	advance(time.Hour)
 	delete(assets.fixErr, "a-1")
-	assets.fixes["a-1"] = fixAt("acme/moved")
 	require.NoError(t, recheck(t, w))
-	require.Equal(t, note.CheckChanged, store.checks["c1"].State, "a move during the outage is still caught")
+	require.Equal(t, note.CheckFresh, store.checks["c1"].State)
 }
 
 func TestNoteClaimRecheck_OneBadClaimDoesNotStopTheRest(t *testing.T) {
@@ -233,6 +327,7 @@ func TestNoteClaimRecheck_StoreWriteFailureFailsTheJobAfterTheRest(t *testing.T)
 	require.ErrorContains(t, err, "c1")
 	require.Equal(t, note.CheckFresh, store.checks["c2"].State, "the other claim is still checked")
 	require.NotContains(t, store.checks, "c1")
+	require.Equal(t, 1, store.pages, "a claim that cannot be saved does not loop the run")
 }
 
 func TestNoteClaimRecheck_ListAndCheckReadFailuresFailTheJob(t *testing.T) {
@@ -243,11 +338,11 @@ func TestNoteClaimRecheck_ListAndCheckReadFailuresFailTheJob(t *testing.T) {
 	w, store, _ = newRecheckFixture()
 	store.claims = []note.Note{claimOn("c1", "a-1")}
 	store.checksErr = errors.New("pg down")
-	require.Error(t, recheck(t, w), "without the previous checks a baseline could be overwritten")
+	require.Error(t, recheck(t, w))
 	require.Empty(t, store.checks)
 }
 
-func TestNoteClaimRecheck_BoundsAndPages(t *testing.T) {
+func TestNoteClaimRecheck_BoundsPagesAndReachesTheTail(t *testing.T) {
 	w, store, assets := newRecheckFixture()
 	assets.assets["a-1"] = liveAsset("a-1")
 	assets.fixes["a-1"] = fixAt("acme/infra")
@@ -259,63 +354,38 @@ func TestNoteClaimRecheck_BoundsAndPages(t *testing.T) {
 	require.Len(t, store.checks, claimRecheckPageSize+100, "every claim is reached across pages")
 	require.Equal(t, 1, assets.getCalls["a-1"], "claims on one asset share one read")
 
-	w, store, assets = newRecheckFixture()
-	assets.assets["a-1"] = liveAsset("a-1")
-	assets.fixes["a-1"] = fixAt("acme/infra")
-	for i := range 20 {
-		store.claims = append(store.claims, claimOn(fmt.Sprintf("c-%05d", i), "a-1"))
-	}
-	w.max = 7
-	require.NoError(t, recheck(t, w))
-	require.Len(t, store.checks, 7, "a run checks at most the configured number")
+	t.Run("a run beyond the limit leaves the rest for the next run, which starts with them", func(t *testing.T) {
+		w, store, assets := newRecheckFixture()
+		assets.assets["a-1"] = liveAsset("a-1")
+		assets.fixes["a-1"] = fixAt("acme/infra")
+		for i := range 5 {
+			store.claims = append(store.claims, claimOn(fmt.Sprintf("c-%d", i), "a-1"))
+		}
+		w.max = 2
+		var order [][]string
+		for range 4 {
+			before := len(store.checks)
+			require.NoError(t, recheck(t, w))
+			require.LessOrEqual(t, len(store.checks)-before, 2, "a run checks at most the configured number")
+			var got []string
+			for id, c := range store.checks {
+				if c.CheckedAt.Equal(recheckClock) {
+					got = append(got, id)
+				}
+			}
+			sort.Strings(got)
+			order = append(order, got)
+			advance(time.Hour)
+		}
+		require.Equal(t, [][]string{{"c-0", "c-1"}, {"c-2", "c-3"}}, order[:2], "never-checked claims first")
+		require.Equal(t, []string{"c-0", "c-4"}, order[2], "the last never-checked claim, then the least recently checked")
+		require.Equal(t, []string{"c-1", "c-2"}, order[3], "then the oldest checks: none is starved")
+		require.Len(t, store.checks, 5)
+	})
 }
 
 func TestNoteClaimRecheck_UnwiredIsANoOp(t *testing.T) {
 	require.NoError(t, recheck(t, &NoteClaimRecheckWorker{}))
-}
-
-func TestFixFingerprint(t *testing.T) {
-	base := asset.FixLocation{
-		Known: true,
-		Repos: []asset.FixRepo{
-			{Repo: "a/x", Path: "p", Codeowners: asset.CodeownersMatched, Team: "t1", Confidence: "high", Source: "rule1"},
-			{Repo: "b/y", Codeowners: asset.CodeownersAbsent},
-		},
-		Winner: &asset.FixWinner{Team: "t1", Evidence: "e"},
-	}
-	fp := fixFingerprint(base)
-	require.Len(t, fp, 64)
-
-	reordered := base
-	reordered.Repos = []asset.FixRepo{base.Repos[1], base.Repos[0]}
-	require.Equal(t, fp, fixFingerprint(reordered), "candidate order alone is not a change")
-
-	noise := base
-	noise.Repos = []asset.FixRepo{{Repo: "a/x", Path: "p", Codeowners: asset.CodeownersMatched, Team: "t1", Confidence: "low", Source: "other"}, base.Repos[1]}
-	noise.Winner = &asset.FixWinner{Team: "t1", Evidence: "different words"}
-	require.Equal(t, fp, fixFingerprint(noise), "confidence, rule and evidence text are not part of the fingerprint")
-
-	for name, mutate := range map[string]func(*asset.FixLocation){
-		"repo": func(f *asset.FixLocation) {
-			f.Repos = []asset.FixRepo{{Repo: "a/z", Path: "p", Codeowners: asset.CodeownersMatched, Team: "t1"}, base.Repos[1]}
-		},
-		"path": func(f *asset.FixLocation) {
-			f.Repos = []asset.FixRepo{{Repo: "a/x", Path: "q", Codeowners: asset.CodeownersMatched, Team: "t1"}, base.Repos[1]}
-		},
-		"codeowners": func(f *asset.FixLocation) {
-			f.Repos = []asset.FixRepo{{Repo: "a/x", Path: "p", Codeowners: asset.CodeownersUnknown, Team: "t1"}, base.Repos[1]}
-		},
-		"team": func(f *asset.FixLocation) {
-			f.Repos = []asset.FixRepo{{Repo: "a/x", Path: "p", Codeowners: asset.CodeownersMatched, Team: "t2"}, base.Repos[1]}
-		},
-		"winner":    func(f *asset.FixLocation) { f.Winner = &asset.FixWinner{Team: "t9"} },
-		"no winner": func(f *asset.FixLocation) { f.Winner = nil },
-		"fewer":     func(f *asset.FixLocation) { f.Repos = base.Repos[:1] },
-	} {
-		changed := base
-		mutate(&changed)
-		require.NotEqual(t, fp, fixFingerprint(changed), name)
-	}
 }
 
 func TestClaimsRecheckLane(t *testing.T) {

@@ -48,6 +48,10 @@ const (
 	// MaxActivePerSubject caps unexpired notes on one asset or finding, so a
 	// subject's notes stay readable in an assistant's context window.
 	MaxActivePerSubject = 20
+	// MaxActiveClaimsPerSubject and MaxActiveClaims cap claims, counted apart from
+	// notes so declared knowledge and agent notes never crowd each other out.
+	MaxActiveClaimsPerSubject = 50
+	MaxActiveClaims           = 2000
 	// MaxActiveAgentNotes caps unexpired agent-authored notes across every
 	// subject. The per-subject cap alone lets a key spread notes over any number
 	// of subject ids; this bounds what an agent can store in total.
@@ -61,6 +65,19 @@ const (
 	// MCP add_note tool, and REST on an API key.
 	AgentMaxExpiry = 30 * 24 * time.Hour
 )
+
+// Caps are the limits InsertIfRoom enforces: per subject, and in total.
+type Caps struct {
+	PerSubject       int // unexpired plain notes on one subject
+	PerSubjectClaims int // unexpired claims on one subject
+	AgentNotes       int // unexpired agent-authored notes across every subject
+	Claims           int // unexpired claims across every subject
+}
+
+// DefaultCaps are the limits a service applies.
+func DefaultCaps() Caps {
+	return Caps{MaxActivePerSubject, MaxActiveClaimsPerSubject, MaxActiveAgentNotes, MaxActiveClaims}
+}
 
 // Note is one piece of context about an asset or a finding. Every note
 // expires; an expired note is not returned by reads.
@@ -138,7 +155,7 @@ const (
 
 var (
 	ErrNotFound           = errors.New("note: not found")
-	ErrInvalidSubjectKind = errors.New("note: subject_kind must be asset or finding (a note) or asset, finding, account or estate (a claim)")
+	ErrInvalidSubjectKind = errors.New("note: subject_kind must be asset or finding")
 	ErrMissingSubjectID   = errors.New("note: subject_id is required")
 	ErrSubjectIDTooLong   = errors.New("note: subject_id is too long")
 	ErrInvalidText        = errors.New("note: subject_id and body must be valid UTF-8 without NUL bytes")
@@ -152,12 +169,19 @@ var (
 	ErrAgentExpiryTooFar = errors.New("note: a note from an API key or agent may last at most 30 days")
 	// ErrTooManyNotes: the subject already has MaxActivePerSubject unexpired notes.
 	ErrTooManyNotes = errors.New("note: this subject already has the maximum number of notes")
+	// ErrInvalidLimit: a listing's limit is outside 1 to MaxListRows.
+	ErrInvalidLimit = errors.New("note: limit must be between 1 and 200")
+	// ErrTooManyClaims: the subject, or the estate as a whole, holds the maximum number of unexpired claims.
+	ErrTooManyClaims = errors.New("note: the maximum number of unexpired claims is reached")
 	// ErrTooManyAgentNotes: MaxActiveAgentNotes agent-authored notes are unexpired.
 	ErrTooManyAgentNotes = errors.New("note: the maximum number of unexpired agent notes is reached")
 	// ErrNeedsPerson: an API key tried to confirm or delete a note; only a
 	// person on a signed-in session may.
 	ErrNeedsPerson = errors.New("note: a note can only be confirmed or deleted from a signed-in session")
 )
+
+// ValidNoteSubjectKind reports whether kind is a subject a plain note can attach to.
+func ValidNoteSubjectKind(kind string) bool { return kind == SubjectAsset || kind == SubjectFinding }
 
 // ValidSubjectKind reports whether kind is a subject a note or claim can attach to.
 func ValidSubjectKind(kind string) bool {
@@ -187,23 +211,23 @@ func normalize(in NewNote) (NewNote, error) {
 		in.Relation = RelationNote
 	}
 	switch {
-	case !ValidSubjectKind(in.SubjectKind):
+	case !ValidRelation(in.Relation):
+		return in, ErrInvalidRelation
+	case in.Relation == RelationNote && !ValidNoteSubjectKind(in.SubjectKind):
 		return in, ErrInvalidSubjectKind
+	case in.Relation != RelationNote && !ValidSubjectKind(in.SubjectKind):
+		return in, claimErr("subject_kind must be asset, account or estate")
 	case in.SubjectID == "":
 		return in, ErrMissingSubjectID
 	case len(in.SubjectID) > MaxSubjectIDBytes:
 		return in, fmt.Errorf("%w: at most %d bytes", ErrSubjectIDTooLong, MaxSubjectIDBytes)
 	case !validText(in.SubjectID):
 		return in, fmt.Errorf("%w: subject_id", ErrInvalidText)
-	case !ValidRelation(in.Relation):
-		return in, ErrInvalidRelation
 	}
 	if in.Relation != RelationNote {
 		return normalizeClaim(in)
 	}
 	switch {
-	case in.SubjectKind != SubjectAsset && in.SubjectKind != SubjectFinding:
-		return in, ErrInvalidSubjectKind
 	case len(in.Value) > 0 || len(in.Audience) > 0 || !in.VerifyBy.IsZero():
 		return in, claimErr("value, audience and verify_by apply to a claim; a plain note takes only a body")
 	case in.Body == "":

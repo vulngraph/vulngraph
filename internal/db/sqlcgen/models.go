@@ -568,13 +568,11 @@ type Note struct {
 }
 
 type NoteAnchorCheck struct {
-	NoteID              string
-	BaselineFingerprint string
-	CurrentFingerprint  string
-	State               string
-	Reason              string
-	CheckedAt           time.Time
-	ChangedAt           pgtype.Timestamptz
+	NoteID    string
+	State     string
+	Reason    string
+	CheckedAt time.Time
+	ChangedAt pgtype.Timestamptz
 }
 
 type OauthAuthRequest struct {

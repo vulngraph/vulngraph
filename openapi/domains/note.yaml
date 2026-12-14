@@ -13,12 +13,17 @@ components:
         tags: [notes]
         summary: List unexpired notes or claims, newest first
         description: >
-          Without relation this lists one subject's plain notes, and
-          subject_kind and subject_id are both required (400 otherwise).
-          With relation it lists rows of that relation across subjects (at most
-          200), optionally narrowed by subject_kind and subject_id: how a
-          settings page lists declared knowledge. A claim carries its use label
-          and its latest recheck. Expired rows are not returned.
+          Three forms. Without relation or claims it lists one subject's plain
+          notes: subject_kind (asset or finding, 400 for account or estate) and
+          subject_id are both required. With relation it lists rows of that
+          relation across subjects (at most 200), optionally narrowed by
+          subject_kind and subject_id. With claims=all it lists every claim
+          relation (never plain notes), optionally narrowed by subject_kind and
+          subject_id, newest first, at most limit rows (default 100); when more
+          remain the response header X-Next-Cursor holds the cursor to pass as
+          cursor for the next page, and it is absent on the last page. claims=all
+          cannot be combined with relation. A claim carries its use label and its
+          latest recheck. Expired rows are not returned.
         parameters:
           - name: subject_kind
             in: query
@@ -33,9 +38,28 @@ components:
             in: query
             required: false
             schema: { $ref: '#/components/schemas/NoteRelation' }
+          - name: claims
+            in: query
+            required: false
+            description: all lists every claim relation (not plain notes), paged.
+            schema: { type: string, enum: [all] }
+          - name: limit
+            in: query
+            required: false
+            description: Page size for claims=all, 1 to 200; default 100.
+            schema: { type: integer, minimum: 1, maximum: 200 }
+          - name: cursor
+            in: query
+            required: false
+            description: The X-Next-Cursor of the previous page of a claims=all listing.
+            schema: { type: string }
         responses:
           '200':
-            description: Notes, newest first. An empty array means the subject has none.
+            description: Rows, newest first. An empty array means there are none.
+            headers:
+              X-Next-Cursor:
+                description: claims=all only, when more rows remain. Pass it as cursor to read the next page.
+                schema: { type: string }
             content:
               application/json:
                 schema:
@@ -52,8 +76,9 @@ components:
           may hold) the note is stored as proposed with author_kind agent and
           expires_at may be at most 30 days away (400); a person's note is
           stored confirmed and may last up to 365 days. A subject holds at most
-          20 unexpired notes and claims, and agents at most 5000 notes across
-          every subject (409 beyond either).
+          20 unexpired notes and at most 50 unexpired claims (counted apart), and
+          agents at most 5000 notes across every subject; the estate holds at
+          most 2000 claims (409 beyond any of these).
 
 
           A claim sets relation (not note) and a typed value instead of a body.
@@ -62,7 +87,10 @@ components:
           module_source take repo, path and ref; accountable_team takes team;
           reviewers takes teams; runbook takes an https url; tracker takes
           system and key; escalation takes channel; ground_rule takes text of at
-          most 500 characters) and each other string is at most 256 characters.
+          most 500 characters) and each other string is at most 256 characters; no
+          string may hold a control or invisible formatting character (a ground
+          rule's text may hold newlines). A claim attaches to an asset, an account
+          or the estate, never a finding.
           audience lists the account ids whose account-limited credentials may
           see the claim, or *; empty means only unlimited callers. verify_by
           defaults to 90 days (never past expires_at) and must be at or before
@@ -119,7 +147,7 @@ components:
   schemas:
     NoteSubjectKind:
       type: string
-      description: A plain note attaches to an asset or a finding; a claim may also attach to an account or to the estate (subject_id estate).
+      description: A plain note attaches to an asset or a finding; a claim attaches to an asset, an account or the estate (subject_id estate), never a finding.
       enum: [asset, finding, account, estate]
     NoteRelation:
       type: string
@@ -132,11 +160,12 @@ components:
     NoteCheck:
       type: object
       required: [state, checked_at, changed_at]
-      description: The latest recheck of an asset claim against what the graph shows now.
+      description: The latest recheck of an asset claim against what the graph shows now. changed_at is when the state last changed.
       properties:
         state:
           type: string
-          enum: [fresh, changed, missing, unknown]
+          description: fresh means the graph's evidence names the declared value; contradicted means the evidence is readable and names something else; missing means the asset is gone from inventory; unknown means the evidence could not be read, or names nothing to compare.
+          enum: [fresh, contradicted, missing, unknown]
         reason: { type: string }
         checked_at: { type: string, format: date-time }
         changed_at:

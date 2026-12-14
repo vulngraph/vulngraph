@@ -34,20 +34,28 @@ func newFakeRepo() *fakeRepo {
 	return &fakeRepo{rows: map[string]Note{}, checks: map[string]AnchorCheck{}}
 }
 
-func (f *fakeRepo) InsertIfRoom(_ context.Context, n Note, now time.Time, maxActive, maxAgent int) (Note, error) {
-	active, agents := 0, 0
+func (f *fakeRepo) InsertIfRoom(_ context.Context, n Note, now time.Time, caps Caps) (Note, error) {
+	active, agents, claims := 0, 0, 0
 	for _, r := range f.rows {
-		if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID && !r.Expired(now) {
+		if r.Expired(now) {
+			continue
+		}
+		if r.IsClaim() {
+			claims++
+		}
+		if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID && r.IsClaim() == n.IsClaim() {
 			active++
 		}
-		if r.AuthorKind == AuthorAgent && !r.Expired(now) {
+		if r.AuthorKind == AuthorAgent {
 			agents++
 		}
 	}
-	if n.AuthorKind == AuthorAgent && agents >= maxAgent {
+	switch {
+	case n.AuthorKind == AuthorAgent && agents >= caps.AgentNotes:
 		return Note{}, ErrTooManyAgentNotes
-	}
-	if active >= maxActive {
+	case n.IsClaim() && (claims >= caps.Claims || active >= caps.PerSubjectClaims):
+		return Note{}, ErrTooManyClaims
+	case !n.IsClaim() && active >= caps.PerSubject:
 		return Note{}, ErrTooManyNotes
 	}
 	f.seq++
@@ -108,14 +116,56 @@ func (f *fakeRepo) ListClaims(_ context.Context, subjects []Subject, now time.Ti
 	return out, nil
 }
 
-func (f *fakeRepo) ListRecheckClaims(_ context.Context, after string, now time.Time, limit int) ([]Note, error) {
+func (f *fakeRepo) ListClaimsPage(_ context.Context, kind, id string, now time.Time, after *PageCursor, limit int) ([]Note, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	var out []Note
 	for _, r := range f.rows {
-		if NeedsCheck(r) && !r.Expired(now) && r.ID > after {
+		if r.IsClaim() && !r.Expired(now) && (kind == "" || r.SubjectKind == kind) && (id == "" || r.SubjectID == id) {
 			out = append(out, r)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if after != nil {
+		var rest []Note
+		for _, r := range out {
+			if r.CreatedAt.Before(after.CreatedAt) || (r.CreatedAt.Equal(after.CreatedAt) && r.ID < after.ID) {
+				rest = append(rest, r)
+			}
+		}
+		out = rest
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// ListRecheckClaims orders like PGRepo: never checked first, then oldest check.
+func (f *fakeRepo) ListRecheckClaims(_ context.Context, runStarted, now time.Time, limit int) ([]Note, error) {
+	var out []Note
+	for _, r := range f.rows {
+		if c, ok := f.checks[r.ID]; NeedsCheck(r) && !r.Expired(now) && (!ok || c.CheckedAt.Before(runStarted)) {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ci, iok := f.checks[out[i].ID]
+		cj, jok := f.checks[out[j].ID]
+		switch {
+		case iok != jok:
+			return !iok
+		case iok && !ci.CheckedAt.Equal(cj.CheckedAt):
+			return ci.CheckedAt.Before(cj.CheckedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
 	if len(out) > limit {
 		out = out[:limit]
 	}

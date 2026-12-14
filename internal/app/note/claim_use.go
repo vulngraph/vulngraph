@@ -12,24 +12,26 @@ import (
 // make the claim "verify first", never silently current.
 const CheckFreshWithin = 3 * time.Hour
 
+// maxCheckSkew is how far in the future a check's timestamp may be before it is
+// distrusted: a clock that ran ahead must not keep a claim current.
+const maxCheckSkew = 5 * time.Minute
+
 // Anchor check states: what the latest recheck found when it compared the
-// claim with the graph.
+// declared value with the graph's evidence.
 const (
-	CheckFresh   = "fresh"   // the graph still shows what it showed when the claim was baselined
-	CheckChanged = "changed" // it shows something else now
-	CheckMissing = "missing" // the asset is gone from inventory
-	CheckUnknown = "unknown" // the evidence could not be read or is stale
+	CheckFresh        = "fresh"        // the evidence agrees with the declared value
+	CheckContradicted = "contradicted" // the evidence is readable and names something else
+	CheckMissing      = "missing"      // the asset is gone from inventory
+	CheckUnknown      = "unknown"      // the evidence could not be read, or names nothing to compare
 )
 
 // AnchorCheck is the latest recheck of one claim.
 type AnchorCheck struct {
-	NoteID              string
-	BaselineFingerprint string
-	CurrentFingerprint  string
-	State               string
-	Reason              string
-	CheckedAt           time.Time
-	// ChangedAt is zero unless State is CheckChanged.
+	NoteID    string
+	State     string
+	Reason    string
+	CheckedAt time.Time
+	// ChangedAt is when State last changed.
 	ChangedAt time.Time
 }
 
@@ -37,31 +39,39 @@ type AnchorCheck struct {
 const (
 	UseAnswer      = "answer"       // state it, with its citation
 	UseVerifyFirst = "verify_first" // say it must be verified before relying on it
-	UseLead        = "lead"         // an unconfirmed lead, never a fact
+	UseLead        = "lead"         // an unconfirmed hint, never a fact
 	UseWithheld    = "withheld"     // not served
 )
 
 // Use decides how far an assistant may rely on a claim at now. check is the
 // claim's latest recheck, nil when none has run. Anything not positively known
-// to be current is never UseAnswer.
+// to be current is never UseAnswer. A claim of a checked relation on an account
+// has no recheck yet, so it is always verify_first.
 func Use(n Note, check *AnchorCheck, now time.Time, lastCheckFreshWithin time.Duration) string {
 	if n.Expired(now) {
 		return UseWithheld
 	}
-	if check != nil && check.State != CheckFresh && check.State != CheckChanged {
+	if check != nil && check.State != CheckFresh && check.State != CheckContradicted {
 		return UseWithheld
 	}
 	switch {
 	case n.VerifyBy.IsZero() || !now.Before(n.VerifyBy):
 		return UseVerifyFirst
-	case check != nil && check.State == CheckChanged:
+	case check != nil && check.State == CheckContradicted:
 		return UseVerifyFirst
-	case NeedsCheck(n) && (check == nil || check.CheckedAt.IsZero() || now.Sub(check.CheckedAt) > lastCheckFreshWithin):
+	case isCheckedRelation(n) && n.SubjectKind == SubjectAccount:
+		return UseVerifyFirst
+	case NeedsCheck(n) && (check == nil || checkStale(check, now, lastCheckFreshWithin)):
 		return UseVerifyFirst
 	case n.Status == StatusProposed:
 		return UseLead
 	}
 	return UseAnswer
+}
+
+// checkStale reports whether a check is too old to rely on, or stamped in the future.
+func checkStale(c *AnchorCheck, now time.Time, within time.Duration) bool {
+	return c.CheckedAt.IsZero() || now.Sub(c.CheckedAt) > within || c.CheckedAt.After(now.Add(maxCheckSkew))
 }
 
 // Visible reports whether a caller may be told a claim exists. An unscoped
@@ -92,45 +102,26 @@ func Visible(n Note, scope estatescope.Scope, scoped bool, assetAccount string) 
 	return false
 }
 
-// Observation is what one recheck read about a claim's asset. Fingerprint is
-// empty unless the evidence was read; State is then CheckMissing or
-// CheckUnknown and Reason says why.
+// Observation is what one recheck concluded about a claim: State is one of
+// the Check* states and Reason says what the evidence showed.
 type Observation struct {
-	Fingerprint string
-	State       string
-	Reason      string
+	State  string
+	Reason string
 }
 
-// NextCheck folds an observation into a claim's recheck history. The first
-// successful read is the baseline and is fresh by definition. A later read is
-// fresh while it matches the baseline and changed once it does not; ChangedAt
-// is when it first stopped matching. An unreadable asset keeps the baseline
-// and never reads as fresh.
+// NextCheck records an observation as the claim's latest check. Only fresh,
+// contradicted and missing are taken as given; anything else is unknown, so a
+// caller cannot write a state the evidence did not earn. ChangedAt moves only
+// when the state does.
 func NextCheck(noteID string, prev *AnchorCheck, o Observation, now time.Time) AnchorCheck {
-	c := AnchorCheck{NoteID: noteID, CheckedAt: now}
-	if prev != nil {
-		c.BaselineFingerprint = prev.BaselineFingerprint
-	}
-	if o.Fingerprint == "" {
-		c.State, c.Reason = o.State, o.Reason
-		if c.State != CheckMissing {
-			c.State = CheckUnknown
-		}
-		return c
-	}
-	c.CurrentFingerprint = o.Fingerprint
-	switch c.BaselineFingerprint {
-	case "":
-		c.BaselineFingerprint, c.State = o.Fingerprint, CheckFresh
-	case o.Fingerprint:
-		c.State = CheckFresh
+	c := AnchorCheck{NoteID: noteID, State: o.State, Reason: o.Reason, CheckedAt: now, ChangedAt: now}
+	switch o.State {
+	case CheckFresh, CheckContradicted, CheckMissing:
 	default:
-		c.State = CheckChanged
-		c.Reason = "the repo, path or owner the graph shows differs from when this claim was last checked"
-		c.ChangedAt = now
-		if prev != nil && prev.State == CheckChanged && !prev.ChangedAt.IsZero() {
-			c.ChangedAt = prev.ChangedAt
-		}
+		c.State = CheckUnknown
+	}
+	if prev != nil && prev.State == c.State && !prev.ChangedAt.IsZero() {
+		c.ChangedAt = prev.ChangedAt
 	}
 	return c
 }

@@ -5,6 +5,7 @@ package note
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -75,47 +76,84 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 	require.Len(t, byRelation, 1)
 	require.Equal(t, UseAnswer, byRelation[0].Use)
 
-	t.Run("recheck listing pages by id and covers only checked relations on assets", func(t *testing.T) {
-		got, err := svc.ClaimsToRecheck(ctx, "00000000-0000-0000-0000-000000000000", 100000)
+	t.Run("recheck listing puts never-checked claims first, then the oldest check", func(t *testing.T) {
+		long := time.Now().Add(time.Hour)
+		got, err := svc.ClaimsToRecheck(ctx, long, 100000)
 		require.NoError(t, err)
 		var found bool
-		for i, c := range got {
+		for _, c := range got {
 			require.True(t, NeedsCheck(c))
-			if i > 0 {
-				require.Less(t, got[i-1].ID, c.ID)
-			}
-			found = found || c.ID == deploys.ID
 			require.NotEqual(t, team.ID, c.ID, "an account claim is not rechecked")
+			found = found || c.ID == deploys.ID
 		}
 		require.True(t, found)
-		after, err := svc.ClaimsToRecheck(ctx, deploys.ID, 100000)
+
+		at := time.Now().UTC().Truncate(time.Millisecond)
+		require.NoError(t, svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, State: CheckFresh, CheckedAt: at}))
+		got, err = svc.ClaimsToRecheck(ctx, at, 100000)
 		require.NoError(t, err)
-		for _, c := range after {
-			require.Greater(t, c.ID, deploys.ID)
+		for _, c := range got {
+			require.NotEqual(t, deploys.ID, c.ID, "a claim checked at or after the run start is left out")
+		}
+		got, err = svc.ClaimsToRecheck(ctx, at.Add(time.Second), 100000)
+		require.NoError(t, err)
+		var last time.Time
+		var seenChecked bool
+		for _, c := range got {
+			chk, err := svc.Checks(ctx, []string{c.ID})
+			require.NoError(t, err)
+			if ck, ok := chk[c.ID]; ok {
+				seenChecked = true
+				require.False(t, ck.CheckedAt.Before(last), "least recently checked first")
+				last = ck.CheckedAt
+			} else {
+				require.False(t, seenChecked, "never-checked claims come before every checked one")
+			}
 		}
 	})
 
-	t.Run("checks round trip and replace", func(t *testing.T) {
-		checks, err := svc.Checks(ctx, []string{deploys.ID})
+	t.Run("claims page newest first with a cursor", func(t *testing.T) {
+		first, _, err := svc.ListClaims(ctx, SubjectEstate, EstateSubjectID, "", 1)
 		require.NoError(t, err)
-		require.Empty(t, checks)
+		require.Len(t, first, 1)
+		all, _, err := svc.ListClaims(ctx, SubjectAsset, assetID, "", 10)
+		require.NoError(t, err)
+		require.Len(t, all, 1)
+		require.Equal(t, deploys.ID, all[0].ID)
+	})
 
+	t.Run("checks round trip and replace", func(t *testing.T) {
 		at := time.Now().UTC().Truncate(time.Millisecond)
-		require.NoError(t, svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, BaselineFingerprint: "b", CurrentFingerprint: "b", State: CheckFresh, CheckedAt: at}))
-		checks, err = svc.Checks(ctx, []string{deploys.ID, team.ID})
+		require.NoError(t, svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, State: CheckFresh, CheckedAt: at, ChangedAt: at}))
+		checks, err := svc.Checks(ctx, []string{deploys.ID, team.ID})
 		require.NoError(t, err)
 		require.Len(t, checks, 1)
 		require.Equal(t, CheckFresh, checks[deploys.ID].State)
-		require.True(t, checks[deploys.ID].ChangedAt.IsZero())
 
-		require.NoError(t, svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, BaselineFingerprint: "b", CurrentFingerprint: "c", State: CheckChanged, Reason: "moved", CheckedAt: at, ChangedAt: at}))
+		require.NoError(t, svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, State: CheckContradicted, Reason: "moved", CheckedAt: at, ChangedAt: at}))
 		checks, err = svc.Checks(ctx, []string{deploys.ID})
 		require.NoError(t, err)
-		require.Equal(t, CheckChanged, checks[deploys.ID].State)
+		require.Equal(t, CheckContradicted, checks[deploys.ID].State)
 		require.WithinDuration(t, at, checks[deploys.ID].ChangedAt, time.Millisecond)
 
-		err = svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, State: "bogus", CheckedAt: at})
-		require.Error(t, err, "the state check constraint holds")
+		require.Error(t, svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, State: "changed", CheckedAt: at}), "the state check constraint holds")
+	})
+
+	t.Run("claims are capped apart from notes", func(t *testing.T) {
+		capSubject := "it-cap-" + suffix
+		t.Cleanup(func() {
+			_, err := pool.Exec(ctx, "DELETE FROM notes WHERE subject_id = $1", capSubject)
+			require.NoError(t, err)
+		})
+		for i := range MaxActivePerSubject {
+			_, err := svc.Add(ctx, NewNote{SubjectKind: SubjectAsset, SubjectID: capSubject, Body: fmt.Sprint(i), Author: "it-" + suffix, ExpiresAt: time.Now().Add(time.Hour)})
+			require.NoError(t, err)
+		}
+		_, err := svc.Add(ctx, NewNote{SubjectKind: SubjectAsset, SubjectID: capSubject, Body: "x", Author: "it-" + suffix, ExpiresAt: time.Now().Add(time.Hour)})
+		require.ErrorIs(t, err, ErrTooManyNotes)
+		_, err = svc.Add(ctx, NewNote{SubjectKind: SubjectAsset, SubjectID: capSubject, Author: "it-" + suffix, Relation: RelationRunbook,
+			Value: json.RawMessage(`{"url":"https://a.example.com"}`), ExpiresAt: time.Now().Add(time.Hour)})
+		require.NoError(t, err, "a full subject of notes still takes a claim")
 	})
 
 	t.Run("deleting a claim deletes its check", func(t *testing.T) {

@@ -11,7 +11,9 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/assetctx"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
@@ -24,7 +26,7 @@ type claimRepo struct {
 	checks map[string]note.AnchorCheck
 }
 
-func (r *claimRepo) InsertIfRoom(_ context.Context, n note.Note, now time.Time, _, _ int) (note.Note, error) {
+func (r *claimRepo) InsertIfRoom(_ context.Context, n note.Note, now time.Time, _ note.Caps) (note.Note, error) {
 	n.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(r.rows)+1)
 	n.CreatedAt = now
 	r.rows[n.ID] = n
@@ -57,10 +59,14 @@ func (r *claimRepo) ListClaims(_ context.Context, subjects []note.Subject, now t
 	return out, nil
 }
 
-func (r *claimRepo) ListRecheckClaims(_ context.Context, after string, now time.Time, limit int) ([]note.Note, error) {
+func (r *claimRepo) ListClaimsPage(context.Context, string, string, time.Time, *note.PageCursor, int) ([]note.Note, error) {
+	return nil, nil
+}
+
+func (r *claimRepo) ListRecheckClaims(_ context.Context, runStarted, now time.Time, _ int) ([]note.Note, error) {
 	var out []note.Note
 	for _, n := range r.rows {
-		if note.NeedsCheck(n) && !n.Expired(now) && n.ID > after {
+		if c, ok := r.checks[n.ID]; note.NeedsCheck(n) && !n.Expired(now) && (!ok || c.CheckedAt.Before(runStarted)) {
 			out = append(out, n)
 		}
 	}
@@ -105,7 +111,7 @@ func (g *graphFake) FixLocation(context.Context, asset.Asset, []string) (asset.F
 	}
 	return asset.FixLocation{
 		Known:  true,
-		Repos:  []asset.FixRepo{{Repo: g.repo, Path: "main.tf", Codeowners: asset.CodeownersMatched, Team: "payments"}},
+		Repos:  []asset.FixRepo{{Repo: g.repo, Path: "stacks/db/main.tf", Confidence: "high", Codeowners: asset.CodeownersMatched, Team: "payments"}},
 		Winner: &asset.FixWinner{Team: "payments"},
 	}, nil
 }
@@ -123,7 +129,7 @@ type jobsWorker struct{ run func() }
 func newScenario(t *testing.T) *scenario {
 	repo := &claimRepo{rows: map[string]note.Note{}, checks: map[string]note.AnchorCheck{}}
 	svc := note.NewService(repo)
-	graph := &graphFake{a: asset.Asset{ID: "a-1", Name: "db", Type: "rds_instance", AccountID: "111", LastSeen: time.Now()}, repo: "acme/infra"}
+	graph := &graphFake{a: asset.Asset{ID: "a-1", Name: "db", Type: "rds_instance", AccountID: "111", LastSeen: time.Now().Truncate(time.Hour)}, repo: "acme/infra"}
 	w := jobs.NewNoteClaimRecheckWorker(svc, graph, nil, 0)
 	return &scenario{t: t, repo: repo, svc: svc, graph: graph, worker: &jobsWorker{run: func() {
 		require.NoError(t, w.Work(context.Background(), &river.Job[jobs.NoteClaimRecheckArgs]{}))
@@ -211,7 +217,14 @@ func TestKnowledgeScenarios(t *testing.T) {
 			_, k := s.context(viewerCtx())
 			v := view(k)
 			require.Equal(t, []string{"deploys_from:verify_first"}, v.uses())
-			require.Equal(t, "changed", v.claims[0]["check"].(map[string]any)["state"])
+			require.Equal(t, "contradicted", v.claims[0]["check"].(map[string]any)["state"])
+		}},
+		{"b2: a claim the evidence disputes from the start is never an answer", func(t *testing.T, s *scenario) {
+			s.graph.repo = "acme/legacy"
+			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom)
+			s.recheck()
+			_, k := s.context(viewerCtx())
+			require.Equal(t, []string{"deploys_from:verify_first"}, view(k).uses())
 		}},
 		{"c1: a deleted asset withholds the claim and says one exists", func(t *testing.T, s *scenario) {
 			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom)
@@ -294,6 +307,34 @@ func TestKnowledgeScenarios(t *testing.T) {
 			v := view(k)
 			require.Equal(t, []string{"deploys_from:verify_first"}, v.uses())
 			require.NotContains(t, v.claims[0], "check")
+		}},
+		{"f2: an out-of-audience claim that is missing or unknown leaves no trace for a scoped caller", func(t *testing.T, s *scenario) {
+			want, _ := newScenario(t).context(scopedTo("111"))
+			n := s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom, "222")
+			for _, state := range []string{note.CheckMissing, note.CheckUnknown} {
+				s.repo.checks[n.ID] = note.AnchorCheck{NoteID: n.ID, State: state, CheckedAt: time.Now()}
+				got, k := s.context(scopedTo("111"))
+				require.Nil(t, k)
+				require.Equal(t, want, got, "no withheld_known either: the caller may not know the claim exists")
+			}
+		}},
+		{"f3: investigate_resource is byte-identical for a scoped caller with no visible claims", func(t *testing.T, s *scenario) {
+			investigate := func(s *scenario, ctx context.Context) string {
+				svc := assetctx.NewService(s.graph, fakeFindings{}).WithKnowledge(s.svc)
+				out := svc.Investigate(ctx, s.graph.a, alertctx.Match{}, 10)
+				b, err := json.Marshal(out)
+				require.NoError(t, err)
+				return string(b)
+			}
+			want := investigate(newScenario(t), scopedTo("111"))
+			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom, "222")
+			s.declare(note.RelationGroundRule, note.SubjectEstate, "estate", `{"text":"secret"}`, "333")
+			s.recheck()
+			require.Equal(t, want, investigate(s, scopedTo("111")))
+			require.NotContains(t, want, `"knowledge"`)
+
+			s.declare(note.RelationGroundRule, note.SubjectEstate, "estate", `{"text":"visible"}`, "*")
+			require.Contains(t, investigate(s, scopedTo("111")), `"visible"`)
 		}},
 		{"j: an estate ground rule for every credential is visible to a scoped caller", func(t *testing.T, s *scenario) {
 			s.declare(note.RelationGroundRule, note.SubjectEstate, "estate", `{"text":"prod changes need two reviewers"}`, "*")

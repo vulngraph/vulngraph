@@ -3,6 +3,7 @@ package note
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -85,14 +86,49 @@ var checkedRelations = []string{RelationDeploysFrom, RelationModuleSource, Relat
 // CheckedRelations returns the relations the recheck job verifies.
 func CheckedRelations() []string { return slices.Clone(checkedRelations) }
 
+// isCheckedRelation reports whether a claim's relation is one the graph can confirm.
+func isCheckedRelation(n Note) bool { return slices.Contains(checkedRelations, n.Relation) }
+
 // NeedsCheck reports whether a claim is only as good as its latest recheck:
-// an asset's declared repo or team. Account and estate claims rely on VerifyBy.
-func NeedsCheck(n Note) bool {
-	return n.SubjectKind == SubjectAsset && slices.Contains(checkedRelations, n.Relation)
+// an asset's declared repo or team.
+func NeedsCheck(n Note) bool { return n.SubjectKind == SubjectAsset && isCheckedRelation(n) }
+
+// DeclaredRepo returns the repo and path a deploys_from or module_source claim
+// declares, and false for any other claim.
+func (n Note) DeclaredRepo() (repo, path string, ok bool) {
+	if n.Relation != RelationDeploysFrom && n.Relation != RelationModuleSource {
+		return "", "", false
+	}
+	var v repoValue
+	if json.Unmarshal(n.Value, &v) != nil || v.Repo == "" {
+		return "", "", false
+	}
+	return v.Repo, v.Path, true
+}
+
+// DeclaredTeams returns the team an accountable_team claim names, or the teams
+// a reviewers claim names, and nil for any other claim.
+func (n Note) DeclaredTeams() []string {
+	switch n.Relation {
+	case RelationAccountableTeam:
+		var v teamValue
+		if json.Unmarshal(n.Value, &v) == nil && v.Team != "" {
+			return []string{v.Team}
+		}
+	case RelationReviewers:
+		var v teamsValue
+		if json.Unmarshal(n.Value, &v) == nil {
+			return v.Teams
+		}
+	}
+	return nil
 }
 
 // relationAllowsSubject reports whether a relation may attach to a subject kind.
 func relationAllowsSubject(relation, kind string) bool {
+	if kind == SubjectFinding {
+		return false // never served, so a claim on one would be declared and never read
+	}
 	switch relation {
 	case RelationDeploysFrom, RelationModuleSource, RelationAccountableTeam, RelationReviewers:
 		return kind == SubjectAsset || kind == SubjectAccount
@@ -212,7 +248,7 @@ func decodeRepo(raw json.RawMessage) (repoValue, error) {
 	if err := checkField("repo", v.Repo); err != nil {
 		return v, err
 	}
-	if !repoPattern.MatchString(v.Repo) {
+	if !repoPattern.MatchString(v.Repo) || strings.HasSuffix(v.Repo, "/.") || strings.HasSuffix(v.Repo, "/..") {
 		return v, claimErr("repo must be owner/name")
 	}
 	if v.Path != "" {
@@ -310,9 +346,15 @@ func decodeGroundRule(raw json.RawMessage) (ruleValue, error) {
 		return v, claimErr("text must be valid UTF-8 without NUL bytes")
 	case utf8.RuneCountInString(v.Text) > MaxGroundRuleRunes:
 		return v, claimErr("text may be at most %d characters", MaxGroundRuleRunes)
+	case strings.IndexFunc(v.Text, func(r rune) bool { return r != '\n' && isHidden(r) }) >= 0:
+		return v, claimErr("text must not contain control or invisible formatting characters")
 	}
 	return v, nil
 }
+
+// isHidden reports whether r is a control character (Cc) or an invisible
+// formatting character (Cf, such as a zero-width space or a bidi override).
+func isHidden(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
 
 // checkField requires a non-empty single-line string of at most MaxClaimFieldRunes.
 func checkField(name, s string) error {
@@ -323,8 +365,8 @@ func checkField(name, s string) error {
 		return claimErr("%s must be valid UTF-8 without NUL bytes", name)
 	case utf8.RuneCountInString(s) > MaxClaimFieldRunes:
 		return claimErr("%s may be at most %d characters", name, MaxClaimFieldRunes)
-	case strings.IndexFunc(s, unicode.IsControl) >= 0:
-		return claimErr("%s must not contain control characters", name)
+	case strings.IndexFunc(s, isHidden) >= 0:
+		return claimErr("%s must not contain control or invisible formatting characters", name)
 	}
 	return nil
 }
@@ -373,9 +415,41 @@ func minTime(a, b time.Time) time.Time {
 	return b
 }
 
+// hashValue is the value as it is hashed: a repo lowercased (GitHub names are
+// case-insensitive) and reviewer teams sorted and deduplicated, so the same
+// declaration written two ways hashes alike.
+func hashValue(relation string, value json.RawMessage) json.RawMessage {
+	var out any
+	switch relation {
+	case RelationDeploysFrom, RelationModuleSource:
+		var v repoValue
+		if json.Unmarshal(value, &v) != nil {
+			return value
+		}
+		v.Repo = strings.ToLower(v.Repo)
+		out = v
+	case RelationReviewers:
+		var v teamsValue
+		if json.Unmarshal(value, &v) != nil {
+			return value
+		}
+		slices.Sort(v.Teams)
+		v.Teams = slices.Compact(v.Teams)
+		out = v
+	default:
+		return value
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return value
+	}
+	return b
+}
+
 // ContentHash identifies what a claim declares: its subject, relation, typed
 // value and audience. value must be canonical (canonicalValue).
 func ContentHash(kind, id, relation string, value json.RawMessage, audience []string) string {
+	value = hashValue(relation, value)
 	sorted := slices.Clone(audience)
 	slices.Sort(sorted)
 	if sorted == nil {
@@ -390,4 +464,32 @@ func ContentHash(kind, id, relation string, value json.RawMessage, audience []st
 	}{kind, id, relation, value, sorted})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// PageCursor marks where a listing of claims resumes: the last row returned.
+type PageCursor struct {
+	CreatedAt time.Time
+	ID        string
+}
+
+// ErrInvalidCursor: the cursor is not one a listing returned.
+var ErrInvalidCursor = errors.New("note: cursor is not valid")
+
+// Encode returns the opaque form of the cursor.
+func (c PageCursor) Encode() string {
+	return base64.RawURLEncoding.EncodeToString([]byte(c.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + c.ID))
+}
+
+// DecodeCursor parses what Encode returned.
+func DecodeCursor(s string) (PageCursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return PageCursor{}, ErrInvalidCursor
+	}
+	ts, id, ok := strings.Cut(string(raw), "|")
+	at, perr := time.Parse(time.RFC3339Nano, ts)
+	if !ok || perr != nil || !validID(id) {
+		return PageCursor{}, ErrInvalidCursor
+	}
+	return PageCursor{CreatedAt: at, ID: id}, nil
 }

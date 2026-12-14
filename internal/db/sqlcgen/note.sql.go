@@ -60,6 +60,17 @@ func (q *Queries) CountActiveAgentNotes(ctx context.Context, now time.Time) (int
 	return count, err
 }
 
+const countActiveClaims = `-- name: CountActiveClaims :one
+SELECT count(*) FROM notes WHERE relation <> 'note' AND expires_at > $1::timestamptz
+`
+
+func (q *Queries) CountActiveClaims(ctx context.Context, now time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveClaims, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteExpiredNotes = `-- name: DeleteExpiredNotes :execrows
 DELETE FROM notes WHERE expires_at <= $1::timestamptz
 `
@@ -120,7 +131,8 @@ SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::timestamp
 WHERE (
   SELECT count(*) FROM notes
   WHERE subject_kind = $1::text AND subject_id = $2::text AND expires_at > $13::timestamptz
-) < $14::bigint
+    AND (relation <> 'note') = $14::boolean
+) < $15::bigint
 RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash
 `
 
@@ -138,9 +150,11 @@ type InsertNoteIfRoomParams struct {
 	VerifyBy    pgtype.Timestamptz
 	ContentHash string
 	Now         time.Time
+	IsClaim     bool
 	MaxActive   int64
 }
 
+// A subject's plain notes and its claims are counted apart: @is_claim picks which.
 func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomParams) (Note, error) {
 	row := q.db.QueryRow(ctx, insertNoteIfRoom,
 		arg.SubjectKind,
@@ -156,6 +170,7 @@ func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomPara
 		arg.VerifyBy,
 		arg.ContentHash,
 		arg.Now,
+		arg.IsClaim,
 		arg.MaxActive,
 	)
 	var i Note
@@ -245,17 +260,85 @@ const listActiveClaimsForSubjects = `-- name: ListActiveClaimsForSubjects :many
 SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
 WHERE relation <> 'note'
   AND expires_at > $1::timestamptz
-  AND subject_kind || ':' || subject_id = ANY($2::text[])
+  AND subject_kind = ANY($2::text[])
+  AND subject_id = ANY($3::text[])
 ORDER BY created_at DESC, id
 `
 
 type ListActiveClaimsForSubjectsParams struct {
-	Now      time.Time
-	Subjects []string
+	Now   time.Time
+	Kinds []string
+	Ids   []string
 }
 
 func (q *Queries) ListActiveClaimsForSubjects(ctx context.Context, arg ListActiveClaimsForSubjectsParams) ([]Note, error) {
-	rows, err := q.db.Query(ctx, listActiveClaimsForSubjects, arg.Now, arg.Subjects)
+	rows, err := q.db.Query(ctx, listActiveClaimsForSubjects, arg.Now, arg.Kinds, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveClaimsPage = `-- name: ListActiveClaimsPage :many
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+WHERE relation <> 'note'
+  AND expires_at > $1::timestamptz
+  AND ($2::text = '' OR subject_kind = $2::text)
+  AND ($3::text = '' OR subject_id = $3::text)
+  AND (NOT $4::boolean OR (created_at, id) < ($5::timestamptz, $6::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $7::int
+`
+
+type ListActiveClaimsPageParams struct {
+	Now         time.Time
+	SubjectKind string
+	SubjectID   string
+	HasCursor   bool
+	CursorTs    time.Time
+	CursorID    string
+	MaxRows     int32
+}
+
+func (q *Queries) ListActiveClaimsPage(ctx context.Context, arg ListActiveClaimsPageParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, listActiveClaimsPage,
+		arg.Now,
+		arg.SubjectKind,
+		arg.SubjectID,
+		arg.HasCursor,
+		arg.CursorTs,
+		arg.CursorID,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +424,7 @@ func (q *Queries) ListActiveNotes(ctx context.Context, arg ListActiveNotesParams
 }
 
 const listAnchorChecks = `-- name: ListAnchorChecks :many
-SELECT note_id, baseline_fingerprint, current_fingerprint, state, reason, checked_at, changed_at FROM note_anchor_checks WHERE note_id = ANY($1::uuid[])
+SELECT note_id, state, reason, checked_at, changed_at FROM note_anchor_checks WHERE note_id = ANY($1::uuid[])
 `
 
 func (q *Queries) ListAnchorChecks(ctx context.Context, ids []string) ([]NoteAnchorCheck, error) {
@@ -355,8 +438,6 @@ func (q *Queries) ListAnchorChecks(ctx context.Context, ids []string) ([]NoteAnc
 		var i NoteAnchorCheck
 		if err := rows.Scan(
 			&i.NoteID,
-			&i.BaselineFingerprint,
-			&i.CurrentFingerprint,
 			&i.State,
 			&i.Reason,
 			&i.CheckedAt,
@@ -373,27 +454,30 @@ func (q *Queries) ListAnchorChecks(ctx context.Context, ids []string) ([]NoteAnc
 }
 
 const listClaimsForRecheck = `-- name: ListClaimsForRecheck :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
-WHERE subject_kind = 'asset'
-  AND relation = ANY($1::text[])
-  AND expires_at > $2::timestamptz
-  AND id > $3::uuid
-ORDER BY id
+SELECT n.id, n.subject_kind, n.subject_id, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash FROM notes n
+LEFT JOIN note_anchor_checks c ON c.note_id = n.id
+WHERE n.subject_kind = 'asset'
+  AND n.relation = ANY($1::text[])
+  AND n.expires_at > $2::timestamptz
+  AND (c.checked_at IS NULL OR c.checked_at < $3::timestamptz)
+ORDER BY c.checked_at ASC NULLS FIRST, n.id
 LIMIT $4::int
 `
 
 type ListClaimsForRecheckParams struct {
-	Relations []string
-	Now       time.Time
-	After     string
-	MaxRows   int32
+	Relations  []string
+	Now        time.Time
+	RunStarted time.Time
+	MaxRows    int32
 }
 
+// The claims least recently checked first, never-checked ones before all; a claim
+// checked at or after @run_started is left out, so one run reaches each claim once.
 func (q *Queries) ListClaimsForRecheck(ctx context.Context, arg ListClaimsForRecheckParams) ([]Note, error) {
 	rows, err := q.db.Query(ctx, listClaimsForRecheck,
 		arg.Relations,
 		arg.Now,
-		arg.After,
+		arg.RunStarted,
 		arg.MaxRows,
 	)
 	if err != nil {
@@ -440,6 +524,15 @@ func (q *Queries) LockAgentNotes(ctx context.Context) error {
 	return err
 }
 
+const lockClaims = `-- name: LockClaims :exec
+SELECT pg_advisory_xact_lock(hashtextextended('notes:claims', 0))
+`
+
+func (q *Queries) LockClaims(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockClaims)
+	return err
+}
+
 const lockNoteSubject = `-- name: LockNoteSubject :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))
 `
@@ -455,33 +548,26 @@ func (q *Queries) LockNoteSubject(ctx context.Context, arg LockNoteSubjectParams
 }
 
 const upsertAnchorCheck = `-- name: UpsertAnchorCheck :exec
-INSERT INTO note_anchor_checks (note_id, baseline_fingerprint, current_fingerprint, state, reason, checked_at, changed_at)
-VALUES ($1::uuid, $2::text, $3::text, $4::text, $5::text,
-        $6::timestamptz, $7::timestamptz)
+INSERT INTO note_anchor_checks (note_id, state, reason, checked_at, changed_at)
+VALUES ($1::uuid, $2::text, $3::text, $4::timestamptz, $5::timestamptz)
 ON CONFLICT (note_id) DO UPDATE SET
-  baseline_fingerprint = EXCLUDED.baseline_fingerprint,
-  current_fingerprint  = EXCLUDED.current_fingerprint,
-  state                = EXCLUDED.state,
-  reason               = EXCLUDED.reason,
-  checked_at           = EXCLUDED.checked_at,
-  changed_at           = EXCLUDED.changed_at
+  state      = EXCLUDED.state,
+  reason     = EXCLUDED.reason,
+  checked_at = EXCLUDED.checked_at,
+  changed_at = EXCLUDED.changed_at
 `
 
 type UpsertAnchorCheckParams struct {
-	NoteID              string
-	BaselineFingerprint string
-	CurrentFingerprint  string
-	State               string
-	Reason              string
-	CheckedAt           time.Time
-	ChangedAt           pgtype.Timestamptz
+	NoteID    string
+	State     string
+	Reason    string
+	CheckedAt time.Time
+	ChangedAt pgtype.Timestamptz
 }
 
 func (q *Queries) UpsertAnchorCheck(ctx context.Context, arg UpsertAnchorCheckParams) error {
 	_, err := q.db.Exec(ctx, upsertAnchorCheck,
 		arg.NoteID,
-		arg.BaselineFingerprint,
-		arg.CurrentFingerprint,
 		arg.State,
 		arg.Reason,
 		arg.CheckedAt,

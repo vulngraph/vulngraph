@@ -38,7 +38,7 @@ func TestKnowledgeFor(t *testing.T) {
 	repo := newFakeRepo()
 	svc, _ := clockedService(repo)
 	seedClaim(t, repo, "c-asset", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/infra"}`, "111")
-	seedClaim(t, repo, "c-acct", RelationAccountableTeam, SubjectAccount, "111", `{"team":"payments"}`, "111")
+	seedClaim(t, repo, "c-acct", RelationRunbook, SubjectAccount, "111", `{"url":"https://wiki.example.com/rb"}`, "111")
 	seedClaim(t, repo, "c-estate", RelationGroundRule, SubjectEstate, EstateSubjectID, `{"text":"two reviewers"}`, "*")
 	seedClaim(t, repo, "c-other", RelationRunbook, SubjectAsset, "a-2", `{"url":"https://x.example.com"}`, "*")
 	freshCheck(repo, "c-asset", time.Hour)
@@ -55,6 +55,15 @@ func TestKnowledgeFor(t *testing.T) {
 	require.Equal(t, CheckFresh, got.Claims[0].Check.State)
 	require.Nil(t, got.Claims[1].Check)
 	require.False(t, got.WithheldKnown)
+
+	t.Run("an account's declared team is verify_first until its fingerprint exists", func(t *testing.T) {
+		r := newFakeRepo()
+		s, _ := clockedService(r)
+		seedClaim(t, r, "c-team", RelationAccountableTeam, SubjectAccount, "111", `{"team":"payments"}`, "111")
+		got, err := s.KnowledgeFor(context.Background(), "a-1", "111")
+		require.NoError(t, err)
+		require.Equal(t, UseVerifyFirst, got.Claims[0].Use)
+	})
 
 	t.Run("nothing to say builds no block", func(t *testing.T) {
 		empty, _ := clockedService(newFakeRepo())

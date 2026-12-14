@@ -1,11 +1,15 @@
 // Package note owns notes: short free-text context a person (or an agent, until
 // a person confirms it) attaches to an asset or a finding, such as "this bucket
 // is public on purpose; owned by the data team". Notes are shown wherever an
-// assistant or a person looks at the subject. They are context only: nothing
+// assistant or a person looks at the subject. A note row may instead be a
+// declared knowledge claim (claim.go): a typed fact no sync can observe, such
+// as the repo an asset deploys from, served to assistants with a "use" label
+// that says how far to rely on it. They are context only: nothing
 // that scores, decides or suppresses may read them (TestScoringAndDecisionPackagesDoNotImportNotes).
 package note
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -14,10 +18,16 @@ import (
 	"unicode/utf8"
 )
 
-// Subject kinds a note can attach to.
+// Subject kinds a note can attach to. Plain notes attach to an asset or a
+// finding; claims may also attach to an account or to the whole estate, whose
+// subject id is always EstateSubjectID.
 const (
 	SubjectAsset   = "asset"
 	SubjectFinding = "finding"
+	SubjectAccount = "account"
+	SubjectEstate  = "estate"
+
+	EstateSubjectID = "estate"
 )
 
 // Who wrote a note, and whether a person has vouched for it.
@@ -68,7 +78,21 @@ type Note struct {
 	// proposed note.
 	ConfirmedBy string
 	ConfirmedAt time.Time
+
+	// Relation is RelationNote for a plain note; any other relation makes the
+	// row a claim, whose typed fact is Value (canonical JSON). Audience says
+	// which scoped credentials may see a claim, VerifyBy when a person should
+	// look at it again, ContentHash what was declared. Zero VerifyBy on a plain
+	// note means none.
+	Relation    string
+	Value       json.RawMessage
+	Audience    []string
+	VerifyBy    time.Time
+	ContentHash string
 }
+
+// IsClaim reports whether the row is a declared knowledge claim.
+func (n Note) IsClaim() bool { return n.Relation != "" && n.Relation != RelationNote }
 
 // Expired reports whether the note has stopped being returned at now.
 func (n Note) Expired(now time.Time) bool { return !now.Before(n.ExpiresAt) }
@@ -83,6 +107,12 @@ type NewNote struct {
 	Author      string
 	ExpiresAt   time.Time
 	Agent       bool
+	// Relation, Value, Audience and VerifyBy declare a claim (claim.go). Empty
+	// Relation is a plain note.
+	Relation string
+	Value    json.RawMessage
+	Audience []string
+	VerifyBy time.Time
 }
 
 // AuditEvent is one row of the shared insert-only `audit_events` trail
@@ -108,7 +138,7 @@ const (
 
 var (
 	ErrNotFound           = errors.New("note: not found")
-	ErrInvalidSubjectKind = errors.New("note: subject_kind must be asset or finding")
+	ErrInvalidSubjectKind = errors.New("note: subject_kind must be asset or finding (a note) or asset, finding, account or estate (a claim)")
 	ErrMissingSubjectID   = errors.New("note: subject_id is required")
 	ErrSubjectIDTooLong   = errors.New("note: subject_id is too long")
 	ErrInvalidText        = errors.New("note: subject_id and body must be valid UTF-8 without NUL bytes")
@@ -129,8 +159,14 @@ var (
 	ErrNeedsPerson = errors.New("note: a note can only be confirmed or deleted from a signed-in session")
 )
 
-// ValidSubjectKind reports whether kind is a subject a note can attach to.
-func ValidSubjectKind(kind string) bool { return kind == SubjectAsset || kind == SubjectFinding }
+// ValidSubjectKind reports whether kind is a subject a note or claim can attach to.
+func ValidSubjectKind(kind string) bool {
+	switch kind {
+	case SubjectAsset, SubjectFinding, SubjectAccount, SubjectEstate:
+		return true
+	}
+	return false
+}
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -142,11 +178,14 @@ func validID(id string) bool { return uuidPattern.MatchString(id) }
 // no NUL byte.
 func validText(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
 
-// normalize trims and validates a request's subject and body. The returned
-// request carries the trimmed values.
+// normalize trims and validates a request's subject, relation and body. The
+// returned request carries the trimmed, canonical values.
 func normalize(in NewNote) (NewNote, error) {
 	in.SubjectID = strings.TrimSpace(in.SubjectID)
 	in.Body = strings.TrimSpace(in.Body)
+	if in.Relation == "" {
+		in.Relation = RelationNote
+	}
 	switch {
 	case !ValidSubjectKind(in.SubjectKind):
 		return in, ErrInvalidSubjectKind
@@ -156,6 +195,17 @@ func normalize(in NewNote) (NewNote, error) {
 		return in, fmt.Errorf("%w: at most %d bytes", ErrSubjectIDTooLong, MaxSubjectIDBytes)
 	case !validText(in.SubjectID):
 		return in, fmt.Errorf("%w: subject_id", ErrInvalidText)
+	case !ValidRelation(in.Relation):
+		return in, ErrInvalidRelation
+	}
+	if in.Relation != RelationNote {
+		return normalizeClaim(in)
+	}
+	switch {
+	case in.SubjectKind != SubjectAsset && in.SubjectKind != SubjectFinding:
+		return in, ErrInvalidSubjectKind
+	case len(in.Value) > 0 || len(in.Audience) > 0 || !in.VerifyBy.IsZero():
+		return in, claimErr("value, audience and verify_by apply to a claim; a plain note takes only a body")
 	case in.Body == "":
 		return in, ErrEmptyBody
 	case !validText(in.Body):

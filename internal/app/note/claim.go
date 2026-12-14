@@ -1,0 +1,393 @@
+package note
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Relations a note row can declare. RelationNote is the free-text note; every
+// other relation is a claim with a typed value.
+const (
+	RelationNote            = "note"
+	RelationDeploysFrom     = "deploys_from"
+	RelationModuleSource    = "module_source"
+	RelationAccountableTeam = "accountable_team"
+	RelationReviewers       = "reviewers"
+	RelationRunbook         = "runbook"
+	RelationTracker         = "tracker"
+	RelationEscalation      = "escalation"
+	RelationGroundRule      = "ground_rule"
+)
+
+// Limits on a claim.
+const (
+	// MaxClaimFieldRunes bounds every string in a claim's value except a ground rule's text.
+	MaxClaimFieldRunes = 256
+	MaxGroundRuleRunes = 500
+	MaxReviewerTeams   = 10
+	MaxAudienceEntries = 50
+	// DefaultVerifyAfter is how long a claim is trusted before a person should look at it again.
+	DefaultVerifyAfter = 90 * 24 * time.Hour
+	// AudienceAll lets every credential, scoped or not, see a claim.
+	AudienceAll = "*"
+)
+
+// Tracker systems a tracker claim may name.
+var trackerSystems = []string{"linear", "jira", "github", "other"}
+
+var (
+	repoPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$`)
+	refPattern     = regexp.MustCompile(`^[A-Za-z0-9._/@+-]+$`)
+	accountPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`)
+)
+
+// ErrInvalidRelation: the relation is not one of the declared relations.
+var ErrInvalidRelation = errors.New("note: relation must be note, deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation or ground_rule")
+
+// ErrClaimNeedsPerson: a claim is declared by a person on a signed-in session,
+// never by an API key or an agent.
+var ErrClaimNeedsPerson = errors.New("note: a claim can only be declared from a signed-in session")
+
+// InvalidClaimError says what is wrong with a claim's value, audience or dates.
+type InvalidClaimError struct{ Detail string }
+
+func (e InvalidClaimError) Error() string { return "note: invalid claim: " + e.Detail }
+
+func claimErr(format string, args ...any) error {
+	return InvalidClaimError{Detail: fmt.Sprintf(format, args...)}
+}
+
+// ValidRelation reports whether r is a relation a note row may declare.
+func ValidRelation(r string) bool {
+	return r == RelationNote || slices.Contains(claimRelations, r)
+}
+
+var claimRelations = []string{
+	RelationDeploysFrom, RelationModuleSource, RelationAccountableTeam, RelationReviewers,
+	RelationRunbook, RelationTracker, RelationEscalation, RelationGroundRule,
+}
+
+// checkedRelations are the relations whose truth the recheck job can compare
+// with the graph: an asset's declared repo or team against fix_location.
+var checkedRelations = []string{RelationDeploysFrom, RelationModuleSource, RelationAccountableTeam, RelationReviewers}
+
+// CheckedRelations returns the relations the recheck job verifies.
+func CheckedRelations() []string { return slices.Clone(checkedRelations) }
+
+// NeedsCheck reports whether a claim is only as good as its latest recheck:
+// an asset's declared repo or team. Account and estate claims rely on VerifyBy.
+func NeedsCheck(n Note) bool {
+	return n.SubjectKind == SubjectAsset && slices.Contains(checkedRelations, n.Relation)
+}
+
+// relationAllowsSubject reports whether a relation may attach to a subject kind.
+func relationAllowsSubject(relation, kind string) bool {
+	switch relation {
+	case RelationDeploysFrom, RelationModuleSource, RelationAccountableTeam, RelationReviewers:
+		return kind == SubjectAsset || kind == SubjectAccount
+	}
+	return true
+}
+
+// normalizeClaim validates a claim request: subject, value, audience, and
+// verify-by. Expiry is checked by the caller against the clock.
+func normalizeClaim(in NewNote) (NewNote, error) {
+	switch {
+	case in.Body != "":
+		return in, claimErr("a claim has no body; put the fact in value")
+	case !relationAllowsSubject(in.Relation, in.SubjectKind):
+		return in, claimErr("%s cannot attach to a %s", in.Relation, in.SubjectKind)
+	case in.SubjectKind == SubjectEstate && in.SubjectID != EstateSubjectID:
+		return in, claimErr("an estate claim's subject_id is %q", EstateSubjectID)
+	case in.SubjectKind == SubjectAccount && !accountPattern.MatchString(in.SubjectID):
+		return in, claimErr("subject_id is not a valid account id")
+	}
+	value, err := canonicalValue(in.Relation, in.Value)
+	if err != nil {
+		return in, err
+	}
+	in.Value = value
+	if in.Audience, err = normalizeAudience(in.Audience); err != nil {
+		return in, err
+	}
+	return in, nil
+}
+
+type repoValue struct {
+	Repo string `json:"repo"`
+	Path string `json:"path,omitempty"`
+	Ref  string `json:"ref,omitempty"`
+}
+
+type teamValue struct {
+	Team string `json:"team"`
+}
+
+type teamsValue struct {
+	Teams []string `json:"teams"`
+}
+
+type urlValue struct {
+	URL string `json:"url"`
+}
+
+type trackerValue struct {
+	System string `json:"system"`
+	Key    string `json:"key"`
+}
+
+type channelValue struct {
+	Channel string `json:"channel"`
+}
+
+type ruleValue struct {
+	Text string `json:"text"`
+}
+
+// canonicalValue decodes raw into the relation's typed value, rejecting unknown
+// fields, and returns it re-encoded: the form that is stored and hashed.
+func canonicalValue(relation string, raw json.RawMessage) (json.RawMessage, error) {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return nil, claimErr("value is required")
+	}
+	var v any
+	var err error
+	switch relation {
+	case RelationDeploysFrom, RelationModuleSource:
+		v, err = decodeRepo(raw)
+	case RelationAccountableTeam:
+		v, err = decodeTeam(raw)
+	case RelationReviewers:
+		v, err = decodeTeams(raw)
+	case RelationRunbook:
+		v, err = decodeRunbook(raw)
+	case RelationTracker:
+		v, err = decodeTracker(raw)
+	case RelationEscalation:
+		v, err = decodeEscalation(raw)
+	case RelationGroundRule:
+		v, err = decodeGroundRule(raw)
+	default:
+		return nil, ErrInvalidRelation
+	}
+	if err != nil {
+		return nil, err
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("canonicalValue: %w", err)
+	}
+	return out, nil
+}
+
+func decodeStrict(raw json.RawMessage, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		return claimErr("value does not match the relation: %v", err)
+	}
+	if dec.More() {
+		return claimErr("value must be one JSON object")
+	}
+	return nil
+}
+
+func decodeRepo(raw json.RawMessage) (repoValue, error) {
+	var v repoValue
+	if err := decodeStrict(raw, &v); err != nil {
+		return v, err
+	}
+	v.Repo, v.Path, v.Ref = strings.TrimSpace(v.Repo), strings.TrimSpace(v.Path), strings.TrimSpace(v.Ref)
+	if err := checkField("repo", v.Repo); err != nil {
+		return v, err
+	}
+	if !repoPattern.MatchString(v.Repo) {
+		return v, claimErr("repo must be owner/name")
+	}
+	if v.Path != "" {
+		if err := checkField("path", v.Path); err != nil {
+			return v, err
+		}
+		if strings.HasPrefix(v.Path, "/") || strings.Contains(v.Path, `\`) || slices.Contains(strings.Split(v.Path, "/"), "..") {
+			return v, claimErr("path must be relative to the repo and contain no ..")
+		}
+	}
+	if v.Ref != "" {
+		if err := checkField("ref", v.Ref); err != nil {
+			return v, err
+		}
+		if !refPattern.MatchString(v.Ref) {
+			return v, claimErr("ref may hold only letters, digits and . _ / @ + -")
+		}
+	}
+	return v, nil
+}
+
+func decodeTeam(raw json.RawMessage) (teamValue, error) {
+	var v teamValue
+	if err := decodeStrict(raw, &v); err != nil {
+		return v, err
+	}
+	v.Team = strings.TrimSpace(v.Team)
+	return v, checkField("team", v.Team)
+}
+
+func decodeTeams(raw json.RawMessage) (teamsValue, error) {
+	var v teamsValue
+	if err := decodeStrict(raw, &v); err != nil {
+		return v, err
+	}
+	if len(v.Teams) == 0 || len(v.Teams) > MaxReviewerTeams {
+		return v, claimErr("teams must hold 1 to %d teams", MaxReviewerTeams)
+	}
+	for i, t := range v.Teams {
+		v.Teams[i] = strings.TrimSpace(t)
+		if err := checkField("teams", v.Teams[i]); err != nil {
+			return v, err
+		}
+	}
+	return v, nil
+}
+
+func decodeRunbook(raw json.RawMessage) (urlValue, error) {
+	var v urlValue
+	if err := decodeStrict(raw, &v); err != nil {
+		return v, err
+	}
+	v.URL = strings.TrimSpace(v.URL)
+	if err := checkField("url", v.URL); err != nil {
+		return v, err
+	}
+	u, err := url.Parse(v.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return v, claimErr("url must be an https URL without credentials")
+	}
+	return v, nil
+}
+
+func decodeTracker(raw json.RawMessage) (trackerValue, error) {
+	var v trackerValue
+	if err := decodeStrict(raw, &v); err != nil {
+		return v, err
+	}
+	v.System, v.Key = strings.TrimSpace(v.System), strings.TrimSpace(v.Key)
+	if !slices.Contains(trackerSystems, v.System) {
+		return v, claimErr("system must be one of %s", strings.Join(trackerSystems, ", "))
+	}
+	return v, checkField("key", v.Key)
+}
+
+func decodeEscalation(raw json.RawMessage) (channelValue, error) {
+	var v channelValue
+	if err := decodeStrict(raw, &v); err != nil {
+		return v, err
+	}
+	v.Channel = strings.TrimSpace(v.Channel)
+	return v, checkField("channel", v.Channel)
+}
+
+func decodeGroundRule(raw json.RawMessage) (ruleValue, error) {
+	var v ruleValue
+	if err := decodeStrict(raw, &v); err != nil {
+		return v, err
+	}
+	v.Text = strings.TrimSpace(v.Text)
+	switch {
+	case v.Text == "":
+		return v, claimErr("text is required")
+	case !validText(v.Text):
+		return v, claimErr("text must be valid UTF-8 without NUL bytes")
+	case utf8.RuneCountInString(v.Text) > MaxGroundRuleRunes:
+		return v, claimErr("text may be at most %d characters", MaxGroundRuleRunes)
+	}
+	return v, nil
+}
+
+// checkField requires a non-empty single-line string of at most MaxClaimFieldRunes.
+func checkField(name, s string) error {
+	switch {
+	case s == "":
+		return claimErr("%s is required", name)
+	case !validText(s):
+		return claimErr("%s must be valid UTF-8 without NUL bytes", name)
+	case utf8.RuneCountInString(s) > MaxClaimFieldRunes:
+		return claimErr("%s may be at most %d characters", name, MaxClaimFieldRunes)
+	case strings.IndexFunc(s, unicode.IsControl) >= 0:
+		return claimErr("%s must not contain control characters", name)
+	}
+	return nil
+}
+
+// normalizeAudience validates an audience: "*" (alone, once present it stands
+// for the rest) or account ids, sorted and deduplicated. Empty is valid and
+// means no scoped credential sees the claim.
+func normalizeAudience(in []string) ([]string, error) {
+	if len(in) > MaxAudienceEntries {
+		return nil, claimErr("audience may hold at most %d entries", MaxAudienceEntries)
+	}
+	out := make([]string, 0, len(in))
+	for _, a := range in {
+		a = strings.TrimSpace(a)
+		switch {
+		case a == AudienceAll:
+			return []string{AudienceAll}, nil
+		case !accountPattern.MatchString(a):
+			return nil, claimErr("audience entries are account ids or *")
+		}
+		out = append(out, a)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// resolveVerifyBy returns the date a claim should next be looked at: the
+// requested one, or DefaultVerifyAfter from now but never past the expiry.
+func resolveVerifyBy(now, expiresAt, requested time.Time) (time.Time, error) {
+	if requested.IsZero() {
+		return minTime(now.Add(DefaultVerifyAfter), expiresAt), nil
+	}
+	switch {
+	case !requested.After(now):
+		return time.Time{}, claimErr("verify_by must be in the future")
+	case requested.After(expiresAt):
+		return time.Time{}, claimErr("verify_by must be at or before expires_at")
+	}
+	return requested, nil
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// ContentHash identifies what a claim declares: its subject, relation, typed
+// value and audience. value must be canonical (canonicalValue).
+func ContentHash(kind, id, relation string, value json.RawMessage, audience []string) string {
+	sorted := slices.Clone(audience)
+	slices.Sort(sorted)
+	if sorted == nil {
+		sorted = []string{}
+	}
+	b, _ := json.Marshal(struct {
+		Kind     string          `json:"subject_kind"`
+		ID       string          `json:"subject_id"`
+		Relation string          `json:"relation"`
+		Value    json.RawMessage `json:"value"`
+		Audience []string        `json:"audience"`
+	}{kind, id, relation, value, sorted})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/vulngraph/vulngraph/internal/db"
@@ -51,10 +52,20 @@ func (r *PGRepo) InsertIfRoom(ctx context.Context, n Note, now time.Time, maxAct
 	if err := q.LockNoteSubject(ctx, sqlcgen.LockNoteSubjectParams{SubjectKind: n.SubjectKind, SubjectID: n.SubjectID}); err != nil {
 		return Note{}, fmt.Errorf("InsertIfRoom: lock: %w", err)
 	}
+	value, audience := []byte(n.Value), n.Audience
+	if len(value) == 0 {
+		value = []byte("{}")
+	}
+	if audience == nil {
+		audience = []string{}
+	}
 	row, err := q.InsertNoteIfRoom(ctx, sqlcgen.InsertNoteIfRoomParams{
 		SubjectKind: n.SubjectKind, SubjectID: n.SubjectID, Body: n.Body,
 		Author: n.Author, AuthorKind: n.AuthorKind, Status: n.Status,
 		ExpiresAt: n.ExpiresAt, Now: now, MaxActive: int64(maxActive),
+		Relation: n.Relation, Value: value, Audience: audience,
+		VerifyBy:    pgtype.Timestamptz{Time: n.VerifyBy, Valid: !n.VerifyBy.IsZero()},
+		ContentHash: n.ContentHash,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -75,11 +86,73 @@ func (r *PGRepo) ListActive(ctx context.Context, kind, subjectID string, now tim
 	if err != nil {
 		return nil, fmt.Errorf("ListActive: %w", err)
 	}
-	out := make([]Note, len(rows))
-	for i, row := range rows {
-		out[i] = toNote(row)
+	return toNotes(rows), nil
+}
+
+// ListByRelation lists unexpired rows of one relation, newest first, at most
+// limit; an empty kind or subjectID matches any.
+func (r *PGRepo) ListByRelation(ctx context.Context, relation, kind, subjectID string, now time.Time, limit int) ([]Note, error) {
+	rows, err := r.q.ListActiveByRelation(ctx, sqlcgen.ListActiveByRelationParams{
+		Relation: relation, SubjectKind: kind, SubjectID: subjectID, Now: now, MaxRows: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ListByRelation: %w", err)
+	}
+	return toNotes(rows), nil
+}
+
+// ListClaims returns the unexpired claims (every relation but note) on the subjects.
+func (r *PGRepo) ListClaims(ctx context.Context, subjects []Subject, now time.Time) ([]Note, error) {
+	keys := make([]string, len(subjects))
+	for i, s := range subjects {
+		keys[i] = s.Kind + ":" + s.ID
+	}
+	rows, err := r.q.ListActiveClaimsForSubjects(ctx, sqlcgen.ListActiveClaimsForSubjectsParams{Now: now, Subjects: keys})
+	if err != nil {
+		return nil, fmt.Errorf("ListClaims: %w", err)
+	}
+	return toNotes(rows), nil
+}
+
+// ListRecheckClaims returns up to limit unexpired asset claims of a checked
+// relation whose id sorts after the given one, in id order.
+func (r *PGRepo) ListRecheckClaims(ctx context.Context, after string, now time.Time, limit int) ([]Note, error) {
+	rows, err := r.q.ListClaimsForRecheck(ctx, sqlcgen.ListClaimsForRecheckParams{
+		Relations: checkedRelations, Now: now, After: after, MaxRows: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ListRecheckClaims: %w", err)
+	}
+	return toNotes(rows), nil
+}
+
+// Checks returns the latest recheck of each claim id that has one.
+func (r *PGRepo) Checks(ctx context.Context, ids []string) (map[string]AnchorCheck, error) {
+	rows, err := r.q.ListAnchorChecks(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("Checks: %w", err)
+	}
+	out := make(map[string]AnchorCheck, len(rows))
+	for _, row := range rows {
+		out[row.NoteID] = AnchorCheck{
+			NoteID: row.NoteID, BaselineFingerprint: row.BaselineFingerprint, CurrentFingerprint: row.CurrentFingerprint,
+			State: row.State, Reason: row.Reason, CheckedAt: row.CheckedAt, ChangedAt: row.ChangedAt.Time,
+		}
 	}
 	return out, nil
+}
+
+// SaveCheck stores a claim's latest recheck, replacing the previous one.
+func (r *PGRepo) SaveCheck(ctx context.Context, c AnchorCheck) error {
+	err := r.q.UpsertAnchorCheck(ctx, sqlcgen.UpsertAnchorCheckParams{
+		NoteID: c.NoteID, BaselineFingerprint: c.BaselineFingerprint, CurrentFingerprint: c.CurrentFingerprint,
+		State: c.State, Reason: c.Reason, CheckedAt: c.CheckedAt,
+		ChangedAt: pgtype.Timestamptz{Time: c.ChangedAt, Valid: !c.ChangedAt.IsZero()},
+	})
+	if err != nil {
+		return fmt.Errorf("SaveCheck: %w", err)
+	}
+	return nil
 }
 
 func (r *PGRepo) Get(ctx context.Context, id string) (Note, error) {
@@ -156,8 +229,19 @@ func (r *CHAuditRepo) RecordAudit(ctx context.Context, e AuditEvent) error {
 	return nil
 }
 
+func toNotes(rows []sqlcgen.Note) []Note {
+	out := make([]Note, len(rows))
+	for i, row := range rows {
+		out[i] = toNote(row)
+	}
+	return out
+}
+
 func toNote(row sqlcgen.Note) Note {
 	return Note{
+		Relation: row.Relation, Value: row.Value, Audience: row.Audience,
+		// NULL verify_by = none → zero time.
+		VerifyBy: row.VerifyBy.Time, ContentHash: row.ContentHash,
 		ID: row.ID, SubjectKind: row.SubjectKind, SubjectID: row.SubjectID, Body: row.Body,
 		Author: row.Author, AuthorKind: row.AuthorKind, Status: row.Status,
 		CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt,

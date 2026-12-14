@@ -30,20 +30,53 @@ type noteResponse struct {
 	ExpiresAt   time.Time  `json:"expires_at"`
 	ConfirmedBy string     `json:"confirmed_by"`
 	ConfirmedAt *time.Time `json:"confirmed_at"`
+	// Claim fields. Value is {} on a plain note; Use and Check are set only on a claim.
+	Relation string          `json:"relation"`
+	Value    json.RawMessage `json:"value"`
+	Audience []string        `json:"audience"`
+	VerifyBy *time.Time      `json:"verify_by"`
+	Use      string          `json:"use,omitempty"`
+	Check    *checkResponse  `json:"check,omitempty"`
 }
 
-// addRequest requires an explicit expiry: the API never invents one.
+type checkResponse struct {
+	State     string     `json:"state"`
+	Reason    string     `json:"reason,omitempty"`
+	CheckedAt time.Time  `json:"checked_at"`
+	ChangedAt *time.Time `json:"changed_at"`
+}
+
+// addRequest requires an explicit expiry: the API never invents one. A claim
+// sets Relation and Value (and no Body); verify_by defaults to 90 days.
 type addRequest struct {
-	SubjectKind string    `json:"subject_kind"`
-	SubjectID   string    `json:"subject_id"`
-	Body        string    `json:"body"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	SubjectKind string          `json:"subject_kind"`
+	SubjectID   string          `json:"subject_id"`
+	Body        string          `json:"body"`
+	ExpiresAt   time.Time       `json:"expires_at"`
+	Relation    string          `json:"relation"`
+	Value       json.RawMessage `json:"value"`
+	Audience    []string        `json:"audience"`
+	VerifyBy    time.Time       `json:"verify_by"`
 }
 
-// List returns a subject's unexpired notes, newest first. Any signed-in user.
+// List returns unexpired notes, newest first. Without relation it returns one
+// subject's plain notes (subject_kind and subject_id required). With relation
+// it returns that relation's rows across subjects, optionally narrowed by
+// subject_kind and subject_id: how a settings page lists declared knowledge.
+// Any signed-in user.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	notes, err := h.svc.ForSubject(r.Context(), q.Get("subject_kind"), q.Get("subject_id"))
+	var rows []Evaluated
+	var err error
+	if relation := q.Get("relation"); relation != "" {
+		rows, err = h.svc.ListByRelation(r.Context(), relation, q.Get("subject_kind"), q.Get("subject_id"))
+	} else {
+		var notes []Note
+		notes, err = h.svc.ForSubject(r.Context(), q.Get("subject_kind"), q.Get("subject_id"))
+		for _, n := range notes {
+			rows = append(rows, Evaluated{Note: n})
+		}
+	}
 	if writeInputError(w, err) {
 		return
 	}
@@ -52,8 +85,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list notes"))
 		return
 	}
-	out := make([]noteResponse, len(notes))
-	for i, n := range notes {
+	out := make([]noteResponse, len(rows))
+	for i, n := range rows {
 		out[i] = toResponse(n)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
@@ -65,12 +98,13 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Add(w http.ResponseWriter, r *http.Request) {
 	var req addRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with subject_kind, subject_id, body and expires_at (RFC 3339)"))
+		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with subject_kind, subject_id, expires_at (RFC 3339) and body, or relation and value"))
 		return
 	}
 	n, err := h.svc.Add(r.Context(), NewNote{
 		SubjectKind: req.SubjectKind, SubjectID: req.SubjectID, Body: req.Body,
 		Author: actor(r), ExpiresAt: req.ExpiresAt,
+		Relation: req.Relation, Value: req.Value, Audience: req.Audience, VerifyBy: req.VerifyBy,
 	})
 	if writeInputError(w, err) {
 		return
@@ -80,7 +114,18 @@ func (h *Handler) Add(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to add note"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusCreated, toResponse(n))
+	writeJSON(r.Context(), w, http.StatusCreated, toResponse(h.evaluated(r.Context(), n)))
+}
+
+// evaluated labels a note with its use. A failed read leaves the label out:
+// the note is already stored, and no label reads as unknown, never as "answer".
+func (h *Handler) evaluated(ctx context.Context, n Note) Evaluated {
+	e, err := h.svc.Evaluate(ctx, n)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("note_id", n.ID).Msg("note: use label unavailable")
+		return Evaluated{Note: n}
+	}
+	return e
 }
 
 // Confirm marks a proposed note as vouched for by the signed-in admin.
@@ -96,7 +141,7 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to confirm note"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toResponse(n))
+	writeJSON(r.Context(), w, http.StatusOK, toResponse(Evaluated{Note: n}))
 }
 
 // Delete removes a note. Admin-only and session-only: the router refuses an API
@@ -118,9 +163,16 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 // response and reports whether it wrote one.
 func writeInputError(w http.ResponseWriter, err error) bool {
 	var out error
+	var invalid InvalidClaimError
 	switch {
 	case err == nil:
 		return false
+	case errors.As(err, &invalid):
+		out = errs.InvalidInput(invalid.Detail)
+	case errors.Is(err, ErrInvalidRelation):
+		out = errs.InvalidInput("relation must be note, deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation or ground_rule")
+	case errors.Is(err, ErrClaimNeedsPerson):
+		out = errs.Forbidden("a claim can only be declared from a signed-in session, not an API key")
 	case errors.Is(err, ErrNotFound):
 		out = errs.NotFound("note not found")
 	case errors.Is(err, ErrNeedsPerson):
@@ -130,7 +182,7 @@ func writeInputError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, ErrTooManyAgentNotes):
 		out = errs.Conflict("agents already have the maximum of 5000 unexpired notes; delete some or wait for them to expire")
 	case errors.Is(err, ErrInvalidSubjectKind):
-		out = errs.InvalidInput("subject_kind must be asset or finding")
+		out = errs.InvalidInput("subject_kind must be asset or finding (a note) or asset, finding, account or estate (a claim)")
 	case errors.Is(err, ErrMissingSubjectID):
 		out = errs.InvalidInput("subject_id is required")
 	case errors.Is(err, ErrSubjectIDTooLong):
@@ -167,15 +219,37 @@ func actor(r *http.Request) string {
 	return ""
 }
 
-func toResponse(n Note) noteResponse {
+func toResponse(e Evaluated) noteResponse {
+	n := e.Note
 	resp := noteResponse{
 		ID: n.ID, SubjectKind: n.SubjectKind, SubjectID: n.SubjectID, Body: n.Body,
 		Author: n.Author, AuthorKind: n.AuthorKind, Status: n.Status,
 		CreatedAt: n.CreatedAt, ExpiresAt: n.ExpiresAt, ConfirmedBy: n.ConfirmedBy,
+		Relation: n.Relation, Value: n.Value, Audience: n.Audience, Use: e.Use,
+	}
+	if resp.Relation == "" {
+		resp.Relation = RelationNote
+	}
+	if len(resp.Value) == 0 {
+		resp.Value = json.RawMessage("{}")
+	}
+	if resp.Audience == nil {
+		resp.Audience = []string{}
 	}
 	if !n.ConfirmedAt.IsZero() {
 		at := n.ConfirmedAt
 		resp.ConfirmedAt = &at
+	}
+	if !n.VerifyBy.IsZero() {
+		at := n.VerifyBy
+		resp.VerifyBy = &at
+	}
+	if c := e.Check; c != nil {
+		resp.Check = &checkResponse{State: c.State, Reason: c.Reason, CheckedAt: c.CheckedAt}
+		if !c.ChangedAt.IsZero() {
+			at := c.ChangedAt
+			resp.Check.ChangedAt = &at
+		}
 	}
 	return resp
 }

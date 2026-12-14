@@ -29,8 +29,9 @@ rules:
     status: missing
     reason: Evading detection is an audit-log matter; no CloudTrail event detection exists.
   - match: aws-ec2_ssrf
-    status: covered
+    status: partial
     check_ids: [aws-lambda-env-plaintext-secret, aws-ec2-imdsv2-not-required]
+    reason: The Lambda credential and EC2 metadata posture are visible. These checks do not establish the application SSRF, the credentials in private S3 objects, or successful invocation of the target function.
   - match: aws-ecs_efs_attack
     status: partial
     check_ids: [aws-efs-not-encrypted, aws-efs-access-point-root-directory, aws-ecs-task-definition-privileged]

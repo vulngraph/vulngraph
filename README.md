@@ -19,10 +19,8 @@ accounts, permissions, code repositories and software connect, together with the
 findings and change history. It shows which problems an attacker could actually reach, so you fix
 those first.
 
-Built on ClickHouse, with graph traversal in memory. What has been measured, on synthetic data with
-fixed resource limits, is in [query measurements](https://docs.vulngraph.ai/performance/query-measurements/)
-and the [sizing guide](https://docs.vulngraph.ai/performance/sizing/); there is no validated whole-estate
-sizing guarantee yet.
+Built on ClickHouse, with graph traversal in memory. See [query measurements](https://docs.vulngraph.ai/performance/query-measurements/)
+and the [sizing guide](https://docs.vulngraph.ai/performance/sizing/).
 
 People work in the web UI and with read-only Cypher. **Agents get the same evidence over MCP.**
 Connect Claude, Cursor, Codex or your own agent with OAuth or an API key, and limit each one to
@@ -65,8 +63,7 @@ notifications from your cloud providers.
 - **Put AI to work on the evidence.** Investigation chat and natural-language graph queries are built in.
   Admins can verify uncertain evidence with audited, read-only cloud calls.
 - **Inspect the evidence.** Coverage and observation times show what each finding is based on, and
-  missing data is reported as unknown, never as clean
-  ([known limitations](https://docs.vulngraph.ai/known-limitations/)).
+  missing data is reported as unknown, never as clean.
 - **Choose where it runs.** Apache-2.0, self-hosted, with an embedded web UI and optional hosted or
   local models. [Outbound connections](https://docs.vulngraph.ai/configuration/#network-egress) are documented.
 
@@ -129,8 +126,7 @@ Each, with its limits, is in [`docs/capabilities.md`](https://docs.vulngraph.ai/
 - **Not an auto-remediator.** It proposes fixes. A person approves every fix. A few writes need no per-action
   approval: opt-in disk scanning creates and deletes tagged snapshots (and on Azure grants and revokes a
   short read SAS on each snapshot), and the security-group queue reader deletes the messages it has read ([threat model](https://docs.vulngraph.ai/threat-model/)).
-- **Not a replacement for your other controls.** Treat a clean result as clean within what it reads
-  ([known limitations](https://docs.vulngraph.ai/known-limitations/)).
+- **Not a replacement for your other controls.** It complements them.
 
 ## Security
 
@@ -144,8 +140,8 @@ Vulngraph holds read access to your cloud, so it is built to be a safe thing to 
   [Network egress](https://docs.vulngraph.ai/configuration/#network-egress). By default the worker sends **the ecosystem,
   name and version of each inventoried package to `api.osv.dev`** and **each monitored domain to
   `crt.sh`**. No usage telemetry is sent.
-- **A written threat model.** [`docs/threat-model.md`](https://docs.vulngraph.ai/threat-model/) sets out what it defends,
-  the trust boundaries, and which controls are weak or off by default.
+- **A written threat model.** [`docs/threat-model.md`](https://docs.vulngraph.ai/threat-model/) sets out what it defends
+  and the trust boundaries.
 - **A supply chain you can check.** Pinned dependencies and actions, CodeQL, gitleaks, govulncheck on every change, a
   public OpenSSF Scorecard on `main`, and signed release images with provenance and an SBOM
   ([verify one](deploy/README.md#verifying-a-release-image)).
@@ -155,13 +151,9 @@ Vulngraph holds read access to your cloud, so it is built to be a safe thing to 
 
 ## Project status
 
-We evaluate the optional reasoning features by hand with two small golden sets (10 and 8 cases).
-[Evaluation scope and pass criteria](https://docs.vulngraph.ai/capabilities/#reasoning-and-governance).
-
 Pre-1.0: APIs, the graph schema and config keys may change ([`CHANGELOG.md`](CHANGELOG.md)).
 The graph, checks, MCP tools and optional model features ship today, and the [roadmap](ROADMAP.md)
-shows what is next. Support is best effort ([`SUPPORT.md`](SUPPORT.md)), and known limitations are
-listed in [`docs/known-limitations.md`](https://docs.vulngraph.ai/known-limitations/).
+shows what is next. For help, see [`SUPPORT.md`](SUPPORT.md).
 
 ## Community and contributing
 

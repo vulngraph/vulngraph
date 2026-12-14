@@ -1,6 +1,6 @@
 // golden_cases_test.go — the fixtures of the two opt-in LLM golden sets
 // (eval_test.go, adjudicate_eval_test.go). They build without the eval tag so
-// TestGoldenSetSizesMatchDocs can hold the case counts the README and ADR 038
+// TestGoldenSetSizesMatchDocs can hold the case counts docs/capabilities.md and ADR 038
 // state to the real ones.
 package reason_test
 
@@ -377,14 +377,11 @@ func adjGoldenCases() []adjCase {
 // gate, a regression across several cases does.
 const adjMaxMisses = 1
 
-// The README, docs/capabilities.md and ADR 038 state each golden set's size and the adjudicator's
-// pass bar; adding or removing a case without updating them fails here.
+// docs/capabilities.md and ADR 038 state each golden set's size and the adjudicator's pass bar;
+// adding or removing a case without updating them fails here.
 func TestGoldenSetSizesMatchDocs(t *testing.T) {
 	respondN, adjN := len(goldenCases()), len(adjGoldenCases())
 	docs := map[string][]string{
-		"../../README.md": {
-			fmt.Sprintf("two small golden sets (%d and %d cases)", respondN, adjN),
-		},
 		"../../docs/capabilities.md": {
 			fmt.Sprintf("respond set (%d cases)", respondN),
 			fmt.Sprintf("adjudicator set (%d cases)", adjN),

@@ -221,9 +221,9 @@ limits are in [capabilities](capabilities.md).
   Defender sent, with the ARM type as its resource type.
 - **The image secret scan has a scope.** Files over 1 MiB, documentation and test directories and
   the Debian snakeoil key are not searched; a language package manifest is searched, an OS package
-  database is not. The rule pack covers fixed provider formats only, so a password in a config file
-  is not found. Disk snapshots are not searched yet: the scanner pod that reads them cannot write
-  findings.
+  database is not. The rule pack covers about 100 fixed provider formats (prefixed or shaped tokens, keys and
+  webhooks) and nothing generic, so a password in a config file, a bare JWT or a high-entropy string
+  is not found. VM disks are searched only with `DISK_SCAN_CONTENTS=on`.
 - **Agent federation takes a public issuer, exact claims and fresh tokens.** The issuer's discovery
   document and keys are fetched over https from public addresses, so an issuer reachable only on a
   private network cannot be used. Subjects are matched exactly (no wildcards), so a CI system with

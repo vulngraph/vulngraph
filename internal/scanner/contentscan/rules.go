@@ -16,7 +16,7 @@ type rule struct {
 	re        *regexp.Regexp
 }
 
-var rules = []rule{
+var coreRules = []rule{
 	{id: "github-token", title: "GitHub token", re: regexp.MustCompile(`\b((?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36})\b`)},
 	{id: "github-fine-grained-token", title: "GitHub fine-grained token", re: regexp.MustCompile(`\b(github_pat_[A-Za-z0-9_]{82})\b`)},
 	{id: "gitlab-token", title: "GitLab personal access token", re: regexp.MustCompile(`\b(glpat-[A-Za-z0-9_\-]{20})\b`)},
@@ -40,6 +40,9 @@ var rules = []rule{
 	{id: "azure-storage-key", title: "Azure storage account key in a connection string", re: regexp.MustCompile(`DefaultEndpointsProtocol=https?;AccountName=[a-z0-9]{3,24};AccountKey=([A-Za-z0-9+/]{86}==)`)},
 	{id: "private-key", title: "Private key (PEM)", re: regexp.MustCompile(`(-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----[\s\S]{32,}?-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----)`)},
 }
+
+// rules is every rule the scanner runs: the core pack and the further formats.
+var rules = append(append([]rule{}, coreRules...), moreRules...)
 
 // AWS keys are only a hit as a pair: an access key id and, in the same file,
 // a 40-character secret beside a name that says it is one. A key id alone is

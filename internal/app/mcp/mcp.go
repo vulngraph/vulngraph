@@ -74,6 +74,8 @@ type (
 		GetInventory(ctx context.Context, id string) (asset.Asset, error)
 		BlastRadius(ctx context.Context, seedID string, maxDepth int) (asset.BlastRadius, error)
 		List(ctx context.Context, f asset.Filter) ([]asset.Asset, error)
+		// FixLocation resolves where a is fixed; tagKeys nil means the default owner tags.
+		FixLocation(ctx context.Context, a asset.Asset, tagKeys []string) (asset.FixLocation, error)
 	}
 	FindingLister interface {
 		List(ctx context.Context, f finding.Filter) ([]finding.Finding, error)
@@ -147,17 +149,19 @@ type tool struct {
 
 // Handler is the MCP JSON-RPC endpoint.
 type Handler struct {
-	tools    map[string]tool
-	order    []string  // stable tools/list ordering
-	audit    Auditor   // live-read audit sink; nil disables auditing (tests)
-	liveRole auth.Role // minimum role for the live cloud tools
-	limiters map[limitClass]Limiter
-	annotate FindingAnnotator      // nil => list_findings rows report suppression_known=false
-	examples []graphschema.Example // nil => the graphschema catalogue (tools_schema.go)
+	assets    AssetReader
+	tools     map[string]tool
+	order     []string  // stable tools/list ordering
+	audit     Auditor   // live-read audit sink; nil disables auditing (tests)
+	liveRole  auth.Role // minimum role for the live cloud tools
+	limiters  map[limitClass]Limiter
+	annotate  FindingAnnotator      // nil => list_findings rows report suppression_known=false
+	examples  []graphschema.Example // nil => the graphschema catalogue (tools_schema.go)
+	ownerTags []string              // owner tag keys for fix_location; nil => asset.DefaultOwnerTagKeys
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
-	h := &Handler{tools: map[string]tool{}, liveRole: auth.RoleAdmin}
+	h := &Handler{tools: map[string]tool{}, liveRole: auth.RoleAdmin, assets: assets}
 	h.register(tool{
 		Name:        "graph_query",
 		Description: "Answer a natural-language question about the asset graph: translates it to a query and runs it, returning matching assets + relationships.",
@@ -190,8 +194,8 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Name: "get_asset_context",
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
 			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
-			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none'. The integration point for " +
-			"external triage tools.",
+			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none'. " + fixLocationDescription +
+			" The integration point for external triage tools.",
 		InputSchema: objSchema(map[string]any{"asset_id": strProp("the asset id")}, "asset_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, _ := args["asset_id"].(string)
@@ -205,6 +209,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				return nil, err
 			}
 			out := map[string]any{"asset": a}
+			h.addFixLocation(ctx, out, a)
 			if scopeAccounts(ctx) != nil {
 				// The walk crosses accounts and lists what it reaches.
 				out["blast_radius_known"], out["blast_radius_reason"] = false,
@@ -611,6 +616,7 @@ const serverInstructions = "Every tool result is wrapped in " + promptfence.Open
 	"properties and relationship directions, then validate_cypher before run_cypher. " +
 	"execute_action needs an approval_token from a human admin for any real change; propose_fix instead puts the fix " +
 	"in front of a person, and execute_proposal carries it out once they approve. " +
+	fixLocationInstructions +
 	"Drift analysis fields (list_drift_analyses, get_drift_analysis) are LLM-derived and advisory: " +
 	"they never authorize a scan, and scan_recommendation unknown means not analysed, not that no scan is needed."
 

@@ -49,6 +49,10 @@ func (f fixedAsset) BlastRadius(context.Context, string, int) (asset.BlastRadius
 	return asset.BlastRadius{SeedID: f.a.ID, Assets: []asset.Asset{f.a, {ID: "reach-1"}}, Truncated: true}, nil
 }
 
+func (f fixedAsset) FixLocation(context.Context, asset.Asset, []string) (asset.FixLocation, error) {
+	return asset.FixLocation{Known: true}, nil
+}
+
 // List would be the old ILIKE fallback; investigate_resource must never call it.
 func (f fixedAsset) List(context.Context, asset.Filter) ([]asset.Asset, error) {
 	panic("investigate_resource must not search assets by substring")

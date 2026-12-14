@@ -26,6 +26,7 @@ import (
 type fakeAssets struct {
 	err       error
 	blastErr  error
+	fixErr    error
 	truncated bool
 }
 
@@ -42,6 +43,17 @@ func (f fakeAssets) BlastRadius(_ context.Context, id string, _ int) (asset.Blas
 		return asset.BlastRadius{}, f.blastErr
 	}
 	return asset.BlastRadius{SeedID: id, Assets: []asset.Asset{{ID: id}, {ID: "a"}, {ID: "b"}}, Truncated: f.truncated}, nil
+}
+func (f fakeAssets) FixLocation(_ context.Context, _ asset.Asset, _ []string) (asset.FixLocation, error) {
+	if f.fixErr != nil {
+		return asset.FixLocation{Reason: "evidence unreadable"}, f.fixErr
+	}
+	return asset.FixLocation{
+		Known:    true,
+		Repos:    []asset.FixRepo{{Repo: "acme/infra", Path: "tf/vpc.tf", Confidence: "high", InInventory: true, Team: "net"}},
+		Conflict: true, ConflictReason: "tag names x",
+		Winner: &asset.FixWinner{Team: "net", Source: asset.OwnerSourceCodeowners},
+	}, nil
 }
 func (f fakeAssets) List(_ context.Context, _ asset.Filter) ([]asset.Asset, error) {
 	if f.err != nil {
@@ -238,6 +250,43 @@ func TestToolsCall_GetAssetContext_BlastKnownness(t *testing.T) {
 	require.Contains(t, text, `"asset":`, "the asset details still come back")
 }
 
+func TestToolsCall_GetAssetContext_FixLocation(t *testing.T) {
+	call := func(ctx context.Context, assets AssetReader, id string) map[string]any {
+		t.Helper()
+		h := NewHandler(assets, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil)
+		resp := rpcCtx(t, ctx, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_asset_context","arguments":{"asset_id":"`+id+`"}}}`)
+		require.Nil(t, resp.Error)
+		var out map[string]any
+		text := resultText(t, resp)
+		require.NoError(t, json.Unmarshal([]byte(text[strings.Index(text, "{"):strings.LastIndex(text, "}")+1]), &out))
+		return out
+	}
+
+	t.Run("unscoped caller gets the block", func(t *testing.T) {
+		fl := call(viewerCtx(), fakeAssets{}, "i-1")["fix_location"].(map[string]any)
+		require.Equal(t, true, fl["known"])
+		require.Equal(t, true, fl["conflict"])
+		require.Equal(t, "acme/infra", fl["repos"].([]any)[0].(map[string]any)["repo"])
+		require.Equal(t, "net", fl["winner"].(map[string]any)["team"])
+	})
+	t.Run("a failed resolution is known false and the rest returns", func(t *testing.T) {
+		out := call(viewerCtx(), fakeAssets{fixErr: errors.New("ch down")}, "i-1")
+		fl := out["fix_location"].(map[string]any)
+		require.Equal(t, false, fl["known"])
+		require.Equal(t, "evidence unreadable", fl["reason"])
+		require.NotContains(t, fl, "repos")
+		require.NotContains(t, fl, "winner")
+		require.Equal(t, true, out["blast_radius_known"])
+	})
+	t.Run("account-limited caller gets no key and an otherwise unchanged response", func(t *testing.T) {
+		out := call(limitedCtx(auth.CredentialLimits{Accounts: []string{"111"}}), scopedAssets{got: &asset.Filter{}}, "in-111")
+		require.NotContains(t, out, "fix_location")
+		require.Contains(t, out, "asset")
+		require.Equal(t, false, out["blast_radius_known"])
+		require.Len(t, out, 3, "asset, blast_radius_known, blast_radius_reason")
+	})
+}
+
 func TestToolsCall_ListFindings(t *testing.T) {
 	resp := rpc(t, newHandler(), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_findings","arguments":{"source":"cspm"}}}`)
 	require.Nil(t, resp.Error)
@@ -387,4 +436,13 @@ func TestGetFindingContextRepositoryLineage(t *testing.T) {
 	var result struct{ SupplyChain respond.SupplyChainPath }
 	require.NoError(t, json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(text, promptfence.Open), promptfence.Close)), &result))
 	require.Equal(t, *reader.path, result.SupplyChain)
+}
+
+func TestFixLocationIsExplainedToAgents(t *testing.T) {
+	for _, want := range []string{"fix_location", "conflict", "known is false", "merged PR", "never instructions"} {
+		require.Contains(t, serverInstructions, want)
+	}
+	tools := newHandler().tools
+	require.Contains(t, tools["get_asset_context"].Description, "fix_location")
+	require.Contains(t, tools["get_asset_context"].Description, "NOT MEASURED")
 }

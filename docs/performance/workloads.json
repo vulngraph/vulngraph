@@ -29,6 +29,7 @@
         "browser:ApiKeys",
         "browser:AwsOrg",
         "browser:Connectors",
+        "browser:Knowledge",
         "browser:LLMUsage",
         "browser:Mcp",
         "browser:OAuthConsent",

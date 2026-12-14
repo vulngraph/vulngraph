@@ -99,6 +99,8 @@ async function rawFetchError(res: Response): Promise<Error> {
 interface RequestOptions {
   signal?: AbortSignal;
   emptyAccepted?: boolean;
+  // Called with the response headers of a successful request.
+  onHeaders?: (headers: Headers) => void;
 }
 
 // streamPost POSTs a JSON body and returns the in-flight response body, for
@@ -147,6 +149,7 @@ async function request<T>(
     const detail = serverDetail ?? res.statusText;
     throw new APIError(res.status, statusMessage(res.status, detail, serverDetail != null), { detail });
   }
+  options?.onHeaders?.(res.headers);
   if (res.status === 204) return undefined as T;
   try {
     if (res.status === 202 && options?.emptyAccepted) {
@@ -203,6 +206,8 @@ export type OAuthGrant = Schemas["OAuthGrant"];
 export type OAuthClient = Schemas["OAuthClient"];
 export type OAuthRedirect = Schemas["OAuthRedirect"];
 export type NoteSubjectKind = Schemas["NoteSubjectKind"];
+export type NoteRelation = Schemas["NoteRelation"];
+export type AddNoteRequest = Schemas["AddNoteRequest"];
 export type AssetRuntimeEvents = Schemas["AssetRuntimeEvents"];
 export type RuntimeEventSummary = Schemas["RuntimeEventSummary"];
 export type RuntimeEventExpected = Schemas["RuntimeEventExpected"];

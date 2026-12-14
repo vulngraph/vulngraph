@@ -35,6 +35,12 @@ when, and what the graph says now). Only a person on a signed-in admin session c
 API key or an agent gets 403. Claims are context like notes: they never change a score or a
 decision, and `accountable_team` does not feed ownership routing.
 
+**In the UI.** Settings → Agent knowledge lists every declared claim (any signed-in user can read
+it) and, for an admin, a form to declare one and a delete button on each row. The form changes its
+fields with the relation, checks the same rules as the server before sending, and previews who will
+see the claim. The asset page shows that asset's claims read-only, with their `use` label and the
+state of the latest recheck.
+
 | Relation | Value | May attach to |
 |---|---|---|
 | `deploys_from`, `module_source` | `{repo, path?, ref?}`: `repo` is `owner/name` (neither part `.` or `..`, case-insensitive), `path` is relative with no `..` and not `.` (leave it out for the whole repo) | an asset or an account |

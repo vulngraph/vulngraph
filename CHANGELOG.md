@@ -291,7 +291,7 @@ contain breaking changes; they are called out in its entry.
   - Helm objects: the Secret data key `ladybug-rpc-secret` → `graph-rpc-secret` (now named by
     `secret.graphRpcSecretKey`), the Services `graph-ladybug-internal` → `graph-engine-internal` and
     `graph-ladybug-status` → `graph-engine-status`, the worker's container port `ladybug-rpc` →
-    `graph-engine-rpc`, and the snapshot PVC `graph-ladybug` → `graph-engine`, mounted at `/data/graph`
+    `graph-rpc`, and the snapshot PVC `graph-ladybug` → `graph-engine`, mounted at `/data/graph`
     (was `/data/ladybug`).
 
   Upgrading:

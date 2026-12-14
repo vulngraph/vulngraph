@@ -132,7 +132,7 @@ spec:
             {{- end }}
           ports:
             {{- if .Values.graphEngine.enabled }}
-            - name: graph-engine-rpc
+            - name: graph-rpc
               containerPort: 8090
               protocol: TCP
             {{- end }}

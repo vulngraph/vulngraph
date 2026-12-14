@@ -815,6 +815,11 @@ jobs:
           GRAPH_PODS=$(helm template graph "$CHART" --set-string "$SECRETS" \
             --show-only templates/deployment-serve.yaml --show-only templates/deployment-worker.yaml \
             --show-only templates/deployment-scanner.yaml)
+          # Kubernetes caps container port names at 15 characters; Helm lint does not.
+          if ! grep -B1 -E '^[[:space:]]+containerPort: 8090$' <<<"$GRAPH_PODS" \
+            | grep -xE '[[:space:]]+- name: [a-z0-9-]{1,15}' >/dev/null; then
+            echo "the graph RPC container port needs a Kubernetes-compatible name" >&2; exit 1
+          fi
           if grep -qE 'key: (postgres-superuser-password|clickhouse-migrate-password)' <<<"$GRAPH_PODS"; then
             echo "a graph container reads a datastore admin password" >&2; exit 1
           fi

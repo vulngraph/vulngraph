@@ -756,6 +756,13 @@ var mutations = []Mutation{
 		Why:  "a pool configuration rule that can no longer match the configuration it describes, so a miner's config file reads as clean",
 	},
 	{
+		Guard: "TestAttackCoveragePageIsCurrent", Pkg: "./cmd/attack-gen",
+		File: "docs/attack-coverage.md",
+		Old:  "\n### `T1530` Data from Cloud Storage\n",
+		New:  "\n### `T1530` Data from Cloud Storages\n",
+		Why:  "the ATT&CK coverage page drifting from the mapping — a page that names a technique or check the mapping no longer holds",
+	},
+	{
 		Guard: "TestMarkdownDocIsCurrent", Pkg: "./internal/graphschema",
 		File: "docs/graph-schema.md",
 		Old:  "\n### IamRole\n",

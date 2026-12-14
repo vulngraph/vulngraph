@@ -103,7 +103,7 @@ Vulngraph is pre-1.0. The graph models collected configuration; it is not a pack
 host EDR or general log SIEM. Scheduled collection and supported triggers update inventory.
 Source permissions, coverage and background job completion affect freshness.
 
-Read [posture check coverage](cspm-coverage.md) for check coverage, [known limitations](known-limitations.md)
+Read [posture check coverage](cspm-coverage.md) for check coverage, [ATT&CK coverage](attack-coverage.md) for the MITRE techniques each check labels, [known limitations](known-limitations.md)
 for current boundaries, and the [roadmap](https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md)
 for planned work. The [full documentation index](reference.md) includes operational guides,
 specifications and historical benchmark reports beyond the main navigation.

@@ -289,6 +289,8 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/checks/acm_pqc.go",
+        "module:internal/checks/attack/attack.go",
+        "module:internal/checks/attack/render.go",
         "module:internal/checks/aws_account_settings.go",
         "module:internal/checks/aws_agentcore.go",
         "module:internal/checks/aws_analytics.go",

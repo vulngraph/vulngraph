@@ -1,0 +1,76 @@
+# Maintainer-declared labels, not detections. Each technique lists the registry
+# checks that flag a condition that technique relies on, and the non-check
+# engines that surface the same exposure. Names and tactics follow ATT&CK
+# Enterprise v20.1 (attack.mitre.org), where each technique was found on
+# 2026-12-14. Unlisted checks are simply unlabelled.
+version: "v20.1"
+techniques:
+  - id: T1078.004
+    name: "Valid Accounts: Cloud Accounts"
+    tactics: [Initial Access, Persistence, Privilege Escalation, Stealth, Defense Impairment]
+    checks: [aws-iam-root-no-mfa, aws-iam-user-no-mfa, aws-iam-admin-user-key-no-mfa, aws-iam-access-key-old, aws-iam-user-unused-access-key, aws-cognito-user-pool-no-mfa, azure-entra-no-mfa-baseline, aws-iam-user-full-admin, aws-iam-role-full-admin, aws-iam-group-full-admin, aws-iam-policy-full-admin, aws-iam-overprivileged-role]
+    engines: ["Credential exposure graph (exposed_secret nodes, key_exposed_in and holds_secret edges)"]
+  - id: T1110
+    name: "Brute Force"
+    tactics: [Credential Access]
+    checks: [aws-iam-weak-password-policy, aws-cognito-weak-password-policy]
+  - id: T1133
+    name: "External Remote Services"
+    tactics: [Persistence, Initial Access]
+    checks: [aws-security-group-world-open-admin-port, aws-sg-open-all-ports, azure-nsg-all-ports-open-internet, azure-vm-direct-public-ip]
+  - id: T1190
+    name: "Exploit Public-Facing Application"
+    tactics: [Initial Access]
+    checks: [aws-ec2-public-ip, aws-rds-publicly-accessible, aws-redshift-publicly-accessible, aws-lambda-public-access]
+    engines: ["Package and image vulnerability scans matched to OSV, KEV and EPSS, with internet exposure from the graph"]
+  - id: T1199
+    name: "Trusted Relationship"
+    tactics: [Initial Access]
+    checks: [aws-iam-role-cross-account-no-external-id, aws-iam-role-cross-account-readonlyaccess]
+  - id: T1530
+    name: "Data from Cloud Storage"
+    tactics: [Collection]
+    checks: [aws-s3-public-read, gcp-gcs-public-access-not-prevented, oci-bucket-public-read, aws-ebs-snapshot-public, aws-rds-snapshot-public, gcp-snapshot-public]
+  - id: T1537
+    name: "Transfer Data to Cloud Account"
+    tactics: [Exfiltration]
+    checks: [aws-ami-public, aws-ebs-snapshot-public, aws-rds-snapshot-public, aws-s3-policy-cross-account-write]
+  - id: T1552
+    name: "Unsecured Credentials"
+    tactics: [Credential Access]
+    checks: [aws-ec2-userdata-secret, aws-lambda-env-plaintext-secret, aws-ecs-task-definition-plaintext-secret-env, aws-ecs-container-plaintext-secret-env, gcp-function-env-plaintext-secret, gcp-cloudrun-env-plaintext-secret, k8s-pod-secret-in-env, k8s-configmap-plaintext-secret]
+    engines: ["Secret rule pack over repositories, CI, container images and VM disks"]
+  - id: T1552.001
+    name: "Unsecured Credentials: Credentials In Files"
+    tactics: [Credential Access]
+    checks: [aws-ec2-disk-secret, azure-vm-disk-secret]
+    engines: ["VM disk file walk and image content scan against the secret rule pack"]
+  - id: T1552.005
+    name: "Unsecured Credentials: Cloud Instance Metadata API"
+    tactics: [Credential Access]
+    checks: [aws-ec2-imdsv2-not-required, aws-asg-launch-config-imdsv1, aws-ec2-launch-template-imdsv1, aws-eks-node-imdsv1-registry-write, oci-instance-legacy-imds]
+  - id: T1098.003
+    name: "Account Manipulation: Additional Cloud Roles"
+    tactics: [Persistence, Privilege Escalation]
+    engines: ["CIEM privilege-escalation techniques"]
+  - id: T1548.005
+    name: "Abuse Elevation Control Mechanism: Temporary Elevated Cloud Access"
+    tactics: [Privilege Escalation]
+    engines: ["CIEM privilege-escalation techniques"]
+  - id: T1611
+    name: "Escape to Host"
+    tactics: [Privilege Escalation]
+    checks: [k8s-privileged-container, k8s-host-network-pod, aws-ecs-task-definition-privileged, aws-ecs-container-privileged, aws-ecs-task-definition-shares-host-namespace, k8s-pod-host-path-volume]
+  - id: T1685
+    name: "Disable or Modify Tools"
+    tactics: [Defense Impairment]
+    checks: [aws-guardduty-disabled, aws-guardduty-malware-protection-off, aws-guardduty-runtime-monitoring-off, aws-guardduty-s3-protection-off]
+  - id: T1685.002
+    name: "Disable or Modify Tools: Disable or Modify Cloud Log"
+    tactics: [Defense Impairment]
+    checks: [aws-cloudtrail-not-logging, aws-cloudtrail-no-multiregion-trail, aws-cloudtrail-no-log-validation, aws-cloudtrail-no-cloudwatch-logs, aws-cloudtrail-bucket-no-mfa-delete]
+  - id: T1496
+    name: "Resource Hijacking"
+    tactics: [Impact]
+    checks: [aws-ec2-disk-malware, azure-vm-disk-malware]
+    engines: ["VM disk file walk and image content scan against the malware-hash list and rule file"]

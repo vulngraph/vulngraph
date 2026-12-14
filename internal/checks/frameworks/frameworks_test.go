@@ -34,7 +34,7 @@ func TestDocsExampleFrameworksAreValid(t *testing.T) {
 	require.NoError(t, err)
 	fws, err := LoadCustom("../../../docs/frameworks", nil, bs)
 	require.NoError(t, err)
-	require.Len(t, fws, 4)
+	require.Len(t, fws, 5)
 	for _, fw := range fws {
 		require.True(t, strings.HasPrefix(fw.Source, "custom: "), "%s: source %q", fw.ID, fw.Source)
 	}

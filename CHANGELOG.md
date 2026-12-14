@@ -8,6 +8,7 @@ contain breaking changes; they are called out in its entry.
 ## [Unreleased]
 
 ### Added
+- A GDPR technical-safeguards example mapping (`docs/frameworks/gdpr_security.yaml`) for `FRAMEWORKS_DIR`, covering Articles 5, 25, 32 and 33. It is derived by analogy from the HIPAA example, not from a published GDPR mapping, and every mapped requirement is marked so it can fail or show unknown but never pass. HIPAA, PCI DSS, ISO 27001 and SOC 2 examples already existed in the same directory.
 - Two Azure Container Registry checks (`azure-acr-admin-user-enabled`, `azure-acr-anonymous-pull-enabled`) read the new registry assets. An unreported setting is unknown, not clean.
 - The Terraform sweep translates `azurerm_container_registry` and `azurerm_managed_disk` (Azure) and `google_kms_crypto_key` and `google_bigquery_dataset` (GCP), so the matching cloud checks (registry access, disk exportability, key rotation, public and unencrypted datasets) also run on code before deploy. A value the configuration does not state, or a dataset another resource may add access entries to, leaves the setting unknown rather than clean.
 - The secret rule pack grows by 73 provider formats (cloud and CI tokens, AI and developer-platform keys, payment, messaging and webhook secrets, PGP and age keys), about 100 in all. Each is a fixed prefix or shape; there is still no generic entropy or `password=` rule. Every rule has a sample test, and a hit carries a fingerprint, never the value.

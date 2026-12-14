@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/collect/iac"
 )
 
 const tfBackendTF = `
@@ -537,4 +539,58 @@ module "net" { source = "registry/x/aws" }
 
 	require.Len(t, assets, 1)
 	require.Equal(t, "registry/x/aws", assets[0].Metadata["module_source"])
+}
+
+func TestParseTFStateInputs_ModuleBounds(t *testing.T) {
+	t.Run("only directories a local module call points at are stored", func(t *testing.T) {
+		in := parseTFStateInputs(map[string]string{
+			"main.tf":            "module \"s\" {\n  source = \"./modules/store\"\n}\n",
+			"modules/store/a.tf": `resource "aws_s3_bucket" "b" {}` + "\n" + `resource "aws_s3_bucket" "b" {}`,
+			"modules/other/a.tf": `resource "aws_s3_bucket" "o" {}`,
+		})
+		require.Equal(t, map[string][]string{"modules/store": {"aws_s3_bucket.b"}}, in.DirDeclared)
+		require.Zero(t, in.CapDropped)
+	})
+	t.Run("module calls per repo are capped and counted", func(t *testing.T) {
+		files := map[string]string{}
+		for i := 0; i < maxModuleCallsPerRepo/iac.MaxModuleCallsPerFile+2; i++ {
+			files[fmt.Sprintf("d%d/main.tf", i)] = strings.Repeat("module \"a\" {\n  source = \"./a\"\n}\n", iac.MaxModuleCallsPerFile)
+		}
+		in := parseTFStateInputs(files)
+		require.Len(t, in.Modules, maxModuleCallsPerRepo)
+		require.Positive(t, in.CapDropped)
+	})
+}
+
+func TestTFStateCoverage_DroppedModuleInstancesAreNotComplete(t *testing.T) {
+	const backend = `terraform {
+  backend "s3" {
+    bucket = "state-bucket"
+    key    = "org/repo/terraform.tfstate"
+  }
+}
+`
+	reader := &fakeTFStateReader{data: map[string][]byte{
+		"state-bucket/org/repo/terraform.tfstate": []byte(`{"resources":[{"module":"module.ghost","mode":"managed","type":"aws_s3_bucket","name":"b","instances":[{"attributes":{"arn":"arn:aws:s3:::b"}}]}]}`),
+	}}
+	repos := []repo{{FullName: "org/repo", Name: "repo", DefaultBranch: "main"}}
+	run := func(files map[string]string) string {
+		_, _, cov := tfStateFromInputs(context.Background(), repos, func(repo) tfStateInputs { return parseTFStateInputs(files) },
+			reader, nil, fakeConn("conn-1", true, nil), "123456789012")
+		return cov["org/repo"]
+	}
+
+	require.Equal(t, coveragePartial, run(map[string]string{"main.tf": backend + `resource "aws_s3_bucket" "x" {}`}),
+		"an instance in a module no call matches is unattributed, not unowned")
+	require.Equal(t, coverageComplete, run(map[string]string{"main.tf": backend + `resource "aws_s3_bucket" "x" {}` + "\nmodule \"ghost\" {\n  source = \"registry/x/aws\"\n}\n"}))
+}
+
+func TestTFStateCoverage_BoundHitIsPartial(t *testing.T) {
+	reader := &fakeTFStateReader{data: map[string][]byte{"state-bucket/org/repo/terraform.tfstate": []byte(`{"resources":[]}`)}}
+	repos := []repo{{FullName: "org/repo", Name: "repo", DefaultBranch: "main"}}
+	in := parseTFStateInputs(map[string]string{"main.tf": tfBackendTF})
+	in.CapDropped = 3
+	_, _, cov := tfStateFromInputs(context.Background(), repos, func(repo) tfStateInputs { return in },
+		reader, nil, fakeConn("conn-1", true, nil), "123456789012")
+	require.Equal(t, coveragePartial, cov["org/repo"])
 }

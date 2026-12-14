@@ -33,11 +33,17 @@ type ModuleAttribution struct {
 	Ref    string
 }
 
+// MaxModuleCallsPerFile bounds the module blocks read from one .tf file, so a
+// hostile or generated file cannot grow a repo's stored derivation without
+// limit. ParseTFModuleCalls reports when it stopped at the bound.
+const MaxModuleCallsPerFile = 500
+
 var (
-	moduleBlockRe   = regexp.MustCompile(`(?m)^\s*module\s+"([A-Za-z0-9_-]+)"\s*\{`)
-	moduleSourceRe  = regexp.MustCompile(`(?m)^\s*source\s*=\s*"([^"]*)"`)
-	moduleVersionRe = regexp.MustCompile(`(?m)^\s*version\s*=\s*"([^"]*)"`)
-	sourceRefRe     = regexp.MustCompile(`[?&]ref=([^&"]+)`)
+	moduleHeaderRe = regexp.MustCompile(`^module\s+"([A-Za-z0-9_-]+)"\s*\{`)
+	moduleAttrRe   = regexp.MustCompile(`^(source|version)\s*=\s*"([^"]*)"`)
+	sourceRefRe    = regexp.MustCompile(`[?&]ref=([^&"]+)`)
+	// headerWindow bounds how far a header or attribute match may look.
+	headerWindow = 512
 )
 
 // IsLocalModuleSource reports whether a module source is a path inside the
@@ -47,70 +53,147 @@ func IsLocalModuleSource(source string) bool {
 	return strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../")
 }
 
-// ParseTFModuleCalls scans one .tf file for module blocks that carry a literal
-// source. Only the block's own top-level arguments are read, so a `source` key
-// inside a nested map is not mistaken for the module's source.
-func ParseTFModuleCalls(file string, tf []byte) []ModuleCall {
-	text := string(tf)
-	var out []ModuleCall
-	for _, loc := range moduleBlockRe.FindAllStringSubmatchIndex(text, -1) {
-		body := topLevelBody(text[loc[1]:])
-		sm := moduleSourceRe.FindStringSubmatch(body)
-		if sm == nil {
+// ParseTFModuleCalls scans one .tf file, in a single pass, for top-level
+// module blocks that carry a literal source. Strings, comments (# // and
+// block) and heredocs are skipped, so a module header or `source` written
+// inside one is not read, and `source` and `version` count only as
+// attributes of the block itself, not of a nested map. A source containing
+// an interpolation is not a literal and the call is skipped. A block that
+// never closes yields nothing. It stops after MaxModuleCallsPerFile calls and
+// reports true.
+func ParseTFModuleCalls(file string, tf []byte) (calls []ModuleCall, truncated bool) {
+	s := string(tf)
+	var cur *ModuleCall
+	var version string
+	depth := 0
+	lineStart := true
+	window := func(i int) string { return s[i:min(i+headerWindow, len(s))] }
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch c {
+		case '\n':
+			lineStart = true
+			i++
+			continue
+		case ' ', '\t', '\r':
+			i++
 			continue
 		}
-		call := ModuleCall{File: file, Name: text[loc[2]:loc[3]], Source: sm[1], Remote: !IsLocalModuleSource(sm[1])}
-		if rm := sourceRefRe.FindStringSubmatch(sm[1]); rm != nil {
-			call.Ref = rm[1]
-		} else if vm := moduleVersionRe.FindStringSubmatch(body); vm != nil {
-			call.Ref = vm[1]
+		atStart := lineStart
+		lineStart = false
+		next := byte(0)
+		if i+1 < len(s) {
+			next = s[i+1]
 		}
-		out = append(out, call)
-	}
-	return out
-}
-
-// topLevelBody returns the text of a block, up to its closing brace, with
-// everything inside nested braces, strings and comments removed.
-func topLevelBody(s string) string {
-	var b strings.Builder
-	depth := 1
-	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
+		switch {
 		case c == '"':
-			if depth == 1 {
-				b.WriteByte(c)
+			i = skipString(s, i)
+		case c == '#' || (c == '/' && next == '/'):
+			i = skipLine(s, i)
+		case c == '/' && next == '*':
+			end := strings.Index(s[i+2:], "*/")
+			if end < 0 {
+				return calls, false
 			}
-			for i++; i < len(s) && s[i] != '"'; i++ {
-				if s[i] == '\\' {
-					i++
-				}
-				if depth == 1 && i < len(s) {
-					b.WriteByte(s[i])
-				}
-			}
-			if depth == 1 {
-				b.WriteByte('"')
-			}
-		case c == '#' || (c == '/' && i+1 < len(s) && s[i+1] == '/'):
-			for i < len(s) && s[i] != '\n' {
-				i++
-			}
-			if depth == 1 {
-				b.WriteByte('\n')
-			}
+			i += 2 + end + 2
+		case c == '<' && next == '<':
+			i = skipHeredoc(s, i)
 		case c == '{':
 			depth++
+			i++
 		case c == '}':
-			depth--
-			if depth == 0 {
-				return b.String()
+			i++
+			if depth > 0 {
+				depth--
 			}
-		case depth == 1:
-			b.WriteByte(c)
+			if depth == 0 && cur != nil {
+				call := *cur
+				cur = nil
+				if call.Source == "" || strings.Contains(call.Source, "${") {
+					continue
+				}
+				call.Remote = !IsLocalModuleSource(call.Source)
+				if rm := sourceRefRe.FindStringSubmatch(call.Source); rm != nil {
+					call.Ref = rm[1]
+				} else {
+					call.Ref = version
+				}
+				if len(calls) >= MaxModuleCallsPerFile {
+					return calls, true
+				}
+				calls = append(calls, call)
+			}
+		case atStart && depth == 0 && c == 'm':
+			if m := moduleHeaderRe.FindStringSubmatch(window(i)); m != nil {
+				cur = &ModuleCall{File: file, Name: m[1]}
+				version = ""
+				depth = 1
+				i += len(m[0])
+				lineStart = true // a one-line block holds its attribute right after the brace
+				continue
+			}
+			i++
+		case atStart && depth == 1 && cur != nil && (c == 's' || c == 'v'):
+			if m := moduleAttrRe.FindStringSubmatch(window(i)); m != nil {
+				if m[1] == "source" {
+					cur.Source = m[2]
+				} else {
+					version = m[2]
+				}
+			}
+			i++
+		default:
+			i++
 		}
 	}
-	return b.String()
+	return calls, false
+}
+
+// skipString returns the index after the string opening at i. HCL quoted
+// strings end at the line, so an unclosed one cannot swallow the file.
+func skipString(s string, i int) int {
+	for i++; i < len(s) && s[i] != '\n'; i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return i + 1
+		}
+	}
+	return i
+}
+
+// skipLine returns the index of the line's newline.
+func skipLine(s string, i int) int {
+	if end := strings.IndexByte(s[i:], '\n'); end >= 0 {
+		return i + end
+	}
+	return len(s)
+}
+
+// skipHeredoc returns the index after a heredoc whose `<<` is at i, or i+2
+// when what follows is not a heredoc marker.
+func skipHeredoc(s string, i int) int {
+	j := i + 2
+	if j < len(s) && s[j] == '-' {
+		j++
+	}
+	start := j
+	for j < len(s) && (s[j] == '_' || s[j] >= 'A' && s[j] <= 'Z' || s[j] >= 'a' && s[j] <= 'z' || j > start && s[j] >= '0' && s[j] <= '9') {
+		j++
+	}
+	if j == start {
+		return i + 2
+	}
+	marker := s[start:j]
+	for ls := skipLine(s, j) + 1; ls > 0 && ls <= len(s); {
+		le := skipLine(s, ls)
+		if strings.TrimSpace(s[ls:le]) == marker {
+			return le
+		}
+		ls = le + 1
+	}
+	return len(s)
 }
 
 // ModuleIndex attributes state resources inside modules to a repo, from the
@@ -140,48 +223,88 @@ func NewModuleIndex(calls []ModuleCall, declaredByDir map[string][]string) *Modu
 	return idx
 }
 
+type moduleOutcome int
+
+const (
+	outcomeNone moduleOutcome = iota
+	outcomeLocal
+	outcomeRemote
+)
+
+// resolve follows rest from call c: a remote call ends the walk (its inside
+// cannot be read), a local call continues in its directory.
+func (m *ModuleIndex) resolve(c ModuleCall, rest []string, address string) (moduleOutcome, ModuleAttribution) {
+	if c.Remote {
+		return outcomeRemote, ModuleAttribution{Remote: true, Source: c.Source, Ref: c.Ref}
+	}
+	dir := path.Join(path.Dir(c.File), c.Source)
+	if len(rest) == 0 {
+		if _, ok := m.dirs[dir][address]; ok {
+			return outcomeLocal, ModuleAttribution{}
+		}
+		return outcomeNone, ModuleAttribution{}
+	}
+	best, att := outcomeNone, ModuleAttribution{}
+	for _, n := range m.calls {
+		if n.Name != rest[0] || path.Dir(n.File) != dir {
+			continue
+		}
+		o, a := m.resolve(n, rest[1:], address)
+		if o == outcomeLocal {
+			return o, a
+		}
+		if o == outcomeRemote && best == outcomeNone {
+			best, att = o, a
+		}
+	}
+	return best, att
+}
+
 // Attribute resolves a state resource's module path against the repo. The
 // first segment may be a call from any file, since the repo can hold several
 // root modules; each later segment must be a call made from the directory the
 // previous (local) call resolved to. A chain that reaches a remote module
 // stops there: its inside cannot be seen, so the repo is credited as the
 // deployer. A chain of local modules counts only when the last directory
-// declares address. A local chain beats a remote one when both resolve.
+// declares address.
+//
+// A first segment can name different modules in different files (a remote
+// source in one root, a local directory in another). State does not say which
+// root it came from, so such an instance is credited as local only when every
+// candidate resolves local; otherwise it gets the remote attribution if any
+// candidate has one, and is dropped if none does.
 func (m *ModuleIndex) Attribute(modulePath, address string) (ModuleAttribution, bool) {
 	names, ok := ParseModulePath(modulePath)
 	if !ok {
 		return ModuleAttribution{}, false
 	}
+	signatures := map[string]struct{}{}
+	allLocal, anyCandidate := true, false
 	var remote *ModuleAttribution
-	var walk func(names []string, from func(ModuleCall) bool) bool
-	walk = func(names []string, from func(ModuleCall) bool) bool {
-		for _, c := range m.calls {
-			if c.Name != names[0] || !from(c) {
-				continue
-			}
-			if c.Remote {
-				if remote == nil {
-					remote = &ModuleAttribution{Remote: true, Source: c.Source, Ref: c.Ref}
-				}
-				continue
-			}
-			dir := path.Join(path.Dir(c.File), c.Source)
-			if len(names) == 1 {
-				if _, ok := m.dirs[dir][address]; ok {
-					return true
-				}
-				continue
-			}
-			if walk(names[1:], func(n ModuleCall) bool { return path.Dir(n.File) == dir }) {
-				return true
-			}
+	for _, c := range m.calls {
+		if c.Name != names[0] {
+			continue
 		}
-		return false
+		anyCandidate = true
+		sig := "R:" + c.Source
+		if !c.Remote {
+			sig = "L:" + path.Join(path.Dir(c.File), c.Source)
+		}
+		signatures[sig] = struct{}{}
+		o, att := m.resolve(c, names[1:], address)
+		if o != outcomeLocal {
+			allLocal = false
+		}
+		if o == outcomeRemote && remote == nil {
+			remote = &att
+		}
 	}
-	if walk(names, func(ModuleCall) bool { return true }) {
+	switch {
+	case !anyCandidate:
+		return ModuleAttribution{}, false
+	case allLocal:
 		return ModuleAttribution{}, true
-	}
-	if remote != nil {
+	case remote != nil:
 		return *remote, true
 	}
 	return ModuleAttribution{}, false

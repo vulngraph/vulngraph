@@ -181,12 +181,16 @@ declared the same `TYPE.NAME` (the `this` convention makes that common), the mod
 credited to the repo with high confidence on the strength of a block that does not create it.
 
 - **Module calls are parsed** from the `.tf` the collector already fetches: `ParseTFModuleCalls`
-  reads each `module "NAME" { source = "..." }` block (only its own top-level arguments, so a
-  `source` key in a nested map is ignored) and records the calling file, name, `source` and a ref
+  reads each top-level `module "NAME" { source = "..." }` block in one linear pass that skips strings,
+  `#`, `//` and `/* */` comments and heredocs, and takes `source` and `version` only as attributes of the
+  block itself (a `source` key in a nested map, a heredoc or a comment is ignored). It records the calling file, name, `source` and a ref
   (the `ref` query parameter of a git source, else the `version` argument). A source starting
-  `./` or `../` is local; everything else (git, registry, http, s3, gcs) is remote. Each directory's
-  declared addresses are kept beside them. Both ride in the stored derivation, so
-  `derivationVersion` is bumped.
+  `./` or `../` is local; everything else (git, registry, http, s3, gcs) is remote. A source containing
+  `${` is not a literal: the call is skipped, so its instances are dropped and counted. The addresses
+  declared in each directory a local call points at are kept beside the calls (other directories are
+  not stored). Both ride in the stored derivation, so `derivationVersion` is bumped. Bounds:
+  500 calls per file, 2000 per repo, 20000 directory addresses per repo; what a bound drops is counted
+  (a lower bound for a file that hit its own cap) and logged at warn.
 - **Root-module resources are unchanged**: kept when the address is declared anywhere in the repo.
 - **A resource with a module path is kept only when the chain resolves in the repo.** Every
   `module.X` segment (instance keys stripped) must match a call in the repo; the first may be
@@ -198,8 +202,17 @@ credited to the repo with high confidence on the strength of a block that does n
   `module_source` and `module_ref` (the first remote call of the chain) plus `module_path`. A
   local chain that resolves wins over a remote one when both exist.
 - **A module path that matches no call in the repo is dropped**, counted as `module_unmatched` in
-  the ingest coverage summary and logged at debug per resource. It is not credited from a root
-  declaration of the same address.
+  the Info-level ingest coverage summary and logged at debug per resource. It is not credited from a root
+  declaration of the same address. A repo with any such drop, or with a bound hit, has its Terraform
+  coverage downgraded to `partial` rather than `complete`, so a dropped instance reads as unknown, not
+  unowned.
+- **A first segment that names different modules in different files** (remote in one root, `./net` in
+  another, or two different local directories) cannot be tied to a root, because state does not say which
+  root it came from. The instance is `high` only when every candidate resolves local and declares the
+  address; otherwise it gets the remote attribution (medium) if any candidate is remote, and is dropped
+  if none is.
+- **Test, example and fixture directories** are not read by the repo file fetch, so local modules there
+  are never seen and their instances resolve as unmatched.
 - **Edge properties:** `tf_ownership` copies `module_path` (every module instance), `module_source`
   and `module_ref` (remote only) from the `declared_tf_resource` onto the `defined_in` edge, which
   `asset.ResolveOwnership` reads from `graph_edges`. They are not Ladybug rel properties, so there is no
@@ -207,5 +220,4 @@ credited to the repo with high confidence on the strength of a block that does n
 - **Confidence and ADR 089.** The "always high" statement above now holds for root and local-module
   instances only. ADR 089 caps a claim with no declaring path at medium only when it would otherwise
   be high and a CODEOWNERS rule matches; a medium remote-module claim passes through unchanged.
-- **Limit:** a local module is judged by the files in its directory. A module call whose `source`
-  is not a literal is not seen, so its instances are dropped and counted.
+- **Limit:** a local module is judged by the files in its directory.

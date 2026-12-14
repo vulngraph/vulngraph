@@ -1,7 +1,9 @@
 package iac
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,7 +59,8 @@ module "dyn" {
   count = 1
 }
 `
-	got := ParseTFModuleCalls("infra/main.tf", []byte(tf))
+	got, truncated := ParseTFModuleCalls("infra/main.tf", []byte(tf))
+	assert.False(t, truncated)
 	assert.Equal(t, []ModuleCall{
 		{File: "infra/main.tf", Name: "net", Source: "git::https://github.com/org/tf-modules.git//vpc?ref=v3", Ref: "v3", Remote: true},
 		{File: "infra/main.tf", Name: "reg", Source: "terraform-aws-modules/vpc/aws", Ref: "5.1.0", Remote: true},
@@ -138,12 +141,90 @@ func TestModuleIndexAttribute(t *testing.T) {
 	}
 }
 
-func TestModuleIndexAttribute_LocalBeatsRemote(t *testing.T) {
-	idx := NewModuleIndex([]ModuleCall{
-		{File: "a/main.tf", Name: "net", Source: "registry/x/aws", Ref: "1", Remote: true},
-		{File: "b/main.tf", Name: "net", Source: "./net"},
-	}, map[string][]string{"b/net": {"aws_security_group.this"}})
-	got, ok := idx.Attribute("module.net", "aws_security_group.this")
-	require.True(t, ok)
-	assert.Equal(t, ModuleAttribution{}, got)
+func TestModuleIndexAttribute_SameNameDifferentSources(t *testing.T) {
+	remoteCall := ModuleCall{File: "a/main.tf", Name: "net", Source: "registry/x/aws", Ref: "1", Remote: true}
+	localB := ModuleCall{File: "b/main.tf", Name: "net", Source: "./net"}
+	localC := ModuleCall{File: "c/main.tf", Name: "net", Source: "./net"}
+	const addr = "aws_security_group.this"
+
+	t.Run("remote in one root, local in another is at most medium", func(t *testing.T) {
+		idx := NewModuleIndex([]ModuleCall{remoteCall, localB}, map[string][]string{"b/net": {addr}})
+		got, ok := idx.Attribute("module.net", addr)
+		require.True(t, ok)
+		assert.Equal(t, ModuleAttribution{Remote: true, Source: "registry/x/aws", Ref: "1"}, got)
+	})
+	t.Run("two local directories where only one declares it is dropped", func(t *testing.T) {
+		idx := NewModuleIndex([]ModuleCall{localB, localC}, map[string][]string{"b/net": {addr}})
+		_, ok := idx.Attribute("module.net", addr)
+		assert.False(t, ok)
+	})
+	t.Run("two local directories that both declare it stay local", func(t *testing.T) {
+		idx := NewModuleIndex([]ModuleCall{localB, localC}, map[string][]string{"b/net": {addr}, "c/net": {addr}})
+		got, ok := idx.Attribute("module.net", addr)
+		require.True(t, ok)
+		assert.Equal(t, ModuleAttribution{}, got)
+	})
+	t.Run("the same local call in two files stays local", func(t *testing.T) {
+		same := ModuleCall{File: "b/other.tf", Name: "net", Source: "./net"}
+		idx := NewModuleIndex([]ModuleCall{localB, same}, map[string][]string{"b/net": {addr}})
+		got, ok := idx.Attribute("module.net", addr)
+		require.True(t, ok)
+		assert.Equal(t, ModuleAttribution{}, got)
+	})
+}
+
+func TestParseTFModuleCalls_Syntax(t *testing.T) {
+	tests := []struct {
+		name string
+		tf   string
+		want []string // "name=source"
+	}{
+		{"block comment hides a module", "/* module \"x\" {\n source = \"./x\"\n} */\nmodule \"y\" {\n source = \"./y\"\n}\n", []string{"y=./y"}},
+		{"unterminated block comment", "module \"y\" {\n source = \"./y\"\n}\n/* module \"z\" {", []string{"y=./y"}},
+		{"heredoc hides a module", "resource \"a\" \"b\" {\n  user_data = <<EOF\nmodule \"h\" {\n  source = \"./h\"\n}\nEOF\n}\nmodule \"y\" {\n source = \"./y\"\n}\n", []string{"y=./y"}},
+		{"indented heredoc before the real source", "module \"y\" {\n  doc = <<-EOT\n    source = \"./decoy\"\n  EOT\n  source = \"./y\"\n}\n", []string{"y=./y"}},
+		{"source only as a top-level attribute", "module \"y\" {\n  cfg = {\n    source = \"./decoy\"\n  }\n}\n", nil},
+		{"interpolated source is skipped", "module \"y\" {\n source = \"${path.module}/y\"\n}\nmodule \"z\" {\n source = \"./z\"\n}\n", []string{"z=./z"}},
+		{"module header inside a resource is not a header", "resource \"a\" \"b\" {\n module \"y\" {\n source = \"./y\"\n }\n}\n", nil},
+		{"one-line block", "module \"y\" { source = \"./y\" }\n", []string{"y=./y"}},
+		{"unclosed block yields nothing", "module \"y\" {\n source = \"./y\"\n", nil},
+		{"unclosed string stays on its line", "x = \"abc\nmodule \"y\" {\n source = \"./y\"\n}\n", []string{"y=./y"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls, _ := ParseTFModuleCalls("main.tf", []byte(tt.tf))
+			var got []string
+			for _, c := range calls {
+				got = append(got, c.Name+"="+c.Source)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestParseTFModuleCalls_HostileInputIsLinear(t *testing.T) {
+	const mib = 1 << 20
+	inputs := map[string]string{
+		"unclosed headers":    strings.Repeat("module \"a\" {\n", mib/14),
+		"closed headers":      strings.Repeat("module \"a\" {\n source = \"./a\"\n}\n", mib/30),
+		"unclosed heredocs":   strings.Repeat("x = <<EOF\n", mib/10),
+		"unclosed block cmts": strings.Repeat("/* module \"a\" {\n", mib/17),
+		"unclosed strings":    strings.Repeat("module \"a\" { source = \"\n", mib/25),
+		"long whitespace":     "module" + strings.Repeat(" ", mib) + "\"a\" {",
+	}
+	for name, in := range inputs {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			calls, _ := ParseTFModuleCalls("main.tf", []byte(in))
+			assert.Less(t, time.Since(start), 2*time.Second)
+			assert.LessOrEqual(t, len(calls), MaxModuleCallsPerFile)
+		})
+	}
+}
+
+func TestParseTFModuleCalls_FileCap(t *testing.T) {
+	in := strings.Repeat("module \"a\" {\n source = \"./a\"\n}\n", MaxModuleCallsPerFile+10)
+	calls, truncated := ParseTFModuleCalls("main.tf", []byte(in))
+	assert.Len(t, calls, MaxModuleCallsPerFile)
+	assert.True(t, truncated)
 }

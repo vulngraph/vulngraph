@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"sort"
@@ -28,6 +29,14 @@ const tfStateConcurrency = 8 // parallel repos scanned (matches collectIaC/colle
 // Truncation is logged with the skipped count: a silent cap reads as full
 // coverage.
 const maxTFBackendsPerRepo = 64
+
+// Per-repo bounds on what module attribution stores in the derivation. What a
+// bound drops is counted in tfStateInputs.CapDropped and degrades the repo's
+// coverage, so a capped repo never reads as fully attributed.
+const (
+	maxModuleCallsPerRepo = 2000
+	maxModuleDirAddrs     = 20000
+)
 
 // tfStateReader fetches an object's bytes from a connector-scoped S3 bucket,
 // bounded by the caller's size cap. mcp.LiveAWSCallerImpl.GetObject satisfies
@@ -101,8 +110,12 @@ type tfStateInputs struct {
 	// Modules are the module calls found in the repo's .tf files, and
 	// DirDeclared the addresses each directory declares: together they
 	// attribute state resources that live inside a module.
-	Modules     []iac.ModuleCall
+	Modules []iac.ModuleCall
+	// DirDeclared holds only directories a local module call points at.
 	DirDeclared map[string][]string
+	// CapDropped counts module calls and addresses dropped by a bound (a
+	// lower bound for a file that hit its own cap).
+	CapDropped int
 }
 
 // parseTFStateInputs returns sorted, de-duplicated inputs so the result does
@@ -111,26 +124,46 @@ func parseTFStateInputs(files map[string]string) tfStateInputs {
 	var in tfStateInputs
 	declared := map[string]bool{}
 	seenBackend := map[string]bool{}
-	for name, content := range files {
-		if !strings.HasSuffix(name, ".tf") {
-			continue // a variable file declares no resource and no backend
+	dirAddrs := map[string]map[string]struct{}{}
+	dirEntries := 0
+	names := make([]string, 0, len(files))
+	for name := range files {
+		if strings.HasSuffix(name, ".tf") { // a variable file declares no resource and no backend
+			names = append(names, name)
 		}
+	}
+	sort.Strings(names) // so a bound truncates the same way every sweep
+	for _, name := range names {
 		in.HasFiles = true
-		b := []byte(content)
+		b := []byte(files[name])
 		dir := path.Dir(name)
 		for _, addr := range iac.ParseTFResourceAddresses(b) {
 			if !declared[addr] {
 				declared[addr] = true
 				in.Declared = append(in.Declared, addr)
 			}
-			if in.DirDeclared == nil {
-				in.DirDeclared = map[string][]string{}
+			if _, ok := dirAddrs[dir][addr]; ok {
+				continue
 			}
-			if !slices.Contains(in.DirDeclared[dir], addr) {
-				in.DirDeclared[dir] = append(in.DirDeclared[dir], addr)
+			if dirEntries >= maxModuleDirAddrs {
+				in.CapDropped++
+				continue
 			}
+			if dirAddrs[dir] == nil {
+				dirAddrs[dir] = map[string]struct{}{}
+			}
+			dirAddrs[dir][addr] = struct{}{}
+			dirEntries++
 		}
-		in.Modules = append(in.Modules, iac.ParseTFModuleCalls(name, b)...)
+		calls, truncated := iac.ParseTFModuleCalls(name, b)
+		if truncated {
+			in.CapDropped++
+		}
+		if room := maxModuleCallsPerRepo - len(in.Modules); len(calls) > room {
+			in.CapDropped += len(calls) - room
+			calls = calls[:room]
+		}
+		in.Modules = append(in.Modules, calls...)
 		for _, be := range iac.ParseTFBackend(b) {
 			k := be.Bucket + "/" + be.Key
 			if seenBackend[k] {
@@ -140,10 +173,19 @@ func parseTFStateInputs(files map[string]string) tfStateInputs {
 			in.Backends = append(in.Backends, be)
 		}
 	}
-	sort.Strings(in.Declared)
-	for _, addrs := range in.DirDeclared {
-		sort.Strings(addrs)
+	for _, c := range in.Modules {
+		if c.Remote {
+			continue
+		}
+		dir := path.Join(path.Dir(c.File), c.Source)
+		if addrs := dirAddrs[dir]; len(addrs) > 0 && in.DirDeclared[dir] == nil {
+			if in.DirDeclared == nil {
+				in.DirDeclared = map[string][]string{}
+			}
+			in.DirDeclared[dir] = slices.Sorted(maps.Keys(addrs))
+		}
 	}
+	sort.Strings(in.Declared)
 	sort.Slice(in.Modules, func(i, j int) bool {
 		if in.Modules[i].File != in.Modules[j].File {
 			return in.Modules[i].File < in.Modules[j].File
@@ -250,6 +292,7 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 			}
 
 			modules := iac.NewModuleIndex(in.Modules, in.DirDeclared)
+			repoUnmatched := 0
 			var kept []iac.StateResource
 			for _, backend := range backends {
 				accountID, ok := resolveBucketAccount(ctx, bucketAcct, backend.Bucket, stateAccountID)
@@ -316,6 +359,7 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 					if !ok {
 						mu.Lock()
 						moduleUnmatched++
+						repoUnmatched++
 						mu.Unlock()
 						logger.Debug().Str("repo", r.FullName).Str("address", res.StateAddress()).
 							Msg("tfstate: module path matches no module call in the repo; dropped")
@@ -325,8 +369,15 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 					kept = append(kept, res)
 				}
 			}
+			if in.CapDropped > 0 {
+				logger.Warn().Str("repo", r.FullName).Int("dropped", in.CapDropped).
+					Msg("tfstate: module or address bound reached; some module instances cannot be attributed")
+			}
+			// An instance dropped for want of a matching module call, or for a
+			// bound, is unattributed, not unowned.
+			degraded := repoUnmatched > 0 || in.CapDropped > 0
 			switch {
-			case unread == 0:
+			case unread == 0 && !degraded:
 				setCoverage(coverageComplete)
 			case unread < len(in.Backends):
 				setCoverage(coveragePartial)

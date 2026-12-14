@@ -141,6 +141,14 @@ func (f awsNetFields) list(name string) ([]string, bool) {
 	return nil, false
 }
 
+func (f awsNetFields) port(name string) (int32, bool) {
+	n, ok := f.body.Num(f.attr(name), 0, false)
+	if !ok || n < math.MinInt32 || n > math.MaxInt32 {
+		return 0, false
+	}
+	return int32(n), true
+}
+
 // rule adds one rule to s. A rule with protocol -1 carries no ports, as the
 // API reports it.
 func (s *awsNetRuleSet) rule(f awsNetFields) {
@@ -149,12 +157,12 @@ func (s *awsNetRuleSet) rule(f awsNetFields) {
 		s.known = false
 		return
 	}
-	var from, to int64
+	var from, to int32
 	if proto != "-1" {
 		var okFrom, okTo bool
-		from, okFrom = f.body.Num(f.attr("from_port"), 0, false)
-		to, okTo = f.body.Num(f.attr("to_port"), 0, false)
-		if !okFrom || !okTo || from < math.MinInt32 || from > math.MaxInt32 || to < math.MinInt32 || to > math.MaxInt32 {
+		from, okFrom = f.port("from_port")
+		to, okTo = f.port("to_port")
+		if !okFrom || !okTo {
 			s.known = false
 			return
 		}
@@ -177,7 +185,7 @@ func (s *awsNetRuleSet) rule(f awsNetFields) {
 	// group created in the same apply has no ID yet. Sources other than
 	// CIDRs never make a rule world-open, so the rule stays known.
 	refs, _ = f.list("security_groups")
-	s.add(proto, int32(from), int32(to), cidrs, refs, pls)
+	s.add(proto, from, to, cidrs, refs, pls)
 }
 
 // awsNetInline reads a group's inline rules of one direction, in block or

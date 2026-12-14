@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -347,7 +348,13 @@ func registeredRedirect(registered []string, presented string) string {
 		}
 		host := q.Hostname()
 		if port := p.Port(); port != "" {
-			q.Host = net.JoinHostPort(host, port)
+			// Only a TCP port may come from the request. Rebuild the
+			// authority from the registered host and its numeric value.
+			n, err := strconv.ParseUint(port, 10, 16)
+			if err != nil || n == 0 {
+				return ""
+			}
+			q.Host = net.JoinHostPort(host, strconv.FormatUint(n, 10))
 		} else if strings.Contains(host, ":") {
 			q.Host = "[" + host + "]"
 		} else {

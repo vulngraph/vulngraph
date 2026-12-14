@@ -203,7 +203,7 @@ func rdsCluster(r Resource, ix *Index) (translation, bool) {
 		m["log_exports"] = strings.Join(exports, ",")
 	}
 	if n, ok := rdsClusterMembers(r, ix); ok {
-		m["member_count"] = strconv.Itoa(n)
+		m["member_count"] = strconv.FormatInt(n, 10)
 	}
 	t := translation{Meta: m, Name: name(r, "cluster_identifier"), Tags: knownTags(r)}
 	if globalPresence == Unresolved {
@@ -214,21 +214,21 @@ func rdsCluster(r Resource, ix *Index) (translation, bool) {
 
 // rdsClusterMembers counts the aws_rds_cluster_instance resources declared
 // into the cluster, each times its count.
-func rdsClusterMembers(r Resource, ix *Index) (int, bool) {
+func rdsClusterMembers(r Resource, ix *Index) (int64, bool) {
 	members, uncertain := ix.Attached(r, "aws_rds_cluster_instance", "cluster_identifier", "cluster_identifier")
 	if uncertain {
 		return 0, false
 	}
-	n := 0
+	var n int64
 	for _, mem := range members {
 		if _, p := mem.Get("for_each"); p != Unset {
 			return 0, false
 		}
 		c, ok := mem.Num("count", 1, true)
-		if !ok || c < 0 || c > int64(math.MaxInt-n) {
+		if !ok || c < 0 || c > math.MaxInt-n {
 			return 0, false
 		}
-		n += int(c)
+		n += c
 	}
 	return n, true
 }

@@ -243,6 +243,7 @@ contain breaking changes; they are called out in its entry.
 - The Anthropic backend caches the conversation prefix across the steps of a chat tool loop.
 
 ### Changed
+- The CNAPPgoat coverage matrix is re-graded against the current code: container scenarios on VMs move from missing to partial (opt-in disk scan, Docker only, registry-pulled images only), host-miner and container-miner scenarios to partial (a configured hash list and rule file, not a shipped signature set), and vulnerable-container scenarios on managed workloads to covered now that registry-only images are scanned. Now 29 covered, 16 partial and 2 missing of 47 rules, from 28, 9 and 10. The grades are read from the code, not proven by deploying the scenarios.
 
 - Graph: a query that binds more than 10,000 variables and projected items is refused (400): `WITH *`
   repeats every variable in scope, so a 64 KiB query could build a plan of several gigabytes. The plan

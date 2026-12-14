@@ -435,3 +435,15 @@ AWS listener findings evaluate FIPS and post-quantum capability independently. F
 GCP global HTTPS and SSL target proxies currently share an inventory ID format. If the two lists contain the same name, the collector reports a partial sync and withholds that ID. A failed list can also leave the other kind's global IDs ambiguous. Regional HTTPS proxies use region-scoped IDs.
 
 Passive observations require a source that records the selected group. AWS documents `tls_keyexchange` in ALB connection logs, and compatible NGINX TLS terminators can log `$ssl_curve`. Vulngraph does not ingest these handshake records today. [ALB connection log fields](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-connection-logs.html) · [NGINX SSL variables](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#var_ssl_curve)
+
+## Vulnerable-cloud scenario coverage
+
+The CNAPPgoat, CloudGoat and Stratus matrices grade what each scenario plants or does. An upstream inventory pins the scenario names and commit. Run `go test ./internal/checks -run '^TestGoatCoverage' -count=1` to check every mapping offline. The weekly benchmark workflow compares the pins with the upstream directory trees. A wildcard grading a new scenario still requires review.
+
+A grade of `covered` identifies a check or engine expected to detect the condition. To report a **verified detection**, record the exact input or upstream revision, required permissions and switches, the planted condition, its fixed twin, the expected finding and resource IDs, and the command or run that observed them. Record the evidence source, such as a fixture, an emulated API, or a live deployment. A posture finding for permissions that make an attack possible is different from observing that attack execute.
+
+For a **verified agent answer**, exercise the production tool with those observations. Assert the resource IDs, relationship and evidence behind the answer, what it returns when visibility is missing, and how the answer changes after remediation. Where the graph adds context, include two resources with the same scanner finding and different operator answers. Preserve structured results so CI can check them independently of model wording.
+
+Report performance separately. A reproducible scan comparison pins the artifact digests, scanner and advisory versions, resource limits, enabled collectors, and workload. Measure cold and repeat scan time, bytes read or pulled, peak memory, and observation-to-answer latency. Compare competing products only on the same fixtures, with equivalent access and disclosed differences in configuration.
+
+[Scenario matrices](https://github.com/vulngraph/vulngraph/tree/main/internal/checks/goatcoverage) · [MITRE ATT&CK mappings](attack-coverage.md)

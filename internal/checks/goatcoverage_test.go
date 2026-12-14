@@ -2,7 +2,6 @@ package checks
 
 import (
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,13 +23,18 @@ var corpusEnv = map[string]struct {
 	goatcoverage.Stratus:   {"STRATUS_TECHNIQUES_DIR", stratusIDs},
 }
 
-// providerOf returns the provider a rule's scenarios target when the ID begins
-// with one, and "" otherwise (kubernetes, entra-id and eks are not providers).
-func providerOf(match string) string {
-	first := strings.FieldsFunc(match, func(r rune) bool { return r == '-' || r == '.' })[0]
-	switch first {
+// The platform follows the module in CNAPPgoat IDs and comes first in the other corpora.
+func providerOf(name, match string) string {
+	platform, _, _ := strings.Cut(match, ".")
+	if name == goatcoverage.CNAPPgoat {
+		_, match, _ = strings.Cut(match, "-")
+	}
+	if name != goatcoverage.Stratus {
+		platform, _, _ = strings.Cut(match, "-")
+	}
+	switch platform {
 	case "aws", "gcp", "azure":
-		return first
+		return platform
 	}
 	return ""
 }
@@ -47,7 +51,7 @@ func TestGoatCoverageIsWellFormed(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, goatcoverage.Validate(c))
 			for _, r := range c.Rules {
-				platform := providerOf(r.Match)
+				platform := providerOf(name, r.Match)
 				for _, id := range r.CheckIDs {
 					chk, ok := reg.ByID(id)
 					require.True(t, ok, "rule %q names check %q, which is not registered", r.Match, id)
@@ -61,41 +65,47 @@ func TestGoatCoverageIsWellFormed(t *testing.T) {
 	}
 }
 
-// TestGoatCoverageMapsEveryScenario walks a checkout of each corpus and
-// requires every scenario to match a rule, so a scenario added upstream cannot
-// go unjudged, and every rule to match at least one scenario. A corpus without
-// its checkout is skipped.
+// TestGoatCoverageMapsEveryScenario always checks the pinned upstream inventory.
+// The weekly job supplies fresh directory trees to detect additions even when a
+// broad wildcard would automatically match a new technique.
 func TestGoatCoverageMapsEveryScenario(t *testing.T) {
 	for _, name := range goatcoverage.Names() {
 		t.Run(name, func(t *testing.T) {
-			src := corpusEnv[name]
-			dir := os.Getenv(src.env)
-			if dir == "" {
-				t.Skipf("%s is not set", src.env)
-			}
+			data, err := os.ReadFile(filepath.Join("testdata", "goat", name+".txt"))
+			require.NoError(t, err)
+			rev, body, ok := strings.Cut(string(data), "\n")
+			require.True(t, ok)
+			require.Regexp(t, `^# [0-9a-f]{40}$`, rev)
+			ids := strings.Fields(body)
+			require.NotEmpty(t, ids)
+			require.True(t, sort.StringsAreSorted(ids))
 			c, err := goatcoverage.LoadNamed(name)
 			require.NoError(t, err)
-			ids, err := src.ids(dir)
-			require.NoError(t, err)
-			require.NotEmpty(t, ids)
-
-			var unmapped []string
-			for _, id := range ids {
-				if _, ok := c.Match(id); !ok {
-					unmapped = append(unmapped, id)
+			reg := Default()
+			used := map[string]bool{}
+			for i, id := range ids {
+				if i > 0 {
+					require.NotEqual(t, ids[i-1], id)
 				}
-			}
-			require.Empty(t, unmapped, "scenarios with no coverage rule")
-
-			for _, r := range c.Rules {
-				matched := false
-				for _, id := range ids {
-					if ok, _ := path.Match(r.Match, id); ok {
-						matched = true
-						break
+				rule, ok := c.Match(id)
+				require.True(t, ok, "unmapped %s", id)
+				used[rule.Match] = true
+				if platform := providerOf(name, id); platform != "" {
+					for _, checkID := range rule.CheckIDs {
+						check, ok := reg.ByID(checkID)
+						require.True(t, ok, checkID)
+						require.Equal(t, platform, string(check.Provider), "%s maps to %s", id, checkID)
 					}
 				}
-				require.True(t, matched, "rule %q matches no scenario in the corpus", r.Match)
+			}
+			for _, r := range c.Rules {
+				require.True(t, used[r.Match], "rule %q wins no scenario", r.Match)
+			}
+			src := corpusEnv[name]
+			if dir := os.Getenv(src.env); dir != "" {
+				live, err := src.ids(dir)
+				require.NoError(t, err)
+				require.Equal(t, ids, live, "upstream inventory changed; review grades before refreshing the pin")
 			}
 		})
 	}

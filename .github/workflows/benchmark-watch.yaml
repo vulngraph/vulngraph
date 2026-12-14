@@ -104,3 +104,33 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
           fi
+
+  goat-inventories:
+    name: Compare mapped scenarios with upstream inventories
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Fetch scenario directory names without executing upstream code
+        run: |
+          set -eu
+          fetch_tree() {
+            git clone --quiet --filter=blob:none --no-checkout --depth=1 "https://github.com/$1" "$RUNNER_TEMP/$2"
+            git -C "$RUNNER_TEMP/$2" rev-parse HEAD
+            git -C "$RUNNER_TEMP/$2" ls-tree -rd --name-only -z HEAD -- "$3" | (cd "$RUNNER_TEMP/$2" && xargs -0 -r mkdir -p --)
+          }
+          fetch_tree tenable/cnappgoat-scenarios cnappgoat scenarios
+          fetch_tree RhinoSecurityLabs/cloudgoat cloudgoat cloudgoat/scenarios
+          fetch_tree DataDog/stratus-red-team stratus v2/internal/attacktechniques
+      - name: Check scenario additions, removals and mappings
+        run: |
+          CNAPPGOAT_SCENARIOS_DIR="$RUNNER_TEMP/cnappgoat/scenarios" \
+          CLOUDGOAT_SCENARIOS_DIR="$RUNNER_TEMP/cloudgoat/cloudgoat/scenarios" \
+          STRATUS_TECHNIQUES_DIR="$RUNNER_TEMP/stratus/v2/internal/attacktechniques" \
+          go test ./internal/checks -run '^TestGoatCoverage' -count=1

@@ -742,6 +742,20 @@ var mutations = []Mutation{
 		Why:  "the committed frontend derivation drifting from the registry — a frontend reading a stale edge-type set, silently",
 	},
 	{
+		Guard: "TestStarterRules_ParseAndMatchSyntheticSamples", Pkg: "./internal/scanner/contentscan",
+		File: "docs/malware-rules/cryptominers.yar",
+		Old:  "    3 of them\n",
+		New:  "    1 of them\n",
+		Why:  "the option-vocabulary rule fires on a single common word, so any document that mentions an algorithm is reported as malware",
+	},
+	{
+		Guard: "TestStarterRules_SurfaceAsMalwareHits", Pkg: "./internal/scanner/contentscan",
+		File: "docs/malware-rules/cryptominers.yar",
+		Old:  "$pools and $stratum and (",
+		New:  "$pools and $rig and (",
+		Why:  "a pool configuration rule that can no longer match the configuration it describes, so a miner's config file reads as clean",
+	},
+	{
 		Guard: "TestMarkdownDocIsCurrent", Pkg: "./internal/graphschema",
 		File: "docs/graph-schema.md",
 		Old:  "\n### IamRole\n",

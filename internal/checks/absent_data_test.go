@@ -1296,6 +1296,18 @@ func TestChecksNeverFireOnAbsentData(t *testing.T) {
 			unknown:   map[string]string{},
 		},
 		{
+			name: "azure-acr-admin-user-enabled", check: azureACRAdminUser,
+			violating: map[string]string{"admin_user_enabled": "true"},
+			compliant: map[string]string{"admin_user_enabled": "false"},
+			unknown:   map[string]string{},
+		},
+		{
+			name: "azure-acr-anonymous-pull-enabled", check: azureACRAnonymousPull,
+			violating: map[string]string{"anonymous_pull_enabled": "true"},
+			compliant: map[string]string{"anonymous_pull_enabled": "false"},
+			unknown:   map[string]string{},
+		},
+		{
 			name: "azure-vm-disk-secret", check: azureVMDiskSecret,
 			violating: map[string]string{"disk_secrets": "private-key:0123456789abcdef:/home/a/id"},
 			compliant: map[string]string{"disk_secrets": ""},

@@ -116,6 +116,8 @@ var planSplitTypes = map[string]bool{
 	"aws_vpc_security_group_egress_rule": true, "aws_vpc_security_group_ingress_rule": true,
 	"azurerm_kubernetes_cluster_node_pool": true, "azurerm_monitor_diagnostic_setting": true,
 	"azurerm_network_security_rule": true, "azurerm_storage_account_network_rules": true,
+	"google_bigquery_dataset_access": true, "google_bigquery_dataset_iam_binding": true,
+	"google_bigquery_dataset_iam_member": true, "google_bigquery_dataset_iam_policy": true,
 	"google_container_node_pool": true,
 }
 

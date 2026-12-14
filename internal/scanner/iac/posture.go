@@ -68,7 +68,9 @@ var translators = joinTranslators(
 	awsIAMTranslators,
 	gcpTranslators,
 	gcpGKETranslators,
+	gcpDataTranslators,
 	azureTranslators,
+	azureRegistryTranslators,
 	azureWebAppTranslators,
 )
 

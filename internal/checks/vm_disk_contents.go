@@ -12,7 +12,7 @@ import (
 const (
 	diskSecretDescription = "The agentless disk scan found a recognisable credential (cloud key pair, token or private key) in a file on this VM's disk. Anyone who can read the disk, a snapshot of it, or the file on the host can use it."
 	diskSecretRemediation = "Revoke the credential and issue a new one through a secret manager the workload reads at run time, then remove the file. Deleting the file does not revoke the value, and earlier snapshots still hold it."
-	diskMalwareDesc       = "The agentless disk scan found a file on this VM's disk whose SHA-256 is on the configured known-malware list. The match is exact on the file's bytes; it says nothing about whether the file has run."
+	diskMalwareDesc       = "The agentless disk scan found a file on this VM's disk whose SHA-256 is on the configured known-malware list, or that matches a configured malware rule. The match is on the file's bytes; it says nothing about whether the file has run."
 	diskMalwareRemedy     = "Treat the VM as compromised: isolate it, preserve a snapshot for investigation, rotate every credential it could reach, and rebuild it from a known-good image."
 )
 

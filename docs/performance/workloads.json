@@ -358,6 +358,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/checks/azure.go",
+        "module:internal/checks/azure_acr.go",
         "module:internal/checks/azure_aks.go",
         "module:internal/checks/azure_cmk_certs.go",
         "module:internal/checks/azure_databricks.go",
@@ -3935,8 +3936,10 @@
         "module:internal/scanner/iac/translate_aws_services.go",
         "module:internal/scanner/iac/translate_aws_storage.go",
         "module:internal/scanner/iac/translate_azure.go",
+        "module:internal/scanner/iac/translate_azure_registry.go",
         "module:internal/scanner/iac/translate_azure_webapp.go",
         "module:internal/scanner/iac/translate_gcp.go",
+        "module:internal/scanner/iac/translate_gcp_data.go",
         "module:internal/scanner/iac/translate_gcp_gke.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -3959,6 +3962,7 @@
         "module:internal/jobs/imagevuln_prune.go",
         "module:internal/scanner/contentscan/contentscan.go",
         "module:internal/scanner/contentscan/rules.go",
+        "module:internal/scanner/contentscan/rules_more.go",
         "module:internal/scanner/imagevuln/acr.go",
         "module:internal/scanner/imagevuln/baseimage.go",
         "module:internal/scanner/imagevuln/catalogue.go",

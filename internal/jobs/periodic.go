@@ -267,6 +267,16 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 			},
 			&river.PeriodicJobOpts{RunOnStart: true},
 		),
+		// RunOnStart: true — a restart should not leave claims unchecked for up to
+		// an hour, and an unchecked claim reads "verify first". The recheck is
+		// idempotent; the singleton opts keep restarts from stacking copies.
+		river.NewPeriodicJob(
+			river.PeriodicInterval(noteClaimRecheckInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return NoteClaimRecheckArgs{}, scheduledOn(NoteClaimRecheckArgs{}, 28*time.Minute)
+			},
+			&river.PeriodicJobOpts{RunOnStart: true},
+		),
 		// RunOnStart: false — the boot sweep is EnqueueBootCorrelate, called by the
 		// worker itself (the leader may be the scanner, whose boot must not add a
 		// sweep). Unlike the 24h feeds above, a 30m interval cannot be starved by

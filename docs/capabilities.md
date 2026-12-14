@@ -241,12 +241,13 @@ with the same check IDs as the deployed resource ([ADR 102](adr/102-iac-posture-
   passed to modules in the same repository, locals and pure built-in functions (including
   `jsonencode`). `for` expressions, values from resources and data sources, and modules from a
   registry or git are unknown.
-- **Translated types (235 checks settle a declaration):** AWS security groups and their rule
+- **Translated types:** AWS security groups and their rule
   resources, instances, launch templates, load balancers and listeners, EKS, Lambda, EBS, S3 and
   its split resources, RDS instances and clusters, ElastiCache, OpenSearch, KMS, CloudTrail,
   Secrets Manager, SQS, ECR, IAM policies and role trust; GCP storage buckets, firewalls, Cloud
-  SQL, GKE and Compute instances; Azure storage accounts, NSGs and rules, Key Vault, SQL server
-  and AKS.
+  SQL, GKE and Compute instances; Azure storage accounts, NSGs and rules, Key Vault, SQL server,
+  AKS, web and function apps, container registries and managed disks; GCP also KMS keys and
+  BigQuery datasets.
 - **Kubernetes:** pod templates of Deployments, StatefulSets, DaemonSets, Jobs, CronJobs and Pods,
   and Roles, ClusterRoles and their bindings, through the collector's own mappings.
 - **Dockerfiles:** root user, `ADD` from a URL, unpinned base image, a download piped to a shell,
@@ -384,7 +385,8 @@ findings.
   remediated ([ADR 103](adr/103-runtime-events-as-alerts.md)).
 - **Secrets and malware in images, if you opt in.** With `IMAGE_CONTENT_SCAN=on`, the image scan
   searches each file of every layer for provider credentials and, with `IMAGE_MALWARE_SHA256_FILE`,
-  matches file hashes against your offline list. A file a later layer deletes is still searched,
+  matches file hashes against your offline list and, with `MALWARE_RULES_FILE`, against rules in a
+  documented subset of YARA (you supply the rules; none ship). A file a later layer deletes is still searched,
   because the earlier layer still holds it. A finding names the file, line and a fingerprint, never the
   value; a scan that reached a cap says so ([configuration](configuration.md)).
 - **Secrets and malware on VM disks, if you opt in.** With `DISK_SCAN_ENABLED` and

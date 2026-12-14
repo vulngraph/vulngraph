@@ -6,10 +6,26 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // MaxFixRepoCandidates bounds the repo candidates a FixLocation lists.
 const MaxFixRepoCandidates = 5
+
+// maxFixFieldRunes bounds each string a FixLocation carries: paths, patterns,
+// teams and tag values come from repo content and tags, so their length is
+// whatever their author chose.
+const maxFixFieldRunes = 256
+
+// CODEOWNERS states of a repo candidate. Unknown is not "no owner": the file
+// may exist and have been dropped (oversized or truncated, ADR 089), or the
+// repo may not have been read.
+const (
+	CodeownersMatched = "matched"  // a rule names the team
+	CodeownersNoMatch = "no_match" // rules were read and none covers the path
+	CodeownersAbsent  = "absent"   // the repo has no CODEOWNERS file
+	CodeownersUnknown = "unknown"  // not read, or read and not stored
+)
 
 // FixLocation is where a team would fix an asset: every tier's candidate, not
 // only the one ResolveOwnership routes on. Known false means the evidence could
@@ -45,6 +61,7 @@ type FixRepo struct {
 	Confidence  string `json:"confidence"`       // the defined_in edge's confidence
 	Source      string `json:"source,omitempty"` // the correlator rule that drew the edge
 	InInventory bool   `json:"in_inventory"`     // false: the repo's CODEOWNERS could not be consulted
+	Codeowners  string `json:"codeowners"`       // one of the Codeowners* states
 	Team        string `json:"codeowners_team,omitempty"`
 	Pattern     string `json:"codeowners_pattern,omitempty"`
 }
@@ -67,7 +84,7 @@ func ResolveFixLocation(a Asset, ev OwnershipEvidence, tagKeys []string) FixLoca
 	var tagTeam string
 	if v, k := TagOwner(a, tagKeys); v != "" {
 		tagTeam = NormalizeOwner(v)
-		fl.TagOwner = &FixTagOwner{Key: k, Value: v, Team: tagTeam}
+		fl.TagOwner = &FixTagOwner{Key: clipFix(k), Value: clipFix(v), Team: clipFix(tagTeam)}
 	}
 
 	edges, truncated := fixCandidateEdges(ev.DefinedIn)
@@ -75,17 +92,20 @@ func ResolveFixLocation(a Asset, ev OwnershipEvidence, tagKeys []string) FixLoca
 
 	var reasons []string
 	for _, e := range edges {
+		path := e.Properties["path"]
 		r := FixRepo{
-			Repo: e.DstID, Path: e.Properties["path"], Confidence: edgeConfidence(e), Source: e.Properties["rule"],
+			Repo: clipFix(e.DstID), Path: clipFix(path), Confidence: edgeConfidence(e),
+			Source: clipFix(e.Properties["rule"]), Codeowners: CodeownersUnknown,
 		}
 		if repo, ok := ev.Repos[e.DstID]; ok {
 			r.InInventory = true
-			if owner, pattern, found := ParseCodeowners(repo.Metadata[MetaCodeowners]).Owner(r.Path); found {
-				r.Team, r.Pattern = NormalizeOwner(owner), pattern
-			}
+			r.Codeowners, r.Team, r.Pattern = codeownersFor(repo, path)
 		}
-		if tagTeam != "" && r.Team != "" && r.Team != tagTeam {
-			reasons = append(reasons, fmt.Sprintf("tag %s names %q but CODEOWNERS in %s names %q", fl.TagOwner.Key, tagTeam, r.Repo, r.Team))
+		// Only the strongest claims can contradict the tag: a weaker claim (a
+		// shared module, say) naming another team is context, not a conflict.
+		strongest := EdgeConfidenceRank(e) == EdgeConfidenceRank(edges[0])
+		if strongest && tagTeam != "" && r.Team != "" && r.Team != tagTeam {
+			reasons = append(reasons, fmt.Sprintf("tag %s names %q but CODEOWNERS in %s names %q", fl.TagOwner.Key, fl.TagOwner.Team, r.Repo, r.Team))
 		}
 		fl.Repos = append(fl.Repos, r)
 	}
@@ -96,6 +116,30 @@ func ResolveFixLocation(a Asset, ev OwnershipEvidence, tagKeys []string) FixLoca
 		fl.Conflict, fl.ConflictReason = true, strings.Join(reasons, "; ")
 	}
 	return fl
+}
+
+// codeownersFor reads repo's CODEOWNERS state for path: the team and pattern
+// when a rule matches, and which of the Codeowners* states holds.
+func codeownersFor(repo Asset, path string) (state, team, pattern string) {
+	if rules := repo.Metadata[MetaCodeowners]; rules != "" {
+		if owner, pat, found := ParseCodeowners(rules).Owner(path); found {
+			return CodeownersMatched, clipFix(NormalizeOwner(owner)), clipFix(pat)
+		}
+		return CodeownersNoMatch, "", ""
+	}
+	if repo.Metadata[MetaCodeownersFile] == "absent" {
+		return CodeownersAbsent, "", ""
+	}
+	return CodeownersUnknown, "", ""
+}
+
+// clipFix bounds one FixLocation string to maxFixFieldRunes.
+func clipFix(v string) string {
+	if utf8.RuneCountInString(v) <= maxFixFieldRunes {
+		return v
+	}
+	r := []rune(v)
+	return string(r[:maxFixFieldRunes]) + "…"
 }
 
 // unknownFixLocation is the answer when the evidence could not be read.

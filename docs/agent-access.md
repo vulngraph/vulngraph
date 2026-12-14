@@ -295,8 +295,12 @@ owner tag (`tag_owner`), up to five repositories that declare the asset (`repos`
 each with the declaring `path` when known, the edge `confidence`, the correlator that drew it and the
 CODEOWNERS team and pattern), and `winner`, the owner the rest of Vulngraph routes on. `truncated`
 means more repositories claim the asset than are listed. `conflict` is true, with a `conflict_reason`,
-when the evidence disagrees: a tag that names a different team than CODEOWNERS, or several repositories
+when the evidence disagrees: a tag that names a different team than CODEOWNERS on the strongest claim, or several repositories
 with equal-strength claims. Report a conflict instead of picking a side.
+Each repository's `codeowners` says why its team is or is not there: `matched`, `no_match` (rules were
+read and none covers the path), `absent` (the repository has no CODEOWNERS file) or `unknown` (not read,
+or too large to keep). An empty team with `unknown` is not proof that nobody owns the path. Long paths,
+patterns and tag values are cut at 256 characters.
 
 `known: false` means the evidence could not be read, not that nothing claims the asset; `reason` says why.
 A `winner` with source `none` is the affirmative answer that no tier named an owner. Repository names,

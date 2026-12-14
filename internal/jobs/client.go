@@ -484,7 +484,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	if deps.Assets != nil {
 		claimAssets = deps.Assets
 	}
-	river.AddWorker(workers, &NoteClaimRecheckWorker{claims: deps.Claims, assets: claimAssets, tagKeys: deps.ClaimTagKeys, max: deps.ClaimRecheckMax, now: time.Now})
+	river.AddWorker(workers, NewNoteClaimRecheckWorker(deps.Claims, claimAssets, deps.ClaimTagKeys, deps.ClaimRecheckMax))
 	// Always registered: the sweep periodic is unconditional.
 	river.AddWorker(workers, &RuntimeAlertWorker{alerts: deps.RuntimeAlerts})
 	river.AddWorker(workers, &RuntimeAlertSweepWorker{alerts: deps.RuntimeAlerts, inserts: riverRuntimeAlertInserter{}})

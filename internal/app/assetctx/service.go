@@ -34,6 +34,11 @@ type (
 	Notes interface {
 		ForSubject(ctx context.Context, kind, subjectID string) ([]note.Note, error)
 	}
+	// Knowledge reads the declared knowledge claims about an asset that the
+	// caller may see. note.Service implements it.
+	Knowledge interface {
+		KnowledgeFor(ctx context.Context, assetID, accountID string) (*note.Knowledge, error)
+	}
 	// RuntimeEvents reads the sensor events reported for an asset over the last
 	// runtimeevent.Retention. runtimeevent.Reader implements it.
 	RuntimeEvents interface {
@@ -55,6 +60,7 @@ type Service struct {
 	findings     FindingLister
 	suppressions Suppressions  // nil => suppression standing unknown
 	notes        Notes         // nil => notes unknown
+	knowledge    Knowledge     // nil => declared knowledge unknown
 	events       RuntimeEvents // nil => runtime events unknown
 	workloads    *workloadReader
 	impact       ImpactAssets // nil => runtime impact unknown (runtime_impact.go)
@@ -75,6 +81,13 @@ func (s *Service) WithSuppressions(sp Suppressions) *Service {
 // notes_known=false.
 func (s *Service) WithNotes(n Notes) *Service {
 	s.notes = n
+	return s
+}
+
+// WithKnowledge wires the declared-knowledge read. Without it every
+// investigation reports knowledge known=false.
+func (s *Service) WithKnowledge(k Knowledge) *Service {
+	s.knowledge = k
 	return s
 }
 
@@ -204,6 +217,9 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 	}
 
 	s.addNotes(ctx, out, a.ID)
+	if k := note.BlockFor(ctx, s.knowledge, a.ID, a.AccountID); k != nil {
+		out["knowledge"] = k
+	}
 	eventsPart := s.addRuntimeEvents(ctx, out, a)
 
 	blastPart := s.addBlast(ctx, out, a, maxBR)

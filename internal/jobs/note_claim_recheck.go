@@ -75,6 +75,11 @@ type NoteClaimRecheckWorker struct {
 	now     func() time.Time
 }
 
+// NewNoteClaimRecheckWorker builds the worker. max 0 means defaultClaimRecheckMax.
+func NewNoteClaimRecheckWorker(claims ClaimStore, assets ClaimAssets, tagKeys []string, max int) *NoteClaimRecheckWorker {
+	return &NoteClaimRecheckWorker{claims: claims, assets: assets, tagKeys: tagKeys, max: max, now: time.Now}
+}
+
 func (w *NoteClaimRecheckWorker) Timeout(_ *river.Job[NoteClaimRecheckArgs]) time.Duration {
 	return 20 * time.Minute
 }

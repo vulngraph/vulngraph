@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/estatescope"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // Limits on the knowledge block an assistant receives.
@@ -74,6 +75,26 @@ type KnowledgeSubject struct {
 type KnowledgeCheck struct {
 	State     string    `json:"state"`
 	CheckedAt time.Time `json:"checked_at"`
+}
+
+// KnowledgeReader reads the knowledge block for an asset. *Service implements it.
+type KnowledgeReader interface {
+	KnowledgeFor(ctx context.Context, assetID, accountID string) (*Knowledge, error)
+}
+
+// BlockFor is what a context bundle holds under "knowledge": nil to leave the
+// key out (nothing the caller may see), the block, or a known=false block when
+// there is no reader or the read failed. A failed read is never an empty block.
+func BlockFor(ctx context.Context, r KnowledgeReader, assetID, accountID string) *Knowledge {
+	if r == nil {
+		return UnknownKnowledge("no declared-knowledge source is configured")
+	}
+	k, err := r.KnowledgeFor(ctx, assetID, accountID)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", assetID).Msg("note: declared knowledge read failed; knowledge known=false")
+		return UnknownKnowledge("the declared knowledge could not be read")
+	}
+	return k
 }
 
 // UnknownKnowledge is the block for a failed claims read.

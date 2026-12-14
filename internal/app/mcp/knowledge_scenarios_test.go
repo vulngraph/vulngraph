@@ -1,0 +1,325 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/riverqueue/river"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/note"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
+	"github.com/vulngraph/vulngraph/internal/jobs"
+)
+
+// claimRepo is an in-memory note.Repo for the scenarios.
+type claimRepo struct {
+	rows   map[string]note.Note
+	checks map[string]note.AnchorCheck
+}
+
+func (r *claimRepo) InsertIfRoom(_ context.Context, n note.Note, now time.Time, _, _ int) (note.Note, error) {
+	n.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(r.rows)+1)
+	n.CreatedAt = now
+	r.rows[n.ID] = n
+	return n, nil
+}
+func (r *claimRepo) DeleteExpired(context.Context, time.Time) (int64, error) { return 0, nil }
+func (r *claimRepo) ListActive(context.Context, string, string, time.Time) ([]note.Note, error) {
+	return nil, nil
+}
+func (r *claimRepo) Get(context.Context, string) (note.Note, error) {
+	return note.Note{}, note.ErrNotFound
+}
+func (r *claimRepo) Confirm(context.Context, string, string, time.Time) (note.Note, error) {
+	return note.Note{}, note.ErrNotFound
+}
+func (r *claimRepo) Delete(context.Context, string) error { return nil }
+func (r *claimRepo) ListByRelation(context.Context, string, string, string, time.Time, int) ([]note.Note, error) {
+	return nil, nil
+}
+
+func (r *claimRepo) ListClaims(_ context.Context, subjects []note.Subject, now time.Time) ([]note.Note, error) {
+	var out []note.Note
+	for _, n := range r.rows {
+		for _, s := range subjects {
+			if n.IsClaim() && !n.Expired(now) && n.SubjectKind == s.Kind && n.SubjectID == s.ID {
+				out = append(out, n)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (r *claimRepo) ListRecheckClaims(_ context.Context, after string, now time.Time, limit int) ([]note.Note, error) {
+	var out []note.Note
+	for _, n := range r.rows {
+		if note.NeedsCheck(n) && !n.Expired(now) && n.ID > after {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func (r *claimRepo) Checks(_ context.Context, ids []string) (map[string]note.AnchorCheck, error) {
+	out := map[string]note.AnchorCheck{}
+	for _, id := range ids {
+		if c, ok := r.checks[id]; ok {
+			out[id] = c
+		}
+	}
+	return out, nil
+}
+
+func (r *claimRepo) SaveCheck(_ context.Context, c note.AnchorCheck) error {
+	r.checks[c.NoteID] = c
+	return nil
+}
+
+// graphFake is the asset side the handler and the recheck job both read. It
+// is mutable so a scenario can move the repo, delete the asset or break the read.
+type graphFake struct {
+	fakeAssets
+	a        asset.Asset
+	gone     bool
+	repo     string
+	fixError error
+}
+
+func (g *graphFake) GetInventory(_ context.Context, id string) (asset.Asset, error) {
+	if g.gone {
+		return asset.Asset{}, fmt.Errorf("GetInventory: %w", asset.ErrNotFound)
+	}
+	return g.a, nil
+}
+
+func (g *graphFake) FixLocation(context.Context, asset.Asset, []string) (asset.FixLocation, error) {
+	if g.fixError != nil {
+		return asset.FixLocation{Reason: "unreadable"}, g.fixError
+	}
+	return asset.FixLocation{
+		Known:  true,
+		Repos:  []asset.FixRepo{{Repo: g.repo, Path: "main.tf", Codeowners: asset.CodeownersMatched, Team: "payments"}},
+		Winner: &asset.FixWinner{Team: "payments"},
+	}, nil
+}
+
+type scenario struct {
+	t      *testing.T
+	repo   *claimRepo
+	svc    *note.Service
+	graph  *graphFake
+	worker *jobsWorker
+}
+
+type jobsWorker struct{ run func() }
+
+func newScenario(t *testing.T) *scenario {
+	repo := &claimRepo{rows: map[string]note.Note{}, checks: map[string]note.AnchorCheck{}}
+	svc := note.NewService(repo)
+	graph := &graphFake{a: asset.Asset{ID: "a-1", Name: "db", Type: "rds_instance", AccountID: "111", LastSeen: time.Now()}, repo: "acme/infra"}
+	w := jobs.NewNoteClaimRecheckWorker(svc, graph, nil, 0)
+	return &scenario{t: t, repo: repo, svc: svc, graph: graph, worker: &jobsWorker{run: func() {
+		require.NoError(t, w.Work(context.Background(), &river.Job[jobs.NoteClaimRecheckArgs]{}))
+	}}}
+}
+
+func (s *scenario) declare(relation, kind, id, value string, audience ...string) note.Note {
+	s.t.Helper()
+	ctx := auth.ContextWithUser(context.Background(), auth.User{ID: "u1", Email: "admin@b.example", Role: auth.RoleAdmin})
+	n, err := s.svc.Add(ctx, note.NewNote{
+		SubjectKind: kind, SubjectID: id, Author: "admin@b.example", Relation: relation, Value: json.RawMessage(value),
+		Audience: audience, ExpiresAt: time.Now().Add(100 * 24 * time.Hour),
+	})
+	require.NoError(s.t, err)
+	return n
+}
+
+func (s *scenario) recheck() { s.worker.run() }
+
+// context calls get_asset_context for the asset and returns the raw response
+// text and the decoded knowledge block (nil when the key is absent).
+func (s *scenario) context(ctx context.Context) (string, map[string]any) {
+	s.t.Helper()
+	h := NewHandler(s.graph, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{}).WithKnowledge(s.svc)
+	resp := rpcCtx(s.t, ctx, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_asset_context","arguments":{"asset_id":"a-1"}}}`)
+	require.Nil(s.t, resp.Error)
+	text := resultText(s.t, resp)
+	var out map[string]any
+	require.NoError(s.t, json.Unmarshal([]byte(text[strings.Index(text, "{"):strings.LastIndex(text, "}")+1]), &out))
+	k, _ := out["knowledge"].(map[string]any)
+	return text, k
+}
+
+func (k knowledgeView) uses() []string {
+	var out []string
+	for _, c := range k.claims {
+		out = append(out, c["relation"].(string)+":"+c["use"].(string))
+	}
+	return out
+}
+
+type knowledgeView struct {
+	claims   []map[string]any
+	withheld bool
+}
+
+func view(k map[string]any) knowledgeView {
+	var v knowledgeView
+	for _, c := range k["claims"].([]any) {
+		v.claims = append(v.claims, c.(map[string]any))
+	}
+	v.withheld, _ = k["withheld_known"].(bool)
+	return v
+}
+
+func scopedTo(accounts ...string) context.Context {
+	ctx := auth.ContextWithAPIKey(viewerCtx(), auth.APIKeyRecord{ID: "k1", UserID: "u2", Scope: "read", Limits: auth.CredentialLimits{Accounts: accounts}})
+	sc, _ := estatescope.New(accounts)
+	return estatescope.With(ctx, sc)
+}
+
+const deploysFrom = `{"repo":"acme/infra","path":"stacks/db"}`
+
+func TestKnowledgeScenarios(t *testing.T) {
+	cases := []struct {
+		name string
+		run  func(t *testing.T, s *scenario)
+	}{
+		{"a: a declared deploys_from that is checked fresh is an answer", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom)
+			s.recheck()
+			_, k := s.context(viewerCtx())
+			v := view(k)
+			require.Equal(t, []string{"deploys_from:answer"}, v.uses())
+			require.Equal(t, "fresh", v.claims[0]["check"].(map[string]any)["state"])
+			require.Equal(t, map[string]any{"kind": "asset", "id": "a-1"}, v.claims[0]["subject"])
+			require.Equal(t, "acme/infra", v.claims[0]["value"].(map[string]any)["repo"])
+		}},
+		{"b: after the repo moves the claim is verify_first", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom)
+			s.recheck()
+			s.graph.repo = "acme/new-home"
+			s.recheck()
+			_, k := s.context(viewerCtx())
+			v := view(k)
+			require.Equal(t, []string{"deploys_from:verify_first"}, v.uses())
+			require.Equal(t, "changed", v.claims[0]["check"].(map[string]any)["state"])
+		}},
+		{"c1: a deleted asset withholds the claim and says one exists", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom)
+			s.recheck()
+			s.graph.gone = true
+			s.recheck()
+			// The handler itself fails on a missing asset; the knowledge reader is what is asserted.
+			k, err := s.svc.KnowledgeFor(context.Background(), "a-1", "111")
+			require.NoError(t, err)
+			require.Empty(t, k.Claims)
+			require.True(t, k.WithheldKnown)
+			require.Equal(t, note.WithheldReason, k.WithheldReason)
+		}},
+		{"c2: an asset not seen in 48h withholds the claim", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom)
+			s.recheck()
+			s.graph.a.LastSeen = time.Now().Add(-49 * time.Hour)
+			s.recheck()
+			_, k := s.context(viewerCtx())
+			require.Equal(t, true, k["withheld_known"])
+			require.NotContains(t, k, "claims")
+			for _, c := range s.repo.checks {
+				require.Equal(t, "unknown", c.State)
+				require.Equal(t, "not seen in recent syncs", c.Reason, "stale is unknown, never deleted")
+			}
+		}},
+		{"d: a failed fix_location read is unknown and withheld, never an answer", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom)
+			s.graph.fixError = fmt.Errorf("ch down")
+			s.recheck()
+			text, k := s.context(viewerCtx())
+			require.Equal(t, true, k["withheld_known"])
+			require.NotContains(t, k, "claims")
+			require.NotContains(t, text, `"use":"answer"`)
+		}},
+		{"e: a claim past verify_by is verify_first", func(t *testing.T, s *scenario) {
+			n := s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom)
+			s.recheck()
+			n.VerifyBy = time.Now().Add(-time.Hour)
+			s.repo.rows[n.ID] = n
+			_, k := s.context(viewerCtx())
+			require.Equal(t, []string{"deploys_from:verify_first"}, view(k).uses())
+		}},
+		{"f: a scoped caller outside the audience gets the response of an asset with no claims", func(t *testing.T, s *scenario) {
+			empty := newScenario(t)
+			want, _ := empty.context(scopedTo("111"))
+
+			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom, "222")
+			s.declare(note.RelationAccountableTeam, note.SubjectAccount, "111", `{"team":"payments"}`)
+			s.declare(note.RelationGroundRule, note.SubjectEstate, "estate", `{"text":"secret rule"}`, "333")
+			s.recheck()
+			got, k := s.context(scopedTo("111"))
+			require.Nil(t, k)
+			require.Equal(t, want, got, "byte-identical: no key, no count, no withheld_known")
+		}},
+		{"g: a scoped caller inside the audience sees the claim", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom, "111")
+			s.recheck()
+			_, k := s.context(scopedTo("111", "999"))
+			require.Equal(t, []string{"deploys_from:answer"}, view(k).uses())
+		}},
+		{"h: when the credential's scope loses the audience account the claim is hidden on the next call", func(t *testing.T, s *scenario) {
+			s.graph.a.AccountID = "222"
+			s.declare(note.RelationGroundRule, note.SubjectEstate, "estate", `{"text":"use change windows"}`, "111")
+			_, k := s.context(scopedTo("111", "222"))
+			require.Equal(t, []string{"ground_rule:answer"}, view(k).uses())
+
+			_, k = s.context(scopedTo("222"))
+			require.Nil(t, k, "scope shrank to an account outside the audience")
+		}},
+		{"i: a recheck that has not run recently is verify_first, not answer", func(t *testing.T, s *scenario) {
+			n := s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom)
+			s.repo.checks[n.ID] = note.AnchorCheck{NoteID: n.ID, State: note.CheckFresh, CheckedAt: time.Now().Add(-note.CheckFreshWithin - time.Minute)}
+			_, k := s.context(viewerCtx())
+			require.Equal(t, []string{"deploys_from:verify_first"}, view(k).uses())
+		}},
+		{"i2: a claim nobody has rechecked yet is verify_first", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationDeploysFrom, note.SubjectAsset, "a-1", deploysFrom)
+			_, k := s.context(viewerCtx())
+			v := view(k)
+			require.Equal(t, []string{"deploys_from:verify_first"}, v.uses())
+			require.NotContains(t, v.claims[0], "check")
+		}},
+		{"j: an estate ground rule for every credential is visible to a scoped caller", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationGroundRule, note.SubjectEstate, "estate", `{"text":"prod changes need two reviewers"}`, "*")
+			_, k := s.context(scopedTo("111"))
+			v := view(k)
+			require.Equal(t, []string{"ground_rule:answer"}, v.uses())
+			require.Equal(t, map[string]any{"text": "prod changes need two reviewers"}, v.claims[0]["value"])
+		}},
+		{"an unreadable claims store is known false, never an empty list", func(t *testing.T, s *scenario) {
+			h := NewHandler(s.graph, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+				WithLimits(unlimited{}, unlimited{}).WithKnowledge(failingKnowledge{})
+			resp := rpcCtx(t, viewerCtx(), h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_asset_context","arguments":{"asset_id":"a-1"}}}`)
+			text := resultText(t, resp)
+			var out map[string]any
+			require.NoError(t, json.Unmarshal([]byte(text[strings.Index(text, "{"):strings.LastIndex(text, "}")+1]), &out))
+			require.Equal(t, map[string]any{"known": false, "reason": "the declared knowledge could not be read"}, out["knowledge"])
+			require.NotContains(t, text, "pg down", "the error text stays out of the response")
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { tc.run(t, newScenario(t)) })
+	}
+}
+
+type failingKnowledge struct{}
+
+func (failingKnowledge) KnowledgeFor(context.Context, string, string) (*note.Knowledge, error) {
+	return nil, fmt.Errorf("pg down")
+}

@@ -253,7 +253,8 @@ func TestToolsCall_GetAssetContext_BlastKnownness(t *testing.T) {
 func TestToolsCall_GetAssetContext_FixLocation(t *testing.T) {
 	call := func(ctx context.Context, assets AssetReader, id string) map[string]any {
 		t.Helper()
-		h := NewHandler(assets, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil)
+		h := NewHandler(assets, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+			WithKnowledge(newScenario(t).svc)
 		resp := rpcCtx(t, ctx, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_asset_context","arguments":{"asset_id":"`+id+`"}}}`)
 		require.Nil(t, resp.Error)
 		var out map[string]any

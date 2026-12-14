@@ -43,7 +43,7 @@ func (h *Handler) WithResourceResolver(r ResourceResolver, inv Investigator) *Ha
 			"the count is a lower bound. A Kubernetes workload also gets a workload section: internet_exposure confirmed | " +
 			"possible | none with routes (possible is not confirmed); exposure_known, pods_known and image_findings_known " +
 			"false mean NOT MEASURED, and pods_truncated or image_findings_count_at_least true mean a lower bound. Use this first when you receive a GuardDuty " +
-			"alert or any security alert.",
+			"alert or any security alert. " + knowledgeDescription,
 		InputSchema: objSchema(map[string]any{
 			"identifier":       strProp("IP, instance ID, ARN, hostname, or internal asset ID"),
 			"max_blast_radius": intProp("max blast radius nodes to return (default 20)"),

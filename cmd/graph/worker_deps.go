@@ -442,7 +442,11 @@ const registryDialTimeout = 30 * time.Second
 // not silently acquire whatever registry credentials happen to be on the pod
 // and present them to a registry an attacker-influenced image ref names.
 func registryKeychain(getenv func(string) string, connectors connectorLister) authn.Keychain {
-	chain := []authn.Keychain{&imagevuln.ECRKeychain{Tokens: newECRTokenSource(connectors)}, google.Keychain}
+	chain := []authn.Keychain{
+		&imagevuln.ECRKeychain{Tokens: newECRTokenSource(connectors)},
+		&imagevuln.ACRKeychain{Tokens: newACRTokenSource(connectors)},
+		google.Keychain,
+	}
 	if strings.EqualFold(strings.TrimSpace(getenv("IMAGE_REGISTRY_DOCKER_KEYCHAIN")), "true") {
 		chain = append(chain, authn.DefaultKeychain)
 	}

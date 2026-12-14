@@ -1666,6 +1666,8 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "collection:internal/collect/azure:collectACR",
+        "module:internal/collect/azure/acr.go",
         "collection:internal/collect/azure:collectAKS",
         "module:internal/collect/azure/aks.go"
       ],
@@ -3957,6 +3959,7 @@
         "module:internal/jobs/imagevuln_prune.go",
         "module:internal/scanner/contentscan/contentscan.go",
         "module:internal/scanner/contentscan/rules.go",
+        "module:internal/scanner/imagevuln/acr.go",
         "module:internal/scanner/imagevuln/baseimage.go",
         "module:internal/scanner/imagevuln/catalogue.go",
         "module:internal/scanner/imagevuln/content.go",
@@ -5214,6 +5217,7 @@
         "module:cmd/graph/demo.go",
         "module:cmd/graph/diskscan_aws.go",
         "module:cmd/graph/diskscan_cloud.go",
+        "module:cmd/graph/acr_tokens.go",
         "module:cmd/graph/diskscan_demo.go",
         "module:cmd/graph/diskscan_wiring.go",
         "module:cmd/graph/drift_wiring.go",

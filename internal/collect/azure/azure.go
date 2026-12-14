@@ -119,6 +119,16 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		result.MarkComplete(subscriptionID+"/sql:servers", []string{"azure_sql_server"},
 			countTypes(assets, "azure_sql_server"))
 	}
+	// Container registries and their newest images — best-effort: the data plane
+	// needs its own role (AcrPull), and a registry the connector cannot read
+	// says so in images_listed instead of failing the subscription.
+	if ok, assets := appendOrLog(ctx, &result, "containerregistry", func() ([]asset.Asset, []asset.Edge, error) {
+		assets, err := collectACR(ctx, cred, cfg["tenant_id"], subscriptionID, now)
+		return assets, nil, err
+	}); ok {
+		result.MarkComplete(subscriptionID+"/containerregistry:registries", []string{"azure_container_registry"},
+			countTypes(assets, "azure_container_registry"))
+	}
 	// Managed disks — internet-exportability + orphaned-disk posture.
 	if ok, assets := appendOrLog(ctx, &result, "disks", func() ([]asset.Asset, []asset.Edge, error) {
 		assets, err := collectDisks(ctx, cred, subscriptionID, now)

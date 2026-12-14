@@ -105,3 +105,7 @@ certificate validity as unknown. No secret or key material is ever read.
 
 `GET /providers/Microsoft.Subscription/policies/default` can be read by any
 principal in the tenant. No extra grant is needed.
+
+## Container registries
+
+Image listing and scanning for Azure Container Registry needs a data-plane role beyond `Reader`; see [acr-registry-permission.md](acr-registry-permission.md).

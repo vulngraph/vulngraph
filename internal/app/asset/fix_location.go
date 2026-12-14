@@ -23,8 +23,8 @@ type FixLocation struct {
 	// Repos are the defined_in candidates, strongest first, at most
 	// MaxFixRepoCandidates. Truncated means more claims were left out.
 	Repos          []FixRepo `json:"repos,omitempty"`
-	Truncated      bool      `json:"truncated"`
-	Conflict       bool      `json:"conflict"`
+	Truncated      bool      `json:"truncated,omitempty"`
+	Conflict       bool      `json:"conflict,omitempty"`
 	ConflictReason string    `json:"conflict_reason,omitempty"`
 	// Winner is the ResolveOwnership answer: the single source of truth for
 	// routing. Source "none" is an affirmative "no tier named an owner".

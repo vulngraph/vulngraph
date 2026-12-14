@@ -550,14 +550,15 @@ func (s *Service) Execute(ctx context.Context, id string, run RunFunc) (Proposal
 }
 
 // planInScope refuses a plan outside an account-limited caller's accounts,
-// or one whose account the connector does not name.
+// or one whose account the connector does not name. The message never names
+// the account: it would tell the agent where a connector points.
 func planInScope(ctx context.Context, preview executor.PlanPreview) error {
 	scope, ok := estatescope.From(ctx)
 	if !ok {
 		return nil
 	}
 	if preview.Account == "" || !scope.Has(preview.Account) {
-		return fmt.Errorf("%w: the change runs in account %q, which this credential is not limited to", ErrForbidden, preview.Account)
+		return fmt.Errorf("%w: this credential cannot act on that connector", ErrForbidden)
 	}
 	return nil
 }

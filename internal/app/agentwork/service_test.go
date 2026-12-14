@@ -183,6 +183,9 @@ func TestAccountLimitedAgentStaysInItsAccounts(t *testing.T) {
 		svc := NewService(refusingRepo{t: t}, planner{account: account})
 		_, err := svc.Propose(limited, in)
 		require.ErrorIs(t, err, ErrForbidden, "account %q", account)
+		if account != "" {
+			assert.NotContains(t, err.Error(), account, "the refusal must not name the connector's account")
+		}
 	}
 
 	own := Proposal{ID: someID, Agent: "key:k1", ConnectorID: "c1", Action: "ec2_stop", Status: StatusApproved}
@@ -192,6 +195,7 @@ func TestAccountLimitedAgentStaysInItsAccounts(t *testing.T) {
 		return executor.ExecutionResult{}, nil
 	})
 	require.ErrorIs(t, err, ErrForbidden, "the connector now points outside the agent's accounts")
+	assert.NotContains(t, err.Error(), "222")
 }
 
 // An account-limited agent reads another agent's proposal only when its

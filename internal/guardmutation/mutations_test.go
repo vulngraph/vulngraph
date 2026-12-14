@@ -3427,8 +3427,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRedirectURIs", Pkg: "./internal/app/mcpauth",
 		File: "internal/app/mcpauth/service.go",
-		Old:  "\t\tif err == nil && q.Scheme == \"http\" && q.Hostname() == p.Hostname() && q.EscapedPath() == p.EscapedPath() && q.RawQuery == p.RawQuery {\n",
-		New:  "\t\tif err == nil && q.Scheme == \"http\" {\n",
+		Old:  "\t\tif candidate == presented {\n\t\t\treturn candidate\n",
+		New:  "\t\tif candidate != \"\" {\n\t\t\treturn presented\n",
 		Why:  "a code could be sent to any local path or loopback host, not the one the client registered",
 	},
 	{

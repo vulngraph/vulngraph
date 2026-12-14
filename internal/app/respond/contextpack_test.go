@@ -397,3 +397,27 @@ func TestContextNoPeerReaderCannotClearObservedAccess(t *testing.T) {
 	require.Equal(t, "unknown", privileged)
 	require.False(t, pack.Exposure.PeersKnown)
 }
+
+// The provenance owner reads the operator's OWNER_TAG_KEYS, so the reasoner
+// names the owner alerts route to; without them an unknown key reads as no owner.
+func TestProvenanceOwner_UsesConfiguredTagKeys(t *testing.T) {
+	custom := asset.OwnerTagKeys([]string{"cost-center"})
+	tests := []struct {
+		name string
+		tags map[string]string
+		keys []string
+		want string
+	}{
+		{name: "custom key configured", tags: map[string]string{"cost-center": "cc-42"}, keys: custom, want: "cc-42"},
+		{name: "custom key not configured", tags: map[string]string{"cost-center": "cc-42"}, keys: nil, want: ""},
+		{name: "custom key outranks the defaults", tags: map[string]string{"cost-center": "cc-42", "owner": "payments"}, keys: custom, want: "cc-42"},
+		{name: "default key with custom keys configured", tags: map[string]string{"owner": "payments"}, keys: custom, want: "payments"},
+		{name: "default key unchanged by default config", tags: map[string]string{"team": "infra"}, keys: nil, want: "infra"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := packSvc().WithOwnerTagKeys(tt.keys)
+			require.Equal(t, tt.want, svc.provenanceOf(asset.Asset{Tags: tt.tags}).Owner)
+		})
+	}
+}

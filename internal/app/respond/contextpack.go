@@ -456,8 +456,8 @@ func (s *Service) buildIdentityLinks(ctx context.Context, assetID string, br ass
 // resolution (asset.TagOwner) so the reasoner and the finding's routed owner
 // consult the same keys. Raw, not normalised: the value feeds the reason
 // fingerprint, which must not churn.
-func ownerTag(seed asset.Asset) string {
-	v, _ := asset.TagOwner(seed, nil)
+func ownerTag(seed asset.Asset, keys []string) string {
+	v, _ := asset.TagOwner(seed, keys)
 	return v
 }
 
@@ -469,7 +469,7 @@ func (s *Service) provenanceOf(seed asset.Asset) Provenance {
 		Connector:   seed.Metadata["prov_connector_type"],
 		AccountID:   seed.AccountID,
 		Region:      seed.Region,
-		Owner:       ownerTag(seed),
+		Owner:       ownerTag(seed, s.ownerTagKeys),
 		Environment: envTag(seed),
 		AgeBucket:   ageBucket(s.now(), seed),
 		Env:         asset.ClassifyEnvironment(seed),

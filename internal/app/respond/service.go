@@ -122,6 +122,10 @@ type Service struct {
 	epss        EPSSScorer        // live EPSS probability from in-memory cache
 	repoLineage RepositoryLineage // bounded repository dependency and deployment endpoints
 
+	// ownerTagKeys are the owner tag keys the provenance owner reads; nil means
+	// asset.DefaultOwnerTagKeys. Set via WithOwnerTagKeys.
+	ownerTagKeys []string
+
 	// notifier receives each audited decision; the receivers filter (webhook and
 	// Slack take Notifiable decisions, email only parked ones). Nil = disabled.
 	// Set via WithDecisionWebhook.
@@ -166,6 +170,10 @@ func (s *Service) WithEPSS(e EPSSScorer) *Service { s.epss = e; return s }
 
 // WithRepositoryLineage wires bounded endpoint reads for supply-chain findings.
 func (s *Service) WithRepositoryLineage(r RepositoryLineage) *Service { s.repoLineage = r; return s }
+
+// WithOwnerTagKeys sets the owner tag keys (asset.OwnerTagKeys), the same list
+// enrich routes by, so the context pack names the owner alerts go to.
+func (s *Service) WithOwnerTagKeys(keys []string) *Service { s.ownerTagKeys = keys; return s }
 
 // WithDecisionWebhook wires the decision notification. When set, every
 // decision Decision.Notifiable accepts (a non-observe plan, or an observe plan

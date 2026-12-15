@@ -200,6 +200,8 @@ var (
 	ErrTooManyClaims = errors.New("note: the maximum number of unexpired claims is reached")
 	// ErrTooManyAgentNotes: MaxActiveAgentNotes agent-authored notes are unexpired.
 	ErrTooManyAgentNotes = errors.New("note: the maximum number of unexpired agent notes is reached")
+	// ErrGapsUnavailable: no store of knowledge gaps is configured.
+	ErrGapsUnavailable = errors.New("note: knowledge gaps are not available")
 	// ErrNeedsPerson: an API key tried to confirm or delete a note; only a
 	// person on a signed-in session may.
 	ErrNeedsPerson = errors.New("note: a note can only be confirmed or deleted from a signed-in session")

@@ -403,3 +403,41 @@ func toNote(row sqlcgen.Note) Note {
 		ConfirmedAt: row.ConfirmedAt.Time,
 	}
 }
+
+// RecordGap counts one lookup on the UTC day of at, keeping at most
+// MaxGapCredentials distinct credentials for the subject and day.
+func (r *PGRepo) RecordGap(ctx context.Context, at time.Time, g Gap) error {
+	err := r.q.UpsertKnowledgeGap(ctx, sqlcgen.UpsertKnowledgeGapParams{
+		Day: pgtype.Date{Time: at.UTC().Truncate(24 * time.Hour), Valid: true}, SubjectKind: g.SubjectKind, SubjectID: g.SubjectID,
+		Account: g.Account, Credential: g.Credential, MaxCredentials: MaxGapCredentials,
+	})
+	if err != nil {
+		return fmt.Errorf("RecordGap: %w", err)
+	}
+	return nil
+}
+
+// TopGaps returns the subjects looked up since `since` by at least
+// minCredentials distinct credentials, most looked up first.
+func (r *PGRepo) TopGaps(ctx context.Context, since time.Time, minCredentials, limit int) ([]GapRow, error) {
+	rows, err := r.q.TopKnowledgeGaps(ctx, sqlcgen.TopKnowledgeGapsParams{
+		Since: pgtype.Date{Time: since.UTC(), Valid: true}, MinCredentials: int64(minCredentials), MaxRows: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("TopGaps: %w", err)
+	}
+	out := make([]GapRow, len(rows))
+	for i, row := range rows {
+		out[i] = GapRow{SubjectKind: row.SubjectKind, SubjectID: row.SubjectID, Account: row.Account, Lookups: int(row.Lookups), Credentials: int(row.Credentials)}
+	}
+	return out, nil
+}
+
+// DeleteGapsBefore removes the days before `before`.
+func (r *PGRepo) DeleteGapsBefore(ctx context.Context, before time.Time) (int64, error) {
+	n, err := r.q.DeleteKnowledgeGapsBefore(ctx, pgtype.Date{Time: before.UTC(), Valid: true})
+	if err != nil {
+		return 0, fmt.Errorf("DeleteGapsBefore: %w", err)
+	}
+	return n, nil
+}

@@ -72,6 +72,7 @@ type Service struct {
 	attribution AttributionSource // nil = no suggestions
 	accounts    AssetAccounts     // nil = a scoped search sees no asset claims
 	evidence    EvidenceSource    // nil = proposals are refused
+	gapStore    GapStore          // nil = gaps are not listed
 	now         func() time.Time
 	// maxCandidates overrides how many claims a search reads (tests); 0 = MaxActiveClaims.
 	maxCandidates int
@@ -269,6 +270,11 @@ func (s *Service) PurgeExpired(ctx context.Context) (int64, error) {
 	n, err := s.repo.DeleteExpired(ctx, s.now())
 	if err != nil {
 		return 0, fmt.Errorf("PurgeExpired: %w", err)
+	}
+	if s.gapStore != nil {
+		if _, err := s.gapStore.DeleteGapsBefore(ctx, s.now().Add(-gapRetention)); err != nil {
+			return n, fmt.Errorf("PurgeExpired: gaps: %w", err)
+		}
 	}
 	return n, nil
 }

@@ -185,6 +185,8 @@ type graphFake struct {
 	gone     bool
 	repo     string
 	fixError error
+	// noRepos: the fix location is known and no repo declares the asset.
+	noRepos bool
 	// accountTeams is how the account's IaC-attributed resources split by CODEOWNERS team.
 	accountTeams map[string]int
 	accountErr   error
@@ -231,6 +233,9 @@ func (g *graphFake) GetInventory(_ context.Context, id string) (asset.Asset, err
 func (g *graphFake) FixLocation(context.Context, asset.Asset, []string) (asset.FixLocation, error) {
 	if g.fixError != nil {
 		return asset.FixLocation{Reason: "unreadable"}, g.fixError
+	}
+	if g.noRepos {
+		return asset.FixLocation{Known: true}, nil
 	}
 	return asset.FixLocation{
 		Known:  true,

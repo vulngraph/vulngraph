@@ -160,6 +160,7 @@ type Handler struct {
 	examples  []graphschema.Example // nil => the graphschema catalogue (tools_schema.go)
 	ownerTags []string              // owner tag keys for fix_location; nil => asset.DefaultOwnerTagKeys
 	knowledge note.KnowledgeSource  // declared knowledge; nil => knowledge known=false and no ground-rules resource or search_knowledge
+	gaps      note.GapSink          // where a fix-location lookup that found nothing is counted; nil => not counted
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {

@@ -13,7 +13,7 @@ components:
         tags: [notes]
         summary: List unexpired notes or claims, newest first
         description: >
-          Three forms. Without relation or claims it lists one subject's plain
+          Four forms. Without relation or claims it lists one subject's plain
           notes: subject_kind (asset or finding, 400 for account or estate) and
           subject_id are both required. With relation it lists rows of that
           relation across subjects (at most 200), optionally narrowed by
@@ -23,7 +23,14 @@ components:
           remain the response header X-Next-Cursor holds the cursor to pass as
           cursor for the next page, and it is absent on the last page. claims=all
           cannot be combined with relation. A claim carries its use label and its
-          latest recheck. Expired rows are not returned.
+          latest recheck. Expired rows are not returned. An agent's unaccepted
+          proposal is in neither of those listings. With claims=proposed it lists
+          those proposals for review, newest first, each with the declared claims
+          on the same subject and relation that say something else (conflicts),
+          the credential that proposed it (proposed_by) and the evidence it
+          cited; that form is for an admin on a signed-in session only (403 for
+          anyone else, an API key and a credential limited to some accounts
+          included) and takes no limit, cursor or relation.
         parameters:
           - name: subject_kind
             in: query
@@ -41,8 +48,8 @@ components:
           - name: claims
             in: query
             required: false
-            description: all lists every claim relation (not plain notes), paged.
-            schema: { type: string, enum: [all] }
+            description: all lists every claim relation (not plain notes), paged; proposed lists the agents' claim proposals awaiting review (admin session only).
+            schema: { type: string, enum: [all, proposed] }
           - name: limit
             in: query
             required: false
@@ -67,6 +74,7 @@ components:
                   items: { $ref: '#/components/schemas/Note' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
       post:
         operationId: addNote
         tags: [notes]
@@ -150,6 +158,31 @@ components:
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
+    noteGaps:
+      get:
+        operationId: listNoteGaps
+        tags: [notes]
+        summary: Where agents keep asking for a fix location and nothing answers (admin only)
+        description: >
+          Assets an agent asked get_asset_context about over the last 7 days and
+          found no repo candidate (or no readable fix location) and no fresh
+          declared deploys_from, that at least two distinct credentials asked
+          about, most looked up first, at most 50. credentials counts distinct
+          credentials, at most 8 for any one day. Each gap carries the
+          deploys_from suggestion for its account when the account's own IaC
+          supports one; suggestions_known false means the suggestions could not
+          be read, so a gap without one says nothing. Not available to a
+          credential limited to some accounts (403).
+        responses:
+          '200':
+            description: The gaps, most looked up first. An empty list means no subject reached two credentials.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/NoteGaps' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
+
     note:
       delete:
         operationId: deleteNote
@@ -166,22 +199,38 @@ components:
       post:
         operationId: confirmNote
         tags: [notes]
-        summary: Confirm a proposed note (admin only)
+        summary: Confirm a proposed note or accept a proposed claim (admin only)
         description: >
           Records that the signed-in admin vouches for the note. Does not extend
           its expiry. Confirming a confirmed note changes nothing. An API key
           cannot confirm (403): only a person on a signed-in session may. An
           expired note is a 404.
+
+
+          A claim is accepted by the content_hash the person reviewed, sent as
+          if_hash: without it the request is a 400, and with another hash (the
+          claim is not the one reviewed) a 409. The admin who owns the API key
+          that proposed the claim cannot accept it (403); another admin must.
+          Accepting records who and when (confirmed_by, confirmed_at), makes the
+          claim confirmed, and writes the whole claim to the audit trail. A plain
+          note takes no body.
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: false
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfirmNoteRequest' }
         responses:
           '200':
             description: Note confirmed.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/Note' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
 
   schemas:
     NoteSubjectKind:
@@ -210,6 +259,24 @@ components:
         changed_at:
           type: [string, 'null']
           format: date-time
+    NoteEvidence:
+      type: object
+      required: [kind, id]
+      properties:
+        kind:
+          type: string
+          enum: [asset, finding, run]
+        id:
+          type: string
+          description: An asset id or finding id the proposer could read, or its free-form investigation id (kind run).
+    NoteProposedBy:
+      type: object
+      required: [credential_id, credential_name, owner]
+      description: The credential an agent proposed a claim with.
+      properties:
+        credential_id: { type: string }
+        credential_name: { type: string }
+        owner: { type: string, description: The person the credential belongs to. }
     Note:
       type: object
       required: [id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by]
@@ -254,6 +321,56 @@ components:
           $ref: '#/components/schemas/NoteUse'
         check:
           $ref: '#/components/schemas/NoteCheck'
+        content_hash:
+          type: string
+          description: What a claim declares (subject, relation, value, audience). A person sends it as if_hash to accept a proposal.
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/NoteEvidence' }
+          description: What an agent's proposal cited.
+        proposed_by: { $ref: '#/components/schemas/NoteProposedBy' }
+        cited_by_count:
+          type: integer
+          description: How many other credentials proposed the same claim afterwards.
+        conflicts:
+          type: array
+          items: { $ref: '#/components/schemas/Note' }
+          description: With claims=proposed, the declared claims on the same subject and relation that say something else.
+        verified_by_outcome_at:
+          type: string
+          format: date-time
+          description: When a finding on the asset was last fixed after a person attested the claim while the graph still agreed with it.
+    ConfirmNoteRequest:
+      type: object
+      properties:
+        if_hash:
+          type: string
+          description: The content_hash of the claim that was reviewed. Required to accept a claim; a plain note takes none.
+    NoteGap:
+      type: object
+      required: [subject_kind, subject_id, account, lookups, credentials, suggestion]
+      properties:
+        subject_kind: { type: string, enum: [asset] }
+        subject_id: { type: string }
+        account: { type: string, description: 'Empty when the asset has none.' }
+        lookups: { type: integer, description: 'Fix-location lookups over the window that found nothing.' }
+        credentials: { type: integer, description: 'Distinct credentials that looked it up (at most 8 for any one day).' }
+        suggestion:
+          oneOf:
+            - { $ref: '#/components/schemas/NoteSuggestion' }
+            - { type: 'null' }
+    NoteGaps:
+      type: object
+      required: [window_days, min_credentials, gaps, suggestions_known]
+      properties:
+        window_days: { type: integer }
+        min_credentials: { type: integer }
+        gaps:
+          type: array
+          items: { $ref: '#/components/schemas/NoteGap' }
+        suggestions_known:
+          type: boolean
+          description: False when the suggestions could not be read; a gap without one then says nothing.
     NoteSuggestionException:
       type: object
       required: [asset_id, repo]

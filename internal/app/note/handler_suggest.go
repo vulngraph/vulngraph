@@ -73,14 +73,18 @@ func (h *Handler) Suggestions(w http.ResponseWriter, r *http.Request) {
 		UnreadAccounts: append([]string{}, page.Unread...),
 	}
 	for i, s := range page.Items {
-		resp := suggestionResponse{
-			Account: s.Account, Relation: s.Relation, Value: s.Value, Coverage: s.Coverage(),
-			Matching: s.Matching, Total: s.Total, Exceptions: make([]exceptionResponse, len(s.Exceptions)),
-		}
-		for j, e := range s.Exceptions {
-			resp.Exceptions[j] = exceptionResponse(e)
-		}
-		out.Suggestions[i] = resp
+		out.Suggestions[i] = toSuggestionResponse(s)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
+}
+
+func toSuggestionResponse(s Suggestion) suggestionResponse {
+	resp := suggestionResponse{
+		Account: s.Account, Relation: s.Relation, Value: s.Value, Coverage: s.Coverage(),
+		Matching: s.Matching, Total: s.Total, Exceptions: make([]exceptionResponse, len(s.Exceptions)),
+	}
+	for i, e := range s.Exceptions {
+		resp.Exceptions[i] = exceptionResponse(e)
+	}
+	return resp
 }

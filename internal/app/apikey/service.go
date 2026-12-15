@@ -94,7 +94,7 @@ func (s *Service) Create(ctx context.Context, userID, name string, scope Scope, 
 		return APIKey{}, "", fmt.Errorf("Create: %w", err)
 	}
 	if limits.Limited() && (scope == ScopeInventory || scope == ScopeRuntimeEvents || scope == ScopeIaC) {
-		return APIKey{}, "", fmt.Errorf("Create: %w: a single-purpose key takes no tool or account limits", auth.ErrInvalidLimits)
+		return APIKey{}, "", fmt.Errorf("Create: %w: a single-purpose key takes no tool, skill or account limits", auth.ErrInvalidLimits)
 	}
 	now := s.now()
 	limit := now.Add(s.maxLifetime)
@@ -161,6 +161,9 @@ func (s *Service) Verify(ctx context.Context, plaintext string) (APIKey, error) 
 func addLimitDetails(details map[string]any, l Limits) {
 	if l.Tools != nil {
 		details["allowed_tools"] = l.Tools
+	}
+	if l.Skills != nil {
+		details["allowed_skills"] = l.Skills
 	}
 	if l.Accounts != nil {
 		details["allowed_accounts"] = l.Accounts

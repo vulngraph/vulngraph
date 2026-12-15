@@ -102,9 +102,10 @@ func TestCreate_Limits(t *testing.T) {
 	repo := &recordingRepo{}
 	svc := newLifetimeService(repo, now).WithKnownTools(func(n string) bool { return n == "run_cypher" || n == "list_findings" })
 
-	k, _, err := svc.Create(ctx, "u", "agent", ScopeRead, nil, Limits{Tools: []string{"run_cypher", " list_findings"}, Accounts: []string{"111", "111"}})
+	k, _, err := svc.Create(ctx, "u", "agent", ScopeRead, nil, Limits{Tools: []string{"run_cypher", " list_findings"}, Skills: []string{"b-skill", "a-skill", "b-skill"}, Accounts: []string{"111", "111"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"list_findings", "run_cypher"}, repo.createdLimits.Tools)
+	assert.Equal(t, []string{"a-skill", "b-skill"}, repo.createdLimits.Skills)
 	assert.Equal(t, []string{"111"}, repo.createdLimits.Accounts)
 	assert.Equal(t, repo.createdLimits, k.Limits)
 
@@ -113,9 +114,11 @@ func TestCreate_Limits(t *testing.T) {
 	assert.Nil(t, repo.createdLimits.Tools, "no limit stays unlimited")
 
 	for name, l := range map[string]Limits{
-		"empty tools":   {Tools: []string{}},
-		"unknown tool":  {Tools: []string{"drop_everything"}},
-		"blank account": {Accounts: []string{" "}},
+		"empty tools":    {Tools: []string{}},
+		"unknown tool":   {Tools: []string{"drop_everything"}},
+		"blank account":  {Accounts: []string{" "}},
+		"empty skills":   {Skills: []string{}},
+		"bad skill name": {Skills: []string{"Not A Name"}},
 	} {
 		_, _, err := svc.Create(ctx, "u", "agent", ScopeRead, nil, l)
 		assert.ErrorIs(t, err, auth.ErrInvalidLimits, name)

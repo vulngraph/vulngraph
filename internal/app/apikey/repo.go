@@ -68,13 +68,13 @@ func (r *PGRepo) create(ctx context.Context, userID, name string, scope Scope, e
 	lookupID := plaintext[:lookupIDLen]
 
 	const q = `
-		INSERT INTO api_keys (user_id, name, key_hash, prefix, lookup_id, scopes, expires_at, allowed_tools, allowed_accounts)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO api_keys (user_id, name, key_hash, prefix, lookup_id, scopes, expires_at, allowed_tools, allowed_accounts, allowed_skills)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		RETURNING id, created_at`
 
 	var id string
 	var createdAt time.Time
-	err := r.pool.QueryRow(ctx, q, userID, name, hashKey(plaintext), prefix, lookupID, string(scope), expiresAt, limits.Tools, limits.Accounts).
+	err := r.pool.QueryRow(ctx, q, userID, name, hashKey(plaintext), prefix, lookupID, string(scope), expiresAt, limits.Tools, limits.Accounts, limits.Skills).
 		Scan(&id, &createdAt)
 	if err != nil {
 		return APIKey{}, "", fmt.Errorf("Create: insert: %w", err)
@@ -97,7 +97,7 @@ func (r *PGRepo) create(ctx context.Context, userID, name string, scope Scope, e
 // and let the user delete them. The hash and plaintext are never returned.
 func (r *PGRepo) List(ctx context.Context, userID string) ([]APIKey, error) {
 	const q = `
-		SELECT id, user_id, name, prefix, scopes, last_used_at, expires_at, created_at, allowed_tools, allowed_accounts
+		SELECT id, user_id, name, prefix, scopes, last_used_at, expires_at, created_at, allowed_tools, allowed_accounts, allowed_skills
 		FROM   api_keys
 		WHERE  user_id = $1
 		ORDER  BY created_at DESC`
@@ -113,7 +113,7 @@ func (r *PGRepo) List(ctx context.Context, userID string) ([]APIKey, error) {
 		var k APIKey
 		if err := rows.Scan(
 			&k.ID, &k.UserID, &k.Name, &k.Prefix, &k.Scopes,
-			&k.LastUsedAt, &k.ExpiresAt, &k.CreatedAt, &k.Limits.Tools, &k.Limits.Accounts,
+			&k.LastUsedAt, &k.ExpiresAt, &k.CreatedAt, &k.Limits.Tools, &k.Limits.Accounts, &k.Limits.Skills,
 		); err != nil {
 			return nil, fmt.Errorf("List: scan: %w", err)
 		}
@@ -158,7 +158,7 @@ func (r *PGRepo) Verify(ctx context.Context, plaintext string) (APIKey, error) {
 	// access without deleting them.
 	const q = `
 		SELECT k.id, k.user_id, k.name, k.key_hash, k.prefix, k.scopes, k.last_used_at, k.expires_at, k.created_at,
-		       k.allowed_tools, k.allowed_accounts, u.email, u.role, u.created_at, u.admin_since, u.authority_version
+		       k.allowed_tools, k.allowed_accounts, k.allowed_skills, u.email, u.role, u.created_at, u.admin_since, u.authority_version
 		FROM   api_keys k
 		JOIN   users u ON u.id = k.user_id
 		WHERE  u.disabled_at IS NULL
@@ -168,7 +168,7 @@ func (r *PGRepo) Verify(ctx context.Context, plaintext string) (APIKey, error) {
 	var adminSince *time.Time
 	err := r.pool.QueryRow(ctx, q, plaintext[:lookupIDLen]).Scan(
 		&c.key.ID, &c.key.UserID, &c.key.Name, &c.hash, &c.key.Prefix, &c.key.Scopes,
-		&c.key.LastUsedAt, &c.key.ExpiresAt, &c.key.CreatedAt, &c.key.Limits.Tools, &c.key.Limits.Accounts, &c.key.OwnerEmail, &c.key.OwnerRole,
+		&c.key.LastUsedAt, &c.key.ExpiresAt, &c.key.CreatedAt, &c.key.Limits.Tools, &c.key.Limits.Accounts, &c.key.Limits.Skills, &c.key.OwnerEmail, &c.key.OwnerRole,
 		&c.key.OwnerCreatedAt, &adminSince, &c.key.OwnerAuthorityVersion,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {

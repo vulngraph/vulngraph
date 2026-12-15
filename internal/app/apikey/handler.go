@@ -28,8 +28,9 @@ type apiKeyResponse struct {
 	LastUsedAt *time.Time `json:"last_used_at"`
 	ExpiresAt  *time.Time `json:"expires_at"`
 	CreatedAt  time.Time  `json:"created_at"`
-	// AllowedTools and AllowedAccounts are absent when unlimited.
+	// AllowedTools, AllowedSkills and AllowedAccounts are absent when unlimited.
 	AllowedTools    []string `json:"allowed_tools,omitempty"`
+	AllowedSkills   []string `json:"allowed_skills,omitempty"`
 	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
 }
 
@@ -43,9 +44,10 @@ type createRequest struct {
 	Name      string     `json:"name"`
 	Scopes    string     `json:"scopes"`
 	ExpiresAt *time.Time `json:"expires_at"`
-	// AllowedTools and AllowedAccounts limit the key; omitted (null) leaves
-	// that axis unlimited.
+	// AllowedTools, AllowedSkills and AllowedAccounts limit the key; omitted
+	// (null) leaves that axis unlimited.
 	AllowedTools    []string `json:"allowed_tools"`
+	AllowedSkills   []string `json:"allowed_skills"`
 	AllowedAccounts []string `json:"allowed_accounts"`
 }
 
@@ -102,7 +104,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	key, plaintext, err := h.svc.Create(r.Context(), u.ID, req.Name, Scope(req.Scopes), req.ExpiresAt,
-		Limits{Tools: req.AllowedTools, Accounts: req.AllowedAccounts})
+		Limits{Tools: req.AllowedTools, Skills: req.AllowedSkills, Accounts: req.AllowedAccounts})
 	switch {
 	case errors.Is(err, ErrInvalidScope):
 		errs.WriteHTTPError(w, errs.InvalidInput("scope must be one of: read, write, admin, inventory, runtime_events, iac"))
@@ -181,7 +183,7 @@ func toResponse(k APIKey) apiKeyResponse {
 		LastUsedAt:   k.LastUsedAt,
 		ExpiresAt:    k.ExpiresAt,
 		CreatedAt:    k.CreatedAt,
-		AllowedTools: k.Limits.Tools, AllowedAccounts: k.Limits.Accounts,
+		AllowedTools: k.Limits.Tools, AllowedSkills: k.Limits.Skills, AllowedAccounts: k.Limits.Accounts,
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -23,6 +24,7 @@ import (
 // account limit or refuses the call.
 type CredentialLimits struct {
 	Tools    []string
+	Skills   []string
 	Accounts []string
 }
 
@@ -33,15 +35,27 @@ const MaxLimitEntries = 100
 // Azure subscription id 36, an AWS account id 12).
 const maxAccountIDLen = 128
 
+// maxSkillNameLen and skillNameRE are what a skill name is (skill.ValidName).
+const maxSkillNameLen = 64
+
+var skillNameRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
 // ErrInvalidLimits is a CredentialLimits Validate refused.
 var ErrInvalidLimits = errors.New("invalid credential limits")
 
 // Limited reports whether either axis is limited.
-func (l CredentialLimits) Limited() bool { return l.Tools != nil || l.Accounts != nil }
+func (l CredentialLimits) Limited() bool {
+	return l.Tools != nil || l.Skills != nil || l.Accounts != nil
+}
 
 // AllowsTool reports whether the credential may call the MCP tool.
 func (l CredentialLimits) AllowsTool(name string) bool {
 	return l.Tools == nil || slices.Contains(l.Tools, name)
+}
+
+// AllowsSkill reports whether the credential may load the skill.
+func (l CredentialLimits) AllowsSkill(name string) bool {
+	return l.Skills == nil || slices.Contains(l.Skills, name)
 }
 
 // Normalize trims, sorts and deduplicates both lists, keeping nil as nil.
@@ -57,11 +71,12 @@ func (l CredentialLimits) Normalize() CredentialLimits {
 		slices.Sort(out)
 		return slices.Compact(out)
 	}
-	return CredentialLimits{Tools: norm(l.Tools), Accounts: norm(l.Accounts)}
+	return CredentialLimits{Tools: norm(l.Tools), Skills: norm(l.Skills), Accounts: norm(l.Accounts)}
 }
 
 // Validate checks normalized limits: each list is nil or holds 1 to
-// MaxLimitEntries entries, every tool is one knownTool accepts, and every
+// MaxLimitEntries entries, every tool is one knownTool accepts, every skill
+// is a well-formed skill name (it need not be installed yet), and every
 // account id is non-empty printable text without spaces.
 func (l CredentialLimits) Validate(knownTool func(string) bool) error {
 	if l.Tools != nil {
@@ -71,6 +86,16 @@ func (l CredentialLimits) Validate(knownTool func(string) bool) error {
 		for _, t := range l.Tools {
 			if knownTool == nil || !knownTool(t) {
 				return fmt.Errorf("%w: unknown tool %q", ErrInvalidLimits, t)
+			}
+		}
+	}
+	if l.Skills != nil {
+		if len(l.Skills) == 0 || len(l.Skills) > MaxLimitEntries {
+			return fmt.Errorf("%w: skills must list 1 to %d skill names, or be omitted for all", ErrInvalidLimits, MaxLimitEntries)
+		}
+		for _, k := range l.Skills {
+			if !skillNameRE.MatchString(k) || len(k) > maxSkillNameLen {
+				return fmt.Errorf("%w: skill name %q", ErrInvalidLimits, k)
 			}
 		}
 	}

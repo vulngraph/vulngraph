@@ -7392,7 +7392,7 @@ var mutations = []Mutation{
 		Guard: "TestPrecedentsFor_AScopedSplitIsNotCutByThePoolAndSaysWhatIsHidden", Pkg: "./internal/app/codefix",
 		File: "internal/app/codefix/precedent.go",
 		Old:  "\t\tout.ScopeLimited = total(all) > total(channels)\n",
-		New:  "\t\tout.ScopeLimited = false\n",
+		New:  "\t\tout.ScopeLimited = total(all) < 0\n",
 		Why:  "a credential limited to some accounts is shown a smaller picture of how a check was fixed with no word that anything was left out",
 	},
 	{

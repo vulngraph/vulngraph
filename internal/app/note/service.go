@@ -56,9 +56,10 @@ type Auditor interface {
 }
 
 type Service struct {
-	repo  Repo
-	audit Auditor // nil = auditing disabled (unit tests)
-	now   func() time.Time
+	repo        Repo
+	audit       Auditor           // nil = auditing disabled (unit tests)
+	attribution AttributionSource // nil = no suggestions
+	now         func() time.Time
 }
 
 func NewService(repo Repo) *Service { return &Service{repo: repo, now: time.Now} }

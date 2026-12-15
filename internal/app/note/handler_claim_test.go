@@ -38,7 +38,7 @@ func TestAddHandler_AccountAndEstateClaims(t *testing.T) {
 	h, _, _ := newTestHandler()
 	rec := doAdd(h, claimBody("accountable_team", "account", "123456789012", `{"team":"payments"}`, `,"verify_by":"2026-10-15T00:00:00Z"`))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), `"use":"verify_first"`, "an account's team has no recheck until P1b, so it is never an answer")
+	require.Contains(t, rec.Body.String(), `"use":"verify_first"`, "an account claim nobody has rechecked is not an answer")
 
 	rec = doAdd(h, claimBody("runbook", "account", "123456789012", `{"url":"https://wiki.example.com/rb"}`, ``))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())

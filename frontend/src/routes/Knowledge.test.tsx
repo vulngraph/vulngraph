@@ -255,3 +255,81 @@ test("the per-subject cap error is shown inline", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Declare claim" }));
   expect(await screen.findByText("this subject already holds 50 claims")).toBeInTheDocument();
 });
+
+const suggestion = {
+  account: "111122223333",
+  relation: "deploys_from",
+  value: { repo: "acme/infra" },
+  coverage: "412 of 470 resources",
+  matching: 412,
+  total: 470,
+  exceptions: [{ asset_id: "arn:aws:s3:::stray", repo: "acme/legacy", team: "data" }],
+};
+const teamSuggestion = { ...suggestion, relation: "accountable_team", value: { team: "payments" } };
+
+test("suggestions load only when asked, and show coverage and exceptions", async () => {
+  let asked = 0;
+  server.use(
+    http.get("/api/notes/suggestions", () => {
+      asked++;
+      return HttpResponse.json({ suggestions: [suggestion], unread_accounts: [] });
+    }),
+  );
+  await openPage();
+  expect(asked).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "Find suggestions" }));
+  expect(await screen.findByText("· 412 of 470 resources")).toBeInTheDocument();
+  expect(screen.getByText("1 example exceptions")).toBeInTheDocument();
+  expect(screen.getByText("arn:aws:s3:::stray")).toBeInTheDocument();
+  expect(asked).toBe(1);
+});
+
+test("accepting a suggestion posts an ordinary account claim", async () => {
+  let body: Record<string, unknown> = {};
+  server.use(
+    http.get("/api/notes/suggestions", () => HttpResponse.json({ suggestions: [teamSuggestion], unread_accounts: [] })),
+    http.post("/api/notes", async ({ request }) => {
+      body = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ ...base, id: "new", relation: "accountable_team", value: {} }, { status: 201 });
+    }),
+  );
+  await openPage();
+  fireEvent.click(screen.getByRole("button", { name: "Find suggestions" }));
+  await screen.findByText("payments");
+  fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+  await waitFor(() => expect(body.relation).toBe("accountable_team"));
+  expect(body).toMatchObject({ subject_kind: "account", subject_id: "111122223333", value: { team: "payments" }, audience: [] });
+  expect(typeof body.expires_at).toBe("string");
+  expect(typeof body.verify_by).toBe("string");
+});
+
+test("dismissing hides a suggestion without calling the server", async () => {
+  let posted = false;
+  server.use(
+    http.get("/api/notes/suggestions", () => HttpResponse.json({ suggestions: [suggestion], unread_accounts: [] })),
+    http.post("/api/notes", () => {
+      posted = true;
+      return HttpResponse.json({}, { status: 201 });
+    }),
+  );
+  await openPage();
+  fireEvent.click(screen.getByRole("button", { name: "Find suggestions" }));
+  await screen.findByText("· 412 of 470 resources");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByText("· 412 of 470 resources")).not.toBeInTheDocument();
+  expect(screen.getByText("Nothing to suggest.")).toBeInTheDocument();
+  expect(posted).toBe(false);
+});
+
+test("unread accounts and a failed read are said, never shown as nothing to suggest", async () => {
+  server.use(http.get("/api/notes/suggestions", () => HttpResponse.json({ suggestions: [], unread_accounts: ["999"] })));
+  await openPage();
+  fireEvent.click(screen.getByRole("button", { name: "Find suggestions" }));
+  expect(await screen.findByText(/Could not read the resources of 999/)).toBeInTheDocument();
+  expect(screen.queryByText("Nothing to suggest.")).not.toBeInTheDocument();
+});
+
+test("a viewer does not see suggestions", async () => {
+  await openPage("viewer");
+  expect(screen.queryByText("Suggested claims")).not.toBeInTheDocument();
+});

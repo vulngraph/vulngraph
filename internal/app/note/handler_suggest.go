@@ -1,0 +1,86 @@
+package note
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/vulngraph/vulngraph/internal/estatescope"
+	"github.com/vulngraph/vulngraph/pkg/errs"
+	"github.com/vulngraph/vulngraph/pkg/log"
+)
+
+type suggestionResponse struct {
+	Account    string              `json:"account"`
+	Relation   string              `json:"relation"`
+	Value      json.RawMessage     `json:"value"`
+	Coverage   string              `json:"coverage"`
+	Matching   int                 `json:"matching"`
+	Total      int                 `json:"total"`
+	Exceptions []exceptionResponse `json:"exceptions"`
+}
+
+type exceptionResponse struct {
+	AssetID string `json:"asset_id"`
+	Repo    string `json:"repo"`
+	Team    string `json:"team,omitempty"`
+}
+
+type suggestionsResponse struct {
+	Suggestions    []suggestionResponse `json:"suggestions"`
+	NextCursor     string               `json:"next_cursor,omitempty"`
+	UnreadAccounts []string             `json:"unread_accounts"`
+}
+
+// Suggestions proposes account claims the account's own IaC supports. Admin
+// only (gated by the router) and never for a credential limited to some
+// accounts: the proposals cover the whole estate. limit is the number of
+// accounts read (1 to 50, default 20); cursor is the previous page's next_cursor.
+func (h *Handler) Suggestions(w http.ResponseWriter, r *http.Request) {
+	if _, scoped := estatescope.From(r.Context()); scoped {
+		errs.WriteHTTPError(w, errs.Forbidden("suggestions cover every account, so a credential limited to some accounts cannot read them"))
+		return
+	}
+	q := r.URL.Query()
+	limit := DefaultSuggestionAccounts
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			errs.WriteHTTPError(w, errs.InvalidInput("limit must be between 1 and 50"))
+			return
+		}
+		limit = n
+	}
+	page, err := h.svc.Suggestions(r.Context(), q.Get("cursor"), limit)
+	switch {
+	case errors.Is(err, ErrInvalidLimit):
+		errs.WriteHTTPError(w, errs.InvalidInput("limit must be between 1 and 50"))
+		return
+	case errors.Is(err, ErrInvalidCursor):
+		errs.WriteHTTPError(w, errs.InvalidInput("cursor is not one a previous page returned"))
+		return
+	case errors.Is(err, ErrSuggestionsUnavailable):
+		errs.WriteHTTPError(w, errs.Unavailable("suggestions need the asset inventory, which is not configured"))
+		return
+	case err != nil:
+		log.FromContext(r.Context()).Error().Err(err).Msg("note suggestions failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to compute suggestions"))
+		return
+	}
+	out := suggestionsResponse{
+		Suggestions: make([]suggestionResponse, len(page.Items)), NextCursor: page.Next,
+		UnreadAccounts: append([]string{}, page.Unread...),
+	}
+	for i, s := range page.Items {
+		resp := suggestionResponse{
+			Account: s.Account, Relation: s.Relation, Value: s.Value, Coverage: s.Coverage(),
+			Matching: s.Matching, Total: s.Total, Exceptions: make([]exceptionResponse, len(s.Exceptions)),
+		}
+		for j, e := range s.Exceptions {
+			resp.Exceptions[j] = exceptionResponse{AssetID: e.AssetID, Repo: e.Repo, Team: e.Team}
+		}
+		out.Suggestions[i] = resp
+	}
+	writeJSON(r.Context(), w, http.StatusOK, out)
+}

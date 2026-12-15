@@ -114,6 +114,20 @@ For `reviewers` the shares of the declared teams are added together. `use` for a
 follows the same rule as for an asset claim, except that an `unknown` check is `verify_first`, not
 `withheld`: an account the graph cannot compare is not a claim gone bad.
 
+**Suggested declarations.** `GET /api/notes/suggestions` (admin, not for a credential limited to some
+accounts) proposes account claims the account's own IaC already supports, with no model involved. For
+each account with at least 20 IaC-attributed resources (`AccountSuggestMinResources`) it proposes a
+`deploys_from` claim when one repo holds at least 80% of them, and an `accountable_team` claim when
+one CODEOWNERS team does (`AccountSuggestShare`, shares taken as for the recheck above). Each
+suggestion carries the account, relation, value, its coverage ("412 of 470 resources") and up to 5
+resources that disagree. A value the account already declares with that relation is left out. A call
+reads at most `limit` accounts (1 to 50, default 20, in account order) and returns `next_cursor` for the
+following page; accounts whose evidence could not be read come back in `unread_accounts`, never as
+"nothing to suggest". In Settings → Agent knowledge, an admin presses "Find suggestions" (nothing is
+read before that), then Accept posts an ordinary claim through `POST /api/notes`, so the person's
+session attests it, visible to unscoped callers only until they widen the audience; Dismiss hides a
+suggestion on that page.
+
 **Listing.** `GET /api/notes?claims=all` lists every claim relation, newest first, with `use` and
 `check`; narrow with `subject_kind` and `subject_id`, page with `limit` (1 to 200, default 100) and
 `cursor` (the `X-Next-Cursor` response header of the previous page, absent on the last page). Do not

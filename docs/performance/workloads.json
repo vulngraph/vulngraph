@@ -30,6 +30,7 @@
         "browser:AwsOrg",
         "browser:Connectors",
         "browser:Knowledge",
+        "browser:KnowledgeSuggestions",
         "browser:LLMUsage",
         "browser:Mcp",
         "browser:OAuthConsent",
@@ -4733,6 +4734,7 @@
         "http:GET /api/findings/summary",
         "http:GET /api/findings/{id}",
         "http:GET /api/notes",
+        "http:GET /api/notes/suggestions",
         "http:POST /api/findings/{id}/resolve",
         "http:POST /api/findings/{id}/suppress",
         "http:POST /api/findings/{id}/suppress/review",
@@ -4747,6 +4749,7 @@
         "openapi:/api/findings/{id}/suppress",
         "openapi:/api/findings/{id}/suppress/review",
         "openapi:/api/notes",
+        "openapi:/api/notes/suggestions",
         "openapi:/api/notes/{id}",
         "openapi:/api/notes/{id}/confirm"
       ],
@@ -6149,6 +6152,8 @@
       "entries": [
         "module:internal/app/note/claim.go",
         "module:internal/app/note/claim_use.go",
+        "module:internal/app/note/suggest.go",
+        "module:internal/app/note/handler_suggest.go",
         "module:internal/app/note/account.go",
         "module:internal/app/note/domain.go",
         "module:internal/app/note/handler.go",

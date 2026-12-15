@@ -111,6 +111,45 @@ components:
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
 
+    noteSuggestions:
+      get:
+        operationId: listNoteSuggestions
+        tags: [notes]
+        summary: Suggested account claims from the accounts' own IaC (admin only)
+        description: >
+          Reads up to limit accounts (1 to 50, default 20) in account order after
+          cursor that have at least 20 resources attributed to a repo by the
+          Terraform-state or Kubernetes-manifest correlators, and proposes a
+          deploys_from and an accountable_team account claim where one repo or
+          CODEOWNERS team holds at least 80% of them. Tags are never read. A
+          value an account already declares with the same relation is left out.
+          Each suggestion states its coverage and up to 5 resources that
+          disagree. Accounts whose attribution could not be read are listed in
+          unread_accounts, never left looking clean. Declaring a suggestion is
+          an ordinary POST /api/notes by the person, who then attests it. Not
+          available to a credential limited to some accounts (403).
+        parameters:
+          - name: limit
+            in: query
+            required: false
+            description: Accounts to read, 1 to 50; default 20.
+            schema: { type: integer, minimum: 1, maximum: 50 }
+          - name: cursor
+            in: query
+            required: false
+            description: The next_cursor of the previous page.
+            schema: { type: string }
+        responses:
+          '200':
+            description: The suggestions for the accounts read. An empty list is a measured "nothing to suggest" only when unread_accounts is empty.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/NoteSuggestions' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
+
     note:
       delete:
         operationId: deleteNote
@@ -160,11 +199,11 @@ components:
     NoteCheck:
       type: object
       required: [state, checked_at, changed_at]
-      description: The latest recheck of an asset claim against what the graph shows now. changed_at is when the state last changed.
+      description: The latest recheck of an asset or account claim against what the graph shows now. changed_at is when the state last changed.
       properties:
         state:
           type: string
-          description: fresh means the graph's evidence names the declared value; contradicted means the evidence is readable and names something else; missing means the asset is gone from inventory; unknown means the evidence could not be read, or names nothing to compare.
+          description: fresh means the graph's evidence names the declared value; contradicted means the evidence is readable and names something else; missing means the asset is gone from inventory; unknown means the evidence could not be read, or names nothing to compare. For an account claim, unknown is also an account not seen in recent syncs.
           enum: [fresh, contradicted, missing, unknown]
         reason: { type: string }
         checked_at: { type: string, format: date-time }
@@ -215,6 +254,46 @@ components:
           $ref: '#/components/schemas/NoteUse'
         check:
           $ref: '#/components/schemas/NoteCheck'
+    NoteSuggestionException:
+      type: object
+      required: [asset_id, repo]
+      properties:
+        asset_id: { type: string }
+        repo: { type: string, description: 'The repo whose IaC declares the resource instead.' }
+        team: { type: string, description: 'The CODEOWNERS team of that repo, when one was read.' }
+    NoteSuggestion:
+      type: object
+      required: [account, relation, value, coverage, matching, total, exceptions]
+      properties:
+        account: { type: string }
+        relation:
+          type: string
+          enum: [deploys_from, accountable_team]
+        value:
+          type: object
+          additionalProperties: true
+          description: The canonical claim value to declare, {repo} or {team}.
+        coverage: { type: string, description: 'Reads "412 of 470 resources".' }
+        matching: { type: integer, description: 'Resources the value describes.' }
+        total: { type: integer, description: 'IaC-attributed resources of the account the share is taken over (for a team, those whose CODEOWNERS team was read).' }
+        exceptions:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/NoteSuggestionException' }
+    NoteSuggestions:
+      type: object
+      required: [suggestions, unread_accounts]
+      properties:
+        suggestions:
+          type: array
+          items: { $ref: '#/components/schemas/NoteSuggestion' }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
+        unread_accounts:
+          type: array
+          items: { type: string }
+          description: Accounts read in this page whose attribution could not be read.
     AddNoteRequest:
       type: object
       required: [subject_kind, subject_id, expires_at]

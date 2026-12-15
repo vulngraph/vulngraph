@@ -142,6 +142,8 @@ paths:
 
   /api/notes:
     $ref: './domains/note.yaml#/components/pathItems/notes'
+  /api/notes/suggestions:
+    $ref: './domains/note.yaml#/components/pathItems/noteSuggestions'
   /api/notes/{id}:
     $ref: './domains/note.yaml#/components/pathItems/note'
   /api/notes/{id}/confirm:

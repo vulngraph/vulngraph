@@ -297,6 +297,7 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("GET /api/suppressions", authH.RequireAuth(h.Suppress.List))
 
 	mux.HandleFunc("GET /api/notes", authH.RequireAuth(h.Note.List))
+	mux.HandleFunc("GET /api/notes/suggestions", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Note.Suggestions)))
 	mux.HandleFunc("POST /api/notes", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Note.Add)))
 	mux.HandleFunc("POST /api/notes/{id}/confirm", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Note.Confirm))))
 	mux.HandleFunc("DELETE /api/notes/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Note.Delete))))

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,7 +18,13 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-const usage = "usage: graph <serve|worker|scanner|migrate|user|keys|bootstrap|healthcheck|node-posture|scan|demo|savedquery|version>"
+const commandList = "<serve|worker|scanner|migrate|user|keys|bootstrap|healthcheck|node-posture|scan|demo|savedquery|version>"
+
+// usageText names the binary as it was invoked: the release binary is
+// `vulngraph`, the container image keeps `/graph`.
+func usageText(arg0 string) string {
+	return "usage: " + filepath.Base(arg0) + " " + commandList
+}
 
 // version is the release this binary was built from, stamped at build time with
 // -ldflags "-X main.version=<tag>" (Dockerfile ARG VERSION). Unstamped builds
@@ -33,18 +40,18 @@ func main() {
 	defer stop()
 
 	if err := loadEnvFile(os.LookupEnv, os.Setenv); err != nil {
-		fmt.Fprintln(os.Stderr, "graph:", err)
+		fmt.Fprintln(os.Stderr, filepath.Base(os.Args[0])+":", err)
 		os.Exit(1)
 	}
 	if err := run(ctx, os.Args, os.Getenv); err != nil {
-		fmt.Fprintln(os.Stderr, "graph:", err)
+		fmt.Fprintln(os.Stderr, filepath.Base(os.Args[0])+":", err)
 		os.Exit(1)
 	}
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("%s", usage)
+		return fmt.Errorf("%s", usageText(argv0(args)))
 	}
 
 	switch args[1] {
@@ -79,8 +86,15 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 	case "version":
 		return printVersion(os.Stdout)
 	default:
-		return fmt.Errorf("unknown command %q (%s)", args[1], usage)
+		return fmt.Errorf("unknown command %q (%s)", args[1], usageText(args[0]))
 	}
+}
+
+func argv0(args []string) string {
+	if len(args) == 0 {
+		return "graph"
+	}
+	return args[0]
 }
 
 func printVersion(w io.Writer) error {

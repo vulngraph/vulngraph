@@ -1,18 +1,44 @@
 # Quick scan: check one account without the stack
 
-`graph scan <provider>` runs one read-only sweep of an account and prints the
+`vulngraph scan <provider>` runs one read-only sweep of an account and prints the
 findings. It needs no Postgres, no ClickHouse and no LLM key, and it stores
 nothing: credentials are read from the environment and the results exist only
 in the process. Progress goes to stderr, so stdout stays machine-readable.
 
+## Install
+
 ```sh
-export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… AWS_SESSION_TOKEN=…   # temporary STS credentials work
-graph scan aws --region eu-west-1
+curl -fsSL https://github.com/vulngraph/vulngraph/releases/latest/download/install.sh | sh
+vulngraph scan demo
+vulngraph scan aws --region eu-west-1
 ```
 
-`graph scan <provider> -h` lists the flags and the credentials the provider needs.
+The installer downloads the release binary for Linux or macOS (amd64 or arm64), checks its
+sha256 against `checksums.txt`, and verifies the cosign signature on that file when `cosign` is on
+your PATH. It installs `vulngraph` to `/usr/local/bin` if that is writable and to `~/.local/bin`
+otherwise, and never uses sudo. `VULNGRAPH_VERSION=v0.1.0` pins a release; `--dry-run` prints what it
+would download. The release binary is the CLI (`scan`, `user`, `migrate` and the other
+commands); the server is shipped as the container image and the binary carries no web UI.
 
-To see what the output looks like first, `graph scan demo` scans Acme, a fictional AWS account
+Alternatives:
+
+- Container image, nothing installed: `docker run --rm ghcr.io/vulngraph/vulngraph scan demo`
+  (the image's binary is `/graph`, so the command there is `graph scan ...`).
+- From source: `go build -o vulngraph ./cmd/graph`. `go install github.com/vulngraph/vulngraph/cmd/graph@latest`
+  also works but installs the binary as `graph`; every command here works under either name.
+
+Release binaries appear with the first tagged release.
+
+## Scan an account
+
+```sh
+export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… AWS_SESSION_TOKEN=…   # temporary STS credentials work
+vulngraph scan aws --region eu-west-1
+```
+
+`vulngraph scan <provider> -h` lists the flags and the credentials the provider needs.
+
+To see what the output looks like first, `vulngraph scan demo` scans Acme, a fictional AWS account
 bundled with the binary (no credentials, no network). Its findings, and the attack path they
 sit on, are described in [`docs/demo.md`](demo.md).
 

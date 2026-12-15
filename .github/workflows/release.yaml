@@ -11,6 +11,12 @@ name: Release image
 #   - push to main → tags the image `edge` (a rolling "main branch" build).
 # Both triggers build and smoke-test AMD64 and ARM64 natively, then publish one
 # signed multi-platform index. No public tag advances with only one architecture.
+# A `vX.Y.Z` tag also attaches the CLI binaries to the GitHub Release:
+# vulngraph_<version>_<os>_<arch>.tar.gz for linux and darwin on amd64 and
+# arm64, checksums.txt (signed keyless with cosign once the repo is public),
+# and scripts/install.sh as install.sh. The binary is the CLI (scan, user,
+# migrate, ...); the server is shipped as the image, and the binary carries
+# no web UI.
 # The chart's values.yaml defaults image.repository to the upstream image; a
 # fork's release lands under its own owner/repo and the fork overrides
 # image.repository to run it.
@@ -310,8 +316,8 @@ jobs:
             test "$(docker buildx imagetools inspect "${tags[$i]}" --format '{{.Manifest.Digest}}')" = "$DIGEST"
           done
 
-      # The release ships a container image, not binaries; the downloadable
-      # assets are the SBOM, so publish checksums for those.
+      # The image release's own assets are the SBOMs; the CLI binaries and
+      # their checksums are added by the release-binaries job.
       - name: Checksum release assets
         if: github.ref_type == 'tag'
         working-directory: ${{ runner.temp }}/release-image
@@ -327,3 +333,99 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         working-directory: ${{ runner.temp }}/release-image
         run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes graph-linux-amd64.spdx.json graph-linux-arm64.spdx.json SHA256SUMS
+
+  binaries:
+    needs: prepare
+    name: Build CLI binaries
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.12"
+          cache: false
+
+      # Same flags as the Dockerfile. The CLI does not need the web UI, so the
+      # frontend is not built: web/dist stays empty and `vulngraph serve`
+      # answers the UI path with a message that points at the image.
+      - name: Build and package
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            stage="$RUNNER_TEMP/stage-$goos-$goarch"
+            mkdir -p "$stage"
+            GOOS="$goos" GOARCH="$goarch" go build -trimpath \
+              -ldflags="-s -w -X main.version=${VERSION}" \
+              -o "$stage/vulngraph" ./cmd/graph
+            cp LICENSE NOTICE "$stage/"
+            tar --sort=name --owner=0 --group=0 --numeric-owner -czf \
+              "dist/vulngraph_${VERSION#v}_${goos}_${goarch}.tar.gz" -C "$stage" vulngraph LICENSE NOTICE
+          done
+          tar -xzOf "dist/vulngraph_${VERSION#v}_linux_amd64.tar.gz" vulngraph > "$RUNNER_TEMP/vulngraph"
+          chmod +x "$RUNNER_TEMP/vulngraph"
+          test "$("$RUNNER_TEMP/vulngraph" version)" = "$VERSION"
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-binaries
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  release-binaries:
+    needs: [binaries, publish]
+    name: Sign and attach CLI binaries
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # upload assets to the GitHub Release publish created
+      id-token: write # keyless cosign signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-binaries
+          path: ${{ runner.temp }}/release-binaries
+
+      - name: Checksum
+        working-directory: ${{ runner.temp }}/release-binaries
+        run: sha256sum ./*.tar.gz | sed 's| \./| |' > checksums.txt
+
+      # Signing only once the repo is public, for the same reason as the image:
+      # keyless cosign writes to the public Rekor log.
+      - name: Install cosign
+        if: ${{ !github.event.repository.private }}
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign checksums.txt (keyless)
+        if: ${{ !github.event.repository.private }}
+        working-directory: ${{ runner.temp }}/release-binaries
+        run: cosign sign-blob --yes --bundle checksums.txt.bundle checksums.txt
+
+      - name: Attach to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}/release-binaries
+        run: |
+          set -euo pipefail
+          cp "$GITHUB_WORKSPACE/scripts/install.sh" install.sh
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber ./*.tar.gz checksums.txt install.sh
+          if [[ -f checksums.txt.bundle ]]; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber checksums.txt.bundle
+          fi

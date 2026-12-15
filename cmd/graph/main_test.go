@@ -79,3 +79,16 @@ func TestEnvInt(t *testing.T) {
 		})
 	}
 }
+
+func TestUsage_NamesTheInvokedBinary(t *testing.T) {
+	for name, arg0 := range map[string]string{
+		"graph":     "graph",
+		"vulngraph": "/usr/local/bin/vulngraph",
+	} {
+		err := run(context.Background(), []string{arg0}, noEnv)
+		require.ErrorContains(t, err, "usage: "+name+" <serve|")
+
+		err = run(context.Background(), []string{arg0, "frobnicate"}, noEnv)
+		require.ErrorContains(t, err, "usage: "+name+" <serve|")
+	}
+}

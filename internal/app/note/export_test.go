@@ -107,6 +107,16 @@ func TestImportYAML_RoundTripsAsProposalsThatAnotherPersonAccepts(t *testing.T) 
 			require.ErrorIs(t, err, ErrOwnProposal)
 		}
 	})
+	t.Run("the importer's own email cannot accept it under another user id, or without an id", func(t *testing.T) {
+		for _, n := range repo.rows {
+			other := auth.ContextWithUser(context.Background(), auth.User{ID: "u9", Email: "U1@b.example", Role: auth.RoleAdmin})
+			_, err := dst.Confirm(other, n.ID, "u1@b.example", n.ContentHash)
+			require.ErrorIs(t, err, ErrOwnProposal)
+			anon := auth.ContextWithUser(context.Background(), auth.User{Email: "u2@b.example", Role: auth.RoleAdmin})
+			_, err = dst.Confirm(anon, n.ID, "u2@b.example", n.ContentHash)
+			require.ErrorIs(t, err, ErrReviewerUnidentified)
+		}
+	})
 	t.Run("nothing accepts a claim in bulk: each needs the hash that was reviewed", func(t *testing.T) {
 		for _, n := range repo.rows {
 			_, err := dst.Confirm(personCtx("u2"), n.ID, "u2@b.example", "")

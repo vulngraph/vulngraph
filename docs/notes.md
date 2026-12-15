@@ -303,7 +303,7 @@ plain notes, agents' proposals and claims read from repo files (their source is 
 `POST /api/notes/import` takes that YAML (at most 2 MiB, one document, no anchors or aliases, 500 claims read) and
 creates **each entry as a proposal** in the review queue, authored by the importer as a person. Each entry is checked as a
 claim declared by hand and skipped, with its reason in the response, when it does not validate, when the same claim is
-already declared or already waiting, or when the review queue is full (10 per subject, 2,000 in all; imports share a
+already declared or already waiting, or when the review queue is full (5 per subject for the importer, 2,000 in all; imports share a
 200-proposal allowance per person). An import declares nothing, never bulk-attests, and its proposals are served to no
 assistant until accepted. Another admin accepts them one by one with each claim's `content_hash`; the importer cannot accept
 their own import (the rule that stops the owner of an agent's key accepting its proposals, keyed on the user id). An

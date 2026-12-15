@@ -90,7 +90,7 @@ func TestPGRepo_SyncedClaims(t *testing.T) {
 		require.Zero(t, again, "already unread")
 
 		require.NoError(t, repo.RenewSynced(ctx, fact.ID, "blob2", now.Add(2*SyncClaimTTL), true, []string{"111"}, "h1"))
-		accepted, err := repo.Confirm(ctx, lead.ID, "boss", now, []string{"222"}, "h2")
+		accepted, err := repo.Confirm(ctx, lead, "boss", lead.ContentHash, now, DefaultCaps(), []string{"222"}, "h2")
 		require.NoError(t, err)
 		require.Equal(t, []string{"222"}, accepted.Audience)
 		require.NoError(t, repo.RenewSynced(ctx, lead.ID, "blob2", now.Add(2*SyncClaimTTL), false, []string{"*"}, "h3"))

@@ -15,16 +15,24 @@ import (
 // readable through two failed runs, and an account claim's check reads it hourly.
 const accountIaCRollupInterval = time.Hour
 
+const (
+	// queueRollup is the rollup's own lane: a run may take up to its 30-minute
+	// timeout, and on the claims lane it would hold up the recheck that reads it.
+	queueRollup = "rollup"
+	// rollupWorkers: one estate aggregation at a time.
+	rollupWorkers = 1
+)
+
 // AccountIaCRollupArgs recomputes how each account's resources split across the
 // repos that declare them, for the account claim recheck and the suggestions.
 type AccountIaCRollupArgs struct{}
 
 func (AccountIaCRollupArgs) Kind() string { return "account_iac_rollup" }
 
-// InsertOpts: a periodic singleton on the claims lane, ahead of the recheck that
-// reads its rows. MaxAttempts 2: the next hourly tick is the real retry.
+// InsertOpts: a periodic singleton on its own lane, scheduled ahead of the
+// recheck that reads its rows. MaxAttempts 2: the next hourly tick is the real retry.
 func (AccountIaCRollupArgs) InsertOpts() river.InsertOpts {
-	return periodicSingletonOpts(queueClaims, 2)
+	return periodicSingletonOpts(queueRollup, 2)
 }
 
 // IaCRollupRefresher recomputes the rollup. *asset.Service implements it.

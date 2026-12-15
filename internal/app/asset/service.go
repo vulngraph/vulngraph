@@ -62,7 +62,7 @@ type Repo interface {
 	ImageBases(ctx context.Context) ([]ImageBase, error)
 	EstateIaCGroups(ctx context.Context, limit int) ([]RollupRow, error)
 	WriteAccountIaCRollup(ctx context.Context, rows []RollupRow) error
-	AccountIaCRollup(ctx context.Context, accounts []string) ([]RollupRow, error)
+	AccountIaCRollup(ctx context.Context, accounts []string, limit int) ([]RollupRow, error)
 	AttributedAccounts(ctx context.Context, after string, minResources, limit int) ([]string, error)
 }
 

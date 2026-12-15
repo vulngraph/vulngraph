@@ -8,7 +8,8 @@
 -- edge names no file (Terraform state edges never do) and for the paths a repo has
 -- beyond the 20 largest, so the rows of one repo add up to its resources. A row
 -- with repo '' says the account had more than 200 repos and the smaller ones were
--- left out. Every row of a run carries the run's computed_at; a reader treats
+-- left out. A row with repo '__run__' closes an account's run: it is written after the
+-- account's other rows and its resources is how many of them the run wrote. Every row of a run carries the run's computed_at; a reader treats
 -- an account whose newest computed_at is older than 3 hours as unknown, so a
 -- failed job cannot leave old rows looking current. Rows expire after 7 days.
 CREATE TABLE account_iac_rollup (

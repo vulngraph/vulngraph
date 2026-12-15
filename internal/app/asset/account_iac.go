@@ -59,10 +59,17 @@ func (s *Service) RefreshAccountIaCRollup(ctx context.Context) (RollupStats, err
 	if len(groups) > rollupMaxGroups {
 		return RollupStats{}, fmt.Errorf("RefreshAccountIaCRollup: more than %d account, repo and path groups", rollupMaxGroups)
 	}
-	rows := foldRollup(groups, s.now())
+	at := s.now()
+	rows := foldRollup(groups, at)
 	if len(rows) > 0 {
 		if err := s.repo.WriteAccountIaCRollup(ctx, rows); err != nil {
 			return RollupStats{}, fmt.Errorf("RefreshAccountIaCRollup: %w", err)
+		}
+		// The markers go in last, in their own insert: an account whose data rows
+		// were only partly stored has no marker for this run, and readers keep
+		// to a run that has one.
+		if err := s.repo.WriteAccountIaCRollup(ctx, runMarkers(rows, at)); err != nil {
+			return RollupStats{}, fmt.Errorf("RefreshAccountIaCRollup: markers: %w", err)
 		}
 	}
 	accounts := map[string]bool{}
@@ -153,6 +160,29 @@ func foldRollup(groups []RollupRow, at time.Time) []RollupRow {
 	return out
 }
 
+// runMarkers closes each account's rows of a run: a marker row stamped with the
+// run's time whose resources is the number of data rows written for the account.
+func runMarkers(rows []RollupRow, at time.Time) []RollupRow {
+	count := map[string]int{}
+	seen := map[string]time.Time{}
+	for _, r := range rows {
+		count[r.Account]++
+		if r.NewestSeen.After(seen[r.Account]) {
+			seen[r.Account] = r.NewestSeen
+		}
+	}
+	accounts := make([]string, 0, len(count))
+	for a := range count {
+		accounts = append(accounts, a)
+	}
+	slices.Sort(accounts)
+	out := make([]RollupRow, len(accounts))
+	for i, a := range accounts {
+		out[i] = RollupRow{Account: a, Repo: RollupRunMarker, Resources: count[a], NewestSeen: seen[a], ComputedAt: at}
+	}
+	return out
+}
+
 func capSamples(ids []string) []string {
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
@@ -163,30 +193,50 @@ func capSamples(ids []string) []string {
 }
 
 // AccountAttributions reads the current rollup of each account, with the
-// CODEOWNERS team of every repo and path. An account with no current rollup is
-// absent from the result.
+// CODEOWNERS team of every repo and path. An account with no current, complete
+// rollup is absent from the result: no marker row, a marker older than
+// RollupMaxAge, or a run whose data rows are not the number its marker names.
+// A read that returned as many rows as it could is cut, so every account in it
+// is Truncated.
 func (s *Service) AccountAttributions(ctx context.Context, accounts []string) (map[string]AccountAttribution, error) {
-	rows, err := s.repo.AccountIaCRollup(ctx, accounts)
+	limit := RollupReadLimit(len(accounts))
+	rows, err := s.repo.AccountIaCRollup(ctx, accounts, limit)
 	if err != nil {
 		return nil, fmt.Errorf("AccountAttributions: %w", err)
 	}
-	// Only the rows of an account's latest run count, and only a run that is recent.
-	latest := map[string]time.Time{}
-	for _, r := range rows {
-		if r.ComputedAt.After(latest[r.Account]) {
-			latest[r.Account] = r.ComputedAt
-		}
-	}
+	cut := len(rows) >= limit
 	now := s.now()
-	var current []RollupRow
-	var repoIDs []string
+	type run struct {
+		expected int
+		seen     map[[2]string]RollupRow
+	}
+	runs := map[string]*run{}
 	for _, r := range rows {
-		if !r.ComputedAt.Equal(latest[r.Account]) || now.Sub(r.ComputedAt) > RollupMaxAge {
+		if now.Sub(r.ComputedAt) > RollupMaxAge {
 			continue
 		}
-		current = append(current, r)
-		if r.Repo != "" && !slices.Contains(repoIDs, r.Repo) {
-			repoIDs = append(repoIDs, r.Repo)
+		cur := runs[r.Account]
+		if cur == nil {
+			cur = &run{expected: -1, seen: map[[2]string]RollupRow{}}
+			runs[r.Account] = cur
+		}
+		if r.Repo == RollupRunMarker {
+			cur.expected = r.Resources
+			continue
+		}
+		cur.seen[[2]string{r.Repo, r.Path}] = r
+	}
+	var current []RollupRow
+	var repoIDs []string
+	for _, cur := range runs {
+		if cur.expected != len(cur.seen) {
+			continue
+		}
+		for _, r := range cur.seen {
+			current = append(current, r)
+			if r.Repo != "" && !slices.Contains(repoIDs, r.Repo) {
+				repoIDs = append(repoIDs, r.Repo)
+			}
 		}
 	}
 	repos := map[string]Asset{}
@@ -203,6 +253,7 @@ func (s *Service) AccountAttributions(ctx context.Context, accounts []string) (m
 	for _, r := range current {
 		att := out[r.Account]
 		att.Account = r.Account
+		att.Truncated = att.Truncated || cut
 		if r.NewestSeen.After(att.NewestSeen) {
 			att.NewestSeen = r.NewestSeen
 		}

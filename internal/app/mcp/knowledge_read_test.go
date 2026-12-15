@@ -10,6 +10,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/note"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/promptfence"
 )
 
@@ -308,4 +309,21 @@ func TestGroundRulesResourceFollowsTheToolLimit(t *testing.T) {
 
 	allowed := limitedCtx(auth.CredentialLimits{Tools: []string{toolSearchKnowledge}})
 	require.Nil(t, read(allowed, resourceGroundRules).Error)
+}
+
+// A key whose account limit closes search_knowledge (here: limited to no accounts) is refused the
+// resource even though its tool limit allows the tool, so the gate cannot be weakened to the tool limit alone.
+func TestGroundRulesResourceFollowsTheAccountLimit(t *testing.T) {
+	s := newScenario(t)
+	s.declare(note.RelationGroundRule, note.SubjectEstate, "estate", `{"text":"for every credential"}`, "*")
+	ctx := estatescope.With(limitedCtx(auth.CredentialLimits{Tools: []string{toolSearchKnowledge}}), estatescope.Scope{})
+	require.NotEmpty(t, toolRefusal(ctx, toolSearchKnowledge), "a scope of no accounts is refused the tool")
+
+	resp := rpcCtx(t, ctx, s.handler(), `{"jsonrpc":"2.0","id":1,"method":"resources/list"}`)
+	for _, r := range resp.Result.(map[string]any)["resources"].([]any) {
+		require.NotEqual(t, resourceGroundRules, r.(map[string]any)["uri"])
+	}
+	resp = rpcCtx(t, ctx, s.handler(), `{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"`+resourceGroundRules+`"}}`)
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeResourceNotFound, resp.Error.Code)
 }

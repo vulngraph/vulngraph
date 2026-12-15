@@ -34,16 +34,26 @@ const (
 	rollupSamples   = 5
 )
 
-// Per-query settings. The aggregation runs once an hour on one worker: its group
-// state holds only ids and short strings, and it spills to disk above 1 GiB, with
-// a 2 GiB ceiling that leaves the server's other queries their memory. The reads
-// touch at most 50 accounts of at most 4,200 rows each.
+// RollupRunMarker is the repo of the row that closes an account's run: it is
+// written after the account's data rows and its resources is how many data rows
+// the run wrote, so a reader can tell a complete run from a partial one.
+const RollupRunMarker = "__run__"
+
+// Per-query settings. The aggregation runs once an hour on one worker. Its
+// pieces peak one after another or together at: the edge aggregation 512 MiB
+// (spilling to disk beyond), the asset aggregation 512 MiB (likewise), the join
+// 512 MiB (it falls back to a merge join beyond), and the id set 256 MiB (it
+// fails beyond), 1.8 GiB in all, under the 2 GiB ceiling that leaves the
+// server's other queries their memory. The reads touch at most 50 accounts of at
+// most 4,200 rows each.
 var (
 	rollupAggregateSettings = map[string]any{
 		"max_memory_usage":                   int64(2 << 30),
-		"max_bytes_before_external_group_by": int64(1 << 30),
-		"max_bytes_in_join":                  int64(1 << 30),
+		"max_bytes_before_external_group_by": int64(512 << 20),
+		"max_bytes_in_join":                  int64(512 << 20),
 		"join_algorithm":                     "auto",
+		"max_bytes_in_set":                   int64(256 << 20),
+		"set_overflow_mode":                  "throw",
 		"max_execution_time":                 900,
 	}
 	rollupReadSettings = map[string]any{"max_memory_usage": int64(256 << 20), "max_execution_time": 30}
@@ -83,7 +93,11 @@ INNER JOIN (
     SELECT id AS asset_id, argMax(account_id, synced_at) AS acct, max(last_seen) AS seen
     FROM assets
     WHERE ` + inventoryReadCond + `
-      AND id IN (SELECT src_id FROM graph_edges WHERE edge_type = 'defined_in' AND ` + graphschema.EdgeFreshnessCond + `)
+      AND id IN (
+          SELECT src_id FROM graph_edges
+          WHERE edge_type = 'defined_in' AND ` + graphschema.EdgeFreshnessCond + `
+          GROUP BY src_id, dst_id
+          HAVING argMax(JSONExtractString(properties, 'rule'), synced_at) IN (` + quotedCSV(IaCAttributionRules) + `))
     GROUP BY id
     HAVING acct != ''
 ) AS owners ON strongest.id = owners.asset_id
@@ -94,31 +108,40 @@ LIMIT ?
 
 const insertAccountIaCRollup = `INSERT INTO account_iac_rollup (account_id, repo, repo_path, resources, samples, newest_seen, computed_at)`
 
-// accountIaCRollupRead returns each key's newest row for the accounts; the sorting
-// key starts with account_id, so the IN prunes on the primary key.
+// accountIaCRollupRead returns the rows of each account's newest run, marker
+// included: the account's newest marker names the run, and only rows stamped
+// with its computed_at are read, so a repo the latest run dropped never comes
+// back. The sorting key starts with account_id, so both IN lists prune on the
+// primary key.
 const accountIaCRollupRead = `
-SELECT account_id, repo, repo_path,
-       argMax(resources, computed_at), argMax(samples, computed_at), argMax(newest_seen, computed_at), max(computed_at)
-FROM account_iac_rollup
-WHERE account_id IN (%s)
-GROUP BY account_id, repo, repo_path
+SELECT t.account_id, t.repo, t.repo_path, t.resources, t.samples, t.newest_seen, t.computed_at
+FROM account_iac_rollup AS t
+INNER JOIN (
+    SELECT account_id, max(computed_at) AS run_at
+    FROM account_iac_rollup
+    WHERE account_id IN (%[1]s) AND repo = '` + RollupRunMarker + `'
+    GROUP BY account_id
+) AS runs ON t.account_id = runs.account_id AND t.computed_at = runs.run_at
+WHERE t.account_id IN (%[1]s)
 LIMIT ?
 `
 
 // attributedAccounts lists, in account order after a cursor, the accounts whose
-// current rollup holds at least a minimum number of resources.
+// newest run is recent and holds at least a minimum number of resources.
 var attributedAccounts = fmt.Sprintf(`
-SELECT account_id, sum(n) AS resources
-FROM (
-    SELECT account_id, repo, repo_path, argMax(resources, computed_at) AS n, max(computed_at) AS at
+SELECT t.account_id AS account, sum(t.resources) AS total
+FROM account_iac_rollup AS t
+INNER JOIN (
+    SELECT account_id, max(computed_at) AS run_at
     FROM account_iac_rollup
-    WHERE account_id > ? AND repo != ''
-    GROUP BY account_id, repo, repo_path
-    HAVING at > now() - INTERVAL %d SECOND
-)
-GROUP BY account_id
-HAVING resources >= ?
-ORDER BY account_id
+    WHERE account_id > ? AND repo = '`+RollupRunMarker+`'
+    GROUP BY account_id
+    HAVING run_at > now() - INTERVAL %d SECOND
+) AS runs ON t.account_id = runs.account_id AND t.computed_at = runs.run_at
+WHERE t.account_id > ? AND t.repo NOT IN ('', '`+RollupRunMarker+`')
+GROUP BY t.account_id
+HAVING total >= ?
+ORDER BY account
 LIMIT ?
 `, int(RollupMaxAge.Seconds()))
 
@@ -181,15 +204,20 @@ func (r *CHRepo) WriteAccountIaCRollup(ctx context.Context, rows []RollupRow) er
 	return nil
 }
 
-// AccountIaCRollup reads the newest row of every key of the accounts.
-func (r *CHRepo) AccountIaCRollup(ctx context.Context, accounts []string) ([]RollupRow, error) {
+// RollupReadLimit is the most rows a read of n accounts returns: each account's
+// data rows are at most MaxRollupRepos repos of MaxRollupPaths+1 rows, the
+// sentinel and the marker. A read that returns this many may have been cut.
+func RollupReadLimit(n int) int { return n * (MaxRollupRepos*(MaxRollupPaths+1) + 2) }
+
+// AccountIaCRollup reads the rows of each account's newest run, at most limit.
+func (r *CHRepo) AccountIaCRollup(ctx context.Context, accounts []string, limit int) ([]RollupRow, error) {
 	if len(accounts) == 0 {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(r.ch.WithQuerySettings(ctx, rollupReadSettings), rollupReadTimeout)
 	defer cancel()
 	keys, args := dbutil.CHIn(accounts)
-	args = append(args, len(accounts)*MaxRollupRepos*(MaxRollupPaths+1)+len(accounts))
+	args = append(append(args, args...), limit)
 	var out []RollupRow
 	err := r.ch.Select(ctx, func(rows driver.Rows) error {
 		for rows.Next() {
@@ -229,7 +257,7 @@ func (r *CHRepo) AttributedAccounts(ctx context.Context, after string, minResour
 			out = append(out, account)
 		}
 		return rows.Err()
-	}, attributedAccounts, after, minResources, limit)
+	}, attributedAccounts, after, after, minResources, limit)
 	if err != nil {
 		return nil, fmt.Errorf("AttributedAccounts: %w", err)
 	}

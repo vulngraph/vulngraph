@@ -275,7 +275,9 @@ func (f *fakeRepo) EstateIaCGroups(context.Context, int) ([]RollupRow, error) { 
 
 func (f *fakeRepo) WriteAccountIaCRollup(context.Context, []RollupRow) error { return nil }
 
-func (f *fakeRepo) AccountIaCRollup(context.Context, []string) ([]RollupRow, error) { return nil, nil }
+func (f *fakeRepo) AccountIaCRollup(context.Context, []string, int) ([]RollupRow, error) {
+	return nil, nil
+}
 
 func (f *fakeRepo) AttributedAccounts(context.Context, string, int, int) ([]string, error) {
 	return nil, nil

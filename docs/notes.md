@@ -103,12 +103,15 @@ identity-text rules, and low-confidence edges play no part). A team is the CODEO
 repo for the declaring path; a resource whose team cannot be read is left out of the team shares.
 
 The fingerprint is not read from the graph on each check. The hourly worker job `account_iac_rollup`
-(on the `claims` lane, ahead of the recheck) runs one aggregation over the estate and writes one row per
+(on its own `rollup` lane, one worker, scheduled ahead of the recheck) runs one aggregation over the estate and writes one row per
 account, repo and declaring path to the ClickHouse table `account_iac_rollup` (7-day TTL). It keeps up to
 200 repos per account and the 20 largest paths per repo; the rest are folded into the repo's no-path row,
 or, for repos, summarised so the account reads as truncated. Account checks and suggestions read only
-this table, and treat an account whose newest rollup row is older than 3 hours (`RollupMaxAge`) as having
-none: `unknown`, never `fresh`, so a failing job turns checks to `unknown` rather than leaving old rows
+this table. Each account's rows end with a marker row (`repo` `__run__`, written after them in a second
+insert) naming how many rows the run wrote; a reader takes only the rows of the account's newest marked
+run, so a repo the latest run dropped never counts, and a run with no marker or a different row count is
+treated as having none. A read that returns as many rows as it can is truncated, never complete. An account
+whose newest marker is older than 3 hours (`RollupMaxAge`) has none too: `unknown`, never `fresh`, so a failing job turns checks to `unknown` rather than leaving old rows
 looking current. An account with nothing attributed has no rows and reads the same way.
 
 | Share held by the declared value | Check |

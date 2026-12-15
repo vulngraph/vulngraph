@@ -36,8 +36,9 @@ func TestAccountIaCRollupWorker(t *testing.T) {
 }
 
 func TestAccountIaCRollupIsRoutedAndPaced(t *testing.T) {
-	require.Equal(t, queueClaims, AccountIaCRollupArgs{}.InsertOpts().Queue)
+	require.Equal(t, queueRollup, AccountIaCRollupArgs{}.InsertOpts().Queue)
+	require.NotEqual(t, queueClaims, queueRollup, "a long rollup must not hold up the recheck")
 	require.Equal(t, "account_iac_rollup", AccountIaCRollupArgs{}.Kind())
-	require.Equal(t, claimsWorkers, queueWorkerCounts[queueClaims])
+	require.Equal(t, rollupWorkers, queueWorkerCounts[queueRollup])
 	require.LessOrEqual(t, 3*accountIaCRollupInterval, asset.RollupMaxAge, "the rollup stays readable through two failed runs")
 }

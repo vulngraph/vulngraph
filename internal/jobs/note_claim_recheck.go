@@ -18,7 +18,8 @@ import (
 
 const (
 	// queueClaims is the lane for the claim recheck: up to a few thousand
-	// Postgres and ClickHouse reads, which must not occupy the feeds lane.
+	// Postgres reads and one rollup read per account, which must not occupy the
+	// feeds lane. The rollup it reads has its own lane (queueRollup).
 	queueClaims = "claims"
 	// claimsWorkers: one recheck at a time; a second would only repeat the first's reads.
 	claimsWorkers = 1

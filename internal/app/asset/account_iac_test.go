@@ -19,7 +19,9 @@ type iacRepo struct {
 	readErr  error
 	writeErr error
 	written  []RollupRow
+	batches  []int
 	limits   []int
+	readCaps []int
 }
 
 func (r *iacRepo) EstateIaCGroups(_ context.Context, limit int) ([]RollupRow, error) {
@@ -29,11 +31,17 @@ func (r *iacRepo) EstateIaCGroups(_ context.Context, limit int) ([]RollupRow, er
 
 func (r *iacRepo) WriteAccountIaCRollup(_ context.Context, rows []RollupRow) error {
 	r.written = append(r.written, rows...)
+	r.batches = append(r.batches, len(rows))
 	return r.writeErr
 }
 
-func (r *iacRepo) AccountIaCRollup(context.Context, []string) ([]RollupRow, error) {
+func (r *iacRepo) AccountIaCRollup(_ context.Context, _ []string, limit int) ([]RollupRow, error) {
+	r.readCaps = append(r.readCaps, limit)
 	return r.rollup, r.readErr
+}
+
+func marker(account string, expected int, at time.Time) RollupRow {
+	return RollupRow{Account: account, Repo: RollupRunMarker, Resources: expected, NewestSeen: rollupNow.Add(-time.Hour), ComputedAt: at}
 }
 
 var rollupNow = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -116,6 +124,9 @@ func TestRefreshAccountIaCRollup(t *testing.T) {
 	for _, r := range repo.written {
 		require.Equal(t, rollupNow, r.ComputedAt, "one run, one computed_at")
 	}
+	require.Equal(t, []int{2, 2}, repo.batches, "the data rows go in first and the markers in their own insert after")
+	require.Equal(t, RollupRunMarker, repo.written[2].Repo)
+	require.Equal(t, 1, repo.written[2].Resources, "a marker says how many data rows its account has")
 
 	boom := errors.New("clickhouse down")
 	for name, r := range map[string]*iacRepo{
@@ -138,23 +149,30 @@ func TestAccountAttributions(t *testing.T) {
 	}}
 	fresh := rollupNow.Add(-time.Hour)
 	stale := rollupNow.Add(-RollupMaxAge - time.Minute)
-	older := fresh.Add(-time.Hour)
 	repo := &iacRepo{fakeRepo: base, rollup: []RollupRow{
 		row("111", "acme/infra", "stacks/db/main.tf", 30, fresh),
 		row("111", "acme/infra", "", 10, fresh),
-		row("111", "acme/gone", "", 99, older), // an earlier run's repo that has since vanished
+		marker("111", 2, fresh),
 		row("222", "acme/infra", "", 5, stale),
+		marker("222", 1, stale),
 		row("333", "acme/infra", "", 5, fresh),
 		row("333", "", "", 7, fresh),
+		marker("333", 2, fresh),
+		// 555: a run whose data rows were not all stored, and 666: one never closed.
+		row("555", "acme/infra", "", 5, fresh),
+		marker("555", 2, fresh),
+		row("666", "acme/infra", "", 5, fresh),
 	}}
 	got, err := newIaCService(repo).AccountAttributions(context.Background(), []string{"111", "222", "333", "444"})
 	require.NoError(t, err)
 
 	require.NotContains(t, got, "222", "a rollup older than the maximum age is no rollup")
 	require.NotContains(t, got, "444")
+	require.NotContains(t, got, "555", "a run with fewer data rows than its marker names is not complete")
+	require.NotContains(t, got, "666", "a run with no marker is not complete")
 	a := got["111"]
 	require.False(t, a.Truncated)
-	require.Len(t, a.Groups, 2, "only the account's latest run is read")
+	require.Len(t, a.Groups, 2)
 	require.Equal(t, "data", a.Groups[0].Team, "the CODEOWNERS rule for the path")
 	require.Equal(t, "platform", a.Groups[1].Team, "the catch-all rule for resources with no path")
 	require.True(t, got["333"].Truncated, "an account with more repos than the rollup keeps is truncated")
@@ -183,12 +201,39 @@ func TestAccountIaCQueriesAreBounded(t *testing.T) {
 	for _, rule := range IaCAttributionRules {
 		require.Contains(t, q, "'"+rule+"'")
 	}
+	require.Contains(t, q, "HAVING argMax(JSONExtractString(properties, 'rule'), synced_at) IN", "the id set holds IaC edges only")
+	s := rollupAggregateSettings
+	require.Contains(t, s, "max_bytes_in_set")
+	require.Less(t, 2*s["max_bytes_before_external_group_by"].(int64)+s["max_bytes_in_join"].(int64)+s["max_bytes_in_set"].(int64), s["max_memory_usage"].(int64),
+		"two aggregations, the join and the set fit under the ceiling together")
 	for name, read := range map[string]string{"read": accountIaCRollupRead, "accounts": attributedAccounts} {
 		require.Contains(t, read, "account_iac_rollup", name)
-		require.Contains(t, read, "argMax(resources, computed_at)", name)
+		require.Contains(t, read, "max(computed_at) AS run_at", name)
+		require.Contains(t, read, RollupRunMarker, name, "only the newest run, named by its marker")
 		require.NotContains(t, read, "FINAL", name)
 		require.NotContains(t, read, "graph_edges", name)
 	}
-	require.Contains(t, accountIaCRollupRead, "account_id IN (%s)")
+	require.Contains(t, accountIaCRollupRead, "account_id IN (%[1]s)")
 	require.Contains(t, attributedAccounts, fmt.Sprintf("INTERVAL %d SECOND", int(RollupMaxAge.Seconds())), "the account list uses the same maximum age as the reads")
+}
+
+func TestAccountAttributions_ACutReadIsTruncatedNeverComplete(t *testing.T) {
+	fresh := rollupNow.Add(-time.Hour)
+	repo := &iacRepo{fakeRepo: newFakeRepo()}
+	limit := RollupReadLimit(1)
+	repo.rollup = []RollupRow{marker("111", limit-1, fresh)}
+	for i := range limit - 1 {
+		repo.rollup = append(repo.rollup, row("111", fmt.Sprintf("acme/r%d", i), "", 1, fresh))
+	}
+	require.Len(t, repo.rollup, limit, "the read returned as many rows as it may")
+
+	got, err := newIaCService(repo).AccountAttributions(context.Background(), []string{"111"})
+	require.NoError(t, err)
+	require.True(t, got["111"].Truncated)
+	require.Equal(t, []int{limit}, repo.readCaps)
+
+	repo.rollup = []RollupRow{marker("111", 3, fresh), row("111", "acme/a", "", 1, fresh), row("111", "acme/b", "", 1, fresh), row("111", "acme/c", "", 1, fresh)}
+	got, err = newIaCService(repo).AccountAttributions(context.Background(), []string{"111"})
+	require.NoError(t, err)
+	require.False(t, got["111"].Truncated, "below the limit it is complete")
 }

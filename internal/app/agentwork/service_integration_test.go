@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -386,4 +387,46 @@ func TestAgentWork_StaleExecutionSweep(t *testing.T) {
 	got, err = svc.Get(human, p.ID)
 	require.NoError(t, err)
 	require.Equal(t, StatusOutcomeUnknown, got.Status)
+}
+
+// A code_fix proposal on Postgres: approved by a person, never started by
+// StartExecution (the SQL refuses the kind as well as the service).
+func TestAgentWork_CodeFixNeverStartsExecution(t *testing.T) {
+	svc, _, ctx := itService(t)
+	agent := agentCtx(ctx, "u-it-owner", "key-it-cf", auth.RoleAdmin)
+	human := personCtx(ctx, "u-it-human", auth.RoleAdmin)
+	finding := "it-cf-" + uuid.NewString()
+	t.Cleanup(func() {
+		pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+		if err == nil {
+			defer pool.Close()
+			_, _ = pool.Exec(ctx, "DELETE FROM agent_work_items WHERE subject_id IN (SELECT id::text FROM agent_proposals WHERE finding_id = $1)", finding)
+			_, _ = pool.Exec(ctx, "DELETE FROM agent_proposals WHERE finding_id = $1", finding)
+		}
+	})
+
+	p, err := svc.ProposeCodeFix(agent, NewCodeFix{FindingID: finding, Repo: "acme-corp/infra", Path: "main.tf", Summary: "close 22", Rationale: "r"})
+	require.NoError(t, err)
+	require.Equal(t, ProposalCodeFix, p.Kind)
+
+	approved, err := svc.Decide(human, p.ID, StatusApproved, "")
+	require.NoError(t, err)
+	require.Equal(t, StatusApproved, approved.Status)
+	require.Equal(t, ProposalCodeFix, approved.Kind)
+
+	_, err = NewPGRepo(svcPool(t, ctx)).StartExecution(ctx, p.ID, time.Now())
+	require.ErrorIs(t, err, ErrWrongState, "the SQL refuses a code_fix kind")
+	_, _, err = svc.Execute(agent, p.ID, func(context.Context, Proposal, executor.StoredApproval) (executor.ExecutionResult, error) {
+		t.Fatal("must not run")
+		return executor.ExecutionResult{}, nil
+	})
+	require.ErrorIs(t, err, ErrWrongState)
+}
+
+func svcPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
+	t.Helper()
+	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool
 }

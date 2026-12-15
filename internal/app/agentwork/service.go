@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -207,7 +208,7 @@ func (s *Service) Propose(ctx context.Context, in NewProposal) (Proposal, error)
 // prepare validates a proposal's fields and resolves its plan.
 func (s *Service) prepare(ctx context.Context, c caller, in NewProposal) (Proposal, error) {
 	var err error
-	p := Proposal{Agent: c.agent, ProposedByUserID: c.user.ID, ProposedBy: c.name()}
+	p := Proposal{Kind: ProposalCloudAction, Agent: c.agent, ProposedByUserID: c.user.ID, ProposedBy: c.name()}
 	if p.ConnectorID, err = cleanID("connector_id", in.ConnectorID, true); err != nil {
 		return Proposal{}, err
 	}
@@ -268,6 +269,9 @@ func (s *Service) Revise(ctx context.Context, id string, in NewProposal) (Propos
 	}
 	if old.Revision >= MaxRevisions {
 		return Proposal{}, fmt.Errorf("Revise: %w: a proposal can be revised at most %d times; propose afresh", ErrTooMany, MaxRevisions-1)
+	}
+	if old.Kind == ProposalCodeFix {
+		return s.reviseCodeFix(ctx, c, old, in)
 	}
 	if in.ConnectorID == "" {
 		in.ConnectorID = old.ConnectorID
@@ -344,6 +348,9 @@ func (s *Service) proposalInScope(ctx context.Context, c caller, p Proposal) err
 	if _, scoped := estatescope.From(ctx); !scoped || p.Agent == c.agent {
 		return nil
 	}
+	if p.Kind == ProposalCodeFix {
+		return ErrNotFound // a repo belongs to no account: it is never shown to a limited credential
+	}
 	preview, err := s.planner.DescribePlan(ctx, p.ConnectorID, executor.Action(p.Action), p.Params)
 	if err != nil || planInScope(ctx, preview) != nil {
 		return ErrNotFound
@@ -372,6 +379,10 @@ func (s *Service) List(ctx context.Context, f ProposalFilter, mine bool) ([]Prop
 	out, err := s.repo.ListProposals(ctx, f)
 	if err != nil {
 		return nil, fmt.Errorf("List: %w", err)
+	}
+	if _, scoped := estatescope.From(ctx); scoped {
+		// A code fix names a repo, which belongs to no account: not another agent's, and not even a listing's.
+		out = slices.DeleteFunc(out, func(p Proposal) bool { return p.Kind == ProposalCodeFix && p.Agent != c.agent })
 	}
 	return out, nil
 }
@@ -432,16 +443,18 @@ func (s *Service) Decide(ctx context.Context, id, status, reason string) (Propos
 		if err := s.planner.CheckApprover(c.user); err != nil {
 			return Proposal{}, fmt.Errorf("Decide: %w: %s", ErrForbidden, strings.TrimPrefix(err.Error(), "executor: "))
 		}
-		preview, err := s.planner.DescribePlan(ctx, p.ConnectorID, executor.Action(p.Action), p.Params)
-		if err != nil {
-			return Proposal{}, fmt.Errorf("Decide: %w", planError(ctx, err))
-		}
-		if preview.PlanHash != p.PlanHash {
-			return Proposal{}, fmt.Errorf("Decide: %w: the plan now reads %q, not what was proposed; ask for changes", ErrWrongState, preview.Plan)
-		}
 		ttl := s.approvalTTL
-		if preview.Destructive {
-			ttl = min(ttl, DestructiveApprovalTTL)
+		if p.Kind != ProposalCodeFix {
+			preview, err := s.planner.DescribePlan(ctx, p.ConnectorID, executor.Action(p.Action), p.Params)
+			if err != nil {
+				return Proposal{}, fmt.Errorf("Decide: %w", planError(ctx, err))
+			}
+			if preview.PlanHash != p.PlanHash {
+				return Proposal{}, fmt.Errorf("Decide: %w: the plan now reads %q, not what was proposed; ask for changes", ErrWrongState, preview.Plan)
+			}
+			if preview.Destructive {
+				ttl = min(ttl, DestructiveApprovalTTL)
+			}
 		}
 		d.ApproverAuthority, d.ApprovalExpiresAt = c.user.AuthorityVersion, now.Add(ttl)
 	}
@@ -464,6 +477,11 @@ func decisionNotice(p Proposal, d Decision) NewWorkItem {
 		n.Title = truncate("Approved: "+p.Plan, MaxTitleRunes)
 		n.Instructions = fmt.Sprintf("%s approved this change. Carry it out with execute_proposal before %s; after that the "+
 			"approval no longer counts and a revision needs a new one.", d.DecidedBy, d.ApprovalExpiresAt.UTC().Format(time.RFC3339))
+		if p.Kind == ProposalCodeFix {
+			n.Instructions = fmt.Sprintf("%s approved this plan. You may open the pull request now, with your own GitHub access; "+
+				"Vulngraph opens nothing. Then record it with link_pull_request (pr_url and this proposal_id) before %s; after that "+
+				"the approval no longer counts.", d.DecidedBy, d.ApprovalExpiresAt.UTC().Format(time.RFC3339))
+		}
 	case StatusDenied:
 		n.Title = truncate("Denied: "+p.Plan, MaxTitleRunes)
 		n.Instructions = d.DecidedBy + " denied this change: " + d.Reason
@@ -500,6 +518,9 @@ func (s *Service) Execute(ctx context.Context, id string, run RunFunc) (Proposal
 	own, err := s.ownProposal(ctx, c, id)
 	if err != nil {
 		return Proposal{}, executor.ExecutionResult{}, fmt.Errorf("Execute: %w", err)
+	}
+	if own.Kind == ProposalCodeFix {
+		return Proposal{}, executor.ExecutionResult{}, fmt.Errorf("Execute: %w: a code-fix proposal runs nothing; open the pull request and link it with link_pull_request", ErrWrongState)
 	}
 	if _, scoped := estatescope.From(ctx); scoped {
 		// The connector may have been repointed since the proposal.
@@ -564,7 +585,7 @@ func planInScope(ctx context.Context, preview executor.PlanPreview) error {
 
 func proposalDetails(p Proposal) map[string]any {
 	return map[string]any{
-		"proposal_id": p.ID, "revision": p.Revision, auditDetailsStatus: p.Status, auditDetailsAgent: p.Agent,
+		"proposal_id": p.ID, "kind": p.Kind, "revision": p.Revision, auditDetailsStatus: p.Status, auditDetailsAgent: p.Agent,
 		"connector_id": p.ConnectorID, "action": p.Action, "params": p.Params, "plan": p.Plan,
 		"finding_id": p.FindingID, "destructive": p.Destructive,
 	}

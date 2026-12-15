@@ -5,11 +5,11 @@ SELECT pg_advisory_xact_lock(hashtext('agent_work'));
 
 -- name: InsertAgentProposal :one
 INSERT INTO agent_proposals (
-    id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action,
+    id, root_id, revision, supersedes_id, status, kind, finding_id, work_item_id, connector_id, action,
     params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by,
     created_at, updated_at
 ) VALUES (
-    @id, @root_id, @revision, sqlc.narg('supersedes_id'), 'pending', @finding_id, sqlc.narg('work_item_id'),
+    @id, @root_id, @revision, sqlc.narg('supersedes_id'), 'pending', @kind, @finding_id, sqlc.narg('work_item_id'),
     @connector_id, @action, @params, @plan, @plan_hash, @destructive, @rationale, @agent,
     @proposed_by_user_id, @proposed_by, @now::timestamptz, @now::timestamptz
 )
@@ -67,9 +67,10 @@ RETURNING *;
 
 -- name: StartAgentProposalExecution :one
 -- The single run of an approved proposal: only one caller moves it to
--- executing, and only while its approval counts.
+-- executing, and only while its approval counts. A code_fix proposal never
+-- runs anything (ADR 107): the kind is refused here as well as in the service.
 UPDATE agent_proposals SET status = 'executing', updated_at = @now::timestamptz
-WHERE id = @id AND status = 'approved' AND approval_expires_at > @now::timestamptz
+WHERE id = @id AND status = 'approved' AND kind = 'cloud_action' AND approval_expires_at > @now::timestamptz
 RETURNING *;
 
 -- name: FinishAgentProposalExecution :one

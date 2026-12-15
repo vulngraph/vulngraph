@@ -196,3 +196,16 @@ func fixCandidateEdges(all []Edge) (kept []Edge, truncated bool) {
 	}
 	return kept, false
 }
+
+// CodeownersFor reads repo's CODEOWNERS state for path: which of the
+// Codeowners* states holds, and the team and pattern when a rule matches.
+//
+// Rules carried forward from an earlier sweep because this one could not read
+// the file are not current: whether they cover the path is unknown, so a
+// stale "no_match" cannot stand in for a file that may have changed since.
+func CodeownersFor(repo Asset, path string) (state, team, pattern string) {
+	if repo.Metadata[MetaCodeownersFile] == CodeownersFileCarried {
+		return CodeownersUnknown, "", ""
+	}
+	return codeownersFor(repo, path)
+}

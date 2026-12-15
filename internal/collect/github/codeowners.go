@@ -43,7 +43,8 @@ var codeownersLocations = []string{".github/CODEOWNERS", "CODEOWNERS", "docs/COD
 //
 // The second result maps each repo whose lookup succeeded to "present" (a file
 // was read) or "absent" (no file at any location) for asset.MetaCodeownersFile.
-// Both values are written so a repo that gains a CODEOWNERS file closes the
+// A repo whose rules were carried forward is "carried": they are the last
+// sweep's, not this one's. Both read values are written so a repo that gains a CODEOWNERS file closes the
 // no-CODEOWNERS finding; unread repos are in neither.
 func (c *Collector) collectCodeowners(ctx context.Context, baseURL, token string, repos []repo) (map[string]string, map[string]string) {
 	targets := make([]repo, 0, len(repos))
@@ -76,6 +77,11 @@ func (c *Collector) collectCodeowners(ctx context.Context, baseURL, token string
 	}
 	if len(unread) > 0 {
 		kept := c.carryForwardCodeowners(ctx, out, unread)
+		for _, name := range unread {
+			if _, carried := out[name]; carried {
+				fileState[name] = asset.CodeownersFileCarried
+			}
+		}
 		log.FromContext(ctx).Warn().Int("unread", len(unread)).Int("kept_previous", kept).Int("targets", len(targets)).
 			Msg("codeowners: some repos unread this sweep; their previously stored rules are kept")
 	}

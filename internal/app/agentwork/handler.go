@@ -29,6 +29,10 @@ type reviewResponse struct {
 }
 
 type proposalResponse struct {
+	// Kind is cloud_action, or code_fix: a plan to open a pull request that
+	// runs nothing in Vulngraph. A code fix's params are repo, path,
+	// reviewers, summary and patch_summary.
+	Kind              string            `json:"kind"`
 	ID                string            `json:"id"`
 	RootID            string            `json:"root_id"`
 	Revision          int               `json:"revision"`
@@ -100,7 +104,7 @@ func toProposalResponse(p Proposal, d Display, now time.Time) proposalResponse {
 		params = map[string]string{}
 	}
 	return proposalResponse{
-		ID: p.ID, RootID: p.RootID, Revision: p.Revision, SupersedesID: p.SupersedesID, Status: p.EffectiveStatus(now),
+		Kind: p.Kind, ID: p.ID, RootID: p.RootID, Revision: p.Revision, SupersedesID: p.SupersedesID, Status: p.EffectiveStatus(now),
 		FindingID: p.FindingID, WorkItemID: p.WorkItemID, ConnectorID: p.ConnectorID, Action: p.Action, Params: params,
 		Plan: p.Plan, Destructive: p.Destructive, Rationale: p.Rationale, Agent: p.Agent, ProposedBy: p.ProposedBy,
 		CreatedAt: p.CreatedAt, DecidedBy: p.DecidedBy, DecidedAt: optTime(p.DecidedAt), DecisionReason: p.DecisionReason,

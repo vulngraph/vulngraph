@@ -43,9 +43,10 @@ const (
 // endpoint (one call per repo) starves against the shared rate-limit budget
 // used by SBOM, GHAS, workflow and Terraform harvesting.
 //
-// Rulesets are deliberately NOT consulted: this collector reports classic
-// branch protection, which is what branchProtectionRule returns; reading
-// rulesets as well would cost extra calls per repository.
+// Rulesets are deliberately NOT consulted here: this collector reports classic
+// branch protection, which is what branchProtectionRule returns, for the
+// no-branch-protection finding. Whether the branch requires a review, rulesets
+// included, is collectReviewRequirements.
 func (c *Collector) collectBranchProtection(ctx context.Context, baseURL, token string, repos []repo) map[string]string {
 	targets := make([]repo, 0, len(repos))
 	for _, r := range repos {

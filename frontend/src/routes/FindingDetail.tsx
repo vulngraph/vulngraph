@@ -13,6 +13,7 @@ import {
   ExposureEvidence,
 } from "../components/FindingDetailPanel";
 import { Notes } from "../components/Notes";
+import { CodeFixLinks } from "../components/CodeFixLinks";
 import { openVerify } from "../lib/verify";
 import { bandLabel, scoreToBand, shortenId } from "../lib/format";
 import type { FindingContext } from "../lib/api";
@@ -161,6 +162,8 @@ export function FindingDetail() {
       {/* Safe to fix — how risky the fix is, what to look for, and where to apply
           it. Pairs with "Why score" above; shared with the slide-over panel. */}
       <SafeToFixSection finding={f} className="mb-4" />
+
+      <CodeFixLinks findingId={f.id} />
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {/* Finding provenance */}

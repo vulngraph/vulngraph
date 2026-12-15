@@ -18,6 +18,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/belief"
 	"github.com/vulngraph/vulngraph/internal/app/chat"
+	"github.com/vulngraph/vulngraph/internal/app/codefix"
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/costdata"
@@ -65,6 +66,7 @@ type Handlers struct {
 	Note          *note.Handler
 	Skill         *skill.Handler
 	AgentWork     *agentwork.Handler // nil skips registration
+	CodeFix       *codefix.Handler   // nil skips registration
 	Respond       *respond.Handler
 	Refine        *respond.RefineHandler
 	Compliance    *compliance.Handler
@@ -314,6 +316,9 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("POST /api/skills", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Skill.Install))))
 	mux.HandleFunc("PATCH /api/skills/{name}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Skill.SetFlags))))
 	mux.HandleFunc("DELETE /api/skills/{name}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Skill.Delete))))
+	if h.CodeFix != nil {
+		mux.HandleFunc("GET /api/findings/{id}/code-fix", authH.RequireAuth(h.CodeFix.FindingLinks))
+	}
 	if h.AgentWork != nil {
 		mux.HandleFunc("GET /api/agent/proposals", authH.RequireAuth(h.AgentWork.ListProposals))
 		mux.HandleFunc("GET /api/agent/proposals/{id}", authH.RequireAuth(h.AgentWork.GetProposal))

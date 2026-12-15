@@ -12,8 +12,13 @@ const MetaCodeowners = "codeowners"
 
 // MetaCodeownersFile is the github_repo metadata key set only when the sweep
 // read the repo: "absent" when no CODEOWNERS file exists at any location,
-// "present" when one was read.
+// "present" when one was read, "carried" when the read failed and the rules in
+// MetaCodeowners are the previous sweep's.
 const MetaCodeownersFile = "codeowners_file"
+
+// CodeownersFileCarried is MetaCodeownersFile's value for rules carried forward
+// from an earlier sweep.
+const CodeownersFileCarried = "carried"
 
 // CodeownersRule is one CODEOWNERS line: a path pattern and its owners, in file
 // order.

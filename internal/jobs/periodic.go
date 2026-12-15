@@ -295,6 +295,15 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 			},
 			&river.PeriodicJobOpts{RunOnStart: true},
 		),
+		// RunOnStart: false — nothing waits on it after a restart: a linked pull request is
+		// read again within one interval, and the tracking is idempotent.
+		river.NewPeriodicJob(
+			river.PeriodicInterval(codeFixTrackInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return CodeFixTrackArgs{}, scheduledOn(CodeFixTrackArgs{}, 4*time.Minute)
+			},
+			&river.PeriodicJobOpts{RunOnStart: false},
+		),
 		// RunOnStart: false — the boot sweep is EnqueueBootCorrelate, called by the
 		// worker itself (the leader may be the scanner, whose boot must not add a
 		// sweep). Unlike the 24h feeds above, a 30m interval cannot be starved by

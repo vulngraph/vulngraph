@@ -7297,6 +7297,48 @@ var mutations = []Mutation{
 		Why: "the bundled ClickHouse pod mounts the namespace default account's API token though it never calls " +
 			"the Kubernetes API",
 	},
+	{
+		Guard: "TestCodeFixNeverImportsTheExecutor", Pkg: "./internal/app/codefix",
+		File: "internal/app/codefix/track.go",
+		Old:  "\t\"github.com/vulngraph/vulngraph/internal/app/finding\"\n\t\"github.com/vulngraph/vulngraph/pkg/log\"\n",
+		New:  "\t\"github.com/vulngraph/vulngraph/internal/app/finding\"\n\t_ \"github.com/vulngraph/vulngraph/internal/app/executor\"\n\t\"github.com/vulngraph/vulngraph/pkg/log\"\n",
+		Why:  "the code-fix tracking starts importing the executor: a pull request an agent opens could then be followed by a cloud change nobody approved, in a package that exists to run nothing (ADR 107)",
+	},
+	{
+		Guard: "TestExecute_RefusesACodeFixProposal", Pkg: "./internal/app/agentwork",
+		File: "internal/app/agentwork/service.go",
+		Old:  "\tif own.Kind == ProposalCodeFix {\n",
+		New:  "\tif false && own.Kind == ProposalCodeFix {\n",
+		Why:  "an approved code_fix proposal reaches the run function: a person's yes to opening a pull request would be carried out as if it were a cloud action",
+	},
+	{
+		Guard: "TestDecideGate", Pkg: "./internal/app/codefix",
+		File: "internal/app/codefix/gate.go",
+		Old:  "\tcase r.State == asset.ReviewUnknown || (r.State != asset.ReviewRequired && r.State != asset.ReviewNotRequired):\n\t\treturn needsApproval(\"the repo's review rule could not be read, so GitHub is not known to enforce a review\")\n",
+		New:  "\tcase false:\n",
+		Why:  "an unreadable or garbled review rule stops failing closed: a branch with no known protection would let the agent open the pull request without a person's approval",
+	},
+	{
+		Guard: "TestDecideGate", Pkg: "./internal/app/codefix",
+		File: "internal/app/codefix/gate.go",
+		Old:  "covered := codeowners != asset.CodeownersNoMatch && codeowners != asset.CodeownersAbsent",
+		New:  "covered := codeowners == asset.CodeownersMatched",
+		Why:  "a CODEOWNERS file that was read but not stored stops counting as possibly covering the path, so a missing code-owner review rule opens the gate",
+	},
+	{
+		Guard: "TestLink_Refusals", Pkg: "./internal/app/codefix",
+		File: "internal/app/codefix/link.go",
+		Old:  "\tcase covered > 0:\n",
+		New:  "\tcase true:\n",
+		Why:  "a pull request that changes none of the planned path is linked, so an approval for one file covers a change somewhere else",
+	},
+	{
+		Guard: "TestLink_VulngraphApprovalGateNeedsAnApprovedProposal", Pkg: "./internal/app/codefix",
+		File: "internal/app/codefix/link.go",
+		Old:  "\t\tif plan.Gate.Kind == GateVulngraphApproval {\n",
+		New:  "\t\tif false && plan.Gate.Kind == GateVulngraphApproval {\n",
+		Why:  "a pull request is linked under the vulngraph_approval gate with no approved proposal, so a person's approval is skipped",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

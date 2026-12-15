@@ -257,7 +257,9 @@ type Deps struct {
 	ContextClaims   ContextClaims
 	ClaimTagKeys    []string
 	ClaimRecheckMax int
-	Respond         *respond.Service
+	// CodeFix tracks the pull requests linked to findings (ADR 107); nil leaves it a no-op.
+	CodeFix CodeFixTracker
+	Respond *respond.Service
 	// KEVFetcher, OSV and MalFeed are outbound feeds that are on by default.
 	// Nil means switched off (feeds.go): the periodic is not scheduled, but
 	// the worker stays registered and no-ops, because the OSV and image-vuln
@@ -504,6 +506,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	}
 	river.AddWorker(workers, NewNoteContextSyncWorker(deps.ContextClaims, contextRepos))
 	river.AddWorker(workers, NewNoteClaimRecheckWorker(deps.Claims, claimAssets, claimAccounts, claimFindings, deps.ClaimTagKeys, deps.ClaimRecheckMax))
+	river.AddWorker(workers, NewCodeFixTrackWorker(deps.CodeFix))
 	// Always registered: the sweep periodic is unconditional.
 	river.AddWorker(workers, &RuntimeAlertWorker{alerts: deps.RuntimeAlerts})
 	river.AddWorker(workers, &RuntimeAlertSweepWorker{alerts: deps.RuntimeAlerts, inserts: riverRuntimeAlertInserter{}})

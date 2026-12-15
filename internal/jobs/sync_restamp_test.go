@@ -13,6 +13,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
+	"github.com/vulngraph/vulngraph/internal/app/codefix"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/forget"
 	"github.com/vulngraph/vulngraph/internal/app/loadset"
@@ -292,6 +293,11 @@ func TestRestampWriteIntervalFitsEveryStampReader(t *testing.T) {
 	assert.Less(t, oldest, loadset.RestampWindow, "the write after a left-out one would stop counting as a restamp")
 	assert.Less(t, oldest, ciem.AWSOrganizationMaxAge,
 		"stored organization evidence keeps its observed_at across a left-out write and would expire")
+	assert.Equal(t, backoffCeiling, codefix.SyncBackoffCeiling, "codefix mirrors the ceiling it cannot import")
+	assert.GreaterOrEqual(t, codefix.MaxRepoAge(0), oldest,
+		"a stable GitHub repo's last_seen is that old: codefix would call a healthy repo stale and refuse every pull request")
+	assert.Less(t, codefix.MaxRepoAge(codefix.DefaultSyncInterval), intervalHours(t, graphschema.EdgeFreshnessCond),
+		"a repo the graph already treats as gone must not read as fresh")
 	assert.GreaterOrEqual(t, forget.StampLag, asset.RestampWriteInterval,
 		"forget must allow for the oldest stamp a live asset can carry when it first goes missing")
 }

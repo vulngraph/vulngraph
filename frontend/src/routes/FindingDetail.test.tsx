@@ -108,3 +108,32 @@ test("belief panel is absent when a finding has no belief (404)", async () => {
   expect(await screen.findByText("SSH brute force against i-123")).toBeInTheDocument();
   expect(screen.queryByText("True severity")).not.toBeInTheDocument();
 });
+
+test("shows the pull request an agent opened for the finding", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json(context)),
+    http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
+    http.get("/api/assets/i-123/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+    ),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+    http.get("/api/findings/f1/code-fix", () =>
+      HttpResponse.json({
+        links: [
+          {
+            id: "l1", repo: "acme-corp/infra", path: "main.tf", pr_number: 7, pr_url: "https://github.com/acme-corp/infra/pull/7",
+            gate: "pr_review", linked_by: "ops", linked_at: "2026-12-14T00:00:00Z", state: "merged",
+            merged_at: "2026-12-14T10:00:00Z", outcome: "fixed", outcome_at: "2026-12-14T12:00:00Z", flagged: false,
+            outside_files: 0, outside_files_incomplete: false, last_polled_at: null,
+          },
+        ],
+      }),
+    ),
+  );
+
+  renderApp("/investigate/findings/f1");
+
+  expect(await screen.findByText("Resolved after PR #7 merged")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "acme-corp/infra #7" })).toBeInTheDocument();
+});

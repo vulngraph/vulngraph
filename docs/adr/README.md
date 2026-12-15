@@ -150,3 +150,4 @@ unused). Each ADR's own status line carries the dates and detail.
 | [104](104-agent-proposals-and-queue.md) | Agents propose fixes and carry out approved ones through a queue | accepted |
 | [105](105-agent-tool-and-account-limits.md) | Limit an agent credential to some tools and accounts | accepted |
 | [106](106-mcp-oauth.md) | OAuth for MCP clients, with Vulngraph as the authorization server | accepted |
+| [107](107-code-fix-pull-requests.md) | Code fixes go through pull requests the agent opens; Vulngraph reads them and tracks them to done | accepted |

@@ -4,10 +4,12 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -196,6 +198,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 
 	// Branch protection: check whether each repo's default branch is protected.
 	branchProtection := c.collectBranchProtection(ctx, baseURL, instToken, repos)
+	// Review requirement: whether that branch needs an approving review by people
+	// (ADR 107). Unknown, never false, for a repo whose rule was not read.
+	reviews := c.collectReviewRequirements(ctx, baseURL, instToken, repos, branchProtection)
 
 	// CODEOWNERS: stamped on each repo asset so owner resolution can route a
 	// resource declared in this repo to the team owning the declaring file.
@@ -268,6 +273,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		// "disabled" there would turn a missing App permission into a flood of false findings.
 		if bp, ok := branchProtection[r.FullName]; ok {
 			meta["branch_protection"] = bp
+		}
+		if rr, ok := reviews[r.FullName]; ok {
+			maps.Copy(meta, rr.Metadata())
 		}
 		if co, ok := codeowners[r.FullName]; ok {
 			meta[asset.MetaCodeowners] = co
@@ -397,28 +405,52 @@ type installationCredential struct {
 	Token               string            `json:"token"`
 	Permissions         map[string]string `json:"permissions"`
 	RepositorySelection string            `json:"repository_selection"`
+	ExpiresAt           time.Time         `json:"expires_at"`
+}
+
+// tokenScope narrows an installation token to one repo and a permission set.
+type tokenScope struct {
+	Repositories []string          `json:"repositories"`
+	Permissions  map[string]string `json:"permissions"`
 }
 
 func (c *Collector) installationTokenInfo(ctx context.Context, baseURL, installationID, jwtToken string) (installationCredential, error) {
+	return c.installationTokenScoped(ctx, baseURL, installationID, jwtToken, nil)
+}
+
+// installationTokenScoped mints an installation token limited to scope; a nil
+// scope is the installation's full grant.
+func (c *Collector) installationTokenScoped(ctx context.Context, baseURL, installationID, jwtToken string, scope *tokenScope) (installationCredential, error) {
 	if installationID == "" {
 		return installationCredential{}, fmt.Errorf("installationToken: installation_id is required")
 	}
 	url := baseURL + "/app/installations/" + installationID + "/access_tokens"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+	var body io.Reader
+	if scope != nil {
+		b, err := json.Marshal(scope)
+		if err != nil {
+			return installationCredential{}, fmt.Errorf("installationToken: encode scope: %w", err)
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
 	if err != nil {
 		return installationCredential{}, fmt.Errorf("installationToken: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+jwtToken)
 	req.Header.Set("Accept", "application/vnd.github+json")
+	if scope != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 
-	var body installationCredential
-	if err := c.doJSON(req, http.StatusCreated, &body); err != nil {
+	var cred installationCredential
+	if err := c.doJSON(req, http.StatusCreated, &cred); err != nil {
 		return installationCredential{}, fmt.Errorf("installationToken: %w", err)
 	}
-	if body.Token == "" {
+	if cred.Token == "" {
 		return installationCredential{}, fmt.Errorf("installationToken: empty token in response")
 	}
-	return body, nil
+	return cred, nil
 }
 
 type repo struct {

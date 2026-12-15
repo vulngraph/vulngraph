@@ -45,6 +45,12 @@ func ContextWithUser(ctx context.Context, u User) context.Context {
 	return context.WithValue(ctx, ctxUserKey{}, u)
 }
 
+// ContextWithBypass marks ctx as the synthetic BYPASS_AUTH admin's, the seam
+// tests use to exercise the rules that refuse that user.
+func ContextWithBypass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ctxBypassKey{}, true)
+}
+
 // BypassFromContext reports whether the request's user is the synthetic admin
 // BYPASS_AUTH injects. That user stands for whoever reached serve, so it
 // identifies nobody: every such request carries the same id and email.
@@ -79,6 +85,21 @@ func CredentialAuditDetails(ctx context.Context) map[string]any {
 		out["oauth_grant_id"] = k.OAuthGrantID
 	}
 	return out
+}
+
+// Principal names who is behind the credential, stable across the credential
+// itself: every access token of one federated identity, and every token of one
+// OAuth grant, is one principal, so a quota, a count of distinct callers or a
+// record of authorship cannot be reset by exchanging for a new token. Other
+// keys are their own principal.
+func (k APIKeyRecord) Principal() string {
+	switch {
+	case k.AgentIdentityID != "":
+		return "identity:" + k.AgentIdentityID
+	case k.OAuthGrantID != "":
+		return "oauth:" + k.OAuthGrantID
+	}
+	return "key:" + k.ID
 }
 
 // ContextWithAPIKey records the API key a request authenticated with.

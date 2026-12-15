@@ -7,7 +7,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -63,6 +62,15 @@ type KnowledgeItem struct {
 	VerifyBy   time.Time        `json:"verify_by"`
 	Check      *KnowledgeCheck  `json:"check,omitempty"`
 	ClaimID    string           `json:"claim_id"`
+	// Status is proposed for an agent's proposal no person has accepted (always
+	// use lead, read back only by its proposer), confirmed otherwise. ConfirmedBy
+	// and ConfirmedAt are the attestation of the person who accepted or declared it.
+	Status      string     `json:"status"`
+	ConfirmedBy string     `json:"confirmed_by,omitempty"`
+	ConfirmedAt *time.Time `json:"confirmed_at,omitempty"`
+	// VerifiedByOutcome is when a finding on the asset was last seen fixed after
+	// the claim was attested, while the graph's evidence still agreed with it.
+	VerifiedByOutcome *time.Time `json:"verified_by_outcome,omitempty"`
 }
 
 // KnowledgeSubject names what a claim is about.
@@ -109,7 +117,7 @@ func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string) (
 	if accountID != "" {
 		subjects = append(subjects, Subject{SubjectAccount, accountID})
 	}
-	claims, err := s.repo.ListClaims(ctx, subjects, s.now())
+	claims, err := s.repo.ListClaims(ctx, subjects, s.now(), viewerCredential(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("KnowledgeFor: %w", err)
 	}
@@ -124,13 +132,12 @@ func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string) (
 	return buildKnowledge(evaluated), nil
 }
 
-// visibleIn keeps the claims the caller's estatescope may see, for subjects in
-// one asset's account.
+// visibleIn keeps the claims the caller may read, for subjects in one asset's
+// account: those its estatescope may see, and its own proposals.
 func visibleIn(ctx context.Context, claims []Note, accountID string) []Note {
-	scope, scoped := estatescope.From(ctx)
 	visible := claims[:0:0]
 	for _, c := range claims {
-		if Visible(c, scope, scoped, accountID) {
+		if canRead(ctx, c, accountID) {
 			visible = append(visible, c)
 		}
 	}
@@ -155,7 +162,7 @@ func (s *Service) DeclaredFix(ctx context.Context, assetID, accountID string) (D
 	if accountID != "" {
 		subjects = append(subjects, Subject{SubjectAccount, accountID})
 	}
-	claims, err := s.repo.ListClaims(ctx, subjects, s.now())
+	claims, err := s.repo.ListClaims(ctx, subjects, s.now(), viewerCredential(ctx))
 	if err != nil {
 		return Declared{}, fmt.Errorf("DeclaredFix: %w", err)
 	}
@@ -169,16 +176,18 @@ func (s *Service) DeclaredFix(ctx context.Context, assetID, accountID string) (D
 	}, nil
 }
 
-// mostSpecific picks the claim of a relation on the narrowest subject, then
-// with the best use; the first of equals (newest) wins.
+// mostSpecific picks the claim of a relation with the best use, then on the
+// narrowest subject; the first of equals (newest) wins.
 func mostSpecific(claims []Evaluated, relation string) *KnowledgeItem {
 	var best *Evaluated
 	for i, c := range claims {
 		if c.Relation != relation || c.Use == UseWithheld {
 			continue
 		}
-		if best == nil || subjectRank(c.SubjectKind) < subjectRank(best.SubjectKind) ||
-			(c.SubjectKind == best.SubjectKind && useRank(c.Use) < useRank(best.Use)) {
+		// How far to rely on it comes first: an agent's own lead on an asset must
+		// not hide an attested answer on its account.
+		if best == nil || useRank(c.Use) < useRank(best.Use) ||
+			(c.Use == best.Use && subjectRank(c.SubjectKind) < subjectRank(best.SubjectKind)) {
 			best = &claims[i]
 		}
 	}
@@ -237,6 +246,15 @@ func knowledgeItem(c Evaluated) KnowledgeItem {
 		Relation: c.Relation, Value: c.Value, Use: c.Use,
 		Subject:    KnowledgeSubject{Kind: c.SubjectKind, ID: c.SubjectID},
 		DeclaredBy: c.Author, DeclaredAt: c.CreatedAt, VerifyBy: c.VerifyBy, ClaimID: c.ID,
+	}
+	item.Status, item.ConfirmedBy = c.Status, c.ConfirmedBy
+	if !c.ConfirmedAt.IsZero() {
+		at := c.ConfirmedAt
+		item.ConfirmedAt = &at
+	}
+	if !c.VerifiedByOutcomeAt.IsZero() {
+		at := c.VerifiedByOutcomeAt
+		item.VerifiedByOutcome = &at
 	}
 	if c.Check != nil {
 		item.Check = &KnowledgeCheck{State: c.Check.State, CheckedAt: c.Check.CheckedAt}

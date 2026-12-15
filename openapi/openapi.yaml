@@ -144,6 +144,8 @@ paths:
     $ref: './domains/note.yaml#/components/pathItems/notes'
   /api/notes/suggestions:
     $ref: './domains/note.yaml#/components/pathItems/noteSuggestions'
+  /api/notes/gaps:
+    $ref: './domains/note.yaml#/components/pathItems/noteGaps'
   /api/notes/{id}:
     $ref: './domains/note.yaml#/components/pathItems/note'
   /api/notes/{id}/confirm:

@@ -206,7 +206,8 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// audit sink anyway so no future worker-side write can be the one that is
 	// silently untraced.
 	suppressSvc := suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))
-	noteSvc := note.NewService(note.NewPGRepo(pool))
+	noteRepo := note.NewPGRepo(pool)
+	noteSvc := note.NewService(noteRepo).WithGaps(noteRepo)
 	// EPSS exploit-probability catalog: an in-memory cache refreshed by the
 	// periodic EPSS job and read by the enrich EPSS source. With the feed off it
 	// stays empty and the EPSS source contributes no factor.

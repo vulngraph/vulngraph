@@ -16,7 +16,7 @@ import (
 
 func (s *scenario) handler() *Handler {
 	return NewHandler(s.graph, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
-		WithLimits(unlimited{}, unlimited{}).WithKnowledge(s.svc)
+		WithLimits(unlimited{}, unlimited{}).WithKnowledge(s.svc).WithProposals(s.svc)
 }
 
 // unfence returns the JSON between the result fence markers.

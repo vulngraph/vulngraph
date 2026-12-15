@@ -207,7 +207,12 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	suppressSvc := suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch)).
 		WithFindingGate(suppressAgentGate{findings: findingSvc})
 	// Notes are Postgres rows with the same audit trail.
-	noteSvc := note.NewService(note.NewPGRepo(pool)).WithAudit(note.NewCHAuditRepo(ch)).WithAttribution(assetSvc).WithAssetAccounts(assetSvc)
+	noteRepo := note.NewPGRepo(pool)
+	noteSvc := note.NewService(noteRepo).WithAudit(note.NewCHAuditRepo(ch)).WithAttribution(assetSvc).WithAssetAccounts(assetSvc).
+		WithEvidence(note.NewEvidenceReader(assetSvc, findingSvc)).WithGaps(noteRepo)
+	// Fix-location lookups that found nothing are counted behind a bounded buffer: a full one drops, never waits.
+	knowledgeGaps := note.NewGapRecorder(noteRepo)
+	safego(ctx, "knowledge-gaps", func() { knowledgeGaps.Run(ctx) })
 	complianceCatalog, err := compliance.LoadCatalog(getenv("FRAMEWORKS_DIR"))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -530,7 +535,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	diskScanSvc := serveDiskScan(pool)
 	mcpHandler := mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
 		WithOwnerTagKeys(ownerTagKeys(getenv)).WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
-		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithRuntimeExpected(runtimeExpectSvc).
+		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithProposals(noteSvc).WithGaps(knowledgeGaps).WithRuntimeExpected(runtimeExpectSvc).
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).

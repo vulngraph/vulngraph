@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -16,8 +17,9 @@ import (
 type Repo interface {
 	// InsertIfRoom stores n unless the subject already has its cap of unexpired
 	// notes at now (ErrTooManyNotes) or claims (ErrTooManyClaims), n is an
-	// agent's and the agent-note cap is reached (ErrTooManyAgentNotes), or n is
-	// a claim and the claim cap is reached (ErrTooManyClaims). The counts and the
+	// agent's note and the agent-note cap is reached (ErrTooManyAgentNotes), n is
+	// a claim and the claim cap is reached (ErrTooManyClaims), or n is a proposal
+	// and a proposal cap is reached (ErrTooManyProposals). The counts and the
 	// insert run under locks, so every cap holds under concurrent adds.
 	InsertIfRoom(ctx context.Context, n Note, now time.Time, caps Caps) (Note, error)
 	// DeleteExpired removes every note that expired by now and reports how many.
@@ -26,14 +28,24 @@ type Repo interface {
 	ListActive(ctx context.Context, kind, subjectID string, now time.Time) ([]Note, error)
 	// Get returns a note whether or not it has expired (ErrNotFound if absent).
 	Get(ctx context.Context, id string) (Note, error)
-	// Confirm marks an unexpired note confirmed (ErrNotFound if absent or expired).
-	Confirm(ctx context.Context, id, by string, now time.Time) (Note, error)
+	// Confirm marks the unexpired proposed row cur confirmed if its content hash is
+	// ifHash, atomically (ErrNotFound if nothing matched), counting a claim against
+	// the claim caps (ErrTooManyClaims).
+	Confirm(ctx context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error)
 	Delete(ctx context.Context, id string) error
 	// ListByRelation lists unexpired rows of one relation, newest first, at most
 	// limit; an empty kind or subjectID matches any.
 	ListByRelation(ctx context.Context, relation, kind, subjectID string, now time.Time, limit int) ([]Note, error)
-	// ListClaims returns the unexpired claims (every relation but note) on the subjects.
-	ListClaims(ctx context.Context, subjects []Subject, now time.Time) ([]Note, error)
+	// ListClaims returns the unexpired claims (every relation but note) on the
+	// subjects. A proposal is returned only when viewer is the credential that made it.
+	ListClaims(ctx context.Context, subjects []Subject, now time.Time, viewer string) ([]Note, error)
+	// ListProposed returns up to limit unexpired proposals, newest first.
+	ListProposed(ctx context.Context, now time.Time, limit int) ([]Note, error)
+	// AddCitation records that credential proposed claim id too, at most MaxCitations of them.
+	AddCitation(ctx context.Context, id, credential string) error
+	// SetOutcomeVerified stamps a confirmed claim as verified by the fix at
+	// fixedAt and moves its verify_by, unless it records that fix or a later one.
+	SetOutcomeVerified(ctx context.Context, id string, fixedAt, verifyBy, now time.Time) error
 	// ListClaimsPage returns up to limit unexpired claims of any relation, newest
 	// first, after the cursor when one is given; an empty kind or subjectID matches any.
 	ListClaimsPage(ctx context.Context, kind, subjectID string, now time.Time, after *PageCursor, limit int) ([]Note, error)
@@ -62,6 +74,8 @@ type Service struct {
 	audit       Auditor           // nil = auditing disabled (unit tests)
 	attribution AttributionSource // nil = no suggestions
 	accounts    AssetAccounts     // nil = a scoped search sees no asset claims
+	evidence    EvidenceSource    // nil = proposals are refused
+	gapStore    GapStore          // nil = gaps are not listed
 	now         func() time.Time
 	// maxCandidates overrides how many claims a search reads (tests); 0 = MaxActiveClaims.
 	maxCandidates int
@@ -140,13 +154,31 @@ func claimAuditDetails(n Note) map[string]any {
 	if !n.VerifyBy.IsZero() {
 		d["verify_by"] = n.VerifyBy.UTC().Format(time.RFC3339)
 	}
+	if len(n.Evidence) > 0 {
+		d["evidence"] = n.Evidence
+	}
+	if n.Proposer.CredentialID != "" {
+		d["proposer"] = map[string]any{
+			"credential_id": n.Proposer.CredentialID, "credential_name": n.Proposer.CredentialName, "user_id": n.Proposer.UserID,
+		}
+	}
+	if n.Body != "" {
+		d["proposal_note"] = n.Body
+	}
+	if !n.ConfirmedAt.IsZero() {
+		d["confirmed_by"] = n.ConfirmedBy
+		d["confirmed_at"] = n.ConfirmedAt.UTC().Format(time.RFC3339)
+	}
 	return d
 }
 
-// Confirm records that a person vouches for a note. It does not extend the
-// expiry. Confirming an already confirmed note changes nothing. ErrNotFound for
-// an unknown or expired note; ErrNeedsPerson on an API key.
-func (s *Service) Confirm(ctx context.Context, id, by string) (Note, error) {
+// Confirm records that a person vouches for a note, or accepts a proposed claim.
+// It does not extend the expiry. Confirming an already confirmed note changes
+// nothing. A claim is accepted by the content hash that was reviewed (ifHash,
+// ErrIfHashRequired and ErrHashMismatch), and never by the person who owns the
+// credential that proposed it (ErrOwnProposal). ErrNotFound for an unknown or
+// expired note; ErrNeedsPerson on an API key.
+func (s *Service) Confirm(ctx context.Context, id, by, ifHash string) (Note, error) {
 	if viaAPIKey(ctx) {
 		return Note{}, fmt.Errorf("Confirm: %w", ErrNeedsPerson)
 	}
@@ -164,15 +196,49 @@ func (s *Service) Confirm(ctx context.Context, id, by string) (Note, error) {
 	if cur.Status == StatusConfirmed {
 		return cur, nil
 	}
-	n, err := s.repo.Confirm(ctx, id, by, now)
+	if err := checkAcceptance(ctx, cur, ifHash); err != nil {
+		return Note{}, fmt.Errorf("Confirm: %w", err)
+	}
+	n, err := s.repo.Confirm(ctx, cur, by, cur.ContentHash, now, DefaultCaps())
 	if errors.Is(err, ErrNotFound) {
 		return s.confirmedMeanwhile(ctx, id, now)
 	}
 	if err != nil {
 		return Note{}, fmt.Errorf("Confirm: %w", err)
 	}
-	s.recordAudit(ctx, AuditActionConfirm, n, by, map[string]any{"author": n.Author, "author_kind": n.AuthorKind})
+	details := map[string]any{"author": n.Author, "author_kind": n.AuthorKind}
+	maps.Copy(details, claimAuditDetails(n))
+	s.recordAudit(ctx, AuditActionConfirm, n, by, details)
 	return n, nil
+}
+
+// checkAcceptance refuses to accept a claim the person did not review, or one
+// they cannot be told apart from the proposer of. The hash is recomputed from the
+// stored fields, so it must name what the row declares now. Acceptance fails
+// closed: with no identified reviewer, a synthetic BYPASS_AUTH admin, or a
+// proposal that does not say whose credential made it, nobody can be shown not to
+// be the proposer. The proposer's owner is matched by user id and by the owner's
+// email kept on the proposal, so an account re-created under the same email
+// cannot accept its old proposals. A plain note needs none of this.
+func checkAcceptance(ctx context.Context, cur Note, ifHash string) error {
+	if !cur.IsClaim() {
+		return nil
+	}
+	switch {
+	case ifHash == "":
+		return ErrIfHashRequired
+	case ifHash != ContentHash(cur.SubjectKind, cur.SubjectID, cur.Relation, cur.Value, cur.Audience) || ifHash != cur.ContentHash:
+		return ErrHashMismatch
+	}
+	u, ok := auth.UserFromContext(ctx)
+	if !ok || u.ID == "" || auth.BypassFromContext(ctx) || cur.Proposer.UserID == "" {
+		return ErrReviewerUnidentified
+	}
+	owner := strings.TrimPrefix(cur.Author, "mcp:")
+	if u.ID == cur.Proposer.UserID || (u.Email != "" && strings.EqualFold(u.Email, owner)) {
+		return ErrOwnProposal
+	}
+	return nil
 }
 
 // confirmedMeanwhile settles a confirm that updated no row: the note was
@@ -183,8 +249,12 @@ func (s *Service) confirmedMeanwhile(ctx context.Context, id string, now time.Ti
 	if err != nil {
 		return Note{}, fmt.Errorf("Confirm: %w", err)
 	}
-	if cur.Expired(now) || cur.Status != StatusConfirmed {
+	switch {
+	case cur.Expired(now):
 		return Note{}, fmt.Errorf("Confirm: %w", ErrNotFound)
+	case cur.Status != StatusConfirmed:
+		// Still waiting, so it was the hash that did not match: the row is not the one reviewed.
+		return Note{}, fmt.Errorf("Confirm: %w", ErrHashMismatch)
 	}
 	return cur, nil
 }
@@ -219,6 +289,11 @@ func (s *Service) PurgeExpired(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("PurgeExpired: %w", err)
 	}
+	if s.gapStore != nil {
+		if _, err := s.gapStore.DeleteGapsBefore(ctx, s.now().Add(-gapRetention)); err != nil {
+			return n, fmt.Errorf("PurgeExpired: gaps: %w", err)
+		}
+	}
 	return n, nil
 }
 
@@ -238,6 +313,7 @@ func (s *Service) ListByRelation(ctx context.Context, relation, kind, subjectID 
 	if err != nil {
 		return nil, fmt.Errorf("ListByRelation: %w", err)
 	}
+	rows = declaredOnly(rows)
 	out, err := s.evaluate(ctx, rows)
 	if err != nil {
 		return nil, fmt.Errorf("ListByRelation: %w", err)
@@ -245,7 +321,7 @@ func (s *Service) ListByRelation(ctx context.Context, relation, kind, subjectID 
 	return out, nil
 }
 
-// ListClaims returns a page of unexpired claims of every relation, newest
+// ListClaims returns a page of unexpired declared claims of every relation, newest
 // first, with how far to rely on each and its latest recheck. kind and
 // subjectID narrow it when set; cursor is the next value of the previous page
 // ("" for the first); limit is 1 to MaxListRows. The returned cursor is "" on
@@ -271,6 +347,7 @@ func (s *Service) ListClaims(ctx context.Context, kind, subjectID, cursor string
 	if err != nil {
 		return nil, "", fmt.Errorf("ListClaims: %w", err)
 	}
+	rows = declaredOnly(rows)
 	next := ""
 	if len(rows) > limit {
 		rows = rows[:limit]
@@ -281,6 +358,18 @@ func (s *Service) ListClaims(ctx context.Context, kind, subjectID, cursor string
 		return nil, "", fmt.Errorf("ListClaims: %w", err)
 	}
 	return out, next, nil
+}
+
+// declaredOnly drops an agent's proposals, which a listing of declared claims
+// never shows (the storage query leaves them out too).
+func declaredOnly(rows []Note) []Note {
+	out := rows[:0:0]
+	for _, n := range rows {
+		if !n.IsClaim() || n.Status != StatusProposed {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // Evaluate attaches a use label and the latest recheck to a note just read or

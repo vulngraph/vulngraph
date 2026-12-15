@@ -766,7 +766,7 @@ export interface paths {
         };
         /**
          * List unexpired notes or claims, newest first
-         * @description Three forms. Without relation or claims it lists one subject's plain notes: subject_kind (asset or finding, 400 for account or estate) and subject_id are both required. With relation it lists rows of that relation across subjects (at most 200), optionally narrowed by subject_kind and subject_id. With claims=all it lists every claim relation (never plain notes), optionally narrowed by subject_kind and subject_id, newest first, at most limit rows (default 100); when more remain the response header X-Next-Cursor holds the cursor to pass as cursor for the next page, and it is absent on the last page. claims=all cannot be combined with relation. A claim carries its use label and its latest recheck. Expired rows are not returned.
+         * @description Four forms. Without relation or claims it lists one subject's plain notes: subject_kind (asset or finding, 400 for account or estate) and subject_id are both required. With relation it lists rows of that relation across subjects (at most 200), optionally narrowed by subject_kind and subject_id. With claims=all it lists every claim relation (never plain notes), optionally narrowed by subject_kind and subject_id, newest first, at most limit rows (default 100); when more remain the response header X-Next-Cursor holds the cursor to pass as cursor for the next page, and it is absent on the last page. claims=all cannot be combined with relation. A claim carries its use label and its latest recheck. Expired rows are not returned. An agent's unaccepted proposal is in neither of those listings. With claims=proposed it lists those proposals for review, newest first, each with the declared claims on the same subject and relation that say something else (conflicts), the credential that proposed it (proposed_by) and the evidence it cited; that form is for an admin on a signed-in session only (403 for anyone else, an API key and a credential limited to some accounts included) and takes no limit, cursor or relation.
          */
         get: operations["listNotes"];
         put?: never;
@@ -803,6 +803,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notes/gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where agents keep asking for a fix location and nothing answers (admin only)
+         * @description Assets an agent asked get_asset_context about over the last 7 days and found no repo candidate (or no readable fix location) and no fresh declared deploys_from, that at least two distinct credentials asked about, most looked up first, at most 50. credentials counts distinct credentials, at most 8 for any one day. Each gap carries the deploys_from suggestion for its account when the account's own IaC supports one; suggestions_known false means the suggestions could not be read, so a gap without one says nothing. Admin session only: an API key and a credential limited to some accounts get 403.
+         */
+        get: operations["listNoteGaps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notes/{id}": {
         parameters: {
             query?: never;
@@ -830,8 +850,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Confirm a proposed note (admin only)
+         * Confirm a proposed note or accept a proposed claim (admin only)
          * @description Records that the signed-in admin vouches for the note. Does not extend its expiry. Confirming a confirmed note changes nothing. An API key cannot confirm (403): only a person on a signed-in session may. An expired note is a 404.
+         *
+         *     A claim is accepted by the content_hash the person reviewed, sent as if_hash: without it the request is a 400, and with another hash (the claim is not the one reviewed, or it was decided meanwhile) a 409, as is a subject or estate already at its claim caps. The admin who owns the API key that proposed the claim cannot accept it (403); another admin must. Acceptance is also refused (403) when the reviewer or the proposing credential's owner cannot be identified, including under BYPASS_AUTH. Accepting records who and when (confirmed_by, confirmed_at), makes the claim confirmed, and writes the whole claim to the audit trail. A plain note takes no body.
          */
         post: operations["confirmNote"];
         delete?: never;
@@ -3630,6 +3652,19 @@ export interface components {
             /** Format: date-time */
             changed_at: string | null;
         };
+        NoteEvidence: {
+            /** @enum {string} */
+            kind: "asset" | "finding" | "run";
+            /** @description An asset id or finding id the proposer could read, or its free-form investigation id (kind run). */
+            id: string;
+        };
+        /** @description The credential an agent proposed a claim with. */
+        NoteProposedBy: {
+            credential_id: string;
+            credential_name: string;
+            /** @description The person the credential belongs to. */
+            owner: string;
+        };
         Note: {
             id: string;
             subject_kind: components["schemas"]["NoteSubjectKind"];
@@ -3668,6 +3703,21 @@ export interface components {
             verify_by: string | null;
             use?: components["schemas"]["NoteUse"];
             check?: components["schemas"]["NoteCheck"];
+            /** @description What a claim declares (subject, relation, value, audience). A person sends it as if_hash to accept a proposal. */
+            content_hash?: string;
+            /** @description What an agent's proposal cited. */
+            evidence?: components["schemas"]["NoteEvidence"][];
+            /** @description Only an admin session sees this, evidence and cited_by_count. */
+            proposed_by?: components["schemas"]["NoteProposedBy"];
+            /** @description How many other credentials proposed the same claim afterwards. */
+            cited_by_count?: number;
+            /** @description With claims=proposed, the declared claims on the same subject and relation that say something else. */
+            conflicts?: components["schemas"]["Note"][];
+            /**
+             * Format: date-time
+             * @description When a finding on the asset was last fixed after a person attested the claim while the graph still agreed with it.
+             */
+            verified_by_outcome_at?: string;
         };
         AddNoteRequest: {
             subject_kind: components["schemas"]["NoteSubjectKind"];
@@ -3721,6 +3771,29 @@ export interface components {
             next_cursor?: string;
             /** @description Accounts read in this page whose attribution could not be read. */
             unread_accounts: string[];
+        };
+        NoteGap: {
+            /** @enum {string} */
+            subject_kind: "asset";
+            subject_id: string;
+            /** @description Empty when the asset has none. */
+            account: string;
+            /** @description Fix-location lookups over the window that found nothing. */
+            lookups: number;
+            /** @description Distinct credentials that looked it up (at most 8 for any one day). */
+            credentials: number;
+            suggestion: components["schemas"]["NoteSuggestion"] | null;
+        };
+        NoteGaps: {
+            window_days: number;
+            min_credentials: number;
+            gaps: components["schemas"]["NoteGap"][];
+            /** @description False when the suggestions could not be read; a gap without one then says nothing. */
+            suggestions_known: boolean;
+        };
+        ConfirmNoteRequest: {
+            /** @description The content_hash of the claim that was reviewed. Required to accept a claim; a plain note takes none. */
+            if_hash?: string;
         };
         AgentReview: {
             /** @enum {string} */
@@ -6504,8 +6577,8 @@ export interface operations {
                 /** @description The asset id, finding id or account id the rows are attached to; estate for the estate. */
                 subject_id?: string;
                 relation?: components["schemas"]["NoteRelation"];
-                /** @description all lists every claim relation (not plain notes), paged. */
-                claims?: "all";
+                /** @description all lists every claim relation (not plain notes), paged; proposed lists the agents' claim proposals awaiting review (admin session only). */
+                claims?: "all" | "proposed";
                 /** @description Page size for claims=all, 1 to 200; default 100. */
                 limit?: number;
                 /** @description The X-Next-Cursor of the previous page of a claims=all listing. */
@@ -6530,6 +6603,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     addNote: {
@@ -6589,6 +6663,29 @@ export interface operations {
             503: components["responses"]["ServiceUnavailable"];
         };
     };
+    listNoteGaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The gaps, most looked up first. An empty list means no subject reached two credentials. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteGaps"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
     deleteNote: {
         parameters: {
             query?: never;
@@ -6621,7 +6718,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ConfirmNoteRequest"];
+            };
+        };
         responses: {
             /** @description Note confirmed. */
             200: {
@@ -6632,9 +6733,11 @@ export interface operations {
                     "application/json": components["schemas"]["Note"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listAgentProposals: {

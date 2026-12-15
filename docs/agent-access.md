@@ -78,7 +78,8 @@ An account limit is enforced where the data is read:
 |---|---|
 | `run_cypher` | The graph engine hides every node outside the accounts: it is not scanned, not found by id and not reached over an edge, so counts, paths and aggregates leave it out. The data-classification nodes and the internet node stay visible. Packages, repositories, SSO groups and DNS zones carry no account and are hidden (a package node exists because some asset runs it). The worker confirms on every answer that it applied the accounts; an answer without that confirmation is refused. |
 | `search_assets`, `list_findings` | Only assets of the accounts, and findings whose resource is one of them. |
-| `search_knowledge` | Only the claims an admin put in the credential's audience whose subject is in the accounts; an asset claim counts only when the asset is in them. A claim outside is neither listed nor counted nor hinted at: the result equals the one for an estate that declares none. |
+| `search_knowledge` | Only the claims an admin put in the credential's audience whose subject is in the accounts; an asset claim counts only when the asset is in them. A claim outside is neither listed nor counted nor hinted at: the result equals the one for an estate that declares none. The credential's own unaccepted proposals are listed too, as leads. |
+| `propose_knowledge` | Only for a subject in the accounts, citing assets and findings in them. An asset, finding or account outside them is refused with the same error as one that does not exist, an identical claim the credential may see only gains a citation, and the answer is the same whatever became of the proposal, so it says nothing about claims the credential may not see. See [Proposing knowledge](#proposing-knowledge). |
 | `get_asset_context` | An asset of another account reads as absent. The blast radius is not measured (`blast_radius_known: false`), because that walk crosses accounts; use `run_cypher`. `fix_location` is not returned at all: repositories carry no account. `knowledge` lists only the claims an admin put in the credential's audience (see [Declared knowledge](#declared-knowledge)). |
 | `validate_cypher`, `get_graph_schema`, `list_graph_examples` | Unchanged: they hold no estate data. |
 | Proposals and the queue | A fix can be proposed and carried out only when the connector's execution account (the AWS account of its execution role, its GCP project or Azure subscription) is one of the accounts; this is checked again before the change runs. Another agent's proposal, and a review of it, is open to the agent only when its change runs in one of the accounts. The agent is offered and can claim only work a person addressed to it (and the decisions on its own proposals), never the open pool or another agent's review request. |
@@ -263,6 +264,7 @@ Every tool the endpoint registers:
 | `live_aws_describe` | Admin only by default. Reads an AWS resource live through a connector's credentials. Audited. The minimum role is set with [`LIVE_CLOUD_TOOLS_ROLE`](configuration.md). |
 | `get_cloudtrail_events` | Admin only by default. Recent CloudTrail events for a resource or principal. Audited. The minimum role is set with `LIVE_CLOUD_TOOLS_ROLE`. |
 | `search_knowledge` | Searches the claims a person declared (see [Declared knowledge](#declared-knowledge)) by `relation`, `subject_kind`, `subject_id` and `text`, at most 20, each with `use`. |
+| `propose_knowledge` | Admin only. Proposes a claim with evidence for a person to review (see [Proposing knowledge](#proposing-knowledge)). Only the proposing credential reads it back, as a lead. |
 | `add_note` | Admin only. Leaves a [note](notes.md) on an asset or a finding. |
 | `mark_runtime_event_expected` | Admin only. Suggests that one [runtime event](runtime-events.md#marking-a-signal-as-expected) rule on a workload is expected. It is stored as proposed and a person must confirm it. |
 | `suppress_finding` | Admin only. Suppresses a low-urgency finding with a reason and an expiry. |
@@ -334,12 +336,20 @@ estate. At most 8 claims and about 6,000 characters, ranked `answer` first, then
     "declared_at": "2026-10-01T09:00:00Z",
     "verify_by": "2026-12-30T09:00:00Z",
     "check": {"state": "fresh", "checked_at": "2026-10-02T08:00:00Z"},
-    "claim_id": "2b6c0a52-8f6b-4b0e-9d3a-5a1f0e9f7c11"
+    "claim_id": "2b6c0a52-8f6b-4b0e-9d3a-5a1f0e9f7c11",
+    "status": "confirmed",
+    "confirmed_by": "admin@example.com",
+    "confirmed_at": "2026-10-01T09:00:00Z",
+    "verified_by_outcome": "2026-11-12T14:30:00Z"
   }],
   "withheld_known": true,
   "withheld_reason": "a declared location exists but cannot be verified right now"
 }
 ```
+
+`status` is `confirmed`, or `proposed` for your own proposal that no person has accepted (always `lead`). `confirmed_by` and
+`confirmed_at` are the attestation of the person who declared or accepted the claim, and `verified_by_outcome` (when
+present) is when a finding on the asset was last fixed after that, while the graph still agreed with the claim.
 
 Rely only on `use: answer`, and cite the claim. For `verify_first`, say it must be verified first (the
 `check` or `verify_by` says why: `check.state` `contradicted` means the graph's evidence names something
@@ -363,6 +373,38 @@ one you may see exists), and `claims` is always a list: `known: true` with an em
 you match. Both read the claims fresh on every call, so a claim whose audience or scope no longer includes the
 credential disappears on the next read. A claim store that cannot be read is an error, never an empty answer.
 Plain notes are not searched.
+
+### Proposing knowledge
+
+An agent that establishes a fact the graph cannot observe can propose it for a person to decide. `propose_knowledge`
+(admin-role keys only, like `add_note`; also open to a credential limited to some accounts, for subjects in them) takes
+`relation`, `subject_kind` (`asset` or `account`), `subject_id` and `value` (typed as for a claim), `evidence` and an
+optional `note` of at most 500 characters:
+
+```json
+{"relation": "deploys_from", "subject_kind": "asset", "subject_id": "arn:aws:rds:eu-west-1:111122223333:db:orders",
+ "value": {"repo": "acme/infra", "path": "stacks/db"},
+ "evidence": [{"kind": "finding", "id": "f-9"}, {"kind": "run", "id": "inv-7"}],
+ "note": "the plan output names this stack"}
+```
+
+`evidence` lists 1 to 5 references and must include at least one `{kind: asset|finding, id}` that exists and that the
+credential may read; `{kind: run, id}` is a free-form investigation id of at most 128 characters. The answer is always
+`{"id": ..., "status": "proposed", "message": "stored, pending review by a person; ..."}`: it does not say whether an
+identical claim already existed, and it never mentions claims the credential may not see. A subject or reference the
+credential cannot read is refused with the same invalid-params error as one that does not exist.
+
+A proposal is a **lead until a person accepts it**. It is stored `proposed`, expires within 30 days, and only the
+credential that made it reads it back (in `knowledge`, `fix_location`'s declared fields, `search_knowledge` and the
+ground-rules resource), as `use: lead` with `status: proposed`. No other agent or credential ever sees it, so do not
+treat a proposal as established or act on it as if accepted. A person reviews it in Settings → Agent knowledge and
+accepts it with the claim's `content_hash` ([Notes](notes.md#agent-proposals-agents-learn-people-accept)); the admin
+who owns the key that proposed it cannot accept it. Until then an agent cannot decide anything about it: the review is
+not the proposal queue and cannot be routed to another agent. Each principal (a key, a federated identity or an OAuth grant: every token of one identity counts as one) may hold 200
+proposals and 5 on one subject, and the estate 2,000.
+
+An API key's `get_asset_context` that finds no fix location and no fresh declared `deploys_from` is counted as a
+knowledge gap, which an admin sees at `GET /api/notes/gaps` once two distinct credentials have hit it.
 
 ### MCP resources
 

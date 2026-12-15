@@ -98,31 +98,45 @@ func (s *Service) Suggestions(ctx context.Context, after string, limit int) (Sug
 	if len(accounts) == 0 {
 		return page, nil
 	}
+	if page.Items, page.Unread, err = s.suggestionsFor(ctx, accounts); err != nil {
+		return SuggestionPage{}, fmt.Errorf("Suggestions: %w", err)
+	}
+	return page, nil
+}
+
+// suggestionsFor proposes claims for the accounts, and lists those whose
+// attribution could not be read.
+func (s *Service) suggestionsFor(ctx context.Context, accounts []string) ([]Suggestion, []string, error) {
+	if s.attribution == nil {
+		return nil, nil, ErrSuggestionsUnavailable
+	}
 	subjects := make([]Subject, len(accounts))
 	for i, a := range accounts {
 		subjects[i] = Subject{SubjectAccount, a}
 	}
-	claims, err := s.repo.ListClaims(ctx, subjects, s.now())
+	claims, err := s.repo.ListClaims(ctx, subjects, s.now(), "")
 	if err != nil {
-		return SuggestionPage{}, fmt.Errorf("Suggestions: claims: %w", err)
+		return nil, nil, fmt.Errorf("claims: %w", err)
 	}
 	now := s.now()
 	attributions, err := s.attribution.AccountAttributions(ctx, accounts)
 	if err != nil {
-		return SuggestionPage{}, fmt.Errorf("Suggestions: %w", err)
+		return nil, nil, fmt.Errorf("attributions: %w", err)
 	}
+	var items []Suggestion
+	var unread []string
 	for _, account := range accounts {
 		att, ok := attributions[account]
 		if !ok {
-			page.Unread = append(page.Unread, account)
+			unread = append(unread, account)
 			continue
 		}
 		if att.Truncated || att.NewestSeen.IsZero() || now.Sub(att.NewestSeen) > graphschema.EdgeFreshnessWindow {
 			continue
 		}
-		page.Items = append(page.Items, suggest(account, att, claims)...)
+		items = append(items, suggest(account, att, claims)...)
 	}
-	return page, nil
+	return items, unread, nil
 }
 
 // suggest proposes claims for one account, leaving out any value an existing

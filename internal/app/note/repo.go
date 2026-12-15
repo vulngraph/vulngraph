@@ -2,6 +2,7 @@ package note
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -38,31 +39,9 @@ func (r *PGRepo) InsertIfRoom(ctx context.Context, n Note, now time.Time, caps C
 	defer func() { _ = tx.Rollback(ctx) }() // no-op after a successful commit
 
 	q := r.q.WithTx(tx)
-	if n.AuthorKind == AuthorAgent {
-		if err := q.LockAgentNotes(ctx); err != nil {
-			return Note{}, fmt.Errorf("InsertIfRoom: agent lock: %w", err)
-		}
-		active, err := q.CountActiveAgentNotes(ctx, now)
-		if err != nil {
-			return Note{}, fmt.Errorf("InsertIfRoom: count agent notes: %w", err)
-		}
-		if active >= int64(caps.AgentNotes) {
-			return Note{}, ErrTooManyAgentNotes
-		}
-	}
-	perSubject := caps.PerSubject
-	if n.IsClaim() {
-		perSubject = caps.PerSubjectClaims
-		if err := q.LockClaims(ctx); err != nil {
-			return Note{}, fmt.Errorf("InsertIfRoom: claims lock: %w", err)
-		}
-		active, err := q.CountActiveClaims(ctx, now)
-		if err != nil {
-			return Note{}, fmt.Errorf("InsertIfRoom: count claims: %w", err)
-		}
-		if active >= int64(caps.Claims) {
-			return Note{}, ErrTooManyClaims
-		}
+	kind, perSubject, err := r.lockAndCount(ctx, q, n, now, caps)
+	if err != nil {
+		return Note{}, err
 	}
 	if err := q.LockNoteSubject(ctx, sqlcgen.LockNoteSubjectParams{SubjectKind: n.SubjectKind, SubjectID: n.SubjectID}); err != nil {
 		return Note{}, fmt.Errorf("InsertIfRoom: lock: %w", err)
@@ -74,20 +53,22 @@ func (r *PGRepo) InsertIfRoom(ctx context.Context, n Note, now time.Time, caps C
 	if audience == nil {
 		audience = []string{}
 	}
+	evidence, err := json.Marshal(nonNilEvidence(n.Evidence))
+	if err != nil {
+		return Note{}, fmt.Errorf("InsertIfRoom: evidence: %w", err)
+	}
 	row, err := q.InsertNoteIfRoom(ctx, sqlcgen.InsertNoteIfRoomParams{
 		SubjectKind: n.SubjectKind, SubjectID: n.SubjectID, Body: n.Body,
 		Author: n.Author, AuthorKind: n.AuthorKind, Status: n.Status,
-		ExpiresAt: n.ExpiresAt, Now: now, MaxActive: int64(perSubject), IsClaim: n.IsClaim(),
+		ExpiresAt: n.ExpiresAt, Now: now, MaxActive: int64(perSubject), CapKind: kind,
 		Relation: n.Relation, Value: value, Audience: audience,
 		VerifyBy:    pgtype.Timestamptz{Time: n.VerifyBy, Valid: !n.VerifyBy.IsZero()},
-		ContentHash: n.ContentHash,
+		ContentHash: n.ContentHash, Evidence: evidence, ProposerCredential: n.Proposer.CredentialID,
+		ProposerCredentialName: n.Proposer.CredentialName, ProposerUserID: n.Proposer.UserID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			if n.IsClaim() {
-				return Note{}, ErrTooManyClaims
-			}
-			return Note{}, ErrTooManyNotes
+			return Note{}, errNoRoom(kind)
 		}
 		return Note{}, fmt.Errorf("InsertIfRoom: %w", err)
 	}
@@ -95,6 +76,82 @@ func (r *PGRepo) InsertIfRoom(ctx context.Context, n Note, now time.Time, caps C
 		return Note{}, fmt.Errorf("InsertIfRoom: commit: %w", err)
 	}
 	return toNote(row), nil
+}
+
+// Which cap a row is counted against.
+const (
+	capNote     = "note"
+	capClaim    = "claim"
+	capProposal = "proposal"
+)
+
+// lockAndCount takes the cross-subject locks the row needs, in a fixed order,
+// checks the cross-subject caps, and returns the kind of cap and the
+// per-subject limit that apply to it. A proposal, a declared claim and an agent's
+// plain note each lock apart, so none of them can fill another's room.
+func (r *PGRepo) lockAndCount(ctx context.Context, q *sqlcgen.Queries, n Note, now time.Time, caps Caps) (string, int, error) {
+	switch {
+	case n.IsClaim() && n.Status == StatusProposed:
+		if err := q.LockProposals(ctx); err != nil {
+			return "", 0, fmt.Errorf("InsertIfRoom: proposals lock: %w", err)
+		}
+		total, err := q.CountActiveProposals(ctx, now)
+		if err != nil {
+			return "", 0, fmt.Errorf("InsertIfRoom: count proposals: %w", err)
+		}
+		byCredential, err := q.CountActiveProposalsByCredential(ctx, sqlcgen.CountActiveProposalsByCredentialParams{
+			Credential: n.Proposer.CredentialID, Now: now,
+		})
+		if err != nil {
+			return "", 0, fmt.Errorf("InsertIfRoom: count credential proposals: %w", err)
+		}
+		if total >= int64(caps.Proposals) || byCredential >= int64(caps.CredentialProposals) {
+			return "", 0, ErrTooManyProposals
+		}
+		return capProposal, caps.PerSubjectProposals, nil
+	case n.IsClaim():
+		if err := q.LockClaims(ctx); err != nil {
+			return "", 0, fmt.Errorf("InsertIfRoom: claims lock: %w", err)
+		}
+		active, err := q.CountActiveClaims(ctx, now)
+		if err != nil {
+			return "", 0, fmt.Errorf("InsertIfRoom: count claims: %w", err)
+		}
+		if active >= int64(caps.Claims) {
+			return "", 0, ErrTooManyClaims
+		}
+		return capClaim, caps.PerSubjectClaims, nil
+	}
+	if n.AuthorKind == AuthorAgent {
+		if err := q.LockAgentNotes(ctx); err != nil {
+			return "", 0, fmt.Errorf("InsertIfRoom: agent lock: %w", err)
+		}
+		active, err := q.CountActiveAgentNotes(ctx, now)
+		if err != nil {
+			return "", 0, fmt.Errorf("InsertIfRoom: count agent notes: %w", err)
+		}
+		if active >= int64(caps.AgentNotes) {
+			return "", 0, ErrTooManyAgentNotes
+		}
+	}
+	return capNote, caps.PerSubject, nil
+}
+
+func errNoRoom(kind string) error {
+	switch kind {
+	case capProposal:
+		return ErrTooManyProposals
+	case capClaim:
+		return ErrTooManyClaims
+	}
+	return ErrTooManyNotes
+}
+
+func nonNilEvidence(e []Evidence) []Evidence {
+	if e == nil {
+		return []Evidence{}
+	}
+	return e
 }
 
 func (r *PGRepo) ListActive(ctx context.Context, kind, subjectID string, now time.Time) ([]Note, error) {
@@ -120,14 +177,14 @@ func (r *PGRepo) ListByRelation(ctx context.Context, relation, kind, subjectID s
 }
 
 // ListClaims returns the unexpired claims (every relation but note) on the subjects.
-func (r *PGRepo) ListClaims(ctx context.Context, subjects []Subject, now time.Time) ([]Note, error) {
+func (r *PGRepo) ListClaims(ctx context.Context, subjects []Subject, now time.Time, viewer string) ([]Note, error) {
 	kinds, ids := make([]string, len(subjects)), make([]string, len(subjects))
 	for i, s := range subjects {
 		kinds[i], ids[i] = s.Kind, s.ID
 	}
 	// The two ANY filters use notes_subject_idx and may return a kind/id pair
 	// that was not asked for (an asset id equal to an account id); drop those.
-	rows, err := r.q.ListActiveClaimsForSubjects(ctx, sqlcgen.ListActiveClaimsForSubjectsParams{Now: now, Kinds: kinds, Ids: ids})
+	rows, err := r.q.ListActiveClaimsForSubjects(ctx, sqlcgen.ListActiveClaimsForSubjectsParams{Now: now, Kinds: kinds, Ids: ids, Viewer: viewer})
 	if err != nil {
 		return nil, fmt.Errorf("ListClaims: %w", err)
 	}
@@ -162,7 +219,7 @@ func (r *PGRepo) SearchClaims(ctx context.Context, f ClaimFilter, now time.Time,
 	rows, err := r.q.SearchActiveClaims(ctx, sqlcgen.SearchActiveClaimsParams{
 		Relations: nonNil(f.Relations), SubjectKinds: nonNil(f.SubjectKinds), SubjectID: f.SubjectID,
 		SearchText: f.Text, Now: now, MaxRows: int32(limit),
-		Scoped: f.Scoped, AudienceAny: nonNil(f.AudienceAny), ScopeAccounts: nonNil(f.ScopeAccounts),
+		Scoped: f.Scoped, AudienceAny: nonNil(f.AudienceAny), ScopeAccounts: nonNil(f.ScopeAccounts), Viewer: f.Viewer,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("SearchClaims: %w", err)
@@ -175,6 +232,33 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// ListProposed returns up to limit unexpired proposals, newest first.
+func (r *PGRepo) ListProposed(ctx context.Context, now time.Time, limit int) ([]Note, error) {
+	rows, err := r.q.ListProposedClaims(ctx, sqlcgen.ListProposedClaimsParams{Now: now, MaxRows: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("ListProposed: %w", err)
+	}
+	return toNotes(rows), nil
+}
+
+// AddCitation records that the credential proposed claim id too. A credential
+// that made the claim, already cited it, or would pass MaxCitations changes nothing.
+func (r *PGRepo) AddCitation(ctx context.Context, id, credential string) error {
+	if _, err := r.q.AddNoteCitation(ctx, sqlcgen.AddNoteCitationParams{ID: id, Credential: credential}); err != nil {
+		return fmt.Errorf("AddCitation: %w", err)
+	}
+	return nil
+}
+
+// SetOutcomeVerified stamps a confirmed claim as verified by the fix at fixedAt
+// and sets its verify_by, unless it already records that fix or a later one.
+func (r *PGRepo) SetOutcomeVerified(ctx context.Context, id string, fixedAt, verifyBy, now time.Time) error {
+	if _, err := r.q.SetOutcomeVerified(ctx, sqlcgen.SetOutcomeVerifiedParams{ID: id, FixedAt: fixedAt, VerifyBy: verifyBy, Now: now}); err != nil {
+		return fmt.Errorf("SetOutcomeVerified: %w", err)
+	}
+	return nil
 }
 
 // ListRecheckClaims returns up to limit unexpired asset claims of a checked
@@ -229,15 +313,57 @@ func (r *PGRepo) Get(ctx context.Context, id string) (Note, error) {
 	return toNote(row), nil
 }
 
-func (r *PGRepo) Confirm(ctx context.Context, id, by string, now time.Time) (Note, error) {
-	row, err := r.q.ConfirmNote(ctx, sqlcgen.ConfirmNoteParams{ID: id, ConfirmedBy: by, Now: now})
+// Confirm marks the unexpired proposed row confirmed when its content hash is
+// ifHash, in one statement, so a row that changed or was decided meanwhile is
+// never accepted: ErrNotFound when nothing matched. Accepting a claim is
+// counted against the claim caps under the same lock a declared claim takes
+// (ErrTooManyClaims).
+func (r *PGRepo) Confirm(ctx context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Note{}, fmt.Errorf("Confirm: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after a successful commit
+	q := r.q.WithTx(tx)
+	if cur.IsClaim() {
+		if err := checkClaimRoom(ctx, q, cur, now, caps); err != nil {
+			return Note{}, err
+		}
+	}
+	row, err := q.ConfirmNote(ctx, sqlcgen.ConfirmNoteParams{ID: cur.ID, ConfirmedBy: by, Now: now, IfHash: ifHash})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Note{}, ErrNotFound
 		}
 		return Note{}, fmt.Errorf("Confirm: %w", err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return Note{}, fmt.Errorf("Confirm: commit: %w", err)
+	}
 	return toNote(row), nil
+}
+
+// checkClaimRoom takes the claims lock and refuses a claim that would pass the
+// total or the subject's cap of declared claims.
+func checkClaimRoom(ctx context.Context, q *sqlcgen.Queries, n Note, now time.Time, caps Caps) error {
+	if err := q.LockClaims(ctx); err != nil {
+		return fmt.Errorf("Confirm: claims lock: %w", err)
+	}
+	if err := q.LockNoteSubject(ctx, sqlcgen.LockNoteSubjectParams{SubjectKind: n.SubjectKind, SubjectID: n.SubjectID}); err != nil {
+		return fmt.Errorf("Confirm: lock: %w", err)
+	}
+	total, err := q.CountActiveClaims(ctx, now)
+	if err != nil {
+		return fmt.Errorf("Confirm: count claims: %w", err)
+	}
+	onSubject, err := q.CountActiveClaimsOnSubject(ctx, sqlcgen.CountActiveClaimsOnSubjectParams{SubjectKind: n.SubjectKind, SubjectID: n.SubjectID, Now: now})
+	if err != nil {
+		return fmt.Errorf("Confirm: count subject claims: %w", err)
+	}
+	if total >= int64(caps.Claims) || onSubject >= int64(caps.PerSubjectClaims) {
+		return ErrTooManyClaims
+	}
+	return nil
 }
 
 func (r *PGRepo) Delete(ctx context.Context, id string) error {
@@ -301,7 +427,13 @@ func toNotes(rows []sqlcgen.Note) []Note {
 }
 
 func toNote(row sqlcgen.Note) Note {
+	var evidence []Evidence
+	// A row that does not decode shows no evidence rather than failing a read; a
+	// proposal without evidence cannot have been stored.
+	_ = json.Unmarshal(row.Evidence, &evidence)
 	return Note{
+		Evidence: evidence, Citations: row.Citations, VerifiedByOutcomeAt: row.VerifiedByOutcomeAt.Time,
+		Proposer: Proposer{CredentialID: row.ProposerCredential, CredentialName: row.ProposerCredentialName, UserID: row.ProposerUserID},
 		Relation: row.Relation, Value: row.Value, Audience: row.Audience,
 		// NULL verify_by = none → zero time.
 		VerifyBy: row.VerifyBy.Time, ContentHash: row.ContentHash,
@@ -312,4 +444,42 @@ func toNote(row sqlcgen.Note) Note {
 		// NULL confirmed_at = never confirmed → zero time.
 		ConfirmedAt: row.ConfirmedAt.Time,
 	}
+}
+
+// RecordGap counts one lookup on the UTC day of at, keeping at most
+// MaxGapCredentials distinct credentials for the subject and day.
+func (r *PGRepo) RecordGap(ctx context.Context, at time.Time, g Gap) error {
+	err := r.q.UpsertKnowledgeGap(ctx, sqlcgen.UpsertKnowledgeGapParams{
+		Day: pgtype.Date{Time: at.UTC().Truncate(24 * time.Hour), Valid: true}, SubjectKind: g.SubjectKind, SubjectID: g.SubjectID,
+		Account: g.Account, Credential: g.Credential, MaxCredentials: MaxGapCredentials,
+	})
+	if err != nil {
+		return fmt.Errorf("RecordGap: %w", err)
+	}
+	return nil
+}
+
+// TopGaps returns the subjects looked up since `since` by at least
+// minCredentials distinct credentials, most looked up first.
+func (r *PGRepo) TopGaps(ctx context.Context, since time.Time, minCredentials, limit int) ([]GapRow, error) {
+	rows, err := r.q.TopKnowledgeGaps(ctx, sqlcgen.TopKnowledgeGapsParams{
+		Since: pgtype.Date{Time: since.UTC(), Valid: true}, MinCredentials: int64(minCredentials), MaxRows: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("TopGaps: %w", err)
+	}
+	out := make([]GapRow, len(rows))
+	for i, row := range rows {
+		out[i] = GapRow{SubjectKind: row.SubjectKind, SubjectID: row.SubjectID, Account: row.Account, Lookups: int(row.Lookups), Credentials: int(row.Credentials)}
+	}
+	return out, nil
+}
+
+// DeleteGapsBefore removes the days before `before`.
+func (r *PGRepo) DeleteGapsBefore(ctx context.Context, before time.Time) (int64, error) {
+	n, err := r.q.DeleteKnowledgeGapsBefore(ctx, pgtype.Date{Time: before.UTC(), Valid: true})
+	if err != nil {
+		return 0, fmt.Errorf("DeleteGapsBefore: %w", err)
+	}
+	return n, nil
 }

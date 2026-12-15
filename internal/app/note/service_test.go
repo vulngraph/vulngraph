@@ -21,7 +21,9 @@ var testNow = time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 
 const day = 24 * time.Hour
 
-// fakeRepo is an in-memory Repo that enforces the same contract as PGRepo.
+// fakeRepo is an in-memory Repo that enforces the same contract as PGRepo, with
+// one exception: it returns every proposal whoever asks, in every listing, where PGRepo returns a
+// proposal only to its proposer. That keeps the service's own filter under test.
 type fakeRepo struct {
 	rows      map[string]Note
 	checks    map[string]AnchorCheck
@@ -31,6 +33,7 @@ type fakeRepo struct {
 	checksErr error
 	saveErr   error
 	searchErr error
+	citeErr   error
 }
 
 func newFakeRepo() *fakeRepo {
@@ -38,27 +41,40 @@ func newFakeRepo() *fakeRepo {
 }
 
 func (f *fakeRepo) InsertIfRoom(_ context.Context, n Note, now time.Time, caps Caps) (Note, error) {
-	active, agents, claims := 0, 0, 0
+	var perSubject, agents, claims, proposals, byCredential int
 	for _, r := range f.rows {
 		if r.Expired(now) {
 			continue
 		}
-		if r.IsClaim() {
+		proposal := r.IsClaim() && r.Status == StatusProposed
+		switch {
+		case proposal:
+			proposals++
+			if r.Proposer.CredentialID == n.Proposer.CredentialID {
+				byCredential++
+			}
+		case r.IsClaim():
 			claims++
-		}
-		if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID && r.IsClaim() == n.IsClaim() {
-			active++
-		}
-		if r.AuthorKind == AuthorAgent {
+		case r.AuthorKind == AuthorAgent:
 			agents++
+		}
+		if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID && sameCapKind(r, n) &&
+			(!proposal || r.Proposer.CredentialID == n.Proposer.CredentialID) {
+			perSubject++
 		}
 	}
 	switch {
+	case n.IsClaim() && n.Status == StatusProposed:
+		if proposals >= caps.Proposals || byCredential >= caps.CredentialProposals || perSubject >= caps.PerSubjectProposals {
+			return Note{}, ErrTooManyProposals
+		}
+	case n.IsClaim():
+		if claims >= caps.Claims || perSubject >= caps.PerSubjectClaims {
+			return Note{}, ErrTooManyClaims
+		}
 	case n.AuthorKind == AuthorAgent && agents >= caps.AgentNotes:
 		return Note{}, ErrTooManyAgentNotes
-	case n.IsClaim() && (claims >= caps.Claims || active >= caps.PerSubjectClaims):
-		return Note{}, ErrTooManyClaims
-	case !n.IsClaim() && active >= caps.PerSubject:
+	case perSubject >= caps.PerSubject:
 		return Note{}, ErrTooManyNotes
 	}
 	f.seq++
@@ -66,6 +82,59 @@ func (f *fakeRepo) InsertIfRoom(_ context.Context, n Note, now time.Time, caps C
 	n.CreatedAt = now.Add(time.Duration(f.seq) * time.Second)
 	f.rows[n.ID] = n
 	return n, nil
+}
+
+// sameCapKind reports whether two rows are counted against the same per-subject cap.
+func sameCapKind(a, b Note) bool {
+	kind := func(n Note) int {
+		switch {
+		case n.IsClaim() && n.Status == StatusProposed:
+			return 2
+		case n.IsClaim():
+			return 1
+		}
+		return 0
+	}
+	return kind(a) == kind(b)
+}
+
+func (f *fakeRepo) ListProposed(_ context.Context, now time.Time, limit int) ([]Note, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []Note
+	for _, r := range f.rows {
+		if r.IsClaim() && r.Status == StatusProposed && !r.Expired(now) {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) AddCitation(_ context.Context, id, credential string) error {
+	if f.citeErr != nil {
+		return f.citeErr
+	}
+	n, ok := f.rows[id]
+	if ok && n.Proposer.CredentialID != credential && !slices.Contains(n.Citations, credential) && len(n.Citations) < MaxCitations {
+		n.Citations = append(slices.Clone(n.Citations), credential)
+		f.rows[id] = n
+	}
+	return nil
+}
+
+func (f *fakeRepo) SetOutcomeVerified(_ context.Context, id string, fixedAt, verifyBy, now time.Time) error {
+	n, ok := f.rows[id]
+	if !ok || n.Status != StatusConfirmed || n.Expired(now) || !fixedAt.After(n.VerifiedByOutcomeAt) {
+		return nil
+	}
+	n.VerifiedByOutcomeAt, n.VerifyBy = fixedAt, verifyBy
+	f.rows[id] = n
+	return nil
 }
 
 func (f *fakeRepo) ListActive(_ context.Context, kind, id string, now time.Time) ([]Note, error) {
@@ -136,7 +205,7 @@ func (f *fakeRepo) SearchClaims(_ context.Context, flt ClaimFilter, now time.Tim
 
 // scopedAdmits is the Postgres predicate for a caller limited to some accounts.
 func scopedAdmits(f ClaimFilter, n Note) bool {
-	if !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
+	if n.Status != StatusProposed && !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
 		return false
 	}
 	return n.SubjectKind != SubjectAccount || slices.Contains(f.ScopeAccounts, n.SubjectID)
@@ -151,7 +220,7 @@ func containsWords(value, text string) bool {
 	return true
 }
 
-func (f *fakeRepo) ListClaims(_ context.Context, subjects []Subject, now time.Time) ([]Note, error) {
+func (f *fakeRepo) ListClaims(_ context.Context, subjects []Subject, now time.Time, _ string) ([]Note, error) {
 	if f.claimsErr != nil {
 		return nil, f.claimsErr
 	}
@@ -252,13 +321,27 @@ func (f *fakeRepo) Get(_ context.Context, id string) (Note, error) {
 	return n, nil
 }
 
-func (f *fakeRepo) Confirm(_ context.Context, id, by string, now time.Time) (Note, error) {
-	n, ok := f.rows[id]
-	if !ok || n.Expired(now) || n.Status != StatusProposed {
+func (f *fakeRepo) Confirm(_ context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error) {
+	n, ok := f.rows[cur.ID]
+	if !ok || n.Expired(now) || n.Status != StatusProposed || n.ContentHash != ifHash {
 		return Note{}, ErrNotFound
 	}
+	if n.IsClaim() {
+		claims, onSubject := 0, 0
+		for _, r := range f.rows {
+			if r.IsClaim() && r.Status == StatusConfirmed && !r.Expired(now) {
+				claims++
+				if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID {
+					onSubject++
+				}
+			}
+		}
+		if claims >= caps.Claims || onSubject >= caps.PerSubjectClaims {
+			return Note{}, ErrTooManyClaims
+		}
+	}
 	n.Status, n.ConfirmedBy, n.ConfirmedAt = StatusConfirmed, by, now
-	f.rows[id] = n
+	f.rows[cur.ID] = n
 	return n, nil
 }
 
@@ -580,7 +663,7 @@ func TestConfirm(t *testing.T) {
 
 	t.Run("proposed becomes confirmed without extending expiry", func(t *testing.T) {
 		svc, _, audit, n := setup(t)
-		got, err := svc.Confirm(context.Background(), n.ID, "boss@example.com")
+		got, err := svc.Confirm(context.Background(), n.ID, "boss@example.com", "")
 		require.NoError(t, err)
 		require.Equal(t, StatusConfirmed, got.Status)
 		require.Equal(t, "boss@example.com", got.ConfirmedBy)
@@ -592,9 +675,9 @@ func TestConfirm(t *testing.T) {
 	})
 	t.Run("already confirmed is a no-op", func(t *testing.T) {
 		svc, _, audit, n := setup(t)
-		_, err := svc.Confirm(context.Background(), n.ID, "boss@example.com")
+		_, err := svc.Confirm(context.Background(), n.ID, "boss@example.com", "")
 		require.NoError(t, err)
-		got, err := svc.Confirm(context.Background(), n.ID, "other@example.com")
+		got, err := svc.Confirm(context.Background(), n.ID, "other@example.com", "")
 		require.NoError(t, err)
 		require.Equal(t, "boss@example.com", got.ConfirmedBy)
 		require.Len(t, audit.events, 1)
@@ -602,7 +685,7 @@ func TestConfirm(t *testing.T) {
 	t.Run("losing the race to another confirmation returns the winner unchanged", func(t *testing.T) {
 		svc, repo, audit, n := setup(t)
 		svc.repo = confirmedFirstRepo{fakeRepo: repo, id: n.ID, by: "first@example.com"}
-		got, err := svc.Confirm(context.Background(), n.ID, "second@example.com")
+		got, err := svc.Confirm(context.Background(), n.ID, "second@example.com", "")
 		require.NoError(t, err)
 		require.Equal(t, "first@example.com", got.ConfirmedBy)
 		require.Equal(t, "first@example.com", repo.rows[n.ID].ConfirmedBy)
@@ -611,13 +694,13 @@ func TestConfirm(t *testing.T) {
 	t.Run("losing the race to a delete is not found", func(t *testing.T) {
 		svc, repo, audit, n := setup(t)
 		svc.repo = confirmedFirstRepo{fakeRepo: repo, id: n.ID, remove: true}
-		_, err := svc.Confirm(context.Background(), n.ID, "second@example.com")
+		_, err := svc.Confirm(context.Background(), n.ID, "second@example.com", "")
 		require.ErrorIs(t, err, ErrNotFound)
 		require.Empty(t, audit.events)
 	})
 	t.Run("an API key may not confirm", func(t *testing.T) {
 		svc, repo, _, n := setup(t)
-		_, err := svc.Confirm(keyCtx(), n.ID, "agent")
+		_, err := svc.Confirm(keyCtx(), n.ID, "agent", "")
 		require.ErrorIs(t, err, ErrNeedsPerson)
 		require.Equal(t, StatusProposed, repo.rows[n.ID].Status)
 	})
@@ -625,14 +708,14 @@ func TestConfirm(t *testing.T) {
 		svc, repo, _, n := setup(t)
 		n.ExpiresAt = testNow.Add(-time.Second)
 		repo.rows[n.ID] = n
-		_, err := svc.Confirm(context.Background(), n.ID, "boss@example.com")
+		_, err := svc.Confirm(context.Background(), n.ID, "boss@example.com", "")
 		require.ErrorIs(t, err, ErrNotFound)
 	})
 	t.Run("unknown and malformed ids", func(t *testing.T) {
 		svc, _, _, _ := setup(t)
-		_, err := svc.Confirm(context.Background(), "00000000-0000-0000-0000-999999999999", "x")
+		_, err := svc.Confirm(context.Background(), "00000000-0000-0000-0000-999999999999", "x", "")
 		require.ErrorIs(t, err, ErrNotFound)
-		_, err = svc.Confirm(context.Background(), "not-a-uuid", "x")
+		_, err = svc.Confirm(context.Background(), "not-a-uuid", "x", "")
 		require.ErrorIs(t, err, ErrNotFound)
 	})
 }
@@ -646,13 +729,13 @@ type confirmedFirstRepo struct {
 	remove bool
 }
 
-func (r confirmedFirstRepo) Confirm(ctx context.Context, id, by string, now time.Time) (Note, error) {
+func (r confirmedFirstRepo) Confirm(ctx context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error) {
 	if r.remove {
 		delete(r.rows, r.id)
-	} else if _, err := r.fakeRepo.Confirm(ctx, r.id, r.by, now); err != nil {
+	} else if _, err := r.fakeRepo.Confirm(ctx, cur, r.by, ifHash, now, caps); err != nil {
 		return Note{}, err
 	}
-	return r.fakeRepo.Confirm(ctx, id, by, now)
+	return r.fakeRepo.Confirm(ctx, cur, by, ifHash, now, caps)
 }
 
 func TestDelete(t *testing.T) {
@@ -694,7 +777,7 @@ func TestAudit_AddConfirmDeleteEachRecordAnEvent(t *testing.T) {
 
 	n, err := svc.Add(keyCtx(), newReq("secret-free text", 10*day))
 	require.NoError(t, err)
-	_, err = svc.Confirm(ctx, n.ID, "boss@example.com")
+	_, err = svc.Confirm(ctx, n.ID, "boss@example.com", "")
 	require.NoError(t, err)
 	require.NoError(t, svc.Delete(ctx, n.ID, "boss@example.com"))
 

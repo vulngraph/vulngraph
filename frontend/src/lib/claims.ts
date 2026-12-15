@@ -1,7 +1,7 @@
 // Declared knowledge claims: the relations, their value shapes, and the
 // client-side checks. The checks mirror internal/app/note/claim.go so a bad
 // value is caught before the round trip; the server stays the authority.
-import type { AddNoteRequest, Note, NoteRelation, NoteSubjectKind } from "./api";
+import type { AddNoteRequest, Note, NoteGap, NoteRelation, NoteSubjectKind } from "./api";
 
 export type ClaimRelation = Exclude<NoteRelation, "note">;
 
@@ -235,6 +235,24 @@ export function buildClaimRequest(f: ClaimForm, expiresAt: string, verifyBy: str
     verify_by: verifyBy,
     expires_at: expiresAt,
   };
+}
+
+// gapPrefill is the form a gap's Declare button opens. When the account's own IaC
+// supports a deploys_from claim it is that claim, on the account (the evidence
+// the account has is what lets it be checked); otherwise it is a deploys_from on
+// the asset, for the person to fill in.
+export function gapPrefill(g: Pick<NoteGap, "subject_id" | "suggestion">): Partial<ClaimForm> {
+  const v = (g.suggestion?.value ?? {}) as Record<string, unknown>;
+  if (g.suggestion && typeof v.repo === "string") {
+    return {
+      relation: "deploys_from",
+      subjectKind: "account",
+      subjectId: g.suggestion.account,
+      repo: v.repo,
+      path: typeof v.path === "string" ? v.path : "",
+    };
+  }
+  return { relation: "deploys_from", subjectKind: "asset", subjectId: g.subject_id };
 }
 
 // audienceSummary says who can read a claim: the list rows and the form preview.

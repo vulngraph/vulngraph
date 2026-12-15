@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -49,7 +50,27 @@ func (h *Handler) addFixLocation(ctx context.Context, out map[string]any, a asse
 	}
 	view := fixLocationView{FixLocation: fl}
 	view.addDeclared(ctx, h.knowledge, a)
+	h.recordGap(ctx, a, view)
 	out["fix_location"] = view
+}
+
+// WithGaps sets where a lookup that found no fix location is counted.
+func (h *Handler) WithGaps(g note.GapSink) *Handler { h.gaps = g; return h }
+
+// recordGap counts a fix-location lookup by an API key that found no repo
+// candidate (or could not read any) and no fresh declared repo, so a person can
+// see where agents keep asking and nothing answers. It never waits and never
+// fails the request. A lookup whose declarations could not be read is no gap:
+// the answer may exist.
+func (h *Handler) recordGap(ctx context.Context, a asset.Asset, v fixLocationView) {
+	key, ok := auth.APIKeyFromContext(ctx)
+	if h.gaps == nil || !ok || v.DeclaredKnown != nil || (v.Known && len(v.Repos) > 0) {
+		return
+	}
+	if d := v.DeclaredRepo; d != nil && d.Use == note.UseAnswer && d.Check != nil && d.Check.State == note.CheckFresh {
+		return
+	}
+	h.gaps.Record(note.Gap{SubjectKind: note.SubjectAsset, SubjectID: a.ID, Account: a.AccountID, Credential: key.Principal()})
 }
 
 // fixLocationView is the fix_location block as an assistant reads it: the

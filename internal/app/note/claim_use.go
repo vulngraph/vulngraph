@@ -49,6 +49,15 @@ const (
 // to compare (unknown) is verify_first rather than withheld: an account with no
 // IaC evidence is not a claim gone bad, only one the graph cannot confirm.
 func Use(n Note, check *AnchorCheck, now time.Time, lastCheckFreshWithin time.Duration) string {
+	use := useOf(n, check, now, lastCheckFreshWithin)
+	if n.Status == StatusProposed && use != UseWithheld {
+		// No person has attested it: whatever the graph says, it is a lead.
+		return UseLead
+	}
+	return use
+}
+
+func useOf(n Note, check *AnchorCheck, now time.Time, lastCheckFreshWithin time.Duration) string {
 	if n.Expired(now) {
 		return UseWithheld
 	}
@@ -87,9 +96,12 @@ func Visible(n Note, scope estatescope.Scope, scoped bool, assetAccount string) 
 	if !scoped {
 		return true
 	}
-	if !audienceAdmits(n, scope) {
-		return false
-	}
+	return audienceAdmits(n, scope) && subjectInScope(n, scope, assetAccount)
+}
+
+// subjectInScope reports whether a claim's subject is in the scope: an asset's
+// account, the account itself, or the estate.
+func subjectInScope(n Note, scope estatescope.Scope, assetAccount string) bool {
 	switch n.SubjectKind {
 	case SubjectAsset:
 		return scope.Has(assetAccount)

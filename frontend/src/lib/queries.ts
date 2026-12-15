@@ -12,6 +12,7 @@ import {
   type UpdatePolicyPayload,
   type AssetDiskScan,
   type AssetRuntimeEvents,
+  type NoteGaps,
   type NoteSuggestions,
   type RuntimeEventExpected,
   type AssetPage,
@@ -394,6 +395,35 @@ export function useClaimSuggestions(enabled: boolean) {
     queryFn: ({ pageParam }) =>
       api.get<NoteSuggestions>(`/api/notes/suggestions?limit=20${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`),
     getNextPageParam: (last) => last.next_cursor || undefined,
+  });
+}
+
+// Agents' claim proposals for a person to review. An admin session reads them; a
+// proposal is accepted by the content_hash the admin reviewed, and never by the
+// owner of the credential that proposed it (the server answers 403, shown inline).
+export function useClaimProposals() {
+  return useQuery({
+    queryKey: ["notes", "proposals"],
+    queryFn: () => api.get<Note[]>("/api/notes?claims=proposed"),
+  });
+}
+
+export function useAcceptProposal() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (p: { id: string; contentHash: string }) =>
+      api.post<Note>(`/api/notes/${encodeURIComponent(p.id)}/confirm`, { if_hash: p.contentHash }),
+    onSuccess: () => invalidateNotes(qc),
+  });
+}
+
+// Where agents keep asking for an asset's fix location and nothing answers. A
+// failed read is an error; suggestions_known false means a gap without a
+// suggestion says nothing.
+export function useKnowledgeGaps() {
+  return useQuery({
+    queryKey: ["notes", "gaps"],
+    queryFn: () => api.get<NoteGaps>("/api/notes/gaps"),
   });
 }
 

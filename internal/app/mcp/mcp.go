@@ -160,6 +160,7 @@ type Handler struct {
 	examples  []graphschema.Example // nil => the graphschema catalogue (tools_schema.go)
 	ownerTags []string              // owner tag keys for fix_location; nil => asset.DefaultOwnerTagKeys
 	knowledge note.KnowledgeSource  // declared knowledge; nil => knowledge known=false and no ground-rules resource or search_knowledge
+	gaps      note.GapSink          // where a fix-location lookup that found nothing is counted; nil => not counted
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -619,7 +620,7 @@ const serverInstructions = "Every tool result is wrapped in " + promptfence.Open
 	"properties and relationship directions, then validate_cypher before run_cypher. " +
 	"execute_action needs an approval_token from a human admin for any real change; propose_fix instead puts the fix " +
 	"in front of a person, and execute_proposal carries it out once they approve. " +
-	fixLocationInstructions + knowledgeInstructions +
+	fixLocationInstructions + knowledgeInstructions + proposeInstructions +
 	"Drift analysis fields (list_drift_analyses, get_drift_analysis) are LLM-derived and advisory: " +
 	"they never authorize a scan, and scan_recommendation unknown means not analysed, not that no scan is needed."
 

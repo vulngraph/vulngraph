@@ -70,7 +70,7 @@ func (h *Handler) recordGap(ctx context.Context, a asset.Asset, v fixLocationVie
 	if d := v.DeclaredRepo; d != nil && d.Use == note.UseAnswer && d.Check != nil && d.Check.State == note.CheckFresh {
 		return
 	}
-	h.gaps.Record(note.Gap{SubjectKind: note.SubjectAsset, SubjectID: a.ID, Account: a.AccountID, Credential: key.ID})
+	h.gaps.Record(note.Gap{SubjectKind: note.SubjectAsset, SubjectID: a.ID, Account: a.AccountID, Credential: key.Principal()})
 }
 
 // fixLocationView is the fix_location block as an assistant reads it: the

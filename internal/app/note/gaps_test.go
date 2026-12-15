@@ -212,6 +212,11 @@ func TestGapsHandler(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, rec.Code)
 		require.NotContains(t, rec.Body.String(), "a-1")
 	})
+	t.Run("an admin's API key gets 403, as the route's session gate would", func(t *testing.T) {
+		rec := gapsRequest(h, keyCtx())
+		require.Equal(t, http.StatusForbidden, rec.Code)
+		require.NotContains(t, rec.Body.String(), "a-1")
+	})
 	t.Run("a credential limited to some accounts gets 403", func(t *testing.T) {
 		sc, _ := estatescope.New([]string{"111"})
 		rec := gapsRequest(h, estatescope.With(personCtx("u1"), sc))

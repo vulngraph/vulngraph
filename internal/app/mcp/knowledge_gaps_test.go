@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+
 	"github.com/vulngraph/vulngraph/internal/app/note"
 )
 
@@ -30,7 +32,7 @@ func (s *scenario) contextWithGaps(ctx context.Context, sink note.GapSink) strin
 }
 
 func TestGetAssetContext_CountsFixLocationGaps(t *testing.T) {
-	want := note.Gap{SubjectKind: note.SubjectAsset, SubjectID: "a-1", Account: "111", Credential: "k-a"}
+	want := note.Gap{SubjectKind: note.SubjectAsset, SubjectID: "a-1", Account: "111", Credential: "key:k-a"}
 	agent := agentCtx("k-a", "u-a")
 
 	t.Run("a fix location with no repo candidates is a gap", func(t *testing.T) {
@@ -71,6 +73,29 @@ func TestGetAssetContext_CountsFixLocationGaps(t *testing.T) {
 		sink := &gapSink{accept: true}
 		s.contextWithGaps(agent, sink)
 		require.Len(t, sink.got, 1)
+	})
+	t.Run("a visible answer is no gap even beside the caller's own lead on the asset", func(t *testing.T) {
+		s := newScenario(t)
+		s.graph.noRepos = true
+		s.declare(note.RelationDeploysFrom, note.SubjectAccount, "111", `{"repo":"acme/infra"}`)
+		s.mustPropose(agent, proposeDeploysFrom)
+		s.recheck()
+		sink := &gapSink{accept: true}
+		text := s.contextWithGaps(agent, sink)
+		require.Empty(t, sink.got)
+		require.Contains(t, text, `"declared_repo":{"relation":"deploys_from"`)
+		require.Contains(t, text, `"use":"answer"`)
+	})
+	t.Run("tokens of one identity are one credential", func(t *testing.T) {
+		s := newScenario(t)
+		s.graph.noRepos = true
+		sink := &gapSink{accept: true}
+		for _, tok := range []string{"t1", "t2"} {
+			ctx := auth.ContextWithAPIKey(personCtx("u-a"), auth.APIKeyRecord{ID: tok, UserID: "u-a", AgentIdentityID: "id-1"})
+			s.contextWithGaps(ctx, sink)
+		}
+		require.Equal(t, sink.got[0].Credential, sink.got[1].Credential)
+		require.Equal(t, "identity:id-1", sink.got[0].Credential)
 	})
 	t.Run("the caller's own unaccepted proposal does not either", func(t *testing.T) {
 		s := newScenario(t)

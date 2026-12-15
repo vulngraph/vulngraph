@@ -161,7 +161,7 @@ func TestProposeKnowledge_StoresALead(t *testing.T) {
 	require.Equal(t, note.StatusProposed, n.Status)
 	require.Equal(t, note.AuthorAgent, n.AuthorKind)
 	require.Equal(t, "mcp:u-a@b.example", n.Author)
-	require.Equal(t, note.Proposer{CredentialID: "k-a", CredentialName: "key-k-a", UserID: "u-a"}, n.Proposer)
+	require.Equal(t, note.Proposer{CredentialID: "key:k-a", CredentialName: "key-k-a", UserID: "u-a"}, n.Proposer)
 	require.Equal(t, []note.Evidence{{Kind: "finding", ID: "f-1"}, {Kind: "run", ID: "inv-7"}}, n.Evidence)
 	require.Equal(t, "seen in the plan output", n.Body)
 	require.LessOrEqual(t, int64(n.ExpiresAt.Sub(n.CreatedAt)), int64(note.AgentMaxExpiry))

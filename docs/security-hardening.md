@@ -435,8 +435,8 @@ key and the route:
   endpoint, such as a webhook URL, that keeps receiving alerts after the key is
   revoked. Sending a test message (`POST /api/alerts/channels/{id}/test`) stays
   open to an admin key: it changes nothing.
-- `POST /api/notes/{id}/confirm` and `DELETE /api/notes/{id}`: a key cannot
-  vouch for a note or remove one a person wrote. A note a key adds is stored
+- `POST /api/notes/{id}/confirm`, `DELETE /api/notes/{id}` and `GET /api/notes/gaps`: a key cannot
+  vouch for a note or remove one a person wrote, or read which credentials looked where. A note a key adds is stored
   as proposed ([Notes](notes.md)).
 - `POST /api/agent/proposals/{id}/decision` and `POST /api/agent/work-items/{id}/cancel`: a key
   cannot approve, deny or send back an agent's proposal, or withdraw work handed to agents. Nobody

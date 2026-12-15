@@ -812,7 +812,7 @@ export interface paths {
         };
         /**
          * Where agents keep asking for a fix location and nothing answers (admin only)
-         * @description Assets an agent asked get_asset_context about over the last 7 days and found no repo candidate (or no readable fix location) and no fresh declared deploys_from, that at least two distinct credentials asked about, most looked up first, at most 50. credentials counts distinct credentials, at most 8 for any one day. Each gap carries the deploys_from suggestion for its account when the account's own IaC supports one; suggestions_known false means the suggestions could not be read, so a gap without one says nothing. Not available to a credential limited to some accounts (403).
+         * @description Assets an agent asked get_asset_context about over the last 7 days and found no repo candidate (or no readable fix location) and no fresh declared deploys_from, that at least two distinct credentials asked about, most looked up first, at most 50. credentials counts distinct credentials, at most 8 for any one day. Each gap carries the deploys_from suggestion for its account when the account's own IaC supports one; suggestions_known false means the suggestions could not be read, so a gap without one says nothing. Admin session only: an API key and a credential limited to some accounts get 403.
          */
         get: operations["listNoteGaps"];
         put?: never;
@@ -853,7 +853,7 @@ export interface paths {
          * Confirm a proposed note or accept a proposed claim (admin only)
          * @description Records that the signed-in admin vouches for the note. Does not extend its expiry. Confirming a confirmed note changes nothing. An API key cannot confirm (403): only a person on a signed-in session may. An expired note is a 404.
          *
-         *     A claim is accepted by the content_hash the person reviewed, sent as if_hash: without it the request is a 400, and with another hash (the claim is not the one reviewed) a 409. The admin who owns the API key that proposed the claim cannot accept it (403); another admin must. Accepting records who and when (confirmed_by, confirmed_at), makes the claim confirmed, and writes the whole claim to the audit trail. A plain note takes no body.
+         *     A claim is accepted by the content_hash the person reviewed, sent as if_hash: without it the request is a 400, and with another hash (the claim is not the one reviewed, or it was decided meanwhile) a 409, as is a subject or estate already at its claim caps. The admin who owns the API key that proposed the claim cannot accept it (403); another admin must. Acceptance is also refused (403) when the reviewer or the proposing credential's owner cannot be identified, including under BYPASS_AUTH. Accepting records who and when (confirmed_by, confirmed_at), makes the claim confirmed, and writes the whole claim to the audit trail. A plain note takes no body.
          */
         post: operations["confirmNote"];
         delete?: never;
@@ -3707,6 +3707,7 @@ export interface components {
             content_hash?: string;
             /** @description What an agent's proposal cited. */
             evidence?: components["schemas"]["NoteEvidence"][];
+            /** @description Only an admin session sees this, evidence and cited_by_count. */
             proposed_by?: components["schemas"]["NoteProposedBy"];
             /** @description How many other credentials proposed the same claim afterwards. */
             cited_by_count?: number;

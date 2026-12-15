@@ -84,6 +84,8 @@ var (
 	ErrTooManyProposals = errors.New("note: the review queue has no room for this proposal right now")
 	// ErrOwnProposal: a person cannot accept a proposal their own credential made.
 	ErrOwnProposal = errors.New("note: the owner of the proposing credential cannot accept its proposal; another admin must")
+	// ErrReviewerUnidentified: the reviewer, or the owner of the proposing credential, cannot be identified, so acceptance is refused.
+	ErrReviewerUnidentified = errors.New("note: a proposal can only be accepted by an identified person other than the proposer's owner")
 	// ErrIfHashRequired: accepting a claim names the content hash that was reviewed.
 	ErrIfHashRequired = errors.New("note: if_hash is required to accept a claim")
 	// ErrHashMismatch: the claim is not the one that was reviewed.
@@ -151,11 +153,15 @@ func (s *Service) WithEvidence(e EvidenceSource) *Service {
 // credentialOf returns the machine credential the request authenticated with.
 func credentialOf(ctx context.Context) (auth.APIKeyRecord, bool) { return auth.APIKeyFromContext(ctx) }
 
-// viewerCredential is the credential id that may read its own proposals; empty
-// for a session, which reads none.
+// viewerCredential is the principal that may read its own proposals: the same
+// one whatever token of an identity or grant is presented. Empty for a session,
+// which reads none.
 func viewerCredential(ctx context.Context) string {
-	k, _ := credentialOf(ctx)
-	return k.ID
+	k, ok := credentialOf(ctx)
+	if !ok {
+		return ""
+	}
+	return k.Principal()
 }
 
 // ownProposal reports whether the request's credential made the proposal.
@@ -249,7 +255,7 @@ func (s *Service) Propose(ctx context.Context, in Proposal) (Receipt, error) {
 	if err != nil {
 		return Receipt{}, fmt.Errorf("Propose: %w", err)
 	}
-	proposer := Proposer{CredentialID: cred.ID, CredentialName: cred.Name, UserID: cred.UserID}
+	proposer := Proposer{CredentialID: cred.Principal(), CredentialName: cred.Name, UserID: cred.UserID}
 	if receipt, found, err := s.citeIdentical(ctx, norm, account, proposer); err != nil {
 		return Receipt{}, fmt.Errorf("Propose: %w", err)
 	} else if found {
@@ -321,14 +327,16 @@ func (s *Service) resolveReferences(ctx context.Context, n NewNote, evidence []E
 // findingInScope reports whether a finding exists and its resource is an asset the caller may see.
 func (s *Service) findingInScope(ctx context.Context, id string, assetInScope func(string) (string, bool, error)) (bool, error) {
 	resource, found, err := s.evidence.FindingResource(ctx, id)
-	if err != nil || !found {
+	if err != nil {
 		return false, err
 	}
 	if _, scoped := estatescope.From(ctx); !scoped {
-		return true, nil
+		return found, nil
 	}
+	// A finding that is absent gets the same second lookup as one that is hidden,
+	// so how long the answer takes says nothing about which it was.
 	_, ok, err := assetInScope(resource)
-	return ok, err
+	return found && ok, err
 }
 
 func unresolved(err error) error {

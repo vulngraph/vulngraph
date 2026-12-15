@@ -22,7 +22,7 @@ var testNow = time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 const day = 24 * time.Hour
 
 // fakeRepo is an in-memory Repo that enforces the same contract as PGRepo, with
-// one exception: it returns every proposal whoever asks, where PGRepo returns a
+// one exception: it returns every proposal whoever asks, in every listing, where PGRepo returns a
 // proposal only to its proposer. That keeps the service's own filter under test.
 type fakeRepo struct {
 	rows      map[string]Note
@@ -58,7 +58,8 @@ func (f *fakeRepo) InsertIfRoom(_ context.Context, n Note, now time.Time, caps C
 		case r.AuthorKind == AuthorAgent:
 			agents++
 		}
-		if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID && sameCapKind(r, n) {
+		if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID && sameCapKind(r, n) &&
+			(!proposal || r.Proposer.CredentialID == n.Proposer.CredentialID) {
 			perSubject++
 		}
 	}
@@ -160,8 +161,7 @@ func (f *fakeRepo) ListByRelation(_ context.Context, relation, kind, id string, 
 		if rel == "" {
 			rel = RelationNote
 		}
-		if rel == relation && (kind == "" || r.SubjectKind == kind) && (id == "" || r.SubjectID == id) && !r.Expired(now) &&
-			(!r.IsClaim() || r.Status == StatusConfirmed) {
+		if rel == relation && (kind == "" || r.SubjectKind == kind) && (id == "" || r.SubjectID == id) && !r.Expired(now) {
 			out = append(out, r)
 		}
 	}
@@ -242,7 +242,7 @@ func (f *fakeRepo) ListClaimsPage(_ context.Context, kind, id string, now time.T
 	}
 	var out []Note
 	for _, r := range f.rows {
-		if r.IsClaim() && r.Status == StatusConfirmed && !r.Expired(now) && (kind == "" || r.SubjectKind == kind) && (id == "" || r.SubjectID == id) {
+		if r.IsClaim() && !r.Expired(now) && (kind == "" || r.SubjectKind == kind) && (id == "" || r.SubjectID == id) {
 			out = append(out, r)
 		}
 	}
@@ -321,13 +321,27 @@ func (f *fakeRepo) Get(_ context.Context, id string) (Note, error) {
 	return n, nil
 }
 
-func (f *fakeRepo) Confirm(_ context.Context, id, by string, now time.Time) (Note, error) {
-	n, ok := f.rows[id]
-	if !ok || n.Expired(now) || n.Status != StatusProposed {
+func (f *fakeRepo) Confirm(_ context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error) {
+	n, ok := f.rows[cur.ID]
+	if !ok || n.Expired(now) || n.Status != StatusProposed || n.ContentHash != ifHash {
 		return Note{}, ErrNotFound
 	}
+	if n.IsClaim() {
+		claims, onSubject := 0, 0
+		for _, r := range f.rows {
+			if r.IsClaim() && r.Status == StatusConfirmed && !r.Expired(now) {
+				claims++
+				if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID {
+					onSubject++
+				}
+			}
+		}
+		if claims >= caps.Claims || onSubject >= caps.PerSubjectClaims {
+			return Note{}, ErrTooManyClaims
+		}
+	}
 	n.Status, n.ConfirmedBy, n.ConfirmedAt = StatusConfirmed, by, now
-	f.rows[id] = n
+	f.rows[cur.ID] = n
 	return n, nil
 }
 
@@ -715,13 +729,13 @@ type confirmedFirstRepo struct {
 	remove bool
 }
 
-func (r confirmedFirstRepo) Confirm(ctx context.Context, id, by string, now time.Time) (Note, error) {
+func (r confirmedFirstRepo) Confirm(ctx context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error) {
 	if r.remove {
 		delete(r.rows, r.id)
-	} else if _, err := r.fakeRepo.Confirm(ctx, r.id, r.by, now); err != nil {
+	} else if _, err := r.fakeRepo.Confirm(ctx, cur, r.by, ifHash, now, caps); err != nil {
 		return Note{}, err
 	}
-	return r.fakeRepo.Confirm(ctx, id, by, now)
+	return r.fakeRepo.Confirm(ctx, cur, by, ifHash, now, caps)
 }
 
 func TestDelete(t *testing.T) {

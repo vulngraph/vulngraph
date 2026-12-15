@@ -90,7 +90,7 @@ func TestKnowledgeFor(t *testing.T) {
 		s, _ := clockedService(r)
 		seedClaim(t, r, "c-1", RelationRunbook, SubjectEstate, EstateSubjectID, `{"url":"https://a.example.com"}`, "*")
 		lead := seedClaim(t, r, "c-2", RelationRunbook, SubjectAsset, "a-1", `{"url":"https://b.example.com"}`, "*")
-		lead.Status, lead.Proposer = StatusProposed, Proposer{CredentialID: "k1"}
+		lead.Status, lead.Proposer = StatusProposed, Proposer{CredentialID: "key:k1"}
 		r.rows["c-2"] = lead
 		overdue := seedClaim(t, r, "c-3", RelationRunbook, SubjectAsset, "a-1", `{"url":"https://c.example.com"}`, "*")
 		overdue.VerifyBy = testNow.Add(-time.Hour)

@@ -313,15 +313,57 @@ func (r *PGRepo) Get(ctx context.Context, id string) (Note, error) {
 	return toNote(row), nil
 }
 
-func (r *PGRepo) Confirm(ctx context.Context, id, by string, now time.Time) (Note, error) {
-	row, err := r.q.ConfirmNote(ctx, sqlcgen.ConfirmNoteParams{ID: id, ConfirmedBy: by, Now: now})
+// Confirm marks the unexpired proposed row confirmed when its content hash is
+// ifHash, in one statement, so a row that changed or was decided meanwhile is
+// never accepted: ErrNotFound when nothing matched. Accepting a claim is
+// counted against the claim caps under the same lock a declared claim takes
+// (ErrTooManyClaims).
+func (r *PGRepo) Confirm(ctx context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Note{}, fmt.Errorf("Confirm: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after a successful commit
+	q := r.q.WithTx(tx)
+	if cur.IsClaim() {
+		if err := checkClaimRoom(ctx, q, cur, now, caps); err != nil {
+			return Note{}, err
+		}
+	}
+	row, err := q.ConfirmNote(ctx, sqlcgen.ConfirmNoteParams{ID: cur.ID, ConfirmedBy: by, Now: now, IfHash: ifHash})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Note{}, ErrNotFound
 		}
 		return Note{}, fmt.Errorf("Confirm: %w", err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return Note{}, fmt.Errorf("Confirm: commit: %w", err)
+	}
 	return toNote(row), nil
+}
+
+// checkClaimRoom takes the claims lock and refuses a claim that would pass the
+// total or the subject's cap of declared claims.
+func checkClaimRoom(ctx context.Context, q *sqlcgen.Queries, n Note, now time.Time, caps Caps) error {
+	if err := q.LockClaims(ctx); err != nil {
+		return fmt.Errorf("Confirm: claims lock: %w", err)
+	}
+	if err := q.LockNoteSubject(ctx, sqlcgen.LockNoteSubjectParams{SubjectKind: n.SubjectKind, SubjectID: n.SubjectID}); err != nil {
+		return fmt.Errorf("Confirm: lock: %w", err)
+	}
+	total, err := q.CountActiveClaims(ctx, now)
+	if err != nil {
+		return fmt.Errorf("Confirm: count claims: %w", err)
+	}
+	onSubject, err := q.CountActiveClaimsOnSubject(ctx, sqlcgen.CountActiveClaimsOnSubjectParams{SubjectKind: n.SubjectKind, SubjectID: n.SubjectID, Now: now})
+	if err != nil {
+		return fmt.Errorf("Confirm: count subject claims: %w", err)
+	}
+	if total >= int64(caps.Claims) || onSubject >= int64(caps.PerSubjectClaims) {
+		return ErrTooManyClaims
+	}
+	return nil
 }
 
 func (r *PGRepo) Delete(ctx context.Context, id string) error {

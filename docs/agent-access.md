@@ -400,8 +400,8 @@ ground-rules resource), as `use: lead` with `status: proposed`. No other agent o
 treat a proposal as established or act on it as if accepted. A person reviews it in Settings → Agent knowledge and
 accepts it with the claim's `content_hash` ([Notes](notes.md#agent-proposals-agents-learn-people-accept)); the admin
 who owns the key that proposed it cannot accept it. Until then an agent cannot decide anything about it: the review is
-not the proposal queue and cannot be routed to another agent. Each credential may hold 200 proposals, a subject 10
-and the estate 2,000.
+not the proposal queue and cannot be routed to another agent. Each principal (a key, a federated identity or an OAuth grant: every token of one identity counts as one) may hold 200
+proposals and 5 on one subject, and the estate 2,000.
 
 An API key's `get_asset_context` that finds no fix location and no fresh declared `deploys_from` is counted as a
 knowledge gap, which an admin sees at `GET /api/notes/gaps` once two distinct credentials have hit it.

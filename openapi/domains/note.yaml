@@ -171,8 +171,8 @@ components:
           credentials, at most 8 for any one day. Each gap carries the
           deploys_from suggestion for its account when the account's own IaC
           supports one; suggestions_known false means the suggestions could not
-          be read, so a gap without one says nothing. Not available to a
-          credential limited to some accounts (403).
+          be read, so a gap without one says nothing. Admin session only: an API key and a
+          credential limited to some accounts get 403.
         responses:
           '200':
             description: The gaps, most looked up first. An empty list means no subject reached two credentials.
@@ -209,8 +209,8 @@ components:
 
           A claim is accepted by the content_hash the person reviewed, sent as
           if_hash: without it the request is a 400, and with another hash (the
-          claim is not the one reviewed) a 409. The admin who owns the API key
-          that proposed the claim cannot accept it (403); another admin must.
+          claim is not the one reviewed, or it was decided meanwhile) a 409, as is a subject or estate already at its claim caps. The admin who owns the API key
+          that proposed the claim cannot accept it (403); another admin must. Acceptance is also refused (403) when the reviewer or the proposing credential's owner cannot be identified, including under BYPASS_AUTH.
           Accepting records who and when (confirmed_by, confirmed_at), makes the
           claim confirmed, and writes the whole claim to the audit trail. A plain
           note takes no body.
@@ -328,7 +328,9 @@ components:
           type: array
           items: { $ref: '#/components/schemas/NoteEvidence' }
           description: What an agent's proposal cited.
-        proposed_by: { $ref: '#/components/schemas/NoteProposedBy' }
+        proposed_by:
+          allOf: [ { $ref: '#/components/schemas/NoteProposedBy' } ]
+          description: Only an admin session sees this, evidence and cited_by_count.
         cited_by_count:
           type: integer
           description: How many other credentials proposed the same claim afterwards.

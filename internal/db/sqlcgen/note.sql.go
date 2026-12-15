@@ -36,7 +36,7 @@ func (q *Queries) AddNoteCitation(ctx context.Context, arg AddNoteCitationParams
 const confirmNote = `-- name: ConfirmNote :one
 UPDATE notes
 SET status = 'confirmed', confirmed_by = $1::text, confirmed_at = $2::timestamptz
-WHERE id = $3::uuid AND status = 'proposed' AND expires_at > $2::timestamptz
+WHERE id = $3::uuid AND status = 'proposed' AND content_hash = $4::text AND expires_at > $2::timestamptz
 RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at
 `
 
@@ -44,10 +44,17 @@ type ConfirmNoteParams struct {
 	ConfirmedBy string
 	Now         time.Time
 	ID          string
+	IfHash      string
 }
 
+// Accepting names the content hash that was reviewed; a plain note's is ”.
 func (q *Queries) ConfirmNote(ctx context.Context, arg ConfirmNoteParams) (Note, error) {
-	row := q.db.QueryRow(ctx, confirmNote, arg.ConfirmedBy, arg.Now, arg.ID)
+	row := q.db.QueryRow(ctx, confirmNote,
+		arg.ConfirmedBy,
+		arg.Now,
+		arg.ID,
+		arg.IfHash,
+	)
 	var i Note
 	err := row.Scan(
 		&i.ID,
@@ -94,6 +101,25 @@ SELECT count(*) FROM notes WHERE relation <> 'note' AND status = 'confirmed' AND
 // Declared claims only: an agent's proposals are counted apart, so they can never fill a person's room.
 func (q *Queries) CountActiveClaims(ctx context.Context, now time.Time) (int64, error) {
 	row := q.db.QueryRow(ctx, countActiveClaims, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countActiveClaimsOnSubject = `-- name: CountActiveClaimsOnSubject :one
+SELECT count(*) FROM notes
+WHERE subject_kind = $1::text AND subject_id = $2::text
+  AND relation <> 'note' AND status = 'confirmed' AND expires_at > $3::timestamptz
+`
+
+type CountActiveClaimsOnSubjectParams struct {
+	SubjectKind string
+	SubjectID   string
+	Now         time.Time
+}
+
+func (q *Queries) CountActiveClaimsOnSubject(ctx context.Context, arg CountActiveClaimsOnSubjectParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveClaimsOnSubject, arg.SubjectKind, arg.SubjectID, arg.Now)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -210,7 +236,7 @@ WHERE (
     AND CASE $18::text
           WHEN 'note' THEN relation = 'note'
           WHEN 'claim' THEN relation <> 'note' AND status = 'confirmed'
-          ELSE relation <> 'note' AND status = 'proposed'
+          ELSE relation <> 'note' AND status = 'proposed' AND proposer_credential = $14::text
         END
 ) < $19::bigint
 RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at
@@ -239,7 +265,8 @@ type InsertNoteIfRoomParams struct {
 }
 
 // A subject's plain notes, its declared claims and its proposals are counted apart: @cap_kind
-// (note, claim or proposal) picks which.
+// (note, claim or proposal) picks which. Proposals are counted per proposer, so what one
+// principal has stored on a subject says nothing about what another has.
 func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomParams) (Note, error) {
 	row := q.db.QueryRow(ctx, insertNoteIfRoom,
 		arg.SubjectKind,

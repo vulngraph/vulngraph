@@ -45,7 +45,7 @@ func TestPGRepo_Proposals(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, StatusProposed, mine.Status)
 	require.Equal(t, []Evidence{{EvidenceFinding, "f-1"}, {EvidenceRun, "run-1"}}, mine.Evidence)
-	require.Equal(t, Proposer{CredentialID: "k-a", CredentialName: "name-k-a", UserID: "u-k-a"}, mine.Proposer)
+	require.Equal(t, Proposer{CredentialID: "key:k-a", CredentialName: "name-k-a", UserID: "u-k-a"}, mine.Proposer)
 	require.Empty(t, mine.Citations)
 
 	t.Run("only the proposing credential reads it back", func(t *testing.T) {
@@ -92,8 +92,10 @@ func TestPGRepo_Proposals(t *testing.T) {
 
 		caps = DefaultCaps()
 		caps.PerSubjectProposals = 2
-		_, err = propose("k-b", "acme/three", caps)
-		require.ErrorIs(t, err, ErrTooManyProposals, "per subject")
+		_, err = propose("k-a", "acme/three", caps)
+		require.ErrorIs(t, err, ErrTooManyProposals, "per principal and subject")
+		_, err = propose("k-b", "acme/three-b", caps)
+		require.NoError(t, err, "another principal's proposals do not count against this one")
 		caps = DefaultCaps()
 		caps.CredentialProposals = 2
 		_, err = propose("k-a", "acme/four", caps)
@@ -119,7 +121,13 @@ func TestPGRepo_Proposals(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, got.VerifiedByOutcomeAt.IsZero(), "a proposal is never verified by outcome")
 
-		confirmed, err := repo.Confirm(ctx, mine.ID, "boss@b.example", now)
+		_, err = repo.Confirm(ctx, mine, "boss@b.example", "not-the-hash", now, DefaultCaps())
+		require.ErrorIs(t, err, ErrNotFound, "accepting matches on the content hash in the update itself")
+		noRoom := DefaultCaps()
+		noRoom.PerSubjectClaims = 0
+		_, err = repo.Confirm(ctx, mine, "boss@b.example", mine.ContentHash, now, noRoom)
+		require.ErrorIs(t, err, ErrTooManyClaims, "accepting a claim counts against the claim caps")
+		confirmed, err := repo.Confirm(ctx, mine, "boss@b.example", mine.ContentHash, now, DefaultCaps())
 		require.NoError(t, err)
 		require.Equal(t, StatusConfirmed, confirmed.Status)
 		require.NoError(t, repo.SetOutcomeVerified(ctx, mine.ID, fixed, verifyBy, now))

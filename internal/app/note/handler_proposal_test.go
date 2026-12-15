@@ -69,7 +69,7 @@ func TestListHandler_ProposedShowsTheReviewerWhatTheProposerCannotSee(t *testing
 	require.Equal(t, "lead", got[0].Use)
 	require.Equal(t, p.ContentHash, got[0].ContentHash)
 	require.Equal(t, "name-k1", got[0].ProposedBy.CredentialName)
-	require.Equal(t, "k1", got[0].ProposedBy.CredentialID)
+	require.Equal(t, "key:k1", got[0].ProposedBy.CredentialID)
 	require.Equal(t, "u1@b.example", got[0].ProposedBy.Owner, "the owner, without the mcp: prefix")
 	require.Len(t, got[0].Evidence, 1)
 	require.Len(t, got[0].Conflicts, 1)

@@ -97,7 +97,7 @@ func TestPropose_StoresAProposalForReview(t *testing.T) {
 	require.Equal(t, got.ID, n.ID)
 	require.Equal(t, StatusProposed, n.Status)
 	require.Equal(t, AuthorAgent, n.AuthorKind)
-	require.Equal(t, Proposer{CredentialID: "k1", CredentialName: "name-k1", UserID: "u1"}, n.Proposer)
+	require.Equal(t, Proposer{CredentialID: "key:k1", CredentialName: "name-k1", UserID: "u1"}, n.Proposer)
 	require.Equal(t, in.Evidence, n.Evidence)
 	require.Equal(t, "seen in the deploy workflow", n.Body)
 	require.Empty(t, n.Audience, "a proposal names no audience: only unlimited callers can see it once accepted")
@@ -107,7 +107,7 @@ func TestPropose_StoresAProposalForReview(t *testing.T) {
 
 	require.Len(t, r.aud.events, 1)
 	require.Equal(t, AuditActionPropose, r.aud.events[0].Action)
-	for _, want := range []string{`"evidence"`, `"finding"`, `"credential_id":"k1"`, `"content_hash"`, `"proposal_note"`, `"api_key_id":"k1"`} {
+	for _, want := range []string{`"evidence"`, `"finding"`, `"credential_id":"key:k1"`, `"content_hash"`, `"proposal_note"`, `"api_key_id":"k1"`} {
 		require.Contains(t, r.aud.events[0].Details, want)
 	}
 }
@@ -272,14 +272,14 @@ func TestPropose_AnIdenticalVisibleClaimGainsACitationNotStatus(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, declared.ID, got.ID)
 	after := r.repo.rows[declared.ID]
-	require.Equal(t, []string{"k1"}, after.Citations)
+	require.Equal(t, []string{"key:k1"}, after.Citations)
 	require.Equal(t, StatusConfirmed, after.Status)
 	require.Equal(t, declared.ConfirmedAt, after.ConfirmedAt)
 
 	t.Run("the proposer is cited once", func(t *testing.T) {
 		_, err := r.svc.Propose(credCtx(t, "k1", "u1", "111"), repoProposal("a-1", "acme/infra"))
 		require.NoError(t, err)
-		require.Equal(t, []string{"k1"}, r.repo.rows[declared.ID].Citations)
+		require.Equal(t, []string{"key:k1"}, r.repo.rows[declared.ID].Citations)
 	})
 	t.Run("a citation that cannot be recorded is an error", func(t *testing.T) {
 		r.repo.citeErr = errors.New("pg down")
@@ -308,15 +308,17 @@ func TestPropose_AnIdenticalVisibleClaimGainsACitationNotStatus(t *testing.T) {
 }
 
 func TestPropose_Caps(t *testing.T) {
-	t.Run("per subject", func(t *testing.T) {
+	t.Run("per principal and subject, so one principal's proposals say nothing about another's", func(t *testing.T) {
 		r := newProposalRig()
 		for i := range MaxActiveProposalsPerSubject {
-			_, err := r.svc.Propose(credCtx(t, fmt.Sprint("k", i), "u1"), repoProposal("a-1", fmt.Sprintf("acme/r%d", i)))
+			_, err := r.svc.Propose(credCtx(t, "k1", "u1"), repoProposal("a-1", fmt.Sprintf("acme/r%d", i)))
 			require.NoError(t, err)
 		}
-		_, err := r.svc.Propose(credCtx(t, "k-extra", "u1"), repoProposal("a-1", "acme/one-too-many"))
+		_, err := r.svc.Propose(credCtx(t, "k1", "u1"), repoProposal("a-1", "acme/one-too-many"))
 		require.ErrorIs(t, err, ErrTooManyProposals)
-		_, err = r.svc.Propose(credCtx(t, "k-extra", "u1"), repoProposal("a-2", "acme/elsewhere"))
+		_, err = r.svc.Propose(credCtx(t, "k2", "u2"), repoProposal("a-1", "acme/mine"))
+		require.NoError(t, err, "another principal's proposals do not fill this subject for it")
+		_, err = r.svc.Propose(credCtx(t, "k1", "u1"), repoProposal("a-2", "acme/elsewhere"))
 		require.NoError(t, err, "another subject has room")
 	})
 	t.Run("per credential", func(t *testing.T) {
@@ -344,7 +346,7 @@ func TestPropose_Caps(t *testing.T) {
 	t.Run("proposals never take a person's room", func(t *testing.T) {
 		r := newProposalRig()
 		for i := range MaxActiveProposalsPerSubject {
-			_, err := r.svc.Propose(credCtx(t, fmt.Sprint("k", i), "u1"), repoProposal("a-1", fmt.Sprintf("acme/r%d", i)))
+			_, err := r.svc.Propose(credCtx(t, "k1", "u1"), repoProposal("a-1", fmt.Sprintf("acme/r%d", i)))
 			require.NoError(t, err)
 		}
 		declare(t, r.svc, RelationRunbook, SubjectAsset, "a-1", `{"url":"https://wiki.example.com/rb"}`, "*")
@@ -355,7 +357,7 @@ func TestPropose_Caps(t *testing.T) {
 	t.Run("an agent's plain notes do not use the proposal caps", func(t *testing.T) {
 		r := newProposalRig()
 		for i := range MaxActiveProposalsPerSubject {
-			_, err := r.svc.Propose(credCtx(t, fmt.Sprint("k", i), "u1"), repoProposal("a-1", fmt.Sprintf("acme/r%d", i)))
+			_, err := r.svc.Propose(credCtx(t, "k1", "u1"), repoProposal("a-1", fmt.Sprintf("acme/r%d", i)))
 			require.NoError(t, err)
 		}
 		_, err := r.svc.Add(keyCtx(), newReq("a note", 24*day))
@@ -399,7 +401,7 @@ func TestConfirm_AcceptsAProposalByItsHash(t *testing.T) {
 
 		last := r.aud.events[len(r.aud.events)-1]
 		require.Equal(t, AuditActionConfirm, last.Action)
-		for _, want := range []string{`"value"`, `"content_hash"`, `"evidence"`, `"credential_id":"k1"`, `"confirmed_by":"u2@b.example"`, `"subject_id":"a-1"`} {
+		for _, want := range []string{`"value"`, `"content_hash"`, `"evidence"`, `"credential_id":"key:k1"`, `"confirmed_by":"u2@b.example"`, `"subject_id":"a-1"`} {
 			require.Contains(t, last.Details, want, "the audit row holds the whole claim")
 		}
 	})

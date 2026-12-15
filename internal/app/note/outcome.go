@@ -38,12 +38,16 @@ func OutcomeEligible(n Note) bool {
 // the claim was attested, and false when none was. A finding that closed because
 // its resource went away, was closed by a person or by the provider, or is
 // stamped in the future does not count: only a check that ran again against the
-// live resource and stopped reporting the problem does.
+// live resource and stopped reporting the problem does, on the claim's own asset.
+//
+// Limitation: sync cannot tell a fix a person made from one an approved agent
+// proposal executed, so both are credited; either way the evidence still has to
+// agree with the claim (the caller only asks for a claim whose check is fresh).
 func OutcomeFixedAt(n Note, findings []finding.Finding, now time.Time) (time.Time, bool) {
 	attested := n.AttestedAt()
 	var newest time.Time
 	for _, f := range findings {
-		if !f.Resolved() || f.ResolutionReason != finding.ReasonFixed || !f.ResolvedAt.After(attested) || f.ResolvedAt.After(now) {
+		if f.ResourceID != n.SubjectID || !f.Resolved() || f.ResolutionReason != finding.ReasonFixed || !f.ResolvedAt.After(attested) || f.ResolvedAt.After(now) {
 			continue
 		}
 		if f.ResolvedAt.After(newest) {

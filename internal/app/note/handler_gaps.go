@@ -30,11 +30,15 @@ type gapsResponse struct {
 
 // Gaps lists where agents asked for an asset's fix location and nothing answered,
 // over the last 7 days, for those that at least two distinct credentials asked
-// about. Admin only (gated by the router) and never for a credential limited to
+// about. Admin session only (gated by the router, and refused here for an API key) and never for a credential limited to
 // some accounts: the list covers the whole estate.
 func (h *Handler) Gaps(w http.ResponseWriter, r *http.Request) {
 	if _, scoped := estatescope.From(r.Context()); scoped {
 		errs.WriteHTTPError(w, errs.Forbidden("gaps cover every account, so a credential limited to some accounts cannot read them"))
+		return
+	}
+	if viaAPIKey(r.Context()) {
+		errs.WriteHTTPError(w, errs.Forbidden("gaps can only be read from a signed-in session"))
 		return
 	}
 	listing, err := h.svc.Gaps(r.Context())

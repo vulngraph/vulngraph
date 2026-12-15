@@ -65,6 +65,11 @@ func TestOutcomeFixedAt(t *testing.T) {
 
 	_, ok = OutcomeFixedAt(n, []finding.Finding{fixed(testNow.Add(-day), finding.ReasonResourceGone)}, testNow)
 	require.False(t, ok, "a finding resolved by deletion does not count")
+	n.SubjectID = "a-1"
+	_, ok = OutcomeFixedAt(n, []finding.Finding{{ResourceID: "a-other", ResolvedAt: testNow.Add(-day), ResolutionReason: finding.ReasonFixed}}, testNow)
+	require.False(t, ok, "a finding on another resource does not count")
+	_, ok = OutcomeFixedAt(n, []finding.Finding{{ResourceID: "a-1", ResolvedAt: testNow.Add(-day), ResolutionReason: finding.ReasonFixed}}, testNow)
+	require.True(t, ok)
 	_, ok = OutcomeFixedAt(n, []finding.Finding{fixed(testNow.Add(-11*day), finding.ReasonFixed)}, testNow)
 	require.False(t, ok, "a fix before the attestation does not count")
 }

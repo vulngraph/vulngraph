@@ -49,13 +49,13 @@ func (r *claimRepo) Get(_ context.Context, id string) (note.Note, error) {
 	return n, nil
 }
 
-func (r *claimRepo) Confirm(_ context.Context, id, by string, now time.Time) (note.Note, error) {
-	n, ok := r.rows[id]
-	if !ok || n.Status != note.StatusProposed || n.Expired(now) {
+func (r *claimRepo) Confirm(_ context.Context, cur note.Note, by, ifHash string, now time.Time, _ note.Caps) (note.Note, error) {
+	n, ok := r.rows[cur.ID]
+	if !ok || n.Status != note.StatusProposed || n.Expired(now) || n.ContentHash != ifHash {
 		return note.Note{}, note.ErrNotFound
 	}
 	n.Status, n.ConfirmedBy, n.ConfirmedAt = note.StatusConfirmed, by, now
-	r.rows[id] = n
+	r.rows[cur.ID] = n
 	return n, nil
 }
 

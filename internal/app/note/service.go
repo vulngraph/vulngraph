@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -27,8 +28,10 @@ type Repo interface {
 	ListActive(ctx context.Context, kind, subjectID string, now time.Time) ([]Note, error)
 	// Get returns a note whether or not it has expired (ErrNotFound if absent).
 	Get(ctx context.Context, id string) (Note, error)
-	// Confirm marks an unexpired note confirmed (ErrNotFound if absent or expired).
-	Confirm(ctx context.Context, id, by string, now time.Time) (Note, error)
+	// Confirm marks the unexpired proposed row cur confirmed if its content hash is
+	// ifHash, atomically (ErrNotFound if nothing matched), counting a claim against
+	// the claim caps (ErrTooManyClaims).
+	Confirm(ctx context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error)
 	Delete(ctx context.Context, id string) error
 	// ListByRelation lists unexpired rows of one relation, newest first, at most
 	// limit; an empty kind or subjectID matches any.
@@ -196,7 +199,7 @@ func (s *Service) Confirm(ctx context.Context, id, by, ifHash string) (Note, err
 	if err := checkAcceptance(ctx, cur, ifHash); err != nil {
 		return Note{}, fmt.Errorf("Confirm: %w", err)
 	}
-	n, err := s.repo.Confirm(ctx, id, by, now)
+	n, err := s.repo.Confirm(ctx, cur, by, cur.ContentHash, now, DefaultCaps())
 	if errors.Is(err, ErrNotFound) {
 		return s.confirmedMeanwhile(ctx, id, now)
 	}
@@ -210,7 +213,13 @@ func (s *Service) Confirm(ctx context.Context, id, by, ifHash string) (Note, err
 }
 
 // checkAcceptance refuses to accept a claim the person did not review, or one
-// their own credential proposed. A plain note needs neither.
+// they cannot be told apart from the proposer of. The hash is recomputed from the
+// stored fields, so it must name what the row declares now. Acceptance fails
+// closed: with no identified reviewer, a synthetic BYPASS_AUTH admin, or a
+// proposal that does not say whose credential made it, nobody can be shown not to
+// be the proposer. The proposer's owner is matched by user id and by the owner's
+// email kept on the proposal, so an account re-created under the same email
+// cannot accept its old proposals. A plain note needs none of this.
 func checkAcceptance(ctx context.Context, cur Note, ifHash string) error {
 	if !cur.IsClaim() {
 		return nil
@@ -218,10 +227,15 @@ func checkAcceptance(ctx context.Context, cur Note, ifHash string) error {
 	switch {
 	case ifHash == "":
 		return ErrIfHashRequired
-	case ifHash != cur.ContentHash:
+	case ifHash != ContentHash(cur.SubjectKind, cur.SubjectID, cur.Relation, cur.Value, cur.Audience) || ifHash != cur.ContentHash:
 		return ErrHashMismatch
 	}
-	if u, ok := auth.UserFromContext(ctx); ok && cur.Proposer.UserID != "" && cur.Proposer.UserID == u.ID {
+	u, ok := auth.UserFromContext(ctx)
+	if !ok || u.ID == "" || auth.BypassFromContext(ctx) || cur.Proposer.UserID == "" {
+		return ErrReviewerUnidentified
+	}
+	owner := strings.TrimPrefix(cur.Author, "mcp:")
+	if u.ID == cur.Proposer.UserID || (u.Email != "" && strings.EqualFold(u.Email, owner)) {
 		return ErrOwnProposal
 	}
 	return nil
@@ -235,8 +249,12 @@ func (s *Service) confirmedMeanwhile(ctx context.Context, id string, now time.Ti
 	if err != nil {
 		return Note{}, fmt.Errorf("Confirm: %w", err)
 	}
-	if cur.Expired(now) || cur.Status != StatusConfirmed {
+	switch {
+	case cur.Expired(now):
 		return Note{}, fmt.Errorf("Confirm: %w", ErrNotFound)
+	case cur.Status != StatusConfirmed:
+		// Still waiting, so it was the hash that did not match: the row is not the one reviewed.
+		return Note{}, fmt.Errorf("Confirm: %w", ErrHashMismatch)
 	}
 	return cur, nil
 }
@@ -295,6 +313,7 @@ func (s *Service) ListByRelation(ctx context.Context, relation, kind, subjectID 
 	if err != nil {
 		return nil, fmt.Errorf("ListByRelation: %w", err)
 	}
+	rows = declaredOnly(rows)
 	out, err := s.evaluate(ctx, rows)
 	if err != nil {
 		return nil, fmt.Errorf("ListByRelation: %w", err)
@@ -328,6 +347,7 @@ func (s *Service) ListClaims(ctx context.Context, kind, subjectID, cursor string
 	if err != nil {
 		return nil, "", fmt.Errorf("ListClaims: %w", err)
 	}
+	rows = declaredOnly(rows)
 	next := ""
 	if len(rows) > limit {
 		rows = rows[:limit]
@@ -338,6 +358,18 @@ func (s *Service) ListClaims(ctx context.Context, kind, subjectID, cursor string
 		return nil, "", fmt.Errorf("ListClaims: %w", err)
 	}
 	return out, next, nil
+}
+
+// declaredOnly drops an agent's proposals, which a listing of declared claims
+// never shows (the storage query leaves them out too).
+func declaredOnly(rows []Note) []Note {
+	out := rows[:0:0]
+	for _, n := range rows {
+		if !n.IsClaim() || n.Status != StatusProposed {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // Evaluate attaches a use label and the latest recheck to a note just read or

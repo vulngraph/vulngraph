@@ -130,9 +130,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list notes"))
 		return
 	}
+	detail := isReviewer(r.Context())
 	out := make([]noteResponse, len(rows))
 	for i, n := range rows {
-		out[i] = toResponse(n)
+		out[i] = toResponse(n, detail)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
 }
@@ -198,9 +199,9 @@ func (h *Handler) listProposals(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]noteResponse, len(views))
 	for i, v := range views {
-		out[i] = toResponse(v.Evaluated)
+		out[i] = toResponse(v.Evaluated, true)
 		for _, c := range v.Conflicts {
-			out[i].Conflicts = append(out[i].Conflicts, toResponse(Evaluated{Note: c}))
+			out[i].Conflicts = append(out[i].Conflicts, toResponse(Evaluated{Note: c}, true))
 		}
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
@@ -228,7 +229,7 @@ func (h *Handler) Add(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to add note"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusCreated, toResponse(h.evaluated(r.Context(), n)))
+	writeJSON(r.Context(), w, http.StatusCreated, toResponse(h.evaluated(r.Context(), n), true))
 }
 
 // evaluated labels a note with its use. A failed read leaves the label out:
@@ -266,7 +267,7 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to confirm note"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toResponse(h.evaluated(r.Context(), n)))
+	writeJSON(r.Context(), w, http.StatusOK, toResponse(h.evaluated(r.Context(), n), true))
 }
 
 // Delete removes a note. Admin-only and session-only: the router refuses an API
@@ -308,6 +309,8 @@ func writeInputError(w http.ResponseWriter, err error) bool {
 		out = errs.NotFound("note not found")
 	case errors.Is(err, ErrOwnProposal):
 		out = errs.Forbidden("you own the credential that proposed this claim, so you cannot accept it; ask another admin to review it, or reject it")
+	case errors.Is(err, ErrReviewerUnidentified):
+		out = errs.Forbidden("this proposal can only be accepted by an identified admin session other than the proposer's owner")
 	case errors.Is(err, ErrIfHashRequired):
 		out = errs.InvalidInput("if_hash is required to accept a claim: send the content_hash you reviewed")
 	case errors.Is(err, ErrHashMismatch):
@@ -356,7 +359,17 @@ func actor(r *http.Request) string {
 	return ""
 }
 
-func toResponse(e Evaluated) noteResponse {
+// isReviewer reports whether the request is an admin on a signed-in session: the
+// only reader who is shown which credential proposed a claim and what it cited.
+func isReviewer(ctx context.Context) bool {
+	u, ok := auth.UserFromContext(ctx)
+	return ok && u.Role == auth.RoleAdmin && !viaAPIKey(ctx)
+}
+
+// toResponse shapes a note for the wire. detail adds the proposal's evidence,
+// the credential that proposed it and its citations; anyone else gets the claim
+// without them.
+func toResponse(e Evaluated, detail bool) noteResponse {
 	n := e.Note
 	resp := noteResponse{
 		ID: n.ID, SubjectKind: n.SubjectKind, SubjectID: n.SubjectID, Body: n.Body,
@@ -381,12 +394,15 @@ func toResponse(e Evaluated) noteResponse {
 		at := n.VerifyBy
 		resp.VerifyBy = &at
 	}
-	resp.ContentHash, resp.Evidence, resp.CitedByCount = n.ContentHash, n.Evidence, len(n.Citations)
+	resp.ContentHash = n.ContentHash
 	if !n.VerifiedByOutcomeAt.IsZero() {
 		at := n.VerifiedByOutcomeAt
 		resp.VerifiedByOutcomeAt = &at
 	}
-	if n.Proposer.CredentialID != "" {
+	if detail {
+		resp.Evidence, resp.CitedByCount = n.Evidence, len(n.Citations)
+	}
+	if detail && n.Proposer.CredentialID != "" {
 		resp.ProposedBy = &proposedByResponse{
 			CredentialID: n.Proposer.CredentialID, CredentialName: n.Proposer.CredentialName,
 			Owner: strings.TrimPrefix(n.Author, "mcp:"),

@@ -64,10 +64,12 @@ const (
 	// AgentMaxExpiry caps a note written by a caller that may be an agent: the
 	// MCP add_note tool, REST on an API key, and an agent's proposal.
 	AgentMaxExpiry = 30 * 24 * time.Hour
-	// MaxActiveProposalsPerSubject, MaxActiveProposalsPerCredential and
-	// MaxActiveProposals cap an agent's unexpired claim proposals, counted apart
-	// from declared claims so proposals can never fill a person's room.
-	MaxActiveProposalsPerSubject    = 10
+	// MaxActiveProposalsPerSubject (per principal and subject),
+	// MaxActiveProposalsPerCredential (per principal) and MaxActiveProposals cap an
+	// agent's unexpired claim proposals, counted apart from declared claims so
+	// proposals can never fill a person's room. No cap counts another principal's
+	// proposals except the total.
+	MaxActiveProposalsPerSubject    = 5
 	MaxActiveProposalsPerCredential = 200
 	MaxActiveProposals              = 2000
 )
@@ -79,8 +81,8 @@ type Caps struct {
 	AgentNotes       int // unexpired agent-authored notes across every subject
 	Claims           int // unexpired declared claims across every subject
 
-	PerSubjectProposals int // unexpired proposals on one subject
-	CredentialProposals int // unexpired proposals by one credential
+	PerSubjectProposals int // unexpired proposals by one principal on one subject
+	CredentialProposals int // unexpired proposals by one principal
 	Proposals           int // unexpired proposals across every subject
 }
 

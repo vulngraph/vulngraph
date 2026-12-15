@@ -264,6 +264,7 @@ var sessionOnlyRoutes = []string{
 	"GET /api/oauth/clients",
 	"DELETE /api/oauth/clients/{id}",
 	"DELETE /api/notes/{id}",
+	"GET /api/notes/gaps",
 	"POST /api/assets/{id}/runtime-events/expected/confirm",
 	"DELETE /api/assets/{id}/runtime-events/expected",
 	"POST /api/alerts/channels",

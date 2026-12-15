@@ -25,7 +25,8 @@ SELECT count(*) FROM notes
 WHERE relation <> 'note' AND status = 'proposed' AND proposer_credential = @credential::text AND expires_at > @now::timestamptz;
 
 -- A subject's plain notes, its declared claims and its proposals are counted apart: @cap_kind
--- (note, claim or proposal) picks which.
+-- (note, claim or proposal) picks which. Proposals are counted per proposer, so what one
+-- principal has stored on a subject says nothing about what another has.
 -- name: InsertNoteIfRoom :one
 INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at,
                    relation, value, audience, verify_by, content_hash,
@@ -39,7 +40,7 @@ WHERE (
     AND CASE @cap_kind::text
           WHEN 'note' THEN relation = 'note'
           WHEN 'claim' THEN relation <> 'note' AND status = 'confirmed'
-          ELSE relation <> 'note' AND status = 'proposed'
+          ELSE relation <> 'note' AND status = 'proposed' AND proposer_credential = @proposer_credential::text
         END
 ) < @max_active::bigint
 RETURNING *;
@@ -182,11 +183,17 @@ DELETE FROM knowledge_gaps WHERE day < @before::date;
 -- name: GetNote :one
 SELECT * FROM notes WHERE id = $1;
 
+-- Accepting names the content hash that was reviewed; a plain note's is ''.
 -- name: ConfirmNote :one
 UPDATE notes
 SET status = 'confirmed', confirmed_by = @confirmed_by::text, confirmed_at = @now::timestamptz
-WHERE id = @id::uuid AND status = 'proposed' AND expires_at > @now::timestamptz
+WHERE id = @id::uuid AND status = 'proposed' AND content_hash = @if_hash::text AND expires_at > @now::timestamptz
 RETURNING *;
+
+-- name: CountActiveClaimsOnSubject :one
+SELECT count(*) FROM notes
+WHERE subject_kind = @subject_kind::text AND subject_id = @subject_id::text
+  AND relation <> 'note' AND status = 'confirmed' AND expires_at > @now::timestamptz;
 
 -- name: DeleteNote :execrows
 DELETE FROM notes WHERE id = $1;

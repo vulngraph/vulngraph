@@ -176,16 +176,18 @@ func (s *Service) DeclaredFix(ctx context.Context, assetID, accountID string) (D
 	}, nil
 }
 
-// mostSpecific picks the claim of a relation on the narrowest subject, then
-// with the best use; the first of equals (newest) wins.
+// mostSpecific picks the claim of a relation with the best use, then on the
+// narrowest subject; the first of equals (newest) wins.
 func mostSpecific(claims []Evaluated, relation string) *KnowledgeItem {
 	var best *Evaluated
 	for i, c := range claims {
 		if c.Relation != relation || c.Use == UseWithheld {
 			continue
 		}
-		if best == nil || subjectRank(c.SubjectKind) < subjectRank(best.SubjectKind) ||
-			(c.SubjectKind == best.SubjectKind && useRank(c.Use) < useRank(best.Use)) {
+		// How far to rely on it comes first: an agent's own lead on an asset must
+		// not hide an attested answer on its account.
+		if best == nil || useRank(c.Use) < useRank(best.Use) ||
+			(c.Use == best.Use && subjectRank(c.SubjectKind) < subjectRank(best.SubjectKind)) {
 			best = &claims[i]
 		}
 	}

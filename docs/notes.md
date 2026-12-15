@@ -169,18 +169,30 @@ formatting characters) and **evidence**.
 - **It cannot be used to probe.** A subject or a reference the credential cannot see is refused with the same error
   as one that does not exist. Every accepted call gets the same answer (`id`, `status: proposed` and "stored, pending
   review by a person"). A proposal identical to a claim the credential may see only records the credential as citing
-  that claim (up to 10 citations), without raising its status; a claim the credential may not see is never matched,
+  that claim (up to 10 citations, never by its own proposer), without raising its status; a claim the credential may not see is never matched,
   never echoed back and never counted. A contradiction with a hidden claim shows only to the reviewer.
-- **Caps.** At most 10 proposals per subject, 200 per credential and 2,000 in all, counted apart from declared
-  claims and notes so a proposal never takes a person's room (409 or an invalid-params refusal beyond them, with one
-  message for all three).
+- **Caps.** At most 5 proposals per principal and subject, 200 per principal and 2,000 in all, counted apart from
+  declared claims and notes so a proposal never takes a person's room. Only the total counts other principals'
+  proposals, and every refusal is the same message, so a refusal says that room is short and not whose proposals use it.
+  A *principal* is the key, the registered federated agent identity or the OAuth grant behind the credential: every
+  token of one identity is one principal, so exchanging for a new token resets no quota, citation or count of distinct
+  credentials, and the principal that proposed a claim keeps reading its own lead.
 - **Only a person accepts.** In Settings → Agent knowledge, "Proposed by agents" (admin only) shows each proposal's
   value, its evidence as links, the proposing key's name and owner, what the graph says now, and any declared claim
   it contradicts. **Accept** is `POST /api/notes/{id}/confirm` with `{"if_hash": "<content_hash>"}`: without the hash
   the request is a 400, with another it is a 409 (the claim is not the one reviewed). It records `confirmed_by` and
   `confirmed_at`, makes the claim `confirmed`, and writes the whole claim (value, evidence, proposing credential) to
   the audit trail. The admin who owns the API key that proposed it cannot accept it (403, shown on the row); another
-  admin must. **Reject** deletes it and is audited. An accepted claim has an empty audience, so only unlimited callers
+  admin must. Acceptance fails closed: it is refused when the accepting admin has no id, when the session is the
+  synthetic `BYPASS_AUTH` admin, when the proposal does not record whose credential made it, and when the accepting
+  admin's user id or email (kept on the proposal as its owner) is the proposer's, so an account re-created under the
+  same email cannot accept its old proposals.
+  The accept is one statement that matches the content hash and the `proposed` status, so a row that changed or was
+  decided meanwhile is a 409; the hash is recomputed from the stored subject, relation, value and audience first, and
+  an accepted claim counts against the claim caps (409 on a full subject or estate). The hash does not cover the
+  evidence or the remark: a proposal row is never edited (only its citations and, after acceptance, its outcome
+  stamp), so the id and hash already name exactly what the reviewer saw. Only an admin session sees `proposed_by`,
+  `evidence` and `cited_by_count`; viewers and keys get the claim without them. **Reject** deletes it and is audited. An accepted claim has an empty audience, so only unlimited callers
   see it until it is declared again with a wider one. The review is never routed to agents: it does not use the
   agent proposal queue, and an API key can neither list, accept nor reject a proposal. `GET /api/notes?claims=proposed`
   lists them (admin session, not for a credential limited to some accounts).
@@ -191,14 +203,16 @@ formatting characters) and **evidence**.
 asset `fresh` and a finding on that asset was **fixed** after the claim was attested (the check ran again against
 the live resource and stopped reporting it), the claim records `verified_by_outcome_at` (served as
 `verified_by_outcome` in the knowledge item) and its `verify_by` moves out 90 days, never past `expires_at`. A
-finding closed because the resource was deleted, by a person or by the provider does not count, and a proposal, an
+finding closed because the resource was deleted, by a person or by the provider does not count, the finding must be on
+the claim's own asset, and a proposal, an
 account claim and every other relation never qualify. It never changes a claim's status, check or `use`, and one fix
-is taken once.
+is taken once. Limitation: sync only sees that a finding stopped being reported, so a fix an approved agent proposal
+executed is credited like one a person made; the evidence still has to agree with the claim at that moment.
 
 **Knowledge gaps.** When an API key's `get_asset_context` finds no repo candidate (or cannot read the fix location)
 and no fresh declared `deploys_from`, the lookup is counted per asset and day (table `knowledge_gaps`, kept 14
 days, at most 8 distinct credential ids a day). The count is queued on a bounded buffer and written in the
-background: a full buffer drops it, and no request waits on or fails because of it. `GET /api/notes/gaps` (admin) lists the
+background: a full buffer drops it, and no request waits on or fails because of it. `GET /api/notes/gaps` (admin session; an API key is refused) lists the
 assets looked up over the last 7 days by at least 2 distinct credentials, most looked up first, with the lookups,
 the credentials and, when the account's own IaC supports one, the `deploys_from` [suggestion](#declared-knowledge-claims) for
 its account (`suggestions_known: false` when those could not be read). The Knowledge page shows them with a

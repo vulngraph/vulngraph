@@ -271,6 +271,18 @@ func (f *fakeRepo) ImageBases(_ context.Context) ([]ImageBase, error) {
 	return f.imageBases, nil
 }
 
+func (f *fakeRepo) EstateIaCGroups(context.Context, int) ([]RollupRow, error) { return nil, nil }
+
+func (f *fakeRepo) WriteAccountIaCRollup(context.Context, []RollupRow) error { return nil }
+
+func (f *fakeRepo) AccountIaCRollup(context.Context, []string, int) ([]RollupRow, error) {
+	return nil, nil
+}
+
+func (f *fakeRepo) AttributedAccounts(context.Context, string, int, int) ([]string, error) {
+	return nil, nil
+}
+
 func TestService_ImageBasesRoundTrip(t *testing.T) {
 	svc := NewService(newFakeRepo())
 	in := []ImageBase{{ImageID: "image/sha256:a", BaseImageSource: "os_release", BaseOS: "Debian:12", ScannedAt: time.Now()}}

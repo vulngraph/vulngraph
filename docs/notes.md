@@ -71,15 +71,16 @@ the expiry) and must be at or before `expires_at`. Past it, the claim is `verify
 | `use` | Meaning | When |
 |---|---|---|
 | `answer` | State it, with the citation | none of the cases below |
-| `verify_first` | Say it must be verified before relying on it | `verify_by` has passed; or the latest check is `contradicted`; or an asset claim of a checked relation has never been checked, was last checked more than 3 hours ago, or has a check stamped more than 5 minutes in the future; or the claim is a checked relation on an account (below) |
+| `verify_first` | Say it must be verified before relying on it | `verify_by` has passed; or the latest check is `contradicted`; or an asset or account claim of a checked relation has never been checked, was last checked more than 3 hours ago, or has a check stamped more than 5 minutes in the future; or an account claim's check is `unknown` |
 | `lead` | An unconfirmed hint, never a fact | the claim is `proposed` |
-| `withheld` | Not served to assistants | the claim expired, or its check says `missing` or `unknown` |
+| `withheld` | Not served to assistants | the claim expired, or an asset claim's check says `missing` or `unknown` |
 
 Anything that cannot be confirmed is never `answer`.
 
 **The recheck.** An hourly worker job (`note_claim_recheck`) compares each `deploys_from`,
 `module_source`, `accountable_team` and `reviewers` claim on an asset with the asset's
-`fix_location`, every time, and records one of four states (the state is computed afresh from the
+`fix_location`, and the same claims on an account with how the account's resources split across
+repos and teams, every time, and records one of four states (the state is computed afresh from the
 current evidence, never latched):
 
 | `check.state` | Meaning |
@@ -87,15 +88,61 @@ current evidence, never latched):
 | `fresh` | The evidence agrees with the declared value. `deploys_from` and `module_source`: a repo candidate has the declared repo (and, if the claim has a path, a declaring file at or under it). `accountable_team`: the routed owner, or the CODEOWNERS team of a strongest repo candidate, is the declared team. `reviewers`: a declared team is a CODEOWNERS team of a repo candidate. |
 | `contradicted` | The evidence is readable and names something else: other repos, another path, another team. |
 | `missing` | The asset is gone from inventory. |
-| `unknown` | The read failed, the asset was not seen in recent syncs (48 hours, which is not read as a deletion), or the evidence names nothing to compare ("no observed evidence to compare": no repo candidates, no team). |
+| `unknown` | The read failed, the asset or account was not seen in recent syncs (48 hours, which is not read as a deletion), or the evidence names nothing to compare ("no observed evidence to compare": no repo candidates, no team). |
 
 A claim whose evidence has not been read yet is `verify_first` until the next hourly run, so a
-claim is never an answer on the strength of the graph at some earlier moment. A claim of a checked
-relation on an **account** has no recheck until a later release, so it is `verify_first` however
-recent its `verify_by`. A claim on the estate, and the other relations, rely on `verify_by`. To
-change a claim, delete it and declare it again. Each run checks at most `CLAIM_RECHECK_MAX`
-(default 5000) claims, never-checked ones first and then the least recently checked, so every claim
-is reached.
+claim is never an answer on the strength of the graph at some earlier moment. A claim on the
+estate, and the other relations, rely on `verify_by`. To change a claim, delete it and declare it
+again. Each run checks at most `CLAIM_RECHECK_MAX` (default 5000) claims, never-checked ones first
+and then the least recently checked, so every claim is reached.
+
+**Account claims.** The account's fingerprint is how its live resources split across the repos whose
+infrastructure code declares them: each resource is counted once, under its strongest `defined_in`
+edge drawn by the Terraform-state or Kubernetes-manifest correlator (tags, the image and
+identity-text rules, and low-confidence edges play no part). A team is the CODEOWNERS team of that
+repo for the declaring path; a resource whose team cannot be read is left out of the team shares.
+
+The fingerprint is not read from the graph on each check. The hourly worker job `account_iac_rollup`
+(on its own `rollup` lane, one worker, scheduled ahead of the recheck) runs one aggregation over the estate and writes one row per
+account, repo and declaring path to the ClickHouse table `account_iac_rollup` (7-day TTL). It keeps up to
+200 repos per account and the 20 largest paths per repo; the rest are folded into the repo's no-path row,
+or, for repos, summarised so the account reads as truncated. Account checks and suggestions read only
+this table. Each account's rows end with a marker row (`repo` `__run__`, written after them in a second
+insert) naming how many rows the run wrote; a reader takes only the rows of the account's newest marked
+run, so a repo the latest run dropped never counts, and a run with no marker or a different row count is
+treated as having none. A read that returns as many rows as it can is truncated, never complete. An account
+whose newest marker is older than 3 hours (`RollupMaxAge`) has none too: `unknown`, never `fresh`, so a failing job turns checks to `unknown` rather than leaving old rows
+looking current. An account with nothing attributed has no rows and reads the same way.
+
+| Share held by the declared value | Check |
+|---|---|
+| leads and holds at least 50% (`AccountFreshShare`) | `fresh` |
+| anything else readable: another repo or team holds at least 50%, or the declared value holds less | `contradicted`, with the reason ("the declared repo deploys only N% of this account") |
+| no rollup, nothing attributed, more than 200 repos, a failed read, or the account not seen in 48 hours | `unknown` |
+| teams: a CODEOWNERS team could be read for fewer than 50% of the attributed resources | `unknown` |
+
+A team's share is taken over the resources whose team could be read, but only when those are at least
+half of the account's attributed resources; otherwise the check is `unknown`. For `reviewers` the shares
+of the declared teams are added together. Terraform state edges carry no file path, so a path-qualified
+`deploys_from` or `module_source` claim on an account whose resources are declared only by Terraform
+state reads `unknown` ("observed but not its path"); only manifest edges name a file. `use` for an account
+claim follows the same rule as for an asset claim, except that an `unknown` check is `verify_first`, not
+`withheld`: an account the graph cannot compare is not a claim gone bad.
+
+**Suggested declarations.** `GET /api/notes/suggestions` (admin, not for a credential limited to some
+accounts) proposes account claims the account's own IaC already supports, with no model involved. For
+each account with at least 20 IaC-attributed resources (`AccountSuggestMinResources`) it proposes a
+`deploys_from` claim when one repo holds at least 80% of them, and an `accountable_team` claim when
+one CODEOWNERS team does (`AccountSuggestShare`, shares taken as for the recheck above). Each
+suggestion carries the account, relation, value, its coverage against all of the account's attributed
+resources ("412 of 470 resources", also for a team) and up to 5 resources that disagree; a team is
+suggested only when it holds 80% of all of them. A value the account already declares with that relation is left out. A call
+reads at most `limit` accounts (1 to 50, default 20, in account order) and returns `next_cursor` for the
+following page; accounts whose evidence could not be read come back in `unread_accounts`, never as
+"nothing to suggest". In Settings → Agent knowledge, an admin presses "Find suggestions" (nothing is
+read before that), then Accept posts an ordinary claim through `POST /api/notes`, so the person's
+session attests it, visible to unscoped callers only until they widen the audience; Dismiss hides a
+suggestion on that page.
 
 **Listing.** `GET /api/notes?claims=all` lists every claim relation, newest first, with `use` and
 `check`; narrow with `subject_kind` and `subject_id`, page with `limit` (1 to 200, default 100) and
@@ -117,6 +164,10 @@ the notes domain.
 - The finding detail response carries `notes` and `notes_known`. `notes_known` false means the notes
   could not be read, which is different from a finding that has none.
 - `investigate_resource` over MCP and in the chat returns the asset's notes.
+- `fix_location` on `get_asset_context` shows the asset's declared team and repo beside the graph's evidence;
+  ownership routing never reads them.
+- The MCP resource `vulngraph://knowledge/ground-rules` and the tool `search_knowledge` return declared claims
+  the caller may see; see [Agent access](agent-access.md#declared-knowledge).
 - `get_asset_context` and `investigate_resource` over MCP return a `knowledge` block of the claims on
   the asset, its account and the estate that the caller may see; see
   [Agent access](agent-access.md#declared-knowledge).

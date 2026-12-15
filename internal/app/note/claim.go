@@ -81,7 +81,8 @@ var claimRelations = []string{
 }
 
 // checkedRelations are the relations whose truth the recheck job can compare
-// with the graph: an asset's declared repo or team against fix_location.
+// with the graph: an asset's declared repo or team against fix_location, an
+// account's against how its IaC-attributed resources split.
 var checkedRelations = []string{RelationDeploysFrom, RelationModuleSource, RelationAccountableTeam, RelationReviewers}
 
 // CheckedRelations returns the relations the recheck job verifies.
@@ -91,8 +92,10 @@ func CheckedRelations() []string { return slices.Clone(checkedRelations) }
 func isCheckedRelation(n Note) bool { return slices.Contains(checkedRelations, n.Relation) }
 
 // NeedsCheck reports whether a claim is only as good as its latest recheck:
-// an asset's declared repo or team.
-func NeedsCheck(n Note) bool { return n.SubjectKind == SubjectAsset && isCheckedRelation(n) }
+// an asset's or an account's declared repo or team.
+func NeedsCheck(n Note) bool {
+	return (n.SubjectKind == SubjectAsset || n.SubjectKind == SubjectAccount) && isCheckedRelation(n)
+}
 
 // DeclaredRepo returns the repo and path a deploys_from or module_source claim
 // declares, and false for any other claim.

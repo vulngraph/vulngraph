@@ -480,11 +480,19 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		suppressions: expiringSuppressions(deps.Suppress), notify: noticeDeliverer(deps.Notify),
 	})
 	river.AddWorker(workers, &NotePurgeWorker{notes: deps.Notes})
-	var claimAssets ClaimAssets // a nil *asset.Service must not become a non-nil interface
+	var (
+		claimAssets   ClaimAssets   // a nil *asset.Service must not become a non-nil interface
+		claimAccounts ClaimAccounts // likewise
+	)
 	if deps.Assets != nil {
-		claimAssets = deps.Assets
+		claimAssets, claimAccounts = deps.Assets, deps.Assets
 	}
-	river.AddWorker(workers, NewNoteClaimRecheckWorker(deps.Claims, claimAssets, deps.ClaimTagKeys, deps.ClaimRecheckMax))
+	var rollup IaCRollupRefresher
+	if deps.Assets != nil {
+		rollup = deps.Assets
+	}
+	river.AddWorker(workers, &AccountIaCRollupWorker{rollup: rollup})
+	river.AddWorker(workers, NewNoteClaimRecheckWorker(deps.Claims, claimAssets, claimAccounts, deps.ClaimTagKeys, deps.ClaimRecheckMax))
 	// Always registered: the sweep periodic is unconditional.
 	river.AddWorker(workers, &RuntimeAlertWorker{alerts: deps.RuntimeAlerts})
 	river.AddWorker(workers, &RuntimeAlertSweepWorker{alerts: deps.RuntimeAlerts, inserts: riverRuntimeAlertInserter{}})

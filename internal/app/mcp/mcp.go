@@ -159,7 +159,7 @@ type Handler struct {
 	annotate  FindingAnnotator      // nil => list_findings rows report suppression_known=false
 	examples  []graphschema.Example // nil => the graphschema catalogue (tools_schema.go)
 	ownerTags []string              // owner tag keys for fix_location; nil => asset.DefaultOwnerTagKeys
-	knowledge note.KnowledgeReader  // declared knowledge for get_asset_context; nil => knowledge known=false
+	knowledge note.KnowledgeSource  // declared knowledge; nil => knowledge known=false and no ground-rules resource or search_knowledge
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -503,7 +503,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "tools/list":
 		resp.Result = map[string]any{"tools": h.list(r.Context())}
 	case "resources/list":
-		list := resources
+		list := h.resourceList(r.Context())
 		if inventoryKeyOnly(r.Context()) {
 			list = []map[string]any{}
 		}
@@ -513,7 +513,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			resp.Error = &rpcError{Code: codeForbidden, Message: "an inventory API key may only call " + toolSubmitPackageInventory}
 			break
 		}
-		result, rerr := h.readResource(req.Params)
+		result, rerr := h.readResource(r.Context(), req.Params)
 		if rerr != nil {
 			resp.Error = rerr
 		} else {

@@ -207,7 +207,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	suppressSvc := suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch)).
 		WithFindingGate(suppressAgentGate{findings: findingSvc})
 	// Notes are Postgres rows with the same audit trail.
-	noteSvc := note.NewService(note.NewPGRepo(pool)).WithAudit(note.NewCHAuditRepo(ch))
+	noteSvc := note.NewService(note.NewPGRepo(pool)).WithAudit(note.NewCHAuditRepo(ch)).WithAttribution(assetSvc).WithAssetAccounts(assetSvc)
 	complianceCatalog, err := compliance.LoadCatalog(getenv("FRAMEWORKS_DIR"))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)

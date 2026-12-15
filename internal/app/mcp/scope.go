@@ -24,6 +24,9 @@ var accountScopedTools = map[string]bool{
 	"search_assets":     true,
 	"list_findings":     true,
 	"get_asset_context": true,
+	// Every claim it returns passed note.Visible for the caller; one outside the
+	// accounts is neither listed nor counted nor hinted at.
+	toolSearchKnowledge: true,
 	// The agent's own proposals, reviews and queue; a change is proposed and
 	// carried out only in one of its accounts (agentwork.planInScope).
 	"propose_fix":            true,

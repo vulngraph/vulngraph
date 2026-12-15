@@ -60,6 +60,10 @@ type Repo interface {
 	PackageRiskByRunner(ctx context.Context) (map[string]uint8, error)
 	UpsertImageBases(ctx context.Context, bases []ImageBase) error
 	ImageBases(ctx context.Context) ([]ImageBase, error)
+	EstateIaCGroups(ctx context.Context, limit int) ([]RollupRow, error)
+	WriteAccountIaCRollup(ctx context.Context, rows []RollupRow) error
+	AccountIaCRollup(ctx context.Context, accounts []string, limit int) ([]RollupRow, error)
+	AttributedAccounts(ctx context.Context, after string, minResources, limit int) ([]string, error)
 }
 
 // Blast-radius traversal budgets.
@@ -69,6 +73,7 @@ const (
 )
 
 type Service struct {
+	now            func() time.Time
 	repo           Repo
 	deletionProofs DeletionProofs
 	loadSet        LoadSetMarker // nil = load-set writes are not recorded
@@ -83,7 +88,7 @@ func (s *Service) WithDeletionProofs(proofs DeletionProofs) *Service {
 	return s
 }
 
-func NewService(repo Repo) *Service { return &Service{repo: repo} }
+func NewService(repo Repo) *Service { return &Service{repo: repo, now: time.Now} }
 
 // WriteChangeLog records per-field asset changes (drift timeline source).
 func (s *Service) WriteChangeLog(ctx context.Context, connectorID string, changes []FieldChange) error {
@@ -511,6 +516,16 @@ func (s *Service) ByIDs(ctx context.Context, ids []string) ([]Asset, error) {
 	out, err := s.repo.ByIDs(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("ByIDs: %w", err)
+	}
+	return out, nil
+}
+
+// AccountsByIDs returns the account of each id that has an asset row; an id
+// with none is left out, so a caller cannot read an absent asset as account-less.
+func (s *Service) AccountsByIDs(ctx context.Context, ids []string) (map[string]string, error) {
+	out, err := s.repo.AccountsByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("AccountsByIDs: %w", err)
 	}
 	return out, nil
 }

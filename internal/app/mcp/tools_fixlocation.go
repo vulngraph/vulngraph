@@ -4,18 +4,24 @@ import (
 	"context"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 const fixLocationDescription = "fix_location says where the team would fix the asset: tag_owner, the repos that declare it " +
 	"(path, confidence, correlator, CODEOWNERS team and pattern), conflict and conflict_reason when the evidence disagrees, " +
-	"and winner, the routed owner. known false means NOT MEASURED, never 'no owner'. " +
+	"and winner, the routed owner. declared_team and declared_repo are what a person declared (a knowledge item with its own use, " +
+	"which is the only measure of how far to rely on it): the graph's evidence above does not use them, so when they differ from " +
+	"winner or repos, report both. declared_known false means the declarations were NOT READ. " +
+	"known false means NOT MEASURED, never 'no owner'. " +
 	"It is left out entirely for account-limited credentials."
 
 // fixLocationInstructions is the server-instructions procedure for fix_location.
 const fixLocationInstructions = "To find where to fix an asset, read fix_location from get_asset_context. " +
 	"Prefer a repo candidate that has a path. " +
+	"declared_team and declared_repo are what a person declared, with their own use: rely on one only when use is answer, " +
+	"and when it differs from the evidence say so instead of choosing. " +
 	"When conflict is true, report the conflict and every side of it instead of picking one. " +
 	"When known is false, or candidates conflict, abstain: say the fix location is not established. " +
 	"A merged PR is not proof the fix is deployed: check the live resource. " +
@@ -41,5 +47,34 @@ func (h *Handler) addFixLocation(ctx context.Context, out map[string]any, a asse
 		}
 		fl = asset.FixLocation{Reason: reason}
 	}
-	out["fix_location"] = fl
+	view := fixLocationView{FixLocation: fl}
+	view.addDeclared(ctx, h.knowledge, a)
+	out["fix_location"] = view
+}
+
+// fixLocationView is the fix_location block as an assistant reads it: the
+// graph's evidence, and beside it what a person declared. The declarations
+// are composed here, never fed into ownership: asset.ResolveOwnership routes
+// scoring and decisions and must not read notes.
+type fixLocationView struct {
+	asset.FixLocation
+	DeclaredTeam *note.KnowledgeItem `json:"declared_team,omitempty"`
+	DeclaredRepo *note.KnowledgeItem `json:"declared_repo,omitempty"`
+	// DeclaredKnown is false only when the declarations could not be read.
+	DeclaredKnown *bool `json:"declared_known,omitempty"`
+}
+
+func (v *fixLocationView) addDeclared(ctx context.Context, src note.KnowledgeSource, a asset.Asset) {
+	unknown := false
+	if src == nil {
+		v.DeclaredKnown = &unknown
+		return
+	}
+	d, err := src.DeclaredFix(ctx, a.ID, a.AccountID)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("mcp: declared fix location unavailable")
+		v.DeclaredKnown = &unknown
+		return
+	}
+	v.DeclaredTeam, v.DeclaredRepo = d.Team, d.Repo
 }

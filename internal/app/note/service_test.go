@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/stretchr/testify/require"
 
@@ -28,6 +30,7 @@ type fakeRepo struct {
 	claimsErr error
 	checksErr error
 	saveErr   error
+	searchErr error
 }
 
 func newFakeRepo() *fakeRepo {
@@ -98,6 +101,54 @@ func (f *fakeRepo) ListByRelation(_ context.Context, relation, kind, id string, 
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// SearchClaims filters like the Postgres query, with every word of the text
+// contained in the value standing in for full text search; newest first.
+func (f *fakeRepo) SearchClaims(_ context.Context, flt ClaimFilter, now time.Time, limit int) ([]Note, error) {
+	if f.searchErr != nil {
+		return nil, f.searchErr
+	}
+	var out []Note
+	for _, r := range f.rows {
+		switch {
+		case !r.IsClaim() || r.Expired(now):
+		case len(flt.Relations) > 0 && !slices.Contains(flt.Relations, r.Relation):
+		case len(flt.SubjectKinds) > 0 && !slices.Contains(flt.SubjectKinds, r.SubjectKind):
+		case flt.SubjectID != "" && r.SubjectID != flt.SubjectID:
+		case flt.Scoped && !scopedAdmits(flt, r):
+		case !containsWords(string(r.Value), flt.Text):
+		default:
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// scopedAdmits is the Postgres predicate for a caller limited to some accounts.
+func scopedAdmits(f ClaimFilter, n Note) bool {
+	if !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
+		return false
+	}
+	return n.SubjectKind != SubjectAccount || slices.Contains(f.ScopeAccounts, n.SubjectID)
+}
+
+func containsWords(value, text string) bool {
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if !strings.Contains(strings.ToLower(value), w) {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *fakeRepo) ListClaims(_ context.Context, subjects []Subject, now time.Time) ([]Note, error) {

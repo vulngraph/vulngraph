@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +18,8 @@ import (
 
 const (
 	// queueClaims is the lane for the claim recheck: up to a few thousand
-	// Postgres and ClickHouse reads, which must not occupy the feeds lane.
+	// Postgres reads and one rollup read per account, which must not occupy the
+	// feeds lane. The rollup it reads has its own lane (queueRollup).
 	queueClaims = "claims"
 	// claimsWorkers: one recheck at a time; a second would only repeat the first's reads.
 	claimsWorkers = 1
@@ -33,11 +33,13 @@ const (
 	defaultClaimRecheckMax = 5000
 	claimRecheckPageSize   = 500
 	claimReadTimeout       = 30 * time.Second
+	// accountReadTimeout covers the three reads of one account's attribution.
+	accountReadTimeout = 2 * time.Minute
 )
 
-// NoteClaimRecheckArgs rechecks the declared repo and team claims on assets
-// against what the graph shows now: fresh only where the evidence names the
-// declared value.
+// NoteClaimRecheckArgs rechecks the declared repo and team claims on assets and
+// accounts against what the graph shows now: fresh only where the evidence names
+// the declared value.
 type NoteClaimRecheckArgs struct{}
 
 func (NoteClaimRecheckArgs) Kind() string { return "note_claim_recheck" }
@@ -63,22 +65,31 @@ type ClaimAssets interface {
 	FixLocation(ctx context.Context, a asset.Asset, tagKeys []string) (asset.FixLocation, error)
 }
 
+// ClaimAccounts reads how an account's IaC-attributed resources split across
+// repos and teams, from the hourly rollup (asset.ErrNoRollup when the account has
+// no current one). *asset.Service implements it.
+type ClaimAccounts interface {
+	AccountAttribution(ctx context.Context, account string) (asset.AccountAttribution, error)
+}
+
 // NoteClaimRecheckWorker compares each unexpired asset claim of a checked
-// relation with the asset's fix_location. A claim is fresh only when the
-// evidence names the declared value: it never writes fresh for evidence it could
-// not read, or that names nothing to compare.
+// relation with the asset's fix_location, and each account claim with the
+// account's IaC attribution. A claim is fresh only when the evidence names the
+// declared value: it never writes fresh for evidence it could not read, or that
+// names nothing to compare.
 type NoteClaimRecheckWorker struct {
 	river.WorkerDefaults[NoteClaimRecheckArgs]
-	claims  ClaimStore
-	assets  ClaimAssets
-	tagKeys []string
-	max     int // 0 = defaultClaimRecheckMax
-	now     func() time.Time
+	claims   ClaimStore
+	assets   ClaimAssets
+	accounts ClaimAccounts // nil: account claims are recorded unknown
+	tagKeys  []string
+	max      int // 0 = defaultClaimRecheckMax
+	now      func() time.Time
 }
 
 // NewNoteClaimRecheckWorker builds the worker. max 0 means defaultClaimRecheckMax.
-func NewNoteClaimRecheckWorker(claims ClaimStore, assets ClaimAssets, tagKeys []string, max int) *NoteClaimRecheckWorker {
-	return &NoteClaimRecheckWorker{claims: claims, assets: assets, tagKeys: tagKeys, max: max, now: time.Now}
+func NewNoteClaimRecheckWorker(claims ClaimStore, assets ClaimAssets, accounts ClaimAccounts, tagKeys []string, max int) *NoteClaimRecheckWorker {
+	return &NoteClaimRecheckWorker{claims: claims, assets: assets, accounts: accounts, tagKeys: tagKeys, max: max, now: time.Now}
 }
 
 func (w *NoteClaimRecheckWorker) Timeout(_ *river.Job[NoteClaimRecheckArgs]) time.Duration {
@@ -104,7 +115,7 @@ func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClai
 
 	var counts recheckCounts
 	var writeErr error
-	evidence := map[string]assetEvidence{} // by asset id: claims on one asset share a read
+	evidence := map[string]claimEvidence{} // by subject kind and id: claims on one subject share a read
 	for counts.checked < limit {
 		page, err := w.claims.ClaimsToRecheck(ctx, started, min(claimRecheckPageSize, limit-counts.checked))
 		if err != nil {
@@ -123,16 +134,17 @@ func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClai
 		}
 		pageFailed := false
 		for _, c := range page {
-			ev, ok := evidence[c.SubjectID]
+			key := c.SubjectKind + ":" + c.SubjectID
+			ev, ok := evidence[key]
 			if !ok {
-				ev = w.read(ctx, c.SubjectID, w.now())
-				evidence[c.SubjectID] = ev
+				ev = w.readSubject(ctx, c, w.now())
+				evidence[key] = ev
 			}
 			var before *note.AnchorCheck
 			if p, ok := prev[c.ID]; ok {
 				before = &p
 			}
-			next := note.NextCheck(c.ID, before, ev.judge(c), w.now())
+			next := note.NextCheck(c.ID, before, ev.judge(c, w.now()), w.now())
 			if err := w.claims.SaveCheck(ctx, next); err != nil {
 				pageFailed = true
 				counts.writeFailed++
@@ -173,23 +185,52 @@ func (c *recheckCounts) add(state string) {
 // noEvidence is the reason when the graph names nothing to compare a claim with.
 const noEvidence = "no observed evidence to compare"
 
-// assetEvidence is what one read of an asset yielded: its fix location, or the
-// observation that explains why there is none.
-type assetEvidence struct {
-	fix asset.FixLocation
-	obs *note.Observation // set when the fix location could not be used
+// claimEvidence is what one read of a claim's subject yielded: an asset's fix
+// location or an account's attribution, or the observation that explains why
+// there is none.
+type claimEvidence struct {
+	fix     asset.FixLocation
+	account *asset.AccountAttribution // set for an account subject
+	obs     *note.Observation         // set when the subject could not be read
+}
+
+func unusable(state, reason string) claimEvidence {
+	return claimEvidence{obs: &note.Observation{State: state, Reason: reason}}
+}
+
+// readSubject reads what a claim is compared with.
+func (w *NoteClaimRecheckWorker) readSubject(ctx context.Context, c note.Note, now time.Time) claimEvidence {
+	if c.SubjectKind == note.SubjectAccount {
+		return w.readAccount(ctx, c.SubjectID)
+	}
+	return w.read(ctx, c.SubjectID, now)
+}
+
+// readAccount reads one account's IaC attribution. A failed read is unknown.
+func (w *NoteClaimRecheckWorker) readAccount(ctx context.Context, account string) claimEvidence {
+	if w.accounts == nil {
+		return unusable(note.CheckUnknown, "no account evidence source is configured")
+	}
+	ctx, cancel := context.WithTimeout(ctx, accountReadTimeout)
+	defer cancel()
+	att, err := w.accounts.AccountAttribution(ctx, account)
+	if errors.Is(err, asset.ErrNoRollup) {
+		return unusable(note.CheckUnknown, "no current IaC rollup for the account: nothing is attributed to it, or the rollup has not run for 3 hours")
+	}
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("account", account).Msg("note_claim_recheck: account attribution unavailable")
+		return unusable(note.CheckUnknown, "the account's IaC attribution could not be read")
+	}
+	return claimEvidence{account: &att}
 }
 
 // read reads one asset. Anything short of a successful, recent read of its fix
 // location is missing (the asset is gone) or unknown (it could not be read, or
 // was not seen in recent syncs, which does not mean it was deleted).
-func (w *NoteClaimRecheckWorker) read(ctx context.Context, assetID string, now time.Time) assetEvidence {
+func (w *NoteClaimRecheckWorker) read(ctx context.Context, assetID string, now time.Time) claimEvidence {
 	ctx, cancel := context.WithTimeout(ctx, claimReadTimeout)
 	defer cancel()
 
-	unusable := func(state, reason string) assetEvidence {
-		return assetEvidence{obs: &note.Observation{State: state, Reason: reason}}
-	}
 	a, err := w.assets.GetInventory(ctx, assetID)
 	switch {
 	case errors.Is(err, asset.ErrNotFound):
@@ -205,13 +246,16 @@ func (w *NoteClaimRecheckWorker) read(ctx context.Context, assetID string, now t
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", assetID).Msg("note_claim_recheck: fix location unavailable")
 		return unusable(note.CheckUnknown, "the fix location could not be read")
 	}
-	return assetEvidence{fix: fl}
+	return claimEvidence{fix: fl}
 }
 
 // judge compares one claim with the evidence.
-func (e assetEvidence) judge(c note.Note) note.Observation {
+func (e claimEvidence) judge(c note.Note, now time.Time) note.Observation {
 	if e.obs != nil {
 		return *e.obs
+	}
+	if e.account != nil {
+		return note.CheckAccountClaim(c, *e.account, now)
 	}
 	switch c.Relation {
 	case note.RelationDeploysFrom, note.RelationModuleSource:
@@ -245,7 +289,7 @@ func compareRepo(c note.Note, fl asset.FixLocation) note.Observation {
 	var seen []string
 	for _, r := range fl.Repos {
 		seen = append(seen, r.Repo)
-		if !sameRepo(r.Repo, repo) {
+		if !note.SameRepo(r.Repo, repo) {
 			continue
 		}
 		switch {
@@ -253,7 +297,7 @@ func compareRepo(c note.Note, fl asset.FixLocation) note.Observation {
 			return fresh("the evidence names the declared repo")
 		case r.Path == "":
 			pathUnobserved = true
-		case pathWithin(r.Path, declaredPath):
+		case note.PathWithin(r.Path, declaredPath):
 			return fresh("the evidence names the declared repo and path")
 		default:
 			otherPath = true
@@ -269,18 +313,6 @@ func compareRepo(c note.Note, fl asset.FixLocation) note.Observation {
 		return contradicted("the evidence names the declared repo at a different path")
 	}
 	return contradicted("the evidence names %s, not the declared repo", strings.Join(seen, ", "))
-}
-
-// sameRepo compares repo names case-insensitively, ignoring a host prefix or .git suffix.
-func sameRepo(observed, declared string) bool {
-	observed = strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(observed), "github.com/"), ".git")
-	return observed == strings.ToLower(declared)
-}
-
-// pathWithin reports whether an observed declaring file is the declared path or under it.
-func pathWithin(observed, declared string) bool {
-	observed, declared = path.Clean(observed), path.Clean(declared)
-	return observed == declared || strings.HasPrefix(observed, declared+"/")
 }
 
 // compareTeam checks a declared accountable team against the routed owner and

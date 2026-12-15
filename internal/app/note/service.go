@@ -41,6 +41,8 @@ type Repo interface {
 	// relation, never-checked first and then least recently checked, leaving out
 	// any checked at or after runStarted.
 	ListRecheckClaims(ctx context.Context, runStarted, now time.Time, limit int) ([]Note, error)
+	// SearchClaims returns up to limit unexpired claims matching the filter, newest first.
+	SearchClaims(ctx context.Context, f ClaimFilter, now time.Time, limit int) ([]Note, error)
 	// Checks returns the latest recheck of each claim id that has one.
 	Checks(ctx context.Context, ids []string) (map[string]AnchorCheck, error)
 	// SaveCheck stores a claim's latest recheck, replacing the previous one.
@@ -56,9 +58,13 @@ type Auditor interface {
 }
 
 type Service struct {
-	repo  Repo
-	audit Auditor // nil = auditing disabled (unit tests)
-	now   func() time.Time
+	repo        Repo
+	audit       Auditor           // nil = auditing disabled (unit tests)
+	attribution AttributionSource // nil = no suggestions
+	accounts    AssetAccounts     // nil = a scoped search sees no asset claims
+	now         func() time.Time
+	// maxCandidates overrides how many claims a search reads (tests); 0 = MaxActiveClaims.
+	maxCandidates int
 }
 
 func NewService(repo Repo) *Service { return &Service{repo: repo, now: time.Now} }

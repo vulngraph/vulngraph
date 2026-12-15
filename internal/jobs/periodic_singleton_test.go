@@ -78,6 +78,7 @@ func TestPeriodicSingletonInsertOpts(t *testing.T) {
 		{SuppressionExpiryArgs{}, queueFeeds, 2},
 		{NotePurgeArgs{}, queueFeeds, 2},
 		{NoteClaimRecheckArgs{}, queueClaims, 2},
+		{AccountIaCRollupArgs{}, queueRollup, 2},
 	} {
 		opts := tc.args.InsertOpts()
 		require.Equal(t, tc.queue, opts.Queue, tc.args.Kind())

@@ -113,13 +113,7 @@ func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string) (
 	if err != nil {
 		return nil, fmt.Errorf("KnowledgeFor: %w", err)
 	}
-	scope, scoped := estatescope.From(ctx)
-	visible := claims[:0:0]
-	for _, c := range claims {
-		if Visible(c, scope, scoped, accountID) {
-			visible = append(visible, c)
-		}
-	}
+	visible := visibleIn(ctx, claims, accountID)
 	if len(visible) == 0 {
 		return nil, nil
 	}
@@ -130,9 +124,85 @@ func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string) (
 	return buildKnowledge(evaluated), nil
 }
 
-// buildKnowledge ranks the visible claims, drops the withheld ones (saying only
-// that some were), and caps what is left.
+// visibleIn keeps the claims the caller's estatescope may see, for subjects in
+// one asset's account.
+func visibleIn(ctx context.Context, claims []Note, accountID string) []Note {
+	scope, scoped := estatescope.From(ctx)
+	visible := claims[:0:0]
+	for _, c := range claims {
+		if Visible(c, scope, scoped, accountID) {
+			visible = append(visible, c)
+		}
+	}
+	return visible
+}
+
+// Declared is the repo and the team a person declared for an asset: the
+// most specific claim the caller may see and that can be relied on at all,
+// whatever its use says. Nil is no such claim.
+type Declared struct {
+	Repo *KnowledgeItem
+	Team *KnowledgeItem
+}
+
+// DeclaredFix returns the deploys_from and accountable_team claims for an asset
+// in accountID that the caller may see. An asset's own claim wins over its
+// account's, and within one subject the better use wins. A claim that cannot be
+// relied on at all (withheld) is left out. An error means the claims could not be
+// read, never that none are declared.
+func (s *Service) DeclaredFix(ctx context.Context, assetID, accountID string) (Declared, error) {
+	subjects := []Subject{{SubjectAsset, assetID}}
+	if accountID != "" {
+		subjects = append(subjects, Subject{SubjectAccount, accountID})
+	}
+	claims, err := s.repo.ListClaims(ctx, subjects, s.now())
+	if err != nil {
+		return Declared{}, fmt.Errorf("DeclaredFix: %w", err)
+	}
+	evaluated, err := s.evaluate(ctx, visibleIn(ctx, claims, accountID))
+	if err != nil {
+		return Declared{}, fmt.Errorf("DeclaredFix: %w", err)
+	}
+	return Declared{
+		Repo: mostSpecific(evaluated, RelationDeploysFrom),
+		Team: mostSpecific(evaluated, RelationAccountableTeam),
+	}, nil
+}
+
+// mostSpecific picks the claim of a relation on the narrowest subject, then
+// with the best use; the first of equals (newest) wins.
+func mostSpecific(claims []Evaluated, relation string) *KnowledgeItem {
+	var best *Evaluated
+	for i, c := range claims {
+		if c.Relation != relation || c.Use == UseWithheld {
+			continue
+		}
+		if best == nil || subjectRank(c.SubjectKind) < subjectRank(best.SubjectKind) ||
+			(c.SubjectKind == best.SubjectKind && useRank(c.Use) < useRank(best.Use)) {
+			best = &claims[i]
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	item := knowledgeItem(*best)
+	return &item
+}
+
+// buildKnowledge ranks the visible claims of one asset's block, drops the
+// withheld ones (saying only that some were), and caps what is left. It is nil
+// when there is nothing to show.
 func buildKnowledge(claims []Evaluated) *Knowledge {
+	k := rankKnowledge(claims, MaxKnowledgeClaims, MaxKnowledgeBytes, subjectRank)
+	if len(k.Claims) == 0 && !k.Truncated && !k.WithheldKnown {
+		return nil
+	}
+	return k
+}
+
+// rankKnowledge orders claims by use, then by subject order, lists the ones not
+// withheld up to maxClaims and maxBytes, and says only that some were withheld.
+func rankKnowledge(claims []Evaluated, maxClaims, maxBytes int, subjectOrder func(kind string) int) *Knowledge {
 	k := &Knowledge{Known: true}
 	var listed []Evaluated
 	for _, c := range claims {
@@ -146,21 +216,18 @@ func buildKnowledge(claims []Evaluated) *Knowledge {
 		if ri, rj := useRank(listed[i].Use), useRank(listed[j].Use); ri != rj {
 			return ri < rj
 		}
-		return subjectRank(listed[i].SubjectKind) < subjectRank(listed[j].SubjectKind)
+		return subjectOrder(listed[i].SubjectKind) < subjectOrder(listed[j].SubjectKind)
 	})
 	size := 0
 	for _, c := range listed {
 		item := knowledgeItem(c)
 		b, err := json.Marshal(item)
-		if err != nil || len(k.Claims) == MaxKnowledgeClaims || size+len(b) > MaxKnowledgeBytes {
+		if err != nil || len(k.Claims) == maxClaims || size+len(b) > maxBytes {
 			k.Truncated = true
 			break
 		}
 		size += len(b)
 		k.Claims = append(k.Claims, item)
-	}
-	if len(listed) == 0 && !k.WithheldKnown {
-		return nil
 	}
 	return k
 }

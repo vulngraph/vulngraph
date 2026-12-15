@@ -80,13 +80,14 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 		long := time.Now().Add(time.Hour)
 		got, err := svc.ClaimsToRecheck(ctx, long, 100000)
 		require.NoError(t, err)
-		var found bool
+		var found, foundTeam bool
 		for _, c := range got {
 			require.True(t, NeedsCheck(c))
-			require.NotEqual(t, team.ID, c.ID, "an account claim is not rechecked")
 			found = found || c.ID == deploys.ID
+			foundTeam = foundTeam || c.ID == team.ID
 		}
 		require.True(t, found)
+		require.True(t, foundTeam, "an account claim of a checked relation is rechecked")
 
 		at := time.Now().UTC().Truncate(time.Millisecond)
 		require.NoError(t, svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, State: CheckFresh, CheckedAt: at}))
@@ -147,6 +148,37 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 			require.False(t, seen[id], "no duplicate")
 			seen[id] = true
 		}
+	})
+
+	t.Run("search filters by relation, subject kind, subject id and full text, never plain notes", func(t *testing.T) {
+		search := func(f ClaimFilter) map[string]bool {
+			got, err := repo.SearchClaims(ctx, f, time.Now(), 1000)
+			require.NoError(t, err)
+			out := map[string]bool{}
+			for _, c := range got {
+				require.True(t, c.IsClaim())
+				out[c.ID] = true
+			}
+			return out
+		}
+		require.True(t, search(ClaimFilter{Relations: []string{RelationDeploysFrom}, SubjectID: assetID})[deploys.ID])
+		require.False(t, search(ClaimFilter{Relations: []string{RelationGroundRule}, SubjectID: assetID})[deploys.ID])
+		require.True(t, search(ClaimFilter{SubjectKinds: []string{SubjectAccount}, SubjectID: account})[team.ID])
+		require.False(t, search(ClaimFilter{SubjectKinds: []string{SubjectEstate}, SubjectID: account})[team.ID])
+		require.False(t, search(ClaimFilter{SubjectID: assetID})[plain.ID])
+		require.True(t, search(ClaimFilter{SubjectID: assetID, Text: "infra"})[deploys.ID], "a repo is found by one of its words")
+		require.True(t, search(ClaimFilter{SubjectID: assetID, Text: "acme/infra db"})[deploys.ID], "every word must match")
+		require.False(t, search(ClaimFilter{SubjectID: assetID, Text: "acme other"})[deploys.ID])
+		require.True(t, search(ClaimFilter{Relations: []string{RelationGroundRule}, Text: "reviewers"})[rule.ID])
+		require.False(t, search(ClaimFilter{Relations: []string{RelationGroundRule}, Text: "'; DROP TABLE notes; --"})[rule.ID])
+		scoped := func(accounts ...string) ClaimFilter {
+			return ClaimFilter{SubjectID: account, Scoped: true, ScopeAccounts: accounts, AudienceAny: append([]string{AudienceAll}, accounts...)}
+		}
+		require.True(t, search(scoped(account))[team.ID], "audience holds the account and the account is in scope")
+		require.False(t, search(scoped("it-other-" + suffix))[team.ID], "another account's credential is outside the audience")
+		got, err := repo.SearchClaims(ctx, ClaimFilter{SubjectID: assetID}, time.Now().Add(365*24*time.Hour), 1000)
+		require.NoError(t, err)
+		require.Empty(t, got, "an expired claim is not found")
 	})
 
 	t.Run("checks round trip and replace", func(t *testing.T) {

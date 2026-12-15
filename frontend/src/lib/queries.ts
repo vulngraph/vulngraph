@@ -12,6 +12,7 @@ import {
   type UpdatePolicyPayload,
   type AssetDiskScan,
   type AssetRuntimeEvents,
+  type NoteSuggestions,
   type RuntimeEventExpected,
   type AssetPage,
   type AssetSummary,
@@ -379,6 +380,20 @@ export function useAddClaim() {
   return useMutation({
     mutationFn: (c: AddNoteRequest) => api.post<Note>("/api/notes", c),
     onSuccess: () => invalidateNotes(qc),
+  });
+}
+
+// Account claims the accounts' own IaC supports. Each page reads a bounded number of
+// accounts, so nothing loads until an admin asks; a failed page is an error, and
+// unread_accounts names accounts whose evidence could not be read.
+export function useClaimSuggestions(enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: ["notes", "suggestions"],
+    enabled,
+    initialPageParam: "",
+    queryFn: ({ pageParam }) =>
+      api.get<NoteSuggestions>(`/api/notes/suggestions?limit=20${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`),
+    getNextPageParam: (last) => last.next_cursor || undefined,
   });
 }
 

@@ -454,7 +454,7 @@ func (q *Queries) ListAnchorChecks(ctx context.Context, ids []string) ([]NoteAnc
 const listClaimsForRecheck = `-- name: ListClaimsForRecheck :many
 SELECT n.id, n.subject_kind, n.subject_id, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash FROM notes n
 LEFT JOIN note_anchor_checks c ON c.note_id = n.id
-WHERE n.subject_kind = 'asset'
+WHERE n.subject_kind IN ('asset', 'account')
   AND n.relation = ANY($1::text[])
   AND n.expires_at > $2::timestamptz
   AND (c.checked_at IS NULL OR c.checked_at < $3::timestamptz)
@@ -543,6 +543,86 @@ type LockNoteSubjectParams struct {
 func (q *Queries) LockNoteSubject(ctx context.Context, arg LockNoteSubjectParams) error {
 	_, err := q.db.Exec(ctx, lockNoteSubject, arg.SubjectKind, arg.SubjectID)
 	return err
+}
+
+const searchActiveClaims = `-- name: SearchActiveClaims :many
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+WHERE relation <> 'note'
+  AND expires_at > $1::timestamptz
+  AND (cardinality($2::text[]) = 0 OR relation = ANY($2::text[]))
+  AND (cardinality($3::text[]) = 0 OR subject_kind = ANY($3::text[]))
+  AND ($4::text = '' OR subject_id = $4::text)
+  AND (NOT $5::boolean OR (
+        audience && $6::text[]
+        AND (subject_kind IN ('estate', 'asset') OR (subject_kind = 'account' AND subject_id = ANY($7::text[])))))
+  AND ($8::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
+        @@ plainto_tsquery('simple', regexp_replace($8::text, '[^[:alnum:]]+', ' ', 'g')))
+ORDER BY created_at DESC, id DESC
+LIMIT $9::int
+`
+
+type SearchActiveClaimsParams struct {
+	Now           time.Time
+	Relations     []string
+	SubjectKinds  []string
+	SubjectID     string
+	Scoped        bool
+	AudienceAny   []string
+	ScopeAccounts []string
+	SearchText    string
+	MaxRows       int32
+}
+
+// Claims by relation, subject and text. Text is matched as words (every non-alphanumeric
+// run is a separator, so "acme/infra" is found by "infra") with full text search over the value.
+// For a caller limited to some accounts (@scoped), only rows whose audience holds "*" or one of
+// its accounts (@audience_any) and whose account subject is one of them come back, so the row
+// limit is spent on rows the caller may be told about; an asset claim still needs its asset's account.
+func (q *Queries) SearchActiveClaims(ctx context.Context, arg SearchActiveClaimsParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, searchActiveClaims,
+		arg.Now,
+		arg.Relations,
+		arg.SubjectKinds,
+		arg.SubjectID,
+		arg.Scoped,
+		arg.AudienceAny,
+		arg.ScopeAccounts,
+		arg.SearchText,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertAnchorCheck = `-- name: UpsertAnchorCheck :exec

@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/riverqueue/river"
 	"github.com/stretchr/testify/require"
@@ -22,8 +25,9 @@ import (
 
 // claimRepo is an in-memory note.Repo for the scenarios.
 type claimRepo struct {
-	rows   map[string]note.Note
-	checks map[string]note.AnchorCheck
+	rows      map[string]note.Note
+	checks    map[string]note.AnchorCheck
+	searchErr error
 }
 
 func (r *claimRepo) InsertIfRoom(_ context.Context, n note.Note, now time.Time, _ note.Caps) (note.Note, error) {
@@ -57,6 +61,49 @@ func (r *claimRepo) ListClaims(_ context.Context, subjects []note.Subject, now t
 		}
 	}
 	return out, nil
+}
+
+// SearchClaims filters like the Postgres query, with every word of the text
+// contained in the value standing in for full text search; newest first.
+func (r *claimRepo) SearchClaims(_ context.Context, f note.ClaimFilter, now time.Time, limit int) ([]note.Note, error) {
+	if r.searchErr != nil {
+		return nil, r.searchErr
+	}
+	var out []note.Note
+	for _, n := range r.rows {
+		switch {
+		case !n.IsClaim() || n.Expired(now):
+		case len(f.Relations) > 0 && !slices.Contains(f.Relations, n.Relation):
+		case len(f.SubjectKinds) > 0 && !slices.Contains(f.SubjectKinds, n.SubjectKind):
+		case f.SubjectID != "" && n.SubjectID != f.SubjectID:
+		case f.Scoped && !scopedAdmits(f, n):
+		case !containsWords(string(n.Value), f.Text):
+		default:
+			out = append(out, n)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// scopedAdmits is the Postgres predicate for a caller limited to some accounts.
+func scopedAdmits(f note.ClaimFilter, n note.Note) bool {
+	if !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
+		return false
+	}
+	return n.SubjectKind != note.SubjectAccount || slices.Contains(f.ScopeAccounts, n.SubjectID)
+}
+
+func containsWords(value, text string) bool {
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if !strings.Contains(strings.ToLower(value), w) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *claimRepo) ListClaimsPage(context.Context, string, string, time.Time, *note.PageCursor, int) ([]note.Note, error) {
@@ -96,6 +143,30 @@ type graphFake struct {
 	gone     bool
 	repo     string
 	fixError error
+	// accountTeams is how the account's IaC-attributed resources split by CODEOWNERS team.
+	accountTeams map[string]int
+	accountErr   error
+}
+
+func (g *graphFake) AccountsByIDs(_ context.Context, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, id := range ids {
+		if id == g.a.ID && !g.gone {
+			out[id] = g.a.AccountID
+		}
+	}
+	return out, nil
+}
+
+func (g *graphFake) AccountAttribution(_ context.Context, account string) (asset.AccountAttribution, error) {
+	if g.accountErr != nil {
+		return asset.AccountAttribution{}, g.accountErr
+	}
+	att := asset.AccountAttribution{Account: account, NewestSeen: time.Now()}
+	for team, n := range g.accountTeams {
+		att.Groups = append(att.Groups, asset.AttributionGroup{Repo: g.repo, Team: team, Resources: n})
+	}
+	return att, nil
 }
 
 func (g *graphFake) GetInventory(_ context.Context, id string) (asset.Asset, error) {
@@ -128,9 +199,9 @@ type jobsWorker struct{ run func() }
 
 func newScenario(t *testing.T) *scenario {
 	repo := &claimRepo{rows: map[string]note.Note{}, checks: map[string]note.AnchorCheck{}}
-	svc := note.NewService(repo)
-	graph := &graphFake{a: asset.Asset{ID: "a-1", Name: "db", Type: "rds_instance", AccountID: "111", LastSeen: time.Now().Truncate(time.Hour)}, repo: "acme/infra"}
-	w := jobs.NewNoteClaimRecheckWorker(svc, graph, nil, 0)
+	graph := &graphFake{a: asset.Asset{ID: "a-1", Name: "db", Type: "rds_instance", AccountID: "111", LastSeen: time.Now().Truncate(time.Hour)}, repo: "acme/infra", accountTeams: map[string]int{"payments": 90, "data": 10}}
+	svc := note.NewService(repo).WithAssetAccounts(graph)
+	w := jobs.NewNoteClaimRecheckWorker(svc, graph, graph, nil, 0)
 	return &scenario{t: t, repo: repo, svc: svc, graph: graph, worker: &jobsWorker{run: func() {
 		require.NoError(t, w.Work(context.Background(), &river.Job[jobs.NoteClaimRecheckArgs]{}))
 	}}}
@@ -343,6 +414,32 @@ func TestKnowledgeScenarios(t *testing.T) {
 			require.Equal(t, []string{"ground_rule:answer"}, v.uses())
 			require.Equal(t, map[string]any{"text": "prod changes need two reviewers"}, v.claims[0]["value"])
 		}},
+		{"k: an account's declared team is an answer while the account's IaC agrees, and verify_first once it does not", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationAccountableTeam, note.SubjectAccount, "111", `{"team":"payments"}`)
+			s.declare(note.RelationDeploysFrom, note.SubjectAccount, "111", `{"repo":"acme/other"}`)
+			_, k := s.context(viewerCtx())
+			require.ElementsMatch(t, []string{"accountable_team:verify_first", "deploys_from:verify_first"}, view(k).uses(), "not checked yet")
+
+			s.recheck()
+			_, k = s.context(viewerCtx())
+			require.ElementsMatch(t, []string{"accountable_team:answer", "deploys_from:verify_first"}, view(k).uses())
+
+			s.graph.accountTeams = map[string]int{"payments": 10, "data": 90}
+			s.recheck()
+			_, k = s.context(viewerCtx())
+			require.ElementsMatch(t, []string{"accountable_team:verify_first", "deploys_from:verify_first"}, view(k).uses())
+		}},
+		{"k2: an account claim the graph cannot read is verify_first and still listed, never an answer", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationAccountableTeam, note.SubjectAccount, "111", `{"team":"payments"}`)
+			s.graph.accountErr = fmt.Errorf("ch down")
+			s.recheck()
+			text, k := s.context(viewerCtx())
+			require.Equal(t, []string{"accountable_team:verify_first"}, view(k).uses())
+			require.NotContains(t, text, `"use":"answer"`)
+			for _, c := range s.repo.checks {
+				require.Equal(t, "unknown", c.State)
+			}
+		}},
 		{"an unreadable claims store is known false, never an empty list", func(t *testing.T, s *scenario) {
 			h := NewHandler(s.graph, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
 				WithLimits(unlimited{}, unlimited{}).WithKnowledge(failingKnowledge{})
@@ -362,5 +459,17 @@ func TestKnowledgeScenarios(t *testing.T) {
 type failingKnowledge struct{}
 
 func (failingKnowledge) KnowledgeFor(context.Context, string, string) (*note.Knowledge, error) {
+	return nil, fmt.Errorf("pg down")
+}
+
+func (failingKnowledge) DeclaredFix(context.Context, string, string) (note.Declared, error) {
+	return note.Declared{}, fmt.Errorf("pg down")
+}
+
+func (failingKnowledge) GroundRules(context.Context) (*note.Knowledge, error) {
+	return nil, fmt.Errorf("pg down")
+}
+
+func (failingKnowledge) SearchKnowledge(context.Context, note.Search) (*note.Knowledge, error) {
 	return nil, fmt.Errorf("pg down")
 }

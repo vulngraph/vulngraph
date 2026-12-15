@@ -783,6 +783,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notes/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Suggested account claims from the accounts' own IaC (admin only)
+         * @description Reads up to limit accounts (1 to 50, default 20) in account order after cursor that have at least 20 resources attributed to a repo by the Terraform-state or Kubernetes-manifest correlators, and proposes a deploys_from and an accountable_team account claim where one repo or CODEOWNERS team holds at least 80% of them. Tags are never read. A value an account already declares with the same relation is left out. Each suggestion states its coverage and up to 5 resources that disagree. Accounts whose attribution could not be read are listed in unread_accounts, never left looking clean. Declaring a suggestion is an ordinary POST /api/notes by the person, who then attests it. Not available to a credential limited to some accounts (403).
+         */
+        get: operations["listNoteSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notes/{id}": {
         parameters: {
             query?: never;
@@ -3597,10 +3617,10 @@ export interface components {
          * @enum {string}
          */
         NoteUse: "answer" | "verify_first" | "lead" | "withheld";
-        /** @description The latest recheck of an asset claim against what the graph shows now. changed_at is when the state last changed. */
+        /** @description The latest recheck of an asset or account claim against what the graph shows now. changed_at is when the state last changed. */
         NoteCheck: {
             /**
-             * @description fresh means the graph's evidence names the declared value; contradicted means the evidence is readable and names something else; missing means the asset is gone from inventory; unknown means the evidence could not be read, or names nothing to compare.
+             * @description fresh means the graph's evidence names the declared value; contradicted means the evidence is readable and names something else; missing means the asset is gone from inventory; unknown means the evidence could not be read, or names nothing to compare. For an account claim, unknown is also an account not seen in recent syncs.
              * @enum {string}
              */
             state: "fresh" | "contradicted" | "missing" | "unknown";
@@ -3671,6 +3691,36 @@ export interface components {
              * @description Required. Must be in the future and at most 365 days away (one day of slack for date pickers), or 30 days on an API key.
              */
             expires_at: string;
+        };
+        NoteSuggestionException: {
+            asset_id: string;
+            /** @description The repo whose IaC declares the resource instead. */
+            repo: string;
+            /** @description The CODEOWNERS team of that repo, when one was read. */
+            team?: string;
+        };
+        NoteSuggestion: {
+            account: string;
+            /** @enum {string} */
+            relation: "deploys_from" | "accountable_team";
+            /** @description The canonical claim value to declare, {repo} or {team}. */
+            value: {
+                [key: string]: unknown;
+            };
+            /** @description Reads "412 of 470 resources". */
+            coverage: string;
+            /** @description Resources the value describes. */
+            matching: number;
+            /** @description IaC-attributed resources of the account the share is taken over (for a team, those whose CODEOWNERS team was read). */
+            total: number;
+            exceptions: components["schemas"]["NoteSuggestionException"][];
+        };
+        NoteSuggestions: {
+            suggestions: components["schemas"]["NoteSuggestion"][];
+            /** @description Pass as cursor for the next page; absent on the last page. */
+            next_cursor?: string;
+            /** @description Accounts read in this page whose attribution could not be read. */
+            unread_accounts: string[];
         };
         AgentReview: {
             /** @enum {string} */
@@ -6508,6 +6558,35 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listNoteSuggestions: {
+        parameters: {
+            query?: {
+                /** @description Accounts to read, 1 to 50; default 20. */
+                limit?: number;
+                /** @description The next_cursor of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The suggestions for the accounts read. An empty list is a measured "nothing to suggest" only when unread_accounts is empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteSuggestions"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     deleteNote: {

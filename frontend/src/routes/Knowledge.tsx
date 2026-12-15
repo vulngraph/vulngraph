@@ -4,6 +4,7 @@ import type { Note } from "../lib/api";
 import { useAddClaim, useClaims, useDeleteNote, useIsAdmin } from "../lib/queries";
 import { Card, Empty, ErrorNote, Loading } from "../components/ui";
 import { ConfirmButton, FormActions, FormField, SuccessNote } from "../components/form";
+import { ClaimSuggestions } from "./KnowledgeSuggestions";
 import { ExpiryPicker } from "../components/SuppressionExpiry";
 import { expiryAfterDays, expiryBounds, expiryToISO } from "../lib/expiry";
 import { timeAgo } from "../lib/format";
@@ -60,6 +61,7 @@ export function KnowledgeSection() {
           </button>
         </div>
       )}
+      {isAdmin && <ClaimSuggestions />}
       {isAdmin && <DeclareClaim />}
     </div>
   );

@@ -8,7 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://img.shields.io; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Vulngraph is the open-source security context layer for your team and your agents: one graph of your cloud, code and identities, self-hosted on ClickHouse. People use the UI, agents connect over MCP, and agents propose fixes that a person approves.">
+  <meta name="description" content="Vulngraph is the open-source security context layer for your team and your agents: one graph of your cloud, code and identities, self-hosted on ClickHouse. People use the UI, agents connect over MCP with your team's declared knowledge, and agents propose fixes that a person approves.">
   <meta name="theme-color" content="#0b1012">
   <title>Vulngraph — Security context for your team and your agents</title>
   <link rel="canonical" href="https://vulngraph.ai/">
@@ -144,6 +144,7 @@
             <h3 id="step-decide-title">Decide, with a person in charge</h3>
             <p>Hand the finding to an agent from the agent queue. It investigates and reports back, for example: upgrade litellm in acme-corp/ai-gateway to a release that fixes its advisories, while support-bot, with no path from the internet, can wait. That is a code change, so your team makes it in the repository.</p>
             <p>A cloud change the executor can make, such as revoking an ingress rule open to the internet, the agent proposes with its reasoning. Another agent can review it. It waits on the Decisions page until a person other than the one who connected the agent approves, denies or asks for changes, and then runs once; on AWS, in a session limited to that action on that resource. No fix runs without a person.</p>
+            <p>Before it answers where to fix something, the agent reads what your team declared: the deploy repo, the accountable team, the runbook, the tracker and ground rules such as &ldquo;never fix in the console&rdquo;. Each item comes marked <code>answer</code>, <code>verify first</code> or <code>lead</code>, and is withdrawn automatically when the evidence changes or access is revoked. An agent can propose knowledge too; a person accepts it.</p>
             <a href="https://docs.vulngraph.ai/agent-access/#proposals-and-the-agent-queue">Proposals and the queue</a>
           </div>
           <figure class="product">
@@ -165,11 +166,18 @@
     </section>
 
     <section class="wrap section agents" id="agents" aria-labelledby="agents-title">
-      <div class="section-heading"><div><p class="eyebrow">For agents</p><h2 id="agents-title">Bring your own agent</h2></div><p>Claude, Cursor, Codex or your own agent connect to one MCP endpoint. They never hold your cloud credentials, and they cannot approve their own work.</p></div>
+      <div class="section-heading"><div><p class="eyebrow">For agents</p><h2 id="agents-title">Bring your own agent</h2></div><p>Claude, Cursor, Codex or your own agent connect to one MCP endpoint. They never hold your cloud credentials, and they cannot approve their own work. They also get your team&rsquo;s knowledge: <code>fix_location</code> names the repo, path and team to fix, and teams can install investigation skills that agents load over MCP.</p></div>
       <div class="agent-grid">
-        <div class="terminal"><div class="terminal-header"><span>An agent's session</span><span>MCP</span></div><pre tabindex="0" aria-label="Example agent tool calls"><code><span class="code-comment"># Read the evidence</span>
+        <div class="terminal"><div class="terminal-header"><span>An agent's session</span><span>MCP</span></div><pre tabindex="0" aria-label="Example agent tool calls"><code><span class="code-comment"># Read the evidence, and what your team declared</span>
 investigate_resource  acme-web-1
 run_cypher            MATCH (a:Asset {name: 'acme-web-1'}) ...
+get_asset_context     fix_location <span class="code-ok">repo, path, team</span>
+                      knowledge    <span class="code-ok">answer</span>, verify_first, lead
+search_knowledge      relation: ground_rule
+
+<span class="code-comment"># Teach it, and load a method</span>
+propose_knowledge     deploys_from <span class="code-ok">proposed</span>, a person accepts
+list_skills           get_skill find-fix-location
 
 <span class="code-comment"># Propose, and ask another agent to check</span>
 propose_fix           sg_rule_remove <span class="code-ok">pending</span>
@@ -285,8 +293,8 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
     </section>
 
     <section class="wrap section start" id="start" aria-labelledby="start-title">
-      <div><p class="eyebrow">Get started</p><h2 id="start-title">Run the demo, then connect an agent</h2><p>The evaluation stack needs Docker Compose, about 6 GB of memory and 4 CPUs. Create a user, open localhost:8080 and add the bundled demo connector: the litellm example above is in it, and no cloud credentials are needed.</p><p>Then mint an API key under Settings and point your agent at the MCP endpoint.</p><a class="button primary" href="https://docs.vulngraph.ai/getting-started/">Installation guide</a></div>
-      <div class="terminal"><div class="terminal-header"><span>Run locally</span><span>Docker Compose</span></div><pre tabindex="0" aria-label="Docker Compose quickstart commands"><code><span class="code-comment"># Get the source and start Vulngraph</span>
+      <div><p class="eyebrow">Get started</p><h2 id="start-title">Run the demo, then connect an agent</h2><p>The evaluation stack needs Docker Compose, about 6 GB of memory and 4 CPUs. Create a user, open localhost:8080 and add the bundled demo connector: the litellm example above is in it, and no cloud credentials are needed.</p><p>Then mint an API key under Settings and point your agent at the MCP endpoint.</p><p>To scan one account without the stack, install the CLI: the <a href="https://docs.vulngraph.ai/quick-scan/">quick scan</a> needs no database and stores nothing.</p><a class="button primary" href="https://docs.vulngraph.ai/getting-started/">Installation guide</a></div>
+      <div class="terminal"><div class="terminal-header"><span>Run locally</span><span>Docker Compose or CLI</span></div><pre tabindex="0" aria-label="Docker Compose and CLI quickstart commands"><code><span class="code-comment"># Get the source and start Vulngraph</span>
 git clone https://github.com/vulngraph/vulngraph
 cd vulngraph/deploy/docker-compose
 docker compose up -d
@@ -298,7 +306,11 @@ docker compose exec serve /graph user create \
 <span class="code-comment"># Connect Claude Code with a key from Settings</span>
 claude mcp add --transport http vulngraph \
   http://localhost:8080/api/mcp \
-  --header "Authorization: Bearer gph_..."</code></pre></div>
+  --header "Authorization: Bearer gph_..."
+
+<span class="code-comment"># Or scan one account with the CLI, no stack</span>
+curl -fsSL https://github.com/vulngraph/vulngraph/releases/latest/download/install.sh | sh
+vulngraph scan demo</code></pre></div>
     </section>
 
     <section class="wrap project" aria-labelledby="project-title">
